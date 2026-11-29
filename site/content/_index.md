@@ -1,9 +1,9 @@
 ---
 title: Agentica
-description: Agentica is Ruby with static types. Ruby-like syntax, checked before running, with immutable values.
+description: Agentica is a statically typed language for AI agents and humans, checked before running, with immutable values.
 ---
 
-Agentica is Ruby with static types. It has Ruby-like syntax. Every program is checked before it runs, and values never change in place. The language is small on purpose, so people and AI agents can write, read and fix programs with few surprises. Every error has a stable code, a source position and often a hint with the fix.
+Agentica is a statically typed language for AI agents and humans. Every program is checked before it runs, and values never change in place. The language is small on purpose, so people and AI agents can write, read and fix programs with few surprises. Every error has a stable code, a source position and often a hint with the fix.
 
 The project is hosted on [GitHub](https://github.com/agentica-lang/agentica).
 
