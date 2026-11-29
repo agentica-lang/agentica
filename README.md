@@ -1,10 +1,10 @@
 # Agentica
 
-Agentica is Ruby with static types: Ruby-like syntax, every program checked
-before it runs, and values that never change in place. Tasks run in parallel on
-several cores, and it comes with HTTP, TLS and WebSockets, packages and C native
-modules. A front end written in Agentica compiles each program to bytecode, and
-a C VM runs it. Both are one binary, `agentica`.
+Agentica is a statically typed language for AI agents and humans: every program
+is checked before it runs, and values never change in place. Tasks run in
+parallel on several cores, and it comes with HTTP, TLS and WebSockets, packages
+and C native modules. A front end written in Agentica compiles each program to
+bytecode, and a C VM runs it. Both are one binary, `agentica`.
 
 ```ruby
 def main() -> Void
