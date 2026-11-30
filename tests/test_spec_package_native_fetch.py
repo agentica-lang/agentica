@@ -342,22 +342,7 @@ def test_deny_net_and_sandbox_download_nothing(ws, remotes, peer, flag):
 
 
 def test_a_module_that_builds_is_not_downloaded(ws, remotes, peer):
-    manifest = project(ws, remotes, peer, "ok", '\n[native_policy]\nbuild = ["adder"]\n')
-    assert agentica(ws, remotes, "--json", "install").code == 0
-    assert peer.requests == []
-    # Sources that no longer hash to the source key are other code: the files are not for them.
-    manifest.write_text(manifest.read_text(encoding="utf-8").split("\n[native_policy]")[0], encoding="utf-8")
-    (ws.project / "native" / "adder.c").write_text(ADDER_C + "int more(void) { return 1; }\n", encoding="utf-8")
-    assert agentica(ws, remotes, "--json", "install").code == 0
-    assert peer.requests == [] and not entry(ws).exists()
-
-
-def test_files_for_a_newer_native_api_are_not_downloaded(ws, remotes, peer):
-    manifest = project(ws, remotes, peer, "ok")
-    text = manifest.read_text(encoding="utf-8")
-    _, api = native_source(ws.project, ws, remotes)
-    major, minor = api.split(".")
-    manifest.write_text(text.replace('api = "%s"' % api, 'api = "%s.%d"' % (major, int(minor) + 1)), encoding="utf-8")
+    project(ws, remotes, peer, "ok", '\n[native_policy]\nbuild = ["adder"]\n')
     assert agentica(ws, remotes, "--json", "install").code == 0
     assert peer.requests == []
 

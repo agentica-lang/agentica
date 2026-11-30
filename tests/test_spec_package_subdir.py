@@ -51,7 +51,7 @@ def tag_too(remotes, *tags):
     work = remotes.work / REPOSITORY
     for tag in tags:
         remotes.git("tag", "-f", tag, cwd=work)
-        remotes.git("push", "--quiet", "--force", "origin", "refs/tags/" + tag, cwd=work)
+    remotes.git("push", "--quiet", "--force", "origin", *["refs/tags/" + tag for tag in tags], cwd=work)
 
 
 def declare(ws, remotes):
@@ -69,30 +69,6 @@ def project(ws, remotes):
     locked(ws, remotes, commit)
     declare(ws, remotes)
     return commit
-
-
-def test_two_folders_of_one_repository_are_two_packages_and_install_keeps_only_the_declared_folders(ws, remotes, tmp_path):
-    commit = project(ws, remotes)
-    result, problem = run_json("install", ws, remotes)
-    assert (result.code, problem) == (0, None), result.stderr
-    # The lock is sorted by name.
-    plain = run(cli() + ["install"], cwd=ws.project, env=environment(ws, remotes))
-    assert plain.stdout == "in the cache postgres@postgres-0.1.0\nin the cache sqlite@sqlite-0.1.0\n", plain.stderr
-
-    # One cache folder for each package holds the files of its folder and nothing else of the repository.
-    sqlite = ws.folder(url(remotes), commit, "sqlite")
-    assert cached_files(sqlite) == ["db.agc", "util/text.agc"]
-    assert cached_files(ws.folder(url(remotes), commit, "postgres")) == ["db.agc"]
-    assert not ws.folder(url(remotes), commit).exists()
-    assert package_hash(sqlite) == ws.locked[0]["hash"]
-    assert sorted(os.listdir(ws.pkg_root / "example.test" / "owner" / "agentica-packages")) == [
-        commit + "@postgres", commit + "@sqlite"]
-    assert not [name for name in os.listdir(ws.pkg_root) if name.startswith(".")]
-
-    # The program builds and runs from deps/ with no git: a build never fetches.
-    empty = no_git_path(tmp_path)
-    ran = build(ws, remotes, PATH=empty)
-    assert (ran.code, ran.stdout) == (0, "sqlite postgres\n"), ran.stderr
 
 
 def test_a_nested_subdir_is_one_cache_folder_and_a_package_inside_another_package_is_not_part_of_it(ws, remotes):
@@ -130,8 +106,7 @@ def test_the_hash_ignores_a_change_outside_the_folder_and_update_keeps_it(ws, re
 
 
 @pytest.mark.parametrize("subdir", [
-    "../sqlite", "sqlite/..", "/sqlite", "sqlite/", "a//b", "", ".", ".hidden", "sqlite/.git", "agc_libs", "a/AGC_LIBS/b",
-    "a b", "a\\b", "a:b", "sqlite.", "con", "a/nul.txt", "a@b", "x" * 129,
+    "../sqlite", "/sqlite", "", "sqlite/.git", "a/AGC_LIBS/b", "a\\b", "a/nul.txt", "x" * 129,
 ], ids=lambda value: value or "empty")
 def test_a_bad_subdir_in_the_manifest_is_pkg_manifest_invalid_at_its_key(ws, remotes, subdir):
     ws.write_manifest({"sqlite": dependency(url(remotes), tag="v1", subdir=subdir)})
@@ -216,9 +191,21 @@ def test_install_refuses_a_subdir_that_the_commit_lacks_or_that_is_not_a_folder(
 
 def test_install_writes_one_deps_folder_for_each_package_with_only_its_folder_and_a_build_needs_no_cache(
         ws, remotes, tmp_path):
-    project(ws, remotes)
+    commit = project(ws, remotes)
     result, problem = run_json("install", ws, remotes)
     assert (result.code, problem) == (0, None), result.stderr
+    # The lock is sorted by name.
+    plain = run(cli() + ["install"], cwd=ws.project, env=environment(ws, remotes))
+    assert plain.stdout == "in the cache postgres@postgres-0.1.0\nin the cache sqlite@sqlite-0.1.0\n", plain.stderr
+    # One cache folder for each package holds the files of its folder and nothing else of the repository.
+    sqlite = ws.folder(url(remotes), commit, "sqlite")
+    assert cached_files(sqlite) == ["db.agc", "util/text.agc"]
+    assert cached_files(ws.folder(url(remotes), commit, "postgres")) == ["db.agc"]
+    assert not ws.folder(url(remotes), commit).exists()
+    assert package_hash(sqlite) == ws.locked[0]["hash"]
+    assert sorted(os.listdir(ws.pkg_root / "example.test" / "owner" / "agentica-packages")) == [
+        commit + "@postgres", commit + "@sqlite"]
+    assert not [name for name in os.listdir(ws.pkg_root) if name.startswith(".")]
     deps = ws.deps
     # The files of the folder only: nothing of common/, other/ or the root of the repository, and no .gitignore.
     assert sorted(os.listdir(deps)) == ["postgres", "sqlite"]

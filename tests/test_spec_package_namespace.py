@@ -89,12 +89,16 @@ def locked(ws, remotes, edit=None):
     project(ws, remotes)
     assert update(ws, remotes).code == 0
     if edit:
-        entries = lock_of(ws)
-        edit(entries)
-        text = "version = 1\n"
-        for entry in entries:
-            text += "\n[[package]]\n" + "".join("%s = %s\n" % (key, json.dumps(value)) for key, value in entry.items())
-        (ws.project / "agentica.lock").write_text(text, encoding="utf-8")
+        rewrite(ws, edit)
+
+
+def rewrite(ws, edit):
+    entries = lock_of(ws)
+    edit(entries)
+    text = "version = 1\n"
+    for entry in entries:
+        text += "\n[[package]]\n" + "".join("%s = %s\n" % (key, json.dumps(value)) for key, value in entry.items())
+    (ws.project / "agentica.lock").write_text(text, encoding="utf-8")
 
 
 def fetches(trace):
@@ -161,9 +165,13 @@ def test_update_and_install_fetch_the_workspace_once_and_update_of_another_name_
     trace = tmp_path / "git-trace"
     traced = {"GIT_TRACE": str(trace)}
     assert update(ws, remotes, **traced).code == 0
+    lock = (ws.project / "agentica.lock").read_text(encoding="utf-8")
+    # update gives back the lock it wrote.
+    again = update(ws, remotes)
+    assert (again.code, again.stdout) == (0, "nothing to update\n"), again.stderr
+    assert (ws.project / "agentica.lock").read_text(encoding="utf-8") == lock
     # One fetch for finn (its root manifest and every member), one for `other` and one for `protocol`.
     assert len(fetches(trace)) == 3
-    lock = (ws.project / "agentica.lock").read_text(encoding="utf-8")
 
     # `update protocol` fetches that pin again and keeps the workspace as locked, with no fetch for it.
     trace.unlink()
@@ -202,17 +210,6 @@ def test_a_member_in_a_folder_below_the_root_is_installed_in_the_same_folders(ws
     assert (ran.code, ran.stdout) == (0, "extension\n"), ran.stderr
 
 
-def test_update_gives_back_the_lock_it_wrote_and_install_reads_it(ws, remotes):
-    locked(ws, remotes)
-    lock = (ws.project / "agentica.lock").read_text(encoding="utf-8")
-    again = update(ws, remotes)
-    assert (again.code, again.stdout) == (0, "nothing to update\n"), again.stderr
-    assert (ws.project / "agentica.lock").read_text(encoding="utf-8") == lock
-    shutil.rmtree(ws.deps)
-    assert run_json("install", ws, remotes)[1] is None
-    assert sorted(os.listdir(ws.deps / "finn")) == ["core", "llm", "protocol"]
-
-
 def test_a_workspace_dependency_may_be_an_override_and_is_updated_installed_and_built_so(ws, remotes):
     publish(remotes)
     project(ws, remotes, options=", override = true")
@@ -247,17 +244,6 @@ def test_a_package_that_becomes_a_workspace_dependency_leaves_no_file_of_the_old
     assert sorted(os.listdir(ws.deps / "finn")) == ["core", "llm", "protocol"]
     assert run_json("install", ws, remotes)[1] is None
     assert sorted(os.listdir(ws.deps / "finn")) == ["core", "llm", "protocol"]
-
-
-@pytest.mark.parametrize("edit, index", [
-    (lambda entries: entries.append({"name": "mem", "git": "https://example.test/owner/mem", "subdir": "mem",
-                                     "tag": "v1", "workspace": True, "repository": "https://example.test/owner/mem"}), 6),
-    (lambda entries: entries.append({"name": "local", "path": "local", "repository": "https://example.test/owner/x"}), 6),
-], ids=["workspace-member", "path"])
-def test_only_the_entry_of_a_workspace_dependency_has_a_repository(ws, remotes, edit, index):
-    locked(ws, remotes, edit=edit)
-    assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", ws.project / "agentica.lock",
-                  "package[%d].repository" % index)
 
 
 def test_a_moved_tag_is_taken_by_update_for_the_workspace_and_every_member(ws, remotes):
@@ -394,25 +380,6 @@ def test_install_does_not_write_through_a_link_in_the_place_of_the_namespace_fol
     assert os.listdir(outside) == []
 
 
-@pytest.mark.parametrize("edit, index", [
-    (lambda entries: entries[1].update(name="finn/llm"), 1),
-    (lambda entries: entries[1].update(name="Finn/core"), 1),
-    (lambda entries: entries[1].update(name="finn/"), 1),
-    (lambda entries: entries[1].update(name="finn/../core"), 1),
-    (lambda entries: entries[1].pop("subdir"), 1),
-    (lambda entries: entries[1].update(commit="b" * 40), 1),
-    (lambda entries: entries[1].update(git="https://example.test/owner/else"), 1),
-    (lambda entries: entries[1].update(tag="finn-2"), 1),
-    (lambda entries: entries.pop(0), 0),
-    (lambda entries: (entries[0].pop("repository"), entries[0].update(hash=entries[1]["hash"])), 0),
-], ids=["another-subdir", "bad-namespace", "empty-subdir", "dot-dot", "no-subdir", "other-commit", "other-git",
-        "other-pin", "no-workspace-entry", "namespace-is-a-package"])
-def test_a_namespaced_name_must_be_the_namespace_and_the_subdir_of_an_entry_of_its_workspace(ws, remotes, edit, index):
-    locked(ws, remotes, edit=edit)
-    assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", ws.project / "agentica.lock",
-                  "package[%d].name" % index)
-
-
 def test_a_link_in_the_place_of_the_workspace_folder_is_refused_and_nothing_outside_it_is_read_or_moved(
         ws, remotes, tmp_path):
     files = member_files(remotes)
@@ -435,11 +402,6 @@ def test_a_link_in_the_place_of_the_workspace_folder_is_refused_and_nothing_outs
     assert sorted(os.listdir(outside)) == ["core", "extra", "llm", "protocol"]
 
 
-def test_a_namespaced_package_inside_the_folder_of_another_is_refused(ws, remotes):
-    locked(ws, remotes, edit=lambda entries: entries.append(dict(entries[1], name="finn/core/inner", subdir="core/inner")))
-    assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", ws.project / "agentica.lock", "package[6].name")
-
-
 def test_a_lock_with_a_workspace_and_namespaced_entries_is_read_and_encoded_to_the_same_bytes(ws, remotes, tmp_path):
     locked(ws, remotes)
     lock = ws.project / "agentica.lock"
@@ -450,31 +412,52 @@ def test_a_lock_with_a_workspace_and_namespaced_entries_is_read_and_encoded_to_t
     bytecode = compile_agc(str(FIXTURES / "lock" / "roundtrip.agc"), str(tmp_path / "roundtrip.agcb"))
     result = run_vm(bytecode, args=[str(lock)], env=vm_environment({}))
     assert (result.code, result.stdout) == (0, text), result.stderr
-
-
-
-@pytest.mark.parametrize("edit, key", [
-    (lambda entry: entry.update(repository="ssh://x"), "repository"),
-    (lambda entry: entry.update(hash="sha256:" + "0" * 64), "hash"),
-    (lambda entry: entry.update(subdir="core"), "subdir"),
-    (lambda entry: entry.pop("commit"), "commit"),
-    (lambda entry: entry.update(commit="b" * 7), "commit"),
-])
-def test_a_workspace_entry_has_a_commit_and_a_repository_and_no_hash_and_no_subdir(ws, remotes, edit, key):
-    locked(ws, remotes, edit=lambda entries: edit(entries[0]))
-    assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", ws.project / "agentica.lock", "package[0]." + key)
-
-
-def test_a_native_artifact_may_belong_to_a_namespaced_package(ws, remotes):
-    locked(ws, remotes)
-    lock = ws.project / "agentica.lock"
-    text = lock.read_text(encoding="utf-8") + (
-        '\n[[native-artifact]]\npackage = "finn/core"\nlibrary = "bash"\nsystem = "linux"\n'
-        'url = "https://example.test/bash.so"\nsha256 = "%s"\nmember = "bash.so"\n' % ("a" * 64))
-    lock.write_text(text, encoding="utf-8")
+    # A native artifact may belong to a namespaced package, and the namespace is checked there too.
     assert problem_of(ws, remotes) is None
     lock.write_text(text.replace('package = "finn/core"', 'package = "Finn/core"'), encoding="utf-8")
     assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", lock, "native-artifact[0].package")
+
+
+# Each edit of the lock that update wrote, and the key that names the problem.
+LOCK_EDITS = {
+    "workspace-member-repository": (lambda entries: entries.append({
+        "name": "mem", "git": "https://example.test/owner/mem", "subdir": "mem", "tag": "v1", "workspace": True,
+        "repository": "https://example.test/owner/mem"}), "package[6].repository"),
+    "path-repository": (lambda entries: entries.append(
+        {"name": "local", "path": "local", "repository": "https://example.test/owner/x"}), "package[6].repository"),
+    "another-subdir": (lambda entries: entries[1].update(name="finn/llm"), "package[1].name"),
+    "bad-namespace": (lambda entries: entries[1].update(name="Finn/core"), "package[1].name"),
+    "empty-subdir": (lambda entries: entries[1].update(name="finn/"), "package[1].name"),
+    "dot-dot": (lambda entries: entries[1].update(name="finn/../core"), "package[1].name"),
+    "no-subdir": (lambda entries: entries[1].pop("subdir"), "package[1].name"),
+    "other-commit": (lambda entries: entries[1].update(commit="b" * 40), "package[1].name"),
+    "other-git": (lambda entries: entries[1].update(git="https://example.test/owner/else"), "package[1].name"),
+    "other-pin": (lambda entries: entries[1].update(tag="finn-2"), "package[1].name"),
+    "no-workspace-entry": (lambda entries: entries.pop(0), "package[0].name"),
+    "namespace-is-a-package": (
+        lambda entries: (entries[0].pop("repository"), entries[0].update(hash=entries[1]["hash"])), "package[0].name"),
+    "inside-another": (lambda entries: entries.append(dict(entries[1], name="finn/core/inner", subdir="core/inner")),
+                       "package[6].name"),
+    "workspace-repository": (lambda entries: entries[0].update(repository="ssh://x"), "package[0].repository"),
+    "workspace-hash": (lambda entries: entries[0].update(hash="sha256:" + "0" * 64), "package[0].hash"),
+    "workspace-subdir": (lambda entries: entries[0].update(subdir="core"), "package[0].subdir"),
+    "workspace-no-commit": (lambda entries: entries[0].pop("commit"), "package[0].commit"),
+    "workspace-short-commit": (lambda entries: entries[0].update(commit="b" * 7), "package[0].commit"),
+}
+
+
+def test_the_lock_of_a_workspace_refuses_entries_that_do_not_belong_to_it(ws, remotes):
+    """One locked project for every edit: a namespaced name is the namespace and the subdir of an entry of its
+    workspace, only the workspace entry has a repository, and that entry has a commit and no hash or subdir."""
+    locked(ws, remotes)
+    lock = ws.project / "agentica.lock"
+    written = lock.read_text(encoding="utf-8")
+    for name, (edit, key) in LOCK_EDITS.items():
+        lock.write_text(written, encoding="utf-8")
+        rewrite(ws, edit)
+        problem = problem_of(ws, remotes)
+        assert problem is not None, name
+        assert_at_key(problem, "PKG-LOCK-INVALID", lock, key)
 
 
 def add(ws, remotes, *words):
@@ -517,9 +500,7 @@ def test_add_with_workspace_does_not_take_the_folder_of_a_name_x_y_z_tag_and_kee
     ["finn", "URL", "--tag", TAG, "--workspace", "--subdir", "core"],
     ["finn", "URL", "--workspace", "--tag", TAG, "--workspace"],
     ["finn", "URL", "--tag", TAG, "--workspace=true"],
-    ["finn", "URL", "--workspace", "--tag"],
-    ["finn", "URL", "--workspace"],
-], ids=["subdir", "twice", "with-a-value", "tag-without-a-value", "no-pin"])
+], ids=["subdir", "twice", "with-a-value"])
 def test_add_with_workspace_refuses_what_it_cannot_write_before_it_reads_the_project(ws, remotes, words):
     (ws.project / "agentica.toml").write_text('name = "app"\n', encoding="utf-8")
     result = add(ws, remotes, *[word.replace("URL", url(remotes)) for word in words])

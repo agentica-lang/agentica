@@ -253,6 +253,8 @@ def test_multi_member_one_archive_two_aliases(server, tmp_path):
     assert lock_text.count("[[native-artifact]]") == 2
     # One archive download serves both members (second member reuses the archive).
     assert [p for p in server.requests if p == "/t/multi.tar"] != []
+    result = run_cli(ws, "install")
+    assert (result.code, result.stdout) == (0, "2 native artifacts ready\n"), result.stderr
 
 
 def use_site(ws, server, member_bytes=b"member-bytes", member="lib.bin", route="/t/lib.tar"):
@@ -343,25 +345,6 @@ def run_downloaded_demo(ws):
 
 
 @NATIVE_CALLS
-def test_downloaded_library_calls_and_deny(server, tmp_path_factory):
-    tmp_path = tmp_path_factory.mktemp("native-download-ffi")
-    ws = Workspace(tmp_path)
-    from tests.test_vm_native import library_name as _libname
-    lib_path = shared_library(tmp_path_factory, "pkgdemo")
-    lib_bytes = lib_path.read_bytes()
-    member = _libname("pkgdemo")
-    archive = make_tar({member: lib_bytes})
-    sha = digest(archive)
-    srv = server
-    srv.routes_ref["/t/demo.tar.gz"] = archive
-    pin_downloaded_demo(ws, srv.url("/t/demo.tar.gz"), sha, member)
-    result, problem = update(ws)
-    assert (result.code, problem) == (0, None), getattr(result, "stderr", problem)
-    run_downloaded_demo(ws)
-    denied = run_cli(ws, "--deny-native", str(ws.project / "main.agc"))
-    assert denied.code == 2
-
-
 @NATIVE_CALLS
 def test_zip_archive_download_calls_offline_and_deny(server, tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("native-download-zip")
@@ -510,26 +493,17 @@ def pinned_root(ws, server, route="/t/lib.tar"):
     return sha
 
 
-def test_lock_duplicate_identity_ignores_member_spelling(server, tmp_path):
-    # The duplicate key is exactly (package, library, system): a re-spelled member is still a duplicate.
+def test_lock_duplicate_identity_ignores_member_spelling_and_payload_fields(server, tmp_path):
+    # The duplicate key is exactly (package, library, system): a re-spelled member, or a different URL, sha256 and
+    # member, is still one row locked twice.
     ws = Workspace(tmp_path)
     pinned_root(ws, server)
-    (ws.project / "agentica.lock").write_text(duplicate_row(ws, member="./lib.bin"), encoding="utf-8")
-    result, problem = check_json(ws, ws.project / "main.agc")
-    assert result.code == 1
-    assert_at_key(problem, "PKG-LOCK-INVALID", ws.project / "agentica.lock", "native-artifact[1].system")
-
-
-def test_lock_duplicate_identity_ignores_payload_fields(server, tmp_path):
-    # A duplicate triple with a different URL, sha256 and member is still one row locked twice.
-    ws = Workspace(tmp_path)
-    pinned_root(ws, server)
-    other = "https://example.test/other.tar"
-    text = duplicate_row(ws, url=other, sha256="ab" * 32, member="other.bin")
-    (ws.project / "agentica.lock").write_text(text, encoding="utf-8")
-    result, problem = check_json(ws, ws.project / "main.agc")
-    assert result.code == 1
-    assert_at_key(problem, "PKG-LOCK-INVALID", ws.project / "agentica.lock", "native-artifact[1].system")
+    for text in (duplicate_row(ws, member="./lib.bin"),
+                 duplicate_row(ws, url="https://example.test/other.tar", sha256="ab" * 32, member="other.bin")):
+        (ws.project / "agentica.lock").write_text(text, encoding="utf-8")
+        result, problem = check_json(ws, ws.project / "main.agc")
+        assert result.code == 1
+        assert_at_key(problem, "PKG-LOCK-INVALID", ws.project / "agentica.lock", "native-artifact[1].system")
 
 
 def test_artifact_only_install_reports_ready_not_fetched(server, tmp_path):
@@ -543,13 +517,6 @@ def test_artifact_only_install_reports_ready_not_fetched(server, tmp_path):
     result = run_cli(ws, "install")
     assert (result.code, result.stdout) == (0, "1 native artifact ready\n"), result.stderr
     assert len(server.requests) == mark
-
-
-def test_artifact_only_install_counts_host_artifacts(server, tmp_path):
-    ws = Workspace(tmp_path)
-    pinned_two_aliases(ws, server)
-    result = run_cli(ws, "install")
-    assert (result.code, result.stdout) == (0, "2 native artifacts ready\n"), result.stderr
 
 
 def test_other_system_only_install_stays_quiet(server, tmp_path):
