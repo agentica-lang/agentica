@@ -549,7 +549,8 @@ left expression's span. A chain over several lines puts each `|>` at the start
 of its line (a line that starts with `|>` continues the line before it, as
 `.name` does, section 4) or goes in parentheses, one step per line. `agentica
 fmt` writes the first form, with no parentheses, when the chain is the whole
-value of a statement.
+value of a statement; after a compound assignment (`+=`) and as a `case` arm
+that is only that expression it keeps the parentheses when it does not fit.
 
 `a..b` and `a...b` have the lowest precedence and do not chain: `1..2..3` is
 `PARSE-UNEXPECTED-TOKEN` at the second operator, and `0...n + 1` is `0...(n +

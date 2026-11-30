@@ -10,14 +10,10 @@ def leading(n: Int, text: String) -> Result[Int]
     |> double()
     |> double()
 
-  b = n
+  b = (n
     |> double()
-    |> double()
-
-  c = n
-    |> double()
-    |> double()
-
+    |> double())
+  c = n |> double() |> double()
   d = n |> double()
   e = text
     |> parse()
@@ -50,4 +46,19 @@ def not_a_statement_value(n: Int) -> Bool
   total = n |> double() |> double() == 4
   return true if n |> double() |> double() == 3
   total
+end
+
+# A compound assignment and a case arm keep the parenthesized form when the pipe does not fit; the body of an arm with
+# statements is a body, so its pipe is the whole value of a statement.
+def compound_and_arms(first_argument_value: Int, ok: Bool) -> Int
+  total = 0
+  total += first_argument_value |> double_the_value_of_the_first(first_argument_value) |> double_the_second_stage_value(first_argument_value)
+  case ok
+    true -> first_argument_value |> double_the_value_of_the_first(first_argument_value) |> double_the_second_stage_value(first_argument_value)
+    _ ->
+      y = first_argument_value
+        |> double()
+        |> double()
+      y
+  end
 end
