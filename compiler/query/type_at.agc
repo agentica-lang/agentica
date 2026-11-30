@@ -17,6 +17,7 @@ import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Lexer from "../syntax/lexer"
 import Source from "../syntax/source"
+import Token from "../syntax/token"
 import T from "../syntax/types"
 import At from "at"
 import Definitions from "definitions"
@@ -106,6 +107,11 @@ def answer_at(
         none -> module = module
       end
 
+      case imported_answer(linked, offset)
+        some(found) -> return Diag.Outcome.Done(found)
+        none -> module = module
+      end
+
       # A type is before the expressions: the parameters of a block are inside the block, which holds the position.
       if type_token?(module.text, token, offset)
         found = type_answer(linked, checked, offset)
@@ -131,6 +137,98 @@ def kind_at(text: String, offset: Int) -> String
 
       ""
   end
+end
+
+# The answer on a name that an import gives the root file: an alias in its import line or written before a dot
+# (`Store` of `Store.size()`) is the imported file, and a name of an import list in its line is what it selects.
+def imported_answer(linked: Linker.Linked, offset: Int) -> Optional[Answer]
+  module = linked.modules[0]
+  tokens = name_tokens(module.text, offset)
+  return none if tokens.size == 0
+
+  at = tokens[0]
+  name = at.lexeme
+  imports = file_imports(linked)
+  for node in imports
+    return imported_name(linked, node, at) if At.holds?(node.span, offset) and node.alias.unwrap_or("") != name
+  end
+
+  in_line = imports.any? do |node: Ast.ImportDecl| At.holds?(node.span, offset) end
+  return none if !in_line and (tokens.size < 2 or tokens[1].kind != "dot")
+
+  target = module.aliases.get(name)
+  return none if target.none?
+
+  written = imports.filter do |node: Ast.ImportDecl| node.alias.unwrap_or("") == name end
+  return none if written.size == 0
+
+  line = "import #{name} from \"#{written[0].path}\""
+  for other in linked.modules
+    if other.key == target.unwrap! and other.block == ""
+      return some(token_answer("module", at, Definitions.of_module(other, name, line)))
+    end
+  end
+
+  none
+end
+
+# The imports of the file that holds the root module, which is the root itself or one of its module blocks.
+def file_imports(linked: Linker.Linked) -> List[Ast.ImportDecl]
+  home = Linker.home_key(linked.modules[0])
+  imports: List[Ast.ImportDecl] = []
+  for module in linked.modules
+    if module.block == "" and Linker.home_key(module) == home
+      for declaration in module.parsed.declarations
+        case declaration
+          Ast.Decl.Import(node) -> imports = imports.push(node)
+          _ -> next
+        end
+      end
+    end
+  end
+
+  imports
+end
+
+# The token of a name that holds `offset` and the token after it, or none when the position is on no name. A name after
+# a dot is a member, never an alias.
+def name_tokens(text: String, offset: Int) -> List[Token.Token]
+  case Lexer.lex(text)
+    Diag.Outcome.Failed(_) -> []
+    Diag.Outcome.Done(tokens) ->
+      for at in 0...tokens.size
+        if At.holds?(tokens[at].span, offset)
+          return [] if tokens[at].kind != "name" and tokens[at].kind != "type-name"
+          return [] if at > 0 and tokens[at - 1].kind == "dot"
+
+          return tokens.drop(at).take(2)
+        end
+      end
+
+      []
+  end
+end
+
+# The name of the import list of `node` that `at` is: its definition is the one of the name in code.
+def imported_name(linked: Linker.Linked, node: Ast.ImportDecl, at: Token.Token) -> Optional[Answer]
+  for entry in node.names
+    if At.holds?(entry.span, at.span.start.offset) or At.holds?(entry.local_span, at.span.start.offset)
+      linked_name = linked.modules[0].named.get(entry.local)
+      return none if linked_name.none?
+
+      case Definitions.of_name(linked.modules, linked_name.unwrap!)
+        some(definition) -> return some(token_answer("name", at, definition))
+        none -> return none
+      end
+    end
+  end
+
+  none
+end
+
+# An answer on the one token `at`, which has no type.
+def token_answer(kind: String, at: Token.Token, definition: Definitions.Definition) -> Answer
+  Answer(kind: kind, span: at.span, text: at.lexeme, type: "", definition: some(definition), builtin: none)
 end
 
 # The name of a type that holds the position, as the sites of query/sites.agc list it. The checker has no part in it,

@@ -21,10 +21,10 @@ import {REEXPORTED_TYPES} from "../syntax/types"
 import Locals from "locals"
 
 ## A declaration found: its `kind` (`function`, `struct`, `enum`, `variant`, `field` or `constant`; `parameter`,
-## `local`, `loop` or `pattern` for a local; `alias` is for the name of a type alias), its name as
-## the file wrote it, and the file (the `file` of its LinkedModule), the whole declaration and its name (for a
-## local, the binding node and the name; see `of_local`). `doc` is the whole `##` text or `none`; `signature` is the
-## one line `agentica doc` gives the declaration (`make(name: String) -> User`), `name: Type` for a field and
+## `local`, `loop` or `pattern` for a local; `alias` is for the name of a type alias; `module` for an imported file),
+## its name as the file wrote it, and the file (the `file` of its LinkedModule), the whole declaration and its name
+## (for a local, the binding node and the name; see `of_local`). `doc` is the whole `##` text or `none`; `signature` is
+## the one line `agentica doc` gives the declaration (`make(name: String) -> User`), `name: Type` for a field and
 ## `Circle(Float)` for a variant. `exported` is whether the file exports the declaration, or the struct or enum a field
 ## or variant belongs to; a local is not.
 struct Definition
@@ -86,6 +86,21 @@ def of_variant(modules: List[Linker.LinkedModule], owner: String, name: String) 
   return variant(found, name) if found.some?
 
   reexported_member(modules, owner, name)
+end
+
+## The file `module` that the root file imports under `alias` with the import `line`: the definition of the alias is
+## the start of the file, its signature the import line and its doc the `##` text that starts the file.
+def of_module(module: Linker.LinkedModule, alias: String, line: String) -> Definition
+  first = Source.Position(offset: 0, line: 1, column: 1)
+  start = Source.Span(start: first, stop: first)
+  made(
+    "module",
+    alias,
+    module,
+    start,
+    start,
+    Described(doc: Model.cleaned(module.parsed.module_doc), signature: line, exported: true),
+  )
 end
 
 ## The definition of a local: the binding site, with `kind` `parameter`, `local`, `loop` or `pattern` (see

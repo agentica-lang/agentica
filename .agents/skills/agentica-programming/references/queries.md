@@ -86,8 +86,15 @@ that expression; `return`, `end` and `case` are on no expression.
 JSON: `{version, command, position, kind, text, type, span, definition, help}`.
 
 - `kind`: `builtin`, `name` (a variable, constant, callee, field or method
-  name), `type` or `expression`; an open set. `span` is always the whole
-  expression.
+  name), `type`, `module` or `expression`; an open set. `span` is the whole
+  expression, except on a module alias or a name of an import list, where it
+  is the name.
+- On a module alias (`Models` of `Models.make()`, or in its `import` line):
+  `kind` `module`, `type` null, and the imported file at 1:1 as `definition`
+  (`kind` `module`, the import line as `signature`, the `##` text that starts
+  the file as `doc`). A `std/` file is named by its virtual path
+  (`std/queue.agc`). A name of an import list answers the declaration it
+  selects.
 - `definition`: null, or `{file, range, kind, name, name_span, signature, doc}`
   with `kind` `function`, `struct`, `enum`, `alias`, `resource`, `variant`,
   `field` or `constant`. A local answers with `kind` `parameter`, `local`,

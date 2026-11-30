@@ -193,14 +193,14 @@ def test_a_position_on_no_expression_is_told_from_a_broken_program_when_the_pars
 def test_a_type_name_is_answered_from_the_link_in_a_function_that_did_not_check(program):
     # The annotation of `broken` and the one of `good` are both answered, the same way, and a program that checks
     # answers the same name with the same bytes apart from the marker.
-    for needle, inside in (("Models.User) -> Int\n  made", 2), ("Models.User) -> Int\n  return user.age", 2)):
+    for needle, inside in (("Models.User) -> Int\n  made", 8), ("Models.User) -> Int\n  return user.age", 8)):
         report = answer("type-at", ("app.agc", where(APP, needle, inside)), "--partial", cwd=program)
         assert (report["partial"], report["kind"], report["text"]) == (True, "type", "Models.User")
         assert (report["definition"]["kind"], report["definition"]["file"]) == ("struct", "models.agc")
     builtin = answer("type-at", ("app.agc", where(APP, "-> Int\n  made", 3)), "--partial", cwd=program)
     assert (builtin["partial"], builtin["kind"], builtin["text"], builtin["definition"]) == (True, "type", "Int", None)
-    whole = answer("type-at", ("fixed.agc", where(FIXED, "Models.User) -> Int\n  made", 2)), cwd=program)
-    marked = answer("type-at", ("app.agc", where(APP, "Models.User) -> Int\n  made", 2)), "--partial", cwd=program)
+    whole = answer("type-at", ("fixed.agc", where(FIXED, "Models.User) -> Int\n  made", 8)), cwd=program)
+    marked = answer("type-at", ("app.agc", where(APP, "Models.User) -> Int\n  made", 8)), "--partial", cwd=program)
     assert (whole["kind"], whole["definition"]) == (marked["kind"], marked["definition"])
 
 

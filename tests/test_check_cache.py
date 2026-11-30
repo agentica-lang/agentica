@@ -175,10 +175,10 @@ def ask(ws, words, **options):
     return run(cli() + [str(word) for word in words], cwd=ws.project, env=environment(ws), **options)
 
 
-def answers(ws, *flags, source=MAIN, needle="Mid.build"):
+def answers(ws, *flags, source=MAIN, needle="Mid.build", inside=5):
     """What the three commands print for main.agc, as (code, stdout, stderr) each; `flags` (`--no-cache`) go before
-    the command. The type is asked on `needle` in `source`, the text of main.agc."""
-    position = "main.agc:%d:%d" % where(source, needle, 5)
+    the command. The type is asked `inside` characters into `needle` in `source`, the text of main.agc."""
+    position = "main.agc:%d:%d" % where(source, needle, inside)
     results = []
     for words in (["--json", *flags, "check", "main.agc"], ["--json", *flags, "type-at", position],
                   ["--json", *flags, "outline", "main.agc"]):
@@ -530,7 +530,7 @@ end
 def test_a_module_that_re_exports_answers_alike_cold_warm_and_off_and_after_edits(ws):
     (ws.project / "facade.agc").write_text(FACADE, encoding="utf-8")
     (ws.project / "main.agc").write_text(THROUGH_FACADE, encoding="utf-8")
-    asked = {"source": THROUGH_FACADE, "needle": "Facade.make"}
+    asked = {"source": THROUGH_FACADE, "needle": "Facade.make", "inside": 8}
     first = settled(ws, **asked)
     assert first[0] == (0, '{"ok":true}\n', "")
     # The type of the name through the facade is the one of the original declaration.

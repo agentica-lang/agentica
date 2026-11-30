@@ -186,6 +186,17 @@ def test_the_library_answers_inside_a_module_block_with_the_bytes_the_command_li
         assert '"agents.agc"' in got[0], command
 
 
+def test_the_partial_answer_that_go_to_definition_asks_on_a_module_alias_is_the_imported_file(driver, project):
+    # The language server answers textDocument/definition with Analysis.type_at_partial and its first definition.
+    for needle, inside in (("Models.make", 0), ("import Models", 7)):
+        at = position("orders.agc", ORDERS, needle, inside)
+        out, err = library(driver, project, "type-at-partial", *at)
+        assert (out, err) == command_line(project, "type-at", "--partial", ":".join(at))
+        definition = json.loads(out)["definition"]
+        assert (definition["kind"], definition["file"]) == ("module", "models.agc"), needle
+        assert definition["name_span"]["range"]["start"] == {"line": 1, "column": 1}, needle
+
+
 def test_the_library_outline_gives_the_default_of_a_field(driver, project):
     out, err = library(driver, project, "outline", "options.agc")
     fields = json.loads(out)["items"][0]["fields"]

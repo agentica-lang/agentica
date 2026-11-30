@@ -3,7 +3,8 @@
 ## its `kind`, its `name`, the `name_span` of the name, its `signature` and its `doc` (the whole `##` text or null).
 ## `help` is null, or the object of `agentica help NAME --json` for a `builtin` answer, which has no definition. A
 ## span is `{file, range}` with the `file` the command answers with. An answer from a program that does not check
-## adds `partial` (true) and `diagnostics`, and has a `type` of null where only the link knows the name.
+## adds `partial` (true) and `diagnostics`. `type` is null where only the link knows the name, and for an imported
+## module or a name of an import list.
 
 import Model from "../analysis/model"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
@@ -22,20 +23,20 @@ def json(found: Model.TypeAt) -> JSON.Value
     }),
     "kind": JSON.from(found.kind),
     "text": JSON.from(found.text),
-    "type": JSON.from(found.type),
+    "type": typed(found.type),
     "span": DocJson.span_json(file, found.range),
     "definition": definition_json(found.definition),
     "help": found.help,
   }
 
-  return JSON.object(DiagnosticJson.partial(shape.put("type", typed(found.type)), found.diagnostics)) if found.partial
+  return JSON.object(DiagnosticJson.partial(shape, found.diagnostics)) if found.partial
 
   JSON.object(shape)
 end
 
 private
 
-# The type, or null for a name that only the link could answer.
+# The type, or null for a name that has none.
 def typed(type: String) -> JSON.Value
   return JSON.null() if type == ""
 
