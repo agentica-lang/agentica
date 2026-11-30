@@ -1801,6 +1801,13 @@ def primary_help(e: Base.Env, pos: Int) -> Diag.Help
     )
   end
 
+  if token.kind == "pipe-forward" and pos > 0 and e.tokens[pos - 1].kind == "NL"
+    return Base.hint(
+      "a line that starts with |> continues the expression on the line above, which must end in a value; " +
+      "a blank line ends it",
+    )
+  end
+
   if pos > 0 and e.tokens[pos - 1].kind == "divide" and regex_after_name?(e, pos - 2)
     return Base.hint("a / after a name is division; a call needs parentheses to take a regex, as in puts(/x/)")
   end

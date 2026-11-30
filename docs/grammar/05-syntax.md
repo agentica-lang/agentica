@@ -545,8 +545,9 @@ f()` is `f(a + 1)`, `x |> f() == y` is `f(x) == y`, and `x |> f() |> g()` is
 `g(f(x))`. `try` and unary operators bind tighter: `try x |> f()` is `f(try x)`.
 The call keeps its normal order of evaluation (the left value first, then the
 other arguments) and its normal diagnostics: the piped argument's span is the
-left expression's span. A chain over several lines goes in parentheses, one step
-per line.
+left expression's span. A chain over several lines puts each `|>` at the start
+of its line (a line that starts with `|>` continues the line before it, as
+`.name` does, section 4) or goes in parentheses, one step per line.
 
 `a..b` and `a...b` have the lowest precedence and do not chain: `1..2..3` is
 `PARSE-UNEXPECTED-TOKEN` at the second operator, and `0...n + 1` is `0...(n +

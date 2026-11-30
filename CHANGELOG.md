@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses (#2043).
+
 ### Changed
 
 - **Breaking:** `HTTP.download(url, path, options, client)` takes the `HTTP.ClientOptions` in the place of an `HTTP.Client`, and makes its own connection, so a download no longer needs `HTTP.client` (#1772).

@@ -349,8 +349,9 @@ end
 
 # `piece` of the text as the stub has it, with the same length and line breaks. The statements of a body become a
 # comment on each line but the first and the last, which are blanks: the last so the `end` after it keeps its place,
-# the first so the look-ahead of the lexer for a line that starts with a dot (dot_follows?) stops there and does not
-# walk the comment lines. A comment costs the lexer a step for the whole line, where blanks cost it a few steps each.
+# the first so the look-ahead of the lexer for a line that starts with a dot or `|>` (continuation_follows?) stops
+# there and does not walk the comment lines. A comment costs the lexer a step for the whole line, where blanks cost it
+# a few steps each.
 # The value of a constant becomes a parenthesized zero over the same characters: `(` first, `)` last, a `0` on the
 # first line that has room for it, blanks around it on that line and the comment lines between. A value that does not
 # have the room for that is left as it is.

@@ -1,0 +1,15 @@
+program #14 0:1:1-103:9:1
+  declaration: export-decl #13 0:1:1-103:9:1
+    declaration: function-decl #12 0:1:1-103:9:1 name="f"
+      result: type-ref #0 11:1:12-15:1:16 name="Void"
+      body: binding #5 18:2:3-74:6:1 name="x"
+        value: call #4 69:5:8-73:5:12 name="g" piped=true
+          arg: call #2 31:3:8-34:3:11 name="f" piped=true
+            arg: name-ref #1 22:2:7-23:2:8 name="a"
+          arg: literal #3 71:5:10-72:5:11 value=int:1
+      body: binding #8 76:6:3-89:7:1 name="y"
+        value: call #7 85:6:12-88:6:15 name="f" piped=true
+          arg: name-ref #6 80:6:7-81:6:8 name="a"
+      body: expr-stmt #11 91:7:3-99:8:1
+        value: call #10 91:7:3-98:7:10 name="puts" piped=false
+          arg: name-ref #9 96:7:8-97:7:9 name="y"

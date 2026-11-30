@@ -754,17 +754,18 @@ class TestSpecParser:
                                  + main_of("")),
         ])
 
-    def test_pipe_takes_a_trailing_block_and_a_multi_line_chain_in_parentheses(self):
+    def test_pipe_takes_a_trailing_block_and_a_multi_line_chain(self):
         program = (
             "def each_pair(xs: List[Int], body: Fn[Int, Int, Void]) -> Void\n"
             "  for x in xs do\n    body.call(x, x)\n  end\nend\n\n"
             "def f(n: Int) -> Int\n  return n + 1\nend\n\n"
             "def g(n: Int) -> Int\n  return n * 3\nend\n\n"
             + main_of("  xs = [1, 2]\n  xs |> each_pair() do |a, b| puts(a + b) end\n"
-                      "  x = 1\n  y = (x\n    |> f()\n    |> g())\n  puts(y)\n"))
-        self.check_output([Output(program, ["2", "4", "6"])])
+                      "  x = 1\n  y = (x\n    |> f()\n    |> g())\n  puts(y)\n"
+                      "  z = x\n    |> f()\n    |> g()\n  puts(z)\n"))
+        self.check_output([Output(program, ["2", "4", "6", "6"])])
         self.check_rejected([
-            Reject(in_function("x = a\n    |> f()"), "PARSE-UNEXPECTED-TOKEN"),
+            Reject(in_function("x = a\n\n    |> f()"), "PARSE-UNEXPECTED-TOKEN"),
         ])
 
     def test_the_right_side_of_pipe_must_be_a_call_with_parentheses(self):
