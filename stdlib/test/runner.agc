@@ -838,7 +838,7 @@ def run_child(
   end
   p = spawned.unwrap!
   _ = Process.close_stdin(p, 5000)
-  deadline = started + 30000
+  deadline = started + config.test_timeout_ms
   driven = drive(p, config, base, item, found, patterns, deadline, seen)
   run = driven.run
   if run.failed_at == count
@@ -864,7 +864,7 @@ def run_worker(
   seen: Seen,
 ) -> Turn
   count = item.steps.size
-  deadline = started + 30000
+  deadline = started + config.test_timeout_ms
   worker = slot.worker
   if worker.none?
     spawned = Process.spawn_channel(config.vm, vm_args(config, 0, "worker", ""))

@@ -9,7 +9,7 @@ asserted (AGENTS.md). The programs are also in the frozen corpus (tests/fixtures
 Agentica checker is compared with, except the `_` discard programs and the CHECK-UNUSED-VARIABLE ones at the end.
 """
 from tests.agentica_test import cli, run
-from tests.spec_support import check_diagnostic as problem, covered
+from tests.spec_support import check_many, covered
 
 
 def main_with(body):
@@ -43,23 +43,26 @@ METHOD_PIPE_HELPERS = ("def f(n: Int) -> Int\n  return n\nend\n\n"
                        "def g(n: Int) -> Result[Int]\n  return ok(n)\nend\n\n")
 
 
-def assert_clean(text, tmp_path):
-    assert problem(text, tmp_path) is None, text
-
-
-def assert_code(text, code, tmp_path):
-    found = problem(text, tmp_path)
-    assert found is not None, f"{code} expected for:\n{text}"
-    assert found["code"] == code, text
-    return found
-
-
-def expect(text, code, start, tmp_path, covers=None):
-    """Assert a diagnostic code, start position, and optional covered source text."""
-    found = assert_code(text, code, tmp_path)
-    assert position(found["range"]["start"]) == start, text
-    if covers is not None:
-        assert covered(text, found["range"]) == covers, text
+def verify(cases, tmp_path):
+    """Check the programs of CASES with one `--json check` and assert each case: (text, None) is a clean program, and
+    (text, code, start, covers) a diagnostic with that code, start position and covered text (start and covers may be
+    None). Returns the diagnostics in the order of the cases."""
+    check = check_many([case[0] for case in cases], tmp_path)
+    found = []
+    wrong = []
+    for text, code, *rest in cases:
+        start, covers = (rest + [None, None])[:2]
+        diagnostic = check(text)
+        found.append(diagnostic)
+        got = None if diagnostic is None else diagnostic["code"]
+        if got != code:
+            wrong.append((text, code, got))
+        elif code is not None:
+            if start is not None and position(diagnostic["range"]["start"]) != start:
+                wrong.append((text, start, position(diagnostic["range"]["start"])))
+            if covers is not None and covered(text, diagnostic["range"]) != covers:
+                wrong.append((text, covers, covered(text, diagnostic["range"])))
+    assert wrong == [], wrong
     return found
 
 
@@ -69,22 +72,22 @@ def test_diagnostics_point_at_the_offending_source(tmp_path):
         (main_with("  x = missing"), "CHECK-UNKNOWN-NAME", (2, 7), "missing"),
         (main_with('  x = 1 + "a"'), "CHECK-TYPE-MISMATCH", (2, 9), "+"),
     ]
-    for text, code, start, covers in cases:
-        expect(text, code, start, tmp_path, covers)
+    verify(cases, tmp_path)
 
 
 def test_a_field_named_with_cannot_hold_a_function(tmp_path):
-    expect("struct Hooks\n  with: Fn[Int, Int]\nend\n\ndef main() -> Void\nend\n\n",
-           "CHECK-REDEFINED-NAME", (2, 3), tmp_path, "with: Fn[Int, Int]\n")
-    assert_clean("struct Hooks\n  with: Int\n  run: Fn[Int, Int]\nend\n\ndef main() -> Void\nend\n\n", tmp_path)
+    verify([("struct Hooks\n  with: Fn[Int, Int]\nend\n\ndef main() -> Void\nend\n\n",
+             "CHECK-REDEFINED-NAME", (2, 3), "with: Fn[Int, Int]\n"),
+            ("struct Hooks\n  with: Int\n  run: Fn[Int, Int]\nend\n\ndef main() -> Void\nend\n\n", None)], tmp_path)
 
 
 def test_error_is_a_reserved_type_name(tmp_path):
     # The builtin Error record (#671) owns the name, so the VM never takes a program's own struct for it.
     main = "def main() -> Void\nend\n"
-    expect("struct Error\n  message: String\nend\n\n" + main, "CHECK-REDEFINED-NAME", (1, 1), tmp_path,
-           "struct Error\n  message: String\nend\n")
-    expect("enum Error\n  Bad\nend\n\n" + main, "CHECK-REDEFINED-NAME", (1, 1), tmp_path, "enum Error\n  Bad\nend\n")
+    verify([("struct Error\n  message: String\nend\n\n" + main, "CHECK-REDEFINED-NAME", (1, 1),
+             "struct Error\n  message: String\nend\n"),
+            ("enum Error\n  Bad\nend\n\n" + main, "CHECK-REDEFINED-NAME", (1, 1), "enum Error\n  Bad\nend\n")],
+           tmp_path)
 
 
 FN_FIELD = ("struct Hooks\n  run: Fn[Int, Int]\n  note: Fn[String, Void]\n  to_s: Fn[Int]\n  size: Int\nend\n\n"
@@ -100,17 +103,18 @@ def fn_field_main(body):
 
 
 def test_an_fn_field_is_called_like_a_method(tmp_path):
-    assert_clean(fn_field_main("  puts(h.run(h.run(1)))\n  h.note(\"x\")\n  puts(h.to_s())\n  puts(h.run.call(2))"),
-                 tmp_path)
-    assert_clean(FN_FIELD + main_with("  s = Store(get: &name_of)\n  puts(s.get(\"a\").upcase)"), tmp_path)
-    expect(fn_field_main("  puts(h.run(1, 2))"), "CHECK-ARITY", (30, 8), tmp_path, "h.run(1, 2)")
-    expect(fn_field_main('  puts(h.run("a"))'), "CHECK-TYPE-MISMATCH", (30, 14), tmp_path, '"a"')
-    expect(fn_field_main('  text: String = h.run(1)'), "CHECK-TYPE-MISMATCH", (30, 18), tmp_path, "h.run(1)")
+    verify([
+        (fn_field_main("  puts(h.run(h.run(1)))\n  h.note(\"x\")\n  puts(h.to_s())\n  puts(h.run.call(2))"), None),
+        (FN_FIELD + main_with("  s = Store(get: &name_of)\n  puts(s.get(\"a\").upcase)"), None),
+        (fn_field_main("  puts(h.run(1, 2))"), "CHECK-ARITY", (30, 8), "h.run(1, 2)"),
+        (fn_field_main('  puts(h.run("a"))'), "CHECK-TYPE-MISMATCH", (30, 14), '"a"'),
+        (fn_field_main('  text: String = h.run(1)'), "CHECK-TYPE-MISMATCH", (30, 18), "h.run(1)"),
+    ], tmp_path)
 
 
 def test_only_an_fn_field_can_be_called_like_a_method(tmp_path):
-    expect(fn_field_main("  puts(h.size(1))"), "CHECK-UNKNOWN-METHOD", (30, 8), tmp_path, "h.size(1)")
-    expect(fn_field_main("  puts(h.missing(1))"), "CHECK-UNKNOWN-METHOD", (30, 8), tmp_path, "h.missing(1)")
+    verify([(fn_field_main("  puts(h.size(1))"), "CHECK-UNKNOWN-METHOD", (30, 8), "h.size(1)"),
+            (fn_field_main("  puts(h.missing(1))"), "CHECK-UNKNOWN-METHOD", (30, 8), "h.missing(1)")], tmp_path)
 
 
 def test_pipe_calls_user_functions_and_builtins(tmp_path):
@@ -118,18 +122,15 @@ def test_pipe_calls_user_functions_and_builtins(tmp_path):
         "  n: Int = 1 |> add(2) |> add(3)\n  puts(n)",
         '  r: Result[Int] = " 4 ".strip |> parse()\n  puts(r.unwrap!)',
     )
-    for body in bodies:
-        assert_clean(PIPE_HELPERS + main_with(body), tmp_path)
-    expect(PIPE_HELPERS + main_with('  n = "a" |> add(1)'),
-           "CHECK-TYPE-MISMATCH", (15, 7), tmp_path, '"a"')
-    for body, code in (("  n = 1 |> add()\n  puts(n)", "CHECK-ARITY"),
-                       ("  n = 1 |> missing()", "CHECK-UNKNOWN-NAME")):
-        assert_code(PIPE_HELPERS + main_with(body), code, tmp_path)
+    verify([(PIPE_HELPERS + main_with(body), None) for body in bodies]
+           + [(PIPE_HELPERS + main_with('  n = "a" |> add(1)'), "CHECK-TYPE-MISMATCH", (15, 7), '"a"')]
+           + [(PIPE_HELPERS + main_with(body), code) for body, code in (
+               ("  n = 1 |> add()\n  puts(n)", "CHECK-ARITY"), ("  n = 1 |> missing()", "CHECK-UNKNOWN-NAME"))],
+           tmp_path)
 
 
 def test_pipe_into_a_builtin_with_a_method_form_is_pipe_method(tmp_path):
-    expect(main_with('  s = " a "\n  t = s |> String.strip()\n  puts(t)'),
-           "CHECK-PIPE-METHOD", (3, 12), tmp_path, "String.strip()")
+    strip = main_with('  s = " a "\n  t = s |> String.strip()\n  puts(t)')
     tried = (METHOD_PIPE_HELPERS + "def h() -> Result[String]\n  z = 1 |> try g() |> Int.to_s()\n"
              "  return ok(z)\nend\n\n")
     cases = [
@@ -140,42 +141,42 @@ def test_pipe_into_a_builtin_with_a_method_form_is_pipe_method(tmp_path):
         METHOD_PIPE_HELPERS + main_with("  xs = [1, 2]\n  ys = xs |> List.map() do |v: Int| v |> f() end"),
         main_with("  xs = [1, 2]\n  ys = (xs |> List.map()) do |v: Int| v end"),
     ]
-    for text in cases:
-        assert_code(text, "CHECK-PIPE-METHOD", tmp_path)
+    verify([(strip, "CHECK-PIPE-METHOD", (3, 12), "String.strip()")]
+           + [(text, "CHECK-PIPE-METHOD") for text in cases], tmp_path)
 
 
 def test_an_old_name_of_a_builtin_is_an_unknown_method_or_name(tmp_path):
     # The Ruby name is the only name (#574): the old one is an error with a help (it names the Ruby form).
-    for body, code, start, covers in (
-            ('  puts(" a ".trim)', "CHECK-UNKNOWN-METHOD", (2, 8), '" a ".trim'),
-            ('  puts("12".to_int!)', "CHECK-UNKNOWN-METHOD", (2, 8), '"12".to_int!'),
-            ('  puts("ab".starts_with?("a"))', "CHECK-UNKNOWN-METHOD", (2, 8), '"ab".starts_with?("a")'),
-            ("  puts(2.5.to_int!)", "CHECK-UNKNOWN-METHOD", (2, 8), "2.5.to_int!"),
-            ('  puts(String.trim(" a "))', "CHECK-UNKNOWN-NAME", (2, 8), 'String.trim(" a ")'),
-            ("  puts(String.from_int(1))", "CHECK-UNKNOWN-NAME", (2, 8), "String.from_int(1)"),
-            ("  puts(Float.from_int(1))", "CHECK-UNKNOWN-NAME", (2, 8), "Float.from_int(1)"),
-            ("  f = &String.to_int", "CHECK-UNKNOWN-NAME", (2, 7), "&String.to_int")):
-        found = expect(main_with(body), code, start, tmp_path, covers)
-        assert found.get("help"), body
+    cases = [
+        ('  puts(" a ".trim)', "CHECK-UNKNOWN-METHOD", (2, 8), '" a ".trim'),
+        ('  puts("12".to_int!)', "CHECK-UNKNOWN-METHOD", (2, 8), '"12".to_int!'),
+        ('  puts("ab".starts_with?("a"))', "CHECK-UNKNOWN-METHOD", (2, 8), '"ab".starts_with?("a")'),
+        ("  puts(2.5.to_int!)", "CHECK-UNKNOWN-METHOD", (2, 8), "2.5.to_int!"),
+        ('  puts(String.trim(" a "))', "CHECK-UNKNOWN-NAME", (2, 8), 'String.trim(" a ")'),
+        ("  puts(String.from_int(1))", "CHECK-UNKNOWN-NAME", (2, 8), "String.from_int(1)"),
+        ("  puts(Float.from_int(1))", "CHECK-UNKNOWN-NAME", (2, 8), "Float.from_int(1)"),
+        ("  f = &String.to_int", "CHECK-UNKNOWN-NAME", (2, 7), "&String.to_int"),
+    ]
+    found = verify([(main_with(body), *rest) for body, *rest in cases], tmp_path)
+    for (body, *_), diagnostic in zip(cases, found):
+        assert diagnostic.get("help"), body
 
 
 def test_length_and_size_are_both_methods_of_string_list_map_set_and_range(tmp_path):
     body = ('  m: Map[String, Int] = {}\n  xs: List[Int] = [1]\n  s = Set.new([1])\n'
             '  puts("ab".length + "ab".size + xs.length + xs.size + m.length + m.size + s.length + s.size)\n'
             '  puts((1..3).length + (1..3).size)')
-    assert_clean(main_with(body), tmp_path)
-    assert_code(main_with("  puts(1.length)"), "CHECK-UNKNOWN-METHOD", tmp_path)
+    verify([(main_with(body), None), (main_with("  puts(1.length)"), "CHECK-UNKNOWN-METHOD")], tmp_path)
 
 
 def test_expressions_and_statements_nest_at_most_1000_levels(tmp_path):
-    for count in (997, 998):
-        assert_clean(main_with("  x = 1\n  y = x" + links(count) + "\n  puts(y)"), tmp_path)
     deep = main_with("  x = 1\n  y = " + nested_chains(3, 500) + "\n  puts(y)")
-    found = expect(deep, "CHECK-TOO-DEEP", (3, 12), tmp_path)
-    assert covered(deep, found["range"]).startswith("x "), deep
     nested_ifs = ("".join("  if x == 1\n" for _ in range(300)) + "  y = " + nested_chains(2, 500) + "\n"
                   + "".join("  end\n" for _ in range(300)))
-    expect(main_with("  x = 1\n" + nested_ifs), "CHECK-TOO-DEEP", (303, 12), tmp_path)
+    found = verify([(main_with("  x = 1\n  y = x" + links(count) + "\n  puts(y)"), None) for count in (997, 998)]
+                   + [(deep, "CHECK-TOO-DEEP", (3, 12)),
+                      (main_with("  x = 1\n" + nested_ifs), "CHECK-TOO-DEEP", (303, 12))], tmp_path)
+    assert covered(deep, found[2]["range"]).startswith("x "), deep
 
 
 DISCARD_HELPERS = "def f(x: Int) -> Int\n  return x\nend\n\n"
@@ -192,8 +193,7 @@ def test_reading_a_discard_is_an_unknown_name(tmp_path):
         ("  _ = 1\n  _ += 1", "CHECK-UNKNOWN-NAME", (7, 3), "_"),
         ('  _ = puts("x")', "CHECK-VOID-VALUE", (6, 7), 'puts("x")'),
     ]
-    for body, code, start, covers in cases:
-        expect(discard_program(body), code, start, tmp_path, covers)
+    verify([(discard_program(body), *rest) for body, *rest in cases], tmp_path)
 
 
 def test_a_discard_checks_and_runs_wherever_a_name_is_bound(tmp_path):
@@ -210,8 +210,8 @@ def test_a_discard_checks_and_runs_wherever_a_name_is_bound(tmp_path):
         (discard_program("  _ = f(1)\n  [1].each do |x|\n    _ = f(x)\n  end\n  puts(\"done\")"), ["done"]),
         (discard_program("  puts(g(1, 2))", g), ["7"]),
     ]
+    verify([(text, None) for text, _ in programs], tmp_path / "checked")
     for text, lines in programs:
-        assert_clean(text, tmp_path)
         path = tmp_path / "run.agc"
         path.write_text(text, encoding="utf-8")
         result = run(cli() + [str(path)])
@@ -283,7 +283,7 @@ LIST = "  xs: List[Int] = []\n"
 def test_a_name_that_flows_into_a_call_for_its_new_value_is_read(tmp_path):
     # The value of the name goes into a call that can fail or has effects, so the call needs it (#1793): the operand
     # of a try, the receiver of unwrap!, the arguments of a call of the program or of an invoke.
-    for head, body in [
+    verify([(update_program(head, body), None) for head, body in [
         (COUNT, "    count = try step(count)\n"),
         (COUNT, "    count = step(count).unwrap!\n"),
         (COUNT, "    count = double(count)\n"),
@@ -294,14 +294,13 @@ def test_a_name_that_flows_into_a_call_for_its_new_value_is_read(tmp_path):
         (PATH, "    path = try File.read_text(path, 1000)\n"),
         (PATH, "    path = File.read_text(path, 1000).unwrap!\n"),
         (COUNT + "  f = &double\n", "    count = f.call(count)\n"),
-    ]:
-        assert_clean(update_program(head, body), tmp_path)
+    ]], tmp_path)
 
 
 def test_a_name_that_only_feeds_a_new_value_is_still_unused(tmp_path):
     # A call beside the read of the name, a builtin by name, or a call of the standard library does not need it.
     queue = 'import Queue from "std/queue"\n\n'
-    for head, body, imports in [
+    cases = [
         (TOTAL, "    total += price(v)\n", ""),
         (TOTAL, "    total = total + price(v)\n", ""),
         (LIST, "    xs = xs.push(wrap(v))\n", ""),
@@ -310,8 +309,9 @@ def test_a_name_that_only_feeds_a_new_value_is_still_unused(tmp_path):
         (TOTAL, "    total = total + 1\n", ""),
         (PATH, '    path = String.replace(path, "a", "b")\n', ""),
         ("  q = Queue.new()\n", '    q = Queue.push(q, "a")\n', queue),
-    ]:
-        text = update_program(head, body, imports)
-        found = assert_code(text, "CHECK-UNUSED-VARIABLE", tmp_path)
+    ]
+    texts = [update_program(head, body, imports) for head, body, imports in cases]
+    found = verify([(text, "CHECK-UNUSED-VARIABLE") for text in texts], tmp_path)
+    for (head, body, _), text, diagnostic in zip(cases, texts, found):
         first = text.splitlines().index(head.splitlines()[-1]) + 1
-        assert position(found["range"]["start"]) == (first, 3), body
+        assert position(diagnostic["range"]["start"]) == (first, 3), body

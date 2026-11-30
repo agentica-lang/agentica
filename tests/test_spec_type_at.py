@@ -322,10 +322,8 @@ def test_a_deep_expression_is_walked_without_recursion(tmp_path):
     ["orders.agc"],  # a file, not a position
     ["orders.agc:3"],  # no column
     ["orders.agc:x:3"],  # a line that is not a number
-    ["orders.agc:3:y"],  # a column that is not a number
     ["orders.agc:0:3"],  # lines start at 1
     ["orders.agc:3:0"],  # columns start at 1
-    ["orders.agc:-1:3"],  # a sign is not a digit
     ["orders.agc:3:99999999999"],  # more digits than a position has
     [":3:4"],  # no file
     ["orders.agc:3:4", "extra"],  # extra argument

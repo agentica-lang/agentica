@@ -1,5 +1,5 @@
 """std/actor and std/supervisor: tests/std/actor_test.agc and supervisor_test.agc, whose tests also run in the std
-suite, here on one and on four schedulers.
+suite (on four schedulers, tests/test_unit_test.py), here on one scheduler.
 
 actor_test covers cast, call, a timed-out call, stop, a handler that ends the actor, a crash, a stop that times out, a
 monitor notice, an init that monitors into its own inbox (Actor.inbox), a task the actor spawns that has no inbox, an
@@ -22,11 +22,10 @@ from tests.agentica_test import TESTS, cli, run, vm_environment
 FILES = [("actor_test.agc", 25), ("supervisor_test.agc", 12)]
 
 
-@pytest.mark.parametrize("schedulers", [1, 4])
 @pytest.mark.parametrize("name,count", FILES)
-def test_the_actor_and_supervisor_tests_pass(name, count, schedulers):
+def test_the_actor_and_supervisor_tests_pass_on_one_scheduler(name, count):
     command = cli() + ["test", "--json", str(TESTS / "std" / name)]
-    result = run(command, env=vm_environment({"AGENTICA_SCHEDULERS": schedulers}))
+    result = run(command, env=vm_environment({"AGENTICA_SCHEDULERS": 1}))
     assert result.stderr == ""
     report = json.loads(result.stdout)
     failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]

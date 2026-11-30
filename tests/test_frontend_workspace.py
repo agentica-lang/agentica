@@ -14,7 +14,7 @@ the disk after it: tests/test_style_core_purity.py is the static half, and cover
 """
 import pytest
 
-from tests.agentica_test import FIXTURES, ROOT, WINDOWS, cli, run
+from tests.agentica_test import FIXTURES, ROOT, WINDOWS, cli, compile_agc, run
 from tests.package_support import COMMIT, package_hash
 
 END_TO_END = FIXTURES / "frontend" / "workspace" / "end-to-end.agc"
@@ -43,9 +43,15 @@ def write_decoys(root):
     (root / "project/src/missing.agc").write_text("def n() -> Int = 1\n", encoding="utf-8")
 
 
+@pytest.fixture(scope="module")
+def end_to_end(tmp_path_factory):
+    """The fixture compiled once: it holds the whole pure core, which takes a while to compile."""
+    return compile_agc(str(END_TO_END), str(tmp_path_factory.mktemp("end-to-end") / "end-to-end.agcb"))
+
+
 # Both variants run on a Linux host with forward slashes only; no backslash path is tried.
 @pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
-def test_the_whole_pure_core_compiles_a_program_over_an_in_memory_workspace(tmp_path, windows):
+def test_the_whole_pure_core_compiles_a_program_over_an_in_memory_workspace(end_to_end, tmp_path, windows):
     # The windows base is the drive path C:/mem. On a Linux host that is a relative path, so the decoys go to ./C:/mem
     # under the folder that the fixture runs in (the cwd). On a Windows host it is a real drive: no decoy there.
     decoys = tmp_path / "mem"
@@ -62,7 +68,7 @@ def test_the_whole_pure_core_compiles_a_program_over_an_in_memory_workspace(tmp_
     out = tmp_path / "out.agcb"
 
     arguments = [base, version, COMMIT, GIT, GREET, package_hash(package), str(out)]
-    result = run(cli() + [str(END_TO_END)] + arguments + (["windows"] if windows else []), cwd=tmp_path)
+    result = run(cli() + ["run", "--", str(end_to_end)] + arguments + (["windows"] if windows else []), cwd=tmp_path)
     assert result.code == 0, result.stderr
     # "ok" is the end of the pipeline; a stage that failed prints its code and the file instead. The import that only
     # the disk has fails at the file that imports it.

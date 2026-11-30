@@ -1,9 +1,9 @@
 """`agentica test` on *_test.agc files.
 
 Each case runs the CLI as a child on the fixtures of tests/fixtures/unit/ and compares the JSON report, or the text
-and --ai formats. The report of a hung test needs the test deadline, which the CLI does not set (30 s), so that case is
-slow.
+and --ai formats. The report of a hung test waits for a short --test-timeout-ms.
 """
+import sys
 import time
 from pathlib import Path
 
@@ -156,17 +156,30 @@ class UnitTest(TestCase):
         self.assertEqual(stops[1]["output"], "going away")
         self.assertEqual(report["not_executed"], 1)
 
-    @slow
     def test_a_timeout_ends_the_files_run_and_leaves_no_process_behind(self):
-        # The deadline of a test is 30 s and has no flag, so this waits for it.
         temporary = self.make_temp_dir("agentica-hangs-").resolve()
-        status, report = self.json_test(fixture("hangs_test.agc"), env={"TMPDIR": temporary})
+        status, report = self.json_test("--test-timeout-ms", str(scaled(1000)), fixture("hangs_test.agc"),
+                                        env={"TMPDIR": temporary})
         self.assertEqual(status, 1)
         hung = report_cases(report)
         self.assertEqual([item["status"] for item in hung], ["failed", "not_executed"])
         self.assertEqual(field(hung[0], "code"), "RUNTIME-TEST-TIMEOUT")
         self.assertEqual(hung[0]["output"], "before the hang")
-        self.assertEqual(processes_mentioning(temporary), [])
+        # The process list is read from /proc, so only where there is one (it ran in the Linux slow tier before).
+        if sys.platform.startswith("linux"):
+            self.assertEqual(processes_mentioning(temporary), [])
+
+    def test_the_test_timeout_option_sets_the_limit_of_each_test(self):
+        # The test waits 1.5 s: under a limit of 0.5 s it times out, under one of 10 s it passes (the default is 30 s).
+        waits = fixture("waits_test.agc")
+        status, report = self.json_test("--test-timeout-ms", "500", waits)
+        self.assertEqual((status, [(item["status"], field(item, "code")) for item in report_cases(report)]),
+                         (1, [("failed", "RUNTIME-TEST-TIMEOUT")]))
+        status, report = self.json_test(waits, "--test-timeout-ms", str(scaled(10000)))
+        self.assertEqual((status, [item["status"] for item in report_cases(report)]), (0, ["passed"]))
+        for arguments in [["0"], ["x"], ["86400001"], ["1000", "--test-timeout-ms", "2000"], []]:
+            usage_status, report = self.json_test(waits, "--test-timeout-ms", *arguments)
+            self.assertEqual((usage_status, file_codes(report)), (2, [("", "RUNTIME-BDD-USAGE")]), arguments)
 
     def test_only_keeps_matching_tests_and_a_test_draws_the_same_values_alone_or_with_others(self):
         seed = fixture("seed_test.agc")
@@ -386,7 +399,8 @@ class UnitTest(TestCase):
             self.assertEqual((result.code, result.json()["passed"]), (0, 1))
 
     def test_the_std_unit_tests_pass(self):
-        status, report = self.json_test(STD_TESTS)
+        # On four schedulers whatever the cores of the runner, so the tasks of std/cache and std/actor race.
+        status, report = self.json_test(STD_TESTS, env={"AGENTICA_SCHEDULERS": "4"})
         self.assertEqual(status, 0)
         self.assertEqual((report["passed"], report["failed"]), (102, 0))
 

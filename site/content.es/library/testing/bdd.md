@@ -311,7 +311,7 @@ Registra una limpieza que se ejecuta cuando el escenario termina, tanto si pasó
 - Los hooks **no** se ejecutan cuando termina el proceso del escenario en sí: un paso que falla (un `.unwrap!` sobre un `error`, una división entre cero), un paso o hook que llama a `System.exit`, o el límite de 30 segundos. Un escenario que falla por un fallo deja lo que creó, así que mantén una limpieza de carpetas viejas para ese caso, o haz que los pasos devuelvan `error` y compruébalo con `BDD.assert` en vez de `.unwrap!`.
 - Los hooks se ejecutan antes de detener el programa bajo prueba, y ninguna llamada a `BDD` lo detiene antes. En Windows, puede que un hook no pueda quitar una carpeta que el programa todavía tiene abierta.
 - Un hook se guarda en el contexto que devuelve `BDD.after`. Un paso que registra un hook y luego falla con un contexto anterior (`BDD.assert(ctx, ...)` con el `ctx` de antes) no lo ejecuta: pasa el contexto que devolvió `BDD.after`.
-- Un hook no puede llamar a `BDD.skip`. Un hook que falla después de `BDD.skip` convierte el escenario omitido en uno fallido (`RUNTIME-BDD-AFTER`). Un hook que nunca termina se informa cuando pasa el límite de 30 segundos del escenario.
+- Un hook no puede llamar a `BDD.skip`. Un hook que falla después de `BDD.skip` convierte el escenario omitido en uno fallido (`RUNTIME-BDD-AFTER`). Un hook que nunca termina se informa cuando pasa el límite de 30 segundos del escenario (`agentica test --test-timeout-ms N` lo cambia).
 
 ```agentica {mode="check"}
 import BDD from "std/bdd"

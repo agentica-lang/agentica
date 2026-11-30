@@ -15,11 +15,13 @@ def program_rows(output, runner):
 @host_only(WINDOWS, "benchmarks/run.py times the binary through /usr/bin/time and POSIX paths")
 def test_every_program_prints_its_golden():
     binary()
-    result = run([sys.executable, str(ROOT / "benchmarks" / "run.py"), "--runs", "1", "--no-startup"], timeout=300)
+    # One runner: the other (vm) only compiles the same programs first, which the VM goldens do for theirs.
+    command = [sys.executable, str(ROOT / "benchmarks" / "run.py"), "--runs", "1", "--no-startup", "--runners", "exe"]
+    result = run(command, timeout=300)
     assert result.code == 0, result.stdout + result.stderr
     programs = len(list(PROGRAMS.glob("*.agc")))
     assert programs == len(list(PROGRAMS.glob("*.expected")))
-    for runner in ("exe", "vm"):
+    for runner in ("exe",):
         rows = program_rows(result.stdout, runner)
         assert len(rows) == programs
         for row in rows:

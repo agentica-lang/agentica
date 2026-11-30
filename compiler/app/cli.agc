@@ -113,6 +113,7 @@ VALUE_OPTIONS = [
   "--tags",
   "--jobs",
   "--max-steps",
+  "--test-timeout-ms",
   "--tag",
   "--ref",
   "--version",
@@ -1061,16 +1062,7 @@ def test(session: Session, words: List[String]) -> Int
     return emit(Reply.failed(2, "agentica: test does not take --coverage FILE; use agentica test --coverage\n"))
   end
 
-  driver: List[String] = [
-    "--vm",
-    binary,
-    "--version",
-    session.settings.version,
-    "--style",
-    options.style,
-    "--test-timeout-ms",
-    "30000",
-  ]
+  driver: List[String] = ["--vm", binary, "--version", session.settings.version, "--style", options.style]
 
   if options.seed != ""
     driver = driver.concat(["--seed", options.seed])
