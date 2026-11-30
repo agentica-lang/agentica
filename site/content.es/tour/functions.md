@@ -251,7 +251,7 @@ error("negative")
 111
 ```
 
-- El lado derecho debe ser una llamada con paréntesis. Un encadenamiento de varias líneas empieza cada paso con `|>`, como `total` arriba, o va entre paréntesis, como `load`.
+- El lado derecho debe ser una llamada con paréntesis. Un encadenamiento de varias líneas va entre paréntesis, como `total` arriba, o empieza cada paso con `|>`.
 - Puede empezar con `try`: `x |> try f()` significa `try f(x)`.
 - Un paso puede nombrar un método del valor, que luego se llama sobre él: `xs |> map(->(x) { x * 2 }) |> sum()` es `xs.map(->(x) { x * 2 }).sum`. Una función del programa con el mismo nombre que un método tiene prioridad.
 - Un integrado con forma de método se escribe con el nombre del método, no con su tipo: `s |> strip()` o `s.strip`, no `s |> String.strip()` (`CHECK-PIPE-METHOD`).
