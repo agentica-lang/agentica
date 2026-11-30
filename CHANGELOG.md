@@ -8,28 +8,30 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-11-30
+
 ### Added
 
-- `agentica compile FILE -o OUT` warns `PKG-NATIVE-STORED` for each native library it stores by its path in the package cache, which must travel beside the `.agcb` (#1753).
-- `agentica run -- x.agcb` opens a native library stored by its path from the folder of the `.agcb` first, and warns at the end of the run about a `[native]` library that `Native.load` could not open (#1753).
+- `agentica compile FILE -o OUT` warns `PKG-NATIVE-STORED` for each native library it stores by its cache path, which must travel beside the `.agcb` (#1753).
+- `agentica run -- x.agcb` looks for a stored native library beside the `.agcb` first, and warns about a `[native]` library that `Native.load` could not open (#1753).
 - A package may keep its modules in a `src/` folder: `pkg/NAME/x` is `src/x.agc` of the package when it has a `src/` folder, and imports do not change (#2024).
 - `agentica test --test-timeout-ms N` sets the time of each test and each scenario, 30,000 ms by default (#2057).
-- A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses; `agentica fmt` keeps that form and turns a parenthesized multi-line pipe into it (#2043).
+- A line that starts with `|>` continues the line before it, so a pipe can span lines without parentheses; `agentica fmt` uses that form (#2043).
 
 ### Changed
 
 - **Breaking:** a 0.39 VM rejects a `.agcb` built by 0.40 that loads a `[native]` library (#1753).
-- **Breaking:** `HTTP.download(url, path, options, client)` takes the `HTTP.ClientOptions` in the place of an `HTTP.Client`, and makes its own connection, so a download no longer needs `HTTP.client` (#1772).
+- **Breaking:** `HTTP.download` takes `HTTP.ClientOptions` in the place of an `HTTP.Client` and makes its own connection (#1772).
 
 ### Removed
 
-- **Breaking:** the `std/http` connection pool is removed: `HTTP.client`, `HTTP.close_client`, `HTTP.get`, `HTTP.post`, `HTTP.request` and the `HTTP.Client` type. Use `HTTP.get_response` and `HTTP.post_response` (a connection of their own per call), or the `http-client` package for a pool. `idle_timeout_ms` and `max_connections` of `HTTP.ClientOptions` are no longer used (#1772).
+- **Breaking:** the `std/http` connection pool is removed (`HTTP.client`, `HTTP.close_client`, `HTTP.get`, `HTTP.post`, `HTTP.request`, `HTTP.Client`); use `HTTP.get_response`, `HTTP.post_response` or the `http-client` package (#1772).
 - **Breaking:** `std/utc` is removed; use the builtin `Time` (#2027).
 
 ### Fixed
 
-- `HTTP.download` writes its hidden `.agc-part` file as a `"temp"` file, so a cancelled task or a `Task.map` timeout no longer leaves it behind (#1875).
-- `type-at` (and go to definition in the language server) on a module alias, in code (`Store` of `Store.size()`) or in its `import` line, answers the imported file at 1:1 with `kind` `module`; a name of an import list answers the declaration it selects (#2055).
+- A cancelled `HTTP.download` no longer leaves its hidden `.agc-part` file behind (#1875).
+- `type-at` and go to definition on a module alias answer the imported file (`kind` `module`), and a name of an import list answers its declaration (#2055).
 
 ## [0.40.0-beta.2] - 2026-11-26
 
@@ -1879,7 +1881,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.40.0-beta.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.40.0...HEAD
+[0.40.0]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0
 [0.40.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.40.0-beta.1...0.40.0-beta.2
 [0.40.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0-beta.1
 [0.39.1]: https://github.com/agentica-lang/agentica/compare/0.39.0...0.39.1
