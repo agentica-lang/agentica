@@ -172,9 +172,8 @@ void agc_timers_disarm(agc_vm *vm, agc_task *t) {
   t->timer.home = NULL;
 }
 
-/* True when some task timer is armed. The relaxed load is enough only because of the two callers: stalled() runs once
-   every run queue is quiet, and timers are armed only by running tasks, so it sees no change; idle_wait does not call
-   it. */
+/* True when some task timer is armed. The relaxed load is enough because its one caller, stalled(), runs once every run
+   queue is quiet, and only running tasks arm timers. */
 bool agc_timers_armed(const agc_vm *vm) { return atomic_load_explicit(&vm->rt->timers_armed, memory_order_relaxed) > 0; }
 
 /* The task has marked itself PARKING and registered its other waits: the deadline is the one more thing that can wake
