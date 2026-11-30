@@ -565,10 +565,15 @@ def test_a_compiled_program_moved_with_its_library_beside_it_runs_without_the_bu
     built = Path(BUILT.search(compiled.stderr).group(1))
     (ws.project / "main.agc").write_text(MAIN, encoding="utf-8")
     assert agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "plain.agcb")).code == 0
+    # A program's own fallback path is not warned about; a crash keeps its diagnostic on the last line.
+    crashing = ('def main() -> Void\n  puts(Native.load("adder").ok?)\n'
+                '  puts(Native.load("/nowhere/libnope.so").ok?)\n  puts("x".to_i!)\nend\n')
+    (ws.project / "main.agc").write_text(crashing, encoding="utf-8")
+    assert agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "crash.agcb")).code == 0
     # The layout of the release package: the program and its libraries in lib/.
     release = ws.base / "release" / "lib"
     release.mkdir(parents=True)
-    for name in ("guarded.agcb", "plain.agcb"):
+    for name in ("guarded.agcb", "plain.agcb", "crash.agcb"):
         shutil.move(ws.base / name, release / name)
     shutil.copy(built, release / built.name)
     shutil.rmtree(ws.pkg_root / "native-build")
@@ -582,6 +587,11 @@ def test_a_compiled_program_moved_with_its_library_beside_it_runs_without_the_bu
     assert [Path(json.loads(line)["native_missing"]).name for line in guarded.stderr.splitlines()] == [built.name]
     plain = agentica(ws, "run", "--json", "--", str(release / "plain.agcb"), folder=ws.base)
     assert (plain.code, json.loads(plain.stderr)["code"]) == (1, "RUNTIME-NATIVE-LOAD"), plain.stderr
+    crashed = agentica(ws, "run", "--json", "--", str(release / "crash.agcb"), folder=ws.base)
+    lines = [json.loads(line) for line in crashed.stderr.splitlines()]
+    assert (crashed.code, crashed.stdout) == (1, "false\nfalse\n"), crashed.stderr
+    assert [Path(line["native_missing"]).name for line in lines[:-1]] == [built.name]
+    assert lines[-1]["code"].startswith("RUNTIME-"), crashed.stderr
 
 
 BOXES_C = """#include "agentica_native.h"

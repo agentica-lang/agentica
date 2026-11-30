@@ -334,6 +334,13 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   agc_ffi_stop_queued(vm);
   agc_processes_stop(vm);
   agc_io_children_stopped();
+  /* Before the diagnostic of the outcome, which a reader of --json takes from the last line of stderr. */
+  const char *missing;
+  for (size_t k = 0; (missing = agc_ffi_missing(vm, k)); k++) {
+    agc_notice notice;
+    agc_print_native_missing(agc_notice_begin(&vm->rt->err, &notice), missing, vm->rt->native_dir, vm->rt->style);
+    agc_notice_end(vm, &notice, AGC_NOTICE_FINAL);
+  }
   say_goodbye(vm, outcome);
   bool stdout_ok = agc_stdio_flush(stdout) != AGC_STDIO_FAILED;
   bool stdout_gone = !stdout_ok && agc_stdio_gone(errno);
@@ -345,12 +352,6 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   bool freed = free_natives(vm);
   stdout_ok = stdout_ok && !agc_output_failed(&vm->rt->out);
   stdout_gone = stdout_gone || agc_output_gone(&vm->rt->out);
-  const char *missing;
-  for (size_t k = 0; (missing = agc_ffi_missing(vm, k)); k++) {
-    agc_notice notice;
-    agc_print_native_missing(agc_notice_begin(&vm->rt->err, &notice), missing, vm->rt->native_dir, vm->rt->style);
-    agc_notice_end(vm, &notice, AGC_NOTICE_FINAL);
-  }
   if (vm->rt->flush_expired || !freed) {
     agc_notice notice;
     agc_print_flush_timeout(agc_notice_begin(&vm->rt->err, &notice), vm->rt->flush_timeout, vm->rt->flush_expired,
@@ -866,10 +867,6 @@ static char *native_dir_of(const char *file) {
   char *real = agc_fs_realpath(file);
   if (!real) return NULL;
   char *cut = strrchr(real, '/');
-#ifdef _WIN32
-  char *back = strrchr(real, '\\');
-  if (back && (!cut || back > cut)) cut = back;
-#endif
   if (!cut) {
     free(real);
     return NULL;

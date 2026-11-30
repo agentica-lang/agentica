@@ -417,7 +417,11 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
   name = try Resolve.resolve(cx, node.name, Resolve.Want.Function, node.span, false)
   args = try rewrite_exprs(cx, node.args)
   if name == "Native.load" and args.size == 1
-    args = [try native_load_library(cx, args[0], name)]
+    if declared_native?(cx, args[0])
+      name = "Native.load_declared"
+    end
+
+    args = [try native_load_library(cx, args[0], "Native.load")]
   end
 
   if name == "Native.function?" and args.size == 2
@@ -540,6 +544,19 @@ def native_load_library(cx: Resolve.Context, arg: Ast.Expr, caller: String) -> R
       end
 
     _ -> error(literal_required(cx, arg, caller))
+  end
+end
+
+# Whether the library of Native.load is the name of a `[native]` entry of the file's manifest.
+def declared_native?(cx: Resolve.Context, arg: Ast.Expr) -> Bool
+  case arg
+    Ast.Expr.Literal(node) ->
+      case node.value
+        Ast.LitValue.Text(library) -> cx.me.origin.natives.has_key?(library)
+        _ -> false
+      end
+
+    _ -> false
   end
 end
 

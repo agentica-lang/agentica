@@ -110,7 +110,7 @@ end
 def stderr_diagnostic(stderr: String, span: Report.Span) -> Result[Report.Failure]
   lines = stderr.split("\n")
     .map { |line| scenario_crash(line) }
-    .filter do |line| line != "" and not vm_shape?(line, true) end
+    .filter do |line| line != "" and not vm_shape?(line, true) and not native_missing?(line) end
 
   return error("no diagnostic") if lines.size == 0
   last = lines[lines.size - 1]
@@ -126,11 +126,10 @@ end
 
 ## Returns the lines of `stderr` that are not diagnostics, cut to their last 65536 characters.
 def stderr_text(stderr: String) -> String
-  kept = stderr.split("\n")
-    .map { |line| scenario_crash(line) }
-    .filter do |line|
-      line != "" and not vm_shape?(line, true) and not vm_shape?(line, false) and not summary?(line)
-    end
+  kept = stderr.split("\n").map { |line| scenario_crash(line) }.filter do |line|
+    vm_line = vm_shape?(line, true) or vm_shape?(line, false) or summary?(line) or native_missing?(line)
+    line != "" and not vm_line
+  end
 
   tail(kept.join("\n"), 65536)
 end
@@ -192,6 +191,13 @@ end
 def position(at: JSON.Value) -> JSON.Value
   fields: Map[String, JSON.Value] = {"line": JSON.from(int_of(at, "line")), "column": JSON.from(int_of(at, "column"))}
   JSON.object(fields)
+end
+
+# Whether `line` is the warning of the VM about a native library that a run of a .agcb did not find (vm/diag.c).
+def native_missing?(line: String) -> Bool
+  parsed = JSON.parse(line)
+  return false if not parsed.ok?
+  JSON.get(parsed.unwrap!, "native_missing").ok?
 end
 
 def summary?(line: String) -> Bool

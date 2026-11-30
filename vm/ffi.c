@@ -353,6 +353,16 @@ typedef struct agc_ffi_memo {
   ffi_entry *entries[MEMO_SETS][2];
 } agc_ffi_memo;
 
+/* A prepare of agc_ffi_prepare for agc_ffi_placed. */
+typedef struct {
+  const char *symbol;
+  agc_c_type result;
+  const agc_c_type *params;
+  uint32_t count, fixed;
+  agc_c_struct *result_struct;
+  agc_c_struct *const *structs;
+} prepare_try;
+
 /* What a fast call holds while C runs, and how. PINNED (n entries) are pinned without rt->sync (pin_all): each held
    resource and the one it comes from. A call that makes resources, or whose resources the pins do not cover (one
    closed, or that comes from two or more), holds them under rt->sync instead (`locked`, hold): HELD has its e->holds
@@ -543,6 +553,24 @@ static _Noreturn void bad_signature(agc_vm *vm, uint32_t span) {
 
 /* The String of a message of the system loader, whose bytes (a path, the OS text) may not be UTF-8: those become
    U+FFFD. */
+static void *try_prepare(const char *library, void *ctx, char *error, size_t size) {
+  const prepare_try *w = ctx;
+  return agc_ffi_prepare(library, w->symbol, w->result, w->params, w->count, w->fixed, w->result_struct, w->structs,
+                         error, size);
+}
+
+static void *try_open(const char *library, void *ctx, char *error, size_t size) {
+  (void)ctx;
+  return agc_ffi_open(library, error, size);
+}
+
+/* CTX is the function name; any non-NULL pointer says found. */
+static void *try_function(const char *library, void *ctx, char *error, size_t size) {
+  (void)error;
+  (void)size;
+  return agc_ffi_has_function(library, ctx) ? ctx : NULL;
+}
+
 static agc_string *loader_text(const char *error) {
   return agc_utf8_decode((const uint8_t *)error, strlen(error), "\xEF\xBF\xBD");
 }
@@ -799,15 +827,14 @@ static ffi_entry *parse_signature(agc_vm *vm, const agc_string *text, uint32_t s
     free_layouts(result_struct, structs, count);
     bad_signature(vm, span);
   }
-  char *library = text_copy(at, left), *symbol_text = text_copy(symbol, symbol_len);
-  char *beside = agc_ffi_beside(vm->rt, library);
-  if (beside) {
-    free(library);
-    library = beside;
-  }
+  char *stored = text_copy(at, left), *symbol_text = text_copy(symbol, symbol_len);
   char error[512];
-  agc_ffi_call *call = agc_ffi_prepare(library, by_pointer ? NULL : symbol_text, result, c_params, count, fixed,
-                                       result_struct, structs, error, sizeof error);
+  prepare_try want = {by_pointer ? NULL : symbol_text, result, c_params, count, fixed, result_struct, structs};
+  /* LIBRARY is the path the call opened, so the free functions come from that same file. */
+  char *library = NULL;
+  agc_ffi_call *call = agc_ffi_placed(vm->rt, stored, try_prepare, &want, &library, error, sizeof error);
+  if (!library) library = text_copy(stored, strlen(stored));
+  free(stored);
   if (call && !layouts_fit(result_struct, structs, count)) {
     agc_ffi_discard(call);
     free(library);
@@ -1411,7 +1438,8 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void)) {
 char *agc_ffi_text_copy(const char *data, size_t len) { return text_copy(data, len); }
 
 /* The file name of LIBRARY when it is a path (the front end lets only a name or an absolute path through), else NULL.
-   A path that ends in a separator (the folder that stands for an optional module that was not built) has none. */
+   `\\` counts as a separator on every system, since the path may come from a Windows build machine. A path that ends
+   in a separator (the folder that stands for an optional module that was not built) has none. */
 static const char *stored_name(const char *library) {
   const char *name = NULL;
   for (const char *p = library; *p; p++)
@@ -1424,15 +1452,39 @@ char *agc_ffi_beside(const agc_runtime *rt, const char *library) {
   const char *name = rt->native_dir ? stored_name(library) : NULL;
   if (!name) return NULL;
   size_t dir_len = strlen(rt->native_dir), name_len = strlen(name);
+  /* A root folder ("/", "C:/") ends in its separator already. */
+  bool sep = dir_len && (rt->native_dir[dir_len - 1] == '/' || rt->native_dir[dir_len - 1] == '\\');
   char *path = malloc(agc_size_add(agc_size_add(dir_len, name_len), 2));
   if (!path) agc_out_of_memory();
   memcpy(path, rt->native_dir, dir_len);
-  path[dir_len] = '/';
-  memcpy(path + dir_len + 1, name, name_len + 1);
+  if (!sep) path[dir_len++] = '/';
+  memcpy(path + dir_len, name, name_len + 1);
   agc_fs_info info;
   if (agc_fs_stat(path, &info, true) == 0 && AGC_FS_ISREG(info.mode)) return path;
   free(path);
   return NULL;
+}
+
+void *agc_ffi_placed(const agc_runtime *rt, const char *library, agc_ffi_attempt attempt, void *ctx,
+                     CC_OWNS_OUT char **used, char *error, size_t size) {
+  char *beside = agc_ffi_beside(rt, library);
+  void *found = beside ? attempt(beside, ctx, error, size) : NULL;
+  if (found) {
+    if (used) {
+      *used = beside;
+    } else {
+      free(beside);
+    }
+    return found;
+  }
+  bool tried = beside != NULL;
+  char first[512] = "";
+  if (tried && size) snprintf(first, sizeof first, "%s", error);
+  free(beside);
+  found = attempt(library, ctx, error, size);
+  if (found && used) *used = text_copy(library, strlen(library));
+  if (!found && tried && size) snprintf(error, size, "%s", first);
+  return found;
 }
 
 const char *agc_ffi_missing(const agc_vm *vm, size_t k) {
@@ -3062,8 +3114,10 @@ static void note_missing(agc_vm *vm, const char *library) {
 /* Native.load(library): opens the library that the front end resolved like the one of an extern block, so a program
    can handle a missing one (error with the loader's text) before its first call. The library stays open: the run
    keeps one hold of it (keep_hold), and the calls prepared later find it loaded; a missing function is still
-   RUNTIME-NATIVE-LOAD at its call. Refused at load like any Native.* builtin (agc_ffi_refusal). */
-static agc_value builtin_native_load(agc_vm *vm, agc_value *args, uint32_t span) {
+   RUNTIME-NATIVE-LOAD at its call. Refused at load like any Native.* builtin (agc_ffi_refusal). DECLARED is
+   Native.load_declared, which the front end writes for a library of a `[native]` entry: only such a library is
+   warned about (note_missing), so a program's own fallback chain of paths stays quiet. */
+static agc_value native_load(agc_vm *vm, agc_value *args, uint32_t span, bool declared) {
   if (vm->rt->no_files) agc_fail(vm, "RUNTIME-NATIVE-DENIED", "native calls are off in this run", span);
   char *library = agc_cstr(agc_as_string(vm, args[0]));
   /* The error has the "native: " prefix of the other Native.* results, then the loader's message. */
@@ -3073,16 +3127,14 @@ static agc_value builtin_native_load(agc_vm *vm, agc_value *args, uint32_t span)
   if (!library || !*library) {
     snprintf(error + prefix, sizeof error - prefix, "cannot open the library: its name is empty or holds a NUL");
   } else {
-    char *beside = agc_ffi_beside(vm->rt, library);
-    void *hold = agc_ffi_open(beside ? beside : library, error + prefix, sizeof error - prefix);
-    free(beside);
+    void *hold = agc_ffi_placed(vm->rt, library, try_open, NULL, NULL, error + prefix, sizeof error - prefix);
     if (hold) {
       agc_sync_take(vm);
       void *extra = keep_hold(vm, hold);
       agc_sync_drop(vm);
       if (extra) agc_ffi_release(extra);
       opened = true;
-    } else {
+    } else if (declared) {
       note_missing(vm, library);
     }
   }
@@ -3090,6 +3142,14 @@ static agc_value builtin_native_load(agc_vm *vm, agc_value *args, uint32_t span)
   agc_charge(vm, FFI_CALL_COST);
   if (opened) return agc_result_value(true, agc_void());
   return agc_error_string(vm, AGC_KIND_NATIVE_FAILED, loader_text(error));
+}
+
+static agc_value builtin_native_load(agc_vm *vm, agc_value *args, uint32_t span) {
+  return native_load(vm, args, span, false);
+}
+
+static agc_value builtin_native_load_declared(agc_vm *vm, agc_value *args, uint32_t span) {
+  return native_load(vm, args, span, true);
 }
 
 /* Native.function?(library, name): whether the library that the front end resolved (as for Native.load) exports the
@@ -3107,9 +3167,7 @@ static agc_value builtin_native_function(agc_vm *vm, agc_value *args, uint32_t s
   if (name_text->bytes <= FUNCTION_NAME_MAX) {
     char *library = agc_cstr(library_text);
     char *name = agc_cstr(name_text);
-    char *beside = library && *library ? agc_ffi_beside(vm->rt, library) : NULL;
-    found = library && *library && name && *name && agc_ffi_has_function(beside ? beside : library, name);
-    free(beside);
+    found = library && *library && name && *name && agc_ffi_placed(vm->rt, library, try_function, name, NULL, NULL, 0);
     free(library);
     free(name);
   }
@@ -3384,6 +3442,7 @@ const agc_builtin agc_ffi_builtins[] = {
   {"Native.function?", 2, builtin_native_function, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"Native.callback", 2, builtin_native_callback, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Native.arena", 1, builtin_native_arena, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"Native.load_declared", 1, builtin_native_load_declared, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
 };
 
 const size_t agc_ffi_builtin_count = sizeof agc_ffi_builtins / sizeof agc_ffi_builtins[0];

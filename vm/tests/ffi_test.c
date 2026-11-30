@@ -372,8 +372,9 @@ static void test_load(void) {
 }
 
 /* agc_ffi_beside: only a stored path whose file name is in the .agcb folder of the run moves there; a name, a folder
-   path, "." or ".." and a missing file do not. A stored path that Native.load cannot open is kept once for the
-   warning; a name or a folder path is not. */
+   path, "." or ".." and a missing file do not, and a folder that ends in a separator gets no second one. A stored
+   path that Native.load_declared cannot open is kept once for the warning; a name, a folder path and a plain
+   Native.load are not. */
 static void test_beside(void) {
   char *dir = agc_fs_cwd();
   assert(dir);
@@ -388,13 +389,26 @@ static void test_beside(void) {
     assert(found && strncmp(found, dir, strlen(dir)) == 0 && strcmp(found + strlen(dir), "/ffi_beside_test.tmp") == 0);
     free(found);
   }
+  size_t dir_len = strlen(dir);
+  char *slashed = malloc(dir_len + 2);
+  assert(slashed);
+  memcpy(slashed, dir, dir_len);
+  memcpy(slashed + dir_len, "/", 2);
+  rt->native_dir = slashed;
+  char *found = agc_ffi_beside(rt, moved[0]);
+  assert(found && strcmp(found + dir_len, "/ffi_beside_test.tmp") == 0);
+  free(found);
+  free(slashed);
+  rt->native_dir = dir;
   const char *kept[] = {"ffi_beside_test.tmp", "/build/", "/build/..", "/build/.", "/build/libnot_there_at_all.so"};
   for (size_t k = 0; k < sizeof kept / sizeof kept[0]; k++) assert(!agc_ffi_beside(rt, kept[k]));
+  agc_value other = agc_test_str("/build/libother_not_there.so");
+  assert(!agc_as_result(&vm, call_row("Native.load", 1, &other))->ok);
   const char *loads[] = {"/build/libnot_there_at_all.so", "/build/libnot_there_at_all.so", "libnot_there_at_all.so",
                          "/build/"};
   for (size_t k = 0; k < sizeof loads / sizeof loads[0]; k++) {
     agc_value name = agc_test_str(loads[k]);
-    assert(!agc_as_result(&vm, call_row("Native.load", 1, &name))->ok);
+    assert(!agc_as_result(&vm, call_row("Native.load_declared", 1, &name))->ok);
   }
   assert(strcmp(agc_ffi_missing(&vm, 0), "/build/libnot_there_at_all.so") == 0 && !agc_ffi_missing(&vm, 1));
   rt->native_dir = NULL;

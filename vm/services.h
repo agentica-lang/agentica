@@ -310,9 +310,17 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void));
    which nothing uses once the run is over. */
 void agc_ffi_forget(agc_vm *vm);
 /* The file of LIBRARY's name in rt->native_dir (malloc'd), when LIBRARY is a stored path and that file exists, else
-   NULL: the place to open first, as $ORIGIN for a shared object, so a compiled program and the libraries beside it can
+   NULL: the place to try first (agc_ffi_placed), as $ORIGIN for a shared object, so a compiled program and the libraries beside it can
    move to another machine. Every open of a library a program names goes through it. */
 CC_OWNS char *agc_ffi_beside(const agc_runtime *rt, const char *library);
+/* One try of agc_ffi_placed: the result for LIBRARY, or NULL with the failure in ERROR (SIZE bytes; 0 for none). */
+typedef void *(*agc_ffi_attempt)(const char *library, void *ctx, char *error, size_t size);
+/* ATTEMPT on the file of LIBRARY's name beside the .agcb (agc_ffi_beside) and, when that gives NULL, on LIBRARY: a file
+   there that does not open (a copy for another system) does not hide the stored path. When both give NULL, ERROR
+   holds the failure beside, which names the file the release shipped. *USED, when USED is not NULL, gets a malloc'd
+   copy of the path that worked. */
+void *agc_ffi_placed(const agc_runtime *rt, const char *library, agc_ffi_attempt attempt, void *ctx,
+                     CC_OWNS_OUT char **used, char *error, size_t size);
 /* The Kth stored library path that Native.load could not open in a run of a .agcb file, or NULL past the last;
    read once the schedulers have joined (agc_launch_settle warns about each). */
 const char *agc_ffi_missing(const agc_vm *vm, size_t k);

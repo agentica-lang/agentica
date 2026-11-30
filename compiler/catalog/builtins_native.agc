@@ -424,6 +424,19 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Native.load_declared",
+    parameters: [Model.Named(name: "library", type: Types.Type.String)],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "Native.load_declared",
+    effects: ["native"],
+    description: (
+      "Native.load of a library that a [native] entry names, which the front end writes: a run of a .agcb warns at " +
+      "its end about one that did not open."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Native.function?",
     parameters: [
       Model.Named(name: "library", type: Types.Type.String),

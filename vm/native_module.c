@@ -651,6 +651,11 @@ static const char *index_module(native_library *lib, char *error, size_t size) {
   return NULL;
 }
 
+static void *try_init(const char *library, void *ctx, char *error, size_t size) {
+  (void)ctx;
+  return agc_ffi_symbol(library, "agentica_native_init", error, size);
+}
+
 /* Loads LIB: its init (the export of its library, opened from the folder of the run's .agcb first, agc_ffi_beside, or the one
    it was registered with), the checks of the module, its
    rows sorted by name and its load function. NULL, or the message of the failure (malloc'd). One module named two ways
@@ -659,9 +664,7 @@ static const char *index_module(native_library *lib, char *error, size_t size) {
 static char *library_load(const agc_runtime *rt, native_library *lib, const native_library *first) {
   char error[512];
   if (!lib->init) {
-    char *beside = agc_ffi_beside(rt, lib->name);
-    void *entry = agc_ffi_symbol(beside ? beside : lib->name, "agentica_native_init", error, sizeof error);
-    free(beside);
+    void *entry = agc_ffi_placed(rt, lib->name, try_init, NULL, NULL, error, sizeof error);
     if (!entry) return agc_ffi_text_copy(error, strlen(error));
     /* POSIX and Windows give a function's address as an object pointer. */
     memcpy(&lib->init, &entry, sizeof lib->init);
