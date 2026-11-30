@@ -177,15 +177,14 @@ Operators, from highest to lowest precedence:
   (`read!`). Operands run left to right.
 - `x |> f(a)` means `f(x, a)`. The right side is a call with parentheses
   (`f(a)`, `Alias.f(a)`), optionally after `try`, else `PARSE-PIPE-TARGET`;
-  pipes group left. A bare name that is no function of the file, no function
-  it imports by name and no builtin function is a method of the left value:
-  `xs |> map(->(x) { x * 2 }) |> sum()` is `xs.map(->(x) { x * 2 }).sum`; a
-  function of that name wins. A step never reads or calls a struct field. A
-  builtin is never piped with its type (`CHECK-PIPE-METHOD`: `x.upcase` or
-  `x |> upcase()`, not `x |> String.upcase()`). A multi-line
-  chain starts each step's line with `|>`, which continues the line before like
-  a leading `.name` (a blank line or a `##` line ends it); parentheses with one
-  step per line also work.
+  pipes group left. A bare name that is no function of the file, no function it
+  imports by name and no builtin function is a method of the left value: `xs |>
+  map(->(x) { x * 2 }) |> sum()` is `xs.map(->(x) { x * 2 }).sum`; a function of
+  that name wins. A step never reads or calls a struct field. A builtin is never
+  piped with its type (`CHECK-PIPE-METHOD`: `x.upcase` or `x |> upcase()`, not
+  `x |> String.upcase()`). A multi-line chain starts each step's line with `|>`,
+  which continues the line before like a leading `.name` (a blank line or a `##`
+  line ends it); parentheses with one step per line also work.
 
   ```ruby
   out = header(v)
