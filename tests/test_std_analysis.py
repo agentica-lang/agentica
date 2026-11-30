@@ -133,33 +133,21 @@ def asked(project, command, file, *rest):
     return command_line(project, command, file)
 
 
+# An answer and a failure of each command: the command line calls the same library (compiler/app/cli_query.agc), and
+# the answers themselves are the query specs' (tests/test_spec_type_at.py, test_spec_symbol.py, test_spec_refs.py).
 PARITY = [
     ("check", "main.agc"),
-    ("check", "type_error.agc"),
     ("check", "parse_error.agc"),
     ("check", "missing_import.agc"),
-    ("check", "uses_bad.agc"),
     ("outline", "models.agc"),
-    ("outline", "orders.agc"),
-    ("outline", "options.agc"),
     ("outline", "parse_error.agc"),
     ("type-at", *position("orders.agc", ORDERS, "user.age", 5)),
-    ("type-at", *position("orders.agc", ORDERS, "name.upcase", 6)),
-    ("type-at", *position("orders.agc", ORDERS, "Models.make", 8)),
     ("type-at", *position("orders.agc", ORDERS, "1\nend")),
-    ("type-at", *position("orders.agc", ORDERS, "Models.User) -> Int", 2)),
-    ("type-at", *position("orders.agc", ORDERS, "List[String]", 1)),
-    ("type-at", "orders.agc", "1", "1"),
     ("type-at", *position("type_error.agc", TYPE_ERROR, "x: Int")),
     ("symbol", "make", "models.agc", "orders.agc"),
-    ("symbol", "User", "models.agc"),
-    ("symbol", "twice"),
-    ("symbol", "make", "models.agc", "parse_error.agc"),
     ("symbol", "nothing", "models.agc"),
     ("symbol", "File.read", "models.agc"),
     ("refs", *position("orders.agc", ORDERS, "Models.make", 8)),
-    ("refs", *position("orders.agc", ORDERS, "user.age", 5)),
-    ("refs", "orders.agc", "1", "1"),
     ("refs", "parse_error.agc", "1", "1"),
 ]
 
@@ -384,12 +372,9 @@ def counted(stdout, *keys):
 
 REFRESHED = [
     ("check", "main.agc"),
-    ("check", "type_error.agc"),
     ("check", "parse_error.agc"),
     ("check", "missing_import.agc"),
-    ("check", "uses_bad.agc"),
     ("type-at", *position("orders.agc", ORDERS, "user.age", 5)),
-    ("type-at", *position("orders.agc", ORDERS, "Models.make", 8)),
 ]
 
 
@@ -1696,19 +1681,130 @@ def bodies_server(driver, tmp_path_factory):
     vm.wait()
 
 
-@settings(max_examples=200 if SLOW else 20)
-@given(values=st.lists(VALUES, min_size=1, max_size=4))
-def test_bodies_type_arguments_are_the_types_of_the_values_given(bodies_server, values):
-    # The oracle is the generator: each call binds its variables to the type it built the value of.
+def served(bodies_server, source):
+    """The `bodies` answer of the serving VM for SOURCE, written to a file of a new name."""
     vm, work = bodies_server
-    lines = [f"  _ = {call.format(v=value)}" for value, _ in values for call, _ in GENERIC_CALLS]
-    source = GENERICS.split("def apply")[0] + "def use() -> Void\n" + "".join(line + "\n" for line in lines) + "end\n"
-    name = f"values_{next(SERVED)}.agc"
+    name = f"served_{next(SERVED)}.agc"
     write_files(work, {name: source})
     vm.process.stdin.write((name + "\n").encode())
     vm.process.stdin.flush()
     answer = vm.next_line()
     assert not answer.startswith("error "), (source, answer)
-    use = [function for function in json.loads(answer)["functions"] if function["name"] == "use"][0]
+    return json.loads(answer)
+
+
+@settings(max_examples=200 if SLOW else 20)
+@given(values=st.lists(VALUES, min_size=1, max_size=4))
+def test_bodies_type_arguments_are_the_types_of_the_values_given(bodies_server, values):
+    # The oracle is the generator: each call binds its variables to the type it built the value of.
+    lines = [f"  _ = {call.format(v=value)}" for value, _ in values for call, _ in GENERIC_CALLS]
+    source = GENERICS.split("def apply")[0] + "def use() -> Void\n" + "".join(line + "\n" for line in lines) + "end\n"
+    use = [function for function in served(bodies_server, source)["functions"] if function["name"] == "use"][0]
     found = [[type_text(arg) for arg in node["children"][0]["type_args"]] for node in use["body"]]
     assert found == [types(type) for _, type in values for _, types in GENERIC_CALLS], source
+
+
+
+# The properties of `Analysis.bodies` (#1159): the arguments of a call come in the order written, which is the order
+# they run (#1594); and for `pure`, a program of arithmetic, `if`, `case` and calls, recursion and cycles included, is
+# pure; one call of a builtin with an effect makes every function that reaches it impure, with that effect and the
+# chain of calls, and leaves the others pure. The prelude of the answer has each function the calls run, once, in the
+# order of the calls.
+
+EFFECTS = [
+    ('puts("x")', "stdout", "puts"),
+    ('_ = File.read_text("x")', "filesystem", "File.read_text"),
+    ("_ = Time.now_ms()", "clock", "Time.now_ms"),
+    ("_ = Random.int(1, 9)", "random", "Random.int"),
+]
+
+
+@st.composite
+def programs(draw):
+    """The calls of each function f0..fN, and maybe one effect: the function that makes it and which one."""
+    count = draw(st.integers(1, 5))
+    calls = [draw(st.lists(st.integers(0, count - 1), max_size=3, unique=True)) for _ in range(count)]
+    effect = draw(st.none() | st.tuples(st.integers(0, count - 1), st.integers(0, len(EFFECTS) - 1)))
+    return calls, effect
+
+
+def source(calls, effect):
+    lines = []
+    for at, callees in enumerate(calls):
+        called = " + ".join(f"f{callee}(n - 1)" for callee in callees) or "1"
+        lines.append(f"def f{at}(n: Int) -> Int")
+        if effect is not None and effect[0] == at:
+            lines.append("  " + EFFECTS[effect[1]][0])
+        lines += ["  if n <= 0", f"    return {at}", "  end", "  case n % 2",
+                  f"    0 -> return n + {called}", f"    _ -> return n * {at + 2}", "  end", "end", ""]
+    return "\n".join(lines)
+
+
+def chain(calls, start, goal):
+    """The shortest chain of calls from `start` to `goal` (the functions after `start`), or None."""
+    paths = {start: []}
+    queue = [start]
+    for at in queue:
+        if at == goal:
+            return paths[at]
+        for callee in calls[at]:
+            if callee not in paths:
+                paths[callee] = paths[at] + [callee]
+                queue.append(callee)
+    return None
+
+
+@given(programs())
+def test_one_effect_makes_impure_exactly_the_functions_that_reach_it(bodies_server, program):
+    calls, effect = program
+    functions = {function["name"]: function for function in served(bodies_server, source(calls, effect))["functions"]}
+    for at in range(len(calls)):
+        function = functions[f"f{at}"]
+        path = None if effect is None else chain(calls, at, effect[0])
+        if path is None:
+            assert (function["pure"], function["impure"]) == (True, [])
+        else:
+            _, kind, call = EFFECTS[effect[1]]
+            reasons = [(reason["effect"], reason["call"], reason["through"]) for reason in function["impure"]]
+            assert (function["pure"], reasons) == (False, [(kind, call, [f"f{step}" for step in path])])
+
+
+PRELUDE_SNIPPETS = ["xs.sum", "xs.tally.size", "xs.uniq.size", "o.unwrap_or(0)", "xs.find_index { |x| x > 1 }.unwrap_or(0)",
+                    "xs.group_by { |x| x % 2 }.size", "xs.max.unwrap_or(0)", "1"]
+
+
+@given(st.lists(st.sampled_from(PRELUDE_SNIPPETS), min_size=1, max_size=6))
+def test_the_prelude_has_each_function_the_calls_run_once_in_call_order(bodies_server, snippets):
+    text = "".join(f"def g{at}(xs: List[Int], o: Optional[Int]) -> Int = {snippet}\n\n"
+                   for at, snippet in enumerate(snippets))
+    answer = served(bodies_server, text)
+
+    def named(node):
+        found = [node["prelude"]] if node["prelude"] else []
+        return found + [name for child in node["children"] for name in named(child)]
+
+    called = [name for function in answer["functions"] for node in function["body"] for name in named(node)]
+    assert [function["linked"] for function in answer["prelude"]] == list(dict.fromkeys(called))
+    assert all(function["span"]["file"].startswith("<prelude>/") for function in answer["prelude"])
+
+
+@given(st.integers(1, 4).flatmap(lambda count: st.tuples(st.integers(0, count), st.permutations(range(count)))))
+def test_call_arguments_come_in_the_order_written(bodies_server, shape):
+    """`f(x0, x1, pN: ..., pM: ...)`: the first `positional` written by place, the rest by name in any order."""
+    positional, order = shape
+    count = len(order)
+    params = ", ".join(f"p{at}: Int" for at in range(count))
+    named = [at for at in order if at >= positional]
+    written = [f"{at} + 1" for at in range(positional)] + [f"p{at}: {at} + 1" for at in named]
+    text = f"def f({params}) -> Int = 0\n\ndef g() -> Int = f({', '.join(written)})\n"
+    function = next(f for f in served(bodies_server, text)["functions"] if f["name"] == "g")
+    children = function["body"][0]["children"][0]["children"]
+    expected = [("op", "+", at) for at in range(positional)] + [("named", f"p{at}", at) for at in named]
+
+    def value(child):
+        return child["children"][0] if child["kind"] == "named" else child
+
+    assert all(child["text"] != "" for child in children if child["kind"] == "named")
+    assert [(child["kind"], child["text"], int(value(child)["children"][0]["text"])) for child in children] == expected
+    starts = [(child["range"]["start"]["line"], child["range"]["start"]["column"]) for child in children]
+    assert starts == sorted(starts)
