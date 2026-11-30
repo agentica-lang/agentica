@@ -587,7 +587,14 @@ import Sqlite from "pkg/sqlite/db"
   only from `deps/<name>/` beside `agentica.toml`, one folder for each
   locked package, including the ones that packages import (the lock is one list,
   so one folder for each name; `deps/<namespace>/<subdir>/` for a namespaced
-  name). A name that is not declared is the `pkg/`
+  name). A package, or a member of a workspace dependency, may keep its
+  modules in a `src/` folder at its root: `pkg/<name>/<module path>` is then
+  `src/<module path>.agc` of the package, and only that file (a module at the
+  root is not imported); a module with the same path in `src/` and at the root
+  is `CHECK-IMPORT-PATH` at the import. Without a `src/` folder the layout is
+  the one above. A relative import inside `src/` is relative to its file, and
+  the stored name of the file keeps the `src/` (`pkg/<name>@<tag>/src/db.agc`).
+  A name that is not declared is the `pkg/`
   library search above, unchanged. Since the prefix is `pkg/`, a package import
   never clashes with a local file or folder.
 - Which manifest decides: the manifest of the project for the files of the

@@ -286,9 +286,24 @@ def open_package(
   end
 
   package = opened[name]
-  target = workspace.real_path.call(Paths.join(package.root, rest))
+  base = Paths.join(package.root, SOURCE_FOLDER)
+  has_source = workspace.directory_exists.call(base)
+  if !has_source
+    base = package.root
+  end
+
+  target = workspace.real_path.call(Paths.join(base, rest))
   if !target.ok? or !workspace.file_exists.call(target.unwrap!)
     return error(Failure.fail_at(site, "CHECK-IMPORT-IO", "cannot find package module", Diag.Help.NoHelp))
+  end
+
+  # A package with a src/ folder keeps its modules there and only there: one at the root as well is not guessed at.
+  if has_source
+    root_file = workspace.real_path.call(Paths.join(package.root, rest))
+    if root_file.ok? and workspace.file_exists.call(root_file.unwrap!)
+      message = "#{rest} is both in src/ and at the root of #{name}"
+      return error(refuse(site, message, "keep the module in src/ and remove the one at the root"))
+    end
   end
 
   inner = try confined(package.root, target.unwrap!, site)
@@ -382,6 +397,9 @@ MANIFEST_FILE = "agentica.toml"
 
 # The folder beside the manifest of the project that holds the files of the locked packages, one folder for each.
 DEPS_FOLDER = "deps"
+
+# The folder of a package that holds its modules when it has one: `pkg/name/x` is then src/x.agc of the package.
+SOURCE_FOLDER = "src"
 
 # What a package folder holds under the name of the manifest.
 enum Shape
