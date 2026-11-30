@@ -6,6 +6,7 @@ import os
 import pytest
 
 from tests.agentica_test import ROOT, cli, run, vm_environment
+from tests.package_support import BANG, Workspace, dependency
 from tests.span_support import end, problem, start, where
 
 # The module the cases import: a struct, an enum with a payload and without, a function and a constant.
@@ -764,7 +765,7 @@ def test_a_builtin_type_is_a_type_with_no_definition_and_no_help(types_file):
 
 
 def test_a_qualified_name_is_one_span_and_the_definition_is_in_the_file_of_the_import(types_file):
-    for inside in (0, 3, 5, 6, 9):
+    for inside in (5, 6, 9):
         found = type_name_at("Kinds.User, id", inside, cwd=types_file)
         assert (found["kind"], found["text"], found["type"]) == ("type", "Kinds.User", "Kinds.User"), inside
         assert start(found["span"]) == where(TYPES, "Kinds.User, id"), inside
@@ -774,8 +775,71 @@ def test_a_qualified_name_is_one_span_and_the_definition_is_in_the_file_of_the_i
         assert definition["doc"] == "A user of the other file." and definition["signature"] == "struct User"
         assert definition["name_span"]["file"] == "kinds.agc"
         assert start(definition["name_span"]) == where(KINDS, "User\n  name")
-    payload = type_name_at("Kinds.User, Int", cwd=types_file)
+    payload = type_name_at("Kinds.User, Int", 6, cwd=types_file)
     assert (payload["kind"], payload["definition"]["name"]) == ("type", "User")
+    # The alias before the dot is the imported file.
+    for inside in (0, 3):
+        alias = type_name_at("Kinds.User, id", inside, cwd=types_file)
+        assert (alias["kind"], alias["text"], alias["definition"]["file"]) == ("module", "Kinds", "kinds.agc"), inside
+
+
+def module_target(found):
+    """The kind, file and start of the definition of an answer, and its own kind and text."""
+    definition = found["definition"]
+    return found["kind"], found["text"], definition["kind"], definition["file"], start(definition["name_span"])
+
+
+def test_a_module_alias_in_code_and_in_its_import_is_the_imported_file_at_its_start(program):
+    # A relative module and a std/ module: the alias written before the dot and the alias of the import line.
+    for needle, alias, file in (("Models.make", "Models", "models.agc"), ("Queue.new", "Queue", "std/queue.agc")):
+        for written, inside in ((needle, 0), (needle, 2), ("import " + alias, 7), ("import " + alias, 9)):
+            found = answer(("orders.agc", where(ORDERS, written, inside)), cwd=program)
+            assert module_target(found) == ("module", alias, "module", file, (1, 1)), (written, inside)
+            alias_at = where(ORDERS, written, 7 if written.startswith("import") else 0)
+            assert (found["type"], start(found["span"])) == (None, alias_at)
+            assert end(found["span"]) == (alias_at[0], alias_at[1] + len(alias))
+    # The member after the dot is still the declaration, and so is the alias of a type written through it.
+    member = answer(("orders.agc", where(ORDERS, "Models.make", 7)), cwd=program)
+    assert (member["definition"]["kind"], member["definition"]["file"]) == ("function", "models.agc")
+
+
+def test_text_form_of_a_module_alias_gives_the_alias_and_the_file_at_its_start(program):
+    result = run(cli() + ["type-at", "orders.agc:%d:%d" % where(ORDERS, "Models.make")], env=vm_environment(),
+                 cwd=program)
+    line, column = where(ORDERS, "Models.make")
+    assert (result.code, result.stdout) == (0, "orders.agc:%d:%d-%d:%d Models\nmodels.agc:1:1 module Models\n" % (
+        line, column, line, column + 6))
+
+
+NAMED = 'import {make as create} from "models"\n\ndef age() -> Int\n  return create("a").age\nend\n'
+
+
+def test_a_name_of_an_import_list_is_the_declaration_it_selects_in_code_and_in_its_import(program):
+    (program / "named.agc").write_text(NAMED, encoding="utf-8")
+    for needle, inside in (('create("a")', 0), ("make as", 1), ("create}", 2)):
+        found = answer(("named.agc", where(NAMED, needle, inside)), cwd=program)
+        definition = found["definition"]
+        assert (found["kind"], definition["kind"], definition["name"], definition["file"]) == (
+            "name", "function", "make", "models.agc"), needle
+        assert start(definition["name_span"]) == where(MODELS, "make(name"), needle
+    path = problem(type_at(("named.agc", where(NAMED, '"models"', 2)), cwd=program), "QUERY-NO-EXPRESSION", 2)
+    assert path["file"] == "named.agc"
+
+
+def test_a_module_alias_of_a_package_is_the_package_file_at_its_start(tmp_path):
+    workspace = Workspace(tmp_path)
+    workspace.add_package("greeter", "https://github.com/owner/greeter.git", {"greet.agc": BANG}, tag="v1.2.3")
+    workspace.write_manifest({"greeter": dependency("https://github.com/owner/greeter.git", tag="v1.2.3")})
+    workspace.write_lock()
+    main = 'import Greet from "pkg/greeter/greet"\n\ndef main() -> Void\n  puts(Greet.bang())\nend\n'
+    (workspace.project / "main.agc").write_text(main, encoding="utf-8")
+    environment = vm_environment({"AGENTICA_PATH": "", **workspace.cache_variables})
+    for position in (where(main, "Greet.bang"), where(main, "Greet from")):
+        result = run(cli() + ["--json", "type-at", "main.agc:%d:%d" % position], env=environment,
+                     cwd=workspace.project)
+        assert (result.code, result.stderr) == (0, ""), position
+        found = json.loads(result.stdout)
+        assert module_target(found) == ("module", "Greet", "module", "deps/greeter/greet.agc", (1, 1)), position
 
 
 def test_an_alias_imported_by_name_is_a_type_with_the_alias_as_definition(types_file):

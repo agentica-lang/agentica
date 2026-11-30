@@ -25,6 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `HTTP.download` writes its hidden `.agc-part` file as a `"temp"` file, so a cancelled task or a `Task.map` timeout no longer leaves it behind (#1875).
+- `type-at` (and go to definition in the language server) on a module alias, in code (`Store` of `Store.size()`) or in its `import` line, answers the imported file at 1:1 with `kind` `module`; a name of an import list answers the declaration it selects (#2055).
 
 ## [0.40.0-beta.2] - 2026-11-26
 

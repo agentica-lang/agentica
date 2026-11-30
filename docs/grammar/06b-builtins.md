@@ -259,6 +259,11 @@ None of them runs the program. The contract that page leaves out:
   client accepts a value it does not know. A bad position is `QUERY-USAGE` and a
   position on no expression is `QUERY-NO-EXPRESSION`, both exit 2 (section 7);
   an error of the program is its own diagnostic and exits 1.
+- A position of `type-at` on a module alias, before the dot of a member
+  (`Models` of `Models.make()` or `Models.User`) or in its `import` line, has
+  `kind` `module`, a `type` of null, and the imported file as its definition
+  (`kind` `module`, at line 1, column 1). A name of an import list in its line
+  has the declaration it selects as its definition.
 - `--stdin` replaces the text of FILE with standard input: before the position
   in `type-at --stdin FILE:LINE:COL`, and with a NAME in `symbol` and `refs` the
   text is searched as one more file.

@@ -1,7 +1,8 @@
 ## The text form of `agentica type-at` (docs/grammar/06b-builtins.md): the span of the expression, then its
 ## source text and its type, and a second line for the definition, if there is one. Each line starts with
 ## `file:line:column`, like `rg`. A builtin has no place: its lines are `builtin` and the signature of each form. The
-## type of a name that only the link could answer (docs/grammar/06b-builtins.md) is written `?`.
+## type of a name that only the link could answer (docs/grammar/06b-builtins.md) is written `?`, and an imported
+## module has none.
 
 import Model from "../analysis/model"
 import DiagnosticModel from "../diagnostics/diagnostic_model"
@@ -14,6 +15,10 @@ def text(found: Model.TypeAt) -> String
   end
 
   head = "#{found.position.file}:#{range(found.range)} #{first_line(found.text)}: #{type}"
+  if found.kind == "module"
+    head = "#{found.position.file}:#{range(found.range)} #{found.text}"
+  end
+
   return "#{head}\n#{builtin_lines(found.signatures)}" if found.definition.size == 0
 
   definition = found.definition[0]
