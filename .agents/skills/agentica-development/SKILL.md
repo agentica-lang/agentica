@@ -148,6 +148,8 @@ needs from Agentica:
   based on the branch before deleting it. A follow-up is a GitHub issue
   (`AGENTS.md`) in the "Agentica Roadmap" project (Todo); the PR that
   finishes it says `Closes #N`.
+- Stop a hung process by its exact PID; never `pgrep -f` or `pkill -f`: they
+  match other agents' runs and the self-hosted runners.
 - Agents share the scratchpad: write the PR body to `pr-body-<branch>.md`, and
   pass the PR number to every `gh pr edit` and `gh pr view`.
 
