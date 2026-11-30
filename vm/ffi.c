@@ -336,7 +336,7 @@ typedef struct agc_ffi_cache {
   size_t holds_used, holds_cap;
   /* The stored library paths that Native.load could not open in a run of a .agcb file (note_missing), for the
      warning at the end of the run; malloc'd copies, at most MISSING_MAX, under rt->sync. */
-  char *missing[MISSING_MAX];
+  CC_OWNS char *missing[MISSING_MAX];
   size_t missing_used;
 } agc_ffi_cache;
 
