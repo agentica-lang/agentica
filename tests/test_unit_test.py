@@ -165,7 +165,9 @@ class UnitTest(TestCase):
         self.assertEqual([item["status"] for item in hung], ["failed", "not_executed"])
         self.assertEqual(field(hung[0], "code"), "RUNTIME-TEST-TIMEOUT")
         self.assertEqual(hung[0]["output"], "before the hang")
-        self.assertEqual(processes_mentioning(temporary), [])
+        # The process list is read from /proc, so only where there is one (it ran in the Linux slow tier before).
+        if Path("/proc").is_dir():
+            self.assertEqual(processes_mentioning(temporary), [])
 
     def test_the_test_timeout_option_sets_the_limit_of_each_test(self):
         # The test waits 1.5 s: under a limit of 0.5 s it times out, under one of 10 s it passes (the default is 30 s).
