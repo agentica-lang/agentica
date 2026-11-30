@@ -399,7 +399,8 @@ class UnitTest(TestCase):
             self.assertEqual((result.code, result.json()["passed"]), (0, 1))
 
     def test_the_std_unit_tests_pass(self):
-        status, report = self.json_test(STD_TESTS)
+        # On four schedulers whatever the cores of the runner, so the tasks of std/cache and std/actor race.
+        status, report = self.json_test(STD_TESTS, env={"AGENTICA_SCHEDULERS": "4"})
         self.assertEqual(status, 0)
         self.assertEqual((report["passed"], report["failed"]), (102, 0))
 

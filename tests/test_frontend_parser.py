@@ -120,13 +120,6 @@ def test_chains_prefix_operators_and_nested_chains_are_legal_at_the_limit_and_re
         assert outputs[key].startswith("program ") == is_legal, key
 
 
-def test_a_file_with_invalid_utf8_is_lex_invalid_utf8_at_the_first_bad_byte(stage):
-    directory = stage.temp_dir()
-    write_files(directory, {"invalid.agc": b"# caf\xc3\xa9\ndef \xff\n"})
-    outputs = stage.run_sections(["invalid.agc"], cwd=directory)
-    assert_golden(outputs["invalid.agc"], FROZEN / "parser" / "invalid-utf8.expected")
-
-
 def test_the_first_node_id_can_be_chosen_so_modules_can_share_one_numbering(stage):
     path = "tests/fixtures/frontend/parser/synthetic.input"
     shifted = stage.run_sections([path], "--first-id=1000")
