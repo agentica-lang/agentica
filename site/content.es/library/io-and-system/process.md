@@ -113,6 +113,7 @@ Lee de la salida estándar del programa.
 
 - `read_line` quita el fin de línea (LF o CRLF), toma como máximo 1 MiB y decodifica de forma estricta. Al final de la salida da un error, y una línea de más de 1 MiB cierra el programa.
 - `read_bytes` acepta un `count` de 0 a 1048576, espera esa cantidad de bytes o el fin de la salida, y los devuelve como [`Bytes`](/library/data-structures/bytes/). Al final de la salida vuelven vacíos.
+- Si cualquiera de los dos agota el tiempo de espera, se cierra el programa; usa [`Process.poll_line`](#processpoll_line) para esperar y conservarlo.
 
 ## Process.poll_line {#processpoll_line}
 

@@ -112,6 +112,7 @@ Read from the program's standard output.
 
 - `read_line` removes the line ending (LF or CRLF), takes at most 1 MiB and decodes strictly. At the end of output it gives an error, and a line over 1 MiB closes the program.
 - `read_bytes` takes `count` from 0 to 1048576, waits for that many bytes or the end of output, and gives them as [`Bytes`](/library/data-structures/bytes/). At the end of output they are empty.
+- A timeout of either closes the program; use [`Process.poll_line`](#processpoll_line) to wait and keep it.
 
 ## Process.poll_line
 
