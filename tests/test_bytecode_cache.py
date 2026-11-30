@@ -656,21 +656,19 @@ FAILS = 'def main() -> Void\n  xs: List[Int] = [1]\n  puts(xs[System.args().size
 REJECTED = 'def main() -> Void\n  puts(nope)\nend\n'
 LOOPS = 'def main() -> Void\n  n = 0\n  while n >= 0\n    n += 1\n  end\nend\n'
 READS = 'def main() -> Void\n  puts(File.read_text("main.agc", 1000).ok?)\nend\n'
+# Two modules on a hit are test_a_hit_loads_the_launcher_and_the_program_and_no_front_end; --json on a hit is the
+# step limit row, and a plain run the arguments row.
 LAUNCHES = [
     ("arguments", {"main.agc": ARGS}, ["main.agc", "a", "--json", "b c"], True),
     ("options end", {"main.agc": ARGS}, ["--", "main.agc", "-x"], True),
-    ("modules", {"main.agc": MAIN, "util.agc": UTIL % "one"}, ["main.agc"], True),
     ("exit status", {"main.agc": EXITS}, ["main.agc"], True),
     ("runtime error", {"main.agc": FAILS}, ["main.agc"], True),
-    ("runtime error json", {"main.agc": FAILS}, ["--json", "main.agc"], True),
     ("runtime error ai", {"main.agc": FAILS}, ["--ai", "main.agc"], True),
     ("check error", {"main.agc": REJECTED}, ["main.agc"], False),
-    ("check error json", {"main.agc": REJECTED}, ["--json", "main.agc"], False),
     ("missing file", {}, ["main.agc"], False),
     ("step limit", {"main.agc": LOOPS}, ["--max-steps", "500", "main.agc"], True),
     ("step limit json", {"main.agc": LOOPS}, ["--json", "--max-steps", "500", "main.agc"], True),
     ("denied", {"main.agc": READS}, ["--deny-fs", "main.agc"], True),
-    ("allowed", {"main.agc": READS}, ["main.agc"], True),
     ("unknown option", {"main.agc": ARGS}, ["--nope", "main.agc"], False),
     ("option after the file", {"main.agc": ARGS}, ["main.agc", "--max-steps"], False),
 ]

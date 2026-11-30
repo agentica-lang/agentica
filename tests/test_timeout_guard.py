@@ -57,8 +57,8 @@ def test_native_pytest_tests_keep_the_per_test_timeout(tmp_path):
         [PYTHON, "-m", "pytest", "-q", "-c", ROOT / "pyproject.toml",
          "-p", "tests.conftest", str(directory / "test_timeout_probe.py")],
         cwd=ROOT,
-        env=dict(os.environ, PYTHONPATH=str(ROOT), AGENTICA_TEST_TIMEOUT_SCALE="2"),
+        env=dict(os.environ, PYTHONPATH=str(ROOT), AGENTICA_TEST_TIMEOUT_SCALE="1"),
         timeout=40,
     )
     assert result.code == 1, result.stdout + result.stderr
-    assert "test_a_native_pytest_case_that_hangs took longer than 2 s" in result.stdout + result.stderr
+    assert "test_a_native_pytest_case_that_hangs took longer than 1 s" in result.stdout + result.stderr

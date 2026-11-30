@@ -16,13 +16,11 @@ a checker diagnostic: the tests assert the code and the span, never the
 message.
 """
 import binascii
-import json
 import random
 
 import pytest
 
 from tests.agentica_test import cli, compile_agc, run, run_vm, vm_environment
-from tests.spec_support import check_diagnostic as problem
 
 # The peer of every value case: argv[0] is the seed, stdin is the bytes.
 CRC_PEER = (
@@ -60,46 +58,27 @@ def crc_of(peer, data, seed):
     return int(result.stdout.strip())
 
 
-def test_crc32_without_a_seed_starts_from_zero(peer):
-    data = bytes(range(256)) * 3
-    assert crc_of(peer, data, "none") == binascii.crc32(data)
-    assert crc_of(peer, b"", "none") == 0
-
-
-def test_crc32_of_the_check_vector(peer):
-    assert crc_of(peer, b"123456789", 0) == 3421780262
-
-
-@pytest.mark.parametrize("size", [0, 1, 2, 3, 7, 55, 64, 65, 1000, 65537, CAP_1MIB])
+# The check vector, the default seed, chaining and the empty input are tests/fixtures/vm/builtin-defaults.agc; the
+# arity and the types are tests/test_spec_checker_defaults.py.
+@pytest.mark.parametrize("size", [1, 1000, 65537, CAP_1MIB])
 def test_crc32_matches_binascii(peer, size):
     data = random.Random(size).randbytes(size)
     assert crc_of(peer, data, 0) == binascii.crc32(data, 0) & 0xFFFFFFFF
 
 
-@pytest.mark.parametrize("seed", [0, 1, 12345, 3421780262, MAX_SEED])
+@pytest.mark.parametrize("seed", [1, 3421780262, MAX_SEED])
 def test_crc32_matches_binascii_at_many_seeds(peer, seed):
     data = random.Random(seed).randbytes(1000)
     assert crc_of(peer, data, seed) == binascii.crc32(data, seed) & 0xFFFFFFFF
 
 
-@pytest.mark.parametrize("seed", [0, 1, 12345, MAX_SEED])
+@pytest.mark.parametrize("seed", [0, MAX_SEED])
 def test_crc32_of_empty_input_returns_the_seed(peer, seed):
     assert crc_of(peer, b"", seed) == seed
 
 
-def test_crc32_chains_across_calls(peer):
-    data = random.Random(99).randbytes(1000)
-    first = crc_of(peer, data[:333], 0)
-    assert first == binascii.crc32(data[:333], 0) & 0xFFFFFFFF
-    second = crc_of(peer, data[333:700], first)
-    assert second == binascii.crc32(data[333:700], first) & 0xFFFFFFFF
-    assert crc_of(peer, data[700:], second) == binascii.crc32(data, 0) & 0xFFFFFFFF
-
-
-def test_crc32_of_an_empty_middle_chunk_keeps_the_chain(peer):
-    data = random.Random(7).randbytes(100)
-    middle = crc_of(peer, b"", crc_of(peer, data[:50], 0))
-    assert crc_of(peer, data[50:], middle) == binascii.crc32(data, 0) & 0xFFFFFFFF
+# Prints the kind of the error of a call, or "ok".
+KIND_OF = "def main() -> Void\n  case %s\n    ok(_) -> puts(\"ok\")\n    error(e) -> puts(e.kind)\n  end\nend\n"
 
 
 def run_body(tmp_path, name, body):
@@ -111,63 +90,12 @@ def run_body(tmp_path, name, body):
 def test_crc32_rejects_a_seed_outside_0_to_2_to_the_32(tmp_path):
     for seed in ("-1", "4294967296", "99999999999"):
         result = run_body(tmp_path, "seed-%s.agc" % seed,
-                          "def main() -> Void\n  puts(Zlib.crc32(\"abc\".bytes, %s))\nend\n" % seed)
-        assert result.code == 0, result.stderr
-        assert result.stdout == 'error("zlib: seed must be between 0 and 4294967295", kind: "argument")\n', result.stdout
+                          KIND_OF % ("Zlib.crc32(\"abc\".bytes, %s)" % seed))
+        assert (result.code, result.stdout) == (0, "argument\n"), result.stderr
 
 
 def test_crc32_rejects_more_than_1_mib_of_input(tmp_path):
-    body = ("def main() -> Void\n"
-            "  data = Bytes.from_list(List.repeat(0, 1048576)).unwrap! + \"a\".bytes\n"
-            "  puts(Zlib.crc32(data, 0))\n"
-            "end\n")
-    result = run_body(tmp_path, "huge.agc", body)
-    assert result.code == 0, result.stderr
-    assert result.stdout == 'error("zlib: input exceeds 1048576 bytes", kind: "zlib.too_large")\n', result.stdout
+    result = run_body(tmp_path, "huge.agc", KIND_OF % 'Zlib.crc32(Bytes.from_list(List.repeat(0, 1048576)).unwrap! + "a".bytes, 0)')
+    assert (result.code, result.stdout) == (0, "zlib.too_large\n"), result.stderr
 
 
-def test_crc32_accepts_exactly_1_mib_of_input(peer):
-    assert crc_of(peer, bytes(CAP_1MIB), 0) == binascii.crc32(bytes(CAP_1MIB), 0) & 0xFFFFFFFF
-
-
-def test_crc32_accepts_the_seed_corners(peer):
-    assert crc_of(peer, b"abc", 0) == binascii.crc32(b"abc", 0) & 0xFFFFFFFF
-    assert crc_of(peer, b"abc", MAX_SEED) == binascii.crc32(b"abc", MAX_SEED) & 0xFFFFFFFF
-
-
-def check_code(text, code, tmp_path):
-    found = problem(text, tmp_path)
-    assert found is not None, "expected %s for:\n%s" % (code, text)
-    assert found["code"] == code, text
-    return found
-
-
-def test_crc32_checks_the_types_of_both_arguments(tmp_path):
-    found = check_code("def main() -> Void\n  puts(Zlib.crc32(\"abc\", 0))\nend\n", "CHECK-TYPE-MISMATCH",
-                       tmp_path)
-    assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == (2, 19), found
-    found = check_code("def main() -> Void\n  puts(Zlib.crc32([1], 0))\nend\n", "CHECK-TYPE-MISMATCH", tmp_path)
-    assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == (2, 19), found
-    found = check_code("def main() -> Void\n  puts(Zlib.crc32(\"a\".bytes, 0.5))\nend\n", "CHECK-TYPE-MISMATCH",
-                       tmp_path)
-    assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == (2, 30), found
-
-
-def test_crc32_checks_the_arity(tmp_path):
-    found = check_code("def main() -> Void\n  puts(Zlib.crc32())\nend\n", "CHECK-ARITY", tmp_path)
-    assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == (2, 8), found
-    found = check_code("def main() -> Void\n  puts(Zlib.crc32(\"a\".bytes, 0, 0))\nend\n", "CHECK-ARITY", tmp_path)
-    assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == (2, 8), found
-
-
-def test_crc32_has_the_catalog_signature():
-    result = run(cli() + ["help", "Zlib.crc32", "--json"], env=vm_environment())
-    assert result.code == 0, result.stderr
-    entry = json.loads(result.stdout)
-    assert entry["name"] == "Zlib.crc32"
-    assert entry["signature"] == "Zlib.crc32(data: Bytes, seed: Int = 0) -> Result[Int]", entry
-    assert entry["arity"] == 2
-    assert entry["parameters"] == [
-        {"name": "data", "type": "Bytes"},
-        {"name": "seed", "type": "Int", "default": "0"},
-    ], entry

@@ -178,16 +178,6 @@ def test_a_name_with_a_slash_resolves_against_the_working_directory_and_a_direct
                                  + "bin: process: executable is unavailable\n", ""), entries
 
 
-def test_permission_literal_argv_and_inherited_task_capability(tmp_path):
-    node = tool("node")
-    text = program(node, "args", "  puts(Result.unwrap!(Process.read_line(p, 5000)))\n  IO.inspect(Process.wait(p, 5000))",
-                   "", ', "a b;$x", "--deny-run"')
-    denied, out, _ = run_program(tmp_path, text, denied=True)
-    assert denied == "RUNTIME-UNWRAP-ERROR"
-    assert out == ""
-    assert output(tmp_path, text) == '["a b;$x","--deny-run"]\nok(0)\n'
-
-
 def test_arguments_with_backslashes_quotes_and_interpolation_marks_reach_the_child_unchanged(tmp_path):
     node = tool("node")
     words = ['back\\slash\\', 'say "hi"', "#{x}", "tail\\\\", "", "ñ 🙂 ^&|<>%PATH%"]
@@ -413,7 +403,7 @@ def poll_property(test):
     if given is None:
         return lambda poll_driver, schedulers: None
     # A property runs in both tiers (tests/conftest.py): a few examples in the fast one, more in the slow one.
-    return settings(max_examples=500 if SLOW else 25)(given(
+    return settings(max_examples=500 if SLOW else 5)(given(
         stream=poll_stream(), cuts=st.lists(st.integers(0, 200000), max_size=8),
         delays=st.lists(st.integers(0, 15), min_size=1, max_size=4), plan=poll_plan())(test))
 

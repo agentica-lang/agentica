@@ -1,21 +1,16 @@
-"""When a child process must be gone: the owner ends, the run is stopped, the driver of a VM dies.
+"""When a child process must be gone: the owner ends, the driver of a VM dies.
 
 On Linux, macOS and Windows, with the Python peer (fixtures/process-peer.py) as the child and process_alive to see
-that it is gone. Windows ends a stopped run with Ctrl+Break and ends the direct children of a killed VM through libuv's
-job object (docs/vm/10-io-processes.md, 10.4); a VM that is killed outright leaves its children running on Linux and
-macOS, which is why the last case kills the driver of a VM, not the VM.
+that it is gone. A stopped run is tests/test_vm_stop.py and, on Windows, tests/test_windows_console_stop.py. Windows ends
+the direct children of a killed VM through libuv's job object (docs/vm/10-io-processes.md, 10.4); a VM that is killed
+outright leaves its children running on Linux and macOS, which is why the last case kills the driver of a VM, not the
+VM.
 """
-import os
-import signal
-import subprocess
-
-import pytest
 
 from tests.agentica_test import (FIXTURES, PYTHON, Pid, compile_agc, kill_process, process_alive, scaled, start_vm,
                                  vm_binary, wait_until)
 
 PEER = FIXTURES / "process-peer.py"
-NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 WAIT = scaled(20)
 
 # The python path and the peer reach the programs as arguments, so no path is written in the source.
@@ -27,16 +22,6 @@ end
 
 def main() -> Void
   puts(Task.await(Task.spawn(&owner, System.args())))
-  IO.flush()
-  Task.sleep(60000)
-end
-"""
-
-HOLD_PROGRAM = """\
-def main() -> Void
-  args = System.args()
-  p = Result.unwrap!(Process.spawn(args[0], [args[1], "hold"], Process.Options(timeout_ms: 5000)))
-  puts(Result.unwrap!(Process.read_line(p, 5000)))
   IO.flush()
   Task.sleep(60000)
 end
@@ -94,20 +79,6 @@ def test_a_child_is_closed_when_the_task_that_owns_it_ends(adopt, request, tmp_p
     request.addfinalizer(lambda: kill_process(pid))
     assert gone(pid)
     assert vm.process.poll() is None  # the run goes on: only the child was closed
-
-
-def test_a_stop_signal_ends_the_run_and_its_children(adopt, request, tmp_path):
-    vm = adopt(start_vm(bytecode(HOLD_PROGRAM, tmp_path, "hold"), PYTHON, PEER,
-                        creationflags=NEW_GROUP))
-    pid = Pid(vm.next_line(WAIT).strip())
-    request.addfinalizer(lambda: kill_process(pid))
-    assert process_alive(pid)
-    if os.name == "nt":
-        vm.process.send_signal(signal.CTRL_BREAK_EVENT)
-    else:
-        os.kill(vm.process.pid, signal.SIGTERM)
-    vm.wait(WAIT)
-    assert gone(pid)
 
 
 def test_a_vm_and_its_child_end_when_their_driver_is_killed(adopt, request, tmp_path):

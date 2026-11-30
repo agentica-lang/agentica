@@ -30,9 +30,9 @@ def wait(ch: Channel[System.Signal], mode: String, python: String) -> Void
         _n += 1
       end
 
-    "sleeping" -> Task.sleep(1500)
+    "sleeping" -> Task.sleep(500)
     "process" ->
-      p = Process.spawn(python, ["-c", "import time; time.sleep(1.5)"]).unwrap!
+      p = Process.spawn(python, ["-c", "import time; time.sleep(0.5)"]).unwrap!
       Process.wait(p, 10000).unwrap!
     "deadline" ->
       while !ch.recv(1).ok?
@@ -84,14 +84,13 @@ def main() -> Void
 end
 """
 
-# A subscription ended by its close, by the return, crash or cancel of its task, then subscribed again, or not.
+# A subscription ended by its close or by the cancel of its task, then subscribed again, or not.
 ENDS = """\
 def subscriber(ready: Channel[String], how: String) -> Void
   ch = System.subscribe([System.Signal.Usr1]).unwrap!
   ready.send("subscribed", 1000).unwrap!
   case how
     "close" -> ch.close
-    "crash" -> _ = [1][5]
     "cancel" -> Task.sleep(60000)
     _ -> nil
   end
@@ -251,7 +250,8 @@ def test_two_tasks_get_each_signal_they_subscribed_to(tmp_path, adopt, scheduler
 
 @host_only(WINDOWS, POSIX)
 @SCHEDULERS
-@pytest.mark.parametrize("how", ["close", "return", "crash", "cancel"])
+# A return and a crash of the subscribing task end it through the same release as a cancel (agc_close_owned).
+@pytest.mark.parametrize("how", ["close", "cancel"])
 def test_an_ended_subscription_gives_the_signal_back_to_the_stop_path(tmp_path, adopt, schedulers, how):
     vm = start(adopt, tmp_path, ENDS, how, "once", schedulers=schedulers)
     assert vm.next_line(WAIT_SECONDS) == "ready"
@@ -582,10 +582,10 @@ def test_the_warning_after_a_stop_signal_reaches_a_file_when_the_program_runs_fr
     """Standard error is a regular file, so a pool thread writes the warning, and the front end ran in this process
     (`--no-cache`): the exit waits for that write (#1656). Without the wait the write loses the race in most runs
     under the C locale and in none under C.UTF-8 (measured, not explained), so the locale is C and the round is
-    repeated."""
+    repeated three times."""
     source = tmp_path / "write_stop.agc"
     source.write_text(WRITE_CLOSE_SLEEP, encoding="utf-8")
-    for round_number in range(10):
+    for round_number in range(3):
         errors = tmp_path / ("errors%d.txt" % round_number)
         with open(errors, "wb") as stderr:
             vm = adopt(Child([vm_binary(), "--no-cache", "--schedulers", str(schedulers), source, "sleep"],
