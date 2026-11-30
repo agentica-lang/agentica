@@ -107,7 +107,9 @@ import Sqlite from "pkg/sqlite/db"
   the library search of `modules.md`. The files of a package come only from
   `deps/<name>/` beside `agentica.toml`, never from the cache. A package file
   imports only the names of its own `agentica.toml`, and its own modules by
-  relative paths.
+  relative paths. A package may keep its modules in `src/` (next to `test/`):
+  the import is the same, and `pkg/<name>/x` is then `src/x.agc` only; the same
+  path in `src/` and at the root is `CHECK-IMPORT-PATH`.
 - A manifest with dependencies needs `agentica.lock` beside it. Only the
   project's lock is read. It lists every package of the build, direct or not,
   once per name:

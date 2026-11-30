@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A package may keep its modules in a `src/` folder: `pkg/NAME/x` is `src/x.agc` of the package when it has a `src/` folder, and imports do not change (#2024).
 - A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses; `agentica fmt` keeps that form and turns a parenthesized multi-line pipe into it (#2043).
 
 ### Changed

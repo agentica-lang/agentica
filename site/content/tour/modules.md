@@ -323,6 +323,8 @@ Import a package by its local name, then a path inside the package, without `.ag
 import Sqlite from "pkg/sqlite/db"
 ```
 
+A package may keep its modules in a `src/` folder next to its `test/` folder. The import does not change: with a `src/` folder, `pkg/sqlite/db` is `src/db.agc` of the package, and only that file. A module with the same path in `src/` and at the root is `CHECK-IMPORT-PATH`.
+
 `agentica init [NAME]` starts a project in the working folder, with an `agentica.toml` and a `main.agc` that prints `Hello, world!`. It never changes an existing manifest.
 
 A manifest that declares dependencies needs an `agentica.lock` beside it, with the exact commit and a hash of every package. A build never downloads anything: it reads each package from `deps/<name>/` and checks its hash. Three commands keep `deps/` and the lock, through the system `git`:

@@ -132,6 +132,18 @@ def test_update_locks_a_workspace_dependency_as_one_entry_and_one_for_each_membe
     assert problem_of(ws, remotes) is None
 
 
+def test_a_member_that_keeps_its_modules_in_src_is_imported_with_the_same_path(ws, remotes):
+    files = member_files(remotes)
+    for name in ("core/core.agc", "llm/llm.agc", "llm/util/text.agc"):
+        files[name.split("/")[0] + "/src/" + name.split("/", 1)[1]] = files.pop(name)
+    publish(remotes, files)
+    project(ws, remotes)
+    assert update(ws, remotes).code == 0
+    assert cached_files(ws.deps / "finn" / "llm") == ["agentica.toml", "src/llm.agc", "src/util/text.agc"]
+    ran = build(ws, remotes)
+    assert (ran.code, ran.stdout) == (0, "core finn-protocol llm+finn-protocol other\nmy protocol\n"), ran.stderr
+
+
 def test_update_and_install_fetch_the_workspace_once_and_update_of_another_name_keeps_it(ws, remotes, tmp_path):
     publish(remotes)
     project(ws, remotes)
