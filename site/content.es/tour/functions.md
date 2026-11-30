@@ -227,22 +227,18 @@ end
 def add(a: Int, b: Int) -> Int = a + b
 
 def load(text: String) -> Result[Int]
-  (
-    text.strip
+  text.strip
     |> try parse()
     |> validate()
-  )
 end
 
 def main() -> Void
   puts(1 |> add(2) |> add(3))
   puts(load(" 7 ").inspect)
   puts(load("-3").inspect)
-  total = (
-    10
+  total = 10
     |> add(1)
     |> add(100)
-  )
 
   puts(total)
 end

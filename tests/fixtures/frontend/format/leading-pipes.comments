@@ -1,0 +1,4 @@
+1:1 leading ExportDecl 4:1 "# A pipe that is the whole value of a statement keeps one stage per line with a leading `|>` and no parentheses; the"
+2:1 leading ExportDecl 4:1 "# parenthesized form written only for the line break turns into it."
+27:5 leading PipeStage 28:8 "# a comment between the stages"
+28:17 trailing Call 26:7 "# after a stage"

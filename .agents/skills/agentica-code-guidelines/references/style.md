@@ -6,8 +6,8 @@ code is accepted and is bad style only.
 
 ## Pipes
 
-Three or more steps on one value: a chain in parentheses, the value first (a
-name, a literal or the call that makes it), one step per line.
+Three or more steps on one value: a chain, the value first (a name, a literal
+or the call that makes it), one step per line, each line starting with `|>`.
 
 Instead of rebinding `out = f(out)` three times:
 
@@ -20,12 +20,10 @@ def shout(text: String) -> String = text.upcase
 def wrap(text: String, mark: String) -> String = "#{mark}#{text}#{mark}"
 
 def banner(text: String) -> String
-  (
-    text
+  text
     |> trim_all()
     |> shout()
     |> wrap("*")
-  )
 end
 ```
 
@@ -42,11 +40,9 @@ def check(n: Int) -> Result[Int]
 end
 
 def load(text: String) -> Result[Int]
-  (
-    text
+  text
     |> try parse()
     |> check()
-  )
 end
 ```
 

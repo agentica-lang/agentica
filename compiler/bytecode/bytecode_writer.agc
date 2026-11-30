@@ -201,8 +201,7 @@ def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result
 
   tables = tables.with(constants: found.constants, written: written)
   head = try sources(header(version), program, held.texts)
-  out = (
-    head
+  out = head
     |> pool_section(tables.spans, seed.spans)
     |> pool_section(tables.constants, seed.constants)
     |> records(written.structs, held.structs)
@@ -216,7 +215,6 @@ def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result
     |> Wire.add(Wire.u32(program.entry))
     |> decodable_enums(json, held, found.records.records > held.defaults.records)
     |> field_default_section(found.records, held.defaults)
-  )
 
   joined = Wire.join(out)
   return error(Failure.internal(program, joined.message)) if !joined.ok?

@@ -226,11 +226,9 @@ end
 def add(a: Int, b: Int) -> Int = a + b
 
 def load(text: String) -> Result[Int]
-  (
-    text.strip
+  text.strip
     |> try parse()
     |> validate()
-  )
 end
 
 def main() -> Void

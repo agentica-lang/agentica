@@ -26,11 +26,9 @@ def piped(xs: List[Int]) -> List[Int]
   ys = xs
   return ys if ys.empty?
 
-  (
-    ys
+  ys
     |> twice()
     |> twice()
-  )
 end
 
 def open_if(x: Int) -> Int

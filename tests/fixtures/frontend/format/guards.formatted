@@ -101,19 +101,15 @@ end
 # the source spreads over lines but that fits is joined into the guard.
 def f(xs: List[Int], c: Bool) -> List[Int]
   if c
-    return (
-      xs
+    return xs
       |> twice()
       |> twice()
-    )
   end
 
   if not c
-    return (
-      xs
+    return xs
       |> twice()
       |> twice()
-    )
   end
 end
 

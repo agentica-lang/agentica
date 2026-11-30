@@ -43,15 +43,13 @@ def fields_of(diagnostic: Model.Diagnostic) -> Map[String, JSON.Value]
     "range": range(diagnostic.range),
   }
 
-  fields = (
-    fields
+  fields = fields
     |> note("key_path", diagnostic.key_path)
     |> note("expected", diagnostic.expected)
     |> note("actual", diagnostic.actual)
     |> note("callee", diagnostic.callee)
     |> note("function", diagnostic.function)
     |> note("help", diagnostic.help)
-  )
 
   if diagnostic.labels.size > 0
     labels = diagnostic.labels.map do |label: Model.Label|

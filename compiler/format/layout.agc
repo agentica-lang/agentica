@@ -10,7 +10,7 @@
 ## Between two items of a body (a declaration, a statement, a field, a variant, a `case` arm or a comment) a blank
 ## line stays when the source had one right before the second item, at most one. One is added after a simple statement
 ## that takes several lines (`sequence`). A pipe chain of two or more `|>` that is the whole value of a statement
-## always breaks, one stage per line.
+## always breaks, one stage per line, each line starting with `|>`.
 
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
@@ -1629,16 +1629,24 @@ def pipe_doc(c: Context, expr: Ast.Expr, bracketed: Bool, forced: Bool) -> Docs.
   end
 
   # A single stage stays on its line when it fits.
-  parts: List[Docs.Doc] = [operand(c, current, PIPE_LEVEL)]
-  if forced and stages.size >= 2
-    parts = parts.push(Docs.Doc.BreakParent)
-  end
-
+  first = operand(c, current, PIPE_LEVEL)
+  rest: List[Docs.Doc] = []
   for stage in stages
-    parts = parts.concat([Docs.Doc.Line, stage])
+    rest = rest.concat([Docs.Doc.Line, stage])
   end
 
-  wrapped(parts, bracketed)
+  # The whole value of a statement breaks with a leading `|>` on each line and no parentheses: a line that starts with
+  # `|>` continues the line before it.
+  if forced
+    parts: List[Docs.Doc] = [first]
+    if stages.size >= 2
+      parts = parts.push(Docs.Doc.BreakParent)
+    end
+
+    return Docs.Doc.Group(parts.push(Docs.Doc.Indent(rest)))
+  end
+
+  wrapped([first].concat(rest), bracketed)
 end
 
 # A call by name: `f(args)`, `puts x` without parentheses, and a trailing `do` block.

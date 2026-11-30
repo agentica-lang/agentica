@@ -3,47 +3,35 @@
 
 def stages(users: List[User], conn: Conn) -> Void
   # between stages
-  between = (
-    users
+  between = users
     # keep the active ones
     |> active()
     # then count them
     |> count()
-  )
 
-  trailing = (
-    users
+  trailing = users
     |> active() # after the first stage
-    |> count()
-  ) # after the last stage
+    |> count() # after the last stage
 
-  start = (
-    users # after the first operand
+  start = users # after the first operand
     |> active()
     |> count()
-  )
 
   # before the first operand
-  leading = (
-    users
+  leading = users
     |> active()
     |> count()
-  )
 
   # a chain with a try stage and a stage with arguments
-  loaded = (
-    Orm.from(users)
+  loaded = Orm.from(users)
     # filter
     |> Orm.where_eq("admin", true) # admins only
     # run it
     |> try Orm.all(conn)
-  )
 
-  single = (
-    users
+  single = users
     # only stage
     |> count()
-  )
 
   puts(
     users
@@ -52,12 +40,10 @@ def stages(users: List[User], conn: Conn) -> Void
     |> count(),
   )
 
-  return (
-    users
+  return users
     # in a return
     |> active()
     |> count()
-  )
 end
 
 def nested(xs: List[Int]) -> Void
@@ -70,8 +56,7 @@ def nested(xs: List[Int]) -> Void
     )
   end
 
-  zs = (
-    xs
+  zs = xs
     |> take(
       # an argument that is a chain
       xs
@@ -79,18 +64,15 @@ def nested(xs: List[Int]) -> Void
       # second stage of the inner chain
       |> half(),
     )
-  )
 
   puts(ys, zs)
 end
 
 def edges(users: List[User], conn: Conn) -> Void
   # between the pipe and try
-  tried = (
-    users # after the pipe
+  tried = users # after the pipe
     |> try Orm.all(conn)
     |> count()
-  )
 
   # after the opening parenthesis of a parenthesized first operand
   # on the line of the parenthesis
@@ -106,12 +88,10 @@ def twice(n: Int) -> Int = n * 2
 
 def main() -> Void
   n = 3
-  total = (
-    n # first
+  total = n # first
     # between
     |> twice() # after one
     |> twice()
-  )
 
   puts(total)
 end

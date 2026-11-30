@@ -40,11 +40,9 @@ def inside(a: Int, b: Int) -> Int = a + b
 def summed(xs: List[Int]) -> Int = xs.sum
 
 def piped(xs: List[Int]) -> List[Int]
-  (
-    xs
+  xs
     |> twice()
     |> twice()
-  )
 end
 
 def long_name(first_argument: Int, second_argument: Int) -> Int
@@ -91,11 +89,9 @@ def doubled(xs: List[Int]) -> List[Int] = xs.map do |x| x * 2 end
 def summed(xs: List[Int]) -> Int = xs.sum
 
 def piped(xs: List[Int]) -> List[Int]
-  (
-    xs
+  xs
     |> twice()
     |> twice()
-  )
 end
 
 def two(x: Int) -> Int
