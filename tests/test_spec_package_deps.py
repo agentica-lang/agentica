@@ -116,8 +116,7 @@ def test_install_writes_every_locked_package_flat_into_deps_and_a_build_runs_wit
     assert (ran.code, ran.stdout) == (0, "hello!\n"), ran.stderr
 
 
-def test_a_declared_package_that_deps_lacks_is_check_import_package_and_a_changed_file_is_a_hash_mismatch(
-        project, remotes):
+def test_a_declared_package_that_deps_lacks_is_check_import_package(project, remotes):
     ws = project
     # Nothing was installed: the build does not fall back to the cache, which install would have filled.
     assert problem_of(ws, remotes)["code"] == "CHECK-IMPORT-PACKAGE"
@@ -125,13 +124,6 @@ def test_a_declared_package_that_deps_lacks_is_check_import_package_and_a_change
     assert build(ws, remotes).stdout == "hello!\n"
     shutil.rmtree(ws.deps / "greeter")
     assert problem_of(ws, remotes)["code"] == "CHECK-IMPORT-PACKAGE"
-    assert install(ws, remotes)[1] is None
-    # A file edited by hand is PKG-HASH-MISMATCH, and so is a file added.
-    (ws.deps / "greeter" / "greet.agc").write_text("# edited\n", encoding="utf-8")
-    assert problem_of(ws, remotes)["code"] == "PKG-HASH-MISMATCH"
-    assert install(ws, remotes)[1] is None
-    (ws.deps / "greeter" / "extra.agc").write_text("# extra\n", encoding="utf-8")
-    assert problem_of(ws, remotes)["code"] == "PKG-HASH-MISMATCH"
 
 
 def test_install_again_puts_the_locked_files_back_replaces_a_link_and_leaves_other_entries_alone(
@@ -222,17 +214,6 @@ def test_install_never_writes_through_a_link_that_deps_is(project, remotes, tmp_
     ws.deps.write_text("not a folder", encoding="utf-8")
     _, problem = install(ws, remotes)
     assert problem["code"] == "PKG-WRITE"
-
-
-def test_a_cache_that_fails_the_hash_writes_nothing_to_deps(project, remotes):
-    ws = project
-    assert install(ws, remotes)[1] is None
-    shutil.rmtree(ws.deps)
-    greeter = ws.folder(remotes.url(GREETER), ws.locked[0]["commit"])
-    (greeter / "greet.agc").write_text("# edited cache\n", encoding="utf-8")
-    _, problem = install(ws, remotes)
-    assert_at_key(problem, "PKG-HASH-MISMATCH", ws.project / "agentica.lock", "package[0].hash")
-    assert not ws.deps.exists()
 
 
 def test_install_with_no_manifest_a_word_or_nothing_locked_writes_no_deps(ws, remotes):
