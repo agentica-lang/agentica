@@ -141,6 +141,19 @@ def test_a_build_table_holds_only_sources_in_native_defines_and_library_names(ws
     assert_at_key(found, "PKG-MANIFEST-INVALID", ws.project / "agentica.toml", key)
 
 
+def test_the_vm_form_of_native_load_of_an_entry_is_never_written_or_shown(ws):
+    project(ws)
+    main = ws.project / "main.agc"
+    main.write_text('def main() -> Void\n  Native.load_declared("adder")\nend\n', encoding="utf-8")
+    found = problem(agentica(ws, "--json", "check", str(main)))
+    assert (found["code"], found["range"]["start"]) == ("CHECK-UNKNOWN-NAME", {"line": 2, "column": 3})
+    main.write_text('def main() -> Void\n  Native.load("adder")\nend\n', encoding="utf-8")
+    checked = agentica(ws, "--json", "check", str(main))
+    found = problem(checked)
+    assert (found["code"], found["range"]["start"]) == ("CHECK-UNUSED-RESULT", {"line": 2, "column": 3})
+    assert "load_declared" not in checked.stderr
+
+
 def test_check_never_builds_and_a_missing_source_is_pkg_native_missing_at_its_item(ws):
     project(ws)
     checked = agentica(ws, "--json", "check", str(ws.project / "main.agc"), **no_compiler(ws))
@@ -553,6 +566,45 @@ def test_install_builds_the_module_of_a_path_dependency_and_a_run_finds_it_built
     compiled = agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "main.agcb"))
     assert (compiled.code, compiled.stderr) == (0, "")
     assert agentica(ws, "run", "--", str(ws.base / "main.agcb")).stdout == "42\n"
+
+
+@NATIVE_CALLS
+def test_a_compiled_program_moved_with_its_library_beside_it_runs_without_the_build_cache(ws):
+    tool("cc")
+    project(ws, table=OPTIONAL_TABLE)
+    (ws.project / "main.agc").write_text(GUARDED_MAIN, encoding="utf-8")
+    compiled = agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "guarded.agcb"))
+    assert compiled.code == 0, compiled.stderr
+    built = Path(BUILT.search(compiled.stderr).group(1))
+    (ws.project / "main.agc").write_text(MAIN, encoding="utf-8")
+    assert agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "plain.agcb")).code == 0
+    # A program's own fallback path is not warned about; a crash keeps its diagnostic on the last line.
+    crashing = ('def main() -> Void\n  puts(Native.load("adder").ok?)\n'
+                '  puts(Native.load("/nowhere/libnope.so").ok?)\n  puts("x".to_i!)\nend\n')
+    (ws.project / "main.agc").write_text(crashing, encoding="utf-8")
+    assert agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "crash.agcb")).code == 0
+    # The layout of the release package: the program and its libraries in lib/.
+    release = ws.base / "release" / "lib"
+    release.mkdir(parents=True)
+    for name in ("guarded.agcb", "plain.agcb", "crash.agcb"):
+        shutil.move(ws.base / name, release / name)
+    shutil.copy(built, release / built.name)
+    shutil.rmtree(ws.pkg_root / "native-build")
+    for name in ("guarded.agcb", "plain.agcb"):
+        ran = agentica(ws, "run", "--", str(release / name), folder=ws.base)
+        assert (ran.code, ran.stdout, ran.stderr) == (0, "42\n", ""), ran.stderr
+    (release / built.name).unlink()
+    # An optional module that the release left out: the program goes on without it, and the end of the run says so.
+    guarded = agentica(ws, "run", "--json", "--", str(release / "guarded.agcb"), folder=ws.base)
+    assert (guarded.code, guarded.stdout) == (0, "without adder\n"), guarded.stderr
+    assert [Path(json.loads(line)["native_missing"]).name for line in guarded.stderr.splitlines()] == [built.name]
+    plain = agentica(ws, "run", "--json", "--", str(release / "plain.agcb"), folder=ws.base)
+    assert (plain.code, json.loads(plain.stderr)["code"]) == (1, "RUNTIME-NATIVE-LOAD"), plain.stderr
+    crashed = agentica(ws, "run", "--json", "--", str(release / "crash.agcb"), folder=ws.base)
+    lines = [json.loads(line) for line in crashed.stderr.splitlines()]
+    assert (crashed.code, crashed.stdout) == (1, "false\nfalse\n"), crashed.stderr
+    assert [Path(line["native_missing"]).name for line in lines[:-1]] == [built.name]
+    assert lines[-1]["code"].startswith("RUNTIME-"), crashed.stderr
 
 
 BOXES_C = """#include "agentica_native.h"

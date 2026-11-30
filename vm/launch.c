@@ -334,6 +334,13 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   agc_ffi_stop_queued(vm);
   agc_processes_stop(vm);
   agc_io_children_stopped();
+  /* Before the diagnostic of the outcome, which a reader of --json takes from the last line of stderr. */
+  const char *missing;
+  for (size_t k = 0; (missing = agc_ffi_missing(vm, k)); k++) {
+    agc_notice notice;
+    agc_print_native_missing(agc_notice_begin(&vm->rt->err, &notice), missing, vm->rt->native_dir, vm->rt->style);
+    agc_notice_end(vm, &notice, AGC_NOTICE_FINAL);
+  }
   say_goodbye(vm, outcome);
   bool stdout_ok = agc_stdio_flush(stdout) != AGC_STDIO_FAILED;
   bool stdout_gone = !stdout_ok && agc_stdio_gone(errno);
@@ -854,6 +861,21 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
   return AGC_LAUNCH_OK;
 }
 
+/* The folder of FILE, by FILE's real path (as $ORIGIN of a shared object), so a link to the .agcb finds the folder of
+   the file it names. NULL when the path cannot be resolved: the stored paths are used as they are. */
+static char *native_dir_of(const char *file) {
+  char *real = agc_fs_realpath(file);
+  if (!real) return NULL;
+  char *cut = strrchr(real, '/');
+  if (!cut) {
+    free(real);
+    return NULL;
+  }
+  /* A file at a root keeps the separator: its folder is "/" or a drive root, not "" or the drive's current folder. */
+  cut[cut == real || cut[-1] == ':' ? 1 : 0] = '\0';
+  return real;
+}
+
 bool agc_launch_native(const agc_program *program, const agc_launch_options *options) {
   const char *message = NULL;
   uint32_t span = 0;
@@ -895,6 +917,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   rt->std = launch->std;
   rt->std_count = launch->std_count;
   rt->schedulers = front_end || options->session ? 1 : options->schedulers;
+  if (options->bytecode_file && !front_end) rt->native_dir = native_dir_of(options->bytecode_file);
   /* A session loads a longer program over the running one (agc_load_session) between its entries: the JIT, the
      profile and the coverage size their tables by the first program's functions, and a session never has them. */
   if (options->session) rt->session = agc_session_new(options->deny_native);

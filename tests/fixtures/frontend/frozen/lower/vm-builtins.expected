@@ -266,6 +266,7 @@ Native.get_uint16
 Native.get_uint32
 Native.get_uint8
 Native.load
+Native.load_declared
 Native.memory_pointer
 Native.mutex
 Native.null

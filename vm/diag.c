@@ -545,6 +545,23 @@ void agc_print_flush_failed(FILE *err, const char *code, const char *message, si
   fflush(err);
 }
 
+void agc_print_native_missing(FILE *err, const char *library, const char *dir, agc_style style) {
+  if (style == AGC_STYLE_JSON) {
+    fputs("{\"native_missing\":", err);
+    put_json(err, library, strlen(library));
+    fputs(",\"lib_dir\":", err);
+    put_json(err, dir, strlen(dir));
+    fputs(",\"warning\":\"the program ran without this native library\"}\n", err);
+  } else {
+    fputs("agentica: the program ran without the native library ", err);
+    put_text(err, library, strlen(library));
+    fputs(" (not found there nor in ", err);
+    put_text(err, dir, strlen(dir));
+    fputs(")\n", err);
+  }
+  fflush(err);
+}
+
 void agc_print_flush_timeout(FILE *err, int64_t ms, bool files, bool natives, agc_style style) {
   const char *what = !natives ? "file data may not be written"
                      : files  ? "file data may not be written and native resources may not be freed"

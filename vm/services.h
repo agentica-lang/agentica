@@ -309,6 +309,21 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void));
    driver after each input: under no_files the cache holds only struct layouts and functions of carried modules,
    which nothing uses once the run is over. */
 void agc_ffi_forget(agc_vm *vm);
+/* The file of LIBRARY's name in rt->native_dir (malloc'd), when LIBRARY is a stored path and that file exists, else
+   NULL: the place to try first (agc_ffi_placed), as $ORIGIN for a shared object, so a compiled program and the
+   libraries beside it can move to another machine. Every open of a library a program names goes through it. */
+CC_OWNS char *agc_ffi_beside(const agc_runtime *rt, const char *library);
+/* One try of agc_ffi_placed: the result for LIBRARY, or NULL with the failure in ERROR (SIZE bytes; 0 for none). */
+typedef void *(*agc_ffi_attempt)(const char *library, void *ctx, char *error, size_t size);
+/* ATTEMPT on the file of LIBRARY's name beside the .agcb (agc_ffi_beside) when that file opens, and only there, so a
+   function it lacks is an error and not a second copy; else on LIBRARY, so a file there that does not open (a copy
+   for another system) does not hide the stored path. When both fail, ERROR holds why the file beside did not open,
+   which names the file the release shipped. *USED, when USED is not NULL, gets a malloc'd copy of the path used. */
+void *agc_ffi_placed(const agc_runtime *rt, const char *library, agc_ffi_attempt attempt, void *ctx,
+                     CC_OWNS_OUT char **used, char *error, size_t size);
+/* The Kth stored library path that Native.load could not open in a run of a .agcb file, or NULL past the last;
+   read once the schedulers have joined (agc_launch_settle warns about each). */
+const char *agc_ffi_missing(const agc_vm *vm, size_t k);
 /* A malloc'd copy of the LEN bytes at DATA with a NUL after them (out of memory exits). */
 CC_OWNS char *agc_ffi_text_copy(const char *data, size_t len);
 /* Runs RUN(ARG) with the callbacks of extern blocks that C starts on this thread refused, as a free function runs:

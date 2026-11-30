@@ -416,7 +416,9 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
 
   name = try Resolve.resolve(cx, node.name, Resolve.Want.Function, node.span, false)
   args = try rewrite_exprs(cx, node.args)
+  entry = false
   if name == "Native.load" and args.size == 1
+    entry = declared_native?(cx, args[0])
     args = [try native_load_library(cx, args[0], name)]
   end
 
@@ -425,7 +427,7 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
   end
 
   named = try rewrite_named(cx, node.named)
-  ok(Ast.Expr.Call(node.with(name: name, args: args, named: named)))
+  ok(Ast.Expr.Call(node.with(name: name, args: args, named: named, entry: entry)))
 end
 
 # `x |> name(a)` with a bare name that is no function of this file, no function it imports by name and no builtin
@@ -540,6 +542,19 @@ def native_load_library(cx: Resolve.Context, arg: Ast.Expr, caller: String) -> R
       end
 
     _ -> error(literal_required(cx, arg, caller))
+  end
+end
+
+# Whether the library of Native.load is the name of a `[native]` entry of the file's manifest.
+def declared_native?(cx: Resolve.Context, arg: Ast.Expr) -> Bool
+  case arg
+    Ast.Expr.Literal(node) ->
+      case node.value
+        Ast.LitValue.Text(library) -> cx.me.origin.natives.has_key?(library)
+        _ -> false
+      end
+
+    _ -> false
   end
 end
 

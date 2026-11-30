@@ -176,6 +176,8 @@ import Sqlite from "pkg/sqlite/db"
   is `PKG-NATIVE-PLATFORM` and a missing file `PKG-NATIVE-MISSING`.
   `--deny-native` and `--sandbox` refuse such a program. The project's own
   `[native]` works for its own files (paths relative to the project, no hash).
-  `agentica compile` bakes the absolute library path into the `.agcb`. A
+  `agentica compile` bakes the absolute library path into the `.agcb`;
+  `agentica run -- x.agcb` opens the file of that name in the folder of the
+  `.agcb` first. A
   `build` key builds a native module from C sources instead
   (`native-modules.md`).

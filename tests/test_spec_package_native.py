@@ -141,19 +141,53 @@ def test_a_package_ships_a_library_install_copies_it_and_a_build_opens_it_by_its
     assert build(ws, remotes).stdout == "42\n"
 
 
-@NATIVE_CALLS
-def test_a_project_declares_its_own_libraries_and_its_files_use_them(library, ws):
+def own_library(ws, library, main):
+    """The project declares pkgdemo as its own file, and main.agc is the extern block and MAIN. Gives the library."""
     path = ws.project / library_path(HERE)
     path.parent.mkdir(parents=True)
     path.write_bytes(library)
     (ws.project / "agentica.toml").write_text(manifest(table(**{HERE: library_path(HERE)})), encoding="utf-8")
-    own = DEMO + "\ndef main() -> Void\n  puts(pkgdemo_add(40, 2))\nend\n"
-    (ws.project / "main.agc").write_text(own, encoding="utf-8")
+    (ws.project / "main.agc").write_text(DEMO + main, encoding="utf-8")
+    return path
+
+
+@NATIVE_CALLS
+def test_a_project_declares_its_own_libraries_and_its_files_use_them(library, ws):
+    path = own_library(ws, library, "\ndef main() -> Void\n  puts(pkgdemo_add(40, 2))\nend\n")
     ran = run(cli() + [str(ws.project / "main.agc")], cwd=ws.project, env=environment_of(ws))
     assert (ran.code, ran.stdout) == (0, "42\n"), ran.stderr
     # A file the project lacks is PKG-NATIVE-MISSING at the project's manifest.
     path.unlink()
     assert_at_key(check(ws), "PKG-NATIVE-MISSING", ws.project / "agentica.toml", "native.pkgdemo.%s.file" % HERE)
+
+
+@NATIVE_CALLS
+def test_a_compiled_extern_block_opens_its_library_from_the_folder_of_the_agcb(library, ws, tmp_path):
+    path = own_library(ws, library, '\ndef main() -> Void\n  puts(Native.function?("pkgdemo", "pkgdemo_add"))\n'
+                                    '  puts(pkgdemo_add(40, 2))\nend\n')
+    release = tmp_path / "release" / "lib"
+    release.mkdir(parents=True)
+    out = release / "main.agcb"
+    compiled = run(cli() + ["compile", str(ws.project / "main.agc"), "-o", str(out)], cwd=ws.project,
+                   env=environment_of(ws))
+    assert compiled.code == 0, compiled.stderr
+
+    def ran(target):
+        result = run(cli() + ["run", "--", str(target)], cwd=tmp_path, env=environment_of(ws))
+        return result.code, result.stdout, result.stderr
+
+    # A file of that name beside the .agcb that does not open leaves the library to its stored path.
+    (release / library_name("pkgdemo")).write_bytes(b"not a library")
+    assert ran(out) == (0, "true\n42\n", "")
+    (release / library_name("pkgdemo")).write_bytes(library)
+    path.unlink()
+    assert ran(out) == (0, "true\n42\n", "")
+    if not WINDOWS:
+        # Through a link, the folder is that of the file it names.
+        link = tmp_path / "bin" / "app.agcb"
+        link.parent.mkdir()
+        link.symlink_to(out)
+        assert ran(link) == (0, "true\n42\n", "")
 
 
 @NATIVE_CALLS

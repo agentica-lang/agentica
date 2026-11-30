@@ -1,14 +1,17 @@
-/* Native.call against hand-made signatures (every bad shape fails with a code, never a crash), the argument checks,
-   the cache, a resource freed once by Native.close, out parameters, compute calls cancelled with one, calls and frees
-   through C function pointers, structs by value, the memory reads, owned buffers with typed reads and writes (bounds, NULL, freed,
-   no_files), Native.load, Native.callback, and agc_ffi_refusal at load. Native calls run only in a build with libffi. */
+/* Native.call against hand-made signatures (every bad shape fails with a code, never a crash), argument checks, the
+   cache, resources, out parameters, cancelled compute calls, C function pointers, structs by value, memory reads, owned
+   buffers, Native.load, the .agcb folder of a run (agc_ffi_beside, agc_ffi_placed, agc_ffi_missing), Native.callback
+   and agc_ffi_refusal at load. Native calls run only in a build with libffi. */
 #include "../core.h"
+#include "../ffi_os.h"
+#include "../file_io.h"
 #include "../services.h"
 #include "io_harness.h"
 #include "test_support.h"
 
 #include <assert.h>
 #include <limits.h>
+#include <stdio.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -369,6 +372,60 @@ static void test_load(void) {
   vm.rt->no_files = false;
 }
 
+static void *open_attempt(const char *library, void *ctx, char *error, size_t size) {
+  (void)ctx;
+  return agc_ffi_open(library, error, size);
+}
+
+/* agc_ffi_beside: only a stored path whose file name is in the .agcb folder of the run moves there; a name, a folder
+   path, "." or ".." and a missing file do not, and a folder that ends in a separator gets no second one. A stored
+   path that Native.load_declared cannot open is kept once for the warning; a name, a folder path and a plain
+   Native.load are not. When the file beside does not open and the stored path is missing, the error is the one of
+   the file beside. */
+static void test_beside(void) {
+  char *dir = agc_fs_cwd();
+  assert(dir);
+  FILE *f = fopen("ffi_beside_test.tmp", "wb");
+  assert(f && fclose(f) == 0);
+  agc_runtime *rt = vm.rt;
+  assert(!agc_ffi_beside(rt, "/build/ffi_beside_test.tmp"));
+  rt->native_dir = dir;
+  const char *moved[] = {"/build/ffi_beside_test.tmp", "C:\\build\\ffi_beside_test.tmp"};
+  for (size_t k = 0; k < sizeof moved / sizeof moved[0]; k++) {
+    char *found = agc_ffi_beside(rt, moved[k]);
+    assert(found && strncmp(found, dir, strlen(dir)) == 0 && strcmp(found + strlen(dir), "/ffi_beside_test.tmp") == 0);
+    free(found);
+  }
+  size_t dir_len = strlen(dir);
+  char *slashed = malloc(dir_len + 2);
+  assert(slashed);
+  memcpy(slashed, dir, dir_len);
+  memcpy(slashed + dir_len, "/", 2);
+  rt->native_dir = slashed;
+  char *found = agc_ffi_beside(rt, moved[0]);
+  assert(found && strcmp(found + dir_len, "/ffi_beside_test.tmp") == 0);
+  free(found);
+  free(slashed);
+  rt->native_dir = dir;
+  const char *kept[] = {"ffi_beside_test.tmp", "/build/", "/build/..", "/build/.", "/build/libnot_there_at_all.so"};
+  for (size_t k = 0; k < sizeof kept / sizeof kept[0]; k++) assert(!agc_ffi_beside(rt, kept[k]));
+  char error[512] = "";
+  assert(!agc_ffi_placed(rt, "/build/ffi_beside_test.tmp", open_attempt, NULL, NULL, error, sizeof error));
+  assert(!AGC_FFI_BUILT || strstr(error, dir));
+  agc_value other = agc_test_str("/build/libother_not_there.so");
+  assert(!agc_as_result(&vm, call_row("Native.load", 1, &other))->ok);
+  const char *loads[] = {"/build/libnot_there_at_all.so", "/build/libnot_there_at_all.so", "libnot_there_at_all.so",
+                         "/build/"};
+  for (size_t k = 0; k < sizeof loads / sizeof loads[0]; k++) {
+    agc_value name = agc_test_str(loads[k]);
+    assert(!agc_as_result(&vm, call_row("Native.load_declared", 1, &name))->ok);
+  }
+  assert(strcmp(agc_ffi_missing(&vm, 0), "/build/libnot_there_at_all.so") == 0 && !agc_ffi_missing(&vm, 1));
+  rt->native_dir = NULL;
+  free(dir);
+  assert(remove("ffi_beside_test.tmp") == 0);
+}
+
 /* Native.function?: a function the library exports is true; a missing function, a library that does not open, and an
    empty name or one with a NUL (hand-made bytecode) are false; under no_files it asks nothing. */
 static void test_function(void) {
@@ -711,6 +768,7 @@ int main(void) {
   test_reads();
   test_buffers();
   test_load();
+  test_beside();
   test_callbacks();
   test_function();
   test_pointers();
