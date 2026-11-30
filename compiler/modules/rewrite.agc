@@ -416,12 +416,10 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
 
   name = try Resolve.resolve(cx, node.name, Resolve.Want.Function, node.span, false)
   args = try rewrite_exprs(cx, node.args)
+  entry = false
   if name == "Native.load" and args.size == 1
-    if declared_native?(cx, args[0])
-      name = "Native.load_declared"
-    end
-
-    args = [try native_load_library(cx, args[0], "Native.load")]
+    entry = declared_native?(cx, args[0])
+    args = [try native_load_library(cx, args[0], name)]
   end
 
   if name == "Native.function?" and args.size == 2
@@ -429,7 +427,7 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
   end
 
   named = try rewrite_named(cx, node.named)
-  ok(Ast.Expr.Call(node.with(name: name, args: args, named: named)))
+  ok(Ast.Expr.Call(node.with(name: name, args: args, named: named, entry: entry)))
 end
 
 # `x |> name(a)` with a bare name that is no function of this file, no function it imports by name and no builtin

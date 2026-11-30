@@ -656,11 +656,11 @@ static void *try_init(const char *library, void *ctx, char *error, size_t size) 
   return agc_ffi_symbol(library, "agentica_native_init", error, size);
 }
 
-/* Loads LIB: its init (the export of its library, opened from the folder of the run's .agcb first, agc_ffi_beside, or the one
-   it was registered with), the checks of the module, its
-   rows sorted by name and its load function. NULL, or the message of the failure (malloc'd). One module named two ways
-   ("libx.so" and its path) has one init, so the module that another entry of FIRST, the list of the run, loaded is
-   taken as it is: init and load run once. */
+/* Loads LIB: its init (the export of its library, from the folder of the run's .agcb when it opens there,
+   agc_ffi_placed, or the one it was registered with), the checks of the module, its rows sorted by name and its load
+   function. NULL, or the message of the failure (malloc'd). One module named two ways ("libx.so" and its path) has
+   one init, so the module that another entry of FIRST, the list of the run, loaded is taken as it is: init and load
+   run once. */
 static char *library_load(const agc_runtime *rt, native_library *lib, const native_library *first) {
   char error[512];
   if (!lib->init) {

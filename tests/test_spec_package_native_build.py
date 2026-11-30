@@ -141,6 +141,19 @@ def test_a_build_table_holds_only_sources_in_native_defines_and_library_names(ws
     assert_at_key(found, "PKG-MANIFEST-INVALID", ws.project / "agentica.toml", key)
 
 
+def test_the_vm_form_of_native_load_of_an_entry_is_never_written_or_shown(ws):
+    project(ws)
+    main = ws.project / "main.agc"
+    main.write_text('def main() -> Void\n  Native.load_declared("adder")\nend\n', encoding="utf-8")
+    found = problem(agentica(ws, "--json", "check", str(main)))
+    assert (found["code"], found["range"]["start"]) == ("CHECK-UNKNOWN-NAME", {"line": 2, "column": 3})
+    main.write_text('def main() -> Void\n  Native.load("adder")\nend\n', encoding="utf-8")
+    checked = agentica(ws, "--json", "check", str(main))
+    found = problem(checked)
+    assert (found["code"], found["range"]["start"]) == ("CHECK-UNUSED-RESULT", {"line": 2, "column": 3})
+    assert "load_declared" not in checked.stderr
+
+
 def test_check_never_builds_and_a_missing_source_is_pkg_native_missing_at_its_item(ws):
     project(ws)
     checked = agentica(ws, "--json", "check", str(ws.project / "main.agc"), **no_compiler(ws))

@@ -645,8 +645,6 @@ builtin Native.get_uint8 forms=1
   Native.get_uint8(pointer: C.Pointer, offset: Int) -> Int shape=(Opaque(C.Pointer), Int) -> Int rule=Plain impl="Native.get_uint8" effects=["native"] desc="Read an unsigned 8-bit integer at offset bytes past the C.Pointer; see Native.memory_pointer for the bounds of an owned buffer."
 builtin Native.load forms=1
   Native.load(library: String) -> Result[Void] shape=(String) -> Result(Void) rule=Plain impl="Native.load" effects=["native"] desc="Open the library that extern \"library\" names (a string literal, CHECK-NATIVE-LOAD otherwise) now, or give its loader error; the library stays open for the extern functions. Refused by --deny-native."
-builtin Native.load_declared forms=1
-  Native.load_declared(library: String) -> Result[Void] shape=(String) -> Result(Void) rule=Plain impl="Native.load_declared" effects=["native"] desc="Native.load of a library that a [native] entry names, which the front end writes: a run of a .agcb warns at its end about one that did not open."
 builtin Native.function? forms=1
   Native.function?(library: String, name: String) -> Bool shape=(String, String) -> Bool rule=Plain impl="Native.function?" effects=["native"] desc="Whether the library that extern \"library\" names (a string literal, CHECK-NATIVE-LOAD otherwise) opens and exports the function name, so a program can fall back before it calls one that the library lacks. Refused by --deny-native."
 builtin Native.memory_pointer forms=2

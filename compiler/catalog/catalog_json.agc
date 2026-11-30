@@ -12,7 +12,6 @@ import {
   PRELUDE_ONLY,
   PUBLIC_NAMES,
   RECORDS,
-  REWRITE_ONLY,
   STD_ONLY,
   TYPE_DESCRIPTIONS,
   TYPE_NAMES,
@@ -31,7 +30,7 @@ end
 ## helper or a builtin written as an operator (List.concat is `+`) is not a public name, and neither is one that the
 ## catalog lacks.
 def public(name: String) -> Result[Model.Builtin]
-  hidden = PRELUDE_ONLY.include?(name) or OPERATOR_ONLY.include?(name) or REWRITE_ONLY.include?(name)
+  hidden = PRELUDE_ONLY.include?(name) or OPERATOR_ONLY.include?(name)
   return error("not a public builtin") if Builtins.std_only_name?(name) or hidden
 
   Builtins.lookup(name).to_result("unknown builtin")

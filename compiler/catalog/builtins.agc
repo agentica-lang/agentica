@@ -63,13 +63,8 @@ PRELUDE_ONLY = Set.new(DATA_PRELUDE_ONLY)
 ## compiler's own source calls it and stage0 must compile that source, but no user text (help, did-you-mean) shows it.
 OPERATOR_ONLY = Set.new(["List.concat"])
 
-## Builtins that only the front end writes: `Native.load("NAME")` of a `[native]` entry becomes Native.load_declared,
-## so the VM warns about that library alone when it does not open (modules/rewrite.agc). No user text shows them.
-REWRITE_ONLY = Set.new(["Native.load_declared"])
-
 PUBLIC_NAMES = ENTRIES.keys.filter do |name|
-  hidden = PRELUDE_ONLY.include?(name) or OPERATOR_ONLY.include?(name) or REWRITE_ONLY.include?(name)
-  !STD_ONLY.has_key?(name.split(".")[0]) and !hidden
+  !STD_ONLY.has_key?(name.split(".")[0]) and !PRELUDE_ONLY.include?(name) and !OPERATOR_ONLY.include?(name)
 end
 
 ## The builtin families (builtins_data.agc, builtins_<module>.agc), each with its members: Family.Member is a group of

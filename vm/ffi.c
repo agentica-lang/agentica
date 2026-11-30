@@ -553,6 +553,14 @@ static _Noreturn void bad_signature(agc_vm *vm, uint32_t span) {
 
 /* The String of a message of the system loader, whose bytes (a path, the OS text) may not be UTF-8: those become
    U+FFFD. */
+static agc_string *loader_text(const char *error) {
+  return agc_utf8_decode((const uint8_t *)error, strlen(error), "\xEF\xBF\xBD");
+}
+
+static _Noreturn void load_failed(agc_vm *vm, const char *error, uint32_t span) {
+  agc_fail_text(vm, "RUNTIME-NATIVE-LOAD", loader_text(error), span);
+}
+
 static void *try_prepare(const char *library, void *ctx, char *error, size_t size) {
   const prepare_try *w = ctx;
   return agc_ffi_prepare(library, w->symbol, w->result, w->params, w->count, w->fixed, w->result_struct, w->structs,
@@ -569,14 +577,6 @@ static void *try_function(const char *library, void *ctx, char *error, size_t si
   (void)error;
   (void)size;
   return agc_ffi_has_function(library, ctx) ? ctx : NULL;
-}
-
-static agc_string *loader_text(const char *error) {
-  return agc_utf8_decode((const uint8_t *)error, strlen(error), "\xEF\xBF\xBD");
-}
-
-static _Noreturn void load_failed(agc_vm *vm, const char *error, uint32_t span) {
-  agc_fail_text(vm, "RUNTIME-NATIVE-LOAD", loader_text(error), span);
 }
 
 /* The length of the struct "{...}" at the start of TEXT (LEN bytes), up to its closing brace, or 0 when its braces do
@@ -1468,9 +1468,13 @@ char *agc_ffi_beside(const agc_runtime *rt, const char *library) {
 void *agc_ffi_placed(const agc_runtime *rt, const char *library, agc_ffi_attempt attempt, void *ctx,
                      CC_OWNS_OUT char **used, char *error, size_t size) {
   char *beside = agc_ffi_beside(rt, library);
-  void *found = beside ? attempt(beside, ctx, error, size) : NULL;
-  if (found) {
-    if (used) {
+  char first[512] = "";
+  /* The hold keeps the file loaded while ATTEMPT opens it again, so it is not unloaded and loaded twice. */
+  void *hold = beside ? agc_ffi_open(beside, first, sizeof first) : NULL;
+  if (hold) {
+    void *found = attempt(beside, ctx, error, size);
+    agc_ffi_release(hold);
+    if (found && used) {
       *used = beside;
     } else {
       free(beside);
@@ -1478,10 +1482,8 @@ void *agc_ffi_placed(const agc_runtime *rt, const char *library, agc_ffi_attempt
     return found;
   }
   bool tried = beside != NULL;
-  char first[512] = "";
-  if (tried && size) snprintf(first, sizeof first, "%s", error);
   free(beside);
-  found = attempt(library, ctx, error, size);
+  void *found = attempt(library, ctx, error, size);
   if (found && used) *used = text_copy(library, strlen(library));
   if (!found && tried && size) snprintf(error, size, "%s", first);
   return found;

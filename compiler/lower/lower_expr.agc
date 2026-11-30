@@ -150,6 +150,8 @@ def lower_call(
 
   if key == "Task.await"
     key = try await_key(cx, node, checked, count)
+  elsif key == "Native.load" and node.entry
+    key = "Native.load_declared"
   elsif key == "Task.monitor" and task_ref?(Lowering.type_of(cx, node.args[0]))
     # A monitor through a TaskRef (Task.current) does not observe a crash: only the holder of the Task[R] can await it.
     key = "Task.monitor_ref"

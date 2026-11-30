@@ -504,7 +504,9 @@ end
 ## parentheses; only such a call may be the target of |>. named holds the `name: value` arguments after the positional
 ## ones: the parameters they fill, or in error(...) and Result.Err(...) the fields of the Error it builds. slots is
 ## empty from the parser. The checker and the lowering set it on a call with named arguments, whose args then hold
-## every argument in source order (Defaults.arguments): the parameter each one fills.
+## every argument in source order (Defaults.arguments): the parameter each one fills. entry is true on a
+## Native.load of a `[native]` entry (modules/rewrite.agc), which lowers to the VM's Native.load_declared: a run of a
+## .agcb warns about that library alone when it does not open.
 struct Call
   id: Int
   name: String
@@ -514,6 +516,7 @@ struct Call
   span: Source.Span
   named: List[NamedArg] = []
   slots: List[Int] = []
+  entry: Bool = false
 end
 
 ## Enum.Variant(args), also through a module alias. named is empty from the parser. The linker fills it, and leaves
