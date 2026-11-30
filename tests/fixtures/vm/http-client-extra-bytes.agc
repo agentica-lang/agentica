@@ -85,7 +85,7 @@ def main() -> Void
   listener = Result.unwrap!(TCP.listen("127.0.0.1", 0))
   base = "http://127.0.0.1:#{TCP.local_port(listener)}"
   server = Task.spawn(&serve, listener)
-  pool = HTTP.ClientOptions(max_connections: 1, timeout_ms: 5000)
+  pool = HTTP.ClientOptions(max_connections: 1, timeout_ms: 2000)
   puts("HEAD /head: #{show(request(pool, "HEAD", base + "/head", "".bytes))}")
   for path in ["/head", "/head", "/extra", "/extra", "/chunked", "/chunked", "/204", "/204"]
     puts("#{path}: #{show(HTTP.get_response(base + path, pool))}")

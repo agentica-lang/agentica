@@ -21,7 +21,7 @@ def request(
 end
 
 def options(connections: Int, body: Int) -> HTTP.ClientOptions
-  HTTP.ClientOptions(timeout_ms: 5000, idle_timeout_ms: 5000, max_connections: connections, max_body_bytes: body)
+  HTTP.ClientOptions(timeout_ms: 2000, idle_timeout_ms: 5000, max_connections: connections, max_body_bytes: body)
 end
 
 def serve(listener: TCP.Listener) -> Void
