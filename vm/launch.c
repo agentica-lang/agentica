@@ -345,6 +345,12 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   bool freed = free_natives(vm);
   stdout_ok = stdout_ok && !agc_output_failed(&vm->rt->out);
   stdout_gone = stdout_gone || agc_output_gone(&vm->rt->out);
+  const char *missing;
+  for (size_t k = 0; (missing = agc_ffi_missing(vm, k)); k++) {
+    agc_notice notice;
+    agc_print_native_missing(agc_notice_begin(&vm->rt->err, &notice), missing, vm->rt->native_dir, vm->rt->style);
+    agc_notice_end(vm, &notice, AGC_NOTICE_FINAL);
+  }
   if (vm->rt->flush_expired || !freed) {
     agc_notice notice;
     agc_print_flush_timeout(agc_notice_begin(&vm->rt->err, &notice), vm->rt->flush_timeout, vm->rt->flush_expired,
@@ -854,6 +860,29 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
   return AGC_LAUNCH_OK;
 }
 
+/* The lib/ folder beside FILE, by FILE's real path (as $ORIGIN of a shared object), so a link to the .agcb finds the
+   folder of the file it names. NULL when the path cannot be resolved: the stored paths are used as they are. */
+static char *native_dir_of(const char *file) {
+  char *real = agc_fs_realpath(file);
+  if (!real) return NULL;
+  char *cut = strrchr(real, '/');
+#ifdef _WIN32
+  char *back = strrchr(real, '\\');
+  if (back && (!cut || back > cut)) cut = back;
+#endif
+  if (!cut) {
+    free(real);
+    return NULL;
+  }
+  size_t len = (size_t)(cut - real);
+  char *dir = malloc(len + sizeof "/lib");
+  if (!dir) agc_out_of_memory();
+  memcpy(dir, real, len);
+  memcpy(dir + len, "/lib", sizeof "/lib");
+  free(real);
+  return dir;
+}
+
 bool agc_launch_native(const agc_program *program, const agc_launch_options *options) {
   const char *message = NULL;
   uint32_t span = 0;
@@ -895,6 +924,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   rt->std = launch->std;
   rt->std_count = launch->std_count;
   rt->schedulers = front_end || options->session ? 1 : options->schedulers;
+  if (options->bytecode_file && !front_end) rt->native_dir = native_dir_of(options->bytecode_file);
   /* A session loads a longer program over the running one (agc_load_session) between its entries: the JIT, the
      profile and the coverage size their tables by the first program's functions, and a session never has them. */
   if (options->session) rt->session = agc_session_new(options->deny_native);

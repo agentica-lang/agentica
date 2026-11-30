@@ -7,6 +7,7 @@
  * and Native.callback, which runs a function in the task of the native call that C calls it from. Service layer.
  */
 #include "ffi_os.h"
+#include "file_io.h"
 #include "net_os.h"
 #include "services.h"
 
@@ -324,12 +325,19 @@ typedef struct {
    the scheduler's memo), so the table needs no lock of its own. Entries live until the process ends, like the
    libraries. `walk` numbers the walks up from held resources (agc_c_resource.seen), under rt->sync. `holds` are the
    libraries that Native.load keeps open, one hold each (keep_hold), under rt->sync. */
+/* The most missing libraries one run warns about: hostile bytecode may try any number of paths. */
+#define MISSING_MAX 16
+
 typedef struct agc_ffi_cache {
   ffi_entry **slots;
   size_t size, used;
   uint64_t walk;
   void **holds;
   size_t holds_used, holds_cap;
+  /* The stored library paths that Native.load could not open in a run with a lib/ folder (note_missing), for the
+     warning at the end of the run; malloc'd copies, at most MISSING_MAX, under rt->sync. */
+  char *missing[MISSING_MAX];
+  size_t missing_used;
 } agc_ffi_cache;
 
 /* The memo of one scheduler (agc_vm.ffi_memo): the entry of each signature String it looked up lately, in 64 sets of
@@ -792,6 +800,11 @@ static ffi_entry *parse_signature(agc_vm *vm, const agc_string *text, uint32_t s
     bad_signature(vm, span);
   }
   char *library = text_copy(at, left), *symbol_text = text_copy(symbol, symbol_len);
+  char *beside = agc_ffi_beside(vm->rt, library);
+  if (beside) {
+    free(library);
+    library = beside;
+  }
   char error[512];
   agc_ffi_call *call = agc_ffi_prepare(library, by_pointer ? NULL : symbol_text, result, c_params, count, fixed,
                                        result_struct, structs, error, sizeof error);
@@ -1397,6 +1410,36 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void)) {
 
 char *agc_ffi_text_copy(const char *data, size_t len) { return text_copy(data, len); }
 
+/* The file name of LIBRARY when it is a path (the front end lets only a name or an absolute path through), else NULL.
+   A path that ends in a separator (the folder that stands for an optional module that was not built) has none. */
+static const char *stored_name(const char *library) {
+  const char *name = NULL;
+  for (const char *p = library; *p; p++)
+    if (*p == '/' || *p == '\\') name = p + 1;
+  if (!name || !*name || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return NULL;
+  return name;
+}
+
+char *agc_ffi_beside(const agc_runtime *rt, const char *library) {
+  const char *name = rt->native_dir ? stored_name(library) : NULL;
+  if (!name) return NULL;
+  size_t dir_len = strlen(rt->native_dir), name_len = strlen(name);
+  char *path = malloc(agc_size_add(agc_size_add(dir_len, name_len), 2));
+  if (!path) agc_out_of_memory();
+  memcpy(path, rt->native_dir, dir_len);
+  path[dir_len] = '/';
+  memcpy(path + dir_len + 1, name, name_len + 1);
+  agc_fs_info info;
+  if (agc_fs_stat(path, &info, true) == 0 && AGC_FS_ISREG(info.mode)) return path;
+  free(path);
+  return NULL;
+}
+
+const char *agc_ffi_missing(const agc_vm *vm, size_t k) {
+  const agc_ffi_cache *c = vm->rt->ffi;
+  return c && k < c->missing_used ? c->missing[k] : NULL;
+}
+
 /* A longjmp out of RUN leaves current_site on refused_site, which outlives every frame, so a later callback on this
    thread is refused rather than reading dead stack; agc_ffi_forget clears it after a fuzz input. */
 void agc_ffi_refusing_callbacks(void (*run)(void *arg), void *arg) {
@@ -1424,6 +1467,7 @@ void agc_ffi_forget(agc_vm *vm) {
   if (c) {
     free(c->slots);
     free(c->holds);
+    for (size_t k = 0; k < c->missing_used; k++) free(c->missing[k]);
     free(c);
   }
   rt->ffi = NULL;
@@ -3002,6 +3046,19 @@ static void *keep_hold(agc_vm *vm, void *hold) {
   return NULL;
 }
 
+/* Keeps LIBRARY, a stored path that Native.load could not open in a run with a lib/ folder, for the warning at the
+   end of the run (agc_ffi_missing): a program that goes on without an optional module would hide a release that
+   left its library out. Once per path. */
+static void note_missing(agc_vm *vm, const char *library) {
+  if (!vm->rt->native_dir || !stored_name(library)) return;
+  agc_sync_take(vm);
+  agc_ffi_cache *c = ffi_cache(vm);
+  bool known = c->missing_used == MISSING_MAX;
+  for (size_t k = 0; k < c->missing_used && !known; k++) known = strcmp(c->missing[k], library) == 0;
+  if (!known) c->missing[c->missing_used++] = text_copy(library, strlen(library));
+  agc_sync_drop(vm);
+}
+
 /* Native.load(library): opens the library that the front end resolved like the one of an extern block, so a program
    can handle a missing one (error with the loader's text) before its first call. The library stays open: the run
    keeps one hold of it (keep_hold), and the calls prepared later find it loaded; a missing function is still
@@ -3016,13 +3073,17 @@ static agc_value builtin_native_load(agc_vm *vm, agc_value *args, uint32_t span)
   if (!library || !*library) {
     snprintf(error + prefix, sizeof error - prefix, "cannot open the library: its name is empty or holds a NUL");
   } else {
-    void *hold = agc_ffi_open(library, error + prefix, sizeof error - prefix);
+    char *beside = agc_ffi_beside(vm->rt, library);
+    void *hold = agc_ffi_open(beside ? beside : library, error + prefix, sizeof error - prefix);
+    free(beside);
     if (hold) {
       agc_sync_take(vm);
       void *extra = keep_hold(vm, hold);
       agc_sync_drop(vm);
       if (extra) agc_ffi_release(extra);
       opened = true;
+    } else {
+      note_missing(vm, library);
     }
   }
   free(library);
@@ -3046,7 +3107,9 @@ static agc_value builtin_native_function(agc_vm *vm, agc_value *args, uint32_t s
   if (name_text->bytes <= FUNCTION_NAME_MAX) {
     char *library = agc_cstr(library_text);
     char *name = agc_cstr(name_text);
-    found = library && *library && name && *name && agc_ffi_has_function(library, name);
+    char *beside = library && *library ? agc_ffi_beside(vm->rt, library) : NULL;
+    found = library && *library && name && *name && agc_ffi_has_function(beside ? beside : library, name);
+    free(beside);
     free(library);
     free(name);
   }

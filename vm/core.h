@@ -533,6 +533,8 @@ agc_string *agc_error_location(const agc_vm *vm);
 agc_string *agc_crash_text(const agc_program *program, const agc_outcome *outcome);
 void agc_print_unobserved(FILE *err, uint64_t count, const agc_string *first, agc_style style);
 void agc_print_flush_timeout(FILE *err, int64_t ms, bool files, bool natives, agc_style style);
+/* The warning about LIBRARY, a stored path that Native.load could not open, nor its file name in DIR. */
+void agc_print_native_missing(FILE *err, const char *library, const char *dir, agc_style style);
 void agc_print_flush_failed(FILE *err, const char *code, const char *message, size_t len, bool natives,
                             agc_style style);
 

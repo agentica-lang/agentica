@@ -31,6 +31,9 @@ typedef struct {
   /* --program-name: System.program_name, the path of the main program as it was given (the front end passes the
      .agc file; `agentica run` takes the .agcb file when the flag is absent). "" by default. */
   const char *program_name;
+  /* The .agcb file of `agentica run`, whose lib/ folder holds native libraries (agc_runtime.native_dir); NULL for
+     the front end's hand-off, an embedded program and a session. */
+  const char *bytecode_file;
   /* The file of --coverage, where the run writes the LCOV of its lines at the end (vm/cover.c); NULL without it. */
   const char *coverage;
   size_t source_root_chars;

@@ -651,14 +651,17 @@ static const char *index_module(native_library *lib, char *error, size_t size) {
   return NULL;
 }
 
-/* Loads LIB: its init (the export of its library, or the one it was registered with), the checks of the module, its
+/* Loads LIB: its init (the export of its library, opened from the run's lib/ folder first, agc_ffi_beside, or the one
+   it was registered with), the checks of the module, its
    rows sorted by name and its load function. NULL, or the message of the failure (malloc'd). One module named two ways
    ("libx.so" and its path) has one init, so the module that another entry of FIRST, the list of the run, loaded is
    taken as it is: init and load run once. */
-static char *library_load(native_library *lib, const native_library *first) {
+static char *library_load(const agc_runtime *rt, native_library *lib, const native_library *first) {
   char error[512];
   if (!lib->init) {
-    void *entry = agc_ffi_symbol(lib->name, "agentica_native_init", error, sizeof error);
+    char *beside = agc_ffi_beside(rt, lib->name);
+    void *entry = agc_ffi_symbol(beside ? beside : lib->name, "agentica_native_init", error, sizeof error);
+    free(beside);
     if (!entry) return agc_ffi_text_copy(error, strlen(error));
     /* POSIX and Windows give a function's address as an object pointer. */
     memcpy(&lib->init, &entry, sizeof lib->init);
@@ -701,7 +704,7 @@ static native_library *module_of(agc_vm *vm, const char *name, size_t len, uint3
   }
   if (!lib->tried) {
     lib->tried = true;
-    lib->error = library_load(lib, rt->native_modules);
+    lib->error = library_load(rt, lib, rt->native_modules);
   }
   if (lib->error) fail_with(vm, "RUNTIME-NATIVE-LOAD", span, "native module %s: %s", lib->name, lib->error);
   return lib;
