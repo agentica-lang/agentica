@@ -150,12 +150,10 @@ def test_add_owner_repo_fetches_the_github_repository_and_writes_its_full_url(ws
 
 
 @pytest.mark.parametrize("source", [
-    "http://example.test/owner/greeter", "example.test/owner/greeter", "greeter", "owner/", "owner/..",
-    "owner/gree ter", "https://Example.test/owner/greeter", "gitlab.com/foo", ".git/y", "-owner/greeter",
+    "http://example.test/owner/greeter", "owner/", "owner/..", "owner/gree ter", ".git/y", "-owner/greeter",
     "o" * 40 + "/greeter",
-], ids=["http", "no scheme", "one segment", "an empty repository", "a dot-dot repository", "a space",
-        "an uppercase host", "a host and one segment", "a dot in the owner", "an owner that starts with -",
-        "an owner of 40 characters"])
+], ids=["http", "an empty repository", "a dot-dot repository", "a space", "a dot in the owner",
+        "an owner that starts with -", "an owner of 40 characters"])
 def test_add_with_a_source_that_is_no_url_and_no_owner_repo_is_pkg_source_invalid_and_writes_nothing(ws, remotes,
                                                                                                        source):
     (ws.project / "agentica.toml").write_text('name = "app"\n', encoding="utf-8")

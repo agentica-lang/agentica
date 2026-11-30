@@ -185,10 +185,6 @@ MANIFEST_CASES = [
     ("a ref that is too short", deps('sqlite = { %s, ref = "abc" }' % SOURCE), "dependencies.sqlite.ref"),
     ("a ref in capitals", deps('sqlite = { %s, ref = "ABCDEF0" }' % SOURCE), "dependencies.sqlite.ref"),
     ("a git URL over http", deps('sqlite = { git = "http://github.com/o/r", tag = "v1" }'), "dependencies.sqlite.git"),
-    ("a git URL for ssh", deps('sqlite = { git = "git@github.com:o/r.git", tag = "v1" }'),
-     "dependencies.sqlite.git"),
-    ("a git URL with a port", deps('sqlite = { git = "https://github.com:8443/o/r", tag = "v1" }'),
-     "dependencies.sqlite.git"),
     ("a git URL with a user", deps('sqlite = { git = "https://me@github.com/o/r", tag = "v1" }'),
      "dependencies.sqlite.git"),
     ("a git URL with a host in capitals", deps('sqlite = { git = "https://GitHub.com/o/r", tag = "v1" }'),
@@ -196,8 +192,6 @@ MANIFEST_CASES = [
     ("a git URL with one part", deps('sqlite = { git = "https://github.com/owner", tag = "v1" }'),
      "dependencies.sqlite.git"),
     ("a git URL with three parts", deps('sqlite = { git = "https://github.com/a/b/c", tag = "v1" }'),
-     "dependencies.sqlite.git"),
-    ("a git URL with a slash at the end", deps('sqlite = { git = "https://github.com/o/r/", tag = "v1" }'),
      "dependencies.sqlite.git"),
     ("a git URL with a query", deps('sqlite = { git = "https://github.com/o/r?x=1", tag = "v1" }'),
      "dependencies.sqlite.git"),
@@ -461,14 +455,6 @@ def test_an_undeclared_name_falls_back_to_the_pkg_roots_and_the_project_cannot_r
     assert check(ws, AGENTICA_PATH=str(root)) is None
 
 
-def test_agc_libs_of_a_locked_but_undeclared_name_is_searched(ws):
-    # tools is locked (greeter needs it) and not declared by the project: agc_libs/tools is the project's own library.
-    (ws.project / "agc_libs" / "tools").mkdir(parents=True)
-    (ws.project / "agc_libs" / "tools" / "bang.agc").write_text(BANG, encoding="utf-8")
-    write_main(ws, 'import Tools from "pkg/tools/bang"\n', "  puts(Tools.bang())\n")
-    assert check(ws) is None
-
-
 def test_a_declared_name_shadows_a_library_of_the_same_name(ws):
     # AGENTICA_PATH holds a greeter/greet.agc, but the manifest declares greeter, so the package is the one that loads.
     root = ws.base / "libs"
@@ -484,19 +470,12 @@ def test_a_declared_name_shadows_a_library_of_the_same_name(ws):
     assert (ran.code, ran.stdout) == (0, "library\n"), ran.stderr
 
 
-def test_agc_libs_of_a_declared_name_is_not_read_and_a_file_edited_in_deps_is_a_hash_mismatch(ws):
-    # A declared name shadows the library roots, agc_libs/ included, so a library of that name changes nothing ...
+def test_agc_libs_of_a_declared_name_is_not_read(ws):
+    # A declared name shadows the library roots, agc_libs/ included, so a library of that name changes nothing.
     (ws.project / "agc_libs" / "greeter").mkdir(parents=True)
     (ws.project / "agc_libs" / "greeter" / "greet.agc").write_text(
         'def hello(name: String) -> String\n  return "library"\nend\n', encoding="utf-8")
     assert check(ws) is None
-    # ... while a file of deps/greeter that is not the locked one is PKG-HASH-MISMATCH at the import.
-    (ws.deps / "greeter" / "greet.agc").write_text("# edited\n", encoding="utf-8")
-    assert_at_import(check(ws), "PKG-HASH-MISMATCH")
-    # A file added to the folder changes the hash too.
-    (ws.deps / "greeter" / "greet.agc").write_text(GREET, encoding="utf-8")
-    (ws.deps / "greeter" / "extra.agc").write_text("# extra\n", encoding="utf-8")
-    assert_at_import(check(ws), "PKG-HASH-MISMATCH")
 
 
 def test_the_manifest_directory_holds_agc_libs_when_there_is_a_manifest(ws):

@@ -226,8 +226,13 @@ static void test_json_objects(void) {
   memcpy(z, x, n * sizeof *z);
   z[n / 2].value = json_float(0.5);
   assert(!value_equal(wide, agc_json_object(z, n)));
+#ifdef AGC_GC_STRESS
+  size_t depth = 1000;
+#else
+  size_t depth = 200000;
+#endif
   agc_value deep = agc_json_number(1), other = json_float(1.0);
-  for (size_t k = 0; k < 200000; k++) {
+  for (size_t k = 0; k < depth; k++) {
     deep = json_pair("v", deep, "w", agc_json_number(0));
     other = json_pair("w", agc_json_number(0), "v", other);
   }

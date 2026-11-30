@@ -319,10 +319,12 @@ def problem_of(ws, remotes, **extra):
     return command(ws, remotes, "check", str(ws.project / "main.agc"), **extra)[1]
 
 
-def assert_at_key(problem, code, file, key_path):
-    assert problem["code"] == code
-    assert Path(problem["file"]) == Path(file)
-    assert problem.get("key_path", "") == key_path
+def assert_at_key(problem, code, file, key_path, case=None):
+    """The problem has CODE at FILE and KEY_PATH; CASE names the case of a loop in a failure."""
+    assert problem is not None, case
+    assert problem["code"] == code, (case, problem)
+    assert Path(problem["file"]) == Path(file), (case, problem)
+    assert problem.get("key_path", "") == key_path, (case, problem)
 
 
 def no_git_path(base):

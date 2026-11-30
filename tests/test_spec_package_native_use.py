@@ -8,7 +8,6 @@ case tells a build from the use of the prebuilt file. Cases assert codes and key
 """
 import hashlib
 import json
-import os
 import shutil
 import stat
 
@@ -66,8 +65,18 @@ def module(folder, table):
     (folder / "agentica.toml").write_text('name = "app"\n\n' + table, encoding="utf-8")
 
 
+BUILT = {}
+
+
 def library_bytes(ws):
-    """The library that cc builds from the adder's sources, as a package author's release would upload it."""
+    """The library that cc builds from the adder's sources, as a package author's release would upload it. It is built
+    once for the module: the sources and the compiler are the same for every case."""
+    if "adder" not in BUILT:
+        BUILT["adder"] = build_library(ws)
+    return BUILT["adder"]
+
+
+def build_library(ws):
     author = ws.base / "author"
     module(author, BUILD)
     built = agentica(ws, "install", folder=author, **counting_cc(ws))
@@ -90,7 +99,7 @@ def project(ws, peer, extra="", main=MAIN, table=BUILD):
     manifest.write_text(manifest.read_text(encoding="utf-8")
                         + prebuilt("ok", peer, source["source"], source["api"], hashlib.sha256(data).hexdigest())
                         + extra, encoding="utf-8")
-    os.remove(ws.base / "cc-starts")
+    (ws.base / "cc-starts").unlink(missing_ok=True)
     return manifest
 
 
@@ -106,31 +115,24 @@ def warnings(result):
     return [item for item in found if item.get("warning")]
 
 
-def test_a_run_with_no_compiler_uses_the_downloaded_file(ws, peer):
-    project(ws, peer)
-    installed = agentica(ws, "--json", "install", PATH=str(ws.base))
-    assert (installed.code, installed.stderr) == (0, ""), installed.stderr
-    assert not (ws.pkg_root / "native-build").exists()
-    ran = agentica(ws, "main.agc", PATH=str(ws.base))
-    assert (ran.code, ran.stdout) == (0, "42\n"), ran.stderr
-
-
 def test_install_uses_the_prebuilt_file_and_starts_no_compiler(ws, peer):
     project(ws, peer)
-    installed = agentica(ws, "--json", "install", **counting_cc(ws))
+    # No cc on PATH: the downloaded file is enough.
+    installed = agentica(ws, "--json", "install", PATH=str(ws.base), **counting_cc(ws))
     assert (installed.code, installed.stderr) == (0, ""), installed.stderr
-    ran = agentica(ws, "main.agc", **counting_cc(ws))
+    assert not (ws.pkg_root / "native-build").exists()
+    ran = agentica(ws, "main.agc", PATH=str(ws.base), **counting_cc(ws))
     assert (ran.code, ran.stdout, starts(ws)) == (0, "42\n", 0), ran.stderr
 
 
-@pytest.mark.parametrize("way", ["flag", "variable", "manifest"])
+# The flag is the last step of test_the_flag_goes_before_the_variable_and_the_variable_before_the_manifest.
+@pytest.mark.parametrize("way", ["variable", "manifest"])
 def test_a_forced_build_starts_the_compiler(ws, peer, way):
     extra = '\n[native_policy]\nbuild = ["adder"]\n' if way == "manifest" else ""
     project(ws, peer, extra)
     assert agentica(ws, "--json", "install", **counting_cc(ws)).code == 0
-    words = ["--native-build=adder"] if way == "flag" else []
     env = {"AGENTICA_NATIVE_BUILD": "adder"} if way == "variable" else {}
-    ran = agentica(ws, *words, "main.agc", **counting_cc(ws), **env)
+    ran = agentica(ws, "main.agc", **counting_cc(ws), **env)
     assert (ran.code, ran.stdout) == (0, "42\n"), ran.stderr
     assert starts(ws) > 0
 
@@ -246,11 +248,15 @@ def plant(entry, library, state):
         entry.chmod(0o777)
 
 
-@pytest.mark.parametrize("state", ["linked entry", "linked library", "zeroed receipt", "open entry"])
-@pytest.mark.parametrize("folder, words, key", [
-    ("native-prebuilt", [], KEY + ".prebuilt"),
-    ("native-build", ["--native-build"], KEY + ".build"),
-], ids=["prebuilt", "build"])
+PREBUILT_ENTRY = ("native-prebuilt", [], KEY + ".prebuilt")
+BUILD_ENTRY = ("native-build", ["--native-build"], KEY + ".build")
+
+
+# Both folders share one check of the entry (CacheFiles.entry_problem): the links are tried on the prebuilt one only.
+@pytest.mark.parametrize("folder, words, key, state", [
+    pytest.param(*PREBUILT_ENTRY, state, id="prebuilt-" + state)
+    for state in ("linked entry", "linked library", "zeroed receipt", "open entry")
+] + [pytest.param(*BUILD_ENTRY, state, id="build-" + state) for state in ("zeroed receipt", "open entry")])
 def test_a_cached_program_checks_its_library_entry_again(ws, peer, folder, words, key, state):
     manifest = project(ws, peer)
     assert agentica(ws, "--json", "install", **counting_cc(ws)).code == 0
