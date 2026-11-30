@@ -88,11 +88,19 @@ def of_variant(modules: List[Linker.LinkedModule], owner: String, name: String) 
   reexported_member(modules, owner, name)
 end
 
-## The file `module` that the root file imports under `alias`: the definition of the alias is the start of the file.
-def of_module(module: Linker.LinkedModule, alias: String) -> Definition
+## The file `module` that the root file imports under `alias` with the import `line`: the definition of the alias is
+## the start of the file, its signature the import line and its doc the `##` text that starts the file.
+def of_module(module: Linker.LinkedModule, alias: String, line: String) -> Definition
   first = Source.Position(offset: 0, line: 1, column: 1)
   start = Source.Span(start: first, stop: first)
-  made("module", alias, module, start, start, nothing_said())
+  made(
+    "module",
+    alias,
+    module,
+    start,
+    start,
+    Described(doc: Model.cleaned(module.parsed.module_doc), signature: line, exported: true),
+  )
 end
 
 ## The definition of a local: the binding site, with `kind` `parameter`, `local`, `loop` or `pattern` (see

@@ -262,8 +262,10 @@ None of them runs the program. The contract that page leaves out:
 - A position of `type-at` on a module alias, before the dot of a member
   (`Models` of `Models.make()` or `Models.User`) or in its `import` line, has
   `kind` `module`, a `type` of null, and the imported file as its definition
-  (`kind` `module`, at line 1, column 1). A name of an import list in its line
-  has the declaration it selects as its definition.
+  (`kind` `module`, at line 1, column 1, with the import line as `signature`
+  and the `##` text that starts the file as `doc`); its `span` is the alias. A
+  name of an import list in its line has the declaration it selects as its
+  definition.
 - `--stdin` replaces the text of FILE with standard input: before the position
   in `type-at --stdin FILE:LINE:COL`, and with a NAME in `symbol` and `refs` the
   text is searched as one more file.

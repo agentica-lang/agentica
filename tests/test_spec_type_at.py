@@ -798,9 +798,27 @@ def test_a_module_alias_in_code_and_in_its_import_is_the_imported_file_at_its_st
             alias_at = where(ORDERS, written, 7 if written.startswith("import") else 0)
             assert (found["type"], start(found["span"])) == (None, alias_at)
             assert end(found["span"]) == (alias_at[0], alias_at[1] + len(alias))
+            assert found["definition"]["signature"] == 'import %s from "%s"' % (alias, file.removesuffix(".agc"))
+    # The doc of a module is the `##` text that starts its file.
+    queue = answer(("orders.agc", where(ORDERS, "Queue.new")), cwd=program)
+    assert queue["definition"]["doc"].startswith("An immutable first-in, first-out queue")
     # The member after the dot is still the declaration, and so is the alias of a type written through it.
     member = answer(("orders.agc", where(ORDERS, "Models.make", 7)), cwd=program)
     assert (member["definition"]["kind"], member["definition"]["file"]) == ("function", "models.agc")
+
+
+def test_a_builtin_module_or_a_bare_alias_is_never_a_module(program):
+    # `File` is no import: its call is the builtin. An alias with no member is the link's error, partial or not.
+    source = ('import Models from "models"\n\ndef saved() -> Bool\n  return File.write_text("a", "b").ok?\nend\n')
+    (program / "builtin.agc").write_text(source, encoding="utf-8")
+    for inside in (0, 5):
+        found = answer(("builtin.agc", where(source, "File.write_text", inside)), cwd=program)
+        assert (found["kind"], found["definition"], found["help"]["name"]) == ("builtin", None, "File.write_text")
+    bare = 'import Models from "models"\n\ndef bare() -> Int\n  m = Models\n  return 1\nend\n'
+    (program / "bare.agc").write_text(bare, encoding="utf-8")
+    for words in ((), ("--partial",)):
+        refused = problem(type_at(("bare.agc", where(bare, "Models\n")), *words, cwd=program), "CHECK-IMPORT-NAME", 1)
+        assert start({"range": refused["range"]}) == where(bare, "Models\n"), words
 
 
 def test_text_form_of_a_module_alias_gives_the_alias_and_the_file_at_its_start(program):
