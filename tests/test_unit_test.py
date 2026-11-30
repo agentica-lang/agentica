@@ -1,9 +1,9 @@
 """`agentica test` on *_test.agc files.
 
 Each case runs the CLI as a child on the fixtures of tests/fixtures/unit/ and compares the JSON report, or the text
-and --ai formats. The report of a hung test needs the test deadline, which the CLI does not set (30 s), so that case is
-slow.
+and --ai formats. The report of a hung test waits for a short --test-timeout-ms.
 """
+import sys
 import time
 from pathlib import Path
 
@@ -166,7 +166,7 @@ class UnitTest(TestCase):
         self.assertEqual(field(hung[0], "code"), "RUNTIME-TEST-TIMEOUT")
         self.assertEqual(hung[0]["output"], "before the hang")
         # The process list is read from /proc, so only where there is one (it ran in the Linux slow tier before).
-        if Path("/proc").is_dir():
+        if sys.platform.startswith("linux"):
             self.assertEqual(processes_mentioning(temporary), [])
 
     def test_the_test_timeout_option_sets_the_limit_of_each_test(self):

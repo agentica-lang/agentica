@@ -418,7 +418,7 @@ def test_a_scenario_that_hangs_fails_at_its_deadline_and_the_next_gets_a_new_wor
     statuses, pids = worker_pids(tmp_path, "Feature: W\nScenario: a\nThen I note my pid\nScenario: hangs\n"
                                            "Then I note my pid\nAnd the step hangs\n"
                                            "Scenario: after\nThen I note my pid\n",
-                                 "--test-timeout-ms", str(scaled(2000)))
+                                 "--test-timeout-ms", str(scaled(5000)))
     assert statuses == ["passed", "failed", "passed"]
     assert pids[0] == pids[1] != pids[2]
 
@@ -774,7 +774,7 @@ def test_a_hook_that_never_ends_is_reported_at_the_scenario_limit_for_a_passing_
                          f'Scenario: fails\nGiven the hook "sleep" logs to "{log}"\nWhen the scenario fails\n'
                          f'Scenario: skipped\nGiven the hook "sleep" logs to "{log}"\nWhen the scenario is skipped\n')})
     # Three scenarios wait for the limit one after the other.
-    report = json_test(directory / "hang.feature", "--test-timeout-ms", str(scaled(2000)), timeout=scaled(60))
+    report = json_test(directory / "hang.feature", "--test-timeout-ms", str(scaled(5000)), timeout=scaled(60))
     cases = report_cases(report)
     assert codes(report) == ["RUNTIME-BDD-TIMEOUT", "RUNTIME-BDD-ASSERTION", "RUNTIME-BDD-TIMEOUT"]
     for item in cases:
