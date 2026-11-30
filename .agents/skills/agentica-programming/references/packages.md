@@ -109,7 +109,8 @@ import Sqlite from "pkg/sqlite/db"
   imports only the names of its own `agentica.toml`, and its own modules by
   relative paths. A package may keep its modules in `src/` (next to `test/`):
   the import is the same, and `pkg/<name>/x` is then `src/x.agc` only; the same
-  path in `src/` and at the root is `CHECK-IMPORT-PATH`.
+  path in `src/` and at the root is `CHECK-IMPORT-PATH`. A relative import is
+  not limited to `src/`; a test in `test/` writes `import Db from "../src/db"`.
 - A manifest with dependencies needs `agentica.lock` beside it. Only the
   project's lock is read. It lists every package of the build, direct or not,
   once per name:

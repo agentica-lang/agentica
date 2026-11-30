@@ -294,7 +294,12 @@ def open_package(
 
   target = workspace.real_path.call(Paths.join(base, rest))
   if !target.ok? or !workspace.file_exists.call(target.unwrap!)
-    return error(Failure.fail_at(site, "CHECK-IMPORT-IO", "cannot find package module", Diag.Help.NoHelp))
+    help = Diag.Help.NoHelp
+    if has_source and workspace.file_exists.call(Paths.join(package.root, rest))
+      help = Failure.hint("this package keeps its modules in src/: move #{rest} into src/")
+    end
+
+    return error(Failure.fail_at(site, "CHECK-IMPORT-IO", "cannot find package module", help))
   end
 
   # A package with a src/ folder keeps its modules there and only there: one at the root as well is not guessed at.

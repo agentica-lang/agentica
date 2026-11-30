@@ -261,6 +261,7 @@ The `[style]` of the nearest `agentica.toml` above each file sets the width (`ma
 - The entry is bytecode that runs with your rights, so it is used only when `_build/`, `_build/bytecode/` and the file are real folders and files (no links) owned by you, with no write bit for the group or others. The cache makes the folder with mode 0700. A folder that fails the checks is skipped with no message, so `/tmp` is a poor place for it. A folder you make yourself must pass `chmod go-w DIR`. On Windows only the link and file-kind checks apply.
 - `AGENTICA_BUILD_DIR` names another folder in place of `_build/`. `--no-cache` neither reads nor writes the cache for one run. `--dump`, `--dump-ir`, `compile FILE -o OUT` with a `--deny-*` flag or `--sandbox`, and `run -- FILE.agcb` do not use it, and a program that does not compile is never cached. A run's front end uses the cache even under `--deny-*`.
 - If a run stops with `invalid bytecode` from a cached entry, remove `_build/bytecode/`.
+- A `src/` folder made beside modules of an in-place package (a workspace member or a `path` dependency) that the cache already holds is not seen: remove `_build` once.
 - When a run compiles its program and stderr is a terminal, it prints `Compiling FILE…` there first, and the module count and the time when it is built; not on a cache hit, not with `--ai` or `--json`, and not when stderr is a file or a pipe.
 
 ## Check cache
