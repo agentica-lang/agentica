@@ -44,12 +44,13 @@ jobs:
       - name: The front end compiles itself with the JIT on it (on and always) to the same stage2
         if: ${{ !cancelled() }}
         run: make vm-jit-self-compile
-      - name: The 20x soak of the two heavy multicore race cases (the slow tier of CI runs them 5x)
+      - name: The 20x soak of the multicore race cases (the slow tier of CI runs them 5x)
         if: ${{ !cancelled() }}
         env:
           AGENTICA_TEST_SLOW: '1'
+          AGENTICA_RACE_REPEATS: '20'
           AGENTICA_HEAVY_RACE_REPEATS: '20'
-        run: poetry run python -m pytest tests/test_vm_multicore.py -q -k 'spawns_racing_the_end or held_by_cancelled_descendants'
+        run: poetry run python -m pytest tests/test_vm_multicore.py -q -k 20x
 
   # The JIT under the GC stress and sanitizer binaries, on both machines with an emitter; on arm64 also the front end
   # compiling itself with the JIT on it (the sweep job above does that on x86-64).

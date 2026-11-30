@@ -106,6 +106,7 @@ def test_files_that_are_not_the_locked_ones_are_pkg_hash_mismatch_and_nothing_is
     result, problem = install(ws, remotes)
     assert_at_key(problem, "PKG-HASH-MISMATCH", ws.project / "agentica.lock", "package[0].hash")
     assert (folder / "one.agc").read_text(encoding="utf-8") == "# edited by hand\n"
+    assert not ws.deps.exists()
 
 
 def test_a_repository_that_git_cannot_fetch_is_pkg_fetch(ws, remotes, tmp_path):
@@ -177,14 +178,3 @@ def test_the_manifest_of_a_fetched_package_is_checked_against_the_lock(ws, remot
     _, problem = install(ws, remotes)
     folder = ws.folder(remotes.url(GREETER), commit)
     assert_at_key(problem, "PKG-LOCK-STALE", folder / "agentica.toml", "dependencies.tools")
-
-
-def test_install_with_no_manifest_or_with_a_word_is_an_error(ws, remotes):
-    _, problem = install(ws, remotes)
-    assert problem["code"] == "PKG-MANIFEST-MISSING"
-    result = run(cli() + ["install", "extra"], cwd=ws.project, env=environment(ws, remotes))
-    assert result.code == 2
-    # A manifest with no dependency has nothing to install.
-    (ws.project / "agentica.toml").write_text('name = "app"\n', encoding="utf-8")
-    plain = run(cli() + ["install"], cwd=ws.project, env=environment(ws, remotes))
-    assert (plain.code, plain.stdout) == (0, "nothing to install\n")

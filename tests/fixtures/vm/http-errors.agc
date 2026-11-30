@@ -24,19 +24,28 @@ def options(connections: Int, body: Int) -> HTTP.ClientOptions
   HTTP.ClientOptions(timeout_ms: 5000, idle_timeout_ms: 5000, max_connections: connections, max_body_bytes: body)
 end
 
-def serve(listener: TCP.Listener) -> Void
+# The next connection that sends a request, read up to the end of its head. A client that closes a connection before
+# its request line (a refused request) is skipped.
+def next_request(listener: TCP.Listener) -> TCP.Socket
   socket = Result.unwrap!(TCP.accept(listener, 5000))
-  line = Result.unwrap!(TCP.read_line(socket, 5000))
+  first = TCP.read_line(socket, 5000)
+  while !first.ok?
+    TCP.close(socket)
+    socket = Result.unwrap!(TCP.accept(listener, 5000))
+    first = TCP.read_line(socket, 5000)
+  end
+  line = first.unwrap!
   while line != ""
     line = Result.unwrap!(TCP.read_line(socket, 5000))
   end
+  socket
+end
+
+def serve(listener: TCP.Listener) -> Void
+  socket = next_request(listener)
   _ = TCP.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n", 5000)
   TCP.close(socket)
-  socket = Result.unwrap!(TCP.accept(listener, 5000))
-  line = Result.unwrap!(TCP.read_line(socket, 5000))
-  while line != ""
-    line = Result.unwrap!(TCP.read_line(socket, 5000))
-  end
+  socket = next_request(listener)
   _ = TCP.send_bytes(
     socket,
     Bytes.from_list([

@@ -36,8 +36,11 @@ from tests import vm_diff_support as diff
 
 SCHEDULERS = os.environ.get("AGENTICA_VM_TEST_SCHEDULER_COUNT", "4")
 FLAGS = ["--schedulers", SCHEDULERS]
-# A race case runs once in the fast tier and 20 times in the slow tier (make test-slow).
-RACE = pytest.mark.parametrize("repeats", [1, pytest.param(20, marks=pytest.mark.slow)], ids=["once", "20x"])
+# A race case runs once in the fast tier and 5 times in the slow tier (make test-slow); the weekly sweep sets
+# AGENTICA_RACE_REPEATS=20 for the long soak.
+REPEATS = int(os.environ.get("AGENTICA_RACE_REPEATS") or "5")
+RACE = pytest.mark.parametrize(
+    "repeats", [1, pytest.param(REPEATS, marks=pytest.mark.slow)], ids=["once", "%dx" % REPEATS])
 # The two cases that cost 8 s a repetition (170 s at 20x) repeat 5 times in the slow tier: one repetition already runs
 # 100 rounds or 10 VM runs, enough to catch the fixed race almost surely. The weekly sweep sets
 # AGENTICA_HEAVY_RACE_REPEATS=20 for the long soak.

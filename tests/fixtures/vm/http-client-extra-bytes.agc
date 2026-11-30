@@ -57,7 +57,7 @@ end
 def serve(listener: TCP.Listener) -> List[String]
   log: List[String] = []
   id = 1
-  while id <= 7
+  while id <= 9
     socket = Result.unwrap!(TCP.accept(listener, 5000))
     open = true
     while open

@@ -115,7 +115,7 @@ def tag_all(remotes, tags, path=REPOSITORY):
     work = remotes.work / path
     for index, tag in enumerate(tags):
         remotes.git(*(["tag", "-f", "-a", "-m", tag] if index % 2 else ["tag", "-f"]), tag, cwd=work)
-        remotes.git("push", "--quiet", "--force", "origin", "refs/tags/" + tag, cwd=work)
+    remotes.git("push", "--quiet", "--force", "origin", *["refs/tags/" + tag for tag in tags], cwd=work)
 
 
 def lock_of(ws):
@@ -148,18 +148,18 @@ def test_a_requirement_locks_the_highest_tag_that_satisfies_it_as_rubygems_reads
         entry["tag"] for entry in locked.values()}
 
 
-@pytest.mark.parametrize("requirement", NOTHING)
-def test_a_requirement_that_no_tag_satisfies_is_pkg_version_unsatisfied_at_its_key_and_writes_nothing(
-        ws, remotes, requirement):
+def test_a_requirement_that_no_tag_satisfies_is_pkg_version_unsatisfied_at_its_key_and_writes_nothing(ws, remotes):
     remotes.publish(REPOSITORY, FILES, tag="0.7.2")
     tag_all(remotes, TAGS)
-    assert chosen(requirement, TAGS) is None
-    manifest(ws, remotes, requirement)
+    for requirement in NOTHING:
+        assert chosen(requirement, TAGS) is None, requirement
+        manifest(ws, remotes, requirement)
 
-    result, problem = command(ws, remotes, "update")
-    assert result.code == 1
-    assert_at_key(problem, "PKG-VERSION-UNSATISFIED", ws.project / "agentica.toml", "dependencies.bond.version")
-    assert not (ws.project / "agentica.lock").exists()
+        result, problem = command(ws, remotes, "update")
+        assert result.code == 1, requirement
+        assert_at_key(problem, "PKG-VERSION-UNSATISFIED", ws.project / "agentica.toml", "dependencies.bond.version",
+                      case=requirement)
+        assert not (ws.project / "agentica.lock").exists(), requirement
 
 
 def test_a_repository_with_no_version_tag_is_unsatisfied_and_one_that_cannot_be_listed_is_pkg_fetch(ws, remotes):
