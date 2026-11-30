@@ -21,8 +21,7 @@ from hypothesis import given, settings, strategies as st  # noqa: E402
 
 DECLS = ("enum S\n  A\n  B\n  C\nend\n\nenum Tree\n  Leaf\n  Node(Tree)\nend\n\n"
          "enum Box[T]\n  Full(T)\n  Empty\nend\n\nenum Pair[A, B]\n  Both(A, B)\n  Left(A)\n  Neither\nend\n\n")
-# The slow tier checks 8000 programs in 160 batches, the fast tier 500 in 25.
-BATCH = 50 if SLOW else 20
+BATCH = 20
 TREE_DEPTH = 5
 OTHER = "other"
 DEEP = "deep"
@@ -243,7 +242,7 @@ def check_batch(batch):
 
 
 # A property runs in both tiers (tests/conftest.py): a few batches in the fast tier, many in the slow one.
-@settings(max_examples=160 if SLOW else 25)
+@settings(max_examples=400 if SLOW else 25)
 @given(st.lists(cases(), min_size=BATCH, max_size=BATCH))
 def test_case_exhaustiveness_matches_the_model(batch):
     check_batch(batch)

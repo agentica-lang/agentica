@@ -49,19 +49,20 @@ def verify(cases, tmp_path):
     None). Returns the diagnostics in the order of the cases."""
     check = check_many([case[0] for case in cases], tmp_path)
     found = []
+    wrong = []
     for text, code, *rest in cases:
         start, covers = (rest + [None, None])[:2]
         diagnostic = check(text)
         found.append(diagnostic)
-        if code is None:
-            assert diagnostic is None, text
-            continue
-        assert diagnostic is not None, f"{code} expected for:\n{text}"
-        assert diagnostic["code"] == code, text
-        if start is not None:
-            assert position(diagnostic["range"]["start"]) == start, text
-        if covers is not None:
-            assert covered(text, diagnostic["range"]) == covers, text
+        got = None if diagnostic is None else diagnostic["code"]
+        if got != code:
+            wrong.append((text, code, got))
+        elif code is not None:
+            if start is not None and position(diagnostic["range"]["start"]) != start:
+                wrong.append((text, start, position(diagnostic["range"]["start"])))
+            if covers is not None and covered(text, diagnostic["range"]) != covers:
+                wrong.append((text, covers, covered(text, diagnostic["range"])))
+    assert wrong == [], wrong
     return found
 
 

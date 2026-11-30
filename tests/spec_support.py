@@ -47,7 +47,7 @@ def check_paths(paths: list[str], cwd: Path | None = None, env: dict[str, str] |
     found = {}
     for group in _command_lines(paths):
         result = run(cli() + ["--json", "check", *group], cwd=cwd, env=env)
-        assert result.code in (0, 1), result.stderr
+        assert result.code in (0, 1), (group, result.stderr)
         if len(group) == 1:
             # One file gets the one-file form: the diagnostic on stderr, or {"ok":true} on stdout.
             assert result.code or result.stdout == '{"ok":true}\n', result.stdout

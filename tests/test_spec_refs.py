@@ -455,8 +455,9 @@ def test_a_position_on_no_name_is_query_no_expression_at_the_position(program):
 def test_a_check_error_is_exit_1_with_its_code_and_a_mistake_in_the_words_is_query_usage(program):
     (program / "bad.agc").write_text('def f() -> Int\n  return "x"\nend\n', encoding="utf-8")
     assert problem(refs(("bad.agc", (2, 10)), cwd=program), "CHECK-TYPE-MISMATCH", 1)["file"] == "bad.agc"
-    # The position rows of QueryOptions.parse are type-at's (tests/test_spec_type_at.py); these are the ones of refs.
-    for words in ([""], ["total", "absent"], ["--stdin", "a.agc:1"]):
+    # The other position rows of QueryOptions.parse are type-at's (tests/test_spec_type_at.py); a line 0 and a missing
+    # file are checked again by refs (compiler/app/cli_query.agc).
+    for words in ([""], ["orders.agc:0:3"], ["total", "absent"], ["absent.agc:1:1"], ["--stdin", "a.agc:1"]):
         result = run(cli() + ["--json", "refs", *words], env=vm_environment(), cwd=program, stdin="")
         diagnostic = problem(result, "QUERY-USAGE", 2)
         assert diagnostic["file"] == "<arguments>", words

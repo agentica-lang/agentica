@@ -193,6 +193,7 @@ def test_every_rule_reports_its_code_at_its_place_in_source_order_with_a_span(tm
     assert (document["ok"], document["checked"], document["suggestions"]) == (False, 1, len(suggestions))
     found = {}
     for suggestion in suggestions:
+        assert suggestion["file"] == "bad.agc"
         found.setdefault(suggestion["code"], []).append(start(suggestion))
     assert found == {
         "LINT-PRIVATE-DOC": [where(BAD, "helper")],
