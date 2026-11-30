@@ -57,7 +57,7 @@ end
 def serve(listener: TCP.Listener) -> List[String]
   log: List[String] = []
   id = 1
-  while id <= 7
+  while id <= 9
     socket = Result.unwrap!(TCP.accept(listener, 5000))
     open = true
     while open
@@ -85,7 +85,7 @@ def main() -> Void
   listener = Result.unwrap!(TCP.listen("127.0.0.1", 0))
   base = "http://127.0.0.1:#{TCP.local_port(listener)}"
   server = Task.spawn(&serve, listener)
-  pool = HTTP.ClientOptions(max_connections: 1, timeout_ms: 2000)
+  pool = HTTP.ClientOptions(max_connections: 1, timeout_ms: 5000)
   puts("HEAD /head: #{show(request(pool, "HEAD", base + "/head", "".bytes))}")
   for path in ["/head", "/head", "/extra", "/extra", "/chunked", "/chunked", "/204", "/204"]
     puts("#{path}: #{show(HTTP.get_response(base + path, pool))}")

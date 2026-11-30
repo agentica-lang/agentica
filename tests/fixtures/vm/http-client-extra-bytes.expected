@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 12309,
+  "steps": 12967,
   "stdout": [
     "HEAD /head: 200 [0 bytes]",
     "/head: 200 [3 bytes]",
@@ -10,8 +10,8 @@
     "/extra: 200 [2 bytes]",
     "/chunked: 200 [500 bytes]",
     "/chunked: 200 [500 bytes]",
-    "/204: network: operation timed out",
-    "/204: network: operation timed out",
+    "/204: 204 [0 bytes]",
+    "/204: 204 [0 bytes]",
     "conn 1: HEAD /head HTTP/1.1",
     "conn 2: GET /head HTTP/1.1",
     "conn 3: GET /head HTTP/1.1",
@@ -19,6 +19,8 @@
     "conn 5: GET /extra HTTP/1.1",
     "conn 6: GET /chunked HTTP/1.1",
     "conn 7: GET /chunked HTTP/1.1",
+    "conn 8: GET /204 HTTP/1.1",
+    "conn 9: GET /204 HTTP/1.1",
     ""
   ],
   "stderr": []
