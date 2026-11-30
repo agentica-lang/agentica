@@ -34,6 +34,7 @@ import Plain from "../diagnostics/diagnostic_plain"
 import Problems from "../diagnostics/problem"
 import Format from "../format/format"
 import BytecodeCache from "../io/bytecode_cache"
+import BytecodeStore from "../io/bytecode_store"
 import CheckCache from "../io/check_cache"
 import NativeBuild from "../io/native_build"
 import Prebuilt from "../io/native_prebuilt"
@@ -780,8 +781,8 @@ def program(session: Session, verb: String, rest: List[String]) -> Int
   end
 
   case BytecodeCache.lookup(plan, session.settings)
-    BytecodeCache.Lookup.Hit(bytes) ->
-      return save(rest[2], bytes) if verb == "compile"
+    BytecodeCache.Lookup.Hit(bytes, libraries) ->
+      return saved(session, rest[2], bytes, libraries) if verb == "compile"
 
       start(session, rest, bytes)
     BytecodeCache.Lookup.Miss(seen) -> read(session, verb, rest, seen)
@@ -871,7 +872,7 @@ end
 def ahead(session: Session, file: String) -> Int
   plan = CliRun.cache_plan(session.options, session.settings, file, file)
   case BytecodeCache.lookup(plan, session.settings)
-    BytecodeCache.Lookup.Hit(_) -> ahead_done(session, file, "fresh")
+    BytecodeCache.Lookup.Hit(_, _) -> ahead_done(session, file, "fresh")
     BytecodeCache.Lookup.Miss(seen) -> read(session, AHEAD, [file], seen)
   end
 end
@@ -931,7 +932,10 @@ def checked(session: Session, verb: String, rest: List[String], front: Front.Che
   case Pipeline.build_cached(front, session.settings, plan)
     Pipeline.Compiled.Rejected(problem) -> reject(session, problem, source, 1)
     Pipeline.Compiled.Bytes(bytes) ->
-      return save(rest[2], bytes) if verb == "compile"
+      if verb == "compile"
+        return saved(session, rest[2], bytes, BytecodeStore.cached_libraries(session.settings, front.linked.modules))
+      end
+
       return ahead_done(session, source, "compiled") if verb == AHEAD
 
       compiled(session, source, front.linked.modules.size)
@@ -956,6 +960,20 @@ def dump_ir(session: Session, source: String, front: Front.Checked) -> Int
 end
 
 # `compile`: the bytes to the file, which is created or emptied first.
+# `compile FILE -o OUT`: writes the program, after a warning (PKG-NATIVE-STORED) for each native library that it names
+# by its path in the package cache (a build, a prebuilt file): another machine lacks that path, so the library must
+# travel beside the .agcb, where `agentica run -- OUT` looks first.
+def saved(session: Session, output: String, bytes: Bytes, libraries: List[String]) -> Int
+  warned = warner(session.options.style)
+  for path in libraries.uniq
+    message = "the program names the native library #{path} by its path in the package cache"
+    help = "copy #{Paths.last_part(path)} beside #{output}: `agentica run -- #{output}` opens it from there first"
+    warned.call(Failure.fail_file(path, "PKG-NATIVE-STORED", message, Failure.hint(help)))
+  end
+
+  save(output, bytes)
+end
+
 def save(output: String, bytes: Bytes) -> Int
   if !SaveFile.bytes(output, bytes, SAVE_TIMEOUT).ok?
     return emit(Reply.failed(2, "agentica: cannot write #{output}\n"))

@@ -53,6 +53,14 @@ def store(plan: BytecodeCache.Plan, settings: Env.Settings, modules: List[Linker
   end
 end
 
+## The native libraries in the package cache that the extern functions of `modules` name: the builds and the prebuilt
+## files, but not the folder that stands for an optional module that was not built.
+def cached_libraries(settings: Env.Settings, modules: List[Linker.LinkedModule]) -> List[String]
+  built = built_libraries(settings, modules, BUILD_FOLDER)
+  found = built.concat(built_libraries(settings, modules, NativePrebuilt.CACHE_FOLDER))
+  found.uniq.select do |path: String| !path.end_with?("/") end
+end
+
 private
 
 # The folder of the package cache that holds the native builds (io/native_build.agc).

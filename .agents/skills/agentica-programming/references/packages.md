@@ -178,6 +178,7 @@ import Sqlite from "pkg/sqlite/db"
   `[native]` works for its own files (paths relative to the project, no hash).
   `agentica compile` bakes the absolute library path into the `.agcb`;
   `agentica run -- x.agcb` opens the file of that name in the folder of the
-  `.agcb` first. A
+  `.agcb` first, and `compile` warns `PKG-NATIVE-STORED` for a path in the
+  package cache. A
   `build` key builds a native module from C sources instead
   (`native-modules.md`).

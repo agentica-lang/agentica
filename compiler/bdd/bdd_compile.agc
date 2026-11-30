@@ -15,7 +15,7 @@ import Report from "bdd_report"
 def file(path: String, settings: Env.Settings, unreadable: String, cached: Bool) -> Pipeline.Compiled
   plan = BytecodeCache.plan(settings, path, cached)
   case BytecodeCache.lookup(plan, settings)
-    BytecodeCache.Lookup.Hit(bytes) -> Pipeline.Compiled.Bytes(bytes)
+    BytecodeCache.Lookup.Hit(bytes, _) -> Pipeline.Compiled.Bytes(bytes)
     BytecodeCache.Lookup.Miss(read) -> missed(path, settings, unreadable, read)
   end
 end
