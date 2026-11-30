@@ -217,7 +217,7 @@ end
 [6, 16, 10]
 ```
 
-A line that starts with `..`, `...` or `|>` does not continue: put a pipe chain in parentheses.
+A line that starts with `|>` continues the line before it in the same way, so a [pipe](/tour/functions/) can run over several lines. A line that starts with `..` or `...` does not continue.
 
 ## Annotate when needed
 

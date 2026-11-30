@@ -176,8 +176,21 @@ DIAGNOSTICS = [
      "PARSE-UNEXPECTED-TOKEN", (3, 3, 3, 6), None),
     ("leading dot and a number does not continue", program(MAIN, "  x = 1", "  .5", "end"),
      "PARSE-UNEXPECTED-TOKEN", (3, 3, 3, 4), None),
-    ("leading pipe does not continue", program(MAIN, "  x = 1", "    |> f()", "end"),
-     "PARSE-UNEXPECTED-TOKEN", (3, 5, 3, 7), None),
+    # A line that starts with `|>` continues the line before it, with the rules of a leading dot.
+    ("blank line ends a pipe", program(MAIN, "  x = 1", "", "    |> f()", "end"),
+     "PARSE-UNEXPECTED-TOKEN", (4, 5, 4, 7), None),
+    ("stray leading pipe in a block", program(MAIN, "  |> f()", "end"), "PARSE-UNEXPECTED-TOKEN", (2, 3, 2, 5), None),
+    ("leading pipe on the first line of an if body",
+     program(MAIN, "  x = 1", "  if x > 0", "    |> f()", "  end", "end"),
+     "PARSE-UNEXPECTED-TOKEN", (4, 5, 4, 7), None),
+    ("leading pipe after a return type", "def f() -> Int\n  |> g()\nend\n",
+     "PARSE-UNEXPECTED-TOKEN", (2, 3, 2, 5), None),
+    ("leading pipe after an operator", program(MAIN, "  x = 1 +", "  |> f()", "end"),
+     "PARSE-UNEXPECTED-TOKEN", (2, 10, 3, 1), None),
+    ("leading pipe before a doc line", program(MAIN, "  x = 1", "  ## doc", "  |> f()", "end"),
+     "PARSE-DETACHED-DOC", (3, 3, 3, 9), None),
+    ("leading pipe on a call that does not exist", program(MAIN, "  x = 1", "    |> nope()", "end"),
+     "CHECK-UNKNOWN-NAME", (3, 8, 3, 14), None),
     ("error in a joined chain spans its lines", program(MAIN, "  xs = [1, 2]", "    .map { |x| x }", "    .nope",
                                                        "end"),
      "CHECK-UNKNOWN-METHOD", (2, 8, 4, 10), None),
@@ -236,6 +249,13 @@ RUNS = [
              "      y = x * 2", "      y", "    }", "    .filter { |x| x > 4 }", "    .map { |x| x + 1 }",
              "  puts(xs)", "end"),
      "[7, 9]\n"),
+    ("leading-pipe chain over lines, comments, try and a block",
+     INC + "def half(x: Int) -> Result[Int]\n  return ok(x / 2)\nend\n\n"
+     + "def twice(xs: List[Int], n: Int) -> List[Int]\n  return xs.map { |x| x * n }\nend\n\n"
+     + "def total() -> Result[Int]\n  v = 8  # start\n    |> inc()  # nine\n    # half it\n    |> try half()\n"
+     + "    |> inc()\n  return ok(v)\nend\n\n"
+     + program(MAIN, "  puts(total().unwrap!)", "  ys = [1, 2]", "    |> twice(3)", "    |> twice(2)", "  puts(ys)", "end"),
+     "5\n[6, 12]\n"),
     ("leading-dot struct update chain and heredoc",
      "struct P\n  a: Int\n  b: Int\nend\n\n"
      + program(MAIN, "  p = P(a: 1, b: 2)", "    .with(a: 5)", "    .with(b: 6)", "  puts(p.a + p.b)", "  s = <<~T",

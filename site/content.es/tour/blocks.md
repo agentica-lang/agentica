@@ -218,7 +218,7 @@ end
 [6, 16, 10]
 ```
 
-Una línea que empieza con `..`, `...` o `|>` no continúa: pon un encadenamiento con pipes entre paréntesis.
+Una línea que empieza con `|>` continúa la línea anterior de la misma manera, así que un [pipe](/tour/functions/) puede ocupar varias líneas. Una línea que empieza con `..` o `...` no continúa.
 
 ## Anota cuando haga falta {#annotate-when-needed}
 

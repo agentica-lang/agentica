@@ -237,11 +237,9 @@ def main() -> Void
   puts(1 |> add(2) |> add(3))
   puts(load(" 7 ").inspect)
   puts(load("-3").inspect)
-  total = (
-    10
+  total = 10
     |> add(1)
     |> add(100)
-  )
 
   puts(total)
 end
@@ -254,7 +252,7 @@ error("negative")
 111
 ```
 
-- The right side must be a call with parentheses. A multi-line chain goes in parentheses, as `total` above.
+- The right side must be a call with parentheses. A multi-line chain starts each step's line with `|>`, as `total` above, or goes in parentheses, as `load`.
 - It may start with `try`: `x |> try f()` means `try f(x)`.
 - A step may name a method of the value, which is then called on it: `xs |> map(->(x) { x * 2 }) |> sum()` is `xs.map(->(x) { x * 2 }).sum`. A function of the program with the same name as a method wins.
 - A builtin with a method form is written by the method name, not with its type: `s |> strip()` or `s.strip`, not `s |> String.strip()` (`CHECK-PIPE-METHOD`).

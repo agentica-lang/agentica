@@ -155,8 +155,8 @@ PAIR_SECONDS = Set.new(["=", ">", "&", "|", "."])
 ## The only operator of three characters.
 ELLIPSIS = Op(kind: "dot-dot-dot", lexeme: "...", value: Tokens.Value.Text("..."), width: 3)
 
-## The token kinds that can end an expression: a line that starts with `.name` continues a line that ends in one, and
-## a `/` after one is division; after any other token a `/` starts a regex literal.
+## The token kinds that can end an expression: a line that starts with `.name` or `|>` continues a line that ends in
+## one, and a `/` after one is division; after any other token a `/` starts a regex literal.
 ENDS_EXPRESSION = Set.new([
   "name", "type-name", "integer", "float", "string", "interp-end", "right-paren", "right-bracket", "right-brace",
   "end", "true", "false", "nil", "regex", "eag",
@@ -165,7 +165,7 @@ ENDS_EXPRESSION = Set.new([
 ## The flags a regex literal may end with: `i` (ignore case) and `m` (`.` matches a newline).
 REGEX_FLAGS = Set.new(["i", "m"])
 
-## The keywords that start the head of a block: a leading dot on the line after one is not a continuation.
+## The keywords that start the head of a block: a leading dot or `|>` on the line after one is not a continuation.
 BLOCK_HEADS = Set.new(["if", "elsif", "while", "case", "for"])
 
 ## The opener that each closing bracket needs on top of the frames.
@@ -567,13 +567,13 @@ def lex_from(input: Input, state: Lexed, stop_depth: Int) -> Diag.Outcome[Lexed]
 
         column_base = 1 - line_start
         if top.kind == "kw" or top.kind == LAMBDA_BODY or top.kind == BRACE_BLOCK
-          # A line that starts with `.name` continues the line before, so its NL is dropped. It needs a token that
-          # can end an expression just before (not an NL, so a blank line ends the statement, nor a `do` or an
+          # A line that starts with `.name` or `|>` continues the line before, so its NL is dropped. It needs a token
+          # that can end an expression just before (not an NL, so a blank line ends the statement, nor a `do` or an
           # operator), and the line is not the head of an `if`, `while`, `case` or `for` (a dot on the first line of
           # its body is then a stray dot, not a change of the condition); the parser rejects any other leading dot.
           joined = false
           if tokens.size > 0 and ENDS_EXPRESSION.include?(tokens[tokens.size - 1].kind)
-            joined = dot_follows?(chars, index) and !ends_in_type?(tokens) and !block_head?(tokens, head_at)
+            joined = continuation_follows?(chars, index) and !ends_in_type?(tokens) and !block_head?(tokens, head_at)
           end
 
           if !joined
@@ -1512,9 +1512,9 @@ def ends_in_type?(tokens: List[Tokens.Token]) -> Bool
 end
 
 # Whether the first line that is not a plain `#` comment line starts, after its indentation, with a dot and a name
-# (`.map`, `.with(`, `&.name`), not `..`, `...` or a number. A blank line stops the look-ahead (it ends the statement)
-# and so does a `##` doc line. `from` is the start of the line after a line break.
-def dot_follows?(chars: List[String], from: Int) -> Bool
+# (`.map`, `.with(`, `&.name`), not `..`, `...` or a number, or with `|>`. A blank line stops the look-ahead (it ends
+# the statement) and so does a `##` doc line. `from` is the start of the line after a line break.
+def continuation_follows?(chars: List[String], from: Int) -> Bool
   index = from
   while true
     while blank?(chars[index])
@@ -1524,6 +1524,7 @@ def dot_follows?(chars: List[String], from: Int) -> Bool
     char = chars[index]
     return NAME_STARTS.include?(chars[index + 1]) if char == "."
     return chars[index + 1] == "." and NAME_STARTS.include?(chars[index + 2]) if char == "&"
+    return chars[index + 1] == ">" if char == "|"
 
     return false if char != "#" or chars[index + 1] == "#"
 

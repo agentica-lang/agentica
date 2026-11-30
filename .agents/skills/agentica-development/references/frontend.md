@@ -372,11 +372,10 @@ blank and comment lines, so several `NL` can appear between statements. The
 parser skips stray `NL` at top level and between statements; keep that skip when
 adding statement forms.
 
-The leading-dot rule of `docs/grammar/04-lexical.md` is `dot_follows?` (in the
-`CharClass.Newline` arm of `lex_from`), with `ENDS_EXPRESSION`, `ends_in_type?`
-and `head_at` (the block head that never joins); any other leading dot stays and
-the parser rejects it. Do not use the form in `compiler/` until
-`bootstrap/stage0.agcb` lexes it.
+The leading-dot and leading-`|>` rule of `docs/grammar/04-lexical.md` is
+`continuation_follows?` (in the `CharClass.Newline` arm of `lex_from`), with
+`ENDS_EXPRESSION`, `ends_in_type?` and `head_at` (the block head that never
+joins); any other leading dot or `|>` stays and the parser rejects it.
 
 A `##` block is one `DOC` followed by the NL of its last line, not a blank line.
 Inline test programs end their top-level `end` with `end\n\n`

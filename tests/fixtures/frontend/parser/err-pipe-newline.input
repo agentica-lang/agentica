@@ -1,5 +1,5 @@
 def f() -> Void
   x = a
+
     |> f()
 end
-

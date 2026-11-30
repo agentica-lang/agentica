@@ -1,0 +1,8 @@
+def f() -> Void
+  x = a
+    |> f()
+    # then the second step
+    |> g(1)
+  y = a |> f()
+  puts(y)
+end
