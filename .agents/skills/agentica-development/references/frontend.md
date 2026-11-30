@@ -280,6 +280,9 @@ replaces `pytest.mark.parametrize` and takes the builder (as in
 The message never indexes a list that can be empty (`types[0]`). A rule that
 computes candidates gets a typo spec case (`x.lenght`).
 
+A checker rule that relaxes a type (`JSON.Value` gets `==`) can break a spec
+test that used that type as its negative example: `rg` the tests for it.
+
 ### Add a builtin rule
 
 Add a `Rule` variant in `builtin_model.agc`, an arm in `check_rule`

@@ -71,17 +71,18 @@ release.
   check that the diff is only that file, run `make` again (it must build from
   the new file), and commit it.
 - (b) It cannot (a syntax or builtin that `compiler/` itself uses, or a new
-  bytecode format): split the change in two PRs. Stage0 also compiles the
-  `std/` modules that `compiler/` imports and the prelude, so a new syntax
-  needs the refresh before any of them uses it too. The first adds the
-  feature without using it in `compiler/` and refreshes stage0; the second uses
-  it. To rename a builtin that `compiler/` calls, the first PR keeps the old
-  name as a catalog row whose key is the new one, plus the old C key for the
-  base stage0; the second removes both. When that is not possible, compile
-  `stage1` with another binary built from the parent commit, and say so in the
-  PR: `make stage0 STAGE1_COMPILER="path/to/agentica"`. A new bytecode format
-  needs the old VM to run the new compiler once by hand; the PR that changes the
-  format writes the commands.
+  bytecode format): split the change in two PRs. Stage0 also compiles the `std/`
+  modules that `compiler/` imports and the prelude, so a new syntax needs the
+  refresh before any of them uses it too (`compiler/io/native_artifact.agc`
+  imports `std/http`, so a new builtin that `std/http` uses is case (b)). The
+  first adds the feature without using it in `compiler/` and refreshes stage0;
+  the second uses it. To rename a builtin that `compiler/` calls, the first PR
+  keeps the old name as a catalog row whose key is the new one, plus the old C
+  key for the base stage0; the second removes both. When that is not possible,
+  compile `stage1` with another binary built from the parent commit, and say so
+  in the PR: `make stage0 STAGE1_COMPILER="path/to/agentica"`. A new bytecode
+  format needs the old VM to run the new compiler once by hand; the PR that
+  changes the format writes the commands.
 
 Before you call a change (b), look for a form of the `compiler/` code that both
 the base stage0 and the new rules accept (check it with a binary built from
@@ -156,7 +157,15 @@ proof). These are the rules they do not show.
   (`peer_racy_add`) or in a program of its own (the TSan control
   `tsan_finalize_control.c`). A change under `tests/fixtures/native/` or to
   `examples/ffi/*.c` runs the C half.
-- **Check names:** `agentica-dev-workflow` §4.
+- **Check names.** Code PRs need `ci.yml` green on the head: `test` (the
+  Linux tests) and `vm-sanitizers` (the C half, which passes when C did not
+  change). The shard jobs behind them (`fast tests (1/2)`, `build`) are not
+  names to require. Site examples is needed too when the PR touches
+  `site/content/`. Docs-only PRs skip `ci.yml` and `platforms.yml` and do not
+  wait for CI. With `watch-ci`: `--sha <head>`, and when Platforms runs also
+  `--require 'conformance (macos|windows)'`. A timing assertion of
+  `vm/tests/loop_test.c` can flake on macOS: rerun once (`gh run rerun ID
+  --failed`) and say so.
 - **Shards.** `tools/shard_tests.py` splits the modules longest first with the
   seconds of `tests/shard_weights.txt` (a module that is not listed counts as 1
   s). The weights come from a CI run: when a module gets slow or a new one is
@@ -182,8 +191,16 @@ proof). These are the rules they do not show.
   `mk/*.mk`, `.gitmodules`, `.clang-tidy`, `ci.yml` or `.github/actions/` (the
   `changes` job: `tools/ci_changes.py`, tested in `tests/test_ci_tools.py`);
   keep that list in step with new C folders. A new std module that `compiler/`
-  imports leaves the light path by itself (the script reads the imports); the
-  light path: `agentica-dev-workflow` §4.
+  imports leaves the light path by itself (the script reads the imports).
+- **Light path.** A PR that changes only portable `std/` modules (not imported
+  by `compiler/`, not the prelude, `std/test`, `std/bdd`, `std/analysis`,
+  `std/logger`, `std/actor` or `std/eag`), their `tests/std/`,
+  `tests/test_std_<name>.py` and `tests/fixtures/<name>/` files,
+  `tests/test_unit_test.py` and docs, and no `stdlib/MODULES`, runs one fast
+  shard: the test modules and goldens that use the changed modules, the
+  `ALWAYS` modules and `make dup-check`. `test` stays the required check; the
+  `changes` job prints the list (the `std_tests` line) or why the PR takes the
+  full path.
 - Every job that runs tests sets `AGENTICA_SWEEP=sampled` (seed from
   `GITHUB_SHA`; a failure prints `AGENTICA_SWEEP_SEED`). `RUNTIME-TEST-TIMEOUT`
   has coverage only in the slow tier.
@@ -251,10 +268,15 @@ runs it (`make` first). Its docs are in that clone (`docs/settings.md`,
 
 ## Conformance matrix (`platforms.yml`)
 
-The header of `platforms.yml` says what it runs; which PRs run it:
-`agentica-dev-workflow` §4. No step checks or
-regenerates the frozen `vm/unicode_data.c`. Not in the matrix: the Docker
-and Wine groups, the slow tier, sanitizers, fuzz and gc-stress (`ci.yml`,
+The header of `platforms.yml` says what it runs. It runs all five systems (Linux
+x86_64 and ARM64, Windows, macOS Intel and ARM) on a PR whose files need them
+(the VM, the build, stage0, the release tooling, the workflow and the test code
+that differs by system: `PLATFORM_PATHS` of `tools/ci_changes.py`; its `systems`
+job prints why), and on every push to master. Other PRs run none: merge when
+`test` is green; master's run catches the rare gap, fixed in a new PR at once.
+`gh workflow run platforms.yml --ref BRANCH` forces a run. No step checks or
+regenerates the frozen `vm/unicode_data.c`. Not in the matrix: the Docker and
+Wine groups, the slow tier, sanitizers, fuzz and gc-stress (`ci.yml`,
 `fuzz.yml`). A new `tests/test_*.py` must be in an area of
 `tools/conformance.py` or in `EXCLUDED` with a reason
 (`tests/test_conformance.py`). Run one system by hand with `make conformance`.

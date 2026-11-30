@@ -67,6 +67,11 @@ end
   never points into an argument's state: the arguments may be freed while the
   result lives, even during a call on the result. The `.agc` declaration does
   not change.
+- A resource a call makes keeps the resources it was given alive: a
+  `Native.arena` that keeps it keeps them (the VM records each result's
+  origins). A single-use handle drops its references in C after use, and a
+  per-call program is closed after it runs. Test a backend with a long loop
+  that closes old handles, and check that nothing stays referenced.
 - A resource row is `{"Db", sizeof(db_state), db_free}`; `an_resource_new`
   makes one and gives its zeroed state, `an_get_resource` gives the state of a
   resource argument. A dirty function's getters give `false` for terms it

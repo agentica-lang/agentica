@@ -105,7 +105,10 @@ HTTP.ClientOptions(timeout_ms: Int = 30000, idle_timeout_ms: Int = 30000, max_co
   a one-year time limit (each wait still takes at most `read_timeout_ms`);
   `some(...)` sets `timeout_ms` or `max_total_bytes`, and
   `sha256: some(hex)` checks the digest (`http.digest` when it differs).
-  4xx and 5xx still return `ok` with their status and written body.
+  4xx and 5xx still return `ok` with their status and written body, so with
+  `sha256:` an error page fails as `http.digest` and hides the status (and a
+  retry of a 5xx): to check the status first, download without `sha256:` to a
+  scratch name, test `status`, check the digest, then `Path.replace`.
 - `max_body_bytes` (at most 64 MiB) caps only the bodies held in memory
   (`get`, `post`, `request`, `upload`'s response); a bigger body goes
   through `download`, `read_body` or `open`. A call whose reply grows with

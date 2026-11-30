@@ -103,7 +103,7 @@ broken VM or test runner cannot make its own tests pass.
 |---|---|
 | any change to compiler/, vm/, tests/, CI, `site/` or `benchmarks/` | `.agents/skills/agentica-development/SKILL.md`, then only the references it names |
 | a C VM PR review | `.agents/skills/vm-c-critic/` |
-| a PR from branch to merge (reviews, fixes, CI, merge) | `.agents/skills/agentica-dev-workflow/` |
+| a PR from branch to merge (reviews, fixes, CI, merge) | the `dev-workflow` skill, then "Pull requests" in `.agents/skills/agentica-development/SKILL.md` |
 | a release or beta (version bump, tag, notes, Pages) | `.agents/skills/agentica-release/` |
 | docs, a site page, a skill, a CHANGELOG entry, a doc comment or a PR body | `.agents/skills/documentation-writing/` |
 | translating a page of `site/content` into Spanish, or reviewing such a translation | `.agents/skills/docs-i18n/` |

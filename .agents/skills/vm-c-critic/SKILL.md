@@ -91,6 +91,11 @@ A change that breaks a rule is a finding; older code is not.
   with the job in flight: no hang, no leak report, the right exit code.
   Waiters are woken once and leave every list on cancel; the stall check still
   holds.
+- **Pool jobs and error kinds** (`vm-io.md`, `vm-c.md`): a job whose length
+  scales with its input checks `rt->over` and a stop flag once per block and
+  never commits on a stop; a write job that commits at the end has
+  `AGC_JOB_FLUSH`. A new `agc_errno_kind` row changes existing callers' kinds:
+  each one listed, and a **Breaking:** CHANGELOG line.
 - **Shared state** (`vm-tasks.md`): each new field more than one thread reads,
   its lock or atomic, and the row's `shared` mark; a flag (`closed`, `done`)
   read before the owner or lock check is a race.
