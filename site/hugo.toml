@@ -27,12 +27,12 @@ weight = 2
 
 [languages.es.params]
   ogLocale = "es_ES"
-  description = "Agentica es Ruby con tipos estáticos: sintaxis parecida a Ruby, comprobada antes de ejecutar, con valores inmutables."
-  tagline = "Ruby con tipos estáticos"
+  description = "Agentica es un lenguaje con tipos estáticos para agentes de IA y humanos, comprobado antes de ejecutar, con valores inmutables."
+  tagline = "Tipos estáticos para agentes de IA y humanos"
 
 [params]
-  description = "Agentica is Ruby with static types: Ruby-like syntax, checked before running, with immutable values."
-  tagline = "Ruby with static types"
+  description = "Agentica is a statically typed language for AI agents and humans, checked before running, with immutable values."
+  tagline = "Static types for AI agents and humans"
   repo = "https://github.com/agentica-lang/agentica"
   branch = "master"
   repoPublic = false
