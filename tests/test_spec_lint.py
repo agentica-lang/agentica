@@ -165,17 +165,36 @@ def report(result, status):
 
 def suggested(path, text):
     """code -> the start (line, column) of each of its suggestions, for the file `path` holding `text`."""
-    path.write_text(text, encoding="utf-8")
-    document = report(lint_json(path.name, cwd=path.parent), 0)
+    return suggested_many(path.parent, {path.name: text})[path.name]
+
+
+def suggested_many(folder, texts):
+    """suggested() for each file name -> text of TEXTS, written in FOLDER and linted by one call."""
+    for name, text in texts.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    document = report(lint_json(*texts, cwd=folder), 0)
     found = {}
-    for suggestion in document["files"][0].get("suggestions", []):
-        assert suggestion["file"] == path.name
-        found.setdefault(suggestion["code"], []).append(start(suggestion))
+    for entry in document["files"]:
+        codes = found.setdefault(entry["file"], {})
+        for suggestion in entry.get("suggestions", []):
+            assert suggestion["file"] == entry["file"]
+            codes.setdefault(suggestion["code"], []).append(start(suggestion))
+    assert sorted(found) == sorted(texts)
     return found
 
 
-def test_every_rule_reports_its_code_at_its_place(tmp_path):
-    found = suggested(tmp_path / "bad.agc", BAD)
+def test_every_rule_reports_its_code_at_its_place_in_source_order_with_a_span(tmp_path):
+    (tmp_path / "bad.agc").write_text(BAD, encoding="utf-8")
+    document = report(lint_json("bad.agc", cwd=tmp_path), 0)
+    suggestions = document["files"][0]["suggestions"]
+    places = [start(suggestion) for suggestion in suggestions]
+    assert places == sorted(places)
+    assert all(start(suggestion) < end(suggestion) for suggestion in suggestions)
+    assert (document["ok"], document["checked"], document["suggestions"]) == (False, 1, len(suggestions))
+    found = {}
+    for suggestion in suggestions:
+        assert suggestion["file"] == "bad.agc"
+        found.setdefault(suggestion["code"], []).append(start(suggestion))
     assert found == {
         "LINT-PRIVATE-DOC": [where(BAD, "helper")],
         "LINT-STRING-APPEND-IN-LOOP": [where(BAD, "out = out + text")],
@@ -220,19 +239,10 @@ def test_the_help_of_a_name_that_is_imported_already_is_not_the_import_line(tmp_
     assert len(helps["plain"]) == len(helps["both"]) == 1 and helps["plain"] != helps["both"]
 
 
-def test_suggestions_come_in_source_order_with_a_span(tmp_path):
-    (tmp_path / "bad.agc").write_text(BAD, encoding="utf-8")
-    document = report(lint_json("bad.agc", cwd=tmp_path), 0)
-    suggestions = document["files"][0]["suggestions"]
-    places = [start(suggestion) for suggestion in suggestions]
-    assert places == sorted(places)
-    assert all(start(suggestion) < end(suggestion) for suggestion in suggestions)
-    assert (document["ok"], document["checked"], document["suggestions"]) == (False, 1, len(suggestions))
-
-
 def test_the_good_form_of_each_rule_is_quiet(tmp_path):
-    assert suggested(tmp_path / "good.agc", GOOD) == {}
+    (tmp_path / "good.agc").write_text(GOOD, encoding="utf-8")
     document = report(lint_json("good.agc", cwd=tmp_path), 0)
+    assert document["files"][0].get("suggestions", []) == []
     assert (document["ok"], document["suggestions"], document["files"][0]["ok"]) == (True, 0, True)
 
 
@@ -263,9 +273,7 @@ def test_a_folder_and_no_path_lint_every_file(tmp_path):
 GROWN = "def f(text: String) -> String\n{body}\n  return text\nend\n"
 
 
-@pytest.mark.parametrize(
-    "name, body, grown",
-    [
+GROWN_CASES = [
         ("fresh_in_the_only_loop", '  for i in 0...3\n    s = ""\n    s = s + text\n  end', None),
         ("before_the_loop", '  s = ""\n  for i in 0...3\n    s += text\n  end', "s += text"),
         (
@@ -278,12 +286,20 @@ GROWN = "def f(text: String) -> String\n{body}\n  return text\nend\n"
         ("a_parameter", '  for i in 0...3\n    text += "x"\n  end', 'text += "x"'),
         ("a_while_loop", '  s = ""\n  while s.size < 3\n    s = s + text\n  end', "s = s + text"),
         ("a_block_starts_again", '  s = ""\n  for i in 0...3\n    text.each do |c: String|\n      s = s + c\n    end\n  end', None),
-    ],
-)
-def test_a_string_grows_in_a_loop_only_when_it_was_set_outside_that_loop(tmp_path, name, body, grown):
+]
+
+
+@pytest.fixture(scope="module")
+def grown_linted(tmp_path_factory):
+    return suggested_many(tmp_path_factory.mktemp("grown"),
+                          {f"{name}.agc": GROWN.format(body=body) for name, body, _grown in GROWN_CASES})
+
+
+@pytest.mark.parametrize("name, body, grown", GROWN_CASES)
+def test_a_string_grows_in_a_loop_only_when_it_was_set_outside_that_loop(grown_linted, name, body, grown):
     source = GROWN.format(body=body)
     expected = {"LINT-STRING-APPEND-IN-LOOP": [where(source, grown)]} if grown else {}
-    assert suggested(tmp_path / f"{name}.agc", source) == expected
+    assert grown_linted[f"{name}.agc"] == expected
 
 
 PRIVATE_DOCS = """## A doc on a public function, struct and enum.
@@ -545,12 +561,23 @@ KIND_CASES = [
 ]
 
 
+def kind_source(call):
+    return f"def f(e: Error, name: String) -> Bool\n  {call}\nend\n"
+
+
+@pytest.fixture(scope="module")
+def kinds_linted(tmp_path_factory):
+    return suggested_many(tmp_path_factory.mktemp("kinds"),
+                          {f"kind{index}.agc": kind_source(call) for index, (call, _marked) in enumerate(KIND_CASES)})
+
+
 @pytest.mark.parametrize(("call", "marked"), KIND_CASES)
-def test_an_is_a_literal_of_a_builtin_family_must_name_one_of_its_kinds(tmp_path, call, marked):
-    source = f"def f(e: Error, name: String) -> Bool\n  {call}\nend\n"
+def test_an_is_a_literal_of_a_builtin_family_must_name_one_of_its_kinds(kinds_linted, call, marked):
+    index = KIND_CASES.index((call, marked))
+    source = kind_source(call)
     literal = call[call.index('"'):call.rindex('"') + 1] if '"' in call else ""
     expected = {"LINT-ERROR-KIND": [where(source, literal)]} if marked else {}
-    assert suggested(tmp_path / "kind.agc", source) == expected
+    assert kinds_linted[f"kind{index}.agc"] == expected
 
 
 def test_the_kind_help_is_the_nearest_kind_or_the_kinds_of_the_family(tmp_path):

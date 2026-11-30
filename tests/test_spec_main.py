@@ -39,7 +39,7 @@ def test_check_accepts_a_file_with_no_main(tmp_path):
 
 def test_check_still_checks_the_bodies_of_a_file_with_no_main(tmp_path):
     result = run(cli() + ["--json", "check", source(tmp_path, 'def f() -> Int\n  return "a"\nend\n')])
-    assert problem_of(result)["code"] != "CHECK-MAIN"
+    assert problem_of(result)["code"] == "CHECK-TYPE-MISMATCH"
 
 
 def test_check_rejects_a_main_with_a_wrong_signature(tmp_path):

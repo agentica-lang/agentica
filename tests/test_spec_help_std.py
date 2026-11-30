@@ -2,6 +2,7 @@
 their `##` docs. The cases read the JSON form and assert fields, codes and exit
 codes, never message text; one case reads the text form."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from tests.agentica_test import ROOT, cli, run, vm_environment
 from tests.span_support import problem
@@ -145,8 +146,11 @@ def test_every_builtin_and_std_parameter_name_has_two_characters_or_more(tmp_pat
         for form in builtin.get("overloads", [builtin]):
             found |= {(form["name"], parameter["name"]) for parameter in form["parameters"]}
     modules = (ROOT / "stdlib" / "MODULES").read_text(encoding="utf-8").split()
-    for module in [name.removesuffix(".agc") for name in modules if not name.startswith(("prelude/", "internal/"))]:
-        documented = run(cli() + ["--json", "doc", f"std/{module}"], env=vm_environment(), cwd=tmp_path)
+    names = [name.removesuffix(".agc") for name in modules if not name.startswith(("prelude/", "internal/"))]
+    with ThreadPoolExecutor(4) as pool:
+        docs = pool.map(lambda module: run(cli() + ["--json", "doc", f"std/{module}"], env=vm_environment(),
+                                           cwd=tmp_path), names)
+    for module, documented in zip(names, docs):
         assert documented.code == 0, documented.stderr
         for item in json.loads(documented.stdout)["items"]:
             found |= {(f"std/{module}.{item['name']}", parameter["name"]) for parameter in item.get("parameters", [])}

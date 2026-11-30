@@ -90,7 +90,7 @@ def test_an_exported_extern_function_is_imported_with_its_agentica_types(tmp_pat
 def test_a_private_extern_function_is_not_exported(tmp_path):
     source(tmp_path, 'private\n\nextern "libm.so.6"\n  def cos(x: C.Double) -> C.Double\nend\n', "raw.agc")
     text = 'import Raw from "./raw"\n\ndef main() -> Void\n  puts(Raw.cos(1.0))\nend\n'
-    assert at(problem_of(check(source(tmp_path, text))))[0].startswith("CHECK-")
+    assert at(problem_of(check(source(tmp_path, text))))[:2] == ("CHECK-IMPORT-NAME", (4, 8))
 
 
 @table("signature, start, stop", [

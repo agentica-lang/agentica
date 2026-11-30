@@ -250,6 +250,9 @@ def token_columns(text):
     return sorted(columns | set(blanks[:1]) | {len(text) + 1})
 
 
+# A sweep, so slow: the fast tier makes the same check at 3 spots in
+# test_a_program_that_checks_gives_the_same_bytes_with_or_without_the_option.
+@pytest.mark.slow
 def test_a_program_that_checks_gives_the_same_bytes_at_every_token_start_with_or_without_the_option(program):
     # Each position is asked by type-at and refs in turn, and every fifth one by both, so a sample of positions has
     # both verbs with far fewer processes than every position twice.
