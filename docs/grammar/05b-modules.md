@@ -980,7 +980,9 @@ import Sqlite from "pkg/sqlite/db"
     same name in the folder of the `.agcb` (by its real path) when it opens,
     else the stored path, with no hash check, so a program can move with its
     libraries. When `Native.load` cannot open such a library, the run ends
-    with a warning that names it (`native_missing` with `--json`).
+    with a warning that names it (`native_missing` with `--json`). `compile`
+    warns `PKG-NATIVE-STORED`, with the file, for each library it stores by
+    its path in the package cache (a build or a prebuilt file).
   - The manifest of the project has the same `[native]` table, used by the
     project's own files, with the files relative to the project folder (a
     package author's tests run with the package as the project). The project's

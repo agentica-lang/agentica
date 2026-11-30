@@ -118,6 +118,13 @@ def files_of(folder):
     return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if "_build" not in path.parts)
 
 
+def assert_stored(result, library):
+    """The only stderr line of a `--json compile` is the PKG-NATIVE-STORED warning about LIBRARY."""
+    warnings = [json.loads(line) for line in result.stderr.splitlines()]
+    assert [(found["code"], found["warning"], found["file"]) for found in warnings] == [
+        ("PKG-NATIVE-STORED", True, library)], result.stderr
+
+
 def no_compiler(ws):
     """A CC that cannot start: a run that tried to build would fail."""
     return {"CC": str(ws.base / "no-such-cc")}
@@ -562,9 +569,11 @@ def test_install_builds_the_module_of_a_path_dependency_and_a_run_finds_it_built
     assert BUILT.fullmatch(installed.stderr), installed.stderr
     ran = agentica(ws, str(ws.project / "main.agc"))
     assert (ran.code, ran.stdout, ran.stderr) == (0, "42\n", "")
-    # The compiled program names the library by its path in the cache, so `run --` opens it as it is.
-    compiled = agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "main.agcb"))
-    assert (compiled.code, compiled.stderr) == (0, "")
+    # The compiled program names the library by its path in the cache, so `run --` opens it as it is, and `compile`
+    # warns about that path, also when the program comes from the bytecode cache.
+    compiled = agentica(ws, "--json", "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "main.agcb"))
+    assert compiled.code == 0, compiled.stderr
+    assert_stored(compiled, BUILT.search(installed.stderr).group(1))
     assert agentica(ws, "run", "--", str(ws.base / "main.agcb")).stdout == "42\n"
 
 
@@ -907,6 +916,13 @@ def test_compile_builds_the_module_a_file_uses_and_the_bytecode_opens_it(ws):
     tool("cc")
     project(ws)
     compiled = agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "main.agcb"))
-    assert compiled.code == 0 and BUILT.fullmatch(compiled.stderr), compiled.stderr
+    built = BUILT.search(compiled.stderr)
+    assert compiled.code == 0 and built, compiled.stderr
     ran = agentica(ws, "run", "--", str(ws.base / "main.agcb"))
     assert (ran.code, ran.stdout, ran.stderr) == (0, "42\n", "")
+    # A compile that builds warns about the path in the cache, as one that finds the module built does.
+    shutil.rmtree(ws.pkg_root / "native-build")
+    rebuilt = agentica(ws, "--json", "--no-cache", "compile", str(ws.project / "main.agc"), "-o",
+                       str(ws.base / "main.agcb"))
+    assert rebuilt.code == 0, rebuilt.stderr
+    assert_stored(rebuilt, built.group(1))

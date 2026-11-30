@@ -82,11 +82,11 @@ enum Plan
   On(Entry)
 end
 
-## What a lookup found: the bytes of the program, or nothing usable, with the plan to store the compiled program
-## with. That plan holds the compiler line, read now, so a compiler that changes while the front end works makes the
-## next lookup miss.
+## What a lookup found: the bytes of the program with the paths of its `library` lines (the native libraries in the
+## package cache that it names), or nothing usable, with the plan to store the compiled program with. That plan holds
+## the compiler line, read now, so a compiler that changes while the front end works makes the next lookup miss.
 enum Lookup
-  Hit(Bytes)
+  Hit(Bytes, List[String])
   Miss(Plan)
 end
 
@@ -108,9 +108,13 @@ end
 
 ## The program kept for the plan, if the sources are the ones it was made from and the entry is the program's own.
 def lookup(plan: Plan, settings: Env.Settings) -> Lookup
-  case kept(plan, settings)
-    some(bytes) -> Lookup.Hit(bytes)
-    none -> Lookup.Miss(missed(plan, settings))
+  case plan
+    Plan.Off -> Lookup.Miss(plan)
+    Plan.On(entry) ->
+      found = read_entry(entry, settings)
+      return Lookup.Hit(found.unwrap!.program, found.unwrap!.libraries) if found.ok?
+
+      Lookup.Miss(missed(plan, settings))
   end
 end
 
@@ -129,7 +133,7 @@ def kept(plan: Plan, settings: Env.Settings) -> Optional[Bytes]
     Plan.Off -> none
     Plan.On(entry) ->
       found = read_entry(entry, settings)
-      return some(found.unwrap!) if found.ok?
+      return some(found.unwrap!.program) if found.ok?
 
       none
   end
@@ -185,6 +189,12 @@ DIGEST_CHARS = 64
 MAGIC = "AGCB"
 VERSION_AT = 12
 
+# The program of an entry and the paths of its `library` lines.
+struct Kept
+  program: Bytes
+  libraries: List[String]
+end
+
 # The place of the entry and the key it must match. The inputs are read now, before the compile, so a file that changes
 # while the front end works makes the next lookup miss instead of keeping the old program under the new key.
 def entry_for(settings: Env.Settings, root: String) -> Result[Entry]
@@ -236,7 +246,7 @@ def entry_for(settings: Env.Settings, root: String) -> Result[Entry]
   )
 end
 
-def read_entry(entry: Entry, settings: Env.Settings) -> Result[Bytes]
+def read_entry(entry: Entry, settings: Env.Settings) -> Result[Kept]
   user = try CacheFiles.own_user()
   try CacheFiles.private_kind(entry.build, "directory", user)
   try CacheFiles.private_kind(entry.folder, "directory", user)
@@ -247,7 +257,7 @@ def read_entry(entry: Entry, settings: Env.Settings) -> Result[Bytes]
   read
 end
 
-def read_whole(handle: File.Handle, entry: Entry, settings: Env.Settings, user: Int) -> Result[Bytes]
+def read_whole(handle: File.Handle, entry: Entry, settings: Env.Settings, user: Int) -> Result[Kept]
   head = try read_exact(handle, HEAD_BYTES)
   size = try text_size(head)
   bytes = try read_exact(handle, size)
@@ -262,7 +272,10 @@ def read_whole(handle: File.Handle, entry: Entry, settings: Env.Settings, user: 
     return error("the program of the entry is damaged")
   end
 
-  ok(program)
+  # `library K DIGEST PATH`: the path starts after the kind, the digest and their spaces.
+  at = LIBRARY_WORD.length + 2 + DIGEST_CHARS + 1
+  stored = lines.select do |line: String| line.start_with?(LIBRARY_WORD) and line.length > at end
+  ok(Kept(program: program, libraries: stored.map do |line: String| line.slice(at, line.length - at) end))
 end
 
 # The length that the head of an entry gives.
