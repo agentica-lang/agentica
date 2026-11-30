@@ -190,10 +190,10 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   `Process.parent_send`).
 - Programs run with host permissions and environment, with the feature directory
   as working directory; BDD gives no filesystem or network isolation. Timeouts
-  are positive; a scenario has 30 seconds, program-driving calls without a
-  timeout 5 seconds, each scenario child one million steps per step plus one
-  million; output is limited to 1 MiB each of unread stdout, stderr and handler
-  output per step.
+  are positive; a scenario has 30 seconds (`--test-timeout-ms N`),
+  program-driving calls without a timeout 5 seconds, each scenario child one
+  million steps per step plus one million; output is limited to 1 MiB each of
+  unread stdout, stderr and handler output per step.
 - `--only TEXT` (once, not empty) keeps scenarios and tests whose name contains
   `TEXT`; no match is `CHECK-BDD-EMPTY`. `--tags EXPR` (once) keeps the
   scenarios whose tags match: `@a`, `not @a`, joined with `and` and `or` (`not`
