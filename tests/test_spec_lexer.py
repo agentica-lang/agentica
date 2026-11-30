@@ -5,10 +5,10 @@ line and column of the start, and of the end when the case gives one (the end is
 present or absent: messages and helps are text, and the tests do not compare text. Token kinds, lexemes and values are
 not visible through the CLI; tests/test_frontend_lexer.py pins the token output of the Agentica lexer.
 """
-import json
 from concurrent.futures import ThreadPoolExecutor
 
 from tests.agentica_test import cli, run
+from tests.spec_support import check_many
 
 # One start of the front end takes about a second, so the cases of a group run side by side.
 WORKERS = 4
@@ -354,7 +354,7 @@ def span_of(problem):
     return (where["start"]["line"], where["start"]["column"], where["end"]["line"], where["end"]["column"])
 
 
-def run_all(tmp_path, sources, arguments=()):
+def run_all(tmp_path, sources):
     """Run each source through the CLI side by side; return results by case name."""
     directory = tmp_path / "cases"
     directory.mkdir()
@@ -365,17 +365,15 @@ def run_all(tmp_path, sources, arguments=()):
         path.write_text(sources[case], encoding="utf-8")
         paths.append(path)
     with ThreadPoolExecutor(WORKERS) as pool:
-        results = list(pool.map(lambda path: run(cli() + list(arguments) + [str(path)]), paths))
+        results = list(pool.map(lambda path: run(cli() + [str(path)]), paths))
     return dict(zip(cases, results))
 
 
 def test_diagnostics_carry_the_code_and_span_of_the_rule(tmp_path):
-    sources = {case: source for case, source, *_ in DIAGNOSTICS}
-    results = run_all(tmp_path, sources, ["--json", "check"])
-    for case, _source, code, where, help_ in DIAGNOSTICS:
-        result = results[case]
-        assert result.code == 1, f"{case}: {result.stdout}{result.stderr}"
-        problem = json.loads(result.stderr.strip().split("\n")[-1])
+    check = check_many([source for _case, source, *_ in DIAGNOSTICS], tmp_path)
+    for case, source, code, where, help_ in DIAGNOSTICS:
+        problem = check(source)
+        assert problem is not None, case
         assert problem["code"] == code, case
         if where is not None:
             assert span_of(problem)[:len(where)] == where, case
@@ -384,10 +382,9 @@ def test_diagnostics_carry_the_code_and_span_of_the_rule(tmp_path):
 
 
 def test_sources_that_check_clean(tmp_path):
-    results = run_all(tmp_path, dict(CLEAN), ["--json", "check"])
-    for case, _source in CLEAN:
-        result = results[case]
-        assert (result.code, result.stdout) == (0, '{"ok":true}\n'), case
+    check = check_many([source for _case, source in CLEAN], tmp_path)
+    for case, source in CLEAN:
+        assert check(source) is None, case
 
 
 def test_programs_print_what_the_rule_says(tmp_path):

@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.agentica_test import cli, run, vm_environment
+from tests.agentica_test import SLOW, cli, run, vm_environment
 from tests.span_support import end, problem, start, where
 from tests.test_spec_type_at import (AGENTS, AGENTS_FACADE, AGENTS_NAMED, AGENTS_THROUGH, AGENTS_USER, LIMITS,
                                      NAMED_LIB, NAMED_USE, TWINS, write_agents)
@@ -395,7 +395,8 @@ def test_every_returned_span_asked_back_gives_the_same_answer_and_type_at_agrees
         spans = [(found["span"]["file"], start(found["span"])) for found in report["references"]]
         spans.append((report["definition"]["name_span"]["file"], start(report["definition"]["name_span"])))
         # Only a span of the root file can be asked back: a command links the file it is asked about and its imports.
-        for file, (line, column) in spans:
+        # The fast tier asks back the first and the last span, the slow tier every one.
+        for file, (line, column) in spans if SLOW else spans[:1] + spans[-1:]:
             if file == "orders.agc":
                 again = answer((file, (line, column)), cwd=program)
                 assert the_set(again) == the_set(report), (position, file, line, column)
@@ -454,9 +455,8 @@ def test_a_position_on_no_name_is_query_no_expression_at_the_position(program):
 def test_a_check_error_is_exit_1_with_its_code_and_a_mistake_in_the_words_is_query_usage(program):
     (program / "bad.agc").write_text('def f() -> Int\n  return "x"\nend\n', encoding="utf-8")
     assert problem(refs(("bad.agc", (2, 10)), cwd=program), "CHECK-TYPE-MISMATCH", 1)["file"] == "bad.agc"
-    # The --stdin and unknown-option rows of QueryOptions.parse are type-at's (tests/test_spec_type_at.py).
-    for words in ([], [""], ["orders.agc:3"], ["orders.agc:0:3"], ["orders.agc:3:4", "extra"], ["total", "absent"],
-                  ["absent.agc:1:1"], ["--stdin", "a.agc:1"]):
+    # The position rows of QueryOptions.parse are type-at's (tests/test_spec_type_at.py); these are the ones of refs.
+    for words in ([""], ["total", "absent"], ["--stdin", "a.agc:1"]):
         result = run(cli() + ["--json", "refs", *words], env=vm_environment(), cwd=program, stdin="")
         diagnostic = problem(result, "QUERY-USAGE", 2)
         assert diagnostic["file"] == "<arguments>", words
@@ -562,7 +562,7 @@ def test_with_paths_every_span_asked_back_gives_the_same_set(program):
         report = told(name, ".", cwd=program)
         spans = [found["span"] for found in report["references"]] + [report["definition"]["name_span"]]
         assert len(spans) > 2, name
-        for span in spans:
+        for span in spans if SLOW else spans[:1] + spans[-1:]:
             line, column = start(span)
             again = told(f"{span['file']}:{line}:{column}", ".", cwd=program)
             assert as_set(again) == as_set(report), (name, span["file"], line, column)
