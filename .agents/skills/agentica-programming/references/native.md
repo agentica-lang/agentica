@@ -128,7 +128,11 @@ end
   `Native.close`/`free` by any task closes it for all. Two tasks inside C on one
   object race, as in C. A free that blocks (`mysql_close`) runs on the scheduler
   and stalls other tasks. A parent handed to another task may be freed before
-  its children: close the children first, or keep them in one task. A function
+  its children: close the children first, or keep them in one task. Only the
+  direct parent counts: a resource made by a call from one that its task's end
+  freed is `RUNTIME-NATIVE-CLOSED` too, and that stops the task (it is not an
+  `error`). Keep a producer task alive until its consumer is done with
+  everything derived from its handles. A function
   that returns a borrowed pointer must be `-> C.Pointer`, or it is freed twice.
   A `def` of the free function in the block is `PARSE-EXTERN-FREE` (per block:
   never declare it in another). Resources and `C.Pointer` do not convert; no

@@ -72,6 +72,12 @@ codes).
   - `__tls_get_addr`: libgc linked as a shared library (thread-local lookups).
   - `__snprintf_chk`: number to text.
   - `caught`, `__sigsetjmp`: a `setjmp` per builtin call.
+- A change misses the 2% rule: ask the coordinator for a freeze first, then
+  compare `perf stat -e instructions:u,cycles:u` (or callgrind) of base and
+  head. Flat instructions with moving time is layout: run the link-layout
+  padding sweep and document a layout exception. Rising instructions: `perf
+  record` the function. Do not explain a miss as "inherent" with wall time
+  alone.
 - Steps are exact and repeat from run to run, so they are the main evidence.
   Wall time is supporting: a profiled run is slower (up to 15 times on cheap
   builtin calls, each of which it times), so time

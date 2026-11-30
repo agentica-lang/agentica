@@ -61,16 +61,16 @@ checkout) on a branch such as `release/<version>`. Change only:
    stage0" (a) in `.agents/skills/agentica-development/references/ci.md`). CI
    rebuilds it from the base stage0 (`make stage0-check`) and must match.
 
-Wrap every build in a memory cap (`agentica-dev-workflow` §1).
+Wrap every build in a memory cap ("Pull requests" in `agentica-development`).
 
 - The commit message, the PR title and the tag message are all
   `release version <version>`. The PR body lists the version, the date and the
   stage0 refresh.
-- Take it to merge with `.agents/skills/agentica-dev-workflow/`. CI and
-  Platforms (it runs by itself: the PR changes `VERSION` and stage0) must be
-  green on its head. Also run `gh workflow run release.yml --ref
-  release/<version>` on it and wait for green: only that run builds and smokes
-  the five archives before the tag.
+- Take it to merge with the `dev-workflow` skill and "Pull requests" in
+  `agentica-development`. CI and Platforms (it runs by itself: the PR changes
+  `VERSION` and stage0) must be green on its head. Also run `gh workflow run
+  release.yml --ref release/<version>` on it and wait for green: only that run
+  builds and smokes the five archives before the tag.
 
 ## 2. Tag and publish
 

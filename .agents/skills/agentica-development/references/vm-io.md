@@ -35,6 +35,11 @@ callbacks only set flags and queue the task. Only `vm/loop.c`,
   `cancel(vm, data, context, deadline)` half, refused on pool kinds, may end it
   early through `drop`. A queued job is never swept. `agc_io_detached` is a job
   with no task (a crashed task's file close).
+- A pool job whose length scales with its input checks `rt->over` and a
+  per-op stop flag once per block, and on a stop cleans up and never commits;
+  a write job that commits at the end gets `AGC_JOB_FLUSH`. A timeout, a
+  cancel or the end of the program must not leave it running or its temp file
+  behind (`docs/vm/14-core-invariants.md` §14.1).
 - `drain` pops the jobs ready at its start one at a time. A long jump out of the
   flush (a `done` half that calls `agc_fail`) loses only the job in hand.
 - `agc_poller_*` owns a descriptor that can wait forever (`uv_poll_t`; close

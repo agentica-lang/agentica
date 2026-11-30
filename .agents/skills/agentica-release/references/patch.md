@@ -32,8 +32,8 @@ test is not patch material, since it does not change the binary.
   `### Fixed`. Anything more than that: stop and ask the owner. Regenerate the
   goldens and the frozen manifests on the branch (`make goldens`,
   `python3 tools/refreeze.py`); never copy master's. Never merge master into
-  this branch: in SKILL.md §1 and in `agentica-dev-workflow`, read
-  `origin/release/X.Y.x` wherever they say `origin/master`.
+  this branch: in SKILL.md §1 and in "Pull requests" of `agentica-development`,
+  read `origin/release/X.Y.x` wherever they say `origin/master`.
 - **The PR:** `release/X.Y.Z` is the version bump PR, with base `release/X.Y.x`.
   SKILL.md §1 applies, with two changes. Rename `[Unreleased]` (which holds
   only the fix lines) to the new version, and the compare link is

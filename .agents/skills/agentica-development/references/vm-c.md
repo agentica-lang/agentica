@@ -48,7 +48,9 @@ Each rule names one place in the VM that follows it.
   kind from the errno and keeps the errno as the code (`agc_errno_kind`,
   `vm/stream.c`). Kinds are a contract that is never renamed: put the same OS
   failure through every builtin that can hit it (stat, read, write, open for
-  output, a TLS file load) and compare kind and code. No bucket collapses
+  output, a TLS file load) and compare kind and code. A new row in
+  `agc_errno_kind` changes the kind of every existing caller: list them
+  (`rg` the callers) and add a **Breaking:** CHANGELOG line. No bucket collapses
   errors into one kind with code 0; one family suffix everywhere
   (`*.too_large`, `*.timeout`).
   The path of a file call and the host of a network call go in `details`
@@ -149,6 +151,10 @@ one are in `docs/vm/15-layers.md` §15.3.
   Move the operation behind an adapter in the same PR, and add the new file to
   `VM_SRC` in `mk/vm.mk`, `vm/tools/check-layers.sh` and
   `references/repo-map.md`.
+- A closed pipe reader is not `EPIPE` everywhere: libuv's async write maps
+  `ERROR_BROKEN_PIPE` to `UV_EOF` and `ERROR_NO_DATA` to `UV_EAGAIN`, and UCRT
+  `_write` and `fflush` map `ERROR_NO_DATA` to `EINVAL`; check `_doserrno` or
+  `GetLastError`.
 - Tests of the shared behavior run on every system (an area of
   `tools/conformance.py`; on Windows also `WINDOWS_TEST_MODULES` for the local
   Wine check); a test of one system's adapter is `host_only` elsewhere
@@ -248,9 +254,13 @@ part of `references/vm-core.md` if the opcode gets compiled code.
 - `make`, `make vm-test` (one test: `make build/vm/release/<name>-test`),
   `make vm-golden-check FIXTURES="..."` for the touched fixtures, `make
   vm-lint`, `make vm-layers` and `make dup-check`.
-- `make cchecker` when ownership, locks or raises change (`references/ci.md`).
+- `make cchecker` when ownership, locks, raises or pointers handed or freed
+  change (`references/ci.md`); compute a length before handing the pointer to
+  a `CC_OWNS` field.
 - Shared state: `make vm-tsan` and `make test-shared`
-  (`references/vm-tasks.md`). The turn loop of `vm/interp.c`: `make
-  layout-check`.
+  (`references/vm-tasks.md`). Any edit of `vm/interp.c` above `plain_turn`,
+  even one store in `agc_vm_init`, moves it: run `make layout-check` before
+  pushing. Set runtime fields in `vm/launch.c`, and put new helpers below the
+  turn functions with a prototype above.
 - Platforms runs by itself on the PR (`references/ci.md`, "Conformance
-  matrix"); it gets a `vm-c-critic` review (`agentica-dev-workflow`).
+  matrix"); it gets a `vm-c-critic` review (SKILL.md, "Pull requests").
