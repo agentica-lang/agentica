@@ -182,12 +182,10 @@ Cuando una llamada recibe un bloque, una lambda dentro de sus paréntesis es ese
 def main() -> Void
   xs = [1, 2, 3]
   puts(xs.map(->(x) { x * 2 }).sum)
-  total = (
-    xs
+  total = xs
     |> map(->(x) { x * 2 })
     |> select(->(x) { x > 2 })
     |> sum()
-  )
 
   puts(total)
 end

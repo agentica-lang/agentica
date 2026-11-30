@@ -101,11 +101,9 @@ def body_rules(xs: List[Int], name: String) -> Void
   first = xs[0]
   negative = -total
   flag = not xs.empty?
-  piped = (
-    xs
+  piped = xs
     |> List.reverse()
     |> List.take(2)
-  )
 
   chained = (
     name.strip
@@ -125,13 +123,11 @@ def body_rules(xs: List[Int], name: String) -> Void
     nested_call(third_argument, fourth_argument, 5),
   )
 
-  long_pipe = (
-    xs
+  long_pipe = xs
     |> List.reverse()
     |> List.take(2)
     |> List.drop(1)
     |> List.concat([first_value, second_value, third_value])
-  )
 
   sum = (first_operand_with_a_long_name + second_operand_with_a_long_name) * (third_operand_name - fourth_operand)
   listed = xs.filter do |x| x > 100 end.reduce(an_initial_value_with_a_rather_long_name) do |acc: Int, x: Int|

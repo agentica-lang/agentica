@@ -462,7 +462,7 @@ end
 
 ## Pipes
 
-Use a pipe for two or more `|>` steps on one value. Start with the value, and put one step per line inside parentheses (`agentica fmt` does it, and puts an empty line after any statement that takes several lines):
+Use a pipe for two or more `|>` steps on one value. Start with the value, and put one step per line, each line starting with `|>` (`agentica fmt` does it, and puts an empty line after any statement that takes several lines):
 
 ```agentica {mode="check"}
 # good
@@ -471,12 +471,10 @@ def shout(text: String) -> String = text.upcase
 def wrap(text: String, mark: String) -> String = "#{mark}#{text}#{mark}"
 
 def banner(text: String) -> String
-  (
-    text
+  text
     |> shout()
     |> wrap("*")
     |> wrap(" ")
-  )
 end
 
 def main() -> Void

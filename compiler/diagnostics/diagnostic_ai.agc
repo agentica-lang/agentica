@@ -25,12 +25,10 @@ def ai(problem: Problems.Problem, text: String) -> String
     out = field(out, "key", problem.key_path)
   end
 
-  out = (
-    out
+  out = out
     |> field("callee", problem.callee)
     |> field("expected", problem.expected)
     |> field("actual", problem.actual)
-  )
 
   for label in problem.labels
     out = out.push("  label: #{label.span.start.line}:#{label.span.start.column} #{label.text}")

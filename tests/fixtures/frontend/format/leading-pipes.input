@@ -1,0 +1,53 @@
+# A pipe that is the whole value of a statement keeps one stage per line with a leading `|>` and no parentheses; the
+# parenthesized form written only for the line break turns into it.
+
+def double(n: Int) -> Int = n * 2
+
+def parse(text: String) -> Result[Int] = text.to_i
+
+def leading(n: Int, text: String) -> Result[Int]
+  a = n
+    |> double()
+    |> double()
+
+  b = n
+    |> double()
+    |> double()
+
+  c = n
+    |> double()
+    |> double()
+
+  d = n |> double()
+  e = text
+    |> parse()
+    |> try double()
+
+  f = n
+    # a comment between the stages
+    |> double() # after a stage
+    |> double()
+
+  g = [1, 2, 3]
+    |> map() do |x| x + n end
+    |> select() do |x| x > 2 end
+
+  puts(g)
+  text
+    |> parse()
+    |> double()
+end
+
+def single_stage_wide(first_argument_value: Int, second_argument_value: Int) -> Int
+  result = compute_something_wide(first_argument_value, second_argument_value)
+    |> double_the_wide_result_of_it(first_argument_value)
+
+  result
+end
+
+def not_a_statement_value(n: Int) -> Bool
+  puts(n |> double() |> double())
+  total = n |> double() |> double() == 4
+  return true if n |> double() |> double() == 3
+  total
+end

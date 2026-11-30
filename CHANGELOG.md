@@ -10,7 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses (#2043).
+- A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses; `agentica fmt` keeps that form and turns a parenthesized multi-line pipe into it (#2043).
 
 ### Changed
 

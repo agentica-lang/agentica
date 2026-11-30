@@ -1,37 +1,29 @@
 # The layout of pipe chains and of the empty line after a statement that takes several lines.
 
 def pipes(users: List[User], conn: Conn) -> Void
-  admins = (
-    Orm.from(users)
+  admins = Orm.from(users)
     |> Orm.where_eq("admin", Db.Value.Bool(true))
     |> try Orm.all(conn)
-  )
 
   for user in admins
     puts(user)
   end
   single = users |> count()
-  total = (
-    users
+  total = users
     |> count()
     |> double()
-  )
 
   total += 1
   # The comments around a chain keep their place.
-  noted = (
-    users
+  noted = users
     |> count()
-    |> double()
-  ) # after the chain
+    |> double() # after the chain
 
   # alone after the chain
   puts(noted)
-  return (
-    users
+  return users
     |> count()
     |> double()
-  )
 end
 
 def wrapped(first_argument_value: String, second_argument_value: String, third_argument_value: String) -> Void
@@ -58,17 +50,13 @@ def wrapped(first_argument_value: String, second_argument_value: String, third_a
   short = 1
   other = 2
   if short > other
-    chain = (
-      short
+    chain = short
       |> double()
       |> double()
-    )
   else
-    chain = (
-      short
+    chain = short
       |> double()
       |> double()
-    )
   end
 
   after = 3
@@ -85,33 +73,25 @@ def nested(xs: List[Int], ok: Bool) -> Void
     true -> xs |> twice() |> twice()
     _ -> puts(1)
   end
-  return (
-    xs
+  return xs
     |> twice()
     |> twice()
-  )
 end
 
 def wide(xs: List[Int]) -> Void
-  short = (
-    xs
+  short = xs
     |> twice()
-    |> twice()
-  ) # short
+    |> twice() # short
 
   # A trailing comment too wide for the line stays after the last line of the statement.
-  wide = (
-    xs
+  wide = xs
     |> twice()
-    |> twice()
-  ) # the comment of this statement is too wide for the line after the closing bracket of it, and it stays there
+    |> twice() # the comment of this statement is too wide for the line after the closing bracket of it, and it stays there
 
   next = 1
-  last = (
-    xs
+  last = xs
     |> twice()
-    |> twice()
-  ) # the comment of this statement is too wide for the line after the closing bracket of it, and it stays there
+    |> twice() # the comment of this statement is too wide for the line after the closing bracket of it, and it stays there
 end
 
 def closing(xs: List[Int], ok: Bool) -> Void
@@ -125,11 +105,9 @@ end
 
 def closing_nested(xs: List[Int], ok: Bool) -> Void
   if ok
-    chain = (
-      xs
+    chain = xs
       |> twice()
       |> twice()
-    )
     # The same in a nested block.
   end
 end
@@ -150,11 +128,9 @@ def twice(n: Int) -> Int = n * 2
 
 def main() -> Void
   n = 3
-  total = (
-    n
+  total = n
     |> twice()
     |> twice()
-  )
 
   one = n |> twice()
   puts(total + one)
