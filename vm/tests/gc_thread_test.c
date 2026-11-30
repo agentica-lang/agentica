@@ -211,7 +211,7 @@ int main(void) {
   assert(agc_gc_heap_parse("32M", &bytes) && bytes == (size_t)32 << 20);
   assert(agc_gc_heap_parse("4k", &bytes) && bytes == 4096);
   assert(agc_gc_heap_parse("1024G", &bytes) && bytes == (size_t)1 << 40);
-  static const char *bad[] = {"", "M", "-1", "1025G", "32X", "32MB", " 32M", "1099511627777", "99999999999999999999"};
+  static const char *bad[] = {"", "M", "-1", "1.5G", "1025G", "32X", "32MB", " 32M", "1099511627777", "99999999999999999999"};
   for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) assert(!agc_gc_heap_parse(bad[k], &bytes));
   agc_gc_allow_threads();
 #if defined(_WIN32) && !defined(AGC_NO_GC)

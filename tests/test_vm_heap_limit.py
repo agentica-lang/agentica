@@ -128,7 +128,9 @@ def test_garbage_does_not_count_against_a_json_parse(tmp_path, size):
     assert (result.code, result.stdout, result.stderr) == (0, "12800\n", ""), result
 
 
-@pytest.mark.parametrize("size", ["0", "x", "64MB", "-1", "1025G", "1.5G", ""])
+# The other bad sizes are agc_gc_heap_parse's, in vm/tests/gc_thread_test.c. "0" and "1025G" pass the front end and
+# are refused at launch (vm/launch.c).
+@pytest.mark.parametrize("size", ["0", "x", "1025G"])
 def test_a_bad_size_is_refused(tmp_path, size):
     bytecode = compile_text("def main() -> Void\n  puts(1)\nend\n", "one", tmp_path)
     source = tmp_path / "one.agc"

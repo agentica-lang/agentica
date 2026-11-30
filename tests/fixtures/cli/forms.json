@@ -409,6 +409,12 @@
   "stdout": "{\"name\":\"String.to_i\",\"arity\":1,\"parameters\":[{\"name\":\"string\",\"type\":\"String\"}],\"result\":\"Result[Int]\",\"signature\":\"String.to_i(string: String) -> Result[Int]\",\"ruby\":\"string.to_i() -> Result[Int]\",\"effects\":[],\"description\":\"Parse signed decimal Int as a Result.\"}\n",
   "written": []
  },
+ "[[\"--json\", \"help\", \"Zlib.crc32\"], {}]": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "{\"name\":\"Zlib.crc32\",\"arity\":2,\"parameters\":[{\"name\":\"data\",\"type\":\"Bytes\"},{\"name\":\"seed\",\"type\":\"Int\",\"default\":\"0\"}],\"result\":\"Result[Int]\",\"signature\":\"Zlib.crc32(data: Bytes, seed: Int = 0) -> Result[Int]\",\"ruby\":null,\"effects\":[],\"description\":\"CRC32 (RFC 1952) of bytes chained after seed (0 when left out): start with no seed, then give each next chunk the previous result as its seed; empty input returns the seed unchanged; data at most 1048576 bytes, seed 0 to 4294967295; VM only.\"}\n",
+  "written": []
+ },
  "[[\"--json\", \"help\", \"std/queue.\"], {}]": {
   "code": 2,
   "stderr": "{\"code\":\"QUERY-USAGE\",\"message\":\"missing name after std/queue.\",\"file\":\"<arguments>\",\"range\":{\"start\":{\"line\":1,\"column\":1},\"end\":{\"line\":1,\"column\":1}},\"help\":\"usage: agentica help std/MODULE[.NAME] [--json]\"}\n",

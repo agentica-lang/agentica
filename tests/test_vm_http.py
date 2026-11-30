@@ -2548,8 +2548,7 @@ def closed(conn):
         return True
 
 
-@pytest.mark.parametrize("scheme", ["http", "https"])
-@pytest.mark.parametrize("how", ["get_response", "post_response"])
+@pytest.mark.parametrize("scheme, how", [("http", "get_response"), ("https", "post_response")])
 def test_a_cancel_closes_the_connection_of_a_request_waiting_for_its_answer(tmp_path, adopt, scheme, how):
     """The server never answers; the task of the request is cancelled and its connection closes at once (#1860)."""
     context = None

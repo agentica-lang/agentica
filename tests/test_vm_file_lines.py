@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, WAIT_SECONDS, WINDOWS, Child, compile_agc,
+from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, WAIT_SECONDS, WINDOWS, Child, compile_text,
                                  host_only, run, run_vm, vm_command, vm_environment)
 
 PEER = FIXTURES / "lines-peer.py"
@@ -201,9 +201,7 @@ end
 def _ordinary_file_output(tmp_path, data, program, name, *args):
     target = tmp_path / "case.txt"
     target.write_bytes(data)
-    source = tmp_path / f"{name}.agc"
-    source.write_text(program.replace("/proc/self/fd", FD_ROOT), encoding="utf-8")
-    bytecode = compile_agc(source, tmp_path / f"{name}.agcb")
+    bytecode = compile_text(program.replace("/proc/self/fd", FD_ROOT), name, tmp_path)
     result = run_vm(
         bytecode, args=[str(target), *args], env=vm_environment(), cwd=tmp_path
     )
@@ -306,9 +304,7 @@ def hwm_kib(text):
 
 
 def run_program(tmp_path, name, text, *args, env=None, flags=()):
-    source = tmp_path / (name + ".agc")
-    source.write_text(text.replace("/proc/self/fd", FD_ROOT), encoding="utf-8")
-    bytecode = compile_agc(source, tmp_path / (name + ".agcb"))
+    bytecode = compile_text(text.replace("/proc/self/fd", FD_ROOT), name, tmp_path)
     return run_vm(bytecode, *flags, args=args, env=vm_environment(env), timeout=WAIT_SECONDS)
 
 

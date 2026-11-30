@@ -401,8 +401,10 @@ class UnitTest(TestCase):
     def test_the_std_unit_tests_pass(self):
         # On four schedulers whatever the cores of the runner, so the tasks of std/cache and std/actor race.
         status, report = self.json_test(STD_TESTS, env={"AGENTICA_SCHEDULERS": "4"})
-        self.assertEqual(status, 0)
-        self.assertEqual((report["passed"], report["failed"]), (102, 0))
+        # A race that fails once in many runs is named by the run that hit it.
+        failed = [(file["path"], file["error"]) for file in report["files"] if file["error"]] + [
+            (item["name"], item["error"]) for item in report_cases(report) if item["status"] != "passed"]
+        self.assertEqual((status, report["passed"], report["failed"]), (0, 102, 0), failed)
 
     @slow
     def test_a_stderr_flood_a_print_without_end_and_a_flooding_step_listing_hit_the_output_limits(self):

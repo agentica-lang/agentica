@@ -228,6 +228,8 @@ SINGLE_FILE = [
      main_with('  puts(Zlib.crc32("a".bytes, 0, 1))\n'), "CHECK-ARITY", 'Zlib.crc32("a".bytes, 0, 1)'),
     ("a builtin default does not change the type of a given argument",
      main_with('  puts(Zlib.crc32("a".bytes, "x"))\n'), "CHECK-TYPE-MISMATCH", '"x"'),
+    ("the data of a builtin with a default keeps its type",
+     main_with('  puts(Zlib.crc32("abc", 0))\n'), "CHECK-TYPE-MISMATCH", '"abc"'),
     ("a filesystem builtin may leave out the timeout, and File.open the mode and the timeout",
      main_with('  puts(File.read_text("a.txt"))\n  puts(File.stat("a.txt", 50))\n  puts(Path.rename("a", "b"))\n'
                '  _ = File.open("a.txt")\n  _ = File.open("a.txt", "write")\n'

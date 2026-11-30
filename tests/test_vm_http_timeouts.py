@@ -153,6 +153,18 @@ struct Feed
   size: Int
 end
 
+struct Call
+  base: String
+  limit: Int
+  pause: Int
+  head_pause: Int
+end
+
+struct Dial
+  url: String
+  limit: Int
+end
+
 def elapsed(since: Int) -> Int = Time.monotonic_ms() - since
 
 # Whether `since` ago is between the two bounds, so a line does not print a time that changes from run to run.
@@ -251,17 +263,19 @@ def main() -> Void
     error(e) -> puts("never #{e.kind} #{within(since, limit - 100, limit * 4)}")
   end
 
-  # A stream silent for longer than timeout_ms and shorter than read_timeout_ms stays open.
+  # The three streams open at once, so their pauses overlap. A stream silent for longer than timeout_ms and shorter
+  # than read_timeout_ms stays open; the default read_timeout_ms (300 s) allows a pause that timeout_ms would have cut;
+  # a read_timeout_ms below the pause cuts it.
   quiet = HTTP.open("GET", base + "/quiet-stream", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit, read_timeout_ms: pause * 4)).unwrap!
-  puts("quiet #{drain(quiet, pause * 4)}")
-
-  # The default read_timeout_ms (300 s) allows a pause that timeout_ms would have cut.
   fallback = HTTP.open("GET", base + "/quiet-stream", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit)).unwrap!
-  puts("default #{drain(fallback, pause * 4)}")
-
-  # The same stream with a read_timeout_ms below the pause is cut.
   cut = HTTP.open("GET", base + "/quiet-stream", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit, read_timeout_ms: limit)).unwrap!
+  puts("quiet #{drain(quiet, pause * 4)}")
+  puts("default #{drain(fallback, pause * 4)}")
   puts("cut #{drain(cut, pause * 4)}")
+
+  # A reader that does not take the pieces for longer than read_timeout_ms ends the stream: nothing reads the flood
+  # while the silent stream below waits.
+  flood = HTTP.open("GET", base + "/flood", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit * 5, read_timeout_ms: limit)).unwrap!
 
   # read_timeout_ms 0 is no limit: the stream is still open after several times timeout_ms, and Task.cancel ends it.
   silent = HTTP.open("GET", base + "/silent", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit, read_timeout_ms: 0)).unwrap!
@@ -280,9 +294,6 @@ def main() -> Void
   Task.sleep(300)
   puts("peer #{String.from_bytes(HTTP.get_response(base + "/seen/silent").unwrap!.body).unwrap!}")
 
-  # A reader that does not take the pieces for longer than read_timeout_ms ends the stream.
-  flood = HTTP.open("GET", base + "/flood", "".bytes, [], HTTP.ClientOptions(timeout_ms: limit * 5, read_timeout_ms: limit)).unwrap!
-  Task.sleep(limit * 3)
   case Task.await(flood.done)
     ok(_) -> puts("flood ok")
     error(e) -> puts("flood #{e.kind}")
@@ -294,24 +305,41 @@ end
 CALLS_PROGRAM = (
     PRELUDE
     + """\
+# A head that takes longer than read_timeout_ms is still waited for: the head is under timeout_ms.
+def slow_head(c: Call) -> String
+  slow = HTTP.get_response(c.base + "/slow-head", HTTP.ClientOptions(timeout_ms: c.head_pause * 5, read_timeout_ms: c.limit))
+  return "slow head #{kind_of(slow)}"
+end
+
+# With read_timeout_ms 0 only the whole-call timeout_ms limits it.
+def no_read_limit(c: Call) -> String
+  whole = HTTP.get_response(c.base + "/slow-body", HTTP.ClientOptions(timeout_ms: c.pause * 5, read_timeout_ms: 0))
+  return "no read limit #{kind_of(whole)}"
+end
+
+# The default read_timeout_ms (300 s) allows a producer that is silent for longer than timeout_ms.
+def slow_producer(c: Call) -> String
+  delayed: Channel[Bytes] = Channel.new(1)
+  Task.spawn(&producer, Feed(body: delayed, pause: c.pause, pieces: 1, size: 5))
+  late = HTTP.upload("POST", c.base + "/upload-ok", delayed, -1, [], HTTP.ClientOptions(timeout_ms: c.limit))
+  return "slow producer #{kind_of(late)}"
+end
+
 def main() -> Void
   base = "http://127.0.0.1:#{System.args()[0]}"
   limit = System.args()[1].to_i!
   pause = System.args()[2].to_i!
   head_pause = System.args()[3].to_i!
 
-  # A head that takes longer than read_timeout_ms is still waited for: the head is under timeout_ms.
-  slow = HTTP.get_response(base + "/slow-head", HTTP.ClientOptions(timeout_ms: head_pause * 5, read_timeout_ms: limit))
-  puts("slow head #{kind_of(slow)}")
+  # The calls that only wait out a pause run beside the timed ones below and print at the end.
+  call = Call(base: base, limit: limit, pause: pause, head_pause: head_pause)
+  waits = [Task.spawn(&slow_head, call), Task.spawn(&no_read_limit, call), Task.spawn(&slow_producer, call)]
 
   # A body that goes quiet is cut at read_timeout_ms, long before timeout_ms.
   since = Time.monotonic_ms()
   quiet = HTTP.get_response(base + "/slow-body", HTTP.ClientOptions(timeout_ms: pause * 5, read_timeout_ms: limit))
   puts("quiet body #{kind_of(quiet)} #{within(since, limit - 100, pause)}")
 
-  # With read_timeout_ms 0 only the whole-call timeout_ms limits it.
-  whole = HTTP.get_response(base + "/slow-body", HTTP.ClientOptions(timeout_ms: pause * 5, read_timeout_ms: 0))
-  puts("no read limit #{kind_of(whole)}")
   total = HTTP.get_response(base + "/slow-body", HTTP.ClientOptions(timeout_ms: limit, read_timeout_ms: 0))
   puts("total #{kind_of(total)}")
 
@@ -348,16 +376,13 @@ def main() -> Void
   refused = HTTP.upload("POST", base + "/stall", stalled, -1, [], HTTP.ClientOptions(timeout_ms: pause * 20, read_timeout_ms: limit))
   puts("stalled upload #{kind_of(refused)} #{within(since, limit - 100, pause * 10)}")
 
-  # The default read_timeout_ms (300 s) allows a producer that is silent for longer than timeout_ms.
-  delayed: Channel[Bytes] = Channel.new(1)
-  Task.spawn(&producer, Feed(body: delayed, pause: pause, pieces: 1, size: 5))
-  late = HTTP.upload("POST", base + "/upload-ok", delayed, -1, [], HTTP.ClientOptions(timeout_ms: limit))
-  puts("slow producer #{kind_of(late)}")
-
   # The options are checked: 0 is no limit for a read and not for the others.
   puts("read -1 #{passes?(HTTP.ClientOptions(read_timeout_ms: -1))}")
   puts("read 0 #{passes?(HTTP.ClientOptions(read_timeout_ms: 0))}")
   puts("connect 0 #{passes?(HTTP.ClientOptions(connect_timeout_ms: 0))}")
+  for wait in waits
+    puts(Task.await(wait))
+  end
 end
 """
 )
@@ -382,29 +407,43 @@ end
 CONNECT_PROGRAM = (
     PRELUDE
     + """\
+def options_of(d: Dial) -> HTTP.ClientOptions = HTTP.ClientOptions(timeout_ms: d.limit * 20, connect_timeout_ms: d.limit)
+
+def get_response(d: Dial) -> String
+  since = Time.monotonic_ms()
+  return "get_response #{failed(HTTP.get_response(d.url + "/", options_of(d)))} #{within(since, d.limit - 100, d.limit * 6)}"
+end
+
+def open(d: Dial) -> String
+  since = Time.monotonic_ms()
+  case HTTP.open("GET", d.url + "/", "".bytes, [], options_of(d))
+    ok(_) -> return "open connected"
+    error(e) -> return "open #{e.kind} #{e.details.get("phase").unwrap_or("-")} #{within(since, d.limit - 100, d.limit * 6)}"
+  end
+end
+
+def start(d: Dial) -> String
+  since = Time.monotonic_ms()
+  case HTTP.start(d.url, options_of(d))
+    ok(_) -> return "start connected"
+    error(e) -> return "start #{e.kind} #{e.details.get("phase").unwrap_or("-")} #{within(since, d.limit - 100, d.limit * 6)}"
+  end
+end
+
+# timeout_ms of the whole call also bounds a connect that has a longer connect_timeout_ms.
+def total(d: Dial) -> String
+  since = Time.monotonic_ms()
+  short = HTTP.ClientOptions(timeout_ms: d.limit, connect_timeout_ms: d.limit * 20)
+  return "total #{kind_of(HTTP.get_response(d.url + "/", short))} #{within(since, d.limit - 100, d.limit * 6)}"
+end
+
+# The four calls wait at the same time; each line still bounds its own wait.
 def main() -> Void
-  url = System.args()[0]
-  limit = System.args()[1].to_i!
-  options = HTTP.ClientOptions(timeout_ms: limit * 20, connect_timeout_ms: limit)
-
-  since = Time.monotonic_ms()
-  puts("get_response #{failed(HTTP.get_response(url + "/", options))} #{within(since, limit - 100, limit * 6)}")
-  since = Time.monotonic_ms()
-  case HTTP.open("GET", url + "/", "".bytes, [], options)
-    ok(_) -> puts("open connected")
-    error(e) -> puts("open #{e.kind} #{e.details.get("phase").unwrap_or("-")} #{within(since, limit - 100, limit * 6)}")
+  dial = Dial(url: System.args()[0], limit: System.args()[1].to_i!)
+  calls = [Task.spawn(&get_response, dial), Task.spawn(&open, dial), Task.spawn(&start, dial), Task.spawn(&total, dial)]
+  for call in calls
+    puts(Task.await(call))
   end
-
-  since = Time.monotonic_ms()
-  case HTTP.start(url, options)
-    ok(_) -> puts("start connected")
-    error(e) -> puts("start #{e.kind} #{e.details.get("phase").unwrap_or("-")} #{within(since, limit - 100, limit * 6)}")
-  end
-
-  # timeout_ms of the whole call also bounds a connect that has a longer connect_timeout_ms.
-  since = Time.monotonic_ms()
-  short = HTTP.ClientOptions(timeout_ms: limit, connect_timeout_ms: limit * 20)
-  puts("total #{kind_of(HTTP.get_response(url + "/", short))} #{within(since, limit - 100, limit * 6)}")
 end
 """
 )
@@ -434,19 +473,19 @@ def test_a_stream_has_a_short_head_timeout_and_a_long_or_no_read_timeout(tmp_pat
 def test_whole_calls_cut_a_quiet_body_at_read_timeout_ms_and_wait_for_a_slow_head(tmp_path, peer):
     lines = run_program(tmp_path, "calls", CALLS_PROGRAM, peer.port, LIMIT_MS, PAUSE_MS, HEAD_PAUSE_MS, tmp_path)
     assert lines == [
-        "slow head 200 late",
         "quiet body net.timeout true",
-        "no read limit 200 abcdef",
         "total net.timeout",
         "download net.timeout",
         "start 200 abc",
         "second net.timeout",
         "upload channel.timeout true",
         "stalled upload net.timeout true",
-        "slow producer 200 got",
         "read -1 false",
         "read 0 true",
         "connect 0 false",
+        "slow head 200 late",
+        "no read limit 200 abcdef",
+        "slow producer 200 got",
     ]
 
 
