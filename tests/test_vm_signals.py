@@ -30,9 +30,9 @@ def wait(ch: Channel[System.Signal], mode: String, python: String) -> Void
         _n += 1
       end
 
-    "sleeping" -> Task.sleep(500)
+    "sleeping" -> Task.sleep(1500)
     "process" ->
-      p = Process.spawn(python, ["-c", "import time; time.sleep(0.5)"]).unwrap!
+      p = Process.spawn(python, ["-c", "import time; time.sleep(1.5)"]).unwrap!
       Process.wait(p, 10000).unwrap!
     "deadline" ->
       while !ch.recv(1).ok?

@@ -77,7 +77,7 @@ OPTIONS = [
     ["check"], ["compile"], ["help"], ["help", "Nope"],
     ["help", "Strin.split"], ["help", "String.to_i"], ["help", "int"], ["help", "String.chomp"],
     ["help", "String.scrub"], ["help", "a", "b", "c"], ["help", "List.map", "String.split"],
-    ["--json", "help", "String.to_i"],
+    ["--json", "help", "String.to_i"], ["--json", "help", "Zlib.crc32"],
     ["--max-steps", "10", "help", "String.to_i", "--json"], ["--ai", "help", "strip"], ["--ai", "help", "push"],
     ["--ai", "help", "Json.get"], ["--ai", "help", "Nope.frobnicate"],
     ["help", "std/nope"], ["help", "std"], ["--json", "help", "std/queue."], ["help", "HttpWire.accept"], ["help", "__fail_arg"], ["help", "Native.string_at"],
