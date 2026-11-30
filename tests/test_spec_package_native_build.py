@@ -556,7 +556,7 @@ def test_install_builds_the_module_of_a_path_dependency_and_a_run_finds_it_built
 
 
 @NATIVE_CALLS
-def test_a_compiled_program_moved_with_its_library_in_lib_beside_it_runs_without_the_build_cache(ws):
+def test_a_compiled_program_moved_with_its_library_beside_it_runs_without_the_build_cache(ws):
     tool("cc")
     project(ws, table=OPTIONAL_TABLE)
     (ws.project / "main.agc").write_text(GUARDED_MAIN, encoding="utf-8")
@@ -565,16 +565,17 @@ def test_a_compiled_program_moved_with_its_library_in_lib_beside_it_runs_without
     built = Path(BUILT.search(compiled.stderr).group(1))
     (ws.project / "main.agc").write_text(MAIN, encoding="utf-8")
     assert agentica(ws, "compile", str(ws.project / "main.agc"), "-o", str(ws.base / "plain.agcb")).code == 0
-    release = ws.base / "release"
-    (release / "lib").mkdir(parents=True)
+    # The layout of the release package: the program and its libraries in lib/.
+    release = ws.base / "release" / "lib"
+    release.mkdir(parents=True)
     for name in ("guarded.agcb", "plain.agcb"):
         shutil.move(ws.base / name, release / name)
-    shutil.copy(built, release / "lib" / built.name)
+    shutil.copy(built, release / built.name)
     shutil.rmtree(ws.pkg_root / "native-build")
     for name in ("guarded.agcb", "plain.agcb"):
         ran = agentica(ws, "run", "--", str(release / name), folder=ws.base)
         assert (ran.code, ran.stdout, ran.stderr) == (0, "42\n", ""), ran.stderr
-    (release / "lib" / built.name).unlink()
+    (release / built.name).unlink()
     # An optional module that the release left out: the program goes on without it, and the end of the run says so.
     guarded = agentica(ws, "run", "--json", "--", str(release / "guarded.agcb"), folder=ws.base)
     assert (guarded.code, guarded.stdout) == (0, "without adder\n"), guarded.stderr

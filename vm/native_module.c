@@ -651,7 +651,7 @@ static const char *index_module(native_library *lib, char *error, size_t size) {
   return NULL;
 }
 
-/* Loads LIB: its init (the export of its library, opened from the run's lib/ folder first, agc_ffi_beside, or the one
+/* Loads LIB: its init (the export of its library, opened from the folder of the run's .agcb first, agc_ffi_beside, or the one
    it was registered with), the checks of the module, its
    rows sorted by name and its load function. NULL, or the message of the failure (malloc'd). One module named two ways
    ("libx.so" and its path) has one init, so the module that another entry of FIRST, the list of the run, loaded is

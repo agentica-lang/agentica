@@ -404,7 +404,7 @@ typedef struct {
   struct agc_session *session;
   /* The prepared native calls of the run (vm/ffi.c), made at the first call of each extern function; NULL before. */
   struct agc_ffi_cache *ffi;
-  /* The lib/ folder beside the file of `agentica run -- FILE.agcb` (absolute, malloc'd, kept for the process): a native
+  /* The folder of the file of `agentica run -- FILE.agcb` (absolute, malloc'd, kept for the process): a native
      library stored by its path is opened from there first, by its file name (agc_ffi_beside). NULL in other runs. Set
      before the run starts and never written again. */
   char *native_dir;

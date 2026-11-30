@@ -310,10 +310,10 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void));
    which nothing uses once the run is over. */
 void agc_ffi_forget(agc_vm *vm);
 /* The file of LIBRARY's name in rt->native_dir (malloc'd), when LIBRARY is a stored path and that file exists, else
-   NULL: the place to open first, as $ORIGIN for a shared object, so a compiled program and its lib/ folder can move
-   to another machine. Every open of a library a program names goes through it. */
+   NULL: the place to open first, as $ORIGIN for a shared object, so a compiled program and the libraries beside it can
+   move to another machine. Every open of a library a program names goes through it. */
 CC_OWNS char *agc_ffi_beside(const agc_runtime *rt, const char *library);
-/* The Kth stored library path that Native.load could not open in a run with a lib/ folder, or NULL past the last;
+/* The Kth stored library path that Native.load could not open in a run of a .agcb file, or NULL past the last;
    read once the schedulers have joined (agc_launch_settle warns about each). */
 const char *agc_ffi_missing(const agc_vm *vm, size_t k);
 /* A malloc'd copy of the LEN bytes at DATA with a NUL after them (out of memory exits). */

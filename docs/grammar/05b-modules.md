@@ -971,8 +971,8 @@ import Sqlite from "pkg/sqlite/db"
     so a change to one is a cache miss and the build runs again. The bytecode
     that `agentica compile` writes names the file (or a `build` library) by
     its path on this machine. `agentica run -- file.agcb` opens the file of the
-    same name in the `lib/` folder beside the real path of the `.agcb` first,
-    then the stored path, with no hash check, so a program can move with its
+    same name in the folder of the `.agcb` (by its real path) first, then the
+    stored path, with no hash check, so a program can move with its
     libraries. When `Native.load` cannot open such a library, the run ends
     with a warning that names it (`native_missing` with `--json`).
   - The manifest of the project has the same `[native]` table, used by the

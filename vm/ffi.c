@@ -334,7 +334,7 @@ typedef struct agc_ffi_cache {
   uint64_t walk;
   void **holds;
   size_t holds_used, holds_cap;
-  /* The stored library paths that Native.load could not open in a run with a lib/ folder (note_missing), for the
+  /* The stored library paths that Native.load could not open in a run of a .agcb file (note_missing), for the
      warning at the end of the run; malloc'd copies, at most MISSING_MAX, under rt->sync. */
   char *missing[MISSING_MAX];
   size_t missing_used;
@@ -3046,7 +3046,7 @@ static void *keep_hold(agc_vm *vm, void *hold) {
   return NULL;
 }
 
-/* Keeps LIBRARY, a stored path that Native.load could not open in a run with a lib/ folder, for the warning at the
+/* Keeps LIBRARY, a stored path that Native.load could not open in a run of a .agcb file, for the warning at the
    end of the run (agc_ffi_missing): a program that goes on without an optional module would hide a release that
    left its library out. Once per path. */
 static void note_missing(agc_vm *vm, const char *library) {

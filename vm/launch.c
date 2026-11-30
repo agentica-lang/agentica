@@ -860,8 +860,8 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
   return AGC_LAUNCH_OK;
 }
 
-/* The lib/ folder beside FILE, by FILE's real path (as $ORIGIN of a shared object), so a link to the .agcb finds the
-   folder of the file it names. NULL when the path cannot be resolved: the stored paths are used as they are. */
+/* The folder of FILE, by FILE's real path (as $ORIGIN of a shared object), so a link to the .agcb finds the folder of
+   the file it names. NULL when the path cannot be resolved: the stored paths are used as they are. */
 static char *native_dir_of(const char *file) {
   char *real = agc_fs_realpath(file);
   if (!real) return NULL;
@@ -874,13 +874,9 @@ static char *native_dir_of(const char *file) {
     free(real);
     return NULL;
   }
-  size_t len = (size_t)(cut - real);
-  char *dir = malloc(len + sizeof "/lib");
-  if (!dir) agc_out_of_memory();
-  memcpy(dir, real, len);
-  memcpy(dir + len, "/lib", sizeof "/lib");
-  free(real);
-  return dir;
+  /* A file at a root keeps the separator: its folder is "/" or a drive root, not "" or the drive's current folder. */
+  cut[cut == real || cut[-1] == ':' ? 1 : 0] = '\0';
+  return real;
 }
 
 bool agc_launch_native(const agc_program *program, const agc_launch_options *options) {

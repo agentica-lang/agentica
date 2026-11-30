@@ -1,7 +1,7 @@
 /* Native.call against hand-made signatures (every bad shape fails with a code, never a crash), the argument checks,
    the cache, a resource freed once by Native.close, out parameters, compute calls cancelled with one, calls and frees
    through C function pointers, structs by value, the memory reads, owned buffers with typed reads and writes (bounds, NULL, freed,
-   no_files), Native.load, the lib/ folder of a run (agc_ffi_beside, agc_ffi_missing), Native.callback, and agc_ffi_refusal at load. Native calls run only in a build with libffi. */
+   no_files), Native.load, the .agcb folder of a run (agc_ffi_beside, agc_ffi_missing), Native.callback, and agc_ffi_refusal at load. Native calls run only in a build with libffi. */
 #include "../core.h"
 #include "../file_io.h"
 #include "../services.h"
@@ -371,7 +371,7 @@ static void test_load(void) {
   vm.rt->no_files = false;
 }
 
-/* agc_ffi_beside: only a stored path whose file name is in the lib/ folder of the run moves there; a name, a folder
+/* agc_ffi_beside: only a stored path whose file name is in the .agcb folder of the run moves there; a name, a folder
    path, "." or ".." and a missing file do not. A stored path that Native.load cannot open is kept once for the
    warning; a name or a folder path is not. */
 static void test_beside(void) {

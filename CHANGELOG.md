@@ -10,7 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `agentica run -- x.agcb` opens a native library stored by its path from `lib/` beside the `.agcb` first, and warns at the end of the run about one that `Native.load` could not open (#1753).
+- `agentica run -- x.agcb` opens a native library stored by its path from the folder of the `.agcb` first, and warns at the end of the run about one that `Native.load` could not open (#1753).
 - A package may keep its modules in a `src/` folder: `pkg/NAME/x` is `src/x.agc` of the package when it has a `src/` folder, and imports do not change (#2024).
 - A line that starts with `|>` continues the line before it, so a pipe can run over several lines with no parentheses; `agentica fmt` keeps that form and turns a parenthesized multi-line pipe into it (#2043).
 
