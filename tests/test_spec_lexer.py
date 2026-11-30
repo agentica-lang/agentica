@@ -354,7 +354,7 @@ def span_of(problem):
     return (where["start"]["line"], where["start"]["column"], where["end"]["line"], where["end"]["column"])
 
 
-def run_all(tmp_path, sources):
+def run_all(tmp_path, sources, arguments=()):
     """Run each source through the CLI side by side; return results by case name."""
     directory = tmp_path / "cases"
     directory.mkdir()
@@ -365,7 +365,7 @@ def run_all(tmp_path, sources):
         path.write_text(sources[case], encoding="utf-8")
         paths.append(path)
     with ThreadPoolExecutor(WORKERS) as pool:
-        results = list(pool.map(lambda path: run(cli() + [str(path)]), paths))
+        results = list(pool.map(lambda path: run(cli() + list(arguments) + [str(path)]), paths))
     return dict(zip(cases, results))
 
 
