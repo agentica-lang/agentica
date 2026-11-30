@@ -1,4 +1,6 @@
 1:1 leading ExportDecl 4:1 "# A pipe that is the whole value of a statement keeps one stage per line with a leading `|>` and no parentheses; the"
 2:1 leading ExportDecl 4:1 "# parenthesized form written only for the line break turns into it."
-27:5 leading PipeStage 28:8 "# a comment between the stages"
-28:17 trailing Call 26:7 "# after a stage"
+23:5 leading PipeStage 24:8 "# a comment between the stages"
+24:17 trailing Call 22:7 "# after a stage"
+51:1 leading ExportDecl 53:1 "# A compound assignment and a case arm keep the parenthesized form when the pipe does not fit; the body of an arm with"
+52:1 leading ExportDecl 53:1 "# statements is a body, so its pipe is the whole value of a statement."
