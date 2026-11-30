@@ -68,6 +68,7 @@ def test_a_file_at_the_root_is_not_a_module_when_the_package_has_src(tmp_path):
     problem = check(ws)
     assert problem["code"] == "CHECK-IMPORT-IO"
     assert (problem["range"]["start"]["line"], problem["range"]["start"]["column"]) == (1, 1)
+    assert problem.get("help")
 
 
 def test_a_module_in_src_and_at_the_root_is_ambiguous(tmp_path):
@@ -82,3 +83,40 @@ def test_a_package_without_src_keeps_its_layout(tmp_path):
     ws = project(tmp_path, {"greet.agc": GREET, "util/shout.agc": SHOUT})
     ran = run(cli() + [str(ws.project / "main.agc")], cwd=ws.base, env=environment(ws))
     assert (ran.code, ran.stdout) == (0, "HELLO ANA\n"), ran.stderr
+
+
+def test_a_missing_module_of_a_package_without_src_has_no_src_help(tmp_path):
+    ws = project(tmp_path, {"greet.agc": GREET, "util/shout.agc": SHOUT},
+                 main='import Other from "pkg/greeter/other"\n\ndef main() -> Void\n  puts(Other.other())\nend\n')
+    problem = check(ws)
+    assert problem["code"] == "CHECK-IMPORT-IO"
+    assert not problem.get("help")
+
+
+def test_a_dot_dot_in_a_package_import_is_an_import_path_error(tmp_path):
+    ws = project(tmp_path, {"src/greet.agc": GREET, "src/util/shout.agc": SHOUT, "other.agc": OTHER},
+                 main='import Other from "pkg/greeter/../other"\n\ndef main() -> Void\n  puts(Other.other())\nend\n')
+    problem = check(ws)
+    assert problem["code"] == "CHECK-IMPORT-PATH"
+    assert (problem["range"]["start"]["line"], problem["range"]["start"]["column"]) == (1, 1)
+
+
+def test_a_relative_import_inside_src_may_reach_the_package_root(tmp_path):
+    greet = 'import Other from "../other"\n\ndef hello(name: String) -> String\n  return Other.other() + name\nend\n'
+    ws = project(tmp_path, {"src/greet.agc": greet, "other.agc": OTHER})
+    ran = run(cli() + [str(ws.project / "main.agc")], cwd=ws.base, env=environment(ws))
+    assert (ran.code, ran.stdout) == (0, "rootana\n"), ran.stderr
+
+
+def test_a_test_in_test_imports_the_modules_of_src_by_a_relative_path(tmp_path):
+    folder = tmp_path / "package"
+    files = {"agentica.toml": 'name = "greeter"\n', "src/greet.agc": GREET.replace('"util/shout"', '"shout"'),
+             "src/shout.agc": SHOUT,
+             "test/greet_test.agc": ('import Greet from "../src/greet"\n\ndef test_hello() -> Result[Void]\n'
+                                     '  return Test.eq(Greet.hello("ana"), "HELLO ANA")\nend\n')}
+    for path, text in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text, encoding="utf-8")
+    tested = run(cli() + ["--json", "test"], cwd=folder, env=vm_environment(HERMETIC))
+    report = json.loads(tested.stdout)
+    assert (tested.code, report["passed"], report["failed"]) == (0, 1, 0), tested.stdout + tested.stderr

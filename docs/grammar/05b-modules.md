@@ -591,9 +591,15 @@ import Sqlite from "pkg/sqlite/db"
   modules in a `src/` folder at its root: `pkg/<name>/<module path>` is then
   `src/<module path>.agc` of the package, and only that file (a module at the
   root is not imported); a module with the same path in `src/` and at the root
-  is `CHECK-IMPORT-PATH` at the import. Without a `src/` folder the layout is
-  the one above. A relative import inside `src/` is relative to its file, and
-  the stored name of the file keeps the `src/` (`pkg/<name>@<tag>/src/db.agc`).
+  is `CHECK-IMPORT-PATH` at the import, and a module of the root that has no
+  twin in `src/` is `CHECK-IMPORT-IO` with a help that says so. Without a
+  `src/` folder the layout is the one above. Only the `pkg/` imports are
+  limited to `src/`: a relative import is relative to its file, inside
+  `src/` or not, and may reach any file of the package (`../x` from
+  `src/db.agc` is `x.agc` at the root). A test in the `test/` folder of the
+  package imports its modules by a relative path, `import Db from
+  "../src/db"`. The stored name of the file keeps the `src/`
+  (`pkg/<name>@<tag>/src/db.agc`).
   A name that is not declared is the `pkg/`
   library search above, unchanged. Since the prefix is `pkg/`, a package import
   never clashes with a local file or folder.

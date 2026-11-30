@@ -323,7 +323,7 @@ Import a package by its local name, then a path inside the package, without `.ag
 import Sqlite from "pkg/sqlite/db"
 ```
 
-A package may keep its modules in a `src/` folder next to its `test/` folder. The import does not change: with a `src/` folder, `pkg/sqlite/db` is `src/db.agc` of the package, and only that file. A module with the same path in `src/` and at the root is `CHECK-IMPORT-PATH`.
+A package may keep its modules in a `src/` folder next to its `test/` folder. The import does not change: with a `src/` folder, `pkg/sqlite/db` is `src/db.agc` of the package, and only that file. A module with the same path in `src/` and at the root is `CHECK-IMPORT-PATH`. Only `pkg/` imports are limited to `src/`: a relative import is relative to its file, and a test in `test/` imports a module of `src/` by a relative path, `import Db from "../src/db"`.
 
 `agentica init [NAME]` starts a project in the working folder, with an `agentica.toml` and a `main.agc` that prints `Hello, world!`. It never changes an existing manifest.
 

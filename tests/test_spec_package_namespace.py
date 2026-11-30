@@ -144,6 +144,17 @@ def test_a_member_that_keeps_its_modules_in_src_is_imported_with_the_same_path(w
     assert (ran.code, ran.stdout) == (0, "core finn-protocol llm+finn-protocol other\nmy protocol\n"), ran.stderr
 
 
+def test_a_member_with_a_module_in_src_and_at_the_root_is_ambiguous(ws, remotes):
+    files = member_files(remotes)
+    files["core/src/core.agc"] = files["core/core.agc"]
+    publish(remotes, files)
+    project(ws, remotes)
+    assert update(ws, remotes).code == 0
+    problem = problem_of(ws, remotes)
+    assert problem["code"] == "CHECK-IMPORT-PATH"
+    assert (problem["range"]["start"]["line"], problem["range"]["start"]["column"]) == (1, 1)
+
+
 def test_update_and_install_fetch_the_workspace_once_and_update_of_another_name_keeps_it(ws, remotes, tmp_path):
     publish(remotes)
     project(ws, remotes)

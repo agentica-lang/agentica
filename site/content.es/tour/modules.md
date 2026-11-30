@@ -324,7 +324,7 @@ Importa un paquete por su nombre local, y luego una ruta dentro del paquete, sin
 import Sqlite from "pkg/sqlite/db"
 ```
 
-Un paquete puede guardar sus módulos en una carpeta `src/`, junto a su carpeta `test/`. El import no cambia: con una carpeta `src/`, `pkg/sqlite/db` es `src/db.agc` del paquete, y solo ese archivo. Un módulo con la misma ruta en `src/` y en la raíz es `CHECK-IMPORT-PATH`.
+Un paquete puede guardar sus módulos en una carpeta `src/`, junto a su carpeta `test/`. El import no cambia: con una carpeta `src/`, `pkg/sqlite/db` es `src/db.agc` del paquete, y solo ese archivo. Un módulo con la misma ruta en `src/` y en la raíz es `CHECK-IMPORT-PATH`. Solo los imports `pkg/` se limitan a `src/`: un import relativo es relativo a su archivo, y un test en `test/` importa un módulo de `src/` con una ruta relativa, `import Db from "../src/db"`.
 
 `agentica init [NAME]` empieza un proyecto en la carpeta de trabajo, con un `agentica.toml` y un `main.agc` que imprime `Hello, world!`. Nunca cambia un manifiesto que ya existe.
 
