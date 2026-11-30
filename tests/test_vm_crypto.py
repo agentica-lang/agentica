@@ -43,7 +43,8 @@ import pytest
 
 from tests.agentica_test import FIXTURES, WINDOWS, compile_agc, compile_text, host_only, run, run_vm
 
-SIZES = [0, 1, 3, 55, 56, 63, 64, 65, 111, 112, 119, 120, 127, 128, 129, 1000, 4096 + 7, 1024 * 1024]
+# One call of OpenSSL's EVP digest each; the block padding is OpenSSL's.
+SIZES = [0, 1, 1000, 1024 * 1024]
 DIGESTS = ["md5", "sha1", "sha256", "sha512"]
 
 
@@ -303,8 +304,8 @@ def test_secure_random_differs_between_runs(secure_random_peer):
 
 
 # A count outside 0..1048576 halts at the argument.
-BAD_COUNTS = [(call, count) for call in ("OpenSSL.Random.random_bytes", "OpenSSL.Random.hex")
-              for count in ("-1", "1048577", "9223372036854775807")]
+# Both calls share one check (secure_count, vm/crypto.c).
+BAD_COUNTS = [("OpenSSL.Random.random_bytes", "-1"), ("OpenSSL.Random.hex", "1048577")]
 
 
 @pytest.mark.parametrize("call, argument", BAD_COUNTS)

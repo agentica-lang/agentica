@@ -10,6 +10,7 @@ import faulthandler
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -284,9 +285,7 @@ class TestCase(unittest.TestCase):
         """Compile Agentica source text into a temp dir (one per test, removed after it); return the bytecode path."""
         if not hasattr(self, "_work"):
             self._work = self.make_temp_dir()
-        source = self._work / (name + ".agc")
-        source.write_text(text, encoding="utf-8")
-        return compile_agc(source, self._work / (name + ".agcb"))
+        return compile_text(text, name, self._work)
 
     def compile_fixture(self, source):
         """Compile a .agc file into a fresh temp dir (removed after the test) and return the bytecode path."""
@@ -485,11 +484,25 @@ def compile_agc(source, output):
     return Path(output)
 
 
+# The bytes of each text compiled in this process, by text and file name: the bytecode holds the base name of its
+# source and nothing of its folder. A text that imports a file beside it or loads a native library is not kept.
+_COMPILED = {}
+_REACHES_OUT = re.compile(r'\bextern\b|from\s+"(?!std/)')
+
+
 def compile_text(text, name, tmp_path):
     """Write text as name.agc under tmp_path and compile it; return the bytecode path."""
     source = tmp_path / (name + ".agc")
     source.write_text(text, encoding="utf-8")
-    return compile_agc(source, tmp_path / (name + ".agcb"))
+    output = tmp_path / (name + ".agcb")
+    kept = _COMPILED.get((text, name))
+    if kept is not None:
+        output.write_bytes(kept)
+        return output
+    compile_agc(source, output)
+    if not _REACHES_OUT.search(text):
+        _COMPILED[text, name] = output.read_bytes()
+    return output
 
 
 def run_vm(bytecode, *flags, args=(), **options):

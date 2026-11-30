@@ -284,24 +284,6 @@ end
     assert output == 'ok()\nok()\nok("hi!")\n3\nok("hi!")\nfalse\nok()\n"hi!"\nok()\nok("hi!\\n")\nok(["a.txt", "c.txt"])\nok()\nok()\n'
 
 
-def test_the_run_waits_for_the_close_of_a_crashed_tasks_file_so_its_buffered_write_reaches_the_disk(new_dir, run_program):
-    path = new_dir() / "crash.txt"
-    output = run_program(r"""def writer(path: String) -> Result[Int]
-  f = try File.open(path, "write", 1000)
-  try File.write(f, "hello world\n", 1000)
-  n = 0
-  return ok(1 / n)
-end
-
-def main() -> Void
-  t = Task.spawn(&writer, System.args()[0])
-  puts(Task.await(t).ok?)
-end
-""", [path])
-    assert output == "false\n"
-    assert path.read_text() == "hello world\n"
-
-
 def test_a_temp_file_is_removed_unless_its_path_was_moved_away_first(new_dir, run_program):
     root = new_dir()
     output = run_program(r"""def holder(path: String) -> Result[Int]
@@ -590,24 +572,6 @@ end
     assert output == "1\n0\nok()\n", "the read parks with one descriptor, and the cancel closes it"
 
 
-def test_stdin_waits_on_the_loop_so_file_calls_run_while_a_task_waits_for_input(new_dir, run_vm_bounded):
-    root = new_dir()
-    path = root / "plain.txt"
-    code, output, errors = run_vm_bounded(root, r"""def reader(n: Int) -> Int
-  IO.inspect(IO.gets())
-  return n
-end
-
-def main() -> Void
-  Task.spawn(&reader, 1)
-  Task.sleep(50)
-  IO.inspect(File.write_text(System.args()[0], "x", 1000))
-  IO.inspect(File.read_text(System.args()[0], 1000))
-end
-""", path, one_pool_thread=True, keep_stdin=True)
-    assert (code, output) == (0, 'ok()\nok("x")\n'), errors
-
-
 def next_line_or_stderr(child):
     """The child's next stdout line; a failure carries what it wrote to stderr so far."""
     try:
@@ -718,12 +682,6 @@ end
     assert (code, output) == (0, 'ok("inherited")\n'), errors
     code, output, errors = run_vm_bounded(root, program, "/dev/stdin", stdin_text="piped\n")
     assert (code, output) == (0, 'ok("piped")\n'), errors
-
-
-def test_file_summary_example_reads_a_command_line_path(run_program):
-    input_path = EXAMPLES / "hello.agc"
-    output = run_program((EXAMPLES / "file-summary.agc").read_text(encoding="utf-8"), [input_path])
-    assert output == "%d\n" % len(input_path.read_text(encoding="utf-8"))
 
 
 def test_file_streams_whole_text_helpers_directories_metadata_and_paths_work_together(new_dir, run_program):

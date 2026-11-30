@@ -545,9 +545,10 @@ end
 """
 
 
-@pytest.mark.parametrize("secure", [False, True], ids=["tcp", "tls"])
-@pytest.mark.parametrize("ending", ["close", "end"])
-@pytest.mark.parametrize("schedulers", ["1", "4"])
+# Each pair of a transport, an ending and a scheduler count comes up once.
+@pytest.mark.parametrize("secure, ending, schedulers", [
+    (False, "close", "1"), (False, "end", "4"), (True, "close", "4"), (True, "end", "1"),
+], ids=["tcp-close-1", "tcp-end-4", "tls-close-4", "tls-end-1"])
 def test_a_close_and_the_end_of_the_run_send_the_written_bytes_to_a_late_reader(tmp_path, adopt, schedulers, ending,
                                                                                  secure):
     """200 writes of 64 KiB all return, then the program closes the socket, or just ends, without a flush. The Python

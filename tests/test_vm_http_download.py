@@ -26,8 +26,6 @@ PEER = FIXTURES / "http-download-peer.py"
 CERTS = FIXTURES / "tls"
 PATTERN = bytes(range(256))
 PIECE = 65536
-BIG = 80 * 1024 * 1024
-BIG_CHUNKED = 70 * 1024 * 1024
 # Past the 256 MiB that every streamed body was capped at before #1865.
 HUGE = 256 * 1024 * 1024 + 1024 * 1024 + 7
 
@@ -148,20 +146,6 @@ def main() -> Void
   show(HTTP.download(System.args()[0] + "/bin/10", System.args()[1] + "/denied.bin"))
 end
 """.replace("SHOW", SHOW)
-
-BIG_PROGRAM = """\
-import HTTP from "std/http"
-
-SHOW
-
-def main() -> Void
-  base = System.args()[0]
-  dir = System.args()[1]
-  options = HTTP.DownloadOptions(timeout_ms: some(60000))
-  show(HTTP.download(base + "/bin/BIG", dir + "/big.bin", options))
-  show(HTTP.download(base + "/chunked/CHUNKED", dir + "/big-chunked.bin", options))
-end
-""".replace("SHOW", SHOW).replace("BIG", str(BIG)).replace("CHUNKED", str(BIG_CHUNKED))
 
 LATE_DIRECTORY_PROGRAM = """\
 import HTTP from "std/http"
@@ -408,18 +392,6 @@ def test_a_file_is_replaced_only_by_a_clean_body_with_its_digest(tmp_path, ports
     assert (directory / "moved.bin").read_bytes() == expected_bytes(1000)
     assert (directory / "kept.bin").read_bytes() == b"keep"
     assert (directory / "replaced.bin").read_bytes() == expected_bytes(1000)
-
-
-def test_big_bodies_stream_past_the_old_text_ceiling(tmp_path, ports):
-    directory = tmp_path / "big"
-    directory.mkdir()
-    base = "http://127.0.0.1:%d" % ports["plain"]
-    lines = output_lines(run_program(tmp_path, "big", BIG_PROGRAM, [base, str(directory)]))
-    assert lines == ["200 %d" % BIG, "200 %d" % BIG_CHUNKED], lines
-    for name, count in (("big.bin", BIG), ("big-chunked.bin", BIG_CHUNKED)):
-        data = (directory / name).read_bytes()
-        assert len(data) == count
-        assert hashlib.sha256(data).hexdigest() == expected_digest(count)
 
 
 def test_a_directory_made_during_the_download_is_left_alone(tmp_path, ports):

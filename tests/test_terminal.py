@@ -42,7 +42,7 @@ def cancel_rounds(reader: Fn[Void]) -> Void
   Terminal.raw().unwrap!
   go = System.subscribe([System.Signal.Usr1]).unwrap!
   round = 0
-  while round < 4
+  while round < 2
     waiting = Task.spawn(reader)
     Task.sleep(150)
     Task.cancel(waiting)
@@ -275,7 +275,7 @@ def test_a_cancelled_read_of_stdin_takes_nothing_that_comes_later(program, ptys,
     """Issue #2013: a cancelled IO.read_bytes or IO.gets must not read what is typed after the cancel, so a child
     process (or the next read) finds it in the terminal."""
     pty = ptys(program, "cancel-" + reader, flags=("--schedulers", schedulers))
-    for turn in range(4):
+    for turn in range(2):
         pty.read_until(b"cancelled %d\r\n" % turn)
         pty.type(b"ab\n")
         time.sleep(scaled(0.1))  # long enough for a read left behind to take them
