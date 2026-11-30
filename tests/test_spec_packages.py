@@ -191,6 +191,8 @@ MANIFEST_CASES = [
      "dependencies.sqlite.git"),
     ("a git URL with one part", deps('sqlite = { git = "https://github.com/owner", tag = "v1" }'),
      "dependencies.sqlite.git"),
+    ("a git URL with three parts", deps('sqlite = { git = "https://github.com/a/b/c", tag = "v1" }'),
+     "dependencies.sqlite.git"),
     ("a git URL with a query", deps('sqlite = { git = "https://github.com/o/r?x=1", tag = "v1" }'),
      "dependencies.sqlite.git"),
     ("a git owner that is a Windows device name", deps('sqlite = { git = "https://github.com/con/r", tag = "v1" }'),

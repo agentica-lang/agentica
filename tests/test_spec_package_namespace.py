@@ -455,9 +455,7 @@ def test_the_lock_of_a_workspace_refuses_entries_that_do_not_belong_to_it(ws, re
     for name, (edit, key) in LOCK_EDITS.items():
         lock.write_text(written, encoding="utf-8")
         rewrite(ws, edit)
-        problem = problem_of(ws, remotes)
-        assert problem is not None, name
-        assert_at_key(problem, "PKG-LOCK-INVALID", lock, key)
+        assert_at_key(problem_of(ws, remotes), "PKG-LOCK-INVALID", lock, key, case=name)
 
 
 def add(ws, remotes, *words):

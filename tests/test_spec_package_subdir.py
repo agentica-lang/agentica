@@ -106,7 +106,7 @@ def test_the_hash_ignores_a_change_outside_the_folder_and_update_keeps_it(ws, re
 
 
 @pytest.mark.parametrize("subdir", [
-    "../sqlite", "/sqlite", "", "sqlite/.git", "a/AGC_LIBS/b", "a\\b", "a/nul.txt", "x" * 129,
+    "../sqlite", "/sqlite", "", "sqlite/.git", "a/AGC_LIBS/b", "a\\b", "sqlite.", "a/nul.txt", "x" * 129,
 ], ids=lambda value: value or "empty")
 def test_a_bad_subdir_in_the_manifest_is_pkg_manifest_invalid_at_its_key(ws, remotes, subdir):
     ws.write_manifest({"sqlite": dependency(url(remotes), tag="v1", subdir=subdir)})

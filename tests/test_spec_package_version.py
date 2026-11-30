@@ -152,13 +152,14 @@ def test_a_requirement_that_no_tag_satisfies_is_pkg_version_unsatisfied_at_its_k
     remotes.publish(REPOSITORY, FILES, tag="0.7.2")
     tag_all(remotes, TAGS)
     for requirement in NOTHING:
-        assert chosen(requirement, TAGS) is None
+        assert chosen(requirement, TAGS) is None, requirement
         manifest(ws, remotes, requirement)
 
         result, problem = command(ws, remotes, "update")
         assert result.code == 1, requirement
-        assert_at_key(problem, "PKG-VERSION-UNSATISFIED", ws.project / "agentica.toml", "dependencies.bond.version")
-        assert not (ws.project / "agentica.lock").exists()
+        assert_at_key(problem, "PKG-VERSION-UNSATISFIED", ws.project / "agentica.toml", "dependencies.bond.version",
+                      case=requirement)
+        assert not (ws.project / "agentica.lock").exists(), requirement
 
 
 def test_a_repository_with_no_version_tag_is_unsatisfied_and_one_that_cannot_be_listed_is_pkg_fetch(ws, remotes):

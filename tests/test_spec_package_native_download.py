@@ -498,12 +498,13 @@ def test_lock_duplicate_identity_ignores_member_spelling_and_payload_fields(serv
     # member, is still one row locked twice.
     ws = Workspace(tmp_path)
     pinned_root(ws, server)
-    for text in (duplicate_row(ws, member="./lib.bin"),
-                 duplicate_row(ws, url="https://example.test/other.tar", sha256="ab" * 32, member="other.bin")):
+    edits = {"member": duplicate_row(ws, member="./lib.bin"),
+             "payload": duplicate_row(ws, url="https://example.test/other.tar", sha256="ab" * 32, member="other.bin")}
+    for name, text in edits.items():
         (ws.project / "agentica.lock").write_text(text, encoding="utf-8")
         result, problem = check_json(ws, ws.project / "main.agc")
-        assert result.code == 1
-        assert_at_key(problem, "PKG-LOCK-INVALID", ws.project / "agentica.lock", "native-artifact[1].system")
+        assert result.code == 1, name
+        assert_at_key(problem, "PKG-LOCK-INVALID", ws.project / "agentica.lock", "native-artifact[1].system", case=name)
 
 
 def test_artifact_only_install_reports_ready_not_fetched(server, tmp_path):
