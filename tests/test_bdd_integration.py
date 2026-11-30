@@ -24,7 +24,7 @@ except ImportError:  # Windows
     fcntl = None
 
 # The deadline of a step is scaled for slow runners, but stays under the 30 s deadline of a whole scenario (the
-# default of `agentica test`, which has no flag), or a slow step would end as a scenario timeout instead.
+# default of `agentica test --test-timeout-ms`), or a slow step would end as a scenario timeout instead.
 def ms(milliseconds):
     return str(min(scaled(milliseconds), 25000))
 
@@ -396,12 +396,13 @@ end
 """
 
 
-def worker_pids(tmp_path, feature):
-    """The verdicts of `feature` run on WORKER_STEPS with --jobs 1, and the pid each `I note my pid` step saw."""
+def worker_pids(tmp_path, feature, *more):
+    """The verdicts of `feature` run on WORKER_STEPS with --jobs 1 and MORE, and the pid each `I note my pid` step
+    saw."""
     directory = suite(tmp_path, {})
     pids = directory / "pids.txt"
     write_files(directory, {"steps.agc": WORKER_STEPS.replace("PIDS", agc_literal(pids)), "w.feature": feature})
-    report = json_test(directory / "w.feature", "--steps", directory / "steps.agc", "--jobs", "1")
+    report = json_test(directory / "w.feature", "--steps", directory / "steps.agc", "--jobs", "1", *more)
     return [item["status"] for item in report_cases(report)], pids.read_text(encoding="utf-8").split()
 
 
@@ -413,11 +414,11 @@ def test_a_scenario_that_leaves_a_task_to_its_after_hooks_ends_its_worker(tmp_pa
     assert pids[0] != pids[1] == pids[2]
 
 
-@pytest.mark.slow
 def test_a_scenario_that_hangs_fails_at_its_deadline_and_the_next_gets_a_new_worker(tmp_path):
     statuses, pids = worker_pids(tmp_path, "Feature: W\nScenario: a\nThen I note my pid\nScenario: hangs\n"
                                            "Then I note my pid\nAnd the step hangs\n"
-                                           "Scenario: after\nThen I note my pid\n")
+                                           "Scenario: after\nThen I note my pid\n",
+                                 "--test-timeout-ms", str(scaled(2000)))
     assert statuses == ["passed", "failed", "passed"]
     assert pids[0] == pids[1] != pids[2]
 
@@ -764,7 +765,6 @@ def test_after_hooks_run_last_first_also_after_a_failure_or_a_skip_and_a_failing
     assert (logs / "stale").read_text().split() == ["stale", "one"]
 
 
-@pytest.mark.slow
 def test_a_hook_that_never_ends_is_reported_at_the_scenario_limit_for_a_passing_failing_or_skipped_scenario(tmp_path):
     log = (tmp_path / "log").as_posix()
     directory = suite(tmp_path, {
@@ -773,8 +773,8 @@ def test_a_hook_that_never_ends_is_reported_at_the_scenario_limit_for_a_passing_
                          f'Scenario: passes\nGiven the hook "sleep" logs to "{log}"\nThen the scenario passes\n'
                          f'Scenario: fails\nGiven the hook "sleep" logs to "{log}"\nWhen the scenario fails\n'
                          f'Scenario: skipped\nGiven the hook "sleep" logs to "{log}"\nWhen the scenario is skipped\n')})
-    # Three scenarios wait for the 30 s limit one after the other.
-    report = json_test(directory / "hang.feature", timeout=scaled(160))
+    # Three scenarios wait for the limit one after the other.
+    report = json_test(directory / "hang.feature", "--test-timeout-ms", str(scaled(2000)), timeout=scaled(60))
     cases = report_cases(report)
     assert codes(report) == ["RUNTIME-BDD-TIMEOUT", "RUNTIME-BDD-ASSERTION", "RUNTIME-BDD-TIMEOUT"]
     for item in cases:

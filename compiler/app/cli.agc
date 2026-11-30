@@ -113,6 +113,7 @@ VALUE_OPTIONS = [
   "--tags",
   "--jobs",
   "--max-steps",
+  "--test-timeout-ms",
   "--tag",
   "--ref",
   "--version",

@@ -4,9 +4,10 @@
 ## The driver options say what only the front end knows: `--vm PATH` (the binary, which the driver starts as `agentica
 ## run` for the runner and the tests), `--version V` (the Agentica version the programs it compiles are written for),
 ## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json`,
-## `--seed N` and `--test-timeout-ms N`. ARGUMENTS are the words the user wrote after `test`: paths, `--steps FILE`,
-## `--only TEXT`, `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--timing`, `--coverage`, `--isolate`,
-## `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and `--sandbox` (cli.agc adds the ones in front of `test`).
+## `--seed N` and `--test-timeout-ms N` (the default limit). ARGUMENTS are the words the user wrote after `test`:
+## paths, `--steps FILE`, `--only TEXT`, `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--test-timeout-ms N`,
+## `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and `--sandbox`
+## (cli.agc adds the ones in front of `test`).
 
 import Tags from "std/bdd/tags"
 
@@ -89,6 +90,9 @@ private
 # The most test files that run at once: the `limit` of `Task.map` takes 1 to 1024.
 MAX_JOBS = 1024
 
+# The most --test-timeout-ms takes: a day.
+MAX_TEST_TIMEOUT_MS = 86_400_000
+
 # The most --max-steps takes: a file's budget is that number times its tests, which stays far from the 64-bit limit.
 MAX_STEPS = 1_000_000_000_000
 
@@ -138,10 +142,11 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
 
   jobs_seen = false
   steps_seen = false
+  timeout_seen = false
   at = 0
   while at < words.size
     word = words[at]
-    if word == "--steps" or word == "--only" or word == "--tags" or word == "--jobs" or word == "--max-steps"
+    if ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--test-timeout-ms"].include?(word)
       return Parsed.Usage("option needs a value", shown) if at + 1 >= words.size
 
       value = words[at + 1]
@@ -177,6 +182,16 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
 
         steps_seen = true
         shown = shown.with(max_steps: limit)
+      elsif word == "--test-timeout-ms"
+        return Parsed.Usage("one --test-timeout-ms N", shown) if timeout_seen
+
+        parsed = value.to_i
+        if !parsed.ok? or parsed.unwrap! < 1 or parsed.unwrap! > MAX_TEST_TIMEOUT_MS
+          return Parsed.Usage("--test-timeout-ms needs a whole number from 1 to #{MAX_TEST_TIMEOUT_MS}", shown)
+        end
+
+        timeout_seen = true
+        shown = shown.with(test_timeout_ms: parsed.unwrap!)
       elsif shown.only != ""
         return Parsed.Usage("one --only TEXT", shown)
       elsif value == ""

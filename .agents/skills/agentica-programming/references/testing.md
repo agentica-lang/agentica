@@ -121,7 +121,8 @@ for a test function with parameters, type parameters or another result;
   before or after its tests (exit, crash in `main`, no `Test.run`:
   `RUNTIME-TEST-RUN`) is a file error with what it printed and its stderr.
 - Each test file runs in its own child VM, each test in its own task, 30 seconds
-  per test (`RUNTIME-TEST-TIMEOUT`); `main` has 30 seconds to reach `Test.run`
+  per test (`RUNTIME-TEST-TIMEOUT`; `agentica test --test-timeout-ms N` sets
+  it, 1 to 86,400,000); `main` has 30 seconds to reach `Test.run`
   (a file error with the same code). `System.exit`, a step limit or a timeout in
   a test ends the file's run: the rest is not executed. A front-end error in a
   test file is a file error; the other files still run.
