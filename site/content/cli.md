@@ -291,4 +291,4 @@ Runs `*_test.agc` files ([Test](/library/testing/test/)) and `.feature` specs ([
 
 - [agc-tmlanguage](https://github.com/agentica-lang/agc-tmlanguage) is a TextMate grammar for `.agc` files, tested with vscode-textmate, the highlighter of VS Code and Shiki.
 - [tree-sitter-agentica](https://github.com/agentica-lang/tree-sitter-agentica) is a tree-sitter grammar with highlight queries. The [Neovim setup](https://github.com/agentica-lang/agc-tmlanguage/blob/main/docs/neovim.md) uses it.
-- [agc-lsp](https://github.com/agentica-lang/agc-lsp) is a language server: it runs `agentica check` on the file on disk when it is opened or saved and reports the first error.
+- [agc-lsp](https://github.com/agentica-lang/agc-lsp) is a language server with diagnostics, completion, hover, go to definition, references, rename, formatting and signature help. It has a [Neovim setup](https://github.com/agentica-lang/agc-lsp/blob/main/editors/nvim/agentica.lua) and a VS Code extension, Agentica LSP (`agentica-lang.agentica-lsp`).
