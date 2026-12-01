@@ -537,6 +537,12 @@ def private_field(cx: Cx, st: St, name: String, field: String, span: Source.Span
   )
 end
 
+## CODE in the file of a blanked constant, whose value the stub does not hold: the front end drops an answer that a
+## stub gave and checks the whole text again (analysis/front.agc, stand_in?), so a cached check answers as a full one.
+def blanked_failure(cx: Cx, st: St, site: ConstSite, code: String) -> String
+  fail(cx.with(file: site.file), st, code, "the value of a long constant is not known here", Ast.expr_span(site.value))
+end
+
 private
 
 # List.repeat halts above this count (RUNTIME-INVALID-COUNT), and a program of about 5.7 MB of source has more node

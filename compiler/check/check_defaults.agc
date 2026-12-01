@@ -117,7 +117,7 @@ def check_value(cx: State.Cx, st: State.St, value: Ast.Expr, param: Bool, remedy
       if site.some? and site.unwrap!.blanked
         # The check cache blanks a long constant of a file it stands in for; the answer is then the one of the whole
         # text, which the cache falls back to for a problem in that file.
-        return error(blanked_failure(cx, st, site.unwrap!))
+        return error(State.blanked_failure(cx, st, site.unwrap!, "CHECK-DEFAULT-VALUE"))
       elsif site.some? and acceptable?(site.unwrap!.value, param)
         return ok(true)
       end
@@ -134,16 +134,6 @@ def check_value(cx: State.Cx, st: State.St, value: Ast.Expr, param: Bool, remedy
       Ast.expr_span(value),
       "#{what}, or #{remedy}",
     ),
-  )
-end
-
-def blanked_failure(cx: State.Cx, st: State.St, site: State.ConstSite) -> String
-  State.fail(
-    cx.with(file: site.file),
-    st,
-    "CHECK-DEFAULT-VALUE",
-    "the value of a long constant is not known here",
-    Ast.expr_span(site.value),
   )
 end
 

@@ -46,7 +46,7 @@ end
 private
 
 def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result[Bool]
-  sign = sign_of(cx, arg, 0)
+  sign = try sign_of(cx, st, arg, 0)
   return ok(true) if sign.none?
 
   positive = POSITIVE.include?(name)
@@ -54,7 +54,9 @@ def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result
 
   least = "0 ms"
   help = "use 0 to try once without waiting, or a positive number of milliseconds"
-  if name == "Task.await"
+  if name == "Task.sleep"
+    help = "use 0 to let the other tasks run, or a positive number of milliseconds"
+  elsif name == "Task.await"
     least = "1 ms"
     help = "give the whole time you can spare, once; there is no poll with 0"
   elsif positive
@@ -75,28 +77,30 @@ def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result
 end
 
 # -1, 0 or 1 for an Int literal, a negated one, or a constant whose value is one of those; none for anything else.
-def sign_of(cx: State.Cx, expr: Ast.Expr, depth: Int) -> Optional[Int]
-  return none if depth > MAX_DEPTH
+def sign_of(cx: State.Cx, st: State.St, expr: Ast.Expr, depth: Int) -> Result[Optional[Int]]
+  return ok(none) if depth > MAX_DEPTH
 
   case expr
-    Ast.Expr.Literal(node) -> literal_sign(node.value)
+    Ast.Expr.Literal(node) -> ok(literal_sign(node.value))
     Ast.Expr.Unary(node) ->
-      return none if node.op != "minus"
+      return ok(none) if node.op != "minus"
 
-      sign_of(cx, node.operand, depth + 1).map do |sign| 0 - sign end
+      inner = try sign_of(cx, st, node.operand, depth + 1)
+      ok(inner.map do |sign| 0 - sign end)
 
     Ast.Expr.ConstRef(node) ->
-      # A constant the check cache blanked is left to the runtime check, like any value it cannot see.
       site = cx.const_sites.get(node.name)
-      return none if site.none? or site.unwrap!.blanked
+      return ok(none) if site.none?
 
-      sign_of(cx, site.unwrap!.value, depth + 1)
+      return error(State.blanked_failure(cx, st, site.unwrap!, "CHECK-INVALID-DURATION")) if site.unwrap!.blanked
 
-    _ -> none
+      sign_of(cx, st, site.unwrap!.value, depth + 1)
+
+    _ -> ok(none)
   end
 end
 
-# A Huge literal is 9223372036854775808, which only stands under a minus.
+# Under a minus the checker has already limited Huge to the digits of the least Int, so it is a positive magnitude.
 def literal_sign(value: Ast.LitValue) -> Optional[Int]
   case value
     Ast.LitValue.Whole(n) ->

@@ -753,3 +753,29 @@ def test_a_real_zero_far_after_its_equals_sign_is_no_blanked_value(ws):
     zero = THROUGH_LIMITS.replace("a: Int = Lim.SMALL", "a: Int = Lim.ZERO")
     (ws.project / "main.agc").write_text(zero, encoding="utf-8")
     assert settled(ws, source=zero, needle="Lim.ZERO")[0] == (0, '{"ok":true}\n', "")
+
+
+WAITS = """SHORT = 5
+A_RATHER_LONG_DEFAULT_TIMEOUT = 5
+NO_WAIT = -A_RATHER_LONG_DEFAULT_TIMEOUT
+"""
+
+RECEIVE = '''import Lim from "lim"
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new(1)
+  puts(ch.recv(Lim.SHORT))
+end
+'''
+
+
+def test_a_duration_that_names_a_long_constant_of_a_stubbed_module_answers_alike(ws):
+    # The stub of lim.agc blanks the value of NO_WAIT, so the negative timeout must still come from the whole text.
+    (ws.project / "lim.agc").write_text(WAITS, encoding="utf-8")
+    (ws.project / "main.agc").write_text(RECEIVE, encoding="utf-8")
+    assert settled(ws, source=RECEIVE, needle="Lim.SHORT")[0] == (0, '{"ok":true}\n', "")
+    wrong = RECEIVE.replace("Lim.SHORT", "Lim.NO_WAIT")
+    (ws.project / "main.agc").write_text(wrong, encoding="utf-8")
+    failed = settled(ws, source=wrong, needle="Lim.NO_WAIT")
+    assert failed[0][0] == 1
+    assert json.loads(failed[0][2])["code"] == "CHECK-INVALID-DURATION"

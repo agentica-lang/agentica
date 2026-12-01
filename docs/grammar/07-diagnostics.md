@@ -165,11 +165,11 @@ code that is not obvious from its section:
 - `/a/x`, `/a/ii` (`LEX-REGEX-FLAG`)
 - `/a+/` in a file that does not import `std/regex` (`CHECK-REGEX-IMPORT`)
 - `/ab)/`, `/a{2,1}/` (`CHECK-INVALID-REGEX`)
+- `puts /x/` (`PARSE-UNEXPECTED-TOKEN`)
 - `Task.await(t, 0)`, `Task.map(xs, 2, 0)`, `Task.sleep(-1)`, `ch.recv(-1)`: a
   timeout or sleep written as a number, or as a constant of one, below what the
   builtin takes (`CHECK-INVALID-DURATION`); any other expression is checked at
   run time (`RUNTIME-INVALID-DURATION`)
-- `puts /x/` (`PARSE-UNEXPECTED-TOKEN`)
 - a `##` doc block that is not directly above a `def`, `struct`, `enum`, field
   or variant (`PARSE-DETACHED-DOC`)
 - a function before a `struct`, `enum` or type alias, a constant after a
