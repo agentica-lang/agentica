@@ -347,7 +347,11 @@ returns.
   `vm/jit/jit.c`) are called at any depth with no catch and no tail. The code
   reads a list's length (`LIST_LEN`, `List.size`) and a `LIST_GET` of the tail
   itself, for 8-byte and 16-byte items (§17.12); an item of the trie, or of a
-  `List[Float32]`, goes through `agc_op_list_get`.
+  `List[Float32]`, goes through `agc_op_list_get`. It reads `Bytes.length` and
+  the byte of `Bytes.at` itself too; an index outside the bytes takes the
+  `INTERPRET` exit, and the interpreter fails as it does. `Bytes.at` fails
+  after its checks, so it is in `plain_leaves` only to run inline, and is never
+  called from compiled code.
   Compiled code returns `{status, pc}` at its first exit, and `run_compiled` (`vm/interp.c`) handles it as the
   interpreter handles the instruction at `pc`; the exit kinds are the
   `AGC_JIT_EXIT_*` values of `vm/jit/jit.h`. A block's `RETURN` to a block call
@@ -377,9 +381,10 @@ returns.
   earlier instruction checked or wrote is not checked or written again. It
   forgets them at a jump target and after every instruction without a case in
   `track_tags` (`vm/jit/jit.c`): a call, a builtin call, an instruction that
-  is one helper call and one without code. The inline `List.size`, a `STEP`
-  (its slow exit included) and an inline instruction whose failed check sends
-  that one instruction to the interpreter keep them. On x86-64 the code of an
+  is one helper call and one without code. The inline rows (`List.size`,
+  `Bytes.length`, `Bytes.at`), a `STEP` (its slow exit included) and an inline
+  instruction whose failed check sends that one instruction to the interpreter
+  keep them. On x86-64 the code of an
   Int instruction, a `MOVE` or a `CONST` also leaves its result in `rax` for
   the next instruction. The frame's register always holds the value too: the
   entry table has every pc, and an entry at an instruction that reads `rax`

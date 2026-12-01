@@ -121,6 +121,28 @@ static void words(void) {
     0x54000121u, /* b.ne to the call of agc_op_eq */
   };
   expect_words(&e, start, equal, 5, "EQ");
+  /* Bytes.at reads the byte inline: a wrong tag or an index at or past the length leaves for the interpreter. */
+  start = e.len;
+  agc_a64_emit_bytes_at(&e, 1, 0);
+  static const uint32_t bytes_at[] = {
+    0xB9401289u,                    /* ldr w9, [x20, #16] */
+    0x7100013Fu | AGC_T_BYTES << 10, /* cmp w9, #BYTES */
+    0x54000040u,                    /* b.eq over the exit */
+    0x14000000u,                    /* b to the INTERPRET exit */
+    0xF9400E8Bu,                    /* ldr x11, [x20, #24] */
+    0xB9402289u,                    /* ldr w9, [x20, #32] */
+    0x7100013Fu | AGC_T_INT << 10,  /* cmp w9, #INT */
+    0x54000040u,                    /* b.eq over the exit */
+    0x14000000u,                    /* b to the INTERPRET exit */
+    0xF9401689u,                    /* ldr x9, [x20, #40] */
+    0xF940016Au,                    /* ldr x10, [x11] */
+    0xEB0A013Fu,                    /* cmp x9, x10 */
+    0x54000043u,                    /* b.lo over the exit */
+    0x14000000u,                    /* b to the INTERPRET exit */
+    0x91002129u,                    /* add x9, x9, #8 */
+    0x38696969u,                    /* ldrb w9, [x11, x9] */
+  };
+  expect_words(&e, start, bytes_at, 16, "Bytes.at");
   /* LIST_GET reads the tail inline: the index is checked against the length, then against the tail's start. A list of
      Float32s has 4-byte items, so it takes the call. */
   start = e.len;
@@ -191,7 +213,7 @@ static void words(void) {
    left a b to offset 0 (a patch not written). AGENTICA_A64_DUMP=FILE writes the code for a disassembler. */
 static void every_kind(void) {
   agc_emitter e;
-  enum { COUNT = 31 };
+  enum { COUNT = 32 };
   agc_a64_emit_begin(&e, COUNT);
   uint32_t pc = 0;
   agc_instr in = {0, 1, 2, 3};
@@ -217,7 +239,9 @@ static void every_kind(void) {
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_read(&e, AGC_OP_TRY, in, pc);
   agc_a64_emit_label(&e, ++pc);
-  agc_a64_emit_list_len(&e, 1, 2, AGC_STATUS_WRONG_TAG, pc);
+  agc_a64_emit_length(&e, 1, 2, AGC_T_LIST, AGC_STATUS_WRONG_TAG, pc);
+  agc_a64_emit_label(&e, ++pc);
+  agc_a64_emit_bytes_at(&e, 1, pc);
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_list_get(&e, in, pc);
   agc_a64_emit_label(&e, ++pc);
@@ -314,7 +338,7 @@ static size_t tag_loads(bool known) {
   agc_a64_emit_int(&e, AGC_OP_LT_I, (agc_instr){0, 0, 1, 2}, 0);
   agc_a64_emit_equal(&e, AGC_OP_EQ, (agc_instr){0, 0, 1, 2}, 0);
   agc_a64_emit_read(&e, AGC_OP_NOT, (agc_instr){0, 0, 0, 0}, 0);
-  agc_a64_emit_list_len(&e, 1, 3, AGC_STATUS_WRONG_TAG, 0);
+  agc_a64_emit_length(&e, 1, 3, AGC_T_LIST, AGC_STATUS_WRONG_TAG, 0);
   agc_a64_emit_list_get(&e, (agc_instr){0, 2, 3, 1}, 0);
   agc_a64_emit_plain_leaf(&e, (agc_instr){0, 3, 0, 0}, 0, 0x5000, 7, &plain);
   agc_a64_emit_branch(&e, 0, true, 0, 0);

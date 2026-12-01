@@ -1,6 +1,6 @@
 /*
  * The Bytes builtins (one of the tables that agc_find_builtin searches):
- * Bytes.from_list, to_a, length, at, slice, take, drop, equal (`==`), plus
+ * Bytes.from_list, to_a, length, at, slice, index, to_i, take, drop, equal (`==`), plus
  * (`+`) and concat, String.bytes, the `.bytes` of an interpolation, and
  * Bytes.build with the write of its Bytes.Builder. A Bytes is an immutable
  * byte string (agc_bytes in value.h); every result is a new copy, the empty
@@ -84,15 +84,53 @@ static agc_value cut(agc_vm *vm, agc_value whole, size_t from, size_t count) {
   return agc_bytes_value(agc_make_bytes(b->data + from, count));
 }
 
-static agc_value builtin_slice(agc_vm *vm, agc_value *args, uint32_t span) {
+/* The range [start, start + length) of args[1] and args[2], which must lie inside the bytes; WHAT names the call in
+   the message. */
+static const agc_bytes *range(agc_vm *vm, agc_value *args, uint32_t span, const char *what, size_t *from,
+                              size_t *count) {
   const agc_bytes *b = agc_as_bytes(vm, args[0]);
   int64_t start = agc_as_int(vm, args[1]), length = agc_as_int(vm, args[2]);
   if (start < 0 || length < 0 || (uint64_t)start > b->len || (uint64_t)length > b->len - (uint64_t)start) {
     char text[128];
-    snprintf(text, sizeof text, "slice %" PRId64 ",%" PRId64 " is outside bytes of length %zu", start, length, b->len);
+    snprintf(text, sizeof text, "%s %" PRId64 ",%" PRId64 " is outside bytes of length %zu", what, start, length,
+             b->len);
     agc_fail_text(vm, "RUNTIME-INDEX-OUT-OF-RANGE", agc_make_string(text, strlen(text), strlen(text)), span);
   }
-  return cut(vm, args[0], (size_t)start, (size_t)length);
+  *from = (size_t)start;
+  *count = (size_t)length;
+  return b;
+}
+
+static agc_value builtin_slice(agc_vm *vm, agc_value *args, uint32_t span) {
+  size_t from, count;
+  (void)range(vm, args, span, "slice", &from, &count);
+  return cut(vm, args[0], from, count);
+}
+
+/* The first index at or after `from` of the byte, as Ruby's String#byteindex finds one: a negative `from` counts
+   from the end, and one still before the start or past the end finds nothing, as does an Int that is not a byte. */
+static agc_value builtin_index(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_bytes *b = agc_as_bytes(vm, args[0]);
+  int64_t byte = agc_as_int(vm, args[1]), from = agc_as_int(vm, args[2]);
+  if (from < 0) from += (int64_t)b->len;
+  if (byte < 0 || byte > 255 || from < 0 || (uint64_t)from > b->len)
+    return agc_optional_value(vm, false, agc_void(), span);
+  const uint8_t *found = memchr(b->data + from, (int)byte, b->len - (size_t)from);
+  agc_charge_bytes(vm, found ? (size_t)(found - b->data) - (size_t)from + 1 : b->len - (size_t)from);
+  if (!found) return agc_optional_value(vm, false, agc_void(), span);
+  return agc_optional_value(vm, true, agc_int((int64_t)(found - b->data)), span);
+}
+
+/* The signed decimal Int in a range of the bytes, as String#to_i reads a String: an optional sign, then digits only. */
+static agc_value builtin_to_i(agc_vm *vm, agc_value *args, uint32_t span) {
+  size_t from, count;
+  const agc_bytes *b = range(vm, args, span, "to_i", &from, &count);
+  agc_charge_bytes(vm, count);
+  int64_t n;
+  agc_number_status status = agc_parse_int(b->data + from, count, &n);
+  if (status == AGC_NUMBER_OK) return agc_result_value(true, agc_int(n));
+  if (status == AGC_NUMBER_INVALID) return agc_error(vm, AGC_KIND_NUMBER_PARSE, "the bytes are not a decimal Int");
+  return agc_error(vm, AGC_KIND_NUMBER_RANGE, "Int result is outside the 64-bit range");
 }
 
 /* The count of take and drop, clamped to the length as List#take and List#drop do. */
@@ -376,6 +414,8 @@ const agc_builtin agc_bytes_builtins[] = {
   {"Bytes.build", 1, builtin_build, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   WRITE_ROW(2), WRITE_ROW(3), WRITE_ROW(4), WRITE_ROW(5),
   WRITE_ROW(6), WRITE_ROW(7), WRITE_ROW(8), WRITE_ROW(9),
+  {"Bytes.index", 3, builtin_index, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
+  {"Bytes.to_i", 3, builtin_to_i, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
 };
 
 const size_t agc_bytes_builtin_count = sizeof agc_bytes_builtins / sizeof agc_bytes_builtins[0];

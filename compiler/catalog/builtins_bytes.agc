@@ -219,6 +219,20 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Bytes.index",
+    parameters: [
+      Model.Named(name: "bytes", type: Types.Type.Bytes),
+      Model.Named(name: "byte", type: Types.Type.Int),
+      Model.Named(name: "from", type: Types.Type.Int, default: Model.Default.Whole(0)),
+    ],
+    result: Types.Type.Optional(Types.Type.Int),
+    rule: Model.Rule.Plain,
+    implementation: "Bytes.index",
+    effects: [],
+    description: "Find the first index of a byte at or after from (a negative from counts from the end).",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Bytes.length",
     parameters: [Model.Named(name: "bytes", type: Types.Type.Bytes)],
     result: Types.Type.Int,
@@ -250,6 +264,20 @@ ROWS: List[Model.Builtin] = [
     implementation: "Bytes.take",
     effects: [],
     description: "Copy the first count bytes; count above the length gives all of them, a negative count halts.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "Bytes.to_i",
+    parameters: [
+      Model.Named(name: "bytes", type: Types.Type.Bytes),
+      Model.Named(name: "start", type: Types.Type.Int),
+      Model.Named(name: "length", type: Types.Type.Int),
+    ],
+    result: Types.Type.Result(Types.Type.Int),
+    rule: Model.Rule.Plain,
+    implementation: "Bytes.to_i",
+    effects: [],
+    description: "Parse the signed decimal Int in a byte range as String#to_i does, with no copy.",
     alternatives: [],
   ),
   Model.Builtin(

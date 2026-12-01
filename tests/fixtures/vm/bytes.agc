@@ -41,6 +41,19 @@ def main() -> Void
   puts(Bytes.from_list([1, -1]).message)
   puts(Bytes.from_list([]).unwrap!.length)
 
+  line = "$12\r\n-34 +5".bytes
+  puts(line.index(13))
+  puts(line.index(13, 4))
+  puts(line.index(53, -1))
+  puts(line.index(36, -99))
+  puts(line.index(256))
+  puts(line.to_i(1, 2).unwrap!)
+  puts(line.to_i(5, 3).unwrap!)
+  puts(line.to_i(9, 2).unwrap!)
+  puts(line.to_i(0, 3).message)
+  puts(line.to_i(5, 0).message)
+  puts("99999999999999999999".bytes.to_i(0, 20).message)
+
   joined.each do |byte|
     puts(byte + 1)
   end

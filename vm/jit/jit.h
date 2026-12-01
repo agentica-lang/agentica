@@ -239,15 +239,20 @@ uint32_t agc_jit_call_builtin(agc_vm *vm, agc_value *args, const agc_builtin *b,
    INTERPRET exit, which unwinds nothing and costs less than the catch. A row that agc_jit_plain_of knows goes
    through agc_jit_call_plain instead. */
 uint32_t agc_jit_call_leaf(agc_vm *vm, agc_value *args, const agc_builtin *b, uint64_t where);
+/* A row of plain_leaves (jit.c) that compiled code runs itself, with no call: List.size and Bytes.length read the
+   length, Bytes.at the byte; a wrong tag or, for Bytes.at, an index outside the bytes leaves for the interpreter,
+   which fails as it does. */
+typedef enum { AGC_JIT_CALL_PLAIN, AGC_JIT_LIST_SIZE, AGC_JIT_BYTES_LENGTH, AGC_JIT_BYTES_AT } agc_jit_inline;
 /* What compiled code checks before it calls a row of plain_leaves (jit.c) with agc_jit_call_plain: the tag of each
-   argument (AGC_T_VOID: any), and with ONE_CHAR that the first argument, a String, has exactly one character. */
+   argument (AGC_T_VOID: any), and with ONE_CHAR that the first argument, a String, has exactly one character; or,
+   when INLINE is not AGC_JIT_CALL_PLAIN, the row it runs itself. */
 typedef struct {
   uint8_t tags[2];
   bool one_char;
-  bool list_len; /* List.size: compiled code reads the length itself, with no call */
+  uint8_t inline_kind; /* an agc_jit_inline */
 } agc_jit_plain;
 /* The checks of B, or NULL when B is not one of the leaf rows that cannot fail once those checks pass (plain_leaves
-   in jit.c). */
+   in jit.c), or of the rows that compiled code runs inline (INLINE_KIND), which agc_emit_plain_leaf refuses. */
 const agc_jit_plain *agc_jit_plain_of(const agc_builtin *b);
 /* The CALL_BUILTIN of such a row in compiled code, once its checks passed: a plain call that writes ARGS[0], with no
    catch, as nothing can fail. WHERE is as for agc_jit_call_builtin; only the checked builds read it, which call
@@ -475,8 +480,12 @@ void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
 void agc_emit_read(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
-/* R[a] = the length of the list in R[b]; any other tag leaves with STATUS. */
-void agc_emit_list_len(agc_emitter *e, uint32_t a, uint32_t b, uint32_t status, uint32_t pc);
+/* R[a] = the length of the list or Bytes (TAG) in R[b]; any other tag leaves with STATUS. Both keep it as a 64-bit
+   count at offset AGC_JIT_LIST_LEN of the object. */
+void agc_emit_length(agc_emitter *e, uint32_t a, uint32_t b, agc_tag tag, uint32_t status, uint32_t pc);
+/* Bytes.at: R[a] = the byte of the Bytes in R[a] at the Int in R[a + 1]; a wrong tag or an index outside the bytes
+   leaves for the interpreter. */
+void agc_emit_bytes_at(agc_emitter *e, uint32_t a, uint32_t pc);
 /* LIST_GET: an item of the tail inline (every item of a list of up to 32), for both item layouts; an item of the
    trie, a wrong tag and an index outside the list go through agc_op_list_get. */
 void agc_emit_list_get(agc_emitter *e, agc_instr in, uint32_t pc);

@@ -19,6 +19,8 @@ b.length, b.size -> Int
 b.empty? -> Bool
 b.at(i), b[i] -> Int                      # halts outside the bytes (RUNTIME-INDEX-OUT-OF-RANGE)
 b.slice(start, length) -> Bytes           # halts outside the bounds
+b.index(byte, from = 0) -> Optional[Int]  # first index at or after from; from < 0 counts from the end
+b.to_i(start, length) -> Result[Int]      # the decimal Int in a range, no copy; halts outside the bounds
 b.take(n), b.drop(n) -> Bytes             # clamp to the length; n < 0 is RUNTIME-INVALID-COUNT
 a + b -> Bytes
 Bytes.concat(list: List[Bytes]) -> Bytes  # one copy
