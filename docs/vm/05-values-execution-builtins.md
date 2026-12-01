@@ -138,7 +138,10 @@ does not make obvious:
   blocks in use after a collection less the garbage its lazy sweep finds in
   them before the next collection, which sweeps every block first when
   allocation or `GC_gcollect` starts it. Garbage left unswept (a collection
-  started another way) counts as live, so the estimate errs high.
+  started another way) counts as live, so the estimate errs high. The
+  estimate lags one collection; `agc_gc_collect` (the hand-off from the front
+  end to the program) drops it, so the compiler's live data does not size the
+  program's first interval.
 
 ### 5.4 Shared small values
 

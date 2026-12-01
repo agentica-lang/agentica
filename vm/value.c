@@ -62,8 +62,9 @@ typedef struct {
    libgc has no count of the live bytes. The blocks in use after a collection also hold the garbage that its lazy
    sweep finds later; a collection that allocation or GC_gcollect starts sweeps every block first (GC_reclaim_all, as
    its stop function is not GC_never_stop_func), so at the next one's mark start the live bytes of the last are
-   `used` at its end less what the sweep found since. A collection that libgc starts otherwise (a dlopen, a thread's
-   exit) does not sweep first, and the garbage left unswept counts as live until the next collection measures again.
+   `used` at its end less what the sweep found since. A collection that libgc starts otherwise (out of memory with
+   nothing allocated since the last one, or the retries under --max-heap) does not sweep first, and the garbage left
+   unswept counts as live until the next collection measures again.
    The counter of found bytes reads 0 when negative (the free lists are subtracted from it), so `found` may be low by
    the bytes on the free lists, which also counts as live. Written under the collector's lock. */
 typedef struct {
@@ -328,7 +329,8 @@ static void grow_from_live(uint64_t live) {
 }
 
 /* Runs in the collecting thread with the collector's lock held, the world stopped or not: it reads a clock and the
-   collector's counters (the _unsafe getter, as the lock is held) and allocates nothing. */
+   collector's counters (the _unsafe getter, as the lock is held), sets libgc's minimum allocation (a plain store
+   libgc reads under that lock) and allocates nothing. */
 static void GC_CALLBACK on_gc_event(GC_EventType event) {
   pause_record *r = &pause_log;
   if (event == GC_EVENT_MARK_START || event == GC_EVENT_RECLAIM_END) {
@@ -406,9 +408,9 @@ void agc_init(void) {
      up: Campfire's routes ran 12-36% faster (64 MB and more gave longer pauses). The cost is memory: a program that
      allocates a lot touches up to the whole floor before its first collection. GC_INITIAL_HEAP_SIZE, libgc's own
      variable, wins when it is set, even to a value libgc refuses (GC_INIT has used it); AGENTICA_GC_HEAP sets the
-     floor, and 0 turns it and the growth from the live data off (libgc's own sizing). A bad value keeps the default here: agc_launch_env reports it before anything runs.
-     After the warn proc, so a floor the system cannot give (64G) is skipped without libgc's warning: the heap then
-     grows as it would without one. */
+     floor, and 0 turns it and the growth from the live data off (libgc's own sizing). A bad value keeps the default
+     here: agc_launch_env reports it before anything runs. After the warn proc, so a floor the system cannot give
+     (64G) is skipped without libgc's warning: the heap then grows as it would without one. */
   const char *initial = getenv("GC_INITIAL_HEAP_SIZE"), *floor_text = getenv("AGENTICA_GC_HEAP");
   size_t heap_floor = HEAP_FLOOR_DEFAULT;
   if (floor_text && *floor_text && !agc_gc_heap_parse(floor_text, &heap_floor)) heap_floor = HEAP_FLOOR_DEFAULT;
@@ -543,9 +545,21 @@ void agc_gc_measure(void) {
 #endif
 }
 
+#ifndef AGC_NO_GC
+static void *reset_growth(void *unused) {
+  (void)unused;
+  GC_set_min_bytes_allocd(1);
+  return NULL;
+}
+#endif
+
+/* An explicit collection starts a new phase (the hand-off from the front end to the program): the minimum its mark
+   start set came from the live data before it (the compiler's), so libgc's own rule and the floor size the next
+   interval, until the next collection measures the live data of this one. */
 void agc_gc_collect(void) {
 #ifndef AGC_NO_GC
   GC_gcollect();
+  (void)GC_call_with_alloc_lock(reset_growth, NULL);
 #endif
 }
 
