@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "ca99c4f3a32e"
+source_hash: "c1257e63ff18"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -292,4 +292,4 @@ Ejecuta los archivos `*_test.agc` ([Pruebas](/library/testing/test/)) y las espe
 
 - [agc-tmlanguage](https://github.com/agentica-lang/agc-tmlanguage) es una gramática TextMate para archivos `.agc`, probada con vscode-textmate, el resaltador de sintaxis de VS Code y Shiki.
 - [tree-sitter-agentica](https://github.com/agentica-lang/tree-sitter-agentica) es una gramática de tree-sitter con consultas de resaltado. La [configuración de Neovim](https://github.com/agentica-lang/agc-tmlanguage/blob/main/docs/neovim.md) la usa.
-- [agc-lsp](https://github.com/agentica-lang/agc-lsp) es un servidor de lenguaje: ejecuta `agentica check` sobre el archivo en disco cuando se abre o se guarda, y muestra el primer error.
+- [agc-lsp](https://github.com/agentica-lang/agc-lsp) es un servidor de lenguaje con diagnósticos, autocompletado, información al pasar el cursor, ir a la definición, referencias, renombrado, formato y ayuda de firmas. Tiene una [configuración para Neovim](https://github.com/agentica-lang/agc-lsp/blob/main/editors/nvim/agentica.lua) y una extensión de VS Code, Agentica LSP (`agentica-lang.agentica-lsp`).
