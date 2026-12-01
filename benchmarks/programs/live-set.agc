@@ -1,4 +1,6 @@
-def scale() -> Int = 1
+def scale() -> Int
+  return 1
+end
 
 # A store that keeps 200,000 entries alive while requests replace values and read them back, as a key-value server
 # does: every collection marks the whole live set, so how often the collector runs decides the time (#2077).

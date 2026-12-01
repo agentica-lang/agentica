@@ -55,13 +55,19 @@ typedef struct {
 /* The heap's growth from the live data (#2077). libgc collects once about (live pointer bytes / divisor) were
    allocated and counts text at a quarter, so a program that keeps a large live set, which every collection marks
    whole, spent up to 40% of its time collecting. After each collection the bytes to allocate before the next one are
-   at least LIVE_GROWTH times the live data (at most LIVE_GROWTH_CAP; under --max-heap at most half the room left),
-   for a heap of about LIVE_GROWTH + 1 times the live data. libgc has no count of the live bytes: the blocks in use
-   after a collection also hold the garbage that its lazy sweep finds later, and before the next collection marks,
-   it has swept everything, so the live bytes of a collection are known at the start of the next one's mark:
-   `used` at the end of a collection less what the sweep found since. Written under the collector's lock. */
+   at least LIVE_GROWTH times the live data at the VM's divisor (scaled by FREE_SPACE_DIVISOR / divisor, so
+   GC_FREE_SPACE_DIVISOR still trades memory for time), at most LIVE_GROWTH_CAP: a heap of about LIVE_GROWTH + 1
+   times the live data. Under --max-heap at most half the room left, so the heap stops short of the limit instead of
+   leaning on libgc's retries there. AGENTICA_GC_HEAP=0 (`off`) keeps libgc's own rule.
+   libgc has no count of the live bytes. The blocks in use after a collection also hold the garbage that its lazy
+   sweep finds later; a collection that allocation or GC_gcollect starts sweeps every block first (GC_reclaim_all, as
+   its stop function is not GC_never_stop_func), so at the next one's mark start the live bytes of the last are
+   `used` at its end less what the sweep found since. A collection that libgc starts otherwise (a dlopen, a thread's
+   exit) does not sweep first, and the garbage left unswept counts as live until the next collection measures again.
+   The counter of found bytes reads 0 when negative (the free lists are subtracted from it), so `found` may be low by
+   the bytes on the free lists, which also counts as live. Written under the collector's lock. */
 typedef struct {
-  bool seen;
+  bool off, seen;
   uint64_t used, found;
 } live_estimate;
 #endif
@@ -310,7 +316,11 @@ static uint64_t pause_bucket_end(size_t bucket) {
 }
 
 static void grow_from_live(uint64_t live) {
-  size_t interval = live > LIVE_GROWTH_CAP / LIVE_GROWTH ? LIVE_GROWTH_CAP : (size_t)live * LIVE_GROWTH;
+  uint64_t divisor = GC_get_free_space_divisor();
+  uint64_t scaled = live / (divisor ? divisor : 1);
+  size_t interval = scaled > LIVE_GROWTH_CAP / (LIVE_GROWTH * FREE_SPACE_DIVISOR)
+                      ? LIVE_GROWTH_CAP
+                      : (size_t)scaled * LIVE_GROWTH * FREE_SPACE_DIVISOR;
   if (heap_limit) {
     size_t room = heap_limit > live ? (heap_limit - (size_t)live) / 2 : 0;
     if (room < interval) interval = room;
@@ -327,7 +337,7 @@ static void GC_CALLBACK on_gc_event(GC_EventType event) {
     (void)GC_get_prof_stats_unsafe(&stats, sizeof stats);
     live_estimate *e = &live_last;
     if (event == GC_EVENT_MARK_START) {
-      if (!e->seen) return;
+      if (e->off || !e->seen) return;
       uint64_t garbage = stats.bytes_reclaimed_since_gc > e->found ? stats.bytes_reclaimed_since_gc - e->found : 0;
       grow_from_live(e->used > garbage ? e->used - garbage : 0);
       return;
@@ -397,7 +407,7 @@ void agc_init(void) {
      up: Campfire's routes ran 12-36% faster (64 MB and more gave longer pauses). The cost is memory: a program that
      allocates a lot touches up to the whole floor before its first collection. GC_INITIAL_HEAP_SIZE, libgc's own
      variable, wins when it is set, even to a value libgc refuses (GC_INIT has used it); AGENTICA_GC_HEAP sets the
-     floor, and 0 turns it off. A bad value keeps the default here: agc_launch_env reports it before anything runs.
+     floor, and 0 turns it and the growth from the live data off (libgc's own sizing). A bad value keeps the default here: agc_launch_env reports it before anything runs.
      After the warn proc, so a floor the system cannot give (64G) is skipped without libgc's warning: the heap then
      grows as it would without one. */
   const char *initial = getenv("GC_INITIAL_HEAP_SIZE"), *floor_text = getenv("AGENTICA_GC_HEAP");
@@ -405,6 +415,7 @@ void agc_init(void) {
   if (floor_text && *floor_text && !agc_gc_heap_parse(floor_text, &heap_floor)) heap_floor = HEAP_FLOOR_DEFAULT;
   size_t heap = GC_get_heap_size();
   if (!(initial && *initial) && heap_floor > heap) (void)GC_expand_hp(heap_floor - heap);
+  live_last.off = heap_floor == 0;
   /* Finalizers (only the TLS.Context's) run when agc_gc_finalize_pending calls them, between turns, so OpenSSL is
      never entered from inside a collection or in the middle of a builtin. */
   GC_set_finalize_on_demand(1);

@@ -141,8 +141,9 @@ The multicore model (threads, queues and ownership) is in §16
   `CRYPTO_ONCE` and a list filled once and read-only after, shared by every
   runtime), `current_site` of `vm/ffi.c` (a `_Thread_local` pointer to a
   record on the C stack of a native call, since a callback gets no context but
-  its own data), and two of `vm/value.c` for the `gc` trace: the record of the
-  collector's event callback (the pauses and the heap in use, written with the
+  its own data), and three of `vm/value.c`: the record of the collector's event
+  callback for the `gc` trace (the pauses and the heap in use) and the live
+  estimate the same callback sizes the heap from (both written with the
   collector's lock held, since the callback gets no context), and the
   `_Thread_local` allocation counts of each thread (integers only).
 

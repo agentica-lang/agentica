@@ -568,23 +568,28 @@ COLLECTION = re.compile(r"^GC #([0-9]+) freed -?[0-9]+ bytes, heap ([0-9]+) KiB"
 IN_USE = re.compile(r"^In-use heap: [0-9]+% \(([0-9]+) KiB pointers \+ ([0-9]+) KiB other\)$", re.M)
 
 
-def test_the_heap_grows_from_the_live_data(tmp_path):
+def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path):
     """After each collection about twice the live bytes are allocated before the next one (#2077). The live-set
-    benchmark keeps 33 MB live: libgc's own rule collected it 56 times for a heap of 2x that, this about 30 times
-    for 3.5x, and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x. Without the heap
-    floor, so only the growth counts."""
+    benchmark keeps 33 MB live; with a 1 MB floor (so only the growth counts) it collected 28 times for a heap of 3.5x
+    that, while libgc's own rule (AGENTICA_GC_HEAP=0, or master) collected 54-56 times for 2x, and the blocks in use
+    without the garbage the lazy sweep finds in them gave 5.4x."""
     if TARGET_OS == "windows" or "no libgc" in run([*vm_command(), "--version"], env=vm_environment(),
                                                    timeout=scaled(10)).stdout:
         pytest.skip("libgc's log is on stderr only off Windows, and the sanitizer build has no libgc")
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
-    got = run_vm(program, env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": "0"}), timeout=scaled(60))
-    assert (got.code, got.stdout) == (0, "live-set 200000 400000: checksum 151092490 size 200000\n")
-    collections = COLLECTION.findall(got.stderr)
-    pointers, other = IN_USE.findall(got.stderr)[-1]
-    live_kib = int(pointers) + int(other)
+    runs = {}
+    for floor in ("1M", "0"):
+        got = run_vm(program, env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": floor}),
+                     timeout=scaled(60))
+        assert (got.code, got.stdout) == (0, "live-set 200000 400000: checksum 151092490 size 200000\n")
+        collections = COLLECTION.findall(got.stderr)
+        pointers, other = IN_USE.findall(got.stderr)[-1]
+        runs[floor] = (len(collections), int(collections[-1][1]), int(pointers) + int(other))
+    count, heap_kib, live_kib = runs["1M"]
     assert live_kib > 24 * 1024
-    assert len(collections) < 45
-    assert int(collections[-1][1]) < 4.5 * live_kib
+    assert count < 40
+    assert heap_kib < 4.5 * live_kib
+    assert runs["0"][0] > 45
 
 
 def test_a_bad_heap_size_is_a_start_error(tmp_path):

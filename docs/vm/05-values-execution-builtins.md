@@ -129,13 +129,16 @@ does not make obvious:
   stopped.
 - Growth from the live data: after each collection `vm/value.c` sets libgc's
   minimum allocation before the next one (`GC_set_min_bytes_allocd`) to twice
-  the live bytes, at most 256 MiB and under `--max-heap` at most half the room
-  left; libgc takes the larger of that and its own rule. A program with a large
-  live set, which every collection marks whole, then collects about half as
-  often, for a heap of about three times its live data (#2077). libgc keeps no
-  count of live bytes: the blocks in use after a collection, less the garbage
-  its lazy sweep finds in them before the next collection, which reads it at
-  that one's mark start.
+  the live bytes at divisor 2 (times 2 / divisor otherwise), at most 256 MiB
+  and under `--max-heap` at most half the room left; libgc takes the larger of
+  that and its own rule. A program with a large live set, which every
+  collection marks whole, then collects about half as often, for a heap of
+  about three times its live data (#2077). `AGENTICA_GC_HEAP=0` turns it off
+  with the floor. libgc keeps no count of live bytes: the estimate is the
+  blocks in use after a collection less the garbage its lazy sweep finds in
+  them before the next collection, which sweeps every block first when
+  allocation or `GC_gcollect` starts it. Garbage left unswept (a collection
+  started another way) counts as live, so the estimate errs high.
 
 ### 5.4 Shared small values
 
