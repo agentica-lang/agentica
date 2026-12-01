@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, ROOT, STAGE2, TARGET_OS, UNDER_WINE, binary, compile_agc, host_only,
+from tests.agentica_test import (FIXTURES, ROOT, STAGE2, TARGET_OS, UNDER_WINE, binary, compile_agc,
                                  require, run, run_vm, scaled, vm_command, vm_environment, write_files)
 
 STDLIB = ROOT / "stdlib"
@@ -568,13 +568,12 @@ COLLECTION = re.compile(r"^GC #([0-9]+) freed -?[0-9]+ bytes, heap ([0-9]+) KiB"
 IN_USE = re.compile(r"^In-use heap: [0-9]+% \(([0-9]+) KiB pointers \+ ([0-9]+) KiB other\)$", re.M)
 
 
-@host_only(TARGET_OS == "windows", "libgc writes its GC_PRINT_STATS log to a gc.log file or the debugger there, not to "
-           "stderr")
 def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path):
     """After each collection about twice the live bytes are allocated before the next one (#2077). The live-set
     benchmark keeps 33 MB live; with a 1 MB floor (so only the growth counts) it collected 28 times for a heap of 3.5x
     that, while libgc's own rule (AGENTICA_GC_HEAP=0, or master) collected 54-56 times for 2x on Linux (44 on macOS),
-    and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x."""
+    and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x. On Windows libgc writes its log
+    to a gc.log file or the debugger, not to stderr, so there only the runs are checked."""
     if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
         pytest.skip("the VM was built without libgc (the sanitizer build)")
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
@@ -583,9 +582,13 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
         got = run_vm(program, env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": floor}),
                      timeout=scaled(60))
         assert (got.code, got.stdout) == (0, "live-set 200000 400000: checksum 151092490 size 200000\n")
+        if TARGET_OS == "windows":
+            continue
         collections = COLLECTION.findall(got.stderr)
         pointers, other = IN_USE.findall(got.stderr)[-1]
         runs[floor] = (len(collections), int(collections[-1][1]), int(pointers) + int(other))
+    if TARGET_OS == "windows":
+        return
     count, heap_kib, live_kib = runs["1M"]
     assert live_kib > 24 * 1024
     assert count < 40
