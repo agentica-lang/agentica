@@ -401,8 +401,6 @@ const agc_builtin agc_bytes_builtins[] = {
   {"Bytes.length", 1, builtin_length, AGC_NATIVE_NONE, AGC_COST_NONE, false, true, false, false},
   {"Bytes.at", 2, builtin_at, AGC_NATIVE_NONE, AGC_COST_NONE, false, true, false, false},
   {"Bytes.slice", 3, builtin_slice, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
-  {"Bytes.index", 3, builtin_index, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
-  {"Bytes.to_i", 3, builtin_to_i, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
   {"Bytes.take", 2, builtin_take, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
   {"Bytes.drop", 2, builtin_drop, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
   {"Bytes.equal", 2, builtin_equal, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
@@ -416,6 +414,8 @@ const agc_builtin agc_bytes_builtins[] = {
   {"Bytes.build", 1, builtin_build, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   WRITE_ROW(2), WRITE_ROW(3), WRITE_ROW(4), WRITE_ROW(5),
   WRITE_ROW(6), WRITE_ROW(7), WRITE_ROW(8), WRITE_ROW(9),
+  {"Bytes.index", 3, builtin_index, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
+  {"Bytes.to_i", 3, builtin_to_i, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, true, false},
 };
 
 const size_t agc_bytes_builtin_count = sizeof agc_bytes_builtins / sizeof agc_bytes_builtins[0];

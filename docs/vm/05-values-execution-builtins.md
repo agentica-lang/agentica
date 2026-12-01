@@ -349,7 +349,9 @@ returns.
   itself, for 8-byte and 16-byte items (§17.12); an item of the trie, or of a
   `List[Float32]`, goes through `agc_op_list_get`. It reads `Bytes.length` and
   the byte of `Bytes.at` itself too; an index outside the bytes takes the
-  `INTERPRET` exit, and the interpreter fails as it does.
+  `INTERPRET` exit, and the interpreter fails as it does. `Bytes.at` fails
+  after its checks, so it is in `plain_leaves` only to run inline, and is never
+  called from compiled code.
   Compiled code returns `{status, pc}` at its first exit, and `run_compiled` (`vm/interp.c`) handles it as the
   interpreter handles the instruction at `pc`; the exit kinds are the
   `AGC_JIT_EXIT_*` values of `vm/jit/jit.h`. A block's `RETURN` to a block call

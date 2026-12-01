@@ -593,8 +593,8 @@ void A64(bytes_at)(agc_emitter *e, uint32_t a, uint32_t pc) {
   load(e, T1, T2, AGC_JIT_LIST_LEN);
   compare(e, T0, T1);
   exit_if(e, CC_HS, AGC_JIT_EXIT_INTERPRET, pc);
-  add_imm(e, T3, T2, offsetof(agc_bytes, data));
-  put32(e, 0x38606800u | (uint32_t)T0 << 16 | (uint32_t)T3 << 5 | (uint32_t)T0); /* ldrb w9, [x12, x9] */
+  add_imm(e, T0, T0, offsetof(agc_bytes, data));
+  put32(e, 0x38606800u | (uint32_t)T0 << 16 | (uint32_t)T2 << 5 | (uint32_t)T0); /* ldrb w9, [x11, x9] */
   store_value(e, a, AGC_T_INT, T0);
 }
 
@@ -706,6 +706,7 @@ void A64(builtin)(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, u
    ONE_CHAR, the String in R[a] (its tag checked first) has one character. */
 void A64(plain_leaf)(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span,
                      const agc_jit_plain *plain) {
+  e->failed |= plain->inline_kind != AGC_JIT_CALL_PLAIN; /* Bytes.at fails past its checks: only inline */
   for (uint32_t k = 0; k < 2; k++)
     if (plain->tags[k] != AGC_T_VOID) tag_or_interpret(e, (uint32_t)in.a + k, plain->tags[k], pc);
   if (plain->one_char) {

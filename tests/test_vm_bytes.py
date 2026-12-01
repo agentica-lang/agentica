@@ -22,8 +22,8 @@ def peer(tmp_path_factory):
     return compile_agc(FIXTURES / "bytes-peer.agc", tmp_path_factory.mktemp("bytes") / "bytes-peer.agcb")
 
 
-def answers(peer, lines):
-    result = run_vm(peer, stdin="".join(line + "\n" for line in lines))
+def answers(peer, lines, *flags):
+    result = run_vm(peer, *flags, stdin="".join(line + "\n" for line in lines))
     assert result.code == 0, result.stderr
     found = result.stdout.split("\n")
     assert found.pop() == ""
@@ -171,8 +171,9 @@ def int_of(text):
 
 
 def test_scans_match_python(peer):
-    """count reads every byte with A[i] in a loop, which compiled code runs inline; index and to_i cover negative
-    starts, a start at or past the end, values that are not bytes, signs, and Ints at and past the 64-bit edges."""
+    """count reads every byte with A[i] in a loop, which compiled code runs inline (`--jit always` compiles it on a
+    JIT host); index and to_i cover negative starts, a start at or past the end, values that are not bytes, signs,
+    and Ints at and past the 64-bit edges."""
     rng = random.Random(SEED + 6)
     data = values(rng) + [b"\r\n" * 40 + rng.randbytes(600)]
     lines = []
@@ -195,3 +196,4 @@ def test_scans_match_python(peer):
         lines.append(f"to_i,{whole.hex()},{len(head)},{len(text)}")
         expected.append(int_of(text))
     assert answers(peer, lines) == expected
+    assert answers(peer, lines, "--jit", "always") == expected

@@ -14,7 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Compiled code reads `Bytes.length`, `b.size` and `b[i]` itself, with no call, so a loop over the bytes of a buffer runs about twice as fast (#2076).
+- Compiled code reads `Bytes.length`, `b.size` and `b[i]` itself, with no call, so a loop that reads a buffer byte by byte runs about twice as fast (#2076).
 - The collector lets about twice the live data be allocated between two collections (at most 256 MiB), so a program that keeps a large live set collects less often, for a heap of about three times that data; `--max-heap` still bounds it, and `AGENTICA_GC_HEAP=0` turns it off (#2077).
 
 ## [0.40.0] - 2026-11-30

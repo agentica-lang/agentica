@@ -139,8 +139,8 @@ static void words(void) {
     0xEB0A013Fu,                    /* cmp x9, x10 */
     0x54000043u,                    /* b.lo over the exit */
     0x14000000u,                    /* b to the INTERPRET exit */
-    0x9100216Cu,                    /* add x12, x11, #8 */
-    0x38696989u,                    /* ldrb w9, [x12, x9] */
+    0x91002129u,                    /* add x9, x9, #8 */
+    0x38696969u,                    /* ldrb w9, [x11, x9] */
   };
   expect_words(&e, start, bytes_at, 16, "Bytes.at");
   /* LIST_GET reads the tail inline: the index is checked against the length, then against the tail's start. A list of

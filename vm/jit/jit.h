@@ -252,7 +252,7 @@ typedef struct {
   uint8_t inline_kind; /* an agc_jit_inline */
 } agc_jit_plain;
 /* The checks of B, or NULL when B is not one of the leaf rows that cannot fail once those checks pass (plain_leaves
-   in jit.c). */
+   in jit.c), or of the rows that compiled code runs inline (INLINE_KIND), which agc_emit_plain_leaf refuses. */
 const agc_jit_plain *agc_jit_plain_of(const agc_builtin *b);
 /* The CALL_BUILTIN of such a row in compiled code, once its checks passed: a plain call that writes ARGS[0], with no
    catch, as nothing can fail. WHERE is as for agc_jit_call_builtin; only the checked builds read it, which call

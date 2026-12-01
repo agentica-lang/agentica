@@ -586,7 +586,7 @@ _Static_assert(offsetof(agc_bytes, data) == 8, "the byte load below uses an 8-bi
 void agc_emit_bytes_at(agc_emitter *e, uint32_t a, uint32_t pc) {
   object(e, a, AGC_T_BYTES, pc);
   tag_or_interpret(e, a + 1, AGC_T_INT, pc);
-  load(e, RAX, REGS, WORD(a + 1));
+  load_word(e, a + 1);
   op_mem(e, true, 0x3B, RAX, RCX, AGC_JIT_LIST_LEN); /* cmp rax, [rcx + len] */
   exit_if(e, CC_AE, AGC_JIT_EXIT_INTERPRET, pc);
   BYTES(e, 0x0F, 0xB6, 0x44, 0x01, 0x08); /* movzx eax, byte [rcx + rax + 8] */
@@ -698,6 +698,7 @@ void agc_emit_builtin(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builti
    so the code has a fixed size. */
 void agc_emit_plain_leaf(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span,
                          const agc_jit_plain *plain) {
+  e->failed |= plain->inline_kind != AGC_JIT_CALL_PLAIN; /* Bytes.at fails past its checks: only inline */
   for (uint32_t k = 0; k < 2; k++)
     if (plain->tags[k] != AGC_T_VOID) tag_or_interpret(e, (uint32_t)in.a + k, (agc_tag)plain->tags[k], pc);
   if (plain->one_char) {
