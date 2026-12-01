@@ -318,9 +318,8 @@ static uint64_t pause_bucket_end(size_t bucket) {
 static void grow_from_live(uint64_t live) {
   uint64_t divisor = GC_get_free_space_divisor();
   uint64_t scaled = live / (divisor ? divisor : 1);
-  size_t interval = scaled > LIVE_GROWTH_CAP / (LIVE_GROWTH * FREE_SPACE_DIVISOR)
-                      ? LIVE_GROWTH_CAP
-                      : (size_t)scaled * LIVE_GROWTH * FREE_SPACE_DIVISOR;
+  const size_t factor = (size_t)LIVE_GROWTH * FREE_SPACE_DIVISOR;
+  size_t interval = scaled > LIVE_GROWTH_CAP / factor ? LIVE_GROWTH_CAP : (size_t)scaled * factor;
   if (heap_limit) {
     size_t room = heap_limit > live ? (heap_limit - (size_t)live) / 2 : 0;
     if (room < interval) interval = room;
