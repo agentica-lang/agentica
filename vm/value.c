@@ -47,9 +47,30 @@ typedef struct {
    `stop_ns` is when the current stop of the world began, 0 outside one; `buckets` counts the pauses by their length
    (pause_bucket). */
 typedef struct {
+  bool on;
   uint64_t start_ns, start_cpu_us, stop_ns, pauses, max_ns, total_ns, used_last, used_max;
   uint64_t buckets[PAUSE_BUCKETS];
 } pause_record;
+
+/* The heap's growth from the live data (#2077). libgc collects once about (live pointer bytes / divisor) were
+   allocated and counts text at a quarter, so a program that keeps a large live set, which every collection marks
+   whole, spent up to 40% of its time collecting. After each collection the bytes to allocate before the next one are
+   at least LIVE_GROWTH times the live data at the VM's divisor (scaled by FREE_SPACE_DIVISOR / divisor, so
+   GC_FREE_SPACE_DIVISOR still trades memory for time), at most LIVE_GROWTH_CAP: a heap of about LIVE_GROWTH + 1
+   times the live data. Under --max-heap at most half the room left, so the heap stops short of the limit instead of
+   leaning on libgc's retries there. AGENTICA_GC_HEAP=0 (`off`) keeps libgc's own rule.
+   libgc has no count of the live bytes. The blocks in use after a collection also hold the garbage that its lazy
+   sweep finds later; a collection that allocation or GC_gcollect starts sweeps every block first (GC_reclaim_all, as
+   its stop function is not GC_never_stop_func), so at the next one's mark start the live bytes of the last are
+   `used` at its end less what the sweep found since. A collection that libgc starts otherwise (out of memory with
+   nothing allocated since the last one, or the retries under --max-heap) does not sweep first, and the garbage left
+   unswept counts as live until the next collection measures again.
+   The counter of found bytes reads 0 when negative (the free lists are subtracted from it), so `found` may be low by
+   the bytes on the free lists, which also counts as live. Written under the collector's lock. */
+typedef struct {
+  bool off, seen;
+  uint64_t used, found;
+} live_estimate;
 #endif
 
 #ifdef AGC_NO_GC
@@ -70,6 +91,8 @@ const char *__asan_default_options(void) { return "detect_leaks=0:allocator_may_
 #else
 #define FREE_SPACE_DIVISOR 2
 #define HEAP_FLOOR_DEFAULT ((size_t)32 << 20)
+#define LIVE_GROWTH 2
+#define LIVE_GROWTH_CAP ((size_t)256 << 20)
 #endif
 
 static const char oom_line[] = "agentica: out of memory\n";
@@ -84,6 +107,7 @@ static bool heap_limit_json; // NOLINT(cppcoreguidelines-avoid-non-const-global-
 /* The collector's event callback gets no context, so its record is process state (docs/vm/10-io-multicore.md
    §10.2.3). */
 static pause_record pause_log; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static live_estimate live_last; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 /* The counts of the calling thread while it counts (agc_alloc_count_start): plain integers, never a GC pointer. */
 static _Thread_local bool counting; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -278,6 +302,68 @@ static void own_signal_table(void) {
 }
 #endif
 
+#ifndef AGC_NO_GC
+static size_t pause_bucket(uint64_t us) {
+  if (us < PAUSE_EXACT) return (size_t)us;
+  unsigned top = 63u - (unsigned)__builtin_clzll(us);
+  return PAUSE_EXACT + (size_t)(top - 4) * 4 + (size_t)((us >> (top - 2)) & 3);
+}
+
+static uint64_t pause_bucket_end(size_t bucket) {
+  if (bucket < PAUSE_EXACT) return bucket;
+  unsigned top = (unsigned)((bucket - PAUSE_EXACT) / 4) + 4;
+  uint64_t quarter = (bucket - PAUSE_EXACT) % 4;
+  return ((5 + quarter) << (top - 2)) - 1;
+}
+
+static void grow_from_live(uint64_t live) {
+  uint64_t divisor = GC_get_free_space_divisor();
+  uint64_t scaled = live / (divisor ? divisor : 1);
+  const size_t factor = (size_t)LIVE_GROWTH * FREE_SPACE_DIVISOR;
+  size_t interval = scaled > LIVE_GROWTH_CAP / factor ? LIVE_GROWTH_CAP : (size_t)scaled * factor;
+  if (heap_limit) {
+    size_t room = heap_limit > live ? (heap_limit - (size_t)live) / 2 : 0;
+    if (room < interval) interval = room;
+  }
+  GC_set_min_bytes_allocd(interval ? interval : 1);
+}
+
+/* Runs in the collecting thread with the collector's lock held, the world stopped or not: it reads a clock and the
+   collector's counters (the _unsafe getter, as the lock is held), sets libgc's minimum allocation (a plain store
+   libgc reads under that lock) and allocates nothing. */
+static void GC_CALLBACK on_gc_event(GC_EventType event) {
+  pause_record *r = &pause_log;
+  if (event == GC_EVENT_MARK_START || event == GC_EVENT_RECLAIM_END) {
+    struct GC_prof_stats_s stats;
+    (void)GC_get_prof_stats_unsafe(&stats, sizeof stats);
+    live_estimate *e = &live_last;
+    if (event == GC_EVENT_MARK_START) {
+      if (e->off || !e->seen) return;
+      uint64_t garbage = stats.bytes_reclaimed_since_gc > e->found ? stats.bytes_reclaimed_since_gc - e->found : 0;
+      grow_from_live(e->used > garbage ? e->used - garbage : 0);
+      return;
+    }
+    e->seen = true;
+    e->used = stats.heapsize_full > stats.free_bytes_full ? stats.heapsize_full - stats.free_bytes_full : 0;
+    e->found = stats.bytes_reclaimed_since_gc;
+    if (!r->on) return;
+    r->used_last = e->used;
+    if (r->used_last > r->used_max) r->used_max = r->used_last;
+  } else if (!r->on) {
+    return;
+  } else if (event == GC_EVENT_PRE_STOP_WORLD) {
+    r->stop_ns = agc_trace_now();
+  } else if (event == GC_EVENT_POST_START_WORLD && r->stop_ns) {
+    uint64_t ns = agc_trace_now() - r->stop_ns;
+    r->stop_ns = 0;
+    r->pauses++;
+    r->total_ns += ns;
+    if (ns > r->max_ns) r->max_ns = ns;
+    r->buckets[pause_bucket(ns / 1000)]++;
+  }
+}
+#endif
+
 /* A size in bytes, with an optional K, M or G suffix (powers of 1024), as libgc's GC_INITIAL_HEAP_SIZE takes it:
    digits only, at most 1 TiB. */
 bool agc_gc_heap_parse(const char *text, size_t *bytes) {
@@ -322,17 +408,19 @@ void agc_init(void) {
      up: Campfire's routes ran 12-36% faster (64 MB and more gave longer pauses). The cost is memory: a program that
      allocates a lot touches up to the whole floor before its first collection. GC_INITIAL_HEAP_SIZE, libgc's own
      variable, wins when it is set, even to a value libgc refuses (GC_INIT has used it); AGENTICA_GC_HEAP sets the
-     floor, and 0 turns it off. A bad value keeps the default here: agc_launch_env reports it before anything runs.
-     After the warn proc, so a floor the system cannot give (64G) is skipped without libgc's warning: the heap then
-     grows as it would without one. */
+     floor, and 0 turns it and the growth from the live data off (libgc's own sizing). A bad value keeps the default
+     here: agc_launch_env reports it before anything runs. After the warn proc, so a floor the system cannot give
+     (64G) is skipped without libgc's warning: the heap then grows as it would without one. */
   const char *initial = getenv("GC_INITIAL_HEAP_SIZE"), *floor_text = getenv("AGENTICA_GC_HEAP");
   size_t heap_floor = HEAP_FLOOR_DEFAULT;
   if (floor_text && *floor_text && !agc_gc_heap_parse(floor_text, &heap_floor)) heap_floor = HEAP_FLOOR_DEFAULT;
   size_t heap = GC_get_heap_size();
   if (!(initial && *initial) && heap_floor > heap) (void)GC_expand_hp(heap_floor - heap);
+  live_last.off = heap_floor == 0;
   /* Finalizers (only the TLS.Context's) run when agc_gc_finalize_pending calls them, between turns, so OpenSSL is
      never entered from inside a collection or in the middle of a builtin. */
   GC_set_finalize_on_demand(1);
+  GC_set_on_collection_event(on_gc_event);
 #endif
 }
 
@@ -457,9 +545,21 @@ void agc_gc_measure(void) {
 #endif
 }
 
+#ifndef AGC_NO_GC
+static void *reset_growth(void *unused) {
+  (void)unused;
+  GC_set_min_bytes_allocd(1);
+  return NULL;
+}
+#endif
+
+/* An explicit collection starts a new phase (the hand-off from the front end to the program): the minimum its mark
+   start set came from the live data before it (the compiler's), so libgc's own rule and the floor size the next
+   interval, until the next collection measures the live data of this one. */
 void agc_gc_collect(void) {
 #ifndef AGC_NO_GC
   GC_gcollect();
+  (void)GC_call_with_alloc_lock(reset_growth, NULL);
 #endif
 }
 
@@ -476,43 +576,10 @@ void agc_free(void *object) {
 }
 
 #ifndef AGC_NO_GC
-static size_t pause_bucket(uint64_t us) {
-  if (us < PAUSE_EXACT) return (size_t)us;
-  unsigned top = 63u - (unsigned)__builtin_clzll(us);
-  return PAUSE_EXACT + (size_t)(top - 4) * 4 + (size_t)((us >> (top - 2)) & 3);
-}
-
-static uint64_t pause_bucket_end(size_t bucket) {
-  if (bucket < PAUSE_EXACT) return bucket;
-  unsigned top = (unsigned)((bucket - PAUSE_EXACT) / 4) + 4;
-  uint64_t quarter = (bucket - PAUSE_EXACT) % 4;
-  return ((5 + quarter) << (top - 2)) - 1;
-}
-
-/* Runs in the collecting thread with the collector's lock held, the world stopped or not: it reads a clock and the
-   collector's counters (the _unsafe getter, as the lock is held) and allocates nothing. */
-static void GC_CALLBACK on_gc_event(GC_EventType event) {
-  pause_record *r = &pause_log;
-  if (event == GC_EVENT_PRE_STOP_WORLD) {
-    r->stop_ns = agc_trace_now();
-  } else if (event == GC_EVENT_POST_START_WORLD && r->stop_ns) {
-    uint64_t ns = agc_trace_now() - r->stop_ns;
-    r->stop_ns = 0;
-    r->pauses++;
-    r->total_ns += ns;
-    if (ns > r->max_ns) r->max_ns = ns;
-    r->buckets[pause_bucket(ns / 1000)]++;
-  } else if (event == GC_EVENT_RECLAIM_END) {
-    struct GC_prof_stats_s stats;
-    (void)GC_get_prof_stats_unsafe(&stats, sizeof stats);
-    r->used_last = stats.heapsize_full > stats.free_bytes_full ? stats.heapsize_full - stats.free_bytes_full : 0;
-    if (r->used_last > r->used_max) r->used_max = r->used_last;
-  }
-}
-
 static void *clear_record(void *unused) {
   (void)unused;
   memset(&pause_log, 0, sizeof pause_log);
+  pause_log.on = true;
   pause_log.start_ns = agc_trace_now();
   pause_log.start_cpu_us = agc_trace_cpu_us();
   return NULL;
@@ -536,7 +603,6 @@ static uint64_t pause_rank(const pause_record *r, uint64_t rank) {
 void agc_gc_record_start(void) {
 #ifndef AGC_NO_GC
   (void)GC_call_with_alloc_lock(clear_record, NULL);
-  GC_set_on_collection_event(on_gc_event);
 #endif
 }
 
