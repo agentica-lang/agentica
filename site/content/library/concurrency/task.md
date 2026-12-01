@@ -305,7 +305,7 @@ end
 Limits, checked before any item starts (also for an empty list, which gives `[]`):
 
 - `limit` is 1 to 1024, otherwise `RUNTIME-INVALID-COUNT`. A `limit` above the list size starts every item at once.
-- `timeout_ms` above 0: a literal `0` or less is `CHECK-INVALID-DURATION`, another value `RUNTIME-INVALID-DURATION`.
+- `timeout_ms` above 0: a literal `0` or less (or a constant of one) is `CHECK-INVALID-DURATION`, another value `RUNTIME-INVALID-DURATION`.
 
 Cancellation (a timed-out item):
 
@@ -327,7 +327,7 @@ Tips:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pauses the current task. `0` lets other tasks run; a negative literal is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`.
+Pauses the current task. `0` lets other tasks run; a negative literal (or a constant of one) is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String

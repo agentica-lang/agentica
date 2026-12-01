@@ -51,8 +51,8 @@ each task's values but not the interleaving: do not depend on cross-task order.
 
 `Task.sleep` takes nonnegative milliseconds (0 yields); a negative value is
 `RUNTIME-INVALID-DURATION` at the argument (`CHECK-INVALID-DURATION` for a
-literal). `pending_count` counts tasks of this
-run that have not ended, not `main` and not the task of a `Task.monitor` message.
+literal or a constant of one). `pending_count` counts tasks of this run that
+have not ended, not `main` and not the task of a `Task.monitor` message.
 
 ## Handles and ownership
 
@@ -250,8 +250,7 @@ Errors: `error("channel: closed")` (a send to a closed channel, or a recv from a
 closed, drained one) and `error("channel: timed out")`. Values sent before
 `close` are still received after it. Every call has a timeout: 0 tries once, a
 negative value is `RUNTIME-INVALID-DURATION` (`CHECK-INVALID-DURATION` for a
-literal), and there is no wait-forever
-value.
+literal or a constant of one), and there is no wait-forever value.
 
 `ch.close(e)` closes with a reason, an `Error`: senders, and receivers once the
 values left are taken, get `error(e)` in place of the closed error, and

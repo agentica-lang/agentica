@@ -341,6 +341,9 @@ def test_a_literal_duration_below_what_the_builtin_takes_is_invalid(tmp_path):
         (program("puts(ch.recv(-1))"), bad, (11, 16), "-1"),
         (program("puts(ch.send(1, -9223372036854775808))"), bad, (11, 19), "-9223372036854775808"),
         (program("puts(ch.address.send(1, -5))"), bad, (11, 27), "-5"),
+        (program("puts(t |> Task.await(0))"), bad, (11, 24), "0"),
+        (program("puts(ch.lazy(-1).first(1))"), bad, (11, 16), "-1"),
+        (program("puts(Task.map([1], 2, timeout_ms: 0) do |n| ok(n) end)"), bad, (11, 37), "0"),
         (program("puts(Task.await(t, ms))\n  puts(Task.await(t, 1))\n  Task.sleep(ms - 1)"), None),
         (program("puts(ch.recv(0))\n  Task.sleep(0)\n  puts(ch.send(1, NONE))"), None),
     ], tmp_path)

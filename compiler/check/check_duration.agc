@@ -5,7 +5,7 @@
 import Ast from "../syntax/ast"
 import State from "check_state"
 import Defaults from "defaults"
-import Builtins from "../catalog/builtins"
+import RubyForm from "ruby_form"
 
 ## The duration parameter of each builtin that checks one, and the least value it takes: a timed await and the
 ## timeout of an item of Task.map wait at least 1 ms (an await with 0 would be a poll, which the language leaves out:
@@ -32,11 +32,7 @@ def check_durations(cx: State.Cx, st: State.St, site: State.Site) -> Result[Bool
 
   form = site.selected
   count = site.args.size
-  shape = Defaults.Shape(required: count, total: count, fn_last: false)
-  if Builtins.defaulted?(form)
-    shape = Defaults.builtin_shape(form)
-  end
-
+  shape = Defaults.builtin_shape(form)
   for index in 0...count
     param = Defaults.param_of(shape, site.node.slots, count, index)
     if param < form.parameters.size and form.parameters[param].name == wanted.unwrap!
@@ -56,17 +52,14 @@ def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result
   positive = POSITIVE.include?(name)
   return ok(true) if sign.unwrap! > 0 or (sign.unwrap! == 0 and !positive)
 
-  if positive
-    return error(
-      State.fail_help(
-        cx,
-        st,
-        "CHECK-INVALID-DURATION",
-        "#{name} takes a timeout of 1 ms or more",
-        Ast.expr_span(arg),
-        "give the whole time you can spare, once; there is no poll with 0",
-      ),
-    )
+  least = "0 ms"
+  help = "use 0 to try once without waiting, or a positive number of milliseconds"
+  if name == "Task.await"
+    least = "1 ms"
+    help = "give the whole time you can spare, once; there is no poll with 0"
+  elsif positive
+    least = "1 ms"
+    help = "give each item at least 1 ms to run"
   end
 
   error(
@@ -74,9 +67,9 @@ def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result
       cx,
       st,
       "CHECK-INVALID-DURATION",
-      "#{name} takes 0 ms or more",
+      "#{RubyForm.shown(name)} takes #{least} or more",
       Ast.expr_span(arg),
-      "use 0 to try once without waiting, or a positive number of milliseconds",
+      help,
     ),
   )
 end
@@ -93,6 +86,7 @@ def sign_of(cx: State.Cx, expr: Ast.Expr, depth: Int) -> Optional[Int]
       sign_of(cx, node.operand, depth + 1).map do |sign| 0 - sign end
 
     Ast.Expr.ConstRef(node) ->
+      # A constant the check cache blanked is left to the runtime check, like any value it cannot see.
       site = cx.const_sites.get(node.name)
       return none if site.none? or site.unwrap!.blanked
 

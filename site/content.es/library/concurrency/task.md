@@ -306,7 +306,7 @@ end
 Límites, que se comprueban antes de que empiece ningún elemento (también con una lista vacía, que da `[]`):
 
 - `limit` va de 1 a 1024; si no, `RUNTIME-INVALID-COUNT`. Un `limit` mayor que el tamaño de la lista inicia todos los elementos a la vez.
-- `timeout_ms` mayor que 0: un literal `0` o menor es `CHECK-INVALID-DURATION`, otro valor `RUNTIME-INVALID-DURATION`.
+- `timeout_ms` mayor que 0: un literal `0` o menor (o una constante de uno) es `CHECK-INVALID-DURATION`, otro valor `RUNTIME-INVALID-DURATION`.
 
 Cancelación (de un elemento que agotó su tiempo):
 
@@ -328,7 +328,7 @@ Consejos:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pausa la tarea actual. `0` deja que otras tareas se ejecuten; un literal negativo es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`.
+Pausa la tarea actual. `0` deja que otras tareas se ejecuten; un literal negativo (o una constante de uno) es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String
