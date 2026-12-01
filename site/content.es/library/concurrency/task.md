@@ -161,7 +161,7 @@ Espera como máximo `timeout_ms` milisegundos.
 - `Await[R]` es un enum integrado: `Await.Done(value)` guarda el resultado, y `Await.TimedOut` (sin payload ni paréntesis) significa que el tiempo se acabó antes.
 - Un `case` debe cubrir las dos variantes, o usar `_`. `Await` es un nombre reservado (ninguna estructura, enum o alias de importación puede usarlo), y `try` no se aplica a él.
 - El resultado puede llevar anotación (`outcome: Await[Int]`), y se puede imprimir e interpolar: `IO.inspect` muestra `Await.Done(42)` o `Await.TimedOut`. Usar `try` sobre él es `CHECK-TYPE-MISMATCH` en la llamada.
-- `timeout_ms` debe ser mayor que 0; si no, `RUNTIME-INVALID-DURATION` en el argumento. Llámalo una sola vez con el tiempo total que puedas dar; no lo consultes en bucle.
+- `timeout_ms` debe ser mayor que 0: un literal `0` o menor (o una constante de uno) es `CHECK-INVALID-DURATION` en el argumento, y otro valor de 0 o menos es `RUNTIME-INVALID-DURATION` ahí. No hay consulta con 0, a diferencia de [`Channel`](/library/concurrency/channel/): llámalo una sola vez con el tiempo total que puedas dar.
 - Un tiempo de espera agotado no cancela la tarea. Sigue en marcha, y una espera posterior da su resultado. Una tarea terminada nunca da un tiempo de espera agotado.
 - Si la tarea falla o se cancela antes, recibes el resultado de una espera normal: `Await.Done(error(text))` para una tarea de `Result`; si no, `RUNTIME-TASK-CRASHED` o `RUNTIME-TASK-CANCELLED`. Un fallo después de `Await.TimedOut` no llega al llamador.
 - Una espera con tiempo omite la comprobación de ciclos: una tarea que se espera a sí misma con tiempo de espera recibe `Await.TimedOut`, y una espera normal a una tarea que espera con tiempo de espera no es `RUNTIME-TASK-AWAIT-CYCLE`.
@@ -306,7 +306,7 @@ end
 Límites, que se comprueban antes de que empiece ningún elemento (también con una lista vacía, que da `[]`):
 
 - `limit` va de 1 a 1024; si no, `RUNTIME-INVALID-COUNT`. Un `limit` mayor que el tamaño de la lista inicia todos los elementos a la vez.
-- `timeout_ms` debe ser mayor que 0; si no, `RUNTIME-INVALID-DURATION`.
+- `timeout_ms` mayor que 0: un literal `0` o menor es `CHECK-INVALID-DURATION`, otro valor `RUNTIME-INVALID-DURATION`.
 
 Cancelación (de un elemento que agotó su tiempo):
 
@@ -328,7 +328,7 @@ Consejos:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pausa la tarea actual. `0` deja que otras tareas se ejecuten; un valor negativo es `RUNTIME-INVALID-DURATION`.
+Pausa la tarea actual. `0` deja que otras tareas se ejecuten; un literal negativo es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String

@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The checker reports `CHECK-INVALID-DURATION` at a timeout or sleep written as a number (or a constant of one) below what the builtin takes: `Task.await(t, 0)` and a `Task.map` timeout of 0 or less, a negative `Task.sleep` or `Channel` timeout; other values keep the runtime check (#2075).
 - `Bytes.index(byte, from = 0)` finds a byte as Ruby's `byteindex` does, and `Bytes.to_i(start, length)` reads the decimal Int in a byte range with no copy (#2076).
 
 ### Changed

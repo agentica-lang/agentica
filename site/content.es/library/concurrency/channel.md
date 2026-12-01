@@ -57,7 +57,7 @@ Añade el valor al final y da `ok()`. Si un canal acotado está lleno, la tarea 
 
 - `error("channel: closed")`, la razón de un [cierre con razón](#channelclose), o `error("channel: timed out")`.
 
-`timeout_ms` es 0 o más; `0` lo intenta una vez y nunca espera. Un valor negativo es `RUNTIME-INVALID-DURATION`. Nada espera para siempre.
+`timeout_ms` es 0 o más; `0` lo intenta una vez y nunca espera. Un literal negativo es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`. Nada espera para siempre.
 
 ```agentica
 def main() -> Void

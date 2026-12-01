@@ -160,7 +160,7 @@ Waits at most `timeout_ms` milliseconds.
 - `Await[R]` is a builtin enum: `Await.Done(value)` holds the result, `Await.TimedOut` (no payload, no parentheses) means time ran out first.
 - A `case` must match both variants, or use `_`. `Await` is reserved (no struct, enum or import alias may use it), and `try` does not apply to it.
 - The result can be annotated (`outcome: Await[Int]`), printed and interpolated: `IO.inspect` shows `Await.Done(42)` or `Await.TimedOut`. `try` on it is `CHECK-TYPE-MISMATCH` at the call.
-- `timeout_ms` must be above 0, otherwise `RUNTIME-INVALID-DURATION` at the argument. Call it once with the total time you can spare; do not poll.
+- `timeout_ms` must be above 0: a literal `0` or less (or a constant of one) is `CHECK-INVALID-DURATION` at the argument, and another value of 0 or less is `RUNTIME-INVALID-DURATION` there. There is no poll with 0, unlike [`Channel`](/library/concurrency/channel/): call it once with the total time you can spare.
 - A timeout does not cancel the task. It keeps running, and a later await gives its result. An ended task never times out.
 - If the task crashes or is cancelled first, you get the plain await's outcome: `Await.Done(error(text))` for a `Result` task, otherwise `RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. A crash after `Await.TimedOut` does not reach the caller.
 - A timed await skips the cycle check: a task awaiting itself with a timeout gets `Await.TimedOut`, and a plain await of a task that waits with a timeout is not `RUNTIME-TASK-AWAIT-CYCLE`.
@@ -305,7 +305,7 @@ end
 Limits, checked before any item starts (also for an empty list, which gives `[]`):
 
 - `limit` is 1 to 1024, otherwise `RUNTIME-INVALID-COUNT`. A `limit` above the list size starts every item at once.
-- `timeout_ms` above 0, otherwise `RUNTIME-INVALID-DURATION`.
+- `timeout_ms` above 0: a literal `0` or less is `CHECK-INVALID-DURATION`, another value `RUNTIME-INVALID-DURATION`.
 
 Cancellation (a timed-out item):
 
@@ -327,7 +327,7 @@ Tips:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pauses the current task. `0` lets other tasks run; a negative value is `RUNTIME-INVALID-DURATION`.
+Pauses the current task. `0` lets other tasks run; a negative literal is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String

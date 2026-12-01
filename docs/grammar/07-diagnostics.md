@@ -165,6 +165,10 @@ code that is not obvious from its section:
 - `/a/x`, `/a/ii` (`LEX-REGEX-FLAG`)
 - `/a+/` in a file that does not import `std/regex` (`CHECK-REGEX-IMPORT`)
 - `/ab)/`, `/a{2,1}/` (`CHECK-INVALID-REGEX`)
+- `Task.await(t, 0)`, `Task.map(xs, 2, 0)`, `Task.sleep(-1)`, `ch.recv(-1)`: a
+  timeout or sleep written as a number, or as a constant of one, below what the
+  builtin takes (`CHECK-INVALID-DURATION`); a value known only at run time is
+  `RUNTIME-INVALID-DURATION`
 - `puts /x/` (`PARSE-UNEXPECTED-TOKEN`)
 - a `##` doc block that is not directly above a `def`, `struct`, `enum`, field
   or variant (`PARSE-DETACHED-DOC`)

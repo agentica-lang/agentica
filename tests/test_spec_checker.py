@@ -315,3 +315,32 @@ def test_a_name_that_only_feeds_a_new_value_is_still_unused(tmp_path):
     for (head, body, _), text, diagnostic in zip(cases, texts, found):
         first = text.splitlines().index(head.splitlines()[-1]) + 1
         assert position(diagnostic["range"]["start"]) == (first, 3), body
+
+
+DURATION = "NONE = 0\n\nLATER = -NONE\n\n"
+TASK = ("  t = Task.spawn do 1 end\n  ch: Channel[Int] = Channel.new(1)\n  ms = 0\n"
+        "  _ = [t, t]\n  _ = ch.empty? or ms > 0\n")
+
+
+def test_a_literal_duration_below_what_the_builtin_takes_is_invalid(tmp_path):
+    # A timed await and a Task.map timeout take 1 ms or more, there being no poll with 0 (#2075); a sleep and the
+    # channel timeouts take 0 or more. A literal, a negated one or a constant of one is checked; anything else keeps
+    # the runtime check (RUNTIME-INVALID-DURATION).
+    def program(line):
+        return DURATION + main_with(TASK + "  " + line)
+
+    bad = "CHECK-INVALID-DURATION"
+    verify([
+        (program("puts(Task.await(t, 0))"), bad, (11, 22), "0"),
+        (program("puts(Task.await(t, -1))"), bad, (11, 22), "-1"),
+        (program("puts(Task.await(t, NONE))"), bad, (11, 22), "NONE"),
+        (program("puts(Task.await(t, LATER))"), bad, (11, 22), "LATER"),
+        (program("puts(Task.await(t, timeout_ms: 0))"), bad, (11, 34), "0"),
+        (program("puts(Task.map([1], 2, 0) do |n| ok(n) end)"), bad, (11, 25), "0"),
+        (program("Task.sleep(-1)"), bad, (11, 14), "-1"),
+        (program("puts(ch.recv(-1))"), bad, (11, 16), "-1"),
+        (program("puts(ch.send(1, -9223372036854775808))"), bad, (11, 19), "-9223372036854775808"),
+        (program("puts(ch.address.send(1, -5))"), bad, (11, 27), "-5"),
+        (program("puts(Task.await(t, ms))\n  puts(Task.await(t, 1))\n  Task.sleep(ms - 1)"), None),
+        (program("puts(ch.recv(0))\n  Task.sleep(0)\n  puts(ch.send(1, NONE))"), None),
+    ], tmp_path)

@@ -20,6 +20,7 @@ import PreludeCalls from "check_prelude"
 import State from "check_state"
 import CheckTypes from "check_types"
 import Defaults from "defaults"
+import Durations from "check_duration"
 import RubyForm from "ruby_form"
 
 ## Checks a call of the builtin entry (the first form of the name). expected is the type the context wants, Unknown
@@ -65,6 +66,7 @@ def check_builtin_call(
   try check_block_target(cx, current, node, form)
   site = State.Site(node: node, args: node.args, selected: form, expected: expected)
   out = try check_rule(cx, current, site, form.rule)
+  try Durations.check_durations(cx, out.st, site)
   ok(with_type_args(out, node, form))
 end
 

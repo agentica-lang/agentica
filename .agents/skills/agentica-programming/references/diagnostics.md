@@ -264,7 +264,8 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
 - `RUNTIME-END-OF-INPUT`: `IO.gets!` (or `gets!`) at the end of input; test
   `IO.eof?()` first, or use `IO.gets`, which gives an error Result.
 - `RUNTIME-INVALID-DURATION`: a negative `Task.sleep` duration or `Channel`
-  timeout, a `Task.await` or `Task.map` `timeout_ms` of 0 or less.
+  timeout, a `Task.await` or `Task.map` `timeout_ms` of 0 or less. Written as a
+  literal or a constant of one, it is `CHECK-INVALID-DURATION` at the argument.
 - `RUNTIME-INVALID-SIGNAL`: `System.Signal.Quit` or `System.Signal.Kill` in
   the list of `System.subscribe`.
 - `RUNTIME-TASK-CANCELLED`, `RUNTIME-TASK-CRASHED`: `Task.await` on a task the
