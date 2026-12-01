@@ -564,6 +564,46 @@ def test_the_heap_starts_at_32_mib_and_the_environment_sets_it(tmp_path):
     assert starts[("0", None)] < 1024
 
 
+COLLECTION = re.compile(r"^GC #([0-9]+) freed -?[0-9]+ bytes, heap ([0-9]+) KiB", re.M)
+IN_USE = re.compile(r"^In-use heap: [0-9]+% \(([0-9]+) KiB pointers \+ ([0-9]+) KiB other\)$", re.M)
+# 15 MB of maps and lists stay live while 800,000 requests replace entries.
+LIVE_SET = """\
+def main() -> Void
+  kept: Map[Int, List[Int]] = {}
+  for i in 0...100000
+    kept = kept.put(i, [i, i + 1])
+  end
+  total = 0
+  for r in 0...800000
+    key = r * 7919 % 100000
+    kept = kept.put(key, [r, r % 7])
+    total += kept[key].length
+  end
+  puts(total)
+end
+"""
+
+
+def test_the_heap_grows_from_the_live_data(tmp_path):
+    """After each collection about twice the live bytes are allocated before the next one (#2077): with 15 MB live,
+    libgc's own rule collected 87 times, this collects about 53 times, for a heap of under four times the live data.
+    Without the heap floor, so only the growth counts."""
+    if TARGET_OS == "windows" or "no libgc" in run([*vm_command(), "--version"], env=vm_environment(),
+                                                   timeout=scaled(10)).stdout:
+        pytest.skip("libgc's log is on stderr only off Windows, and the sanitizer build has no libgc")
+    source = tmp_path / "live.agc"
+    source.write_text(LIVE_SET)
+    program = compile_agc(source, tmp_path / "live.agcb")
+    got = run_vm(program, env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": "0"}), timeout=scaled(60))
+    assert (got.code, got.stdout) == (0, "1600000\n")
+    collections = COLLECTION.findall(got.stderr)
+    pointers, other = IN_USE.findall(got.stderr)[-1]
+    live_kib = int(pointers) + int(other)
+    assert live_kib > 12 * 1024
+    assert len(collections) < 70
+    assert int(collections[-1][1]) < 5 * live_kib
+
+
 def test_a_bad_heap_size_is_a_start_error(tmp_path):
     """AGENTICA_GC_HEAP takes bytes or a number with K, M or G, up to 1024G; anything else is a start error (status 2)
     with nothing on stdout, and a good size runs."""

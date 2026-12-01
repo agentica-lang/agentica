@@ -127,6 +127,15 @@ does not make obvious:
   space is used up. libgc counts pointer-free bytes at a quarter, so a server
   whose heap is mostly text collected every 2 MB without it, with every thread
   stopped.
+- Growth from the live data: after each collection `vm/value.c` sets libgc's
+  minimum allocation before the next one (`GC_set_min_bytes_allocd`) to twice
+  the live bytes, at most 256 MiB and under `--max-heap` at most half the room
+  left; libgc takes the larger of that and its own rule. A program with a large
+  live set, which every collection marks whole, then collects about half as
+  often, for a heap of about three times its live data (#2077). libgc keeps no
+  count of live bytes: the blocks in use after a collection, less the garbage
+  its lazy sweep finds in them before the next collection, which reads it at
+  that one's mark start.
 
 ### 5.4 Shared small values
 
