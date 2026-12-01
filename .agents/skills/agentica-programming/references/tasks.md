@@ -50,8 +50,9 @@ own `Random` generator split from its parent at spawn, so `--seed N` repeats
 each task's values but not the interleaving: do not depend on cross-task order.
 
 `Task.sleep` takes nonnegative milliseconds (0 yields); a negative value is
-`RUNTIME-INVALID-DURATION` at the argument. `pending_count` counts tasks of this
-run that have not ended, not `main` and not the task of a `Task.monitor` message.
+`RUNTIME-INVALID-DURATION` at the argument (`CHECK-INVALID-DURATION` for a
+literal or a constant of one). `pending_count` counts tasks of this run that
+have not ended, not `main` and not the task of a `Task.monitor` message.
 
 ## Handles and ownership
 
@@ -86,8 +87,9 @@ flushed and closed (not after a flush to a FIFO or pipe).
 parentheses). Match both or add `_`; `Await` is reserved (`CHECK-REDEFINED-NAME`
 for a struct, enum, type parameter or import alias with it) and `try` does not
 apply. A timeout does not cancel the task or stop the caller: the task runs on,
-and a later await returns its result. `timeout_ms` must be positive: 0 or less
-is `RUNTIME-INVALID-DURATION` (no poll with 0, unlike `Channel`). Call it once
+and a later await returns its result. `timeout_ms` must be positive: a literal
+0 or less, or a constant of one, is `CHECK-INVALID-DURATION`, another value
+`RUNTIME-INVALID-DURATION` (no poll with 0, unlike `Channel`). Call it once
 with the total time you can spare, not in a polling loop. A crash or cancel
 before the timeout gives the plain-await outcome (`Await.Done(error("task
 crashed: ..."))` for a `Result` task, else a halt). A `Task[Void]` gives
@@ -247,8 +249,8 @@ timeout.
 Errors: `error("channel: closed")` (a send to a closed channel, or a recv from a
 closed, drained one) and `error("channel: timed out")`. Values sent before
 `close` are still received after it. Every call has a timeout: 0 tries once, a
-negative value is `RUNTIME-INVALID-DURATION`, and there is no wait-forever
-value.
+negative value is `RUNTIME-INVALID-DURATION` (`CHECK-INVALID-DURATION` for a
+literal or a constant of one), and there is no wait-forever value.
 
 `ch.close(e)` closes with a reason, an `Error`: senders, and receivers once the
 values left are taken, get `error(e)` in place of the closed error, and

@@ -558,8 +558,8 @@ def test_the_arguments_are_diagnostics_at_their_own_span(tmp_path):
         ("limit 0", "Task.map([1], 0, 100)", "0, 100", "RUNTIME-INVALID-COUNT"),
         ("limit 1025", "Task.map([1], 1025, 100)", "1025", "RUNTIME-INVALID-COUNT"),
         ("empty list", "Task.map(empty, 0, 100)", "0, 100", "RUNTIME-INVALID-COUNT"),
-        ("timeout 0", "Task.map([1], 2, 0)", "0)", "RUNTIME-INVALID-DURATION"),
-        ("timeout -5", "Task.map([1], 2, -5)", "-5", "RUNTIME-INVALID-DURATION"),
+        ("timeout 0", "Task.map([1], 2, empty.size)", "empty.size", "RUNTIME-INVALID-DURATION"),
+        ("timeout -5", "Task.map([1], 2, empty.size - 5)", "empty.size - 5", "RUNTIME-INVALID-DURATION"),
     ]
     for _name, call, argument, code in cases:
         program = "def main() -> Void\n  empty: List[Int] = []\n  _ = empty\n  puts(%s do |n| ok(n) end)\nend\n" % call

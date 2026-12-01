@@ -56,7 +56,7 @@ Adds the value at the back and gives `ok()`. When a bounded channel is full, the
 
 - `error("channel: closed")`, the reason of a [close with a reason](#channelclose), or `error("channel: timed out")`.
 
-`timeout_ms` is 0 or more; `0` tries once and never waits. A negative value is `RUNTIME-INVALID-DURATION`. Nothing waits forever.
+`timeout_ms` is 0 or more; `0` tries once and never waits. A negative literal (or a constant of one) is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`. Nothing waits forever.
 
 ```agentica
 def main() -> Void
