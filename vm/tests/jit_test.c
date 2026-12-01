@@ -920,7 +920,8 @@ static agc_value counts(agc_vm *v, agc_value *args, uint32_t span) {
 
 /* R1 = ROW(ARG), then RETURN R1, compiled and run at native depth 0 with one unit of the turn left: the exit, with R1
    in *OUT. A plain leaf charges nothing, so the turn is as it was. */
-static AGC_JIT_CALLER agc_jit_exit plain_call(const agc_builtin *row, agc_value arg, agc_value *out) {
+static AGC_JIT_CALLER agc_jit_exit plain_call_with(const agc_builtin *row, agc_value arg, agc_value second,
+                                                   agc_value *out) {
   static one_function f;
   const agc_builtin *rows[1] = {row};
   memset(&f, 0, sizeof f);
@@ -936,13 +937,17 @@ static AGC_JIT_CALLER agc_jit_exit plain_call(const agc_builtin *row, agc_value 
   t->frame_capacity = t->frame_count = t->depth = 1;
   int64_t left = vm.turn_left;
   vm.turn_left = 1;
-  agc_value R[4] = {agc_nil(), arg, agc_nil(), agc_nil()};
+  agc_value R[4] = {agc_nil(), arg, second, agc_nil()};
   agc_jit_exit got = code(&vm, R, NULL, 0);
   assert(t->turn_cost == 0 && vm.turn_left == 1);
   *out = R[1];
   vm.turn_left = left;
   *t = saved;
   return got;
+}
+
+static AGC_JIT_CALLER agc_jit_exit plain_call(const agc_builtin *row, agc_value arg, agc_value *out) {
+  return plain_call_with(row, arg, agc_nil(), out);
 }
 
 /* The rows of plain_leaves are leaf rows of the builtin tables or direct rows that charge nothing, and only those get
@@ -959,7 +964,7 @@ static AGC_JIT_CALLER void plain_leaf_calls(void) {
       assert(!checks || b->leaf || (b->direct && b->cost == AGC_COST_NONE));
       assert(!checks || !checks->one_char || checks->tags[0] == AGC_T_STRING);
     }
-  assert(plain == 8);
+  assert(plain == 10);
   static const agc_builtin row = {"String.length", 1, counts, AGC_NATIVE_NONE, AGC_COST_NONE, false, true, false, false};
   static const agc_builtin not_leaf = {"String.length", 1, counts, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false};
   assert(agc_jit_plain_of(&row) && !agc_jit_plain_of(&not_leaf));
@@ -1208,12 +1213,34 @@ static AGC_JIT_CALLER void helpers(void) {
   binary(AGC_OP_LIST_LEN, long_values, any, AGC_STATUS_OK, agc_int(LONG));
   /* List.size is read by the code itself; another tag leaves for the interpreter with the window as it was. */
   const agc_builtin *size = agc_find_builtin((const uint8_t *)"List.size", 9, 1);
-  assert(size && agc_jit_plain_of(size) && agc_jit_plain_of(size)->list_len);
+  assert(size && agc_jit_plain_of(size) && agc_jit_plain_of(size)->inline_kind == AGC_JIT_LIST_SIZE);
   agc_value got;
   expect_exit(plain_call(size, long_ints, &got), AGC_JIT_EXIT_RETURN, 1);
   assert(same_bits(got, agc_int(LONG)));
   expect_exit(plain_call(size, two, &got), AGC_JIT_EXIT_INTERPRET, 0);
   assert(same_bits(got, two));
+  /* So are Bytes.length and Bytes.at; an index outside the bytes (a negative one too) or a wrong tag leaves for the
+     interpreter, which fails as it does, the window as it was. */
+  const agc_builtin *length = agc_find_builtin((const uint8_t *)"Bytes.length", 12, 1);
+  const agc_builtin *byte_at = agc_find_builtin((const uint8_t *)"Bytes.at", 8, 2);
+  assert(length && agc_jit_plain_of(length)->inline_kind == AGC_JIT_BYTES_LENGTH);
+  assert(byte_at && agc_jit_plain_of(byte_at)->inline_kind == AGC_JIT_BYTES_AT);
+  agc_value bytes = agc_bytes_value(agc_make_bytes((const uint8_t *)"\x00\x7f\xff", 3));
+  expect_exit(plain_call(length, bytes, &got), AGC_JIT_EXIT_RETURN, 1);
+  assert(same_bits(got, agc_int(3)));
+  expect_exit(plain_call(length, long_ints, &got), AGC_JIT_EXIT_INTERPRET, 0);
+  static const int64_t bytes_at[][2] = {{0, 0}, {1, 127}, {2, 255}};
+  for (size_t k = 0; k < sizeof bytes_at / sizeof bytes_at[0]; k++) {
+    expect_exit(plain_call_with(byte_at, bytes, agc_int(bytes_at[k][0]), &got), AGC_JIT_EXIT_RETURN, 1);
+    assert(same_bits(got, agc_int(bytes_at[k][1])));
+  }
+  static const int64_t outside[] = {3, -1, INT64_MIN};
+  for (size_t k = 0; k < sizeof outside / sizeof outside[0]; k++) {
+    expect_exit(plain_call_with(byte_at, bytes, agc_int(outside[k]), &got), AGC_JIT_EXIT_INTERPRET, 0);
+    assert(same_bits(got, bytes));
+  }
+  expect_exit(plain_call_with(byte_at, bytes, agc_float(1.0), &got), AGC_JIT_EXIT_INTERPRET, 0);
+  expect_exit(plain_call_with(byte_at, two, agc_int(0), &got), AGC_JIT_EXIT_INTERPRET, 0);
 }
 
 /* The reads without a helper (R3 = R1 read at index or variant 2): a wrong tag or an index past the count leaves for

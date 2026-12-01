@@ -57,23 +57,30 @@ struct agc_jit_batch {
    character. Their only agc_fail is agc_as_*'s wrong tag or String.code's other count, and running out of memory exits
    the process. Compiled code checks and calls them with no catch (agc_jit_call_plain). String.starts_with? and
    ends_with? are direct rows, not leaves (their compare grows with the prefix), but they charge nothing, never park
-   or yield, so agc_jit_call_builtin's tail has nothing to do for them. vm/tests/jit_test.c checks that each one is a
-   leaf row or a direct row that charges nothing. */
+   or yield, so agc_jit_call_builtin's tail has nothing to do for them. List.size, Bytes.length and Bytes.at are never
+   called from compiled code, which reads the length or the byte itself (agc_jit_inline): Bytes.at, which halts on an
+   index outside the bytes, leaves for the interpreter there. vm/tests/jit_test.c checks that each one is a leaf row
+   or a direct row that charges nothing. */
 typedef struct {
   const char *name;
   uint32_t arity;
   agc_jit_plain checks;
 } plain_leaf;
 
+_Static_assert(offsetof(agc_bytes, len) == AGC_JIT_LIST_LEN && sizeof(((agc_bytes *)0)->len) == 8,
+              "compiled code reads the length of a Bytes where it reads a list's (agc_emit_length)");
+
 static const plain_leaf plain_leaves[] = {
-    {"List.size", 1, {{AGC_T_LIST, AGC_T_VOID}, false, true}},
-    {"List.append", 2, {{AGC_T_LIST, AGC_T_VOID}, false, false}},
-    {"ok", 1, {{AGC_T_VOID, AGC_T_VOID}, false, false}},
-    {"Result.ok?", 1, {{AGC_T_RESULT, AGC_T_VOID}, false, false}},
-    {"String.length", 1, {{AGC_T_STRING, AGC_T_VOID}, false, false}},
-    {"String.code", 1, {{AGC_T_STRING, AGC_T_VOID}, true, false}},
-    {"String.starts_with?", 2, {{AGC_T_STRING, AGC_T_STRING}, false, false}},
-    {"String.ends_with?", 2, {{AGC_T_STRING, AGC_T_STRING}, false, false}},
+    {"List.size", 1, {{AGC_T_LIST, AGC_T_VOID}, false, AGC_JIT_LIST_SIZE}},
+    {"Bytes.length", 1, {{AGC_T_BYTES, AGC_T_VOID}, false, AGC_JIT_BYTES_LENGTH}},
+    {"Bytes.at", 2, {{AGC_T_BYTES, AGC_T_INT}, false, AGC_JIT_BYTES_AT}},
+    {"List.append", 2, {{AGC_T_LIST, AGC_T_VOID}, false, AGC_JIT_CALL_PLAIN}},
+    {"ok", 1, {{AGC_T_VOID, AGC_T_VOID}, false, AGC_JIT_CALL_PLAIN}},
+    {"Result.ok?", 1, {{AGC_T_RESULT, AGC_T_VOID}, false, AGC_JIT_CALL_PLAIN}},
+    {"String.length", 1, {{AGC_T_STRING, AGC_T_VOID}, false, AGC_JIT_CALL_PLAIN}},
+    {"String.code", 1, {{AGC_T_STRING, AGC_T_VOID}, true, AGC_JIT_CALL_PLAIN}},
+    {"String.starts_with?", 2, {{AGC_T_STRING, AGC_T_STRING}, false, AGC_JIT_CALL_PLAIN}},
+    {"String.ends_with?", 2, {{AGC_T_STRING, AGC_T_STRING}, false, AGC_JIT_CALL_PLAIN}},
 };
 
 /* The opcode a fused one starts with (vm/value.h): its STEP or CONST, compiled alone like the instruction after it,
@@ -441,17 +448,17 @@ static void forget(agc_emitter *e) {
    that code checked or wrote inline, which the interpreter checks and writes the same way when it runs the
    instruction after an exit. A tag holds from the instruction that made it to the end of its block: emit_function
    forgets every tag at a jump target, and every tag goes here at an instruction without a case below (a call, a
-   CALL_BUILTIN other than the inline List.size, an instruction that is one helper call, one without code), since
-   any of them may write registers; LIST_GET and a slow EQ or NE keep only what the instruction itself checked or
+   CALL_BUILTIN other than an inline row (agc_jit_inline), an instruction that is one helper call, one without
+   code), since any of them may write registers; LIST_GET and a slow EQ or NE keep only what the instruction itself checked or
    wrote. The tags stay across a STEP, its slow exit included, and across an inline instruction whose failed check
    leaves for the interpreter to run that one instruction: neither writes a register the code does not. The operands
    come before R[a], which may be one of them.
    forget also drops the payload the emitter holds in a machine register (agc_emitter.next_held). */
-static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_instr in, bool list_size) {
+static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_instr in, bool inline_int) {
   uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
   uint8_t moved = in.b < e->tag_count ? e->tags[in.b] : AGC_JIT_TAG_UNKNOWN;
   bool ints = agc_emit_ints(e, in);
-  if (list_size) {
+  if (inline_int) {
     know(e, in.a, AGC_T_INT);
     return;
   }
@@ -550,7 +557,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
     agc_instr in = f->code[pc];
     agc_opcode op = (agc_opcode)plain_op(in.op);
     uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
-    bool list_size = false;
+    bool inline_int = false;
     if (target[pc]) forget(e);
     agc_emit_label(e, pc);
     switch (op) {
@@ -590,7 +597,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
         agc_emit_helper(e, helper, two, charged, in, pc);
         break;
       }
-      case AGC_OP_LIST_LEN: agc_emit_list_len(e, in.a, in.b, AGC_STATUS_WRONG_TAG, pc); break;
+      case AGC_OP_LIST_LEN: agc_emit_length(e, in.a, in.b, AGC_T_LIST, AGC_STATUS_WRONG_TAG, pc); break;
       case AGC_OP_LIST_GET: agc_emit_list_get(e, in, pc); break;
       case AGC_OP_LIST: agc_emit_list(e, in); break;
       case AGC_OP_CLOSURE:
@@ -667,9 +674,12 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
         /* As for CALL, the C tests' hand-made code may have no builtin table. */
         const agc_builtin *b = bx < p->builtin_count ? p->builtins[bx] : NULL;
         const agc_jit_plain *plain = b ? agc_jit_plain_of(b) : NULL;
-        list_size = plain && plain->list_len;
-        if (list_size)
-          agc_emit_list_len(e, in.a, in.a, AGC_JIT_EXIT_INTERPRET, pc);
+        inline_int = plain && plain->inline_kind != AGC_JIT_CALL_PLAIN;
+        if (inline_int && plain->inline_kind == AGC_JIT_BYTES_AT)
+          agc_emit_bytes_at(e, in.a, pc);
+        else if (inline_int)
+          agc_emit_length(e, in.a, in.a, plain->inline_kind == AGC_JIT_LIST_SIZE ? AGC_T_LIST : AGC_T_BYTES,
+                          AGC_JIT_EXIT_INTERPRET, pc);
         else if (plain)
           agc_emit_plain_leaf(e, in, pc, (uint64_t)(uintptr_t)b, f->spans[pc], plain);
         else if (b && (b->direct || b->leaf))
@@ -682,7 +692,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       }
       default: agc_emit_exit(e, AGC_JIT_EXIT_INTERPRET, pc); break;
     }
-    track_tags(e, p, op, in, list_size);
+    track_tags(e, p, op, in, inline_int);
   }
   return agc_emit_end(e);
 }

@@ -1,12 +1,13 @@
 """Bytes against Python's bytes, on generated inputs.
 
-tests/fixtures/bytes-peer.agc answers one case a line: from_list, to_a, at, slice, take, drop, +, Bytes.concat, `==` and
-`!=`, how many keys a Set and a Map keep (the hash and the key equality), `.bytes` on an interpolated string,
+tests/fixtures/bytes-peer.agc answers one case a line: from_list, to_a, at, slice, take, drop, index, to_i, +,
+Bytes.concat, `==` and `!=`, how many keys a Set and a Map keep (the hash and the key equality), `.bytes` on an interpolated string,
 Bytes.concat of a list literal and a chain of `+`, and Bytes.build. The expected answers come from Python's bytes and set. The inputs
 cover the empty value, one byte, every byte value, equal values that are separate objects, and values that differ in
 one byte, in the length or in the last byte only.
 """
 import random
+import re
 
 import pytest
 
@@ -149,4 +150,48 @@ def test_bytes_build_matches_python(peer):
         for item in items:
             whole += b"$%d\r\n" % len(item) + item + f"\r\n{number} {text}\r\n".encode()
         expected.append(whole.hex())
+    assert answers(peer, lines) == expected
+
+
+def ruby_index(data, byte, start):
+    """Ruby's String#byteindex of one byte: a negative start counts from the end; a start outside finds nothing."""
+    if start < 0:
+        start += len(data)
+    if not 0 <= byte <= 255 or not 0 <= start <= len(data):
+        return "none"
+    found = data.find(bytes([byte]), start)
+    return "none" if found < 0 else str(found)
+
+
+def int_of(text):
+    if not re.fullmatch(rb"[+-]?[0-9]+", text):
+        return "number.parse"
+    n = int(text)
+    return str(n) if -(2**63) <= n < 2**63 else "number.range"
+
+
+def test_scans_match_python(peer):
+    """count reads every byte with A[i] in a loop, which compiled code runs inline; index and to_i cover negative
+    starts, a start at or past the end, values that are not bytes, signs, and Ints at and past the 64-bit edges."""
+    rng = random.Random(SEED + 6)
+    data = values(rng) + [b"\r\n" * 40 + rng.randbytes(600)]
+    lines = []
+    expected = []
+    for item in data:
+        byte = rng.choice([0, 10, 13, 255, rng.randrange(256)])
+        lines.append(f"count,{item.hex()},{byte}")
+        expected.append(str(item.count(byte)))
+        for start in (0, 1, -1, len(item), len(item) + 1, -len(item), -len(item) - 1, rng.randint(-300, 300)):
+            needle = item[rng.randrange(len(item))] if item and rng.random() < 0.7 else rng.choice([-1, 256, 7])
+            lines.append(f"index,{item.hex()},{needle},{start}")
+            expected.append(ruby_index(item, needle, start))
+    edges = [b"0", b"-0", b"+7", b"-", b"+", b"", b" 1", b"1 ", b"12a", b"\xff1", b"9223372036854775807",
+             b"9223372036854775808", b"-9223372036854775808", b"-9223372036854775809", b"0009223372036854775807",
+             b"99999999999999999999999"]
+    numbers = edges + [str(rng.randint(-(2**64), 2**64) >> rng.randrange(66)).encode() for _ in range(200)]
+    for text in numbers:
+        head, tail = rng.randbytes(rng.randrange(4)), rng.randbytes(rng.randrange(4))
+        whole = head + text + tail
+        lines.append(f"to_i,{whole.hex()},{len(head)},{len(text)}")
+        expected.append(int_of(text))
     assert answers(peer, lines) == expected

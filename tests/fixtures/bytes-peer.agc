@@ -9,6 +9,9 @@
 #   drop,A,n           A.drop(n)
 #   equal,A,B          "A == B" then "A != B"
 #   at,A,i             A.at(i), and A[i]
+#   count,A,N          how many bytes of A are N, read one by one with A[i] up to A.length
+#   index,A,N,from     A.index(N, from): the index, or "none"
+#   to_i,A,start,len   A.to_i(start, len): the Int, or the kind of the error
 #   items,A,B,C,D      how many distinct values the Set of the four and the Map of the four keys hold
 #   from_list,N,N,...  Bytes.from_list of the Ints: the hex, or "error"
 #   to_a,A             the bytes as Ints
@@ -45,6 +48,26 @@ def answer(fields: List[String]) -> String
     data = bytes_of(fields[1])
     index = fields[2].to_i!
     return "#{data.at(index)} #{data[index]}"
+  elsif op == "count"
+    data = bytes_of(fields[1])
+    byte = fields[2].to_i!
+    count = 0
+    for i in 0...data.length
+      if data[i] == byte
+        count += 1
+      end
+    end
+    return "#{count}"
+  elsif op == "index"
+    case bytes_of(fields[1]).index(fields[2].to_i!, fields[3].to_i!)
+      some(at) -> return "#{at}"
+      none -> return "none"
+    end
+  elsif op == "to_i"
+    case bytes_of(fields[1]).to_i(fields[2].to_i!, fields[3].to_i!)
+      ok(n) -> return "#{n}"
+      error(e) -> return e.kind
+    end
   elsif op == "items"
     keys = [bytes_of(fields[1]), bytes_of(fields[2]), bytes_of(fields[3]), bytes_of(fields[4])]
     table: Map[Bytes, Int] = {}

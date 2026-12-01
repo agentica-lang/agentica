@@ -196,6 +196,35 @@ end
 90
 ```
 
+## index and to_i
+
+```signature
+Bytes.index(bytes: Bytes, byte: Int, from: Int = 0) -> Optional[Int]
+Bytes.to_i(bytes: Bytes, start: Int, length: Int) -> Result[Int]
+```
+
+`index` gives the first index of a byte at or after `from`, as Ruby's `byteindex`: a negative `from` counts from the end, and a `from` still outside the bytes, a byte not found or an `Int` that is not a byte (outside 0 to 255) gives `none`. `to_i` reads the `length` bytes from `start` as `String#to_i` reads a String: an optional `+` or `-`, then decimal digits only, with no copy. Anything else is an error of kind `number.parse`, and a value outside the 64-bit range one of kind `number.range`; a range outside the bytes stops the program as `slice` does. With them, a parser of a wire format finds a line end and reads a length without a `String` or a copy for each field.
+
+```agentica
+def main() -> Void
+  b = "$12\r\nhello".bytes
+  lf = b.index(10).unwrap!
+  puts(lf)
+  puts(b.to_i(1, lf - 2).unwrap!)
+  puts(b.index("l".code, -2))
+  puts(b.index("z".code))
+  puts(b.to_i(0, 3).message)
+end
+```
+
+```output
+4
+12
+some(8)
+none
+the bytes are not a decimal Int
+```
+
 ## slice, take and drop
 
 ```signature

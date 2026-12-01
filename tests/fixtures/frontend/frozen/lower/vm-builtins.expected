@@ -32,12 +32,14 @@ Bytes.drop
 Bytes.equal
 Bytes.from_list
 Bytes.incomplete_utf8_length
+Bytes.index
 Bytes.length
 Bytes.plus
 Bytes.scrub
 Bytes.slice
 Bytes.take
 Bytes.to_a
+Bytes.to_i
 Channel.address
 Channel.close
 Channel.closed?
