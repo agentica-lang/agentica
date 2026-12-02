@@ -20,7 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `std/http`: a `Proxy-Authorization` header that the caller sets goes only to the proxy: with the `CONNECT` of an `https` call, and it is dropped with no proxy or on an `HTTP.start` connection to `https`, so a target never gets it (#2086).
+- **Breaking:** `std/http`: a `Proxy-Authorization` header that the caller sets goes only to the proxy: with the `CONNECT` of an `https` call (it went to the target before), and it is dropped with no proxy or on an `HTTP.start` connection to `https`, so a target never gets it (#2086).
 
 ## [0.40.0] - 2026-11-30
 

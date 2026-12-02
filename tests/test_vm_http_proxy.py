@@ -253,6 +253,12 @@ def main() -> Void
   conn = HTTP.start(a, HTTP.ClientOptions(proxy: "http://us%40er:p%3Ass%2Fw@#{locked}")).unwrap!
   IO.inspect(conn)
   HTTP.finish(conn)
+  lower = [HTTP.Header(name: "proxy-authorization", value: args[3])]
+  show(HTTP.post_response("#{a}/echo", "direct".bytes, lower))
+  direct = HTTP.start(a).unwrap!
+  head = HTTP.send_request(direct, "POST", "/echo", "start".bytes, mine).unwrap!
+  puts("start #{head.status} #{String.from_bytes(HTTP.read_body(direct).unwrap!).unwrap!}")
+  HTTP.finish(direct)
   show(HTTP.get_response("#{a}/seen"))
   puts("-- a bad login or a bad proxy never quotes the user info")
   shown(HTTP.get_response("#{a}/hello", HTTP.ClientOptions(proxy: "http://%zz:hunter2@127.0.0.1:1")))
@@ -322,6 +328,8 @@ def test_the_user_info_of_the_proxy_is_its_basic_login_and_a_407_names_the_proxy
         "200 got 4 bytes: mine",
         "-- printing a connection shows no password, and the origin never got a Proxy-Authorization header",
         "<INSPECT>",
+        "200 got 6 bytes: direct",
+        "start 200 got 5 bytes: start",
         "200 seen []",
         "-- a bad login or a bad proxy never quotes the user info",
         bad_login,
@@ -644,6 +652,10 @@ def main() -> Void
   into: Channel[Bytes] = Channel.new(2)
   Task.spawn(&chunks, into)
   show(HTTP.upload("PUT", "#{c}/echo", into, -1, mine, plain))
+  wrong = HTTP.ClientOptions(proxy: "http://us%40er:hunter2@#{locked}", tls: some(context))
+  show(HTTP.post_response("#{c}/echo", "wins".bytes, mine, wrong))
+  lower = [HTTP.Header(name: "proxy-authorization", value: args[8])]
+  show(HTTP.post_response("#{c}/echo", "lower".bytes, lower, plain))
   crlf = [HTTP.Header(name: "Proxy-Authorization", value: "Basic x\\r\\nX-Smuggled: 1")]
   show(HTTP.post_response("#{c}/echo", "crlf".bytes, crlf, plain))
   show(HTTP.post_response("#{c}/echo", "direct".bytes, mine, HTTP.ClientOptions(tls: some(context))))
@@ -722,6 +734,8 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
         "200 got 4 bytes: mine",
         "open 200 200000",
         "200 got 7 bytes: 0123456",
+        "200 got 4 bytes: wins",
+        "200 got 5 bytes: lower",
         "http: Proxy-Authorization must be printable ASCII text",
         "200 got 6 bytes: direct",
         "start 200 got 5 bytes: start",
@@ -729,7 +743,7 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
         "200 seen []",
     ], lines
     # The CONNECT lines the peer saw, in order: a tunnel for each call, and the same again on the system trust.
-    seen = [peer.next_line().split(" ", 2)[2] for _ in range(16 + 7 + 1 + 2 + 3 + 4)]
+    seen = [peer.next_line().split(" ", 2)[2] for _ in range(16 + 7 + 1 + 2 + 3 + 6)]
     connect = "CONNECT 127.0.0.1:%s HTTP/1.1 | 127.0.0.1:%s"
     on_c, on_d = connect % (tls_c, tls_c), connect % (tls_d, tls_d)
     assert seen[:16] == [on_c, on_c, on_d, on_c, on_c, on_c, on_c, on_c] * 2, seen
@@ -739,9 +753,9 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
     assert seen[21].rsplit(" | ", 1)[1].startswith("Basic ") and seen[21].rsplit(" | ", 1)[1] != LOGIN
     assert seen[23] == on_c, seen
     assert seen[24:29] == [connect % ("9", "9")] * 2 + [connect % ("7", "7")] + [connect % ("8", "8")] * 2, seen
-    # The caller's own header reached the locked proxy on each CONNECT, and the CRLF one was refused before any; a
-    # connection of HTTP.start drops it.
-    assert seen[29:] == [on_c + " | " + LOGIN] * 3 + [on_c], seen
+    # The caller's own header (whatever the case of its name) reached the locked proxy on each CONNECT, in place of a
+    # wrong user info; the CRLF one was refused before any; a connection of HTTP.start drops it.
+    assert seen[29:] == [on_c + " | " + LOGIN] * 5 + [on_c], seen
     everything = result.stdout + result.stderr
     for secret in ("hunter2", "p:ss", "p%3Ass", "ss/w", "us@er", "us%40er"):
         assert secret not in everything, secret
