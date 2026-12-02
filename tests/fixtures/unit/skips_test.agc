@@ -44,3 +44,8 @@ def test_a_task_left_running_at_the_skip() -> Result[Void]
   Task.spawn do Task.sleep(60000) end
   Test.skip("too early")
 end
+
+def test_a_dropped_skip_then_an_error_of_its_kind() -> Result[Void]
+  _ = Test.skip("dropped")
+  error("not the skip", kind: "test.skipped")
+end

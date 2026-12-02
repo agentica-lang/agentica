@@ -96,14 +96,15 @@ class UnitTest(TestCase):
         self.assertEqual(status, 1)
         results = report_cases(report)
         self.assertEqual(statuses(report), ["passed", "skipped", "skipped", "failed", "skipped", "failed", "failed",
-                                            "failed", "failed"])
+                                            "failed", "failed", "failed"])
         self.assertEqual([results[index]["reason"] for index in (1, 2, 4)],
                          ["no NeuronCore\non this machine", "", "checked"])
         # A skip never hides a failure: one before it, one after a skip whose result was dropped, or tasks left running.
-        self.assertEqual([field(results[index], "code") for index in (3, 5, 6, 7, 8)], [
+        # Only the very error the skip returned ends the test as skipped, not another one of its kind.
+        self.assertEqual([field(results[index], "code") for index in (3, 5, 6, 7, 8, 9)], [
             "RUNTIME-TEST-ASSERTION", "RUNTIME-TEST-ASSERTION", "RUNTIME-TEST-ERROR", "RUNTIME-TEST-ASSERTION",
-            "RUNTIME-TEST-PENDING-TASKS"])
-        self.assertEqual((report["passed"], report["failed"], report["skipped"]), (1, 5, 3))
+            "RUNTIME-TEST-PENDING-TASKS", "RUNTIME-TEST-ERROR"])
+        self.assertEqual((report["passed"], report["failed"], report["skipped"]), (1, 6, 3))
         plain = self.agentica_test("--only", "skips", skips)
         self.assertEqual(plain.code, 0, plain.stdout)
         self.assertIn("SKIP %s / skips on this machine\n  no NeuronCore on this machine\n" % skips, plain.stdout)
