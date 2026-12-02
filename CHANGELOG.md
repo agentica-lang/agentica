@@ -13,6 +13,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
 
+### Fixed
+
+- `File.read_text` of a device that reports size 0 (`/dev/zero`) reads to its end or the limit instead of one byte (#2092).
+
 ## [0.41.0-beta.1] - 2026-12-02
 
 ### Added
