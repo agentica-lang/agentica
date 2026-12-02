@@ -2,7 +2,7 @@
 title: Funciones
 weight: 6
 description: Define funciones, devuelve valores, recursión y valores de función.
-source_hash: "c5be02fbccfd"
+source_hash: "d6b17eff50a2"
 ---
 
 ## Define una función {#define-a-function}
@@ -91,7 +91,7 @@ end
 1 apple
 ```
 
-El valor empieza en la línea de `=`; puede seguir en más líneas, como cualquier expresión: dentro de paréntesis o de un bloque, o en una línea siguiente que empiece con `.name`. El tipo del resultado sigue siendo obligatorio. Una función `Void` no tiene un valor que dar, así que no puede usar esta forma, y tampoco `case` ni `if`, que son sentencias. Las funciones de una línea pueden ir una tras otra sin línea vacía entre ellas, como pueden las constantes; junto a cualquier otra declaración sigue haciendo falta la línea vacía, salvo justo después de un import, como en toda declaración. `agentica fmt` elige entre las dos formas ([Formato](/cli/#format)). En un bloque `extern`, `= "name"` después de una firma es, en cambio, el nombre C de la función (ver [Código nativo](/library/io-and-system/native/)).
+El valor empieza en la línea de `=`; puede seguir en más líneas, como cualquier expresión: dentro de paréntesis o de un bloque, o en una línea siguiente que empiece con `.name`. El tipo del resultado sigue siendo obligatorio. Una función `Void` no tiene un valor que dar, así que no puede usar esta forma, y tampoco `case` ni `if`, que son sentencias. Las funciones de una línea pueden ir una tras otra sin línea vacía entre ellas, como pueden las constantes; junto a cualquier otra declaración sigue haciendo falta la línea vacía, salvo justo después de una importación, como en toda declaración. `agentica fmt` elige entre las dos formas ([Formato](/cli/#format)). En un bloque `extern`, `= "name"` después de una firma es, en cambio, el nombre C de la función (ver [Código nativo](/library/io-and-system/native/)).
 
 ## Funciones Void {#void-functions}
 
