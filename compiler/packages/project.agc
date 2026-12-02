@@ -218,7 +218,7 @@ def check_dependencies(
     end
 
     # A package may write any pin for a member: the member is its folder.
-    in_folder = locked.member and Members.member?(members, dependency.source)
+    in_folder = locked.member and GitSource.same_place?(locked.source, dependency.source)
     versioned = of_package and (GitSource.meets?(locked.source, dependency.source) or in_folder)
     if !GitSource.same?(dependency.source, locked.source) and !versioned
       wanted = GitSource.describe(dependency.source)
