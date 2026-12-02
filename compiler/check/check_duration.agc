@@ -20,7 +20,21 @@ DURATIONS = {
   "Address.send": "timeout_ms",
 }
 
-POSITIVE = Set.new(["Task.await", "Task.map"])
+## The names of both tables (DURATIONS and STD_DURATIONS) whose least value is 1 ms: the others take 0.
+POSITIVE = Set.new(["Task.await", "Task.map", "Actor.stop"])
+
+## The same for the std/ functions that pass a timeout on to one of those builtins (Actor.cast, send and call reach
+## Address.send, and Actor.stop reaches Task.await), under the name of their module in STD_MODULES.
+STD_DURATIONS = {
+  "Actor.cast": "timeout_ms",
+  "Actor.send": "timeout_ms",
+  "Actor.call": "timeout_ms",
+  "Actor.stop": "timeout_ms",
+}
+
+STD_MODULES = {"std/actor.agc": "Actor"}
+
+STD_FUNCTIONS = Set.new(STD_DURATIONS.keys.map do |name| name.split(".")[1] end)
 
 MAX_DEPTH = 16
 
@@ -36,7 +50,42 @@ def check_durations(cx: State.Cx, st: State.St, site: State.Site) -> Result[Bool
   for index in 0...count
     param = Defaults.param_of(shape, site.node.slots, count, index)
     if param < form.parameters.size and form.parameters[param].name == wanted.unwrap!
-      try check_one(cx, st, name, site.args[index])
+      try check_one(cx, st, name, RubyForm.shown(name), site.args[index])
+    end
+  end
+
+  ok(true)
+end
+
+## The same for a call of a std/ function of STD_DURATIONS, after its arguments are checked (`node` has them bound).
+def check_std_durations(cx: State.Cx, st: State.St, node: Ast.Call, signature: State.Signature) -> Result[Bool]
+  marker = node.name.index_of("::")
+  return ok(true) if marker.none?
+
+  prefix = node.name.slice(0, marker.unwrap! + 2)
+  return ok(true) if !cx.std.include?(prefix)
+
+  function = node.name.slice(prefix.length, node.name.length - prefix.length)
+  return ok(true) if !STD_FUNCTIONS.include?(function)
+
+  for module in cx.modules
+    if module.prefix == prefix
+      module_name = STD_MODULES.get(module.key)
+      return ok(true) if module_name.none?
+
+      shown = "#{module_name.unwrap!}.#{function}"
+      wanted = STD_DURATIONS.get(shown)
+      return ok(true) if wanted.none?
+
+      count = node.args.size
+      for index in 0...count
+        param = Defaults.param_of(signature.shape, node.slots, count, index)
+        if param < signature.names.size and signature.names[param] == wanted.unwrap!
+          try check_one(cx, st, shown, shown, node.args[index])
+        end
+      end
+
+      return ok(true)
     end
   end
 
@@ -45,7 +94,7 @@ end
 
 private
 
-def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result[Bool]
+def check_one(cx: State.Cx, st: State.St, name: String, shown: String, arg: Ast.Expr) -> Result[Bool]
   sign = try sign_of(cx, st, arg, 0)
   return ok(true) if sign.none?
 
@@ -59,21 +108,15 @@ def check_one(cx: State.Cx, st: State.St, name: String, arg: Ast.Expr) -> Result
   elsif name == "Task.await"
     least = "1 ms"
     help = "give the whole time you can spare, once; there is no poll with 0"
+  elsif name == "Actor.stop"
+    least = "1 ms"
+    help = "give the actor the time it needs to handle its inbox and end; there is no poll with 0"
   elsif positive
     least = "1 ms"
     help = "give each item at least 1 ms to run"
   end
 
-  error(
-    State.fail_help(
-      cx,
-      st,
-      "CHECK-INVALID-DURATION",
-      "#{RubyForm.shown(name)} takes #{least} or more",
-      Ast.expr_span(arg),
-      help,
-    ),
-  )
+  error(State.fail_help(cx, st, "CHECK-INVALID-DURATION", "#{shown} takes #{least} or more", Ast.expr_span(arg), help))
 end
 
 # -1, 0 or 1 for an Int literal, a negated one, or a constant whose value is one of those; none for anything else.

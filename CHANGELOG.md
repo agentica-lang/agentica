@@ -15,6 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** the checker reports `CHECK-INVALID-DURATION` at a timeout or sleep written as a number (or a constant of one) below what the builtin takes: `Task.await(t, 0)` and a `Task.map` timeout of 0 or less, a negative `Task.sleep` or `Channel` timeout; other values keep the runtime check, and such a call fails `check` even where it never runs (#2075).
+- **Breaking:** the same check covers the `timeout_ms` of `Actor.cast`, `send` and `call` (below 0) and of `Actor.stop` (below 1) (#2085).
 - Compiled code reads `Bytes.length`, `b.size` and `b[i]` itself, with no call, so a loop that reads a buffer byte by byte runs about twice as fast (#2076).
 - The collector lets about twice the live data be allocated between two collections (at most 256 MiB), so a program that keeps a large live set collects less often, for a heap of about three times that data; `--max-heap` still bounds it, and `AGENTICA_GC_HEAP=0` turns it off (#2077).
 

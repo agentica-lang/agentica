@@ -76,9 +76,10 @@ the `Ref`; there are no methods.
   in, past its capacity.
 - The actor is a child of the task that calls `start`: a crash or cancel of
   that task cancels it. Start long-lived actors from `main` or a supervisor.
-- `timeout_ms` of `stop` must be above 0 (`RUNTIME-INVALID-DURATION`); give
-  `call` one above 0 too: `call(addr, 0)` still enqueues the message, then
-  usually gives `actor: timeout`.
+- `timeout_ms` of `stop` must be above 0, and of `cast`, `send` and `call` 0
+  or more (`RUNTIME-INVALID-DURATION`; `CHECK-INVALID-DURATION` for a literal
+  or a constant of one); give `call` one above 0: `call(addr, 0)` still
+  enqueues the message, then usually gives `actor: timeout`.
 - Names: a module keeps `NAMES: ATS[String, Address[Msg]] = ATS.new()` (a
   constant goes before the enum in a module block) and wraps `cast` and `call`
   in its own functions, so callers never see `Msg`.

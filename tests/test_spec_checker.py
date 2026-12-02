@@ -347,3 +347,31 @@ def test_a_literal_duration_below_what_the_builtin_takes_is_invalid(tmp_path):
         (program("puts(Task.await(t, ms))\n  puts(Task.await(t, 1))\n  Task.sleep(ms - 1)"), None),
         (program("puts(ch.recv(0))\n  Task.sleep(0)\n  puts(ch.send(1, NONE))"), None),
     ], tmp_path)
+
+
+ACTOR = ('import Actor from "std/actor"\n\nNONE = 0\n\nLATER = -1\n\nenum Msg\n  Ask(Channel[Int])\nend\n\n'
+         "def use(address: Address[Msg], actor: Actor.Ref[Int, Msg], ms: Int) -> Void\n  _ = [address, address]\n"
+         "  _ = [actor, actor]\n  _ = ms\n%s\nend\n\n" + main_with("  puts(1)"))
+
+
+def test_a_literal_duration_below_what_an_actor_call_takes_is_invalid(tmp_path):
+    # Actor.cast, send and call pass their timeout to Address.send (0 or more), and Actor.stop to Task.await (1 ms or
+    # more), so a literal below that fails check as for the builtins (#2085); a variable keeps the runtime check.
+    def program(line):
+        return ACTOR % ("  " + line)
+
+    bad = "CHECK-INVALID-DURATION"
+    verify([
+        (program("puts(Actor.call(address, -1) do |reply| Msg.Ask(reply) end)"), bad, (15, 28), "-1"),
+        (program("puts(Actor.call(address, LATER) do |reply| Msg.Ask(reply) end)"), bad, (15, 28), "LATER"),
+        (program("puts(Actor.cast(address, Msg.Ask(Channel.new(1)), -1))"), bad, (15, 53), "-1"),
+        (program("puts(Actor.cast(address, Msg.Ask(Channel.new(1)), timeout_ms: LATER))"), bad, (15, 65), "LATER"),
+        (program("puts(Actor.send(address, ->(reply: Channel[Int]) { Msg.Ask(reply) }, -1).ok?)"), bad, (15, 72), "-1"),
+        (program("puts(Actor.stop(actor, 0))"), bad, (15, 26), "0"),
+        (program("puts(Actor.stop(actor, NONE))"), bad, (15, 26), "NONE"),
+        # The rule follows the module, whatever name the file gives it.
+        (program("puts(Actor.stop(actor, 0))").replace('import Actor from', 'import A from').replace("Actor.", "A."),
+         bad, (15, 22), "0"),
+        (program("puts(Actor.stop(actor, ms))\n  puts(Actor.stop(actor, 1))\n  puts(Actor.cast(address, "
+                 "Msg.Ask(Channel.new(1)), 0))\n  puts(Actor.call(address, ms - 1) do |reply| Msg.Ask(reply) end)"), None),
+    ], tmp_path)
