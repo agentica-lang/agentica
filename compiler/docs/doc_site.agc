@@ -57,6 +57,13 @@ struct Source
   imports: Map[String, Bound]
 end
 
+## The anchors of the headings of one page so far: how many headings took each anchor, and the anchor of each
+## top-level export by its name.
+struct Slugs
+  taken: Map[String, Int]
+  named: Map[String, String]
+end
+
 ## One page to write, at `path` under the output folder, with its text.
 struct Page
   path: String
@@ -118,6 +125,7 @@ end
 
 private
 
+## The page of the index. A module `index.agc` at the top of the folder would have it (app/cli_doc.agc refuses one).
 INDEX = "index.md"
 SOURCE_END = ".agc"
 PAGE_END = ".md"
@@ -161,7 +169,7 @@ def stem(path: String) -> String = path.slice(0, path.length - SOURCE_END.length
 def up_from(path: String) -> String = "../" * (Paths.path_parts(path).size - 1)
 
 def page_text(source: Source, known: Map[String, Model.Module], back: String) -> String
-  blocks = ["# #{stem(source.path)}"]
+  blocks = ["# #{title_of(source.path)}"]
   case source.module.doc
     some(doc) -> blocks = blocks.push(doc)
     none -> blocks = blocks
@@ -173,6 +181,63 @@ def page_text(source: Source, known: Map[String, Model.Module], back: String) ->
   end
 
   "#{blocks.join("\n\n")}\n"
+end
+
+def title_of(path: String) -> String = "Module `#{stem(path)}`"
+
+# The anchor of each top-level export of the page of `path`, as GitHub and Hugo give them: the title first, then each
+# export and the exports of its module blocks in the order of the page, and a heading whose anchor was taken before
+# gets `-1`, `-2` and so on.
+def anchors_of(path: String, documented: Model.Module) -> Map[String, String]
+  slugs = with_slug(Slugs(taken: {}, named: {}), title_of(path), "")
+  for item in documented.items
+    slugs = item_slugs(slugs, item, item.name)
+  end
+
+  slugs.named
+end
+
+def item_slugs(slugs: Slugs, item: Model.Item, named: String) -> Slugs
+  out = with_slug(slugs, item.name, named)
+  case item.detail
+    Model.Detail.Module(inner) ->
+      for nested in inner
+        out = item_slugs(out, nested, "")
+      end
+
+    _ -> out = out
+  end
+
+  out
+end
+
+def with_slug(slugs: Slugs, heading: String, name: String) -> Slugs
+  base = slug(heading)
+  count = slugs.taken.get(base).unwrap_or(0)
+  anchor = base
+  if count > 0
+    anchor = "#{base}-#{count}"
+  end
+
+  named = slugs.named
+  if name != "" and !named.has_key?(name)
+    named = named.put(name, anchor)
+  end
+
+  Slugs(taken: slugs.taken.put(base, count + 1), named: named)
+end
+
+# A heading as an anchor: lowercase, a space as `-`, and only letters, digits, `_` and `-` kept.
+def slug(heading: String) -> String
+  kept = heading.downcase.split("").map do |char: String| slug_char(char) end
+  kept.join("")
+end
+
+def slug_char(char: String) -> String
+  return "-" if char == " "
+  return char if char == "-" or name_char?(char)
+
+  ""
 end
 
 def item_blocks(
@@ -240,7 +305,17 @@ def names_in(texts: List[String]) -> List[String]
   names: List[String] = []
   for text in texts
     current = ""
+    quoted = false
     for char in text.split("").push(" ")
+      # A string literal of a default value names nothing.
+      if char == "\""
+        quoted = !quoted
+        current = ""
+        next
+      end
+
+      next if quoted
+
       if name_char?(char) or (char == "." and current != "")
         current += char
         next
@@ -274,7 +349,8 @@ def capital?(char: String) -> Bool = char.code >= 65 and char.code <= 90
 def link_of(source: Source, known: Map[String, Model.Module], name: String) -> String
   parts = name.split(".")
   if parts.size == 1
-    return "[`#{name}`](##{anchor(name)})" if exports?(source.module, name)
+    own = anchors_of(source.path, source.module).get(name)
+    return "[`#{name}`](##{own.unwrap!})" if own.some?
 
     bound = source.imports.get(name)
     return "" if bound.none? or bound.unwrap!.name == ""
@@ -298,17 +374,13 @@ def target_link(
   return "[`#{shown}`](#{SITE_LIBRARY}#{STD_PAGES[target]}/)" if STD_PAGES.has_key?(target)
 
   found = known.get(target)
-  return "" if found.none? or !exports?(found.unwrap!, name)
+  return "" if found.none?
 
-  "[`#{shown}`](#{up_from(source.path)}#{page_path(target)}##{anchor(name)})"
+  anchor = anchors_of(target, found.unwrap!).get(name)
+  return "" if anchor.none?
+
+  "[`#{shown}`](#{up_from(source.path)}#{page_path(target)}##{anchor.unwrap!})"
 end
-
-def exports?(documented: Model.Module, name: String) -> Bool
-  documented.items.any? do |item: Model.Item| item.name == name end
-end
-
-# The anchor that GitHub and Hugo give the heading of a name: lowercase, without `?` and `!`.
-def anchor(name: String) -> String = name.downcase.split("?").join("").split("!").join("")
 
 def index_text(sources: List[Source], readme: Optional[String]) -> String
   blocks: List[String] = []

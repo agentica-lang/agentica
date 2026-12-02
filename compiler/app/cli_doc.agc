@@ -34,7 +34,7 @@ def run(words: List[String], style: String, settings: Env.Settings) -> Reply.Ans
   if rest.size > 0 and settings.workspace.directory_exists.call(rest[0])
     return Reply.Answer.Printed(Reply.failed(2, USAGE)) if trailing
 
-    return site(settings, rest)
+    return site(settings, rest, as_json)
   end
 
   return Reply.Answer.Printed(Reply.failed(2, USAGE)) if rest.size != 1 or rest[0] == ""
@@ -56,19 +56,23 @@ DEFAULT_OUT = "doc"
 README = "README.md"
 TIMEOUT_MS = 30000
 
+# The module whose page would be the index (docs/doc_site.agc).
+INDEX_MODULE = "index.agc"
+
 # The folders of tests, BDD specs and test data, whose modules are no API.
 SKIPPED = ["test", "tests", "specs", "fixtures"]
 
-# `doc DIR [-o OUT]`: the pages of every module under DIR but the tests (`*_test.agc`, and the folders of SKIPPED)
-# and the files under OUT. The first lexer or parser problem of a module is the answer, and nothing
-# is written.
-def site(settings: Env.Settings, words: List[String]) -> Reply.Answer
+# `doc DIR [-o OUT]`: the pages of every module under DIR but the tests (`*_test.agc`, and the folders of SKIPPED).
+# Every module is read and parsed first: the first lexer or parser problem is the answer, and nothing is written, not
+# even OUT. An OUT that holds modules of DIR (DIR itself, or a folder of its sources) is refused, as is a module
+# `index.agc` at the top of DIR, whose page would be the index. `--json` in front gives `{out, pages}`.
+def site(settings: Env.Settings, words: List[String], as_json: Bool) -> Reply.Answer
   folder = words[0]
   out = DEFAULT_OUT
   if words.size == 3 and words[1] == "-o" and words[2] != ""
     out = words[2]
   elsif words.size != 1
-    return Reply.Answer.Printed(Reply.failed(2, USAGE))
+    return refused(USAGE)
   end
 
   workspace = settings.workspace
@@ -77,21 +81,28 @@ def site(settings: Env.Settings, words: List[String]) -> Reply.Answer
     SymbolPaths.Expanded.Files(roots) ->
       return failed_write(out, "it is not a folder") if workspace.file_exists.call(out)
 
-      made = made_folder(workspace, out)
-      return failed_write(out, made.message) if !made.ok?
-
       base = workspace.real_path.call(folder)
-      target = workspace.real_path.call(out)
-      return failed_write(out, "its path cannot be resolved") if !base.ok? or !target.ok?
+      return refused("agentica: cannot read the folder #{folder}\n") if !base.ok?
+
+      existing = ""
+      if workspace.directory_exists.call(out)
+        existing = workspace.real_path.call(out).unwrap_or("")
+      end
 
       sources: List[DocSite.Source] = []
       for root in roots
-        relative = relative_path(folder, root.typed)
-        next if skipped?(relative) or Paths.inside?(target.unwrap!, root.key)
+        if existing != "" and Paths.inside?(existing, root.key)
+          return refused("agentica: #{out} holds modules of #{folder}: write the pages to another folder\n")
+        end
+
+        relative = relative_path(base.unwrap!, root.key)
+        next if relative == "" or skipped?(relative)
+        if relative == INDEX_MODULE
+          return refused("agentica: #{root.typed} would have the page of the index: rename it\n")
+        end
 
         case QueryFiles.read(settings, root.typed, false)
-          SourceFile.Read.Unreadable(_) ->
-            return Reply.Answer.Printed(Reply.failed(2, "agentica: cannot read #{root.typed}\n"))
+          SourceFile.Read.Unreadable(_) -> return refused("agentica: cannot read #{root.typed}\n")
           SourceFile.Read.Invalid(at) ->
             return Reply.Answer.Rejected(Front.stage_problem(root.typed, SourceFile.invalid_utf8(at)))
           SourceFile.Read.Text(text) ->
@@ -102,25 +113,36 @@ def site(settings: Env.Settings, words: List[String]) -> Reply.Answer
         end
       end
 
-      back = DocSite.relative(target.unwrap!, base.unwrap!)
-      pages = DocSite.pages(sources, readme_of(folder), back)
+      made = made_folder(workspace, out)
+      return failed_write(out, made.message) if !made.ok?
+
+      target = workspace.real_path.call(out)
+      return failed_write(out, "its path cannot be resolved") if !target.ok?
+
+      pages = DocSite.pages(sources, readme_of(workspace, folder), DocSite.relative(target.unwrap!, base.unwrap!))
       for page in pages
         written = written_page(workspace, out, page)
         return failed_write(Paths.join(out, page.path), written.message) if !written.ok?
       end
 
-      Reply.Answer.Printed(Reply.printed("wrote #{pages.size} pages to #{out}\n"))
+      Reply.Answer.Printed(Reply.printed(wrote_text(out, pages.size, as_json)))
   end
 end
 
-# A file of the walk as a path from `folder`, with "/" between its parts.
-def relative_path(folder: String, file: String) -> String
-  return file if folder == "."
+def wrote_text(out: String, count: Int, as_json: Bool) -> String
+  return "wrote #{count} pages to #{out}\n" if !as_json
 
-  prefix = Paths.join(folder, "")
-  return file.slice(prefix.length, file.length - prefix.length) if file.start_with?(prefix)
+  "#{JSON.encode(JSON.object({"out": JSON.from(out), "pages": JSON.from(count)}))}\n"
+end
 
-  file
+def refused(text: String) -> Reply.Answer = Reply.Answer.Printed(Reply.failed(2, text))
+
+# The path of the file `key` from the folder `base`, both canonical, with "/" between its parts; "" when the file is
+# not under the folder.
+def relative_path(base: String, key: String) -> String
+  return "" if !Paths.inside?(base, key)
+
+  Paths.path_parts(key).drop(Paths.path_parts(base).size).join("/")
 end
 
 def skipped?(relative: String) -> Bool
@@ -137,11 +159,11 @@ def source_of(settings: Env.Settings, file: String, relative: String, text: Stri
   end
 end
 
-def readme_of(folder: String) -> Optional[String]
-  read = File.read_text(Paths.join(folder, README), TIMEOUT_MS)
-  return some(read.unwrap!) if read.ok?
-
-  none
+def readme_of(workspace: Workspace.Workspace, folder: String) -> Optional[String]
+  case workspace.read_text.call(Paths.join(folder, README))
+    SourceFile.Read.Text(text) -> some(text)
+    _ -> none
+  end
 end
 
 # The folder `path` and the folders above it that are missing.
