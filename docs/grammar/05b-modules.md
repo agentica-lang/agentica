@@ -559,21 +559,22 @@ import Sqlite from "pkg/sqlite/db"
 - In a workspace, a dependency whose `git` is the `repository` (with or without
   a `.git` at the end) and whose `subdir` is a member is a workspace member,
   wherever the manifest that declares it is: the project's own or a package's.
-  It keeps its `git`, `tag` or `ref` and `subdir` in the manifest, which is what
-  a user outside the repository resolves, but it is neither fetched nor copied
-  to `deps/`: the build reads its files from the member's folder, with no hash
-  check, so an edit there is seen by the next build. The folder's own
-  `agentica.toml` declares its dependencies as for any package, and its files
-  keep the rules of a package (relative imports stay inside the folder). The
-  lock entry of a member has `workspace = true` in place of `commit` and
-  `hash`, and needs `subdir`; a `commit` or a `hash` with it, a `workspace`
-  that is not `true` or a missing `subdir` is `PKG-LOCK-INVALID`. The lock must
-  say the same as the workspace: a member locked as a fetched package, or a
-  package locked as a member for a project that is not in the workspace, is
-  `PKG-LOCK-STALE` at the project's manifest and `PKG-SOURCE-CONFLICT` at a
-  package's. `install`, `add` and `update` remove a `deps/` folder that has
-  the name of a member. Outside the repository nothing changes: the same
-  dependency is fetched and locked with a commit and a hash.
+  It keeps its `git`, `tag`, `ref` or `version` and `subdir` in the manifest,
+  which is what a user outside the repository resolves, but it is neither
+  fetched nor copied to `deps/`: the build reads its files from the member's
+  folder, with no hash check, so an edit there is seen by the next build. The
+  folder's own `agentica.toml` declares its dependencies as for any package, and
+  its files keep the rules of a package (relative imports stay inside the
+  folder). The lock entry of a member has `workspace = true` in place of
+  `commit` and `hash`, and needs `subdir`; one asked for by `version` alone
+  keeps the `version` and has no `tag` or `ref`; a `commit` or a `hash` with it,
+  a `workspace` that is not `true` or a missing `subdir` is `PKG-LOCK-INVALID`.
+  The lock must say the same as the workspace: a member locked as a fetched
+  package, or a package locked as a member for a project that is not in the
+  workspace, is `PKG-LOCK-STALE` at the project's manifest and
+  `PKG-SOURCE-CONFLICT` at a package's. `install`, `add` and `update` remove a
+  `deps/` folder that has the name of a member. Outside the repository nothing
+  changes: the same dependency is fetched and locked with a commit and a hash.
 - The import is `pkg/<name>/<module path>`, with no extension:
   `"pkg/sqlite/util/json"` loads `util/json.agc` of the package. `pkg/sqlite`
   with no module is `CHECK-IMPORT-PATH`. For a workspace dependency the import
@@ -830,8 +831,9 @@ import Sqlite from "pkg/sqlite/db"
     one lacks. If `deps/` cannot be written, the lock is saved already and the
     help says to run `agentica install` to write the locked packages into
     `deps/`.
-  - A workspace member is locked with no fetch, whether or not its tag exists,
-    and its manifest is read from its folder; its version is `workspace`.
+  - A workspace member is locked with no fetch, whether or not its tag exists or
+    a tag meets its `version`, and its manifest is read from its folder; its
+    version is `workspace`.
   - A workspace dependency is fetched once: the one fetch of the pin reads the
     root manifest and every member, and a locked workspace at the same source
     is kept, its members put in the cache with one fetch if they are missing.

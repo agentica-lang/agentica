@@ -278,3 +278,44 @@ def test_a_name_that_becomes_a_member_loses_its_deps_folder_and_install_removes_
     (sqlite / "deps" / "common" / "old.agc").write_text("# old\n", encoding="utf-8")
     assert at(sqlite, ws, remotes, "--json", "install")[1] is None
     assert not (sqlite / "deps" / "common").exists()
+
+
+def test_a_member_that_asks_for_a_sibling_by_version_reads_it_in_place_and_an_outside_tag_meets_the_version(
+        ws, remotes, tmp_path):
+    # As a `ref` or a `tag`, the `version` a member writes for a sibling is ignored in the workspace (issue 1989).
+    repo = tmp_path / "repo"
+    url = remotes.url(REPOSITORY)
+    files = files_of(remotes)
+    files["sqlite/agentica.toml"] = 'name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, version="~> 1.0", subdir="common"))
+    lay_out(repo, files)
+    publish_tags(remotes, files, "sqlite-1.0.0", "common-1.0.0", "common-1.0.1")
+    sqlite = repo / "sqlite"
+    for words in (["update"], ["install"], ["check", "main.agc"]):
+        result, problem = at(sqlite, ws, remotes, "--json", *words)
+        assert (result.code, problem) == (0, None), (words, result.stderr)
+    # The member keeps the version it is asked by, with no pin, commit or hash.
+    assert (sqlite / "agentica.lock").read_text(encoding="utf-8") == (
+        'version = 1\n\n[[package]]\nname = "common"\ngit = "%s"\nsubdir = "common"\nversion = "~> 1.0"\n'
+        'workspace = true\n' % url)
+    ran, _ = at(sqlite, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "sqlite+common v1\n"), ran.stderr
+    # That entry is read back only with a valid version.
+    lock_file = sqlite / "agentica.lock"
+    lock_file.write_text(lock_file.read_text(encoding="utf-8").replace("~> 1.0", "nope"), encoding="utf-8")
+    result, problem = at(sqlite, ws, remotes, "--json", "install")
+    assert result.code == 1 and (problem["code"], problem["key_path"]) == ("PKG-LOCK-INVALID", "package[0].version")
+    # Outside the workspace the version is an ask like any other: the app's tag meets it, so common is one source.
+    outside = ws.project
+    (outside / "agentica.toml").write_text(
+        'name = "app"\n\n[dependencies]\nsqlite = %s\ncommon = %s\n' % (
+            inline_table(dependency(url, tag="sqlite-1.0.0", subdir="sqlite")),
+            inline_table(dependency(url, tag="common-1.0.0", subdir="common"))), encoding="utf-8")
+    (outside / "main.agc").write_text('import Db from "pkg/sqlite/db"\n\ndef main() -> Void\n  puts(Db.open())\nend\n',
+                                      encoding="utf-8")
+    result, problem = at(outside, ws, remotes, "--json", "update")
+    assert (result.code, problem) == (0, None), result.stderr
+    lock = (outside / "agentica.lock").read_text(encoding="utf-8")
+    assert lock.count('name = "common"') == 1 and 'tag = "common-1.0.0"' in lock and "workspace" not in lock
+    ran, _ = at(outside, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "sqlite+common v1\n"), ran.stderr

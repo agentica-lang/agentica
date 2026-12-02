@@ -248,7 +248,11 @@ def package_keys(locked: Locked) -> Map[String, Toml.Value]
     keys = keys.put("subdir", Toml.Value.Str(locked.source.subdir))
   end
 
-  keys = keys.put(pin_key, pin)
+  # A member that a manifest asks for by `version` alone is locked with no pin: it is never fetched.
+  if !(locked.member and locked.source.tag == "" and locked.source.ref == "")
+    keys = keys.put(pin_key, pin)
+  end
+
   if locked.source.version != ""
     keys = keys.put("version", Toml.Value.Str(locked.source.version))
   end
@@ -566,15 +570,25 @@ def source_of(reading: Reader.Reading, entries: Map[String, Toml.Value], path: S
   problem = GitSource.git_problem(git)
   return error(Reader.fail_help(reading, Reader.child(path, "git"), "not a git URL", problem)) if problem != ""
 
-  if entries.has_key?("tag") == entries.has_key?("ref")
-    return error(Reader.fail(reading, path, "a package has a tag or a ref: write exactly one of them"))
-  end
-
   subdir = ""
   if entries.has_key?("subdir")
     subdir = try text_of(reading, entries, path, "subdir")
     problem = GitSource.subdir_problem(subdir)
     return error(Reader.fail_help(reading, Reader.child(path, "subdir"), "not a subdir", problem)) if problem != ""
+  end
+
+  unpinned = !entries.has_key?("tag") and !entries.has_key?("ref")
+  if unpinned and entries.has_key?("workspace") and entries.has_key?("version")
+    version = try text_of(reading, entries, path, "version")
+    requirement = VersionRequirement.parse(version)
+    here = Reader.child(path, "version")
+    return error(Reader.fail_help(reading, here, "not a version requirement", requirement.message)) if !requirement.ok?
+
+    return ok(GitSource.Source(git: git, subdir: subdir, tag: "", ref: "", version: version, path: ""))
+  end
+
+  if entries.has_key?("tag") == entries.has_key?("ref")
+    return error(Reader.fail(reading, path, "a package has a tag or a ref: write exactly one of them"))
   end
 
   if entries.has_key?("tag")
