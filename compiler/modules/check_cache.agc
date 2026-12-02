@@ -16,14 +16,14 @@
 ## the style rule (check_style.agc); a text that breaks the rule is never marked, and is lexed and reported as always.
 ##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
-## value of every long constant, blanked. It has the same length, line breaks and offsets, so every span of a
-## declaration is the one the whole text gives, and it lexes and parses much faster than the text. A private function
-## is left out because an importer cannot name it and the bodies of a clean module are not checked. The loader parses
-## the stub of a file whose text digest an entry holds, in place of the text (Modules.load_checked); the module is then
-## `stubbed`, and is used only while it is `clean`, since its bodies are not there to be checked. A stub is made from a
-## parse of the text and is kept only after it parses again with the same declarations (`stub_of`). An entry that
-## cannot be decoded, or that is for another text, is a miss; nothing here halts or gives a different diagnostic
-## because of what an entry holds.
+## value of every long constant that is more than one literal (`kept_value?`), blanked. It has the same length, line
+## breaks and offsets, so every span of a declaration is the one the whole text gives, and it lexes and parses much
+## faster than the text. A private function is left out because an importer cannot name it and the bodies of a clean
+## module are not checked. The loader parses the stub of a file whose text digest an entry holds, in place of the text
+## (Modules.load_checked); the module is then `stubbed`, and is used only while it is `clean`, since its bodies are not
+## there to be checked. A stub is made from a parse of the text and is kept only after it parses again with the same
+## declarations (`stub_of`). An entry that cannot be decoded, or that is for another text, is a miss; nothing here
+## halts or gives a different diagnostic because of what an entry holds.
 
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
@@ -252,8 +252,8 @@ def escaped(text: String) -> String = text.replace("%", "%25").replace("\n", "%0
 def unescaped(text: String) -> String = text.replace("%0A", "\n").replace("%25", "%")
 
 # The pieces of the text to blank: the statements of each function body, from the first statement up to the `end` that
-# closes the function (the last statement, a heredoc included, ends before it), and the value of each long constant. A
-# declaration that the cut cannot be trusted for fails the stub.
+# closes the function (the last statement, a heredoc included, ends before it), and the value of each long constant
+# that is more than one literal. A declaration that the cut cannot be trusted for fails the stub.
 def cuts_of(text: String, declarations: List[Ast.Decl]) -> Result[List[Cut]]
   cuts: List[Cut] = []
   floor = 0
@@ -342,9 +342,30 @@ end
 
 def value_cut(node: Ast.ConstDecl) -> List[Cut]
   span = Ast.expr_span(node.value)
-  return [] if span.stop.offset - span.start.offset < ELIDE_FROM
+  return [] if span.stop.offset - span.start.offset < ELIDE_FROM or kept_value?(node.value)
 
   [Cut(first: span.start.offset, stop: span.stop.offset, wrap: true)]
+end
+
+# A value that a default or a duration may name (check_defaults.agc, check_duration.agc) stays in the stub: a check of
+# such a name reads the value, and a blanked one makes the front end check the whole text again (analysis/front.agc,
+# stand_in?). These values are a single literal, so they cost little to lex.
+def kept_value?(value: Ast.Expr) -> Bool
+  case value
+    Ast.Expr.Literal(_) -> true
+    Ast.Expr.Unary(node) -> node.op == "minus" and literal?(node.operand)
+    Ast.Expr.EnumConstructor(node) -> node.args.size == 0 and node.named.size == 0
+    Ast.Expr.FieldAccess(node) -> node.name == "bytes" and literal?(node.target)
+    Ast.Expr.MethodCall(node) -> node.name == "bytes" and node.args.size == 0 and literal?(node.target)
+    _ -> false
+  end
+end
+
+def literal?(value: Ast.Expr) -> Bool
+  case value
+    Ast.Expr.Literal(_) -> true
+    _ -> false
+  end
 end
 
 # `piece` of the text as the stub has it, with the same length and line breaks. The statements of a body become a
