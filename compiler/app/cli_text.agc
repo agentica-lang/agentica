@@ -65,7 +65,7 @@ USAGE = [
   "       agentica repl [--json | --ai]",
   "       agentica help [NAME|std/MODULE[.NAME]] [--json]",
   "       agentica [--ai|--json] doc <path> [--json]",
-  "       agentica doc <folder> [-o <folder>]",
+  "       agentica [--json] doc <folder> [-o <folder>]",
   "       agentica [--ai|--json] outline <source-file> [--json] [--partial]",
   "       agentica [--ai|--json] outline --stdin <source-file> [--json] [--partial]",
   "       agentica [--ai|--json] symbol NAME [PATH...] [--json]",

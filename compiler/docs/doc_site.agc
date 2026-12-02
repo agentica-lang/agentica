@@ -95,9 +95,9 @@ end
 ## README of the folder. `back` is the path from the output folder to the folder of the sources ("../" when the output
 ## is a folder inside it), so a page can link to a source line.
 def pages(sources: List[Source], readme: Optional[String], back: String) -> List[Page]
-  known: Map[String, Model.Module] = {}
+  known: Map[String, Map[String, String]] = {}
   for source in sources
-    known = known.put(source.path, source.module)
+    known = known.put(source.path, anchors_of(source.path, source.module))
   end
 
   written = sources.map do |source: Source|
@@ -168,7 +168,7 @@ def stem(path: String) -> String = path.slice(0, path.length - SOURCE_END.length
 # The path from the page of `path` back to the output folder.
 def up_from(path: String) -> String = "../" * (Paths.path_parts(path).size - 1)
 
-def page_text(source: Source, known: Map[String, Model.Module], back: String) -> String
+def page_text(source: Source, known: Map[String, Map[String, String]], back: String) -> String
   blocks = ["# #{title_of(source.path)}"]
   case source.module.doc
     some(doc) -> blocks = blocks.push(doc)
@@ -189,7 +189,7 @@ def title_of(path: String) -> String = "Module `#{stem(path)}`"
 # export and the exports of its module blocks in the order of the page, and a heading whose anchor was taken before
 # gets `-1`, `-2` and so on.
 def anchors_of(path: String, documented: Model.Module) -> Map[String, String]
-  slugs = with_slug(Slugs(taken: {}, named: {}), title_of(path), "")
+  slugs = doc_slugs(with_slug(Slugs(taken: {}, named: {}), title_of(path), ""), documented.doc)
   for item in documented.items
     slugs = item_slugs(slugs, item, item.name)
   end
@@ -197,8 +197,38 @@ def anchors_of(path: String, documented: Model.Module) -> Map[String, String]
   slugs.named
 end
 
+# The headings that a doc writes take anchors too: each line that starts with one to six `#` and a space, outside a
+# fenced code block.
+def doc_slugs(slugs: Slugs, doc: Optional[String]) -> Slugs
+  out = slugs
+  fenced = false
+  for line in doc.unwrap_or("").split("\n")
+    if line.start_with?("```") or line.start_with?("~~~")
+      fenced = !fenced
+    elsif !fenced
+      text = heading_text(line)
+      if text.some?
+        out = with_slug(out, text.unwrap!, "")
+      end
+    end
+  end
+
+  out
+end
+
+def heading_text(line: String) -> Optional[String]
+  marks = 0
+  while marks < line.length and marks < 7 and line.at(marks) == "#"
+    marks += 1
+  end
+
+  return none if marks == 0 or marks > 6 or marks >= line.length or line.at(marks) != " "
+
+  some(line.slice(marks + 1, line.length - marks - 1).strip)
+end
+
 def item_slugs(slugs: Slugs, item: Model.Item, named: String) -> Slugs
-  out = with_slug(slugs, item.name, named)
+  out = doc_slugs(with_slug(slugs, item.name, named), item.doc)
   case item.detail
     Model.Detail.Module(inner) ->
       for nested in inner
@@ -242,7 +272,7 @@ end
 
 def item_blocks(
   source: Source,
-  known: Map[String, Model.Module],
+  known: Map[String, Map[String, String]],
   item: Model.Item,
   level: String,
   file: String,
@@ -263,7 +293,7 @@ def item_blocks(
     blocks = blocks.push("See: #{linked.join(", ")}")
   end
 
-  blocks = blocks.push("[Source](#{file}#L#{item.span.start.line})")
+  blocks = blocks.push("[Source](#{destination("#{file}#L#{item.span.start.line}")})")
   case item.detail
     Model.Detail.Module(inner) ->
       for nested in inner
@@ -277,7 +307,7 @@ def item_blocks(
 end
 
 # The links of the names that the signature, the fields and the variants of `item` write, in order and once each.
-def links(source: Source, known: Map[String, Model.Module], item: Model.Item) -> List[String]
+def links(source: Source, known: Map[String, Map[String, String]], item: Model.Item) -> List[String]
   found: List[String] = []
   for name in names_in(written_texts(item))
     next if name == item.name
@@ -346,10 +376,10 @@ end
 def capital?(char: String) -> Bool = char.code >= 65 and char.code <= 90
 
 # The Markdown link of `name` as the module of `source` writes it, or "" when it names nothing this page can link.
-def link_of(source: Source, known: Map[String, Model.Module], name: String) -> String
+def link_of(source: Source, known: Map[String, Map[String, String]], name: String) -> String
   parts = name.split(".")
   if parts.size == 1
-    own = anchors_of(source.path, source.module).get(name)
+    own = known[source.path].get(name)
     return "[`#{name}`](##{own.unwrap!})" if own.some?
 
     bound = source.imports.get(name)
@@ -366,7 +396,7 @@ end
 
 def target_link(
   source: Source,
-  known: Map[String, Model.Module],
+  known: Map[String, Map[String, String]],
   shown: String,
   target: String,
   name: String,
@@ -376,10 +406,10 @@ def target_link(
   found = known.get(target)
   return "" if found.none?
 
-  anchor = anchors_of(target, found.unwrap!).get(name)
+  anchor = found.unwrap!.get(name)
   return "" if anchor.none?
 
-  "[`#{shown}`](#{up_from(source.path)}#{page_path(target)}##{anchor.unwrap!})"
+  "[`#{shown}`](#{destination("#{up_from(source.path)}#{page_path(target)}##{anchor.unwrap!}")})"
 end
 
 def index_text(sources: List[Source], readme: Optional[String]) -> String
@@ -397,8 +427,15 @@ def index_text(sources: List[Source], readme: Optional[String]) -> String
   "#{blocks.join("\n\n")}\n"
 end
 
+# A link destination as CommonMark reads it: in angle brackets when the path has a space or a parenthesis.
+def destination(path: String) -> String
+  return "<#{path}>" if path.include?(" ") or path.include?("(") or path.include?(")")
+
+  path
+end
+
 def module_line(source: Source) -> String
-  link = "[#{stem(source.path)}](#{page_path(source.path)})"
+  link = "[#{stem(source.path)}](#{destination(page_path(source.path))})"
   case Model.summary(source.module.doc)
     some(summary) -> "- #{link}: #{summary}"
     none -> "- #{link}"

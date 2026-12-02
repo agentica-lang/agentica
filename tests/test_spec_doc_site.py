@@ -62,7 +62,32 @@ def queue(name: String = "Queue") -> Queue
 end
 """
 
-LINK = re.compile(r"\]\(([^)]+)\)")
+# A module block, a re-export and a doc whose headings take anchors before the items'.
+TOOLS = """## Tools.
+##
+## # Box
+##
+## ```
+## # not a heading
+## ```
+
+import Units from "units"
+
+export Units.Length
+
+## A box.
+struct Box
+  size: Int
+end
+
+## Counting.
+module Counter
+  ## A box to start from.
+  def start() -> Box = Box(size: 0)
+end
+"""
+
+LINK = re.compile(r"\]\((?:<([^>]+)>|([^)<]+))\)")
 
 
 def doc(cwd, *words):
@@ -82,11 +107,34 @@ def project(tmp_path):
     return tmp_path
 
 
+def follow(out):
+    """Follows every relative link of the pages under `out`: a file, an anchor a heading of its page, and a source
+    link the line of the export. Answers how many it followed."""
+    followed = 0
+    for page in out.rglob("*.md"):
+        for target in ("".join(pair) for pair in LINK.findall(page.read_text(encoding="utf-8"))):
+            if target.startswith("https://"):
+                continue
+            path, _, anchor = target.partition("#")
+            reached = (page.parent / path).resolve() if path else page
+            assert reached.is_file(), (page, target)
+            if reached.suffix == ".md" and anchor:
+                assert anchor in anchors(reached), (page, target)
+            elif reached.suffix == ".agc":
+                line = int(anchor.removeprefix("L"))
+                text = reached.read_text(encoding="utf-8").splitlines()[line - 1].strip()
+                assert text.startswith(("def ", "enum ", "type ", "struct ", "module ", "export ")), (page, target)
+            followed += 1
+    return followed
+
+
 def anchors(page):
     """The anchors GitHub gives the headings of a page, a taken one numbered `-1`, `-2` and so on."""
-    found, taken = set(), {}
+    found, taken, fenced = set(), {}, False
     for line in page.read_text(encoding="utf-8").splitlines():
-        if line.startswith("#"):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif line.startswith("#") and not fenced:
             text = line.lstrip("#").strip().lower().replace(" ", "-")
             base = "".join(char for char in text if char.isalnum() or char in "-_")
             count = taken.get(base, 0)
@@ -119,22 +167,7 @@ def test_a_folder_gives_a_page_for_each_module_and_an_index_whose_links_all_reso
     assert "[`Http.Request`](https://www.agentica-lang.com/agentica/library/io-and-system/network/)" in server
     assert "Db.Pool`]" not in server
 
-    # Every relative link reaches a file, an anchor a heading of its page, and a source link the line of the export.
-    followed = 0
-    for page in out.rglob("*.md"):
-        for target in LINK.findall(page.read_text(encoding="utf-8")):
-            if target.startswith("https://"):
-                continue
-            path, _, anchor = target.partition("#")
-            reached = (page.parent / path).resolve() if path else page
-            assert reached.is_file(), (page, target)
-            if reached.suffix == ".md" and anchor:
-                assert anchor in anchors(reached), (page, target)
-            elif reached.suffix == ".agc":
-                line = int(anchor.removeprefix("L"))
-                text = reached.read_text(encoding="utf-8").splitlines()[line - 1]
-                assert text.startswith(("def ", "enum ", "type ", "struct ")), (page, target, text)
-            followed += 1
+    followed = follow(out)
     assert "[`Units.Length`](units.md#length)" in shapes
     assert "[`Shape`](#shape)" in shapes
     assert "[`Shape`](../shapes.md#shape)" in server
@@ -146,6 +179,22 @@ def test_a_folder_gives_a_page_for_each_module_and_an_index_whose_links_all_reso
     # The index (4), a source link for each export (6), Units.Length in Shape and in area, Shape in area and in serve,
     # Queue in queue.
     assert followed == 15
+
+
+def test_doc_headings_module_blocks_re_exports_and_a_path_with_a_space(tmp_path):
+    folder = tmp_path / "my lib"
+    folder.mkdir()
+    (folder / "units.agc").write_text(UNITS, encoding="utf-8")
+    (folder / "tools.agc").write_text(TOOLS, encoding="utf-8")
+    result = doc(tmp_path, "my lib", "-o", "site")
+    assert result.code == 0, result.stderr
+    tools = (tmp_path / "site" / "tools.md").read_text(encoding="utf-8")
+    # The heading of the doc takes `box`: the struct is `box-1`, and the function of the block links to it.
+    assert "See: [`Box`](#box-1)\n" in tools
+    assert "### start\n" in tools
+    assert "[Source](<../my lib/tools.agc#L11>)" in tools
+    # The index (2), a source link for each export (4: Length, Box, Counter, start, and Length in units), Box in start.
+    assert follow(tmp_path / "site") == 8
 
 
 def test_without_o_the_pages_go_to_doc_and_a_second_run_writes_them_again(tmp_path):
@@ -175,19 +224,29 @@ def test_json_in_front_answers_with_the_output_folder_and_the_page_count(tmp_pat
     assert json.loads(result.stdout) == {"out": "site", "pages": 5}
 
 
+def refused(cwd, *words):
+    result = run(cli() + ["--json", "doc", *words], env=vm_environment(), cwd=cwd)
+    assert result.code == 2, words
+    assert json.loads(result.stderr)["code"] == "QUERY-USAGE", words
+
+
 def test_usage_errors(tmp_path):
     folder = project(tmp_path)
     for words in ([".", "-o"], [".", "--json"], [".", "-x", "out"], [".", "-o", "out", "extra"]):
         assert doc(folder, *words).code == 2, words
     (folder / "file").write_text("", encoding="utf-8")
-    assert doc(folder, ".", "-o", "file").code == 2
+    refused(folder, ".", "-o", "file")
     # An output folder that holds modules of the folder would hide them: refused, and nothing is written.
     for out in (".", "web"):
-        assert doc(folder, ".", "-o", out).code == 2, out
+        refused(folder, ".", "-o", out)
     assert not (folder / "index.md").exists() and not (folder / "web" / "server.md").exists()
+    # A folder of tests only has nothing to document.
+    (folder / "checks").mkdir()
+    (folder / "checks" / "area_test.agc").write_text("def test_one() -> Result[Void]\n  ok()\nend\n", encoding="utf-8")
+    refused(folder, "checks", "-o", "site")
     # A module index.agc at the top would have the page of the index.
     (folder / "index.agc").write_text("def start() -> Int\n  return 1\nend\n", encoding="utf-8")
-    assert doc(folder, ".", "-o", "site").code == 2
+    refused(folder, ".", "-o", "site")
     assert not (folder / "site").exists()
 
 

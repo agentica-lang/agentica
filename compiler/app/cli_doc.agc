@@ -16,6 +16,7 @@ import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Workspace from "../modules/workspace"
 import QueryFiles from "../query/query_files"
+import QueryOptions from "../query/query_options"
 import SymbolPaths from "../query/symbol_paths"
 import SourceFile from "../syntax/source_file"
 import Reply from "cli_reply"
@@ -72,17 +73,17 @@ def site(settings: Env.Settings, words: List[String], as_json: Bool) -> Reply.An
   if words.size == 3 and words[1] == "-o" and words[2] != ""
     out = words[2]
   elsif words.size != 1
-    return refused(USAGE)
+    return Reply.Answer.Printed(Reply.failed(2, USAGE))
   end
 
   workspace = settings.workspace
   case SymbolPaths.expand(workspace, [folder], "", USAGE)
     SymbolPaths.Expanded.Refused(problem) -> Reply.Answer.Rejected(problem)
     SymbolPaths.Expanded.Files(roots) ->
-      return failed_write(out, "it is not a folder") if workspace.file_exists.call(out)
+      return refused("#{out} is a file, not a folder") if workspace.file_exists.call(out)
 
       base = workspace.real_path.call(folder)
-      return refused("agentica: cannot read the folder #{folder}\n") if !base.ok?
+      return refused("cannot read the folder #{folder}") if !base.ok?
 
       existing = ""
       if workspace.directory_exists.call(out)
@@ -92,17 +93,15 @@ def site(settings: Env.Settings, words: List[String], as_json: Bool) -> Reply.An
       sources: List[DocSite.Source] = []
       for root in roots
         if existing != "" and Paths.inside?(existing, root.key)
-          return refused("agentica: #{out} holds modules of #{folder}: write the pages to another folder\n")
+          return refused("#{out} holds modules of #{folder}: write the pages to another folder")
         end
 
         relative = relative_path(base.unwrap!, root.key)
         next if relative == "" or skipped?(relative)
-        if relative == INDEX_MODULE
-          return refused("agentica: #{root.typed} would have the page of the index: rename it\n")
-        end
+        return refused("#{root.typed} would have the page of the index: rename it") if relative == INDEX_MODULE
 
         case QueryFiles.read(settings, root.typed, false)
-          SourceFile.Read.Unreadable(_) -> return refused("agentica: cannot read #{root.typed}\n")
+          SourceFile.Read.Unreadable(_) -> return refused("cannot read #{root.typed}")
           SourceFile.Read.Invalid(at) ->
             return Reply.Answer.Rejected(Front.stage_problem(root.typed, SourceFile.invalid_utf8(at)))
           SourceFile.Read.Text(text) ->
@@ -112,6 +111,8 @@ def site(settings: Env.Settings, words: List[String], as_json: Bool) -> Reply.An
             end
         end
       end
+
+      return refused("no module to document under #{folder}: only tests") if sources.size == 0
 
       made = made_folder(workspace, out)
       return failed_write(out, made.message) if !made.ok?
@@ -135,7 +136,8 @@ def wrote_text(out: String, count: Int, as_json: Bool) -> String
   "#{JSON.encode(JSON.object({"out": JSON.from(out), "pages": JSON.from(count)}))}\n"
 end
 
-def refused(text: String) -> Reply.Answer = Reply.Answer.Printed(Reply.failed(2, text))
+# QUERY-USAGE, exit 2, which `--json` in front prints as JSON.
+def refused(message: String) -> Reply.Answer = Reply.Answer.Rejected(QueryOptions.refusal(message, USAGE))
 
 # The path of the file `key` from the folder `base`, both canonical, with "/" between its parts; "" when the file is
 # not under the folder.
