@@ -223,6 +223,19 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "File.binread",
+    parameters: [
+      Model.Named(name: "path", type: Types.Type.String),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int, default: Model.Default.Whole(30000)),
+    ],
+    result: Types.Type.Result(Types.Type.Bytes),
+    rule: Model.Rule.Plain,
+    implementation: "File.binread",
+    effects: ["filesystem"],
+    description: "Read a whole file of at most 16 MiB as Bytes, in one step; VM only.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "File.readlink",
     parameters: [
       Model.Named(name: "path", type: Types.Type.String),

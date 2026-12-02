@@ -11,6 +11,7 @@ a pipe), so the FIFO cases are host-only on Windows. The flush limit is the exce
 output that nobody reads. test_windows_handle_counts.py checks the refusal of a named pipe and its released handle.
 """
 import errno
+import hashlib
 import json
 import os
 import re
@@ -464,14 +465,15 @@ end
 
 
 @no_fifo
-def test_fifos_stream_on_the_loop_read_line_waits_for_a_writer_task_read_text_reads_to_eof(new_dir, run_vm_bounded):
+def test_fifos_stream_on_the_loop_read_line_waits_for_a_writer_task_whole_file_reads_go_to_eof(new_dir, run_vm_bounded):
     root = new_dir()
-    first, second = root / "first", root / "second"
-    os.mkfifo(first)
-    os.mkfifo(second)
+    first, second, third = root / "first", root / "second", root / "third"
+    for fifo in (first, second, third):
+        os.mkfifo(fifo)
     code, output, errors = run_vm_bounded(root, r"""struct Pair
   first: File.Handle
   second: File.Handle
+  third: File.Handle
 end
 
 def feed(p: Pair) -> Result[Void]
@@ -483,7 +485,9 @@ def feed(p: Pair) -> Result[Void]
     big = big + big
   end
   try File.write(p.second, big, 5000)
-  return File.close(p.second, 5000)
+  try File.close(p.second, 5000)
+  try File.write(p.third, big, 5000)
+  return File.close(p.third, 5000)
 end
 
 def main() -> Void
@@ -493,15 +497,20 @@ def main() -> Void
   w = File.open(a, "append", 1000).unwrap!
   _holder = File.open(b, "read", 1000).unwrap!
   w2 = File.open(b, "append", 1000).unwrap!
-  t = Task.spawn(&feed, Pair(first: w, second: w2))
+  c = System.args()[2]
+  _holder3 = File.open(c, "read", 1000).unwrap!
+  w3 = File.open(c, "append", 1000).unwrap!
+  t = Task.spawn(&feed, Pair(first: w, second: w2, third: w3))
   IO.inspect(File.read_line(r, 5000))
   IO.inspect(File.read_line(r, 5000))
   text = File.read_text(b, 5000).unwrap!
+  data = File.binread(c, 5000).unwrap!
   IO.inspect(Task.await(t))
   IO.inspect(String.length(text))
+  IO.inspect(data.length)
 end
-""", first, second, one_pool_thread=True)
-    assert (code, output) == (0, 'ok("hello")\nerror("filesystem: end of file", kind: "io.eof")\nok()\n81920\n'), errors
+""", first, second, third, one_pool_thread=True)
+    assert (code, output) == (0, 'ok("hello")\nerror("filesystem: end of file", kind: "io.eof")\nok()\n81920\n81920\n'), errors
 
 
 @no_fifo
@@ -748,6 +757,37 @@ end
     assert "file handle is closed" in output
     assert "UTF-8" in output
     assert "1048576" in output
+
+
+BINREAD_PROGRAM = r"""def main() -> Void
+  for path in System.args()
+    case File.binread(path)
+      ok(data) -> puts("#{data.length} #{OpenSSL.Digest.sha256_hexdigest(data)}")
+      error(e) -> puts(e.kind)
+    end
+  end
+end
+"""
+
+
+def test_binread_gives_a_whole_file_as_bytes_up_to_16_mib(new_dir, run_program):
+    root = new_dir()
+    files = {
+        "all.bin": bytes(range(256)) * 3 + b"\xff\xfe not UTF-8",
+        "empty.bin": b"",
+        "most.bin": os.urandom(1 << 24),
+        "over.bin": b"x" * ((1 << 24) + 1),
+    }
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+    os.symlink("all.bin", root / "alias.bin")
+    (root / "folder").mkdir()
+    names = ["all.bin", "empty.bin", "most.bin", "alias.bin", "over.bin", "folder", "missing.bin"]
+    output = run_program(BINREAD_PROGRAM, [str(root / name) for name in names])
+    digest = lambda data: "%d %s" % (len(data), hashlib.sha256(data).hexdigest())
+    assert output_lines(output) == [
+        digest(files["all.bin"]), digest(b""), digest(files["most.bin"]), digest(files["all.bin"]),
+        "io.too_large", "io.is_directory", "io.not_found"]
 
 
 def test_bounded_stream_reads_and_line_decoding_preserve_eof_semantics(new_dir, run_program):

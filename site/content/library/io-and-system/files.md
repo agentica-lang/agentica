@@ -100,6 +100,26 @@ def main() -> Void
 end
 ```
 
+## File.binread
+
+```signature
+File.binread(path: String, timeout_ms: Int = 30000) -> Result[Bytes]
+```
+
+Reads a whole file as [`Bytes`](/library/data-structures/bytes/), as Ruby's `File.binread`: the bytes as they are, with no decoding. It opens, reads and closes the file in one step, so it costs one trip to the file pool where `File.open`, `File.read_bytes` and `File.close` cost three.
+
+```agentica {mode="check"}
+def main() -> Void
+  case File.binread("logo.png", 1000)
+    ok(data) -> puts("#{data.length} bytes")
+    error(message) -> IO.warn("cannot read: #{message}")
+  end
+end
+```
+
+- A file over 16 MiB is `error("filesystem: file exceeds 16777216 bytes", kind: "io.too_large")`; read a bigger one in pieces with `File.open` and `File.read_bytes`.
+- A pipe or FIFO is read until the writer closes it. A directory or a missing path is an error, as with `File.read_text`.
+
 ## File.sha256
 
 ```signature

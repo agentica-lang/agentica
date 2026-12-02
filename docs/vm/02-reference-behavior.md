@@ -332,6 +332,7 @@ Every failure is an error value. The checks run in this order:
   or device that can wait is read on the loop (10.2.2). Writes refuse a
   directory and create a missing file.
 - `File.read_text` refuses a file over 1 MiB by its size and decodes strictly.
+  `File.binread` is the same job for up to 16 MiB, with no decoding.
   `File.read_line` strips LF or CRLF and fails after 1 MiB without a LF.
   `File.read_bytes` reads to `max_bytes` or EOF.
 - `File.seek` is `lseek(SEEK_SET)` on a read handle, with no pool job; it drops
