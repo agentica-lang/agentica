@@ -74,8 +74,10 @@ for a test function with parameters, type parameters or another result;
 - `Test.ok?(r)` and `Test.error?(r)` check a Result's tag;
   `Test.assert(cond, message)` fails with `message`.
 - `return Test.skip("why")` (or `try` it) ends the test as skipped: `SKIP`
-  with the reason, counted under `skipped`, exit code 0. A failed assertion
-  before it, a crash or leftover tasks still fail the test.
+  with the reason, counted under `skipped`, exit code 0. It never hides a
+  failure: an assertion failing before or after it, another error result, a
+  crash or leftover tasks still fail the test. A BDD step skips with the
+  `skip` of `std/bdd` (`bdd.md`).
 - A failed assertion counts against its test even when its Result is
   discarded (`_ = Test.eq(a, b)`), including one made in a task the test
   spawned. A bare assertion followed by another statement is

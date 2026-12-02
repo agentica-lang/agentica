@@ -192,5 +192,5 @@ def test_reads_proc() -> Result[Void]
 end
 ```
 
-- An assertion that failed before the skip, a crash, or tasks the test left running still fail the test.
-- Outside a test it only returns its error.
+- A skip never hides a failure: an assertion that fails before or after it, another error the test returns, a crash, or tasks the test left running still fail the test.
+- Outside a test it only returns its error. In a BDD step, use [`BDD.skip`](/library/testing/bdd/).

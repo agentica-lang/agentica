@@ -1,6 +1,7 @@
 /*
- * The builtin Test module: Test.test, Test.eq, Test.ok?, Test.error? and
- * Test.assert (a failed assertion records a note on the test's task), and
+ * The builtin Test module: Test.test, Test.eq, Test.ok?, Test.error?,
+ * Test.assert and Test.skip (a failed assertion or a skip records a note on
+ * the test's task; a failure replaces a skip, never the other way), and
  * Test.run, which runs each test as its own task for agentica test and reports
  * over the parent channel. Service layer.
  */
@@ -27,16 +28,22 @@ static agc_string *lit(const char *text) {
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
 
-static agc_value failed(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected, agc_string *actual) {
+/* The note of the running test: the first failure, or a skip until a failure comes. */
+static void note_test(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected, agc_string *actual,
+                      bool skip) {
   agc_task *test = vm->task->test;
-  if (test && test->state != AGC_TASK_DONE && !test->note) {
-    agc_test_note *n = agc_alloc(sizeof(agc_test_note));
-    n->message = message;
-    n->expected = expected;
-    n->actual = actual;
-    n->span = span;
-    test->note = n;
-  }
+  if (!test || test->state == AGC_TASK_DONE || (test->note && (skip || !test->note->skip))) return;
+  agc_test_note *n = agc_alloc(sizeof(agc_test_note));
+  n->message = message;
+  n->expected = expected;
+  n->actual = actual;
+  n->span = span;
+  n->skip = skip;
+  test->note = n;
+}
+
+static agc_value failed(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected, agc_string *actual) {
+  note_test(vm, span, message, expected, actual, false);
   agc_string *text = expected ? agc_concat(lit("expected "), expected) : message;
   if (actual) text = agc_concat(agc_concat(text, lit("; actual ")), actual);
   return agc_error_string(vm, AGC_KIND_TEST_FAILED, text);
@@ -69,14 +76,7 @@ static agc_value builtin_error(agc_vm *vm, agc_value *args, uint32_t span) {
 /* Marks the calling test as skipped, unless an assertion failed first, and returns the error that ends it. */
 static agc_value builtin_skip(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_string *reason = agc_as_string(vm, args[0]);
-  agc_task *test = vm->task->test;
-  if (test && test->state != AGC_TASK_DONE && !test->note) {
-    agc_test_note *n = agc_alloc(sizeof(agc_test_note));
-    n->message = reason;
-    n->span = span;
-    n->skip = true;
-    test->note = n;
-  }
+  note_test(vm, span, reason, NULL, NULL, true);
   return agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason));
 }
 
@@ -222,6 +222,14 @@ static void observe_test(agc_vm *vm, const agc_task *test) {
   }
 }
 
+/* Whether a test's error result is the one Test.skip returned, by its kind: any other error still fails it. */
+static bool skipped_by(agc_vm *vm, agc_value error) {
+  if (!agc_is_error(vm, error)) return false;
+  const agc_string *kind = agc_as_string(vm, agc_as_struct(vm, error)->fields[AGC_ERROR_KIND]);
+  const agc_string *skip = vm->rt->kinds[AGC_KIND_TEST_SKIPPED];
+  return kind->bytes == skip->bytes && memcmp(kind->data, skip->data, kind->bytes) == 0;
+}
+
 static agc_string *report(agc_vm *vm, agc_task *t, const agc_test_case *c) {
   cancel_leftovers(vm, vm->task, t);
   agc_task *crashed = unobserved_of(vm, t);
@@ -230,7 +238,7 @@ static agc_string *report(agc_vm *vm, agc_task *t, const agc_test_case *c) {
     record = fail_line(vm, t->crash_code, t->crash_message, t->crash_span, NULL, t->crash_stack);
   } else if (t->note && !t->note->skip) {
     record = fail_line(vm, "RUNTIME-TEST-ASSERTION", t->note->message, t->note->span, t->note, NULL);
-  } else if (!t->note && !agc_as_result(vm, t->result)->ok) {
+  } else if (!agc_as_result(vm, t->result)->ok && !(t->note && skipped_by(vm, agc_as_result(vm, t->result)->value))) {
     agc_string *text = agc_error_halt_text(vm, agc_as_result(vm, t->result)->value);
     record = fail_line(vm, "RUNTIME-TEST-ERROR", text, c->span, NULL, NULL);
   } else if (t->left_children) {

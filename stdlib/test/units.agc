@@ -289,15 +289,12 @@ def await_test(settings: Settings, p: Process, deadline: Int, span: Report.Span)
   end
   record = Child.record_of(line.unwrap!)
   event = Child.event_of(record)
-  if event == "pass"
-    return TestEnd(verdict: Report.Verdict.Pass, output: "", stopped: false, blame: true)
-  elsif event == "skip"
-    return TestEnd(
-      verdict: Report.Verdict.Skipped(Child.text_of(record, "reason")),
-      output: "",
-      stopped: false,
-      blame: true,
-    )
+  if event == "pass" or event == "skip"
+    verdict = Report.Verdict.Pass
+    if event == "skip"
+      verdict = Report.Verdict.Skipped(Child.text_of(record, "reason"))
+    end
+    return TestEnd(verdict: verdict, output: "", stopped: false, blame: true)
   elsif event == "fail"
     return TestEnd(
       verdict: Report.Verdict.Fail(record_error(record)),

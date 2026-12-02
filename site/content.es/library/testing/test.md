@@ -193,5 +193,5 @@ def test_reads_proc() -> Result[Void]
 end
 ```
 
-- Una aserción que falló antes de la omisión, un fallo grave o tareas que la prueba dejó en marcha siguen haciendo fallar la prueba.
-- Fuera de una prueba solo devuelve su error.
+- Una omisión nunca oculta un fallo: una aserción que falla antes o después de ella, otro error que la prueba devuelve, un fallo grave o tareas que la prueba dejó en marcha siguen haciendo fallar la prueba.
+- Fuera de una prueba solo devuelve su error. En un paso BDD, usa [`BDD.skip`](/library/testing/bdd/).
