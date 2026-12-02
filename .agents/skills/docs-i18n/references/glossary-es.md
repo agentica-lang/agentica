@@ -290,6 +290,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | node | nodo |  |
 | nonce | stays |  |
 | notice | aviso | A monitor notice |
+| nullary enum | enum sin payloads | An enum whose variants have no payload |
 | object | objeto |  |
 | observer | observador | The design pattern; the observed object is sujeto |
 | offset | desplazamiento | A UTC offset is desfase UTC |
