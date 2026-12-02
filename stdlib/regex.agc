@@ -913,6 +913,8 @@ end
 
 # The pieces of a replacement template, checked against the groups of the pattern.
 def parse_template(template: String, prog: Program) -> Result[List[Piece]]
+  return ok([Piece.Text(template)]) if not template.include?("$")
+
   chars = template.split("")
   n = chars.size
   groups = prog.ncap / 2 - 1

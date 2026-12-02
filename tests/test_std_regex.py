@@ -105,7 +105,7 @@ TABLE = [
     ("x*y*z*", ["xxyz zz", ""], True),
 ]
 
-TEMPLATES = ["<$0>", "[${0}]", "$$", ""]
+TEMPLATES = ["<$0>", "[${0}]", "$$", "", " ", "{0}\\x"]
 
 
 def to_python(pattern):
@@ -428,6 +428,30 @@ def test_a_pathological_pattern_runs_in_linear_steps_and_stops_at_the_step_limit
     assert spent[32000] - spent[8000] <= 2 * (24000 // 256 + 2), spent
     result = run_vm(bytecode, "--json", "--max-steps", str(before + spent[32000] // 2), args=["32000"])
     assert result.code == 1 and '"RUNTIME-STEP-LIMIT"' in result.stderr, result.stderr
+
+
+LITERAL_TEMPLATE = """import Regex from "std/regex"
+
+def main() -> Void
+  template = List.repeat("-", System.args()[0].to_i!).join("")
+  re = Regex.compile("b").unwrap!
+  before = System.Profile.steps()
+  puts(Regex.replace("abc", re, template).unwrap!.length)
+  puts(System.Profile.steps() - before)
+end
+"""
+
+
+def test_a_template_with_no_dollar_costs_the_same_steps_whatever_its_length(tmp_path):
+    """A template with no `$` is used as it is, not parsed character by character on each call."""
+    bytecode = compile_text(LITERAL_TEMPLATE, "literal_template", tmp_path)
+    spent = {}
+    for size in (1, 2000):
+        result = run_vm(bytecode, args=[str(size)])
+        lines = result.stdout.splitlines()
+        assert result.code == 0 and lines[0] == str(size + 2), (size, result.stderr)
+        spent[size] = int(lines[1])
+    assert spent[2000] - spent[1] <= 4, spent
 
 
 CANCEL = """import Regex from "std/regex"
