@@ -120,12 +120,12 @@ static agc_value builtin_hostname(agc_vm *vm, agc_value *args, uint32_t span) {
 
 /* The binary's path as main resolved it at start, so a binary replaced during the run (Linux shows it as
    "... (deleted)") keeps its first path; NULL in a VM that main did not start. */
-static char *executable_path;
+static const char *executable_path; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void agc_system_set_executable(const char *path) {
-  free(executable_path);
-  executable_path = path ? strdup(path) : NULL;
-  if (path && !executable_path) agc_out_of_memory();
+  char *copy = strdup(path);
+  if (!copy) agc_out_of_memory();
+  executable_path = copy;
 }
 
 static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -133,7 +133,7 @@ static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) 
   (void)args;
   (void)span;
   enum { MAX = 32768 };
-  char *path = executable_path;
+  const char *path = executable_path;
   size_t len = path ? strlen(path) : 0;
   char *found = NULL;
   if (!path) {
