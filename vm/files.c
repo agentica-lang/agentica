@@ -45,7 +45,7 @@
 #include <unistd.h>
 
 #define LIMIT ((size_t)1048576)
-/* The most bytes of one File.replace. */
+/* The most bytes of one File.replace and of one File.binread. */
 #define REPLACE_LIMIT ((size_t)16777216)
 #define FORM_WIDTH 256
 #define CHUNK ((size_t)65536)
@@ -61,7 +61,7 @@ typedef enum {
   OP_READ_TEXT, OP_WRITE_TEXT, OP_APPEND_TEXT, OP_STAT, OP_LIST, OP_MKDIR, OP_OPEN_READ, OP_OPEN_WRITE,
   OP_OPEN_APPEND, OP_READ_BYTES, OP_READ_LINE, OP_READ_BLOCK, OP_WRITE, OP_CLOSE, OP_REAL, OP_LSTAT,
   OP_OPEN_CREATE, OP_MKDIR_PRIVATE, OP_REMOVE, OP_TRY_LOCK, OP_RENAME, OP_SHA256, OP_REPLACE, OP_RENAME_OVER, OP_CHMOD,
-  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP
+  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP, OP_BINREAD
 } op_kind;
 
 typedef struct {
@@ -671,6 +671,11 @@ static bool names_output_fd(const agc_runtime *rt, const char *path) {
 }
 #endif
 
+/* File.read_text and File.binread: the whole file in one job, up to whole_limit bytes. */
+static bool whole_read(const op *o) { return o->kind == OP_READ_TEXT || o->kind == OP_BINREAD; }
+
+static size_t whole_limit(const op *o) { return o->kind == OP_BINREAD ? REPLACE_LIMIT : LIMIT; }
+
 static int open_for(op *o, bool reading, bool append) {
   if (o->kind == OP_OPEN_CREATE || o->kind == OP_OPEN_TEMP) {
     /* O_EXCL fails on any existing entry, a dangling link included, and never follows one. */
@@ -692,8 +697,8 @@ static int open_for(op *o, bool reading, bool append) {
       fail_op(o, FS_NOT_REGULAR, found ? EISDIR : errno);
       return -1;
     }
-    if (o->kind == OP_READ_TEXT) {
-      if ((uint64_t)info.size > LIMIT) {
+    if (whole_read(o)) {
+      if ((uint64_t)info.size > whole_limit(o)) {
         fail_op(o, FS_TOO_BIG, 0);
         return -1;
       }
@@ -788,7 +793,7 @@ static void step_read_text(op *o) {
       return;
     }
     o->out_len += (size_t)n;
-    if (n == 0 || o->out_len > LIMIT) return;
+    if (n == 0 || o->out_len > whole_limit(o)) return;
   }
 }
 
@@ -796,8 +801,9 @@ static void work_read_text(op *o) {
   int fd = open_for(o, true, false);
   if (fd < 0 || on_loop(o, fd)) return;
   agc_fs_blocking(fd);
-  agc_fs_info info;
-  if (o->count == 1 && agc_fs_fstat(fd, &info) == 0 && AGC_FS_ISREG(info.mode)) {
+  /* A size of 0 is not trusted: a /proc file or a device that is not polled (/dev/zero) reads to its end or the
+     limit. */
+  if (o->count == 1) {
     o->fd = fd;
     step_read_text(o);
     o->fd = -1;
@@ -1559,7 +1565,8 @@ static void work_close(op *o) {
 static void work(void *data) {
   op *o = data;
   switch (o->kind) {
-    case OP_READ_TEXT: work_read_text(o); break;
+    case OP_READ_TEXT:
+    case OP_BINREAD: work_read_text(o); break;
     case OP_WRITE_TEXT:
     case OP_APPEND_TEXT: work_write_text(o); break;
     case OP_STAT:
@@ -1606,7 +1613,7 @@ static void drop(void *data) {
 }
 
 static bool writes(const op *o) {
-  return o->kind != OP_READ_TEXT && o->kind != OP_READ_LINE && o->kind != OP_READ_BYTES && o->kind != OP_READ_BLOCK;
+  return !whole_read(o) && o->kind != OP_READ_LINE && o->kind != OP_READ_BYTES && o->kind != OP_READ_BLOCK;
 }
 
 static agc_poller *poller_of(const op *o) { return o->st && o->st->poller ? o->st->poller : o->poller; }
@@ -1643,7 +1650,8 @@ static void step_read_bytes(op *o) {
    thread; false while it must wait for the descriptor. */
 CC_ASSUME_SHORT static bool step(op *o) {
   switch (o->kind) {
-    case OP_READ_TEXT: step_read_text(o); break;
+    case OP_READ_TEXT:
+    case OP_BINREAD: step_read_text(o); break;
     case OP_READ_LINE: work_read_line(o); break;
     case OP_READ_BLOCK: work_read_block(o); break;
     case OP_READ_BYTES: step_read_bytes(o); break;
@@ -1737,6 +1745,12 @@ agc_value agc_system_error(agc_vm *vm, agc_error_family family, const char *what
   return error_text(vm, agc_errno_kind(family, err), &t, err);
 }
 
+static agc_value too_big(agc_vm *vm, const op *o) {
+  char message[64];
+  snprintf(message, sizeof message, "filesystem: file exceeds %zu bytes", whole_limit(o));
+  return error_of(vm, AGC_KIND_IO_TOO_LARGE, message);
+}
+
 static agc_value common_error(agc_vm *vm, const op *o) {
   /* A buffer the job could not get is out of memory as in the collector: the usual line and status 70, not an error the
      program (or the CLI reading a source) would take for a bad file. A system call's ENOMEM is an OS error like any
@@ -1749,10 +1763,10 @@ static agc_value common_error(agc_vm *vm, const op *o) {
       puts_text(&t, not_regular);
       return error_text(vm, o->err ? agc_errno_kind(AGC_FAMILY_IO, o->err) : AGC_KIND_IO_FAILED, &t, o->err);
     }
-    case FS_TOO_BIG: return error_of(vm, AGC_KIND_IO_TOO_LARGE, "filesystem: file exceeds 1048576 bytes");
+    case FS_TOO_BIG: return too_big(vm, o);
     case FS_OPEN:
       if (o->kind == OP_LIST) return os_error(vm, "filesystem: cannot open directory", o->path, path_len, o->err);
-      if (o->kind == OP_READ_TEXT || o->kind == OP_OPEN_READ || o->kind == OP_SHA256 || o->kind == OP_COPY)
+      if (whole_read(o) || o->kind == OP_OPEN_READ || o->kind == OP_SHA256 || o->kind == OP_COPY)
         return os_error(vm, "filesystem: cannot open file for reading", o->path, path_len, o->err);
       return os_error(vm, "filesystem: cannot open file for writing", o->path, path_len, o->err);
     case FS_IS_DIR: {
@@ -1804,7 +1818,7 @@ static agc_value common_error(agc_vm *vm, const op *o) {
 }
 
 static agc_value text_result(agc_vm *vm, const op *o) {
-  if (o->out_len > LIMIT) return error_of(vm, AGC_KIND_IO_TOO_LARGE, "filesystem: file exceeds 1048576 bytes");
+  if (o->out_len > LIMIT) return too_big(vm, o);
   size_t chars;
   if (!agc_utf8_chars(o->out, o->out_len, &chars)) return agc_utf8_error(vm, o->out, o->out_len);
   return agc_result_value(true, agc_string_value(agc_make_string((const char *)o->out, o->out_len, chars)));
@@ -1924,6 +1938,7 @@ static agc_value done(agc_vm *vm, void *data, agc_value context) {
       case OP_READ_LINE:
       case OP_READLINK: result = text_result(vm, o); break;
       case OP_SHA256: result = bytes_result(o); break;
+      case OP_BINREAD: result = o->out_len > REPLACE_LIMIT ? too_big(vm, o) : bytes_result(o); break;
       case OP_LIST: result = list_result(vm, o); break;
       case OP_REAL: result = real_result(o); break;
       case OP_READ_BYTES: result = bytes_result(o); break;
@@ -2028,6 +2043,11 @@ static agc_value path_op(agc_vm *vm, op_kind kind, agc_value given, int64_t time
 static agc_value builtin_read_text(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return fs_refused(vm, args[0]);
   return path_op(vm, OP_READ_TEXT, args[0], agc_as_int(vm, args[1]));
+}
+
+static agc_value builtin_binread(agc_vm *vm, agc_value *args, uint32_t span) {
+  if (fs_denied(vm, span)) return fs_refused(vm, args[0]);
+  return path_op(vm, OP_BINREAD, args[0], agc_as_int(vm, args[1]));
 }
 
 static agc_value write_text(agc_vm *vm, agc_value *args, uint32_t span, op_kind kind) {
@@ -2917,6 +2937,7 @@ const agc_builtin agc_file_builtins[] = {
   {"File.symlink", 3, builtin_symlink, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.readlink", 2, builtin_readlink, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.copy", 3, builtin_copy, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
+  {"File.binread", 2, builtin_binread, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
 };
 
 const size_t agc_file_builtin_count = sizeof agc_file_builtins / sizeof agc_file_builtins[0];

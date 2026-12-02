@@ -55,6 +55,7 @@ Enum.name
 Enum.parse
 Error.is_a?
 File.append_text
+File.binread
 File.chmod
 File.close
 File.copy

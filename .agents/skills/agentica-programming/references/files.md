@@ -20,6 +20,7 @@ File.each_line(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000)
 File.foreach(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000) -> Lazy[String]   # lazy.md
 Lazy.write_lines(lazy: Lazy[String], path: String, timeout_ms: Int = 30000) -> Result[Void]   # lazy.md
 File.read_text(path: String, timeout_ms: Int = 30000) -> Result[String]
+File.binread(path: String, timeout_ms: Int = 30000) -> Result[Bytes]   # whole file, max 16 MiB, one pool job
 File.sha256(path: String, timeout_ms: Int = 30000) -> Result[Bytes]
 File.write_text(path: String, text: String, timeout_ms: Int = 30000) -> Result[Void]
 File.replace(path: String, data: Bytes, timeout_ms: Int = 30000) -> Result[Void]
