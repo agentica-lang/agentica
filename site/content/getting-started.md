@@ -37,23 +37,23 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   outputs = { self, nixpkgs }:
     let
-      version = "0.40.0";
+      version = "0.41.0";
       releases = {
         x86_64-linux = {
           platform = "linux-x86_64";
-          hash = "sha256-4aLPhq+WUzuvqIJbNTUVqeRlwWtXaaXbeZi+Rk+hwoE=";
+          hash = "sha256-//ETFqUdBMieCESU+a4wcmo4jAxlqn+LSyPBHzaHCnw=";
         };
         aarch64-linux = {
           platform = "linux-arm64";
-          hash = "sha256-7ZqRP+0+Zy3l39cZ8toaIkNjwcH8S5s4XJATz7qMrdU=";
+          hash = "sha256-xbnIZ70avwD9bJLmMZANrUhte5RYX80tkq9RiCar2ac=";
         };
         aarch64-darwin = {
           platform = "macos-arm64";
-          hash = "sha256-ebiriFz5Z1DsjOSyqwYyXkh/3jj9xRTWgNoDWFlkJSI=";
+          hash = "sha256-GH0imRDKkcBfUYgb407yXeFZ9+6OslGKMqVF3vvEIpM=";
         };
         x86_64-darwin = {
           platform = "macos-x86_64";
-          hash = "sha256-MGrSjvyPhM19IhWXW9NGp4m2VZ+mmIjxt/z+1atR9oM=";
+          hash = "sha256-mGPXAZ68T4OGKscarhkMSjSviVCy3k/NMIr6+w91sMA=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
