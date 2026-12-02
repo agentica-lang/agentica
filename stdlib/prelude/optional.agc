@@ -42,6 +42,13 @@ def is_none(value: Optional[A]) -> Bool
   end
 end
 
+def to_a(value: Optional[A]) -> List[A]
+  case value
+    some(item) -> [item]
+    none -> []
+  end
+end
+
 def to_result(value: Optional[A], message: String) -> Result[A]
   case value
     some(item) -> ok(item)

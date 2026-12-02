@@ -61,4 +61,16 @@ def main() -> Void
   end
   puts([some(1) == some(1), some(1) == some(2), users[1].age == none, users[1].age != none, NO_AGE == none])
   puts([nested[1] == some(none), nested[0] == some(some(1)), some("a".bytes) == some("a".bytes)])
+  puts(users.map do |user| user.age.to_a end)
+  puts(users.flat_map do |user| user.age.to_a end)
+  for word in first(["z"]).to_a
+    puts("for #{word}")
+  end
+
+  for word in first(words).to_a
+    puts("never #{word}")
+  end
+
+  puts(NO_AGE.to_a.size)
+  puts([nested[1].to_a, nested[0].to_a, nested[2].to_a])
 end

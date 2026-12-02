@@ -270,6 +270,7 @@ optional.map(block: Fn[T, U]) -> Optional[U]             # with a block: o.map d
 optional.some?() -> Bool
 optional.none?() -> Bool
 optional.to_result(message: String) -> Result[T]         # ok(x), or error(message) for none
+optional.to_a() -> List[T]                               # [x], or [] for none: for x in o.to_a ... end
 ```
 
 ## Ref

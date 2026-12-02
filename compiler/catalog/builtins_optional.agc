@@ -49,6 +49,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Optional.to_a",
+    parameters: [Model.Named(name: "optional", type: Types.Type.Optional(Types.Type.Var("T")))],
+    result: Types.Type.List(Types.Type.Var("T")),
+    rule: Model.Rule.Prelude,
+    implementation: "",
+    effects: [],
+    description: "[x] for some(x), else [], as Ruby's Array(x): a for loop runs only when there is a value.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Optional.unwrap!",
     parameters: [Model.Named(name: "optional", type: Types.Type.Optional(Types.Type.Var("T")))],
     result: Types.Type.Var("T"),

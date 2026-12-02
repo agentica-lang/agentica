@@ -164,6 +164,7 @@ ROWS: List[Model.PreludeRow] = [
   Model.PreludeRow(name: "Optional.map", module: "optional", limits: [], selector: "", bodies: {"": "map"}),
   Model.PreludeRow(name: "Optional.none?", module: "optional", limits: [], selector: "", bodies: {"": "is_none"}),
   Model.PreludeRow(name: "Optional.some?", module: "optional", limits: [], selector: "", bodies: {"": "is_some"}),
+  Model.PreludeRow(name: "Optional.to_a", module: "optional", limits: [], selector: "", bodies: {"": "to_a"}),
   Model.PreludeRow(
     name: "Optional.to_result",
     module: "optional",
