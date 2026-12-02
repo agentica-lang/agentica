@@ -94,7 +94,7 @@ end
         "to_a gives a list of the item type",
         "def main() -> Void\n  names: List[String] = some(1).to_a\n  puts(names)\nend\n",
         "CHECK-TYPE-MISMATCH",
-        None,
+        "some(1).to_a",
     ),
     ("a none with no expected type", "def main() -> Void\n  age = none\nend\n", "CHECK-OPTIONAL-TYPE", "none"),
     (

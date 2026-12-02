@@ -261,7 +261,7 @@ def optional_peer_lines(values):
         mapped = None if value is None else value * 3
         result = 'error("missing")' if value is None else "ok(%d)" % value
         parts = [text(value), str(-1 if value is None else value), text(mapped), str(value is not None).lower(),
-                 str(value is None).lower(), result, str(value == 4).lower()]
+                 str(value is None).lower(), result, str(value == 4).lower(), "[]" if value is None else "[%d]" % value]
         lines.append(" ".join(parts))
     return lines
 
@@ -276,7 +276,7 @@ def main() -> Void
     mapped = value.map do |n| n * 3 end
     result = value.to_result("missing")
     parts = [value.to_s, value.unwrap_or(-1).to_s, mapped.to_s, value.some?.to_s, value.none?.to_s, result.to_s]
-    puts(parts.push((value == some(4)).to_s).join(" "))
+    puts(parts.push((value == some(4)).to_s).push(value.to_a.to_s).join(" "))
   end
 end
 """.format(items=items)
