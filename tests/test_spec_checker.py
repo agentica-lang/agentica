@@ -369,6 +369,9 @@ def test_a_literal_duration_below_what_an_actor_call_takes_is_invalid(tmp_path):
         (program("puts(Actor.send(address, ->(reply: Channel[Int]) { Msg.Ask(reply) }, -1).ok?)"), bad, (15, 72), "-1"),
         (program("puts(Actor.stop(actor, 0))"), bad, (15, 26), "0"),
         (program("puts(Actor.stop(actor, NONE))"), bad, (15, 26), "NONE"),
+        # The rule follows the module, whatever name the file gives it.
+        (program("puts(Actor.stop(actor, 0))").replace('import Actor from', 'import A from').replace("Actor.", "A."),
+         bad, (15, 22), "0"),
         (program("puts(Actor.stop(actor, ms))\n  puts(Actor.stop(actor, 1))\n  puts(Actor.cast(address, "
                  "Msg.Ask(Channel.new(1)), 0))\n  puts(Actor.call(address, ms - 1) do |reply| Msg.Ask(reply) end)"), None),
     ], tmp_path)

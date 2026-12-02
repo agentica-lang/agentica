@@ -20,6 +20,7 @@ DURATIONS = {
   "Address.send": "timeout_ms",
 }
 
+## The names of both tables (DURATIONS and STD_DURATIONS) whose least value is 1 ms: the others take 0.
 POSITIVE = Set.new(["Task.await", "Task.map", "Actor.stop"])
 
 ## The same for the std/ functions that pass a timeout on to one of those builtins (Actor.cast, send and call reach
