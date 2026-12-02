@@ -2,7 +2,7 @@
 title: Test
 weight: 1
 description: Pruebas unitarias al estilo de ExUnit, con aserciones que devuelven un Result.
-source_hash: "b238ece601bd"
+source_hash: "bcb3f5e5f361"
 ---
 
 `Test` es un módulo integrado para pruebas unitarias; no necesita importación. Un archivo de prueba es un programa cuyo `main` llama a `Test.run` con una lista de pruebas. Cada prueba devuelve `Result[Void]`, y también cada aserción, así que `try` detiene una prueba en su primera aserción fallida. Agentica no tiene excepciones.
@@ -67,7 +67,7 @@ Sirve al ejecutor de pruebas y nunca devuelve. Llámala desde el propio `main`: 
 
 Con `agentica test`, el ejecutor de pruebas habla con el archivo por un canal propio (véase [Process](/library/io-and-system/process/)). La entrada y la salida estándar de una prueba son suyas: `IO.gets` devuelve el error de fin de entrada, y todo lo que imprime la prueba, incluso una línea que parece un registro, es solo salida, que se muestra bajo una prueba fallida. Una prueba no debe llamar a `Process.parent_read_line` ni a `Process.parent_send`; pertenecen al ejecutor de pruebas, y nada impide que una prueba rompa el protocolo. Un archivo que llama a `Test.run` con los argumentos de `agentica test` pero sin ese canal falla con `RUNTIME-TEST-RUN`.
 
-- Nombra el archivo `*_test.agc`. `agentica test` encuentra esos archivos en `test/` de forma predeterminada e imprime una línea por prueba: `PASS file / name`, o `FAIL file / name` con el diagnóstico y la salida de la prueba debajo.
+- Nombra el archivo `*_test.agc`. `agentica test` encuentra esos archivos en `test/` de forma predeterminada e imprime una línea por prueba: `PASS file / name`, o `FAIL file / name` con el diagnóstico y la salida de la prueba debajo. `--format progress` imprime en su lugar un carácter por prueba, y `--format failures`, solo los fallos ([línea de comandos](/cli/)).
 - Cada prueba se ejecuta en su propia tarea, así que un fallo solo hace fallar esa prueba. Cada prueba tiene 30 segundos (`RUNTIME-TEST-TIMEOUT`; `agentica test --test-timeout-ms N` lo cambia), y `main` tiene 30 segundos para llegar a `Test.run` (un error de archivo con el mismo código). Una prueba que termina, alcanza su límite de pasos o agota su tiempo de espera termina la ejecución del archivo, y las pruebas posteriores quedan como `NOT RUN`.
 - Un archivo se ejecuta con `--max-steps` de 1.000.000 por el número de pruebas que ejecuta, más uno, compartido por todas sus pruebas, así que `--only` lo reduce; `System.Profile.steps` mide una prueba. `agentica test --max-steps N` cambia el 1.000.000 por `N` (un entero positivo), y `--max-steps unlimited` quita el límite; un escenario de un archivo `.feature` recibe lo mismo por cada uno de sus pasos, más uno, con o sin `--isolate`.
 - Un archivo que termina, falla o nunca llama a `Test.run` es un error de archivo que muestra lo que imprimió.
@@ -193,5 +193,5 @@ def test_reads_proc() -> Result[Void]
 end
 ```
 
-- Una omisión nunca oculta un fallo: una aserción que falla antes o después de ella, otro error que la prueba devuelve, un fallo grave o tareas que la prueba dejó en marcha siguen haciendo fallar la prueba.
+- Una omisión nunca oculta un fallo: una aserción que falla antes o después de ella, otro error que la prueba devuelve, un fallo o tareas que la prueba dejó en marcha siguen haciendo fallar la prueba.
 - Fuera de una prueba solo devuelve su error. En un paso BDD, usa [`BDD.skip`](/library/testing/bdd/).

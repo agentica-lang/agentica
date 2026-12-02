@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "ea47ed1dbea4"
+source_hash: "7e0fdb68f801"
 ---
 
 Dos formas de trabajar con JSON:
@@ -20,7 +20,7 @@ JSON.encode(value: T) -> String
 
 Escribe JSON compacto. Acepta números, `Bool`, `String`, `nil`, `JSON.Value`, listas, mapas con claves `String`, estructuras, [enums](#enums) y [Optional](#optional-values) de esos tipos. Los campos de una estructura conservan su orden de declaración, y los pares clave-valor de un mapa su orden de inserción. Una instancia de una estructura o enum genérico cuenta por sus campos o payloads después de la sustitución (`Box[List[Int]]`). Los valores `Result`, los enums integrados como `TaskExit` y los mapas cuyas claves no son `String` son `CHECK-NOT-ENCODABLE`, y un contenedor vacío sin tipo necesita una anotación. Un `Float` no finito detiene el programa con `RUNTIME-JSON-ENCODE`; nunca se escribe como `null`. Un [`Float32`](/library/text-and-data/numbers/#float32) se escribe como su texto más corto (`0.1`), y `JSON.from` lo amplía a un `Float`. Un campo `JSON.Field` (ver [campos opcionales y nulos](#optional-and-nullable-fields)) no escribe nada cuando es `Absent`.
 
-`JSON.encode` de un `JSON.Value` escribe las claves de cada objeto en el orden que tiene el valor, así que `JSON.encode(JSON.parse(x))` conserva el orden de las claves de `x`: ya no es una forma canónica, y dos textos que solo difieren en el orden de las claves dan dos textos. Compara los valores analizados con `==`, en su lugar.
+`JSON.encode` de un `JSON.Value` escribe las claves de cada objeto en el orden que tiene el valor, así que `JSON.encode(JSON.parse(x))` conserva el orden de las claves de `x`: no es una forma canónica, y dos textos que solo difieren en el orden de las claves dan dos textos. Compara los valores analizados con `==`, en su lugar.
 
 ```agentica
 struct User
@@ -119,7 +119,7 @@ error("[\"a\"].y: expected required field", kind: "json.decode")
 JSON.schema(type: T) -> JSON.Value
 ```
 
-Describe una estructura como un JSON Schema: un esquema de objeto con `properties` y `required`. Un enum se describe con un `oneOf`, o con un `enum` de strings para un enum sin payloads (ver [enums](#enums)). `required` lista cada campo que no es un `JSON.Field` ni un `Optional` y no tiene valor predeterminado, y se omite cuando ningún campo es obligatorio (también en una estructura vacía). Los límites de `Int` son de 64 bits con signo y un tipo entero de menos bits tiene su propio `minimum` y `maximum`, las listas usan `items`, los mapas con clave `String` usan `additionalProperties`, y las estructuras y enums anidados y recursivos usan `$defs` y `$ref`; una instancia de estructura genérica tiene una definición propia en `$defs`, con nombre según sus argumentos (`Box[Int]`), que su `$ref` codifica en porcentaje como fragmento URI (`#/$defs/Box%5BInt%5D`). Las claves extra siguen permitidas.
+Describe una estructura como un JSON Schema: un esquema de objeto con `properties` y `required`. Un enum se describe con un `oneOf`, o con un `enum` de cadenas para un enum sin payloads (ver [enums](#enums)). `required` lista cada campo que no es un `JSON.Field` ni un `Optional` y no tiene valor predeterminado, y se omite cuando ningún campo es obligatorio (también en una estructura vacía). Los límites de `Int` son de 64 bits con signo y un tipo entero de menos bits tiene su propio `minimum` y `maximum`, las listas usan `items`, los mapas con clave `String` usan `additionalProperties`, y las estructuras y enums anidados y recursivos usan `$defs` y `$ref`; una instancia de estructura genérica tiene una definición propia en `$defs`, con nombre según sus argumentos (`Box[Int]`), que su `$ref` codifica en porcentaje como fragmento URI (`#/$defs/Box%5BInt%5D`). Las claves extra siguen permitidas.
 
 ```agentica
 struct Point
@@ -335,7 +335,7 @@ error("values: expected array of 2 items", kind: "json.decode")
 error("tag: expected one of Circle, Rect, Empty", kind: "json.decode")
 ```
 
-Un enum sin payloads, donde ninguna variante tiene payload, se escribe como el nombre de su variante, un string JSON:
+Un enum sin payloads, donde ninguna variante tiene payload, se escribe como el nombre de su variante, una cadena JSON:
 
 ```agentica
 enum Mode
@@ -362,8 +362,8 @@ ok(Settings(mode: Mode.Fast))
 {"type":"string","enum":["Fast","Slow"]}
 ```
 
-- `JSON.decode` también lee la forma de objeto `{"tag": "Fast"}` que escribían las versiones anteriores, así que los datos guardados se siguen leyendo. Otro nombre es el error `expected one of Fast, Slow`, y un valor que no es string ni objeto, `expected String`.
-- `JSON.schema` da un string con los nombres de las variantes como su `enum`.
+- `JSON.decode` también lee la forma de objeto `{"tag": "Fast"}` que escribían las versiones anteriores, así que los datos guardados se siguen leyendo. Otro nombre es el error `expected one of Fast, Slow`, y un valor que no es una cadena ni un objeto, `expected String`.
+- `JSON.schema` da una cadena con los nombres de las variantes como su `enum`.
 - El esquema lista solo los nombres, así que un validador fuera de Agentica rechaza la forma de objeto antigua que `decode` todavía lee.
 
 ## JSON.parse {#jsonparse}
