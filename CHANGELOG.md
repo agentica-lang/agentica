@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `System.executable()`: the absolute path of the running `agentica` binary (#1702).
+
 ## [0.41.0-beta.1] - 2026-12-02
 
 ### Added

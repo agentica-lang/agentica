@@ -2,7 +2,7 @@
 title: System, Time y Random
 weight: 5
 description: Argumentos del programa, variables de entorno, códigos de salida, relojes y números aleatorios.
-source_hash: "2726610279bc"
+source_hash: "3d6ebfee2d37"
 ---
 
 ## System.args {#systemargs}
@@ -35,6 +35,20 @@ La ruta del programa principal tal como se dio, como `$PROGRAM_NAME` de Ruby: `a
 ```agentica {mode="check"}
 def main() -> Void
   puts(Path.real(System.program_name()).unwrap!)
+end
+```
+
+## System.executable {#systemexecutable}
+
+```signature
+System.executable() -> String
+```
+
+La ruta absoluta del binario `agentica` en ejecución, como `sys.executable` de Python, para que un programa arranque otro programa Agentica con el mismo binario mediante `Process.spawn`. La ruta es la que se leyó al arrancar el programa, así que un binario reemplazado durante la ejecución conserva su primera ruta. Ningún flag la desactiva: `--deny-fs` y `--sandbox` la dejan activa, aunque `--deny-fs` desactiva `Path.cwd`. Es `""` cuando el sistema no la puede dar.
+
+```agentica {mode="check"}
+def main() -> Void
+  puts(System.executable())
 end
 ```
 

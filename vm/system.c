@@ -118,8 +118,40 @@ static agc_value builtin_hostname(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_result_value(true, agc_string_value(text));
 }
 
+/* The binary's path as main resolved it at start, so a binary replaced during the run (Linux shows it as
+   "... (deleted)") keeps its first path; NULL in a VM that main did not start. */
+static const char *executable_path; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void agc_system_set_executable(const char *path) {
+  char *copy = strdup(path);
+  if (!copy) agc_out_of_memory();
+  executable_path = copy;
+}
+
+static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)vm;
+  (void)args;
+  (void)span;
+  enum { MAX = 32768 };
+  const char *path = executable_path;
+  size_t len = path ? strlen(path) : 0;
+  char *found = NULL;
+  if (!path) {
+    found = malloc(MAX);
+    if (!found) agc_out_of_memory();
+    len = MAX;
+    /* A path that fills the buffer may have been cut short: it is not given. */
+    if (uv_exepath(found, &len) != 0 || len + 1 >= MAX) len = 0;
+    path = found;
+  }
+  agc_value result = agc_string_value(agc_utf8_decode((const uint8_t *)path, len, "\xEF\xBF\xBD"));
+  free(found);
+  return result;
+}
+
 const agc_builtin agc_system_builtins[] = {
   {"System.env", 1, builtin_env, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"System.executable", 0, builtin_executable, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.hostname", 0, builtin_hostname, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.os", 0, builtin_os, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.pid", 0, builtin_pid, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
