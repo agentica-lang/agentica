@@ -9,6 +9,7 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import Args from "check_args"
+import Durations from "check_duration"
 import Help from "check_help"
 import Tables from "check_tables"
 import Names from "check_names"
@@ -351,7 +352,11 @@ def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.
   count = node.args.size
   return error(arity_failure(cx, current, node, signature)) if count < shape.required or count > shape.total
 
-  return check_generic_call(cx, current, node, signature, expected) if signature.type_parameters.size > 0
+  if signature.type_parameters.size > 0
+    out = try check_generic_call(cx, current, node, signature, expected)
+    try Durations.check_std_durations(cx, out.st, node, signature)
+    return ok(out)
+  end
 
   index = 0
   while index < count
@@ -361,6 +366,7 @@ def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.
     index += 1
   end
 
+  try Durations.check_std_durations(cx, current, node, signature)
   ok(State.Out(st: current, type: signature.result))
 end
 
