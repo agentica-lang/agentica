@@ -184,6 +184,7 @@ program inherited it.
 IO.read_bytes(count: Int) -> Result[Bytes]       # count 0..1048576
 IO.flush() -> Void                               # stdout only
 System.env(name: String) -> Result[String]       # error if unset or the name is empty, has = or NUL; ok("") if set empty
+System.executable() -> String                    # absolute path of the running agentica binary ("" if unknown)
 System.hostname() -> Result[String]             # the machine's host name, no flag needed (an io error if unreadable)
 System.os() -> String                            # "linux", "macos", "windows", else the lowercase uname name ("unknown" if none or not printable ASCII)
 System.pid() -> Int                              # the process id of this program (VM only)

@@ -412,6 +412,7 @@ String.trim
 String.upcase
 System.args
 System.env
+System.executable
 System.exit
 System.hostname
 System.os

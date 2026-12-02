@@ -2,7 +2,7 @@
 title: System, Time y Random
 weight: 5
 description: Argumentos del programa, variables de entorno, códigos de salida, relojes y números aleatorios.
-source_hash: "2726610279bc"
+source_hash: "c72003f7942b"
 ---
 
 ## System.args {#systemargs}
@@ -35,6 +35,20 @@ La ruta del programa principal tal como se dio, como `$PROGRAM_NAME` de Ruby: `a
 ```agentica {mode="check"}
 def main() -> Void
   puts(Path.real(System.program_name()).unwrap!)
+end
+```
+
+## System.executable {#systemexecutable}
+
+```signature
+System.executable() -> String
+```
+
+La ruta absoluta del binario `agentica` que corre, como `sys.executable` de Python, para que un programa arranque otro programa Agentica con el mismo binario mediante `Process.spawn`. No necesita ningún flag y `--sandbox` la deja activa. Es `""` cuando el sistema no la puede dar.
+
+```agentica {mode="check"}
+def main() -> Void
+  puts(System.executable())
 end
 ```
 

@@ -118,8 +118,21 @@ static agc_value builtin_hostname(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_result_value(true, agc_string_value(text));
 }
 
+/* The path of the running binary, resolved by the system (Python's sys.executable): "" when it cannot tell. */
+static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)vm;
+  (void)args;
+  (void)span;
+  char path[4096];
+  size_t len = sizeof path;
+  /* A path that fills the buffer may have been cut short: it is not given. */
+  if (uv_exepath(path, &len) != 0 || len + 1 >= sizeof path) len = 0;
+  return agc_string_value(agc_utf8_decode((const uint8_t *)path, len, "\xEF\xBF\xBD"));
+}
+
 const agc_builtin agc_system_builtins[] = {
   {"System.env", 1, builtin_env, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"System.executable", 0, builtin_executable, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.hostname", 0, builtin_hostname, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.os", 0, builtin_os, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"System.pid", 0, builtin_pid, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},

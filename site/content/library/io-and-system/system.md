@@ -37,6 +37,20 @@ def main() -> Void
 end
 ```
 
+## System.executable
+
+```signature
+System.executable() -> String
+```
+
+The absolute path of the running `agentica` binary, as Python's `sys.executable`, so a program can start another Agentica program with the same binary through `Process.spawn`. It needs no flag and `--sandbox` leaves it on. It is `""` when the system cannot tell.
+
+```agentica {mode="check"}
+def main() -> Void
+  puts(System.executable())
+end
+```
+
 ## System.exit
 
 ```signature

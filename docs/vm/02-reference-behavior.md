@@ -115,6 +115,9 @@ in a PR that rewrites the goldens.
   domain added), decoded as `System.env` values are; it needs no flag, and
   `--deny-env` leaves it on. A failure of the call is an `io` error with the
   errno as its code (`io.failed` for any errno the table does not name).
+- `System.executable()` is libuv's `uv_exepath` (absolute, symlinks resolved
+  where the system does), decoded as `System.env` values are; `""` when the
+  call fails or the path does not fit 4 KiB. It needs no flag.
 - `System.pid()` is the VM's `getpid()`, with no flag. `--driver-pid` checks its
   argument against the VM's parent, so a program that starts a VM passes
   `System.pid()`.

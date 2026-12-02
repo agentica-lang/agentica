@@ -62,6 +62,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "System.executable",
+    parameters: [],
+    result: Types.Type.String,
+    rule: Model.Rule.Plain,
+    implementation: "System.executable",
+    effects: ["process"],
+    description: "Return the absolute path of the running agentica binary (\"\" if unknown); VM only.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "System.exit",
     parameters: [Model.Named(name: "code", type: Types.Type.Int)],
     result: Types.Type.Void,
