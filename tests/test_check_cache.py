@@ -678,8 +678,8 @@ def test_a_generic_function_is_called_through_its_stub(ws):
     assert json.loads(failed[0][2])["code"] == "CHECK-TYPE-MISMATCH"
 
 
-# A module with constants a default may name (a short one and a long string, which the stub blanks) and one that no
-# default may (a long list).
+# A module with constants a default may name (a short one and a long string, which the stub keeps, being one literal)
+# and one that no default may (a long list, which the stub blanks).
 LIMITS = """SMALL = 7
 LONG_TEXT = "a text long enough to be blanked in the stub"
 LONG_LIST = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
@@ -712,7 +712,15 @@ def test_a_default_that_names_a_constant_of_a_stubbed_module_answers_alike(ws):
     (ws.project / "main.agc").write_text(THROUGH_LIMITS, encoding="utf-8")
     asked = {"source": THROUGH_LIMITS, "needle": "Lim.SMALL"}
     assert settled(ws, **asked)[0] == (0, '{"ok":true}\n', "")
-    # The entry of lim.agc holds a stub without the value of the long constants, so the answer for the long list must
+    # The stub keeps the value of LONG_TEXT, which the default reads, so a warm check uses the entry of lim.agc and does
+    # not check the whole text again (issue 2071): an entry that lies about the type of SMALL changes the answer.
+    entry = next(path for path in entries(ws) if b"\nconst SMALL i" in path.read_bytes())
+    kept = entry.read_bytes()
+    assert b'"a text long enough to be blanked in the stub"' in kept
+    entry.write_bytes(kept.replace(b"\nconst SMALL i", b"\nconst SMALL s"))
+    assert ask(ws, ["--json", "check", "main.agc"]).code == 1
+    entry.write_bytes(kept)
+    # The entry of lim.agc holds a stub without the value of the long list, so the answer for the long list must
     # still be the one of the whole text.
     refused_long_list_default(ws)
 

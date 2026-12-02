@@ -22,6 +22,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A workspace member can ask for a sibling by `version`: it is read in place like one asked by `tag` or `ref`, instead of `PKG-VERSION-UNSATISFIED`, and manifests that write different pins for one member no longer conflict: in the workspace a member is its folder, whatever version a package asks of it (#1989).
+- A repeat `agentica check` uses its cache when a default names a long string constant of an imported module, instead of checking every module again, so it is faster than the first run (#2071).
 - `File.read_text` of a device that reports size 0 (`/dev/zero`) reads to its end or the limit instead of one byte (#2092).
 
 ## [0.41.0-beta.1] - 2026-12-02
