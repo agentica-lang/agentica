@@ -356,6 +356,11 @@ def test_askers_of_one_member_with_different_pins_meet_in_its_folder(ws, remotes
     result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
     assert result.code == 1, result.stderr
     assert_at_key(problem, "PKG-SOURCE-CONFLICT", member_manifest, "dependencies.common")
+    # Another pin for the same folder is accepted by check; update writes the pin of the first asker as a record.
+    member_manifest.write_text('name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, tag="common-9.9.9", subdir="common")), encoding="utf-8")
+    result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
+    assert (result.code, problem) == (0, None), result.stderr
     member_manifest.write_text(kept, encoding="utf-8")
     root_manifest = repo / "agentica.toml"
     root_manifest.write_text(root_manifest.read_text(encoding="utf-8").replace("~> 2.0", "~> 3.0"), encoding="utf-8")

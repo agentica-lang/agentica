@@ -832,7 +832,11 @@ import Sqlite from "pkg/sqlite/db"
   - A workspace member is locked with no fetch, whether or not its tag exists or
     a tag meets its `version`, and its manifest is read from its folder; its
     version is `workspace`. Manifests that write different pins for one member
-    do not conflict: the member is its folder.
+    do not conflict, and the `version` that a package (a member or a fetched
+    one) writes for a member is not checked: the member is its folder. The pin
+    of a member's lock entry is only a record of the first manifest that asked
+    for it; `check` compares it with the project's own manifest alone, and
+    `update` rewrites it when that first manifest changes it.
   - A workspace dependency is fetched once: the one fetch of the pin reads the
     root manifest and every member, and a locked workspace at the same source
     is kept, its members put in the cache with one fetch if they are missing.
