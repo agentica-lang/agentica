@@ -13,6 +13,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
 
+### Changed
+
+- `Regex.replace` is faster with a template that has no `$`: it is no longer parsed on each call (#2093).
+
 ### Fixed
 
 - `File.read_text` of a device that reports size 0 (`/dev/zero`) reads to its end or the limit instead of one byte (#2092).
