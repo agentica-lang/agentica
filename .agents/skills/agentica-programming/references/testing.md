@@ -10,6 +10,7 @@ Test.eq(actual: T, expected: T) -> Result[Void]
 Test.ok?(result: Result[T]) -> Result[Void]
 Test.error?(result: Result[T]) -> Result[Void]
 Test.assert(condition: Bool, message: String) -> Result[Void]
+Test.skip(reason: String) -> Result[Void]   # return or try it: SKIP, counted as skipped
 ```
 
 A test file is a program whose `main` calls `Test.run` with a list of
@@ -72,6 +73,9 @@ for a test function with parameters, type parameters or another result;
   bytes with the escapes of a String (`<Bytes 7 "+OK\r\n\x00\xFF">`).
 - `Test.ok?(r)` and `Test.error?(r)` check a Result's tag;
   `Test.assert(cond, message)` fails with `message`.
+- `return Test.skip("why")` (or `try` it) ends the test as skipped: `SKIP`
+  with the reason, counted under `skipped`, exit code 0. A failed assertion
+  before it, a crash or leftover tasks still fail the test.
 - A failed assertion counts against its test even when its Result is
   discarded (`_ = Test.eq(a, b)`), including one made in a task the test
   spawned. A bare assertion followed by another statement is

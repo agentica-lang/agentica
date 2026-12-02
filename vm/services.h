@@ -14,9 +14,11 @@
 #define AGC_DENIED_NET "denied: --deny-net turns off the network"
 #define AGC_DENIED_ENV "denied: --deny-env turns off environment variables"
 
+/* What ended a test early: a failed assertion, or Test.skip (skip, with the reason as message). */
 struct agc_test_note {
   agc_string *message, *expected, *actual;
   uint32_t span;
+  bool skip;
 };
 
 typedef struct {

@@ -90,6 +90,22 @@ class UnitTest(TestCase):
         self.assertIn('actual "a\\"b" | output "first line\\n\\u001Eagentica-bdd ', ai)
         self.assertRegex(ai, r"\[RUNTIME-DIVISION-BY-ZERO\] division by zero \| stack divide at [^;]*:2:13; block at ")
 
+    def test_test_skip_ends_a_test_as_skipped_with_its_reason_counted_apart_from_passed(self):
+        skips = fixture("skips_test.agc")
+        status, report = self.json_test(skips)
+        self.assertEqual(status, 1)
+        results = report_cases(report)
+        self.assertEqual(statuses(report), ["passed", "skipped", "skipped", "failed", "skipped"])
+        self.assertEqual([results[index]["reason"] for index in (1, 2, 4)],
+                         ["no NeuronCore\non this machine", "", "checked"])
+        self.assertEqual(field(results[3], "code"), "RUNTIME-TEST-ASSERTION")
+        self.assertEqual((report["passed"], report["failed"], report["skipped"]), (1, 1, 3))
+        plain = self.agentica_test("--only", "skip", skips)
+        self.assertEqual(plain.code, 0, plain.stdout)
+        self.assertIn("SKIP %s / skips on this machine\n  no NeuronCore on this machine\n" % skips, plain.stdout)
+        self.assertIn("0 passed, 0 failed, 3 skipped, 0 not executed, 0 file errors", plain.stdout)
+        self.assertNotIn("not shown for a skip", plain.stdout)
+
     def test_an_assertion_message_writes_a_re_exported_builtin_type_as_a_program_does(self):
         # HTTP.Header and Logger.Level are the builtin types HttpWire.Header and LogRegistry.Level, which std/http and
         # std/logger re-export: the expected and actual values of Test.eq show the names the program wrote.
