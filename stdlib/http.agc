@@ -334,7 +334,7 @@ def start(origin: String, options: HttpWire.ClientOptions = HttpWire.ClientOptio
   if where.target != "/"
     return error("http: start takes an origin such as http://host:8080, with no path or query", kind: "argument")
   end
-  open_connection(where, options)
+  open_connection(where, options, none)
 end
 
 ## Sends a request on the connection and returns when the head of the response has been read, as Ruby's
@@ -393,8 +393,9 @@ def open(
   try check_client(options)
 
   where = try parse_url(url)
+  offered = try tunnel_login(where, options, headers)
   head_by = after(options.timeout_ms)
-  conn = try open_connection(where, options)
+  conn = try open_connection(where, options, offered)
   case sent_by(conn, method, where.target, body, headers, head_by)
     ok(head) ->
       pieces: Channel[Bytes] = Channel.new(STREAM_PIECES)
@@ -939,8 +940,9 @@ def request_once(
     options.max_body_bytes,
   )
 
+  offered = try tunnel_login(where, options, headers)
   by = after(options.timeout_ms)
-  conn = try open_connection(where, options)
+  conn = try open_connection(where, options, offered)
   answer = whole_response(conn, request, method, body, by)
   end_connection(conn)
   answer
@@ -1132,14 +1134,15 @@ end
 
 # The headers of a request that goes through the proxy of `options`: the ones given, and the login of the proxy's user
 # info unless the caller set `Proxy-Authorization` itself. Only the proxy gets it: the header is part of this request,
-# which a forward proxy reads and does not pass on. A connection keeps its login apart: see `connection_headers`.
+# which a forward proxy reads and does not pass on. With no proxy, or inside a tunnel (`https`), the target would read
+# it, so a caller's `Proxy-Authorization` is dropped (`tunnel_login` puts it on the CONNECT). A connection keeps its
+# login apart: see `connection_headers`.
 def with_login(
   options: HttpWire.ClientOptions,
   scheme: String,
   headers: List[HttpWire.Header],
 ) -> List[HttpWire.Header]
-  # An `https` request is inside the tunnel, where the target reads it: the login went with the CONNECT only.
-  return headers if options.proxy == "" or scheme == "https"
+  return without_login(headers) if options.proxy == "" or scheme == "https"
 
   case proxy_of(options)
     ok(proxy) -> add_login(proxy.login, headers)
@@ -1150,7 +1153,7 @@ end
 # The headers of a request on `conn`, with the login its options no longer hold. Only the call that holds the
 # connection's exchange (or owns the connection) reads the login, so taking it and putting it back is safe.
 def connection_headers(conn: Connection, headers: List[HttpWire.Header]) -> List[HttpWire.Header]
-  return headers if conn.scheme == "https"
+  return without_login(headers) if conn.options.proxy == "" or conn.scheme == "https"
 
   case conn.login.recv(0)
     ok(login) ->
@@ -1158,6 +1161,31 @@ def connection_headers(conn: Connection, headers: List[HttpWire.Header]) -> List
       add_login(login, headers)
     error(_) -> headers
   end
+end
+
+def without_login(headers: List[HttpWire.Header]) -> List[HttpWire.Header]
+  headers.select { |header| String.downcase(header.name) != "proxy-authorization" }
+end
+
+# The caller's `Proxy-Authorization` (its first value) for the CONNECT of an `https` request through a proxy. It wins
+# over the proxy's user info even when empty, as `add_login` does for `http`. The CONNECT head is written here, not by
+# `HttpWire.encode_request`, so the value is held to printable ASCII.
+def tunnel_login(
+  where: Target,
+  options: HttpWire.ClientOptions,
+  headers: List[HttpWire.Header],
+) -> Result[Optional[String]]
+  return ok(none) if options.proxy == "" or where.scheme != "https"
+
+  values = header_values(headers, "proxy-authorization")
+  return ok(none) if values.empty?
+
+  for byte in values[0].bytes
+    if byte != 9 and (byte < 32 or byte > 126)
+      return error("http: Proxy-Authorization must be printable ASCII text", kind: "argument")
+    end
+  end
+  ok(some(values[0]))
 end
 
 def add_login(login: String, headers: List[HttpWire.Header]) -> List[HttpWire.Header]
@@ -1365,10 +1393,10 @@ def check_proxy(options: HttpWire.ClientOptions) -> Result[Void]
 end
 
 # The connection to the host of `where`, idle and with no request yet. Its options keep the proxy without the user
-# info, which only the header of each request needs.
-def open_connection(where: Target, options: HttpWire.ClientOptions) -> Result[Connection]
+# info, which only the header of each request needs. `offered` is the caller's login for a CONNECT (`tunnel_login`).
+def open_connection(where: Target, options: HttpWire.ClientOptions, offered: Optional[String]) -> Result[Connection]
   via = try connect_target(where, options)
-  socket = try at_connect(open_socket(via, options))
+  socket = try at_connect(open_socket(via, options, offered))
   login: Channel[String] = Channel.new(1)
   kept = options
   if options.proxy != ""
@@ -1396,8 +1424,8 @@ end
 
 # The socket of `start`: TLS with the context of `options.tls` for `https` (one with the system trust, built for this
 # connection, when it names none), TCP for `http`.
-def open_socket(where: Target, options: HttpWire.ClientOptions) -> Result[TCP.Socket]
-  return tunnel_context(where, options) if where.scheme == "https" and options.proxy != ""
+def open_socket(where: Target, options: HttpWire.ClientOptions, offered: Optional[String]) -> Result[TCP.Socket]
+  return tunnel_context(where, options, offered) if where.scheme == "https" and options.proxy != ""
 
   wait = connect_ms(options, options.timeout_ms)
   return pinned_context(where, options, wait) if where.scheme == "https" and options.connect_to != ""
@@ -1438,11 +1466,11 @@ end
 
 # The `https` socket of `start`, `open` and `upload` through a proxy: the tunnel, then TLS inside it on the context of
 # `options.tls`, or on one with the system trust built for this connection (as without a proxy).
-def tunnel_context(where: Target, options: HttpWire.ClientOptions) -> Result[TCP.Socket]
+def tunnel_context(where: Target, options: HttpWire.ClientOptions, offered: Optional[String]) -> Result[TCP.Socket]
   # The context is built first, so that its failure never leaves a tunnel socket behind.
   context = try tunnel_trust(options)
   deadline = Time.monotonic_ms() + connect_ms(options, options.timeout_ms)
-  socket = try tunnel(options, where.host, where.port, deadline)
+  socket = try tunnel(options, where.host, where.port, deadline, offered)
   left = try time_left(socket, deadline)
   upgraded = HttpWire.upgrade_context(socket, context, where.host, left)
   closing_on_error(upgraded, socket, options, where.host, where.port)
@@ -1493,10 +1521,21 @@ def tunnel_failed[T](proxy: Proxy, target: String, e: Error) -> Result[T]
 end
 
 # A CONNECT tunnel to `host:port` through the proxy of `options`, as a plain socket the proxy now relays: CONNECT
-# with the proxy's login (RFC 9110 9.3.6), then the head of the answer. A 2xx opens the tunnel; any other status is
-# an error that names the proxy (a 407 as for an `http` request) and never the login or the answer's body.
-def tunnel(options: HttpWire.ClientOptions, host: String, port: Int, deadline: Int) -> Result[TCP.Socket]
+# with the proxy's login, or the caller's `offered` one, which wins (RFC 9110 9.3.6), then the head of the answer. A
+# 2xx opens the tunnel; any other status is an error that names the proxy (a 407 as for an `http` request) and never
+# the login or the answer's body.
+def tunnel(
+  options: HttpWire.ClientOptions,
+  host: String,
+  port: Int,
+  deadline: Int,
+  offered: Optional[String],
+) -> Result[TCP.Socket]
   proxy = try proxy_of(options)
+  case offered
+    some(login) -> proxy = Proxy(target: proxy.target, login: login)
+    none -> nil
+  end
   left = deadline - Time.monotonic_ms()
   return error(TIMED_OUT, kind: "net.timeout") if left <= 0
 
@@ -1712,7 +1751,8 @@ def upload_whole(
   end
   return error("http: length must be -1 (chunked) or the number of bytes", kind: "argument") if length < UNSIZED
   where = try parse_url(url)
-  conn = try open_connection(where, options)
+  offered = try tunnel_login(where, options, headers)
+  conn = try open_connection(where, options, offered)
   answer = uploaded(conn, where.target, method, body, length, headers)
   end_connection(conn)
   answer
@@ -3719,7 +3759,7 @@ end
 def connect_download(options: HttpWire.ClientOptions, where: Target, deadline: Int) -> Result[TCP.Socket]
   left = deadline - Time.monotonic_ms()
   return error(TIMED_OUT, kind: "net.timeout") if left <= 0
-  at_connect(open_socket(where, options.with(timeout_ms: left)))
+  at_connect(open_socket(where, options.with(timeout_ms: left), none))
 end
 
 # Opens a new temp file next to `path`, then streams the response into it. The file goes away when its handle closes
