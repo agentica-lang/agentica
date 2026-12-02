@@ -432,6 +432,7 @@ int main(int argc, char **argv) {
   memset(&fe, 0, sizeof fe);
   char self[32768];
   const char *self_name = agc_launch_self_path(argc, argv, argc > 0 ? argv[0] : "", self, sizeof self);
+  if (self_name == self) agc_system_set_executable(self);
   launcher_end launched = LAUNCHER_DECLINED;
   if (!replacement) launched = run_launcher(&launch, self_name, argc - first, argv + first, &fe);
   if (launched != LAUNCHER_HANDED)

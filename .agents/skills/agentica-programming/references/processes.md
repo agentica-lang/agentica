@@ -203,8 +203,9 @@ Process.pid(process: Process) -> Result[Int]     # the child's OS pid; error onc
   write one compact JSON message per line, flush after each response and send
   logs to `IO.warn`.
 - `System.env` needs no flag; `--deny-env` makes it an error starting `denied:
-  --deny-env` (`System.hostname`, `System.os` and `System.pid` stay on). The
-  home directory is `System.env("HOME")`. No call lists the variables.
+  --deny-env` (`System.executable`, `System.hostname`, `System.os` and
+  `System.pid` stay on). The home directory is `System.env("HOME")`. No call
+  lists the variables.
 - `System.pid` needs no flag. Pass it to a VM you start with `--driver-pid`:
   that VM checks that its parent is this process.
 - `System.program_name` is the path as typed (`app/tool.agc`, or the `.agcb`

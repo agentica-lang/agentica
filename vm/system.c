@@ -118,16 +118,35 @@ static agc_value builtin_hostname(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_result_value(true, agc_string_value(text));
 }
 
-/* The path of the running binary, resolved by the system (Python's sys.executable): "" when it cannot tell. */
+/* The binary's path as main resolved it at start, so a binary replaced during the run (Linux shows it as
+   "... (deleted)") keeps its first path; NULL in a VM that main did not start. */
+static char *executable_path;
+
+void agc_system_set_executable(const char *path) {
+  free(executable_path);
+  executable_path = path ? strdup(path) : NULL;
+  if (path && !executable_path) agc_out_of_memory();
+}
+
 static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)vm;
   (void)args;
   (void)span;
-  char path[4096];
-  size_t len = sizeof path;
-  /* A path that fills the buffer may have been cut short: it is not given. */
-  if (uv_exepath(path, &len) != 0 || len + 1 >= sizeof path) len = 0;
-  return agc_string_value(agc_utf8_decode((const uint8_t *)path, len, "\xEF\xBF\xBD"));
+  enum { MAX = 32768 };
+  char *path = executable_path;
+  size_t len = path ? strlen(path) : 0;
+  char *found = NULL;
+  if (!path) {
+    found = malloc(MAX);
+    if (!found) agc_out_of_memory();
+    len = MAX;
+    /* A path that fills the buffer may have been cut short: it is not given. */
+    if (uv_exepath(found, &len) != 0 || len + 1 >= MAX) len = 0;
+    path = found;
+  }
+  agc_value result = agc_string_value(agc_utf8_decode((const uint8_t *)path, len, "\xEF\xBF\xBD"));
+  free(found);
+  return result;
 }
 
 const agc_builtin agc_system_builtins[] = {

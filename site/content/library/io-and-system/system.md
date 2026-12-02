@@ -43,7 +43,7 @@ end
 System.executable() -> String
 ```
 
-The absolute path of the running `agentica` binary, as Python's `sys.executable`, so a program can start another Agentica program with the same binary through `Process.spawn`. It needs no flag and `--sandbox` leaves it on. It is `""` when the system cannot tell.
+The absolute path of the running `agentica` binary, as Python's `sys.executable`, so a program can start another Agentica program with the same binary through `Process.spawn`. The path is the one read when the program started, so a binary replaced during the run keeps its first path. No flag turns it off: `--deny-fs` and `--sandbox` leave it on, although `--deny-fs` turns off `Path.cwd`. It is `""` when the system cannot tell.
 
 ```agentica {mode="check"}
 def main() -> Void

@@ -305,6 +305,7 @@ def test_executable_is_the_path_of_the_running_binary(root, work):
     assert os.path.realpath(path) == os.path.realpath(vm_binary())
 
 
+
 def test_hostname_is_the_name_the_system_holds_and_stays_on_under_deny_env(root, work):
     program = "def main() -> Void\n  puts(System.hostname().unwrap!)\nend\n"
     assert run_program(root, work, program, "hostname", flags=("--deny-env",)) == [socket.gethostname()]

@@ -268,6 +268,8 @@ CC_OWNS char *agc_system_env(const char *name);
 /* The System.os name for a uname sysname (NULL when there is none); see system.c. */
 void agc_system_os_name(const char *sysname, char *out, size_t size);
 
+/* Keeps the binary's path that main resolved at start, for System.executable; called once, before any task runs. */
+void agc_system_set_executable(const char *path);
 extern const agc_builtin agc_system_builtins[];
 extern const size_t agc_system_builtin_count;
 extern const agc_builtin agc_process_builtins[];
