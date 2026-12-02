@@ -112,6 +112,12 @@ class UnitTest(TestCase):
             # The report's order: mixed/fine_test.agc, then the eight tests of outcomes_test.agc.
             self.assertEqual((progress.code, progress.stdout), (1, "..FFF.FF.\n%s\n%s\n" % (details, totals)), jobs)
             self.assertNotIn("quiet when passing", progress.stdout + failures.stdout)
+        # A file that fails as a whole is E, and a feature's scenarios have their marks too.
+        whole = [fixture("mixed"), fixture("lists/norun_test.agc")]
+        lines = self.agentica_test(*whole, flags=seeded).stdout.rstrip("\n").split("\n")
+        details = "\n".join(line for line in lines if not line.startswith("PASS "))
+        progress = self.agentica_test("--format", "progress", *whole, flags=seeded)
+        self.assertEqual(progress.stdout, "EE.F\n%s\n" % details)
         passing = self.agentica_test("--format", "progress", fixture("mixed/fine_test.agc"), flags=seeded)
         self.assertEqual((passing.code, passing.stdout.split("\n")[0]), (0, "."))
         # --json is the machine report: --format changes nothing in it.

@@ -205,8 +205,8 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   file; the report keeps the file order. Files that share a port, a path or a
   database need `--jobs 1`; a high `N` makes per-test timeouts likelier under
   CPU load. `--format progress` prints a character for each test (`.` `F` `S`
-  `N`, `E` for a failed file) then the failures; `--format failures` only the
-  failures; `documentation` (default) a line for each; `--json` ignores it.
+  `N`, `E` for a failed file) then the failures and tests not run; `--format
+  failures` only those; `documentation` (default) a line for each; `--json` ignores it.
   `--timing` adds the time of each file and of the 5 slowest scenarios.
   `--coverage` writes the line coverage to `coverage/lcov.info` (LCOV), without
   the test files, the step programs and the programs that a step starts, and

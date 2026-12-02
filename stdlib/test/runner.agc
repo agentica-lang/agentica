@@ -255,10 +255,11 @@ def min_of(a: Int, b: Int) -> Int
   b
 end
 
-def format_of(config: Config) -> String
+def format_of(config: Config) -> Report.Format
   case config.format
-    JSON.Field.Value(name) -> name
-    _ -> "documentation"
+    JSON.Field.Value("progress") -> Report.Format.Progress
+    JSON.Field.Value("failures") -> Report.Format.Failures
+    _ -> Report.Format.Documentation
   end
 end
 

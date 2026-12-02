@@ -79,12 +79,19 @@ struct FileResult
   output: String
 end
 
-## How the text report looks: the `--ai` text when `ai`; `format` is "documentation" (a line for each scenario),
-## "progress" (a character for each, then the failures) or "failures" (only the failures); `timing` adds the time of
-## the run, of each file and of the slowest scenarios (`agentica test --timing`) before the totals.
+## The text report of `agentica test --format`: a line for each scenario; a character for each, then the failures and
+## the scenarios not run; or only those.
+enum Format
+  Documentation
+  Progress
+  Failures
+end
+
+## How the text report looks: the `--ai` text when `ai`; `timing` adds the time of the run, of each file and of the
+## slowest scenarios (`agentica test --timing`) before the totals.
 struct Shape
   ai: Bool
-  format: String
+  format: Format
   timing: Bool
 end
 
@@ -184,14 +191,14 @@ end
 
 ## Builds the plain text report, or the `--ai` text when `ai` is true. It has no final newline.
 def text(files: List[FileResult], ai: Bool, seed: Int) -> String
-  shaped_text(files, Shape(ai: ai, format: "documentation", timing: false), seed, 0)
+  shaped_text(files, Shape(ai: ai, format: Format.Documentation, timing: false), seed, 0)
 end
 
 ## Builds the text report in `shape`; `wall_ms` is the time of the run, as in `json`. It has no final newline.
 def shaped_text(files: List[FileResult], shape: Shape, seed: Int, wall_ms: Int) -> String
   sums = totals(files)
   chunks = files.map do |file| file_text(file, shape) end
-  if shape.format == "progress"
+  if shape.format == Format.Progress
     chunks = [progress_line(files)].concat(chunks)
   end
 
@@ -253,9 +260,9 @@ def mark(verdict: Verdict) -> String
   end
 end
 
-# Whether a scenario shows in `format`: every one in "documentation", the failed and not executed ones otherwise.
-def shown?(item: ScenarioResult, format: String) -> Bool
-  return true if format == "documentation"
+# Whether a scenario shows in `format`: every one in Documentation, the failed and not executed ones otherwise.
+def shown?(item: ScenarioResult, format: Format) -> Bool
+  return true if format == Format.Documentation
 
   case item.verdict
     Verdict.Pass -> false
