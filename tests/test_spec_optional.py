@@ -36,7 +36,8 @@ def main() -> Void
   text: Optional[String] = user.age.map do |x| x.to_s end
   flags: List[Bool] = [user.age.some?, user.age.none?, user.age == none, ages[0] != some(2)]
   r: Result[Int] = user.age.to_result("no age")
-  puts("#{nested} #{ages} #{n} #{doubled} #{text} #{flags} #{r}")
+  all: List[Int] = user.age.to_a + first([1]).to_a
+  puts("#{nested} #{ages} #{n} #{doubled} #{text} #{flags} #{r} #{all} #{nested.to_a}")
 end
 """,
         None,
@@ -88,6 +89,12 @@ end
         "def main() -> Void\n  ids: List[Optional[Int]] = [1, 2].map do |i| i end\nend\n",
         "CHECK-TYPE-MISMATCH",
         "i",
+    ),
+    (
+        "to_a gives a list of the item type",
+        "def main() -> Void\n  names: List[String] = some(1).to_a\n  puts(names)\nend\n",
+        "CHECK-TYPE-MISMATCH",
+        "some(1).to_a",
     ),
     ("a none with no expected type", "def main() -> Void\n  age = none\nend\n", "CHECK-OPTIONAL-TYPE", "none"),
     (

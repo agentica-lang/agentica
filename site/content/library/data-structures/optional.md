@@ -229,6 +229,31 @@ true
 true
 ```
 
+## Optional.to_a
+
+```signature
+Optional.to_a(optional: Optional[T]) -> List[T]
+```
+
+Gives `[value]`, or `[]` for `none`, as Ruby's `Array(x)`. A `for` over it runs its body only when there is a value, with no `case`.
+
+```agentica
+def main() -> Void
+  age: Optional[Int] = none
+  puts(some(20).to_a)
+  puts(age.to_a)
+  for n in some(3).to_a
+    puts(n * 2)
+  end
+end
+```
+
+```output
+[20]
+[]
+6
+```
+
 ## Optional.to_result
 
 ```signature

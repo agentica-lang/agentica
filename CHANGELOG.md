@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Optional#to_a`: `[x]` for `some(x)`, `[]` for `none`, as Ruby's `Array(x)`, so `for x in opt.to_a` uses a value only when it is there (#2072).
 - `Bytes.index(byte, from = 0)` finds a byte as Ruby's `byteindex` does, and `Bytes.to_i(start, length)` reads the decimal Int in a byte range with no copy (#2076).
 
 ### Changed
