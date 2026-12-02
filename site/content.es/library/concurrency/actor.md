@@ -2,7 +2,7 @@
 title: Actor (std)
 weight: 5
 description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send y await, stop y un tiempo de espera de recepción.
-source_hash: "205a2f758def"
+source_hash: "5af5e35f5d48"
 ---
 
 `std/actor` está escrito en Agentica, sobre [Task](/library/concurrency/task/) y [Channel](/library/concurrency/channel/): `import Actor from "std/actor"`. Un actor es una tarea que posee su estado y atiende los mensajes de un buzón, uno a la vez, así que su estado no necesita bloqueo ni tabla `ATS`.

@@ -2,7 +2,7 @@
 title: Canal
 weight: 2
 description: Envía valores de una tarea a otra por una cola.
-source_hash: "cdda108c067c"
+source_hash: "5f7d74c0d866"
 ---
 
 Un canal es una cola, acotada o sin límite: una tarea envía valores y otra los recibe. Consulta también [Tareas](/tour/tasks/).

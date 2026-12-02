@@ -2,7 +2,7 @@
 title: Lazy
 weight: 6
 description: Pipelines perezosos sobre listas, rangos, fuentes sin fin, archivos y canales, que un método final ejecuta un elemento a la vez, con try en los bloques y un método final que escribe un archivo.
-source_hash: "42d50a64a896"
+source_hash: "f1bc778b290d"
 ---
 
 Un `Lazy[T]` es una receta: una fuente y los pasos después de ella. Crearlo no hace ningún trabajo. Un método final (`to_a`, `first`, `each`, `reduce`, `find`, `write_lines`, `write_bytes`) lo ejecuta, y pide un elemento a la vez a la fuente y lo pasa por cada paso, así que ningún paso crea una lista con todos los elementos. Un paso devuelve un `Lazy` nuevo; el anterior no cambia, y cada método final vuelve a ejecutar la fuente desde el principio (un canal, que no se puede leer dos veces, sigue donde se detuvo el último método final).

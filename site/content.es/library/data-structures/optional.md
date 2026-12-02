@@ -2,7 +2,7 @@
 title: Optional
 weight: 8
 description: Un valor que puede faltar, con some y none.
-source_hash: "f3f477256624"
+source_hash: "3c2151268f56"
 ---
 
 `Optional[T]` es `some(value)` o `none`. Úsalo para un valor que puede faltar: un campo de estructura, un parámetro, un tipo devuelto, un elemento de una lista o un valor de un mapa. `map.get(key)` y `text.index_of(part)` dan uno.

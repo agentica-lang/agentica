@@ -2,7 +2,7 @@
 title: Tarea
 weight: 1
 description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
-source_hash: "3055d87e2a0a"
+source_hash: "6820a6e3a475"
 ---
 
 Las tareas ejecutan funciones al mismo tiempo. Consulta la página del tour [Tareas](/tour/tasks/).
@@ -92,7 +92,7 @@ Inicia la tarea como `Task.spawn` (las mismas formas y el bloque) y la enlaza co
 
 - Un enlace une las dos tareas en ambos sentidos y dura hasta que una de las dos termina. Solo `Task.spawn_link` crea uno: una tarea en marcha no se puede enlazar ni desenlazar.
 - Un fallo de un extremo termina la otra con el mismo diagnóstico: el mismo código, mensaje y lugar, así que una espera o un monitor de ella informa del error original. La tarea falla cuando le toca ejecutarse, y ninguno de su propio código se ejecuta entre medias. Una tarea que está en un turno en otro planificador cuando llega el fallo termina ese turno, y si devuelve algo en él, termina con su propio resultado. Cuando el fallo llega a `main`, la ejecución termina con ese diagnóstico.
-- El fallo sigue por los enlaces de las tareas que alcanza: una tarea hija fallida termina a su tarea padre, que termina a sus otras tareas hijas enlazadas, y así sucesivamente. Las tareas no enlazadas siguen el árbol de tareas como antes: un fallo cancela a las tareas hijas de la tarea fallida.
+- El fallo sigue por los enlaces de las tareas que alcanza: una tarea hija fallida termina a su tarea padre, que termina a sus otras tareas hijas enlazadas, y así sucesivamente. Las tareas no enlazadas siguen el árbol de tareas: un fallo cancela a las tareas hijas de la tarea fallida.
 - Una devolución o una cancelación deja la otra tarea en marcha. Una cancelación de una tarea padre aún llega a sus tareas hijas, como para cualquier tarea. Una tarea que terminó antes de que llegue el fallo no falla.
 - Un fallo cuenta una sola vez. Se imprime cuando ocurre, las tareas que alcanza no imprimen ni cuentan nada, y una espera o un monitor de cualquiera de ellas lo observa, así que la ejecución termina con código 1 solo si ninguna lo observa.
 
@@ -161,7 +161,7 @@ Espera como máximo `timeout_ms` milisegundos.
 - `Await[R]` es un enum integrado: `Await.Done(value)` guarda el resultado, y `Await.TimedOut` (sin payload ni paréntesis) significa que el tiempo se acabó antes.
 - Un `case` debe cubrir las dos variantes, o usar `_`. `Await` es un nombre reservado (ninguna estructura, enum o alias de importación puede usarlo), y `try` no se aplica a él.
 - El resultado puede llevar anotación (`outcome: Await[Int]`), y se puede imprimir e interpolar: `IO.inspect` muestra `Await.Done(42)` o `Await.TimedOut`. Usar `try` sobre él es `CHECK-TYPE-MISMATCH` en la llamada.
-- `timeout_ms` debe ser mayor que 0: un literal `0` o menor (o una constante de uno) es `CHECK-INVALID-DURATION` en el argumento, y otro valor de 0 o menos es `RUNTIME-INVALID-DURATION` ahí. No hay consulta con 0, a diferencia de [`Channel`](/library/concurrency/channel/): llámalo una sola vez con el tiempo total que puedas dar.
+- `timeout_ms` debe ser mayor que 0: un literal `0` o menor (o una constante de uno) es `CHECK-INVALID-DURATION` en el argumento, y otro valor de 0 o menos es `RUNTIME-INVALID-DURATION` ahí. No hay sondeo con 0, a diferencia de [`Channel`](/library/concurrency/channel/): llámalo una sola vez con el tiempo total que puedas dar.
 - Un tiempo de espera agotado no cancela la tarea. Sigue en marcha, y una espera posterior da su resultado. Una tarea terminada nunca da un tiempo de espera agotado.
 - Si la tarea falla o se cancela antes, recibes el resultado de una espera normal: `Await.Done(error(text))` para una tarea de `Result`; si no, `RUNTIME-TASK-CRASHED` o `RUNTIME-TASK-CANCELLED`. Un fallo después de `Await.TimedOut` no llega al llamador.
 - Una espera con tiempo omite la comprobación de ciclos: una tarea que se espera a sí misma con tiempo de espera recibe `Await.TimedOut`, y una espera normal a una tarea que espera con tiempo de espera no es `RUNTIME-TASK-AWAIT-CYCLE`.
