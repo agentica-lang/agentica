@@ -108,6 +108,11 @@ class UnitTest(TestCase):
         for jobs in ("1", "4"):
             failures = self.agentica_test("--format", "failures", "--jobs", jobs, *files, flags=seeded)
             self.assertEqual((failures.code, failures.stdout), (1, "%s\n%s\n" % (details, totals)), jobs)
+            # --timing keeps its block just before the totals.
+            timed = self.agentica_test("--format", "failures", "--timing", "--jobs", jobs, *files, flags=seeded)
+            timed_lines = timed.stdout.rstrip("\n").split("\n")
+            self.assertTrue(timed.stdout.startswith(details + "\ntiming: "), jobs)
+            self.assertEqual(timed_lines[-1], totals)
             progress = self.agentica_test("--format", "progress", "--jobs", jobs, *files, flags=seeded)
             # The report's order: mixed/fine_test.agc, then the eight tests of outcomes_test.agc.
             self.assertEqual((progress.code, progress.stdout), (1, "..FFF.FF.\n%s\n%s\n" % (details, totals)), jobs)
@@ -120,9 +125,10 @@ class UnitTest(TestCase):
         self.assertEqual(progress.stdout, "EE.F\n%s\n" % details)
         passing = self.agentica_test("--format", "progress", fixture("mixed/fine_test.agc"), flags=seeded)
         self.assertEqual((passing.code, passing.stdout.split("\n")[0]), (0, "."))
-        # --json is the machine report: --format changes nothing in it.
+        # --json is the machine report: a valid --format changes nothing in it; a bad name is still a usage error.
         _status, report = self.json_test("--format", "progress", *files)
         self.assertEqual(statuses(report), statuses(self.json_test(*files)[1]))
+        self.assertEqual(self.json_test("--format", "dots", *files)[0], 2)
         for words in (["--format", "dots"], ["--format"], ["--format", "progress", "--format", "failures"]):
             usage = self.agentica_test(*words, *files, flags=seeded)
             self.assertEqual(usage.code, 2, words)

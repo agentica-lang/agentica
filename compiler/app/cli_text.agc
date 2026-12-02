@@ -132,7 +132,7 @@ SUMMARY = [
   "                                          --format progress prints a character for each test (. passed,",
   "                                          F failed, S skipped, N not run, E file error), then the failures",
   "                                          and the tests not run; --format failures prints only those; the",
-  "                                          default documentation prints a line for each; --json ignores it;",
+  "                                          default documentation prints a line for each; --json checks it only;",
   "                                          --timing adds the time of the run, of each file and of the 5",
   "                                          slowest scenarios;",
   "                                          --coverage writes the line coverage to coverage/lcov.info (LCOV);",
