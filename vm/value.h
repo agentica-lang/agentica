@@ -521,12 +521,14 @@ typedef struct {
 
 /* json_name is set when JSON.decode may build the enum (the Decodable enums section, docs/vm/03-ir-and-bytecode.md
    4.6), else NULL; payload_types then holds one type index for each payload item of its variants, in order (the
-   variant arities add up to its length). The variants are kept small: a file may have 65,535 of them. */
+   variant arities add up to its length). The variants are kept small: a file may have 65,535 of them. nullary is
+   true when the enum has variants and none has a payload: JSON writes such a value as its variant name. */
 typedef struct {
   agc_string *name;
   uint32_t first, count;
   agc_string *json_name;
   uint32_t *payload_types;
+  bool nullary;
 } agc_enum_def;
 
 typedef struct {

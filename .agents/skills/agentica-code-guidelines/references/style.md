@@ -113,3 +113,10 @@ another; the checker keeps both the same shape. Reference: `Workspace`
 
 Pairs for `&.`, sized numbers and `Task.spawn_link`: `site/content/style.md`,
 sections Errors, Numbers and Tasks.
+
+## JSON
+
+Decode into the program's own types (`JSON.decode(text, T)`, `T.codec`), not
+into a hand-written `*Wire` struct that mirrors them. A nullary enum (no
+variant has a payload) is its variant name in JSON (`"Fast"`), so a field of
+that enum needs no `String` copy and no conversion.

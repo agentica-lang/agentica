@@ -314,6 +314,36 @@ true
 - `JSON.schema(Shape)` gives a `oneOf` with an object for each variant: `tag` is `{"enum": ["Rect"]}`, and `values` is an array with `minItems` and `maxItems` set to the number of payload items and `prefixItems` with one schema each. A variant with no payload gets `"maxItems": 0` and only `tag` is required. An enum reached from a struct goes in `$defs`.
 - A `JSON.Field` in a payload is `CHECK-JSON-FIELD-PLACE`: it belongs to a struct field.
 
+A nullary enum, where no variant has a payload, is written as its variant name, a JSON string:
+
+```agentica
+enum Mode
+  Fast
+  Slow
+end
+
+struct Settings
+  mode: Mode
+end
+
+def main() -> Void
+  puts(JSON.encode(Settings(mode: Mode.Slow)))
+  puts(JSON.decode("{\"mode\":\"Fast\"}", Settings))
+  puts(JSON.decode("{\"mode\":{\"tag\":\"Fast\"}}", Settings))
+  puts(JSON.schema(Mode))
+end
+```
+
+```output
+{"mode":"Slow"}
+ok(Settings(mode: Mode.Fast))
+ok(Settings(mode: Mode.Fast))
+{"type":"string","enum":["Fast","Slow"]}
+```
+
+- `JSON.decode` also reads the object form `{"tag": "Fast"}` that older versions wrote, so stored data keeps reading. Another name is the error `expected one of Fast, Slow`, and a value that is neither a string nor an object `expected String`.
+- `JSON.schema` gives a string with the variant names as its `enum`.
+
 ```agentica
 enum Shape
   Circle(Float)

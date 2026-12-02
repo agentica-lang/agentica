@@ -10,8 +10,8 @@ one line of five fields joined by a tab:
 - the JSON document;
 - "ok" or "error";
 - for "ok", the text JSON.encode gives for the decoded value (struct keys in
-  declaration order, map keys in object order, none as null, a Color as {"tag": name,
-  "values": []}); for "error", the message, path included;
+  declaration order, map keys in object order, none as null, a Color as its name);
+  for "error", the message, path included;
 - for "ok", "same" when that text is the document again for == (the
   round trip), else "changed"; for "error", "-".
 
@@ -71,6 +71,9 @@ DOCUMENTS = [
     ("colors", '[{"tag": "Green"}]'),
     ("colors", '[{"tag": "Red", "values": [1]}]'),
     ("colors", '["Red"]'),
+    ("colors", '["Blue", {"tag": "Red"}]'),
+    ("colors", '["Green"]'),
+    ("colors", "[1]"),
     ("grid", '[[{"name": "a", "count": 1}], []]'),
     ("grid", '[[{"name": "a", "count": 1}, {"count": 2}]]'),
     ("grid", '[[{"name": "a", "count": 1}], {"name": "b", "count": 2}]'),
@@ -81,9 +84,16 @@ DOCUMENTS = [
 
 
 def decode_color(value, kind, path):
-    """A Color from {"tag": name}, with "values" left out or empty: its variants have no payload."""
+    """A Color from its name, or from the older {"tag": name}, with "values" left out or empty: its variants have no
+    payload."""
     if kind != "Color":
         return UNHANDLED
+    if isinstance(value, str):
+        if value not in COLORS:
+            fail(path, "one of " + ", ".join(COLORS))
+        return value
+    if not isinstance(value, dict):
+        fail(path, "String")
     tag = enum_tag(value, COLORS, path)
     if "values" in value:
         if not isinstance(value["values"], list):
@@ -96,7 +106,7 @@ def decode_color(value, kind, path):
 def encode_color(value, kind):
     if kind != "Color":
         return UNHANDLED
-    return '{"tag":' + json.dumps(value) + ',"values":[]}'
+    return json.dumps(value)
 
 
 decode, encode = struct_codec({"Item": ITEM}, (decode_color, encode_color))

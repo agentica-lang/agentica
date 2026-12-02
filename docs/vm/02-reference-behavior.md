@@ -276,6 +276,12 @@ The user-facing rules (which fields are required, the `JSON.Field` and
   `array`, and has `array of N items`. A payload error has the path
   `<object>.values[i]` and then its own path. A variant with no payload may
   leave `values` out, and it is then the shared value.
+- A nullary enum (it has variants and none has a payload; the loader sets
+  `nullary`) is its variant name, a JSON string, for the encoders and the
+  schema (`{"type": "string", "enum": [...]}`). `JSON.decode` reads the string
+  (`expected one of A, B` at the value's path for another name) and the object
+  form above; any other JSON value is `expected String` (`String or null` for
+  an `Optional` or a `JSON.Field`).
 - A struct instance (type kind 10, `Box[Int]`) decodes as a struct of its
   generic struct, with the instance's field types; errors and the schema treat
   it as a struct, and `$defs` names it with its arguments (`Box[Int]`).

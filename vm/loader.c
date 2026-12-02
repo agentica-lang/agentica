@@ -666,6 +666,7 @@ static void load_tables(reader *r, agc_program *p) {
     d->payload_types = NULL;
     d->first = next;
     d->count = read_count(r, 8, "variant");
+    d->nullary = d->count > 0;
     for (uint32_t k = 0; k < d->count; k++, next++) {
       agc_variant_def *v = &p->variants[next];
       v->name = read_string(r);
@@ -673,6 +674,7 @@ static void load_tables(reader *r, agc_program *p) {
       v->arity = read_u32(r);
       if (v->arity > 65535) reject(r, "variant arity too large");
       if (v->arity > p->max_arity) p->max_arity = v->arity;
+      if (v->arity) d->nullary = false;
       if (v->arity == 0) {
         v->shared = load_alloc(r, sizeof(agc_enum), false);
         v->shared->variant = next;

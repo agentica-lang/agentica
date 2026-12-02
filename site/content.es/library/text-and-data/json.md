@@ -315,6 +315,36 @@ true
 - `JSON.schema(Shape)` da un `oneOf` con un objeto para cada variante: `tag` es `{"enum": ["Rect"]}`, y `values` es un arreglo con `minItems` y `maxItems` iguales al número de elementos de payload, y `prefixItems` con un esquema por elemento. Una variante sin payload recibe `"maxItems": 0` y solo `tag` es obligatorio. Un enum alcanzado desde una estructura va en `$defs`.
 - Un `JSON.Field` en un payload es `CHECK-JSON-FIELD-PLACE`: pertenece a un campo de estructura.
 
+Un enum sin payloads, donde ninguna variante tiene payload, se escribe como el nombre de su variante, un string JSON:
+
+```agentica
+enum Mode
+  Fast
+  Slow
+end
+
+struct Settings
+  mode: Mode
+end
+
+def main() -> Void
+  puts(JSON.encode(Settings(mode: Mode.Slow)))
+  puts(JSON.decode("{\"mode\":\"Fast\"}", Settings))
+  puts(JSON.decode("{\"mode\":{\"tag\":\"Fast\"}}", Settings))
+  puts(JSON.schema(Mode))
+end
+```
+
+```output
+{"mode":"Slow"}
+ok(Settings(mode: Mode.Fast))
+ok(Settings(mode: Mode.Fast))
+{"type":"string","enum":["Fast","Slow"]}
+```
+
+- `JSON.decode` también lee la forma de objeto `{"tag": "Fast"}` que escribían las versiones anteriores, así que los datos guardados se siguen leyendo. Otro nombre es el error `expected one of Fast, Slow`, y un valor que no es string ni objeto, `expected String`.
+- `JSON.schema` da un string con los nombres de las variantes como su `enum`.
+
 ```agentica
 enum Shape
   Circle(Float)

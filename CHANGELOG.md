@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** JSON writes a value of a nullary enum (no variant has a payload) as its variant name, `"Fast"`, instead of `{"tag":"Fast","values":[]}`, in `JSON.encode`, `JSON.from`, `JSON.schema` and `T.codec`; `JSON.decode` reads both forms, so stored data keeps reading (#2008).
 - **Breaking:** the checker reports `CHECK-INVALID-DURATION` at a timeout or sleep written as a number (or a constant of one) below what the builtin takes: `Task.await(t, 0)` and a `Task.map` timeout of 0 or less, a negative `Task.sleep` or `Channel` timeout; other values keep the runtime check, and such a call fails `check` even where it never runs (#2075).
 - **Breaking:** the same check covers the `timeout_ms` of `Actor.cast`, `send` and `call` (below 0) and of `Actor.stop` (below 1) (#2085).
 - Compiled code reads `Bytes.length`, `b.size` and `b[i]` itself, with no call, so a loop that reads a buffer byte by byte runs about twice as fast (#2076).

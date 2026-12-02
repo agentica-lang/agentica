@@ -1178,9 +1178,9 @@ int main(int argc, char **argv) {
   static uint32_t error_types[AGC_ERROR_FIELDS] = {1, 1, 2, 3, 5, 1};
   structs[2] = (agc_struct_def){agc_make_string("Error", 5, 5), AGC_ERROR_FIELDS, false, error_fields, NULL,
                                 error_types};
-  enums[0] = (agc_enum_def){agc_make_string("Shape", 5, 5), 2, 3, NULL, NULL};
-  enums[1] = (agc_enum_def){agc_make_string("Shape", 5, 5), 5, 2, NULL, NULL};
-  enums[2] = (agc_enum_def){agc_make_string("Shape", 5, 5), 7, 2, NULL, NULL};
+  enums[0] = (agc_enum_def){agc_make_string("Shape", 5, 5), 2, 3, NULL, NULL, false};
+  enums[1] = (agc_enum_def){agc_make_string("Shape", 5, 5), 5, 2, NULL, NULL, false};
+  enums[2] = (agc_enum_def){agc_make_string("Shape", 5, 5), 7, 2, NULL, NULL, false};
   program.types = types;
   program.type_count = 6;
   program.variants = variants;
