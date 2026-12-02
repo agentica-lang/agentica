@@ -622,49 +622,53 @@ import Sqlite from "pkg/sqlite/db"
   when the dependency has one), `tag` or `ref` (as in the manifest; for a
   `version` dependency the `tag` that was chosen, then `version`, the
   requirement as written; a member asked for by `version` alone has neither
-  `tag` nor `ref`), `commit` (40 or 64 lowercase hex digits; it starts with the
-  `ref`) and `hash` (`sha256:` and 64 lowercase hex digits), `workspace = true`
-  for a member of the workspace of the project, or `path` in place of the git
-  source for a `path` dependency, then `override = true` for an overridden name.
-  A bad lock is `PKG-LOCK-INVALID`, a bad `subdir` too, at `package[n].subdir`.
-  So is a `version` that is no requirement or that comes with a `ref`, at
+  `tag` nor `ref`), `commit`
+  (40 or 64 lowercase hex digits; it starts with the `ref`) and `hash`
+  (`sha256:` and 64 lowercase hex digits), `workspace = true` for a member
+  of the workspace of the project, or `path` in place of the git source for a
+  `path` dependency, then `override = true` for an overridden name. A bad lock
+  is `PKG-LOCK-INVALID`, a bad `subdir` too, at `package[n].subdir`. So is a
+  `version` that is no requirement or that comes with a `ref`, at
   `package[n].version`, and a `tag` that the `version` of its entry does not
-  accept, at `package[n].tag`. A workspace dependency (`workspace = true`) has
-  one entry with its name, the `git` and the pin, the `commit` and `repository`,
-  the `[workspace]` `repository` of that commit (a `git` URL), and no `hash` and
-  no `subdir`, and one entry for each member, a fetched entry with a `subdir`
-  whose name is `namespace/subdir` (`finn/core` for the folder `core`) and that
-  has the `git`, the pin and the `commit` of the workspace entry. The namespace
-  is the name of the workspace entry, and the rest is the `subdir` of the entry.
-  A workspace entry has no `/` in its name, and a `/` in the name of any other
-  entry, a namespaced name on a `path` or workspace member entry, a namespaced
-  entry without the workspace entry of its namespace at the same source and
-  commit, a namespace that is the name of an entry that is not a workspace
-  entry, a namespaced entry inside the folder of another (`finn/a`, `finn/a/b`),
-  and a `hash` or `subdir` on a workspace entry are `PKG-LOCK-INVALID` at
+  accept, at `package[n].tag`. A
+  workspace dependency (`workspace = true`) has one entry with its name, the
+  `git` and the pin, the `commit` and `repository`, the `[workspace]`
+  `repository` of that commit (a `git` URL), and no `hash` and no `subdir`,
+  and one entry for each member, a fetched entry with a `subdir` whose name is
+  `namespace/subdir` (`finn/core` for the folder `core`) and that has the `git`,
+  the pin and the `commit` of the workspace entry. The namespace is the name of
+  the workspace entry, and the rest is the `subdir` of the entry. A workspace
+  entry has no `/` in its name, and a `/` in the name of any other entry,
+  a namespaced name on a `path` or workspace member entry, a namespaced entry
+  without the workspace entry of its namespace at the same source and commit, a
+  namespace that is the name of an entry that is not a workspace entry, a
+  namespaced entry inside the folder of another (`finn/a`, `finn/a/b`), and a
+  `hash` or `subdir` on a workspace entry are `PKG-LOCK-INVALID` at
   `package[n].name` (or the key that is wrong); the `package` of a
   `[[native-artifact]]` follows the rule of a name or a namespaced name. Every
   dependency of the manifest must be in the lock with the same `git` (with or
   without a `.git` at the end), the same `subdir` (or none) and the same `tag`
   or `ref` (or the same `version` text: the tag of the lock is not compared), or
-  the same `path`, and the same `override`, and `workspace` (a workspace
-  dependency has the entry of a workspace, and any other a package), or the lock
-  is `PKG-LOCK-STALE`. The same check runs on the manifest of every locked
-  package that is in `deps/`, where a sibling is looked up under the namespace
-  of the package and its pin is not compared: a name the lock lacks is
-  `PKG-LOCK-STALE`, and a name with another source than the lock is
-  `PKG-SOURCE-CONFLICT`; both are reported at `dependencies.<name>` of that
-  manifest. One name with two different sources anywhere in the tree (the
+  the same `path`, and the same `override`, and `workspace` (a
+  workspace dependency has the entry of a workspace, and any other a package),
+  or the lock is `PKG-LOCK-STALE`. The same check runs on the manifest of every
+  locked package that is in `deps/`, where a sibling is looked up under the
+  namespace of the package and its pin is not compared: a name the lock lacks
+  is `PKG-LOCK-STALE`, and a name with another source than the lock is
+  `PKG-SOURCE-CONFLICT` (a workspace member is matched by its folder alone, so
+  any pin for it is accepted); both are reported at `dependencies.<name>` of
+  that manifest. One name with two different sources anywhere in the tree (the
   project and a package, or two packages) is `PKG-SOURCE-CONFLICT`, unless the
   project overrides the name (the item on `override`); the source is the `git`,
-  the `subdir` and the pin, and the requirements and tag pins that are versions
-  of one repository meet in one tag (the item on `version`). Both checks run
-  once for every command that loads code, before any file is read, so a conflict
-  is reported whether or not an import reaches that package. A package that is
-  not in `deps/`, one whose folder cannot be listed and one whose manifest is
-  not a regular file are left for the import that loads them (so a conflict in
-  them shows only then). A manifest that is a symbolic link, a folder or a pipe
-  is `PKG-SYMLINK` and is never opened. The build never writes the lock.
+  the `subdir` and the pin, and the requirements and tag pins that are
+  versions of one repository meet in one tag (the item on `version`). Both
+  checks run once for every command that loads code, before any
+  file is read, so a conflict is reported whether or not an import reaches that
+  package. A package that is not in `deps/`, one whose
+  folder cannot be listed and one whose manifest is not a regular file are left
+  for the import that loads them (so a conflict in them shows only then). A
+  manifest that is a symbolic link, a folder or a pipe is `PKG-SYMLINK` and is
+  never opened. The build never writes the lock.
 - Manifest and lock errors have no source span. They name the file and the key
   path, such as `dependencies.sqlite.git` or `package[1].hash` (`[n]` counts
   from 0); a TOML syntax error has the line and column instead. In the plain

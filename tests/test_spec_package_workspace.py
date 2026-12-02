@@ -361,6 +361,10 @@ def test_askers_of_one_member_with_different_pins_meet_in_its_folder(ws, remotes
         dependency(url, tag="common-9.9.9", subdir="common")), encoding="utf-8")
     result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
     assert (result.code, problem) == (0, None), result.stderr
+    result, problem = at(repo, ws, remotes, "--json", "update")
+    assert (result.code, problem) == (0, None), result.stderr
+    lock = (repo / "agentica.lock").read_text(encoding="utf-8")
+    assert 'version = "~> 2.0"' in lock and "common-9.9.9" not in lock, lock
     member_manifest.write_text(kept, encoding="utf-8")
     root_manifest = repo / "agentica.toml"
     root_manifest.write_text(root_manifest.read_text(encoding="utf-8").replace("~> 2.0", "~> 3.0"), encoding="utf-8")
