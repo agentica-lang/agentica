@@ -149,7 +149,7 @@ def test_a_folder_gives_a_page_for_each_module_and_an_index_whose_links_all_reso
     assert result.code == 0, result.stderr
     out = folder / "site"
     # The tests (a *_test.agc file and the test/ folder) have no page.
-    assert sorted(str(path.relative_to(out)) for path in out.rglob("*.md")) == [
+    assert sorted(path.relative_to(out).as_posix() for path in out.rglob("*.md")) == [
         "index.md", "queue.md", "shapes.md", "units.md", "web/server.md",
     ]
     index = (out / "index.md").read_text(encoding="utf-8")
