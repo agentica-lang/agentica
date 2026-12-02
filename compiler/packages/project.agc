@@ -217,7 +217,9 @@ def check_dependencies(
       return error(stale(manifest.file, path, message))
     end
 
-    versioned = of_package and GitSource.meets?(locked.source, dependency.source)
+    # A package may write any pin for a member: the member is its folder.
+    in_folder = locked.member and Members.member?(members, dependency.source)
+    versioned = of_package and (GitSource.meets?(locked.source, dependency.source) or in_folder)
     if !GitSource.same?(dependency.source, locked.source) and !versioned
       wanted = GitSource.describe(dependency.source)
       message = "#{dependency.name} is #{wanted}, but #{LOCK_FILE} has #{GitSource.describe(locked.source)}"

@@ -262,7 +262,7 @@ def misfit(done: Pass) -> Result[Void]
   for locked in done.resolved.packages
     known = asks_of(done.asks, locked.name)
     asking = PackageFetch.ask_for(locked.source, "", "")
-    next if locked.override or locked.member or known.size == 0 or !asking.some?
+    next if locked.override or known.size == 0 or !asking.some?
     next if PackageFetch.fits?(locked.source.subdir, locked.source.tag, known)
 
     place = PackageFetch.Place(file: known[0].file, entry: Reader.child("dependencies", locked.name))
@@ -371,6 +371,8 @@ end
 # PKG-SOURCE-CONFLICT, as everything else that differs.
 def reconcile(locked: Lock.Locked, wanted: Wanted, known: List[PackageFetch.Ask]) -> Result[Void]
   return ok() if GitSource.same?(locked.source, wanted.source) and wanted.workspace == Lock.root?(locked)
+  # A member is its folder, whatever pin each manifest writes for it.
+  return ok() if locked.member and !wanted.workspace and GitSource.same_place?(locked.source, wanted.source)
 
   asked = PackageFetch.ask_for(wanted.source, wanted.by, wanted.asked_in)
   held = PackageFetch.ask_for(locked.source, "", "")

@@ -319,3 +319,31 @@ def test_a_member_that_asks_for_a_sibling_by_version_reads_it_in_place_and_an_ou
     assert lock.count('name = "common"') == 1 and 'tag = "common-1.0.0"' in lock and "workspace" not in lock
     ran, _ = at(outside, ws, remotes, "main.agc")
     assert (ran.code, ran.stdout) == (0, "sqlite+common v1\n"), ran.stderr
+
+
+def test_askers_of_one_member_with_different_pins_meet_in_its_folder(ws, remotes, tmp_path):
+    # In the workspace a member is one folder, whatever pin each manifest writes: the root by `version`, the member
+    # sqlite by another `version`, and a fetched package by a third (issue 1989).
+    repo = tmp_path / "repo"
+    url = remotes.url(REPOSITORY)
+    library = {"agentica.toml": 'name = "lib"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+                   dependency(url, version="~> 1.0", subdir="common")),
+               "x.agc": 'import Util from "pkg/common/util"\n\ndef go() -> String\n  return "lib+" + Util.shout()\nend\n'}
+    remotes.publish("other/lib", library, tag="v1")
+    files = files_of(remotes)
+    files["sqlite/agentica.toml"] = 'name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, version=">= 1.0", subdir="common"))
+    files["agentica.toml"] += '\n[dependencies]\nsqlite = %s\ncommon = %s\nlib = %s\n' % (
+        inline_table(dependency(url, tag="sqlite-1", subdir="sqlite")),
+        inline_table(dependency(url, version="~> 2.0", subdir="common")),
+        inline_table(dependency(remotes.url("other/lib"), tag="v1")))
+    files["main.agc"] = ('import Lib from "pkg/lib/x"\nimport Db from "pkg/sqlite/db"\n\n'
+                         'def main() -> Void\n  puts(Lib.go())\n  puts(Db.open())\nend\n')
+    lay_out(repo, files)
+    for words in (["update"], ["install"], ["check", "main.agc"]):
+        result, problem = at(repo, ws, remotes, "--json", *words)
+        assert (result.code, problem) == (0, None), (words, result.stderr)
+    lock = (repo / "agentica.lock").read_text(encoding="utf-8")
+    assert lock.count('name = "common"') == 1 and lock.count("workspace = true") == 2
+    ran, _ = at(repo, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "lib+common v1\nsqlite+common v1\n"), ran.stderr
