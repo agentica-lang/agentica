@@ -353,10 +353,10 @@ end
 def kept_value?(value: Ast.Expr) -> Bool
   case value
     Ast.Expr.Literal(_) -> true
-    Ast.Expr.Unary(node) -> literal?(node.operand)
+    Ast.Expr.Unary(node) -> node.op == "minus" and literal?(node.operand)
     Ast.Expr.EnumConstructor(node) -> node.args.size == 0 and node.named.size == 0
-    Ast.Expr.FieldAccess(node) -> literal?(node.target)
-    Ast.Expr.MethodCall(node) -> node.args.size == 0 and node.named.size == 0 and literal?(node.target)
+    Ast.Expr.FieldAccess(node) -> node.name == "bytes" and literal?(node.target)
+    Ast.Expr.MethodCall(node) -> node.name == "bytes" and node.args.size == 0 and literal?(node.target)
     _ -> false
   end
 end

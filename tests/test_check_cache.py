@@ -725,6 +725,33 @@ def test_a_default_that_names_a_constant_of_a_stubbed_module_answers_alike(ws):
     refused_long_list_default(ws)
 
 
+# Long values of the other kinds a default may name: the stub keeps them too.
+KEPT = """NEGATIVE = -1_000_000_000_000_000_000
+LONG_BYTES = "bytes long enough to stay in the stub".bytes
+"""
+
+THROUGH_KEPT = '''import Lim from "lim"
+
+def show(a: Int = Lim.NEGATIVE, b: Bytes = Lim.LONG_BYTES) -> String
+  return "#{a} #{b.size}"
+end
+
+def main() -> Void
+  puts(show())
+end
+'''
+
+
+def test_a_default_that_names_a_long_negative_or_bytes_constant_uses_the_entry(ws):
+    (ws.project / "lim.agc").write_text(KEPT, encoding="utf-8")
+    (ws.project / "main.agc").write_text(THROUGH_KEPT, encoding="utf-8")
+    assert settled(ws, source=THROUGH_KEPT, needle="Lim.NEGATIVE")[0] == (0, '{"ok":true}\n', "")
+    entry = next(path for path in entries(ws) if b"\nconst NEGATIVE i" in path.read_bytes())
+    kept = entry.read_bytes()
+    entry.write_bytes(kept.replace(b"\nconst NEGATIVE i", b"\nconst NEGATIVE s"))
+    assert ask(ws, ["--json", "check", "main.agc"]).code == 1
+
+
 # A long list that starts with a 0: the stub puts its own 0 where the whole text has a 0 too, so a look at the text at
 # the value cannot tell them apart.
 LIMITS_WITH_ZERO = """SMALL = 7
