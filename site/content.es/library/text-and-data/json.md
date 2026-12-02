@@ -119,7 +119,7 @@ error("[\"a\"].y: expected required field", kind: "json.decode")
 JSON.schema(type: T) -> JSON.Value
 ```
 
-Describe una estructura como un JSON Schema: un esquema de objeto con `properties` y `required`. Un enum se describe con un `oneOf` (ver [enums](#enums)). `required` lista cada campo que no es un `JSON.Field` ni un `Optional` y no tiene valor predeterminado, y se omite cuando ningún campo es obligatorio (también en una estructura vacía). Los límites de `Int` son de 64 bits con signo y un tipo entero de menos bits tiene su propio `minimum` y `maximum`, las listas usan `items`, los mapas con clave `String` usan `additionalProperties`, y las estructuras y enums anidados y recursivos usan `$defs` y `$ref`; una instancia de estructura genérica tiene una definición propia en `$defs`, con nombre según sus argumentos (`Box[Int]`), que su `$ref` codifica en porcentaje como fragmento URI (`#/$defs/Box%5BInt%5D`). Las claves extra siguen permitidas.
+Describe una estructura como un JSON Schema: un esquema de objeto con `properties` y `required`. Un enum se describe con un `oneOf`, o con un `enum` de strings para un enum sin payloads (ver [enums](#enums)). `required` lista cada campo que no es un `JSON.Field` ni un `Optional` y no tiene valor predeterminado, y se omite cuando ningún campo es obligatorio (también en una estructura vacía). Los límites de `Int` son de 64 bits con signo y un tipo entero de menos bits tiene su propio `minimum` y `maximum`, las listas usan `items`, los mapas con clave `String` usan `additionalProperties`, y las estructuras y enums anidados y recursivos usan `$defs` y `$ref`; una instancia de estructura genérica tiene una definición propia en `$defs`, con nombre según sus argumentos (`Box[Int]`), que su `$ref` codifica en porcentaje como fragmento URI (`#/$defs/Box%5BInt%5D`). Las claves extra siguen permitidas.
 
 ```agentica
 struct Point
@@ -283,7 +283,7 @@ Las variantes siempre van calificadas (`JSON.Field.Value(x)`), y `Absent` y `Nul
 
 ## Enums {#enums}
 
-Un enum de usuario se escribe como un objeto con el nombre de la variante bajo `tag` y sus elementos de payload, en orden, bajo `values`:
+Un enum de usuario con payload en alguna variante se escribe como un objeto con el nombre de la variante bajo `tag` y sus elementos de payload, en orden, bajo `values`:
 
 ```agentica
 enum Shape
@@ -315,6 +315,26 @@ true
 - `JSON.schema(Shape)` da un `oneOf` con un objeto para cada variante: `tag` es `{"enum": ["Rect"]}`, y `values` es un arreglo con `minItems` y `maxItems` iguales al número de elementos de payload, y `prefixItems` con un esquema por elemento. Una variante sin payload recibe `"maxItems": 0` y solo `tag` es obligatorio. Un enum alcanzado desde una estructura va en `$defs`.
 - Un `JSON.Field` en un payload es `CHECK-JSON-FIELD-PLACE`: pertenece a un campo de estructura.
 
+```agentica
+enum Shape
+  Circle(Float)
+  Rect(Float, Float)
+  Empty
+end
+
+def main() -> Void
+  puts(JSON.decode("{\"tag\": \"Empty\"}", Shape))
+  puts(JSON.decode("{\"tag\": \"Rect\", \"values\": [1.0]}", Shape))
+  puts(JSON.decode("{\"tag\": \"Oval\"}", Shape))
+end
+```
+
+```output
+ok(Shape.Empty)
+error("values: expected array of 2 items", kind: "json.decode")
+error("tag: expected one of Circle, Rect, Empty", kind: "json.decode")
+```
+
 Un enum sin payloads, donde ninguna variante tiene payload, se escribe como el nombre de su variante, un string JSON:
 
 ```agentica
@@ -344,26 +364,7 @@ ok(Settings(mode: Mode.Fast))
 
 - `JSON.decode` también lee la forma de objeto `{"tag": "Fast"}` que escribían las versiones anteriores, así que los datos guardados se siguen leyendo. Otro nombre es el error `expected one of Fast, Slow`, y un valor que no es string ni objeto, `expected String`.
 - `JSON.schema` da un string con los nombres de las variantes como su `enum`.
-
-```agentica
-enum Shape
-  Circle(Float)
-  Rect(Float, Float)
-  Empty
-end
-
-def main() -> Void
-  puts(JSON.decode("{\"tag\": \"Empty\"}", Shape))
-  puts(JSON.decode("{\"tag\": \"Rect\", \"values\": [1.0]}", Shape))
-  puts(JSON.decode("{\"tag\": \"Oval\"}", Shape))
-end
-```
-
-```output
-ok(Shape.Empty)
-error("values: expected array of 2 items", kind: "json.decode")
-error("tag: expected one of Circle, Rect, Empty", kind: "json.decode")
-```
+- El esquema lista solo los nombres, así que un validador fuera de Agentica rechaza la forma de objeto antigua que `decode` todavía lee.
 
 ## JSON.parse {#jsonparse}
 

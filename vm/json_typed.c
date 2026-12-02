@@ -189,9 +189,10 @@ static bool narrow_fits(const agc_json *j, int64_t least, int64_t greatest) {
   return j->kind == AGC_JSON_INT && j->scalar.as.i >= least && j->scalar.as.i <= greatest;
 }
 
-/* The top kind check that a JSON.Field or an Optional makes before it decodes its T
+/* The top kind check that a JSON.Field or an Optional makes before it decodes its T, the type `inner`
    (docs/vm/02-reference-behavior.md §2.7): the text of the error, with "or null", or NULL when the JSON value has the
-   kind T starts with. A failure deeper inside T keeps its own path and text. An Optional T makes its own check. */
+   kind T starts with (a string or an object for a nullary enum). A failure deeper inside T keeps its own path and
+   text. An Optional T makes its own check. */
 static const char *nullable_mismatch(agc_vm *vm, const agc_json *j, const agc_type *inner) {
   uint32_t kind = inner->kind;
   bool number = j->kind == AGC_JSON_INT || j->kind == AGC_JSON_BIG || j->kind == AGC_JSON_FLOAT;

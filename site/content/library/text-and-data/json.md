@@ -118,7 +118,7 @@ error("[\"a\"].y: expected required field", kind: "json.decode")
 JSON.schema(type: T) -> JSON.Value
 ```
 
-Describes a struct as a JSON Schema: an object schema with `properties` and `required`. An enum is described by a `oneOf` (see [enums](#enums)). `required` lists every field that is not a `JSON.Field` or an `Optional` and has no default, and is left out when no field is required (an empty struct too). `Int` bounds are signed 64-bit and a narrow integer type has its own `minimum` and `maximum`, lists use `items`, `String`-keyed maps use `additionalProperties`, and nested and recursive structs and enums use `$defs` and `$ref`; a generic struct instance has a `$defs` entry of its own, named with its arguments (`Box[Int]`), which its `$ref` percent-encodes as a URI fragment (`#/$defs/Box%5BInt%5D`). Extra keys stay allowed.
+Describes a struct as a JSON Schema: an object schema with `properties` and `required`. An enum is described by a `oneOf`, or by a string `enum` for a nullary enum (see [enums](#enums)). `required` lists every field that is not a `JSON.Field` or an `Optional` and has no default, and is left out when no field is required (an empty struct too). `Int` bounds are signed 64-bit and a narrow integer type has its own `minimum` and `maximum`, lists use `items`, `String`-keyed maps use `additionalProperties`, and nested and recursive structs and enums use `$defs` and `$ref`; a generic struct instance has a `$defs` entry of its own, named with its arguments (`Box[Int]`), which its `$ref` percent-encodes as a URI fragment (`#/$defs/Box%5BInt%5D`). Extra keys stay allowed.
 
 ```agentica
 struct Point
@@ -282,7 +282,7 @@ The variants are always qualified (`JSON.Field.Value(x)`), and `Absent` and `Nul
 
 ## Enums
 
-A user enum is written as an object with the variant's name under `tag` and its payload items, in order, under `values`:
+A user enum with a payload in any variant is written as an object with the variant's name under `tag` and its payload items, in order, under `values`:
 
 ```agentica
 enum Shape
@@ -314,6 +314,26 @@ true
 - `JSON.schema(Shape)` gives a `oneOf` with an object for each variant: `tag` is `{"enum": ["Rect"]}`, and `values` is an array with `minItems` and `maxItems` set to the number of payload items and `prefixItems` with one schema each. A variant with no payload gets `"maxItems": 0` and only `tag` is required. An enum reached from a struct goes in `$defs`.
 - A `JSON.Field` in a payload is `CHECK-JSON-FIELD-PLACE`: it belongs to a struct field.
 
+```agentica
+enum Shape
+  Circle(Float)
+  Rect(Float, Float)
+  Empty
+end
+
+def main() -> Void
+  puts(JSON.decode("{\"tag\": \"Empty\"}", Shape))
+  puts(JSON.decode("{\"tag\": \"Rect\", \"values\": [1.0]}", Shape))
+  puts(JSON.decode("{\"tag\": \"Oval\"}", Shape))
+end
+```
+
+```output
+ok(Shape.Empty)
+error("values: expected array of 2 items", kind: "json.decode")
+error("tag: expected one of Circle, Rect, Empty", kind: "json.decode")
+```
+
 A nullary enum, where no variant has a payload, is written as its variant name, a JSON string:
 
 ```agentica
@@ -343,26 +363,7 @@ ok(Settings(mode: Mode.Fast))
 
 - `JSON.decode` also reads the object form `{"tag": "Fast"}` that older versions wrote, so stored data keeps reading. Another name is the error `expected one of Fast, Slow`, and a value that is neither a string nor an object `expected String`.
 - `JSON.schema` gives a string with the variant names as its `enum`.
-
-```agentica
-enum Shape
-  Circle(Float)
-  Rect(Float, Float)
-  Empty
-end
-
-def main() -> Void
-  puts(JSON.decode("{\"tag\": \"Empty\"}", Shape))
-  puts(JSON.decode("{\"tag\": \"Rect\", \"values\": [1.0]}", Shape))
-  puts(JSON.decode("{\"tag\": \"Oval\"}", Shape))
-end
-```
-
-```output
-ok(Shape.Empty)
-error("values: expected array of 2 items", kind: "json.decode")
-error("tag: expected one of Circle, Rect, Empty", kind: "json.decode")
-```
+- The schema lists only the names, so a validator outside Agentica refuses the older object form that `decode` still reads.
 
 ## JSON.parse
 

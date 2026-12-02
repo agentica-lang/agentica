@@ -18,6 +18,10 @@ struct Settings
   by_name: Map[String, Mode]
 end
 
+struct Pinned
+  pinned: JSON.Field[Mode]
+end
+
 def main() -> Void
   settings = Settings(mode: Mode.Slow, modes: [Mode.Fast, Mode.Slow], spare: some(Mode.Fast), by_name: {"a": Mode.Fast})
   text = JSON.encode(settings)
@@ -45,6 +49,16 @@ def main() -> Void
   puts(JSON.decode("{\"mode\":\"Fast\",\"modes\":[\"Fast\",true],\"by_name\":{}}", Settings))
   puts(JSON.decode("{\"mode\":\"Fast\",\"modes\":[],\"spare\":2,\"by_name\":{}}", Settings))
   puts(JSON.decode("\"Nothing\"", Maybe))
+  puts(JSON.decode("{\"mode\":\"Fast\",\"modes\":[],\"spare\":\"Medium\",\"by_name\":{}}", Settings))
+  puts(JSON.decode("{\"pinned\":2}", Pinned))
+
+  puts("-- a JSON.Field")
+  puts(JSON.encode(Pinned(pinned: JSON.Field.Value(Mode.Fast))))
+  puts(JSON.encode(Pinned(pinned: JSON.Field.Null)))
+  puts(JSON.decode("{\"pinned\":\"Slow\"}", Pinned))
+  puts(JSON.decode("{\"pinned\":{\"tag\":\"Slow\"}}", Pinned))
+  puts(JSON.decode("{\"pinned\":null}", Pinned))
+  puts(JSON.decode("{}", Pinned))
 
   puts("-- schema")
   puts(JSON.schema(Mode))
