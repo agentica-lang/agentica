@@ -2,7 +2,7 @@
 title: Módulos e importaciones
 weight: 13
 description: Divide un programa en archivos, haz públicas las declaraciones y usa la biblioteca estándar.
-source_hash: "810a0ea99ff1"
+source_hash: "ca9eeafd0d9a"
 ---
 
 ## Un archivo, un módulo {#one-file-one-module}
@@ -324,7 +324,7 @@ Importa un paquete por su nombre local, y luego una ruta dentro del paquete, sin
 import Sqlite from "pkg/sqlite/db"
 ```
 
-Un paquete puede guardar sus módulos en una carpeta `src/`, junto a su carpeta `test/`. El import no cambia: con una carpeta `src/`, `pkg/sqlite/db` es `src/db.agc` del paquete, y solo ese archivo. Un módulo con la misma ruta en `src/` y en la raíz es `CHECK-IMPORT-PATH`. Solo los imports `pkg/` se limitan a `src/`: un import relativo es relativo a su archivo, y un test en `test/` importa un módulo de `src/` con una ruta relativa, `import Db from "../src/db"`.
+Un paquete puede guardar sus módulos en una carpeta `src/`, junto a su carpeta `test/`. La importación no cambia: con una carpeta `src/`, `pkg/sqlite/db` es `src/db.agc` del paquete, y solo ese archivo. Un módulo con la misma ruta en `src/` y en la raíz es `CHECK-IMPORT-PATH`. Solo las importaciones `pkg/` se limitan a `src/`: una importación relativa es relativa a su archivo, y una prueba en `test/` importa un módulo de `src/` con una ruta relativa, `import Db from "../src/db"`.
 
 `agentica init [NAME]` empieza un proyecto en la carpeta de trabajo, con un `agentica.toml` y un `main.agc` que imprime `Hello, world!`. Nunca cambia un manifiesto que ya existe.
 

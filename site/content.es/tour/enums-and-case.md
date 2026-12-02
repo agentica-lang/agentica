@@ -2,7 +2,7 @@
 title: Enums y case
 weight: 11
 description: Enums con y sin payload, enums genéricos y el emparejamiento de patrones con case.
-source_hash: "d79f9b2eb874"
+source_hash: "af636204f1d8"
 ---
 
 ## Declarar un enum {#declare-an-enum}
@@ -189,6 +189,53 @@ def main() -> Void
   end
 
   puts(text)
+end
+```
+
+## Nombres, valores y análisis {#names-values-and-parsing}
+
+`Color.values` es la lista de las variantes de un enum cuyas variantes no tienen datos, en el orden de declaración. `Color.parse(text)` lee una variante a partir de su nombre y da un `Result`: un nombre desconocido es un error que lista los nombres válidos. `name` es el nombre suelto de la variante de cualquier valor de enum, con datos o sin ellos, donde `to_s` escribe también el enum.
+
+```agentica
+enum Color
+  Red
+  Green
+  Blue
+end
+
+enum Shape
+  Dot
+  Circle(Int)
+end
+
+def main() -> Void
+  names = Color.values.map do |color| color.name end
+  puts(names.join(", "))
+  puts(Color.parse("Green").unwrap!)
+  puts(Color.parse("Pink").message)
+  puts(Shape.Circle(3).name)
+  puts(Shape.Circle(3))
+end
+```
+
+```output
+Red, Green, Blue
+Color.Green
+unknown name "Pink" for Color; valid names: Red, Green, Blue
+Circle
+Shape.Circle(3)
+```
+
+Un enum con datos en una variante no tiene `values` ni `parse`, ya que un nombre no puede crear los datos. Un tipo que no es un enum tampoco los tiene.
+
+```agentica {expect="CHECK-UNKNOWN-METHOD"}
+enum Shape
+  Dot
+  Circle(Int)
+end
+
+def main() -> Void
+  puts(Shape.values.size)
 end
 ```
 

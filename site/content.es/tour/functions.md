@@ -2,7 +2,7 @@
 title: Funciones
 weight: 6
 description: Define funciones, devuelve valores, recursión y valores de función.
-source_hash: "c5be02fbccfd"
+source_hash: "d6b17eff50a2"
 ---
 
 ## Define una función {#define-a-function}

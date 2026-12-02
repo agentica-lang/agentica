@@ -2,7 +2,7 @@
 title: Bloques
 weight: 7
 description: Bloques con do ... end, closures y paso de bloques a tus propias funciones.
-source_hash: "544a977d1a82"
+source_hash: "f412764c890d"
 ---
 
 ## Un bloque {#a-block}
