@@ -105,7 +105,7 @@ TABLE = [
     ("x*y*z*", ["xxyz zz", ""], True),
 ]
 
-TEMPLATES = ["<$0>", "[${0}]", "$$", "", " ", "{0}\\x"]
+TEMPLATES = ["<$0>", "[${0}]", "$$", "", " ", "{0}\\x", "é😀"]
 
 
 def to_python(pattern):
@@ -451,7 +451,7 @@ def test_a_template_with_no_dollar_costs_the_same_steps_whatever_its_length(tmp_
         lines = result.stdout.splitlines()
         assert result.code == 0 and lines[0] == str(size + 2), (size, result.stderr)
         spent[size] = int(lines[1])
-    assert spent[2000] - spent[1] <= 4, spent
+    assert spent[2000] == spent[1], spent
 
 
 CANCEL = """import Regex from "std/regex"

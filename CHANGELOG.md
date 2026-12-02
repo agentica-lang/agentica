@@ -15,7 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `Regex.replace` uses a template with no `$` as it is, with no parse on each call (#2093).
+- `Regex.replace` is faster with a template that has no `$`: it is no longer parsed on each call (#2093).
 
 ### Fixed
 
