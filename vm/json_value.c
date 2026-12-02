@@ -371,6 +371,14 @@ void agc_unwrap_optional(agc_vm *vm, agc_value *item) {
   }
 }
 
+/* A value of a nullary enum (no variant has a payload) is written as its variant name, a JSON string. */
+static void nullary_name(agc_vm *vm, agc_value *item) {
+  if (!agc_is(*item, AGC_T_ENUM)) return;
+  const agc_program *p = vm->rt->program;
+  const agc_variant_def *v = &p->variants[agc_as_enum(vm, *item)->variant];
+  if (p->enums[v->owner].nullary) *item = agc_string_value(v->name);
+}
+
 /* The next child of the frame that JSON writes, skipping JSON.Field.Absent struct fields; false when none is left. */
 static bool next_child(agc_vm *vm, walk_frame *f, agc_value *item, agc_string **key) {
   while (f->next < f->n) {
@@ -392,6 +400,7 @@ agc_string *agc_json_encode(agc_vm *vm, agc_value root, uint32_t span) {
   for (;;) {
     stack = agc_json_grow(stack, &capacity, depth, sizeof(walk_frame));
     agc_unwrap_optional(vm, &item);
+    nullary_name(vm, &item);
     if (open_frame(vm, item, &stack[depth])) {
       agc_json_put(&b, is_object(vm, item) ? "{" : "[", 1);
       depth++;
@@ -458,6 +467,7 @@ agc_value agc_json_from(agc_vm *vm, agc_value root, uint32_t span) {
     stack = agc_json_grow(stack, &capacity, depth, sizeof(walk_frame));
     walk_frame *f = &stack[depth];
     agc_unwrap_optional(vm, &item);
+    nullary_name(vm, &item);
     if (agc_is(item, AGC_T_JSON)) {
       v = item;
     } else if (open_frame(vm, item, f)) {

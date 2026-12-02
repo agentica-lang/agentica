@@ -58,6 +58,9 @@ JSON.list(json: JSON.Value) -> Result[List[JSON.Value]]
   variant. Any user enum with encodable payloads can be encoded, generic
   instances included (`Maybe[Int]`); only non-generic ones are decodable. A
   `JSON.Field` in a payload is `CHECK-JSON-FIELD-PLACE`.
+- A nullary enum (no variant has a payload) is its variant name, `"Fast"`, so
+  it needs no hand-written wire struct; decode also reads the older
+  `{"tag":"Fast"}` form.
 - `JSON.decode` returns errors, with field or index paths
   (`shapes[0].values[1]`), for malformed JSON, missing fields, wrong types, Int
   overflow and non-finite Floats. Extra object keys are ignored, so a reader

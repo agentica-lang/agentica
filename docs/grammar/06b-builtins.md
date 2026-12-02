@@ -147,8 +147,10 @@ the checker enforces:
   (`TaskExit`) and maps whose keys are not `String` are
   `CHECK-NOT-ENCODABLE`. Untyped empty containers need an annotation.
 - A user enum is a tagged object `{"tag": "Rect", "values": [1.0, 2.0]}`: `tag`
-  is the variant name and `values` the payloads in order. The page has the
-  errors and the schema (a `oneOf`). A `JSON.Field` in a payload is
+  is the variant name and `values` the payloads in order. A nullary enum (no
+  variant has a payload) is its variant name, a string (`"Fast"`); decode also
+  reads the object form. The page has the errors and the schema (a `oneOf`, or
+  a string `enum` for a nullary enum). A `JSON.Field` in a payload is
   `CHECK-JSON-FIELD-PLACE`.
 - `T.codec` takes the targets of `decode`, with its diagnostics (a value is
   `CHECK-UNKNOWN-METHOD`), and gives a `Codec[T]`: the JSON of `T` and its

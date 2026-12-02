@@ -44,7 +44,9 @@ tasks, TCP, TLS and HTTP, files and paths, processes. VM internals are in
   (`enum_walk` in check_types.agc for encode and decode, `place_enum` for
   JSON.Field in a payload). The writer is the generic walk of vm/json_value.c
   (an enum value is an object of two children); decode and schema are in
-  vm/json_typed.c. The payload types of a decodable enum are the optional last
+  vm/json_typed.c. A nullary enum (`agc_enum_def.nullary`, set by the loader)
+  is its variant name instead: `nullary_name` turns the value into the string
+  before the walk, and decode reads the string and the object form. The payload types of a decodable enum are the optional last
   section of the .agcb (docs/vm/03-ir-and-bytecode.md 4.6), type kind 9; only
   the enums that a decode target or a decodable struct reaches are in it
   (`with_reachable_enums` in lower_program.agc), and a program with none writes

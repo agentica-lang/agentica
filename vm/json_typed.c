@@ -189,10 +189,12 @@ static bool narrow_fits(const agc_json *j, int64_t least, int64_t greatest) {
   return j->kind == AGC_JSON_INT && j->scalar.as.i >= least && j->scalar.as.i <= greatest;
 }
 
-/* The top kind check that a JSON.Field or an Optional makes before it decodes its T
+/* The top kind check that a JSON.Field or an Optional makes before it decodes its T, the type `inner`
    (docs/vm/02-reference-behavior.md §2.7): the text of the error, with "or null", or NULL when the JSON value has the
-   kind T starts with. A failure deeper inside T keeps its own path and text. An Optional T makes its own check. */
-static const char *nullable_mismatch(agc_vm *vm, const agc_json *j, uint32_t kind) {
+   kind T starts with (a string or an object for a nullary enum). A failure deeper inside T keeps its own path and
+   text. An Optional T makes its own check. */
+static const char *nullable_mismatch(agc_vm *vm, const agc_json *j, const agc_type *inner) {
+  uint32_t kind = inner->kind;
   bool number = j->kind == AGC_JSON_INT || j->kind == AGC_JSON_BIG || j->kind == AGC_JSON_FLOAT;
   int64_t least, greatest;
   uint64_t whole;
@@ -207,6 +209,9 @@ static const char *nullable_mismatch(agc_vm *vm, const agc_json *j, uint32_t kin
     case AGC_TYPE_BOOL: return j->kind == AGC_JSON_BOOL ? NULL : "Bool or null";
     case AGC_TYPE_STRING: return j->kind == AGC_JSON_STRING ? NULL : "String or null";
     case AGC_TYPE_LIST: return j->kind == AGC_JSON_ARRAY ? NULL : "array or null";
+    case AGC_TYPE_ENUM:
+      if (!vm->rt->program->enums[inner->arg].nullary) return j->kind == AGC_JSON_OBJECT ? NULL : "object or null";
+      return j->kind == AGC_JSON_STRING || j->kind == AGC_JSON_OBJECT ? NULL : "String or null";
     default: return j->kind == AGC_JSON_OBJECT ? NULL : "object or null";
   }
 }
@@ -255,6 +260,36 @@ static void open_frame(agc_vm *vm, decode_frame *f, const agc_json *node, uint32
 /* How many variant names the "expected one of" error lists; a wider enum ends the list with "...". */
 #define MAX_LISTED_VARIANTS 20
 
+/* The variant of the enum named `text`, with *offset the payload types of the variants before it; NULL when no variant
+   has that name, and *error then the error at the path of `key` ("tag", or NULL for the value itself) that lists the
+   names. */
+static const agc_variant_def *variant_named(agc_vm *vm, const agc_enum_def *def, const agc_string *text,
+                                            size_t *offset, const char *key, agc_value *error,
+                                            const decode_frame *stack, size_t depth) {
+  const agc_program *p = vm->rt->program;
+  *offset = 0;
+  for (uint32_t k = 0; k < def->count; k++) {
+    const agc_variant_def *candidate = &p->variants[def->first + k];
+    if (candidate->name->bytes == text->bytes && memcmp(candidate->name->data, text->data, text->bytes) == 0)
+      return candidate;
+    *offset += candidate->arity;
+  }
+  agc_json_buffer b;
+  b.cap = 64;
+  b.len = 0;
+  b.data = agc_alloc_atomic(b.cap);
+  agc_json_put(&b, "one of ", 7);
+  for (uint32_t k = 0; k < def->count && k < MAX_LISTED_VARIANTS; k++) {
+    const agc_string *candidate = p->variants[def->first + k].name;
+    if (k) agc_json_put(&b, ", ", 2);
+    agc_json_put(&b, candidate->data, candidate->bytes);
+  }
+  if (def->count > MAX_LISTED_VARIANTS) agc_json_put(&b, ", ...", 5);
+  agc_json_put(&b, "", 1);
+  *error = key ? decode_error_in(vm, stack, depth, key, b.data) : decode_error(vm, stack, depth, b.data);
+  return NULL;
+}
+
 /* The enum value of a JSON object {"tag": "Variant", "values": [...]} (docs/vm/02-reference-behavior.md §2.7): "tag"
    names a variant and "values" is an array of its payload items, which a variant with no payload may leave out. A
    variant with no payload is the shared value, left in *v with f->tagged NULL. Otherwise f is opened as an enum frame
@@ -275,32 +310,10 @@ static bool decode_variant(agc_vm *vm, const agc_json *j, uint32_t index, decode
     *error = decode_error_in(vm, stack, depth, "tag", "String");
     return false;
   }
-  const agc_string *text = agc_as_string(vm, name->scalar);
-  const agc_variant_def *found = NULL;
-  size_t offset = 0; /* the payload types of the variants before the one found */
-  for (uint32_t k = 0; k < def->count && !found; k++) {
-    const agc_variant_def *candidate = &p->variants[def->first + k];
-    if (candidate->name->bytes == text->bytes && memcmp(candidate->name->data, text->data, text->bytes) == 0)
-      found = candidate;
-    else
-      offset += candidate->arity;
-  }
-  if (!found) {
-    agc_json_buffer b;
-    b.cap = 64;
-    b.len = 0;
-    b.data = agc_alloc_atomic(b.cap);
-    agc_json_put(&b, "one of ", 7);
-    for (uint32_t k = 0; k < def->count && k < MAX_LISTED_VARIANTS; k++) {
-      const agc_string *candidate = p->variants[def->first + k].name;
-      if (k) agc_json_put(&b, ", ", 2);
-      agc_json_put(&b, candidate->data, candidate->bytes);
-    }
-    if (def->count > MAX_LISTED_VARIANTS) agc_json_put(&b, ", ...", 5);
-    agc_json_put(&b, "", 1);
-    *error = decode_error_in(vm, stack, depth, "tag", b.data);
-    return false;
-  }
+  size_t offset; /* the payload types of the variants before the one found */
+  const agc_variant_def *found =
+      variant_named(vm, def, agc_as_string(vm, name->scalar), &offset, "tag", error, stack, depth);
+  if (!found) return false;
   uint32_t id = (uint32_t)(found - p->variants);
   const agc_json_member *values = agc_json_find(j, agc_json_ascii("values", 6));
   const agc_list *items = NULL;
@@ -361,7 +374,7 @@ agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32
       v = json_field_value(p, AGC_JSON_FIELD_NULL, agc_void());
     } else if (kind == AGC_TYPE_JSON_FIELD || kind == AGC_TYPE_OPTIONAL) {
       const agc_type *inner = &p->types[arg];
-      const char *mismatch = nullable_mismatch(vm, j, inner->kind);
+      const char *mismatch = nullable_mismatch(vm, j, inner);
       if (mismatch) return decode_error(vm, stack, depth, mismatch);
       stack = agc_json_grow(stack, &capacity, depth, sizeof(decode_frame));
       open_frame(vm, &stack[depth++], j, kind, arg);
@@ -391,8 +404,16 @@ agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32
     } else if (kind == AGC_TYPE_STRING) {
       if (j->kind != AGC_JSON_STRING) return decode_error(vm, stack, depth, "String");
       v = j->scalar;
+    } else if (kind == AGC_TYPE_ENUM && p->enums[arg].nullary && j->kind == AGC_JSON_STRING) {
+      /* A nullary enum is its variant name; the object form of older data reads too. */
+      size_t offset;
+      agc_value error;
+      const agc_variant_def *found =
+          variant_named(vm, &p->enums[arg], agc_as_string(vm, j->scalar), &offset, NULL, &error, stack, depth);
+      if (!found) return error;
+      v = agc_enum_value(found->shared);
     } else if (kind == AGC_TYPE_ENUM) {
-      if (j->kind != AGC_JSON_OBJECT) return decode_error(vm, stack, depth, "object");
+      if (j->kind != AGC_JSON_OBJECT) return decode_error(vm, stack, depth, p->enums[arg].nullary ? "String" : "object");
       stack = agc_json_grow(stack, &capacity, depth, sizeof(decode_frame));
       agc_value error;
       if (!decode_variant(vm, j, arg, &stack[depth], &v, &error, stack, depth)) return error;
@@ -618,8 +639,19 @@ static agc_value variant_schema(const agc_variant_def *v, const uint32_t *payloa
   return object_of(3, variant_keys, variant_values);
 }
 
-/* An enum as the tagged objects its decoder reads: a oneOf with one schema for each variant. */
+/* An enum as its encoder writes it: a nullary one is a string among the variant names, any other a oneOf of the tagged
+   objects, one schema for each variant. */
 static agc_value enum_schema(const agc_program *p, const agc_enum_def *def, const agc_value *schemas, agc_value defs) {
+  if (def->nullary) {
+    agc_list_builder names;
+    agc_list_builder_sized(&names, def->count);
+    for (uint32_t k = 0; k < def->count; k++)
+      agc_list_builder_push(&names, agc_json_leaf(AGC_JSON_STRING, agc_string_value(p->variants[def->first + k].name)));
+    /* No payload reaches another type, so a nullary enum never has $defs. */
+    static const char *const keys[] = {"type", "enum"};
+    agc_value values[] = {json_text("string"), agc_json_array(agc_list_builder_finish(&names))};
+    return object_of(2, keys, values);
+  }
   agc_list_builder choices;
   agc_list_builder_sized(&choices, def->count);
   const uint32_t *payload_types = def->payload_types;

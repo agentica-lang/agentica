@@ -63,7 +63,7 @@ static fixture *build(void) {
   memcpy(f->error_types, field_types, sizeof field_types);
   f->structs[0] = (agc_struct_def){text("Error"), AGC_ERROR_FIELDS, false, f->error_fields, text("Error"),
                                    f->error_types};
-  f->enums[0] = (agc_enum_def){text("Optional"), 0, 2, NULL, NULL};
+  f->enums[0] = (agc_enum_def){text("Optional"), 0, 2, NULL, NULL, false};
   f->variants[0] = (agc_variant_def){text("None"), 0, 0, agc_new_enum(0, 0)};
   f->variants[1] = (agc_variant_def){text("Some"), 0, 1, NULL};
   agc_source *source = &f->src.source;
