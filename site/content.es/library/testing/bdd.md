@@ -2,7 +2,7 @@
 title: BDD
 weight: 2
 description: Programas de prueba con archivos de características Gherkin y el comando agentica test.
-source_hash: "2ffebef475e7"
+source_hash: "9654788902d7"
 ---
 
 `agentica test` ejecuta archivos Gherkin `.feature`. Cada escenario inicia tu programa como un proceso aparte, le envía una entrada y comprueba su salida.

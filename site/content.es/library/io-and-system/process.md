@@ -2,7 +2,7 @@
 title: Process
 weight: 3
 description: Inicia otros programas, habla con ellos por su entrada y su salida, y espera a que terminen.
-source_hash: "1fd65086efd7"
+source_hash: "208cfaba5a09"
 ---
 
 Un `Process` es un handle opaco, sin constructor, campos, igualdad ni codificación JSON; `IO.inspect` imprime `<Process>`. Un programa puede iniciar otros programas, salvo que se ejecute con `--deny-run` (o `--sandbox`, o `agentica run --deny-run`). Entonces cada inicio devuelve un error que empieza con `denied: --deny-run`, en todas las tareas, y los bloques extern se rechazan como con `--deny-native`. El flag va antes del archivo fuente; los argumentos posteriores llegan a `System.args`. Con `agentica test`, un programa de pasos no puede iniciar un programa bajo prueba:
