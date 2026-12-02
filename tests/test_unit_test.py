@@ -107,7 +107,8 @@ class UnitTest(TestCase):
         self.assertEqual((report["passed"], report["failed"], report["skipped"]), (1, 6, 3))
         plain = self.agentica_test("--only", "skips", skips)
         self.assertEqual(plain.code, 0, plain.stdout)
-        self.assertIn("SKIP %s / skips on this machine\n  no NeuronCore on this machine\n" % skips, plain.stdout)
+        # The file as the report names it, which Windows writes its own way.
+        self.assertRegex(plain.stdout, r"(?m)^SKIP \S*skips_test\.agc / skips on this machine\r?\n  no NeuronCore on this machine\r?$")
         self.assertIn("0 passed, 0 failed, 3 skipped, 0 not executed, 0 file errors", plain.stdout)
         self.assertNotIn("not shown for a skip", plain.stdout)
 
