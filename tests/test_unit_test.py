@@ -90,6 +90,49 @@ class UnitTest(TestCase):
         self.assertIn('actual "a\\"b" | output "first line\\n\\u001Eagentica-bdd ', ai)
         self.assertRegex(ai, r"\[RUNTIME-DIVISION-BY-ZERO\] division by zero \| stack divide at [^;]*:2:13; block at ")
 
+    def test_format_progress_and_failures_leave_out_the_passes_and_keep_the_order_and_totals(self):
+        files = [fixture("outcomes_test.agc"), fixture("mixed/fine_test.agc")]
+        seeded = ("--seed", "7")
+        documentation = self.agentica_test(*files, flags=seeded)
+        self.assertEqual(documentation.code, 1)
+        named = self.agentica_test("--format", "documentation", *files, flags=seeded)
+        self.assertEqual(named.stdout, documentation.stdout)
+        # split("\n"), not splitlines(): the output of a test may hold a record separator (\x1e), which splitlines splits.
+        lines = documentation.stdout.rstrip("\n").split("\n")
+        totals = lines[-1]
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        self.assertEqual(len(failed), 5)
+        self.assertTrue(any(line.startswith("PASS ") for line in lines))
+        # The failures in full: the FAIL lines with what follows them, as the default report shows them.
+        details = "\n".join(line for line in lines[:-1] if not line.startswith("PASS "))
+        for jobs in ("1", "4"):
+            failures = self.agentica_test("--format", "failures", "--jobs", jobs, *files, flags=seeded)
+            self.assertEqual((failures.code, failures.stdout), (1, "%s\n%s\n" % (details, totals)), jobs)
+            # --timing keeps its block just before the totals.
+            timed = self.agentica_test("--format", "failures", "--timing", "--jobs", jobs, *files, flags=seeded)
+            timed_lines = timed.stdout.rstrip("\n").split("\n")
+            self.assertTrue(timed.stdout.startswith(details + "\ntiming: "), jobs)
+            self.assertEqual(timed_lines[-1], totals)
+            progress = self.agentica_test("--format", "progress", "--jobs", jobs, *files, flags=seeded)
+            # The report's order: mixed/fine_test.agc, then the eight tests of outcomes_test.agc.
+            self.assertEqual((progress.code, progress.stdout), (1, "..FFF.FF.\n%s\n%s\n" % (details, totals)), jobs)
+            self.assertNotIn("quiet when passing", progress.stdout + failures.stdout)
+        # A file that fails as a whole is E, and a feature's scenarios have their marks too.
+        whole = [fixture("mixed"), fixture("lists/norun_test.agc")]
+        lines = self.agentica_test(*whole, flags=seeded).stdout.rstrip("\n").split("\n")
+        details = "\n".join(line for line in lines if not line.startswith("PASS "))
+        progress = self.agentica_test("--format", "progress", *whole, flags=seeded)
+        self.assertEqual(progress.stdout, "EE.F\n%s\n" % details)
+        passing = self.agentica_test("--format", "progress", fixture("mixed/fine_test.agc"), flags=seeded)
+        self.assertEqual((passing.code, passing.stdout.split("\n")[0]), (0, "."))
+        # --json is the machine report: a valid --format changes nothing in it; a bad name is still a usage error.
+        _status, report = self.json_test("--format", "progress", *files)
+        self.assertEqual(statuses(report), statuses(self.json_test(*files)[1]))
+        self.assertEqual(self.json_test("--format", "dots", *files)[0], 2)
+        for words in (["--format", "dots"], ["--format"], ["--format", "progress", "--format", "failures"]):
+            usage = self.agentica_test(*words, *files, flags=seeded)
+            self.assertEqual(usage.code, 2, words)
+
     def test_test_skip_ends_a_test_as_skipped_with_its_reason_counted_apart_from_passed(self):
         skips = fixture("skips_test.agc")
         status, report = self.json_test(skips)

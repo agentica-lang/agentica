@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 12207,
+  "steps": 13832,
   "stdout": [
     "no files: exit 1",
     "0 passed, 0 failed, 0 skipped, 0 not executed, 0 file errors, seed 7",
@@ -32,6 +32,13 @@
     "SKIP X / waits",
     "  needs a database",
     "0 passed, 0 failed, 1 skipped, 0 not executed, 0 file errors",
+    ".SF",
+    "FAIL X / fails",
+    "/specs/x.feature:2:3 [RUNTIME-BDD-TIMEOUT] went wrong",
+    "1 passed, 1 failed, 1 skipped, 0 not executed, 0 file errors, seed 7",
+    "FAIL X / fails",
+    "/specs/x.feature:2:3 [RUNTIME-BDD-TIMEOUT] went wrong",
+    "1 passed, 1 failed, 1 skipped, 0 not executed, 0 file errors, seed 7",
     "{\"ok\":true,\"passed\":0,\"failed\":0,\"skipped\":1,\"not_executed\":0,\"seed\":7,\"file_errors\":0,\"exit_code\":0,\"duration_ms\":0,\"files\":[{\"path\":\"/specs/x.feature\",\"feature\":\"X\",\"kind\":\"feature\",\"status\":\"passed\",\"duration_ms\":0,\"scenarios\":[{\"name\":\"waits\",\"status\":\"skipped\",\"tags\":[],\"location\":{\"file\":\"/specs/x.feature\",\"line\":2,\"column\":3},\"example\":null,\"duration_ms\":0,\"steps\":[{\"text\":\"a step\",\"status\":\"passed\",\"location\":{\"file\":\"/specs/x.feature\",\"line\":3,\"column\":3},\"error\":null}],\"error\":null,\"reason\":\"needs a database\",\"output\":\"\"}],\"error\":null,\"output\":\"\"}]}",
     "usage: exit 2",
     "FAIL <arguments> | /specs/x.feature:2:3 [RUNTIME-BDD-USAGE] went wrong",

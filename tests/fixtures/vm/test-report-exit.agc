@@ -51,6 +51,10 @@ def main() -> Void
   show("pass and skip", [feature([passing, skipped])])
   show("skip and failure", [feature([skipped, scenario("fails", Report.Verdict.Fail(problem("RUNTIME-BDD-TIMEOUT")))])])
   puts(Report.text([feature([skipped])], false, 7))
+  mixed = [feature([passing, skipped, scenario("fails", Report.Verdict.Fail(problem("RUNTIME-BDD-TIMEOUT")))])]
+  for format in [Report.Format.Progress, Report.Format.Failures]
+    puts(Report.shaped_text(mixed, Report.Shape(ai: false, format: format, timing: false), 7, 0))
+  end
   puts(Report.json([feature([skipped])], 7, 0))
   show("usage", [Report.file_error("<arguments>", "", problem("RUNTIME-BDD-USAGE"))])
   show("infra scenario", [feature([scenario("crashes", Report.Verdict.Fail(problem("RUNTIME-BDD-INFRA")))])])

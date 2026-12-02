@@ -201,18 +201,20 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   its own and its `Examples` block's; unit tests have none, so `--tags` leaves
   them out. A bad expression is `RUNTIME-BDD-USAGE`; none kept is
   `CHECK-BDD-EMPTY`. `--jobs N` (once, 1 to 1024, default 1; else
-  `RUNTIME-BDD-USAGE`) runs up to `N` files at once, never the scenarios of
-  one file; the report keeps the file order. Files that share a port, a path
-  or a database need `--jobs 1`; a high `N` makes per-test timeouts likelier
-  under CPU load. `--timing` adds the time of each file and of the 5 slowest
-  scenarios. `--coverage` writes the line coverage to `coverage/lcov.info`
-  (LCOV), without the test files, the step programs and the programs that a
-  step starts, and prints a summary; a failing run still writes it, and a
-  report that cannot be written fails the run (`RUNTIME-INTERNAL`). Without
-  `--seed N` every child shares the seed the runner drew
-  (`testing.md`). `--max-steps N|unlimited` (once) sets the steps of a
-  scenario to N x (its steps + 1); the default N is 1,000,000. A `*_test.agc`
-  file in `specs/` is a
+  `RUNTIME-BDD-USAGE`) runs up to `N` files at once, never the scenarios of one
+  file; the report keeps the file order. Files that share a port, a path or a
+  database need `--jobs 1`; a high `N` makes per-test timeouts likelier under
+  CPU load. `--format progress` prints a character for each test (`.` `F` `S`
+  `N`, `E` for a failed file) then the failures and tests not run; `--format
+  failures` only those; `documentation` (default) a line for each; `--json`
+  ignores a valid one. `--timing` adds the time of each file and of the 5
+  slowest scenarios. `--coverage` writes the line coverage to
+  `coverage/lcov.info` (LCOV), without the test files, the step programs and the
+  programs that a step starts, and prints a summary; a failing run still writes
+  it, and a report that cannot be written fails the run (`RUNTIME-INTERNAL`).
+  Without `--seed N` every child shares the seed the runner drew (`testing.md`).
+  `--max-steps N|unlimited` (once) sets the steps of a scenario to N x (its
+  steps + 1); the default N is 1,000,000. A `*_test.agc` file in `specs/` is a
   test file: a helper with that name fails with `RUNTIME-TEST-RUN`. Use port 0
   and fresh temporary directories, not fixed names.
 - To run a suite from a program, start `agentica test --json` with

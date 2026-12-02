@@ -56,10 +56,8 @@ def main() -> Void
   files = selected(seeded(config, seed), tags, Lanes(jobs: jobs, parts: parts, isolate: isolate), entries)
   # Wall time, not the sum of the file times: with `--jobs` the files and their scenarios overlap.
   wall_ms = Time.monotonic_ms() - started
-  text = Report.text(files, config.style == "ai", seed)
-  if timing and config.style != "json"
-    text = Report.timed_text(files, config.style == "ai", seed, wall_ms)
-  end
+  shape = Report.Shape(ai: config.style == "ai", format: format_of(config), timing: timing and config.style != "json")
+  text = Report.shaped_text(files, shape, seed, wall_ms)
   # A red run still writes its coverage: what its tests reached is worth seeing. A green run whose report cannot be
   # written fails, so that CI does not upload an old report as this run's.
   covered = covered_run(config, parts, entries)
@@ -114,6 +112,8 @@ struct Config
   report_path: String
   # The steps for each test of a file and each step of a scenario, 0 for no limit; a missing field is the default.
   max_steps: JSON.Field[Int]
+  # The text report of --format; a missing field is "documentation".
+  format: JSON.Field[String]
 end
 
 enum Listing
@@ -253,6 +253,14 @@ end
 def min_of(a: Int, b: Int) -> Int
   return a if a < b
   b
+end
+
+def format_of(config: Config) -> Report.Format
+  case config.format
+    JSON.Field.Value("progress") -> Report.Format.Progress
+    JSON.Field.Value("failures") -> Report.Format.Failures
+    _ -> Report.Format.Documentation
+  end
 end
 
 # The steps for each test, which `--max-steps` sets: 0 is no limit.
@@ -658,27 +666,7 @@ def plan_entry(config: Config, tags: Tags.Expr, entry: Entry) -> Plan
   plan_file(config, tags, entry.path)
 end
 
-def seeded(config: Config, seed: Int) -> Config
-  Config(
-    vm: config.vm,
-    steps_bytecode: config.steps_bytecode,
-    steps_source: config.steps_source,
-    steps_root: config.steps_root,
-    steps_error: config.steps_error,
-    steps_given: config.steps_given,
-    agentica: config.agentica,
-    count: config.count,
-    empty_path: config.empty_path,
-    empty_message: config.empty_message,
-    style: config.style,
-    seeded: true,
-    seed: seed,
-    only: config.only,
-    test_timeout_ms: config.test_timeout_ms,
-    report_path: config.report_path,
-    max_steps: config.max_steps,
-  )
-end
+def seeded(config: Config, seed: Int) -> Config = config.with(seeded: true, seed: seed)
 
 # The list child sends the patterns of BDD.run in order on its channel and exits, so the channel is read until it ends.
 def list_steps(config: Config, where: Report.Span) -> Listing
