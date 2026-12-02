@@ -55,7 +55,7 @@ Channel.send(channel: Channel[T], value: T, timeout_ms: Int) -> Result[Void]
 
 Añade el valor al final y da `ok()`. Si un canal acotado está lleno, la tarea espera a que haya sitio, a que se cierre el canal o a `timeout_ms`. El valor no se añade en estos casos:
 
-- `error("channel: closed")`, la razón de un [cierre con razón](#channelclose), o `error("channel: timed out")`.
+- `error("channel: closed")`, el motivo de un [cierre con motivo](#channelclose), o `error("channel: timed out")`.
 
 `timeout_ms` es 0 o más; `0` lo intenta una vez y nunca espera. Un literal negativo (o una constante de uno) es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`. Nada espera para siempre.
 
@@ -82,7 +82,7 @@ Channel.recv(channel: Channel[T], timeout_ms: Int) -> Result[T]
 
 Toma el valor más antiguo (primero en entrar, primero en salir) y da `ok(value)`. Si está vacío, la tarea espera a un valor, a un cierre o a `timeout_ms`. Las tareas en espera se atienden en el orden en que empezaron a esperar, y lo mismo los emisores en espera, sin colarse: un valor enviado va directo al primer receptor en espera. Una espera que se va antes de ejecutarse, porque la cancelaron o porque antes se agotó su tiempo de espera, pasa lo que recibió a la siguiente. Un receptor al que le dieron un valor lo devuelve aunque su plazo pase antes de que se ejecute. Ningún valor se pierde ni se añade dos veces. Errores:
 
-- `error("channel: closed")` cuando el canal está cerrado y se han tomado todos los valores (la razón, en un [cierre con razón](#channelclose)), o `error("channel: timed out")`.
+- `error("channel: closed")` cuando el canal está cerrado y se han tomado todos los valores (el motivo, en un [cierre con motivo](#channelclose)), o `error("channel: timed out")`.
 
 ```agentica
 def main() -> Void
@@ -108,7 +108,7 @@ Channel.close(channel: Channel[T]) -> Void
 Channel.close(channel: Channel[T], error: Error) -> Void
 ```
 
-Cerrar otra vez no hace nada, con razón o sin ella: se queda el primer cierre. Los emisores en espera reciben el error de cierre, y lo mismo los emisores despertados que aún no se han ejecutado. Los receptores reciben los valores que quedan y después el error de cierre.
+Cerrar otra vez no hace nada, con motivo o sin él: se queda el primer cierre. Los emisores en espera reciben el error de cierre, y lo mismo los emisores despertados que aún no se han ejecutado. Los receptores reciben los valores que quedan y después el error de cierre.
 
 Con un [`Error`](/library/errors/error/), los emisores reciben `error(error)`, con ese mismo `Error`, en lugar de `error("channel: closed")`, y lo mismo los receptores una vez tomados los valores que quedan: el receptor sabe por qué terminó el flujo. El error se guarda aparte de los valores, así que un canal lleno se puede cerrar con él. [`ch.lazy`](/library/data-structures/lazy/#chlazy) da los valores que quedan y después termina el método final con él.
 
