@@ -632,6 +632,29 @@ def main() -> Void
   show(HTTP.get_response("https://127.0.0.1:7/", stalled))
   show(HTTP.get_response("https://127.0.0.1:8/", refused))
   started("https://127.0.0.1:8", refused, "/")
+  puts("-- the caller's own Proxy-Authorization goes with the CONNECT, and never to the target")
+  mine = [HTTP.Header(name: "Proxy-Authorization", value: args[8])]
+  plain = HTTP.ClientOptions(proxy: "http://#{locked}", tls: some(context))
+  show(HTTP.post_response("#{c}/echo", "mine".bytes, mine, plain))
+  case HTTP.open("GET", "#{c}/big", "".bytes, mine, plain)
+    ok(stream) -> puts("open #{stream.status} #{count(stream)}")
+    error(message) -> puts(message)
+  end
+
+  into: Channel[Bytes] = Channel.new(2)
+  Task.spawn(&chunks, into)
+  show(HTTP.upload("PUT", "#{c}/echo", into, -1, mine, plain))
+  crlf = [HTTP.Header(name: "Proxy-Authorization", value: "Basic x\\r\\nX-Smuggled: 1")]
+  show(HTTP.post_response("#{c}/echo", "crlf".bytes, crlf, plain))
+  show(HTTP.post_response("#{c}/echo", "direct".bytes, mine, HTTP.ClientOptions(tls: some(context))))
+  for options in [HTTP.ClientOptions(proxy: "http://#{proxy}", tls: some(context)), HTTP.ClientOptions(tls: some(context))]
+    conn = HTTP.start(c, options).unwrap!
+    head = HTTP.send_request(conn, "POST", "/echo", "start".bytes, mine).unwrap!
+    puts("start #{head.status} #{String.from_bytes(HTTP.read_body(conn).unwrap!).unwrap!}")
+    HTTP.finish(conn)
+  end
+
+  show(HTTP.get_response("#{c}/seen", HTTP.ClientOptions(tls: some(context))))
 end
 """
 
@@ -649,7 +672,8 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
     ca = str(FIXTURES / "tls" / "ca.pem")
     env = vm_environment({"SSL_CERT_FILE": ca})
     with dead_port() as down:
-        result = run_vm(bytecode, env=env, args=[proxy, locked, tls_c, tls_d, str(tmp_path), ca, down, str(FIXTURES / "tls" / "self-signed.pem")], timeout=scaled(120))
+        result = run_vm(bytecode, env=env, args=[proxy, locked, tls_c, tls_d, str(tmp_path), ca, down, str(FIXTURES / "tls" / "self-signed.pem"), LOGIN],
+                        timeout=scaled(120))
     assert result.code == 0, result.stderr
 
     def served(tag):
@@ -694,9 +718,18 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
         "http: the tunnel to 127.0.0.1:7 through the proxy 127.0.0.1:%s failed: network: operation timed out" % proxy,
         junk,
         junk,
+        "-- the caller's own Proxy-Authorization goes with the CONNECT, and never to the target",
+        "200 got 4 bytes: mine",
+        "open 200 200000",
+        "200 got 7 bytes: 0123456",
+        "http: Proxy-Authorization must be printable ASCII text",
+        "200 got 6 bytes: direct",
+        "start 200 got 5 bytes: start",
+        "start 200 got 5 bytes: start",
+        "200 seen []",
     ], lines
     # The CONNECT lines the peer saw, in order: a tunnel for each call, and the same again on the system trust.
-    seen = [peer.next_line().split(" ", 2)[2] for _ in range(16 + 7 + 1 + 2 + 3)]
+    seen = [peer.next_line().split(" ", 2)[2] for _ in range(16 + 7 + 1 + 2 + 3 + 4)]
     connect = "CONNECT 127.0.0.1:%s HTTP/1.1 | 127.0.0.1:%s"
     on_c, on_d = connect % (tls_c, tls_c), connect % (tls_d, tls_d)
     assert seen[:16] == [on_c, on_c, on_d, on_c, on_c, on_c, on_c, on_c] * 2, seen
@@ -705,7 +738,10 @@ def test_https_goes_through_a_proxy_in_a_connect_tunnel(tmp_path, adopt):
         seen[21].rsplit(" | ", 1)[1], LOGIN], seen
     assert seen[21].rsplit(" | ", 1)[1].startswith("Basic ") and seen[21].rsplit(" | ", 1)[1] != LOGIN
     assert seen[23] == on_c, seen
-    assert seen[24:] == [connect % ("9", "9")] * 2 + [connect % ("7", "7")] + [connect % ("8", "8")] * 2, seen
+    assert seen[24:29] == [connect % ("9", "9")] * 2 + [connect % ("7", "7")] + [connect % ("8", "8")] * 2, seen
+    # The caller's own header reached the locked proxy on each CONNECT, and the CRLF one was refused before any; a
+    # connection of HTTP.start drops it.
+    assert seen[29:] == [on_c + " | " + LOGIN] * 3 + [on_c], seen
     everything = result.stdout + result.stderr
     for secret in ("hunter2", "p:ss", "p%3Ass", "ss/w", "us@er", "us%40er"):
         assert secret not in everything, secret

@@ -56,7 +56,9 @@ HTTP.ClientOptions(timeout_ms: Int = 30000, idle_timeout_ms: Int = 30000, max_co
   `proxy: "http://host:port"` sends `http://` requests through a forward proxy
   and opens a `CONNECT` tunnel for `https://`; user info in it is sent as
   `Proxy-Authorization: Basic` to the proxy only, and no error shows it. A
-  client never reads the environment: pass
+  `Proxy-Authorization` you set yourself goes to the proxy only too (with the
+  `CONNECT` for `https://`, dropped with no proxy). A client never reads the
+  environment: pass
   `HTTP.ClientOptions(proxy: HTTP.proxy_from_env(url))` (curl's rules, `""` is
   none).
 - One connection that you drive yourself (Ruby's `Net::HTTP.start`):
