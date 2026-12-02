@@ -790,7 +790,7 @@ def test_binread_gives_a_whole_file_as_bytes_up_to_16_mib(new_dir, run_program):
         "io.too_large", "io.is_directory", "io.not_found"]
 
 
-@host_only(WINDOWS, "/dev/stdin and /dev/zero, which Windows does not have")
+@no_stdin_path
 def test_binread_of_a_pipe_or_an_unpolled_device_reads_to_the_end_or_the_limit(new_dir):
     root = new_dir()
     source = root / "program.agc"

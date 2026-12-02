@@ -118,7 +118,7 @@ end
 ```
 
 - A file over 16 MiB is `error("filesystem: file exceeds 16777216 bytes", kind: "io.too_large")`; read a bigger one in pieces with `File.open` and `File.read_bytes`.
-- A pipe or FIFO is read until the writer closes it. A directory or a missing path is an error, as with `File.read_text`.
+- A pipe or FIFO is read until the writer closes it, and a device that reports size 0 (`/dev/zero`) until the limit. A directory or a missing path is an error, as with `File.read_text`.
 
 ## File.sha256
 
