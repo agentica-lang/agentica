@@ -163,7 +163,7 @@ bool agc_launch_bind(int64_t driver) {
 const char *agc_launch_self_path(int argc, char **argv, const char *fallback, char *buffer, size_t size) {
   uv_setup_args(argc, argv);
   size_t len = size;
-  if (!size || uv_exepath(buffer, &len) != 0 || len >= size) return fallback;
+  if (!size || uv_exepath(buffer, &len) != 0 || len + 1 >= size) return fallback;
   buffer[len] = '\0';
   return buffer;
 }

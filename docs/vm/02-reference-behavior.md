@@ -118,9 +118,9 @@ in a PR that rewrites the goldens.
 - `System.executable()` is the path `main` reads with libuv's `uv_exepath` at
   start (absolute, symlinks resolved where the system does), so a binary
   replaced during the run keeps its first path; it is decoded as `System.env`
-  values are. A VM that `main` did not start reads it at the call. It is `""`
-  when the call fails or the path does not fit 32 KiB. No flag turns it off,
-  `--deny-fs` included.
+  values are. When `main` did not read it (its call failed, or `main` did not
+  start the VM), it is read at the call. It is `""` when the call fails or the
+  path does not fit 32 KiB. No flag turns it off, `--deny-fs` included.
 - `System.pid()` is the VM's `getpid()`, with no flag. `--driver-pid` checks its
   argument against the VM's parent, so a program that starts a VM passes
   `System.pid()`.
