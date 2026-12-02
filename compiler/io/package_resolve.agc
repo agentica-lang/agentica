@@ -215,7 +215,7 @@ def pass(
       if found[wanted.name].override
         asked = note_asked(asked, found[wanted.name], wanted)
       else
-        seen = note_ask(seen, wanted)
+        seen = note_ask(seen, members, wanted)
         try reconcile(found[wanted.name], wanted, asks_of(seen, wanted.name))
       end
 
@@ -226,7 +226,7 @@ def pass(
       cache = try PackageFetch.cache_root(settings.env, old.file)
     end
 
-    seen = note_ask(seen, wanted)
+    seen = note_ask(seen, members, wanted)
     fresh = asks_of(seen, wanted.name)
     meeting = merge_asks(asks_of(start, wanted.name), fresh)
     tags: List[String] = []
@@ -342,10 +342,14 @@ def asks_of(asks: Map[String, List[PackageFetch.Ask]], name: String) -> List[Pac
   []
 end
 
-# Notes what a dependency asks of the tag of its name (a package in place or a workspace dependency asks nothing), once
-# for each asker.
-def note_ask(asks: Map[String, List[PackageFetch.Ask]], wanted: Wanted) -> Map[String, List[PackageFetch.Ask]]
-  return asks if wanted.workspace or GitSource.local?(wanted.source)
+# Notes what a dependency asks of the tag of its name, once for each asker. A workspace dependency and a package in
+# place (a `path` or a member, whose `version`, `ref` or `tag` is ignored) ask nothing.
+def note_ask(
+  asks: Map[String, List[PackageFetch.Ask]],
+  members: Members.Members,
+  wanted: Wanted,
+) -> Map[String, List[PackageFetch.Ask]]
+  return asks if wanted.workspace or in_place?(members, wanted.source)
 
   ask = PackageFetch.ask_for(wanted.source, wanted.by, wanted.asked_in)
   return asks if !ask.some?
@@ -367,6 +371,8 @@ end
 # PKG-SOURCE-CONFLICT, as everything else that differs.
 def reconcile(locked: Lock.Locked, wanted: Wanted, known: List[PackageFetch.Ask]) -> Result[Void]
   return ok() if GitSource.same?(locked.source, wanted.source) and wanted.workspace == Lock.root?(locked)
+  # A member is its folder, whatever pin each manifest writes for it.
+  return ok() if locked.member and !wanted.workspace and GitSource.same_place?(locked.source, wanted.source)
 
   asked = PackageFetch.ask_for(wanted.source, wanted.by, wanted.asked_in)
   held = PackageFetch.ask_for(locked.source, "", "")

@@ -278,3 +278,96 @@ def test_a_name_that_becomes_a_member_loses_its_deps_folder_and_install_removes_
     (sqlite / "deps" / "common" / "old.agc").write_text("# old\n", encoding="utf-8")
     assert at(sqlite, ws, remotes, "--json", "install")[1] is None
     assert not (sqlite / "deps" / "common").exists()
+
+
+def test_a_member_that_asks_for_a_sibling_by_version_reads_it_in_place_and_an_outside_tag_meets_the_version(
+        ws, remotes, tmp_path):
+    # As a `ref` or a `tag`, the `version` a member writes for a sibling is ignored in the workspace (issue 1989).
+    repo = tmp_path / "repo"
+    url = remotes.url(REPOSITORY)
+    files = files_of(remotes)
+    files["sqlite/agentica.toml"] = 'name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, version="~> 1.0", subdir="common"))
+    lay_out(repo, files)
+    publish_tags(remotes, files, "sqlite-1.0.0", "common-1.0.0", "common-1.0.1")
+    sqlite = repo / "sqlite"
+    for words in (["update"], ["install"], ["check", "main.agc"]):
+        result, problem = at(sqlite, ws, remotes, "--json", *words)
+        assert (result.code, problem) == (0, None), (words, result.stderr)
+    # The member keeps the version it is asked by, with no pin, commit or hash.
+    assert (sqlite / "agentica.lock").read_text(encoding="utf-8") == (
+        'version = 1\n\n[[package]]\nname = "common"\ngit = "%s"\nsubdir = "common"\nversion = "~> 1.0"\n'
+        'workspace = true\n' % url)
+    ran, _ = at(sqlite, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "sqlite+common v1\n"), ran.stderr
+    # That entry is read back only with a valid version.
+    lock_file = sqlite / "agentica.lock"
+    lock_file.write_text(lock_file.read_text(encoding="utf-8").replace("~> 1.0", "nope"), encoding="utf-8")
+    result, problem = at(sqlite, ws, remotes, "--json", "install")
+    assert result.code == 1 and (problem["code"], problem["key_path"]) == ("PKG-LOCK-INVALID", "package[0].version")
+    # Outside the workspace the version is an ask like any other: the app's tag meets it, so common is one source.
+    outside = ws.project
+    (outside / "agentica.toml").write_text(
+        'name = "app"\n\n[dependencies]\nsqlite = %s\ncommon = %s\n' % (
+            inline_table(dependency(url, tag="sqlite-1.0.0", subdir="sqlite")),
+            inline_table(dependency(url, tag="common-1.0.0", subdir="common"))), encoding="utf-8")
+    (outside / "main.agc").write_text('import Db from "pkg/sqlite/db"\n\ndef main() -> Void\n  puts(Db.open())\nend\n',
+                                      encoding="utf-8")
+    result, problem = at(outside, ws, remotes, "--json", "update")
+    assert (result.code, problem) == (0, None), result.stderr
+    lock = (outside / "agentica.lock").read_text(encoding="utf-8")
+    assert lock.count('name = "common"') == 1 and 'tag = "common-1.0.0"' in lock and "workspace" not in lock
+    ran, _ = at(outside, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "sqlite+common v1\n"), ran.stderr
+
+
+def test_askers_of_one_member_with_different_pins_meet_in_its_folder(ws, remotes, tmp_path):
+    # In the workspace a member is one folder, whatever pin each manifest writes: the root by `version`, the member
+    # sqlite by another `version`, and a fetched package by a third (issue 1989).
+    repo = tmp_path / "repo"
+    url = remotes.url(REPOSITORY)
+    library = {"agentica.toml": 'name = "lib"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+                   dependency(url, version="~> 1.0", subdir="common")),
+               "x.agc": 'import Util from "pkg/common/util"\n\ndef go() -> String\n  return "lib+" + Util.shout()\nend\n'}
+    remotes.publish("other/lib", library, tag="v1")
+    files = files_of(remotes)
+    files["sqlite/agentica.toml"] = 'name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, version=">= 1.0", subdir="common"))
+    files["agentica.toml"] += '\n[dependencies]\nsqlite = %s\ncommon = %s\nlib = %s\n' % (
+        inline_table(dependency(url, tag="sqlite-1", subdir="sqlite")),
+        inline_table(dependency(url, version="~> 2.0", subdir="common")),
+        inline_table(dependency(remotes.url("other/lib"), tag="v1")))
+    files["main.agc"] = ('import Lib from "pkg/lib/x"\nimport Db from "pkg/sqlite/db"\n\n'
+                         'def main() -> Void\n  puts(Lib.go())\n  puts(Db.open())\nend\n')
+    lay_out(repo, files)
+    for words in (["update"], ["install"], ["check", "main.agc"]):
+        result, problem = at(repo, ws, remotes, "--json", *words)
+        assert (result.code, problem) == (0, None), (words, result.stderr)
+    lock = (repo / "agentica.lock").read_text(encoding="utf-8")
+    assert lock.count('name = "common"') == 1 and lock.count("workspace = true") == 2
+    ran, _ = at(repo, ws, remotes, "main.agc")
+    assert (ran.code, ran.stdout) == (0, "lib+common v1\nsqlite+common v1\n"), ran.stderr
+    # Any pin, but not another folder: a package that names common at the folder of sqlite is a conflict, and the
+    # project's own manifest is still compared with the lock.
+    member_manifest = repo / "sqlite" / "agentica.toml"
+    kept = member_manifest.read_text(encoding="utf-8")
+    member_manifest.write_text('name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, tag="x-9", subdir="sqlite")), encoding="utf-8")
+    result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
+    assert result.code == 1, result.stderr
+    assert_at_key(problem, "PKG-SOURCE-CONFLICT", member_manifest, "dependencies.common")
+    # Another pin for the same folder is accepted by check; update writes the pin of the first asker as a record.
+    member_manifest.write_text('name = "sqlite"\n\n[dependencies]\ncommon = %s\n' % inline_table(
+        dependency(url, tag="common-9.9.9", subdir="common")), encoding="utf-8")
+    result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
+    assert (result.code, problem) == (0, None), result.stderr
+    result, problem = at(repo, ws, remotes, "--json", "update")
+    assert (result.code, problem) == (0, None), result.stderr
+    lock = (repo / "agentica.lock").read_text(encoding="utf-8")
+    assert 'version = "~> 2.0"' in lock and "common-9.9.9" not in lock, lock
+    member_manifest.write_text(kept, encoding="utf-8")
+    root_manifest = repo / "agentica.toml"
+    root_manifest.write_text(root_manifest.read_text(encoding="utf-8").replace("~> 2.0", "~> 3.0"), encoding="utf-8")
+    result, problem = at(repo, ws, remotes, "--json", "check", "main.agc")
+    assert result.code == 1, result.stderr
+    assert_at_key(problem, "PKG-LOCK-STALE", root_manifest, "dependencies.common")

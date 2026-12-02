@@ -85,9 +85,10 @@ import Sqlite from "pkg/sqlite/db"
   `agentica.toml`). A project that is the root or a member reads a dependency
   whose `git` is the `repository` and whose `subdir` is a member from that
   member's folder: no fetch, no copy to `deps/`, no hash, so an edit is seen at
-  once. Its manifest entry stays normal; its lock entry has `workspace = true`
-  and no `commit` or `hash`. Elsewhere the table is ignored. A lock that
-  disagrees with the workspace is `PKG-LOCK-STALE`.
+  once. Its manifest entry stays normal, and its `tag`, `ref` or `version` is
+  not checked; its lock entry has `workspace = true` and no `commit` or `hash`.
+  Elsewhere the table is ignored. A lock that disagrees with the workspace is
+  `PKG-LOCK-STALE`.
 - Only the root `agentica.toml` may write `path = "../sqlite"` (a folder with
   an `agentica.toml`, relative to the manifest or absolute; no git keys with it)
   and `override = true` (this source wins for the name over every package that
