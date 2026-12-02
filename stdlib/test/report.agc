@@ -79,6 +79,15 @@ struct FileResult
   output: String
 end
 
+## How the text report looks: the `--ai` text when `ai`; `format` is "documentation" (a line for each scenario),
+## "progress" (a character for each, then the failures) or "failures" (only the failures); `timing` adds the time of
+## the run, of each file and of the slowest scenarios (`agentica test --timing`) before the totals.
+struct Shape
+  ai: Bool
+  format: String
+  timing: Bool
+end
+
 ## Builds a `Failure` at `span` with no expected or actual value.
 def error_at(code: String, message: String, span: Span) -> Failure
   Failure(
@@ -174,12 +183,31 @@ def json_and(files: List[FileResult], seed: Int, wall_ms: Int, more: Map[String,
 end
 
 ## Builds the plain text report, or the `--ai` text when `ai` is true. It has no final newline.
-def text(files: List[FileResult], ai: Bool, seed: Int) -> String = report_text(files, ai, seed, false, 0)
+def text(files: List[FileResult], ai: Bool, seed: Int) -> String
+  shaped_text(files, Shape(ai: ai, format: "documentation", timing: false), seed, 0)
+end
 
-## Like `text`, with the time of the run (`wall_ms`, as in `json`), of each file and of the slowest scenarios
-## (`agentica test --timing`) before the totals.
-def timed_text(files: List[FileResult], ai: Bool, seed: Int, wall_ms: Int) -> String
-  report_text(files, ai, seed, true, wall_ms)
+## Builds the text report in `shape`; `wall_ms` is the time of the run, as in `json`. It has no final newline.
+def shaped_text(files: List[FileResult], shape: Shape, seed: Int, wall_ms: Int) -> String
+  sums = totals(files)
+  chunks = files.map do |file| file_text(file, shape) end
+  if shape.format == "progress"
+    chunks = [progress_line(files)].concat(chunks)
+  end
+
+  if shape.timing
+    chunks = chunks.push(timing_text(files, wall_ms))
+  end
+  last = (
+    "#{sums.passed} passed, #{sums.failed} failed, #{sums.skipped} skipped, #{sums.not_executed} not executed, " +
+    "#{sums.file_errors} file errors"
+  )
+
+  if sums.exit_code != 0
+    last = "#{last}, seed #{seed}"
+  end
+  shown = chunks.filter do |chunk| chunk != "" end
+  shown.push(last).join("\n")
 end
 
 private
@@ -202,22 +230,39 @@ struct Totals
   exit_code: Int
 end
 
-def report_text(files: List[FileResult], ai: Bool, seed: Int, timing: Bool, wall_ms: Int) -> String
-  sums = totals(files)
-  chunks = files.map do |file| file_text(file, ai) end
-  if timing
-    chunks = chunks.push(timing_text(files, wall_ms))
+# A character for each scenario in report order: `.` passed, `F` failed, `S` skipped, `N` not executed, and `E` for a
+# file that failed as a whole.
+def progress_line(files: List[FileResult]) -> String
+  marks = files.map do |file|
+    head = ""
+    if failed?(file.verdict)
+      head = "E"
+    end
+    head + file.scenarios.map { |item| mark(item.verdict) }.join("")
   end
-  last = (
-    "#{sums.passed} passed, #{sums.failed} failed, #{sums.skipped} skipped, #{sums.not_executed} not executed, " +
-    "#{sums.file_errors} file errors"
-  )
 
-  if sums.exit_code != 0
-    last = "#{last}, seed #{seed}"
+  marks.join("")
+end
+
+def mark(verdict: Verdict) -> String
+  case verdict
+    Verdict.Pass -> "."
+    Verdict.Fail(_) -> "F"
+    Verdict.Skipped(_) -> "S"
+    Verdict.NotExecuted -> "N"
   end
-  shown = chunks.filter do |chunk| chunk != "" end
-  shown.push(last).join("\n")
+end
+
+# Whether a scenario shows in `format`: every one in "documentation", the failed and not executed ones otherwise.
+def shown?(item: ScenarioResult, format: String) -> Bool
+  return true if format == "documentation"
+
+  case item.verdict
+    Verdict.Pass -> false
+    Verdict.Skipped(_) -> false
+    Verdict.Fail(_) -> true
+    Verdict.NotExecuted -> true
+  end
 end
 
 # The time of a file: the durations of its scenarios, which run one after another.
@@ -426,7 +471,8 @@ def put_detail(fields: Map[String, JSON.Value], key: String, detail: Detail) -> 
   end
 end
 
-def file_text(file: FileResult, ai: Bool) -> String
+def file_text(file: FileResult, shape: Shape) -> String
+  ai = shape.ai
   head: List[String] = []
   case file.verdict
     Verdict.Fail(problem) ->
@@ -436,7 +482,8 @@ def file_text(file: FileResult, ai: Bool) -> String
     Verdict.NotExecuted -> head = []
   end
   label = file_label(file)
-  lines = file.scenarios.map do |item| scenario_text(label, item, ai) end
+  kept = file.scenarios.filter do |item| shown?(item, shape.format) end
+  lines = kept.map do |item| scenario_text(label, item, ai) end
   head.concat(lines).join("\n")
 end
 

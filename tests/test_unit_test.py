@@ -90,6 +90,37 @@ class UnitTest(TestCase):
         self.assertIn('actual "a\\"b" | output "first line\\n\\u001Eagentica-bdd ', ai)
         self.assertRegex(ai, r"\[RUNTIME-DIVISION-BY-ZERO\] division by zero \| stack divide at [^;]*:2:13; block at ")
 
+    def test_format_progress_and_failures_leave_out_the_passes_and_keep_the_order_and_totals(self):
+        files = [fixture("outcomes_test.agc"), fixture("mixed/fine_test.agc")]
+        seeded = ("--seed", "7")
+        documentation = self.agentica_test(*files, flags=seeded)
+        self.assertEqual(documentation.code, 1)
+        named = self.agentica_test("--format", "documentation", *files, flags=seeded)
+        self.assertEqual(named.stdout, documentation.stdout)
+        # split("\n"), not splitlines(): the output of a test may hold a record separator (\x1e), which splitlines splits.
+        lines = documentation.stdout.rstrip("\n").split("\n")
+        totals = lines[-1]
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        self.assertEqual(len(failed), 5)
+        self.assertTrue(any(line.startswith("PASS ") for line in lines))
+        # The failures in full: the FAIL lines with what follows them, as the default report shows them.
+        details = "\n".join(line for line in lines[:-1] if not line.startswith("PASS "))
+        for jobs in ("1", "4"):
+            failures = self.agentica_test("--format", "failures", "--jobs", jobs, *files, flags=seeded)
+            self.assertEqual((failures.code, failures.stdout), (1, "%s\n%s\n" % (details, totals)), jobs)
+            progress = self.agentica_test("--format", "progress", "--jobs", jobs, *files, flags=seeded)
+            # The report's order: mixed/fine_test.agc, then the eight tests of outcomes_test.agc.
+            self.assertEqual((progress.code, progress.stdout), (1, "..FFF.FF.\n%s\n%s\n" % (details, totals)), jobs)
+            self.assertNotIn("quiet when passing", progress.stdout + failures.stdout)
+        passing = self.agentica_test("--format", "progress", fixture("mixed/fine_test.agc"), flags=seeded)
+        self.assertEqual((passing.code, passing.stdout.split("\n")[0]), (0, "."))
+        # --json is the machine report: --format changes nothing in it.
+        _status, report = self.json_test("--format", "progress", *files)
+        self.assertEqual(statuses(report), statuses(self.json_test(*files)[1]))
+        for words in (["--format", "dots"], ["--format"], ["--format", "progress", "--format", "failures"]):
+            usage = self.agentica_test(*words, *files, flags=seeded)
+            self.assertEqual(usage.code, 2, words)
+
     def test_an_assertion_message_writes_a_re_exported_builtin_type_as_a_program_does(self):
         # HTTP.Header and Logger.Level are the builtin types HttpWire.Header and LogRegistry.Level, which std/http and
         # std/logger re-export: the expected and actual values of Test.eq show the names the program wrote.

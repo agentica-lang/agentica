@@ -84,7 +84,8 @@ USAGE = [
   "       agentica [--ai|--json] native source NAME",
   [
     "       agentica [--ai|--json] [--seed N] [--no-cache] test [PATH...] [--steps FILE] [--only TEXT] [--tags EXPR] ",
-    "[--jobs N] [--max-steps N|unlimited] [--test-timeout-ms N] [--timing] [--coverage] [--isolate]",
+    "[--jobs N] [--max-steps N|unlimited] [--test-timeout-ms N] [--format NAME] [--timing] [--coverage] ",
+    "[--isolate]",
   ].join(""),
   "       agentica run [OPTIONS] -- <file.agcb> [args...]",
 ]
@@ -113,7 +114,7 @@ SUMMARY = [
   "                                          --json prints one document",
   "  agentica test [PATH...] [--steps FILE] [--only TEXT] [--tags EXPR]",
   "                                          [--jobs N] [--max-steps N|unlimited] [--test-timeout-ms N]",
-  "                                          [--timing] [--coverage] [--isolate]",
+  "                                          [--format NAME] [--timing] [--coverage] [--isolate]",
   "                                          run *_test.agc and .feature files (default PATH: test/ and specs/);",
   "                                          --steps FILE is the step program of the .feature files (default:",
   "                                          the nearest steps.agc in or above the folder of each PATH, up to",
@@ -128,6 +129,9 @@ SUMMARY = [
   "                                          --test-timeout-ms N gives each test N ms before",
   "                                          RUNTIME-TEST-TIMEOUT and each scenario N ms before",
   "                                          RUNTIME-BDD-TIMEOUT (default 30000);",
+  "                                          --format progress prints a character for each test (. F S), then",
+  "                                          the failures; --format failures prints only the failures; the",
+  "                                          default documentation prints a line for each; --json ignores it;",
   "                                          --timing adds the time of the run, of each file and of the 5",
   "                                          slowest scenarios;",
   "                                          --coverage writes the line coverage to coverage/lcov.info (LCOV);",

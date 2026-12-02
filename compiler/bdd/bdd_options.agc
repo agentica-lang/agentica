@@ -5,7 +5,7 @@
 ## run` for the runner and the tests), `--version V` (the Agentica version the programs it compiles are written for),
 ## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json` and
 ## `--seed N`. ARGUMENTS are the words the user wrote after `test`: paths, `--steps FILE`, `--only TEXT`,
-## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--test-timeout-ms N`,
+## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--test-timeout-ms N`, `--format NAME`,
 ## `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and `--sandbox`
 ## (cli.agc adds the ones in front of `test`).
 
@@ -32,6 +32,8 @@ struct Options
   timing: Bool
   coverage: Bool
   isolate: Bool
+  # The text report: "documentation" (a line for each test), "progress" (a character for each) or "failures".
+  format: String
 end
 
 ## What the arguments are: options to run with; a usage error of the user (RUNTIME-BDD-USAGE, with the options read so
@@ -63,6 +65,7 @@ def parse(arguments: List[String]) -> Parsed
     timing: false,
     coverage: false,
     isolate: false,
+    format: "documentation",
   )
 
   at = 0
@@ -86,6 +89,9 @@ def parse(arguments: List[String]) -> Parsed
 end
 
 private
+
+# The names of --format.
+FORMATS = ["documentation", "progress", "failures"]
 
 # The most test files that run at once: the `limit` of `Task.map` takes 1 to 1024.
 MAX_JOBS = 1024
@@ -150,10 +156,11 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
   jobs_seen = false
   steps_seen = false
   timeout_seen = false
+  format_seen = false
   at = 0
   while at < words.size
     word = words[at]
-    if ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--test-timeout-ms"].include?(word)
+    if ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--test-timeout-ms", "--format"].include?(word)
       return Parsed.Usage("option needs a value", shown) if at + 1 >= words.size
 
       value = words[at + 1]
@@ -187,6 +194,12 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
 
         steps_seen = true
         shown = shown.with(max_steps: limit)
+      elsif word == "--format"
+        return Parsed.Usage("one --format NAME", shown) if format_seen
+        return Parsed.Usage("--format needs progress, failures or documentation", shown) if !FORMATS.include?(value)
+
+        format_seen = true
+        shown = shown.with(format: value)
       elsif word == "--test-timeout-ms"
         return Parsed.Usage("one --test-timeout-ms N", shown) if timeout_seen
 
