@@ -801,8 +801,9 @@ static void work_read_text(op *o) {
   int fd = open_for(o, true, false);
   if (fd < 0 || on_loop(o, fd)) return;
   agc_fs_blocking(fd);
-  agc_fs_info info;
-  if (o->count == 1 && agc_fs_fstat(fd, &info) == 0 && AGC_FS_ISREG(info.mode)) {
+  /* A size of 0 is not trusted: a /proc file or a device that is not polled (/dev/zero) reads to its end or the
+     limit. */
+  if (o->count == 1) {
     o->fd = fd;
     step_read_text(o);
     o->fd = -1;
@@ -1745,8 +1746,9 @@ agc_value agc_system_error(agc_vm *vm, agc_error_family family, const char *what
 }
 
 static agc_value too_big(agc_vm *vm, const op *o) {
-  return error_of(vm, AGC_KIND_IO_TOO_LARGE, o->kind == OP_BINREAD ? "filesystem: file exceeds 16777216 bytes"
-                                                                   : "filesystem: file exceeds 1048576 bytes");
+  char message[64];
+  snprintf(message, sizeof message, "filesystem: file exceeds %zu bytes", whole_limit(o));
+  return error_of(vm, AGC_KIND_IO_TOO_LARGE, message);
 }
 
 static agc_value common_error(agc_vm *vm, const op *o) {
@@ -2910,7 +2912,6 @@ const agc_builtin agc_file_builtins[] = {
   {"File.close", 2, builtin_close, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"File.each_line", 4, builtin_each_line, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"File.read_text", 2, builtin_read_text, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
-  {"File.binread", 2, builtin_binread, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.write_text", 3, builtin_write_text, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.replace", 3, builtin_replace, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.append_text", 3, builtin_append_text, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
@@ -2936,6 +2937,7 @@ const agc_builtin agc_file_builtins[] = {
   {"File.symlink", 3, builtin_symlink, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.readlink", 2, builtin_readlink, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.copy", 3, builtin_copy, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
+  {"File.binread", 2, builtin_binread, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
 };
 
 const size_t agc_file_builtin_count = sizeof agc_file_builtins / sizeof agc_file_builtins[0];

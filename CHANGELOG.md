@@ -11,9 +11,6 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
-
-### Added
-
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
 
 ## [0.41.0-beta.1] - 2026-12-02

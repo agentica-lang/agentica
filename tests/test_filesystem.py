@@ -790,6 +790,19 @@ def test_binread_gives_a_whole_file_as_bytes_up_to_16_mib(new_dir, run_program):
         "io.too_large", "io.is_directory", "io.not_found"]
 
 
+@host_only(WINDOWS, "/dev/stdin and /dev/zero, which Windows does not have")
+def test_binread_of_a_pipe_or_an_unpolled_device_reads_to_the_end_or_the_limit(new_dir):
+    root = new_dir()
+    source = root / "program.agc"
+    source.write_text(BINREAD_PROGRAM, encoding="utf-8")
+    bytecode = compile_agc(source, root / "program.agcb")
+    limit = 1 << 24
+    for data, expected in ((b"\x00\xff" * 1000, "2000 %s" % hashlib.sha256(b"\x00\xff" * 1000).hexdigest()),
+                           (b"x" * (limit + 1), "io.too_large")):
+        result = run([*vm_command(), "--", bytecode, "/dev/stdin", "/dev/zero"], stdin=data, env=vm_environment())
+        assert (result.code, output_lines(result.stdout)) == (0, [expected, "io.too_large"]), result.stderr
+
+
 def test_bounded_stream_reads_and_line_decoding_preserve_eof_semantics(new_dir, run_program):
     path = new_dir() / "lines.txt"
     path.write_bytes(b"one\r\ntwo\nlast")
