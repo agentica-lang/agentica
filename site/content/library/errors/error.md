@@ -71,7 +71,7 @@ The errors of the builtins have these kinds. A kind is never renamed, so a progr
 | `task`, `channel` | `task.crashed`, `task.cancelled`, `task.timeout`, `channel.closed`, `channel.timeout`, `channel.gone` |
 | `json`, `number`, `text` | `json.parse`, `json.decode`, `number.parse`, `number.range`, `text.encoding` |
 | `zlib`, `crypto` | `zlib.data`, `zlib.too_large`, `crypto.auth`, `crypto.key`, `crypto.failed` |
-| `system`, `native`, `test` | `system.env`, `system.signal`, `native.failed`, `native.timeout`, `test.failed` |
+| `system`, `native`, `test` | `system.env`, `system.signal`, `native.failed`, `native.timeout`, `test.failed`, `test.skipped` |
 | `term` | `term.encode`, `term.decode` |
 | `denied` | `denied.env`, `denied.fs`, `denied.net`, `denied.run`: a call that a flag refuses, one kind per flag (see below) |
 

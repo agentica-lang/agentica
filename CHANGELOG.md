@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `agentica test --format progress|failures|documentation`: one character for each test, or only the failures, instead of a line for each (#2100).
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
+- `Test.skip(reason)`: a `*_test.agc` test ends as skipped, shown as `SKIP` and counted under `skipped` (#2060).
 
 ### Changed
 

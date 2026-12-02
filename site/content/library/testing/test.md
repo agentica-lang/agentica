@@ -175,3 +175,22 @@ end
 ok()
 two is below one
 ```
+
+## Test.skip
+
+```signature
+Test.skip(reason: String) -> Result[Void]
+```
+
+Ends the test as skipped, with the reason in the report, when it needs something the machine lacks. It returns an error (`skipped: REASON`, kind `test.skipped`), so `return` it or `try` it to stop the test there. `agentica test` prints `SKIP FILE / NAME` with the reason under it and counts the test under `skipped`, not `passed`; a skipped test does not fail the run.
+
+```agentica {mode="check"}
+def test_reads_proc() -> Result[Void]
+  return Test.skip("needs /proc, which only Linux has") if System.os() != "linux"
+
+  Test.eq(1 + 1, 2)
+end
+```
+
+- A skip never hides a failure: an assertion that fails before or after it, another error the test returns, a crash, or tasks the test left running still fail the test.
+- Outside a test it only returns its error. In a BDD step, use [`BDD.skip`](/library/testing/bdd/).
