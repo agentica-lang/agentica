@@ -122,6 +122,12 @@ agentica doc std/queue    # a file path works too; --json prints one JSON object
 
 It prints the exported declarations in source order, each with its signature and its `##` doc, and a struct's fields or an enum's variants. It only reads the file, so the module's imports need not exist. Private declarations (after `private`) are left out.
 
+```sh
+agentica doc . -o doc     # a Markdown page for each module of the folder, and doc/index.md
+```
+
+With a folder, `doc` writes a Markdown page for each module under it to the folder after `-o` (`doc/` without it), at the module's path with `.md` for `.agc`, and an `index.md`: the folder's `README.md` when there is one, then each module with the first paragraph of its doc. A page has the module doc, then each export under a heading with its name, its signature, its doc, its fields or variants, a "See:" line and a link to its source line. The "See:" line links the names that the signature writes: an export of the module, of a module of the folder that it imports, or of a `std/` module, to its page on this site. Test files (`*_test.agc`), the folders `test/`, `tests/`, `specs/` and `fixtures/`, the output folder, and what `check` of a folder skips (hidden folders, `_build/`, the `deps/` of a project) are left out. The pages are plain Markdown, readable on GitHub, or the content of a static site generator. A module that does not lex or parse is the answer (exit 1), and nothing is written.
+
 To learn one module, `agentica help std/queue` lists its exports with the first sentence of each doc (at most about 100 characters), and `agentica help std/queue.pop` prints the signature and the whole doc of one export (a struct's fields or an enum's variants too). `--json` prints one JSON object, with the whole first paragraph as `summary`. A module or name that does not exist is `QUERY-NOT-FOUND` (exit 2); for a name it offers the closest export.
 
 ## Query the code

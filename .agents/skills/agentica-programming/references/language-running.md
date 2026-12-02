@@ -31,7 +31,8 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   stderr line, after the program's own stderr). Put them before the file.
 - `agentica help NAME` prints a builtin's signature, or a builtin type's
   fields or variants (`File.Info`) (unknown name: exit 2);
-  `agentica doc PATH` the exported API of a file or `std/` module;
+  `agentica doc PATH` the exported API of a file or `std/` module
+  (`agentica doc DIR -o OUT`: a Markdown page per module and an index);
   `agentica help std/MODULE[.NAME]` the exports of a module or one export with
   its doc.
 - `--deny-run`, `--deny-net`, `--deny-fs`, `--deny-env` and `--deny-native` make
