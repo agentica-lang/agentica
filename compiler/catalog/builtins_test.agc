@@ -59,6 +59,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Test.skip",
+    parameters: [Model.Named(name: "reason", type: Types.Type.String)],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "Test.skip",
+    effects: [],
+    description: "End the test as skipped with a reason: return it or try it; agentica test counts it under skipped.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Test.test",
     parameters: [
       Model.Named(name: "name", type: Types.Type.String),

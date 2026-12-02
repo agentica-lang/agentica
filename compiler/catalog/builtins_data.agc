@@ -523,6 +523,7 @@ ERROR_KINDS: List[String] = [
   "term.encode",
   "term.decode",
   "io.unsupported",
+  "test.skipped",
   "archive.format",
   "archive.not_found",
   "archive.timeout",

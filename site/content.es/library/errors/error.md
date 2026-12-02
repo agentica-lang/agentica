@@ -2,7 +2,7 @@
 title: Error
 weight: 2
 description: El registro que guarda un Result fallido.
-source_hash: "e47251983b60"
+source_hash: "4b1cd88b74e0"
 ---
 
 Un `Result` fallido guarda un `Error`, un registro integrado. `error("text")` crea uno, `error("text", kind: "db.constraint", code: 19)` fija más de sus campos, y el patrón `error(e)` lo vincula.
@@ -72,7 +72,7 @@ Los errores de los integrados tienen estas clases. Una clase nunca se renombra, 
 | `task`, `channel` | `task.crashed`, `task.cancelled`, `task.timeout`, `channel.closed`, `channel.timeout`, `channel.gone` |
 | `json`, `number`, `text` | `json.parse`, `json.decode`, `number.parse`, `number.range`, `text.encoding` |
 | `zlib`, `crypto` | `zlib.data`, `zlib.too_large`, `crypto.auth`, `crypto.key`, `crypto.failed` |
-| `system`, `native`, `test` | `system.env`, `system.signal`, `native.failed`, `native.timeout`, `test.failed` |
+| `system`, `native`, `test` | `system.env`, `system.signal`, `native.failed`, `native.timeout`, `test.failed`, `test.skipped` |
 | `term` | `term.encode`, `term.decode` |
 | `denied` | `denied.env`, `denied.fs`, `denied.net`, `denied.run`: una llamada que un flag rechaza, una clase por flag (ver abajo) |
 

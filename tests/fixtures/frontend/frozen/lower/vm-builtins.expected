@@ -467,6 +467,7 @@ Test.eq
 Test.error?
 Test.ok?
 Test.run
+Test.skip
 Test.test
 Time.Date.add_days
 Time.Date.cwday

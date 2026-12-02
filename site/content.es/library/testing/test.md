@@ -176,3 +176,22 @@ end
 ok()
 two is below one
 ```
+
+## Test.skip {#testskip}
+
+```signature
+Test.skip(reason: String) -> Result[Void]
+```
+
+Termina la prueba como omitida, con el motivo en el informe, cuando necesita algo que la máquina no tiene. Devuelve un error (`skipped: REASON`, de clase `test.skipped`), así que hay que devolverlo con `return` o usar `try` para que la prueba se detenga ahí. `agentica test` imprime `SKIP FILE / NAME` con el motivo debajo y cuenta la prueba en `skipped`, no en `passed`; una prueba omitida no hace fallar la ejecución.
+
+```agentica {mode="check"}
+def test_reads_proc() -> Result[Void]
+  return Test.skip("needs /proc, which only Linux has") if System.os() != "linux"
+
+  Test.eq(1 + 1, 2)
+end
+```
+
+- Una omisión nunca oculta un fallo: una aserción que falla antes o después de ella, otro error que la prueba devuelve, un fallo grave o tareas que la prueba dejó en marcha siguen haciendo fallar la prueba.
+- Fuera de una prueba solo devuelve su error. En un paso BDD, usa [`BDD.skip`](/library/testing/bdd/).

@@ -90,6 +90,28 @@ class UnitTest(TestCase):
         self.assertIn('actual "a\\"b" | output "first line\\n\\u001Eagentica-bdd ', ai)
         self.assertRegex(ai, r"\[RUNTIME-DIVISION-BY-ZERO\] division by zero \| stack divide at [^;]*:2:13; block at ")
 
+    def test_test_skip_ends_a_test_as_skipped_with_its_reason_counted_apart_from_passed(self):
+        skips = fixture("skips_test.agc")
+        status, report = self.json_test(skips)
+        self.assertEqual(status, 1)
+        results = report_cases(report)
+        self.assertEqual(statuses(report), ["passed", "skipped", "skipped", "failed", "skipped", "failed", "failed",
+                                            "failed", "failed", "failed"])
+        self.assertEqual([results[index]["reason"] for index in (1, 2, 4)],
+                         ["no NeuronCore\non this machine", "", "checked"])
+        # A skip never hides a failure: one before it, one after a skip whose result was dropped, or tasks left running.
+        # Only the very error the skip returned ends the test as skipped, not another one of its kind.
+        self.assertEqual([field(results[index], "code") for index in (3, 5, 6, 7, 8, 9)], [
+            "RUNTIME-TEST-ASSERTION", "RUNTIME-TEST-ASSERTION", "RUNTIME-TEST-ERROR", "RUNTIME-TEST-ASSERTION",
+            "RUNTIME-TEST-PENDING-TASKS", "RUNTIME-TEST-ERROR"])
+        self.assertEqual((report["passed"], report["failed"], report["skipped"]), (1, 6, 3))
+        plain = self.agentica_test("--only", "skips", skips)
+        self.assertEqual(plain.code, 0, plain.stdout)
+        # The file as the report names it, which Windows writes its own way.
+        self.assertRegex(plain.stdout, r"(?m)^SKIP \S*skips_test\.agc / skips on this machine\r?\n  no NeuronCore on this machine\r?$")
+        self.assertIn("0 passed, 0 failed, 3 skipped, 0 not executed, 0 file errors", plain.stdout)
+        self.assertNotIn("not shown for a skip", plain.stdout)
+
     def test_an_assertion_message_writes_a_re_exported_builtin_type_as_a_program_does(self):
         # HTTP.Header and Logger.Level are the builtin types HttpWire.Header and LogRegistry.Level, which std/http and
         # std/logger re-export: the expected and actual values of Test.eq show the names the program wrote.

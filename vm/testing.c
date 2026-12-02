@@ -1,6 +1,7 @@
 /*
- * The builtin Test module: Test.test, Test.eq, Test.ok?, Test.error? and
- * Test.assert (a failed assertion records a note on the test's task), and
+ * The builtin Test module: Test.test, Test.eq, Test.ok?, Test.error?,
+ * Test.assert and Test.skip (a failed assertion or a skip records a note on
+ * the test's task; a failure replaces a skip, never the other way), and
  * Test.run, which runs each test as its own task for agentica test and reports
  * over the parent channel. Service layer.
  */
@@ -27,16 +28,23 @@ static agc_string *lit(const char *text) {
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
 
-static agc_value failed(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected, agc_string *actual) {
+/* The note of the running test: the first failure, or a skip until a failure comes. */
+static agc_test_note *note_test(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected,
+                                agc_string *actual, bool skip) {
   agc_task *test = vm->task->test;
-  if (test && test->state != AGC_TASK_DONE && !test->note) {
-    agc_test_note *n = agc_alloc(sizeof(agc_test_note));
-    n->message = message;
-    n->expected = expected;
-    n->actual = actual;
-    n->span = span;
-    test->note = n;
-  }
+  if (!test || test->state == AGC_TASK_DONE || (test->note && (skip || !test->note->skip))) return NULL;
+  agc_test_note *n = agc_alloc(sizeof(agc_test_note));
+  n->message = message;
+  n->expected = expected;
+  n->actual = actual;
+  n->span = span;
+  n->skip = skip;
+  test->note = n;
+  return n;
+}
+
+static agc_value failed(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected, agc_string *actual) {
+  (void)note_test(vm, span, message, expected, actual, false);
   agc_string *text = expected ? agc_concat(lit("expected "), expected) : message;
   if (actual) text = agc_concat(agc_concat(text, lit("; actual ")), actual);
   return agc_error_string(vm, AGC_KIND_TEST_FAILED, text);
@@ -64,6 +72,15 @@ static agc_value builtin_ok(agc_vm *vm, agc_value *args, uint32_t span) {
 static agc_value builtin_error(agc_vm *vm, agc_value *args, uint32_t span) {
   if (!agc_as_result(vm, args[0])->ok) return ok_void();
   return failed(vm, span, lit("expected an error"), NULL, agc_test_text(vm, args[0]));
+}
+
+static agc_value builtin_skip(agc_vm *vm, agc_value *args, uint32_t span) {
+  agc_string *reason = agc_as_string(vm, args[0]);
+  agc_value error = agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason));
+  agc_test_note *n = note_test(vm, span, reason, NULL, NULL, true);
+  agc_value payload = agc_as_result(vm, error)->value;
+  if (n && agc_is_error(vm, payload)) n->skipped_by = agc_as_struct(vm, payload);
+  return error;
 }
 
 static agc_value builtin_assert(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -164,6 +181,13 @@ static agc_string *fail_line(agc_vm *vm, const char *code, agc_string *message, 
   return agc_json_line(vm, m, count);
 }
 
+static agc_string *skip_line(agc_vm *vm, agc_string *reason) {
+  agc_json_member *m = members(2);
+  m[0] = agc_json_pair("event", json_text(lit("skip")));
+  m[1] = agc_json_pair("reason", json_text(reason));
+  return agc_json_line(vm, m, 2);
+}
+
 static uint64_t test_seed(uint64_t seed, const agc_string *name) {
   uint64_t h = 0xcbf29ce484222325ULL;
   for (size_t k = 0; k < name->bytes; k++) {
@@ -201,15 +225,20 @@ static void observe_test(agc_vm *vm, const agc_task *test) {
   }
 }
 
+/* Whether a test's error result is the very error its Test.skip returned: any other error still fails it. */
+static bool skipped_by(agc_vm *vm, const agc_test_note *n, agc_value error) {
+  return n->skip && agc_is_error(vm, error) && (const void *)agc_as_struct(vm, error) == n->skipped_by;
+}
+
 static agc_string *report(agc_vm *vm, agc_task *t, const agc_test_case *c) {
   cancel_leftovers(vm, vm->task, t);
   agc_task *crashed = unobserved_of(vm, t);
   agc_string *record;
   if (t->crashed) {
     record = fail_line(vm, t->crash_code, t->crash_message, t->crash_span, NULL, t->crash_stack);
-  } else if (t->note) {
+  } else if (t->note && !t->note->skip) {
     record = fail_line(vm, "RUNTIME-TEST-ASSERTION", t->note->message, t->note->span, t->note, NULL);
-  } else if (!agc_as_result(vm, t->result)->ok) {
+  } else if (!agc_as_result(vm, t->result)->ok && !(t->note && skipped_by(vm, t->note, agc_as_result(vm, t->result)->value))) {
     agc_string *text = agc_error_halt_text(vm, agc_as_result(vm, t->result)->value);
     record = fail_line(vm, "RUNTIME-TEST-ERROR", text, c->span, NULL, NULL);
   } else if (t->left_children) {
@@ -217,6 +246,8 @@ static agc_string *report(agc_vm *vm, agc_task *t, const agc_test_case *c) {
                        c->span, NULL, NULL);
   } else if (crashed) {
     record = fail_line(vm, "RUNTIME-TASK-CRASHED", crashed->crash, c->span, NULL, NULL);
+  } else if (t->note) {
+    record = skip_line(vm, t->note->message);
   } else {
     record = event_line(vm, "pass");
   }
@@ -318,6 +349,7 @@ const agc_builtin agc_test_builtins[] = {
   {"Test.ok?", 1, builtin_ok, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Test.error?", 1, builtin_error, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Test.assert", 2, builtin_assert, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Test.skip", 1, builtin_skip, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 const size_t agc_test_builtin_count = sizeof agc_test_builtins / sizeof agc_test_builtins[0];
