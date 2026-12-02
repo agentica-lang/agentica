@@ -8,22 +8,24 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.0-beta.1] - 2026-12-02
+
 ### Added
 
-- `Optional#to_a`: `[x]` for `some(x)`, `[]` for `none`, as Ruby's `Array(x)`, so `for x in opt.to_a` uses a value only when it is there (#2072).
-- `Bytes.index(byte, from = 0)` finds a byte as Ruby's `byteindex` does, and `Bytes.to_i(start, length)` reads the decimal Int in a byte range with no copy (#2076).
+- `Optional#to_a`: `[x]` for `some(x)`, `[]` for `none` (#2072).
+- `Bytes.index(byte, from = 0)` and `Bytes.to_i(start, length)`, with no copy (#2076).
 
 ### Changed
 
-- **Breaking:** JSON writes a value of a nullary enum (no variant has a payload) as its variant name, `"Fast"`, instead of `{"tag":"Fast","values":[]}`, in `JSON.encode`, `JSON.from`, `JSON.schema` and `T.codec`; `JSON.decode` reads both forms, so stored data keeps reading (#2008).
-- **Breaking:** the checker reports `CHECK-INVALID-DURATION` at a timeout or sleep written as a number (or a constant of one) below what the builtin takes: `Task.await(t, 0)` and a `Task.map` timeout of 0 or less, a negative `Task.sleep` or `Channel` timeout; other values keep the runtime check, and such a call fails `check` even where it never runs (#2075).
-- **Breaking:** the same check covers the `timeout_ms` of `Actor.cast`, `send` and `call` (below 0) and of `Actor.stop` (below 1) (#2085).
-- Compiled code reads `Bytes.length`, `b.size` and `b[i]` itself, with no call, so a loop that reads a buffer byte by byte runs about twice as fast (#2076).
-- The collector lets about twice the live data be allocated between two collections (at most 256 MiB), so a program that keeps a large live set collects less often, for a heap of about three times that data; `--max-heap` still bounds it, and `AGENTICA_GC_HEAP=0` turns it off (#2077).
+- **Breaking:** JSON writes a nullary enum as its variant name (`"Fast"`); `JSON.decode` still reads the old `{"tag": ...}` form (#2008).
+- **Breaking:** a timeout or sleep written as a number (or a constant of one) below what the builtin takes is `CHECK-INVALID-DURATION` (#2075).
+- **Breaking:** the same check covers `Actor.cast`, `send`, `call` and `stop` (#2085).
+- Compiled code reads `Bytes.length`, `b.size` and `b[i]` with no call: a byte loop runs about twice as fast (#2076).
+- The collector allows about twice the live data between collections (at most 256 MiB; `AGENTICA_GC_HEAP=0` turns it off) (#2077).
 
 ### Fixed
 
-- **Breaking:** `std/http`: a `Proxy-Authorization` header that the caller sets goes only to the proxy: with the `CONNECT` of an `https` call (it went to the target before), and it is dropped with no proxy or on an `HTTP.start` connection to `https`, so a target never gets it (#2086).
+- **Breaking:** `std/http` sends a caller's `Proxy-Authorization` only to the proxy, never to the target (#2086).
 
 ## [0.40.0] - 2026-11-30
 
@@ -1898,7 +1900,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.40.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...HEAD
+[0.41.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.40.0...0.41.0-beta.1
 [0.40.0]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0
 [0.40.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.40.0-beta.1...0.40.0-beta.2
 [0.40.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0-beta.1
