@@ -2,7 +2,7 @@
 title: Bytes
 weight: 7
 description: Bytes, una cadena de bytes compacta e inmutable, y los métodos que la leen, la cortan, la unen y la construyen.
-source_hash: "bc41b2814c86"
+source_hash: "a91ced707569"
 ---
 
 `Bytes` guarda datos que no son texto: resúmenes criptográficos, contenido de archivos, formatos de red. Guarda un byte por cada elemento, mientras que una `List[Int]` con los mismos datos ocupa ocho. Un byte se lee como un `Int` de 0 a 255. `Bytes` es inmutable, como todos los valores: un método da un valor nuevo. `Bytes` es un nombre reservado, así que una estructura, un enum o un alias de importación no puede llamarse `Bytes`.
@@ -204,7 +204,7 @@ Bytes.index(bytes: Bytes, byte: Int, from: Int = 0) -> Optional[Int]
 Bytes.to_i(bytes: Bytes, start: Int, length: Int) -> Result[Int]
 ```
 
-`index` da el primer índice de un byte en `from` o después, como `byteindex` de Ruby: un `from` negativo cuenta desde el final, y un `from` que sigue fuera de los bytes, un byte que no se encuentra o un `Int` que no es un byte (fuera de 0 a 255) da `none`. `to_i` lee los `length` bytes desde `start` como `String#to_i` lee un String: un `+` o `-` opcional y luego solo dígitos decimales, sin copia. Cualquier otra cosa es un error de tipo `number.parse`, y un valor fuera del rango de 64 bits uno de tipo `number.range`; un rango fuera de los bytes detiene el programa como `slice`. Con ellos, un analizador de un formato de red encuentra un fin de línea y lee una longitud sin un `String` ni una copia por campo.
+`index` da el primer índice de un byte en `from` o después, como `byteindex` de Ruby: un `from` negativo cuenta desde el final, y un `from` que sigue fuera de los bytes, un byte que no se encuentra o un `Int` que no es un byte (fuera de 0 a 255) da `none`. `to_i` lee los `length` bytes desde `start` como `String#to_i` lee un String: un `+` o `-` opcional y luego solo dígitos decimales, sin copia. Cualquier otra cosa es un error de clase `number.parse`, y un valor fuera del rango de 64 bits uno de clase `number.range`; un rango fuera de los bytes detiene el programa como `slice`. Con ellos, un parser de un formato de red encuentra un fin de línea y lee una longitud sin un `String` ni una copia por campo.
 
 ```agentica
 def main() -> Void
