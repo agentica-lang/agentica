@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-02
+
 ### Added
 
 - `agentica test --format progress|failures|documentation`: one character for each test, or only the failures, instead of a line for each (#2100).
@@ -21,8 +23,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A workspace member can ask for a sibling by `version`: it is read in place like one asked by `tag` or `ref`, instead of `PKG-VERSION-UNSATISFIED`, and manifests that write different pins for one member no longer conflict: in the workspace a member is its folder, whatever version a package asks of it (#1989).
-- A repeat `agentica check` uses its cache when a default names a long string constant of an imported module, instead of checking every module again, so it is faster than the first run (#2071).
+- A workspace member can ask for a sibling by `version`: it is read in place instead of `PKG-VERSION-UNSATISFIED`, and different pins of one member no longer conflict (#1989).
+- A repeat `agentica check` uses its cache when a default names a long string constant of an imported module, so it is faster than the first run (#2071).
 - `File.read_text` of a device that reports size 0 (`/dev/zero`) reads to its end or the limit instead of one byte (#2092).
 
 ## [0.41.0-beta.1] - 2026-12-02
@@ -1917,7 +1919,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.41.0...HEAD
+[0.41.0]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...0.41.0
 [0.41.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.40.0...0.41.0-beta.1
 [0.40.0]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0
 [0.40.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.40.0-beta.1...0.40.0-beta.2
