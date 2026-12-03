@@ -435,13 +435,17 @@ section says how the scheduler and the loop keep them.
   the pool: it does one blocking read when a read is asked for and wakes the
   loop with an async handle. It reads a console with `ReadConsoleW` and hands
   the text on as UTF-8, and anything else with `_read` in binary mode. The
-  handle keeps the loop alive only while a read is out. A cancelled reader
-  leaves the read in flight, and its bytes or EOF go to the next reader (not a
-  child process). At the end of the run the read is cancelled where Windows can
-  (`CancelSynchronousIo`, a pipe); a read that cannot be cancelled ends with the
-  process, or, in an in-process harness, when input comes, and then touches
-  nothing of the closed loop. Other unsupported hosts keep a blocking read on
-  the interpreter thread.
+  handle keeps the loop alive only while a read is out. The kind's `cancel` half
+  stops the read in flight (`agc_stdin_cancel`), so what is typed later goes to
+  the next reader or a child process: a console line read ends with an Enter key
+  put in its input, as libuv stops one, and the thread takes that key off and
+  keeps the part of the line typed before; in raw mode the thread waits for a
+  character or the cancel before `ReadConsoleW`; a pipe's `_read` is cancelled
+  (`CancelSynchronousIo`). At the end of the run the read is cancelled where
+  Windows can (a pipe, a wait for a key); a read that cannot be cancelled ends
+  with the process, or, in an in-process harness, when input comes, and then
+  touches nothing of the closed loop. Other unsupported hosts keep a blocking
+  read on the interpreter thread.
 - **stdout and stderr (`vm/output.c`).** Each stream has one output buffer, a
   `malloc`'d ring of 64 KiB (`AGC_OUTPUT_BUFFER`), and one FIFO of waiting
   writers. `puts`, `print`, `IO.inspect` and `IO.warn` copy their whole text

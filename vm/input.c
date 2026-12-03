@@ -236,7 +236,19 @@ static agc_value reader_done(agc_vm *vm, void *data, agc_value context) {
 
 static void reader_drop(void *data) { (void)data; }
 
-static const agc_io_kind reader_io = {NULL, reader_done, NULL, reader_drop, true, "stdin", NULL, true, NULL};
+/* The task that started the read was cancelled: the reader stops its read (agc_stdin_cancel), and the job ends through
+   `done` when the thread is out of it, so what comes later stays for the next reader, in this process or another. */
+static bool reader_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
+  (void)vm;
+  (void)context;
+  (void)deadline;
+  agc_stdin_cancel(data);
+  return false;
+}
+
+_Static_assert(AGC_STDIN_CANCELLED == READ_CANCELLED, "the reader's cancelled read is read_end's");
+
+static const agc_io_kind reader_io = {NULL, reader_done, NULL, reader_drop, true, "stdin", reader_cancel, true, NULL};
 #endif
 
 #if defined(__linux__) || defined(__APPLE__)

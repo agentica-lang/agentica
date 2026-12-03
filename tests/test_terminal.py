@@ -5,7 +5,8 @@ session), reads the pty's modes with termios, types keys into it, resizes it (th
 checks that the VM gives the first mode back when it ends normally, on a crash and on a stop signal, and that a
 cancelled read of stdin leaves the keys typed after it in the terminal (issue #2013). On Windows a pseudo console is
 the console of a Python child that prints the console modes before and after a VM that turns raw mode on and then
-crashes. One case without a terminal runs everywhere.
+crashes, and of a VM whose child takes the keys typed after a cancelled read (issue #2016). One case without a
+terminal runs everywhere.
 """
 import os
 import signal
@@ -398,3 +399,91 @@ def test_a_console_resize_is_a_winch_value(tmp_path):
     code, shown = run_on_console(command, vm_environment(), WAIT_SECONDS, during=resize_when_ready)
     assert code == 0, shown
     assert "System.Signal.Winch 25x90" in ESCAPES.sub("", shown), shown
+
+
+# A child on the same console that says it is ready in the file its argument names, then takes the keys typed up to
+# Enter straight from the console, as an editor started by the program would, and prints them.
+KEYS_CHILD = ("import msvcrt, pathlib, sys; pathlib.Path(sys.argv[1]).write_text('ready'); "
+              "print(''.join(iter(msvcrt.getwch, '\\r')), flush=True)")
+
+CANCEL_THEN_CHILD = """\
+def read_byte() -> Void
+  _ = IO.read_bytes(1)
+end
+
+def read_line() -> Void
+  _ = IO.gets()
+end
+
+# The bytes read up to the byte LAST, without the carriage return of a line.
+def typed(last: Int) -> List[Int]
+  keys: List[Int] = []
+  key = IO.read_bytes(1).unwrap!.to_a[0]
+  while key != last
+    if key != 13
+      keys = keys + [key]
+    end
+
+    key = IO.read_bytes(1).unwrap!.to_a[0]
+  end
+
+  keys
+end
+
+# A task that waits in a read of stdin is cancelled, then a child takes the next line from the console: the read
+# left behind would take it first. The program then reads the line after it itself.
+def main() -> Void
+  args = System.args()
+  raw = args[3] == "raw"
+  reader = &read_line
+  ends = 10
+  if raw
+    Terminal.raw().unwrap!
+    reader = &read_byte
+    ends = 13
+  end
+
+  round = 0
+  while round < 2
+    waiting = Task.spawn(reader)
+    Task.sleep(150)
+    Task.cancel(waiting)
+    child = Process.spawn(args[1], ["-c", args[2], "#{args[0]}/ready#{round}"]).unwrap!
+    puts("child #{round} #{Process.read_line(child, 10000).unwrap!}")
+    IO.flush()
+    File.write_text("#{args[0]}/asked#{round}", "").unwrap!
+    puts("got #{round} #{typed(ends)}")
+    IO.flush()
+    round = round + 1
+  end
+
+end
+"""
+
+
+def wait_for(path):
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+@host_only(not WINDOWS, CONSOLE_ONLY)
+@pytest.mark.parametrize("mode", ["raw", "line"])
+def test_a_cancelled_read_of_the_console_leaves_the_next_keys_to_a_child(tmp_path, mode):
+    """Issue #2016: on Windows a cancelled IO.read_bytes (raw mode) or IO.gets (line mode) stops its console read, so a
+    child started next gets the keys typed after the cancel, and the program reads the keys after those."""
+    bytecode = compile_text(CANCEL_THEN_CHILD, "cancel_then_child", tmp_path)
+
+    def answer(type_text):
+        for turn in range(2):
+            wait_for(tmp_path / ("ready%d" % turn))
+            type_text("ab\r")
+            wait_for(tmp_path / ("asked%d" % turn))
+            type_text("cd\r")
+
+    command = [*vm_command(), "--", str(bytecode), str(tmp_path), PYTHON, KEYS_CHILD, mode]
+    code, shown = run_on_console(command, vm_environment(), WAIT_SECONDS, during=answer)
+    text = ESCAPES.sub("", shown)
+    assert code == 0, shown
+    for turn in range(2):
+        assert "child %d ab" % turn in text and "got %d [99, 100]" % turn in text, shown

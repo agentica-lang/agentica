@@ -1114,11 +1114,14 @@ int agc_tty_size(int64_t *rows, int64_t *cols);
 /* The reader of Windows stdin (vm/stdio_windows.c): a thread of its own makes one blocking read at a time, so a read
    that waits for input keeps no pool thread. new makes it for FD (no thread yet). read asks for up to ROOM bytes and
    ends JOB, an external job, when they are in (the thread and its wake are made on the I/O thread at the first read).
-   take gives the result in the job's done half: the bytes read, 0 at EOF or -1, and where they are. close, on the I/O
-   thread at the end of the run, leaves a read in flight to the thread, which ends when the read returns. */
+   take gives the result in the job's done half: the bytes read, 0 at EOF, -1, or AGC_STDIN_CANCELLED when cancel (the
+   job's cancel half) stopped the read with nothing read, and where they are. close, on the I/O thread at the end of the
+   run, leaves a read that Windows cannot cancel in flight to the thread, which ends when the read returns. */
+#define AGC_STDIN_CANCELLED (-2)
 agc_stdin_reader *agc_stdin_new(int fd);
 void agc_stdin_read(agc_vm *vm, agc_stdin_reader *r, agc_io_job *job, size_t room);
 int64_t agc_stdin_take(agc_stdin_reader *r, const uint8_t **data);
+void agc_stdin_cancel(agc_stdin_reader *r);
 void agc_stdin_close(agc_stdin_reader *r);
 #endif
 /* All of standard input to its end, for FrontEnd.stdin_bytes (vm/input.c, the one stdin reader). A runtime with no
