@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `agentica repl` parses each declaration of the session once instead of again for every entry, so an entry after a few hundred `def`s takes about a third less time (#1817).
+
 ### Fixed
 
 - A cancelled read of a stdin that the VM cannot open again (a terminal after `su` or `sudo -u`, or no `/proc`) no longer takes the bytes typed after the cancel, so a child process gets them (#2016).

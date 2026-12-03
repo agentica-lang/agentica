@@ -102,6 +102,19 @@ def test_a_redefined_function_is_what_an_earlier_caller_calls(tmp_path):
     assert (found[2]["value"], found[4]["value"]) == ("2", "11")
 
 
+def test_earlier_declarations_keep_their_lines_when_a_type_comes_before_them_and_after_many_redefinitions(tmp_path):
+    # Each declaration is parsed once at its place in the entry's file and again only when it moves (issue #1817): a
+    # struct goes before the functions, and enough redefinitions of a long function number every declaration again.
+    long = "def long() -> Int\n  n = 0\n" + "  n = n + 1\n" * 150 + "  n\nend"
+    entries = ["def boom() -> Int\n  [1][5]\nend", "struct S\n  a: Int\nend", "boom()"]
+    entries += [long] * 12 + ["long() + S(a: 1).a", "boom()"]
+    found = answers(repl(tmp_path, *entries))
+    assert [answer["ok"] for answer in found] == [True, True, False] + [True] * 13 + [False]
+    assert found[15]["value"] == "151"
+    for crash in (found[2], found[16]):
+        assert [(frame["function"], frame["line"]) for frame in crash["diagnostic"]["stack"]] == [("boom", 2)], crash
+
+
 def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     got = repl(tmp_path, "struct P\n  a: Int\nend", "p = P(a: 1)", "n = 2",
                "struct P\n  a: Int\n  b: Int\nend", "p", "P(a: n, b: 3)")
