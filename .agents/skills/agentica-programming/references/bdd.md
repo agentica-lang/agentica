@@ -8,8 +8,9 @@ is `RUNTIME-BDD-USAGE`); without it, a run with features uses the nearest
 `steps.agc` in the folder of each path that holds a feature or above it, up to
 the working directory (two different ones are `RUNTIME-BDD-USAGE`). Empty
 discovery fails. Exit codes: 0 all pass, 1 verification fails, 2 infrastructure
-or usage fails. Programs under test run as local processes on the VM. File and
-output rules shared with unit tests: `testing.md`.
+or usage fails. Programs under test run as local processes on the VM. File,
+output and scope rules shared with unit tests (test your own code, not
+installed packages): `testing.md`.
 
 English syntax: `Feature`, one optional `Background` before scenarios,
 `Scenario`/`Example`, `Scenario Outline` plus `Examples`, and
