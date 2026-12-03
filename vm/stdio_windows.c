@@ -80,11 +80,12 @@ enum { NOT_READING, READING_LINE, READING_KEYS, READING_HANDLE };
 
 /* The stdin reader. The loop side (the async handle, `job`, `buf` and the start) is used on the I/O thread; the thread
    waits for `want`, reads into `buf` with `lock` released (`reading` says how while it is in a read), and wakes the
-   loop unless `closed`. A cancel (agc_stdin_cancel) sets `cancelled` and `stop`, which the loop side clears when the
-   job ends. `buf` grows to the largest read asked for and is kept for the whole run; the done half of a read takes it
-   while the thread waits for the next `want`. The thread and the loop side each hold a reference: the thread may stay
-   in a read after the close, until input or EOF comes. A handle that is not overlapped serializes its I/O, so while
-   the thread is in a read of a socket that is also stdout (inetd), the writes of stdout wait for that read.
+   loop unless `closed`. A cancel (agc_stdin_cancel) sets `cancelled` and `stop` (and `enter_put` when it put an Enter
+   key in), which the loop side clears when the job ends. `buf` grows to the largest read asked for and is kept for the
+   whole run; the done half of a read takes it while the thread waits for the next `want`. The thread and the loop side
+   each hold a reference: the thread may stay in a read after the close, until input or EOF comes. A handle that is not
+   overlapped serializes its I/O, so while the thread is in a read of a socket that is also stdout (inetd), the writes
+   of stdout wait for that read.
    A console is read as UTF-16 (ReadConsoleW) into `units` and handed on as UTF-8: `high` keeps a high surrogate whose
    low half is still in the console, and `spill` the UTF-8 bytes of a console read that did not fit the room asked for.
    Only the thread uses them. */
@@ -94,7 +95,7 @@ struct agc_stdin_reader {
   uv_cond_t asked;
   uv_thread_t thread;
   int fd;
-  bool started, want, cancelled, closed;
+  bool started, want, cancelled, enter_put, closed;
   int reading;
   HANDLE handle, stop;
   agc_loop *loop;
@@ -530,11 +531,13 @@ static bool enter_read(agc_stdin_reader *r, int how) {
   return go;
 }
 
-/* The thread left its read: true when a cancel came meanwhile. */
-static bool leave_read(agc_stdin_reader *r) {
+/* The thread left its read: true when a cancel came meanwhile, with *ENTER (when not NULL) true when that cancel put
+   an Enter key in. */
+static bool leave_read(agc_stdin_reader *r, bool *enter) {
   uv_mutex_lock(&r->lock);
   r->reading = NOT_READING;
   bool cancelled = r->cancelled;
+  if (enter) *enter = r->enter_put;
   uv_mutex_unlock(&r->lock);
   return cancelled;
 }
@@ -571,9 +574,10 @@ static int console_call(agc_stdin_reader *r, wchar_t *units, size_t room, DWORD 
   bool line = GetConsoleMode(r->handle, &mode) && (mode & ENABLE_LINE_INPUT);
   if ((!line && !wait_character(r)) || !enter_read(r, line ? READING_LINE : READING_KEYS)) return AGC_STDIN_CANCELLED;
   BOOL ok = ReadConsoleW(r->handle, units, (DWORD)room, got, NULL);
-  bool cancelled = leave_read(r);
-  if (cancelled && ok && line && *got && units[*got - 1] == L'\n') --*got;
-  if (cancelled && ok && line && *got && units[*got - 1] == L'\r') --*got;
+  bool enter = false;
+  bool cancelled = leave_read(r, &enter);
+  if (enter && ok && *got && units[*got - 1] == L'\n') --*got;
+  if (enter && ok && *got && units[*got - 1] == L'\r') --*got;
   if (cancelled && (!ok || *got == 0)) return AGC_STDIN_CANCELLED;
   if (ok) return 0;
   errno = EIO;
@@ -632,7 +636,7 @@ static int handle_read(agc_stdin_reader *r, size_t room) {
   if (!enter_read(r, READING_HANDLE)) return AGC_STDIN_CANCELLED;
   int n = _read(r->fd, r->buf, (unsigned)room);
   int err = errno;
-  bool cancelled = leave_read(r);
+  bool cancelled = leave_read(r, NULL);
   errno = err;
   return n < 0 && cancelled ? AGC_STDIN_CANCELLED : n;
 }
@@ -669,7 +673,7 @@ static void reader_woken(uv_async_t *wake) {
   agc_io_job *job = r->want ? NULL : r->job;
   if (job) {
     r->job = NULL;
-    r->cancelled = false;
+    r->cancelled = r->enter_put = false;
     ResetEvent(r->stop);
   }
   uv_mutex_unlock(&r->lock);
@@ -761,7 +765,8 @@ void agc_stdin_cancel(agc_stdin_reader *r) {
     enter.Event.KeyEvent.wVirtualScanCode = (WORD)MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC);
     enter.Event.KeyEvent.uChar.UnicodeChar = L'\r';
     DWORD written;
-    line = !WriteConsoleInputW(r->handle, &enter, 1, &written);
+    r->enter_put = WriteConsoleInputW(r->handle, &enter, 1, &written);
+    line = !r->enter_put;
   }
   uv_mutex_unlock(&r->lock);
   if (r->started) cancel_call(r, line);
