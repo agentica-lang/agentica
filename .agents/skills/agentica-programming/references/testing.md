@@ -106,8 +106,8 @@ for a test function with parameters, type parameters or another result;
   `Map` model. One smoke test of the real binary covers the I/O loop.
 - Test the code of the application or package you work on, at any level (unit,
   integration, end to end, BDD). Do not write a test whose only subject is an
-  installed package (a dependency in `agentica.toml`): it has its own tests. A
-  test may use one along the way.
+  installed package you only consume (a dependency in `agentica.toml`): its own
+  repository tests it. A test of your code may use packages along the way.
 - Property tests (a law checked on many generated inputs, shrunk to the
   smallest failure, with a seed to replay) come from the `prop` package:
   `agentica add prop https://github.com/agentica-lang/packages --tag
