@@ -12,6 +12,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
 - `agentica test --format progress|failures|documentation`: one character for each test, or only the failures, instead of a line for each (#2100).
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
