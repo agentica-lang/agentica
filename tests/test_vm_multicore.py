@@ -1420,6 +1420,7 @@ def main() -> Void
     end
   end
   puts(crashed)
+  puts(inbox.recv(200).ok?)
   puts(Task.unobserved_crash().ok?)
 end
 """
@@ -1431,7 +1432,7 @@ def test_a_trapping_supervisor_gets_one_notice_per_worker_and_survives(tmp_path,
     bytecode = program(tmp_path, "trap-workers", TRAP_WORKERS % {"workers": workers})
     for _ in range(repeats):
         result = vm(bytecode)
-        assert (result.code, result.stdout) == (0, "%d\nfalse\n" % (workers // 2)), result.stderr[-2000:]
+        assert (result.code, result.stdout) == (0, "%d\nfalse\nfalse\n" % (workers // 2)), result.stderr[-2000:]
         assert result.stderr.count("error[") == workers // 2
 
 

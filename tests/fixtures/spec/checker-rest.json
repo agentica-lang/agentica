@@ -1563,6 +1563,22 @@
         "  Down(TaskDown)",
         "end",
         "",
+        "def main() -> Void",
+        "  inbox: Channel[Msg] = Channel.new(4)",
+        "  Task.trap_exit(inbox) do |a, b| Msg.Down(a) end",
+        "end",
+        "",
+        ""
+      ],
+      "code": "CHECK-ARITY",
+      "start": [7, 25]
+    },
+    {
+      "program": [
+        "enum Msg",
+        "  Down(TaskDown)",
+        "end",
+        "",
         "def wrap(down: TaskDown) -> Msg",
         "  return Msg.Down(down)",
         "end",

@@ -57,8 +57,8 @@ ROWS: List[Model.Builtin] = [
     effects: ["concurrency"],
     description: (
       "From now on, the end of a task linked to the caller sends message(TaskDown) into the channel instead of " +
-      "failing the caller: a crash, a return or a cancel, once each; a trapped crash counts as observed; a second " +
-      "call replaces the channel and the message; VM only."
+      "failing the caller: a crash, a return or a cancel, once per end (linking an ended task sends one more); a " +
+      "trapped crash counts as observed; a second call replaces the channel and the message; VM only."
     ),
     alternatives: [],
   ),
