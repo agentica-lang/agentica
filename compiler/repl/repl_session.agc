@@ -6,8 +6,11 @@
 ## session as a parameter. The checker gives the type of each name (a first check), then the function gives the value
 ## to show and every name back in a struct (a second check), and that program is lowered and merged over the image.
 ## The lines of the file map to the lines of the session, which count every line typed, so a message points at what
-## the user typed (`(repl):12:5`).
+## the user typed (`(repl):12:5`). A declaration is lexed once and parsed again only when its place in the file
+## moves (`placed_pieces`); the front end takes the pieces parsed and parses only the lines written for the entry
+## (`front_of`).
 
+import Cache from "../analysis/cache"
 import Front from "../analysis/front"
 import Writer from "../bytecode/bytecode_writer"
 import Diag from "../diagnostics/diagnostic"
@@ -17,6 +20,7 @@ import Declarations from "../modules/declarations"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Linker from "../modules/linker"
+import Modules from "../modules/modules"
 import Overlay from "../modules/overlay"
 import TypeAt from "../query/type_at"
 import Ast from "../syntax/ast"
@@ -38,15 +42,32 @@ struct Binding
   entries: Map[String, Int] = {}
 end
 
+## The parse of a piece at its place in the file of an entry: the offset and line it starts at, its declarations, where
+## its first token starts, and the id after its nodes.
+struct Placed
+  offset: Int
+  line: Int
+  declarations: List[Ast.Decl]
+  start: Source.Position
+  next_id: Int
+end
+
 ## A declaration of the session: the name it declares ("" for an import), its text, its first line and its rank in a
 ## file: imports, constants, types, then functions. key is what an import imports: the same file under the same names
-## is one import, however its path is written.
+## is one import, however its path is written. `tokens` are those of its text lexed once, from offset 0 and line 1,
+## `chars` and `count` the characters and lines of its text (0 lines before it is lexed), `first_id` the first id of
+## its nodes (-1 before its first parse) and `placed` its last parse, which serves while it stays at that place.
 struct Piece
   name: String
   text: String
   line: Int
   rank: Int = 3
   key: String = ""
+  tokens: List[Tokens.Token] = []
+  chars: Int = 0
+  count: Int = 0
+  first_id: Int = -1
+  placed: Optional[Placed] = none
 end
 
 ## The lines of the session that `:load` entered from the file `file` (as typed), from line `first` on.
@@ -57,8 +78,9 @@ struct Load
 end
 
 ## The session. `file` is the path of its virtual file, `text` every line typed so far, `lines` their number, `slots`
-## the number of slots of the child in use, `image` what the child holds, `loads` the lines that files entered, and
-## `folder` the folder that the relative imports of the entry being compiled resolve from ("" for the session's).
+## the number of slots of the child in use, `image` what the child holds, `loads` the lines that files entered,
+## `folder` the folder that the relative imports of the entry being compiled resolve from ("" for the session's), and
+## `next_id` the first node id that no piece holds.
 struct Session
   file: String
   pieces: List[Piece]
@@ -70,6 +92,7 @@ struct Session
   image: Image.Image
   loads: List[Load] = []
   folder: String = ""
+  next_id: Int = 0
 end
 
 ## The first program of a session, which serves the entries, and the session that has only it.
@@ -181,6 +204,8 @@ end
 
 private
 
+# The ids handed out beyond twice those that the pieces hold, before every piece is numbered again from 0.
+ID_SLACK = 4096
 # The base of every session: main serves the entries.
 SERVE = "def main() -> Void\n  FrontEnd.serve_session()\nend\n"
 # The problems of the lexer that the next lines may close: a delimiter or a heredoc still open at the end.
@@ -200,7 +225,8 @@ enum Items
 end
 
 # The plan of an entry's file: the declarations kept and added, the statements, the parameters, which names a struct,
-# enum or alias of the entry drops, and whether its last item is an expression whose value it shows.
+# enum or alias of the entry drops, and whether its last item is an expression whose value it shows. `next_id` is the
+# first id after those of the pieces, and `placed` whether every piece is parsed at its place (`placed_pieces`).
 struct Plan
   number: Int
   pieces: List[Piece]
@@ -210,6 +236,15 @@ struct Plan
   declared: List[String]
   dropped: List[String]
   shows: Bool
+  next_id: Int
+  placed: Bool
+end
+
+# The pieces of a plan placed in the file, the first id after theirs, and whether every one of them parsed alone.
+struct Layout
+  pieces: List[Piece]
+  next_id: Int
+  ok: Bool
 end
 
 # A heredoc opener `<<~NAME`: where it starts and its name.
@@ -550,15 +585,18 @@ def planned(session: Session, text: String, items: List[Parser.EntryItem], dropp
   end
 
   declared = added.map { |piece: Piece| piece.name }.filter { |name: String| name != "" }
+  layout = placed_pieces(kept.concat(fresh), session.next_id)
   Plan(
     number: number,
-    pieces: kept.concat(fresh),
+    pieces: layout.pieces,
     statements: statements,
     params: params,
     held: held,
     declared: declared,
     dropped: dropped,
     shows: shows,
+    next_id: layout.next_id,
+    placed: layout.ok,
   )
 end
 
@@ -707,6 +745,183 @@ def origin_map(gen: Gen) -> Map[Int, Int]
   lines
 end
 
+# The pieces in the order of the file (`declarations`), each lexed once and parsed again only when its place moved. A
+# piece keeps its ids; when the ids handed out pass twice those the pieces hold, every piece is numbered again from 0.
+def placed_pieces(pieces: List[Piece], first_free: Int) -> Layout
+  live = 0
+  for piece in pieces
+    if piece.placed.some?
+      live += piece.placed.unwrap!.next_id - piece.first_id
+    end
+  end
+
+  out = pieces
+  next_id = first_free
+  if next_id > 2 * live + ID_SLACK
+    out = out.map { |piece: Piece| piece.with(first_id: -1, placed: none) }
+    next_id = 0
+  end
+
+  offset = 0
+  line = 1
+  for rank in [0, 1, 2, 3]
+    at = 0
+    for piece in out
+      if piece.rank == rank
+        case placed_at(piece, offset, line, next_id)
+          none -> return Layout(pieces: pieces, next_id: first_free, ok: false)
+          some(done) ->
+            out = out.set(at, done)
+            if piece.first_id < 0
+              next_id = done.placed.unwrap!.next_id
+            end
+
+            # The piece's lines and the empty line after it.
+            offset += done.chars + 2
+            line += done.count + 1
+        end
+      end
+
+      at += 1
+    end
+  end
+
+  Layout(pieces: out, next_id: next_id, ok: true)
+end
+
+# The piece parsed with its first line at `line` and its first character at `offset` of the file, from its ids or
+# else from `free`; none when it does not lex or parse alone.
+def placed_at(piece: Piece, offset: Int, line: Int, free: Int) -> Optional[Piece]
+  lexed = piece
+  if piece.count == 0
+    # With the line break that ends it in the file, so the span of its declaration ends where the file's parse ends it.
+    case Lexer.lex(piece.text + "\n")
+      Diag.Outcome.Failed(_) -> return none
+      Diag.Outcome.Done(tokens) ->
+        lexed = piece.with(tokens: tokens, chars: piece.text.split("").size, count: piece.text.split("\n").size)
+    end
+  end
+
+  if lexed.placed.some?
+    was = lexed.placed.unwrap!
+    return some(lexed) if was.offset == offset and was.line == line
+  end
+
+  first = lexed.first_id
+  if first < 0
+    first = free
+  end
+
+  case Parser.parse(lexed.tokens.map { |token: Tokens.Token| moved_token(token, offset, line) }, first)
+    Diag.Outcome.Failed(_) -> none
+    Diag.Outcome.Done(program) ->
+      placed = Placed(
+        offset: offset,
+        line: line,
+        declarations: program.declarations,
+        start: program.span.start,
+        next_id: program.id + 1,
+      )
+
+      some(lexed.with(first_id: first, placed: some(placed)))
+  end
+end
+
+# A token of a text lexed from offset 0 and line 1, moved to start at `offset` and `line` (its columns stay).
+def moved_token(token: Tokens.Token, offset: Int, line: Int) -> Tokens.Token
+  value = token.value
+  case token.value
+    Tokens.Value.Eag(body) ->
+      lines = body.lines.map { |eag: Tokens.EagLine| eag.with(start: moved_position(eag.start, offset, line)) }
+      value = Tokens.Value.Eag(body.with(lines: lines))
+    _ -> value = token.value
+  end
+
+  start = moved_position(token.span.start, offset, line)
+  token.with(span: Source.Span(start: start, stop: moved_position(token.span.stop, offset, line)), value: value)
+end
+
+def moved_position(at: Source.Position, offset: Int, line: Int) -> Source.Position
+  Source.Position(offset: at.offset + offset, line: at.line + line - 1, column: at.column)
+end
+
+# The front end over the file of an entry, whose declarations are the plan's pieces (`declarations` with every rank)
+# and whose other lines the session writes for this entry. The pieces are taken parsed (Modules.Kept), so only those
+# other lines are lexed and parsed. A type of those lines (the record of the second check) goes before the functions
+# in the program, where a file has it. None when the plan is not placed or those lines do not parse alone: the caller
+# then parses the file as a whole (`or_whole`), in the order a file has.
+def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> Optional[Front.Outcome]
+  return none if !plan.placed
+
+  text = gen_text(gen)
+  settled = over(settings, session.file, text)
+
+  declarations: List[Ast.Decl] = []
+  functions: List[Ast.Decl] = []
+  start: Optional[Source.Position] = none
+  offset = 0
+  lines = 0
+  first_id = plan.next_id
+  for rank in [0, 1, 2, 3]
+    for piece in plan.pieces
+      if piece.rank == rank
+        placed = piece.placed.unwrap!
+        if rank == 3
+          functions = functions.concat(placed.declarations)
+        else
+          declarations = declarations.concat(placed.declarations)
+        end
+
+        if start.none?
+          start = some(placed.start)
+        end
+
+        if piece.first_id < first_id
+          first_id = piece.first_id
+        end
+
+        offset += piece.chars + 2
+        lines += piece.count + 1
+      end
+    end
+  end
+
+  rest = gen.lines.drop(lines).join("\n") + "\n"
+  key = settled.workspace.real_path.call(session.file)
+  case Lexer.lex(rest)
+    Diag.Outcome.Failed(_) -> none
+    Diag.Outcome.Done(tokens) ->
+      moved = tokens.map { |token: Tokens.Token| moved_token(token, offset, lines + 1) }
+      case Parser.parse(moved, plan.next_id)
+        Diag.Outcome.Failed(_) -> none
+        Diag.Outcome.Done(last) ->
+          return none if !key.ok?
+
+          span = Source.Span(start: start.unwrap_or(last.span.start), stop: last.span.stop)
+          types = last.declarations.filter { |decl: Ast.Decl| rank_of(decl) < 3 }
+          others = last.declarations.filter { |decl: Ast.Decl| rank_of(decl) == 3 }
+          program = Ast.Program(
+            id: last.id,
+            declarations: declarations.concat(types).concat(functions).concat(others),
+            module_doc: none,
+            span: span,
+          )
+
+          kept = Modules.Kept(text: text, first_id: first_id, program: program, tested: false)
+          parses = Modules.Parses(kept: {key.unwrap!: kept}, top: last.id + 1)
+          some(Front.query_cached(Cache.empty().with(parses: parses), session.file, settled))
+      end
+  end
+end
+
+# The outcome of front_of, or else the front end over the file parsed as a whole.
+def or_whole(outcome: Optional[Front.Outcome], session: Session, gen: Gen, settings: Env.Settings) -> Front.Outcome
+  case outcome
+    some(done) -> done
+    none -> Front.query_file(session.file, over(settings, session.file, gen_text(gen)))
+  end
+end
+
 # The first check: the entry's statements in a function that returns nothing. A last expression that the checker
 # refuses to drop (a pure call, a Result) is checked again, discarded with `_ =`, which a Void one could not be.
 def first_check(session: Session, plan: Plan, settings: Env.Settings) -> Checks
@@ -738,7 +953,7 @@ def checked_once(session: Session, plan: Plan, settings: Env.Settings, discard: 
   end
 
   gen = add_line(gen, "end", line)
-  case Front.query_file(session.file, over(settings, session.file, gen_text(gen)))
+  case or_whole(front_of(session, plan, gen, settings), session, gen, settings)
     Front.Outcome.Rejected(problem) -> Checks.Failed(mapped_problem(session, problem, gen))
     Front.Outcome.Done(front) -> Checks.Done(found_in(session, plan, front, gen_text(gen)))
   end
@@ -849,7 +1064,13 @@ def second_with(
 ) -> Attempt
   line = session.lines + 1
   record = record_name(plan)
+  # The record goes before the functions; with the pieces placed, it is written after them (as the first check has
+  # the entry), so they stand where they stood, and front_of puts it before them in the program.
   gen = declarations(empty_gen(), plan, [0, 1, 2])
+  if plan.placed
+    gen = declarations(gen, plan, [3])
+  end
+
   shown_type = found.shown
   if shown_type == "" or shown_type == "String" or inspected
     shown_type = "String"
@@ -871,7 +1092,10 @@ def second_with(
 
   gen = add_line(gen, "end", line)
   gen = add_line(gen, "", line)
-  gen = declarations(gen, plan, [3])
+  if !plan.placed
+    gen = declarations(gen, plan, [3])
+  end
+
   gen = add_line(gen, "def #{entry_name(plan)}(#{param_text(plan)}) -> #{record}", line)
   value = "\"\""
   at = 0
@@ -895,7 +1119,13 @@ def second_with(
   values = found.bindings.map { |binding: Binding| "#{binding.name}: #{binding.name}" }
   gen = add_line(gen, "#{record}(#{[SHOWN + ": " + value].concat(values).join(", ")})", line)
   gen = add_line(gen, "end", line)
-  case Front.query_file(session.file, over(settings, session.file, gen_text(gen)))
+  outcome = front_of(session, plan, gen, settings)
+  # Parsed as a whole, the file needs the record before the functions.
+  if outcome.none? and plan.placed
+    return second_with(session, text, plan.with(placed: false), found, settings, inspected)
+  end
+
+  case or_whole(outcome, session, gen, settings)
     Front.Outcome.Rejected(problem) ->
       if session_file?(session, problem.file)
         unwritten = fields.get(problem.span.start.line)
@@ -993,7 +1223,14 @@ def built(
                 declared: plan.declared,
                 dropped: plan.dropped,
                 skipped: found.skipped,
-                ran: after.with(pieces: plan.pieces, bindings: kept, entries: plan.number, slots: top, image: ran),
+                ran: after.with(
+                  pieces: plan.pieces,
+                  bindings: kept,
+                  entries: plan.number,
+                  slots: top,
+                  image: ran,
+                  next_id: plan.next_id,
+                ),
                 loaded: after.with(entries: plan.number, image: loaded),
               ),
             ),
