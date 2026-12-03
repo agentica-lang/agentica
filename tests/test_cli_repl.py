@@ -155,6 +155,15 @@ def test_a_constant_is_built_once_and_can_be_declared_again(tmp_path):
     assert found[4]["value"] == "11"
 
 
+def test_a_function_that_did_not_change_calls_the_current_ones_and_reads_constants_set_later(tmp_path):
+    got = repl(tmp_path, "LIMIT = [1, 2, 3]", "def size() -> Int = [0].map { |v: Int| v + LIMIT.size }[0]",
+               "def over() -> Int = size() + 1",
+               "def shown() -> String = \"#{over()}\"", "shown()", "def size() -> Int = 10", "shown()",
+               "LIMIT = [1]", "def size() -> Int = LIMIT.size", "over()")
+    found = answers(got)
+    assert [found[i]["value"] for i in (4, 6, 9)] == ['"4"', '"11"', "2"]
+
+
 def test_a_check_problem_and_a_crash_leave_the_session_as_it_was(tmp_path):
     got = repl(tmp_path, "x = 5", "x = \"text\"", "y = 1 / (x - 5)", "x + 1")
     found = answers(got)

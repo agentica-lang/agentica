@@ -17,7 +17,9 @@ import T from "../syntax/types"
 ## The tables the child holds and the writer's tables after them. functions and slots are the current function of
 ## each name and the slot of each constant (by linked name); set_by is the slot that each constant function set.
 ## structs and enums are the current entry of each type name, the keys say what each entry of the tables is, and
-## declared has the structs and enums that the session declares.
+## declared has the structs and enums that the session declares. readers has the names of the current functions that
+## read a slot, or whose blocks do: the slot of a constant is first set by the entry that reaches it, so such a
+## function may be lowered again with another slot although nothing it names changed.
 struct Image
   program: Ir.Program
   tables: Function.Tables
@@ -29,6 +31,7 @@ struct Image
   struct_keys: List[String]
   enum_keys: List[String]
   declared: Set[String]
+  readers: Set[String]
 end
 
 ## A fresh program over an image: the program to write (the image's tables and what is new after them), the number of
@@ -78,6 +81,7 @@ def first(program: Ir.Program, tables: Function.Tables) -> Image
     struct_keys: normal.structs.map { |entry: Ir.StructDef| struct_key(entry, []) },
     enum_keys: normal.enums.map { |entry: Ir.EnumDef| enum_key(entry, []) },
     declared: Set.new([]),
+    readers: Set.new([]),
   )
 end
 
@@ -101,7 +105,9 @@ end
 
 ## The program `given` over the image. `entry` is the name of its entry function. The spans of the file `root` move to
 ## the lines `lines` maps them to (a line it does not map goes to `line`), and its text becomes `text`. `refs` has, for
-## each struct and enum the session declares, the names of the types its fields or payloads name.
+## each struct and enum the session declares, the names of the types its fields or payloads name. The functions named
+## in `unchanged` are the image's functions of that name as they are: `given` has them without a body
+## (Lowering.lower_from), and they keep their number without being compared.
 def merge(
   image: Image,
   given: Ir.Program,
@@ -111,6 +117,7 @@ def merge(
   lines: Map[Int, Int],
   line: Int,
   refs: Map[String, List[String]],
+  unchanged: Set[String],
 ) -> Merged
   fresh = renamed_blocks(given, "@#{Paths.last_part(root)}:", lines)
   held = image.program
@@ -127,7 +134,7 @@ def merge(
     naming: types.naming,
   )
 
-  matched = matching(image, fresh, base)
+  matched = matching(image, fresh, base, unchanged)
   slots = slot_numbers(image, fresh, matched, starts)
   functions = matched
   added: List[Ir.Function] = []
@@ -248,7 +255,18 @@ def merge(
     enums = enums.put(name, types.naming.enums[name])
   end
 
+  readers = image.readers
+  for function in fresh.functions
+    next if function.name.include?("@") or function.name == START or unchanged.include?(function.name)
+
+    readers = readers.delete(function.name)
+    if reads_slot?(fresh, function, Set.new([]))
+      readers = readers.add(function.name)
+    end
+  end
+
   ran = loaded.with(
+    readers: readers,
     functions: current,
     slots: named,
     set_by: set_by,
@@ -459,6 +477,22 @@ end
 
 # A block of the session's file is named after its place (`block@(repl):LINE:COL`, lower_stmt.agc), which moves in
 # the file as declarations come and go: it takes the line of the session instead, so an unchanged block keeps its name.
+# Whether `function` of a fresh program reads a slot, or one of the blocks (`block@file:line:column`) it makes does.
+def reads_slot?(fresh: Ir.Program, function: Ir.Function, seen: Set[String]) -> Bool
+  for instr in function.body
+    return true if instr.op == "global"
+
+    if instr.op == "closure"
+      block = fresh.functions[instr.args[1]]
+      if block.name.include?("@") and !seen.include?(block.name)
+        return true if reads_slot?(fresh, block, seen.add(block.name))
+      end
+    end
+  end
+
+  false
+end
+
 def renamed_blocks(program: Ir.Program, marker: String, lines: Map[Int, Int]) -> Ir.Program
   program.with(functions: program.functions.map { |function: Ir.Function| renamed(function, marker, lines) })
 end
@@ -751,9 +785,9 @@ def start_pairs(fresh: Ir.Program) -> List[StartPair]
   pairs
 end
 
-# The fresh functions that keep the number of the image's function with their name: those whose code is the same
-# with every reference renumbered, to a fixed point.
-def matching(image: Image, fresh: Ir.Program, base: Numbers) -> Map[Int, Int]
+# The fresh functions that keep the number of the image's function with their name: those of `unchanged`, and those
+# whose code is the same with every reference renumbered, to a fixed point.
+def matching(image: Image, fresh: Ir.Program, base: Numbers, unchanged: Set[String]) -> Map[Int, Int]
   held = image.program.functions
   matched: Map[Int, Int] = {}
   at = 0
@@ -773,7 +807,8 @@ def matching(image: Image, fresh: Ir.Program, base: Numbers) -> Map[Int, Int]
     numbers = base.with(functions: matched, slots: slot_numbers(image, fresh, matched, starts).slots)
     kept: Map[Int, Int] = {}
     for index in matched.keys
-      if same_function?(fresh.functions[index], held[matched[index]], numbers)
+      function = fresh.functions[index]
+      if unchanged.include?(function.name) or same_function?(function, held[matched[index]], numbers)
         kept = kept.put(index, matched[index])
       else
         changed = true

@@ -55,8 +55,9 @@ end
 ## A declaration of the session: the name it declares ("" for an import), its text, its first line and its rank in a
 ## file: imports, constants, types, then functions. key is what an import imports: the same file under the same names
 ## is one import, however its path is written. `tokens` are those of its text lexed once, from offset 0 and line 1,
-## `chars` and `count` the characters and lines of its text (0 lines before it is lexed), `first_id` the first id of
-## its nodes (-1 before its first parse) and `placed` its last parse, which serves while it stays at that place.
+## `chars` and `count` the characters and lines of its text (0 lines before it is lexed), `words` the lexemes of its
+## tokens, each once, `first_id` the first id of its nodes (-1 before its first parse) and `placed` its last parse,
+## which serves while it stays at that place.
 struct Piece
   name: String
   text: String
@@ -66,6 +67,7 @@ struct Piece
   tokens: List[Tokens.Token] = []
   chars: Int = 0
   count: Int = 0
+  words: List[String] = []
   first_id: Int = -1
   placed: Optional[Placed] = none
 end
@@ -814,7 +816,12 @@ def placed_at(piece: Piece, offset: Int, line: Int, free: Int) -> Optional[Piece
     case Lexer.lex(piece.text + "\n")
       Diag.Outcome.Failed(_) -> return none
       Diag.Outcome.Done(tokens) ->
-        lexed = piece.with(tokens: tokens, chars: piece.text.split("").size, count: piece.text.split("\n").size)
+        lexed = piece.with(
+          tokens: tokens,
+          chars: piece.text.split("").size,
+          count: piece.text.split("\n").size,
+          words: Set.new(tokens.map { |token: Tokens.Token| bare_word(token.lexeme) }).to_a,
+        )
     end
   end
 
@@ -1170,7 +1177,8 @@ def built(
   gen: Gen,
   settings: Env.Settings,
 ) -> Attempt
-  case Lowering.lower_from(front.linked, front.checked, [entry_name(plan)])
+  unchanged = unchanged_functions(session, plan)
+  case Lowering.lower_from(front.linked, front.checked, [entry_name(plan)], unchanged)
     Lowering.Lowered.Failed(problem) -> Attempt.Refused(mapped_problem(session, problem, gen))
     Lowering.Lowered.Done(program) ->
       after = typed(session, text)
@@ -1183,6 +1191,7 @@ def built(
         origin_map(gen),
         session.lines + 1,
         references(front.linked),
+        unchanged,
       )
 
       if merged.clash != ""
@@ -1252,6 +1261,61 @@ def built(
             ),
           )
       end
+  end
+end
+
+# The functions of the session that the image holds as this entry would lower them, so they are not lowered again. A
+# function is lowered again when the entry declares or drops its name, when the image lacks it, when it or one of
+# its blocks reads a slot (the slot of a constant is set by the first entry that reaches it, so its number may change,
+# Image.readers), when it is not a plain function, and when it names a function lowered again or another name the
+# entry declares or drops, since the image may give that one a new number. None when the entry adds an import.
+def unchanged_functions(session: Session, plan: Plan) -> Set[String]
+  none_kept: Set[String] = Set.new([])
+  return none_kept if !plan.placed
+
+  imports = Set.new(session.pieces.filter { |piece: Piece| piece.name == "" }.map { |piece: Piece| piece.key })
+  return none_kept if plan.pieces.any? { |piece: Piece| piece.name == "" and !imports.include?(piece.key) }
+
+  now = Set.new(plan.pieces.map { |piece: Piece| piece.name })
+  dropped = session.pieces.map { |piece: Piece| piece.name }.filter { |name: String| !now.include?(name) }
+  changed = Set.new(plan.declared.concat(dropped))
+  for piece in plan.pieces
+    next if piece.rank != 3
+
+    held = session.image.functions.has_key?(piece.name) and !session.image.readers.include?(piece.name)
+    if !held or !plain_function?(piece)
+      changed = changed.add(piece.name)
+    end
+  end
+
+  growing = true
+  while growing
+    growing = false
+    for piece in plan.pieces
+      next if piece.name == "" or changed.include?(piece.name)
+
+      if piece.words.any? { |word: String| changed.include?(word) }
+        changed = changed.add(piece.name)
+        growing = true
+      end
+    end
+  end
+
+  names = plan.pieces.filter { |piece: Piece| piece.rank == 3 and !changed.include?(piece.name) }
+  Set.new(names.map { |piece: Piece| piece.name })
+end
+
+def plain_function?(piece: Piece) -> Bool
+  case piece.placed
+    some(placed) ->
+      return false if placed.declarations.size != 1
+
+      case Declarations.unwrap(placed.declarations[0])
+        Ast.Decl.Function(node) -> node.native.none?
+        _ -> false
+      end
+
+    none -> false
   end
 end
 
