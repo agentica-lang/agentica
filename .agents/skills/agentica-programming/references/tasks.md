@@ -135,7 +135,8 @@ await or monitor of any task it reached observes it. `Task.link(task)` makes the
 same link between the caller and a running task (a `Task[R]` or `TaskRef`);
 linking twice or itself does nothing, and linking a task that crashed already
 fails the caller at once. `Task.unlink(task)` removes a link; a crash that
-reached the caller before still fails it.
+reached the caller before still fails it. The tree comes first: a task under an
+unlinked child of the crashed task is cancelled, even when linked to it.
 
 ## Monitors
 
