@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A cancelled read of a stdin that the VM cannot open again (a terminal after `su` or `sudo -u`, or no `/proc`) no longer takes the bytes typed after the cancel, so a child process gets them (#2016).
+- On Windows a cancelled read of stdin (a console or a pipe) no longer takes the input that comes after the cancel, so a child process gets it (#2016).
 
 ### Added
 

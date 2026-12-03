@@ -22,8 +22,8 @@
 /* The most that one WriteConsoleW call takes, in UTF-16 units, as libuv's own console writer uses (older Windows fails
    for a larger one). A byte of UTF-8 makes at most one unit, so a slice of that many bytes always fits. */
 #define CONSOLE_UNITS 8192
-/* How many times the close of the stdin reader tries to cancel a read that has not ended. The tries are uv_sleep(1)
-   apart, which is Sleep(1): about one timer tick (some 15.6 ms), so the close waits at most about 150 ms. */
+/* How many times a cancel or the close of the stdin reader tries to cancel a blocking call that has not ended. The
+   tries are uv_sleep(1) apart, which is Sleep(1): about one timer tick (some 15.6 ms), so they wait at most 150 ms. */
 #define CANCEL_TRIES 10
 
 /* The flush of one standard C stream on a thread of its own (agc_stdio_flush): THREAD while it may still run, LOCKED,
@@ -75,9 +75,13 @@ struct agc_memstream {
   bool lost;
 };
 
+/* How the stdin reader's thread is in a read, which says how a cancel stops it (agc_stdin_cancel). */
+enum { NOT_READING, READING_LINE, READING_KEYS, READING_HANDLE };
+
 /* The stdin reader. The loop side (the async handle, `job`, `buf` and the start) is used on the I/O thread; the thread
-   waits for `want`, reads into `buf` with `lock` released (`in_read` while it is in _read), and wakes the loop unless
-   `closed`. `buf` grows to the largest read asked for and is kept for the whole run; the done half of a read takes it
+   waits for `want`, reads into `buf` with `lock` released (`reading` says how while it is in a read), and wakes the
+   loop unless `closed`. A cancel (agc_stdin_cancel) sets `cancelled` and `stop`, which the loop side clears when the
+   job ends. `buf` grows to the largest read asked for and is kept for the whole run; the done half of a read takes it
    while the thread waits for the next `want`. The thread and the loop side each hold a reference: the thread may stay
    in a read after the close, until input or EOF comes. A handle that is not overlapped serializes its I/O, so while
    the thread is in a read of a socket that is also stdout (inetd), the writes of stdout wait for that read.
@@ -90,7 +94,9 @@ struct agc_stdin_reader {
   uv_cond_t asked;
   uv_thread_t thread;
   int fd;
-  bool started, want, in_read, closed;
+  bool started, want, cancelled, closed;
+  int reading;
+  HANDLE handle, stop;
   agc_loop *loop;
   agc_io_job *job;
   size_t room, cap;
@@ -392,7 +398,7 @@ void agc_stdio_end(agc_output *out, agc_input *in) {
   if (NtQueryObject(handle, ObjectBasicInformation, &info, sizeof info, NULL) != 0 || info.HandleCount > ours) return;
   agc_stdin_reader *r = is_stdin ? in->reader : NULL;
   if (r) uv_mutex_lock(&r->lock);
-  if (!r || !r->in_read) (void)shutdown((SOCKET)handle, SD_SEND);
+  if (!r || r->reading == NOT_READING) (void)shutdown((SOCKET)handle, SD_SEND);
   if (r) uv_mutex_unlock(&r->lock);
 }
 
@@ -487,6 +493,9 @@ agc_stdin_reader *agc_stdin_new(int fd) {
   if (!r) agc_out_of_memory();
   if (uv_mutex_init(&r->lock) != 0 || uv_cond_init(&r->asked) != 0) agc_internal_abort("cannot make the stdin lock");
   r->fd = fd;
+  r->handle = (HANDLE)_get_osfhandle(fd);
+  r->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if (!r->stop) agc_internal_abort("cannot make the stdin stop");
   atomic_init(&r->refs, 1);
   return r;
 }
@@ -494,6 +503,7 @@ agc_stdin_reader *agc_stdin_new(int fd) {
 static void reader_unref(agc_stdin_reader *r) {
   if (atomic_fetch_sub(&r->refs, 1) != 1) return;
   if (r->started) CloseHandle(r->thread);
+  CloseHandle(r->stop);
   uv_cond_destroy(&r->asked);
   uv_mutex_destroy(&r->lock);
   free(r->buf);
@@ -511,12 +521,71 @@ static void *grow(void *data, size_t *cap, size_t n, size_t size) {
   return grown;
 }
 
+/* Under the lock, the thread goes into a read of kind HOW, unless a cancel or the close came first (false). */
+static bool enter_read(agc_stdin_reader *r, int how) {
+  uv_mutex_lock(&r->lock);
+  bool go = !r->cancelled && !r->closed;
+  if (go) r->reading = how;
+  uv_mutex_unlock(&r->lock);
+  return go;
+}
+
+/* The thread left its read: true when a cancel came meanwhile. */
+static bool leave_read(agc_stdin_reader *r) {
+  uv_mutex_lock(&r->lock);
+  r->reading = NOT_READING;
+  bool cancelled = r->cancelled;
+  uv_mutex_unlock(&r->lock);
+  return cancelled;
+}
+
+/* A key that ReadConsoleW turns into a character: a press, or the release of Alt that ends an Alt+numpad code. */
+static bool is_character(const INPUT_RECORD *event) {
+  const KEY_EVENT_RECORD *key = &event->Event.KeyEvent;
+  return event->EventType == KEY_EVENT && key->uChar.UnicodeChar != 0 &&
+         (key->bKeyDown || key->wVirtualKeyCode == VK_MENU);
+}
+
+/* Without line input ReadConsoleW returns once a character is in, but it waits past the other events (a key release,
+   the focus, the mouse, a resize). So the thread waits for the console or `stop`, and drops those events itself until
+   a character is there: false when `stop` came first. */
+static bool wait_character(agc_stdin_reader *r) {
+  HANDLE both[2] = {r->stop, r->handle};
+  for (;;) {
+    DWORD woke = WaitForMultipleObjects(2, both, FALSE, INFINITE);
+    if (woke == WAIT_OBJECT_0) return false;
+    INPUT_RECORD events[16];
+    DWORD n = 0;
+    if (woke != WAIT_OBJECT_0 + 1 || !PeekConsoleInputW(r->handle, events, 16, &n) || n == 0) return true;
+    for (DWORD i = 0; i < n; i++)
+      if (is_character(&events[i])) return true;
+    if (!ReadConsoleInputW(r->handle, events, n, &n)) return true;
+  }
+}
+
+/* One ReadConsoleW of up to ROOM units at UNITS, in *GOT; -1 with errno, or AGC_STDIN_CANCELLED when a cancel
+   stopped it with nothing typed. A line read is stopped with an Enter key (agc_stdin_cancel), which is taken off again
+   here: the part of the line typed before the cancel is kept, and what is typed after it stays in the console. */
+static int console_call(agc_stdin_reader *r, wchar_t *units, size_t room, DWORD *got) {
+  DWORD mode = 0;
+  bool line = GetConsoleMode(r->handle, &mode) && (mode & ENABLE_LINE_INPUT);
+  if ((!line && !wait_character(r)) || !enter_read(r, line ? READING_LINE : READING_KEYS)) return AGC_STDIN_CANCELLED;
+  BOOL ok = ReadConsoleW(r->handle, units, (DWORD)room, got, NULL);
+  bool cancelled = leave_read(r);
+  if (cancelled && ok && line && *got && units[*got - 1] == L'\n') --*got;
+  if (cancelled && ok && line && *got && units[*got - 1] == L'\r') --*got;
+  if (cancelled && (!ok || *got == 0)) return AGC_STDIN_CANCELLED;
+  if (ok) return 0;
+  errno = EIO;
+  return -1;
+}
+
 /* One read of a console: the text typed, in UTF-8 whatever the console's code page is. It asks for ROOM units, as
    _read asked for ROOM bytes: a console in line mode keeps no more of a line than the read asks for (the rest of what
    is typed is dropped), so asking for less would cut long lines. What does not fit ROOM waits in `spill` for the next
    read. As ReadFile does on a console, a read that gives nothing (Ctrl+C) and one that starts with Ctrl+Z are the end
-   of input (0). Returns the bytes put in `buf`, or -1 with errno. */
-static int console_read(agc_stdin_reader *r, HANDLE console, size_t room) {
+   of input (0). Returns the bytes put in `buf`, -1 with errno, or AGC_STDIN_CANCELLED. */
+static int console_read(agc_stdin_reader *r, size_t room) {
   while (r->spill_len == 0) {
     wchar_t *units = grow(r->units, &r->units_cap, room + 1, sizeof(wchar_t));
     if (!units) {
@@ -526,10 +595,8 @@ static int console_read(agc_stdin_reader *r, HANDLE console, size_t room) {
     r->units = units;
     DWORD start = r->high ? 1 : 0, got = 0;
     units[0] = r->high;
-    if (!ReadConsoleW(console, units + start, (DWORD)room, &got, NULL)) {
-      errno = EIO;
-      return -1;
-    }
+    int rc = console_call(r, units + start, room, &got);
+    if (rc != 0) return rc;
     /* Accepted edge: after a held high surrogate, a 0-unit read drops it, and a Ctrl+Z is text, not the end. In raw
        mode (Terminal.raw) a Ctrl+Z is the byte 26, as on a POSIX terminal. */
     if (got == 0 || (!start && units[0] == 0x1A && !tty_raw_on())) {
@@ -560,26 +627,32 @@ static int console_read(agc_stdin_reader *r, HANDLE console, size_t room) {
   return (int)take;
 }
 
-/* The thread: one blocking read per request. A console is read as text (console_read); anything else (a pipe, a file,
-   NUL) with _read in binary mode, as it comes. */
+/* A read of anything but a console (a pipe, a file, NUL), with _read in binary mode, as it comes. */
+static int handle_read(agc_stdin_reader *r, size_t room) {
+  if (!enter_read(r, READING_HANDLE)) return AGC_STDIN_CANCELLED;
+  int n = _read(r->fd, r->buf, (unsigned)room);
+  int err = errno;
+  bool cancelled = leave_read(r);
+  errno = err;
+  return n < 0 && cancelled ? AGC_STDIN_CANCELLED : n;
+}
+
+/* The thread: one blocking read per request. A console is read as text (console_read). */
 static void reader_main(void *data) {
   agc_stdin_reader *r = data;
   DWORD mode;
-  HANDLE handle = (HANDLE)_get_osfhandle(r->fd);
-  bool console = handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode);
+  bool console = r->handle != INVALID_HANDLE_VALUE && GetConsoleMode(r->handle, &mode);
   uv_mutex_lock(&r->lock);
   for (;;) {
     while (!r->want && !r->closed) uv_cond_wait(&r->asked, &r->lock);
     if (r->closed) break;
     size_t room = r->room;
-    r->in_read = true;
     uv_mutex_unlock(&r->lock);
     int n;
     do {
-      n = console ? console_read(r, handle, room) : _read(r->fd, r->buf, (unsigned)room);
-    } while (n < 0 && errno == EINTR);
+      n = console ? console_read(r, room) : handle_read(r, room);
+    } while (n == -1 && errno == EINTR);
     uv_mutex_lock(&r->lock);
-    r->in_read = false;
     r->want = false;
     r->got = n;
     /* The close sets `closed` under the lock before it closes the handle, so a send here never reaches a closed one. */
@@ -594,7 +667,11 @@ static void reader_woken(uv_async_t *wake) {
   agc_stdin_reader *r = wake->data;
   uv_mutex_lock(&r->lock);
   agc_io_job *job = r->want ? NULL : r->job;
-  if (job) r->job = NULL;
+  if (job) {
+    r->job = NULL;
+    r->cancelled = false;
+    ResetEvent(r->stop);
+  }
   uv_mutex_unlock(&r->lock);
   if (!job) return;
   uv_unref((uv_handle_t *)&r->wake);
@@ -647,30 +724,59 @@ int64_t agc_stdin_take(agc_stdin_reader *r, const uint8_t **data) {
 
 static void reader_closed(uv_handle_t *handle) { reader_unref(handle->data); }
 
-/* The thread is told to end, and a read it is in is cancelled where Windows can (a pipe). A cancel that comes after the
-   thread set `in_read` but before it entered _read does nothing, so it is tried a few times, about a timer tick apart,
-   while `in_read` stays set.
-   What is left: a read that Windows cannot cancel (a console on some versions), or a thread that has not entered _read
-   after the tries, stays in _read until input or EOF comes and takes that input; no later runtime in the process may
-   read the descriptor. Such a thread touches nothing of the closed loop and frees the reader when it leaves. */
+/* Cancels the blocking call the thread is in while `reading` is not NOT_READING (and not READING_LINE unless LINE).
+   A CancelSynchronousIo that comes after the thread set `reading` but before it entered the call does nothing, so it is
+   tried a few times, about a timer tick apart, until one cancels something or the thread left the read. */
+static void cancel_call(agc_stdin_reader *r, bool line) {
+  for (int attempt = 0; attempt < CANCEL_TRIES; attempt++) {
+    uv_mutex_lock(&r->lock);
+    bool reading = r->reading != NOT_READING && (line || r->reading != READING_LINE);
+    uv_mutex_unlock(&r->lock);
+    if (!reading || CancelSynchronousIo(r->thread)) break;
+    uv_sleep(1);
+  }
+}
+
+/* On the I/O thread, the cancel half of the job: the read in flight ends without taking what comes later. A line read
+   of a console ends with an Enter key put in its input, as libuv stops one, since Windows cannot cancel it; the thread
+   takes that key off again (console_call). A wait for a key ends on `stop`, and a _read of a pipe or a socket is
+   cancelled. A read that ended already keeps what it read; one that the user's own Enter ended just before leaves the
+   key put in to the next reader, as the end of its line. */
+void agc_stdin_cancel(agc_stdin_reader *r) {
+  uv_mutex_lock(&r->lock);
+  r->cancelled = true;
+  SetEvent(r->stop);
+  if (r->reading == READING_LINE) {
+    INPUT_RECORD enter = {.EventType = KEY_EVENT};
+    enter.Event.KeyEvent.bKeyDown = TRUE;
+    enter.Event.KeyEvent.wRepeatCount = 1;
+    enter.Event.KeyEvent.wVirtualKeyCode = VK_RETURN;
+    enter.Event.KeyEvent.wVirtualScanCode = (WORD)MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC);
+    enter.Event.KeyEvent.uChar.UnicodeChar = L'\r';
+    DWORD written;
+    (void)WriteConsoleInputW(r->handle, &enter, 1, &written);
+  }
+  uv_mutex_unlock(&r->lock);
+  if (r->started) cancel_call(r, false);
+}
+
+/* The thread is told to end, and a read it is in is cancelled where Windows can (a pipe, a wait for a key).
+   What is left: a read that Windows cannot cancel (a console line read on some versions), or a thread that has not
+   entered _read after the tries, stays in _read until input or EOF comes and takes that input; no later runtime in the
+   process may read the descriptor. Such a thread touches nothing of the closed loop and frees the reader when it
+   leaves. */
 void agc_stdin_close(agc_stdin_reader *r) {
   uv_mutex_lock(&r->lock);
   r->closed = true;
   r->job = NULL;
+  SetEvent(r->stop);
   uv_cond_signal(&r->asked);
   uv_mutex_unlock(&r->lock);
   if (!r->started) {
     reader_unref(r);
     return;
   }
-  for (int attempt = 0; attempt < CANCEL_TRIES; attempt++) {
-    uv_mutex_lock(&r->lock);
-    bool reading = r->in_read;
-    uv_mutex_unlock(&r->lock);
-    if (!reading) break;
-    CancelSynchronousIo(r->thread);
-    uv_sleep(1);
-  }
+  cancel_call(r, true);
   uv_close((uv_handle_t *)&r->wake, reader_closed);
 }
 

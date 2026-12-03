@@ -181,12 +181,14 @@ Order and rules: `docs/vm/10-io-scheduler.md` §10.2.2, "End of run", and
   readers, which re-run (retry). A cancel of the task that started a read on the
   loop stops the poll (the poll kind's `cancel` half) and ends the job with no
   bytes (`READ_CANCELLED`), so a later byte stays for the next reader; a pool
-  read (a regular file) and the Windows reader stay in flight. The half returns
-  false and calls `agc_io_ready`, so the job ends through `done`, not `drop`.
+  read (a regular file) stays in flight. The half returns false and calls
+  `agc_io_ready`, so the job ends through `done`, not `drop`.
 - Windows reads every stdin kind, console included, with one blocking `_read` on
   a reader thread of its own (`agc_stdin_*` in `vm/stdio_windows.c`), never in
-  the pool. It is an `external` job that an async handle ends; cancellation
-  detaches it, and the end of the run does not wait for it (§14.1).
+  the pool. It is an `external` job that an async handle ends; its `cancel`
+  half stops the read (`agc_stdin_cancel`: an Enter key put in a console line
+  read, a stop event for a raw-mode wait, `CancelSynchronousIo` for a pipe), and
+  the end of the run does not wait for it (§14.1).
 - Only `vm/input.c` reads fd 0. `agc_vm_init` leaves input closed (`fd = -1`,
   always EOF) and `System.args` empty; `agc_launch_vm` opens fd 0 (not for the
   front end) and fills the args, so C tests and the fuzzer never block on stdin.
