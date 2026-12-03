@@ -126,7 +126,7 @@ Task.link(task: Task[R]) -> Void
 Links the caller and `task` (a `Task[R]` or a `TaskRef`) in both directions, the link that `Task.spawn_link` makes: a crash of either ends the other with the same diagnostic, as described there.
 
 - Linking a task that is already linked to the caller does nothing, and so does linking the caller itself. There is one link between two tasks.
-- If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing.
+- If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing. A trapping caller gets a notice instead in both cases ([Task.trap_exit](#tasktrap_exit)).
 - A child that links to its parent is linked as a `Task.spawn_link` child is: a crash of the parent fails it with the parent's diagnostic instead of cancelling it.
 - The task tree comes first: a task deeper below the crashed task, under a child that is not linked, is cancelled with that child's subtree, even when it is linked to the crashed task.
 
@@ -167,8 +167,45 @@ Task.unlink(task: Task[R]) -> Void
 
 Removes the link between the caller and `task` (a `Task[R]` or a `TaskRef`), in both directions, whether `Task.link` or `Task.spawn_link` made it. Afterwards, a crash of either end no longer reaches the other.
 
-- A crash that reached the caller before the call still fails it: the link is checked when the crash happens, not when the caller next runs.
+- A crash that reached the caller before the call still fails it: the link is checked when the crash happens, not when the caller next runs. In the same way, a trapping caller may still get the notice of an end before the call.
 - Unlinking a task that is not linked to the caller does nothing. A `Task.spawn_link` child that is unlinked is like a `Task.spawn` child: a crash of its parent cancels it.
+
+## Task.trap_exit
+
+```signature
+Task.trap_exit(channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+```
+
+From this call on, the running task traps exits: the end of a task linked to it no longer fails it, and `message(TaskDown(...))` goes into `channel` instead, once per end of a linked task. This is how a supervisor watches the workers it links and restarts them. `TaskDown` is the record of [Task.monitor](#taskmonitor).
+
+- Every end of a linked task is sent: a crash with its diagnostic (`TaskExit.Crashed`), a return (`TaskExit.Ok`) and a cancel (`TaskExit.Cancelled`).
+- The notice comes as a monitor's does: once the ended task has closed what it owns, built by `message` in a task of its own. A trapped crash counts as observed once its notice is in the channel.
+- Linking a task that has ended already sends its notice at once, crashed or not. Each such `Task.link` sends one more notice, since no link is kept.
+- A notice is built when the task ends, so one for an end before a second call or a `Task.unlink` may still come, to the old channel.
+- Trapping covers only what reaches the task. Its own crash still fails the tasks linked to it that do not trap. A crash that reached it before the call still fails it.
+- A trapping `Task.spawn_link` child is not failed by a crash of its parent: it gets the notice and goes on, as an unlinked child of its grandparent, so a crash of that ancestor still cancels it.
+- There is no way to stop trapping. A second call replaces the channel and the message.
+
+```agentica
+enum Msg
+  Down(TaskDown)
+end
+
+def worker() -> Int = 10 / 0
+
+def main() -> Void
+  inbox: Channel[Msg] = Channel.new(1)
+  Task.trap_exit(inbox) do |down| Msg.Down(down) end
+  _ = Task.spawn_link(&worker)
+  case inbox.recv(5000).unwrap!
+    Msg.Down(down) -> puts("#{down.reason} #{down.code}")
+  end
+end
+```
+
+```output
+TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO
+```
 
 ## Task.await
 

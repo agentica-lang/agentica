@@ -46,6 +46,23 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Task.trap_exit",
+    parameters: [
+      Model.Named(name: "channel", type: Types.Type.Channel(Types.Type.Var("M"))),
+      Model.Named(name: "message", type: Types.Type.Fn([Types.Type.Struct("TaskDown", [])], Types.Type.Var("M"))),
+    ],
+    result: Types.Type.Void,
+    rule: Model.Rule.TaskTrapExit,
+    implementation: "Task.trap_exit",
+    effects: ["concurrency"],
+    description: (
+      "From now on, the end of a task linked to the caller sends message(TaskDown) into the channel instead of " +
+      "failing the caller: a crash, a return or a cancel, once per end (linking an ended task sends one more); a " +
+      "trapped crash counts as observed; a second call replaces the channel and the message; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Task.link",
     parameters: [Model.Named(name: "task", type: Types.Type.Task(Types.Type.Var("R")))],
     result: Types.Type.Void,
@@ -55,7 +72,7 @@ ROWS: List[Model.Builtin] = [
     description: (
       "Link the caller and the task (or TaskRef) both ways, as Task.spawn_link does, until either ends or unlinks; " +
       "a task that crashed already fails the caller at once, and one that returned or was cancelled does nothing; " +
-      "VM only."
+      "a trapping caller gets a notice instead; VM only."
     ),
     alternatives: [],
   ),

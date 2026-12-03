@@ -457,6 +457,7 @@ Task.sleep
 Task.spawn
 Task.spawn_link
 Task.spawn_owning
+Task.trap_exit
 Task.unlink
 Task.unobserved_crash
 Term.decode

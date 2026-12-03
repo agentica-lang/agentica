@@ -85,6 +85,7 @@ enum Rule
   TaskSpawn
   TaskSpawnOwning
   TaskTarget
+  TaskTrapExit
   TermDecode
   TermEncode
   TestEq

@@ -449,6 +449,24 @@ static void hold(agc_vm *vm, agc_task *t, agc_task *holder) {
   holder->closing++;
 }
 
+/* A trapping task that is cancelled or failed by a link ends soon: it takes no notice, and is held like a task that
+   does not trap. */
+static bool trap_ending(agc_task *t) {
+  return t->cancelled || atomic_load_explicit(&t->link_origin, memory_order_acquire);
+}
+
+/* The notice of TARGET's end for TRAPPER, a task that traps exits: a monitor of TARGET with the trap's channel and
+   wrap. A trapped crash counts as observed once its notice is in the channel. */
+static agc_monitor *trap_notice(agc_task *trapper, agc_task *target) {
+  agc_monitor *m = agc_alloc(sizeof *m);
+  m->target = target;
+  m->channel = trapper->trap_channel;
+  m->wrap = trapper->trap_wrap;
+  m->span = trapper->trap_span;
+  m->observes = true;
+  return m;
+}
+
 static void finish_task(agc_vm *vm, agc_task *t) {
   agc_sync_assert(vm);
   t->left_children = t->children != NULL;
@@ -463,9 +481,18 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->arena = NULL;
   t->cursor = NULL;
   t->inbox = agc_void();
+  t->trap_channel = NULL;
+  t->trap_wrap = agc_void();
+  t->trapping = false;
   t->turn_cost = 0;
   /* A service task was counted as done when it was spawned (agc_task_spawn_in), an uncounted one when it left. */
   if (!t->group && !t->service && !t->uncounted) atomic_fetch_add_explicit(&vm->rt->tasks_done, 1, memory_order_relaxed);
+  for (agc_link *l = t->links; l; l = l->next) {
+    if (!l->peer->trapping || trap_ending(l->peer)) continue;
+    agc_monitor *m = trap_notice(l->peer, t);
+    m->next = t->monitors;
+    t->monitors = m;
+  }
   while (t->links) unlink_pair(t, t->links);
   while (t->children) {
     agc_task *child = t->children;
@@ -771,16 +798,18 @@ static void crash(agc_vm *vm, agc_task *t) {
   o->kind = AGC_DONE;
   unlink_task(vm, t);
   /* The tree first: a task below an unlinked child is cancelled with that child's subtree, even when it is linked to
-     this task. Then the links: a linked child, the parent and the tasks that Task.link joined. */
+     this task. Then the links: a linked child, the parent and the tasks that Task.link joined. A trapping child is
+     held only when it is ending already. */
   for (agc_task *child = t->children, *next; child; child = next) {
     next = child->next_sibling;
     if (!child->linked)
       cancel_tree(vm, child, NULL, t);
-    else
+    else if (!child->trapping || trap_ending(child))
       hold(vm, child, t);
   }
+  /* A trapping end is not failed: finish_task gives it a notice instead. */
   for (agc_link *l = t->links; l; l = l->next)
-    link_deliver(vm, l->peer, t);
+    if (!l->peer->trapping) link_deliver(vm, l->peer, t);
   finish_task(vm, t);
 }
 
@@ -1653,7 +1682,17 @@ static agc_value builtin_link(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_task *t = vm->task, *peer = agc_as_task(vm, args[0]);
   if (peer == t) return agc_void();
   if (peer->state == AGC_TASK_DONE) {
-    if (peer->crashed && link_deliver(vm, t, peer)) vm->yield = true;
+    if (t->trapping) {
+      agc_monitor *m = trap_notice(t, peer);
+      if (!peer->closing) {
+        monitor_fire(vm, m);
+      } else {
+        m->next = peer->monitors;
+        peer->monitors = m;
+      }
+    } else if (peer->crashed && link_deliver(vm, t, peer)) {
+      vm->yield = true;
+    }
     return agc_void();
   }
   if (!link_to(t, peer)) link_tasks(vm, t, peer);
@@ -1721,6 +1760,21 @@ static agc_value monitor(agc_vm *vm, agc_value *args, uint32_t span, bool observ
 }
 
 static agc_value builtin_monitor(agc_vm *vm, agc_value *args, uint32_t span) { return monitor(vm, args, span, true); }
+
+/* Task.trap_exit(channel, wrap): the wrap is checked as Task.monitor checks it, so the call of its task cannot fail. */
+static agc_value builtin_trap_exit(agc_vm *vm, agc_value *args, uint32_t span) {
+  agc_channel *channel = agc_as_channel(vm, args[0]);
+  const agc_fn *fn = agc_as_fn(vm, args[1]);
+  if (!agc_fn_takes(vm->rt->program, fn, 1))
+    agc_fail(vm, "RUNTIME-INTERNAL", "invalid bytecode: function value does not match its call", span + 2);
+  down_types(vm);
+  agc_task *t = vm->task;
+  t->trap_channel = channel;
+  t->trap_wrap = args[1];
+  t->trap_span = span;
+  t->trapping = true;
+  return agc_void();
+}
 
 /* Task.monitor of a TaskRef (Task.current), which lowering picks by the type of the task: its notice does not observe
    a crash, since only the holder of the Task[R] can await it. */
@@ -1798,6 +1852,7 @@ const agc_builtin agc_task_builtins[] = {
   {"BddScenario.budget", 1, builtin_budget, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.link", 1, builtin_link, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.unlink", 1, builtin_unlink, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Task.trap_exit", 2, builtin_trap_exit, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 const size_t agc_task_builtin_count = sizeof agc_task_builtins / sizeof agc_task_builtins[0];
