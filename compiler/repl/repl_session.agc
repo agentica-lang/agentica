@@ -1291,8 +1291,35 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
     end
   end
 
+  # A pass over the pieces marks the users that follow what it marked; most entries need one or two. A longer chain
+  # (callers before their callees) goes on through an index of the pieces by the words they hold.
+  growing = true
+  passes = 0
+  while growing and passes < 2
+    growing = false
+    passes += 1
+    for piece in plan.pieces
+      next if piece.name == "" or changed.include?(piece.name)
+
+      if piece.words.any? { |word: String| changed.include?(word) }
+        changed = changed.add(piece.name)
+        growing = true
+      end
+    end
+  end
+
+  if growing
+    changed = named_closure(plan.pieces, changed)
+  end
+
+  names = plan.pieces.filter { |piece: Piece| piece.rank == 3 and !changed.include?(piece.name) }
+  Set.new(names.map { |piece: Piece| piece.name })
+end
+
+# `changed` with every piece that names one of its names, also through the pieces added.
+def named_closure(pieces: List[Piece], changed: Set[String]) -> Set[String]
   named_by: Map[String, List[String]] = {}
-  for piece in plan.pieces
+  for piece in pieces
     next if piece.name == ""
 
     for word in piece.words
@@ -1300,20 +1327,20 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
     end
   end
 
+  found = changed
   work = changed.to_a
   while work.size > 0
     name = work[work.size - 1]
     work = work.take(work.size - 1)
     for user in named_by.get(name, [])
-      if !changed.include?(user)
-        changed = changed.add(user)
+      if !found.include?(user)
+        found = found.add(user)
         work = work.push(user)
       end
     end
   end
 
-  names = plan.pieces.filter { |piece: Piece| piece.rank == 3 and !changed.include?(piece.name) }
-  Set.new(names.map { |piece: Piece| piece.name })
+  found
 end
 
 def plain_function?(piece: Piece) -> Bool
