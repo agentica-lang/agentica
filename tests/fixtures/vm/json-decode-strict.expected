@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 3086,
+  "steps": 3127,
   "stdout": [
     "ok(Drawing(shape: Shape.Circle(1.0)))",
     "error(\"shape.color: unknown key\", kind: \"json.decode\")",
@@ -14,6 +14,12 @@
     "error(\"[\\\"a\\\"].port: unknown key\", kind: \"json.decode\")",
     "error(\"x: unknown key\", kind: \"json.decode\")",
     "error(\"a: unknown key\", kind: \"json.decode\")",
+    "flag",
+    "text",
+    "error(\"port: unknown key\", kind: \"json.decode\")",
+    "flag",
+    "text",
+    "ok(Empty())",
     "error(\"timout_ms: unknown key\", kind: \"json.decode\")",
     ""
   ],

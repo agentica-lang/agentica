@@ -5,7 +5,8 @@ the rules, sharing no code with the VM: with strict: true, an object decoded as
 a struct must have only the struct's keys. The keys of an object are checked in
 their order before its fields are decoded, and the first unknown one is the
 error "path.key: unknown key", or path["key"] for a key that is not a plain name,
-showing at most 64 bytes of it and then "..."; a Map field takes any key. It decodes each
+showing at most 64 bytes of it, cut on a character boundary, and then "..."; a
+Map field takes any key. It decodes each
 document into the Config struct of the fixture and writes one line of four
 fields joined by a tab (vector_row of json_typed_peer.py): the document, "ok" or
 "error", the encoded struct or the message, and "same", "changed" or "-".
@@ -65,17 +66,24 @@ DOCUMENTS = [
     '{"name": "n", "server": {"host": "a", "9lives": 1}}',
     '{"name": "n", ' + SERVER + ', "' + "k" * 70 + '": 1}',
     '{"name": "n", ' + SERVER + ', "' + "k" * 64 + '": 1}',
+    '{"name": "n", ' + SERVER + ', "' + "k" * 63 + 'ézz": 1}',
+    '{"name": "n", ' + SERVER + ', "' + "é" * 40 + '": 1}',
+    '{"name": "n", ' + SERVER + ', "' + "é" * 32 + '": 1}',
 ]
 
 KEY_SHOWN = 64
 
 
 def step(path, key):
-    """The path of a refused key: path.key for a plain name, else path["key"] with at most KEY_SHOWN bytes of it."""
+    """The path of a refused key: path.key for a plain name of at most KEY_SHOWN bytes, else path["key"] with at most
+    KEY_SHOWN bytes of it, cut on a character boundary."""
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) and len(key) <= KEY_SHOWN:
         return f"{path}.{key}" if path else key
-    shown = key if len(key) <= KEY_SHOWN else key[:KEY_SHOWN] + "..."
-    return f"{path}[{json.dumps(shown)}]"
+    data = key.encode("utf-8")
+    shown = key
+    if len(data) > KEY_SHOWN:
+        shown = data[:KEY_SHOWN].decode("utf-8", errors="ignore") + "..."
+    return f"{path}[{json.dumps(shown, ensure_ascii=False)}]"
 
 
 def known_keys(value, kind, path):

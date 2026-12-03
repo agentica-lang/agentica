@@ -11,11 +11,13 @@ JSON.node(value: JSON.Value) -> JSON.Node
 JSON.schema(type: T) -> JSON.Value
 JSON.decode(text: String, type: T) -> Result[T]
 JSON.decode(json: JSON.Value, type: T) -> Result[T]
-JSON.decode(source, type: T, strict: Bool) -> Result[T]   # source: text or JSON.Value
+JSON.decode(text: String, type: T, strict: Bool) -> Result[T]
+JSON.decode(json: JSON.Value, type: T, strict: Bool) -> Result[T]
 T.codec -> Codec[T]
 codec.decode(text: String) -> Result[T]
 codec.decode(json: JSON.Value) -> Result[T]
-codec.decode(source, strict: Bool) -> Result[T]
+codec.decode(text: String, strict: Bool) -> Result[T]
+codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members -> List[StructMember]

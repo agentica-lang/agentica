@@ -142,9 +142,9 @@ static const agc_string *key_step(const agc_string *key) {
 }
 
 /* Strict decoding: the first key of the object j that is not one of the n names, as the error "path.key: unknown key"
-   with the path of the depth open frames of stack; false when every key is known. The members of an object have
-   distinct keys, so the keys are all known when each name found accounts for one of them; only then is a key looked
-   for, member by member. */
+   with the path of the depth open frames of stack; false when every key is known. The names are distinct (the fields
+   of a struct), so the keys are all known when each name found accounts for one member; only otherwise is a key
+   looked for, member by member. */
 static bool unknown_key(agc_vm *vm, const agc_json *j, const agc_string *const *names, size_t n,
                         const decode_frame *stack, size_t depth, agc_value *error) {
   agc_charge(vm, n);
@@ -152,8 +152,8 @@ static bool unknown_key(agc_vm *vm, const agc_json *j, const agc_string *const *
   for (size_t k = 0; k < n; k++)
     if (agc_json_find(j, names[k])) known++;
   if (known == j->count) return false;
-  agc_charge(vm, (uint64_t)j->count * n);
   for (size_t m = 0; m < j->count; m++) {
+    agc_charge(vm, n);
     const agc_string *key = j->members[m].key;
     if (named_one_of(key, names, n)) continue;
     const agc_string *step = key_step(key);

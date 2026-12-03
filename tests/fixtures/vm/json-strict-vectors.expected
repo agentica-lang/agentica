@@ -1,9 +1,9 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 1335,
+  "steps": 1521,
   "stdout": [
-    "21 vectors ok",
+    "24 vectors ok",
     ""
   ],
   "stderr": []

@@ -20,3 +20,6 @@
 {"name": "n", "server": {"host": "a", "9lives": 1}}	error	server["9lives"]: unknown key	-
 {"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1}	error	["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..."]: unknown key	-
 {"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1}	error	kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: unknown key	-
+{"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkézz": 1}	error	["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..."]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "éééééééééééééééééééééééééééééééééééééééé": 1}	error	["éééééééééééééééééééééééééééééééé..."]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "éééééééééééééééééééééééééééééééé": 1}	error	["éééééééééééééééééééééééééééééééé"]: unknown key	-
