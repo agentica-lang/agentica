@@ -740,12 +740,19 @@ static void cancel_call(agc_stdin_reader *r, bool line) {
 /* On the I/O thread, the cancel half of the job: the read in flight ends without taking what comes later. A line read
    of a console ends with an Enter key put in its input, as libuv stops one, since Windows cannot cancel it; the thread
    takes that key off again (console_call). A wait for a key ends on `stop`, and a _read of a pipe or a socket is
-   cancelled. A read that ended already keeps what it read; one that the user's own Enter ended just before leaves the
-   key put in to the next reader, as the end of its line. */
+   cancelled. A read that ended already keeps what it read (no `job` is left then); one that the user's own Enter ended
+   just before leaves the key put in to the next reader, as the end of its line. Accepted edges: with echo on, the key
+   shows as a new line; when the key cannot be put in, or a raw ReadConsoleW does not cancel, the tries of cancel_call
+   hold the I/O thread for up to CANCEL_TRIES ticks. */
 void agc_stdin_cancel(agc_stdin_reader *r) {
   uv_mutex_lock(&r->lock);
+  if (!r->job) {
+    uv_mutex_unlock(&r->lock);
+    return;
+  }
   r->cancelled = true;
   SetEvent(r->stop);
+  bool line = false;
   if (r->reading == READING_LINE) {
     INPUT_RECORD enter = {.EventType = KEY_EVENT};
     enter.Event.KeyEvent.bKeyDown = TRUE;
@@ -754,10 +761,10 @@ void agc_stdin_cancel(agc_stdin_reader *r) {
     enter.Event.KeyEvent.wVirtualScanCode = (WORD)MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC);
     enter.Event.KeyEvent.uChar.UnicodeChar = L'\r';
     DWORD written;
-    (void)WriteConsoleInputW(r->handle, &enter, 1, &written);
+    line = !WriteConsoleInputW(r->handle, &enter, 1, &written);
   }
   uv_mutex_unlock(&r->lock);
-  if (r->started) cancel_call(r, false);
+  if (r->started) cancel_call(r, line);
 }
 
 /* The thread is told to end, and a read it is in is cancelled where Windows can (a pipe, a wait for a key).
