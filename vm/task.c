@@ -475,6 +475,9 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->arena = NULL;
   t->cursor = NULL;
   t->inbox = agc_void();
+  t->trap_channel = NULL;
+  t->trap_wrap = agc_void();
+  t->trapping = false;
   t->turn_cost = 0;
   /* A service task was counted as done when it was spawned (agc_task_spawn_in), an uncounted one when it left. */
   if (!t->group && !t->service && !t->uncounted) atomic_fetch_add_explicit(&vm->rt->tasks_done, 1, memory_order_relaxed);
@@ -789,12 +792,13 @@ static void crash(agc_vm *vm, agc_task *t) {
   o->kind = AGC_DONE;
   unlink_task(vm, t);
   /* The tree first: a task below an unlinked child is cancelled with that child's subtree, even when it is linked to
-     this task. Then the links: a linked child, the parent and the tasks that Task.link joined. */
+     this task. Then the links: a linked child, the parent and the tasks that Task.link joined. A trapping child is
+     held only when it is ending already (cancelled, or failed by a link). */
   for (agc_task *child = t->children, *next; child; child = next) {
     next = child->next_sibling;
     if (!child->linked)
       cancel_tree(vm, child, NULL, t);
-    else if (!child->trapping)
+    else if (!child->trapping || child->cancelled || atomic_load_explicit(&child->link_origin, memory_order_acquire))
       hold(vm, child, t);
   }
   /* A trapping end is not failed: finish_task gives it a notice instead. */
