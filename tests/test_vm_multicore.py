@@ -1436,6 +1436,53 @@ def test_a_trapping_supervisor_gets_one_notice_per_worker_and_survives(tmp_path,
         assert result.stderr.count("error[") == workers // 2
 
 
+TRAP_CANCELLED_CHILD = """\
+enum Msg
+  Down(TaskDown)
+end
+
+def spin(n: Int) -> Int
+  total = 0
+  for i in 1..n
+    total += i % 7
+  end
+  total
+end
+
+def child(ready: Channel[String]) -> Int
+  inbox: Channel[Msg] = Channel.new(4)
+  Task.trap_exit(inbox) do |down| Msg.Down(down) end
+  _ = ready.send("trapping", 1000)
+  spin(3000000)
+end
+
+def parent(ready: Channel[String]) -> Int
+  kid = Task.spawn_link(&child, ready)
+  _ = ready.recv(5000)
+  Task.cancel(kid)
+  10 / 0
+end
+
+def main() -> Void
+  ready: Channel[String] = Channel.new(1)
+  _top = Task.spawn(&parent, ready)
+  Task.sleep(300)
+  puts(Task.unobserved_crash().ok?)
+  puts(Task.pending_count())
+end
+"""
+
+
+# The child is cancelled while it runs on another scheduler; before the fix its notice observed the crash about one run
+# in three.
+@RACE
+def test_a_cancelled_trapping_child_does_not_observe_its_parents_crash(tmp_path, repeats):
+    bytecode = program(tmp_path, "trap-cancelled", TRAP_CANCELLED_CHILD)
+    for _ in range(6 * repeats):
+        result = vm(bytecode)
+        assert result.stdout == "true\n0\n", result.stderr[-2000:]
+
+
 LINK_MAIN_IN_PRELUDE = """\
 def boom() -> Int
   Task.sleep(200)

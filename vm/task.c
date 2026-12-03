@@ -451,6 +451,12 @@ static void hold(agc_vm *vm, agc_task *t, agc_task *holder) {
 
 /* The notice of TARGET's end for TRAPPER, a task that traps exits: a monitor of TARGET with the trap's channel and
    wrap. A trapped crash counts as observed once its notice is in the channel. */
+/* A trapping task that is cancelled or failed by a link ends soon: it takes no notice, and is held like a task that
+   does not trap. */
+static bool trap_ending(agc_task *t) {
+  return t->cancelled || atomic_load_explicit(&t->link_origin, memory_order_acquire);
+}
+
 static agc_monitor *trap_notice(agc_task *trapper, agc_task *target) {
   agc_monitor *m = agc_alloc(sizeof *m);
   m->target = target;
@@ -482,7 +488,7 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   /* A service task was counted as done when it was spawned (agc_task_spawn_in), an uncounted one when it left. */
   if (!t->group && !t->service && !t->uncounted) atomic_fetch_add_explicit(&vm->rt->tasks_done, 1, memory_order_relaxed);
   for (agc_link *l = t->links; l; l = l->next) {
-    if (!l->peer->trapping) continue;
+    if (!l->peer->trapping || trap_ending(l->peer)) continue;
     agc_monitor *m = trap_notice(l->peer, t);
     m->next = t->monitors;
     t->monitors = m;
@@ -793,12 +799,12 @@ static void crash(agc_vm *vm, agc_task *t) {
   unlink_task(vm, t);
   /* The tree first: a task below an unlinked child is cancelled with that child's subtree, even when it is linked to
      this task. Then the links: a linked child, the parent and the tasks that Task.link joined. A trapping child is
-     held only when it is ending already (cancelled, or failed by a link). */
+     held only when it is ending already. */
   for (agc_task *child = t->children, *next; child; child = next) {
     next = child->next_sibling;
     if (!child->linked)
       cancel_tree(vm, child, NULL, t);
-    else if (!child->trapping || child->cancelled || atomic_load_explicit(&child->link_origin, memory_order_acquire))
+    else if (!child->trapping || trap_ending(child))
       hold(vm, child, t);
   }
   /* A trapping end is not failed: finish_task gives it a notice instead. */
