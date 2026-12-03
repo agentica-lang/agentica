@@ -1305,6 +1305,79 @@ def test_linked_crashes_reach_parents_in_a_turn_or_parked_and_print_once(tmp_pat
         assert result.stderr.count("error[RUNTIME-DIVISION-BY-ZERO] in a task") == pairs
 
 
+# Task.link and Task.unlink against a crash on another scheduler: each watcher links to a crasher, and every other one
+# unlinks at once; the crashers crash together once every watcher is ready, while the watchers spin or wait parked.
+# A watcher that kept its link waits for nothing but the crash, one that unlinked returns, and each crash prints once.
+LINK_LIVE = """\
+struct Watch
+  target: Task[Result[Int]]
+  keep: Bool
+  ready: Channel[Int]
+  never: Channel[Int]
+end
+
+def boom(go: Channel[Int]) -> Result[Int]
+  n = go.recv(5000).unwrap!
+  Task.sleep(n %% 3)
+  ok(10 / 0)
+end
+
+def watch(w: Watch) -> Result[Int]
+  Task.link(w.target)
+  if !w.keep
+    Task.unlink(w.target)
+  end
+  _ = w.ready.send(1, 5000)
+  total = 0
+  for i in 1..100000
+    total += i %% 7
+  end
+  if w.keep
+    _ = w.never.recv(60000).unwrap!
+  end
+  Task.sleep(20)
+  ok(total)
+end
+
+def main() -> Void
+  go: Channel[Int] = Channel.new(%(pairs)d)
+  crashers = (1..%(pairs)d).map do |_n| Task.spawn(&boom, go) end
+  ready: Channel[Int] = Channel.new(%(pairs)d)
+  never: Channel[Int] = Channel.new(1)
+  watchers = (0...crashers.size).map do |i|
+    Task.spawn(&watch, Watch(target: crashers[i], keep: i %% 2 == 0, ready: ready, never: never))
+  end
+  (1..%(pairs)d).each do |_n| _ = ready.recv(5000).unwrap! end
+  (1..%(pairs)d).each do |n| _ = go.send(n, 1000) end
+  kept = 0
+  released = 0
+  for i in 0...watchers.size
+    if Task.await(watchers[i]).ok?
+      if i %% 2 == 0
+        kept += 1
+      else
+        released += 1
+      end
+    end
+    _ = Task.await(crashers[i])
+  end
+  puts(kept)
+  puts(released)
+  puts(Task.pending_count())
+end
+"""
+
+
+@RACE
+def test_live_links_and_unlinks_race_crashes_and_print_once(tmp_path, repeats):
+    pairs = 24
+    bytecode = program(tmp_path, "link-live", LINK_LIVE % {"pairs": pairs})
+    for _ in range(repeats):
+        result = vm(bytecode)
+        assert (result.code, result.stdout) == (0, "0\n%d\n0\n" % (pairs // 2)), result.stderr[-2000:]
+        assert result.stderr.count("error[RUNTIME-DIVISION-BY-ZERO] in a task") == pairs
+
+
 LINK_MAIN_IN_PRELUDE = """\
 def boom() -> Int
   Task.sleep(200)

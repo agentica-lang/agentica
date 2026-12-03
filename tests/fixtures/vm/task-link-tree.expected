@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 213,
+  "stdout": [
+    "child TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "parent TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "released TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "releasing 9",
+    "false",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-link-tree.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":33,\"line\":16},\"start\":{\"column\":32,\"line\":16}},\"spawned_at\":{\"column\":14,\"file\":\"@fixtures/vm/task-link-tree.agc\",\"line\":45},\"stack\":[{\"column\":32,\"file\":\"@fixtures/vm/task-link-tree.agc\",\"function\":\"divide\",\"line\":16,\"tail\":true}],\"task\":true}",
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-link-tree.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":33,\"line\":16},\"start\":{\"column\":32,\"line\":16}},\"spawned_at\":{\"column\":9,\"file\":\"@fixtures/vm/task-link-tree.agc\",\"line\":36},\"stack\":[{\"column\":32,\"file\":\"@fixtures/vm/task-link-tree.agc\",\"function\":\"divide\",\"line\":16,\"tail\":true}],\"task\":true}",
+    ""
+  ]
+}

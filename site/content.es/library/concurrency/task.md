@@ -90,7 +90,7 @@ Task.spawn_link(function: Fn[A, R], argument: A) -> Task[R]
 
 Inicia la tarea como `Task.spawn` (las mismas formas y el bloque) y la enlaza con el llamador antes de que pueda ejecutarse.
 
-- Un enlace une las dos tareas en ambos sentidos y dura hasta que una de las dos termina. Solo `Task.spawn_link` crea uno: una tarea en marcha no se puede enlazar ni desenlazar.
+- Un enlace une las dos tareas en ambos sentidos y dura hasta que una de las dos termina o `Task.unlink` lo quita. `Task.link` crea el mismo enlace entre tareas en marcha.
 - Un fallo de un extremo termina la otra con el mismo diagnóstico: el mismo código, mensaje y lugar, así que una espera o un monitor de ella informa del error original. La tarea falla cuando le toca ejecutarse, y ninguno de su propio código se ejecuta entre medias. Una tarea que está en un turno en otro planificador cuando llega el fallo termina ese turno, y si devuelve algo en él, termina con su propio resultado. Cuando el fallo llega a `main`, la ejecución termina con ese diagnóstico.
 - El fallo sigue por los enlaces de las tareas que alcanza: una tarea hija fallida termina a su tarea padre, que termina a sus otras tareas hijas enlazadas, y así sucesivamente. Las tareas no enlazadas siguen el árbol de tareas: un fallo cancela a las tareas hijas de la tarea fallida.
 - Una devolución o una cancelación deja la otra tarea en marcha. Una cancelación de una tarea padre aún llega a sus tareas hijas, como para cualquier tarea. Una tarea que terminó antes de que llegue el fallo no falla.

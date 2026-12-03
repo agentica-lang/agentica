@@ -1,0 +1,15 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 180,
+  "stdout": [
+    "leaf TaskExit.Cancelled ",
+    "middle TaskExit.Cancelled ",
+    "top TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-link-deep.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":7,\"line\":31},\"start\":{\"column\":6,\"line\":31}},\"spawned_at\":{\"column\":14,\"file\":\"@fixtures/vm/task-link-deep.agc\",\"line\":37},\"stack\":[{\"column\":6,\"file\":\"@fixtures/vm/task-link-deep.agc\",\"function\":\"top\",\"line\":31}],\"task\":true}",
+    ""
+  ]
+}

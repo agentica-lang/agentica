@@ -6,6 +6,8 @@ Task.spawn(block: Fn[A, R], arg: A) -> Task[R]
 Task.spawn_owning(block: Fn[A, R], handle: A) -> Task[R]
 Task.spawn_link(block: Fn[R]) -> Task[R]
 Task.spawn_link(block: Fn[A, R], arg: A) -> Task[R]
+Task.link(task: Task[R]) -> Void
+Task.unlink(task: Task[R]) -> Void
 Task.await(task: Task[R]) -> R
 Task.await(task: Task[R], timeout_ms: Int) -> Await[R]
 Task.map(items: List[A], limit: Int, timeout_ms: Int, block: Fn[A, Result[R]]) -> List[Result[R]]
@@ -129,8 +131,12 @@ until either ends. A crash of one ends the other with the same diagnostic, on
 through its links (a crashed child ends its parent and that parent's other
 linked children); a crash that reaches `main` ends the run with it. A return or
 a cancel leaves the other running. The crash is printed and counted once, and an
-await or monitor of any task it reached observes it. There is no way to link a
-running task.
+await or monitor of any task it reached observes it. `Task.link(task)` makes the
+same link between the caller and a running task (a `Task[R]` or `TaskRef`);
+linking twice or itself does nothing, and linking a task that crashed already
+fails the caller at once. `Task.unlink(task)` removes a link; a crash that
+reached the caller before still fails it. The tree comes first: a task under an
+unlinked child of the crashed task is cancelled, even when linked to it.
 
 ## Monitors
 
