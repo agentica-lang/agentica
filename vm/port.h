@@ -545,10 +545,6 @@ typedef struct agc_timers {
   agc_lock *lock;
 } agc_timers;
 
-/* A Task.monitor registration on its task (`monitors`, changed under rt->sync). When the task settles, the runtime
-   runs wrap(TaskDown) in a service task of its own and offers the result to channel without waiting (monitor_fire in
-   vm/task.c); `span` is the call, the spawn site of that task. `observes`: a notice that goes in observes a crash of
-   the task; false for a monitor through a TaskRef. */
 /* One end of a link between two tasks (Task.link, Task.spawn_link, vm/task.c): it sits in the `links` list of its task,
    `peer` is the task at the other end and `twin` the node in the peer's list, so either end removes both in O(1).
    Under rt->sync. */
@@ -557,6 +553,10 @@ typedef struct agc_link {
   struct agc_task *peer;
 } agc_link;
 
+/* A Task.monitor registration on its task (`monitors`, changed under rt->sync). When the task settles, the runtime
+   runs wrap(TaskDown) in a service task of its own and offers the result to channel without waiting (monitor_fire in
+   vm/task.c); `span` is the call, the spawn site of that task. `observes`: a notice that goes in observes a crash of
+   the task; false for a monitor through a TaskRef. */
 typedef struct agc_monitor {
   struct agc_monitor *next;
   struct agc_task *target;

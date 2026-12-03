@@ -226,10 +226,13 @@ bool agc_task_claim(agc_task *t) {
 
 void agc_task_stepper(agc_vm *vm, agc_stepper *stepper) { vm->task->stepper = stepper; }
 
-/* The node of T's link to PEER, or NULL. */
+/* The node in T's list of the link between T and PEER, or NULL. Both lists are walked together, so the walk stops
+   when the shorter one ends: O(1) for a worker with one link, whatever its supervisor holds. */
 static agc_link *link_to(const agc_task *t, const agc_task *peer) {
-  for (agc_link *l = t->links; l; l = l->next)
-    if (l->peer == peer) return l;
+  for (agc_link *a = t->links, *b = peer->links; a && b; a = a->next, b = b->next) {
+    if (a->peer == peer) return a;
+    if (b->peer == t) return b->twin;
+  }
   return NULL;
 }
 
@@ -260,11 +263,10 @@ static void link_drop(agc_task *t, agc_link *l) {
   l->peer = NULL;
 }
 
-/* Links A and B both ways, once (Task.link, Task.spawn_link); `linked` follows a link between a task and its tree
-   parent. Under rt->sync. */
+/* Links A and B both ways, A and B not linked yet (Task.link checks, a Task.spawn_link child is new); `linked` follows
+   a link between a task and its tree parent. Under rt->sync. */
 static void link_tasks(agc_vm *vm, agc_task *a, agc_task *b) {
   agc_sync_assert(vm);
-  if (a == b || link_to(a, b)) return;
   agc_link *la = agc_alloc(sizeof *la), *lb = agc_alloc(sizeof *lb);
   la->peer = b;
   lb->peer = a;
@@ -516,7 +518,15 @@ static void end_cancelled_locked(agc_vm *vm, agc_task *t) {
      and ends it. If it is not there, the pusher or a scheduler that popped it ends it: agc_task_next checks the flag.
    - A PARKED task is claimed by a CAS (agc_task_claim), the same race as a waker's. The winner owns it. A loser looks
      at the state again: a waker made it READY. */
+/* A cancel or a crash that a link brought ends the task already; a cancel walk takes the first for done, and leaves
+   the second, which ends the task with that crash (link_fail), and its children through its own crash. */
+static bool ending(const agc_task *t) {
+  return atomic_load_explicit(&t->cancelled, memory_order_seq_cst) ||
+         atomic_load_explicit(&t->link_origin, memory_order_seq_cst);
+}
+
 static void cancel_one(agc_vm *vm, agc_task *t, const char *why) {
+  if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst)) return;
   atomic_store_explicit(&t->cancelled, true, memory_order_seq_cst);
   /* Two calls, not one with a "%s" for " at=": the trace escaper quotes a text value that holds a space or '='. */
   if (!t->group && why)
@@ -564,7 +574,7 @@ static void cancel_one(agc_vm *vm, agc_task *t, const char *why) {
 static void cancel_tree(agc_vm *vm, agc_task *root, const char *why, agc_task *holder) {
   agc_sync_assert(vm);
   if (root == vm->rt->main || root->state == AGC_TASK_DONE) return;
-  if (root->cancelled) {
+  if (ending(root)) {
     hold(vm, root, holder);
     return;
   }
@@ -573,7 +583,7 @@ static void cancel_tree(agc_vm *vm, agc_task *root, const char *why, agc_task *h
   uint64_t count = 0;
   for (;;) {
     agc_task *child = t->children;
-    while (child && child->cancelled) {
+    while (child && ending(child)) {
       if (child->held_walk != walk) {
         hold(vm, child, t);
         child->held_walk = walk;
@@ -769,18 +779,17 @@ static void crash(agc_vm *vm, agc_task *t) {
   }
   o->kind = AGC_DONE;
   unlink_task(vm, t);
+  /* The links first, so a linked task below an unlinked child is marked before the walk of that child reaches it, and
+     ends with this crash rather than cancelled (cancel_one). */
+  for (agc_link *l = t->links; l; l = l->next)
+    link_deliver(vm, l->peer, t);
   for (agc_task *child = t->children, *next; child; child = next) {
     next = child->next_sibling;
     if (!child->linked)
       cancel_tree(vm, child, NULL, t);
-    else {
-      link_deliver(vm, child, t);
+    else
       hold(vm, child, t);
-    }
   }
-  /* The other ends: the parent, and the tasks that Task.link joined; a linked child was reached above. */
-  for (agc_link *l = t->links; l; l = l->next)
-    if (l->peer->parent != t || !l->peer->linked) link_deliver(vm, l->peer, t);
   finish_task(vm, t);
 }
 
@@ -1656,7 +1665,7 @@ static agc_value builtin_link(agc_vm *vm, agc_value *args, uint32_t span) {
     if (peer->crashed && link_deliver(vm, t, peer)) vm->yield = true;
     return agc_void();
   }
-  link_tasks(vm, t, peer);
+  if (!link_to(t, peer)) link_tasks(vm, t, peer);
   return agc_void();
 }
 
