@@ -500,7 +500,8 @@ agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32
       decode_frame *f = &stack[depth];
       open_frame(vm, f, j, kind, arg);
       agc_value error;
-      if (strict && f->def &&
+      /* open_frame sets def for a struct frame, and only for one. */
+      if (strict && f->kind == AGC_TYPE_STRUCT &&
           unknown_key(vm, j, (const agc_string *const *)f->def->fields, f->def->count, stack, depth, &error))
         return error;
       if (f->n) {
