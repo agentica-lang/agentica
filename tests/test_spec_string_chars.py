@@ -3,6 +3,7 @@ help that points a `for` over a String at them, and the characters against Pytho
 """
 
 import json
+import time
 
 import pytest
 
@@ -71,3 +72,19 @@ def test_each_char_and_chars_match_python(tmp_path):
         expected += [json.dumps(c, ensure_ascii=False) for c in text]
         expected.append(f"{len(text)} true")
     assert result.stdout.splitlines() == expected
+
+
+@pytest.mark.slow
+def test_each_char_stays_linear_when_the_block_reads_another_string(tmp_path):
+    # c.at(0) moves the task's UTF-8 cursor off s at every character. A quadratic each_char takes about 14 times as
+    # long on 4 times the text; a linear one about 4 times.
+    def seconds(count):
+        path = tmp_path / ("long-%d.agc" % count)
+        path.write_text(MAIN + f'  s = "é" * {count}\n  s.each_char do |c| _ = c.at(0) end\n  puts(s.length)\nend\n',
+                        encoding="utf-8")
+        start = time.monotonic()
+        result = run(cli() + [str(path)])
+        assert result.stdout == "%d\n" % count, result.stderr
+        return time.monotonic() - start
+
+    assert seconds(4_000_000) < 8 * seconds(1_000_000)

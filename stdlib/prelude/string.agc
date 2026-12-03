@@ -4,15 +4,20 @@ private
 
 def chars(s: String) -> List[String] = s.split("")
 
-# Characters go in slices of at most 1024: a block that reads another string cannot make each step walk from the start.
+# The slices of at most 1024 characters are all cut before the first call, while s holds the task's UTF-8 cursor: a
+# block that reads another string moves it, and a slice cut after that would walk from an end of s.
 def each_char(s: String, block: Fn[String, Void]) -> Void
+  slices: List[String] = []
   start = 0
   while start < s.length
     size = (s.length - start).clamp(0, 1024)
-    for c in s.slice(start, size).split("")
+    slices = slices.push(s.slice(start, size))
+    start += size
+  end
+  for slice in slices
+    for c in slice.split("")
       block.call(c)
     end
-    start += size
   end
 end
 
