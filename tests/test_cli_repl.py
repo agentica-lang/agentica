@@ -171,6 +171,13 @@ def test_a_function_with_a_template_calls_the_current_function_its_tags_name(tmp
     assert [found[3]["value"], found[5]["value"]] == ['"v=1\\n"', '"v=2\\n"']
 
 
+def test_a_function_that_did_not_change_calls_one_a_loaded_file_declares_again(tmp_path):
+    (tmp_path / "a.agc").write_text("KK = 3\n\ndef g() -> Int = KK\n\nstruct Q\n  x: Int\nend\n", encoding="utf-8")
+    got = repl(tmp_path, "def g() -> Int = 1", "def f() -> Int = g()", "f()", ":load a.agc", "def z() -> Int = 0", "f()")
+    found = answers(got)
+    assert [found[2]["value"], found[5]["value"]] == ["1", "3"]
+
+
 def test_a_check_problem_and_a_crash_leave_the_session_as_it_was(tmp_path):
     got = repl(tmp_path, "x = 5", "x = \"text\"", "y = 1 / (x - 5)", "x + 1")
     found = answers(got)

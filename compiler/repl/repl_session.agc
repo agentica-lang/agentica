@@ -1291,15 +1291,23 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
     end
   end
 
-  growing = true
-  while growing
-    growing = false
-    for piece in plan.pieces
-      next if piece.name == "" or changed.include?(piece.name)
+  named_by: Map[String, List[String]] = {}
+  for piece in plan.pieces
+    next if piece.name == ""
 
-      if piece.words.any? { |word: String| changed.include?(word) }
-        changed = changed.add(piece.name)
-        growing = true
+    for word in piece.words
+      named_by = named_by.put(word, named_by.get(word, []).push(piece.name))
+    end
+  end
+
+  work = changed.to_a
+  while work.size > 0
+    name = work[work.size - 1]
+    work = work.take(work.size - 1)
+    for user in named_by.get(name, [])
+      if !changed.include?(user)
+        changed = changed.add(user)
+        work = work.push(user)
       end
     end
   end
