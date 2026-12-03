@@ -13,6 +13,7 @@
 import Cache from "../analysis/cache"
 import Front from "../analysis/front"
 import Writer from "../bytecode/bytecode_writer"
+import Builtins from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import Lowering from "../lower/lowering"
@@ -55,9 +56,9 @@ end
 ## A declaration of the session: the name it declares ("" for an import), its text, its first line and its rank in a
 ## file: imports, constants, types, then functions. key is what an import imports: the same file under the same names
 ## is one import, however its path is written. `tokens` are those of its text lexed once, from offset 0 and line 1,
-## `chars` and `count` the characters and lines of its text (0 lines before it is lexed), `words` the lexemes of its
-## tokens, each once, `first_id` the first id of its nodes (-1 before its first parse) and `placed` its last parse,
-## which serves while it stays at that place.
+## `chars`, `count` and `lines` the characters, the number of lines and the lines of its text (0 lines before it is
+## lexed), `words` the lexemes of its tokens, `template` whether it has a template (`<<~EAG`), `first_id` the first id
+## of its nodes (-1 before its first parse) and `placed` its last parse, which serves while it stays at that place.
 struct Piece
   name: String
   text: String
@@ -67,7 +68,9 @@ struct Piece
   tokens: List[Tokens.Token] = []
   chars: Int = 0
   count: Int = 0
-  words: List[String] = []
+  lines: List[String] = []
+  words: Map[String, Bool] = {}
+  template: Bool = false
   first_id: Int = -1
   placed: Optional[Placed] = none
 end
@@ -81,8 +84,8 @@ end
 
 ## The session. `file` is the path of its virtual file, `text` every line typed so far, `lines` their number, `slots`
 ## the number of slots of the child in use, `image` what the child holds, `loads` the lines that files entered,
-## `folder` the folder that the relative imports of the entry being compiled resolve from ("" for the session's), and
-## `next_id` the first node id that no piece holds.
+## `folder` the folder that the relative imports of the entry being compiled resolve from ("" for the session's),
+## `next_id` the first node id that no piece holds, and `defaults` the builtin enums of Builtins.default_enums.
 struct Session
   file: String
   pieces: List[Piece]
@@ -92,6 +95,7 @@ struct Session
   entries: Int
   slots: Int
   image: Image.Image
+  defaults: Set[String]
   loads: List[Load] = []
   folder: String = ""
   next_id: Int = 0
@@ -157,7 +161,17 @@ def start(file: String, settings: Env.Settings) -> Started
             Writer.Written.Done(bytes) ->
               image = Image.first(program, over.tables)
               Started.Ready(
-                Session(file: file, pieces: [], bindings: {}, text: "", lines: 0, entries: 0, slots: 0, image: image),
+                Session(
+                  file: file,
+                  pieces: [],
+                  bindings: {},
+                  text: "",
+                  lines: 0,
+                  entries: 0,
+                  slots: 0,
+                  image: image,
+                  defaults: Builtins.default_enums(),
+                ),
                 bytes,
               )
           end
@@ -717,17 +731,31 @@ end
 
 # The declarations of the file of `ranks` in the order a file takes them, each followed by a blank line.
 def declarations(gen: Gen, plan: Plan, ranks: List[Int]) -> Gen
-  out = gen
-  for rank in ranks
-    for piece in plan.pieces
-      if piece.rank == rank
-        out = add_text(out, piece.text, piece.line)
-        out = add_line(out, "", piece.line + piece.text.split("\n").size - 1)
-      end
+  lines: List[String] = []
+  origins: List[Int] = []
+  for piece in plan.pieces
+    next if !ranks.include?(piece.rank)
+
+    text = piece.lines
+    if piece.count == 0
+      text = piece.text.split("\n")
     end
+
+    lines = lines.concat(text).push("")
+    origins = origins.concat((piece.line...(piece.line + text.size)).to_a).push(1 - piece.line - text.size)
   end
 
-  out
+  Gen(lines: gen.lines.concat(lines), origins: gen.origins.concat(origins))
+end
+
+# The pieces in rank order, those of a rank in the order they have.
+def ranked(pieces: List[Piece]) -> List[Piece]
+  found: List[List[Piece]] = [[], [], [], []]
+  for piece in pieces
+    found = found.set(piece.rank, found[piece.rank].push(piece))
+  end
+
+  found[0].concat(found[1]).concat(found[2]).concat(found[3])
 end
 
 def empty_gen() -> Gen = Gen(lines: [], origins: [])
@@ -765,7 +793,8 @@ end
 
 # The pieces in the order of the file (`declarations`), each lexed once and parsed again only when its place moved. A
 # piece keeps its ids; when the ids handed out pass twice those the pieces hold, every piece is numbered again from 0.
-def placed_pieces(pieces: List[Piece], first_free: Int) -> Layout
+def placed_pieces(given: List[Piece], first_free: Int) -> Layout
+  pieces = ranked(given)
   live = 0
   for piece in pieces
     if piece.placed.some?
@@ -782,29 +811,23 @@ def placed_pieces(pieces: List[Piece], first_free: Int) -> Layout
 
   offset = 0
   line = 1
-  for rank in [0, 1, 2, 3]
-    at = 0
-    for piece in out
-      if piece.rank == rank
-        case placed_at(piece, offset, line, next_id)
-          none -> return Layout(pieces: pieces, next_id: first_free, ok: false)
-          some(done) ->
-            out = out.set(at, done)
-            if piece.first_id < 0
-              next_id = done.placed.unwrap!.next_id
-            end
-
-            # The piece's lines and the empty line after it.
-            offset += done.chars + 2
-            line += done.count + 1
+  placed: List[Piece] = []
+  for piece in out
+    case placed_at(piece, offset, line, next_id)
+      none -> return Layout(pieces: pieces, next_id: first_free, ok: false)
+      some(done) ->
+        placed = placed.push(done)
+        if piece.first_id < 0
+          next_id = done.placed.unwrap!.next_id
         end
-      end
 
-      at += 1
+        # The piece's lines and the empty line after it.
+        offset += done.chars + 2
+        line += done.count + 1
     end
   end
 
-  Layout(pieces: out, next_id: next_id, ok: true)
+  Layout(pieces: placed, next_id: next_id, ok: true)
 end
 
 # The piece parsed with its first line at `line` and its first character at `offset` of the file, from its ids or
@@ -816,11 +839,19 @@ def placed_at(piece: Piece, offset: Int, line: Int, free: Int) -> Optional[Piece
     case Lexer.lex(piece.text + "\n")
       Diag.Outcome.Failed(_) -> return none
       Diag.Outcome.Done(tokens) ->
+        words: Map[String, Bool] = {}
+        for token in tokens
+          words = words.put(bare_word(token.lexeme), true)
+        end
+
+        lines = piece.text.split("\n")
         lexed = piece.with(
           tokens: tokens,
           chars: piece.text.split("").size,
-          count: piece.text.split("\n").size,
-          words: Set.new(tokens.map { |token: Tokens.Token| bare_word(token.lexeme) }).to_a,
+          count: lines.size,
+          lines: lines,
+          words: words,
+          template: tokens.any? { |token: Tokens.Token| token.kind == "eag" },
         )
     end
   end
@@ -885,28 +916,26 @@ def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> 
   offset = 0
   lines = 0
   first_id = plan.next_id
-  for rank in [0, 1, 2, 3]
-    for piece in plan.pieces
-      if piece.rank == rank
-        placed = piece.placed.unwrap!
-        if rank == 3
-          functions = functions.concat(placed.declarations)
-        else
-          declarations = declarations.concat(placed.declarations)
-        end
-
-        if start.none?
-          start = some(placed.start)
-        end
-
-        if piece.first_id < first_id
-          first_id = piece.first_id
-        end
-
-        offset += piece.chars + 2
-        lines += piece.count + 1
+  for piece in plan.pieces
+    placed = piece.placed.unwrap!
+    for decl in placed.declarations
+      if piece.rank == 3
+        functions = functions.push(decl)
+      else
+        declarations = declarations.push(decl)
       end
     end
+
+    if start.none?
+      start = some(placed.start)
+    end
+
+    if piece.first_id < first_id
+      first_id = piece.first_id
+    end
+
+    offset += piece.chars + 2
+    lines += piece.count + 1
   end
 
   rest = gen.lines.drop(lines).join("\n") + "\n"
@@ -1178,7 +1207,7 @@ def built(
   settings: Env.Settings,
 ) -> Attempt
   unchanged = unchanged_functions(session, plan)
-  case Lowering.lower_from(front.linked, front.checked, [entry_name(plan)], unchanged)
+  case Lowering.lower_from(front.linked, front.checked, [entry_name(plan)], unchanged, session.defaults)
     Lowering.Lowered.Failed(problem) -> Attempt.Refused(mapped_problem(session, problem, gen))
     Lowering.Lowered.Done(program) ->
       after = typed(session, text)
@@ -1280,7 +1309,7 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
 
   now = Set.new(plan.pieces.map { |piece: Piece| piece.name })
   dropped = session.pieces.map { |piece: Piece| piece.name }.filter { |name: String| !now.include?(name) }
-  imported = plan.pieces.filter { |piece: Piece| piece.name == "" }.flat_map { |piece: Piece| piece.words }
+  imported = plan.pieces.filter { |piece: Piece| piece.name == "" }.flat_map { |piece: Piece| piece.words.keys }
   changed = Set.new(plan.declared.concat(dropped).concat(imported))
   for piece in plan.pieces
     next if piece.rank != 3
@@ -1301,7 +1330,7 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
     for piece in plan.pieces
       next if piece.name == "" or changed.include?(piece.name)
 
-      if piece.words.any? { |word: String| changed.include?(word) }
+      if names_any?(piece, changed)
         changed = changed.add(piece.name)
         growing = true
       end
@@ -1316,13 +1345,20 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
   Set.new(names.map { |piece: Piece| piece.name })
 end
 
+# Whether the piece names one of `names`, looked up from the smaller side.
+def names_any?(piece: Piece, names: Set[String]) -> Bool
+  return names.to_a.any? { |name: String| piece.words.has_key?(name) } if names.size < piece.words.size
+
+  piece.words.keys.any? { |word: String| names.include?(word) }
+end
+
 # `changed` with every piece that names one of its names, also through the pieces added.
 def named_closure(pieces: List[Piece], changed: Set[String]) -> Set[String]
   named_by: Map[String, List[String]] = {}
   for piece in pieces
     next if piece.name == ""
 
-    for word in piece.words
+    for word in piece.words.keys
       named_by = named_by.put(word, named_by.get(word, []).push(piece.name))
     end
   end
@@ -1346,7 +1382,7 @@ end
 def plain_function?(piece: Piece) -> Bool
   case piece.placed
     some(placed) ->
-      return false if placed.declarations.size != 1 or piece.tokens.any? { |token: Tokens.Token| token.kind == "eag" }
+      return false if placed.declarations.size != 1 or piece.template
 
       case Declarations.unwrap(placed.declarations[0])
         Ast.Decl.Function(node) -> node.native.none?
