@@ -105,9 +105,11 @@ builtin Channel.recv forms=1
   Channel.recv(channel: Channel[T], timeout_ms: Int) -> Result[T] shape=(Channel(Var(T)), Int) -> Result(Var(T)) rule=ChannelRecv impl="Channel.recv" effects=["concurrency"] desc="Take the oldest value; wait up to timeout_ms; error(\"channel: closed\") once closed and empty, error(\"channel: timed out\"); VM only."
 builtin Channel.send forms=1
   Channel.send(channel: Channel[T], value: T, timeout_ms: Int) -> Result[Void] shape=(Channel(Var(T)), Var(T), Int) -> Result(Void) rule=ChannelSend impl="Channel.send" effects=["concurrency"] desc="Add a value in order; wait for room up to timeout_ms; error(\"channel: closed\") or error(\"channel: timed out\"); VM only."
-builtin Codec.decode forms=2
+builtin Codec.decode forms=4
   Codec.decode(codec: Codec[T], text: String) -> Result[T] shape=(Codec(Var(T)), String) -> Result(Var(T)) rule=CodecDecode impl="JSON.decode" effects=[] desc="Decode JSON text into the codec's struct, as JSON.decode does."
   Codec.decode(codec: Codec[T], json: JSON.Value) -> Result[T] shape=(Codec(Var(T)), JSON.Value) -> Result(Var(T)) rule=CodecDecode impl="JSON.decode" effects=[] desc="Decode a JSON.Value into the codec's struct, as JSON.decode does."
+  Codec.decode(codec: Codec[T], text: String, strict: Bool) -> Result[T] shape=(Codec(Var(T)), String, Bool) -> Result(Var(T)) rule=CodecDecode impl="JSON.decode" effects=[] desc="Decode JSON text into the codec's struct, as JSON.decode with strict does."
+  Codec.decode(codec: Codec[T], json: JSON.Value, strict: Bool) -> Result[T] shape=(Codec(Var(T)), JSON.Value, Bool) -> Result(Var(T)) rule=CodecDecode impl="JSON.decode" effects=[] desc="Decode a JSON.Value into the codec's struct, as JSON.decode with strict does."
 builtin Codec.encode forms=1
   Codec.encode(codec: Codec[T], value: T) -> String shape=(Codec(Var(T)), Var(T)) -> String rule=CodecEncode impl="JSON.encode" effects=[] desc="Encode a value of the codec's struct as JSON text, as JSON.encode does."
 builtin Codec.from forms=1
@@ -387,9 +389,11 @@ builtin JSON.at forms=1
   JSON.at(json: JSON.Value, index: Int) -> Result[JSON.Value] shape=(JSON.Value, Int) -> Result(JSON.Value) rule=Plain impl="JSON.at" effects=[] desc="Read an array element; wrong kind or bad index returns an error."
 builtin JSON.bool forms=1
   JSON.bool(json: JSON.Value) -> Result[Bool] shape=(JSON.Value) -> Result(Bool) rule=Plain impl="JSON.bool" effects=[] desc="Extract a JSON boolean; wrong kind returns an error."
-builtin JSON.decode forms=2
+builtin JSON.decode forms=4
   JSON.decode(text: String, type: T) -> Result[T] shape=(String, Var(T)) -> Result(Var(T)) rule=JsonDecode impl="JSON.decode" effects=[] desc="Decode JSON text into a named struct; invalid data returns an error."
   JSON.decode(json: JSON.Value, type: T) -> Result[T] shape=(JSON.Value, Var(T)) -> Result(Var(T)) rule=JsonDecode impl="JSON.decode" effects=[] desc="Decode a JSON.Value into a named struct, with the rules and errors of its text."
+  JSON.decode(text: String, type: T, strict: Bool) -> Result[T] shape=(String, Var(T), Bool) -> Result(Var(T)) rule=JsonDecode impl="JSON.decode" effects=[] desc="Decode JSON text into a named struct; strict: true refuses a key the type does not have."
+  JSON.decode(json: JSON.Value, type: T, strict: Bool) -> Result[T] shape=(JSON.Value, Var(T), Bool) -> Result(Var(T)) rule=JsonDecode impl="JSON.decode" effects=[] desc="Decode a JSON.Value into a named struct; strict: true refuses a key the type does not have."
 builtin JSON.encode forms=1
   JSON.encode(value: T) -> String shape=(Var(T)) -> String rule=JsonEncode impl="JSON.encode" effects=[] desc="Encode JSON-compatible values; halt on non-finite Float values."
 builtin JSON.float forms=1

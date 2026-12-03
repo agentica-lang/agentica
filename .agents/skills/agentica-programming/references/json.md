@@ -11,9 +11,11 @@ JSON.node(value: JSON.Value) -> JSON.Node
 JSON.schema(type: T) -> JSON.Value
 JSON.decode(text: String, type: T) -> Result[T]
 JSON.decode(json: JSON.Value, type: T) -> Result[T]
+JSON.decode(source, type: T, strict: Bool) -> Result[T]   # source: text or JSON.Value
 T.codec -> Codec[T]
 codec.decode(text: String) -> Result[T]
 codec.decode(json: JSON.Value) -> Result[T]
+codec.decode(source, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members -> List[StructMember]
@@ -63,9 +65,12 @@ JSON.list(json: JSON.Value) -> Result[List[JSON.Value]]
   `{"tag":"Fast"}` form.
 - `JSON.decode` returns errors, with field or index paths
   (`shapes[0].values[1]`), for malformed JSON, missing fields, wrong types, Int
-  overflow and non-finite Floats. Extra object keys are ignored, so a reader
-  of a foreign format refuses by name each key that changes the result (check
-  the list against the upstream source), or the file loads with other math.
+  overflow and non-finite Floats. Extra object keys are ignored. With
+  `strict: true` (`JSON.decode(text, Config, strict: true)`,
+  `codec.decode(text, strict: true)`) the first key that a struct does not
+  have, at any level, is the error `server.timout_ms: unknown key`; a
+  `Map[String, T]` field still takes any key. Use it for configs, where a
+  misspelt key must not fall back to a default.
   An integer may decode as Float; a decimal or exponent value never decodes as
   Int.
 - A missing key of a field with a default (`wire: String = ""`) gives the

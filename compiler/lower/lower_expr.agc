@@ -506,17 +506,32 @@ def codec_value(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.Call, key: String) -
     return ok(Lowering.Out(fx: fx, slot: base))
   end
 
+  # codec.decode(source, strict: flag) takes a third register for the flag: JSON.decode(source, name, flag).
+  strict = node.args.size == 3
   fx = Lowering.alloc(Lowering.alloc(Lowering.step(fx, node.span)))
-  base = fx.next - 2
+  if strict
+    fx = Lowering.alloc(fx)
+  end
+
+  base = fx.next - node.args.size
   codec = try lower_expression(cx, fx, node.args[0], base + 1, false, false)
   value = try lower_expression(cx, codec.fx, node.args[1], base, false, false)
   spans = [node.span, Ast.expr_span(node.args[1])]
   count = 1
   fx = value.fx
+  if strict
+    flag = try lower_expression(cx, fx, node.args[2], base + 2, false, false)
+    fx = flag.fx
+  end
+
   if key == "JSON.decode"
     spans = spans.push(Ast.expr_span(node.args[0]))
-    count = 2
+    count = node.args.size
     fx = Lowering.emit_at(fx, "field", [base + 1, base + 1, CODEC_NAME], node.span)
+  end
+
+  if strict
+    spans = spans.push(Ast.expr_span(node.args[2]))
   end
 
   ok(Lowering.Out(fx: Lowering.emit_builtin(fx, base, key, count, spans), slot: base))

@@ -417,16 +417,25 @@ uint32_t agc_decode_target(agc_vm *vm, agc_value target, uint32_t span, uint32_t
   return type;
 }
 
-/* JSON.decode(source, Type): the source is JSON text or a Json value, which is decoded in place without text. */
-static agc_value builtin_decode(agc_vm *vm, agc_value *args, uint32_t span) {
+/* JSON.decode(source, Type) and JSON.decode(source, Type, strict: Bool): the source is JSON text or a Json value, which
+   is decoded in place without text. Strict decoding refuses an object key that the struct or enum does not have. */
+static agc_value decode_source(agc_vm *vm, agc_value *args, uint32_t span, bool strict) {
   uint32_t kind;
   uint32_t type = agc_decode_target(vm, args[1], span + 2, &kind);
-  if (agc_is(args[0], AGC_T_JSON)) return agc_json_decode(vm, args[0], kind, type);
+  if (agc_is(args[0], AGC_T_JSON)) return agc_json_decode(vm, args[0], kind, type, strict);
   const agc_string *s = agc_as_string(vm, args[0]);
   agc_value root;
   agc_json_status status = agc_json_parse(vm, (const uint8_t *)s->data, s->bytes, &root);
   if (status != AGC_JSON_PARSED) return failure(vm, AGC_KIND_JSON_PARSE, agc_json_status_message(status));
-  return agc_json_decode(vm, root, kind, type);
+  return agc_json_decode(vm, root, kind, type, strict);
+}
+
+static agc_value builtin_decode(agc_vm *vm, agc_value *args, uint32_t span) {
+  return decode_source(vm, args, span, false);
+}
+
+static agc_value builtin_decode_strict(agc_vm *vm, agc_value *args, uint32_t span) {
+  return decode_source(vm, args, span, agc_as_bool(vm, args[2]));
 }
 
 static agc_value builtin_schema(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -605,6 +614,7 @@ const agc_builtin agc_json_builtins[] = {
   {"JSON.bool", 1, builtin_bool, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"JSON.list", 1, builtin_list, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"JSON.decode", 2, builtin_decode, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"JSON.decode", 3, builtin_decode_strict, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"JSON.schema", 1, builtin_schema, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"JSON.kind", 1, builtin_kind, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"JSON.node", 1, builtin_node, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},

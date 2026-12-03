@@ -106,7 +106,7 @@ true
 
 ## Typed decoding
 
-`Toml.to_json` turns a `DateTime` into its string and keeps integers and floats apart (`port = 8080.0` does not decode into an `Int`). `inf` and `nan` have no JSON form: errors. `JSON.decode(json, Config)` then fills a struct, and its errors name the field path.
+`Toml.to_json` turns a `DateTime` into its string and keeps integers and floats apart (`port = 8080.0` does not decode into an `Int`). `inf` and `nan` have no JSON form: errors. `JSON.decode(json, Config)` then fills a struct, and its errors name the field path. `JSON.decode(json, Config, strict: true)` also refuses a key that `Config` does not have, with its key path (`limits.cpus: unknown key`).
 
 ```agentica
 import Toml from "std/toml"
@@ -124,7 +124,7 @@ end
 def load(text: String) -> Result[Config]
   doc = try Toml.parse(text)
   json = try Toml.to_json(doc)
-  JSON.decode(json, Config)
+  JSON.decode(json, Config, strict: true)
 end
 
 def main() -> Void
@@ -132,6 +132,7 @@ def main() -> Void
   puts(config.name)
   puts(config.limits.cpu)
   puts(load("name = \"web\"\nport = 8080.0\n[limits]\ncpu = 4\n").message)
+  puts(load("name = \"web\"\nport = 8080\n[limits]\ncpus = 4\n").message)
 end
 ```
 
@@ -139,4 +140,5 @@ end
 web
 4
 port: expected signed 64-bit Int
+limits.cpus: unknown key
 ```

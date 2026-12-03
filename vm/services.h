@@ -88,7 +88,7 @@ bool agc_json_to_float(agc_vm *vm, const agc_json *j, double *out);
 bool agc_json_to_float32(agc_vm *vm, const agc_json *j, double *out);
 /* A decodable type is a struct, an enum or a struct instance of the program: kind is AGC_TYPE_STRUCT, AGC_TYPE_ENUM or
    AGC_TYPE_INSTANCE and index its place. */
-agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t kind, uint32_t index);
+agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t kind, uint32_t index, bool strict);
 uint32_t agc_decode_target(agc_vm *vm, agc_value target, uint32_t span, uint32_t *kind);
 agc_value agc_json_schema(agc_vm *vm, uint32_t kind, uint32_t index);
 
