@@ -259,8 +259,7 @@ static void link_drop(agc_task *t, agc_link *l) {
   else
     t->links = l->next;
   if (l->next) l->next->prev = l->prev;
-  l->next = l->prev = l->twin = NULL;
-  l->peer = NULL;
+  l->next = l->prev = NULL;
 }
 
 /* Links A and B both ways, A and B not linked yet (Task.link checks, a Task.spawn_link child is new); `linked` follows
