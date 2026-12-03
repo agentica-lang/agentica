@@ -794,7 +794,8 @@ end
 def placed_at(piece: Piece, offset: Int, line: Int, free: Int) -> Optional[Piece]
   lexed = piece
   if piece.count == 0
-    case Lexer.lex(piece.text)
+    # With the line break that ends it in the file, so the span of its declaration ends where the file's parse ends it.
+    case Lexer.lex(piece.text + "\n")
       Diag.Outcome.Failed(_) -> return none
       Diag.Outcome.Done(tokens) ->
         lexed = piece.with(tokens: tokens, chars: piece.text.split("").size, count: piece.text.split("\n").size)
@@ -846,12 +847,14 @@ end
 
 # The front end over the file of an entry, whose declarations are the plan's pieces (`declarations` with every rank)
 # and whose other lines the session writes for this entry. The pieces are taken parsed (Modules.Kept), so only those
-# other lines are lexed and parsed; the file is parsed as a whole when a piece or those lines do not parse alone. A
-# type of those lines (the record of the second check) goes before the functions in the program, where a file has it.
-def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> Front.Outcome
+# other lines are lexed and parsed. A type of those lines (the record of the second check) goes before the functions
+# in the program, where a file has it. None when the plan is not placed or those lines do not parse alone: the caller
+# then parses the file as a whole (`or_whole`), in the order a file has.
+def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> Optional[Front.Outcome]
+  return none if !plan.placed
+
   text = gen_text(gen)
   settled = over(settings, session.file, text)
-  return Front.query_file(session.file, settled) if !plan.placed
 
   declarations: List[Ast.Decl] = []
   functions: List[Ast.Decl] = []
@@ -886,13 +889,13 @@ def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> 
   rest = gen.lines.drop(lines).join("\n") + "\n"
   key = settled.workspace.real_path.call(session.file)
   case Lexer.lex(rest)
-    Diag.Outcome.Failed(_) -> Front.query_file(session.file, settled)
+    Diag.Outcome.Failed(_) -> none
     Diag.Outcome.Done(tokens) ->
       moved = tokens.map { |token: Tokens.Token| moved_token(token, offset, lines + 1) }
       case Parser.parse(moved, plan.next_id)
-        Diag.Outcome.Failed(_) -> Front.query_file(session.file, settled)
+        Diag.Outcome.Failed(_) -> none
         Diag.Outcome.Done(last) ->
-          return Front.query_file(session.file, settled) if !key.ok?
+          return none if !key.ok?
 
           span = Source.Span(start: start.unwrap_or(last.span.start), stop: last.span.stop)
           types = last.declarations.filter { |decl: Ast.Decl| rank_of(decl) < 3 }
@@ -906,8 +909,16 @@ def front_of(session: Session, plan: Plan, gen: Gen, settings: Env.Settings) -> 
 
           kept = Modules.Kept(text: text, first_id: first_id, program: program, tested: false)
           parses = Modules.Parses(kept: {key.unwrap!: kept}, top: last.id + 1)
-          Front.query_cached(Cache.empty().with(parses: parses), session.file, settled)
+          some(Front.query_cached(Cache.empty().with(parses: parses), session.file, settled))
       end
+  end
+end
+
+# The outcome of front_of, or else the front end over the file parsed as a whole.
+def or_whole(outcome: Optional[Front.Outcome], session: Session, gen: Gen, settings: Env.Settings) -> Front.Outcome
+  case outcome
+    some(done) -> done
+    none -> Front.query_file(session.file, over(settings, session.file, gen_text(gen)))
   end
 end
 
@@ -942,7 +953,7 @@ def checked_once(session: Session, plan: Plan, settings: Env.Settings, discard: 
   end
 
   gen = add_line(gen, "end", line)
-  case front_of(session, plan, gen, settings)
+  case or_whole(front_of(session, plan, gen, settings), session, gen, settings)
     Front.Outcome.Rejected(problem) -> Checks.Failed(mapped_problem(session, problem, gen))
     Front.Outcome.Done(front) -> Checks.Done(found_in(session, plan, front, gen_text(gen)))
   end
@@ -1108,7 +1119,13 @@ def second_with(
   values = found.bindings.map { |binding: Binding| "#{binding.name}: #{binding.name}" }
   gen = add_line(gen, "#{record}(#{[SHOWN + ": " + value].concat(values).join(", ")})", line)
   gen = add_line(gen, "end", line)
-  case front_of(session, plan, gen, settings)
+  outcome = front_of(session, plan, gen, settings)
+  # Parsed as a whole, the file needs the record before the functions.
+  if outcome.none? and plan.placed
+    return second_with(session, text, plan.with(placed: false), found, settings, inspected)
+  end
+
+  case or_whole(outcome, session, gen, settings)
     Front.Outcome.Rejected(problem) ->
       if session_file?(session, problem.file)
         unwritten = fields.get(problem.span.start.line)
