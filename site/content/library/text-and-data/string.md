@@ -100,6 +100,37 @@ a,,b,
 ["a", "b", "c"]
 ```
 
+## each_char and chars
+
+```signature
+String.each_char(string: String, block: Fn[String, Void]) -> Void
+String.chars(string: String) -> List[String]
+```
+
+`each_char` calls the block with each character in order, without building a list; `chars` gives the characters as a list. A character is the unit of `length` and `at`. A String itself is not a list, as in Ruby: `for c in s` is `CHECK-NOT-A-LIST`, and `for c in s.chars` takes its place.
+
+```agentica
+def main() -> Void
+  "héllo".each_char do |c| puts(c) end
+  for c in "a😀".chars
+    puts(c.bytesize)
+  end
+
+  puts("".chars.size)
+end
+```
+
+```output
+h
+é
+l
+l
+o
+1
+4
+0
+```
+
 ## join
 
 ```signature
