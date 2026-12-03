@@ -477,6 +477,10 @@ end
 
 # A block of the session's file is named after its place (`block@(repl):LINE:COL`, lower_stmt.agc), which moves in
 # the file as declarations come and go: it takes the line of the session instead, so an unchanged block keeps its name.
+def renamed_blocks(program: Ir.Program, marker: String, lines: Map[Int, Int]) -> Ir.Program
+  program.with(functions: program.functions.map { |function: Ir.Function| renamed(function, marker, lines) })
+end
+
 # Whether `function` of a fresh program reads a slot, or one of the blocks (`block@file:line:column`) it makes does.
 def reads_slot?(fresh: Ir.Program, function: Ir.Function, seen: Set[String]) -> Bool
   for instr in function.body
@@ -491,10 +495,6 @@ def reads_slot?(fresh: Ir.Program, function: Ir.Function, seen: Set[String]) -> 
   end
 
   false
-end
-
-def renamed_blocks(program: Ir.Program, marker: String, lines: Map[Int, Int]) -> Ir.Program
-  program.with(functions: program.functions.map { |function: Ir.Function| renamed(function, marker, lines) })
 end
 
 def renamed(function: Ir.Function, marker: String, lines: Map[Int, Int]) -> Ir.Function

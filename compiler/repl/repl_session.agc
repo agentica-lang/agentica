@@ -1267,8 +1267,10 @@ end
 # The functions of the session that the image holds as this entry would lower them, so they are not lowered again. A
 # function is lowered again when the entry declares or drops its name, when the image lacks it, when it or one of
 # its blocks reads a slot (the slot of a constant is set by the first entry that reaches it, so its number may change,
-# Image.readers), when it is not a plain function, and when it names a function lowered again or another name the
-# entry declares or drops, since the image may give that one a new number. None when the entry adds an import.
+# Image.readers), when it is not a plain function or has a template (whose tags are one token), and when it names a
+# function lowered again, a name that the entry declares or drops, or a name an import binds (an imported file is read
+# again for each entry, so its functions may change), since the image may give that one a new number. None when the
+# entry adds an import.
 def unchanged_functions(session: Session, plan: Plan) -> Set[String]
   none_kept: Set[String] = Set.new([])
   return none_kept if !plan.placed
@@ -1278,7 +1280,8 @@ def unchanged_functions(session: Session, plan: Plan) -> Set[String]
 
   now = Set.new(plan.pieces.map { |piece: Piece| piece.name })
   dropped = session.pieces.map { |piece: Piece| piece.name }.filter { |name: String| !now.include?(name) }
-  changed = Set.new(plan.declared.concat(dropped))
+  imported = plan.pieces.filter { |piece: Piece| piece.name == "" }.flat_map { |piece: Piece| piece.words }
+  changed = Set.new(plan.declared.concat(dropped).concat(imported))
   for piece in plan.pieces
     next if piece.rank != 3
 
@@ -1308,7 +1311,7 @@ end
 def plain_function?(piece: Piece) -> Bool
   case piece.placed
     some(placed) ->
-      return false if placed.declarations.size != 1
+      return false if placed.declarations.size != 1 or piece.tokens.any? { |token: Tokens.Token| token.kind == "eag" }
 
       case Declarations.unwrap(placed.declarations[0])
         Ast.Decl.Function(node) -> node.native.none?
