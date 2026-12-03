@@ -10,7 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `agentica repl` parses each declaration of the session once instead of again for every entry, and checks an entry of declarations alone once instead of twice, so an entry after a few hundred `def`s takes less than half the time (#1817).
+- `agentica repl` parses each declaration of the session once instead of again for every entry, checks an entry of declarations alone once instead of twice, and compiles again only the functions that an entry changes or that use what it changes, so an entry after a few hundred `def`s takes about a third of the time (#1817).
 
 ### Fixed
 

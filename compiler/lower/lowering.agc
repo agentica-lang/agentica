@@ -35,13 +35,17 @@ enum Lowered
 end
 
 ## Lowers a linked program that the checker accepted.
-def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered = lowered(run(linked, checked, ["main"], false))
+def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
+  lowered(run(linked, checked, ["main"], false, Set.new([])))
+end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
 ## the program need not have: an entry of `agentica repl` (compiler/repl/). Every struct and enum that JSON.decode can
-## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry.
-def lower_from(linked: Linker.Linked, checked: Checker.Checked, roots: List[String]) -> Lowered
-  lowered(run(linked, checked, roots, true))
+## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry. The
+## functions named in `kept` are not lowered: each stands as a function with its name and no body, for one that the
+## caller already holds lowered (an entry keeps the functions it did not change, compiler/repl/repl_image.agc).
+def lower_from(linked: Linker.Linked, checked: Checker.Checked, roots: List[String], kept: Set[String]) -> Lowered
+  lowered(run(linked, checked, roots, true, kept))
 end
 
 private
@@ -81,7 +85,13 @@ struct Scanned
   covered: Set[Int]
 end
 
-def run(linked: Linker.Linked, checked: Checker.Checked, roots: List[String], every_type: Bool) -> Result[Ir.Program]
+def run(
+  linked: Linker.Linked,
+  checked: Checker.Checked,
+  roots: List[String],
+  every_type: Bool,
+  kept: Set[String],
+) -> Result[Ir.Program]
   functions: List[Located] = []
   constants: List[LocatedConst] = []
   structs: List[LocatedStruct] = []
@@ -229,6 +239,21 @@ def run(linked: Linker.Linked, checked: Checker.Checked, roots: List[String], ev
   for entry in functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
+    if kept.include?(function.name)
+      held = Ir.Function(
+        name: function.name,
+        params: params.size,
+        captures: 0,
+        slots: 0,
+        body: [],
+        file: index_of[entry.file],
+        span: function.span,
+      )
+
+      table = table.with(functions: table.functions.push(held))
+      next
+    end
+
     case function.native
       some(native) ->
         here = cx.with(file: entry.file)

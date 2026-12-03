@@ -155,6 +155,36 @@ def test_a_constant_is_built_once_and_can_be_declared_again(tmp_path):
     assert found[4]["value"] == "11"
 
 
+def test_a_function_that_did_not_change_calls_the_current_ones_and_reads_constants_set_later(tmp_path):
+    got = repl(tmp_path, "LIMIT = [1, 2, 3]", "def size() -> Int = [0].map { |v: Int| v + LIMIT.size }[0]",
+               "def over() -> Int = size() + 1",
+               "def shown() -> String = \"#{over()}\"", "shown()", "def size() -> Int = 10", "shown()",
+               "LIMIT = [1]", "def size() -> Int = LIMIT.size", "over()")
+    found = answers(got)
+    assert [found[i]["value"] for i in (4, 6, 9)] == ['"4"', '"11"', "2"]
+
+
+def test_a_function_with_a_template_calls_the_current_function_its_tags_name(tmp_path):
+    got = repl(tmp_path, 'import EAG from "std/eag"', "def g() -> Int = 1",
+               "def shown() -> String\n  <<~EAG\n    v=<%= g() %>\n  EAG\nend\n", "shown()", "def g() -> Int = 2", "shown()")
+    found = answers(got)
+    assert [found[3]["value"], found[5]["value"]] == ['"v=1\\n"', '"v=2\\n"']
+
+
+def test_a_function_that_did_not_change_calls_one_a_loaded_file_declares_again(tmp_path):
+    (tmp_path / "a.agc").write_text("KK = 3\n\ndef g() -> Int = KK\n\nstruct Q\n  x: Int\nend\n", encoding="utf-8")
+    got = repl(tmp_path, "def g() -> Int = 1", "def f() -> Int = g()", "f()", ":load a.agc", "def z() -> Int = 0", "f()")
+    found = answers(got)
+    assert [found[2]["value"], found[5]["value"]] == ["1", "3"]
+
+
+def test_callers_declared_before_their_callees_call_the_current_ones(tmp_path):
+    chain = ["def e() -> Int = 1", "def d() -> Int = e() + 1", "def c() -> Int = d() + 1", "def b() -> Int = c() + 1",
+             "def a() -> Int = b() + 1"]
+    got = repl(tmp_path, *chain, *reversed(chain), "def e() -> Int = 100", "a()")
+    assert answers(got)[11]["value"] == "104"
+
+
 def test_a_check_problem_and_a_crash_leave_the_session_as_it_was(tmp_path):
     got = repl(tmp_path, "x = 5", "x = \"text\"", "y = 1 / (x - 5)", "x + 1")
     found = answers(got)
@@ -221,13 +251,14 @@ def test_an_imported_file_edited_on_disk_is_read_again(tmp_path):
     (tmp_path / "m.agc").write_text("def g() -> Int = 1\n", encoding="utf-8")
     session = Interactive(tmp_path)
     try:
-        first = [session.ask('import M from "./m"'), session.ask("M.g()")]
+        first = [session.ask('import M from "./m"'), session.ask("M.g()"), session.ask("def k() -> Int = M.g() + 10"),
+                 session.ask("k()")]
         (tmp_path / "m.agc").write_text("\n\n\n\ndef g() -> Int = 2\n\ndef h() -> Int = g() + 1\n", encoding="utf-8")
-        later = [session.ask("M.g()"), session.ask("M.h()"), session.ask("1 + 1")]
+        later = [session.ask("M.g()"), session.ask("M.h()"), session.ask("1 + 1"), session.ask("k()")]
     finally:
         assert session.close() == 0
-    assert first[1]["value"] == "1", first
-    assert [answer.get("value") for answer in later] == ["2", "3", "2"], later
+    assert [first[1]["value"], first[3]["value"]] == ["1", "11"], first
+    assert [answer.get("value") for answer in later] == ["2", "3", "2", "12"], later
 
 
 def test_a_type_declared_again_the_same_drops_no_name(tmp_path):
