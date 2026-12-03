@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A cancelled read of a stdin that the VM cannot open again (a terminal after `su` or `sudo -u`, or no `/proc`) no longer takes the bytes typed after the cancel, so a child process gets them (#2016).
+
 ### Added
 
 - `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).

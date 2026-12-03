@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #endif
@@ -34,12 +35,18 @@
 #define FILL_WAIT 3
 /* The read that ended with no bytes because its task was cancelled: not an EOF, not a failure. */
 #define READ_CANCELLED ((int64_t)-2)
+/* The wait of a stdin whose reads block ended with input to read, which a pool job then reads. */
+#define READ_READY ((int64_t)-3)
+/* That pool job found no input any more (another process took it): the readers wait on the poll again. */
+#define READ_AGAIN ((int64_t)-4)
 
 #if defined(__linux__) || defined(__APPLE__)
 typedef struct {
   int fd;
   bool socket;
   bool waiting;
+  /* The fd's reads block: the poll only waits for input (READ_READY), and a pool job reads it. */
+  bool blocking;
   agc_io_job *job;
   agc_poller *poller;
   size_t room;
@@ -52,7 +59,7 @@ void agc_input_open(agc_vm *vm, int fd, bool flush_out) {
   agc_input *in = &vm->rt->in;
   in->fd = fd;
   in->poll_fd = -1;
-  in->poll_tried = in->poll_socket = false;
+  in->poll_tried = in->poll_socket = in->poll_blocking = in->ready = false;
   in->poller = NULL;
 #ifdef _WIN32
   in->reader = NULL;
@@ -122,8 +129,29 @@ static bool wait_readable(int fd) {
   }
 }
 
+/* A stdin whose reads block (in->poll_blocking) is read only when input is there, as a poll with no wait sees it, and
+   at most the bytes there are (FIONREAD), so the read does not wait for more (a raw terminal with VMIN above 1). An
+   end or an error with nothing to read is read too, and gives EOF or the error; so is a descriptor that poll(2) does
+   not take (POLLNVAL), which the loop's poller said was ready. Another process may read the input between this check
+   and the read, which then waits. */
+static bool input_there(int fd, size_t *room) {
+  struct pollfd p = {.fd = fd, .events = POLLIN};
+  int rc = poll(&p, 1, 0);
+  /* Another failure of poll(2) (ENOMEM) is left to the read, which reports its own. */
+  if (rc == 0 || (rc < 0 && errno == EINTR)) return false;
+  if (rc > 0 && !(p.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) return false;
+  int waiting = 0;
+  if (ioctl(fd, FIONREAD, &waiting) == 0 && waiting > 0 && (size_t)waiting < *room) *room = (size_t)waiting;
+  return true;
+}
+
 static void read_work(void *data) {
   read_request *q = data;
+  /* Checked again here, on the pool thread, since the job may have waited for a thread since its start. */
+  if (q->blocking && !input_there(q->fd, &q->room)) {
+    q->got = READ_AGAIN;
+    return;
+  }
   for (;;) {
     ssize_t n = read(q->fd, q->data, q->room);
     if (n >= 0) {
@@ -131,6 +159,10 @@ static void read_work(void *data) {
       return;
     }
     if (errno == EINTR) continue;
+    if ((errno == EAGAIN || errno == EWOULDBLOCK) && q->blocking) {
+      q->got = READ_AGAIN;
+      return;
+    }
     if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_readable(q->fd)) continue;
     q->got = -1;
     return;
@@ -139,18 +171,25 @@ static void read_work(void *data) {
 #endif
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-/* The end of a read: GOT bytes at DATA, 0 at EOF, -1 or READ_CANCELLED. Every reader that waited re-runs its
-   builtin. */
+/* The end of a read: GOT bytes at DATA, 0 at EOF, -1, READ_CANCELLED, READ_READY or READ_AGAIN. Every reader that
+   waited re-runs its builtin. */
 static void read_end(agc_vm *vm, int64_t got, const uint8_t *data) {
   agc_input *in = &vm->rt->in;
   in->reading = false;
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_IO, "stdin bytes=%" PRId64 " status=%s", got > 0 ? got : 0,
-            got > 0 ? "data" : got == 0 ? "eof" : got == READ_CANCELLED ? "cancelled" : "error");
+            got > 0             ? "data"
+            : got == 0          ? "eof"
+            : got == READ_READY ? "ready"
+            : got == READ_AGAIN ? "again"
+            : got == -1         ? "error"
+                                : "cancelled");
   if (got > 0) {
     reserve(in, (size_t)got);
     memcpy(in->buf + in->end, data, (size_t)got);
     in->end += (size_t)got;
-  } else if (got != READ_CANCELLED) {
+  } else if (got == READ_READY) {
+    in->ready = true;
+  } else if (got != READ_CANCELLED && got != READ_AGAIN) {
     in->got = got == 0 ? 0 : -1;
     in->eof_seq++;
   }
@@ -230,6 +269,8 @@ static void stdin_ready(void *data, int status) {
   read_request *q = data;
   if (status < 0)
     q->got = -1;
+  else if (q->blocking)
+    q->got = READ_READY;
   else if (!read_once(q))
     return;
   q->waiting = false;
@@ -272,12 +313,16 @@ static void watch_stdin(agc_vm *vm, agc_input *in) {
     fd = fcntl(in->fd, F_DUPFD_CLOEXEC, 3);
   } else {
     fd = agc_fd_reopen(in->fd, O_RDONLY);
+    /* It cannot be opened again (EACCES on a tty after `su`, no /proc): a duplicate is still polled, but it shares
+       the file description and its blocking flags, so it is not read on the loop (10.2.2, Stdin). */
+    if (fd < 0 && (fd = fcntl(in->fd, F_DUPFD_CLOEXEC, 3)) >= 0) in->poll_blocking = true;
   }
   if (fd < 0) return;
   int err = 0;
   in->poller = agc_poller_open(vm, fd, &err);
-  if (in->poll_socket) fcntl(fd, F_SETFL, flags);
+  if (in->poll_socket || in->poll_blocking) fcntl(fd, F_SETFL, flags);
   if (!in->poller) {
+    in->poll_blocking = false;
     close(fd);
     return;
   }
@@ -296,6 +341,7 @@ void agc_input_close(agc_vm *vm) {
   agc_poller_close(in->poller);
   in->poller = NULL;
   in->poll_fd = -1;
+  in->poll_blocking = in->ready = false;
 }
 
 /* The task parks on the read in flight or on its own (begin_read), so a callback of native code is refused before the
@@ -311,8 +357,18 @@ static int start_read(agc_vm *vm, agc_input *in) {
   q->fd = in->poller ? in->poll_fd : in->fd;
   q->socket = in->poll_socket;
   q->poller = in->poller;
-  if (!in->poller) {
+  q->blocking = in->poll_blocking;
+  bool ready = q->blocking && in->ready && input_there(in->fd, &q->room);
+  in->ready = false;
+  if (!in->poller || ready) {
+    /* A stdin whose reads block is read by the pool, on its own descriptor, after its poll said it is ready: a cancel
+       stops the poll, which is the long wait. */
+    q->fd = in->fd;
     agc_io_start(vm, &read_io, q, agc_void(), -1);
+  } else if (q->blocking) {
+    q->job = agc_io_start(vm, &poll_read_io, q, agc_void(), -1);
+    q->waiting = true;
+    agc_poller_wait(q->poller, false, stdin_ready, q);
   } else {
     q->job = agc_io_start(vm, &poll_read_io, q, agc_void(), -1);
     if (read_once(q)) {

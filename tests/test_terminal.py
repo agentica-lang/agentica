@@ -129,9 +129,11 @@ class Pty:
     """The VM on a new pty. With `controlling` the pty is its controlling terminal, so a resize sends it SIGWINCH; the
     other cases leave it not controlling, because macOS revokes a controlling terminal when its session leader ends,
     and the test reads the pty's mode after the VM ended. The test reads what the VM writes while it waits for the
-    end: macOS holds a process's exit until its output to a tty is read."""
+    end: macOS holds a process's exit until its output to a tty is read. `locked` takes every permission off the pty
+    before the VM starts, so the VM cannot open it again (EACCES, as after `su` on a tty): it polls a duplicate of its
+    stdin and reads it with a pool job once the poll says input is there."""
 
-    def __init__(self, program, mode, rows=33, cols=77, flags=(), controlling=False):
+    def __init__(self, program, mode, rows=33, cols=77, flags=(), controlling=False, locked=False):
         import fcntl
         import pty
         import termios
@@ -140,6 +142,8 @@ class Pty:
         self.resize(rows, cols)
         self.before = self.mode()
         self.text = b""
+        if locked:
+            os.fchmod(self.slave, 0)
 
         def take_terminal():
             os.setsid()
@@ -268,13 +272,9 @@ def test_a_stop_signal_gives_the_mode_back(program, ptys):
     assert pty.mode() == pty.before
 
 
-@host_only(WINDOWS, POSIX)
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-@pytest.mark.parametrize("reader", ["bytes", "line"])
-def test_a_cancelled_read_of_stdin_takes_nothing_that_comes_later(program, ptys, reader, schedulers):
-    """Issue #2013: a cancelled IO.read_bytes or IO.gets must not read what is typed after the cancel, so a child
-    process (or the next read) finds it in the terminal."""
-    pty = ptys(program, "cancel-" + reader, flags=("--schedulers", schedulers))
+def assert_cancelled_reads_take_nothing(pty):
+    """Two rounds of the program's cancel mode: after each cancel, the line typed stays in the terminal until the
+    program reads it again."""
     for turn in range(2):
         pty.read_until(b"cancelled %d\r\n" % turn)
         pty.type(b"ab\n")
@@ -283,6 +283,31 @@ def test_a_cancelled_read_of_stdin_takes_nothing_that_comes_later(program, ptys,
         pty.process.send_signal(signal.SIGUSR1)
         pty.read_until(b"got %d [97, 98, 10]\r\n" % turn)
     assert pty.wait() == 0
+
+
+@host_only(WINDOWS, POSIX)
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("reader", ["bytes", "line"])
+def test_a_cancelled_read_of_stdin_takes_nothing_that_comes_later(program, ptys, reader, schedulers):
+    """Issue #2013: a cancelled IO.read_bytes or IO.gets must not read what is typed after the cancel, so a child
+    process (or the next read) finds it in the terminal."""
+    assert_cancelled_reads_take_nothing(ptys(program, "cancel-" + reader, flags=("--schedulers", schedulers)))
+
+
+# Root opens a file whatever its permissions, so it cannot lock the pty.
+ROOT = "root opens a pty that has no permissions, so the VM never polls a duplicate of it; the other users check it"
+
+
+@host_only(WINDOWS, POSIX)
+@host_only(not WINDOWS and os.geteuid() == 0, ROOT)
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("reader", ["bytes", "line"])
+def test_a_cancelled_read_of_a_stdin_that_cannot_be_opened_again_takes_nothing_that_comes_later(program, ptys, reader,
+                                                                                              schedulers):
+    """Issue #2016: stdin that the VM cannot open again (EACCES on a tty after `su`) was read by a blocking pool job,
+    which a cancel cannot stop; a cancelled read there must leave what is typed later to the terminal too."""
+    assert_cancelled_reads_take_nothing(
+        ptys(program, "cancel-" + reader, flags=("--schedulers", schedulers), locked=True))
 
 
 @host_only(WINDOWS, POSIX)

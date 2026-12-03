@@ -209,7 +209,9 @@ typedef enum { AGC_INPUT_OK, AGC_INPUT_EOF, AGC_INPUT_WAIT, AGC_INPUT_FAILED } a
 
 typedef struct {
   int fd, poll_fd;
-  bool flush_out, pending_eof, reading, poll_tried, poll_socket;
+  /* poll_blocking: the poller watches a duplicate of a stdin that could not be opened again, whose reads block, so the
+     poll only says it is ready and a pool job reads it (vm/input.c); ready: it said so, and no read took it yet. */
+  bool flush_out, pending_eof, reading, poll_tried, poll_socket, poll_blocking, ready;
   agc_poller *poller;
 #ifdef _WIN32
   agc_stdin_reader *reader;
