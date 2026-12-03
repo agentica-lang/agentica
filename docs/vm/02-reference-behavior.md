@@ -262,7 +262,10 @@ The user-facing rules (which fields are required, the `JSON.Field` and
 - `JSON.decode(s, T, strict)` (arity 3) is the same walk. With `strict` true,
   an object opened as a struct or an enum object is checked first, in key
   order: a key that is not a field (or `tag` and `values`) is the error
-  `<path>.<key>: unknown key`, before any field of that object is read.
+  `<path>.<key>: unknown key` (`<path>["<key>"]` for a key that is not a plain
+  name, cut to 64 bytes), before any field of that object is read. Each name is
+  looked up in the object's sorted index; the members are scanned only to name
+  the unknown key.
 - A missing key of a field with a default takes the default of the Field
   defaults section (03 4.6): a constant, an empty List or Map, or a variant
   without a payload. Only the missing key: `null` is decoded as the field type.

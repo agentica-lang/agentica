@@ -68,8 +68,9 @@ JSON.list(json: JSON.Value) -> Result[List[JSON.Value]]
   overflow and non-finite Floats. Extra object keys are ignored. With
   `strict: true` (`JSON.decode(text, Config, strict: true)`,
   `codec.decode(text, strict: true)`) the first key that a struct does not
-  have, at any level, is the error `server.timout_ms: unknown key`; a
-  `Map[String, T]` field still takes any key. Use it for configs, where a
+  have (an enum object: other than `tag` and `values`), at any level, is the
+  error `server.timout_ms: unknown key`; a `Map[String, T]` field still takes
+  any key. Use it for configs, where a
   misspelt key must not fall back to a default.
   An integer may decode as Float; a decimal or exponent value never decodes as
   Int.

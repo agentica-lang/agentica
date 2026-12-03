@@ -4,7 +4,8 @@ The peer is Python's json module plus a small model of typed JSON written from
 the rules, sharing no code with the VM: with strict: true, an object decoded as
 a struct must have only the struct's keys. The keys of an object are checked in
 their order before its fields are decoded, and the first unknown one is the
-error "path.key: unknown key"; a Map field takes any key. It decodes each
+error "path.key: unknown key", or path["key"] for a key that is not a plain name,
+showing at most 64 bytes of it and then "..."; a Map field takes any key. It decodes each
 document into the Config struct of the fixture and writes one line of four
 fields joined by a tab (vector_row of json_typed_peer.py): the document, "ok" or
 "error", the encoded struct or the message, and "same", "changed" or "-".
@@ -13,6 +14,8 @@ Run by hand: python3 tests/fixtures/json-strict-vectors.py
 CI does not run it; commit both files when the vectors change.
 """
 
+import json
+import re
 from pathlib import Path
 
 from json_typed_peer import UNHANDLED, DecodeError, struct_codec, write_vectors
@@ -25,6 +28,7 @@ HEADER = (
 
 # The structs of json-strict-vectors.agc: (field, type) or (field, type, default).
 STRUCTS = {
+    "Empty": [],
     "Server": [("host", "String"), ("timeout_ms", "Int", 1000)],
     "Config": [
         ("name", "String"),
@@ -32,6 +36,7 @@ STRUCTS = {
         ("replicas", ("list", "Server"), []),
         ("labels", ("map", "Int"), {}),
         ("backup", ("optional", "Server")),
+        ("features", ("optional", "Empty")),
     ],
 }
 
@@ -53,7 +58,24 @@ DOCUMENTS = [
     '{"name": 1, "server": {"host": "a"}, "x": 1}',
     '{"x": 1, "name": 1, "server": {"host": "a"}}',
     '{"name": "n", "server": {"host": "a"}, "server": {"host": "b", "y": 1}}',
+    '{"name": "n", ' + SERVER + ', "features": {}}',
+    '{"name": "n", ' + SERVER + ', "features": {"beta": true}}',
+    '{"name": "n", "server": {"host": "a", "x.y": 1}}',
+    '{"name": "n", "server": {"host": "a", "": 1}}',
+    '{"name": "n", "server": {"host": "a", "9lives": 1}}',
+    '{"name": "n", ' + SERVER + ', "' + "k" * 70 + '": 1}',
+    '{"name": "n", ' + SERVER + ', "' + "k" * 64 + '": 1}',
 ]
+
+KEY_SHOWN = 64
+
+
+def step(path, key):
+    """The path of a refused key: path.key for a plain name, else path["key"] with at most KEY_SHOWN bytes of it."""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) and len(key) <= KEY_SHOWN:
+        return f"{path}.{key}" if path else key
+    shown = key if len(key) <= KEY_SHOWN else key[:KEY_SHOWN] + "..."
+    return f"{path}[{json.dumps(shown)}]"
 
 
 def known_keys(value, kind, path):
@@ -62,7 +84,7 @@ def known_keys(value, kind, path):
         fields = {field[0] for field in STRUCTS[kind]}
         for key in value:
             if key not in fields:
-                raise DecodeError(f"{path}.{key}: unknown key" if path else f"{key}: unknown key")
+                raise DecodeError(f"{step(path, key)}: unknown key")
     return UNHANDLED
 
 

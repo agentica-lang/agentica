@@ -114,7 +114,7 @@ end
 error("[\"a\"].y: expected required field", kind: "json.decode")
 ```
 
-With `strict: true`, an object read as a struct may have only the struct's keys, and an enum object only `tag` and `values`. The first other key is the error `path.key: unknown key`, so a misspelt key in a config is an error, not a silent default. The rule holds at every level: nested structs, list items, `Optional` fields and map values. A `Map[String, T]` field still takes any key. `strict: false` is the default.
+With `strict: true`, an object read as a struct may have only the struct's keys, and an enum object only `tag` and `values`. The first other key is the error `path.key: unknown key` (`path["key"]` for a key that is not a plain name, with at most 64 bytes of it), so a misspelt key in a config is an error, not a silent default. The rule holds at every level: nested structs, list items, `Optional` fields and map values. A `Map[String, T]` field still takes any key. `strict: false` is the default.
 
 ```agentica
 struct Server

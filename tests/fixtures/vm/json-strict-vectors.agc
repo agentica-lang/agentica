@@ -1,5 +1,8 @@
 # Checks JSON.decode with strict: true against the vectors of tests/fixtures/json-strict-vectors.py: each document is
 # decoded from its text and from its JSON.Value value, and both must give the peer's encoded text or error message.
+struct Empty
+end
+
 struct Server
   host: String
   timeout_ms: Int = 1000
@@ -11,6 +14,7 @@ struct Config
   replicas: List[Server] = []
   labels: Map[String, Int] = {}
   backup: Optional[Server]
+  features: Optional[Empty]
 end
 
 # The outcome of one decode in the peer's words: "ok", a tab and the encoded text, or "error", a tab and the message.
