@@ -122,6 +122,14 @@ def test_the_span_of_a_declaration_ends_where_a_file_ends_it(tmp_path):
     assert place(found[1]) == (4, 1, 6, 1)
 
 
+def test_an_entry_of_declarations_alone_gives_its_own_problem_before_one_of_a_name_it_names(tmp_path):
+    # The entry turns the type of `p` into a constant and has an unknown type of its own, which is the problem given.
+    (tmp_path / "y.agc").write_text("PP = 1\n\ndef k(p: Nope) -> Int = 1\n", encoding="utf-8")
+    found = answers(repl(tmp_path, "struct PP\n  x: Int\nend", "p = PP(x: 1)", ":load y.agc"))
+    assert code(found[2]) == "CHECK-UNKNOWN-TYPE"
+    assert place(found[2]) == (3, 10, 3, 14)
+
+
 def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     got = repl(tmp_path, "struct P\n  a: Int\nend", "p = P(a: 1)", "n = 2",
                "struct P\n  a: Int\n  b: Int\nend", "p", "P(a: n, b: 3)")
