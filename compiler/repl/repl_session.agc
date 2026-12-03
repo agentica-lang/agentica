@@ -6,8 +6,9 @@
 ## session as a parameter. The checker gives the type of each name (a first check), then the function gives the value
 ## to show and every name back in a struct (a second check), and that program is lowered and merged over the image.
 ## The lines of the file map to the lines of the session, which count every line typed, so a message points at what
-## the user typed (`(repl):12:5`). A declaration is lexed once and parsed again only when its place in the file moves
-## (`placed_pieces`); the front end takes the pieces parsed and parses only the lines written for the entry (`front_of`).
+## the user typed (`(repl):12:5`). A declaration is lexed once and parsed again only when its place in the file
+## moves (`placed_pieces`); the front end takes the pieces parsed and parses only the lines written for the entry
+## (`front_of`).
 
 import Cache from "../analysis/cache"
 import Front from "../analysis/front"
