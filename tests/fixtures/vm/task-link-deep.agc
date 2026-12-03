@@ -1,6 +1,5 @@
-# A task linked to a task above its parent ends with that task's crash, not cancelled: the crash marks the tasks it
-# links to before it cancels its other descendants, and a marked task ends with the crash. Its parent, linked to
-# nothing, is cancelled as before.
+# A task linked to a task above its parent is below the crashed task in the tree: the crash cancels the subtree of its
+# unlinked child first, and the linked task with it, as it cancels any task there.
 struct Lines
   refs: Channel[Task[Int]]
   leaves: Channel[TaskRef]

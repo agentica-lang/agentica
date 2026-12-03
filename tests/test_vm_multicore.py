@@ -1306,12 +1306,13 @@ def test_linked_crashes_reach_parents_in_a_turn_or_parked_and_print_once(tmp_pat
 
 
 # Task.link and Task.unlink against a crash on another scheduler: each watcher links to a crasher, and every other one
-# unlinks at once; the crashers crash together once main lets them, while the watchers spin in a turn or wait parked.
+# unlinks at once; the crashers crash together once every watcher is ready, while the watchers spin or wait parked.
 # A watcher that kept its link always ends with the crash, one that unlinked always returns, and each crash prints once.
 LINK_LIVE = """\
 struct Watch
   target: Task[Result[Int]]
   keep: Bool
+  ready: Channel[Int]
 end
 
 def boom(go: Channel[Int]) -> Result[Int]
@@ -1325,6 +1326,7 @@ def watch(w: Watch) -> Result[Int]
   if !w.keep
     Task.unlink(w.target)
   end
+  _ = w.ready.send(1, 5000)
   total = 0
   for i in 1..100000
     total += i %% 7
@@ -1336,8 +1338,11 @@ end
 def main() -> Void
   go: Channel[Int] = Channel.new(%(pairs)d)
   crashers = (1..%(pairs)d).map do |_n| Task.spawn(&boom, go) end
-  watchers = (0...crashers.size).map do |i| Task.spawn(&watch, Watch(target: crashers[i], keep: i %% 2 == 0)) end
-  Task.sleep(30)
+  ready: Channel[Int] = Channel.new(%(pairs)d)
+  watchers = (0...crashers.size).map do |i|
+    Task.spawn(&watch, Watch(target: crashers[i], keep: i %% 2 == 0, ready: ready))
+  end
+  (1..%(pairs)d).each do |_n| _ = ready.recv(5000).unwrap! end
   (1..%(pairs)d).each do |n| _ = go.send(n, 1000) end
   kept = 0
   released = 0

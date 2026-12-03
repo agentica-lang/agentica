@@ -128,6 +128,7 @@ Links the caller and `task` (a `Task[R]` or a `TaskRef`) in both directions, the
 - Linking a task that is already linked to the caller does nothing, and so does linking the caller itself. There is one link between two tasks.
 - If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing.
 - A child that links to its parent is linked as a `Task.spawn_link` child is: a crash of the parent fails it with the parent's diagnostic instead of cancelling it.
+- The task tree comes first: a task deeper below the crashed task, under a child that is not linked, is cancelled with that child's subtree, even when it is linked to the crashed task.
 
 ```agentica
 def boom(go: Channel[Int]) -> Int

@@ -518,15 +518,7 @@ static void end_cancelled_locked(agc_vm *vm, agc_task *t) {
      and ends it. If it is not there, the pusher or a scheduler that popped it ends it: agc_task_next checks the flag.
    - A PARKED task is claimed by a CAS (agc_task_claim), the same race as a waker's. The winner owns it. A loser looks
      at the state again: a waker made it READY. */
-/* A cancel or a crash that a link brought ends the task already; a cancel walk takes the first for done, and leaves
-   the second, which ends the task with that crash (link_fail), and its children through its own crash. */
-static bool ending(const agc_task *t) {
-  return atomic_load_explicit(&t->cancelled, memory_order_seq_cst) ||
-         atomic_load_explicit(&t->link_origin, memory_order_seq_cst);
-}
-
 static void cancel_one(agc_vm *vm, agc_task *t, const char *why) {
-  if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst)) return;
   atomic_store_explicit(&t->cancelled, true, memory_order_seq_cst);
   /* Two calls, not one with a "%s" for " at=": the trace escaper quotes a text value that holds a space or '='. */
   if (!t->group && why)
@@ -574,7 +566,7 @@ static void cancel_one(agc_vm *vm, agc_task *t, const char *why) {
 static void cancel_tree(agc_vm *vm, agc_task *root, const char *why, agc_task *holder) {
   agc_sync_assert(vm);
   if (root == vm->rt->main || root->state == AGC_TASK_DONE) return;
-  if (ending(root)) {
+  if (root->cancelled) {
     hold(vm, root, holder);
     return;
   }
@@ -583,7 +575,7 @@ static void cancel_tree(agc_vm *vm, agc_task *root, const char *why, agc_task *h
   uint64_t count = 0;
   for (;;) {
     agc_task *child = t->children;
-    while (child && ending(child)) {
+    while (child && child->cancelled) {
       if (child->held_walk != walk) {
         hold(vm, child, t);
         child->held_walk = walk;
@@ -779,10 +771,8 @@ static void crash(agc_vm *vm, agc_task *t) {
   }
   o->kind = AGC_DONE;
   unlink_task(vm, t);
-  /* The links first, so a linked task below an unlinked child is marked before the walk of that child reaches it, and
-     ends with this crash rather than cancelled (cancel_one). */
-  for (agc_link *l = t->links; l; l = l->next)
-    link_deliver(vm, l->peer, t);
+  /* The tree first: a task below an unlinked child is cancelled with that child's subtree, even when it is linked to
+     this task. Then the links: a linked child, the parent and the tasks that Task.link joined. */
   for (agc_task *child = t->children, *next; child; child = next) {
     next = child->next_sibling;
     if (!child->linked)
@@ -790,6 +780,8 @@ static void crash(agc_vm *vm, agc_task *t) {
     else
       hold(vm, child, t);
   }
+  for (agc_link *l = t->links; l; l = l->next)
+    link_deliver(vm, l->peer, t);
   finish_task(vm, t);
 }
 
