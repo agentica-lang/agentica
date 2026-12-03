@@ -130,8 +130,8 @@ class Pty:
     other cases leave it not controlling, because macOS revokes a controlling terminal when its session leader ends,
     and the test reads the pty's mode after the VM ended. The test reads what the VM writes while it waits for the
     end: macOS holds a process's exit until its output to a tty is read. `locked` takes every permission off the pty
-    before the VM starts, so the VM cannot open it again (EACCES, as after `su` on a tty) and reads its stdin by the
-    pool fallback."""
+    before the VM starts, so the VM cannot open it again (EACCES, as after `su` on a tty): it polls a duplicate of its
+    stdin and reads it with a pool job once the poll says input is there."""
 
     def __init__(self, program, mode, rows=33, cols=77, flags=(), controlling=False, locked=False):
         import fcntl
@@ -295,17 +295,17 @@ def test_a_cancelled_read_of_stdin_takes_nothing_that_comes_later(program, ptys,
 
 
 # Root opens a file whatever its permissions, so it cannot lock the pty.
-ROOT = "root opens a pty that has no permissions, so the VM never falls back to the pool read; the other users check it"
+ROOT = "root opens a pty that has no permissions, so the VM never polls a duplicate of it; the other users check it"
 
 
 @host_only(WINDOWS, POSIX)
 @host_only(not WINDOWS and os.geteuid() == 0, ROOT)
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 @pytest.mark.parametrize("reader", ["bytes", "line"])
-def test_a_cancelled_read_of_stdin_by_the_pool_fallback_takes_nothing_that_comes_later(program, ptys, reader,
-                                                                                       schedulers):
-    """Issue #2016: stdin that the VM cannot open again (EACCES on a tty after `su`) is read by the pool fallback; a
-    cancelled read there must leave what is typed later to the terminal too."""
+def test_a_cancelled_read_of_a_stdin_that_cannot_be_opened_again_takes_nothing_that_comes_later(program, ptys, reader,
+                                                                                              schedulers):
+    """Issue #2016: stdin that the VM cannot open again (EACCES on a tty after `su`) was read by a blocking pool job,
+    which a cancel cannot stop; a cancelled read there must leave what is typed later to the terminal too."""
     assert_cancelled_reads_take_nothing(
         ptys(program, "cancel-" + reader, flags=("--schedulers", schedulers), locked=True))
 

@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #endif
@@ -314,6 +315,18 @@ void agc_input_close(agc_vm *vm) {
   in->poll_fd = -1;
 }
 
+/* The poll of a stdin whose reads block said ready, but a cancelled reader or another process may have taken the input
+   since: it is read only when it is still there, and at most the bytes there are (FIONREAD), so the pool read does not
+   wait for more (a raw terminal with VMIN above 1). An end (POLLHUP) with nothing to read is read too: it gives EOF. */
+static bool still_ready(agc_input *in, read_request *q) {
+  struct pollfd p = {.fd = in->poll_fd, .events = POLLIN};
+  if (poll(&p, 1, 0) <= 0 || !(p.revents & (POLLIN | POLLHUP | POLLERR))) return false;
+  int waiting = 0;
+  if (ioctl(in->poll_fd, FIONREAD, &waiting) == 0 && waiting > 0 && (size_t)waiting < q->room)
+    q->room = (size_t)waiting;
+  return true;
+}
+
 /* The task parks on the read in flight or on its own (begin_read), so a callback of native code is refused before the
    request exists and before the read is marked in flight. */
 static int start_read(agc_vm *vm, agc_input *in) {
@@ -328,10 +341,12 @@ static int start_read(agc_vm *vm, agc_input *in) {
   q->socket = in->poll_socket;
   q->poller = in->poller;
   q->blocking = in->poll_blocking;
-  if (!in->poller || (q->blocking && in->ready)) {
-    /* A stdin whose reads block is read by the pool, after its poll said it is ready: a cancel stops the poll, which
-       is the long wait, while this read ends at once. */
-    in->ready = false;
+  bool ready = q->blocking && in->ready && still_ready(in, q);
+  in->ready = false;
+  if (!in->poller || ready) {
+    /* A stdin whose reads block is read by the pool, on its own descriptor, after its poll said it is ready: a cancel
+       stops the poll, which is the long wait. */
+    q->fd = in->fd;
     agc_io_start(vm, &read_io, q, agc_void(), -1);
   } else if (q->blocking) {
     q->job = agc_io_start(vm, &poll_read_io, q, agc_void(), -1);

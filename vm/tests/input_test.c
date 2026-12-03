@@ -202,7 +202,10 @@ static void test_a_cancelled_read_takes_no_byte_that_comes_later(void) {
    stays free, a cancel stops that poll so later bytes stay in the pipe, and the next read takes them with a pool job
    once the poll says they are there. Root opens it whatever its mode, so it never takes this path. */
 static void test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled_read_takes_nothing(void) {
-  if (geteuid() == 0) return;
+  if (geteuid() == 0) {
+    puts("skipped as root: root opens a pipe whatever its mode");
+    return;
+  }
   fresh();
   assert(fchmod(pipe_fds[0], 0) == 0);
   agc_task *a = agc_test_task();
@@ -224,6 +227,39 @@ static void test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled
   assert(!vm.rt->in.ready);
   pump_until_ready(b);
   expect_line(b, "late");
+  assert(agc_io_close(&vm));
+  close_the_pipe();
+}
+
+/* The poll said ready, but its reader was cancelled and another process took the input: the next read waits on the
+   poll again, not in a pool read that a cancel cannot stop, so a line that comes after its cancel stays too. */
+static void test_a_readiness_that_nobody_took_is_checked_again(void) {
+  if (geteuid() == 0) return;
+  fresh();
+  assert(fchmod(pipe_fds[0], 0) == 0);
+  agc_task *a = agc_test_task();
+  agc_string *line;
+  assert(gets_as(a, &line) == AGC_INPUT_WAIT);
+  put("x\n");
+  pump_until_ready(a);
+  agc_io_detach(&vm, a);
+  let_the_loop_run();
+  char taken[8];
+  assert(read(pipe_fds[0], taken, sizeof taken) == 2);
+  agc_task *b = agc_test_task();
+  assert(gets_as(b, &line) == AGC_INPUT_WAIT);
+  let_the_loop_run();
+  agc_io_detach(&vm, b);
+  let_the_loop_run();
+  put("late\n");
+  let_the_loop_run();
+  assert(bytes_in_pipe() == 5);
+  agc_task *c = agc_test_task();
+  assert(gets_as(c, &line) == AGC_INPUT_WAIT);
+  pump_until_ready(c);
+  assert(gets_as(c, &line) == AGC_INPUT_WAIT);
+  pump_until_ready(c);
+  expect_line(c, "late");
   assert(agc_io_close(&vm));
   close_the_pipe();
 }
@@ -333,6 +369,7 @@ int main(void) {
 #endif
 #ifdef __linux__
   test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled_read_takes_nothing();
+  test_a_readiness_that_nobody_took_is_checked_again();
 #endif
   test_the_loop_closes_while_a_read_waits();
   test_a_read_started_by_another_thread_ends_on_the_loop();
