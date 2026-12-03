@@ -156,7 +156,7 @@ def lower_call(
     # A monitor through a TaskRef (Task.current) does not observe a crash: only the holder of the Task[R] can await it.
     key = "Task.monitor_ref"
   elsif form.ok? and CODEC_BUILTINS.include?(node.name)
-    return lower_codec(cx, fx, Defaults.in_parameter_order(node), key, want, void, checked, tail)
+    return lower_codec(cx, fx, node, key, want, void, checked, tail)
   elsif optional_call?(node)
     return lower_optional(cx, fx, Defaults.in_parameter_order(node), want, void, checked, tail)
   end
@@ -506,17 +506,36 @@ def codec_value(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.Call, key: String) -
     return ok(Lowering.Out(fx: fx, slot: base))
   end
 
+  # codec.decode(source, strict: flag) takes a third register for the flag: JSON.decode(source, name, flag). The
+  # arguments run in source order (node.slots gives the parameter of each), each into the register of its parameter.
+  ordered = Defaults.in_parameter_order(node)
   fx = Lowering.alloc(Lowering.alloc(Lowering.step(fx, node.span)))
-  base = fx.next - 2
-  codec = try lower_expression(cx, fx, node.args[0], base + 1, false, false)
-  value = try lower_expression(cx, codec.fx, node.args[1], base, false, false)
-  spans = [node.span, Ast.expr_span(node.args[1])]
+  if node.args.size == 3
+    fx = Lowering.alloc(fx)
+  end
+
+  base = fx.next - node.args.size
+  registers = [base + 1, base, base + 2]
+  for index in 0...node.args.size
+    param = index
+    if node.slots.size > 0
+      param = node.slots[index]
+    end
+
+    out = try lower_expression(cx, fx, node.args[index], registers[param], false, false)
+    fx = out.fx
+  end
+
+  spans = [node.span, Ast.expr_span(ordered.args[1])]
   count = 1
-  fx = value.fx
   if key == "JSON.decode"
-    spans = spans.push(Ast.expr_span(node.args[0]))
-    count = 2
+    spans = spans.push(Ast.expr_span(ordered.args[0]))
+    count = node.args.size
     fx = Lowering.emit_at(fx, "field", [base + 1, base + 1, CODEC_NAME], node.span)
+  end
+
+  if node.args.size == 3
+    spans = spans.push(Ast.expr_span(ordered.args[2]))
   end
 
   ok(Lowering.Out(fx: Lowering.emit_builtin(fx, base, key, count, spans), slot: base))

@@ -473,6 +473,7 @@ def check_json_type(cx: State.Cx, st: State.St, site: State.Site, decode: Bool) 
   type = try json_type(cx, current, target, decode)
   # The lowering names the target by this type: an alias resolved, a List or Map whole (Lowering.json_targets).
   current = State.record_type(current, Ast.expr_id(target), type)
+  current = try check_strict(cx, current, site.args, 2)
   return ok(State.Out(st: current, type: T.Type.Result(type))) if decode
 
   ok(State.Out(st: current, type: T.Type.Json))
@@ -483,7 +484,17 @@ end
 def check_codec_decode(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
   codec = try State.expr(cx, st, site.args[0], T.Type.Unknown)
   current = try check_decode_source(cx, codec.st, site.args[1])
+  current = try check_strict(cx, current, site.args, 2)
   ok(State.Out(st: current, type: T.Type.Result(T.item(codec.type))))
+end
+
+# The `strict:` argument of a decode, a Bool, when the call has one at index `at`.
+def check_strict(cx: State.Cx, st: State.St, args: List[Ast.Expr], at: Int) -> Result[State.St]
+  return ok(st) if args.size <= at
+
+  out = try State.expr(cx, st, args[at], T.Type.Bool)
+  try State.ensure(cx, out.st, out.type, T.Type.Bool, Ast.expr_span(args[at]))
+  ok(out.st)
 end
 
 # codec.members: the fields of the struct of the codec, as T.members gives them.

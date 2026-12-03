@@ -1,0 +1,25 @@
+# json-strict-vectors.stdin: made by python3 tests/fixtures/json-strict-vectors.py (Python json module); do not edit by hand
+{"name": "n", "server": {"host": "a"}}	ok	{"name":"n","server":{"host":"a","timeout_ms":1000},"replicas":[],"labels":{},"backup":null,"features":null}	changed
+{"name": "n", "server": {"host": "a", "timeout_ms": 5}, "replicas": [{"host": "b"}], "labels": {"any key": 1}, "backup": {"host": "c"}}	ok	{"name":"n","server":{"host":"a","timeout_ms":5},"replicas":[{"host":"b","timeout_ms":1000}],"labels":{"any key":1},"backup":{"host":"c","timeout_ms":1000},"features":null}	changed
+{"name": "n", "extra": 1, "server": {"host": "a"}}	error	extra: unknown key	-
+{"nmae": "n", "server": {"host": "a"}}	error	nmae: unknown key	-
+{"name": "n", "server": {"host": "a", "timout_ms": 5}}	error	server.timout_ms: unknown key	-
+{"name": "n", "server": {"host": "a"}, "replicas": [{"host": "b"}, {"host": "c", "port": 1}]}	error	replicas[1].port: unknown key	-
+{"name": "n", "server": {"host": "a"}, "backup": {"host": "c", "zone": "z"}}	error	backup.zone: unknown key	-
+{"name": "n", "server": {"host": "a"}, "backup": null}	ok	{"name":"n","server":{"host":"a","timeout_ms":1000},"replicas":[],"labels":{},"backup":null,"features":null}	changed
+{"name": "n", "server": {"host": "a"}, "labels": {"name": 1, "server": 2, "x y": 3}}	ok	{"name":"n","server":{"host":"a","timeout_ms":1000},"replicas":[],"labels":{"name":1,"server":2,"x y":3},"backup":null,"features":null}	changed
+{"name": "n", "server": {"host": "a"}, "labels": {"a": "b"}}	error	labels["a"]: expected signed 64-bit Int	-
+{"server": {"host": "a", "x": 1}}	error	name: expected required field	-
+{"name": 1, "server": {"host": "a"}, "x": 1}	error	x: unknown key	-
+{"x": 1, "name": 1, "server": {"host": "a"}}	error	x: unknown key	-
+{"name": "n", "server": {"host": "a"}, "server": {"host": "b", "y": 1}}	error	server.y: unknown key	-
+{"name": "n", "server": {"host": "a"}, "features": {}}	ok	{"name":"n","server":{"host":"a","timeout_ms":1000},"replicas":[],"labels":{},"backup":null,"features":{}}	changed
+{"name": "n", "server": {"host": "a"}, "features": {"beta": true}}	error	features.beta: unknown key	-
+{"name": "n", "server": {"host": "a", "x.y": 1}}	error	server["x.y"]: unknown key	-
+{"name": "n", "server": {"host": "a", "": 1}}	error	server[""]: unknown key	-
+{"name": "n", "server": {"host": "a", "9lives": 1}}	error	server["9lives"]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1}	error	["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..."]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": 1}	error	kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: unknown key	-
+{"name": "n", "server": {"host": "a"}, "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkézz": 1}	error	["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..."]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "éééééééééééééééééééééééééééééééééééééééé": 1}	error	["éééééééééééééééééééééééééééééééé..."]: unknown key	-
+{"name": "n", "server": {"host": "a"}, "éééééééééééééééééééééééééééééééé": 1}	error	["éééééééééééééééééééééééééééééééé"]: unknown key	-

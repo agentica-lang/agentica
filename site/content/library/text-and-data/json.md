@@ -46,9 +46,11 @@ end
 ```signature
 JSON.decode(text: String, type: T) -> Result[T]
 JSON.decode(json: JSON.Value, type: T) -> Result[T]
+JSON.decode(text: String, type: T, strict: Bool) -> Result[T]
+JSON.decode(json: JSON.Value, type: T, strict: Bool) -> Result[T]
 ```
 
-Reads JSON into a struct or an [enum](#enums), or into a `List[T]` or `Map[String, T]` of such a type. The first argument is JSON text or a `JSON.Value`, the second the type: a named struct or enum type, an instance of a generic struct (`Box[Int]`), or `List[T]` or `Map[String, T]` written as a type, not a value. A bare type is valid only for `decode`, `schema` and `codec`, and `schema` and `codec` take only a named type. Fields may be `Int`, the [narrow integer types](/library/text-and-data/numbers/#int8-int16-int32-uint8-uint16-and-uint32) (`UInt8` and the like), `UInt64`, `Float`, [`Float32`](/library/text-and-data/numbers/#float32) (the nearest to the number's text, rounded once), `Bool`, `String`, lists, `String`-keyed maps, nested or recursive structs and enums, generic struct instances whose fields are such types for their arguments (`Box[List[Int]]`, `Tree[String]`), and `Optional` and `JSON.Field` of those; any other nested type, a generic enum instance included, is `CHECK-NOT-DECODABLE`, and so is an instance whose arguments nest more than 32 levels deep, as a struct makes whose field passes itself a bigger argument. A missing key of a field with a default (`wire: String = ""`) gives the default, so a newer struct still reads what an older writer wrote; `null` is still an error for such a field unless it is an `Optional`. Malformed JSON, missing fields, wrong types, `Int` overflow, an integer outside its narrow type (`r: expected UInt8 from 0 to 255`), a number past the largest `Float32` in a `Float32` field and non-finite numbers give an error Result with a field or index path. Extra keys are ignored. A JSON integer may decode as a `Float`; a decimal or an exponent never decodes as an `Int`. A decoded map keeps the key order of the object. A `JSON.Value` value is read as it is, with the same rules and errors as its text, so there is no need to write it out with `JSON.encode` first.
+Reads JSON into a struct or an [enum](#enums), or into a `List[T]` or `Map[String, T]` of such a type. The first argument is JSON text or a `JSON.Value`, the second the type: a named struct or enum type, an instance of a generic struct (`Box[Int]`), or `List[T]` or `Map[String, T]` written as a type, not a value. A bare type is valid only for `decode`, `schema` and `codec`, and `schema` and `codec` take only a named type. Fields may be `Int`, the [narrow integer types](/library/text-and-data/numbers/#int8-int16-int32-uint8-uint16-and-uint32) (`UInt8` and the like), `UInt64`, `Float`, [`Float32`](/library/text-and-data/numbers/#float32) (the nearest to the number's text, rounded once), `Bool`, `String`, lists, `String`-keyed maps, nested or recursive structs and enums, generic struct instances whose fields are such types for their arguments (`Box[List[Int]]`, `Tree[String]`), and `Optional` and `JSON.Field` of those; any other nested type, a generic enum instance included, is `CHECK-NOT-DECODABLE`, and so is an instance whose arguments nest more than 32 levels deep, as a struct makes whose field passes itself a bigger argument. A missing key of a field with a default (`wire: String = ""`) gives the default, so a newer struct still reads what an older writer wrote; `null` is still an error for such a field unless it is an `Optional`. Malformed JSON, missing fields, wrong types, `Int` overflow, an integer outside its narrow type (`r: expected UInt8 from 0 to 255`), a number past the largest `Float32` in a `Float32` field and non-finite numbers give an error Result with a field or index path. Extra keys are ignored, unless `strict: true` (below). A JSON integer may decode as a `Float`; a decimal or an exponent never decodes as an `Int`. A decoded map keeps the key order of the object. A `JSON.Value` value is read as it is, with the same rules and errors as its text, so there is no need to write it out with `JSON.encode` first.
 
 ```agentica
 struct User
@@ -112,6 +114,34 @@ end
 error("[\"a\"].y: expected required field", kind: "json.decode")
 ```
 
+With `strict: true`, an object read as a struct may have only the struct's keys, and an enum object only `tag` and `values`. The first other key is the error `path.key: unknown key` (`path["key"]` for a key that is not a plain name or is longer than 64 bytes, with at most 64 bytes of it), so a misspelt key in a config is an error, not a silent default. The rule holds at every level: nested structs, list items, `Optional` fields and map values. A `Map[String, T]` field still takes any key. `strict: false` is the default.
+
+```agentica
+struct Server
+  host: String
+  timeout_ms: Int = 1000
+end
+
+struct Config
+  server: Server
+  replicas: List[Server] = []
+end
+
+def main() -> Void
+  text = "{\"server\": {\"host\": \"a\", \"timout_ms\": 5}}"
+  puts(JSON.decode(text, Config).ok?)
+  puts(JSON.decode(text, Config, strict: true))
+  listed = "{\"server\": {\"host\": \"a\"}, \"replicas\": [{\"host\": \"b\", \"port\": 1}]}"
+  puts(JSON.decode(listed, Config, strict: true))
+end
+```
+
+```output
+true
+error("server.timout_ms: unknown key", kind: "json.decode")
+error("replicas[0].port: unknown key", kind: "json.decode")
+```
+
 ## JSON.schema
 
 ```signature
@@ -143,6 +173,8 @@ end
 ```signature
 codec.decode(text: String) -> Result[T]
 codec.decode(json: JSON.Value) -> Result[T]
+codec.decode(text: String, strict: Bool) -> Result[T]
+codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members() -> List[StructMember]
@@ -309,7 +341,7 @@ true
 ```
 
 - `JSON.encode` and `JSON.from` write both keys, `tag` first in the text; a variant with no payload writes `"values":[]`. They take any user enum whose payloads can be written, generic instances such as `Maybe[Int]` included.
-- `JSON.decode(text, Shape)` and a struct field of type `Shape` read the same form. `values` may be left out for a variant with no payload, and extra keys are ignored, as for structs. Only a non-generic enum can be decoded, and only when its payloads can: an enum with a payload that `decode` refuses is `CHECK-NOT-DECODABLE`, as a generic instance such as `Maybe[Int]` anywhere in the target.
+- `JSON.decode(text, Shape)` and a struct field of type `Shape` read the same form. `values` may be left out for a variant with no payload, and extra keys are ignored, as for structs, unless `strict: true`. Only a non-generic enum can be decoded, and only when its payloads can: an enum with a payload that `decode` refuses is `CHECK-NOT-DECODABLE`, as a generic instance such as `Maybe[Int]` anywhere in the target.
 - An error gives the path as for a struct, with `values[i]` for a payload item, for an unknown or missing `tag`, a missing or wrong `values`, a wrong number of items or a wrong item.
 - `JSON.schema(Shape)` gives a `oneOf` with an object for each variant: `tag` is `{"enum": ["Rect"]}`, and `values` is an array with `minItems` and `maxItems` set to the number of payload items and `prefixItems` with one schema each. A variant with no payload gets `"maxItems": 0` and only `tag` is required. An enum reached from a struct goes in `$defs`.
 - A `JSON.Field` in a payload is `CHECK-JSON-FIELD-PLACE`: it belongs to a struct field.

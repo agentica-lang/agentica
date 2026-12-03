@@ -52,10 +52,11 @@ static agc_string *buffer_string(const agc_json_buffer *b) {
   return agc_make_string(b->data, b->len, agc_utf8_count((const uint8_t *)b->data, b->len));
 }
 
-/* The error Result "path: expected what". The path is the keys and indexes of the open frames; field, when not NULL,
-   is a key of the object being decoded (the "tag" or "values" of an enum) that comes last. */
-static agc_value decode_error_in(agc_vm *vm, const decode_frame *stack, size_t depth, const char *field,
-                                 const char *expected) {
+/* The error Result "path: expected what", or "path: what" when expected is false. The path is the keys and indexes of
+   the open frames; field, when not NULL, is a key of the object being decoded (the "tag" or "values" of an enum, or a
+   key that strict decoding refuses) that comes last, field_len bytes long. */
+static agc_value path_error(agc_vm *vm, const decode_frame *stack, size_t depth, const char *field, size_t field_len,
+                            bool expected, const char *what) {
   agc_json_buffer b;
   b.cap = 64;
   b.len = 0;
@@ -82,17 +83,84 @@ static agc_value decode_error_in(agc_vm *vm, const decode_frame *stack, size_t d
     }
   }
   if (field) {
-    if (b.len) agc_json_put(&b, ".", 1);
-    agc_json_put(&b, field, strlen(field));
+    if (b.len && field[0] != '[') agc_json_put(&b, ".", 1);
+    agc_json_put(&b, field, field_len);
   }
   if (!b.len) agc_json_put(&b, "$", 1);
-  agc_json_put(&b, ": expected ", 11);
-  agc_json_put(&b, expected, strlen(expected));
+  if (expected)
+    agc_json_put(&b, ": expected ", 11);
+  else
+    agc_json_put(&b, ": ", 2);
+  agc_json_put(&b, what, strlen(what));
   return agc_error_string(vm, AGC_KIND_JSON_DECODE, buffer_string(&b));
+}
+
+static agc_value decode_error_in(agc_vm *vm, const decode_frame *stack, size_t depth, const char *field,
+                                 const char *expected) {
+  return path_error(vm, stack, depth, field, field ? strlen(field) : 0, true, expected);
 }
 
 static agc_value decode_error(agc_vm *vm, const decode_frame *stack, size_t depth, const char *expected) {
   return decode_error_in(vm, stack, depth, NULL, expected);
+}
+
+static bool named_one_of(const agc_string *key, const agc_string *const *names, size_t n) {
+  for (size_t k = 0; k < n; k++)
+    if (names[k]->bytes == key->bytes && memcmp(names[k]->data, key->data, key->bytes) == 0) return true;
+  return false;
+}
+
+/* The most bytes of a refused key that its error shows. */
+#define KEY_SHOWN 64
+
+static bool plain_name(const agc_string *key) {
+  if (!key->bytes || key->bytes > KEY_SHOWN) return false;
+  for (size_t i = 0; i < key->bytes; i++) {
+    unsigned char c = (unsigned char)key->data[i];
+    bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    if (!letter && (i == 0 || c < '0' || c > '9')) return false;
+  }
+  return true;
+}
+
+/* A refused key as the last step of its path: the key itself when it is a plain name, else ["key"] as the step of a
+   map key is written, with at most KEY_SHOWN bytes of the key, cut on a character boundary and ended by "...". */
+static const agc_string *key_step(const agc_string *key) {
+  if (plain_name(key)) return key;
+  size_t n = key->bytes;
+  if (n > KEY_SHOWN) {
+    n = KEY_SHOWN;
+    while (n && ((unsigned char)key->data[n] & 0xC0) == 0x80) n--;
+  }
+  agc_json_buffer b;
+  b.cap = n + 4;
+  b.len = 0;
+  b.data = agc_alloc_atomic(b.cap);
+  agc_json_put(&b, key->data, n);
+  if (n < key->bytes) agc_json_put(&b, "...", 3);
+  return agc_around("[", buffer_string(&b), "]");
+}
+
+/* Strict decoding: the first key of the object j that is not one of the n names, as the error "path.key: unknown key"
+   with the path of the depth open frames of stack; false when every key is known. The names are distinct (the fields
+   of a struct), so the keys are all known when each name found accounts for one member; only otherwise is a key
+   looked for, member by member. */
+static bool unknown_key(agc_vm *vm, const agc_json *j, const agc_string *const *names, size_t n,
+                        const decode_frame *stack, size_t depth, agc_value *error) {
+  agc_charge(vm, n);
+  size_t known = 0;
+  for (size_t k = 0; k < n; k++)
+    if (agc_json_find(j, names[k])) known++;
+  if (known == j->count) return false;
+  for (size_t m = 0; m < j->count; m++) {
+    agc_charge(vm, n);
+    const agc_string *key = j->members[m].key;
+    if (named_one_of(key, names, n)) continue;
+    const agc_string *step = key_step(key);
+    *error = path_error(vm, stack, depth, step->data, step->bytes, false, "unknown key");
+    return true;
+  }
+  return false;
 }
 
 /* The next child of a List, Map or struct frame and the kind and operand of its type. A missing key is false, except
@@ -296,11 +364,13 @@ static const agc_variant_def *variant_named(agc_vm *vm, const agc_enum_def *def,
    (f->tagged set) for the caller to push. False means a failure, and *error is the error Result; depth frames of
    stack are open, which gives its path. */
 static bool decode_variant(agc_vm *vm, const agc_json *j, uint32_t index, decode_frame *f, agc_value *v,
-                           agc_value *error, const decode_frame *stack, size_t depth) {
+                           agc_value *error, const decode_frame *stack, size_t depth, bool strict) {
   const agc_program *p = vm->rt->program;
   const agc_enum_def *def = &p->enums[index];
   f->tagged = NULL; /* the slot may hold a frame that closed before */
-  const agc_json_member *tag = agc_json_find(j, agc_json_ascii("tag", 3));
+  const agc_string *const keys[] = {agc_json_ascii("tag", 3), agc_json_ascii("values", 6)};
+  if (strict && unknown_key(vm, j, keys, 2, stack, depth, error)) return false;
+  const agc_json_member *tag = agc_json_find(j, keys[0]);
   if (!tag) {
     *error = decode_error_in(vm, stack, depth, "tag", "required field");
     return false;
@@ -315,7 +385,7 @@ static bool decode_variant(agc_vm *vm, const agc_json *j, uint32_t index, decode
       variant_named(vm, def, agc_as_string(vm, name->scalar), &offset, "tag", error, stack, depth);
   if (!found) return false;
   uint32_t id = (uint32_t)(found - p->variants);
-  const agc_json_member *values = agc_json_find(j, agc_json_ascii("values", 6));
+  const agc_json_member *values = agc_json_find(j, keys[1]);
   const agc_list *items = NULL;
   size_t n = 0;
   if (values) {
@@ -348,7 +418,7 @@ static bool decode_variant(agc_vm *vm, const agc_json *j, uint32_t index, decode
   return true;
 }
 
-agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32_t type) {
+agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32_t type, bool strict) {
   const agc_program *p = vm->rt->program;
   size_t depth = 0, capacity = 16;
   decode_frame *stack = agc_alloc(agc_size_mul(capacity, sizeof(decode_frame)));
@@ -416,7 +486,7 @@ agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32
       if (j->kind != AGC_JSON_OBJECT) return decode_error(vm, stack, depth, p->enums[arg].nullary ? "String" : "object");
       stack = agc_json_grow(stack, &capacity, depth, sizeof(decode_frame));
       agc_value error;
-      if (!decode_variant(vm, j, arg, &stack[depth], &v, &error, stack, depth)) return error;
+      if (!decode_variant(vm, j, arg, &stack[depth], &v, &error, stack, depth, strict)) return error;
       if (stack[depth].tagged) {
         depth++;
         if (!next_child(vm->rt, &stack[depth - 1], &item, &kind, &arg)) return decode_error(vm, stack, depth, "required field");
@@ -429,6 +499,11 @@ agc_value agc_json_decode(agc_vm *vm, agc_value root, uint32_t root_kind, uint32
       stack = agc_json_grow(stack, &capacity, depth, sizeof(decode_frame));
       decode_frame *f = &stack[depth];
       open_frame(vm, f, j, kind, arg);
+      agc_value error;
+      /* open_frame sets def for a struct frame, and only for one. */
+      if (strict && f->kind == AGC_TYPE_STRUCT &&
+          unknown_key(vm, j, (const agc_string *const *)f->def->fields, f->def->count, stack, depth, &error))
+        return error;
       if (f->n) {
         depth++;
         if (!next_child(vm->rt, f, &item, &kind, &arg)) return decode_error(vm, stack, depth, "required field");

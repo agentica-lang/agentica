@@ -41,7 +41,8 @@ end
   regrouped (plain keys first).
 - To fill a struct: `JSON.decode(try Toml.to_json(doc), Config)`. A `DateTime`
   becomes a string, `1.0` stays a float (so it does not decode into an `Int`
-  field), and `inf` or `nan` is an error.
+  field), and `inf` or `nan` is an error. Add `strict: true` to refuse a key
+  that `Config` does not have (`server.timout_ms: unknown key`).
 
 ```ruby
 import Toml from "std/toml"

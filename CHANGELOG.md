@@ -8,11 +8,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
+- `JSON.decode(source, T, strict: true)` and `codec.decode(source, strict: true)`: a key that the struct does not have is an error with its key path (`server.timout_ms: unknown key`), for JSON and for TOML through `Toml.to_json` (#2007).
+
 ## [0.41.0] - 2026-12-02
 
 ### Added
 
-- `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
 - `agentica test --format progress|failures|documentation`: one character for each test, or only the failures, instead of a line for each (#2100).
 - `File.binread(path)`: a whole file of at most 16 MiB as `Bytes`, in one pool job (#2092).
 - `System.executable()`: the absolute path of the running `agentica` binary (#1702).
