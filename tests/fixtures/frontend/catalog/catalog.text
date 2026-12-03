@@ -1259,7 +1259,7 @@ builtin Task.cancel forms=1
 builtin Task.trap_exit forms=1
   Task.trap_exit(channel: Channel[M], message: Fn[TaskDown, M]) -> Void shape=(Channel(Var(M)), Fn([Struct(TaskDown)], Var(M))) -> Void rule=TaskTrapExit impl="Task.trap_exit" effects=["concurrency"] desc="From now on, the end of a task linked to the caller sends message(TaskDown) into the channel instead of failing the caller: a crash, a return or a cancel, once per end (linking an ended task sends one more); a trapped crash counts as observed; a second call replaces the channel and the message; VM only."
 builtin Task.link forms=1
-  Task.link(task: Task[R]) -> Void shape=(Task(Var(R))) -> Void rule=TaskTarget impl="Task.link" effects=["concurrency"] desc="Link the caller and the task (or TaskRef) both ways, as Task.spawn_link does, until either ends or unlinks; a task that crashed already fails the caller at once, and one that returned or was cancelled does nothing; VM only."
+  Task.link(task: Task[R]) -> Void shape=(Task(Var(R))) -> Void rule=TaskTarget impl="Task.link" effects=["concurrency"] desc="Link the caller and the task (or TaskRef) both ways, as Task.spawn_link does, until either ends or unlinks; a task that crashed already fails the caller at once, and one that returned or was cancelled does nothing; a trapping caller gets a notice instead; VM only."
 builtin Task.unlink forms=1
   Task.unlink(task: Task[R]) -> Void shape=(Task(Var(R))) -> Void rule=TaskTarget impl="Task.unlink" effects=["concurrency"] desc="Remove the link between the caller and the task (or TaskRef), both ways; a crash that reached the caller before still fails it; does nothing when they are not linked; VM only."
 builtin Task.map forms=1

@@ -144,7 +144,7 @@ supervisor: the end of a linked task (crash, return or cancel) no longer fails
 it and comes as `message(TaskDown)` on the channel instead, like a monitor
 notice; a trapped crash counts as observed. It lasts for the rest of the task;
 a second call replaces the channel. Its own crash still fails its linked peers.
-Each `Task.link` of an ended task sends one more notice.
+Linking an ended task then sends a notice (one per call) instead of failing it.
 
 ## Monitors
 

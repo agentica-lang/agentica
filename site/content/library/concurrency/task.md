@@ -126,7 +126,7 @@ Task.link(task: Task[R]) -> Void
 Links the caller and `task` (a `Task[R]` or a `TaskRef`) in both directions, the link that `Task.spawn_link` makes: a crash of either ends the other with the same diagnostic, as described there.
 
 - Linking a task that is already linked to the caller does nothing, and so does linking the caller itself. There is one link between two tasks.
-- If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing.
+- If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing. A trapping caller gets a notice instead in both cases ([Task.trap_exit](#tasktrap_exit)).
 - A child that links to its parent is linked as a `Task.spawn_link` child is: a crash of the parent fails it with the parent's diagnostic instead of cancelling it.
 - The task tree comes first: a task deeper below the crashed task, under a child that is not linked, is cancelled with that child's subtree, even when it is linked to the crashed task.
 
@@ -180,7 +180,7 @@ From this call on, the running task traps exits: the end of a task linked to it 
 
 - Every end of a linked task is sent: a crash with its diagnostic (`TaskExit.Crashed`), a return (`TaskExit.Ok`) and a cancel (`TaskExit.Cancelled`).
 - The notice comes as a monitor's does: once the ended task has closed what it owns, built by `message` in a task of its own. A trapped crash counts as observed once its notice is in the channel.
-- Linking a task that has ended already sends its notice at once, crashed or not. Each such `Task.link` sends one more notice, as the link ends with the call.
+- Linking a task that has ended already sends its notice at once, crashed or not. Each such `Task.link` sends one more notice, since no link is kept.
 - A notice is built when the task ends, so one for an end before a second call or a `Task.unlink` may still come, to the old channel.
 - Trapping covers only what reaches the task. Its own crash still fails the tasks linked to it that do not trap. A crash that reached it before the call still fails it.
 - A trapping `Task.spawn_link` child is not failed by a crash of its parent: it gets the notice and goes on, as an unlinked child of its grandparent, so a crash of that ancestor still cancels it.

@@ -72,7 +72,7 @@ ROWS: List[Model.Builtin] = [
     description: (
       "Link the caller and the task (or TaskRef) both ways, as Task.spawn_link does, until either ends or unlinks; " +
       "a task that crashed already fails the caller at once, and one that returned or was cancelled does nothing; " +
-      "VM only."
+      "a trapping caller gets a notice instead; VM only."
     ),
     alternatives: [],
   ),
