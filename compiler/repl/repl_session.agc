@@ -492,6 +492,16 @@ def attempt(
   settings: Env.Settings,
 ) -> Attempt
   plan = planned(session, text, items, dropped, session.entries + 1)
+  # An entry of declarations alone binds no name and shows no value, which is all the first check finds: the second
+  # check, which checks the same declarations, serves alone.
+  if plan.statements.size == 0
+    outcome = second(session, text, plan, Found(shown: "", bindings: plan.params), settings)
+    case outcome
+      Attempt.Refused(problem) -> return Attempt.Refused(suggested(session, plan, problem, settings))
+      _ -> return outcome
+    end
+  end
+
   case first_check(session, plan, settings)
     Checks.Failed(problem) -> Attempt.Refused(suggested(session, plan, problem, settings))
     Checks.Done(found) -> second(session, text, plan, found, settings)
