@@ -25,6 +25,7 @@ def check_collection_rule(cx: State.Cx, st: State.St, site: State.Site, rule: Mo
     Model.Rule.TaskAwaitTimeout -> check_await_timeout(cx, st, site)
     Model.Rule.TaskMap -> check_task_map(cx, st, site)
     Model.Rule.TaskMonitor -> check_monitor(cx, st, site)
+    Model.Rule.TaskTrapExit -> check_trap_exit(cx, st, site)
     Model.Rule.TaskTarget -> check_target(cx, st, site, &Args.task_argument)
     Model.Rule.AtsNew -> check_ats_new(cx, st, site)
     Model.Rule.AtsCall -> check_ats_call(cx, st, site)
@@ -416,14 +417,22 @@ end
 # TaskDown and gives the M the channel carries.
 def check_monitor(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
   target = try Args.task_argument(cx, st, site)
-  channel = try State.expr(cx, target.st, site.args[1], T.Type.Unknown)
+  notice(cx, target.st, site, 1)
+end
+
+# Task.trap_exit(channel, message): the channel and the block of Task.monitor, for the running task.
+def check_trap_exit(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out] = notice(cx, st, site, 0)
+
+# The channel at `at` and the block after it, which builds the channel's item from a TaskDown.
+def notice(cx: State.Cx, st: State.St, site: State.Site, at: Int) -> Result[State.Out]
+  channel = try State.expr(cx, st, site.args[at], T.Type.Unknown)
   if !T.is?(channel.type, "Channel")
     shape = T.Type.Channel(T.Type.Var("M"))
-    return error(State.mismatch(cx, channel.st, shape, channel.type, Ast.expr_span(site.args[1])))
+    return error(State.mismatch(cx, channel.st, shape, channel.type, Ast.expr_span(site.args[at])))
   end
 
   wrap = T.Type.Fn([T.Type.Struct("TaskDown", [])], T.item(channel.type))
-  checked = try State.expr(cx, channel.st, site.args[2], wrap)
+  checked = try State.expr(cx, channel.st, site.args[at + 1], wrap)
   ok(State.Out(st: checked.st, type: T.Type.Void))
 end
 

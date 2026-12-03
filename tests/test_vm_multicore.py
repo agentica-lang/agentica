@@ -1333,9 +1333,8 @@ def watch(w: Watch) -> Result[Int]
     total += i %% 7
   end
   if w.keep
-    _ = w.never.recv(60000).unwrap!
+    _ = w.never.recv(20000).unwrap!
   end
-  Task.sleep(20)
   ok(total)
 end
 
@@ -1376,6 +1375,64 @@ def test_live_links_and_unlinks_race_crashes_and_print_once(tmp_path, repeats):
         result = vm(bytecode)
         assert (result.code, result.stdout) == (0, "0\n%d\n0\n" % (pairs // 2)), result.stderr[-2000:]
         assert result.stderr.count("error[RUNTIME-DIVISION-BY-ZERO] in a task") == pairs
+        assert result.stderr.count("error[") == pairs
+
+
+# Task.trap_exit: a supervisor traps the ends of the workers it linked while they crash or return on other schedulers,
+# in its turn or while it waits; it gets one notice per worker, is never failed, and the trapped crashes are observed.
+TRAP_WORKERS = """\
+enum Msg
+  Down(TaskDown)
+end
+
+def work(n: Int) -> Int
+  Task.sleep(n %% 3)
+  total = 0
+  for i in 1..20000
+    total += i %% 7
+  end
+  if n %% 2 == 0
+    total / 0
+  else
+    total
+  end
+end
+
+def start(n: Int) -> Task[Int]
+  return Task.spawn_link(&work, n) if n %% 3 != 0
+
+  t = Task.spawn(&work, n)
+  Task.link(t)
+  t
+end
+
+def main() -> Void
+  inbox: Channel[Msg] = Channel.new(%(workers)d)
+  Task.trap_exit(inbox) do |down| Msg.Down(down) end
+  workers = (1..%(workers)d).map(&start)
+  crashed = 0
+  for _n in 1..workers.size
+    case inbox.recv(20000).unwrap!
+      Msg.Down(down) ->
+        if down.reason == TaskExit.Crashed
+          crashed += 1
+        end
+    end
+  end
+  puts(crashed)
+  puts(Task.unobserved_crash().ok?)
+end
+"""
+
+
+@RACE
+def test_a_trapping_supervisor_gets_one_notice_per_worker_and_survives(tmp_path, repeats):
+    workers = 24
+    bytecode = program(tmp_path, "trap-workers", TRAP_WORKERS % {"workers": workers})
+    for _ in range(repeats):
+        result = vm(bytecode)
+        assert (result.code, result.stdout) == (0, "%d\nfalse\n" % (workers // 2)), result.stderr[-2000:]
+        assert result.stderr.count("error[") == workers // 2
 
 
 LINK_MAIN_IN_PRELUDE = """\

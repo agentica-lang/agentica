@@ -1,0 +1,17 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 219,
+  "stdout": [
+    "crasher TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO 8",
+    "quick TaskExit.Ok  0",
+    "sleeper TaskExit.Cancelled  0",
+    "bystander TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "false",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-trap-exit.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":33,\"line\":8},\"start\":{\"column\":32,\"line\":8}},\"spawned_at\":{\"column\":10,\"file\":\"@fixtures/vm/task-trap-exit.agc\",\"line\":33},\"stack\":[{\"column\":32,\"file\":\"@fixtures/vm/task-trap-exit.agc\",\"function\":\"divide\",\"line\":8,\"tail\":true}],\"task\":true}",
+    ""
+  ]
+}

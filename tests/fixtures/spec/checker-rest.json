@@ -1509,6 +1509,99 @@
       "start": [2, 3]
     }
   ],
+  "Task.trap_exit takes a channel and a wrap like Task.monitor; Task.link and Task.unlink take a task": [
+    {
+      "program": [
+        "enum Msg",
+        "  Down(TaskDown)",
+        "end",
+        "",
+        "def wrap(down: TaskDown) -> Msg",
+        "  return Msg.Down(down)",
+        "end",
+        "",
+        "def main() -> Void",
+        "  inbox: Channel[Msg] = Channel.new(4)",
+        "  Task.trap_exit(inbox) do |down| Msg.Down(down) end",
+        "  Task.trap_exit(inbox, &wrap)",
+        "  task = Task.spawn do 1 end",
+        "  Task.link(task)",
+        "  Task.unlink(Task.current)",
+        "  _ = inbox.recv(1)",
+        "end",
+        "",
+        ""
+      ],
+      "code": null
+    },
+    {
+      "program": [
+        "enum Msg",
+        "  Down(TaskDown)",
+        "end",
+        "",
+        "def wrap(down: TaskDown) -> Msg",
+        "  return Msg.Down(down)",
+        "end",
+        "",
+        "def main() -> Void",
+        "  inbox: Channel[Msg] = Channel.new(4)",
+        "  Task.trap_exit(inbox) do |down| down.task_id end",
+        "end",
+        "",
+        ""
+      ],
+      "code": "CHECK-TYPE-MISMATCH",
+      "start": [11, 35],
+      "covers": "down.task_id",
+      "expected": "Msg",
+      "actual": "Int"
+    },
+    {
+      "program": [
+        "enum Msg",
+        "  Down(TaskDown)",
+        "end",
+        "",
+        "def wrap(down: TaskDown) -> Msg",
+        "  return Msg.Down(down)",
+        "end",
+        "",
+        "def main() -> Void",
+        "  inbox: Channel[Msg] = Channel.new(4)",
+        "  Task.trap_exit(5, &wrap)",
+        "end",
+        "",
+        ""
+      ],
+      "code": "CHECK-TYPE-MISMATCH",
+      "start": [11, 18],
+      "covers": "5",
+      "expected": "Channel[M]",
+      "actual": "Int"
+    },
+    {
+      "program": [
+        "enum Msg",
+        "  Down(TaskDown)",
+        "end",
+        "",
+        "def wrap(down: TaskDown) -> Msg",
+        "  return Msg.Down(down)",
+        "end",
+        "",
+        "def main() -> Void",
+        "  inbox: Channel[Msg] = Channel.new(4)",
+        "  Task.link(5)",
+        "end",
+        "",
+        ""
+      ],
+      "code": "CHECK-TYPE-MISMATCH",
+      "start": [11, 13],
+      "covers": "5"
+    }
+  ],
   "JSON builders and schemas enforce their input contracts": [
     {
       "program": [

@@ -8,6 +8,7 @@ Task.spawn_link(block: Fn[R]) -> Task[R]
 Task.spawn_link(block: Fn[A, R], arg: A) -> Task[R]
 Task.link(task: Task[R]) -> Void
 Task.unlink(task: Task[R]) -> Void
+Task.trap_exit(channel: Channel[M], message: Fn[TaskDown, M]) -> Void
 Task.await(task: Task[R]) -> R
 Task.await(task: Task[R], timeout_ms: Int) -> Await[R]
 Task.map(items: List[A], limit: Int, timeout_ms: Int, block: Fn[A, Result[R]]) -> List[Result[R]]
@@ -137,6 +138,12 @@ linking twice or itself does nothing, and linking a task that crashed already
 fails the caller at once. `Task.unlink(task)` removes a link; a crash that
 reached the caller before still fails it. The tree comes first: a task under an
 unlinked child of the crashed task is cancelled, even when linked to it.
+
+`Task.trap_exit(inbox) do |down| Msg.Down(down) end` makes the running task a
+supervisor: the end of a linked task (crash, return or cancel) no longer fails
+it and comes as `message(TaskDown)` on the channel instead, like a monitor
+notice; a trapped crash counts as observed. It lasts for the rest of the task;
+a second call replaces the channel. Its own crash still fails its linked peers.
 
 ## Monitors
 

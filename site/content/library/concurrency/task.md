@@ -170,6 +170,42 @@ Removes the link between the caller and `task` (a `Task[R]` or a `TaskRef`), in 
 - A crash that reached the caller before the call still fails it: the link is checked when the crash happens, not when the caller next runs.
 - Unlinking a task that is not linked to the caller does nothing. A `Task.spawn_link` child that is unlinked is like a `Task.spawn` child: a crash of its parent cancels it.
 
+## Task.trap_exit
+
+```signature
+Task.trap_exit(channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+```
+
+From this call on, the running task traps exits: the end of a task linked to it no longer fails it, and `message(TaskDown(...))` goes into `channel` instead, once per end. This is how a supervisor watches the workers it links and restarts them. `TaskDown` is the record of [Task.monitor](#taskmonitor).
+
+- Every end of a linked task is sent: a crash with its diagnostic (`TaskExit.Crashed`), a return (`TaskExit.Ok`) and a cancel (`TaskExit.Cancelled`).
+- The notice comes as a monitor's does: once the ended task has closed what it owns, built by `message` in a task of its own. A trapped crash counts as observed once its notice is in the channel.
+- Linking a task that has ended already sends its notice at once, crashed or not.
+- Trapping covers only what reaches the task. Its own crash still fails the tasks linked to it that do not trap. A crash that reached it before the call still fails it.
+- A trapping `Task.spawn_link` child is not failed by a crash of its parent: it gets the notice and goes on.
+- There is no way to stop trapping. A second call replaces the channel and the message.
+
+```agentica
+enum Msg
+  Down(TaskDown)
+end
+
+def worker() -> Int = 10 / 0
+
+def main() -> Void
+  inbox: Channel[Msg] = Channel.new(1)
+  Task.trap_exit(inbox) do |down| Msg.Down(down) end
+  _ = Task.spawn_link(&worker)
+  case inbox.recv(5000).unwrap!
+    Msg.Down(down) -> puts("#{down.reason} #{down.code}")
+  end
+end
+```
+
+```output
+TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO
+```
+
 ## Task.await
 
 ```signature

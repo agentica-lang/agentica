@@ -1,0 +1,19 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 179,
+  "stdout": [
+    "late TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "late TaskExit.Ok ",
+    "trapping",
+    "child got TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO",
+    "parent TaskExit.Crashed",
+    "false",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":25,\"line\":7},\"start\":{\"column\":24,\"line\":7}},\"spawned_at\":{\"column\":13,\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"line\":30},\"stack\":[{\"column\":24,\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"function\":\"boom\",\"line\":7}],\"task\":true}",
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":7,\"line\":24},\"start\":{\"column\":6,\"line\":24}},\"spawned_at\":{\"column\":9,\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"line\":44},\"stack\":[{\"column\":6,\"file\":\"@fixtures/vm/task-trap-exit-late.agc\",\"function\":\"parent\",\"line\":24}],\"task\":true}",
+    ""
+  ]
+}

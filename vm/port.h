@@ -623,6 +623,13 @@ struct agc_task {
   agc_task *crash_root;
   agc_link *links;
   bool linked, link_failed;
+  /* Task.trap_exit: a `trapping` task is not failed by the crash of a linked task. The end of each linked task (a
+     crash, a return or a cancel) sends trap_wrap(TaskDown) into trap_channel instead, through a monitor that
+     finish_task adds to the ending task; `trap_span` is the call. */
+  agc_channel *trap_channel;
+  agc_value trap_wrap;
+  uint32_t trap_span;
+  bool trapping;
   /* The task whose end waits for this cancelled task to settle: a count in its `closing` (hold in vm/task.c), and the
      cancel walk (rt->cancel_walks) that last held it, so the walk does not climb its chain again (cancel_tree). */
   agc_task *holder;
