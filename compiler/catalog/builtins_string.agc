@@ -26,6 +26,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "String.chars",
+    parameters: [Model.Named(name: "string", type: Types.Type.String)],
+    result: Types.Type.List(Types.Type.String),
+    rule: Model.Rule.Prelude,
+    implementation: "",
+    effects: [],
+    description: "List the characters in order, the unit of length and at.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "String.code",
     parameters: [Model.Named(name: "string", type: Types.Type.String)],
     result: Types.Type.Int,
@@ -69,6 +79,19 @@ ROWS: List[Model.Builtin] = [
     implementation: "String.downcase",
     effects: [],
     description: "Lowercase text.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "String.each_char",
+    parameters: [
+      Model.Named(name: "string", type: Types.Type.String),
+      Model.Named(name: "block", type: Types.Type.Fn([Types.Type.String], Types.Type.Void)),
+    ],
+    result: Types.Type.Void,
+    rule: Model.Rule.Prelude,
+    implementation: "",
+    effects: [],
+    description: "Call block on each character in order, the unit of length and at, without building a list.",
     alternatives: [],
   ),
   Model.Builtin(

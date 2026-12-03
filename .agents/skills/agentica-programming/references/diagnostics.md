@@ -214,7 +214,7 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   alone (`x |> upcase()`).
 - `CHECK-UNKNOWN-METHOD`: a method not defined for the receiver's type, a method
   call on a struct, or `.with(...)` on a non-struct. Common foreign names get
-  the real one (`s.chars` says `s.split("")`, `to_string` says `to_s`).
+  the real one (`s.char_at` says `s.at(i)`, `to_string` says `to_s`).
 - `CHECK-UNUSED-VALUE`: the result of a builtin without effects is ignored
   (`xs.push(1)` alone), or of a struct update.
 - `CHECK-UNUSED-RESULT`: a `Result` (`Result[Void]` too) from any call is

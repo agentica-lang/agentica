@@ -736,7 +736,7 @@ def index_help(target: T.Type) -> String
   if T.is?(target, "String")
     return (
       "strings cannot be indexed: s.at(i) reads one character, s.slice(start, length) a part, " +
-      "s.split(\"\") gives all characters"
+      "s.chars gives all characters"
     )
   elsif T.is?(target, "Result")
     return "unwrap the Result first: r.unwrap!, try r inside a function that returns Result, or case r"

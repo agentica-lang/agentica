@@ -16,7 +16,7 @@ constant: built once before `main`. Build it in the function only when it
 depends on the input.
 
 For one pass over a text, a `while` with `text.at(j).code` is enough; keep the
-codes in a list (`text.split("").map do |c| c.code end`) when you scan the same
+codes in a list (`text.chars.map do |c| c.code end`) when you scan the same
 text twice or move back and forth.
 
 A `while` over an index with mutable locals is a little faster than a

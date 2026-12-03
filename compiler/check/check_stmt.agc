@@ -528,17 +528,24 @@ def check_while(cx: State.Cx, st: State.St, node: Ast.WhileStmt) -> Result[State
   ok(State.leave(inner, condition.st))
 end
 
+def for_help(type: T.Type) -> String
+  return "" if !T.is?(type, "String")
+
+  "a String is not a list: for c in s.chars, or s.each_char do |c| ... end"
+end
+
 def check_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[State.St]
   iterable = try State.expr(cx, st, node.iterable, T.Type.Unknown)
   type = iterable.type
   if !T.is?(type, "List") and !T.is?(type, "Set") and !T.is?(type, "Range") and !T.is?(type, "Bytes")
     return error(
-      State.fail(
+      State.fail_maybe(
         cx,
         iterable.st,
         "CHECK-NOT-A-LIST",
         "\"for\" iterates over a list, a set, a range or a Bytes, found #{T.to_text(type)}",
         node.span,
+        for_help(type),
       ),
     )
   end

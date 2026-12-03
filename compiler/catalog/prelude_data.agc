@@ -228,5 +228,7 @@ ROWS: List[Model.PreludeRow] = [
   Model.PreludeRow(name: "Range.select", module: "range", limits: [], selector: "", bodies: {"": "select"}),
   Model.PreludeRow(name: "Range.sum", module: "range", limits: [], selector: "", bodies: {"": "sum"}),
   Model.PreludeRow(name: "Range.take_while", module: "range", limits: [], selector: "", bodies: {"": "take_while"}),
+  Model.PreludeRow(name: "String.chars", module: "string", limits: [], selector: "", bodies: {"": "chars"}),
+  Model.PreludeRow(name: "String.each_char", module: "string", limits: [], selector: "", bodies: {"": "each_char"}),
   Model.PreludeRow(name: "String.empty?", module: "string", limits: [], selector: "", bodies: {"": "empty"}),
 ]

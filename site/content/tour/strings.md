@@ -173,7 +173,7 @@ true
 
 ## Characters
 
-A string cannot be indexed with `[i]`. Use `at` for one character, and `code` and `String.from_code` to move between characters and numbers.
+A string cannot be indexed with `[i]`. Use `at` for one character, `chars` for all of them (or `each_char` to visit them), and `code` and `String.from_code` to move between characters and numbers.
 
 ```agentica
 def main() -> Void
@@ -181,7 +181,7 @@ def main() -> Void
   puts(word.at(3))
   puts("A".code)
   puts(String.from_code(66))
-  puts(word.split(""))
+  puts(word.chars)
 end
 ```
 

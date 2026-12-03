@@ -8602,7 +8602,7 @@
       "program": [
         "def main() -> Void",
         "  s = \"abc\"",
-        "  x = s.chars",
+        "  x = s.to_a",
         "end",
         "",
         ""

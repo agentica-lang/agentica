@@ -89,7 +89,7 @@ Groups are numbered from 1 by their opening parenthesis. `Regex.named(m, name)` 
 - `match` gives the leftmost-first match, or `error("no match")`. Among alternatives the first that matches wins: `a|ab` on `ab` gives `a`.
 - `find_all` gives every match from left to right, without overlaps. After an empty match the search moves one character on, and an empty match right where the previous match ended is dropped, as in Go: replacing `x*` with `-` in `abxd` gives `-a-b-d-` (Python gives `-a-b--d-`).
 - `replace` replaces every match that `find_all` finds.
-- `split` cuts the text at each match that takes at least one character and keeps the empty parts: `,a,,b,` split at `,` is `["", "a", "", "b", ""]`. An empty match separates nothing; to get the characters use `s.split("")`.
+- `split` cuts the text at each match that takes at least one character and keeps the empty parts: `,a,,b,` split at `,` is `["", "a", "", "b", ""]`. An empty match separates nothing; to get the characters use `s.chars`.
 
 ## Templates
 

@@ -117,9 +117,12 @@ string.to_f!() -> Float
 
 - `index_of` and `at` count characters, like `length`. Use `code` and
   `from_code` for character arithmetic. Strings cannot be indexed (`s[0]`).
-- No regex builtin or `=~`: use `std/regex` (`regex.md`). `s.chars` is
-  `s.split("")`, `s.ord` is `s.code`. `s.bytes` gives the UTF-8 bytes as a
-  `Bytes` (`bytes.md`); `s.bytes.to_a` gives a `List[Int]`.
+- `s.each_char do |c| ... end` visits the characters, `s.chars` lists them;
+  a String is not a list, so `for c in s` is an error and `for c in s.chars`
+  works.
+- No regex builtin or `=~`: use `std/regex` (`regex.md`). `s.ord` is
+  `s.code`. `s.bytes` gives the UTF-8 bytes as a `Bytes` (`bytes.md`);
+  `s.bytes.to_a` gives a `List[Int]`.
 
 ## List
 

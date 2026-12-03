@@ -19,6 +19,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `s.each_char do |c| ... end` and `s.chars`: visit or list the characters of a String, so `for c in s.chars` works (#2123).
 - `Task.trap_exit(channel) do |down| ... end`: the end of a task linked to the caller comes as a `TaskDown` message instead of failing it, for supervisors (#1954).
 - `Task.link(task)` and `Task.unlink(task)`: link two running tasks as `Task.spawn_link` does, or remove a link (#1954).
 - `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
