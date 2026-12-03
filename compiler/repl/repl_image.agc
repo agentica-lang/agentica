@@ -800,22 +800,34 @@ def matching(image: Image, fresh: Ir.Program, base: Numbers, unchanged: Set[Stri
     at += 1
   end
 
+  fixed: Map[Int, Int] = {}
+  compared: List[Int] = []
+  for index in matched.keys
+    if unchanged.include?(fresh.functions[index].name)
+      fixed = fixed.put(index, matched[index])
+    else
+      compared = compared.push(index)
+    end
+  end
+
   starts = start_pairs(fresh)
   changed = true
   while changed
     changed = false
     numbers = base.with(functions: matched, slots: slot_numbers(image, fresh, matched, starts).slots)
-    kept: Map[Int, Int] = {}
-    for index in matched.keys
-      function = fresh.functions[index]
-      if unchanged.include?(function.name) or same_function?(function, held[matched[index]], numbers)
+    kept = fixed
+    still: List[Int] = []
+    for index in compared
+      if same_function?(fresh.functions[index], held[matched[index]], numbers)
         kept = kept.put(index, matched[index])
+        still = still.push(index)
       else
         changed = true
       end
     end
 
     matched = kept
+    compared = still
   end
 
   matched

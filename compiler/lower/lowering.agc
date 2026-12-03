@@ -36,7 +36,7 @@ end
 
 ## Lowers a linked program that the checker accepted.
 def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
-  lowered(run(linked, checked, ["main"], false, Set.new([])))
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums()))
 end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
@@ -44,8 +44,15 @@ end
 ## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry. The
 ## functions named in `kept` are not lowered: each stands as a function with its name and no body, for one that the
 ## caller already holds lowered (an entry keeps the functions it did not change, compiler/repl/repl_image.agc).
-def lower_from(linked: Linker.Linked, checked: Checker.Checked, roots: List[String], kept: Set[String]) -> Lowered
-  lowered(run(linked, checked, roots, true, kept))
+## `defaults` is Builtins.default_enums(), which a session builds once.
+def lower_from(
+  linked: Linker.Linked,
+  checked: Checker.Checked,
+  roots: List[String],
+  kept: Set[String],
+  defaults: Set[String],
+) -> Lowered
+  lowered(run(linked, checked, roots, true, kept, defaults))
 end
 
 private
@@ -91,6 +98,7 @@ def run(
   roots: List[String],
   every_type: Bool,
   kept: Set[String],
+  defaults: Set[String],
 ) -> Result[Ir.Program]
   functions: List[Located] = []
   constants: List[LocatedConst] = []
@@ -125,7 +133,7 @@ def run(
   scanned = with_hoisted(scanned, hoisted, watched)
   order = checked.constants.concat(hoisted.map do |entry: LocatedConst| entry.constant.name end)
   mentioned = mentioned_in(checked.types, scanned.covered, watched)
-  used = Set.new(scanned.written.concat(mentioned).concat(Builtins.default_enums().to_a))
+  used = Set.new(scanned.written.concat(mentioned).concat(defaults.to_a))
   used = used.union(called_records(scanned.function_scans.concat(scanned.constant_scans)))
   # Any builtin, and error(...), may hand back an Error, which the VM builds only when the table has the record and
   # Optional (agc_error_struct, vm/builtins.c); without them every error payload stays a String.
