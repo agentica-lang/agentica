@@ -9,7 +9,7 @@ is `RUNTIME-BDD-USAGE`); without it, a run with features uses the nearest
 the working directory (two different ones are `RUNTIME-BDD-USAGE`). Empty
 discovery fails. Exit codes: 0 all pass, 1 verification fails, 2 infrastructure
 or usage fails. Programs under test run as local processes on the VM. File and
-output rules shared with unit tests: `testing.md`.
+output rules shared with unit tests, and what to test: `testing.md`.
 
 English syntax: `Feature`, one optional `Background` before scenarios,
 `Scenario`/`Example`, `Scenario Outline` plus `Examples`, and

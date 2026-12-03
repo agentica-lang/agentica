@@ -104,6 +104,10 @@ for a test function with parameters, type parameters or another result;
 - Test the functional core in process: feed request bytes to the function the
   server calls, pass the clock as an argument (no sleep), and compare laws to a
   `Map` model. One smoke test of the real binary covers the I/O loop.
+- Test the code of the application or package you work on, at any level (unit,
+  integration, end to end, BDD). Do not write a test whose only subject is an
+  installed package you only consume (a dependency in `agentica.toml`): its own
+  repository tests it. A test of your code may use packages along the way.
 - Property tests (a law checked on many generated inputs, shrunk to the
   smallest failure, with a seed to replay) come from the `prop` package:
   `agentica add prop https://github.com/agentica-lang/packages --tag
