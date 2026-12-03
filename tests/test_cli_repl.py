@@ -178,6 +178,13 @@ def test_a_function_that_did_not_change_calls_one_a_loaded_file_declares_again(t
     assert [found[2]["value"], found[5]["value"]] == ["1", "3"]
 
 
+def test_callers_declared_before_their_callees_call_the_current_ones(tmp_path):
+    chain = ["def e() -> Int = 1", "def d() -> Int = e() + 1", "def c() -> Int = d() + 1", "def b() -> Int = c() + 1",
+             "def a() -> Int = b() + 1"]
+    got = repl(tmp_path, *chain, *reversed(chain), "def e() -> Int = 100", "a()")
+    assert answers(got)[11]["value"] == "104"
+
+
 def test_a_check_problem_and_a_crash_leave_the_session_as_it_was(tmp_path):
     got = repl(tmp_path, "x = 5", "x = \"text\"", "y = 1 / (x - 5)", "x + 1")
     found = answers(got)
