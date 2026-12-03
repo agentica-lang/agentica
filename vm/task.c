@@ -449,14 +449,14 @@ static void hold(agc_vm *vm, agc_task *t, agc_task *holder) {
   holder->closing++;
 }
 
-/* The notice of TARGET's end for TRAPPER, a task that traps exits: a monitor of TARGET with the trap's channel and
-   wrap. A trapped crash counts as observed once its notice is in the channel. */
 /* A trapping task that is cancelled or failed by a link ends soon: it takes no notice, and is held like a task that
    does not trap. */
 static bool trap_ending(agc_task *t) {
   return t->cancelled || atomic_load_explicit(&t->link_origin, memory_order_acquire);
 }
 
+/* The notice of TARGET's end for TRAPPER, a task that traps exits: a monitor of TARGET with the trap's channel and
+   wrap. A trapped crash counts as observed once its notice is in the channel. */
 static agc_monitor *trap_notice(agc_task *trapper, agc_task *target) {
   agc_monitor *m = agc_alloc(sizeof *m);
   m->target = target;
