@@ -137,6 +137,7 @@ static bool wait_readable(int fd) {
 static bool input_there(int fd, size_t *room) {
   struct pollfd p = {.fd = fd, .events = POLLIN};
   int rc = poll(&p, 1, 0);
+  /* Another failure of poll(2) (ENOMEM) is left to the read, which reports its own. */
   if (rc == 0 || (rc < 0 && errno == EINTR)) return false;
   if (rc > 0 && !(p.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) return false;
   int waiting = 0;

@@ -8,6 +8,7 @@
 #include "test_support.h"
 
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
@@ -264,6 +265,46 @@ static void test_the_end_of_a_stdin_that_cannot_be_opened_again_is_eof(void) {
   close(pipe_fds[0]);
 }
 
+static atomic_bool pool_held;
+
+static void hold_the_pool(uv_work_t *req) {
+  (void)req;
+  while (atomic_load(&pool_held)) uv_sleep(1);
+}
+
+/* The pool read was queued while input was there, but another process took it before a pool thread ran the job: the
+   job checks again, ends with no bytes, and the reader goes back to the poll, so the pool is free and a later line is
+   read. */
+static void test_a_pool_read_that_finds_no_input_any_more_goes_back_to_the_poll(void) {
+  agc_task *a;
+  agc_string *line;
+  if (!locked_reader_waits(&a)) return;
+  put("x\n");
+  pump_until_ready(a);
+  atomic_store(&pool_held, true);
+  bool held_done = false;
+  uv_work_t held = {.data = &held_done};
+  assert(agc_io_queue_work(agc_io_uv(&vm), &held, hold_the_pool, pool_after) == 0);
+  assert(gets_as(a, &line) == AGC_INPUT_WAIT);
+  char taken[8];
+  assert(read(pipe_fds[0], taken, sizeof taken) == 2);
+  atomic_store(&pool_held, false);
+  pump_until_ready(a);
+  assert(gets_as(a, &line) == AGC_INPUT_WAIT);
+  let_the_loop_run();
+  assert(held_done && a->state == AGC_TASK_PARKED);
+  expect_the_pool_free();
+  put("late\n");
+  agc_input_status status = AGC_INPUT_WAIT;
+  for (int step = 0; step < 4 && status == AGC_INPUT_WAIT; step++) {
+    pump_until_ready(a);
+    status = gets_as(a, &line);
+  }
+  assert(status == AGC_INPUT_OK && line->bytes == 4 && memcmp(line->data, "late", 4) == 0);
+  assert(agc_io_close(&vm));
+  close_the_pipe();
+}
+
 /* The poll said ready, but its reader was cancelled and another process took the input: the next read waits on the
    poll again, not in a pool read that a cancel cannot stop, so a line that comes after its cancel stays too. */
 static void test_a_readiness_that_nobody_took_is_checked_again(void) {
@@ -401,6 +442,7 @@ int main(void) {
   test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled_read_takes_nothing();
   test_a_readiness_that_nobody_took_is_checked_again();
   test_the_end_of_a_stdin_that_cannot_be_opened_again_is_eof();
+  test_a_pool_read_that_finds_no_input_any_more_goes_back_to_the_poll();
 #endif
   test_the_loop_closes_while_a_read_waits();
   test_a_read_started_by_another_thread_ends_on_the_loop();
