@@ -198,19 +198,28 @@ static void test_a_cancelled_read_takes_no_byte_that_comes_later(void) {
 }
 
 #ifdef __linux__
+/* A fresh input whose pipe has no permissions, so it cannot be opened again, where A waits in a read; false as root,
+   which opens it whatever its mode and never takes that path. */
+static bool locked_reader_waits(agc_task **a) {
+  if (geteuid() == 0) {
+    puts("skipped as root: root opens a pipe whatever its mode");
+    return false;
+  }
+  fresh();
+  assert(fchmod(pipe_fds[0], 0) == 0);
+  *a = agc_test_task();
+  agc_string *line;
+  assert(gets_as(*a, &line) == AGC_INPUT_WAIT);
+  return true;
+}
+
 /* A stdin that cannot be opened again (no permission on it, as a tty after `su`): its duplicate is polled while the pool
    stays free, a cancel stops that poll so later bytes stay in the pipe, and the next read takes them with a pool job
    once the poll says they are there. Root opens it whatever its mode, so it never takes this path. */
 static void test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled_read_takes_nothing(void) {
-  if (geteuid() == 0) {
-    puts("skipped as root: root opens a pipe whatever its mode");
-    return;
-  }
-  fresh();
-  assert(fchmod(pipe_fds[0], 0) == 0);
-  agc_task *a = agc_test_task();
+  agc_task *a;
   agc_string *line;
-  assert(gets_as(a, &line) == AGC_INPUT_WAIT);
+  if (!locked_reader_waits(&a)) return;
   assert(vm.rt->in.poll_blocking && vm.rt->in.poller);
   expect_the_pool_free();
   agc_io_detach(&vm, a);
@@ -231,15 +240,36 @@ static void test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled
   close_the_pipe();
 }
 
+/* The writer closes while a read of such a stdin waits: the poll says ready (POLLHUP), and the pool read gives EOF. */
+static void test_the_end_of_a_stdin_that_cannot_be_opened_again_is_eof(void) {
+  agc_task *a;
+  agc_string *line;
+  if (!locked_reader_waits(&a)) return;
+  put("tail");
+  close(pipe_fds[1]);
+  /* Each wait is a poll that says ready, then a pool read: of the bytes, then of the end. */
+  agc_input_status status = AGC_INPUT_WAIT;
+  for (int step = 0; step < 8 && status == AGC_INPUT_WAIT; step++) {
+    pump_until_ready(a);
+    status = gets_as(a, &line);
+  }
+  assert(status == AGC_INPUT_OK && line->bytes == 4 && memcmp(line->data, "tail", 4) == 0);
+  status = gets_as(a, &line);
+  for (int step = 0; step < 8 && status == AGC_INPUT_WAIT; step++) {
+    pump_until_ready(a);
+    status = gets_as(a, &line);
+  }
+  assert(status == AGC_INPUT_EOF);
+  assert(agc_io_close(&vm));
+  close(pipe_fds[0]);
+}
+
 /* The poll said ready, but its reader was cancelled and another process took the input: the next read waits on the
    poll again, not in a pool read that a cancel cannot stop, so a line that comes after its cancel stays too. */
 static void test_a_readiness_that_nobody_took_is_checked_again(void) {
-  if (geteuid() == 0) return;
-  fresh();
-  assert(fchmod(pipe_fds[0], 0) == 0);
-  agc_task *a = agc_test_task();
+  agc_task *a;
   agc_string *line;
-  assert(gets_as(a, &line) == AGC_INPUT_WAIT);
+  if (!locked_reader_waits(&a)) return;
   put("x\n");
   pump_until_ready(a);
   agc_io_detach(&vm, a);
@@ -370,6 +400,7 @@ int main(void) {
 #ifdef __linux__
   test_a_stdin_that_cannot_be_opened_again_is_polled_and_its_cancelled_read_takes_nothing();
   test_a_readiness_that_nobody_took_is_checked_again();
+  test_the_end_of_a_stdin_that_cannot_be_opened_again_is_eof();
 #endif
   test_the_loop_closes_while_a_read_waits();
   test_a_read_started_by_another_thread_ends_on_the_loop();

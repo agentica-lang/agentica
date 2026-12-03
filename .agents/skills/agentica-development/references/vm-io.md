@@ -175,13 +175,14 @@ Order and rules: `docs/vm/10-io-scheduler.md` §10.2.2, "End of run", and
   `MSG_DONTWAIT`. A stdin that cannot be reopened (EACCES, no `/proc`) is polled
   through a duplicate (`poll_blocking`): the poll ends with `READ_READY`, and
   the next read is a pool job of at most `FIONREAD` bytes, started only if a
-  poll with no wait still sees input (`still_ready`). Other stdin is read by one
-  pool job. Its `done` half appends the bytes and wakes the readers, which
-  re-run (retry). A cancel of the task that started a read on the loop stops the
-  poll (the poll kind's `cancel` half) and ends the job with no bytes
-  (`READ_CANCELLED`), so a later byte stays for the next reader; a pool read (a
-  regular file) and the Windows reader stay in flight. The half returns false
-  and calls `agc_io_ready`, so the job ends through `done`, not `drop`.
+  poll with no wait still sees input (`input_there`, on the scheduler and again
+  in `read_work`; no input or `EAGAIN` is `READ_AGAIN`, back to the poll). Other
+  stdin is read by one pool job. Its `done` half appends the bytes and wakes the
+  readers, which re-run (retry). A cancel of the task that started a read on the
+  loop stops the poll (the poll kind's `cancel` half) and ends the job with no
+  bytes (`READ_CANCELLED`), so a later byte stays for the next reader; a pool
+  read (a regular file) and the Windows reader stay in flight. The half returns
+  false and calls `agc_io_ready`, so the job ends through `done`, not `drop`.
 - Windows reads every stdin kind, console included, with one blocking `_read` on
   a reader thread of its own (`agc_stdin_*` in `vm/stdio_windows.c`), never in
   the pool. It is an `external` job that an async handle ends; cancellation

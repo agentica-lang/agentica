@@ -37,6 +37,8 @@
 #define READ_CANCELLED ((int64_t)-2)
 /* The wait of a stdin whose reads block ended with input to read, which a pool job then reads. */
 #define READ_READY ((int64_t)-3)
+/* That pool job found no input any more (another process took it): the readers wait on the poll again. */
+#define READ_AGAIN ((int64_t)-4)
 
 #if defined(__linux__) || defined(__APPLE__)
 typedef struct {
@@ -127,8 +129,28 @@ static bool wait_readable(int fd) {
   }
 }
 
+/* A stdin whose reads block (in->poll_blocking) is read only when input is there, as a poll with no wait sees it, and
+   at most the bytes there are (FIONREAD), so the read does not wait for more (a raw terminal with VMIN above 1). An
+   end or an error with nothing to read is read too, and gives EOF or the error; so is a descriptor that poll(2) does
+   not take (POLLNVAL), which the loop's poller said was ready. Another process may read the input between this check
+   and the read, which then waits. */
+static bool input_there(int fd, size_t *room) {
+  struct pollfd p = {.fd = fd, .events = POLLIN};
+  int rc = poll(&p, 1, 0);
+  if (rc == 0 || (rc < 0 && errno == EINTR)) return false;
+  if (rc > 0 && !(p.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) return false;
+  int waiting = 0;
+  if (ioctl(fd, FIONREAD, &waiting) == 0 && waiting > 0 && (size_t)waiting < *room) *room = (size_t)waiting;
+  return true;
+}
+
 static void read_work(void *data) {
   read_request *q = data;
+  /* Checked again here, on the pool thread, since the job may have waited for a thread since its start. */
+  if (q->blocking && !input_there(q->fd, &q->room)) {
+    q->got = READ_AGAIN;
+    return;
+  }
   for (;;) {
     ssize_t n = read(q->fd, q->data, q->room);
     if (n >= 0) {
@@ -136,6 +158,10 @@ static void read_work(void *data) {
       return;
     }
     if (errno == EINTR) continue;
+    if ((errno == EAGAIN || errno == EWOULDBLOCK) && q->blocking) {
+      q->got = READ_AGAIN;
+      return;
+    }
     if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_readable(q->fd)) continue;
     q->got = -1;
     return;
@@ -144,8 +170,8 @@ static void read_work(void *data) {
 #endif
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-/* The end of a read: GOT bytes at DATA, 0 at EOF, -1, READ_CANCELLED or READ_READY. Every reader that waited re-runs
-   its builtin. */
+/* The end of a read: GOT bytes at DATA, 0 at EOF, -1, READ_CANCELLED, READ_READY or READ_AGAIN. Every reader that
+   waited re-runs its builtin. */
 static void read_end(agc_vm *vm, int64_t got, const uint8_t *data) {
   agc_input *in = &vm->rt->in;
   in->reading = false;
@@ -153,6 +179,7 @@ static void read_end(agc_vm *vm, int64_t got, const uint8_t *data) {
             got > 0             ? "data"
             : got == 0          ? "eof"
             : got == READ_READY ? "ready"
+            : got == READ_AGAIN ? "again"
             : got == -1         ? "error"
                                 : "cancelled");
   if (got > 0) {
@@ -161,7 +188,7 @@ static void read_end(agc_vm *vm, int64_t got, const uint8_t *data) {
     in->end += (size_t)got;
   } else if (got == READ_READY) {
     in->ready = true;
-  } else if (got != READ_CANCELLED) {
+  } else if (got != READ_CANCELLED && got != READ_AGAIN) {
     in->got = got == 0 ? 0 : -1;
     in->eof_seq++;
   }
@@ -313,18 +340,7 @@ void agc_input_close(agc_vm *vm) {
   agc_poller_close(in->poller);
   in->poller = NULL;
   in->poll_fd = -1;
-}
-
-/* The poll of a stdin whose reads block said ready, but a cancelled reader or another process may have taken the input
-   since: it is read only when it is still there, and at most the bytes there are (FIONREAD), so the pool read does not
-   wait for more (a raw terminal with VMIN above 1). An end (POLLHUP) with nothing to read is read too: it gives EOF. */
-static bool still_ready(agc_input *in, read_request *q) {
-  struct pollfd p = {.fd = in->poll_fd, .events = POLLIN};
-  if (poll(&p, 1, 0) <= 0 || !(p.revents & (POLLIN | POLLHUP | POLLERR))) return false;
-  int waiting = 0;
-  if (ioctl(in->poll_fd, FIONREAD, &waiting) == 0 && waiting > 0 && (size_t)waiting < q->room)
-    q->room = (size_t)waiting;
-  return true;
+  in->poll_blocking = in->ready = false;
 }
 
 /* The task parks on the read in flight or on its own (begin_read), so a callback of native code is refused before the
@@ -341,7 +357,7 @@ static int start_read(agc_vm *vm, agc_input *in) {
   q->socket = in->poll_socket;
   q->poller = in->poller;
   q->blocking = in->poll_blocking;
-  bool ready = q->blocking && in->ready && still_ready(in, q);
+  bool ready = q->blocking && in->ready && input_there(in->fd, &q->room);
   in->ready = false;
   if (!in->poller || ready) {
     /* A stdin whose reads block is read by the pool, on its own descriptor, after its poll said it is ready: a cancel
