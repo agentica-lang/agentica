@@ -448,6 +448,7 @@ Task.await_result
 Task.cancel
 Task.current
 Task.id
+Task.link
 Task.map
 Task.monitor
 Task.monitor_ref
@@ -456,6 +457,7 @@ Task.sleep
 Task.spawn
 Task.spawn_link
 Task.spawn_owning
+Task.unlink
 Task.unobserved_crash
 Term.decode
 Term.encode

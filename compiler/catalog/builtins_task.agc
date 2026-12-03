@@ -46,6 +46,33 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Task.link",
+    parameters: [Model.Named(name: "task", type: Types.Type.Task(Types.Type.Var("R")))],
+    result: Types.Type.Void,
+    rule: Model.Rule.TaskTarget,
+    implementation: "Task.link",
+    effects: ["concurrency"],
+    description: (
+      "Link the caller and the task (or TaskRef) both ways, as Task.spawn_link does, until either ends or unlinks; " +
+      "a task that crashed already fails the caller at once, and one that returned or was cancelled does nothing; " +
+      "VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "Task.unlink",
+    parameters: [Model.Named(name: "task", type: Types.Type.Task(Types.Type.Var("R")))],
+    result: Types.Type.Void,
+    rule: Model.Rule.TaskTarget,
+    implementation: "Task.unlink",
+    effects: ["concurrency"],
+    description: (
+      "Remove the link between the caller and the task (or TaskRef), both ways; a crash that reached the caller " +
+      "before still fails it; does nothing when they are not linked; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Task.map",
     parameters: [
       Model.Named(name: "items", type: Types.Type.List(Types.Type.Var("A"))),

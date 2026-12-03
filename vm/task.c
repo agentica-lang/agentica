@@ -226,13 +226,64 @@ bool agc_task_claim(agc_task *t) {
 
 void agc_task_stepper(agc_vm *vm, agc_stepper *stepper) { vm->task->stepper = stepper; }
 
+/* The node of T's link to PEER, or NULL. */
+static agc_link *link_to(const agc_task *t, const agc_task *peer) {
+  for (agc_link *l = t->links; l; l = l->next)
+    if (l->peer == peer) return l;
+  return NULL;
+}
+
 static void adopt(agc_vm *vm, agc_task *parent, agc_task *child) {
   agc_sync_assert(vm);
   child->parent = parent;
+  child->linked = link_to(child, parent) != NULL;
   child->prev_sibling = NULL;
   child->next_sibling = parent->children;
   if (parent->children) parent->children->prev_sibling = child;
   parent->children = child;
+}
+
+static void link_push(agc_task *t, agc_link *l) {
+  l->prev = NULL;
+  l->next = t->links;
+  if (t->links) t->links->prev = l;
+  t->links = l;
+}
+
+static void link_drop(agc_task *t, agc_link *l) {
+  if (l->prev)
+    l->prev->next = l->next;
+  else
+    t->links = l->next;
+  if (l->next) l->next->prev = l->prev;
+  l->next = l->prev = l->twin = NULL;
+  l->peer = NULL;
+}
+
+/* Links A and B both ways, once (Task.link, Task.spawn_link); `linked` follows a link between a task and its tree
+   parent. Under rt->sync. */
+static void link_tasks(agc_vm *vm, agc_task *a, agc_task *b) {
+  agc_sync_assert(vm);
+  if (a == b || link_to(a, b)) return;
+  agc_link *la = agc_alloc(sizeof *la), *lb = agc_alloc(sizeof *lb);
+  la->peer = b;
+  lb->peer = a;
+  la->twin = lb;
+  lb->twin = la;
+  link_push(a, la);
+  link_push(b, lb);
+  if (a->parent == b) a->linked = true;
+  if (b->parent == a) b->linked = true;
+}
+
+/* Removes the link of node L of T, at both ends. Under rt->sync. */
+static void unlink_pair(agc_task *t, agc_link *l) {
+  agc_task *peer = l->peer;
+  agc_link *twin = l->twin;
+  if (t->parent == peer) t->linked = false;
+  if (peer->parent == t) peer->linked = false;
+  link_drop(peer, twin);
+  link_drop(t, l);
 }
 
 static void leave_parent(agc_task *t) {
@@ -414,10 +465,10 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->turn_cost = 0;
   /* A service task was counted as done when it was spawned (agc_task_spawn_in), an uncounted one when it left. */
   if (!t->group && !t->service && !t->uncounted) atomic_fetch_add_explicit(&vm->rt->tasks_done, 1, memory_order_relaxed);
+  while (t->links) unlink_pair(t, t->links);
   while (t->children) {
     agc_task *child = t->children;
     leave_parent(child);
-    child->linked = false;
     if (t->parent) adopt(vm, t->parent, child);
   }
   leave_parent(t);
@@ -727,7 +778,9 @@ static void crash(agc_vm *vm, agc_task *t) {
       hold(vm, child, t);
     }
   }
-  if (t->linked && t->parent) link_deliver(vm, t->parent, t);
+  /* The other ends: the parent, and the tasks that Task.link joined; a linked child was reached above. */
+  for (agc_link *l = t->links; l; l = l->next)
+    if (l->peer->parent != t || !l->peer->linked) link_deliver(vm, l->peer, t);
   finish_task(vm, t);
 }
 
@@ -1442,7 +1495,7 @@ static agc_value builtin_spawn_bare(agc_vm *vm, agc_value *args, uint32_t span) 
 static agc_task *spawn_linked(agc_vm *vm, agc_value fn, const agc_value *args, uint32_t argc, uint32_t span) {
   agc_task *child = make_child(vm, vm->task, fn, args, argc, span);
   agc_random_seed(&child->random, agc_random_next(&vm->task->random));
-  child->linked = true;
+  link_tasks(vm, vm->task, child);
   return start_child(vm, vm->task, child, NULL, 0);
 }
 
@@ -1593,6 +1646,28 @@ static agc_value builtin_cancel(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_void();
 }
 
+/* Task.link: a task that has ended has no links to take. One that crashed reaches the caller at once, as a link would
+   have: the caller's turn ends after this call and its next one fails with that crash (link_fail). */
+static agc_value builtin_link(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  agc_task *t = vm->task, *peer = agc_as_task(vm, args[0]);
+  if (peer == t) return agc_void();
+  if (peer->state == AGC_TASK_DONE) {
+    if (peer->crashed && link_deliver(vm, t, peer)) vm->yield = true;
+    return agc_void();
+  }
+  link_tasks(vm, t, peer);
+  return agc_void();
+}
+
+/* Task.unlink: a crash that reached the caller before (its link_origin) is not taken back. */
+static agc_value builtin_unlink(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  agc_link *l = link_to(vm->task, agc_as_task(vm, args[0]));
+  if (l) unlink_pair(vm->task, l);
+  return agc_void();
+}
+
 static agc_value builtin_pending_count(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
   (void)span;
@@ -1721,6 +1796,8 @@ const agc_builtin agc_task_builtins[] = {
   {"ActorInbox.get", 0, builtin_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.uncount", 0, builtin_uncount, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.budget", 1, builtin_budget, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Task.link", 1, builtin_link, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Task.unlink", 1, builtin_unlink, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 const size_t agc_task_builtin_count = sizeof agc_task_builtins / sizeof agc_task_builtins[0];

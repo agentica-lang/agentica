@@ -1,0 +1,16 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 69,
+  "stdout": [
+    "linked to a returned task",
+    "boom TaskExit.Crashed",
+    "late TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO 3",
+    "false",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-link-ended.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":25,\"line\":3},\"start\":{\"column\":24,\"line\":3}},\"spawned_at\":{\"column\":13,\"file\":\"@fixtures/vm/task-link-ended.agc\",\"line\":18},\"stack\":[{\"column\":24,\"file\":\"@fixtures/vm/task-link-ended.agc\",\"function\":\"boom\",\"line\":3}],\"task\":true}",
+    ""
+  ]
+}

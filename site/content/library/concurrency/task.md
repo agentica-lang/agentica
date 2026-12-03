@@ -89,7 +89,7 @@ Task.spawn_link(function: Fn[A, R], argument: A) -> Task[R]
 
 Starts the task like `Task.spawn` (the same forms and the block) and links it to the caller before it can run.
 
-- A link joins the two tasks in both directions and lasts until either ends. Only `Task.spawn_link` makes one: a running task cannot be linked or unlinked.
+- A link joins the two tasks in both directions and lasts until either ends or [Task.unlink](#taskunlink) removes it. [Task.link](#tasklink) makes the same link between running tasks.
 - A crash of one end ends the other with the same diagnostic: the same code, message and place, so an await or a monitor of it reports the original error. The task fails when it is next to run, and none of its own code runs in between. A task that is in a turn on another scheduler when the crash arrives finishes that turn, and if it returns in it, it ends with its own result. When the crash reaches `main`, the run ends with that diagnostic.
 - The crash goes on through the links of the tasks it reaches: a crashed child ends its parent, which ends its other linked children, and so on. Tasks that are not linked follow the task tree: a crash cancels the children of the crashed task.
 - A return or a cancel leaves the other task running. A cancel of a parent still reaches its children, as for any task. A task that ended before the crash arrives is not failed.
@@ -116,6 +116,58 @@ end
 ```output
 true
 ```
+
+## Task.link
+
+```signature
+Task.link(task: Task[R]) -> Void
+```
+
+Links the caller and `task` (a `Task[R]` or a `TaskRef`) in both directions, the link that `Task.spawn_link` makes: a crash of either ends the other with the same diagnostic, as described there.
+
+- Linking a task that is already linked to the caller does nothing, and so does linking the caller itself. There is one link between two tasks.
+- If `task` has crashed already, the crash reaches the caller at once: the caller fails with that diagnostic right after the call, and none of its own code runs after it. The crash still counts once. A task that returned or was cancelled has no link to take, and the call does nothing.
+- A child that links to its parent is linked as a `Task.spawn_link` child is: a crash of the parent fails it with the parent's diagnostic instead of cancelling it.
+
+```agentica
+def boom(go: Channel[Int]) -> Int
+  _ = go.recv(5000).unwrap!
+  10 / 0
+end
+
+def watcher(target: Task[Int]) -> Result[Int]
+  Task.link(target)
+  Task.sleep(60000)
+  ok(1)
+end
+
+def main() -> Void
+  go: Channel[Int] = Channel.new(1)
+  target = Task.spawn(&boom, go)
+  watching = Task.spawn(&watcher, target)
+  Task.sleep(10)
+  _ = go.send(1, 1000)
+  case Task.await(watching)
+    ok(n) -> puts(n)
+    error(e) -> puts(e.message.start_with?("task crashed: RUNTIME-DIVISION-BY-ZERO"))
+  end
+end
+```
+
+```output
+true
+```
+
+## Task.unlink
+
+```signature
+Task.unlink(task: Task[R]) -> Void
+```
+
+Removes the link between the caller and `task` (a `Task[R]` or a `TaskRef`), in both directions, whether `Task.link` or `Task.spawn_link` made it. Afterwards, a crash of either end no longer reaches the other.
+
+- A crash that reached the caller before the call still fails it: the link is checked when the crash happens, not when the caller next runs.
+- Unlinking a task that is not linked to the caller does nothing. A `Task.spawn_link` child that is unlinked is like a `Task.spawn` child: a crash of its parent cancels it.
 
 ## Task.await
 

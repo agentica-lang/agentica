@@ -121,7 +121,8 @@ VM_BUILTINS = Set.new([
   "System.program_name", "Ref.new", "Task.spawn_link", "Float.to_float32", "Int.to_float32", "Float32.to_f",
   "Float32.to_bits", "Float32.from_bits", "Term.encode", "Term.decode", "Terminal.raw", "Terminal.size",
   "Terminal.tty?", "Enum.name", "Enum.parse", "File.chmod", "File.symlink", "File.readlink", "File.copy",
-  "System.hostname", "Bytes.index", "Bytes.to_i", "System.executable", "File.binread", "Test.skip",
+  "System.hostname", "Bytes.index", "Bytes.to_i", "System.executable", "File.binread", "Test.skip", "Task.link",
+  "Task.unlink",
 ])
 
 ## The instruction of an operator on two Ints, by the token kind of the operator. `>` and `>=` use the instruction of

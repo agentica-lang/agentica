@@ -549,6 +549,14 @@ typedef struct agc_timers {
    runs wrap(TaskDown) in a service task of its own and offers the result to channel without waiting (monitor_fire in
    vm/task.c); `span` is the call, the spawn site of that task. `observes`: a notice that goes in observes a crash of
    the task; false for a monitor through a TaskRef. */
+/* One end of a link between two tasks (Task.link, Task.spawn_link, vm/task.c): it sits in the `links` list of its task,
+   `peer` is the task at the other end and `twin` the node in the peer's list, so either end removes both in O(1).
+   Under rt->sync. */
+typedef struct agc_link {
+  struct agc_link *next, *prev, *twin;
+  struct agc_task *peer;
+} agc_link;
+
 typedef struct agc_monitor {
   struct agc_monitor *next;
   struct agc_task *target;
@@ -606,12 +614,14 @@ struct agc_task {
      reads keep their offsets. */
   uint64_t steps;
   struct agc_measure *measures;
-  /* Task.spawn_link (vm/task.c): `linked` says the task is linked to its tree parent, until either ends. The crash of
-     one end sets `link_origin` of the other (under rt->sync, the first one wins), which fails at the start of its next
-     turn with that diagnostic (`link_failed`) and so crashes without a notice or a count of its own; `crash_root` is
-     the task whose crash it repeats, the one whose observation counts for it. */
+  /* Task.link and Task.spawn_link (vm/task.c): `links` are the task's links, until either end ends or unlinks, and
+     `linked` says that one of them is to its tree parent. The crash of one end sets `link_origin` of the other (under
+     rt->sync, the first one wins), which fails at the start of its next turn with that diagnostic (`link_failed`) and
+     so crashes without a notice or a count of its own; `crash_root` is the task whose crash it repeats, the one whose
+     observation counts for it. */
   _Atomic(agc_task *) link_origin;
   agc_task *crash_root;
+  agc_link *links;
   bool linked, link_failed;
   /* The task whose end waits for this cancelled task to settle: a count in its `closing` (hold in vm/task.c), and the
      cancel walk (rt->cancel_walks) that last held it, so the walk does not climb its chain again (cancel_tree). */
