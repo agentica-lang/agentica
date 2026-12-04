@@ -356,7 +356,7 @@ HANDLE_TYPES: List[String] = ["TCP.Socket", "TCP.Listener", "HttpWire.Server", "
 ## TaskRef (the running task, from Task.current), Native.Mutex (the lock of a native library) and Ref (Ref.new).
 OPAQUE_TYPES: List[String] = [
   "TCP.Socket", "TCP.Listener", "HttpWire.Server", "File.Handle", "Process", "Test.Case", "TLS.Context", "C.Pointer",
-  "TaskRef", "Native.Mutex", "Bytes.Builder", "Ref",
+  "TaskRef", "Native.Mutex", "Bytes.Builder", "Ref", "OpenSSL.PKey",
 ]
 
 TYPE_DESCRIPTIONS: Map[String, String] = {
@@ -371,6 +371,7 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "JSON.Node": "One level of a JSON.Value, from JSON.node, to match with case.",
   "JSON.Value": "A JSON document of any shape, from JSON.parse; the JSON functions read it.",
   "Native.Mutex": "The lock of a native library, from Native.mutex; synchronize runs a block holding it.",
+  "OpenSSL.PKey": "An asymmetric key handle (public or private) for signing, verifying and key exchange.",
   "Process": "A program started by Process.spawn, spawn_captured, spawn_channel or spawn_group.",
   "Process.Options": "The options of Process.spawn, spawn_captured and spawn_channel; give only the fields you need.",
   "Process.Output": "What Process.output returns: the unread stdout, all stderr and whether output was dropped.",
