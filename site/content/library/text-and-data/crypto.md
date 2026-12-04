@@ -1,7 +1,7 @@
 ---
 title: OpenSSL
 weight: 6
-description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
+description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519 signatures, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
 ---
 
 The VM computes these builtins with OpenSSL, the library it already uses for TLS; nothing is written in Agentica. They are the members of the `OpenSSL` family, written `OpenSSL.Member.function`, and the names and forms follow Ruby:
@@ -12,6 +12,7 @@ The VM computes these builtins with OpenSSL, the library it already uses for TLS
 - `OpenSSL.KDF`: the password hashes, as `OpenSSL::KDF`.
 - `OpenSSL.CMAC`: the CMACs of payment formats.
 - `OpenSSL.RSA`: encryption with an RSA public key, as `OpenSSL::PKey::RSA`.
+- `OpenSSL.PKey`: opaque asymmetric key handles and Ed25519 signatures, as `OpenSSL::PKey`.
 - `OpenSSL.Random`: the secure random draws, as Ruby's `SecureRandom`.
 
 `OpenSSL` is the one reserved name of the family: `Digest`, `Cipher` or `HMAC` stay free for a type or an import alias of the program. A member the family lacks, such as `OpenSSL.Ciphr`, is `CHECK-UNKNOWN-NAME`, and its help lists the members.
@@ -304,6 +305,73 @@ false
 - A `pem` with no PEM public key (a private key and a certificate included), over 65536 bytes, a key that is not RSA (EC or RSA-PSS), data too long for the key, or a key that cannot encrypt (42 bytes or less, more than 16384 bits, an even modulus, or an exponent that is even, 1 or longer than 64 bits) gives an `error`. A failure inside OpenSSL itself, such as no random bytes for the seed, stops the program with `RUNTIME-INTERNAL`.
 - It only encrypts: no private keys, signatures, other paddings or key generation.
 - The work is one public-key operation, bounded by those limits, and it needs the `random` effect label, as `OpenSSL.Random` does, so a module constant cannot call it.
+
+## Key handles and Ed25519
+
+```signature
+OpenSSL.PKey.generate_ed25519() -> OpenSSL.PKey
+OpenSSL.PKey.ed25519_from_private_bytes(key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.ed25519_from_public_bytes(key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.private_from_pem(pem: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.public_from_pem(pem: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.public_key(key: OpenSSL.PKey) -> OpenSSL.PKey
+OpenSSL.PKey.raw_private_bytes(key: OpenSSL.PKey) -> Result[Bytes]
+OpenSSL.PKey.raw_public_bytes(key: OpenSSL.PKey) -> Result[Bytes]
+OpenSSL.PKey.private_to_pem(key: OpenSSL.PKey) -> Result[String]
+OpenSSL.PKey.public_to_pem(key: OpenSSL.PKey) -> Result[String]
+OpenSSL.PKey.algorithm(key: OpenSSL.PKey) -> String
+OpenSSL.PKey.private?(key: OpenSSL.PKey) -> Bool
+OpenSSL.PKey.ed25519_sign(key: OpenSSL.PKey, data: Bytes) -> Bytes
+OpenSSL.PKey.ed25519_verify(key: OpenSSL.PKey, data: Bytes, signature: Bytes) -> Bool
+```
+
+`OpenSSL.PKey` is an opaque handle to an asymmetric key (private keypair or public-only key) managed by OpenSSL. Each handle tracks its algorithm and whether it carries private key material, and `IO.inspect` shows only `<OpenSSL.PKey Ed25519 private>` or `<OpenSSL.PKey Ed25519 public>`, never secret bytes.
+
+```agentica
+def main() -> Void
+  seed = OpenSSL.Digest.hexdecode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap!
+  priv = OpenSSL.PKey.ed25519_from_private_bytes(seed).unwrap!
+  pub = OpenSSL.PKey.public_key(priv)
+  _ = IO.inspect(priv)
+  _ = IO.inspect(pub)
+  puts("#{OpenSSL.PKey.algorithm(pub)} priv=#{OpenSSL.PKey.private?(priv)} pub=#{OpenSSL.PKey.private?(pub)}")
+  sig = OpenSSL.PKey.ed25519_sign(priv, "hello".bytes)
+  puts(sig.size)
+  puts(OpenSSL.PKey.ed25519_verify(pub, "hello".bytes, sig))
+  puts(OpenSSL.PKey.ed25519_verify(pub, "world".bytes, sig))
+end
+```
+
+```output
+<OpenSSL.PKey Ed25519 private>
+<OpenSSL.PKey Ed25519 public>
+Ed25519 priv=true pub=false
+64
+true
+false
+```
+
+- `OpenSSL.PKey.generate_ed25519` draws a fresh keypair from OpenSSL and has the `random` effect label.
+- `ed25519_from_private_bytes` and `ed25519_from_public_bytes` take 32-byte raw keys; any other length is a `crypto.key` error. `raw_private_bytes` fails on a public-only key or a non-raw key type.
+- `private_from_pem` and `public_from_pem` decode unencrypted PKCS#8 private PEMs (`BEGIN PRIVATE KEY`) and SubjectPublicKeyInfo public PEMs (`BEGIN PUBLIC KEY`) up to 65536 bytes; encrypted, swapped or malformed PEMs give a `crypto.key` error. `private_to_pem` and `public_to_pem` export those same PEM forms.
+- `ed25519_sign` returns a deterministic 64-byte Ed25519 signature; `ed25519_verify` returns `true` for a valid 64-byte signature and `false` otherwise.
+- Calling `ed25519_verify` with a handle of another key algorithm, or `ed25519_sign` with a public-only handle or another key algorithm, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
+- `OpenSSL.PKey` has no equality (`==`), `to_s` or JSON encoding.
+
+```agentica {expect="RUNTIME-CRYPTO-KEY-TYPE"}
+EC_PUBLIC = (
+  "-----BEGIN PUBLIC KEY-----\n" +
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8jYY7B3cBYRjm9JF+IwdZzSlAkB2\n" +
+  "n+Wp2aTddxxDUnM7mgQ6btekhuBpxfVQ+5IW/C6Kf7Jx95klnHC4+kGPIg==\n" +
+  "-----END PUBLIC KEY-----\n"
+)
+
+def main() -> Void
+  ec_key = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
+  sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
+  puts(OpenSSL.PKey.ed25519_verify(ec_key, "hello".bytes, sig))
+end
+```
 
 ## Random
 
