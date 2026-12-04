@@ -65,75 +65,84 @@ static const char encrypted_pem[] =
   "-----END ENCRYPTED PRIVATE KEY-----\n";
 
 static void test_rfc8032_and_raw_roundtrip(void) {
-  agc_value priv_arg = bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv);
-  const agc_result *priv_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.ed25519_from_private_bytes", 1, &priv_arg));
+  agc_value alg = agc_test_str("Ed25519");
+  agc_value priv_args[2] = {alg, bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv)};
+  const agc_result *priv_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, priv_args));
   assert(priv_r->ok);
   agc_value priv = priv_r->value;
   str_is(agc_as_string(&vm, pkey_call("OpenSSL.PKey.algorithm", 1, &priv)), "Ed25519");
   assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.private?", 1, &priv)));
 
-  const agc_result *got_priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_bytes", 1, &priv));
+  const agc_result *got_priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_key", 1, &priv));
   assert(got_priv->ok);
   const agc_bytes *priv_b = agc_as_bytes(&vm, got_priv->value);
   assert(priv_b->len == 32 && memcmp(priv_b->data, rfc8032_tv1_priv, 32) == 0);
 
-  const agc_result *got_pub = agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_public_bytes", 1, &priv));
+  const agc_result *got_pub = agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_public_key", 1, &priv));
   assert(got_pub->ok);
   const agc_bytes *pub_b = agc_as_bytes(&vm, got_pub->value);
   assert(pub_b->len == 32 && memcmp(pub_b->data, rfc8032_tv1_pub, 32) == 0);
 
   agc_value sign_args[2] = {priv, bytes_val("", 0)};
-  agc_value sig = pkey_call("OpenSSL.PKey.ed25519_sign", 2, sign_args);
+  agc_value sig = pkey_call("OpenSSL.PKey.sign", 2, sign_args);
   const agc_bytes *sig_b = agc_as_bytes(&vm, sig);
   assert(sig_b->len == 64 && memcmp(sig_b->data, rfc8032_tv1_sig, 64) == 0);
 
   agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &priv);
   assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.private?", 1, &pub)));
   str_is(agc_as_string(&vm, pkey_call("OpenSSL.PKey.algorithm", 1, &pub)), "Ed25519");
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_bytes", 1, &pub))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_key", 1, &pub))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_to_pem", 1, &pub))->ok);
 
-  agc_value ver_args[3] = {pub, bytes_val("", 0), sig};
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  agc_value ver_args[3] = {pub, sig, bytes_val("", 0)};
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
   ver_args[0] = priv;
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
   /* Wrong message, wrong signature byte, wrong signature length, and S >= L (0xFF...) all give false. */
   ver_args[0] = pub;
-  ver_args[1] = bytes_val("x", 1);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  ver_args[2] = bytes_val("x", 1);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
   uint8_t bad_sig[64];
   memcpy(bad_sig, rfc8032_tv1_sig, sizeof bad_sig);
   bad_sig[0] ^= 1;
-  ver_args[1] = bytes_val("", 0);
-  ver_args[2] = bytes_val(bad_sig, sizeof bad_sig);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  ver_args[1] = bytes_val(bad_sig, sizeof bad_sig);
+  ver_args[2] = bytes_val("", 0);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
   memset(bad_sig + 32, 0xff, 32);
-  ver_args[2] = bytes_val(bad_sig, sizeof bad_sig);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  ver_args[1] = bytes_val(bad_sig, sizeof bad_sig);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
-  ver_args[2] = bytes_val(rfc8032_tv1_sig, 63);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
-  ver_args[2] = bytes_val("", 0);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  ver_args[1] = bytes_val(rfc8032_tv1_sig, 63);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  ver_args[1] = bytes_val("", 0);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
-  agc_value short_key = bytes_val(rfc8032_tv1_priv, 31);
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.ed25519_from_private_bytes", 1, &short_key))->ok);
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.ed25519_from_public_bytes", 1, &short_key))->ok);
+  agc_value short_args[2] = {alg, bytes_val(rfc8032_tv1_priv, 31)};
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, short_args))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_public_key", 2, short_args))->ok);
+
+  agc_value bad_alg[2] = {agc_test_str("RSA"), bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv)};
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &bad_alg[0]))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, bad_alg))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_public_key", 2, bad_alg))->ok);
 }
 
 static void test_pem_and_wrong_key_type(void) {
-  agc_value gen = pkey_call("OpenSSL.PKey.generate_ed25519", 0, NULL);
+  agc_value alg = agc_test_str("ED25519");
+  const agc_result *gen_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &alg));
+  assert(gen_r->ok);
+  agc_value gen = gen_r->value;
   const agc_result *priv_pem_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_to_pem", 1, &gen));
   const agc_result *pub_pem_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.public_to_pem", 1, &gen));
   assert(priv_pem_r->ok && pub_pem_r->ok);
   agc_value priv_pem = priv_pem_r->value;
   agc_value pub_pem = pub_pem_r->value;
 
-  const agc_result *priv2_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &priv_pem));
-  const agc_result *pub2_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.public_from_pem", 1, &pub_pem));
+  const agc_result *priv2_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &priv_pem));
+  const agc_result *pub2_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &pub_pem));
   assert(priv2_r->ok && pub2_r->ok);
   agc_value priv2 = priv2_r->value;
   agc_value pub2 = pub2_r->value;
@@ -142,44 +151,47 @@ static void test_pem_and_wrong_key_type(void) {
 
   agc_value msg = bytes_val("hello world", 11);
   agc_value sign_args[2] = {priv2, msg};
-  agc_value sig = pkey_call("OpenSSL.PKey.ed25519_sign", 2, sign_args);
-  agc_value ver_args[3] = {pub2, msg, sig};
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.ed25519_verify", 3, ver_args)));
+  agc_value sig = pkey_call("OpenSSL.PKey.sign", 2, sign_args);
+  agc_value ver_args[3] = {pub2, sig, msg};
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
 
-  /* Swapping public/private PEMs or passing encrypted/empty PEMs fails with Result error. */
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &pub_pem))->ok);
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.public_from_pem", 1, &priv_pem))->ok);
+  /* Encrypted, empty, or malformed PEMs fail with Result error. */
   agc_value enc = agc_test_str(encrypted_pem);
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &enc))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &enc))->ok);
   agc_value empty = agc_test_str("");
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.public_from_pem", 1, &empty))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &empty))->ok);
+  agc_value bad = agc_test_str("not a pem");
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &bad))->ok);
 
   /* Signing with a public-only Ed25519 key halts with RUNTIME-CRYPTO-KEY-TYPE. */
   agc_value bad_sign[2] = {pub2, msg};
-  agc_test_fails_row(&vm, "OpenSSL.PKey.ed25519_sign", 2, bad_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 2, bad_sign, "RUNTIME-CRYPTO-KEY-TYPE");
 
   /* EC handles from PEM know they are EC, have no raw bytes, and fail Ed25519 sign/verify with a stable code. */
   agc_value ec_pub_s = agc_test_str(ec_public_pem);
   agc_value ec_priv_s = agc_test_str(ec_private_pem);
-  const agc_result *ec_pub_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.public_from_pem", 1, &ec_pub_s));
-  const agc_result *ec_priv_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &ec_priv_s));
+  const agc_result *ec_pub_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &ec_pub_s));
+  const agc_result *ec_priv_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &ec_priv_s));
   assert(ec_pub_r->ok && ec_priv_r->ok);
   agc_value ec_pub = ec_pub_r->value;
   agc_value ec_priv = ec_priv_r->value;
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.private?", 1, &ec_pub)));
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.private?", 1, &ec_priv)));
   str_is(agc_as_string(&vm, pkey_call("OpenSSL.PKey.algorithm", 1, &ec_pub)), "EC");
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_public_bytes", 1, &ec_pub))->ok);
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_bytes", 1, &ec_priv))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_public_key", 1, &ec_pub))->ok);
+  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_key", 1, &ec_priv))->ok);
 
-  agc_value ec_ver[3] = {ec_pub, msg, sig};
-  agc_test_fails_row(&vm, "OpenSSL.PKey.ed25519_verify", 3, ec_ver, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_value ec_ver[3] = {ec_pub, sig, msg};
+  agc_test_fails_row(&vm, "OpenSSL.PKey.verify", 3, ec_ver, "RUNTIME-CRYPTO-KEY-TYPE");
   agc_value ec_sign[2] = {ec_priv, msg};
-  agc_test_fails_row(&vm, "OpenSSL.PKey.ed25519_sign", 2, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 2, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
 }
 
 static void test_serialization_cost(void) {
-  agc_value small = pkey_call("OpenSSL.PKey.generate_ed25519", 0, NULL);
+  agc_value alg = agc_test_str("Ed25519");
+  agc_value small = agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &alg))->value;
   agc_value pem = agc_test_str(ec_private_pem);
-  const agc_result *imported = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &pem));
+  const agc_result *imported = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &pem));
   assert(imported->ok);
   agc_value large = imported->value;
   const char *methods[] = {"OpenSSL.PKey.public_key", "OpenSSL.PKey.public_to_pem", "OpenSSL.PKey.private_to_pem"};
@@ -194,8 +206,8 @@ static void test_serialization_cost(void) {
 }
 
 static void test_inspect(void) {
-  agc_value priv_arg = bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv);
-  agc_value priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.ed25519_from_private_bytes", 1, &priv_arg))->value;
+  agc_value args[2] = {agc_test_str("Ed25519"), bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv)};
+  agc_value priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, args))->value;
   agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &priv);
   str_is(agc_debug(&vm, priv), "<OpenSSL.PKey Ed25519 private>");
   str_is(agc_text(&vm, priv), "<OpenSSL.PKey Ed25519 private>");

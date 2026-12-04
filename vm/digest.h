@@ -188,9 +188,9 @@ void *agc_pkey_generate_ed25519(void);
 /* Imports a 32-byte raw Ed25519 private seed or public key, or NULL on wrong size or library failure. */
 void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n);
 
-/* Decodes the first PEM block as a private keypair (PKCS#8 / unencrypted) or public key (SPKI / PKCS#1). */
-agc_pkey_pem_status agc_pkey_from_pem(bool is_private, const char *pem, size_t pem_n, void **out_key,
-                                      agc_pkey_kind *out_kind);
+/* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). */
+agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
+                                      bool *out_has_private);
 
 /* Returns a fresh public-only EVP_PKEY copy of key (no private material), or NULL on failure. */
 void *agc_pkey_to_public(const void *key);

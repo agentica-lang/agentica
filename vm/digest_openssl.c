@@ -468,12 +468,18 @@ void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_
   return pkey;
 }
 
-agc_pkey_pem_status agc_pkey_from_pem(bool is_private, const char *pem, size_t pem_n, void **out_key,
-                                      agc_pkey_kind *out_kind) {
+agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
+                                      bool *out_has_private) {
   *out_key = NULL;
+  *out_has_private = false;
   if (pem_n == 0 || pem_n > INT_MAX) return AGC_PKEY_PEM_BAD;
   if (!digest_ready()) return AGC_PKEY_PEM_FAILED;
-  EVP_PKEY *pkey = key_from_pem(pem, pem_n, is_private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY);
+  bool has_private = true;
+  EVP_PKEY *pkey = key_from_pem(pem, pem_n, EVP_PKEY_KEYPAIR);
+  if (!pkey) {
+    has_private = false;
+    pkey = key_from_pem(pem, pem_n, EVP_PKEY_PUBLIC_KEY);
+  }
   if (!pkey) {
     ERR_clear_error();
     return AGC_PKEY_PEM_BAD;
@@ -484,6 +490,7 @@ agc_pkey_pem_status agc_pkey_from_pem(bool is_private, const char *pem, size_t p
     return AGC_PKEY_PEM_UNSUPPORTED;
   }
   *out_key = pkey;
+  *out_has_private = has_private;
   return AGC_PKEY_PEM_DONE;
 }
 
