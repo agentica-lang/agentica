@@ -34,6 +34,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import random
 import re
 import string
@@ -42,7 +43,7 @@ import uuid
 
 import pytest
 
-from tests.agentica_test import FIXTURES, WINDOWS, compile_agc, compile_text, host_only, run, run_vm, tool
+from tests.agentica_test import FIXTURES, WINDOWS, compile_agc, compile_text, host_only, require, run, run_vm, tool
 
 # One call of OpenSSL's EVP digest each; the block padding is OpenSSL's.
 SIZES = [0, 1, 1000, 1024 * 1024]
@@ -523,7 +524,13 @@ def test_ed25519_inspect_hides_secret_bytes(tmp_path):
 
 
 def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
-    openssl = tool("openssl")
+    openssl = tool(os.environ.get("AGENTICA_TEST_OPENSSL", "openssl"))
+    version = subprocess.run([openssl, "version"], capture_output=True, text=True, check=True)
+    require(
+        version.stdout.startswith("OpenSSL 3."),
+        f"the Ed25519 peer needs OpenSSL 3, found {version.stdout.strip()!r} at {openssl}; "
+        "set AGENTICA_TEST_OPENSSL to the OpenSSL 3 executable",
+    )
     priv_pem = tmp_path / "cli_priv.pem"
     pub_pem = tmp_path / "cli_pub.pem"
     subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", str(priv_pem)], check=True)
