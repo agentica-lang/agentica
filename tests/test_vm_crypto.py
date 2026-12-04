@@ -510,8 +510,8 @@ def test_ed25519_inspect_hides_secret_bytes(tmp_path):
     source = tmp_path / "inspect_key.agc"
     source.write_text(
         "def main() -> Void\n"
-        f'  priv = OpenSSL.PKey.ed25519_from_private_bytes(OpenSSL.Digest.hexdecode("{seed_hex}").unwrap!).unwrap!\n'
-        "  pub = OpenSSL.PKey.public_key(priv)\n"
+        f'  priv = OpenSSL.PKey.new_raw_private_key("Ed25519", OpenSSL.Digest.hexdecode("{seed_hex}").unwrap!).unwrap!\n'
+        "  pub = priv.public_key\n"
         "  _ = IO.inspect(priv)\n"
         "  _ = IO.inspect(pub)\n"
         "end\n",
@@ -524,7 +524,7 @@ def test_ed25519_inspect_hides_secret_bytes(tmp_path):
 
 
 def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
-    openssl = tool(os.environ.get("AGENTICA_TEST_OPENSSL", "openssl"))
+    openssl = tool(os.environ.get("AGENTICA_TEST_OPENSSL") or "openssl")
     version = subprocess.run([openssl, "version"], capture_output=True, text=True, check=True)
     require(
         version.stdout.startswith("OpenSSL 3."),
@@ -607,10 +607,10 @@ EC_PRIVATE = (
 )
 
 def main() -> Void
-  ec_pub = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
-  ec_priv = OpenSSL.PKey.private_from_pem(EC_PRIVATE).unwrap!
-  ed_pub = OpenSSL.PKey.public_key(OpenSSL.PKey.generate_ed25519())
-  rsa_pub = OpenSSL.PKey.public_from_pem(%s).unwrap!
+  ec_pub = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
+  ec_priv = OpenSSL.PKey.read(EC_PRIVATE).unwrap!
+  ed_pub = OpenSSL.PKey.generate_key("Ed25519").unwrap!.public_key
+  rsa_pub = OpenSSL.PKey.read(%s).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
   _ = sig
   _ = [ec_pub, ec_priv, ed_pub, rsa_pub]
@@ -620,10 +620,10 @@ end
 
 
 @pytest.mark.parametrize("call, bad_arg", [
-    ('OpenSSL.PKey.ed25519_verify(ec_pub, "abc".bytes, sig)', "ec_pub"),
-    ('OpenSSL.PKey.ed25519_verify(rsa_pub, "abc".bytes, sig)', "rsa_pub"),
-    ('OpenSSL.PKey.ed25519_sign(ed_pub, "abc".bytes)', "ed_pub"),
-    ('OpenSSL.PKey.ed25519_sign(ec_priv, "abc".bytes)', "ec_priv"),
+    ('ec_pub.verify(sig, "abc".bytes)', "ec_pub"),
+    ('rsa_pub.verify(sig, "abc".bytes)', "rsa_pub"),
+    ('ed_pub.sign("abc".bytes)', "ed_pub"),
+    ('ec_priv.sign("abc".bytes)', "ec_priv"),
 ])
 def test_ed25519_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")
@@ -637,3 +637,50 @@ def test_ed25519_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
     span = diagnostic["range"]
     line = text.splitlines()[span["start"]["line"] - 1]
     assert line[span["start"]["column"] - 1:span["end"]["column"] - 1] == bad_arg
+
+
+def test_pkey_method_rules_and_diagnostics(tmp_path):
+    # Untyped lambda parameter calling a PKey method infers OpenSSL.PKey.
+    inferred = tmp_path / "infer.agc"
+    inferred.write_text(
+        "def main() -> Void\n"
+        '  priv = OpenSSL.PKey.generate_key("Ed25519").unwrap!\n'
+        '  signer = ->(k) { k.sign("hi".bytes) }\n'
+        "  sig = signer.call(priv)\n"
+        '  puts(priv.public_key.verify(sig, "hi".bytes))\n'
+        "end\n",
+        encoding="utf-8",
+    )
+    res = run_vm(compile_agc(inferred, tmp_path / "infer.agcb"))
+    assert res.code == 0, res.stderr
+    assert res.stdout == "true\n"
+
+    # Unknown method on OpenSSL.PKey suggests methods; OpenSSL.sign points to value.sign; no == or to_s.
+    from tests.agentica_test import cli
+
+    def check_diag(name, body):
+        path = tmp_path / name
+        path.write_text(body, encoding="utf-8")
+        checked = run(cli() + ["--json", "check", str(path)])
+        assert checked.code != 0
+        return json.loads(checked.stderr.strip().splitlines()[-1])
+
+    diag = check_diag(
+        "bad_method.agc",
+        'def main() -> Void\n  k = OpenSSL.PKey.generate_key("Ed25519").unwrap!\n  puts(k.foo())\nend\n',
+    )
+    assert diag["code"] == "CHECK-UNKNOWN-METHOD"
+    assert "sign" in diag["help"] and "raw_public_key" in diag["help"], diag["help"]
+
+    diag = check_diag(
+        "misplaced.agc",
+        'def main() -> Void\n  k = OpenSSL.PKey.generate_key("Ed25519").unwrap!\n  puts(OpenSSL.sign(k, "a".bytes))\nend\n',
+    )
+    assert diag["code"] == "CHECK-UNKNOWN-NAME"
+    assert "value.sign" in diag["help"], diag["help"]
+
+    diag = check_diag(
+        "no_eq.agc",
+        'def main() -> Void\n  k = OpenSSL.PKey.generate_key("Ed25519").unwrap!\n  puts(k == k)\nend\n',
+    )
+    assert diag["code"] == "CHECK-TYPE-MISMATCH"

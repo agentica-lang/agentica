@@ -7,7 +7,7 @@ EC_PUBLIC = (
 )
 
 def main() -> Void
-  ec_key = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
+  ec_key = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
-  puts(OpenSSL.PKey.ed25519_verify(ec_key, "abc".bytes, sig))
+  puts(ec_key.verify(sig, "abc".bytes))
 end

@@ -24,16 +24,16 @@ def flip(data: Bytes, index: Int) -> Bytes
 end
 
 def check_vector(label: String, priv_hex: String, pub_hex: String, msg: Bytes, sig_hex: String) -> Void
-  priv = OpenSSL.PKey.ed25519_from_private_bytes(hex(priv_hex)).unwrap!
-  pub = OpenSSL.PKey.ed25519_from_public_bytes(hex(pub_hex)).unwrap!
-  derived_pub = OpenSSL.PKey.public_key(priv)
-  sig = OpenSSL.PKey.ed25519_sign(priv, msg)
-  ok_pub = OpenSSL.PKey.raw_public_bytes(priv).unwrap! == hex(pub_hex)
-  ok_priv = OpenSSL.PKey.raw_private_bytes(priv).unwrap! == hex(priv_hex)
+  priv = OpenSSL.PKey.new_raw_private_key("Ed25519", hex(priv_hex)).unwrap!
+  pub = OpenSSL.PKey.new_raw_public_key("Ed25519", hex(pub_hex)).unwrap!
+  derived_pub = priv.public_key
+  sig = priv.sign(msg)
+  ok_pub = priv.raw_public_key.unwrap! == hex(pub_hex)
+  ok_priv = priv.raw_private_key.unwrap! == hex(priv_hex)
   ok_sig = OpenSSL.Digest.hexencode(sig) == sig_hex
-  ok_ver = OpenSSL.PKey.ed25519_verify(pub, msg, sig)
-  ok_derived = OpenSSL.PKey.ed25519_verify(derived_pub, msg, sig)
-  ok_pair = OpenSSL.PKey.ed25519_verify(priv, msg, sig)
+  ok_ver = pub.verify(sig, msg)
+  ok_derived = derived_pub.verify(sig, msg)
+  ok_pair = priv.verify(sig, msg)
   puts("#{label} #{ok_pub} #{ok_priv} #{ok_sig} #{ok_ver} #{ok_derived} #{ok_pair}")
 end
 
@@ -80,39 +80,39 @@ def main() -> Void
   )
 
   # Generate keypair, inspect without secrets, PEM roundtrip, and verification failures.
-  gen = OpenSSL.PKey.generate_ed25519()
-  pub = OpenSSL.PKey.public_key(gen)
-  puts("gen #{OpenSSL.PKey.algorithm(gen)} priv=#{OpenSSL.PKey.private?(gen)} pub=#{OpenSSL.PKey.private?(pub)}")
+  gen = OpenSSL.PKey.generate_key("Ed25519").unwrap!
+  pub = gen.public_key
+  puts("gen #{gen.algorithm} priv=#{gen.private?} pub=#{pub.private?}")
   _ = IO.inspect(gen)
   _ = IO.inspect(pub)
-  puts("raw sizes #{OpenSSL.PKey.raw_private_bytes(gen).unwrap!.size} #{OpenSSL.PKey.raw_public_bytes(pub).unwrap!.size}")
+  puts("raw sizes #{gen.raw_private_key.unwrap!.size} #{pub.raw_public_key.unwrap!.size}")
 
-  priv_pem = OpenSSL.PKey.private_to_pem(gen).unwrap!
-  pub_pem = OpenSSL.PKey.public_to_pem(pub).unwrap!
-  re_priv = OpenSSL.PKey.private_from_pem(priv_pem).unwrap!
-  re_pub = OpenSSL.PKey.public_from_pem(pub_pem).unwrap!
+  priv_pem = gen.private_to_pem.unwrap!
+  pub_pem = pub.public_to_pem.unwrap!
+  re_priv = OpenSSL.PKey.read(priv_pem).unwrap!
+  re_pub = OpenSSL.PKey.read(pub_pem).unwrap!
   msg = "hello agentica".bytes
-  sig = OpenSSL.PKey.ed25519_sign(re_priv, msg)
-  same_raw = OpenSSL.PKey.raw_private_bytes(re_priv).unwrap! == OpenSSL.PKey.raw_private_bytes(gen).unwrap!
-  puts("pem roundtrip #{OpenSSL.PKey.ed25519_verify(re_pub, msg, sig)} #{same_raw}")
-  puts("bad msg #{OpenSSL.PKey.ed25519_verify(re_pub, "hello!".bytes, sig)}")
-  puts("bad sig #{OpenSSL.PKey.ed25519_verify(re_pub, msg, flip(sig, 0))}")
-  puts("short sig #{OpenSSL.PKey.ed25519_verify(re_pub, msg, sig.take(63))}")
-  puts("long sig #{OpenSSL.PKey.ed25519_verify(re_pub, msg, sig + hex("00"))}")
+  sig = re_priv.sign(msg)
+  same_raw = re_priv.raw_private_key.unwrap! == gen.raw_private_key.unwrap!
+  puts("pem roundtrip #{re_pub.verify(sig, msg)} #{same_raw} #{re_priv.private?} #{re_pub.private?}")
+  puts("bad msg #{re_pub.verify(sig, "hello!".bytes)}")
+  puts("bad sig #{re_pub.verify(flip(sig, 0), msg)}")
+  puts("short sig #{re_pub.verify(sig.take(63), msg)}")
+  puts("long sig #{re_pub.verify(sig + hex("00"), msg)}")
 
   # Key import/export error Results.
-  shape_error("priv 31", OpenSSL.PKey.ed25519_from_private_bytes(hex("00" * 31)))
-  shape_error("pub 33", OpenSSL.PKey.ed25519_from_public_bytes(hex("00" * 33)))
-  shape_error("raw priv on pub", OpenSSL.PKey.raw_private_bytes(pub))
-  shape_error("pem priv on pub", OpenSSL.PKey.private_to_pem(pub))
-  shape_error("pub pem as priv", OpenSSL.PKey.private_from_pem(pub_pem))
-  shape_error("priv pem as pub", OpenSSL.PKey.public_from_pem(priv_pem))
-  shape_error("empty pem", OpenSSL.PKey.public_from_pem(""))
-  shape_error("bad pem", OpenSSL.PKey.private_from_pem("not a pem"))
-  ec_pub = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
-  ec_priv = OpenSSL.PKey.private_from_pem(EC_PRIVATE).unwrap!
+  shape_error("bad alg", OpenSSL.PKey.generate_key("RSA"))
+  shape_error("bad raw alg", OpenSSL.PKey.new_raw_private_key("RSA", hex("00" * 32)))
+  shape_error("priv 31", OpenSSL.PKey.new_raw_private_key("Ed25519", hex("00" * 31)))
+  shape_error("pub 33", OpenSSL.PKey.new_raw_public_key("Ed25519", hex("00" * 33)))
+  shape_error("raw priv on pub", pub.raw_private_key)
+  shape_error("pem priv on pub", pub.private_to_pem)
+  shape_error("empty pem", OpenSSL.PKey.read(""))
+  shape_error("bad pem", OpenSSL.PKey.read("not a pem"))
+  ec_pub = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
+  ec_priv = OpenSSL.PKey.read(EC_PRIVATE).unwrap!
   _ = IO.inspect(ec_pub)
   _ = IO.inspect(ec_priv)
-  shape_error("ec raw pub", OpenSSL.PKey.raw_public_bytes(ec_pub))
-  shape_error("ec raw priv", OpenSSL.PKey.raw_private_bytes(ec_priv))
+  shape_error("ec raw pub", ec_pub.raw_public_key)
+  shape_error("ec raw priv", ec_priv.raw_private_key)
 end
