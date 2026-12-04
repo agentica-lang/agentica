@@ -37,11 +37,12 @@ import json
 import random
 import re
 import string
+import subprocess
 import uuid
 
 import pytest
 
-from tests.agentica_test import FIXTURES, WINDOWS, compile_agc, compile_text, host_only, run, run_vm
+from tests.agentica_test import FIXTURES, WINDOWS, compile_agc, compile_text, host_only, run, run_vm, tool
 
 # One call of OpenSSL's EVP digest each; the block padding is OpenSSL's.
 SIZES = [0, 1, 1000, 1024 * 1024]
@@ -450,3 +451,182 @@ def test_rsa_oaep_decrypts_in_a_node_peer(tmp_path, node):
     opened = run([node, FIXTURES / "rsa-peer.js"], stdin=json.dumps({"key": private, "sealed": sealed}))
     assert opened.code == 0, opened.stderr
     assert json.loads(opened.stdout) == [case["data"] for case in cases]
+
+
+# RFC 8032 §7.1 known-answer vectors (TEST 1, TEST 2, TEST 3, TEST SHA(abc)):
+# (private_seed_hex, public_key_hex, message_hex, signature_hex)
+RFC8032_VECTORS = [
+    (
+        "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "",
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+        "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    ),
+    (
+        "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "72",
+        "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+        "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+    ),
+    (
+        "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+        "af82",
+        "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+        "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+    ),
+    (
+        "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42",
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf",
+        hashlib.sha512(b"abc").hexdigest(),
+        "dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589"
+        "09351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704",
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def ed25519_peer(tmp_path_factory):
+    return compile_agc(FIXTURES / "ed25519-peer.agc", tmp_path_factory.mktemp("ed25519") / "ed25519-peer.agcb")
+
+
+def test_ed25519_rfc8032_vectors(ed25519_peer):
+    cases = [
+        {"op": "vector", "key_hex": priv, "pub_hex": pub, "pem": "", "data_hex": msg, "sig_hex": ""}
+        for priv, pub, msg, _sig in RFC8032_VECTORS
+    ]
+    result = run_vm(ed25519_peer, stdin=json.dumps({"cases": cases}))
+    assert result.code == 0, result.stderr
+    for (_priv, pub, _msg, sig), got in zip(RFC8032_VECTORS, json.loads(result.stdout), strict=True):
+        assert (got["pub"], got["sig"], got["verified"]) == (pub, sig, "true")
+
+
+def test_ed25519_inspect_hides_secret_bytes(tmp_path):
+    seed_hex = RFC8032_VECTORS[0][0]
+    pub_hex = RFC8032_VECTORS[0][1]
+    source = tmp_path / "inspect_key.agc"
+    source.write_text(
+        "def main() -> Void\n"
+        f'  priv = OpenSSL.PKey.ed25519_from_private_bytes(OpenSSL.Digest.hexdecode("{seed_hex}").unwrap!).unwrap!\n'
+        "  pub = OpenSSL.PKey.public_key(priv)\n"
+        "  _ = IO.inspect(priv)\n"
+        "  _ = IO.inspect(pub)\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    result = run_vm(compile_agc(source, tmp_path / "inspect_key.agcb"))
+    assert result.code == 0, result.stderr
+    assert result.stdout == "<OpenSSL.PKey Ed25519 private>\n<OpenSSL.PKey Ed25519 public>\n"
+    assert seed_hex not in result.stdout and pub_hex not in result.stdout
+
+
+def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
+    openssl = tool("openssl")
+    priv_pem = tmp_path / "cli_priv.pem"
+    pub_pem = tmp_path / "cli_pub.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", str(priv_pem)], check=True)
+    subprocess.run([openssl, "pkey", "-in", str(priv_pem), "-pubout", "-out", str(pub_pem)], check=True)
+    cli_pub_text = pub_pem.read_text(encoding="ascii")
+
+    # Sign with openssl CLI, verify in Agentica (plus tampered message fails).
+    payloads = [b"signed by openssl cli", b"binary\x00\xff\x01payload"]
+    cases = []
+    for i, msg in enumerate(payloads):
+        msg_path = tmp_path / f"msg_{i}.bin"
+        msg_path.write_bytes(msg)
+        sig_bytes = subprocess.check_output(
+            [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(priv_pem), "-in", str(msg_path)]
+        )
+        cases.append({
+            "op": "verify_pem", "key_hex": "", "pub_hex": "", "pem": cli_pub_text,
+            "data_hex": msg.hex(), "sig_hex": sig_bytes.hex(),
+        })
+        cases.append({
+            "op": "verify_pem", "key_hex": "", "pub_hex": "", "pem": cli_pub_text,
+            "data_hex": (msg + b"!").hex(), "sig_hex": sig_bytes.hex(),
+        })
+    # Also generate & sign in Agentica, then verify in openssl CLI.
+    agentica_msg = b"signed by agentica vm\x00\xff"
+    cases.append({
+        "op": "sign_gen", "key_hex": "", "pub_hex": "", "pem": "",
+        "data_hex": agentica_msg.hex(), "sig_hex": "",
+    })
+
+    result = run_vm(ed25519_peer, stdin=json.dumps({"cases": cases}))
+    assert result.code == 0, result.stderr
+    answers = json.loads(result.stdout)
+    assert answers[0]["verified"] == "true"
+    assert answers[1]["verified"] == "false"
+    assert answers[2]["verified"] == "true"
+    assert answers[3]["verified"] == "false"
+
+    gen = answers[4]
+    agc_pub = tmp_path / "agc_pub.pem"
+    agc_msg = tmp_path / "agc_msg.bin"
+    agc_sig = tmp_path / "agc_sig.bin"
+    agc_pub.write_text(gen["pub_pem"], encoding="ascii")
+    agc_msg.write_bytes(agentica_msg)
+    agc_sig.write_bytes(bytes.fromhex(gen["sig"]))
+    subprocess.run(
+        [openssl, "pkeyutl", "-verify", "-pubin", "-rawin", "-inkey", str(agc_pub),
+         "-in", str(agc_msg), "-sigfile", str(agc_sig)],
+        check=True,
+    )
+    bad_msg = tmp_path / "agc_bad.bin"
+    bad_msg.write_bytes(agentica_msg + b"!")
+    bad = subprocess.run(
+        [openssl, "pkeyutl", "-verify", "-pubin", "-rawin", "-inkey", str(agc_pub),
+         "-in", str(bad_msg), "-sigfile", str(agc_sig)],
+        capture_output=True,
+    )
+    assert bad.returncode != 0
+
+
+WRONG_KEY_PROGRAM = """\
+EC_PUBLIC = (
+  "-----BEGIN PUBLIC KEY-----\\n" +
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8jYY7B3cBYRjm9JF+IwdZzSlAkB2\\n" +
+  "n+Wp2aTddxxDUnM7mgQ6btekhuBpxfVQ+5IW/C6Kf7Jx95klnHC4+kGPIg==\\n" +
+  "-----END PUBLIC KEY-----\\n"
+)
+EC_PRIVATE = (
+  "-----BEGIN PRIVATE KEY-----\\n" +
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg87Ngr4zVVZKIIi1z\\n" +
+  "qEFFjiyoPZ+IZao3MjyGjf50f1mhRANCAATyNhjsHdwFhGOb0kX4jB1nNKUCQHaf\\n" +
+  "5anZpN13HENSczuaBDpu16SG4GnF9VD7khb8Lop/snH3mSWccLj6QY8i\\n" +
+  "-----END PRIVATE KEY-----\\n"
+)
+
+def main() -> Void
+  ec_pub = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
+  ec_priv = OpenSSL.PKey.private_from_pem(EC_PRIVATE).unwrap!
+  ed_pub = OpenSSL.PKey.public_key(OpenSSL.PKey.generate_ed25519())
+  rsa_pub = OpenSSL.PKey.public_from_pem(%s).unwrap!
+  sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
+  _ = sig
+  _ = [ec_pub, ec_priv, ed_pub, rsa_pub]
+  puts(%s)
+end
+"""
+
+
+@pytest.mark.parametrize("call, bad_arg", [
+    ('OpenSSL.PKey.ed25519_verify(ec_pub, "abc".bytes, sig)', "ec_pub"),
+    ('OpenSSL.PKey.ed25519_verify(rsa_pub, "abc".bytes, sig)', "rsa_pub"),
+    ('OpenSSL.PKey.ed25519_sign(ed_pub, "abc".bytes)', "ed_pub"),
+    ('OpenSSL.PKey.ed25519_sign(ec_priv, "abc".bytes)', "ec_priv"),
+])
+def test_ed25519_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
+    rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")
+    source = tmp_path / "wrong.agc"
+    text = WRONG_KEY_PROGRAM % (json.dumps(rsa_pem), call)
+    source.write_text(text, encoding="utf-8")
+    result = run_vm(compile_agc(source, tmp_path / "wrong.agcb"), "--json")
+    assert result.code == 1
+    diagnostic = json.loads(result.stderr.strip().split("\n")[-1])
+    assert diagnostic["code"] == "RUNTIME-CRYPTO-KEY-TYPE"
+    span = diagnostic["range"]
+    line = text.splitlines()[span["start"]["line"] - 1]
+    assert line[span["start"]["column"] - 1:span["end"]["column"] - 1] == bad_arg
