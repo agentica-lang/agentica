@@ -178,7 +178,7 @@ static const char *const kind_names[AGC_KIND_COUNT] = {
 static void **owned; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static size_t owned_count, owned_cap, owned_bytes, limit_bytes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static jmp_buf *on_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static agc_pkey *owned_keys;
+static agc_pkey *owned_keys; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool over_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /* Nothing is freed without the collector, so the bytes handed out since the limit was set are the heap. */
 static atomic_size_t heap_used; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -901,6 +901,7 @@ agc_value agc_tls_context_value(void *config, void (*release)(void *config), boo
 
 agc_pkey *agc_pkey_new(void) {
   agc_pkey *k = agc_alloc_atomic(sizeof *k);
+  *k = (agc_pkey){0};
 #ifdef AGC_NO_GC
   if (on_limit) {
     k->next_owned = owned_keys;
