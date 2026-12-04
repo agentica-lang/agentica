@@ -178,6 +178,7 @@ static const char *const kind_names[AGC_KIND_COUNT] = {
 static void **owned; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static size_t owned_count, owned_cap, owned_bytes, limit_bytes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static jmp_buf *on_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static agc_pkey *owned_keys;
 static bool over_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /* Nothing is freed without the collector, so the bytes handed out since the limit was set are the heap. */
 static atomic_size_t heap_used; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -700,8 +701,17 @@ void agc_set_alloc_limit(jmp_buf *target, size_t limit) {
 #endif
 }
 
+static void release_pkey(agc_pkey *key) {
+  if (key->key) key->release(key->key);
+  key->key = NULL;
+}
+
 void agc_release_all(void) {
 #ifdef AGC_NO_GC
+  while (owned_keys) {
+    release_pkey(owned_keys);
+    owned_keys = owned_keys->next_owned;
+  }
   for (size_t i = 0; i < owned_count; i++) free(owned[i]);
   owned_count = 0;
   owned_bytes = 0;
@@ -871,9 +881,7 @@ static void finalize_tls_context(void *object, void *data) {
 
 static void finalize_pkey(void *object, void *data) {
   (void)data;
-  agc_pkey *k = object;
-  if (k->key && k->release) k->release(k->key);
-  k->key = NULL;
+  release_pkey(object);
 }
 #endif
 
@@ -891,17 +899,20 @@ agc_value agc_tls_context_value(void *config, void (*release)(void *config), boo
   return v;
 }
 
-agc_value agc_pkey_value(void *key, void (*release)(void *key), const char *algorithm, uint8_t kind,
-                         bool has_private) {
+agc_pkey *agc_pkey_new(void) {
   agc_pkey *k = agc_alloc_atomic(sizeof *k);
-  k->key = key;
-  k->release = release;
-  k->algorithm = algorithm;
-  k->kind = kind;
-  k->has_private = has_private;
-#ifndef AGC_NO_GC
+#ifdef AGC_NO_GC
+  if (on_limit) {
+    k->next_owned = owned_keys;
+    owned_keys = k;
+  }
+#else
   GC_REGISTER_FINALIZER_NO_ORDER(k, finalize_pkey, NULL, NULL, NULL);
 #endif
+  return k;
+}
+
+agc_value agc_pkey_value(agc_pkey *k) {
   agc_value v;
   v.tag = AGC_T_PKEY;
   v.as.p = k;

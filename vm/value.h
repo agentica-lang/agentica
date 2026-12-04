@@ -323,12 +323,16 @@ typedef struct {
    `release` through a Boehm finalizer between turns (agc_gc_finalize_pending). `algorithm` is a static literal
    describing the key type (such as "Ed25519"); `kind` identifies the algorithm and `has_private` whether private key
    material is present. */
-typedef struct {
+typedef struct agc_pkey {
   void *key;
   void (*release)(void *key);
   const char *algorithm;
+  size_t encoded_size;
   uint8_t kind;
   bool has_private;
+#ifdef AGC_NO_GC
+  struct agc_pkey *next_owned;
+#endif
 } agc_pkey;
 
 struct agc_ffi_call;
@@ -707,7 +711,8 @@ agc_value agc_process_value(agc_process *p);
 agc_value agc_socket_value(agc_socket *s);
 agc_value agc_listener_value(agc_listener *l);
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server);
-agc_value agc_pkey_value(void *key, void (*release)(void *key), const char *algorithm, uint8_t kind, bool has_private);
+agc_pkey *agc_pkey_new(void);
+agc_value agc_pkey_value(agc_pkey *key);
 agc_value agc_test_case_value(agc_test_case *c);
 agc_value agc_http_server_value(agc_http_server *s);
 agc_value agc_channel_value(agc_channel *c);

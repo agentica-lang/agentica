@@ -783,10 +783,14 @@ static agc_value builtin_hmac_sha512_hexdigest(agc_vm *vm, agc_value *args, uint
   return hmac_value(vm, args, span, AGC_DIGEST_SHA512, true);
 }
 
-static void release_pkey(void *key) { agc_pkey_free(key); }
-
-static agc_value pkey_value(void *key, agc_pkey_kind kind, bool has_private) {
-  return agc_pkey_value(key, release_pkey, agc_pkey_kind_name(kind), (uint8_t)kind, has_private);
+static agc_value pkey_value(agc_pkey *handle, void *key, agc_pkey_kind kind, bool has_private, size_t encoded_size) {
+  handle->key = key;
+  handle->release = agc_pkey_free;
+  handle->algorithm = agc_pkey_kind_name(kind);
+  handle->kind = (uint8_t)kind;
+  handle->has_private = has_private;
+  handle->encoded_size = encoded_size;
+  return agc_pkey_value(handle);
 }
 
 /* Out-of-line libcrypto wrappers for OpenSSL.PKey (named in vm/tools/tsan.supp; see digest_compute). */
@@ -836,7 +840,8 @@ static __attribute__((noinline)) bool ed25519_verify_compute(agc_vm *vm, const v
 /* OpenSSL.PKey.generate_ed25519(): generates a fresh Ed25519 private/public keypair handle. */
 static agc_value builtin_pkey_generate_ed25519(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
-  return pkey_value(pkey_generate_ed25519_compute(vm, span), AGC_PKEY_ED25519, true);
+  agc_pkey *handle = agc_pkey_new();
+  return pkey_value(handle, pkey_generate_ed25519_compute(vm, span), AGC_PKEY_ED25519, true, AGC_ED25519_KEY_BYTES);
 }
 
 /* Imports a 32-byte raw Ed25519 private seed or public key into an OpenSSL.PKey handle. */
@@ -846,9 +851,10 @@ static agc_value ed25519_from_raw_value(agc_vm *vm, agc_value arg, bool is_priva
   if (n != AGC_ED25519_KEY_BYTES)
     return agc_error(vm, AGC_KIND_CRYPTO_KEY,
                      is_private ? "Ed25519 private key must be 32 bytes" : "Ed25519 public key must be 32 bytes");
+  agc_pkey *handle = agc_pkey_new();
   void *key = pkey_raw_ed25519_compute(is_private, bytes, n);
   if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 is not available", span);
-  return agc_result_value(true, pkey_value(key, AGC_PKEY_ED25519, is_private));
+  return agc_result_value(true, pkey_value(handle, key, AGC_PKEY_ED25519, is_private, n));
 }
 
 static agc_value builtin_pkey_ed25519_from_private_bytes(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -868,10 +874,11 @@ static agc_value pkey_from_pem_value(agc_vm *vm, agc_value arg, bool is_private,
     return agc_error(vm, AGC_KIND_CRYPTO_KEY,
                      is_private ? "OpenSSL.PKey: the text holds no unencrypted PEM private key"
                                 : "OpenSSL.PKey: the text holds no PEM public key");
+  agc_pkey *handle = agc_pkey_new();
   void *key = NULL;
   agc_pkey_kind kind = 0;
   switch (pkey_from_pem_compute(is_private, pem->data, pem->bytes, &key, &kind)) {
-    case AGC_PKEY_PEM_DONE: return agc_result_value(true, pkey_value(key, kind, is_private));
+    case AGC_PKEY_PEM_DONE: return agc_result_value(true, pkey_value(handle, key, kind, is_private, pem->bytes));
     case AGC_PKEY_PEM_BAD:
       return agc_error(vm, AGC_KIND_CRYPTO_KEY,
                        is_private ? "OpenSSL.PKey: the text holds no unencrypted PEM private key"
@@ -894,7 +901,9 @@ static agc_value builtin_pkey_public_from_pem(agc_vm *vm, agc_value *args, uint3
 /* OpenSSL.PKey.public_key(key): returns a public-only handle with no private key material. */
 static agc_value builtin_pkey_public_key(agc_vm *vm, agc_value *args, uint32_t span) {
   const agc_pkey *k = agc_as_pkey(vm, args[0]);
-  return pkey_value(pkey_to_public_compute(vm, k->key, span), (agc_pkey_kind)k->kind, false);
+  agc_charge_bytes(vm, k->encoded_size);
+  agc_pkey *handle = agc_pkey_new();
+  return pkey_value(handle, pkey_to_public_compute(vm, k->key, span), (agc_pkey_kind)k->kind, false, k->encoded_size);
 }
 
 /* Exports raw private or public key bytes for raw-capable algorithms (Ed25519, X25519). */
@@ -931,6 +940,7 @@ static agc_value pkey_to_pem_value(agc_vm *vm, agc_value arg, bool is_private) {
   const agc_pkey *k = agc_as_pkey(vm, arg);
   if (is_private && !k->has_private)
     return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the key has no private key");
+  agc_charge_bytes(vm, k->encoded_size);
   char *pem = NULL;
   size_t pem_n = 0;
   if (!pkey_to_pem_compute(k->key, is_private, &pem, &pem_n))

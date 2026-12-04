@@ -11,6 +11,7 @@
 
 #include <assert.h>
 #include <string.h>
+#include <uv.h>
 
 static agc_vm vm;
 
@@ -175,7 +176,24 @@ static void test_pem_and_wrong_key_type(void) {
   agc_test_fails_row(&vm, "OpenSSL.PKey.ed25519_sign", 2, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
 }
 
-static void test_inspect_and_gc(void) {
+static void test_serialization_cost(void) {
+  agc_value small = pkey_call("OpenSSL.PKey.generate_ed25519", 0, NULL);
+  agc_value pem = agc_test_str(ec_private_pem);
+  const agc_result *imported = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_from_pem", 1, &pem));
+  assert(imported->ok);
+  agc_value large = imported->value;
+  const char *methods[] = {"OpenSSL.PKey.public_key", "OpenSSL.PKey.public_to_pem", "OpenSSL.PKey.private_to_pem"};
+  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
+    vm.task->turn_cost = 0;
+    (void)pkey_call(methods[i], 1, &small);
+    int64_t small_cost = vm.task->turn_cost;
+    vm.task->turn_cost = 0;
+    (void)pkey_call(methods[i], 1, &large);
+    assert(vm.task->turn_cost > small_cost);
+  }
+}
+
+static void test_inspect(void) {
   agc_value priv_arg = bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv);
   agc_value priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.ed25519_from_private_bytes", 1, &priv_arg))->value;
   agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &priv);
@@ -183,10 +201,51 @@ static void test_inspect_and_gc(void) {
   str_is(agc_text(&vm, priv), "<OpenSSL.PKey Ed25519 private>");
   str_is(agc_debug(&vm, pub), "<OpenSSL.PKey Ed25519 public>");
   str_is(agc_text(&vm, pub), "<OpenSSL.PKey Ed25519 public>");
+}
 
-  for (int k = 0; k < 200; k++) (void)pkey_call("OpenSSL.PKey.generate_ed25519", 0, NULL);
-  agc_gc_collect();
-  agc_gc_finalize_pending();
+static void count_release(void *key) { ++*(int *)key; }
+
+static void new_counted_key(void *count) {
+#ifndef AGC_NO_GC
+  assert(agc_gc_thread_enter());
+#endif
+  agc_pkey *key = agc_pkey_new();
+  key->release = count_release;
+  key->key = count;
+#ifndef AGC_NO_GC
+  agc_gc_thread_leave();
+#endif
+}
+
+static void test_key_release(void) {
+  int releases = 0;
+#ifdef AGC_NO_GC
+  jmp_buf limit;
+  if (setjmp(limit) != 0) assert(false);
+  agc_set_alloc_limit(&limit, 4096);
+  new_counted_key(&releases);
+  agc_release_all();
+  assert(releases == 1);
+  if (setjmp(limit) == 0) {
+    agc_set_alloc_limit(&limit, 4096);
+    new_counted_key(&releases);
+    (void)agc_alloc_atomic(8192);
+    assert(false);
+  }
+  agc_release_all();
+  agc_release_all();
+  assert(releases == 2);
+#else
+  agc_gc_allow_threads();
+  uv_thread_t worker;
+  assert(uv_thread_create(&worker, new_counted_key, &releases) == 0);
+  assert(uv_thread_join(&worker) == 0);
+  for (int i = 0; i < 2; i++) {
+    agc_gc_collect();
+    agc_gc_finalize_pending();
+    assert(releases == 1);
+  }
+#endif
 }
 
 int main(void) {
@@ -194,6 +253,8 @@ int main(void) {
   agc_vm_init(&vm, NULL, stdout, stderr, INT64_MAX);
   test_rfc8032_and_raw_roundtrip();
   test_pem_and_wrong_key_type();
-  test_inspect_and_gc();
+  test_serialization_cost();
+  test_inspect();
+  test_key_release();
   return 0;
 }
