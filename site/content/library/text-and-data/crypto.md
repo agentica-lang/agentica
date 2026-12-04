@@ -309,36 +309,35 @@ false
 ## Key handles and Ed25519
 
 ```signature
-OpenSSL.PKey.generate_ed25519() -> OpenSSL.PKey
-OpenSSL.PKey.ed25519_from_private_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.ed25519_from_public_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.private_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_key(key: OpenSSL.PKey) -> OpenSSL.PKey
-OpenSSL.PKey.raw_private_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.raw_public_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.private_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.public_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.algorithm(key: OpenSSL.PKey) -> String
-OpenSSL.PKey.private?(key: OpenSSL.PKey) -> Bool
-OpenSSL.PKey.ed25519_sign(key: OpenSSL.PKey, data: Bytes) -> Bytes
-OpenSSL.PKey.ed25519_verify(key: OpenSSL.PKey, data: Bytes, signature: Bytes) -> Bool
+OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_private_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_public_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.read(pem: String) -> Result[OpenSSL.PKey]
+key.public_key() -> OpenSSL.PKey
+key.raw_private_key() -> Result[Bytes]
+key.raw_public_key() -> Result[Bytes]
+key.private_to_pem() -> Result[String]
+key.public_to_pem() -> Result[String]
+key.algorithm() -> String
+key.private?() -> Bool
+key.sign(data: Bytes) -> Bytes
+key.verify(signature: Bytes, data: Bytes) -> Bool
 ```
 
-`OpenSSL.PKey` is an opaque handle to an asymmetric key (private keypair or public-only key) managed by OpenSSL. Each handle tracks its algorithm and whether it carries private key material, and `IO.inspect` shows only `<OpenSSL.PKey Ed25519 private>` or `<OpenSSL.PKey Ed25519 public>`, never secret bytes.
+`OpenSSL.PKey` is an opaque handle to an asymmetric key (private keypair or public-only key) managed by OpenSSL, as Ruby's `OpenSSL::PKey` is. Constructors stay on `OpenSSL.PKey`, and operations on a key are methods of the handle (`key.public_key`, `key.sign(data)`). Each handle tracks its algorithm and whether it carries private key material, and `IO.inspect` shows only `<OpenSSL.PKey Ed25519 private>` or `<OpenSSL.PKey Ed25519 public>`, never secret bytes.
 
 ```agentica
 def main() -> Void
   seed = OpenSSL.Digest.hexdecode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap!
-  priv = OpenSSL.PKey.ed25519_from_private_bytes(seed).unwrap!
-  pub = OpenSSL.PKey.public_key(priv)
+  priv = OpenSSL.PKey.new_raw_private_key("Ed25519", seed).unwrap!
+  pub = priv.public_key
   _ = IO.inspect(priv)
   _ = IO.inspect(pub)
-  puts("#{OpenSSL.PKey.algorithm(pub)} priv=#{OpenSSL.PKey.private?(priv)} pub=#{OpenSSL.PKey.private?(pub)}")
-  sig = OpenSSL.PKey.ed25519_sign(priv, "hello".bytes)
+  puts("#{pub.algorithm} priv=#{priv.private?} pub=#{pub.private?}")
+  sig = priv.sign("hello".bytes)
   puts(sig.size)
-  puts(OpenSSL.PKey.ed25519_verify(pub, "hello".bytes, sig))
-  puts(OpenSSL.PKey.ed25519_verify(pub, "world".bytes, sig))
+  puts(pub.verify(sig, "hello".bytes))
+  puts(pub.verify(sig, "world".bytes))
 end
 ```
 
@@ -351,11 +350,11 @@ true
 false
 ```
 
-- `OpenSSL.PKey.generate_ed25519` draws a fresh keypair from OpenSSL and has the `random` effect label.
-- `ed25519_from_private_bytes` and `ed25519_from_public_bytes` take 32-byte raw keys; any other length is a `crypto.key` error. `raw_private_bytes` fails on a public-only key or a non-raw key type.
-- `private_from_pem` and `public_from_pem` decode unencrypted PKCS#8 private PEMs (`BEGIN PRIVATE KEY`) and SubjectPublicKeyInfo public PEMs (`BEGIN PUBLIC KEY`) up to 65536 bytes; encrypted, swapped or malformed PEMs give a `crypto.key` error. `private_to_pem` and `public_to_pem` export those same PEM forms.
-- `ed25519_sign` returns a deterministic 64-byte Ed25519 signature; `ed25519_verify` returns `true` for a valid 64-byte signature and `false` otherwise.
-- Calling `ed25519_verify` with a handle of another key algorithm, or `ed25519_sign` with a public-only handle or another key algorithm, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
+- `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label; unsupported algorithm names give a `crypto.key` error.
+- `OpenSSL.PKey.new_raw_private_key` and `OpenSSL.PKey.new_raw_public_key` take `"Ed25519"` and 32-byte raw keys; another algorithm or length gives a `crypto.key` error. `key.raw_private_key` fails on a public-only key or a non-raw key type.
+- `OpenSSL.PKey.read` decodes an unencrypted PKCS#8 private PEM (`BEGIN PRIVATE KEY`) or SubjectPublicKeyInfo public PEM (`BEGIN PUBLIC KEY`); encrypted or malformed PEMs give a `crypto.key` error, and a PEM over 65536 bytes gives a `crypto.key` error. `key.private_to_pem` and `key.public_to_pem` export those same PEM forms.
+- `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Unlike Ruby's `OpenSSL::PKey::PKey#sign` and `verify`, there is no `nil` digest parameter because Ed25519 signs raw data directly, `key.public_key` drops private key material as `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"EC"` or `"RSA"`.
+- Calling `key.verify` with a handle of another key algorithm, or `key.sign` with a public-only handle or another key algorithm, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` has no equality (`==`), `to_s` or JSON encoding.
 
 ```agentica {expect="RUNTIME-CRYPTO-KEY-TYPE"}
@@ -367,9 +366,9 @@ EC_PUBLIC = (
 )
 
 def main() -> Void
-  ec_key = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
+  ec_key = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
-  puts(OpenSSL.PKey.ed25519_verify(ec_key, "hello".bytes, sig))
+  puts(ec_key.verify(sig, "hello".bytes))
 end
 ```
 

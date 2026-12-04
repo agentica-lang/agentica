@@ -84,7 +84,7 @@ functions `Family.Member.fn(args)`, two levels at most
 of functions or a builtin type. A member the family lacks is
 `CHECK-UNKNOWN-NAME`, with the members in the help; a group of functions where
 a type is wanted is `CHECK-UNKNOWN-TYPE`. The families are `File`, `JSON`,
-`OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `RSA`, `Random`),
+`OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `PKey`, `RSA`, `Random`),
 `Process`, `System`, `TCP`, `TLS`, `Test` and `Time` (`Date`, `TimeOfDay`,
 `NaiveDateTime`, `DateTime`).
 

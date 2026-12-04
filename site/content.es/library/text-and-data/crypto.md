@@ -2,7 +2,7 @@
 title: OpenSSL
 weight: 6
 description: La familia de integrados OpenSSL. OpenSSL.Digest calcula resúmenes de bytes con MD5, SHA-1, SHA-256 y SHA-512; OpenSSL.HMAC firma bytes con una clave y compara MAC en tiempo constante; OpenSSL.Cipher cifra con AES-256-GCM y Triple DES CBC; OpenSSL.KDF calcula hashes de contraseñas con PBKDF2 y scrypt; OpenSSL.CMAC da los MAC de los formatos de pago; OpenSSL.RSA cifra con una clave pública; OpenSSL.PKey gestiona claves opacas para firmas Ed25519, y OpenSSL.Random da bytes aleatorios seguros, hexadecimal y UUID.
-source_hash: "9b8ae600fe83"
+source_hash: "edc2fef585aa"
 ---
 
 La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; nada está escrito en Agentica. Son los miembros de la familia `OpenSSL`, que se escriben `OpenSSL.Member.function`, y sus nombres y formas siguen a Ruby:
@@ -13,7 +13,7 @@ La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; n
 - `OpenSSL.KDF`: los hashes de contraseñas, como `OpenSSL::KDF`.
 - `OpenSSL.CMAC`: los CMAC de los formatos de pago.
 - `OpenSSL.RSA`: cifrado con una clave pública RSA, como `OpenSSL::PKey::RSA`.
-- `OpenSSL.PKey`: identificadores opacos de claves asimétricas y firmas Ed25519, como `OpenSSL::PKey`.
+- `OpenSSL.PKey`: handles opacos de claves asimétricas y firmas Ed25519, como `OpenSSL::PKey`.
 - `OpenSSL.Random`: los números aleatorios seguros, como `SecureRandom` de Ruby.
 
 `OpenSSL` es el único nombre reservado de la familia: `Digest`, `Cipher` o `HMAC` siguen libres para un tipo o un alias de importación del programa. Un miembro que la familia no tiene, como `OpenSSL.Ciphr`, es `CHECK-UNKNOWN-NAME`, y su ayuda lista los miembros.
@@ -310,36 +310,35 @@ false
 ## Claves opacas y Ed25519 {#key-handles-and-ed25519}
 
 ```signature
-OpenSSL.PKey.generate_ed25519() -> OpenSSL.PKey
-OpenSSL.PKey.ed25519_from_private_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.ed25519_from_public_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.private_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_key(key: OpenSSL.PKey) -> OpenSSL.PKey
-OpenSSL.PKey.raw_private_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.raw_public_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.private_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.public_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.algorithm(key: OpenSSL.PKey) -> String
-OpenSSL.PKey.private?(key: OpenSSL.PKey) -> Bool
-OpenSSL.PKey.ed25519_sign(key: OpenSSL.PKey, data: Bytes) -> Bytes
-OpenSSL.PKey.ed25519_verify(key: OpenSSL.PKey, data: Bytes, signature: Bytes) -> Bool
+OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_private_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_public_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.read(pem: String) -> Result[OpenSSL.PKey]
+key.public_key() -> OpenSSL.PKey
+key.raw_private_key() -> Result[Bytes]
+key.raw_public_key() -> Result[Bytes]
+key.private_to_pem() -> Result[String]
+key.public_to_pem() -> Result[String]
+key.algorithm() -> String
+key.private?() -> Bool
+key.sign(data: Bytes) -> Bytes
+key.verify(signature: Bytes, data: Bytes) -> Bool
 ```
 
-`OpenSSL.PKey` es un identificador opaco de una clave asimétrica (par de claves o clave pública) gestionada por OpenSSL. Cada identificador conoce su algoritmo y si contiene material privado, y `IO.inspect` solo muestra `<OpenSSL.PKey Ed25519 private>` o `<OpenSSL.PKey Ed25519 public>`, nunca bytes secretos.
+`OpenSSL.PKey` es un handle opaco de una clave asimétrica (par de claves o clave pública) gestionada por OpenSSL, como `OpenSSL::PKey` de Ruby. Los constructores quedan en `OpenSSL.PKey`, y las operaciones sobre una clave son métodos del handle (`key.public_key`, `key.sign(data)`). Cada handle conoce su algoritmo y si contiene material privado, y `IO.inspect` solo muestra `<OpenSSL.PKey Ed25519 private>` o `<OpenSSL.PKey Ed25519 public>`, nunca bytes secretos.
 
 ```agentica
 def main() -> Void
   seed = OpenSSL.Digest.hexdecode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap!
-  priv = OpenSSL.PKey.ed25519_from_private_bytes(seed).unwrap!
-  pub = OpenSSL.PKey.public_key(priv)
+  priv = OpenSSL.PKey.new_raw_private_key("Ed25519", seed).unwrap!
+  pub = priv.public_key
   _ = IO.inspect(priv)
   _ = IO.inspect(pub)
-  puts("#{OpenSSL.PKey.algorithm(pub)} priv=#{OpenSSL.PKey.private?(priv)} pub=#{OpenSSL.PKey.private?(pub)}")
-  sig = OpenSSL.PKey.ed25519_sign(priv, "hello".bytes)
+  puts("#{pub.algorithm} priv=#{priv.private?} pub=#{pub.private?}")
+  sig = priv.sign("hello".bytes)
   puts(sig.size)
-  puts(OpenSSL.PKey.ed25519_verify(pub, "hello".bytes, sig))
-  puts(OpenSSL.PKey.ed25519_verify(pub, "world".bytes, sig))
+  puts(pub.verify(sig, "hello".bytes))
+  puts(pub.verify(sig, "world".bytes))
 end
 ```
 
@@ -352,11 +351,11 @@ true
 false
 ```
 
-- `OpenSSL.PKey.generate_ed25519` genera un nuevo par de claves con OpenSSL y lleva la etiqueta de efecto `random`.
-- `ed25519_from_private_bytes` y `ed25519_from_public_bytes` reciben claves crudas de 32 bytes; cualquier otra longitud da un error `crypto.key`. `raw_private_bytes` falla en una clave solo pública o en un tipo sin forma cruda.
-- `private_from_pem` y `public_from_pem` leen PEM privados PKCS#8 sin cifrar (`BEGIN PRIVATE KEY`) y PEM públicos SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`) de hasta 65536 bytes; los PEM cifrados, intercambiados o mal formados dan un error `crypto.key`. `private_to_pem` y `public_to_pem` exportan esos mismos formatos PEM.
-- `ed25519_sign` devuelve una firma Ed25519 determinista de 64 bytes; `ed25519_verify` devuelve `true` para una firma válida de 64 bytes y `false` en caso contrario.
-- Llamar a `ed25519_verify` con un identificador de otro algoritmo de clave, o a `ed25519_sign` con una clave solo pública o de otro algoritmo, detiene el programa con `RUNTIME-CRYPTO-KEY-TYPE`.
+- `OpenSSL.PKey.generate_key("Ed25519")` genera un nuevo par de claves con OpenSSL y lleva la etiqueta de efecto `random`; los nombres de algoritmo no soportados dan un error `crypto.key`.
+- `OpenSSL.PKey.new_raw_private_key` y `OpenSSL.PKey.new_raw_public_key` reciben `"Ed25519"` y claves crudas de 32 bytes; otro algoritmo o longitud da un error `crypto.key`. `key.raw_private_key` falla en una clave solo pública o en un tipo sin forma cruda.
+- `OpenSSL.PKey.read` lee un PEM privado PKCS#8 sin cifrar (`BEGIN PRIVATE KEY`) o un PEM público SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`); los PEM cifrados o mal formados dan un error `crypto.key`, y un PEM de más de 65536 bytes da un error `crypto.key`. `key.private_to_pem` y `key.public_to_pem` exportan esos mismos formatos PEM.
+- `key.sign(data)` devuelve una firma Ed25519 determinista de 64 bytes; `key.verify(signature, data)` devuelve `true` para una firma válida de 64 bytes y `false` en caso contrario. A diferencia de `OpenSSL::PKey::PKey#sign` y `verify` en Ruby, no hay parámetro digest `nil` porque Ed25519 firma datos crudos directamente, `key.public_key` descarta el material privado como hacen `RSA#public_key` y `EC#public_key`, y `key.algorithm` devuelve `"Ed25519"`, `"EC"` o `"RSA"`.
+- Llamar a `key.verify` con un handle de otro algoritmo de clave, o a `key.sign` con un handle solo público o de otro algoritmo, detiene el programa con `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` no tiene igualdad (`==`), `to_s` ni codificación JSON.
 
 ```agentica {expect="RUNTIME-CRYPTO-KEY-TYPE"}
@@ -368,9 +367,9 @@ EC_PUBLIC = (
 )
 
 def main() -> Void
-  ec_key = OpenSSL.PKey.public_from_pem(EC_PUBLIC).unwrap!
+  ec_key = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
-  puts(OpenSSL.PKey.ed25519_verify(ec_key, "hello".bytes, sig))
+  puts(ec_key.verify(sig, "hello".bytes))
 end
 ```
 

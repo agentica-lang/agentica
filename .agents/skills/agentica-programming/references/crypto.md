@@ -69,33 +69,35 @@ OpenSSL.RSA.public_encrypt_oaep(pem: String, data: Bytes) -> Result[Bytes]
   most the key's size less 42 bytes (214 for 2048 bits). A bad PEM, a key that
   is not RSA or data too long is an `error(...)`. It has the `random` effect
   label.
-- `OpenSSL.PKey` holds an opaque key handle (knows its algorithm and
+- `OpenSSL.PKey` holds an opaque key handle (tracks `algorithm` and
   `private?`); `IO.inspect` never prints secret bytes (`<OpenSSL.PKey Ed25519
-  private>` / `public`). No `==`, `to_s`, or JSON:
+  private>` / `public`). Constructors live on `OpenSSL.PKey` and key
+  operations are methods on the handle (`key.sign`, `key.verify`). No `==`,
+  `to_s`, or JSON:
 
 ```text
-OpenSSL.PKey.generate_ed25519() -> OpenSSL.PKey
-OpenSSL.PKey.ed25519_from_private_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.ed25519_from_public_bytes(key: Bytes) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.private_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_from_pem(pem: String) -> Result[OpenSSL.PKey]
-OpenSSL.PKey.public_key(key: OpenSSL.PKey) -> OpenSSL.PKey
-OpenSSL.PKey.raw_private_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.raw_public_bytes(key: OpenSSL.PKey) -> Result[Bytes]
-OpenSSL.PKey.private_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.public_to_pem(key: OpenSSL.PKey) -> Result[String]
-OpenSSL.PKey.algorithm(key: OpenSSL.PKey) -> String
-OpenSSL.PKey.private?(key: OpenSSL.PKey) -> Bool
-OpenSSL.PKey.ed25519_sign(key: OpenSSL.PKey, data: Bytes) -> Bytes
-OpenSSL.PKey.ed25519_verify(key: OpenSSL.PKey, data: Bytes, signature: Bytes) -> Bool
+OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_private_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.new_raw_public_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.read(pem: String) -> Result[OpenSSL.PKey]
+key.public_key() -> OpenSSL.PKey
+key.raw_private_key() -> Result[Bytes]
+key.raw_public_key() -> Result[Bytes]
+key.private_to_pem() -> Result[String]
+key.public_to_pem() -> Result[String]
+key.algorithm() -> String
+key.private?() -> Bool
+key.sign(data: Bytes) -> Bytes
+key.verify(signature: Bytes, data: Bytes) -> Bool
 ```
 
 - Raw Ed25519 keys are 32 bytes; signatures are 64 bytes. Bad raw lengths,
-  malformed/encrypted/swapped PEMs (> 65536 bytes), or private export on a
-  public key give `error(..., kind: "crypto.key")`.
+  unsupported algorithm names, malformed or encrypted PEMs, PEMs over 65536
+  bytes, or private export on a public key give
+  `error(..., kind: "crypto.key")`.
 - Verifying with a handle of the wrong algorithm, or signing with a public-only
   or wrong-algorithm handle, halts with `RUNTIME-CRYPTO-KEY-TYPE`.
-  `generate_ed25519` has the `random` effect label.
+  `OpenSSL.PKey.generate_key` has the `random` effect label.
 
 ```text
 Base64.strict_encode64(data: Bytes) -> String     # padded, one line
