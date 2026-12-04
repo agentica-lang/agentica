@@ -12,6 +12,7 @@
 #include <openssl/bn.h>
 #include <openssl/crypto.h>
 #include <openssl/decoder.h>
+#include <openssl/encoder.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
@@ -341,13 +342,11 @@ static int no_passphrase(char *buf, int size, int rwflag, void *u) {
   return -1;
 }
 
-/* The public key of the first PEM block in the n bytes at pem, or NULL. Only public key structures are decoded
-   (EVP_PKEY_PUBLIC_KEY): SubjectPublicKeyInfo, whatever its algorithm, and PKCS#1 RSAPublicKey. A private key or a
-   certificate decodes to nothing. */
-static EVP_PKEY *public_key_from_pem(const char *pem, size_t n) {
+/* The key of the first PEM block in the n bytes at pem, or NULL. selection picks EVP_PKEY_PUBLIC_KEY or
+   EVP_PKEY_KEYPAIR; encrypted PEMs fail via no_passphrase. */
+static EVP_PKEY *key_from_pem(const char *pem, size_t n, int selection) {
   EVP_PKEY *pkey = NULL;
-  OSSL_DECODER_CTX *ctx =
-    OSSL_DECODER_CTX_new_for_pkey(&pkey, "PEM", NULL, NULL, EVP_PKEY_PUBLIC_KEY, NULL, NULL);
+  OSSL_DECODER_CTX *ctx = OSSL_DECODER_CTX_new_for_pkey(&pkey, "PEM", NULL, NULL, selection, NULL, NULL);
   const unsigned char *at = (const unsigned char *)pem;
   size_t left = n;
   if (!ctx || OSSL_DECODER_CTX_set_pem_password_cb(ctx, no_passphrase, NULL) != 1 ||
@@ -388,7 +387,7 @@ agc_rsa_status agc_rsa_oaep_encrypt(const char *pem, size_t pem_n, const unsigne
   *len = 0;
   /* The decoder reads the text through a memory BIO, which takes an int length. */
   if (pem_n == 0 || pem_n > INT_MAX || !digest_ready()) return AGC_RSA_BAD_PEM;
-  EVP_PKEY *pkey = public_key_from_pem(pem, pem_n);
+  EVP_PKEY *pkey = key_from_pem(pem, pem_n, EVP_PKEY_PUBLIC_KEY);
   agc_rsa_status status = !pkey ? AGC_RSA_BAD_PEM : EVP_PKEY_is_a(pkey, "RSA") ? AGC_RSA_DONE : AGC_RSA_NOT_RSA;
   /* The key's size, the modulus in bytes, is the ciphertext's size. A key too small for the padding, or larger than
      OpenSSL encrypts with, is refused before any work, and out is never written past AGC_RSA_MAX_BYTES. */
@@ -421,4 +420,177 @@ agc_rsa_status agc_rsa_oaep_encrypt(const char *pem, size_t pem_n, const unsigne
 
 void agc_wipe(void *data, size_t n) {
   if (n) OPENSSL_cleanse(data, n);
+}
+
+static bool detect_pkey_kind(const EVP_PKEY *pkey, agc_pkey_kind *out_kind) {
+  if (EVP_PKEY_is_a(pkey, "ED25519")) {
+    *out_kind = AGC_PKEY_ED25519;
+    return true;
+  }
+  if (EVP_PKEY_is_a(pkey, "X25519")) {
+    *out_kind = AGC_PKEY_X25519;
+    return true;
+  }
+  if (EVP_PKEY_is_a(pkey, "EC")) {
+    *out_kind = AGC_PKEY_EC;
+    return true;
+  }
+  if (EVP_PKEY_is_a(pkey, "RSA") || EVP_PKEY_is_a(pkey, "RSA-PSS")) {
+    *out_kind = AGC_PKEY_RSA;
+    return true;
+  }
+  return false;
+}
+
+void agc_pkey_free(void *key) { EVP_PKEY_free((EVP_PKEY *)key); }
+
+const char *agc_pkey_kind_name(agc_pkey_kind kind) {
+  switch (kind) {
+    case AGC_PKEY_ED25519: return "Ed25519";
+    case AGC_PKEY_X25519: return "X25519";
+    case AGC_PKEY_EC: return "EC";
+    case AGC_PKEY_RSA: return "RSA";
+  }
+  return "unknown";
+}
+
+void *agc_pkey_generate_ed25519(void) {
+  EVP_PKEY *pkey = digest_ready() ? EVP_PKEY_Q_keygen(NULL, NULL, "ED25519") : NULL;
+  if (!pkey) ERR_clear_error();
+  return pkey;
+}
+
+void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n) {
+  if (key_n != AGC_ED25519_KEY_BYTES || !digest_ready()) return NULL;
+  EVP_PKEY *pkey = is_private ? EVP_PKEY_new_raw_private_key_ex(NULL, "ED25519", NULL, key, key_n)
+                              : EVP_PKEY_new_raw_public_key_ex(NULL, "ED25519", NULL, key, key_n);
+  if (!pkey) ERR_clear_error();
+  return pkey;
+}
+
+agc_pkey_pem_status agc_pkey_from_pem(bool is_private, const char *pem, size_t pem_n, void **out_key,
+                                      agc_pkey_kind *out_kind) {
+  *out_key = NULL;
+  if (pem_n == 0 || pem_n > INT_MAX) return AGC_PKEY_PEM_BAD;
+  if (!digest_ready()) return AGC_PKEY_PEM_FAILED;
+  EVP_PKEY *pkey = key_from_pem(pem, pem_n, is_private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY);
+  if (!pkey) {
+    ERR_clear_error();
+    return AGC_PKEY_PEM_BAD;
+  }
+  if (!detect_pkey_kind(pkey, out_kind)) {
+    EVP_PKEY_free(pkey);
+    ERR_clear_error();
+    return AGC_PKEY_PEM_UNSUPPORTED;
+  }
+  *out_key = pkey;
+  return AGC_PKEY_PEM_DONE;
+}
+
+void *agc_pkey_to_public(const void *key) {
+  if (!key || !digest_ready()) return NULL;
+  /* Round-trip through SubjectPublicKeyInfo DER so the returned handle holds no private key material. */
+  OSSL_ENCODER_CTX *ectx =
+    OSSL_ENCODER_CTX_new_for_pkey((const EVP_PKEY *)key, EVP_PKEY_PUBLIC_KEY, "DER", "SubjectPublicKeyInfo", NULL);
+  unsigned char *der = NULL;
+  size_t der_len = 0;
+  bool encoded = ectx && OSSL_ENCODER_to_data(ectx, &der, &der_len) == 1 && der && der_len > 0;
+  OSSL_ENCODER_CTX_free(ectx);
+  if (!encoded) {
+    OPENSSL_free(der);
+    ERR_clear_error();
+    return NULL;
+  }
+  EVP_PKEY *pub = NULL;
+  OSSL_DECODER_CTX *dctx =
+    OSSL_DECODER_CTX_new_for_pkey(&pub, "DER", "SubjectPublicKeyInfo", NULL, EVP_PKEY_PUBLIC_KEY, NULL, NULL);
+  const unsigned char *at = der;
+  size_t left = der_len;
+  if (!dctx || OSSL_DECODER_from_data(dctx, &at, &left) != 1) {
+    EVP_PKEY_free(pub);
+    pub = NULL;
+  }
+  OSSL_DECODER_CTX_free(dctx);
+  OPENSSL_free(der);
+  if (!pub) ERR_clear_error();
+  return pub;
+}
+
+bool agc_pkey_get_raw_private(const void *key, unsigned char *out, size_t *len) {
+  if (!key || !digest_ready()) return false;
+  if (EVP_PKEY_get_raw_private_key((const EVP_PKEY *)key, out, len) == 1) return true;
+  ERR_clear_error();
+  return false;
+}
+
+bool agc_pkey_get_raw_public(const void *key, unsigned char *out, size_t *len) {
+  if (!key || !digest_ready()) return false;
+  if (EVP_PKEY_get_raw_public_key((const EVP_PKEY *)key, out, len) == 1) return true;
+  ERR_clear_error();
+  return false;
+}
+
+bool agc_pkey_to_pem(const void *key, bool is_private, char **out, size_t *out_n) {
+  *out = NULL;
+  *out_n = 0;
+  if (!key || !digest_ready()) return false;
+  OSSL_ENCODER_CTX *ctx = OSSL_ENCODER_CTX_new_for_pkey(
+    (const EVP_PKEY *)key, is_private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, "PEM",
+    is_private ? "PrivateKeyInfo" : "SubjectPublicKeyInfo", NULL);
+  unsigned char *buf = NULL;
+  size_t len = 0;
+  bool done = ctx && OSSL_ENCODER_to_data(ctx, &buf, &len) == 1 && buf && len > 0;
+  OSSL_ENCODER_CTX_free(ctx);
+  if (!done) {
+    if (buf) {
+      if (is_private) OPENSSL_cleanse(buf, len);
+      OPENSSL_free(buf);
+    }
+    ERR_clear_error();
+    return false;
+  }
+  *out = (char *)buf;
+  *out_n = len;
+  return true;
+}
+
+void agc_pkey_pem_free(char *buf, size_t n, bool secret) {
+  if (!buf) return;
+  if (secret && n) OPENSSL_cleanse(buf, n);
+  OPENSSL_free(buf);
+}
+
+bool agc_ed25519_sign(const void *key, const unsigned char *data, size_t data_n,
+                      unsigned char sig[AGC_ED25519_SIG_BYTES]) {
+  static const unsigned char none = 0;
+  if (!key || !digest_ready()) return false;
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  size_t sig_len = AGC_ED25519_SIG_BYTES;
+  bool done = ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, (EVP_PKEY *)key) == 1 &&
+              EVP_DigestSign(ctx, sig, &sig_len, data_n ? data : &none, data_n) == 1 &&
+              sig_len == AGC_ED25519_SIG_BYTES;
+  EVP_MD_CTX_free(ctx);
+  if (!done) {
+    OPENSSL_cleanse(sig, AGC_ED25519_SIG_BYTES);
+    ERR_clear_error();
+  }
+  return done;
+}
+
+agc_sig_status agc_ed25519_verify(const void *key, const unsigned char *data, size_t data_n,
+                                  const unsigned char *sig, size_t sig_n) {
+  static const unsigned char none = 0;
+  if (sig_n != AGC_ED25519_SIG_BYTES) return AGC_SIG_INVALID;
+  if (!key || !digest_ready()) return AGC_SIG_FAILED;
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  if (!ctx || EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, (EVP_PKEY *)key) != 1) {
+    EVP_MD_CTX_free(ctx);
+    ERR_clear_error();
+    return AGC_SIG_FAILED;
+  }
+  int rc = EVP_DigestVerify(ctx, sig, sig_n, data_n ? data : &none, data_n);
+  EVP_MD_CTX_free(ctx);
+  if (rc == 1) return AGC_SIG_VALID;
+  ERR_clear_error();
+  return rc == 0 || rc == -1 ? AGC_SIG_INVALID : AGC_SIG_FAILED;
 }

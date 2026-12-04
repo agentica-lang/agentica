@@ -868,6 +868,13 @@ static void finalize_tls_context(void *object, void *data) {
   c->release(c->config);
   c->config = NULL;
 }
+
+static void finalize_pkey(void *object, void *data) {
+  (void)data;
+  agc_pkey *k = object;
+  if (k->key && k->release) k->release(k->key);
+  k->key = NULL;
+}
 #endif
 
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server) {
@@ -881,6 +888,23 @@ agc_value agc_tls_context_value(void *config, void (*release)(void *config), boo
   agc_value v;
   v.tag = AGC_T_TLS_CONTEXT;
   v.as.p = c;
+  return v;
+}
+
+agc_value agc_pkey_value(void *key, void (*release)(void *key), const char *algorithm, uint8_t kind,
+                         bool has_private) {
+  agc_pkey *k = agc_alloc_atomic(sizeof *k);
+  k->key = key;
+  k->release = release;
+  k->algorithm = algorithm;
+  k->kind = kind;
+  k->has_private = has_private;
+#ifndef AGC_NO_GC
+  GC_REGISTER_FINALIZER_NO_ORDER(k, finalize_pkey, NULL, NULL, NULL);
+#endif
+  agc_value v;
+  v.tag = AGC_T_PKEY;
+  v.as.p = k;
   return v;
 }
 
@@ -1159,6 +1183,11 @@ agc_listener *agc_as_listener(agc_vm *vm, agc_value v) {
 
 agc_tls_context *agc_as_tls_context(agc_vm *vm, agc_value v) {
   if (v.tag != AGC_T_TLS_CONTEXT) agc_wrong_tag(vm);
+  return v.as.p;
+}
+
+agc_pkey *agc_as_pkey(agc_vm *vm, agc_value v) {
+  if (v.tag != AGC_T_PKEY) agc_wrong_tag(vm);
   return v.as.p;
 }
 

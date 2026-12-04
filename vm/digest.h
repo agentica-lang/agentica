@@ -147,4 +147,69 @@ agc_rsa_status agc_rsa_oaep_encrypt(const char *pem, size_t pem_n, const unsigne
    password or key) before it is freed. data may be NULL when n is 0. */
 void agc_wipe(void *data, size_t n);
 
+/* The asymmetric key algorithms of an OpenSSL.PKey handle. */
+typedef enum {
+  AGC_PKEY_ED25519 = 1,
+  AGC_PKEY_X25519,
+  AGC_PKEY_EC,
+  AGC_PKEY_RSA,
+} agc_pkey_kind;
+
+/* Raw Ed25519 private seed and public key size, and signature size (RFC 8032). */
+#define AGC_ED25519_KEY_BYTES 32
+#define AGC_ED25519_SIG_BYTES 64
+/* The most PEM bytes read for a single key (64 KiB, matching RSA-OAEP). */
+#define AGC_PKEY_MAX_PEM_BYTES 65536
+
+/* The outcome of decoding a PEM key. */
+typedef enum {
+  AGC_PKEY_PEM_DONE,
+  AGC_PKEY_PEM_BAD,
+  AGC_PKEY_PEM_UNSUPPORTED,
+  AGC_PKEY_PEM_FAILED,
+} agc_pkey_pem_status;
+
+/* The outcome of verifying a signature. */
+typedef enum {
+  AGC_SIG_VALID,
+  AGC_SIG_INVALID,
+  AGC_SIG_FAILED,
+} agc_sig_status;
+
+/* Frees an EVP_PKEY handle returned by the adapter; NULL is free of charge. */
+void agc_pkey_free(void *key);
+
+/* Static display name for kind ("Ed25519", "X25519", "EC", "RSA"). */
+const char *agc_pkey_kind_name(agc_pkey_kind kind);
+
+/* Generates a fresh Ed25519 keypair, or NULL on library failure. */
+void *agc_pkey_generate_ed25519(void);
+
+/* Imports a 32-byte raw Ed25519 private seed or public key, or NULL on wrong size or library failure. */
+void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n);
+
+/* Decodes the first PEM block as a private keypair (PKCS#8 / unencrypted) or public key (SPKI / PKCS#1). */
+agc_pkey_pem_status agc_pkey_from_pem(bool is_private, const char *pem, size_t pem_n, void **out_key,
+                                      agc_pkey_kind *out_kind);
+
+/* Returns a fresh public-only EVP_PKEY copy of key (no private material), or NULL on failure. */
+void *agc_pkey_to_public(const void *key);
+
+/* Writes the raw private or public key bytes of key into out (capacity *len on entry, bytes written on exit). */
+bool agc_pkey_get_raw_private(const void *key, unsigned char *out, size_t *len);
+bool agc_pkey_get_raw_public(const void *key, unsigned char *out, size_t *len);
+
+/* Encodes key as PKCS#8 private PEM (is_private=true) or SPKI public PEM (is_private=false). Caller frees *out with
+   agc_pkey_pem_free. */
+bool agc_pkey_to_pem(const void *key, bool is_private, char **out, size_t *out_n);
+void agc_pkey_pem_free(char *buf, size_t n, bool secret);
+
+/* Signs the data_n bytes at data with an Ed25519 private key into the 64-byte sig buffer. */
+bool agc_ed25519_sign(const void *key, const unsigned char *data, size_t data_n,
+                      unsigned char sig[AGC_ED25519_SIG_BYTES]);
+
+/* Verifies the sig_n-byte signature sig over data_n bytes at data with an Ed25519 key. */
+agc_sig_status agc_ed25519_verify(const void *key, const unsigned char *data, size_t data_n,
+                                  const unsigned char *sig, size_t sig_n);
+
 #endif
