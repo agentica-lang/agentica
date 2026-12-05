@@ -40,7 +40,7 @@ _Static_assert(AGC_SCALAR_TEXT >= 44, "range text needs 44 bytes");
 #define AGC_GLOBAL_FAILED 1
 
 typedef enum {
-  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32
+  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32, AGC_T_PKEY
 } agc_tag;
 
 typedef struct {
@@ -318,6 +318,22 @@ typedef struct {
   void (*release)(void *config);
   bool server;
 } agc_tls_context;
+
+/* An OpenSSL.PKey (vm/crypto.c): an atomic GC block (no GC pointer in it) holding a native EVP_PKEY *, freed by
+   `release` through a Boehm finalizer between turns (agc_gc_finalize_pending). `algorithm` is a static literal
+   describing the key type (such as "Ed25519"); `kind` identifies the algorithm and `has_private` whether private key
+   material is present. */
+typedef struct agc_pkey {
+  void *key;
+  void (*release)(void *key);
+  const char *algorithm;
+  size_t encoded_size;
+  uint8_t kind;
+  bool has_private;
+#ifdef AGC_NO_GC
+  struct agc_pkey *next_owned;
+#endif
+} agc_pkey;
 
 struct agc_ffi_call;
 
@@ -695,6 +711,8 @@ agc_value agc_process_value(agc_process *p);
 agc_value agc_socket_value(agc_socket *s);
 agc_value agc_listener_value(agc_listener *l);
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server);
+agc_pkey *agc_pkey_new(void);
+agc_value agc_pkey_value(agc_pkey *key);
 agc_value agc_test_case_value(agc_test_case *c);
 agc_value agc_http_server_value(agc_http_server *s);
 agc_value agc_channel_value(agc_channel *c);
@@ -717,6 +735,7 @@ agc_process *agc_as_process(agc_vm *vm, agc_value v);
 agc_socket *agc_as_socket(agc_vm *vm, agc_value v);
 agc_listener *agc_as_listener(agc_vm *vm, agc_value v);
 agc_tls_context *agc_as_tls_context(agc_vm *vm, agc_value v);
+agc_pkey *agc_as_pkey(agc_vm *vm, agc_value v);
 agc_test_case *agc_as_test_case(agc_vm *vm, agc_value v);
 agc_http_server *agc_as_http_server(agc_vm *vm, agc_value v);
 agc_channel *agc_as_channel(agc_vm *vm, agc_value v);

@@ -7,7 +7,7 @@
 import Types from "../syntax/types"
 import Model from "../catalog/builtin_model"
 import Builtins from "../catalog/builtins"
-import {ENTRIES, METHOD_RECORDS} from "../catalog/builtins"
+import {ENTRIES, METHOD_OPAQUES, METHOD_RECORDS} from "../catalog/builtins"
 import Tables from "check_tables"
 
 ## `Kind.method` of the Ruby method form of the builtin `name` (`List.select` for `List.filter`), or "" when it has
@@ -37,7 +37,7 @@ def parameter_kind(type: Types.Type) -> String
   return "Mutex" if Types.is?(type, "Opaque") and Types.name(type) == "Native.Mutex"
   return "Builder" if Types.is?(type, "Opaque") and Types.name(type) == "Bytes.Builder"
   return "Error" if Types.error?(type)
-  return Types.name(type) if method_record?(type)
+  return Types.name(type) if method_record?(type) or method_opaque?(type)
 
   Types.tag(type)
 end
@@ -45,9 +45,12 @@ end
 ## True when the type is a record of a family with methods: a name it has no field of is a method (`t.to_i`).
 def method_record?(type: Types.Type) -> Bool = Types.is?(type, "Struct") and METHOD_RECORDS.include?(Types.name(type))
 
-## The builtin module that holds the methods of a receiver kind: the table of the checker, or the record itself.
+## True when the type is an opaque type of a family with methods (`OpenSSL.PKey`, METHOD_OPAQUES).
+def method_opaque?(type: Types.Type) -> Bool = Types.is?(type, "Opaque") and METHOD_OPAQUES.include?(Types.name(type))
+
+## The builtin module that holds the methods of a receiver kind: the table of the checker, or the family type itself.
 def module_of(kind: String) -> Optional[String]
-  return some(kind) if METHOD_RECORDS.include?(kind)
+  return some(kind) if METHOD_RECORDS.include?(kind) or METHOD_OPAQUES.include?(kind)
 
   Tables.method_modules().get(kind)
 end

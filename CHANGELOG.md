@@ -24,6 +24,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Task.link(task)` and `Task.unlink(task)`: link two running tasks as `Task.spawn_link` does, or remove a link (#1954).
 - `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
 - `JSON.decode(source, T, strict: true)` and `codec.decode(source, strict: true)`: a key that the struct does not have is an error with its key path (`server.timout_ms: unknown key`), for JSON and for TOML through `Toml.to_json` (#2007).
+- `OpenSSL.PKey` opaque key handles and Ed25519 signatures (`OpenSSL.PKey.generate_key`, `new_raw_private_key`, `new_raw_public_key`, `read`, and key methods `public_key`, `raw_private_key`, `raw_public_key`, `private_to_pem`, `public_to_pem`, `algorithm`, `private?`, `sign`, `verify`); `IO.inspect` never prints secret bytes (#2082).
 
 ## [0.41.0] - 2026-12-02
 

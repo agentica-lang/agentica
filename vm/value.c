@@ -178,6 +178,7 @@ static const char *const kind_names[AGC_KIND_COUNT] = {
 static void **owned; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static size_t owned_count, owned_cap, owned_bytes, limit_bytes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static jmp_buf *on_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static agc_pkey *owned_keys; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool over_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /* Nothing is freed without the collector, so the bytes handed out since the limit was set are the heap. */
 static atomic_size_t heap_used; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -700,8 +701,17 @@ void agc_set_alloc_limit(jmp_buf *target, size_t limit) {
 #endif
 }
 
+static void release_pkey(agc_pkey *key) {
+  if (key->key) key->release(key->key);
+  key->key = NULL;
+}
+
 void agc_release_all(void) {
 #ifdef AGC_NO_GC
+  while (owned_keys) {
+    release_pkey(owned_keys);
+    owned_keys = owned_keys->next_owned;
+  }
   for (size_t i = 0; i < owned_count; i++) free(owned[i]);
   owned_count = 0;
   owned_bytes = 0;
@@ -868,6 +878,11 @@ static void finalize_tls_context(void *object, void *data) {
   c->release(c->config);
   c->config = NULL;
 }
+
+static void finalize_pkey(void *object, void *data) {
+  (void)data;
+  release_pkey(object);
+}
 #endif
 
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server) {
@@ -881,6 +896,27 @@ agc_value agc_tls_context_value(void *config, void (*release)(void *config), boo
   agc_value v;
   v.tag = AGC_T_TLS_CONTEXT;
   v.as.p = c;
+  return v;
+}
+
+agc_pkey *agc_pkey_new(void) {
+  agc_pkey *k = agc_alloc_atomic(sizeof *k);
+  *k = (agc_pkey){0};
+#ifdef AGC_NO_GC
+  if (on_limit) {
+    k->next_owned = owned_keys;
+    owned_keys = k;
+  }
+#else
+  GC_REGISTER_FINALIZER_NO_ORDER(k, finalize_pkey, NULL, NULL, NULL);
+#endif
+  return k;
+}
+
+agc_value agc_pkey_value(agc_pkey *k) {
+  agc_value v;
+  v.tag = AGC_T_PKEY;
+  v.as.p = k;
   return v;
 }
 
@@ -1159,6 +1195,11 @@ agc_listener *agc_as_listener(agc_vm *vm, agc_value v) {
 
 agc_tls_context *agc_as_tls_context(agc_vm *vm, agc_value v) {
   if (v.tag != AGC_T_TLS_CONTEXT) agc_wrong_tag(vm);
+  return v.as.p;
+}
+
+agc_pkey *agc_as_pkey(agc_vm *vm, agc_value v) {
+  if (v.tag != AGC_T_PKEY) agc_wrong_tag(vm);
   return v.as.p;
 }
 

@@ -1,12 +1,10 @@
 /*
- * The crypto builtins (agc_crypto_builtins), the OpenSSL family: the
- * OpenSSL.Digest hashes of bytes (MD5, SHA-1, SHA-256, SHA-512, as bytes and
- * hex), HMACs (RFC 2104), the constant-time OpenSSL.HMAC.secure_compare,
- * OpenSSL.Random, Triple DES CBC and AES-256-GCM (OpenSSL.Cipher), CMAC,
- * PBKDF2 and scrypt (OpenSSL.KDF, compute jobs), RSA-OAEP (OpenSSL.RSA), all
- * from the OpenSSL adapter (digest.h), and the Base64 and hex text forms in
- * plain C. Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
- * Base64 and hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
+ * The crypto builtins (agc_crypto_builtins), the OpenSSL family: Digest hashes,
+ * HMACs (RFC 2104), HMAC.secure_compare, OpenSSL.Random, Triple DES CBC and
+ * AES-256-GCM (Cipher), CMAC, PBKDF2 and scrypt (KDF, compute jobs), RSA-OAEP
+ * (RSA), OpenSSL.PKey (key handles and Ed25519) from digest.h, plus Base64 and
+ * hex in plain C. Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
+ * Base64/hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
  */
 #include "services.h"
 #include "digest.h"
@@ -785,6 +783,227 @@ static agc_value builtin_hmac_sha512_hexdigest(agc_vm *vm, agc_value *args, uint
   return hmac_value(vm, args, span, AGC_DIGEST_SHA512, true);
 }
 
+static agc_value pkey_value(agc_pkey *handle, void *key, agc_pkey_kind kind, bool has_private, size_t encoded_size) {
+  handle->key = key;
+  handle->release = agc_pkey_free;
+  handle->algorithm = agc_pkey_kind_name(kind);
+  handle->kind = (uint8_t)kind;
+  handle->has_private = has_private;
+  handle->encoded_size = encoded_size;
+  return agc_pkey_value(handle);
+}
+
+/* Out-of-line libcrypto wrappers for OpenSSL.PKey (named in vm/tools/tsan.supp; see digest_compute). */
+static __attribute__((noinline)) void *pkey_generate_ed25519_compute(agc_vm *vm, uint32_t span) {
+  void *key = agc_pkey_generate_ed25519();
+  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 key generation is not available", span);
+  return key;
+}
+
+static __attribute__((noinline)) void *pkey_raw_ed25519_compute(bool is_private, const uint8_t *key, size_t key_n) {
+  return agc_pkey_from_raw_ed25519(is_private, key, key_n);
+}
+
+static __attribute__((noinline)) agc_pkey_pem_status pkey_from_pem_compute(const char *pem, size_t pem_n,
+                                                                         void **out_key, agc_pkey_kind *out_kind,
+                                                                         bool *out_has_private) {
+  return agc_pkey_from_pem(pem, pem_n, out_key, out_kind, out_has_private);
+}
+
+static __attribute__((noinline)) void *pkey_to_public_compute(agc_vm *vm, const void *key, uint32_t span) {
+  void *pub = agc_pkey_to_public(key);
+  if (!pub) agc_fail(vm, "RUNTIME-INTERNAL", "public key extraction failed", span);
+  return pub;
+}
+
+static __attribute__((noinline)) bool pkey_raw_export_compute(bool is_private, const void *key, unsigned char *out,
+                                                              size_t *len) {
+  return is_private ? agc_pkey_get_raw_private(key, out, len) : agc_pkey_get_raw_public(key, out, len);
+}
+
+static __attribute__((noinline)) bool pkey_to_pem_compute(const void *key, bool is_private, char **out, size_t *out_n) {
+  return agc_pkey_to_pem(key, is_private, out, out_n);
+}
+
+static __attribute__((noinline)) void ed25519_sign_compute(agc_vm *vm, const void *key, const uint8_t *data, size_t n,
+                                                           unsigned char sig[AGC_ED25519_SIG_BYTES], uint32_t span) {
+  if (!agc_ed25519_sign(key, data, n, sig)) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 signing failed", span);
+}
+
+static __attribute__((noinline)) bool ed25519_verify_compute(agc_vm *vm, const void *key, const uint8_t *data, size_t n,
+                                                             const uint8_t *sig, size_t sig_n, uint32_t span) {
+  agc_sig_status status = agc_ed25519_verify(key, data, n, sig, sig_n);
+  if (status == AGC_SIG_FAILED) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 verification failed", span);
+  return status == AGC_SIG_VALID;
+}
+
+static bool is_ed25519_alg(const agc_string *alg) {
+  static const char ed[] = "ed25519";
+  if (alg->bytes != sizeof ed - 1) return false;
+  for (size_t i = 0; i < sizeof ed - 1; i++) {
+    unsigned char c = (unsigned char)alg->data[i];
+    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+    if (c != (unsigned char)ed[i]) return false;
+  }
+  return true;
+}
+
+/* OpenSSL.PKey.generate_key(algorithm): generates a fresh private/public keypair handle. */
+static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_string *alg = agc_as_string(vm, args[0]);
+  if (!is_ed25519_alg(alg))
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
+  agc_pkey *handle = agc_pkey_new();
+  return agc_result_value(
+    true, pkey_value(handle, pkey_generate_ed25519_compute(vm, span), AGC_PKEY_ED25519, true, AGC_ED25519_KEY_BYTES));
+}
+
+/* Imports raw private or public key bytes for algorithm into an OpenSSL.PKey handle. */
+static agc_value pkey_from_raw_value(agc_vm *vm, agc_value alg_arg, agc_value key_arg, bool is_private, uint32_t span) {
+  const agc_string *alg = agc_as_string(vm, alg_arg);
+  if (!is_ed25519_alg(alg))
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
+  size_t n;
+  const uint8_t *bytes = agc_bytes_data(vm, key_arg, &n);
+  if (n != AGC_ED25519_KEY_BYTES)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY,
+                     is_private ? "Ed25519 private key must be 32 bytes" : "Ed25519 public key must be 32 bytes");
+  agc_pkey *handle = agc_pkey_new();
+  void *key = pkey_raw_ed25519_compute(is_private, bytes, n);
+  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 is not available", span);
+  return agc_result_value(true, pkey_value(handle, key, AGC_PKEY_ED25519, is_private, n));
+}
+
+static agc_value builtin_pkey_new_raw_private_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_from_raw_value(vm, args[0], args[1], true, span);
+}
+
+static agc_value builtin_pkey_new_raw_public_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_from_raw_value(vm, args[0], args[1], false, span);
+}
+
+/* Imports an unencrypted PEM private key (PKCS#8) or public key (SPKI) into an OpenSSL.PKey handle. */
+static agc_value builtin_pkey_read(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_string *pem = agc_as_string(vm, args[0]);
+  if (pem->bytes > AGC_PKEY_MAX_PEM_BYTES)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the PEM text has more than 65536 bytes");
+  if (pem->bytes == 0 || memchr(pem->data, '\0', pem->bytes) != NULL)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY,
+                     "OpenSSL.PKey: the text holds no PEM public key or unencrypted private key");
+  agc_pkey *handle = agc_pkey_new();
+  void *key = NULL;
+  agc_pkey_kind kind = 0;
+  bool is_private = false;
+  switch (pkey_from_pem_compute(pem->data, pem->bytes, &key, &kind, &is_private)) {
+    case AGC_PKEY_PEM_DONE: return agc_result_value(true, pkey_value(handle, key, kind, is_private, pem->bytes));
+    case AGC_PKEY_PEM_BAD:
+      return agc_error(vm, AGC_KIND_CRYPTO_KEY,
+                       "OpenSSL.PKey: the text holds no PEM public key or unencrypted private key");
+    case AGC_PKEY_PEM_UNSUPPORTED:
+      return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
+    case AGC_PKEY_PEM_FAILED: agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key decoder is not available", span);
+  }
+  return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "OpenSSL.PKey: PEM import failed");
+}
+
+/* OpenSSL.PKey.public_key(key): returns a public-only handle with no private key material. */
+static agc_value builtin_pkey_public_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  agc_charge_bytes(vm, k->encoded_size);
+  agc_pkey *handle = agc_pkey_new();
+  return pkey_value(handle, pkey_to_public_compute(vm, k->key, span), (agc_pkey_kind)k->kind, false, k->encoded_size);
+}
+
+/* Exports raw private or public key bytes for raw-capable algorithms (Ed25519, X25519). */
+static agc_value pkey_raw_export_value(agc_vm *vm, agc_value arg, bool is_private) {
+  const agc_pkey *k = agc_as_pkey(vm, arg);
+  if (is_private && !k->has_private)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the key has no private key");
+  if (k->kind != AGC_PKEY_ED25519 && k->kind != AGC_PKEY_X25519)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: this key type has no raw key bytes");
+  unsigned char raw[AGC_ED25519_KEY_BYTES];
+  size_t len = sizeof raw;
+  if (!pkey_raw_export_compute(is_private, k->key, raw, &len)) {
+    agc_wipe(raw, sizeof raw);
+    return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "OpenSSL.PKey: raw key export failed");
+  }
+  agc_bytes *out = agc_new_bytes(len);
+  memcpy(out->data, raw, len);
+  agc_wipe(raw, sizeof raw);
+  return agc_result_value(true, agc_bytes_value(out));
+}
+
+static agc_value builtin_pkey_raw_private_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_raw_export_value(vm, args[0], true);
+}
+
+static agc_value builtin_pkey_raw_public_key(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_raw_export_value(vm, args[0], false);
+}
+
+/* Exports a key handle to unencrypted PKCS#8 PEM or SubjectPublicKeyInfo PEM. */
+static agc_value pkey_to_pem_value(agc_vm *vm, agc_value arg, bool is_private) {
+  const agc_pkey *k = agc_as_pkey(vm, arg);
+  if (is_private && !k->has_private)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the key has no private key");
+  agc_charge_bytes(vm, k->encoded_size);
+  char *pem = NULL;
+  size_t pem_n = 0;
+  if (!pkey_to_pem_compute(k->key, is_private, &pem, &pem_n))
+    return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "OpenSSL.PKey: PEM export failed");
+  agc_string *text = agc_new_string(pem_n, pem_n);
+  memcpy(text->data, pem, pem_n);
+  agc_pkey_pem_free(pem, pem_n, is_private);
+  return agc_result_value(true, agc_string_value(text));
+}
+
+static agc_value builtin_pkey_private_to_pem(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_to_pem_value(vm, args[0], true);
+}
+
+static agc_value builtin_pkey_public_to_pem(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_to_pem_value(vm, args[0], false);
+}
+
+static agc_value builtin_pkey_algorithm(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  size_t n = strlen(k->algorithm);
+  return agc_string_value(agc_make_string(k->algorithm, n, n));
+}
+
+static agc_value builtin_pkey_private_q(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return agc_bool(agc_as_pkey(vm, args[0])->has_private);
+}
+
+/* key.sign(data): signs data with an Ed25519 private key handle. */
+static agc_value builtin_pkey_sign(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  if (k->kind != AGC_PKEY_ED25519 || !k->has_private)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.sign needs an Ed25519 private key", span + 1);
+  size_t n;
+  const uint8_t *data = agc_bytes_data(vm, args[1], &n);
+  agc_bytes *sig = agc_new_bytes(AGC_ED25519_SIG_BYTES);
+  ed25519_sign_compute(vm, k->key, data, n, sig->data, span);
+  return agc_bytes_value(sig);
+}
+
+/* key.verify(signature, data): verifies an Ed25519 signature. */
+static agc_value builtin_pkey_verify(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  if (k->kind != AGC_PKEY_ED25519)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.verify needs an Ed25519 key", span + 1);
+  size_t data_n, sig_n;
+  const uint8_t *sig = agc_bytes_data(vm, args[1], &sig_n);
+  const uint8_t *data = agc_bytes_data(vm, args[2], &data_n);
+  return agc_bool(ed25519_verify_compute(vm, k->key, data, data_n, sig, sig_n, span));
+}
+
 const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.Random.hex", 1, builtin_random_hex, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.Random.uuid", 0, builtin_random_uuid, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
@@ -830,6 +1049,25 @@ const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.KDF.scrypt", 6, builtin_scrypt, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.RSA.public_encrypt_oaep", 2, builtin_rsa_public_encrypt_oaep, AGC_NATIVE_NONE, AGC_COST_SIZE, false,
    false, false, false},
+  {"OpenSSL.PKey.generate_key", 1, builtin_pkey_generate_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.new_raw_private_key", 2, builtin_pkey_new_raw_private_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false,
+   false, false},
+  {"OpenSSL.PKey.new_raw_public_key", 2, builtin_pkey_new_raw_public_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false,
+   false, false},
+  {"OpenSSL.PKey.read", 1, builtin_pkey_read, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.public_key", 1, builtin_pkey_public_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.raw_private_key", 1, builtin_pkey_raw_private_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.raw_public_key", 1, builtin_pkey_raw_public_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.private_to_pem", 1, builtin_pkey_private_to_pem, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.public_to_pem", 1, builtin_pkey_public_to_pem, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.algorithm", 1, builtin_pkey_algorithm, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.private?", 1, builtin_pkey_private_q, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.sign", 2, builtin_pkey_sign, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.verify", 3, builtin_pkey_verify, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
 };
 
 const size_t agc_crypto_builtin_count = sizeof agc_crypto_builtins / sizeof agc_crypto_builtins[0];

@@ -11,6 +11,7 @@ import {
   ENUMS,
   ENTRIES,
   FAMILY_MEMBERS,
+  OPAQUE_METHODS,
   RECORD_METHODS,
   RECORDS,
   RESERVED,
@@ -281,7 +282,13 @@ def unknown_member(cx: Context, family: String, member: String, span: Source.Spa
   members = FAMILY_MEMBERS[family]
   help = "the members of #{family} are #{members.join(", ")}"
   owners = member_owners(family, member)
-  if owners.size > 0 and RECORD_METHODS.include?("#{family}.#{owners[0]}.#{member}")
+  if (
+    owners.size > 0 and
+    (
+      RECORD_METHODS.include?("#{family}.#{owners[0]}.#{member}") or
+      OPAQUE_METHODS.include?("#{family}.#{owners[0]}.#{member}")
+    )
+  )
     help = "#{member} is a method of #{family}.#{owners[0]}: call it on a value, value.#{member}; #{help}"
   elsif owners.size > 0
     help = "use #{family}.#{owners[0]}.#{member}; #{help}"

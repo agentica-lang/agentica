@@ -95,13 +95,39 @@ METHOD_RECORDS = Set.new(
   end,
 )
 
+## The rows that are methods of an opaque type of a family: Family.Type.fn whose first parameter is that opaque type
+## (OpenSSL.PKey.sign). A program writes them on a value of the handle, `key.sign(data)`.
+OPAQUE_METHODS = Set.new(
+  PUBLIC_NAMES.filter do |name|
+    parts = name.split(".")
+    parameters = ENTRIES[name].parameters
+    (
+      parts.size == 3 and
+      FAMILY_MEMBERS.has_key?(parts[0]) and
+      parameters.size > 0 and
+      parameters[0].type == Types.Type.Opaque("#{parts[0]}.#{parts[1]}")
+    )
+  end,
+)
+
+## The opaque types of a family that have methods: the receiver kinds of OPAQUE_METHODS.
+METHOD_OPAQUES = Set.new(
+  OPAQUE_METHODS.to_a.map do |name|
+    parts = name.split(".")
+    "#{parts[0]}.#{parts[1]}"
+  end,
+)
+
 ## The public builtins a call can name, for the did-you-mean of an unknown name. Any other name with two dots
 ## (Native.Mutex.synchronize) is a method of a builtin type, written only on a value of it, so it is left out; a
-## function of a family member (OpenSSL.Digest.sha256) stays, and so does one of a family record that takes no value of
-## it first (Time.Date.new).
+## function of a family member (OpenSSL.Digest.sha256) stays, and so does one of a family type that takes no value of
+## it first (Time.Date.new, OpenSSL.PKey.read).
 CALLABLE_NAMES = PUBLIC_NAMES.filter do |name|
   parts = name.split(".")
-  parts.size < 3 or (FAMILY_MEMBERS.has_key?(parts[0]) and !RECORD_METHODS.include?(name))
+  (
+    parts.size < 3 or
+    (FAMILY_MEMBERS.has_key?(parts[0]) and !RECORD_METHODS.include?(name) and !OPAQUE_METHODS.include?(name))
+  )
 end
 
 BARE_NAMES = Set.new(ENTRIES.keys.filter do |name| !name.include?(".") end)

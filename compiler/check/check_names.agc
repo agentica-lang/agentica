@@ -50,7 +50,7 @@ def receiver_kind(type: T.Type) -> String
   return "Mutex" if RubyForm.parameter_kind(type) == "Mutex"
   return "Builder" if RubyForm.parameter_kind(type) == "Builder"
   return "Error" if RubyForm.parameter_kind(type) == "Error"
-  return T.name(type) if RubyForm.method_record?(type)
+  return T.name(type) if RubyForm.method_record?(type) or RubyForm.method_opaque?(type)
 
   # No tag is "Mutex" or "Builder", so only the words of the tags match here.
   return word if METHOD_KINDS.include?(word)

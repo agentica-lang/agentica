@@ -5,7 +5,7 @@
 ## one type. The scan reads the tree only; the body is then checked with that type as if it were annotated.
 
 import Model from "../catalog/builtin_model"
-import {ENTRIES, METHOD_RECORDS} from "../catalog/builtins"
+import {ENTRIES, METHOD_OPAQUES, METHOD_RECORDS} from "../catalog/builtins"
 import Ast from "../syntax/ast"
 import Walk from "../syntax/ast_walk"
 import T from "../syntax/types"
@@ -291,6 +291,12 @@ def member_use(cx: State.Cx, structs: List[String], name: String) -> Allows
     for kind in METHOD_RECORDS.to_a
       if Names.resolve_method(cx, kind, name) != ""
         out = out.push(T.Type.Struct(kind, []))
+      end
+    end
+
+    for kind in METHOD_OPAQUES.to_a
+      if Names.resolve_method(cx, kind, name) != ""
+        out = out.push(T.Type.Opaque(kind))
       end
     end
   end
