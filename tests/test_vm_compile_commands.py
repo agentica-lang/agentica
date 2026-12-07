@@ -21,7 +21,7 @@ def syntax_check(clang, entry):
     return entry["file"], result.returncode, result.stderr
 
 
-def test_every_vm_file_compiles_from_the_database(tmp_path):
+def test_the_database_holds_every_vm_file_and_the_c_tests_compile_from_it(tmp_path):
     clang = tool("clang")
     out = tmp_path / "compile_commands.json"
     made = subprocess.run(
@@ -40,6 +40,10 @@ def test_every_vm_file_compiles_from_the_database(tmp_path):
     version = (ROOT / "VERSION").read_text().strip()
     assert all(f'-DAGC_VERSION="{version}"' in e["arguments"] for e in entries)
 
+    # Only the C tests are compiled here: the build compiles the other files, and the cchecker job (which runs when vm/,
+    # mk/ or the Makefile change) reads the same database without them (cchecker-db) with clang-tidy.
+    tests = [e for e in entries if e["file"].startswith("vm/tests/")]
+    assert tests
     with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:
-        failed = [(f, err) for f, rc, err in pool.map(lambda e: syntax_check(clang, e), entries) if rc]
+        failed = [(f, err) for f, rc, err in pool.map(lambda e: syntax_check(clang, e), tests) if rc]
     assert failed == []
