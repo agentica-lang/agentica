@@ -489,12 +489,12 @@ def check_text_format(on_vm, full, message):
         assert diagnostic == "", message
 
 
-def check_step_allowance(limited, expected_steps, name):
-    """A fixture stays within the step allowance of its golden: one run under the allowance must finish. With the
-    limit monotonic (check_sweep), that is the same as the smallest limit that finishes being at most the allowance.
-    A lower count passes, as the per-system goldens (files-real-windows) are only refreshed on their system."""
-    assert not limited(step_allowance(expected_steps)), \
-        "%s takes more steps than its golden %s allows (over-charging)" % (name, expected_steps)
+def check_step_allowance(stopped, expected_steps, name):
+    """A fixture stays within the step allowance of its golden: the run under step_allowance(expected_steps) must
+    finish, so STOPPED (whether it ended on the step limit) is false. With the limit monotonic (check_sweep), that is
+    the same as the smallest limit that finishes being at most the allowance. A lower count passes, as the per-system
+    goldens (files-real-windows) are only refreshed on their system."""
+    assert not stopped, "%s takes more steps than its golden %s allows (over-charging)" % (name, expected_steps)
 
 
 # On Windows a step-limit stop can kill an MSYS2 child (sh, cat) while the MSYS2 runtime is still starting it, and the
@@ -569,21 +569,24 @@ def check_fixture(program, work):
     bytecode = compile_agc(program, work / (program.stem + ".agcb"))
     full = read_expected(program)
     expected_steps = read_expected_steps(program)
-    if name not in KERNEL_TIMED_FIXTURES:
-        check_step_allowance(lambda limit: step_limited(run_fixture_vm(fixture, bytecode, limit, work)), expected_steps,
-                             name)
     limits = fixture_limits(name, expected_steps)
     text_styles = ["plain", "ai"]
+    kernel_timed = name in KERNEL_TIMED_FIXTURES
+    # The run under the step allowance goes in the same batch, after the sweep (a kernel-timed fixture has none).
+    allowance = [] if kernel_timed else [limit_options(step_allowance(expected_steps)) + style_options("json")]
     results = vm_batch(
         fixture, bytecode,
         [style_options("json")] + [style_options(style) for style in text_styles]
-        + [limit_options(limit) + style_options("json") for limit in limits], work,
-        1 if name in KERNEL_TIMED_FIXTURES else SWEEP_WORKERS)
+        + [limit_options(limit) + style_options("json") for limit in limits] + allowance, work,
+        1 if kernel_timed else SWEEP_WORKERS)
     seen = outcome(results[0])
     assert seen == full, "%s\n  got:      %r\n  expected: %r" % (name, seen, full)
     for style, on_vm in zip(text_styles, results[1:]):
         check_text_format(on_vm, full, "%s %s" % (name, style))
-    check_sweep(results[1 + len(text_styles):], limits, full, name, sweep_note())
+    swept = results[1 + len(text_styles):len(results) - len(allowance)]
+    check_sweep(swept, limits, full, name, sweep_note())
+    if allowance:
+        check_step_allowance(step_limited(results[-1]), expected_steps, name)
 
 
 def check_runaway(program, work):

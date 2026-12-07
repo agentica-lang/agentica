@@ -25,7 +25,7 @@ from tests.vm_diff_support import (
     EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, SHARD_COUNT, Fixture, check_limited,
     check_runaway, check_step_allowance, check_sweep, check_text_format, decode, exit_status, execute, fixture_programs,
     last_limit, outcome, read_expected, read_expected_steps, run_fixture_vm, run_vm, run_vm_process, runaway_programs,
-    step_limited, style_options, shard_assignment)
+    step_allowance, step_limited, style_options, shard_assignment)
 
 
 def posix_only(why):
@@ -442,8 +442,8 @@ def test_a_crlf_program_under_a_non_ascii_path_gives_the_expected_outcome(tmp_pa
         else:
             check_text_format(on_vm, full, style)
     expected_steps = read_expected_steps(original)
-    check_step_allowance(lambda limit: step_limited(run_fixture_vm(PLAIN, bytecode, limit, tmp_path)), expected_steps,
-                         "CRLF program")
+    check_step_allowance(step_limited(run_fixture_vm(PLAIN, bytecode, step_allowance(expected_steps), tmp_path)),
+                         expected_steps, "CRLF program")
     limits = [1, expected_steps - 1, expected_steps, last_limit(expected_steps)]
     check_sweep([run_vm(PLAIN, bytecode, limit, cwd=tmp_path) for limit in limits], limits, full, "CRLF program")
 
