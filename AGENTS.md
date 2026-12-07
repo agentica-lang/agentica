@@ -171,9 +171,9 @@ broken VM or test runner cannot make its own tests pass.
   says `Closes #N` and updates the development skill when it changes how to
   work. Plans and designs of planned features live in their GitHub issue;
   shipped work lives in `CHANGELOG.md` and the merged PR. `docs/decisions/`
-  keeps only what was decided against, and why. A decision about a planned
-  feature goes in its issue; a PR that lands the feature moves its rules to the
-  grammar, `docs/vm/` or the site.
+  holds what was decided against for ideas with no open issue; a planned
+  feature's rejected options stay in its issue. A PR that lands a feature
+  moves its rules to the grammar, `docs/vm/` or the site.
 - When the language changes, update `docs/grammar/`, the site page and the
   programming skill together. When a builtin or a `std/` module changes,
   update its page in `site/content/library/`, the only home of the library
