@@ -725,7 +725,8 @@ end
 # before, and 2 (the free finished) when the close returns. A second close does not free again (a double free of the
 # block would crash the run) and the end of the run does not either.
 @NATIVE_CALLS
-def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer):
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer, schedulers):
     text = SLOW_HANDLER.format(library=literal(peer), kind="def", ms=0) + """def main() -> Void
   slow = peer_slow_open(100).unwrap!
   puts(peer_freeing())
@@ -736,7 +737,7 @@ def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer):
   puts(peer_freeing())
 end
 """
-    result = agentica("--schedulers", "1", program(tmp_path, text), timeout=scaled(60))
+    result = agentica("--schedulers", schedulers, program(tmp_path, text), timeout=scaled(60))
     assert (result.code, result.stdout, result.stderr) == (0, "0\n2\ntrue\n2\n", "")
 
 
@@ -775,14 +776,14 @@ end
 # callback that C stored, made before the Hook or after it (SQLite's sqlite3_open, then create_collation_v2). C gets
 # zero and the function does not run; before, the closure was freed first (or, made first, freed with it).
 @NATIVE_CALLS
-@pytest.mark.parametrize("hook_first", [False, True])
-def test_the_end_of_the_run_keeps_a_callback_that_a_free_calls(tmp_path, peer, hook_first):
+@pytest.mark.parametrize("hook_first, schedulers", [(False, "1"), (True, "1"), (False, "4")])
+def test_the_end_of_the_run_keeps_a_callback_that_a_free_calls(tmp_path, peer, hook_first, schedulers):
     make = ["  a = Native.callback(Step, &destroy)\n  peer_store_fn(a)\n", "  _h = peer_hook_open().unwrap!\n"]
     text = HOOK_PROGRAM % literal(peer) + """def main() -> Void
 %s  puts("main returns")
 end
 """ % "".join(reversed(make) if hook_first else make)
-    result = agentica("--schedulers", "1", program(tmp_path, text), timeout=scaled(60))
+    result = agentica("--schedulers", schedulers, program(tmp_path, text), timeout=scaled(60))
     assert (result.code, result.stdout, result.stderr) == (0, "main returns\n", "")
 
 
@@ -934,11 +935,12 @@ end
 
 
 # The gap cases need a second scheduler for the call that pins the resource, so they run at 4 only. The cases of one
-# owner task and no other run at 1, as the end of that task does the same at any count; the hand-offs run at both.
+# owner task and no other run at 1, as the end of that task does the same at any count; the hand-offs run at both, and
+# so does "task end hook cb", whose end can run on another scheduler thread.
 @NATIVE_CALLS
-@pytest.mark.parametrize("case, schedulers", [(c, n) for c in CLOSE_CASES for n in ("1", "4")
-                                              if n == "1" or "spawn_owning" in CLOSE_CASES[c]] +
-                         [(c, "4") for c in GAP_CASES])
+@pytest.mark.parametrize("case, schedulers", [
+    (c, n) for c in CLOSE_CASES for n in ("1", "4")
+    if n == "1" or "spawn_owning" in CLOSE_CASES[c] or c == "task end hook cb"] + [(c, "4") for c in GAP_CASES])
 def test_a_free_that_calls_a_closed_callback_reaches_its_code_and_gets_zero(tmp_path, peer, case, schedulers):
     body = CLOSE_CASES.get(case) or WAITS + GAP_CASES[case]
     text = HOOK_PROGRAM % literal(peer) + body + CLOSE_MAIN
@@ -3762,8 +3764,9 @@ end
     ]
 
 
-# A struct past the end of an owned buffer (or of a view) and a freed buffer stop the run as for get_int32; a field C cannot take (a freed buffer in a C.Pointer field, an integer outside its bits) stops it at
-# the value before anything is written.
+# A struct past the end of an owned buffer (or of a view) and a freed buffer stop the run as for get_int32; a field C
+# cannot take (a freed buffer in a C.Pointer field, an integer outside its bits) stops it at the value before anything
+# is written.
 @NATIVE_CALLS
 @pytest.mark.parametrize("line, code, argument", [
     ("Native.get_struct(rows, 1, PeerRow)", "RUNTIME-NATIVE-BOUNDS", "1,"),
