@@ -1,0 +1,13 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 230,
+  "stdout": [
+    "race: start tick tick done RSA true 384 true",
+    "cancelled: error task.cancelled",
+    "queued: error task.cancelled",
+    "ahead: RSA true 256 true",
+    ""
+  ],
+  "stderr": []
+}
