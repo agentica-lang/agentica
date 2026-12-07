@@ -317,6 +317,7 @@ OpenSSL.HMAC.sha512_hexdigest.bytes
 OpenSSL.KDF.pbkdf2_hmac_sha256
 OpenSSL.KDF.scrypt
 OpenSSL.PKey.algorithm
+OpenSSL.PKey.derive
 OpenSSL.PKey.generate_key
 OpenSSL.PKey.new_raw_private_key
 OpenSSL.PKey.new_raw_public_key

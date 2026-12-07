@@ -233,6 +233,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | kernel | stays | núcleo where the prose says so |
 | kernel tick | tic |  |
 | key | clave | A map key |
+| key agreement | acuerdo de claves | X25519, ECDH: `key.derive` |
 | kind | clase | Of an error or a lint rule; `kind` in code stays |
 | label | etiqueta |  |
 | lambda | stays | A short anonymous function |

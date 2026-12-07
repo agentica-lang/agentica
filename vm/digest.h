@@ -158,6 +158,10 @@ typedef enum {
 /* Raw Ed25519 private seed and public key size, and signature size (RFC 8032). */
 #define AGC_ED25519_KEY_BYTES 32
 #define AGC_ED25519_SIG_BYTES 64
+/* Raw X25519 private scalar and public u-coordinate size (RFC 7748). */
+#define AGC_X25519_KEY_BYTES 32
+/* The size of a shared secret of agc_pkey_derive: X25519's, and ECDH P-256's x-coordinate. */
+#define AGC_PKEY_SECRET_BYTES 32
 /* An EC P-256 public point, uncompressed (0x04, X, Y). */
 #define AGC_EC_P256_POINT_BYTES 65
 /* The sizes of an RSA key OpenSSL.PKey takes, in bits: below 2048 is too weak to sign with (NIST SP 800-131A), and
@@ -185,6 +189,14 @@ typedef enum {
    them (it hashes the data itself), so for those two the caller passes SHA-256 and the adapter does not read it. */
 typedef enum { AGC_SIG_SHA256, AGC_SIG_SHA384, AGC_SIG_SHA512 } agc_sig_hash;
 
+/* The outcome of a key agreement: LOW_ORDER is an X25519 peer of small order, whose shared secret is all zeros
+   (RFC 7748 §6.1). */
+typedef enum {
+  AGC_DERIVE_DONE,
+  AGC_DERIVE_LOW_ORDER,
+  AGC_DERIVE_FAILED,
+} agc_derive_status;
+
 /* The outcome of verifying a signature. */
 typedef enum {
   AGC_SIG_VALID,
@@ -198,13 +210,14 @@ void agc_pkey_free(void *key);
 /* Static display name for kind ("Ed25519", "X25519", "EC", "RSA"). */
 const char *agc_pkey_kind_name(agc_pkey_kind kind);
 
-/* Generates a fresh keypair of kind (Ed25519, EC on the P-256 curve, or RSA of rsa_bits bits, from
+/* Generates a fresh keypair of kind (Ed25519, X25519, EC on the P-256 curve, or RSA of rsa_bits bits, from
    AGC_PKEY_RSA_MIN_BITS to AGC_PKEY_RSA_MAX_BITS, with exponent 65537), or NULL on another kind or size or library
    failure. rsa_bits is read for RSA only. An RSA key of 16384 bits takes OpenSSL a minute or more. */
 void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits);
 
-/* Imports a 32-byte raw Ed25519 private seed or public key, or NULL on wrong size or library failure. */
-void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n);
+/* Imports a 32-byte raw Ed25519 or X25519 private key or public key of kind, or NULL on another kind, a wrong size
+   or library failure. */
+void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char *key, size_t key_n);
 
 /* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
    on a curve other than P-256 or an RSA-PSS key (its own OID) is UNSUPPORTED, an EC key that fails OpenSSL's key check
@@ -235,5 +248,11 @@ bool agc_pkey_sign(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool 
    writes for the same hash and pss; a PSS signature must have a salt as long as the hash. */
 agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss,
                                const unsigned char *data, size_t data_n, const unsigned char *sig, size_t sig_n);
+
+/* Derives the shared secret of the private key and the public key of peer, both of kind: X25519 (RFC 7748), or ECDH
+   on P-256, whose secret is the x-coordinate of the shared point (Ruby's OpenSSL::PKey#derive). OpenSSL refuses an
+   all-zero X25519 secret; this adapter checks it too. secret is cleansed unless the result is AGC_DERIVE_DONE. */
+agc_derive_status agc_pkey_derive(const void *key, const void *peer, agc_pkey_kind kind,
+                                  unsigned char secret[AGC_PKEY_SECRET_BYTES]);
 
 #endif

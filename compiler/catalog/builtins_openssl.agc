@@ -382,8 +382,8 @@ ROWS: List[Model.Builtin] = [
     implementation: "OpenSSL.PKey.generate_key",
     effects: ["random"],
     description: (
-      "Generate a fresh keypair handle: \"Ed25519\", \"prime256v1\" for an EC key on P-256, or \"RSA\" of bits " +
-      "(2048 to 16384); VM only."
+      "Generate a fresh keypair handle: \"Ed25519\", \"X25519\", \"prime256v1\" for an EC key on P-256, or " +
+      "\"RSA\" of bits (2048 to 16384); VM only."
     ),
     alternatives: [],
   ),
@@ -398,7 +398,8 @@ ROWS: List[Model.Builtin] = [
     implementation: "OpenSSL.PKey.new_raw_private_key",
     effects: [],
     description: (
-      "Import raw private key bytes for algorithm (32 bytes for \"Ed25519\") into an OpenSSL.PKey handle; VM only."
+      "Import raw private key bytes for algorithm (32 bytes for \"Ed25519\" or \"X25519\") " +
+      "into an OpenSSL.PKey handle; VM only."
     ),
     alternatives: [],
   ),
@@ -413,7 +414,8 @@ ROWS: List[Model.Builtin] = [
     implementation: "OpenSSL.PKey.new_raw_public_key",
     effects: [],
     description: (
-      "Import raw public key bytes for algorithm (32 bytes for \"Ed25519\") into a public-only handle; VM only."
+      "Import raw public key bytes for algorithm (32 bytes for \"Ed25519\" or \"X25519\") " +
+      "into a public-only handle; VM only."
     ),
     alternatives: [],
   ),
@@ -446,7 +448,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.raw_private_key",
     effects: [],
-    description: "Export the raw private key bytes of an OpenSSL.PKey handle (32 bytes for Ed25519); VM only.",
+    description: "Export the raw private key bytes of an OpenSSL.PKey handle (32 for Ed25519 and X25519); VM only.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -456,7 +458,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.raw_public_key",
     effects: [],
-    description: "Export the raw public key bytes of an OpenSSL.PKey handle (32 bytes for Ed25519); VM only.",
+    description: "Export the raw public key bytes of an OpenSSL.PKey handle (32 for Ed25519 and X25519); VM only.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -564,6 +566,22 @@ ROWS: List[Model.Builtin] = [
     implementation: "OpenSSL.PKey.verify_pss",
     effects: [],
     description: "Verify an RSASSA-PSS signature of key.sign_pss over data, digest and a salt as long as it; VM only.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "OpenSSL.PKey.derive",
+    parameters: [
+      Model.Named(name: "key", type: Types.Type.Opaque("OpenSSL.PKey")),
+      Model.Named(name: "peer_key", type: Types.Type.Opaque("OpenSSL.PKey")),
+    ],
+    result: Types.Type.Result(Types.Type.Bytes),
+    rule: Model.Rule.Plain,
+    implementation: "OpenSSL.PKey.derive",
+    effects: [],
+    description: (
+      "The 32-byte shared secret of an X25519 or EC P-256 private key and the public key of a peer of the same " +
+      "type; a low-order X25519 peer is an error; VM only."
+    ),
     alternatives: [],
   ),
 ]

@@ -91,11 +91,12 @@ key.sign(data: Bytes, digest: String = "SHA256") -> Bytes
 key.verify(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 key.sign_pss(data: Bytes, digest: String = "SHA256") -> Bytes          # RSA only
 key.verify_pss(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
+key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]                    # X25519, ECDH
 ```
 
-- Raw Ed25519 keys are 32 bytes; signatures are 64 bytes. Bad raw lengths,
-  unsupported algorithm names, malformed or encrypted PEMs, PEMs over 65536
-  bytes, or private export on a public key give
+- Raw Ed25519 and X25519 keys are 32 bytes; signatures are 64 bytes. Bad raw
+  lengths, unsupported algorithm names, malformed or encrypted PEMs, PEMs over
+  65536 bytes, or private export on a public key give
   `error(..., kind: "crypto.key")`.
 - `OpenSSL.PKey.generate_key("prime256v1")` makes an EC P-256 key
   (`algorithm` is `"EC"`): `key.sign(data)` is ECDSA with SHA-256 in DER
@@ -111,6 +112,12 @@ key.verify_pss(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 - `digest:` must be one the key signs with: an EC key takes only `"SHA256"`
   and an Ed25519 key only the default (leave it out); another halts with
   `RUNTIME-CRYPTO-DIGEST`. `bits:` is for RSA only (`crypto.key` otherwise).
+- `key.derive(peer)` is Ruby's `PKey#derive`: the 32-byte shared secret of
+  an X25519 (`generate_key("X25519")`, raw or PEM) or EC P-256 private key
+  and a peer key of the same type (ECDH gives the x-coordinate). Hash it or
+  run a KDF before using it as a key. A low-order X25519 peer (all-zero
+  secret, RFC 7748 §6.1) is `crypto.key`; a public-only or other key type, or
+  a peer of another type, halts with `RUNTIME-CRYPTO-KEY-TYPE`.
 - Verifying with an X25519 handle, signing with a public-only or X25519 one,
   or `sign_pss`/`verify_pss` on a non-RSA key halts with
   `RUNTIME-CRYPTO-KEY-TYPE`. `OpenSSL.PKey.generate_key`, `key.sign` and

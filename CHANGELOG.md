@@ -28,6 +28,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - ECDSA P-256 signatures on `OpenSSL.PKey`: `OpenSSL.PKey.generate_key("prime256v1")`, and `key.sign` and `key.verify` with SHA-256 and DER signatures on EC keys; `OpenSSL.PKey.read` refuses EC keys on other curves or that fail OpenSSL's key check; `key.sign` now has the `random` effect label for every key type, Ed25519 included (#2082).
 - RSA signatures on `OpenSSL.PKey`: `key.sign` and `key.verify` (PKCS#1 v1.5) and `key.sign_pss` and `key.verify_pss` (PSS) with `digest: "SHA256"`, `"SHA384"` or `"SHA512"` (#2082).
 - `OpenSSL.PKey.generate_key("RSA", bits: 2048)` makes RSA keys of 2048 to 16384 bits; `OpenSSL.PKey.read` refuses RSA keys outside that range (#2082).
+- X25519 and ECDH P-256 key agreement on `OpenSSL.PKey`: `key.derive(peer_key)` returns the shared secret, and `generate_key`, `new_raw_private_key` and `new_raw_public_key` take `"X25519"`; a low-order X25519 peer is a `crypto.key` error (#2082).
 - `key.sign` and `key.verify` on an EC or Ed25519 key halt with `RUNTIME-CRYPTO-DIGEST` for a digest the key does not sign with (#2082).
 
 ## [0.41.0] - 2026-12-02

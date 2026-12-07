@@ -3,7 +3,7 @@
  * HMACs (RFC 2104), HMAC.secure_compare, OpenSSL.Random, Triple DES CBC and
  * AES-256-GCM (Cipher), CMAC, PBKDF2 and scrypt (KDF, compute jobs), RSA-OAEP
  * (RSA), OpenSSL.PKey (key handles, Ed25519, ECDSA P-256, RSA signatures, RSA
- * key generation as a compute job) from digest.h, Base64 and hex in plain C.
+ * key generation as a compute job, X25519 and ECDH key agreement) from digest.h, Base64 and hex in plain C.
  * Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
  * Base64/hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
  */
@@ -809,8 +809,9 @@ static __attribute__((noinline)) void *pkey_generate_compute(agc_pkey_kind kind,
   return agc_pkey_generate(kind, rsa_bits);
 }
 
-static __attribute__((noinline)) void *pkey_raw_ed25519_compute(bool is_private, const uint8_t *key, size_t key_n) {
-  return agc_pkey_from_raw_ed25519(is_private, key, key_n);
+static __attribute__((noinline)) void *pkey_from_raw_compute(agc_pkey_kind kind, bool is_private, const uint8_t *key,
+                                                             size_t key_n) {
+  return agc_pkey_from_raw(kind, is_private, key, key_n);
 }
 
 static __attribute__((noinline)) agc_pkey_pem_status pkey_from_pem_compute(const char *pem, size_t pem_n,
@@ -851,6 +852,11 @@ static __attribute__((noinline)) bool pkey_verify_compute(agc_vm *vm, const agc_
   return status == AGC_SIG_VALID;
 }
 
+static __attribute__((noinline)) agc_derive_status pkey_derive_compute(const agc_pkey *k, const agc_pkey *peer,
+                                                                       unsigned char secret[AGC_PKEY_SECRET_BYTES]) {
+  return agc_pkey_derive(k->key, peer->key, (agc_pkey_kind)k->kind, secret);
+}
+
 /* True when alg is name, ASCII letters in any case. */
 static bool alg_is(const agc_string *alg, const char *name) {
   size_t n = strlen(name);
@@ -863,15 +869,23 @@ static bool alg_is(const agc_string *alg, const char *name) {
   return true;
 }
 
-static bool is_ed25519_alg(const agc_string *alg) { return alg_is(alg, "ed25519"); }
-
-/* The kind generate_key makes for alg: "Ed25519", the P-256 curve by its Ruby name "prime256v1" or NIST "P-256", or
-   "RSA". */
-static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
-  if (is_ed25519_alg(alg)) {
+/* The kind of a raw key of alg: "Ed25519" or "X25519". */
+static bool raw_kind(const agc_string *alg, agc_pkey_kind *kind) {
+  if (alg_is(alg, "ed25519")) {
     *kind = AGC_PKEY_ED25519;
     return true;
   }
+  if (alg_is(alg, "x25519")) {
+    *kind = AGC_PKEY_X25519;
+    return true;
+  }
+  return false;
+}
+
+/* The kind generate_key makes for alg: "Ed25519", "X25519", the P-256 curve by its Ruby name "prime256v1" or NIST
+   "P-256", or "RSA". */
+static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
+  if (raw_kind(alg, kind)) return true;
   if (alg_is(alg, "prime256v1") || alg_is(alg, "p-256")) {
     *kind = AGC_PKEY_EC;
     return true;
@@ -931,7 +945,9 @@ static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t
       return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: bits is for an RSA key only");
     void *key = pkey_generate_compute(kind, 0);
     if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
-    size_t size = kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES : AGC_ED25519_KEY_BYTES;
+    size_t size = kind == AGC_PKEY_EC       ? AGC_EC_P256_POINT_BYTES
+                  : kind == AGC_PKEY_X25519 ? AGC_X25519_KEY_BYTES
+                                            : AGC_ED25519_KEY_BYTES;
     return agc_result_value(true, pkey_value(agc_pkey_new(), key, kind, true, size));
   }
   if (bits < AGC_PKEY_RSA_MIN_BITS || bits > AGC_PKEY_RSA_MAX_BITS)
@@ -948,18 +964,21 @@ static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t
 
 /* Imports raw private or public key bytes for algorithm into an OpenSSL.PKey handle. */
 static agc_value pkey_from_raw_value(agc_vm *vm, agc_value alg_arg, agc_value key_arg, bool is_private, uint32_t span) {
-  const agc_string *alg = agc_as_string(vm, alg_arg);
-  if (!is_ed25519_alg(alg))
+  agc_pkey_kind kind;
+  if (!raw_kind(agc_as_string(vm, alg_arg), &kind))
     return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
   size_t n;
   const uint8_t *bytes = agc_bytes_data(vm, key_arg, &n);
-  if (n != AGC_ED25519_KEY_BYTES)
-    return agc_error(vm, AGC_KIND_CRYPTO_KEY,
-                     is_private ? "Ed25519 private key must be 32 bytes" : "Ed25519 public key must be 32 bytes");
+  static const char *const wrong_size[2][2] = {
+    {"Ed25519 public key must be 32 bytes", "Ed25519 private key must be 32 bytes"},
+    {"X25519 public key must be 32 bytes", "X25519 private key must be 32 bytes"},
+  };
+  if (n != (kind == AGC_PKEY_X25519 ? AGC_X25519_KEY_BYTES : AGC_ED25519_KEY_BYTES))
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, wrong_size[kind == AGC_PKEY_X25519][is_private]);
   agc_pkey *handle = agc_pkey_new();
-  void *key = pkey_raw_ed25519_compute(is_private, bytes, n);
-  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 is not available", span);
-  return agc_result_value(true, pkey_value(handle, key, AGC_PKEY_ED25519, is_private, n));
+  void *key = pkey_from_raw_compute(kind, is_private, bytes, n);
+  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL raw key import is not available", span);
+  return agc_result_value(true, pkey_value(handle, key, kind, is_private, n));
 }
 
 static agc_value builtin_pkey_new_raw_private_key(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -1140,6 +1159,28 @@ static agc_value builtin_pkey_verify_pss(agc_vm *vm, agc_value *args, uint32_t s
   return pkey_verify_value(vm, args, span, true);
 }
 
+/* key.derive(peer): Ruby's OpenSSL::PKey#derive, the shared secret of an X25519 or EC P-256 private key and the
+   public key of a peer of the same type. A low-order X25519 peer is a crypto.key error: it is the peer's input. */
+static agc_value builtin_pkey_derive(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  if ((k->kind != AGC_PKEY_X25519 && k->kind != AGC_PKEY_EC) || !k->has_private)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.derive needs an X25519 or EC private key", span + 1);
+  const agc_pkey *peer = agc_as_pkey(vm, args[1]);
+  if (peer->kind != k->kind)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE",
+             k->kind == AGC_PKEY_X25519 ? "the peer of an X25519 key must be an X25519 key"
+                                        : "the peer of an EC key must be an EC P-256 key",
+             span + 2);
+  unsigned char secret[AGC_PKEY_SECRET_BYTES];
+  agc_derive_status status = pkey_derive_compute(k, peer, secret);
+  if (status == AGC_DERIVE_LOW_ORDER)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the peer key is a low-order point");
+  if (status != AGC_DERIVE_DONE) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key derivation failed", span);
+  agc_value shared = agc_bytes_value(agc_make_bytes(secret, sizeof secret));
+  agc_wipe(secret, sizeof secret);
+  return agc_result_value(true, shared);
+}
+
 const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.Random.hex", 1, builtin_random_hex, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.Random.uuid", 0, builtin_random_uuid, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
@@ -1206,6 +1247,7 @@ const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.PKey.sign_pss", 3, builtin_pkey_sign_pss, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.PKey.verify", 4, builtin_pkey_verify, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.PKey.verify_pss", 4, builtin_pkey_verify_pss, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.derive", 2, builtin_pkey_derive, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
 };
 
 const size_t agc_crypto_builtin_count = sizeof agc_crypto_builtins / sizeof agc_crypto_builtins[0];

@@ -1,7 +1,7 @@
 ---
 title: OpenSSL
 weight: 6
-description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519, ECDSA P-256 and RSA signatures, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
+description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519, ECDSA P-256 and RSA signatures and X25519 and ECDH key agreement, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
 ---
 
 The VM computes these builtins with OpenSSL, the library it already uses for TLS; nothing is written in Agentica. They are the members of the `OpenSSL` family, written `OpenSSL.Member.function`, and the names and forms follow Ruby:
@@ -12,7 +12,7 @@ The VM computes these builtins with OpenSSL, the library it already uses for TLS
 - `OpenSSL.KDF`: the password hashes, as `OpenSSL::KDF`.
 - `OpenSSL.CMAC`: the CMACs of payment formats.
 - `OpenSSL.RSA`: encryption with an RSA public key, as `OpenSSL::PKey::RSA`.
-- `OpenSSL.PKey`: opaque asymmetric key handles, Ed25519, ECDSA P-256 and RSA signatures, as `OpenSSL::PKey`.
+- `OpenSSL.PKey`: opaque asymmetric key handles, Ed25519, ECDSA P-256 and RSA signatures, and X25519 and ECDH key agreement, as `OpenSSL::PKey`.
 - `OpenSSL.Random`: the secure random draws, as Ruby's `SecureRandom`.
 
 `OpenSSL` is the one reserved name of the family: `Digest`, `Cipher` or `HMAC` stay free for a type or an import alias of the program. A member the family lacks, such as `OpenSSL.Ciphr`, is `CHECK-UNKNOWN-NAME`, and its help lists the members.
@@ -350,10 +350,10 @@ true
 false
 ```
 
-- `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label, as `key.sign` does; `"prime256v1"` makes an [EC key](#ecdsa-p-256), `"RSA"` an [RSA key](#rsa-signatures), and other algorithm names give a `crypto.key` error. `bits` is the size of an RSA key; another algorithm takes only its default, and any other `bits` gives a `crypto.key` error.
-- `OpenSSL.PKey.new_raw_private_key` and `OpenSSL.PKey.new_raw_public_key` take `"Ed25519"` and 32-byte raw keys; another algorithm or length gives a `crypto.key` error. `key.raw_private_key` fails on a public-only key or a non-raw key type.
+- `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label, as `key.sign` does; `"prime256v1"` makes an [EC key](#ecdsa-p-256), `"RSA"` an [RSA key](#rsa-signatures), `"X25519"` a [key-agreement key](#key-agreement-x25519-and-ecdh), and other algorithm names give a `crypto.key` error. `bits` is the size of an RSA key; another algorithm takes only its default, and any other `bits` gives a `crypto.key` error.
+- `OpenSSL.PKey.new_raw_private_key` and `OpenSSL.PKey.new_raw_public_key` take `"Ed25519"` or `"X25519"` and 32-byte raw keys; another algorithm or length gives a `crypto.key` error. `key.raw_private_key` fails on a public-only key or a non-raw key type.
 - `OpenSSL.PKey.read` decodes an unencrypted PKCS#8 private PEM (`BEGIN PRIVATE KEY`) or SubjectPublicKeyInfo public PEM (`BEGIN PUBLIC KEY`); encrypted or malformed PEMs give a `crypto.key` error, and a PEM over 65536 bytes gives a `crypto.key` error. `key.private_to_pem` and `key.public_to_pem` export those same PEM forms.
-- `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Ed25519 hashes the data itself, so where Ruby's `OpenSSL::PKey::PKey#sign` and `verify` take a `nil` digest, an Ed25519 key takes only the default `digest` (leave it out), and any other digest stops the program with `RUNTIME-CRYPTO-DIGEST` at that argument. `key.public_key` drops private key material as Ruby's `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"EC"` or `"RSA"`. `key.sign` has the `random` effect label for every key type, Ed25519 included: one builtin signs with every key, and ECDSA draws a nonce.
+- `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Ed25519 hashes the data itself, so where Ruby's `OpenSSL::PKey::PKey#sign` and `verify` take a `nil` digest, an Ed25519 key takes only the default `digest` (leave it out), and any other digest stops the program with `RUNTIME-CRYPTO-DIGEST` at that argument. `key.public_key` drops private key material as Ruby's `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"X25519"`, `"EC"` or `"RSA"`. `key.sign` has the `random` effect label for every key type, Ed25519 included: one builtin signs with every key, and ECDSA draws a nonce.
 - Calling `key.verify` with an X25519 handle, `key.sign` with a public-only or X25519 handle, or `key.sign_pss` and `key.verify_pss` with a handle that is not RSA stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` has no equality (`==`), `to_s` or JSON encoding.
 
@@ -443,6 +443,51 @@ false
 - A digest name is `"SHA256"`, `"SHA384"` or `"SHA512"` in any letter case; another one (`"SHA1"`, `"SHA-256"`) stops the program with `RUNTIME-CRYPTO-DIGEST` at that argument.
 - `OpenSSL.PKey.generate_key("RSA", bits: n)` makes a key of 2048 to 16384 bits with the exponent 65537; other sizes give a `crypto.key` error. The key is made on the compute pool, so the task waits and the other tasks run meanwhile; a larger key takes much longer to make (a 16384-bit key can take minutes), and a cancelled task drops its key. Signing is not: `key.sign` and `key.sign_pss` are one private-key operation on the scheduler, which a large key holds for a while (tens of milliseconds for an 8192-bit key).
 - `OpenSSL.PKey.read` refuses an RSA key under 2048 bits or over 16384 bits with a `crypto.key` error, also a public key that would only verify: a key under 2048 bits is too weak to trust a signature from (RFC 7518 §3.3 requires 2048 bits for `RS256`), and 16384 bits is OpenSSL's limit. A key of the RSA-PSS type (`id-RSASSA-PSS`, restricted to PSS) gives a `crypto.key` error too.
+
+## Key agreement: X25519 and ECDH
+
+```signature
+key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]
+```
+
+`key.derive(peer_key)` gives the shared secret of a private key and the public key of the peer, as Ruby's `OpenSSL::PKey::PKey#derive` does: X25519 (RFC 7748), or ECDH between two EC keys on P-256. Each side derives with its own private key and the other's public key, and both get the same 32 bytes. An X25519 key comes from `OpenSSL.PKey.generate_key("X25519")`, `OpenSSL.PKey.new_raw_private_key("X25519", bytes)` and `new_raw_public_key` (32 bytes each), or PEM through `OpenSSL.PKey.read`; `key.algorithm` is `"X25519"`.
+
+```agentica
+def main() -> Void
+  alice = OpenSSL.PKey.generate_key("X25519").unwrap!
+  bob = OpenSSL.PKey.generate_key("X25519").unwrap!
+  bob_public = OpenSSL.PKey.new_raw_public_key("X25519", bob.raw_public_key.unwrap!).unwrap!
+  _ = IO.inspect(bob_public)
+  secret = alice.derive(bob_public).unwrap!
+  puts(secret.size)
+  puts(secret == bob.derive(alice.public_key).unwrap!)
+  low = OpenSSL.PKey.new_raw_public_key("X25519", Bytes.from_list(List.repeat(0, 32)).unwrap!).unwrap!
+  case alice.derive(low)
+    ok(_) -> puts("agreed")
+    error(e) -> puts(e.kind)
+  end
+end
+```
+
+```output
+<OpenSSL.PKey X25519 public>
+32
+true
+crypto.key
+```
+
+- The secret is raw key material, not a key: pass it through a key derivation function, such as HKDF (RFC 5869) written with `OpenSSL.HMAC.sha256`, before you use it as a cipher key. An ECDH secret is the x-coordinate of the shared point, as Ruby gives it.
+- A peer key of small order gives an all-zero X25519 secret, which `derive` refuses with a `crypto.key` error, as RFC 7748 §6.1 recommends: the peer's key is input from the network, so the error is a `Result`, not a stop.
+- The key must be an X25519 or EC private key and the peer a key of the same type; the peer's private key, if it has one, is not read. Another key stops the program with `RUNTIME-CRYPTO-KEY-TYPE` at that argument. Every EC handle is on P-256 (`OpenSSL.PKey.read` refuses other curves), so two EC keys always agree on the curve.
+- `derive` is one fast operation on the scheduler, as `key.sign` is.
+
+```agentica {expect="RUNTIME-CRYPTO-KEY-TYPE"}
+def main() -> Void
+  x = OpenSSL.PKey.generate_key("X25519").unwrap!
+  ec = OpenSSL.PKey.generate_key("prime256v1").unwrap!
+  puts(x.derive(ec.public_key).ok?)
+end
+```
 
 ## Random
 
