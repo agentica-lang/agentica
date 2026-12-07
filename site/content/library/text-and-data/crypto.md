@@ -353,7 +353,7 @@ false
 - `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label, as `key.sign` does; `"prime256v1"` makes an [EC key](#ecdsa-p-256), and other algorithm names give a `crypto.key` error.
 - `OpenSSL.PKey.new_raw_private_key` and `OpenSSL.PKey.new_raw_public_key` take `"Ed25519"` and 32-byte raw keys; another algorithm or length gives a `crypto.key` error. `key.raw_private_key` fails on a public-only key or a non-raw key type.
 - `OpenSSL.PKey.read` decodes an unencrypted PKCS#8 private PEM (`BEGIN PRIVATE KEY`) or SubjectPublicKeyInfo public PEM (`BEGIN PUBLIC KEY`); encrypted or malformed PEMs give a `crypto.key` error, and a PEM over 65536 bytes gives a `crypto.key` error. `key.private_to_pem` and `key.public_to_pem` export those same PEM forms.
-- `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Unlike Ruby's `OpenSSL::PKey::PKey#sign` and `verify`, there is no `nil` digest parameter because Ed25519 signs raw data directly, `key.public_key` drops private key material as `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"EC"` or `"RSA"`.
+- `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Unlike Ruby's `OpenSSL::PKey::PKey#sign` and `verify`, there is no `nil` digest parameter because Ed25519 signs raw data directly, `key.public_key` drops private key material as `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"EC"` or `"RSA"`. `key.sign` has the `random` effect label for every key type, Ed25519 included: one builtin signs with every key, and ECDSA draws a nonce.
 - Calling `key.verify` with an RSA or X25519 handle, or `key.sign` with a public-only handle or one of those algorithms, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` has no equality (`==`), `to_s` or JSON encoding.
 
@@ -408,9 +408,9 @@ false
 false
 ```
 
-- `key.sign(data)` hashes `data` with SHA-256 and returns the signature in DER, an ASN.1 sequence of `r` and `s` of 70 to 72 bytes (rarely fewer), as Ruby's `key.sign("SHA256", data)` and `openssl dgst -sha256 -sign` do. The key picks the hash, so there is no digest parameter. Each signature draws a fresh random nonce from OpenSSL, so two signatures of the same data differ and both verify.
+- `key.sign(data)` hashes `data` with SHA-256 and returns the signature in DER, an ASN.1 sequence of `r` and `s` of 70 to 72 bytes (rarely fewer), as Ruby's `key.sign("SHA256", data)` and `openssl dgst -sha256 -sign` do. The key picks the hash, so there is no digest parameter. Each signature draws a fresh random nonce from OpenSSL, so two signatures of the same data differ and both verify. The signature `(r, n - s)` of a valid `(r, s)` verifies too (high and low S), so signatures are malleable: never use the bytes of a signature as an identifier.
 - `key.verify(signature, data)` returns `true` for a valid DER signature and `false` for any other bytes, the raw 64-byte `r || s` form of JWS included: convert that form to DER first.
-- `OpenSSL.PKey.generate_key` also takes the NIST name `"P-256"`. An EC PEM on another curve (P-384, secp256k1) or with explicit curve parameters gives a `crypto.key` error, and so does a key that fails OpenSSL's check: a point off the curve, or a private key whose public point does not match.
+- `OpenSSL.PKey.generate_key` also takes the NIST name `"P-256"`. An EC PEM on another curve (P-384, secp256k1) gives a `crypto.key` error, and so does a key that fails OpenSSL's check: a point off the curve, a private scalar of 0, or a private key whose public point does not match. A P-256 key written with explicit curve parameters loads as P-256.
 - An EC key has no raw form: `OpenSSL.PKey.new_raw_private_key`, `new_raw_public_key`, `key.raw_private_key` and `key.raw_public_key` give a `crypto.key` error for it.
 
 ## Random

@@ -2,7 +2,7 @@
 title: OpenSSL
 weight: 6
 description: La familia de integrados OpenSSL. OpenSSL.Digest calcula resúmenes de bytes con MD5, SHA-1, SHA-256 y SHA-512; OpenSSL.HMAC firma bytes con una clave y compara MAC en tiempo constante; OpenSSL.Cipher cifra con AES-256-GCM y Triple DES CBC; OpenSSL.KDF calcula hashes de contraseñas con PBKDF2 y scrypt; OpenSSL.CMAC da los MAC de los formatos de pago; OpenSSL.RSA cifra con una clave pública; OpenSSL.PKey gestiona claves opacas para firmas Ed25519 y ECDSA P-256, y OpenSSL.Random da bytes aleatorios seguros, hexadecimal y UUID.
-source_hash: "befe37b965b8"
+source_hash: "06d9442958bc"
 ---
 
 La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; nada está escrito en Agentica. Son los miembros de la familia `OpenSSL`, que se escriben `OpenSSL.Member.function`, y sus nombres y formas siguen a Ruby:
@@ -354,7 +354,7 @@ false
 - `OpenSSL.PKey.generate_key("Ed25519")` genera un nuevo par de claves con OpenSSL y lleva la etiqueta de efecto `random`, igual que `key.sign`; `"prime256v1"` crea una [clave EC](#ecdsa-p-256), y los demás nombres de algoritmo dan un error `crypto.key`.
 - `OpenSSL.PKey.new_raw_private_key` y `OpenSSL.PKey.new_raw_public_key` reciben `"Ed25519"` y claves crudas de 32 bytes; otro algoritmo o longitud da un error `crypto.key`. `key.raw_private_key` falla en una clave solo pública o en un tipo sin forma cruda.
 - `OpenSSL.PKey.read` lee un PEM privado PKCS#8 sin cifrar (`BEGIN PRIVATE KEY`) o un PEM público SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`); los PEM cifrados o mal formados dan un error `crypto.key`, y un PEM de más de 65536 bytes da un error `crypto.key`. `key.private_to_pem` y `key.public_to_pem` exportan esos mismos formatos PEM.
-- `key.sign(data)` devuelve una firma Ed25519 determinista de 64 bytes; `key.verify(signature, data)` devuelve `true` para una firma válida de 64 bytes y `false` en caso contrario. A diferencia de `OpenSSL::PKey::PKey#sign` y `verify` en Ruby, no hay parámetro digest `nil` porque Ed25519 firma datos crudos directamente, `key.public_key` descarta el material privado como hacen `RSA#public_key` y `EC#public_key`, y `key.algorithm` devuelve `"Ed25519"`, `"EC"` o `"RSA"`.
+- `key.sign(data)` devuelve una firma Ed25519 determinista de 64 bytes; `key.verify(signature, data)` devuelve `true` para una firma válida de 64 bytes y `false` en caso contrario. A diferencia de `OpenSSL::PKey::PKey#sign` y `verify` en Ruby, no hay parámetro digest `nil` porque Ed25519 firma datos crudos directamente, `key.public_key` descarta el material privado como hacen `RSA#public_key` y `EC#public_key`, y `key.algorithm` devuelve `"Ed25519"`, `"EC"` o `"RSA"`. `key.sign` lleva la etiqueta de efecto `random` para todos los tipos de clave, Ed25519 incluido: un solo integrado firma con todas las claves, y ECDSA genera un nonce.
 - Llamar a `key.verify` con un handle RSA o X25519, o a `key.sign` con un handle solo público o de uno de esos algoritmos, detiene el programa con `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` no tiene igualdad (`==`), `to_s` ni codificación JSON.
 
@@ -409,9 +409,9 @@ false
 false
 ```
 
-- `key.sign(data)` calcula el SHA-256 de `data` y devuelve la firma en DER, una secuencia ASN.1 de `r` y `s` de 70 a 72 bytes (rara vez menos), como hacen `key.sign("SHA256", data)` de Ruby y `openssl dgst -sha256 -sign`. La clave elige el hash, así que no hay parámetro de digest. Cada firma usa un nonce aleatorio nuevo de OpenSSL, así que dos firmas de los mismos datos son distintas y las dos se verifican.
+- `key.sign(data)` calcula el SHA-256 de `data` y devuelve la firma en DER, una secuencia ASN.1 de `r` y `s` de 70 a 72 bytes (rara vez menos), como hacen `key.sign("SHA256", data)` de Ruby y `openssl dgst -sha256 -sign`. La clave elige el hash, así que no hay parámetro de digest. Cada firma usa un nonce aleatorio nuevo de OpenSSL, así que dos firmas de los mismos datos son distintas y las dos se verifican. La firma `(r, n - s)` de una firma válida `(r, s)` también se verifica (S alto y bajo), así que las firmas son maleables: nunca uses los bytes de una firma como identificador.
 - `key.verify(signature, data)` devuelve `true` para una firma DER válida y `false` para cualquier otro contenido, incluida la forma cruda `r || s` de 64 bytes de JWS: hay que convertirla antes a DER.
-- `OpenSSL.PKey.generate_key` también acepta el nombre NIST `"P-256"`. Un PEM EC de otra curva (P-384, secp256k1) o con parámetros de curva explícitos da un error `crypto.key`, igual que una clave que no pasa la comprobación de OpenSSL: un punto fuera de la curva, o una clave privada cuyo punto público no corresponde.
+- `OpenSSL.PKey.generate_key` también acepta el nombre NIST `"P-256"`. Un PEM EC de otra curva (P-384, secp256k1) da un error `crypto.key`, igual que una clave que no pasa la comprobación de OpenSSL: un punto fuera de la curva, un escalar privado 0, o una clave privada cuyo punto público no corresponde. Una clave P-256 escrita con parámetros de curva explícitos se lee como P-256.
 - Una clave EC no tiene forma cruda: `OpenSSL.PKey.new_raw_private_key`, `new_raw_public_key`, `key.raw_private_key` y `key.raw_public_key` dan un error `crypto.key` con ella.
 
 ## Números aleatorios {#random}
