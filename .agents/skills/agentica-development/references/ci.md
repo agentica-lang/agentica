@@ -367,8 +367,9 @@ do not say:
   `tests/fixtures/fuzz/`. Then `vm-libfuzz-http-run` fuzzes the HTTP parsers
   for a tenth of the time (`vm/fuzz_http.c`, seeds in
   `tests/fixtures/fuzz/http/`).
-- `sweep.yml` (weekly, and by hand) runs `make sweep-full` and
-  `vm-jit-self-compile` (the front end compiles itself under `--jit on` and
+- `sweep.yml` (weekly, and by hand) runs `make sweep-full`, `make sweep-jit`
+  (the JIT sweep of three tasks with every limit; the fast tier takes a sample)
+  and `vm-jit-self-compile` (the front end compiles itself under `--jit on` and
   `always`, through the test-only `AGENTICA_VM_TEST_FRONT_END_JIT`), and its
   `jit-stress` job runs the JIT goldens on the GC stress and ASan binaries.
 - `jit-soak.yml` is the only daily schedule (`make test-jit-off`:

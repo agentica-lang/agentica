@@ -2,7 +2,7 @@
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
 .PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native test-multicore test-multicore-modules vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
-  vm-diff-build vm-diff-test sweep-full test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
+  vm-diff-build vm-diff-test sweep-full sweep-jit test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
 VM_DIFF_TESTS = $(sort $(wildcard tests/test_vm_diff_*.py))
@@ -262,6 +262,11 @@ vm-diff-test:
 # `on`, the default, runs in every other suite
 sweep-full: vm-diff-build
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=off AGENTICA_SWEEP=full $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
+
+# The max-steps sweep of three tasks in compiled loops (tests/test_vm_jit.py) with every limit: the fast tier takes a
+# sample of them (AGENTICA_JIT_SWEEP=full)
+sweep-jit: vm-diff-build
+	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT_SWEEP=full $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_jit.py"
 
 # The test modules that run against the built binary (make test-py runs them; the ASan job runs them on the sanitizer
 # binary). They need dist/agentica, which make builds first; without it a module skips locally and fails in CI.

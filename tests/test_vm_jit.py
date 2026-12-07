@@ -849,12 +849,21 @@ end
     assert transitions == [], transitions
 
 
+# Every limit of the first turns and around the end of a turn, then one in 1201 steps up to the end of the run; the fast
+# tier takes 52 of the 211 (the first, a few more of the first turns, the ends of the turn and one in 4803
+# steps), and sweep.yml (AGENTICA_JIT_SWEEP=full) every one.
+def sweep_limits_of_three_tasks():
+    if os.environ.get("AGENTICA_JIT_SWEEP") == "full":
+        return sorted({*range(1, 25), *range(1990, 2010), *range(25, 200000, 1201)})
+    return sorted({1, 2, 3, 5, 8, 13, 24, 1999, 2000, 2001, *range(25, 200000, 4803)})
+
+
 def test_the_max_steps_sweep_of_three_tasks_in_compiled_loops_matches_the_interpreter(tmp_path):
     bytecode = compile_text(TASKS, "tasks", tmp_path)
     assert compiled(bytecode, tmp_path) == (["main", "same_text", "spin", "worker"] if jit_host() else [])
     full = assert_same(bytecode)
     assert full[0] == 0 and full[1].count("\n") == 3 * 6 + 4, full
-    limits = sorted({*range(1, 25), *range(1990, 2010), *range(25, 200000, 1201)})
+    limits = sweep_limits_of_three_tasks()
     checked = 0
     for limit in limits:
         code, _, stderr = assert_same(bytecode, "--json", "--max-steps", str(limit))
@@ -862,7 +871,7 @@ def test_the_max_steps_sweep_of_three_tasks_in_compiled_loops_matches_the_interp
         if code == 0:
             break
         assert code == 1 and '"RUNTIME-STEP-LIMIT"' in stderr, (limit, stderr)
-    assert checked >= 100 and code == 0, (checked, limit)
+    assert checked >= (100 if len(limits) > 100 else 20) and code == 0, (checked, limit)
 
 
 @pytest.mark.parametrize("case", sorted(FAILURES))
