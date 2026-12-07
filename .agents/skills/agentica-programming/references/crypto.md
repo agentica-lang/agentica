@@ -95,9 +95,14 @@ key.verify(signature: Bytes, data: Bytes) -> Bool
   unsupported algorithm names, malformed or encrypted PEMs, PEMs over 65536
   bytes, or private export on a public key give
   `error(..., kind: "crypto.key")`.
-- Verifying with a handle of the wrong algorithm, or signing with a public-only
-  or wrong-algorithm handle, halts with `RUNTIME-CRYPTO-KEY-TYPE`.
-  `OpenSSL.PKey.generate_key` has the `random` effect label.
+- `OpenSSL.PKey.generate_key("prime256v1")` makes an EC P-256 key
+  (`algorithm` is `"EC"`): `key.sign(data)` is ECDSA with SHA-256 in DER
+  (70-72 bytes, a fresh nonce each time), and `key.verify` takes DER only
+  (raw JWS `r || s` is `false`). An EC PEM on another curve or failing
+  OpenSSL's key check is `crypto.key`; EC keys have no raw form.
+- Verifying with an RSA or X25519 handle, or signing with a public-only one
+  or one of those, halts with `RUNTIME-CRYPTO-KEY-TYPE`.
+  `OpenSSL.PKey.generate_key` and `key.sign` have the `random` effect label.
 
 ```text
 Base64.strict_encode64(data: Bytes) -> String     # padded, one line

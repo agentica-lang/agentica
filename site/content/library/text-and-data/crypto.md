@@ -1,7 +1,7 @@
 ---
 title: OpenSSL
 weight: 6
-description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519 signatures, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
+description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519 and ECDSA P-256 signatures, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
 ---
 
 The VM computes these builtins with OpenSSL, the library it already uses for TLS; nothing is written in Agentica. They are the members of the `OpenSSL` family, written `OpenSSL.Member.function`, and the names and forms follow Ruby:
@@ -12,7 +12,7 @@ The VM computes these builtins with OpenSSL, the library it already uses for TLS
 - `OpenSSL.KDF`: the password hashes, as `OpenSSL::KDF`.
 - `OpenSSL.CMAC`: the CMACs of payment formats.
 - `OpenSSL.RSA`: encryption with an RSA public key, as `OpenSSL::PKey::RSA`.
-- `OpenSSL.PKey`: opaque asymmetric key handles and Ed25519 signatures, as `OpenSSL::PKey`.
+- `OpenSSL.PKey`: opaque asymmetric key handles, Ed25519 and ECDSA P-256 signatures, as `OpenSSL::PKey`.
 - `OpenSSL.Random`: the secure random draws, as Ruby's `SecureRandom`.
 
 `OpenSSL` is the one reserved name of the family: `Digest`, `Cipher` or `HMAC` stay free for a type or an import alias of the program. A member the family lacks, such as `OpenSSL.Ciphr`, is `CHECK-UNKNOWN-NAME`, and its help lists the members.
@@ -350,27 +350,68 @@ true
 false
 ```
 
-- `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label; unsupported algorithm names give a `crypto.key` error.
+- `OpenSSL.PKey.generate_key("Ed25519")` draws a fresh keypair from OpenSSL and has the `random` effect label, as `key.sign` does; `"prime256v1"` makes an [EC key](#ecdsa-p-256), and other algorithm names give a `crypto.key` error.
 - `OpenSSL.PKey.new_raw_private_key` and `OpenSSL.PKey.new_raw_public_key` take `"Ed25519"` and 32-byte raw keys; another algorithm or length gives a `crypto.key` error. `key.raw_private_key` fails on a public-only key or a non-raw key type.
 - `OpenSSL.PKey.read` decodes an unencrypted PKCS#8 private PEM (`BEGIN PRIVATE KEY`) or SubjectPublicKeyInfo public PEM (`BEGIN PUBLIC KEY`); encrypted or malformed PEMs give a `crypto.key` error, and a PEM over 65536 bytes gives a `crypto.key` error. `key.private_to_pem` and `key.public_to_pem` export those same PEM forms.
 - `key.sign(data)` returns a deterministic 64-byte Ed25519 signature; `key.verify(signature, data)` returns `true` for a valid 64-byte signature and `false` otherwise. Unlike Ruby's `OpenSSL::PKey::PKey#sign` and `verify`, there is no `nil` digest parameter because Ed25519 signs raw data directly, `key.public_key` drops private key material as `RSA#public_key` and `EC#public_key` do, and `key.algorithm` returns `"Ed25519"`, `"EC"` or `"RSA"`.
-- Calling `key.verify` with a handle of another key algorithm, or `key.sign` with a public-only handle or another key algorithm, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
+- Calling `key.verify` with an RSA or X25519 handle, or `key.sign` with a public-only handle or one of those algorithms, stops the program with `RUNTIME-CRYPTO-KEY-TYPE`.
 - `OpenSSL.PKey` has no equality (`==`), `to_s` or JSON encoding.
 
 ```agentica {expect="RUNTIME-CRYPTO-KEY-TYPE"}
-EC_PUBLIC = (
+RSA_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\n" +
-  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8jYY7B3cBYRjm9JF+IwdZzSlAkB2\n" +
-  "n+Wp2aTddxxDUnM7mgQ6btekhuBpxfVQ+5IW/C6Kf7Jx95klnHC4+kGPIg==\n" +
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs1ZCN9Wxre/bu7dwEeju\n" +
+  "bBLygVJkUck+jMQuh8glJPrdzdDsmANl87e/f2/AC2+hmGVaXDCQhORyMBqRT0NW\n" +
+  "NhdqwGviyW+lp3h6494ioX3HPTXyoauDWT4Ur2CKaetLO0iH/54vGQGyKGsKxCdD\n" +
+  "kGV6hiftn3LKzq3rQ2k4lPEbam2V4SppaSG/d7iR/l4qVzKbPbIa3QqK75JI+PbI\n" +
+  "rj5O9zKgeWS1VCVLMjp5GmUH3blNqbMo4bqm8uEBwD0R4/XgksAyV/xwDn/YUGm5\n" +
+  "Ge3bi1fuS5ec3N0d6Nym9ueD1PV/s8luy+YYpBxw6d1o5fN/rA+crcKQf4xyquRS\n" +
+  "kQIDAQAB\n" +
   "-----END PUBLIC KEY-----\n"
 )
 
 def main() -> Void
-  ec_key = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
+  rsa_key = OpenSSL.PKey.read(RSA_PUBLIC).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
-  puts(ec_key.verify(sig, "hello".bytes))
+  puts(rsa_key.verify(sig, "hello".bytes))
 end
 ```
+
+## ECDSA P-256
+
+```signature
+OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+key.sign(data: Bytes) -> Bytes
+key.verify(signature: Bytes, data: Bytes) -> Bool
+```
+
+An EC key on the P-256 curve (`prime256v1`, as Ruby's `OpenSSL::PKey::EC.generate("prime256v1")` names it) signs with ECDSA and SHA-256, the `ES256` of JSON Web Signatures. It is an `OpenSSL.PKey` like an Ed25519 key: `key.algorithm` is `"EC"`, and `OpenSSL.PKey.read`, `key.public_key`, `key.private_to_pem` and `key.public_to_pem` read and write it as PKCS#8 and SubjectPublicKeyInfo PEM.
+
+```agentica
+def main() -> Void
+  priv = OpenSSL.PKey.generate_key("prime256v1").unwrap!
+  pub = OpenSSL.PKey.read(priv.public_to_pem.unwrap!).unwrap!
+  _ = IO.inspect(pub)
+  sig = priv.sign("hello".bytes)
+  puts(sig[0] == 0x30)
+  puts(pub.verify(sig, "hello".bytes))
+  puts(pub.verify(sig, "world".bytes))
+  puts(priv.sign("hello".bytes) == sig)
+end
+```
+
+```output
+<OpenSSL.PKey EC public>
+true
+true
+false
+false
+```
+
+- `key.sign(data)` hashes `data` with SHA-256 and returns the signature in DER, an ASN.1 sequence of `r` and `s` of 70 to 72 bytes (rarely fewer), as Ruby's `key.sign("SHA256", data)` and `openssl dgst -sha256 -sign` do. The key picks the hash, so there is no digest parameter. Each signature draws a fresh random nonce from OpenSSL, so two signatures of the same data differ and both verify.
+- `key.verify(signature, data)` returns `true` for a valid DER signature and `false` for any other bytes, the raw 64-byte `r || s` form of JWS included: convert that form to DER first.
+- `OpenSSL.PKey.generate_key` also takes the NIST name `"P-256"`. An EC PEM on another curve (P-384, secp256k1) or with explicit curve parameters gives a `crypto.key` error, and so does a key that fails OpenSSL's check: a point off the curve, or a private key whose public point does not match.
+- An EC key has no raw form: `OpenSSL.PKey.new_raw_private_key`, `new_raw_public_key`, `key.raw_private_key` and `key.raw_public_key` give a `crypto.key` error for it.
 
 ## Random
 
