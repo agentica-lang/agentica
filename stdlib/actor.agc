@@ -5,7 +5,8 @@
 ## and gives a `Ref`; its `address` is the `Address[M]` of the inbox, which is data, so a table of names can hold it.
 ## `cast` sends a message, `call` sends one that carries a reply channel and waits for the answer, and `stop` ends the
 ## actor after the messages already in its inbox. `send` and `await` are the two halves of `call`, so a caller can send
-## to several actors first and then wait for each answer. A `Timeout` wakes the actor when no message came in time.
+## to several actors first and then wait for each answer, and `give_up` ends a request that the caller stops waiting
+## for. A `Timeout` wakes the actor when no message came in time, or, in deadline mode, when its deadline came.
 
 ## The contract of an actor with state `S` and messages `M`.
 struct Behaviour[S, M]
@@ -21,9 +22,23 @@ end
 ## A receive timeout. After `init` and after each message, `after_ms` gives how long the actor waits for the next
 ## one in that state (0 or less: only a message already waiting; none: no limit). When none comes in that time,
 ## `handle` runs with the state, in place of a message. The actor's own loop waits: there is no timer task.
+## With `kind: TimeoutKind.Deadline`, `after_ms` is a period instead: see `TimeoutKind`.
 struct Timeout[S]
   after_ms: Fn[S, Optional[Int]]
   handle: Fn[S, Step[S]]
+  kind: TimeoutKind = TimeoutKind.Idle
+end
+
+## What `after_ms` measures.
+enum TimeoutKind
+  ## From the last message: each message starts the wait again, so a steady flow of messages keeps `handle` from
+  ## running.
+  Idle
+  ## From when the deadline was set, and messages do not move it. It is set after `init`, and after each run of
+  ## `handle`, at `after_ms` from then (at least 1 ms). Once due, `handle` runs before the next message, even when
+  ## messages wait, and once: the next deadline comes from `after_ms` after that. A message that makes `after_ms` give
+  ## none clears it.
+  Deadline
 end
 
 ## What `start` takes besides the behaviour.
@@ -100,18 +115,30 @@ def send[M, R](address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5
   ok(Request(answer: answer))
 end
 
+## Stops waiting for a request and gives what its actor answered until now: the reply channel is closed first, so the
+## actor's `reply` gives false afterwards, and an answer that is already there is returned, never lost. Without one it
+## gives `actor: timeout`, as does a request that was awaited or given up before. For a caller that waits with its own
+## loop, for example one that also watches a liveness signal.
+def give_up[R](request: Request[R]) -> Result[R]
+  request.answer.close
+  case request.answer.recv(0)
+    ok(value) -> ok(value)
+    error(_) -> error("actor: timeout", kind: "channel.timeout")
+  end
+end
+
 ## Waits at most `timeout_ms` for the answer of a request. A request whose actor ends or crashes before it answers
 ## ends with `actor: timeout`. An await that gives up closes the reply channel, so a later `reply` gives false; an
 ## answer that came just before is returned. A request has one answer: a second await gives `actor: timeout` at once.
 def await[R](request: Request[R], timeout_ms: Int) -> Result[R]
-  return given_up(request.answer) if timeout_ms <= 0
+  return give_up(request) if timeout_ms <= 0
 
   case request.answer.recv(timeout_ms)
     ok(value) ->
       # Closed also when the handler sent without `reply`, so a second await gives up at once.
       request.answer.close
       ok(value)
-    error(_) -> given_up(request.answer)
+    error(_) -> give_up(request)
   end
 end
 
@@ -147,16 +174,6 @@ struct Setup[S, M]
   inbox: Channel[M]
 end
 
-# Closed first, so the actor's `reply` either fails (it sees that nobody took the value) or came before: then the value
-# is in the channel and is taken here. Either way no answer is lost.
-def given_up[R](answer: Channel[R]) -> Result[R]
-  answer.close
-  case answer.recv(0)
-    ok(value) -> ok(value)
-    error(_) -> error("actor: timeout", kind: "channel.timeout")
-  end
-end
-
 # A closed inbox and a collected one both mean that the actor has ended: `channel.gone`.
 def gone_or_timeout(e: Error) -> Result[Void]
   return error(e.with(message: "actor: timeout")) if e.is_a?("channel.timeout")
@@ -169,19 +186,28 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
   inbox = setup.inbox
   ActorInbox.set(inbox)
   state = behaviour.init.call()
+  deadline: Optional[Int] = none
   while true
-    wait = waiting(behaviour.timeout, state)
+    deadline = armed(behaviour.timeout, state, deadline)
+    wait = waiting(behaviour.timeout, state, deadline)
     step = Step.Continue(state)
-    case inbox.recv(wait.unwrap_or(IDLE_MS))
-      ok(message) -> step = behaviour.handle.call(state, message)
-      error(_) ->
-        break if inbox.closed? and inbox.empty?
+    if due?(deadline, wait)
+      break if inbox.closed? and inbox.empty?
 
-        # A wait without a timeout only ends to wait again.
-        case behaviour.timeout
-          some(timeout) if wait.some? -> step = timeout.handle.call(state)
-          _ -> nil
-        end
+      step = ring(behaviour.timeout, state)
+      deadline = none
+    else
+      case inbox.recv(wait.unwrap_or(IDLE_MS))
+        ok(message) -> step = behaviour.handle.call(state, message)
+        error(_) ->
+          break if inbox.closed? and inbox.empty?
+
+          # A wait without a timeout only ends to wait again.
+          if wait.some?
+            step = ring(behaviour.timeout, state)
+            deadline = none
+          end
+      end
     end
 
     case step
@@ -201,15 +227,59 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
   ok()
 end
 
-# How long the actor waits for a message in `state`: none without a timeout. A wait of 0 or less takes only a message
-# that is already waiting (`recv(0)`), as Erlang's `after 0`: a deadline kept in the state may have passed.
-def waiting[S](timeout: Optional[Timeout[S]], state: S) -> Optional[Int]
+# The step of the timeout's `handle`: the loop only calls it for an actor that has a timeout.
+def ring[S](timeout: Optional[Timeout[S]], state: S) -> Step[S]
+  case timeout
+    some(t) -> t.handle.call(state)
+    none -> Step.Continue(state)
+  end
+end
+
+# The pending deadline of a `Deadline` timeout: kept while `after_ms` gives some, cleared when it gives none, and set
+# when there is none yet. The period counts at least 1 ms, so that the messages get their turn after a timeout.
+def armed[S](timeout: Optional[Timeout[S]], state: S, deadline: Optional[Int]) -> Optional[Int]
   case timeout
     some(t) ->
-      case t.after_ms.call(state)
-        some(ms) -> some([ms, 0].max.unwrap!)
-        none -> none
+      case t.kind
+        TimeoutKind.Idle -> none
+        TimeoutKind.Deadline ->
+          case t.after_ms.call(state)
+            some(ms) ->
+              return deadline if deadline.some?
+
+              some(Time.monotonic_ms + [ms, 1].max.unwrap!)
+            none -> none
+          end
       end
+    none -> none
+  end
+end
+
+# A deadline that has passed runs its timeout before the next message; an idle wait of 0 only takes a message that
+# is already waiting.
+def due?(deadline: Optional[Int], wait: Optional[Int]) -> Bool
+  case wait
+    some(ms) -> deadline.some? and ms == 0
+    none -> false
+  end
+end
+
+# How long the actor waits for a message in `state`: none without a timeout. A wait of 0 or less takes only a message
+# that is already waiting (`recv(0)`), as Erlang's `after 0`: a deadline kept in the state may have passed.
+def waiting[S](timeout: Optional[Timeout[S]], state: S, deadline: Optional[Int]) -> Optional[Int]
+  case timeout
+    some(t) ->
+      case t.kind
+        TimeoutKind.Idle -> idle_wait(t, state)
+        TimeoutKind.Deadline -> deadline.map(->(at) { [at - Time.monotonic_ms, 0].max.unwrap! })
+      end
+    none -> none
+  end
+end
+
+def idle_wait[S](timeout: Timeout[S], state: S) -> Optional[Int]
+  case timeout.after_ms.call(state)
+    some(ms) -> some([ms, 0].max.unwrap!)
     none -> none
   end
 end
