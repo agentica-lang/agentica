@@ -23,10 +23,11 @@ from tests.agentica_test import (FIFO_FILE_REASON, RUN_TIMEOUT, TESTS, UNDER_WIN
                                  compile_agc, host_only, kill_process, process_alive, scaled, vm_binary, vm_command,
                                  vm_environment, wait_until)
 from tests.vm_diff_support import (
-    EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, SHARD_COUNT, Fixture, check_limited,
-    check_runaway, check_step_allowance, check_sweep, check_text_format, decode, exit_status, execute, fixture_programs,
-    last_limit, outcome, read_expected, read_expected_steps, relocate_windows, run_fixture_vm, run_vm, run_vm_process,
-    runaway_programs, step_allowance, step_limited, style_options, shard_assignment)
+    EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, RUNAWAY_DIR, SHARD_COUNT, STACK_FIXTURES,
+    STACK_RUNAWAYS, Fixture, check_limited, check_runaway, check_step_allowance, check_sweep, check_text_format, decode,
+    exit_status, execute, fixture_programs, last_limit, outcome, read_expected, read_expected_steps, relocate_windows,
+    run_fixture_vm, run_vm, run_vm_process, runaway_programs, step_allowance, step_limited, style_options,
+    shard_assignment)
 
 
 def posix_only(why):
@@ -98,6 +99,14 @@ def fixture_bytecode(work, name):
 def vm(work, *argv, timeout=RUN_TIMEOUT):
     """`agentica run` with the given words (options, "--", file, arguments) and nothing else."""
     return execute([*vm_command(), *argv], cwd=work, env=vm_environment(), timeout=timeout)
+
+
+def test_the_stack_trace_tables_name_exactly_the_fixtures_with_sidecars():
+    def sidecars(folder):
+        return {path.name[:-len(".stack.json")] for path in folder.glob("*.stack.json")}
+
+    assert STACK_FIXTURES == sidecars(FIXTURE_DIR)
+    assert STACK_RUNAWAYS == sidecars(RUNAWAY_DIR)
 
 
 def test_shard_tables_name_real_fixtures_and_shards():
