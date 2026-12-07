@@ -270,7 +270,7 @@ sweep-jit: vm-diff-build
 
 # The test modules that run against the built binary (make test-py runs them; the ASan job runs them on the sanitizer
 # binary). They need dist/agentica, which make builds first; without it a module skips locally and fails in CI.
-VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_stack.py tests/test_vm_heap_limit.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_jit.py
+VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_jit.py
 SANITIZE_JOBS ?= 4
 
 # The same modules with the shared-state locks on at one scheduler (AGENTICA_VM_TEST_SHARED=1, test-only; the module
@@ -280,22 +280,22 @@ SANITIZE_JOBS ?= 4
 test-shared: dist/agentica$(EXE)
 	AGENTICA_SWEEP=ends AGENTICA_VM_TEST_SHARED=1 AGENTICA_VM_TEST_MODULE_SCHEDULERS=1 $(MAKE) --no-print-directory test-py TESTS="$(VM_PY_TESTS)" JOBS=$(JOBS)
 
-# The goldens with their --max-steps sweeps, the stack traces and the programs on four schedulers, with each function
-# the JIT can compile compiled at its first entry (AGENTICA_JIT=always,
+# The goldens with their --max-steps sweeps (stack traces included) and the programs on four schedulers, with each
+# function the JIT can compile compiled at its first entry (AGENTICA_JIT=always,
 # docs/vm/05-values-execution-builtins.md §6.4): no output may depend on the tier. Then half of the golden shards with
 # AGENTICA_JIT=off, the interpreter alone (make test runs them with `on`, the default): the odd or the even shards by
 # the last hex digit of GITHUB_SHA (else HEAD), so successive commits cover all of them; VM_JIT_OFF_TESTS names others.
 VM_JIT_OFF_TESTS ?=
 vm-jit-test: dist/agentica$(EXE)
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=always $(MAKE) --no-print-directory test-py \
-	  TESTS="$(VM_DIFF_TESTS) tests/test_vm_stack.py tests/test_vm_multicore.py"
+	  TESTS="$(VM_DIFF_TESTS) tests/test_vm_multicore.py"
 	@tests="$(VM_JIT_OFF_TESTS)"; if [ -z "$$tests" ]; then \
 	  sha=$${GITHUB_SHA:-$$(git rev-parse HEAD 2>/dev/null || echo 0)}; parity=$$(( 0x$$(printf '%s' "$$sha" | tail -c 1) % 2 )); \
 	  tests=$$(printf '%s\n' $(VM_DIFF_TESTS) | awk -v p=$$parity 'NR % 2 == p'); fi; \
 	  echo "vm-jit-test: AGENTICA_JIT=off over" $$tests; \
 	  AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=off $(MAKE) --no-print-directory test-py TESTS="$$tests"
 
-# The goldens and the stack traces with AGENTICA_JIT=always on the sanitizer binary that an earlier step built
+# The goldens (stack traces included) with AGENTICA_JIT=always on the sanitizer binary that an earlier step built
 # (SANITIZE=1, as vm-sanitize-test), with the sampled sweep: it checks the C helpers that compiled code calls and the
 # exits it takes under ASan and UBSan; the emitted machine code itself is not instrumented, so a fault there shows only
 # as a crash. SANITIZE_JIT=off runs the same tests on the interpreter alone (vm-sanitize-test runs the default, `on`).
@@ -303,7 +303,7 @@ vm-jit-test: dist/agentica$(EXE)
 SANITIZE_JIT ?= always
 vm-sanitize-jit-test: vm-sanitize-build
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=$(SANITIZE_JIT) AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} $(MAKE) --no-print-directory test-py \
-	  TESTS="$(VM_DIFF_TESTS) tests/test_vm_stack.py" JOBS=$(SANITIZE_JOBS)
+	  TESTS="$(VM_DIFF_TESTS)" JOBS=$(SANITIZE_JOBS)
 
 
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once

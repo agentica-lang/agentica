@@ -140,6 +140,47 @@ def shard_assignment(programs):
     return assignment
 
 
+# Stack traces ---------------------------------------------------------------------------------------------------------
+
+# The programs whose stderr is pinned whole, stack trace included: `<name>.stack.<format>` next to the program holds
+# the stderr of a run in that format (json, plain or ai), with tests/fixtures/ written as @fixtures/. The golden run of
+# each fixture checks them (check_fixture), and the runaway ones are stopped at RUNAWAY_LIMIT (check_runaway). `make
+# goldens` rewrites them: read the diff by hand.
+STACK_STYLES = ("json", "plain", "ai")
+STACK_FIXTURES = {
+    "stack-trace-nested", "stack-trace-main", "stack-trace-import", "constants-error", "stack-trace-block",
+    "stack-trace-tail", "stack-trace-recursion", "stack-trace-mutual", "stack-trace-task", "stack-trace-big",
+    "stack-trace-prelude", "prelude-error-slice", "prelude-error-tail", "prelude-error-nested", "prelude-error-sum",
+    "prelude-error-callback"}
+STACK_RUNAWAYS = {"stack-trace-step-limit", "stack-trace-task-step-limit", "stack-trace-prelude-step-limit"}
+
+
+def stack_sidecar(program, style):
+    return program.with_name("%s.stack.%s" % (program.stem, style))
+
+
+def stack_stderr(program, bytecode, limit, style, work):
+    """The stderr of one run of a stack-trace program; the exit code must be 1."""
+    status, _stdout, stderr = run_vm_process(
+        Fixture(), limit_options(limit) + style_options(style) + ["--source-root", str(program.parent)], bytecode, [],
+        cwd=work)
+    if status != 1:
+        raise AssertionError("%s: exit %r, stderr: %s" % (program.stem, status, stderr))
+    return relocate(stderr, FIXTURES, "@fixtures")
+
+
+def check_stack_sidecars(program, stderrs):
+    """The stderr of the runs in STACK_STYLES (in that order) against the sidecars."""
+    for style, text in zip(STACK_STYLES, stderrs):
+        assert text == stack_sidecar(program, style).read_text(encoding="utf-8"), "%s %s" % (program.name, style)
+
+
+def write_stack_sidecars(program, bytecode, limit, work):
+    for style in STACK_STYLES:
+        text = stack_stderr(program, bytecode, limit, style, work)
+        stack_sidecar(program, style).write_text(text, encoding="utf-8", newline="\n")
+
+
 # Sidecars -------------------------------------------------------------------------------------------------------------
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -587,6 +628,8 @@ def check_fixture(program, work):
     check_sweep(swept, limits, full, name, sweep_note())
     if allowance:
         check_step_allowance(step_limited(results[-1]), expected_steps, name)
+    if program.stem in STACK_FIXTURES:
+        check_stack_sidecars(program, [result[2] for result in results[:3]])
 
 
 def check_runaway(program, work):
@@ -605,6 +648,9 @@ def check_runaway(program, work):
         assert expected[2].startswith(outcome(on_vm)[2]), message
         if limit == RUNAWAY_LIMIT:
             assert outcome(on_vm) == expected, message
+    if program.stem in STACK_RUNAWAYS:
+        check_stack_sidecars(program, [stack_stderr(program, bytecode, RUNAWAY_LIMIT, style, work)
+                                       for style in STACK_STYLES])
 
 
 def _make_shard_test(program):
@@ -845,13 +891,17 @@ def write_goldens():
             if total is None:
                 total = total_steps(lambda limit: step_limited(run_fixture_vm(fixture, bytecode, limit, work)))
             _save(program, run_fixture_vm(fixture, bytecode, None, work), total)
+            if program.stem in STACK_FIXTURES:
+                write_stack_sidecars(program, bytecode, None, work)
         for program in selected(runaway_programs()):
             bytecode = compile_agc(program, work / (program.stem + ".agcb"))
             _save(program, run_vm(Fixture(), bytecode, RUNAWAY_LIMIT, cwd=work))
+            if program.stem in STACK_RUNAWAYS:
+                write_stack_sidecars(program, bytecode, RUNAWAY_LIMIT, work)
 
 
 def check_selected():
-    """The CI golden check of the fixtures named in AGENTICA_FIXTURES, and of their stack-trace sidecars."""
+    """The CI golden check of the fixtures named in AGENTICA_FIXTURES (their stack-trace sidecars too)."""
     check_fixture_filter()
     if FIXTURE_FILTER is None:
         sys.stderr.write("vm-diff: check needs AGENTICA_FIXTURES (make vm-golden-check FIXTURES=\"name ...\")\n")
@@ -863,8 +913,6 @@ def check_selected():
     for program in selected(runaway_programs()):
         methods["test_" + program.stem.replace("-", "_")] = _runaway_method(program)
     suite = unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(type("Selected", (VmCase,), methods)))
-    from tests.test_vm_stack import StackTraces
-    suite.addTests(unittest.TestLoader().loadTestsFromTestCase(StackTraces))
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     ran = result.testsRun - len(result.skipped)
     if ran == 0:

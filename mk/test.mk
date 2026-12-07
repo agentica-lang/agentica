@@ -260,7 +260,6 @@ test-distribution: $(PRODUCT)
 # `poetry run python tools/refreeze.py` with no flag to rewrite the frozen manifests of the slow tier too, slow).
 goldens: $(PRODUCT)
 	AGENTICA_FIXTURES="$(FIXTURES)" $(POETRY) run python -m tests.vm_diff_support
-	AGENTICA_FIXTURES="$(FIXTURES)" $(POETRY) run python -m tests.test_vm_stack
 	test -n "$(FIXTURES)" || $(POETRY) run python -m tests.test_cli_forms freeze
 	test -n "$(FIXTURES)" || $(PYTHON) benchmarks/run.py --update-goldens
 	test -n "$(FIXTURES)" || $(POETRY) run python tools/refreeze.py --fast-only

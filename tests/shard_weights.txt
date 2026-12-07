@@ -134,7 +134,6 @@ tests/test_vm_native.py 32 1 55 0
 tests/test_vm_native_module.py 1 0 2 0
 tests/test_vm_os.py 1 0 2 0
 tests/test_vm_shared.py 1 0 0 0
-tests/test_vm_stack.py 1 0 2 0
 tests/test_vm_stdout.py 36 0 40 0
 tests/test_vm_stop.py 5 0 6 0
 tests/test_vm_style.py 1 0 0 0

@@ -59,8 +59,8 @@ make compile-commands                # compile_commands.json (gitignored) with t
   rewrites the expected files from the VM; commit them, and the PR diff shows
   the change for review.
 - One fixture: `make vm-golden-check FIXTURES="list-sort-runs std-binary"` runs
-  the shard code (`check_fixture`; `check_runaway` for `step-limited/` names)
-  and the stack-trace cases of `tests/test_vm_stack.py` for only those fixtures;
+  the shard code (`check_fixture`; `check_runaway` for `step-limited/` names,
+  stack-trace sidecars included) for only those fixtures;
   `make goldens FIXTURES=...` rewrites only their `.expected` and `.stack.*`
   files. The list is space or comma separated, names without `.agc`, passed as
   `AGENTICA_FIXTURES`; a name that matches no fixture exits 2, and
@@ -96,8 +96,9 @@ make compile-commands                # compile_commands.json (gitignored) with t
     sweep cannot see an ignored limit: add a runaway program there for each new
     loop or call construct (it prints nothing after the loop).
   - `<name>.stack.plain`, `.stack.ai`, `.stack.json`: expected stderr of the
-    stack-trace fixtures in the three formats, kept by
-    `tests/test_vm_stack.py` (`python3 -m tests.test_vm_stack` rewrites them).
+    stack-trace fixtures in the three formats, checked by the shard of the
+    fixture (`STACK_FIXTURES` and `STACK_RUNAWAYS` in
+    `tests/vm_diff_support.py`; `make goldens` rewrites them).
 - The `tests/test_vm_diff_*.py` shards need a built VM (`make test` builds it;
   `make vm-diff-test` does not): a local run skips them when it is missing, and
   CI fails (`AGENTICA_REQUIRE_VM=1`). `AGENTICA_FIXTURES` filters only `make
