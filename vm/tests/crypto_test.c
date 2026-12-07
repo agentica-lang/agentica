@@ -1,7 +1,8 @@
 /*
- * OpenSSL.PKey opaque handles, Ed25519, ECDSA P-256 and RSA signature builtins: raw and PEM
- * import/export, public key extraction, signing, verification, wrong-type and wrong-digest
- * diagnostics, RSA key sizes, secret-free inspect forms, and GC finalization.
+ * OpenSSL.PKey opaque handles, Ed25519, ECDSA P-256 and RSA signature builtins, X25519 and
+ * ECDH key agreement: raw and PEM import/export, public key extraction, signing, verification,
+ * wrong-type and wrong-digest diagnostics, RSA key sizes, secret-free inspect forms, and GC
+ * finalization.
  */
 #include "../core.h"
 #include "../digest.h"
@@ -54,6 +55,20 @@ static const uint8_t rfc8032_tv1_sig[64] = {
   0x84, 0x87, 0x7f, 0x1e, 0xb8, 0xe5, 0xd9, 0x74, 0xd8, 0x73, 0xe0, 0x65, 0x22, 0x49, 0x01, 0x55,
   0x5f, 0xb8, 0x82, 0x15, 0x90, 0xa3, 0x3b, 0xac, 0xc6, 0x1e, 0x39, 0x70, 0x1c, 0xf9, 0xb4, 0x6b,
   0xd2, 0x5b, 0xf5, 0xf0, 0x59, 0x5b, 0xbe, 0x24, 0x65, 0x51, 0x41, 0x43, 0x8e, 0x7a, 0x10, 0x0b,
+};
+
+/* RFC 7748 §6.1: Alice's and Bob's X25519 private keys and their shared secret. */
+static const uint8_t rfc7748_alice[32] = {
+  0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45,
+  0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a,
+};
+static const uint8_t rfc7748_bob[32] = {
+  0x5d, 0xab, 0x08, 0x7e, 0x62, 0x4a, 0x8a, 0x4b, 0x79, 0xe1, 0x7f, 0x8b, 0x83, 0x80, 0x0e, 0xe6,
+  0x6f, 0x3b, 0xb1, 0x29, 0x26, 0x18, 0xb6, 0xfd, 0x1c, 0x2f, 0x8b, 0x27, 0xff, 0x88, 0xe0, 0xeb,
+};
+static const uint8_t rfc7748_shared[32] = {
+  0x4a, 0x5d, 0x9d, 0x5b, 0xa4, 0xce, 0x2d, 0xe1, 0x72, 0x8e, 0x3b, 0xf4, 0x80, 0x35, 0x0f, 0x25,
+  0xe0, 0x7e, 0x21, 0xc9, 0x47, 0xd1, 0x9e, 0x33, 0x76, 0xf0, 0x9b, 0x3c, 0x1e, 0x16, 0x17, 0x42,
 };
 
 static const char ec_public_pem[] =
@@ -338,6 +353,65 @@ static void test_ecdsa_p256(void) {
   assert(!agc_as_result(&vm, generate("EC", 2048))->ok);
 }
 
+static agc_value raw_x25519(bool is_private, const uint8_t key[32]) {
+  agc_value args[2] = {agc_test_str("X25519"), bytes_val(key, 32)};
+  const char *row = is_private ? "OpenSSL.PKey.new_raw_private_key" : "OpenSSL.PKey.new_raw_public_key";
+  const agc_result *r = agc_as_result(&vm, pkey_call(row, 2, args));
+  assert(r->ok);
+  return r->value;
+}
+
+static const agc_result *derive(agc_value key, agc_value peer) {
+  agc_value args[2] = {key, peer};
+  return agc_as_result(&vm, pkey_call("OpenSSL.PKey.derive", 2, args));
+}
+
+static void shared_is(agc_value key, agc_value peer, const uint8_t expected[32]) {
+  const agc_result *r = derive(key, peer);
+  assert(r->ok);
+  const agc_bytes *secret = agc_as_bytes(&vm, r->value);
+  assert(secret->len == 32 && memcmp(secret->data, expected, 32) == 0);
+}
+
+/* X25519 agrees on the RFC 7748 secret both ways, refuses a low-order peer, and derive halts on a key that cannot
+   agree: a public-only or Ed25519 key, or a peer of another type. ECDH on P-256 agrees both ways. */
+static void test_derive(void) {
+  agc_value alice = raw_x25519(true, rfc7748_alice);
+  agc_value bob = raw_x25519(true, rfc7748_bob);
+  str_is(agc_text(&vm, alice), "<OpenSSL.PKey X25519 private>");
+  agc_value bob_pub = pkey_call("OpenSSL.PKey.public_key", 1, &bob);
+  shared_is(alice, bob_pub, rfc7748_shared);
+  shared_is(bob, alice, rfc7748_shared);
+
+  static const uint8_t zero[32] = {0};
+  const agc_result *low = derive(alice, raw_x25519(false, zero));
+  assert(!low->ok);
+
+  const agc_result *gen_r = generate_str(agc_test_str("X25519"));
+  assert(gen_r->ok);
+  agc_value gen = gen_r->value;
+  str_is(agc_as_string(&vm, pkey_call("OpenSSL.PKey.algorithm", 1, &gen)), "X25519");
+  const agc_result *gen_secret = derive(gen, bob_pub);
+  assert(gen_secret->ok);
+  const agc_bytes *from_gen = agc_as_bytes(&vm, gen_secret->value);
+  agc_value gen_pub = pkey_call("OpenSSL.PKey.public_key", 1, &gen);
+  const agc_bytes *from_bob = agc_as_bytes(&vm, derive(bob, gen_pub)->value);
+  assert(from_gen->len == 32 && from_bob->len == 32 && memcmp(from_gen->data, from_bob->data, 32) == 0);
+
+  agc_value ec_pem = agc_test_str(ec_private_pem);
+  agc_value ec = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &ec_pem))->value;
+  agc_value ec_other = generate_str(agc_test_str("prime256v1"))->value;
+  agc_value ec_other_pub = pkey_call("OpenSSL.PKey.public_key", 1, &ec_other);
+  const agc_bytes *ec_a = agc_as_bytes(&vm, derive(ec, ec_other_pub)->value);
+  const agc_bytes *ec_b = agc_as_bytes(&vm, derive(ec_other, ec)->value);
+  assert(ec_a->len == 32 && ec_b->len == 32 && memcmp(ec_a->data, ec_b->data, 32) == 0);
+
+  agc_value ed = generate_str(agc_test_str("Ed25519"))->value;
+  agc_value bad[][2] = {{bob_pub, alice}, {ed, bob_pub}, {alice, ec_other_pub}, {ec, bob_pub}, {ec_other_pub, ec}};
+  for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+    agc_test_fails_row(&vm, "OpenSSL.PKey.derive", 2, bad[i], "RUNTIME-CRYPTO-KEY-TYPE");
+}
+
 static void test_serialization_cost(void) {
   agc_value alg = agc_test_str("Ed25519");
   agc_value small = generate_str(alg)->value;
@@ -418,6 +492,7 @@ int main(void) {
   test_pem_and_wrong_key_type();
   test_ecdsa_p256();
   test_rsa();
+  test_derive();
   test_serialization_cost();
   test_inspect();
   test_key_release();

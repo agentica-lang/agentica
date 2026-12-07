@@ -371,7 +371,7 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "JSON.Node": "One level of a JSON.Value, from JSON.node, to match with case.",
   "JSON.Value": "A JSON document of any shape, from JSON.parse; the JSON functions read it.",
   "Native.Mutex": "The lock of a native library, from Native.mutex; synchronize runs a block holding it.",
-  "OpenSSL.PKey": "An asymmetric key handle (public or private): Ed25519, ECDSA P-256 and RSA signing, key export.",
+  "OpenSSL.PKey": "An asymmetric key handle: Ed25519, ECDSA P-256 and RSA signing, X25519 and ECDH P-256, key export.",
   "Process": "A program started by Process.spawn, spawn_captured, spawn_channel or spawn_group.",
   "Process.Options": "The options of Process.spawn, spawn_captured and spawn_channel; give only the fields you need.",
   "Process.Output": "What Process.output returns: the unread stdout, all stderr and whether output was dropped.",

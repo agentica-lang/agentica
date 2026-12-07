@@ -17,6 +17,7 @@
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
+#include <openssl/proverr.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
 #include <limits.h>
@@ -460,6 +461,7 @@ void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits) {
   if (!digest_ready()) return NULL;
   EVP_PKEY *pkey = NULL;
   if (kind == AGC_PKEY_ED25519) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "ED25519");
+  if (kind == AGC_PKEY_X25519) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "X25519");
   if (kind == AGC_PKEY_EC) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256");
   if (kind == AGC_PKEY_RSA && rsa_size_ok(rsa_bits)) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t)rsa_bits);
   if (!pkey) ERR_clear_error();
@@ -479,10 +481,11 @@ static bool key_check(EVP_PKEY *pkey, bool has_private) {
   return ok;
 }
 
-void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n) {
-  if (key_n != AGC_ED25519_KEY_BYTES || !digest_ready()) return NULL;
-  EVP_PKEY *pkey = is_private ? EVP_PKEY_new_raw_private_key_ex(NULL, "ED25519", NULL, key, key_n)
-                              : EVP_PKEY_new_raw_public_key_ex(NULL, "ED25519", NULL, key, key_n);
+void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char *key, size_t key_n) {
+  const char *name = kind == AGC_PKEY_ED25519 ? "ED25519" : kind == AGC_PKEY_X25519 ? "X25519" : NULL;
+  if (!name || key_n != AGC_ED25519_KEY_BYTES || !digest_ready()) return NULL;
+  EVP_PKEY *pkey = is_private ? EVP_PKEY_new_raw_private_key_ex(NULL, name, NULL, key, key_n)
+                              : EVP_PKEY_new_raw_public_key_ex(NULL, name, NULL, key, key_n);
   if (!pkey) ERR_clear_error();
   return pkey;
 }
@@ -663,4 +666,25 @@ agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash
   if (rc == 1) return AGC_SIG_VALID;
   ERR_clear_error();
   return rc == 0 || rc == -1 ? AGC_SIG_INVALID : AGC_SIG_FAILED;
+}
+
+agc_derive_status agc_pkey_derive(const void *key, const void *peer, agc_pkey_kind kind,
+                                  unsigned char secret[AGC_PKEY_SECRET_BYTES]) {
+  static const unsigned char zeros[AGC_PKEY_SECRET_BYTES] = {0};
+  if (!key || !peer || (kind != AGC_PKEY_X25519 && kind != AGC_PKEY_EC) || !digest_ready()) return AGC_DERIVE_FAILED;
+  agc_derive_status status = AGC_DERIVE_FAILED;
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, (EVP_PKEY *)key, NULL);
+  size_t len = AGC_PKEY_SECRET_BYTES;
+  /* validate = 1: OpenSSL checks that peer's type and curve match the key's. */
+  if (ctx && EVP_PKEY_derive_init(ctx) == 1 && EVP_PKEY_derive_set_peer_ex(ctx, (EVP_PKEY *)peer, 1) == 1) {
+    if (EVP_PKEY_derive(ctx, secret, &len) == 1 && len == AGC_PKEY_SECRET_BYTES)
+      status = CRYPTO_memcmp(secret, zeros, len) != 0 ? AGC_DERIVE_DONE : AGC_DERIVE_LOW_ORDER;
+    /* OpenSSL's X25519 refuses an all-zero secret with this reason (crypto/ec/ecx_key.c). */
+    else if (kind == AGC_PKEY_X25519 && ERR_GET_REASON(ERR_peek_last_error()) == PROV_R_FAILED_DURING_DERIVATION)
+      status = AGC_DERIVE_LOW_ORDER;
+  }
+  EVP_PKEY_CTX_free(ctx);
+  ERR_clear_error();
+  if (status != AGC_DERIVE_DONE) OPENSSL_cleanse(secret, AGC_PKEY_SECRET_BYTES);
+  return status;
 }
