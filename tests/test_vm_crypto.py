@@ -28,8 +28,8 @@ what tests/fixtures/gcm-peer.js (Node's crypto) sealed. Their vectors and errors
 fixtures kdf and aes-256-gcm. tests/fixtures/rsa-peer.agc encrypts with OpenSSL.RSA.public_encrypt_oaep
 and tests/fixtures/rsa-peer.js (Node's crypto) decrypts with the private key of
 tests/fixtures/rsa/; the errors are the VM fixture rsa-oaep. tests/fixtures/pkey-peer.agc runs OpenSSL.PKey
-operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 ones against
-tests/fixtures/ecdsa-peer.js (Node's crypto).
+operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 and RSA signature ones against
+tests/fixtures/pkey-peer.js (Node's crypto).
 """
 import base64
 import binascii
@@ -495,10 +495,10 @@ def pkey_peer(tmp_path_factory):
     return compile_agc(FIXTURES / "pkey-peer.agc", tmp_path_factory.mktemp("pkey") / "pkey-peer.agcb")
 
 
-def pkey_case(op, **fields):
+def pkey_case(op, digest="SHA256", pss=False, **fields):
     """A case of tests/fixtures/pkey-peer.agc: every field the struct has, "" when not given."""
-    return {"op": op} | {name: fields.get(name, "") for name in
-                         ("alg", "key_hex", "pub_hex", "pem", "data_hex", "sig_hex")}
+    names = ("alg", "key_hex", "pub_hex", "pem", "data_hex", "sig_hex")
+    return {"op": op, "digest": digest, "pss": pss} | {name: fields.get(name, "") for name in names}
 
 
 def test_ed25519_rfc8032_vectors(pkey_peer):
@@ -590,7 +590,7 @@ def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
     assert bad.returncode != 0
 
 
-# ECDSA P-256 with SHA-256, DER signatures, against Node's crypto (tests/fixtures/ecdsa-peer.js): Node signs with a key
+# ECDSA P-256 with SHA-256, DER signatures, against Node's crypto (tests/fixtures/pkey-peer.js): Node signs with a key
 # of its own and the VM verifies, the VM signs with a key it generates and Node verifies, and each side reads the PEM
 # keys of the other. ECDSA draws a fresh nonce, so a signature is checked by verifying it, never by its bytes. The RFC
 # 6979 vectors, tampered signatures and key errors are the VM fixture ecdsa-p256. The RFC 6979 vectors are the oracle
@@ -599,19 +599,27 @@ def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
 ECDSA_SIZES = [0, 1, 32, 1000, 65536]
 
 
+def node_pkey_run(node, cases):
+    answer = run([node, FIXTURES / "pkey-peer.js"], stdin=json.dumps({"cases": cases}))
+    assert answer.code == 0, answer.stderr
+    return json.loads(answer.stdout)
+
+
+def vm_pkey_run(pkey_peer, cases):
+    answer = run_vm(pkey_peer, stdin=json.dumps({"cases": cases}))
+    assert answer.code == 0, answer.stderr
+    return json.loads(answer.stdout)
+
+
 def test_ecdsa_p256_matches_a_node_peer(pkey_peer, node):
     rng = random.Random(2082)
     payloads = [rng.randbytes(size) for size in ECDSA_SIZES]
 
     def node_run(cases):
-        answer = run([node, FIXTURES / "ecdsa-peer.js"], stdin=json.dumps({"cases": cases}))
-        assert answer.code == 0, answer.stderr
-        return json.loads(answer.stdout)
+        return node_pkey_run(node, cases)
 
     def vm_run(cases):
-        answer = run_vm(pkey_peer, stdin=json.dumps({"cases": cases}))
-        assert answer.code == 0, answer.stderr
-        return json.loads(answer.stdout)
+        return vm_pkey_run(pkey_peer, cases)
 
     keys = node_run([{"op": "keygen"}])[0]
     node_sigs = node_run([{"op": "sign", "pem": keys["priv_pem"], "data_hex": p.hex()} for p in payloads])
@@ -640,6 +648,60 @@ def test_ecdsa_p256_matches_a_node_peer(pkey_peer, node):
     assert [a["pub_pem"] for a in answers[len(checks):]] == [gen["pub_pem"] for gen in generated]
 
 
+# RSA signatures, PKCS#1 v1.5 and PSS with SHA-256, SHA-384 and SHA-512, against Node's crypto (tests/fixtures/
+# pkey-peer.js), both ways: Node signs with a key of its own and the VM verifies, the VM signs with Node's key and with
+# keys it generates and Node verifies, and Node derives the VM's public PEM from its private PEM. PKCS#1 v1.5 is
+# deterministic, so the VM's signature with Node's key is Node's to the byte; PSS draws a salt, so it is only verified.
+# The RFC 7515 and RFC 7520 vectors, wrong digests and key sizes are the VM fixture rsa-signatures.
+RSA_SIG_SIZES = [0, 1, 1000, 65536]
+RSA_SCHEMES = [(digest, pss) for digest in ("SHA256", "SHA384", "SHA512") for pss in (False, True)]
+
+
+def test_rsa_signatures_match_a_node_peer(pkey_peer, node):
+    rng = random.Random(2082)
+    payloads = [rng.randbytes(size) for size in RSA_SIG_SIZES]
+    keys = node_pkey_run(node, [{"op": "keygen", "kind": "rsa"}])[0]
+    cases = [(digest, pss, p) for digest, pss in RSA_SCHEMES for p in payloads]
+    node_sigs = node_pkey_run(node, [
+        {"op": "sign", "pem": keys["priv_pem"], "digest": digest, "pss": pss, "data_hex": p.hex()}
+        for digest, pss, p in cases
+    ])
+    verify = [
+        pkey_case("verify_pem", digest, pss, pem=keys["pub_pem"], data_hex=data.hex(), sig_hex=sig["sig"])
+        for (digest, pss, p), sig in zip(cases, node_sigs, strict=True)
+        for data in (p, p + b"!")
+    ]
+    with_node_key = [
+        pkey_case("sign_pem", digest, pss, pem=keys["priv_pem"], data_hex=p.hex()) for digest, pss, p in cases
+    ]
+    generate = [
+        pkey_case("sign_gen", digest, pss, alg="RSA", data_hex=payloads[2].hex()) for digest, pss in RSA_SCHEMES
+    ]
+    answers = vm_pkey_run(pkey_peer, verify + with_node_key + generate)
+    assert [v["verified"] for v in answers[:len(verify)]] == ["true", "false"] * len(cases)
+    signed = answers[len(verify):len(verify) + len(cases)]
+    generated = answers[len(verify) + len(cases):]
+    for (_digest, pss, _p), mine, theirs in zip(cases, signed, node_sigs, strict=True):
+        assert len(mine["sig"]) == 512
+        assert (mine["sig"] == theirs["sig"]) == (not pss)
+
+    def node_verify(pem, digest, pss, data, sig):
+        return {"op": "verify", "pem": pem, "digest": digest, "pss": pss, "data_hex": data.hex(), "sig_hex": sig}
+
+    checks = [
+        node_verify(keys["pub_pem"], digest, pss, data, mine["sig"])
+        for (digest, pss, p), mine in zip(cases, signed, strict=True)
+        for data in (p, p + b"!")
+    ] + [
+        node_verify(gen["pub_pem"], digest, pss, data, gen["sig"])
+        for (digest, pss), gen in zip(RSA_SCHEMES, generated, strict=True)
+        for data in (payloads[2], payloads[2] + b"!")
+    ]
+    node_answers = node_pkey_run(node, checks + [{"op": "public", "pem": gen["priv_pem"]} for gen in generated])
+    assert [a["verified"] for a in node_answers[:len(checks)]] == [True, False] * (len(cases) + len(RSA_SCHEMES))
+    assert [a["pub_pem"] for a in node_answers[len(checks):]] == [gen["pub_pem"] for gen in generated]
+
+
 WRONG_KEY_PROGRAM = """\
 EC_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\\n" +
@@ -650,30 +712,45 @@ EC_PUBLIC = (
 
 def main() -> Void
   ec_pub = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
+  ec_priv = OpenSSL.PKey.generate_key("prime256v1").unwrap!
   ed_pub = OpenSSL.PKey.generate_key("Ed25519").unwrap!.public_key
+  ed_priv = OpenSSL.PKey.generate_key("Ed25519").unwrap!
   rsa_pub = OpenSSL.PKey.read(%s).unwrap!
+  rsa_priv = OpenSSL.PKey.read(%s).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
   _ = sig
-  _ = [ec_pub, ed_pub, rsa_pub]
+  _ = [ec_pub, ec_priv, ed_pub, ed_priv, rsa_pub, rsa_priv]
   puts(%s)
 end
 """
 
 
-@pytest.mark.parametrize("call, bad_arg", [
-    ('rsa_pub.verify(sig, "abc".bytes)', "rsa_pub"),
-    ('ed_pub.sign("abc".bytes)', "ed_pub"),
-    ('ec_pub.sign("abc".bytes)', "ec_pub"),
+# A key that cannot make the call halts at the key (RUNTIME-CRYPTO-KEY-TYPE); a digest the key does not sign with halts
+# at the digest (RUNTIME-CRYPTO-DIGEST): an RSA key takes SHA256, SHA384 and SHA512, an EC P-256 key its own SHA256,
+# and an Ed25519 key only the default SHA256.
+@pytest.mark.parametrize("call, code, bad_arg", [
+    ('ed_pub.sign("abc".bytes)', "KEY-TYPE", "ed_pub"),
+    ('ec_pub.sign("abc".bytes)', "KEY-TYPE", "ec_pub"),
+    ('rsa_pub.sign("abc".bytes)', "KEY-TYPE", "rsa_pub"),
+    ('ec_priv.sign_pss("abc".bytes)', "KEY-TYPE", "ec_priv"),
+    ('ed_pub.verify_pss(sig, "abc".bytes)', "KEY-TYPE", "ed_pub"),
+    ('ec_priv.sign("abc".bytes, digest: "SHA384")', "DIGEST", '"SHA384"'),
+    ('ec_pub.verify(sig, "abc".bytes, digest: "SHA512")', "DIGEST", '"SHA512"'),
+    ('ed_priv.sign("abc".bytes, digest: "SHA512")', "DIGEST", '"SHA512"'),
+    ('rsa_priv.sign("abc".bytes, digest: "SHA1")', "DIGEST", '"SHA1"'),
+    ('rsa_priv.sign_pss("abc".bytes, "MD5")', "DIGEST", '"MD5"'),
+    ('rsa_pub.verify_pss(sig, "abc".bytes, digest: "SHA-256")', "DIGEST", '"SHA-256"'),
 ])
-def test_pkey_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
+def test_pkey_wrong_key_type_or_digest_diagnostic(tmp_path, call, code, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")
+    rsa_private = (FIXTURES / "rsa" / "private.pem").read_text(encoding="ascii")
     source = tmp_path / "wrong.agc"
-    text = WRONG_KEY_PROGRAM % (json.dumps(rsa_pem), call)
+    text = WRONG_KEY_PROGRAM % (json.dumps(rsa_pem), json.dumps(rsa_private), call)
     source.write_text(text, encoding="utf-8")
     result = run_vm(compile_agc(source, tmp_path / "wrong.agcb"), "--json")
     assert result.code == 1
     diagnostic = json.loads(result.stderr.strip().split("\n")[-1])
-    assert diagnostic["code"] == "RUNTIME-CRYPTO-KEY-TYPE"
+    assert diagnostic["code"] == "RUNTIME-CRYPTO-" + code
     span = diagnostic["range"]
     line = text.splitlines()[span["start"]["line"] - 1]
     assert line[span["start"]["column"] - 1:span["end"]["column"] - 1] == bad_arg
