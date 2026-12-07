@@ -39,6 +39,9 @@ typedef struct {
   size_t count, capacity;
 } value_stack;
 
+/* An ended task with nothing pending (`closing` is 0): an await of it returns at once and its monitors have fired. */
+static bool settled(const agc_task *t) { return t->state == AGC_TASK_DONE && !t->closing; }
+
 /* The state READY means "in the run queue": a task that spawns, yields or is woken is READY before it is pushed. The
    store is sequentially consistent because a cancel of a task that yields is a store-then-load pair like the one at the
    park (cancel_one stores the flag and reads the state; this stores the state and agc_task_next reads the flag): with
@@ -337,6 +340,71 @@ static agc_task *service_root(void) {
   return root;
 }
 
+/* The home slot of the monitor with Ref number REF in a table of CAP slots (a power of two): a Fibonacci hash, so
+   the numbers, given in order, spread over the table. */
+static size_t monitor_home(uint64_t ref, size_t cap) {
+  return (size_t)((ref * UINT64_C(0x9E3779B97F4A7C15)) >> 32) & (cap - 1);
+}
+
+static void monitor_place(agc_monitor **slots, size_t cap, agc_monitor *m) {
+  size_t at = monitor_home(m->ref, cap);
+  while (slots[at]) at = (at + 1) & (cap - 1);
+  slots[at] = m;
+}
+
+/* Adds M to rt->monitor_slots, which stays at most three quarters full (linear probing). */
+static void monitor_table_put(agc_vm *vm, agc_monitor *m) {
+  agc_sync_assert(vm);
+  agc_runtime *rt = vm->rt;
+  if (agc_size_mul(agc_size_add(rt->monitor_count, 1), 4) > agc_size_mul(rt->monitor_cap, 3)) {
+    size_t cap = rt->monitor_cap ? agc_size_mul(rt->monitor_cap, 2) : 16;
+    agc_monitor **slots = agc_alloc(agc_size_mul(cap, sizeof *slots));
+    for (size_t k = 0; k < rt->monitor_cap; k++)
+      if (rt->monitor_slots[k]) monitor_place(slots, cap, rt->monitor_slots[k]);
+    rt->monitor_slots = slots;
+    rt->monitor_cap = cap;
+  }
+  monitor_place(rt->monitor_slots, rt->monitor_cap, m);
+  rt->monitor_count++;
+}
+
+/* Takes the monitor of Ref number REF out of the table, or gives NULL. No tombstones: each later entry of the run
+   moves back into the hole unless its home lies after the hole (cyclically), so every lookup still reaches it. */
+static agc_monitor *monitor_table_take(agc_vm *vm, uint64_t ref) {
+  agc_sync_assert(vm);
+  agc_runtime *rt = vm->rt;
+  if (!rt->monitor_cap) return NULL;
+  agc_monitor **slots = rt->monitor_slots;
+  size_t mask = rt->monitor_cap - 1, hole = monitor_home(ref, rt->monitor_cap);
+  while (slots[hole] && slots[hole]->ref != ref) hole = (hole + 1) & mask;
+  agc_monitor *found = slots[hole];
+  if (!found) return NULL;
+  for (size_t next = (hole + 1) & mask; slots[next]; next = (next + 1) & mask) {
+    size_t home = monitor_home(slots[next]->ref, rt->monitor_cap);
+    if (((next - home) & mask) >= ((next - hole) & mask)) {
+      slots[hole] = slots[next];
+      hole = next;
+    }
+  }
+  slots[hole] = NULL;
+  rt->monitor_count--;
+  return found;
+}
+
+static void add_monitor(agc_task *t, agc_monitor *m) {
+  m->prev = NULL;
+  m->next = t->monitors;
+  if (t->monitors) t->monitors->prev = m;
+  t->monitors = m;
+}
+
+static void drop_monitor(agc_monitor *m) {
+  if (m->prev) m->prev->next = m->next;
+  else m->target->monitors = m->next;
+  if (m->next) m->next->prev = m->prev;
+  m->next = m->prev = NULL;
+}
+
 /* The notice of a settled task: TaskDown(task_id, reason, code, message, file, line, column), with the reason read as
    Task.await reads it (a crash first, then a cancel). For a crash the rest is its diagnostic: the stable code, the
    message and where the error was raised, the parts of the crash text of Task.await_result; otherwise "" and 0. */
@@ -363,9 +431,14 @@ static agc_value monitor_down(agc_vm *vm, const agc_task *t) {
 
 /* The end hook of a monitor's task: a wrap that returned has its value offered to the channel, and a crash whose notice
    went in counts as observed, like an await of it, unless the monitor came through a TaskRef (`observes` is false),
-   which cannot await the task either. A wrap that crashed is reported as any task crash; its notice is lost. */
+   which cannot await the task either. A wrap that crashed is reported as any task crash; its notice is lost. A
+   monitor that Task.demonitor removed while its wrap ran sends nothing; any other leaves the table here, so a later
+   demonitor gives false. */
 static void monitor_sent(agc_vm *vm, agc_task *runner) {
   agc_monitor *m = runner->end_data;
+  if (m->state == AGC_MONITOR_REMOVED) return;
+  m->state = AGC_MONITOR_REMOVED;
+  if (m->ref) (void)monitor_table_take(vm, m->ref);
   if (runner->crashed || runner->cancelled) return;
   if (agc_channel_offer(vm, m->channel, runner->result) && m->observes && m->target->crashed)
     agc_task_observe(vm, m->target);
@@ -375,6 +448,7 @@ static void monitor_sent(agc_vm *vm, agc_task *runner) {
    the target's end never runs code of the program, never blocks and cannot fail here (Task.monitor checked the wrap
    and found the types). The hook is set before the task is queued. */
 static void monitor_fire(agc_vm *vm, agc_monitor *m) {
+  m->state = AGC_MONITOR_FIRED;
   agc_value down = monitor_down(vm, m->target);
   agc_task *root = service_root();
   agc_task *runner = make_child(vm, root, m->wrap, &down, 1, m->span);
@@ -440,7 +514,7 @@ void agc_task_close_done(agc_vm *vm, agc_task *t) {
    `holder` stops at a top younger than it. */
 static void hold(agc_vm *vm, agc_task *t, agc_task *holder) {
   agc_sync_assert(vm);
-  if (!holder || (t->state == AGC_TASK_DONE && !t->closing)) return;
+  if (!holder || settled(t)) return;
   agc_task *top = t;
   for (; top->holder; top = top->holder)
     if (top == holder) return;
@@ -489,9 +563,7 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   if (!t->group && !t->service && !t->uncounted) atomic_fetch_add_explicit(&vm->rt->tasks_done, 1, memory_order_relaxed);
   for (agc_link *l = t->links; l; l = l->next) {
     if (!l->peer->trapping || trap_ending(l->peer)) continue;
-    agc_monitor *m = trap_notice(l->peer, t);
-    m->next = t->monitors;
-    t->monitors = m;
+    add_monitor(t, trap_notice(l->peer, t));
   }
   while (t->links) unlink_pair(t, t->links);
   while (t->children) {
@@ -1542,7 +1614,7 @@ static agc_value builtin_spawn_owning(agc_vm *vm, agc_value *args, uint32_t span
 
 bool agc_task_join(agc_vm *vm, agc_task *target) {
   vm->task->awaiting = NULL;
-  if (target->state == AGC_TASK_DONE && !target->closing) return false;
+  if (settled(target)) return false;
   agc_task_parking(vm);
   vm->task->awaiting = target;
   agc_task_enqueue(&target->waiters, &target->waiters_tail, vm->task);
@@ -1616,7 +1688,7 @@ static agc_value await_timeout(agc_vm *vm, agc_value *args, uint32_t span, bool 
   if (timeout <= 0) agc_fail(vm, "RUNTIME-INVALID-DURATION", "await timeout must be positive milliseconds", span + 2);
   agc_task *t = vm->task;
   leave_target(t);
-  if (target->state == AGC_TASK_DONE && !target->closing) {
+  if (settled(target)) {
     t->await_deadline = 0;
     return await_done(vm, outcome(vm, target, span, result));
   }
@@ -1687,8 +1759,7 @@ static agc_value builtin_link(agc_vm *vm, agc_value *args, uint32_t span) {
       if (!peer->closing) {
         monitor_fire(vm, m);
       } else {
-        m->next = peer->monitors;
-        peer->monitors = m;
+        add_monitor(peer, m);
       }
     } else if (peer->crashed && link_deliver(vm, t, peer)) {
       vm->yield = true;
@@ -1734,8 +1805,9 @@ static void down_types(agc_vm *vm) {
   rt->down_found = true;
 }
 
-/* Task.monitor(task, channel, wrap): fires at once for a task that has settled, else when it settles (settle). The
-   wrap is checked as the call of its task will make it (call_value in vm/interp.c), so that call cannot fail. */
+/* Task.monitor(task, channel, wrap): fires at once for a task that has settled, else when it settles (settle), and
+   returns a Ref for Task.demonitor, numbered from the counter of Ref.new. The wrap is checked as the call of its task
+   will make it (call_value in vm/interp.c), so that call cannot fail. */
 static agc_value monitor(agc_vm *vm, agc_value *args, uint32_t span, bool observes) {
   agc_task *target = agc_as_task(vm, args[0]);
   agc_channel *channel = agc_as_channel(vm, args[1]);
@@ -1750,13 +1822,14 @@ static agc_value monitor(agc_vm *vm, agc_value *args, uint32_t span, bool observ
   m->wrap = args[2];
   m->span = span;
   m->observes = observes;
-  if (target->state == AGC_TASK_DONE && !target->closing) {
+  m->ref = atomic_fetch_add_explicit(&vm->rt->next_ref, 1, memory_order_relaxed) + 1;
+  monitor_table_put(vm, m);
+  if (settled(target)) {
     monitor_fire(vm, m);
-    return agc_void();
+  } else {
+    add_monitor(target, m);
   }
-  m->next = target->monitors;
-  target->monitors = m;
-  return agc_void();
+  return agc_ref(m->ref);
 }
 
 static agc_value builtin_monitor(agc_vm *vm, agc_value *args, uint32_t span) { return monitor(vm, args, span, true); }
@@ -1780,6 +1853,26 @@ static agc_value builtin_trap_exit(agc_vm *vm, agc_value *args, uint32_t span) {
    a crash, since only the holder of the Task[R] can await it. */
 static agc_value builtin_monitor_ref(agc_vm *vm, agc_value *args, uint32_t span) {
   return monitor(vm, args, span, false);
+}
+
+/* Task.demonitor(ref): true when the monitor was still to send its notice, which it now never sends: taken off its
+   task, or, when its wrap already runs, marked so that monitor_sent offers nothing. False when the notice went to the
+   channel (or was dropped there) already, or the Ref was removed before or is not a monitor's. Under rt->sync, as
+   monitor_sent is, so no notice of the monitor reaches the channel after the call. */
+static agc_value builtin_demonitor(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  agc_monitor *m = monitor_table_take(vm, agc_as_ref(vm, args[0]));
+  if (!m) return agc_bool(false);
+  if (m->state == AGC_MONITOR_WAITING) drop_monitor(m);
+  m->state = AGC_MONITOR_REMOVED;
+  return agc_bool(true);
+}
+
+/* Task.alive?: false once the task has settled, as Task.await and the monitors see its end. It reads the state only:
+   no result is taken and no crash is observed. */
+static agc_value builtin_alive(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return agc_bool(!settled(agc_as_task(vm, args[0])));
 }
 
 static agc_value builtin_current(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -1853,6 +1946,8 @@ const agc_builtin agc_task_builtins[] = {
   {"Task.link", 1, builtin_link, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.unlink", 1, builtin_unlink, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.trap_exit", 2, builtin_trap_exit, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Task.demonitor", 1, builtin_demonitor, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Task.alive?", 1, builtin_alive, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 const size_t agc_task_builtin_count = sizeof agc_task_builtins / sizeof agc_task_builtins[0];

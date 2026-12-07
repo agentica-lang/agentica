@@ -1,0 +1,19 @@
+{
+  "exit": 1,
+  "code": null,
+  "steps": 99,
+  "stdout": [
+    "running: true",
+    "main through a TaskRef: true",
+    "a task about itself: true",
+    "returned: false, result 5",
+    "crashed: false, unobserved true",
+    "cancelled: false",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"@fixtures/vm/task-alive.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":33,\"line\":6},\"start\":{\"column\":32,\"line\":6}},\"spawned_at\":{\"column\":13,\"file\":\"@fixtures/vm/task-alive.agc\",\"line\":22},\"stack\":[{\"column\":32,\"file\":\"@fixtures/vm/task-alive.agc\",\"function\":\"divide\",\"line\":6}],\"task\":true}",
+    "{\"unobserved_crashes\":1,\"first\":\"task crashed: RUNTIME-DIVISION-BY-ZERO at @fixtures/vm/task-alive.agc:6:32: division by zero\"}",
+    ""
+  ]
+}

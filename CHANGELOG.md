@@ -19,6 +19,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Task.monitor` returns a `Ref`, and `Task.demonitor(ref)` removes that monitor, so no notice of it comes after the call; `task.alive?` tells whether a task (or `TaskRef`) has not ended yet, without waiting, taking its result or observing a crash (#2138).
 - `s.each_char do |c| ... end` and `s.chars`: visit or list the characters of a String, so `for c in s.chars` works (#2123).
 - `Task.trap_exit(channel) do |down| ... end`: the end of a task linked to the caller comes as a `TaskDown` message instead of failing it, for supervisors (#1954).
 - `Task.link(task)` and `Task.unlink(task)`: link two running tasks as `Task.spawn_link` does, or remove a link (#1954).
