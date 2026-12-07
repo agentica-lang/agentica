@@ -1,7 +1,7 @@
 {
   "exit": 1,
   "code": "RUNTIME-CRYPTO-KEY-TYPE",
-  "steps": 26,
+  "steps": 36,
   "stdout": [],
   "stderr": []
 }

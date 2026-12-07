@@ -27,7 +27,9 @@ against hashlib. tests/fixtures/gcm-peer.agc seals with OpenSSL.Cipher.aes_256_g
 what tests/fixtures/gcm-peer.js (Node's crypto) sealed. Their vectors and errors are the VM
 fixtures kdf and aes-256-gcm. tests/fixtures/rsa-peer.agc encrypts with OpenSSL.RSA.public_encrypt_oaep
 and tests/fixtures/rsa-peer.js (Node's crypto) decrypts with the private key of
-tests/fixtures/rsa/; the errors are the VM fixture rsa-oaep.
+tests/fixtures/rsa/; the errors are the VM fixture rsa-oaep. tests/fixtures/pkey-peer.agc runs OpenSSL.PKey
+operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 ones against
+tests/fixtures/ecdsa-peer.js (Node's crypto).
 """
 import base64
 import binascii
@@ -489,16 +491,22 @@ RFC8032_VECTORS = [
 
 
 @pytest.fixture(scope="module")
-def ed25519_peer(tmp_path_factory):
-    return compile_agc(FIXTURES / "ed25519-peer.agc", tmp_path_factory.mktemp("ed25519") / "ed25519-peer.agcb")
+def pkey_peer(tmp_path_factory):
+    return compile_agc(FIXTURES / "pkey-peer.agc", tmp_path_factory.mktemp("pkey") / "pkey-peer.agcb")
 
 
-def test_ed25519_rfc8032_vectors(ed25519_peer):
+def pkey_case(op, **fields):
+    """A case of tests/fixtures/pkey-peer.agc: every field the struct has, "" when not given."""
+    return {"op": op} | {name: fields.get(name, "") for name in
+                         ("alg", "key_hex", "pub_hex", "pem", "data_hex", "sig_hex")}
+
+
+def test_ed25519_rfc8032_vectors(pkey_peer):
     cases = [
-        {"op": "vector", "key_hex": priv, "pub_hex": pub, "pem": "", "data_hex": msg, "sig_hex": ""}
+        pkey_case("vector", key_hex=priv, pub_hex=pub, data_hex=msg)
         for priv, pub, msg, _sig in RFC8032_VECTORS
     ]
-    result = run_vm(ed25519_peer, stdin=json.dumps({"cases": cases}))
+    result = run_vm(pkey_peer, stdin=json.dumps({"cases": cases}))
     assert result.code == 0, result.stderr
     for (_priv, pub, _msg, sig), got in zip(RFC8032_VECTORS, json.loads(result.stdout), strict=True):
         assert (got["pub"], got["sig"], got["verified"]) == (pub, sig, "true")
@@ -523,7 +531,7 @@ def test_ed25519_inspect_hides_secret_bytes(tmp_path):
     assert seed_hex not in result.stdout and pub_hex not in result.stdout
 
 
-def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
+def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
     openssl = tool(os.environ.get("AGENTICA_TEST_OPENSSL") or "openssl")
     version = subprocess.run([openssl, "version"], capture_output=True, text=True, check=True)
     require(
@@ -546,22 +554,13 @@ def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
         sig_bytes = subprocess.check_output(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(priv_pem), "-in", str(msg_path)]
         )
-        cases.append({
-            "op": "verify_pem", "key_hex": "", "pub_hex": "", "pem": cli_pub_text,
-            "data_hex": msg.hex(), "sig_hex": sig_bytes.hex(),
-        })
-        cases.append({
-            "op": "verify_pem", "key_hex": "", "pub_hex": "", "pem": cli_pub_text,
-            "data_hex": (msg + b"!").hex(), "sig_hex": sig_bytes.hex(),
-        })
+        cases.append(pkey_case("verify_pem", pem=cli_pub_text, data_hex=msg.hex(), sig_hex=sig_bytes.hex()))
+        cases.append(pkey_case("verify_pem", pem=cli_pub_text, data_hex=(msg + b"!").hex(), sig_hex=sig_bytes.hex()))
     # Also generate & sign in Agentica, then verify in openssl CLI.
     agentica_msg = b"signed by agentica vm\x00\xff"
-    cases.append({
-        "op": "sign_gen", "key_hex": "", "pub_hex": "", "pem": "",
-        "data_hex": agentica_msg.hex(), "sig_hex": "",
-    })
+    cases.append(pkey_case("sign_gen", alg="Ed25519", data_hex=agentica_msg.hex()))
 
-    result = run_vm(ed25519_peer, stdin=json.dumps({"cases": cases}))
+    result = run_vm(pkey_peer, stdin=json.dumps({"cases": cases}))
     assert result.code == 0, result.stderr
     answers = json.loads(result.stdout)
     assert answers[0]["verified"] == "true"
@@ -591,6 +590,54 @@ def test_ed25519_openssl_cli_peer(tmp_path, ed25519_peer):
     assert bad.returncode != 0
 
 
+# ECDSA P-256 with SHA-256, DER signatures, against Node's crypto (tests/fixtures/ecdsa-peer.js): Node signs with a key
+# of its own and the VM verifies, the VM signs with a key it generates and Node verifies, and each side reads the PEM
+# keys of the other. ECDSA draws a fresh nonce, so a signature is checked by verifying it, never by its bytes. The RFC
+# 6979 vectors, tampered signatures and key errors are the VM fixture ecdsa-p256.
+ECDSA_SIZES = [0, 1, 32, 1000, 65536]
+
+
+def test_ecdsa_p256_matches_a_node_peer(pkey_peer, node):
+    rng = random.Random(2082)
+    payloads = [rng.randbytes(size) for size in ECDSA_SIZES]
+
+    def node_run(cases):
+        answer = run([node, FIXTURES / "ecdsa-peer.js"], stdin=json.dumps({"cases": cases}))
+        assert answer.code == 0, answer.stderr
+        return json.loads(answer.stdout)
+
+    def vm_run(cases):
+        answer = run_vm(pkey_peer, stdin=json.dumps({"cases": cases}))
+        assert answer.code == 0, answer.stderr
+        return json.loads(answer.stdout)
+
+    keys = node_run([{"op": "keygen"}])[0]
+    node_sigs = node_run([{"op": "sign", "pem": keys["priv_pem"], "data_hex": p.hex()} for p in payloads])
+    verify = [
+        pkey_case("verify_pem", pem=keys["pub_pem"], data_hex=data.hex(), sig_hex=sig["sig"])
+        for p, sig in zip(payloads, node_sigs, strict=True)
+        for data in (p, p + b"!")
+    ]
+    signed = vm_run(
+        verify
+        + [pkey_case("sign_pem", pem=keys["priv_pem"], data_hex=p.hex()) for p in payloads]
+        + [pkey_case("sign_gen", alg="prime256v1", data_hex=p.hex()) for p in payloads]
+    )
+    assert [v["verified"] for v in signed[:len(verify)]] == ["true", "false"] * len(payloads)
+    with_node_key = signed[len(verify):len(verify) + len(payloads)]
+    generated = signed[len(verify) + len(payloads):]
+
+    checks = [
+        {"op": "verify", "pem": pem, "data_hex": data.hex(), "sig_hex": sig}
+        for p, mine, gen in zip(payloads, with_node_key, generated, strict=True)
+        for pem, sig in ((keys["pub_pem"], mine["sig"]), (gen["pub_pem"], gen["sig"]))
+        for data in (p, p + b"!")
+    ]
+    answers = node_run(checks + [{"op": "public", "pem": gen["priv_pem"]} for gen in generated])
+    assert [a["verified"] for a in answers[:len(checks)]] == [True, False] * (2 * len(payloads))
+    assert [a["pub_pem"] for a in answers[len(checks):]] == [gen["pub_pem"] for gen in generated]
+
+
 WRONG_KEY_PROGRAM = """\
 EC_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\\n" +
@@ -598,34 +645,25 @@ EC_PUBLIC = (
   "n+Wp2aTddxxDUnM7mgQ6btekhuBpxfVQ+5IW/C6Kf7Jx95klnHC4+kGPIg==\\n" +
   "-----END PUBLIC KEY-----\\n"
 )
-EC_PRIVATE = (
-  "-----BEGIN PRIVATE KEY-----\\n" +
-  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg87Ngr4zVVZKIIi1z\\n" +
-  "qEFFjiyoPZ+IZao3MjyGjf50f1mhRANCAATyNhjsHdwFhGOb0kX4jB1nNKUCQHaf\\n" +
-  "5anZpN13HENSczuaBDpu16SG4GnF9VD7khb8Lop/snH3mSWccLj6QY8i\\n" +
-  "-----END PRIVATE KEY-----\\n"
-)
 
 def main() -> Void
   ec_pub = OpenSSL.PKey.read(EC_PUBLIC).unwrap!
-  ec_priv = OpenSSL.PKey.read(EC_PRIVATE).unwrap!
   ed_pub = OpenSSL.PKey.generate_key("Ed25519").unwrap!.public_key
   rsa_pub = OpenSSL.PKey.read(%s).unwrap!
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
   _ = sig
-  _ = [ec_pub, ec_priv, ed_pub, rsa_pub]
+  _ = [ec_pub, ed_pub, rsa_pub]
   puts(%s)
 end
 """
 
 
 @pytest.mark.parametrize("call, bad_arg", [
-    ('ec_pub.verify(sig, "abc".bytes)', "ec_pub"),
     ('rsa_pub.verify(sig, "abc".bytes)', "rsa_pub"),
     ('ed_pub.sign("abc".bytes)', "ed_pub"),
-    ('ec_priv.sign("abc".bytes)', "ec_priv"),
+    ('ec_pub.sign("abc".bytes)', "ec_pub"),
 ])
-def test_ed25519_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
+def test_pkey_wrong_key_type_diagnostic(tmp_path, call, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")
     source = tmp_path / "wrong.agc"
     text = WRONG_KEY_PROGRAM % (json.dumps(rsa_pem), call)
