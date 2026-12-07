@@ -141,6 +141,8 @@ def main() -> Void
   puts("other key #{rfc7515.verify(rs256, msg)}")
   puts("empty data #{pub.verify(priv.sign("".bytes), "".bytes)} #{pub.verify_pss(priv.sign_pss("".bytes), "".bytes)}")
   puts("short sig #{pub.verify(rs256.take(255), msg)} empty #{pub.verify("".bytes, msg)} long #{pub.verify(rs256 + hex("00"), msg)}")
+  ones = hex("ff" * 256)
+  puts("all 0xff #{pub.verify(ones, msg)} #{pub.verify_pss(ones, msg)}")
   big = OpenSSL.PKey.generate_key("RSA", bits: 3072).unwrap!
   puts("3072 #{big.sign(msg).size} #{big.verify(big.sign(msg, digest: "SHA512"), msg, digest: "SHA512")}")
 

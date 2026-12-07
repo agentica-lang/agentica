@@ -702,6 +702,41 @@ def test_rsa_signatures_match_a_node_peer(pkey_peer, node):
     assert [a["pub_pem"] for a in node_answers[len(checks):]] == [gen["pub_pem"] for gen in generated]
 
 
+# verify_pss takes only a salt as long as the digest: Node's PSS signatures with a salt of 0, 20 and the most bytes the
+# key allows (Ruby's salt_length: :max) are false. A key with the public exponent 3 signs and verifies both ways.
+def test_rsa_pss_salt_length_and_exponent_3_with_a_node_peer(pkey_peer, node):
+    data = b"salt and exponent"
+    keys = node_pkey_run(node, [{"op": "keygen", "kind": "rsa"}])[0]
+    salts = [0, 20, 32, 256 - 32 - 2]  # the last: the longest salt of a 2048-bit key with SHA-256
+    node_sigs = node_pkey_run(node, [
+        {"op": "sign", "pem": keys["priv_pem"], "pss": True, "salt": salt, "data_hex": data.hex()} for salt in salts
+    ])
+    answers = vm_pkey_run(pkey_peer, [
+        pkey_case("verify_pem", "SHA256", True, pem=keys["pub_pem"], data_hex=data.hex(), sig_hex=sig["sig"])
+        for sig in node_sigs
+    ])
+    assert [a["verified"] for a in answers] == ["false", "false", "true", "false"]
+
+    e3 = node_pkey_run(node, [{"op": "keygen", "kind": "rsa", "exponent": 3}])[0]
+    node_sigs = node_pkey_run(node, [
+        {"op": "sign", "pem": e3["priv_pem"], "digest": "SHA384", "pss": pss, "data_hex": data.hex()}
+        for pss in (False, True)
+    ])
+    answers = vm_pkey_run(pkey_peer, [
+        pkey_case("verify_pem", "SHA384", pss, pem=e3["pub_pem"], data_hex=data.hex(), sig_hex=sig["sig"])
+        for pss, sig in zip((False, True), node_sigs, strict=True)
+    ] + [
+        pkey_case("sign_pem", "SHA384", pss, pem=e3["priv_pem"], data_hex=data.hex()) for pss in (False, True)
+    ])
+    assert [a["verified"] for a in answers[:2]] == ["true", "true"]
+    checks = node_pkey_run(node, [
+        {"op": "verify", "pem": e3["pub_pem"], "digest": "SHA384", "pss": pss, "data_hex": data.hex(),
+         "sig_hex": signed["sig"]}
+        for pss, signed in zip((False, True), answers[2:], strict=True)
+    ])
+    assert [c["verified"] for c in checks] == [True, True]
+
+
 WRONG_KEY_PROGRAM = """\
 EC_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\\n" +

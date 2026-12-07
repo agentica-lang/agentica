@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 979,
+  "steps": 1001,
   "stdout": [
     "<OpenSSL.PKey RSA private>",
     "rfc7515 RS256 true true",
@@ -29,6 +29,7 @@
     "other key false",
     "empty data true true",
     "short sig false empty false long false",
+    "all 0xff false false",
     "3072 384 true",
     "own digest true true",
     "generate 1024 error kind=crypto.key",
