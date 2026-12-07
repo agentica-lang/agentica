@@ -328,7 +328,9 @@ OpenSSL.PKey.raw_private_key
 OpenSSL.PKey.raw_public_key
 OpenSSL.PKey.read
 OpenSSL.PKey.sign
+OpenSSL.PKey.sign_pss
 OpenSSL.PKey.verify
+OpenSSL.PKey.verify_pss
 OpenSSL.RSA.public_encrypt_oaep
 OpenSSL.Random.hex
 OpenSSL.Random.random_bytes.bytes

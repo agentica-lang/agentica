@@ -435,7 +435,7 @@ static bool detect_pkey_kind(const EVP_PKEY *pkey, agc_pkey_kind *out_kind) {
     *out_kind = AGC_PKEY_EC;
     return true;
   }
-  if (EVP_PKEY_is_a(pkey, "RSA") || EVP_PKEY_is_a(pkey, "RSA-PSS")) {
+  if (EVP_PKEY_is_a(pkey, "RSA")) {
     *out_kind = AGC_PKEY_RSA;
     return true;
   }
@@ -454,11 +454,14 @@ const char *agc_pkey_kind_name(agc_pkey_kind kind) {
   return "unknown";
 }
 
-void *agc_pkey_generate(agc_pkey_kind kind) {
+static bool rsa_size_ok(int bits) { return bits >= AGC_PKEY_RSA_MIN_BITS && bits <= AGC_PKEY_RSA_MAX_BITS; }
+
+void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits) {
   if (!digest_ready()) return NULL;
-  EVP_PKEY *pkey = kind == AGC_PKEY_ED25519 ? EVP_PKEY_Q_keygen(NULL, NULL, "ED25519")
-                   : kind == AGC_PKEY_EC    ? EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256")
-                                            : NULL;
+  EVP_PKEY *pkey = NULL;
+  if (kind == AGC_PKEY_ED25519) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "ED25519");
+  if (kind == AGC_PKEY_EC) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256");
+  if (kind == AGC_PKEY_RSA && rsa_size_ok(rsa_bits)) pkey = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t)rsa_bits);
   if (!pkey) ERR_clear_error();
   return pkey;
 }
@@ -505,10 +508,13 @@ agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_
     ERR_clear_error();
     return AGC_PKEY_PEM_UNSUPPORTED;
   }
-  agc_pkey_pem_status status = *out_kind != AGC_PKEY_EC   ? AGC_PKEY_PEM_DONE
-                               : !is_p256(pkey)               ? AGC_PKEY_PEM_UNSUPPORTED
-                               : !key_check(pkey, has_private) ? AGC_PKEY_PEM_BAD
-                                                              : AGC_PKEY_PEM_DONE;
+  agc_pkey_pem_status status = AGC_PKEY_PEM_DONE;
+  if (*out_kind == AGC_PKEY_EC)
+    status = !is_p256(pkey)                 ? AGC_PKEY_PEM_UNSUPPORTED
+             : !key_check(pkey, has_private) ? AGC_PKEY_PEM_BAD
+                                            : AGC_PKEY_PEM_DONE;
+  else if (*out_kind == AGC_PKEY_RSA && !rsa_size_ok(EVP_PKEY_get_bits(pkey)))
+    status = AGC_PKEY_PEM_RSA_SIZE;
   if (status != AGC_PKEY_PEM_DONE) {
     EVP_PKEY_free(pkey);
     ERR_clear_error();
@@ -592,19 +598,44 @@ void agc_pkey_pem_free(char *buf, size_t n, bool secret) {
   OPENSSL_free(buf);
 }
 
-/* The digest of a signature by a key of kind: none for Ed25519 (it hashes the data itself), SHA-256 for ECDSA P-256. */
-static const char *sig_digest(agc_pkey_kind kind) { return kind == AGC_PKEY_EC ? "SHA256" : NULL; }
+static const char *sig_hash_name(agc_sig_hash hash) {
+  switch (hash) {
+    case AGC_SIG_SHA256: return "SHA256";
+    case AGC_SIG_SHA384: return "SHA384";
+    case AGC_SIG_SHA512: return "SHA512";
+  }
+  return NULL;
+}
 
-bool agc_pkey_sign(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
-                   unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n) {
+/* Starts ctx signing (or verifying) with key: Ed25519 with no digest (it hashes the data itself), ECDSA P-256 with
+   SHA-256, or RSA with hash, in PKCS#1 v1.5 or in PSS with MGF1 on hash and a salt of the hash's length. */
+static bool sig_init(EVP_MD_CTX *ctx, const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss, bool sign) {
+  if (kind != AGC_PKEY_ED25519 && kind != AGC_PKEY_EC && kind != AGC_PKEY_RSA) return false;
+  const char *md = kind == AGC_PKEY_ED25519 ? NULL : kind == AGC_PKEY_EC ? "SHA256" : sig_hash_name(hash);
+  if (kind == AGC_PKEY_RSA && !md) return false;
+  EVP_PKEY_CTX *pctx = NULL;
+  int started = sign ? EVP_DigestSignInit_ex(ctx, &pctx, md, NULL, NULL, (EVP_PKEY *)key, NULL)
+                     : EVP_DigestVerifyInit_ex(ctx, &pctx, md, NULL, NULL, (EVP_PKEY *)key, NULL);
+  if (started != 1) return false;
+  if (kind != AGC_PKEY_RSA) return true;
+  if (!pss) return EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PADDING) == 1;
+  return EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) == 1 &&
+         EVP_PKEY_CTX_set_rsa_mgf1_md_name(pctx, md, NULL) == 1 &&
+         EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, RSA_PSS_SALTLEN_DIGEST) == 1;
+}
+
+bool agc_pkey_sign(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss, const unsigned char *data,
+                   size_t data_n, unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n) {
   static const unsigned char none = 0;
   *sig_n = 0;
-  if (!key || (kind != AGC_PKEY_ED25519 && kind != AGC_PKEY_EC) || !digest_ready()) return false;
+  if (!key || !digest_ready()) return false;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
   size_t len = AGC_PKEY_SIG_MAX_BYTES;
-  bool done = ctx && EVP_DigestSignInit_ex(ctx, NULL, sig_digest(kind), NULL, NULL, (EVP_PKEY *)key, NULL) == 1 &&
+  /* The first EVP_DigestSign call, with no buffer, gives the signature's size, so OpenSSL never writes past sig. */
+  bool done = ctx && sig_init(ctx, key, kind, hash, pss, true) && EVP_DigestSign(ctx, NULL, &len, NULL, 0) == 1 &&
+              len > 0 && len <= AGC_PKEY_SIG_MAX_BYTES &&
               EVP_DigestSign(ctx, sig, &len, data_n ? data : &none, data_n) == 1 && len > 0 &&
-              len <= AGC_PKEY_SIG_MAX_BYTES && (kind != AGC_PKEY_ED25519 || len == AGC_ED25519_SIG_BYTES);
+              (kind != AGC_PKEY_ED25519 || len == AGC_ED25519_SIG_BYTES);
   EVP_MD_CTX_free(ctx);
   if (!done) {
     OPENSSL_cleanse(sig, AGC_PKEY_SIG_MAX_BYTES);
@@ -615,14 +646,14 @@ bool agc_pkey_sign(const void *key, agc_pkey_kind kind, const unsigned char *dat
   return true;
 }
 
-agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
-                               const unsigned char *sig, size_t sig_n) {
+agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss,
+                               const unsigned char *data, size_t data_n, const unsigned char *sig, size_t sig_n) {
   static const unsigned char none = 0;
-  if (kind == AGC_PKEY_ED25519 ? sig_n != AGC_ED25519_SIG_BYTES : sig_n == 0 || sig_n > AGC_PKEY_SIG_MAX_BYTES)
-    return AGC_SIG_INVALID;
-  if (!key || (kind != AGC_PKEY_ED25519 && kind != AGC_PKEY_EC) || !digest_ready()) return AGC_SIG_FAILED;
+  size_t most = kind == AGC_PKEY_EC ? AGC_ECDSA_P256_SIG_MAX_BYTES : AGC_PKEY_SIG_MAX_BYTES;
+  if (kind == AGC_PKEY_ED25519 ? sig_n != AGC_ED25519_SIG_BYTES : sig_n == 0 || sig_n > most) return AGC_SIG_INVALID;
+  if (!key || !digest_ready()) return AGC_SIG_FAILED;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  if (!ctx || EVP_DigestVerifyInit_ex(ctx, NULL, sig_digest(kind), NULL, NULL, (EVP_PKEY *)key, NULL) != 1) {
+  if (!ctx || !sig_init(ctx, key, kind, hash, pss, false)) {
     EVP_MD_CTX_free(ctx);
     ERR_clear_error();
     return AGC_SIG_FAILED;

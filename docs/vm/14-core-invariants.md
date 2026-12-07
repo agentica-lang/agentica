@@ -48,9 +48,11 @@ joins the pool, and the pool would wait for a FIFO that never writes.
 - **Native compute calls** (`compute def`) run on the compute pool, VM threads
   apart from the libuv pool (§16.9, "Compute pool"). Such a call may run without
   bound and cannot be stopped once started (a cancel skips a queued one), so it
-  never takes a libuv pool thread. The key derivations of `KDF` run there too,
-  as jobs of their own kind (work capped before the job starts): a cancel skips
-  a queued one and drops the key of a running one. What the end of the run does
+  never takes a libuv pool thread. The key derivations of `KDF` and the RSA key
+  generations of `OpenSSL.PKey.generate_key` run there too, as jobs of their own
+  kind (work capped before the job starts; a key generation is bounded by its
+  bits, at most 16384): a cancel skips a queued one and drops the key of a
+  running one. What the end of the run does
   with compute calls is in §14.4 (steps 0 and 3).
 
 Known exceptions (the mechanisms are in §10.2.2):
@@ -177,8 +179,8 @@ seconds by default, set with
 2026-10-13. At exit, stdout and stderr count as part of the file
 flush. **When `main` ends, the program ends.** The steps are:
 
-0. start no queued compute job any more, a KDF derivation included
-   (`rt->over`, read by `run_compute` in `vm/loop.c`), and drop the compute
+0. start no queued compute job any more, a KDF derivation or an RSA key
+   generation included (`rt->over`, read by `run_compute` in `vm/loop.c`), and drop the compute
    calls that no pool thread has started (`agc_ffi_stop_queued` in
    `vm/ffi.c`): a call is made in full or never, one CAS on its phase decides;
 1. kill child processes (`close_children`, about 2 seconds at most, driving the

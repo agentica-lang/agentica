@@ -282,10 +282,10 @@ def test_cipher_and_cmac_in_eight_tasks_on_four_schedulers_match_one_task(tmp_pa
     assert (result.code, result.stdout, result.stderr) == (0, "true\n" * 8, "")
 
 
-# AES-256-GCM runs without the shared lock too (vm/crypto.c) and the KDFs on the compute pool, so eight tasks seal,
-# open and derive at once, which fills OpenSSL's cipher and KDF fetch caches from several schedulers and pool threads
-# (vm/tools/tsan.supp names their wrappers). Each task's answer must equal the same work done again in one task after
-# the parallel run.
+# AES-256-GCM runs without the shared lock too (vm/crypto.c) and the KDFs and RSA key generation on the compute pool,
+# so eight tasks seal, open, derive, generate and sign at once, which fills OpenSSL's cipher, KDF and key caches from
+# several schedulers and pool threads (vm/tools/tsan.supp names their wrappers). Each task's answer must equal the
+# same work done again in one task after the parallel run.
 GCM_KDF_TASKS = """\
 def work(seed: Int) -> Result[String]
   bytes = (0..65535).to_a.map do |i|
@@ -297,7 +297,11 @@ def work(seed: Int) -> Result[String]
   sealed = try OpenSSL.Cipher.aes_256_gcm_encrypt(key, iv, data, data.take(seed))
   opened = try OpenSSL.Cipher.aes_256_gcm_decrypt(key, iv, sealed, data.take(seed))
   scrypt = try OpenSSL.KDF.scrypt(data.take(8), key, 256, 4, 2, 32)
-  return ok("#{OpenSSL.Digest.sha256_hexdigest(sealed)} #{opened == data} #{OpenSSL.Digest.hexencode(scrypt)}")
+  rsa = try OpenSSL.PKey.generate_key("RSA")
+  pss = rsa.verify_pss(rsa.sign_pss(data), data)
+  signed = pss and rsa.verify(rsa.sign(data, digest: "SHA512"), data, "SHA512")
+  digest = OpenSSL.Digest.sha256_hexdigest(sealed)
+  return ok("#{digest} #{opened == data} #{OpenSSL.Digest.hexencode(scrypt)} #{signed}")
 end
 
 def main() -> Void

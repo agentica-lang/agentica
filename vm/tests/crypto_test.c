@@ -1,7 +1,7 @@
 /*
- * OpenSSL.PKey opaque handles, Ed25519 and ECDSA P-256 builtins: raw and PEM import/export,
- * public key extraction, signing, verification, wrong-type diagnostics,
- * secret-free inspect forms, and GC finalization.
+ * OpenSSL.PKey opaque handles, Ed25519, ECDSA P-256 and RSA signature builtins: raw and PEM
+ * import/export, public key extraction, signing, verification, wrong-type and wrong-digest
+ * diagnostics, RSA key sizes, secret-free inspect forms, and GC finalization.
  */
 #include "../core.h"
 #include "../digest.h"
@@ -22,6 +22,18 @@ static agc_value bytes_val(const void *data, size_t len) {
 static agc_value pkey_call(const char *name, uint32_t arity, agc_value *args) {
   return agc_test_call_row(&vm, name, arity, args);
 }
+
+static agc_value sha256(void) { return agc_test_str("SHA256"); }
+
+/* OpenSSL.PKey.generate_key(alg, bits) for a call that never parks: Ed25519, EC, or bits the row refuses. */
+static agc_value generate_with(agc_value alg, int64_t bits) {
+  agc_value args[2] = {alg, agc_int(bits)};
+  return pkey_call("OpenSSL.PKey.generate_key", 2, args);
+}
+
+static const agc_result *generate_str(agc_value alg) { return agc_as_result(&vm, generate_with(alg, 2048)); }
+
+static agc_value generate(const char *alg, int64_t bits) { return generate_with(agc_test_str(alg), bits); }
 
 static void str_is(const agc_string *s, const char *expected) {
   size_t len = strlen(expected);
@@ -101,8 +113,8 @@ static void test_rfc8032_and_raw_roundtrip(void) {
   const agc_bytes *pub_b = agc_as_bytes(&vm, got_pub->value);
   assert(pub_b->len == 32 && memcmp(pub_b->data, rfc8032_tv1_pub, 32) == 0);
 
-  agc_value sign_args[2] = {priv, bytes_val("", 0)};
-  agc_value sig = pkey_call("OpenSSL.PKey.sign", 2, sign_args);
+  agc_value sign_args[3] = {priv, bytes_val("", 0), sha256()};
+  agc_value sig = pkey_call("OpenSSL.PKey.sign", 3, sign_args);
   const agc_bytes *sig_b = agc_as_bytes(&vm, sig);
   assert(sig_b->len == 64 && memcmp(sig_b->data, rfc8032_tv1_sig, 64) == 0);
 
@@ -112,45 +124,45 @@ static void test_rfc8032_and_raw_roundtrip(void) {
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_key", 1, &pub))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_to_pem", 1, &pub))->ok);
 
-  agc_value ver_args[3] = {pub, sig, bytes_val("", 0)};
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  agc_value ver_args[4] = {pub, sig, bytes_val("", 0), sha256()};
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
   ver_args[0] = priv;
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   /* Wrong message, wrong signature byte, wrong signature length, and S >= L (0xFF...) all give false. */
   ver_args[0] = pub;
   ver_args[2] = bytes_val("x", 1);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   uint8_t bad_sig[64];
   memcpy(bad_sig, rfc8032_tv1_sig, sizeof bad_sig);
   bad_sig[0] ^= 1;
   ver_args[1] = bytes_val(bad_sig, sizeof bad_sig);
   ver_args[2] = bytes_val("", 0);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   memset(bad_sig + 32, 0xff, 32);
   ver_args[1] = bytes_val(bad_sig, sizeof bad_sig);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   ver_args[1] = bytes_val(rfc8032_tv1_sig, 63);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
   ver_args[1] = bytes_val("", 0);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   agc_value short_args[2] = {alg, bytes_val(rfc8032_tv1_priv, 31)};
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, short_args))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_public_key", 2, short_args))->ok);
 
   agc_value bad_alg[2] = {agc_test_str("RSA"), bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv)};
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &bad_alg[0]))->ok);
+  assert(!agc_as_result(&vm, generate("RSA", 1024))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, bad_alg))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_public_key", 2, bad_alg))->ok);
 }
 
 static void test_pem_and_wrong_key_type(void) {
   agc_value alg = agc_test_str("ED25519");
-  const agc_result *gen_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &alg));
+  const agc_result *gen_r = generate_str(alg);
   assert(gen_r->ok);
   agc_value gen = gen_r->value;
   const agc_result *priv_pem_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.private_to_pem", 1, &gen));
@@ -168,10 +180,10 @@ static void test_pem_and_wrong_key_type(void) {
   assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.private?", 1, &pub2)));
 
   agc_value msg = bytes_val("hello world", 11);
-  agc_value sign_args[2] = {priv2, msg};
-  agc_value sig = pkey_call("OpenSSL.PKey.sign", 2, sign_args);
-  agc_value ver_args[3] = {pub2, sig, msg};
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  agc_value sign_args[3] = {priv2, msg, sha256()};
+  agc_value sig = pkey_call("OpenSSL.PKey.sign", 3, sign_args);
+  agc_value ver_args[4] = {pub2, sig, msg, sha256()};
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   /* Encrypted, empty, or malformed PEMs fail with Result error. */
   agc_value enc = agc_test_str(encrypted_pem);
@@ -182,8 +194,8 @@ static void test_pem_and_wrong_key_type(void) {
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &bad))->ok);
 
   /* Signing with a public-only Ed25519 key halts with RUNTIME-CRYPTO-KEY-TYPE. */
-  agc_value bad_sign[2] = {pub2, msg};
-  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 2, bad_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_value bad_sign[3] = {pub2, msg, sha256()};
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, bad_sign, "RUNTIME-CRYPTO-KEY-TYPE");
 
   /* EC handles from PEM know they are EC and have no raw bytes; they sign and verify ECDSA P-256. */
   agc_value ec_pub_s = agc_test_str(ec_public_pem);
@@ -199,63 +211,136 @@ static void test_pem_and_wrong_key_type(void) {
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_public_key", 1, &ec_pub))->ok);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.raw_private_key", 1, &ec_priv))->ok);
 
-  agc_value ec_ver[3] = {ec_pub, sig, msg};
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ec_ver)));
-  agc_value ec_sign[2] = {ec_priv, msg};
-  ec_ver[1] = pkey_call("OpenSSL.PKey.sign", 2, ec_sign);
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ec_ver)));
+  agc_value ec_ver[4] = {ec_pub, sig, msg, sha256()};
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ec_ver)));
+  agc_value ec_sign[3] = {ec_priv, msg, sha256()};
+  ec_ver[1] = pkey_call("OpenSSL.PKey.sign", 3, ec_sign);
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ec_ver)));
   ec_sign[0] = ec_pub;
-  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 2, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
 
-  /* An RSA handle neither signs nor verifies yet. */
+  /* A public RSA handle verifies (a wrong signature is false) but does not sign. */
   agc_value rsa_s = agc_test_str(rsa_public_pem);
   const agc_result *rsa_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &rsa_s));
   assert(rsa_r->ok);
-  agc_value rsa_ver[3] = {rsa_r->value, sig, msg};
-  agc_test_fails_row(&vm, "OpenSSL.PKey.verify", 3, rsa_ver, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_value rsa_ver[4] = {rsa_r->value, sig, msg, sha256()};
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, rsa_ver)));
+  agc_value rsa_sign[3] = {rsa_r->value, msg, sha256()};
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, rsa_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+
+  /* An EC or Ed25519 key takes only digest SHA256, and neither signs PSS. */
+  ec_sign[0] = ec_priv;
+  ec_sign[2] = agc_test_str("SHA384");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, ec_sign, "RUNTIME-CRYPTO-DIGEST");
+  sign_args[2] = agc_test_str("SHA512");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, sign_args, "RUNTIME-CRYPTO-DIGEST");
+  ec_sign[2] = sha256();
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign_pss", 3, ec_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.verify_pss", 4, ec_ver, "RUNTIME-CRYPTO-KEY-TYPE");
+}
+
+/* The RSA key sizes and signatures: a key from the adapter (generation parks on the compute pool, which this test does
+   not run) read back through its PEM signs PKCS#1 v1.5 (deterministic) and PSS (a fresh salt) with each digest; a
+   signature longer than any key's, another digest or the other padding is false; a digest the key does not take
+   halts. */
+static void test_rsa(void) {
+  assert(!agc_pkey_generate(AGC_PKEY_RSA, AGC_PKEY_RSA_MIN_BITS - 1));
+  assert(!agc_pkey_generate(AGC_PKEY_RSA, AGC_PKEY_RSA_MAX_BITS + 1));
+  void *raw = agc_pkey_generate(AGC_PKEY_RSA, AGC_PKEY_RSA_MIN_BITS);
+  assert(raw);
+  char *pem = NULL;
+  size_t pem_n = 0;
+  assert(agc_pkey_to_pem(raw, true, &pem, &pem_n));
+  agc_value pem_s = agc_string_value(agc_make_string(pem, pem_n, pem_n));
+  agc_pkey_pem_free(pem, pem_n, true);
+  agc_pkey_free(raw);
+  const agc_result *read_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &pem_s));
+  assert(read_r->ok);
+  agc_value key = read_r->value;
+  str_is(agc_text(&vm, key), "<OpenSSL.PKey RSA private>");
+  agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &key);
+
+  const char *digests[] = {"SHA256", "sha384", "SHA512"};
+  agc_value msg = bytes_val("rsa", 3);
+  for (size_t i = 0; i < sizeof digests / sizeof *digests; i++) {
+    agc_value digest = agc_test_str(digests[i]);
+    agc_value sign_args[3] = {key, msg, digest};
+    agc_value rs = pkey_call("OpenSSL.PKey.sign", 3, sign_args);
+    agc_value ps = pkey_call("OpenSSL.PKey.sign_pss", 3, sign_args);
+    const agc_bytes *rs_b = agc_as_bytes(&vm, rs), *ps_b = agc_as_bytes(&vm, ps);
+    assert(rs_b->len == 256 && ps_b->len == 256);
+    const agc_bytes *rs_again = agc_as_bytes(&vm, pkey_call("OpenSSL.PKey.sign", 3, sign_args));
+    const agc_bytes *ps_again = agc_as_bytes(&vm, pkey_call("OpenSSL.PKey.sign_pss", 3, sign_args));
+    assert(memcmp(rs_again->data, rs_b->data, 256) == 0 && memcmp(ps_again->data, ps_b->data, 256) != 0);
+    agc_value ver[4] = {pub, rs, msg, digest};
+    assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver)));
+    assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify_pss", 4, ver)));
+    ver[1] = ps;
+    assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify_pss", 4, ver)));
+    assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver)));
+    ver[3] = agc_test_str(i == 0 ? "SHA512" : "SHA256");
+    assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify_pss", 4, ver)));
+  }
+
+  uint8_t big[AGC_PKEY_SIG_MAX_BYTES + 1];
+  memset(big, 0x5a, sizeof big);
+  agc_value ver[4] = {pub, bytes_val(big, sizeof big), msg, sha256()};
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver)));
+  ver[1] = bytes_val(big, 256);
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify_pss", 4, ver)));
+
+  agc_value bad_digest[3] = {key, msg, agc_test_str("SHA1")};
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign", 3, bad_digest, "RUNTIME-CRYPTO-DIGEST");
+  bad_digest[2] = agc_test_str("SHA-256");
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign_pss", 3, bad_digest, "RUNTIME-CRYPTO-DIGEST");
+  agc_value pub_sign[3] = {pub, msg, sha256()};
+  agc_test_fails_row(&vm, "OpenSSL.PKey.sign_pss", 3, pub_sign, "RUNTIME-CRYPTO-KEY-TYPE");
+
+  assert(!agc_as_result(&vm, generate("RSA", AGC_PKEY_RSA_MIN_BITS - 1))->ok);
+  assert(!agc_as_result(&vm, generate("RSA", AGC_PKEY_RSA_MAX_BITS + 1))->ok);
+  assert(!agc_as_result(&vm, generate("Ed25519", 4096))->ok);
 }
 
 /* A generated P-256 key signs in DER (at most 72 bytes, a fresh nonce each time); malformed signatures and a key on
    another curve are refused without a crash. */
 static void test_ecdsa_p256(void) {
   agc_value alg = agc_test_str("prime256v1");
-  const agc_result *gen_r = agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &alg));
+  const agc_result *gen_r = generate_str(alg);
   assert(gen_r->ok);
   agc_value key = gen_r->value;
   str_is(agc_as_string(&vm, pkey_call("OpenSSL.PKey.algorithm", 1, &key)), "EC");
   str_is(agc_text(&vm, key), "<OpenSSL.PKey EC private>");
   agc_value msg = bytes_val("ecdsa", 5);
-  agc_value sign_args[2] = {key, msg};
-  agc_value sig = pkey_call("OpenSSL.PKey.sign", 2, sign_args);
+  agc_value sign_args[3] = {key, msg, sha256()};
+  agc_value sig = pkey_call("OpenSSL.PKey.sign", 3, sign_args);
   const agc_bytes *sig_b = agc_as_bytes(&vm, sig);
-  assert(sig_b->len >= 8 && sig_b->len <= AGC_PKEY_SIG_MAX_BYTES && sig_b->data[0] == 0x30);
-  const agc_bytes *again = agc_as_bytes(&vm, pkey_call("OpenSSL.PKey.sign", 2, sign_args));
+  assert(sig_b->len >= 8 && sig_b->len <= AGC_ECDSA_P256_SIG_MAX_BYTES && sig_b->data[0] == 0x30);
+  const agc_bytes *again = agc_as_bytes(&vm, pkey_call("OpenSSL.PKey.sign", 3, sign_args));
   assert(again->len != sig_b->len || memcmp(again->data, sig_b->data, sig_b->len) != 0);
 
   agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &key);
-  agc_value ver_args[3] = {pub, sig, msg};
-  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
-  uint8_t bad[AGC_PKEY_SIG_MAX_BYTES + 1];
+  agc_value ver_args[4] = {pub, sig, msg, sha256()};
+  assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
+  uint8_t bad[AGC_ECDSA_P256_SIG_MAX_BYTES + 1];
   memcpy(bad, sig_b->data, sig_b->len);
   bad[sig_b->len] = 0;
   ver_args[1] = bytes_val(bad, sig_b->len + 1);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
   bad[1] ^= 0x7f;
   ver_args[1] = bytes_val(bad, sig_b->len);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
   memset(bad, 0xff, sizeof bad);
   ver_args[1] = bytes_val(bad, sizeof bad);
-  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 3, ver_args)));
+  assert(!agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
 
   agc_value p384 = agc_test_str(p384_public_pem);
   assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &p384))->ok);
-  agc_value ec = agc_test_str("EC");
-  assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &ec))->ok);
+  assert(!agc_as_result(&vm, generate("EC", 2048))->ok);
 }
 
 static void test_serialization_cost(void) {
   agc_value alg = agc_test_str("Ed25519");
-  agc_value small = agc_as_result(&vm, pkey_call("OpenSSL.PKey.generate_key", 1, &alg))->value;
+  agc_value small = generate_str(alg)->value;
   agc_value pem = agc_test_str(ec_private_pem);
   const agc_result *imported = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &pem));
   assert(imported->ok);
@@ -332,6 +417,7 @@ int main(void) {
   test_rfc8032_and_raw_roundtrip();
   test_pem_and_wrong_key_type();
   test_ecdsa_p256();
+  test_rsa();
   test_serialization_cost();
   test_inspect();
   test_key_release();
