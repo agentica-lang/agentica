@@ -1,4 +1,4 @@
-## Regex literals in the checker (docs/future/48-regex.md, 48.6): the file must import std/regex, and the body must be
+## Regex literals in the checker (#990, 48.10): the file must import std/regex, and the body must be
 ## a valid pattern, which std/regex itself decides, so a literal cannot fail at run time.
 
 import Ast from "../syntax/ast"

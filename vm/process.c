@@ -1405,7 +1405,7 @@ static bool own_env(bool drop_uring, const char *name) {
   return uring || env_prefix(name, CHANNEL_PREFIX);
 }
 
-/* One VM owns the metrics port and file (docs/future/28-vm-metrics.md 28.5): a child VM, or a runner the BDD
+/* One VM owns the metrics port and file (#992): a child VM, or a runner the BDD
    driver starts, would fight for them. Whole names are matched, so the first never catches the second. */
 static bool metrics_env(const char *name) {
   return env_prefix(name, METRICS_ENV) ||
