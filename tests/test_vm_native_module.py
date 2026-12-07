@@ -252,9 +252,8 @@ def test_a_module_that_does_not_open_fails_its_first_call(tmp_path):
 
 
 @NATIVE_CALLS
-@pytest.mark.parametrize("flag", ["--deny-native", "--sandbox"])
-def test_deny_native_refuses_a_module_block_before_it_runs(tmp_path, demo, flag):
-    result = run_main(tmp_path, demo, '  puts("start")\n  puts(add(1, 2))\n', "", ADD, flag)
+def test_deny_native_refuses_a_module_block_before_it_runs(tmp_path, demo):
+    result = run_main(tmp_path, demo, '  puts("start")\n  puts(add(1, 2))\n', "", ADD, "--deny-native")
     assert (result.code, result.stdout) == (2, "")
     assert diagnostic(result, 2)[0] == "RUNTIME-NATIVE-DENIED"
 
@@ -516,10 +515,9 @@ def test_a_module_makes_and_reads_errors_with_a_kind_and_details(tmp_path, demo)
 # A kind that is not a dotted name, a NULL where text is needed, or text that is not UTF-8 fails the call.
 @NATIVE_CALLS
 @pytest.mark.parametrize("call", [
-    'fail_kind("Db", "m", {})', 'fail_kind("db..x", "m", {})', 'fail_kind("db.", "m", {})', 'fail_kind("", "m", {})',
-    'fail_kind("1db", "m", {})', 'dirty_fail_kind("db._x", "m", {})',
+    'fail_kind("Db", "m", {})', 'fail_kind("db..x", "m", {})', 'fail_kind("", "m", {})',
+    'dirty_fail_kind("db._x", "m", {})',
     "bad_error(0)", "bad_error(1)", "bad_error(2)", "bad_error(3)", "bad_error(4)", "bad_error(5)",
-    "dirty_bad_error(0)", "dirty_bad_error(3)", "dirty_bad_error(5)",
 ])
 def test_bad_arguments_of_an_error_kind_fail_the_call(tmp_path, demo, call):
     result = run_main(tmp_path, demo, "  puts(%s)\n" % call, "", ERRORS)

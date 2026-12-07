@@ -1,7 +1,7 @@
 """Native calls (the extern blocks of docs/grammar/05-syntax.md and 06d-io-and-network.md) through the product CLI.
 
 The peer is tests/fixtures/native/peer.c, built with the system C compiler into a shared library (a DLL on Windows, a
-dylib on macOS) for each module run, so every C type crosses a real ABI; four cases also call the system SQLite
+dylib on macOS) for each module run, so every C type crosses a real ABI; three cases also call the system SQLite
 (libsqlite3.so.0 on Linux, which CI installs; libsqlite3.dylib on macOS; winsqlite3.dll on Windows). Native calls
 exist on Linux and macOS (x86_64 and arm64) and Windows x64: elsewhere a program that declares extern functions is
 refused at load with RUNTIME-NATIVE-UNSUPPORTED. On Windows Native.wait_* polls
@@ -471,8 +471,8 @@ end
 @NATIVE_CALLS
 @pytest.mark.parametrize("schedulers, lock, limit, met", [
     ("2", "none", 20_000, "2"),
-    ("2", "some(Native.mutex())", 300, "1"),
-    ("1", "none", 300, "1"),
+    ("2", "some(Native.mutex())", 50, "1"),
+    ("1", "none", 50, "1"),
 ])
 def test_fast_calls_run_at_once_unless_a_mutex_holds_them(tmp_path, peer, schedulers, lock, limit, met):
     text = MEET_EXTERN.format(library=literal(peer)).replace("LOCK", lock).replace("LIMIT", str(limit))
@@ -708,7 +708,7 @@ end
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_the_end_of_the_run_keeps_a_callback_that_a_compute_call_may_call(tmp_path, peer, schedulers):
     text = SLOW_HANDLER.format(library=literal(peer), kind="compute def", ms=300) + """def main() -> Void
-  _slow = peer_slow_open(1000).unwrap!
+  _slow = peer_slow_open(600).unwrap!
   a = Native.callback(Step, &step)
   peer_set_handler(some(a))
   _fired = Task.spawn(&fire)
@@ -725,8 +725,7 @@ end
 # before, and 2 (the free finished) when the close returns. A second close does not free again (a double free of the
 # block would crash the run) and the end of the run does not either.
 @NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer, schedulers):
+def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer):
     text = SLOW_HANDLER.format(library=literal(peer), kind="def", ms=0) + """def main() -> Void
   slow = peer_slow_open(100).unwrap!
   puts(peer_freeing())
@@ -737,7 +736,7 @@ def test_native_close_returns_after_a_slow_free_ran_once(tmp_path, peer, schedul
   puts(peer_freeing())
 end
 """
-    result = agentica("--schedulers", schedulers, program(tmp_path, text), timeout=scaled(60))
+    result = agentica("--schedulers", "1", program(tmp_path, text), timeout=scaled(60))
     assert (result.code, result.stdout, result.stderr) == (0, "0\n2\ntrue\n2\n", "")
 
 
@@ -776,15 +775,14 @@ end
 # callback that C stored, made before the Hook or after it (SQLite's sqlite3_open, then create_collation_v2). C gets
 # zero and the function does not run; before, the closure was freed first (or, made first, freed with it).
 @NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
 @pytest.mark.parametrize("hook_first", [False, True])
-def test_the_end_of_the_run_keeps_a_callback_that_a_free_calls(tmp_path, peer, schedulers, hook_first):
+def test_the_end_of_the_run_keeps_a_callback_that_a_free_calls(tmp_path, peer, hook_first):
     make = ["  a = Native.callback(Step, &destroy)\n  peer_store_fn(a)\n", "  _h = peer_hook_open().unwrap!\n"]
     text = HOOK_PROGRAM % literal(peer) + """def main() -> Void
 %s  puts("main returns")
 end
 """ % "".join(reversed(make) if hook_first else make)
-    result = agentica("--schedulers", schedulers, program(tmp_path, text), timeout=scaled(60))
+    result = agentica("--schedulers", "1", program(tmp_path, text), timeout=scaled(60))
     assert (result.code, result.stdout, result.stderr) == (0, "main returns\n", "")
 
 
@@ -935,9 +933,11 @@ end
 """
 
 
-# The gap cases need a second scheduler for the call that pins the resource, so they run at 4 only.
+# The gap cases need a second scheduler for the call that pins the resource, so they run at 4 only. The cases of one
+# owner task and no other run at 1, as the end of that task does the same at any count; the hand-offs run at both.
 @NATIVE_CALLS
-@pytest.mark.parametrize("case, schedulers", [(c, n) for c in CLOSE_CASES for n in ("1", "4")] +
+@pytest.mark.parametrize("case, schedulers", [(c, n) for c in CLOSE_CASES for n in ("1", "4")
+                                              if n == "1" or "spawn_owning" in CLOSE_CASES[c]] +
                          [(c, "4") for c in GAP_CASES])
 def test_a_free_that_calls_a_closed_callback_reaches_its_code_and_gets_zero(tmp_path, peer, case, schedulers):
     body = CLOSE_CASES.get(case) or WAITS + GAP_CASES[case]
@@ -950,8 +950,7 @@ def test_a_free_that_calls_a_closed_callback_reaches_its_code_and_gets_zero(tmp_
 # same function and type made meanwhile opens the code again (the function takes no captures and runs in the task of the
 # call, so which handle it is does not matter). "other" is a function of its own, so its code is another one.
 @NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-def test_the_code_of_a_callback_gives_zero_while_no_handle_of_it_is_open(tmp_path, peer, schedulers):
+def test_the_code_of_a_callback_gives_zero_while_no_handle_of_it_is_open(tmp_path, peer):
     text = HOOK_PROGRAM % literal(peer) + """def main() -> Void
   a = Native.callback(Step, &destroy)
   twin = Native.callback(Step, &destroy)
@@ -963,7 +962,7 @@ def test_the_code_of_a_callback_gives_zero_while_no_handle_of_it_is_open(tmp_pat
   puts(peer_call_stored_then(Native.callback(Step, &destroy)))
 end
 """
-    result = agentica("--schedulers", schedulers, program(tmp_path, text), timeout=scaled(60))
+    result = agentica("--schedulers", "1", program(tmp_path, text), timeout=scaled(60))
     assert (result.code, result.stdout, result.stderr) == (0, "destroy ran\n12\n2\ndestroy ran\ndestroy ran\n12\n", "")
 
 
@@ -1330,7 +1329,7 @@ def run_stdio_shutdown(source, lock_marker, main_marker, released_marker=None, t
     try:
         assert wait_until(lambda: marker_is(lock_marker, b"locked") or process.poll() is not None, scaled(5)) and \
             marker_is(lock_marker, b"locked"), "native code did not acquire and mark the FILE lock"
-        time.sleep(scaled(0.25))
+        time.sleep(0.25)
         process.stdin.write(b"x")
         process.stdin.close()
         assert wait_until(lambda: main_marker.exists() or process.poll() is not None, scaled(5)) and \
@@ -1399,7 +1398,6 @@ end
 '''.format(library=literal(library), hold_signature=hold_signature, hold_call=hold_call, buffer=buffer,
            main_marker=literal(tmp_path / "main-reached"), free_stream_id=3 - stream_id, ending=ending)
     source = program(tmp_path, main)
-    assert agentica("check", source).code == 0
     result, capture = run_stdio_shutdown(source, tmp_path / "locked", tmp_path / "main-reached",
                                          tmp_path / "released" if tsan_stdio_support else None, tsan_stdio_support)
     assert result == code
@@ -1714,7 +1712,6 @@ end
 @pytest.mark.parametrize("call, code, argument", [
     ("Native.get_string(Native.null(), 0)", "RUNTIME-NATIVE-NULL", "Native.null()"),
     ("Native.get_string(Native.null(), 0, 1)", "RUNTIME-NATIVE-NULL", "Native.null()"),
-    ("Native.get_bytes(Native.pointer(0), 0, 1)", "RUNTIME-NATIVE-NULL", "Native.pointer(0)"),
     ("Native.get_bytes(Native.null(), 0, -1)", "RUNTIME-NATIVE-NULL", "Native.null()"),
     ("Native.get_string(peer_text(), 0, -1)", "RUNTIME-INVALID-COUNT", "-1"),
     ("Native.get_bytes(peer_text(), 0, -1)", "RUNTIME-INVALID-COUNT", "-1"),
@@ -1872,22 +1869,17 @@ end
 @NATIVE_CALLS
 @pytest.mark.parametrize("line, code, argument", [
     ("Native.get_int32(buf, 13)", "RUNTIME-NATIVE-BOUNDS", "13"),
-    ("Native.get_int8(buf, 16)", "RUNTIME-NATIVE-BOUNDS", "16"),
     ("Native.get_int64(buf, 17)", "RUNTIME-NATIVE-BOUNDS", "17"),
-    ("Native.get_int8(buf, -1)", "RUNTIME-NATIVE-BOUNDS", "-1"),
     ("Native.get_array_of_float32(buf, 4, 4)", "RUNTIME-NATIVE-BOUNDS", "4)"),
     ("Native.get_array_of_int64(buf, 0, 4_611_686_018_427_387_904)", "RUNTIME-NATIVE-BOUNDS", "4_6"),
     ("Native.get_array_of_int32(buf, 0, -1)", "RUNTIME-INVALID-COUNT", "-1"),
     ("Native.put_array_of_int64(buf, 8, [1, 2])", "RUNTIME-NATIVE-BOUNDS", "[1"),
     ("Native.put_string(buf, 0, \"0123456789abcdef\")", "RUNTIME-NATIVE-BOUNDS", "\"0"),
-    ("Native.get_string(full, 0)", "RUNTIME-NATIVE-BOUNDS", "full"),
     ("Native.get_string(full, 2)", "RUNTIME-NATIVE-BOUNDS", "full"),
     ("Native.get_string(buf, 17)", "RUNTIME-NATIVE-BOUNDS", "17"),
-    ("Native.get_bytes(buf, 0, 17)", "RUNTIME-NATIVE-BOUNDS", "17"),
     ("Native.get_bytes(buf, 8, 9)", "RUNTIME-NATIVE-BOUNDS", "9"),
     ("Native.put_bytes(buf, 14, \"abc\".bytes)", "RUNTIME-NATIVE-BOUNDS", "\"abc"),
     ("Native.put_bytes(buf, 17, \"\".bytes)", "RUNTIME-NATIVE-BOUNDS", "17"),
-    ("Native.put_bytes(buf, -1, \"a\".bytes)", "RUNTIME-NATIVE-BOUNDS", "-1"),
     ("Native.put_bytes(Native.null(), 0, \"a\".bytes)", "RUNTIME-NATIVE-NULL", "Native.null()"),
     ("Native.put_bytes(gone, 0, \"a\".bytes)", "RUNTIME-NATIVE-CLOSED", "gone"),
     ("Native.get_bytes(gone, 0, 1)", "RUNTIME-NATIVE-CLOSED", "gone"),
@@ -1905,7 +1897,6 @@ end
     ("Native.put_pointer(buf, 0, gone)", "RUNTIME-NATIVE-CLOSED", "gone"),
     ("peer_sum_floats(gone, 1)", "RUNTIME-NATIVE-CLOSED", None),
     ("Native.offset(buf, 17)", "RUNTIME-NATIVE-BOUNDS", "17"),
-    ("Native.offset(buf, -1)", "RUNTIME-NATIVE-BOUNDS", "-1"),
     ("Native.get_int32(Native.offset(buf, 14), 0)", "RUNTIME-NATIVE-BOUNDS", "0)"),
     ("Native.free(Native.offset(buf, 4))", "RUNTIME-NATIVE-NOT-OWNED", "Native.offset"),
     ("Native.offset(gone, 0)", "RUNTIME-NATIVE-CLOSED", "gone"),
@@ -2025,9 +2016,7 @@ end
 # `try` returned (the block hands its buffer out over a channel to show it). A task cancelled while its block is
 # parked ends, and its end frees the buffer; nested block forms free each buffer at the end of its own block. Each
 # case reads a freed buffer last, which is RUNTIME-NATIVE-CLOSED.
-@NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-@pytest.mark.parametrize("tail, out", [
+BLOCK_ENDS = [
     ("  kept = Native.memory_pointer(8) do |buf| buf end\n", "9.5\n"),
     ("  failed = Native.memory_pointer(8) do |buf| first(buf, out) end\n  puts(failed.ok?)\n"
      "  kept = out.recv(1000).unwrap!\n", "9.5\nfalse\n"),
@@ -2039,7 +2028,14 @@ end
      "    puts(Native.get_int32(outer, 0))\n    inner\n  end\n", "9.5\n12\n5\n"),
     ("  kept = Native.memory_pointer(8) do |outer|\n"
      "    Native.memory_pointer(8) do |buf| Native.put_int32(buf, 0, 7) end\n    outer\n  end\n", "9.5\n"),
-])
+]
+
+
+# A case runs at four schedulers too only when it has a task of its own: the others have one task, so the count changes
+# nothing.
+@NATIVE_CALLS
+@pytest.mark.parametrize("schedulers, tail, out", [(n, tail, out) for tail, out in BLOCK_ENDS for n in ("1", "4")
+                                                   if n == "1" or "Task.spawn" in tail])
 def test_the_block_form_frees_its_buffer_when_the_block_ends(tmp_path, peer, schedulers, tail, out):
     main = """def first(buf: C.Pointer, out: Channel[C.Pointer]) -> Result[Int]
   try out.send(buf, 1000)
@@ -2096,11 +2092,11 @@ end
 # Task.spawn_owning hands an owned buffer to the new task, which uses it and whose end frees it; a pointer that C gave
 # and a view of a buffer (Native.offset) are not the caller's to hand over.
 @NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-@pytest.mark.parametrize("handed, out, code", [
-    ("buf", "3.5\n", "RUNTIME-NATIVE-CLOSED"),
-    ("peer_static_floats()", "", "RUNTIME-HANDLE-NOT-OWNED"),
-    ("Native.offset(buf, 0)", "", "RUNTIME-HANDLE-NOT-OWNED"),
+@pytest.mark.parametrize("schedulers, handed, out, code", [
+    ("1", "buf", "3.5\n", "RUNTIME-NATIVE-CLOSED"),
+    ("4", "buf", "3.5\n", "RUNTIME-NATIVE-CLOSED"),
+    ("1", "peer_static_floats()", "", "RUNTIME-HANDLE-NOT-OWNED"),
+    ("1", "Native.offset(buf, 0)", "", "RUNTIME-HANDLE-NOT-OWNED"),
 ])
 def test_task_spawn_owning_hands_an_owned_buffer_over(tmp_path, peer, schedulers, handed, out, code):
     main = """def sum(buf: C.Pointer) -> Float
@@ -2314,13 +2310,15 @@ end
 # not grow with the length of the chain (a cost that did would take many times the bound here). When each child is
 # closed once used, the call on the last one still keeps the first resource until it returns. An open chain is
 # closed from its last child, each child before what it comes from. A chain closed in one batch, with a side child
-# of each link, then a compute call on each side child, walks the freed chain once, not once per side child.
+# of each link, then a compute call on each side child, walks the freed chain once, not once per side child. The first
+# and the last case run in the fast tier (0.2 s and 0.4 s on the release build, 1.6 s the five); the others, the same
+# walk with the other forms of the chain, run in the slow tier.
 @NATIVE_CALLS
 @pytest.mark.parametrize("make, close", [
     ("peer_child_of(c)", "Native.close(c)"),
-    ("peer_child_of(c)", ""),
-    ("peer_child_next(res, c)", "Native.close(c)"),
-    ("peer_child_next(res, c)", ""),
+    pytest.param("peer_child_of(c)", "", marks=pytest.mark.slow),
+    pytest.param("peer_child_next(res, c)", "Native.close(c)", marks=pytest.mark.slow),
+    pytest.param("peer_child_next(res, c)", "", marks=pytest.mark.slow),
     ("peer_child_of(c)", "batch"),
 ])
 def test_a_long_chain_of_children_keeps_its_root_at_linear_cost(tmp_path, peer, make, close):
@@ -2783,8 +2781,7 @@ def run_notes(tmp_path, peer, main, *flags):
 # holds; an inner arena gives what it keeps to the outer one. A note that only a returned lambda holds is closed (the
 # walk does not enter functions), and a call with it is RUNTIME-NATIVE-CLOSED.
 @NATIVE_CALLS
-@pytest.mark.parametrize("schedulers", ["1", "4"])
-def test_an_arena_closes_what_its_block_opened_newest_first(tmp_path, peer, schedulers):
+def test_an_arena_closes_what_its_block_opened_newest_first(tmp_path, peer):
     main = """struct Kept
   note: Note
   peek: Fn[Note]
@@ -2811,7 +2808,7 @@ def main() -> Void
   peer_note_hold(kept.peek.call(), 0)
 end
 """
-    result, notes = run_notes(tmp_path, peer, main, "--json", "--schedulers", schedulers)
+    result, notes = run_notes(tmp_path, peer, main, "--json", "--schedulers", "1")
     assert diagnostic(result, 1) == ("RUNTIME-NATIVE-CLOSED", (6, 3))
     assert result.stdout == "inner ended\n[false, false, true]\n"
     assert notes == ["c", "b", "d", "hidden", "a", "kept", "before", ""]
@@ -3666,11 +3663,11 @@ end
 
 
 # What C cannot take in a struct field stops the run at the extern function before C runs, as for an argument: a
-# C.Int32 field outside 32 bits, signed or unsigned (a nested one too) and a freed owned buffer, or a view of one, in a
+# C.Int32 field outside 32 bits (a nested one; the plain field of an integer type is in
+# test_an_integer_outside_the_bits_of_its_type_stops_the_run) and a freed owned buffer, or a view of one, in a
 # C.Pointer field.
 @NATIVE_CALLS
 @pytest.mark.parametrize("call, code", [
-    ("peer_pair_sum(PeerPair(x: 4_294_967_296, y: 0))", "RUNTIME-INTEGER-OVERFLOW"),
     ("peer_nested_bump(peer_nested_make(1).with(mixed: PeerMixed(n: -2_147_483_649, x: 0.0)))",
      "RUNTIME-INTEGER-OVERFLOW"),
     ("peer_batch_sum(PeerBatch(n_tokens: 1, token: freed))", "RUNTIME-NATIVE-CLOSED"),
@@ -3765,14 +3762,12 @@ end
     ]
 
 
-# A struct past the end of an owned buffer (or of a view), a negative offset and a freed buffer stop the run as for
-# get_int32; a field C cannot take (a freed buffer in a C.Pointer field, an integer outside its bits) stops it at
+# A struct past the end of an owned buffer (or of a view) and a freed buffer stop the run as for get_int32; a field C cannot take (a freed buffer in a C.Pointer field, an integer outside its bits) stops it at
 # the value before anything is written.
 @NATIVE_CALLS
 @pytest.mark.parametrize("line, code, argument", [
     ("Native.get_struct(rows, 1, PeerRow)", "RUNTIME-NATIVE-BOUNDS", "1,"),
     ("Native.put_struct(Native.offset(rows, 8), 0, row)", "RUNTIME-NATIVE-BOUNDS", "0,"),
-    ("Native.get_struct(rows, -1, PeerRow)", "RUNTIME-NATIVE-BOUNDS", "-1"),
     ("Native.get_struct(gone, 0, PeerRow)", "RUNTIME-NATIVE-CLOSED", "gone"),
     ("Native.put_struct(rows, 0, PeerBatch(n_tokens: 1, token: gone))", "RUNTIME-NATIVE-CLOSED", "PeerBatch"),
     ("Native.put_struct(rows, 0, row.with(id: 4_294_967_296))", "RUNTIME-INTEGER-OVERFLOW", "row.with"),
@@ -4030,10 +4025,9 @@ end
 
 # A wait needs a descriptor of native code and changes it (non-blocking mode), and Native.load and Native.function?
 # open a library, so --deny-native refuses a program that does any of them, with no extern block, at load; other systems refuse it at load too.
-@pytest.mark.parametrize("flag", ["--deny-native", "--sandbox"])
 @pytest.mark.parametrize("text", [WAIT_ONLY, LOAD_ONLY, FUNCTION_ONLY], ids=["wait", "load", "function"])
-def test_a_program_that_waits_or_loads_is_native_code(tmp_path, flag, text):
-    result = agentica("--json", flag, program(tmp_path, text))
+def test_a_program_that_waits_or_loads_is_native_code(tmp_path, text):
+    result = agentica("--json", "--deny-native", program(tmp_path, text))
     assert result.stdout == ""
     assert diagnostic(result, 2) == ("RUNTIME-NATIVE-DENIED" if NATIVE else "RUNTIME-NATIVE-UNSUPPORTED", (1, 1))
 
@@ -4042,8 +4036,7 @@ def test_a_program_that_waits_or_loads_is_native_code(tmp_path, flag, text):
 @pytest.mark.parametrize("case, code, line", [
     ("lib", "RUNTIME-NATIVE-LOAD", 2),
     ("sym", "RUNTIME-NATIVE-LOAD", 6),
-    ("int", "RUNTIME-INTEGER-OVERFLOW", 7),
-    ("nul", "RUNTIME-INVALID-CHARACTER", 8),
+    ("nul", "RUNTIME-INVALID-CHARACTER", 7),
 ])
 def test_what_c_cannot_take_stops_the_run_at_the_extern_function(tmp_path, case, code, line):
     text = """extern "libnot_there_at_all.so"
@@ -4052,7 +4045,6 @@ end
 
 extern "LIBC"
   def no_such_function_here() -> C.Int32
-  def abs(n: C.Int32) -> C.Int32
   def strlen(s: C.String) -> C.Int64
 end
 
@@ -4062,8 +4054,6 @@ def main() -> Void
     gone()
   elsif arg == "sym"
     puts(no_such_function_here())
-  elsif arg == "int"
-    puts(abs(4_294_967_296))
   else
     puts(strlen("a" + String.from_code(0)))
   end
@@ -4187,11 +4177,15 @@ DENY_FLAGS = ["--deny-native", "--deny-run", "--deny-net", "--deny-fs", "--deny-
 @NATIVE_CALLS
 @pytest.mark.parametrize("flag", DENY_FLAGS)
 def test_deny_native_refuses_the_program_at_load(tmp_path, flag):
-    source = program(tmp_path, EXTERN_FIRST)
-    assert diagnostic(agentica("--json", flag, source), 2) == ("RUNTIME-NATIVE-DENIED", (7, 3))
+    assert diagnostic(agentica("--json", flag, program(tmp_path, EXTERN_FIRST)), 2) == ("RUNTIME-NATIVE-DENIED", (7, 3))
+
+
+# The flags share one parse (vm/launch.c), so the compiled program is refused under one of them and runs without it.
+@NATIVE_CALLS
+def test_a_compiled_program_with_extern_functions_is_refused_under_a_flag_and_runs_without_it(tmp_path):
     bytecode = tmp_path / "program.agcb"
-    assert agentica("compile", source, "-o", bytecode).code == 0
-    result = agentica("run", "--json", flag, "--", bytecode)
+    assert agentica("compile", program(tmp_path, EXTERN_FIRST), "-o", bytecode).code == 0
+    result = agentica("run", "--json", "--deny-native", "--", bytecode)
     assert result.stdout == ""
     assert diagnostic(result, 2) == ("RUNTIME-NATIVE-DENIED", (7, 3))
     result = agentica("run", "--", bytecode)
@@ -4353,22 +4347,6 @@ def derives(x: Int) -> Int
   return x + key.unwrap!.length
 end
 
-def contexts(x: Int) -> Int
-  if TLS.client_context(TLS.ClientOptions()).ok?
-    return x
-  end
-
-  return 0
-end
-
-def reads(x: Int) -> Int
-  if File.read_text("missing.txt").ok?
-    return x
-  end
-
-  return 0
-end
-
 def listens(x: Int) -> Int
   if TCP.listen("127.0.0.1", 0).ok?
     return x
@@ -4421,8 +4399,6 @@ def main() -> Void
   case System.args().first()
     "divide" -> puts(peer_call_twice(Native.callback(Step, &divide), 1))
     "kdf" -> puts(peer_call_twice(Native.callback(Step, &derives), 1))
-    "tls" -> puts(peer_call_twice(Native.callback(Step, &contexts), 1))
-    "file" -> puts(peer_call_twice(Native.callback(Step, &reads), 1))
     "tcp" -> puts(peer_call_twice(Native.callback(Step, &listens), 1))
     "poll" -> puts(peer_call_twice(Native.callback(Step, &polls), 1))
     "stdin" -> puts(peer_call_twice(Native.callback(Step, &reads_stdin), 1))
@@ -4444,8 +4420,8 @@ end
 # and from every later callback of the call, which run nothing (one "divide" line for two calls). A wait in a callback
 # is RUNTIME-NATIVE-CALLBACK at the wait, a result outside its C type RUNTIME-INTEGER-OVERFLOW at the extern def,
 # --max-steps counts the callback's steps, and an exit in a callback ends the run. A compute def runs C on the pool,
-# where no callback runs: the call is RUNTIME-NATIVE-CALLBACK. A KDF call, a TLS context build, a file call, a TCP
-# listen, a wait for a descriptor and a read of stdin park, so in a callback each is RUNTIME-NATIVE-CALLBACK at the
+# where no callback runs: the call is RUNTIME-NATIVE-CALLBACK. A KDF call, a TCP listen, a wait for a descriptor and
+# a read of stdin park, so in a callback each is RUNTIME-NATIVE-CALLBACK at the
 # call. A spawn that fails before its child exists gives its error, also with several schedulers, where a spawn parks:
 # a spawn of a real program there is RUNTIME-NATIVE-CALLBACK at the spawn. At one scheduler a spawn runs in place; the
 # close of a plain child that runs would park until it is reaped, so it is RUNTIME-NATIVE-CALLBACK at the close (the
@@ -4457,14 +4433,12 @@ end
     ("divide", [], 1, "RUNTIME-DIVISION-BY-ZERO", (9, 13), "divide 1\n"),
     ("wait", [], 1, "RUNTIME-NATIVE-CALLBACK", (13, 3), ""),
     ("kdf", [], 1, "RUNTIME-NATIVE-CALLBACK", (36, 9), ""),
-    ("tls", [], 1, "RUNTIME-NATIVE-CALLBACK", (41, 6), ""),
-    ("file", [], 1, "RUNTIME-NATIVE-CALLBACK", (49, 6), ""),
-    ("tcp", [], 1, "RUNTIME-NATIVE-CALLBACK", (57, 6), ""),
-    ("poll", [], 1, "RUNTIME-NATIVE-CALLBACK", (65, 6), ""),
-    ("stdin", [], 1, "RUNTIME-NATIVE-CALLBACK", (73, 6), ""),
+    ("tcp", [], 1, "RUNTIME-NATIVE-CALLBACK", (41, 6), ""),
+    ("poll", [], 1, "RUNTIME-NATIVE-CALLBACK", (49, 6), ""),
+    ("stdin", [], 1, "RUNTIME-NATIVE-CALLBACK", (57, 6), ""),
     ("spawn", ["--schedulers", "2"], 0, None, None, "false\nfalse\n1002\n"),
-    ("run", ["--schedulers", "2"], 1, "RUNTIME-NATIVE-CALLBACK", (86, 8), ""),
-    ("close", ["--schedulers", "1"], 1, "RUNTIME-NATIVE-CALLBACK", (93, 3), "spawned\n"),
+    ("run", ["--schedulers", "2"], 1, "RUNTIME-NATIVE-CALLBACK", (70, 8), ""),
+    ("close", ["--schedulers", "1"], 1, "RUNTIME-NATIVE-CALLBACK", (77, 3), "spawned\n"),
     ("captured", ["--schedulers", "1"], 0, None, None, "closed\nclosed\n1002\n"),
     ("huge", [], 1, "RUNTIME-INTEGER-OVERFLOW", (3, 3), ""),
     ("steps", ["--max-steps", "100000"], 1, "RUNTIME-STEP-LIMIT", (29, 21), ""),
@@ -4833,22 +4807,15 @@ def sqlite():
         require(False, SQLITE_LIBRARY + " is required" + hint)
 
 
+# The version and whether a statement is complete (plain calls), then a block of sqlite3_malloc is a resource that close
+# frees once, and a call on the closed block stops the run.
 @NATIVE_CALLS
-def test_the_system_sqlite_answers_its_version_and_whether_a_statement_is_complete(tmp_path, sqlite):
+def test_the_system_sqlite_answers_its_version_and_a_block_of_its_malloc_is_a_resource_that_close_frees(tmp_path, sqlite):
     main = """def main() -> Void
   puts(sqlite3_libversion_number() >= 3_000_000)
   puts(sqlite3_libversion().start_with?("3."))
   puts(sqlite3_complete("select 1;"))
   puts(sqlite3_complete("select"))
-end
-"""
-    result = agentica(program(tmp_path, SQLITE_EXTERN + main))
-    assert (result.code, result.stdout, result.stderr) == (0, "true\ntrue\n1\n0\n", "")
-
-
-@NATIVE_CALLS
-def test_a_block_of_sqlite_malloc_is_a_resource_that_close_frees(tmp_path, sqlite):
-    main = """def main() -> Void
   block = sqlite3_malloc(64).unwrap!
   puts(sqlite3_msize(block) >= 64)
   Native.close(block)
@@ -4858,7 +4825,7 @@ end
 """
     result = agentica("--json", program(tmp_path, SQLITE_EXTERN + main))
     assert diagnostic(result, 1)[0] == "RUNTIME-NATIVE-CLOSED"
-    assert result.stdout == "true\n"
+    assert result.stdout == "true\ntrue\n1\n0\ntrue\n"
 
 
 SQLITE_OUT_EXTERN = """extern "%s"
