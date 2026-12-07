@@ -94,9 +94,9 @@ key.verify_pss(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]                    # X25519, ECDH
 ```
 
-- Raw Ed25519 and X25519 keys are 32 bytes; signatures are 64 bytes. Bad raw lengths,
-  unsupported algorithm names, malformed or encrypted PEMs, PEMs over 65536
-  bytes, or private export on a public key give
+- Raw Ed25519 and X25519 keys are 32 bytes; signatures are 64 bytes. Bad raw
+  lengths, unsupported algorithm names, malformed or encrypted PEMs, PEMs over
+  65536 bytes, or private export on a public key give
   `error(..., kind: "crypto.key")`.
 - `OpenSSL.PKey.generate_key("prime256v1")` makes an EC P-256 key
   (`algorithm` is `"EC"`): `key.sign(data)` is ECDSA with SHA-256 in DER

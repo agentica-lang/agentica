@@ -2,7 +2,7 @@
 title: OpenSSL
 weight: 6
 description: La familia de integrados OpenSSL. OpenSSL.Digest calcula resúmenes de bytes con MD5, SHA-1, SHA-256 y SHA-512; OpenSSL.HMAC firma bytes con una clave y compara MAC en tiempo constante; OpenSSL.Cipher cifra con AES-256-GCM y Triple DES CBC; OpenSSL.KDF calcula hashes de contraseñas con PBKDF2 y scrypt; OpenSSL.CMAC da los MAC de los formatos de pago; OpenSSL.RSA cifra con una clave pública; OpenSSL.PKey gestiona claves opacas para firmas Ed25519, ECDSA P-256 y RSA y para el acuerdo de claves X25519 y ECDH, y OpenSSL.Random da bytes aleatorios seguros, hexadecimal y UUID.
-source_hash: "3c17c371b69c"
+source_hash: "17a83ad0e37c"
 ---
 
 La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; nada está escrito en Agentica. Son los miembros de la familia `OpenSSL`, que se escriben `OpenSSL.Member.function`, y sus nombres y formas siguen a Ruby:
@@ -448,7 +448,6 @@ false
 ## Acuerdo de claves: X25519 y ECDH {#key-agreement-x25519-and-ecdh}
 
 ```signature
-OpenSSL.PKey.generate_key(algorithm: String, bits: Int = 2048) -> Result[OpenSSL.PKey]
 key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]
 ```
 
@@ -464,7 +463,10 @@ def main() -> Void
   puts(secret.size)
   puts(secret == bob.derive(alice.public_key).unwrap!)
   low = OpenSSL.PKey.new_raw_public_key("X25519", Bytes.from_list(List.repeat(0, 32)).unwrap!).unwrap!
-  puts(alice.derive(low).message)
+  case alice.derive(low)
+    ok(_) -> puts("agreed")
+    error(e) -> puts(e.kind)
+  end
 end
 ```
 
@@ -472,7 +474,7 @@ end
 <OpenSSL.PKey X25519 public>
 32
 true
-OpenSSL.PKey: the peer key is a low-order point
+crypto.key
 ```
 
 - El secreto es material de clave en crudo, no una clave: pásalo por una función de derivación de claves, como HKDF (RFC 5869) escrita con `OpenSSL.HMAC.sha256`, antes de usarlo como clave de cifrado. Un secreto ECDH es la coordenada x del punto compartido, como lo da Ruby.

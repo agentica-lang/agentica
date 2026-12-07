@@ -447,7 +447,6 @@ false
 ## Key agreement: X25519 and ECDH
 
 ```signature
-OpenSSL.PKey.generate_key(algorithm: String, bits: Int = 2048) -> Result[OpenSSL.PKey]
 key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]
 ```
 
@@ -463,7 +462,10 @@ def main() -> Void
   puts(secret.size)
   puts(secret == bob.derive(alice.public_key).unwrap!)
   low = OpenSSL.PKey.new_raw_public_key("X25519", Bytes.from_list(List.repeat(0, 32)).unwrap!).unwrap!
-  puts(alice.derive(low).message)
+  case alice.derive(low)
+    ok(_) -> puts("agreed")
+    error(e) -> puts(e.kind)
+  end
 end
 ```
 
@@ -471,7 +473,7 @@ end
 <OpenSSL.PKey X25519 public>
 32
 true
-OpenSSL.PKey: the peer key is a low-order point
+crypto.key
 ```
 
 - The secret is raw key material, not a key: pass it through a key derivation function, such as HKDF (RFC 5869) written with `OpenSSL.HMAC.sha256`, before you use it as a cipher key. An ECDH secret is the x-coordinate of the shared point, as Ruby gives it.
