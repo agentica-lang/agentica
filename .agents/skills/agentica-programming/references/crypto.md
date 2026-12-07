@@ -76,7 +76,7 @@ OpenSSL.RSA.public_encrypt_oaep(pem: String, data: Bytes) -> Result[Bytes]
   `to_s`, or JSON:
 
 ```text
-OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.generate_key(algorithm: String, bits: Int = 2048) -> Result[OpenSSL.PKey]
 OpenSSL.PKey.new_raw_private_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
 OpenSSL.PKey.new_raw_public_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey]
 OpenSSL.PKey.read(pem: String) -> Result[OpenSSL.PKey]
@@ -87,8 +87,10 @@ key.private_to_pem() -> Result[String]
 key.public_to_pem() -> Result[String]
 key.algorithm() -> String
 key.private?() -> Bool
-key.sign(data: Bytes) -> Bytes
-key.verify(signature: Bytes, data: Bytes) -> Bool
+key.sign(data: Bytes, digest: String = "SHA256") -> Bytes
+key.verify(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
+key.sign_pss(data: Bytes, digest: String = "SHA256") -> Bytes          # RSA only
+key.verify_pss(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 ```
 
 - Raw Ed25519 keys are 32 bytes; signatures are 64 bytes. Bad raw lengths,
@@ -100,9 +102,19 @@ key.verify(signature: Bytes, data: Bytes) -> Bool
   (70-72 bytes, a fresh nonce each time), and `key.verify` takes DER only
   (raw JWS `r || s` is `false`). An EC PEM on another curve or failing
   OpenSSL's key check is `crypto.key`; EC keys have no raw form.
-- Verifying with an RSA or X25519 handle, or signing with a public-only one
-  or one of those, halts with `RUNTIME-CRYPTO-KEY-TYPE`.
-  `OpenSSL.PKey.generate_key` and `key.sign` have the `random` effect label.
+- `OpenSSL.PKey.generate_key("RSA", bits: 2048)` makes an RSA key (2048 to
+  16384 bits, on the compute pool). `key.sign` is PKCS#1 v1.5 (RS256/384/512,
+  deterministic) and `key.sign_pss` is PSS (PS256/384/512: MGF1 on the same
+  digest, salt as long as the digest; `verify_pss` takes only that salt), with
+  `digest:` `"SHA256"`, `"SHA384"` or `"SHA512"`. `read` refuses RSA keys under
+  2048 or over 16384 bits, and RSA-PSS-type keys (`crypto.key`).
+- `digest:` must be one the key signs with: an EC key takes only `"SHA256"`
+  and an Ed25519 key only the default (leave it out); another halts with
+  `RUNTIME-CRYPTO-DIGEST`. `bits:` is for RSA only (`crypto.key` otherwise).
+- Verifying with an X25519 handle, signing with a public-only or X25519 one,
+  or `sign_pss`/`verify_pss` on a non-RSA key halts with
+  `RUNTIME-CRYPTO-KEY-TYPE`. `OpenSSL.PKey.generate_key`, `key.sign` and
+  `key.sign_pss` have the `random` effect label.
 
 ```text
 Base64.strict_encode64(data: Bytes) -> String     # padded, one line

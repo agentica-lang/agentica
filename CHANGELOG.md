@@ -26,6 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `JSON.decode(source, T, strict: true)` and `codec.decode(source, strict: true)`: a key that the struct does not have is an error with its key path (`server.timout_ms: unknown key`), for JSON and for TOML through `Toml.to_json` (#2007).
 - `OpenSSL.PKey` opaque key handles and Ed25519 signatures (`OpenSSL.PKey.generate_key`, `new_raw_private_key`, `new_raw_public_key`, `read`, and key methods `public_key`, `raw_private_key`, `raw_public_key`, `private_to_pem`, `public_to_pem`, `algorithm`, `private?`, `sign`, `verify`); `IO.inspect` never prints secret bytes (#2082).
 - ECDSA P-256 signatures on `OpenSSL.PKey`: `OpenSSL.PKey.generate_key("prime256v1")`, and `key.sign` and `key.verify` with SHA-256 and DER signatures on EC keys; `OpenSSL.PKey.read` refuses EC keys on other curves or that fail OpenSSL's key check; `key.sign` now has the `random` effect label for every key type, Ed25519 included (#2082).
+- RSA signatures on `OpenSSL.PKey`: `OpenSSL.PKey.generate_key("RSA", bits: 2048)`, `key.sign` and `key.verify` (PKCS#1 v1.5) and `key.sign_pss` and `key.verify_pss` (PSS, salt as long as the digest) with `digest: "SHA256"`, `"SHA384"` or `"SHA512"`; RSA keys under 2048 or over 16384 bits are refused; a digest that an EC or Ed25519 key does not sign with halts with `RUNTIME-CRYPTO-DIGEST` (#2082).
 
 ## [0.41.0] - 2026-12-02
 
