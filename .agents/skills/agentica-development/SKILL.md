@@ -16,7 +16,9 @@ This file says how to work and which reference to read; the tree is in
 
 - Read the GitHub issue of the work first
   (`gh issue view N -R agentica-lang/agentica`) and build only what it asks;
-  `docs/future/` keeps the designs that issues point to.
+  the design of a planned feature is in its issue. `docs/decisions/` holds
+  what was decided against for ideas with no open issue; a planned feature's
+  rejected options stay in its issue.
 - One way per thing, and it is the Ruby form (name, method form, syntax). A
   builtin row has the Ruby name (`String.strip`, `Int.to_s`, `List.join`); a
   few keep an older Agentica name with the Ruby name as its alias

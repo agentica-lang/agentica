@@ -1,5 +1,5 @@
-## Regex literals in the checker (docs/future/48-regex.md, 48.6): the file must import std/regex, and the body must be
-## a valid pattern, which std/regex itself decides, so a literal cannot fail at run time.
+## Regex literals in the checker: the file must import std/regex (#990, 48.10), and the body must be
+## a valid pattern (docs/grammar/06-semantics.md), which std/regex decides, so a literal cannot fail at run time.
 
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"

@@ -29,8 +29,7 @@ Save it as `hello.agc` and run it with `agentica hello.agc`.
 
 Contributor resources: [language specification](docs/grammar.md) · [agent
 reference](.agents/skills/agentica-programming/SKILL.md) · [VM design](docs/vm/)
-· [planned designs](docs/future/) ·
-[issues](https://github.com/agentica-lang/agentica/issues) ·
+· [issues](https://github.com/agentica-lang/agentica/issues) ·
 [examples](examples/README.md)
 
 ## Install
