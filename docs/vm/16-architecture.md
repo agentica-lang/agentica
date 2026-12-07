@@ -30,7 +30,8 @@ in this model; §16.6 maps each to the component that enforces it.
   directories, DNS, and the TLS setup jobs that load CA, certificate and key
   files (§14.1). Its threads never touch GC memory.
 - **Compute pool:** the native calls of `compute def`, which may run without
-  bound, and the `KDF` derivations: at most one thread per scheduler, FIFO,
+  bound, the `KDF` derivations and the RSA key generations of
+  `OpenSSL.PKey.generate_key`: at most one thread per scheduler, FIFO,
   apart from the libuv pool (§16.9). Its threads never allocate GC memory; a
   dirty call of a native module reads its arguments in place, GC memory that
   the job keeps reachable and that nothing changes.

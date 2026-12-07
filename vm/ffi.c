@@ -376,7 +376,8 @@ typedef struct {
 
 static const size_t ITEM_WIDTHS[] = {1, 2, 4, 8, 1, 2, 4, sizeof(float), sizeof(double), sizeof(void *)};
 /* The kind of a compute call, defined after its halves: the end of the run walks only the jobs of this kind
-   (agc_io_compute_each), since the compute pool runs other kinds too (vm/crypto.c's KDF jobs). */
+   (agc_io_compute_each), since the compute pool runs other kinds too (the KDF and RSA key generation jobs of
+   vm/crypto.c). */
 static const agc_io_kind compute_io;
 /* The kind of a dirty call of a native module (module_job), which the end of the run walks too. */
 static const agc_io_kind module_io;

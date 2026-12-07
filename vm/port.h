@@ -901,7 +901,7 @@ void agc_unregister(agc_vm *vm, agc_resource *r);
 agc_resource **agc_registry_copy(agc_vm *vm, size_t *count);
 /* For the end of the run (docs/vm/14-core-invariants.md §14.4), on the I/O thread once the schedulers have joined.
    compute_each calls FN(DATA, ARG) for the data of each compute call of KIND whose job still holds it (agc_io_compute;
-   other kinds, such as the KDF jobs of vm/crypto.c, hold other data).
+   other kinds, such as the KDF and RSA key generation jobs of vm/crypto.c, hold other data).
    wait_for drives the loop until READY(VM, ARG) or BY (agc_clock_ms); true when READY. run_aside runs FN(DATA) on a
    thread of its own and waits for it until BY: true when it ended; else the thread is left to the exit, with DATA,
    and FN may still run. */
@@ -947,9 +947,10 @@ void agc_task_wake(agc_vm *vm, agc_task *t, const char *by);
 bool agc_task_waiting(const agc_task *t);
 void agc_task_parking(agc_vm *vm);
 CC_JUMPS _Noreturn void agc_task_refuse_wait(agc_vm *vm);
-/* The first step of a builtin that parks on a job made from malloc'd copies (a compute call, a KDF call, a TLS
-   context): what would fail the park fails here, before the copies exist, so none leaks. A callback of native code
-   cannot park (RUNTIME-NATIVE-CALLBACK with MESSAGE at SPAN), and the loop is made, which fails when it cannot start. */
+/* The first step of a builtin that parks on a job made from malloc'd copies (a compute call, a KDF call, an RSA key
+   generation, a TLS context): what would fail the park fails here, before the copies exist, so none leaks. A callback
+   of native code cannot park (RUNTIME-NATIVE-CALLBACK with MESSAGE at SPAN), and the loop is made, which fails when it
+   cannot start. */
 void agc_task_check_park(agc_vm *vm, const char *message, uint32_t span);
 /* The same check for a builtin whose park is certain once it allocates its op (a file call, a process or socket
    request, a read of stdin): called before the allocation, with the refusal of agc_task_parking (its message, at the
@@ -1032,12 +1033,13 @@ int agc_signal_number_of(agc_vm *vm, agc_value signal);
 #define AGC_JOB_COMPUTE 4u
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                              unsigned flags);
-/* agc_io_start for a native call that may run without bound (a `compute def`) or a key derivation (the KDF jobs of
-   vm/crypto.c): the kind's `work` runs on the compute pool (vm/compute.c), never on the libuv pool, which takes only
-   bounded work (docs/vm/14-core-invariants.md §14.1). The task parks; there is no deadline, and like any pool work the
-   call runs to its end, so a cancel only detaches the job and its result is dropped (a queued one skips its work).
-   CONTEXT is the job's context: the registry keeps it alive until the job ends, also after a cancel detached it, so
-   the work may read the GC values it reaches (a dirty call of a native module reads its arguments there). */
+/* agc_io_start for a native call that may run without bound (a `compute def`), a key derivation or an RSA key
+   generation (the KDF and RSA key generation jobs of vm/crypto.c): the kind's `work` runs on the compute pool
+   (vm/compute.c), never on the libuv pool, which takes only bounded work (docs/vm/14-core-invariants.md §14.1). The
+   task parks; there is no deadline, and like any pool work the call runs to its end, so a cancel only detaches the job
+   and its result is dropped (a queued one skips its work). CONTEXT is the job's context: the registry keeps it alive
+   until the job ends, also after a cancel detached it, so the work may read the GC values it reaches (a dirty call of a
+   native module reads its arguments there). */
 agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
 /* Gives the pool the compute job that this scheduler's turn started, if any (vm->direct); run_task calls it once the
    turn is over and rt->sync is free. */
