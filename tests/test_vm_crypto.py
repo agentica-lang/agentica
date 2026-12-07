@@ -28,8 +28,8 @@ what tests/fixtures/gcm-peer.js (Node's crypto) sealed. Their vectors and errors
 fixtures kdf and aes-256-gcm. tests/fixtures/rsa-peer.agc encrypts with OpenSSL.RSA.public_encrypt_oaep
 and tests/fixtures/rsa-peer.js (Node's crypto) decrypts with the private key of
 tests/fixtures/rsa/; the errors are the VM fixture rsa-oaep. tests/fixtures/pkey-peer.agc runs OpenSSL.PKey
-operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 and RSA signature ones against
-tests/fixtures/pkey-peer.js (Node's crypto).
+operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 and RSA signature ones and X25519 and ECDH
+P-256 key agreement against tests/fixtures/pkey-peer.js (Node's crypto).
 """
 import base64
 import binascii
@@ -497,7 +497,7 @@ def pkey_peer(tmp_path_factory):
 
 def pkey_case(op, digest="SHA256", pss=False, **fields):
     """A case of tests/fixtures/pkey-peer.agc: every field the struct has, "" when not given."""
-    names = ("alg", "key_hex", "pub_hex", "pem", "data_hex", "sig_hex")
+    names = ("alg", "key_hex", "pub_hex", "pem", "data_hex", "sig_hex", "peer_pem")
     return {"op": op, "digest": digest, "pss": pss} | {name: fields.get(name, "") for name in names}
 
 
@@ -737,6 +737,41 @@ def test_rsa_pss_salt_length_and_exponent_3_with_a_node_peer(pkey_peer, node):
     assert [c["verified"] for c in checks] == [True, True]
 
 
+# RFC 7748 §6.1: Alice's and Bob's X25519 keys and their shared secret, byte for byte, both ways. A peer of small order
+# gives an all-zero secret, which derive refuses (RFC 7748 §6.1) with a crypto.key error.
+RFC7748_ALICE = ("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+                 "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+RFC7748_BOB = ("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+               "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+RFC7748_SHARED = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+X25519_LOW_ORDER = ["00" * 32, "01" + "00" * 31, "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"]
+
+
+def test_x25519_rfc7748_vector_and_low_order_peers(pkey_peer):
+    (alice, alice_pub), (bob, bob_pub) = RFC7748_ALICE, RFC7748_BOB
+    cases = [
+        pkey_case("derive_raw", alg="X25519", key_hex=alice, pub_hex=bob_pub),
+        pkey_case("derive_raw", alg="X25519", key_hex=bob, pub_hex=alice_pub),
+    ] + [pkey_case("derive_raw", alg="X25519", key_hex=alice, pub_hex=point) for point in X25519_LOW_ORDER]
+    answers = vm_pkey_run(pkey_peer, cases)
+    assert answers[:2] == [{"secret": RFC7748_SHARED}] * 2
+    assert answers[2:] == [{"error": "crypto.key"}] * len(X25519_LOW_ORDER)
+
+
+# X25519 and ECDH P-256 against Node's crypto.diffieHellman, both ways: the VM derives with a key it generates and
+# Node's public key, Node derives with its own key and the VM's public key, and the two secrets are the same.
+@pytest.mark.parametrize("kind, alg", [("x25519", "X25519"), ("ec", "prime256v1")])
+def test_key_agreement_matches_a_node_peer(pkey_peer, node, kind, alg):
+    keys = node_pkey_run(node, [{"op": "keygen", "kind": kind}] * 2)
+    mine = vm_pkey_run(pkey_peer, [pkey_case("derive_gen", alg=alg, peer_pem=k["pub_pem"]) for k in keys])
+    theirs = node_pkey_run(node, [
+        {"op": "derive", "pem": k["priv_pem"], "peer_pem": m["pub_pem"]} for k, m in zip(keys, mine, strict=True)
+    ])
+    assert [len(m["secret"]) for m in mine] == [64, 64]
+    assert [t["secret"] for t in theirs] == [m["secret"] for m in mine]
+    assert mine[0]["secret"] != mine[1]["secret"]
+
+
 WRONG_KEY_PROGRAM = """\
 EC_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\\n" +
@@ -752,9 +787,11 @@ def main() -> Void
   ed_priv = OpenSSL.PKey.generate_key("Ed25519").unwrap!
   rsa_pub = OpenSSL.PKey.read(%s).unwrap!
   rsa_priv = OpenSSL.PKey.read(%s).unwrap!
+  x_priv = OpenSSL.PKey.generate_key("X25519").unwrap!
+  x_pub = OpenSSL.PKey.generate_key("X25519").unwrap!.public_key
   sig = Bytes.from_list(List.repeat(0, 64)).unwrap!
   _ = sig
-  _ = [ec_pub, ec_priv, ed_pub, ed_priv, rsa_pub, rsa_priv]
+  _ = [ec_pub, ec_priv, ed_pub, ed_priv, rsa_pub, rsa_priv, x_priv, x_pub]
   puts(%s)
 end
 """
@@ -762,7 +799,8 @@ end
 
 # A key that cannot make the call halts at the key (RUNTIME-CRYPTO-KEY-TYPE); a digest the key does not sign with halts
 # at the digest (RUNTIME-CRYPTO-DIGEST): an RSA key takes SHA256, SHA384 and SHA512, an EC P-256 key its own SHA256,
-# and an Ed25519 key only the default SHA256.
+# and an Ed25519 key only the default SHA256. derive halts at the key unless it is an X25519 or EC private key, and at
+# the peer when the peer is of another type.
 @pytest.mark.parametrize("call, code, bad_arg", [
     ('ed_pub.sign("abc".bytes)', "KEY-TYPE", "ed_pub"),
     ('ec_pub.sign("abc".bytes)', "KEY-TYPE", "ec_pub"),
@@ -775,6 +813,13 @@ end
     ('rsa_priv.sign("abc".bytes, digest: "SHA1")', "DIGEST", '"SHA1"'),
     ('rsa_priv.sign_pss("abc".bytes, "MD5")', "DIGEST", '"MD5"'),
     ('rsa_pub.verify_pss(sig, "abc".bytes, digest: "SHA-256")', "DIGEST", '"SHA-256"'),
+    ("x_pub.derive(x_priv)", "KEY-TYPE", "x_pub"),
+    ("ec_pub.derive(ec_priv)", "KEY-TYPE", "ec_pub"),
+    ("ed_priv.derive(x_pub)", "KEY-TYPE", "ed_priv"),
+    ("rsa_priv.derive(rsa_pub)", "KEY-TYPE", "rsa_priv"),
+    ("x_priv.derive(ec_pub)", "KEY-TYPE", "ec_pub"),
+    ("ec_priv.derive(x_pub)", "KEY-TYPE", "x_pub"),
+    ("x_priv.sign(sig)", "KEY-TYPE", "x_priv"),
 ])
 def test_pkey_wrong_key_type_or_digest_diagnostic(tmp_path, call, code, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")

@@ -1,7 +1,7 @@
 # Peer program for tests/test_vm_crypto.py: OpenSSL.PKey operations described
 # as JSON on stdin (RFC 8032 vectors, PEM verify and sign, generate and sign,
-# with a digest and PKCS#1 v1.5 or PSS for RSA), checked against the openssl CLI
-# and Node's crypto.
+# with a digest and PKCS#1 v1.5 or PSS for RSA, and key agreement with raw or
+# PEM keys), checked against the openssl CLI and Node's crypto.
 struct Case
   op: String
   alg: String
@@ -10,6 +10,7 @@ struct Case
   pem: String
   data_hex: String
   sig_hex: String
+  peer_pem: String
   digest: String
   pss: Bool
 end
@@ -34,6 +35,13 @@ def verify(c: Case, key: OpenSSL.PKey, sig: Bytes, data: Bytes) -> Bool
   key.verify(sig, data, digest: c.digest)
 end
 
+def derive(key: OpenSSL.PKey, peer: OpenSSL.PKey) -> Map[String, String]
+  case key.derive(peer)
+    ok(secret) -> {"secret": to_hex(secret)}
+    error(e) -> {"error": e.kind}
+  end
+end
+
 def run_case(c: Case) -> Map[String, String]
   if c.op == "vector"
     priv = OpenSSL.PKey.new_raw_private_key("Ed25519", hex(c.key_hex)).unwrap!
@@ -54,6 +62,12 @@ def run_case(c: Case) -> Map[String, String]
     pub = priv.public_key
     sig = sign(c, priv, hex(c.data_hex))
     return {"pub_pem": pub.public_to_pem.unwrap!, "priv_pem": priv.private_to_pem.unwrap!, "sig": to_hex(sig)}
+  elsif c.op == "derive_raw"
+    priv = OpenSSL.PKey.new_raw_private_key(c.alg, hex(c.key_hex)).unwrap!
+    return derive(priv, OpenSSL.PKey.new_raw_public_key(c.alg, hex(c.pub_hex)).unwrap!)
+  elsif c.op == "derive_gen"
+    priv = OpenSSL.PKey.generate_key(c.alg).unwrap!
+    return derive(priv, OpenSSL.PKey.read(c.peer_pem).unwrap!).put("pub_pem", priv.public_to_pem.unwrap!)
   end
   {"error": "unknown op"}
 end
