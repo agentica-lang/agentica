@@ -164,8 +164,10 @@ typedef enum {
    16384 is the longest modulus OpenSSL works with. */
 #define AGC_PKEY_RSA_MIN_BITS 2048
 #define AGC_PKEY_RSA_MAX_BITS 16384
-/* The most bytes of a signature agc_pkey_sign writes: an RSA signature of a 16384-bit key (an ECDSA P-256 one in DER
-   has at most 72, an Ed25519 one 64). */
+/* The most bytes of an ECDSA P-256 signature in DER: two 33-byte INTEGERs in a SEQUENCE. */
+#define AGC_ECDSA_P256_SIG_MAX_BYTES 72
+/* The most bytes of a signature agc_pkey_sign writes: an RSA signature of a 16384-bit key (an ECDSA P-256 one has at
+   most AGC_ECDSA_P256_SIG_MAX_BYTES, an Ed25519 one 64). */
 #define AGC_PKEY_SIG_MAX_BYTES AGC_RSA_MAX_BYTES
 /* The most PEM bytes read for a single key (64 KiB, matching RSA-OAEP). */
 #define AGC_PKEY_MAX_PEM_BYTES 65536

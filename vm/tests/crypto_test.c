@@ -314,14 +314,14 @@ static void test_ecdsa_p256(void) {
   agc_value sign_args[3] = {key, msg, sha256()};
   agc_value sig = pkey_call("OpenSSL.PKey.sign", 3, sign_args);
   const agc_bytes *sig_b = agc_as_bytes(&vm, sig);
-  assert(sig_b->len >= 8 && sig_b->len <= AGC_PKEY_SIG_MAX_BYTES && sig_b->data[0] == 0x30);
+  assert(sig_b->len >= 8 && sig_b->len <= AGC_ECDSA_P256_SIG_MAX_BYTES && sig_b->data[0] == 0x30);
   const agc_bytes *again = agc_as_bytes(&vm, pkey_call("OpenSSL.PKey.sign", 3, sign_args));
   assert(again->len != sig_b->len || memcmp(again->data, sig_b->data, sig_b->len) != 0);
 
   agc_value pub = pkey_call("OpenSSL.PKey.public_key", 1, &key);
   agc_value ver_args[4] = {pub, sig, msg, sha256()};
   assert(agc_as_bool(&vm, pkey_call("OpenSSL.PKey.verify", 4, ver_args)));
-  uint8_t bad[AGC_PKEY_SIG_MAX_BYTES + 1];
+  uint8_t bad[AGC_ECDSA_P256_SIG_MAX_BYTES + 1];
   memcpy(bad, sig_b->data, sig_b->len);
   bad[sig_b->len] = 0;
   ver_args[1] = bytes_val(bad, sig_b->len + 1);

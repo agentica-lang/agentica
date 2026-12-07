@@ -649,8 +649,8 @@ bool agc_pkey_sign(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool 
 agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss,
                                const unsigned char *data, size_t data_n, const unsigned char *sig, size_t sig_n) {
   static const unsigned char none = 0;
-  if (kind == AGC_PKEY_ED25519 ? sig_n != AGC_ED25519_SIG_BYTES : sig_n == 0 || sig_n > AGC_PKEY_SIG_MAX_BYTES)
-    return AGC_SIG_INVALID;
+  size_t most = kind == AGC_PKEY_EC ? AGC_ECDSA_P256_SIG_MAX_BYTES : AGC_PKEY_SIG_MAX_BYTES;
+  if (kind == AGC_PKEY_ED25519 ? sig_n != AGC_ED25519_SIG_BYTES : sig_n == 0 || sig_n > most) return AGC_SIG_INVALID;
   if (!key || !digest_ready()) return AGC_SIG_FAILED;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
   if (!ctx || !sig_init(ctx, key, kind, hash, pss, false)) {
