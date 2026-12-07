@@ -378,9 +378,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.generate_key",
     effects: ["random"],
-    description: (
-      "Generate a fresh asymmetric private/public keypair handle (such as \"Ed25519\") using OpenSSL; VM only."
-    ),
+    description: "Generate a fresh keypair handle: \"Ed25519\", or \"prime256v1\" for an EC key on P-256; VM only.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -504,8 +502,8 @@ ROWS: List[Model.Builtin] = [
     result: Types.Type.Bytes,
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.sign",
-    effects: [],
-    description: "Sign data with an Ed25519 private OpenSSL.PKey handle (returns 64 bytes); VM only.",
+    effects: ["random"],
+    description: "Sign data with a private key: Ed25519 (64 bytes), or ECDSA P-256 with SHA-256 (DER); VM only.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -519,7 +517,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.verify",
     effects: [],
-    description: "Verify a 64-byte Ed25519 signature over data with an Ed25519 OpenSSL.PKey handle; VM only.",
+    description: "Verify an Ed25519 or ECDSA P-256 (SHA-256, DER) signature over data with a key; VM only.",
     alternatives: [],
   ),
 ]

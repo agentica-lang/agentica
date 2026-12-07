@@ -454,10 +454,26 @@ const char *agc_pkey_kind_name(agc_pkey_kind kind) {
   return "unknown";
 }
 
-void *agc_pkey_generate_ed25519(void) {
-  EVP_PKEY *pkey = digest_ready() ? EVP_PKEY_Q_keygen(NULL, NULL, "ED25519") : NULL;
+void *agc_pkey_generate(agc_pkey_kind kind) {
+  if (!digest_ready()) return NULL;
+  EVP_PKEY *pkey = kind == AGC_PKEY_ED25519 ? EVP_PKEY_Q_keygen(NULL, NULL, "ED25519")
+                   : kind == AGC_PKEY_EC    ? EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256")
+                                            : NULL;
   if (!pkey) ERR_clear_error();
   return pkey;
+}
+
+static bool is_p256(const EVP_PKEY *pkey) {
+  char group[32];
+  return EVP_PKEY_get_group_name(pkey, group, sizeof group, NULL) == 1 && strcmp(group, "prime256v1") == 0;
+}
+
+/* OpenSSL's key check: an EC point on the curve and in its group, and a private scalar in range that matches it. */
+static bool key_check(EVP_PKEY *pkey, bool has_private) {
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+  bool ok = ctx && (has_private ? EVP_PKEY_check(ctx) : EVP_PKEY_public_check(ctx)) == 1;
+  EVP_PKEY_CTX_free(ctx);
+  return ok;
 }
 
 void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n) {
@@ -488,6 +504,15 @@ agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_
     EVP_PKEY_free(pkey);
     ERR_clear_error();
     return AGC_PKEY_PEM_UNSUPPORTED;
+  }
+  agc_pkey_pem_status status = *out_kind != AGC_PKEY_EC   ? AGC_PKEY_PEM_DONE
+                               : !is_p256(pkey)               ? AGC_PKEY_PEM_UNSUPPORTED
+                               : !key_check(pkey, has_private) ? AGC_PKEY_PEM_BAD
+                                                              : AGC_PKEY_PEM_DONE;
+  if (status != AGC_PKEY_PEM_DONE) {
+    EVP_PKEY_free(pkey);
+    ERR_clear_error();
+    return status;
   }
   *out_key = pkey;
   *out_has_private = has_private;
@@ -567,30 +592,37 @@ void agc_pkey_pem_free(char *buf, size_t n, bool secret) {
   OPENSSL_free(buf);
 }
 
-bool agc_ed25519_sign(const void *key, const unsigned char *data, size_t data_n,
-                      unsigned char sig[AGC_ED25519_SIG_BYTES]) {
+/* The digest of a signature by a key of kind: none for Ed25519 (it hashes the data itself), SHA-256 for ECDSA P-256. */
+static const char *sig_digest(agc_pkey_kind kind) { return kind == AGC_PKEY_EC ? "SHA256" : NULL; }
+
+bool agc_pkey_sign(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
+                   unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n) {
   static const unsigned char none = 0;
-  if (!key || !digest_ready()) return false;
+  *sig_n = 0;
+  if (!key || (kind != AGC_PKEY_ED25519 && kind != AGC_PKEY_EC) || !digest_ready()) return false;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  size_t sig_len = AGC_ED25519_SIG_BYTES;
-  bool done = ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, (EVP_PKEY *)key) == 1 &&
-              EVP_DigestSign(ctx, sig, &sig_len, data_n ? data : &none, data_n) == 1 &&
-              sig_len == AGC_ED25519_SIG_BYTES;
+  size_t len = AGC_PKEY_SIG_MAX_BYTES;
+  bool done = ctx && EVP_DigestSignInit_ex(ctx, NULL, sig_digest(kind), NULL, NULL, (EVP_PKEY *)key, NULL) == 1 &&
+              EVP_DigestSign(ctx, sig, &len, data_n ? data : &none, data_n) == 1 && len > 0 &&
+              len <= AGC_PKEY_SIG_MAX_BYTES && (kind != AGC_PKEY_ED25519 || len == AGC_ED25519_SIG_BYTES);
   EVP_MD_CTX_free(ctx);
   if (!done) {
-    OPENSSL_cleanse(sig, AGC_ED25519_SIG_BYTES);
+    OPENSSL_cleanse(sig, AGC_PKEY_SIG_MAX_BYTES);
     ERR_clear_error();
+    return false;
   }
-  return done;
+  *sig_n = len;
+  return true;
 }
 
-agc_sig_status agc_ed25519_verify(const void *key, const unsigned char *data, size_t data_n,
-                                  const unsigned char *sig, size_t sig_n) {
+agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
+                               const unsigned char *sig, size_t sig_n) {
   static const unsigned char none = 0;
-  if (sig_n != AGC_ED25519_SIG_BYTES) return AGC_SIG_INVALID;
-  if (!key || !digest_ready()) return AGC_SIG_FAILED;
+  if (kind == AGC_PKEY_ED25519 ? sig_n != AGC_ED25519_SIG_BYTES : sig_n == 0 || sig_n > AGC_PKEY_SIG_MAX_BYTES)
+    return AGC_SIG_INVALID;
+  if (!key || (kind != AGC_PKEY_ED25519 && kind != AGC_PKEY_EC) || !digest_ready()) return AGC_SIG_FAILED;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  if (!ctx || EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, (EVP_PKEY *)key) != 1) {
+  if (!ctx || EVP_DigestVerifyInit_ex(ctx, NULL, sig_digest(kind), NULL, NULL, (EVP_PKEY *)key, NULL) != 1) {
     EVP_MD_CTX_free(ctx);
     ERR_clear_error();
     return AGC_SIG_FAILED;

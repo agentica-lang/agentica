@@ -761,7 +761,7 @@ builtin OpenSSL.KDF.scrypt forms=1
 builtin OpenSSL.RSA.public_encrypt_oaep forms=1
   OpenSSL.RSA.public_encrypt_oaep(pem: String, data: Bytes) -> Result[Bytes] shape=(String, Bytes) -> Result(Bytes) rule=Plain impl="OpenSSL.RSA.public_encrypt_oaep" effects=["random"] desc="Encrypt data (bytes) with the RSA public key in pem (PUBLIC KEY or RSA PUBLIC KEY) and OAEP padding with SHA-1; at most the key size less 42 bytes; a bad PEM, a key that is not RSA or data too long is an error; VM only."
 builtin OpenSSL.PKey.generate_key forms=1
-  OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey] shape=(String) -> Result(Opaque(OpenSSL.PKey)) rule=Plain impl="OpenSSL.PKey.generate_key" effects=["random"] desc="Generate a fresh asymmetric private/public keypair handle (such as \"Ed25519\") using OpenSSL; VM only."
+  OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey] shape=(String) -> Result(Opaque(OpenSSL.PKey)) rule=Plain impl="OpenSSL.PKey.generate_key" effects=["random"] desc="Generate a fresh keypair handle: \"Ed25519\", or \"prime256v1\" for an EC key on P-256; VM only."
 builtin OpenSSL.PKey.new_raw_private_key forms=1
   OpenSSL.PKey.new_raw_private_key(algorithm: String, key: Bytes) -> Result[OpenSSL.PKey] shape=(String, Bytes) -> Result(Opaque(OpenSSL.PKey)) rule=Plain impl="OpenSSL.PKey.new_raw_private_key" effects=[] desc="Import raw private key bytes for algorithm (32 bytes for \"Ed25519\") into an OpenSSL.PKey handle; VM only."
 builtin OpenSSL.PKey.new_raw_public_key forms=1
@@ -783,9 +783,9 @@ builtin OpenSSL.PKey.algorithm forms=1
 builtin OpenSSL.PKey.private? forms=1
   OpenSSL.PKey.private?(key: OpenSSL.PKey) -> Bool shape=(Opaque(OpenSSL.PKey)) -> Bool rule=Plain impl="OpenSSL.PKey.private?" effects=[] desc="True when the OpenSSL.PKey handle holds a private key; VM only."
 builtin OpenSSL.PKey.sign forms=1
-  OpenSSL.PKey.sign(key: OpenSSL.PKey, data: Bytes) -> Bytes shape=(Opaque(OpenSSL.PKey), Bytes) -> Bytes rule=Plain impl="OpenSSL.PKey.sign" effects=[] desc="Sign data with an Ed25519 private OpenSSL.PKey handle (returns 64 bytes); VM only."
+  OpenSSL.PKey.sign(key: OpenSSL.PKey, data: Bytes) -> Bytes shape=(Opaque(OpenSSL.PKey), Bytes) -> Bytes rule=Plain impl="OpenSSL.PKey.sign" effects=["random"] desc="Sign data with a private key: Ed25519 (64 bytes), or ECDSA P-256 with SHA-256 (DER); VM only."
 builtin OpenSSL.PKey.verify forms=1
-  OpenSSL.PKey.verify(key: OpenSSL.PKey, signature: Bytes, data: Bytes) -> Bool shape=(Opaque(OpenSSL.PKey), Bytes, Bytes) -> Bool rule=Plain impl="OpenSSL.PKey.verify" effects=[] desc="Verify a 64-byte Ed25519 signature over data with an Ed25519 OpenSSL.PKey handle; VM only."
+  OpenSSL.PKey.verify(key: OpenSSL.PKey, signature: Bytes, data: Bytes) -> Bool shape=(Opaque(OpenSSL.PKey), Bytes, Bytes) -> Bool rule=Plain impl="OpenSSL.PKey.verify" effects=[] desc="Verify an Ed25519 or ECDSA P-256 (SHA-256, DER) signature over data with a key; VM only."
 builtin Optional.map forms=1
   Optional.map(optional: Optional[T], block: Fn[T, U]) -> Optional[U] shape=(Optional(Var(T)), Fn([Var(T)], Var(U))) -> Optional(Var(U)) rule=Prelude impl="" effects=[] desc="some(block(x)) for some(x), else none; block runs only for some."
 builtin Optional.none? forms=1
