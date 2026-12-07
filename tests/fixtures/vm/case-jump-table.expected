@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 15880779,
+  "steps": 1588779,
   "stdout": [
     "push 7: 7 other push",
     "pop: 4 pop pop",
@@ -20,7 +20,7 @@
     "4 15 1 0 2 11 2 12 7 0",
     "one, big 500, some 7, none",
     "1 5 15 -1",
-    "checksum 856912",
+    "checksum 600606",
     ""
   ],
   "stderr": []
