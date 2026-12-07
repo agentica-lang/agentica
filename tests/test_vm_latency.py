@@ -1,7 +1,8 @@
 """Task wake latency next to busy tasks.
 
 Run alone by `make vm-latency` (and not by `make test`, see PY_ALONE in the
-Makefile), so the VMs have the CPU to themselves. fixtures/latency/latency.agc
+Makefile), so the VMs have the CPU to themselves. The negative control (13 s) is
+in the slow tier, which CI runs alone too: `make vm-latency AGENTICA_TEST_SLOW=1`. fixtures/latency/latency.agc
 runs a sleeping task and a stdin reader next to CPU, sort and concat tasks, on
 one scheduler: the turn costs keep the wake latency low where every task shares
 one thread, and with more schedulers a woken task finds an idle one anyway.
@@ -117,6 +118,7 @@ def test_a_task_reading_in_a_loop_lets_main_close_the_handle_and_the_run_ends(tm
     assert child.stdout_text() == "ok()\ntrue\n"
 
 
+@pytest.mark.slow
 def test_without_turn_costs_the_same_check_fails(tmp_path, adopt, vm_cmd):
     bytecode = compile_fixture(LATENCY, tmp_path)
     sleep, echo = concurrently(lambda: sleep_worst(adopt, vm_cmd, bytecode, True),
