@@ -18,8 +18,9 @@ race:uv__signal_handler
 # schedulers hash, sign, encrypt, derive or draw at once, it reports a race on that cached data (#532). TSan unwinds by
 # frame pointers, which libcrypto does not keep, so a report skips the adapter function that calls libcrypto
 # (agc_digest, agc_hmac, agc_secure_random, agc_des_ede3_cbc, agc_cmac, agc_aes_256_gcm, agc_pbkdf2_hmac_sha256,
-# agc_scrypt, agc_rsa_oaep_encrypt) and shows its caller first. Only the eight out-of-line wrappers in vm/crypto.c
-# that do nothing but call the adapter are named, so a race in the builtin code around them is still reported.
+# agc_scrypt, agc_rsa_oaep_encrypt, the agc_pkey_* functions) and shows its caller first. Only the out-of-line
+# wrappers in vm/crypto.c that do nothing but call the adapter are named below, so a race in the builtin code around
+# them is still reported.
 race:digest_compute
 race:hmac_compute
 race:secure_draw

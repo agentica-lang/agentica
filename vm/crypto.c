@@ -856,10 +856,15 @@ static bool is_ed25519_alg(const agc_string *alg) { return alg_is(alg, "ed25519"
 
 /* The kind generate_key makes for alg: "Ed25519", or the P-256 curve by its Ruby name "prime256v1" or NIST "P-256". */
 static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
-  *kind = is_ed25519_alg(alg) ? AGC_PKEY_ED25519
-          : alg_is(alg, "prime256v1") || alg_is(alg, "p-256") ? AGC_PKEY_EC
-                                                               : 0;
-  return *kind != 0;
+  if (is_ed25519_alg(alg)) {
+    *kind = AGC_PKEY_ED25519;
+    return true;
+  }
+  if (alg_is(alg, "prime256v1") || alg_is(alg, "p-256")) {
+    *kind = AGC_PKEY_EC;
+    return true;
+  }
+  return false;
 }
 
 /* OpenSSL.PKey.generate_key(algorithm): generates a fresh private/public keypair handle. */
