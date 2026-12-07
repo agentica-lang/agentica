@@ -1,12 +1,18 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 450,
+  "steps": 638,
   "stdout": [
     "<OpenSSL.PKey EC private>",
     "<OpenSSL.PKey EC public>",
     "rfc6979 sample true test true",
     "swapped false",
+    "low S true",
+    "r=0 false",
+    "s=0 false",
+    "r=n false",
+    "non-minimal r false",
+    "indefinite false",
     "derived pem true",
     "fresh true true true true",
     "der true true",
@@ -30,6 +36,8 @@
     "P-384 pem error kind=crypto.key",
     "off curve error kind=crypto.key",
     "mismatched error kind=crypto.key",
+    "zero scalar error kind=crypto.key",
+    "explicit params ok",
     ""
   ],
   "stderr": []

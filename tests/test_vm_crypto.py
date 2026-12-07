@@ -593,7 +593,9 @@ def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
 # ECDSA P-256 with SHA-256, DER signatures, against Node's crypto (tests/fixtures/ecdsa-peer.js): Node signs with a key
 # of its own and the VM verifies, the VM signs with a key it generates and Node verifies, and each side reads the PEM
 # keys of the other. ECDSA draws a fresh nonce, so a signature is checked by verifying it, never by its bytes. The RFC
-# 6979 vectors, tampered signatures and key errors are the VM fixture ecdsa-p256.
+# 6979 vectors, tampered signatures and key errors are the VM fixture ecdsa-p256. The RFC 6979 vectors are the oracle
+# independent of any library; Node's crypto uses OpenSSL too, so this test checks the API and the encodings (PEM, DER),
+# not the arithmetic.
 ECDSA_SIZES = [0, 1, 32, 1000, 65536]
 
 

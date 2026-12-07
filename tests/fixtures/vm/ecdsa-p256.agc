@@ -37,6 +37,25 @@ P384_PUBLIC = (
   "QxZAQzWxq+Gm6rnDft+NDqgGGNzxmCWU\n" +
   "-----END PUBLIC KEY-----\n"
 )
+# A P-256 key with explicit curve parameters, not the curve's name: it loads as P-256.
+EXPLICIT_PUBLIC = (
+  "-----BEGIN PUBLIC KEY-----\n" +
+  "MIIBSzCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP////8AAAABAAAA\n" +
+  "AAAAAAAAAAAA////////////////MFsEIP////8AAAABAAAAAAAAAAAAAAAA////\n" +
+  "///////////8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw+J9JgSwMVAMSd\n" +
+  "NgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5\n" +
+  "RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8AAAAA\n" +
+  "//////////+85vqtpxeehPO5ysL8YyVRAgEBA0IABGNOVriw7E5KK636ReDGFiq8\n" +
+  "9ym/JUqbYEvNEhtiF8fWgwoLeyxKbts9Y9nVesYeNMbvG32NhOV11aIm/4/mCnQ=\n" +
+  "-----END PUBLIC KEY-----\n"
+)
+# A P-256 private key whose scalar is 0.
+ZERO_PRIVATE = (
+  "-----BEGIN PRIVATE KEY-----\n" +
+  "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCAAAAAAAAAAAAAAAAAA\n" +
+  "AAAAAAAAAAAAAAAAAAAAAAAAAA==\n" +
+  "-----END PRIVATE KEY-----\n"
+)
 SIG_SAMPLE = (
   "3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716" +
   "022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"
@@ -45,6 +64,33 @@ SIG_TEST = (
   "3045022100f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367" +
   "0220019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083"
 )
+
+# Variants of SIG_SAMPLE: (r, n - s) is a valid signature too (low S); r = 0, s = 0, r = n, a non-minimal INTEGER and
+# indefinite-length BER are not.
+SIG_VARIANTS = [
+  [
+    "low S",
+    "3045022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3" +
+    "71602200834e36ad29a83bf2bc9385e491d6099c8fdf9d1ed67aa7ea5f51f93782857a9",
+  ],
+  ["r=0", "3026020100022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"],
+  ["s=0", "3026022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716020100"],
+  [
+    "r=n",
+    "3046022100ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc6325" +
+    "51022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8",
+  ],
+  [
+    "non-minimal r",
+    "304702220000efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3" +
+    "716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8",
+  ],
+  [
+    "indefinite",
+    "3080022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716" +
+    "022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda80000",
+  ],
+]
 
 def hex(text: String) -> Bytes = OpenSSL.Digest.hexdecode(text).unwrap!
 
@@ -66,6 +112,9 @@ def main() -> Void
   _ = IO.inspect(pub)
   puts("rfc6979 sample #{pub.verify(hex(SIG_SAMPLE), "sample".bytes)} test #{pub.verify(hex(SIG_TEST), "test".bytes)}")
   puts("swapped #{pub.verify(hex(SIG_SAMPLE), "test".bytes)}")
+  for variant in SIG_VARIANTS
+    puts("#{variant[0]} #{pub.verify(hex(variant[1]), "sample".bytes)}")
+  end
   puts("derived pem #{priv.public_key.public_to_pem.unwrap! == RFC6979_PUBLIC}")
 
   # ECDSA draws a fresh nonce: two signatures of the same data differ and both verify.
@@ -102,4 +151,6 @@ def main() -> Void
   show("P-384 pem", OpenSSL.PKey.read(P384_PUBLIC))
   show("off curve", OpenSSL.PKey.read(OFF_CURVE_PUBLIC))
   show("mismatched", OpenSSL.PKey.read(MISMATCHED_PRIVATE))
+  show("zero scalar", OpenSSL.PKey.read(ZERO_PRIVATE))
+  show("explicit params", OpenSSL.PKey.read(EXPLICIT_PUBLIC))
 end
