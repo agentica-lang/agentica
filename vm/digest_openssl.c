@@ -483,7 +483,8 @@ static bool key_check(EVP_PKEY *pkey, bool has_private) {
 
 void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char *key, size_t key_n) {
   const char *name = kind == AGC_PKEY_ED25519 ? "ED25519" : kind == AGC_PKEY_X25519 ? "X25519" : NULL;
-  if (!name || key_n != AGC_ED25519_KEY_BYTES || !digest_ready()) return NULL;
+  size_t want = kind == AGC_PKEY_X25519 ? AGC_X25519_KEY_BYTES : AGC_ED25519_KEY_BYTES;
+  if (!name || key_n != want || !digest_ready()) return NULL;
   EVP_PKEY *pkey = is_private ? EVP_PKEY_new_raw_private_key_ex(NULL, name, NULL, key, key_n)
                               : EVP_PKEY_new_raw_public_key_ex(NULL, name, NULL, key, key_n);
   if (!pkey) ERR_clear_error();

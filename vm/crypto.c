@@ -945,7 +945,9 @@ static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t
       return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: bits is for an RSA key only");
     void *key = pkey_generate_compute(kind, 0);
     if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
-    size_t size = kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES : AGC_ED25519_KEY_BYTES; /* X25519's too */
+    size_t size = kind == AGC_PKEY_EC       ? AGC_EC_P256_POINT_BYTES
+                  : kind == AGC_PKEY_X25519 ? AGC_X25519_KEY_BYTES
+                                            : AGC_ED25519_KEY_BYTES;
     return agc_result_value(true, pkey_value(agc_pkey_new(), key, kind, true, size));
   }
   if (bits < AGC_PKEY_RSA_MIN_BITS || bits > AGC_PKEY_RSA_MAX_BITS)
@@ -971,7 +973,7 @@ static agc_value pkey_from_raw_value(agc_vm *vm, agc_value alg_arg, agc_value ke
     {"Ed25519 public key must be 32 bytes", "Ed25519 private key must be 32 bytes"},
     {"X25519 public key must be 32 bytes", "X25519 private key must be 32 bytes"},
   };
-  if (n != AGC_ED25519_KEY_BYTES)
+  if (n != (kind == AGC_PKEY_X25519 ? AGC_X25519_KEY_BYTES : AGC_ED25519_KEY_BYTES))
     return agc_error(vm, AGC_KIND_CRYPTO_KEY, wrong_size[kind == AGC_PKEY_X25519][is_private]);
   agc_pkey *handle = agc_pkey_new();
   void *key = pkey_from_raw_compute(kind, is_private, bytes, n);
