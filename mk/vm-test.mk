@@ -2,7 +2,7 @@
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
 .PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native test-multicore test-multicore-modules vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
-  vm-diff-build vm-diff-test sweep-full sweep-jit test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
+  vm-diff-build vm-diff-test sweep-full sweep-jit vm-sanitize-replay test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
 VM_DIFF_TESTS = $(sort $(wildcard tests/test_vm_diff_*.py))
@@ -305,6 +305,13 @@ vm-sanitize-jit-test: vm-sanitize-build
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=$(SANITIZE_JIT) AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} $(MAKE) --no-print-directory test-py \
 	  TESTS="$(VM_DIFF_TESTS)" JOBS=$(SANITIZE_JOBS)
 
+
+# The golden replay on four schedulers (tests/test_vm_multicore.py) on the sanitizer binary that an earlier step built:
+# the fast and slow tiers skip it under ASan, so this is the run that finds heap errors in task migration, wake-ups,
+# worker jobs and the GC with parked schedulers. Weekly in sweep.yml.
+vm-sanitize-replay: vm-sanitize-build
+	AGENTICA_REQUIRE_VM=1 AGENTICA_ASAN_REPLAY=1 PYTEST_ADDOPTS="-k a_fixture_keeps_its_golden_on_four_schedulers" \
+	  $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_multicore.py"
 
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once
 # with `on` and once with `always`: each must give stage2 byte for byte, and the jit trace must show compiled functions

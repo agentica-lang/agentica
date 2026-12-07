@@ -120,12 +120,12 @@ def asan_build():
     return b"__asan_init" in vm_binary().read_bytes()
 
 
-# Under ASan the replay is left out: it repeats the shards of the golden tests, which run on the same binary at one
-# scheduler, and the threads' own cases of this module and `make vm-tsan-run` (the same replay under ThreadSanitizer)
-# stay.
+# Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
+# make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
+# binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
 @pytest.mark.parametrize("path", fixture_cases())
 def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
-    if asan_build():
+    if asan_build() and not os.environ.get("AGENTICA_ASAN_REPLAY"):
         pytest.skip("the golden replay of an ASan build repeats the one-scheduler goldens; TSan and release run it")
     assert golden_outcome(path, tmp_path, FLAGS) == diff.read_expected(path)
 
