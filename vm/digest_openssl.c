@@ -17,7 +17,6 @@
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
-#include <openssl/proverr.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
 #include <limits.h>
@@ -676,13 +675,16 @@ agc_derive_status agc_pkey_derive(const void *key, const void *peer, agc_pkey_ki
   agc_derive_status status = AGC_DERIVE_FAILED;
   EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, (EVP_PKEY *)key, NULL);
   size_t len = AGC_PKEY_SECRET_BYTES;
-  /* validate = 1: OpenSSL checks that peer's type and curve match the key's. */
+  /* set_peer refuses a peer of another type or curve; validate = 1 adds EVP_PKEY_public_check (on the curve and in
+     its group for EC, the length for X25519). After that, an X25519 derive fails only on the peer's point: OpenSSL
+     refuses the all-zero secret of a low-order point (crypto/ec/ecx_key.c), and a build that does not is caught by the
+     zero check. P-256 has cofactor 1, so a checked EC peer never gives zeros. */
   if (ctx && EVP_PKEY_derive_init(ctx) == 1 && EVP_PKEY_derive_set_peer_ex(ctx, (EVP_PKEY *)peer, 1) == 1) {
-    if (EVP_PKEY_derive(ctx, secret, &len) == 1 && len == AGC_PKEY_SECRET_BYTES)
-      status = CRYPTO_memcmp(secret, zeros, len) != 0 ? AGC_DERIVE_DONE : AGC_DERIVE_LOW_ORDER;
-    /* OpenSSL's X25519 refuses an all-zero secret with this reason (crypto/ec/ecx_key.c). */
-    else if (kind == AGC_PKEY_X25519 && ERR_GET_REASON(ERR_peek_last_error()) == PROV_R_FAILED_DURING_DERIVATION)
-      status = AGC_DERIVE_LOW_ORDER;
+    bool derived = EVP_PKEY_derive(ctx, secret, &len) == 1 && len == AGC_PKEY_SECRET_BYTES;
+    if (kind == AGC_PKEY_X25519)
+      status = derived && CRYPTO_memcmp(secret, zeros, len) != 0 ? AGC_DERIVE_DONE : AGC_DERIVE_LOW_ORDER;
+    else if (derived)
+      status = AGC_DERIVE_DONE;
   }
   EVP_PKEY_CTX_free(ctx);
   ERR_clear_error();

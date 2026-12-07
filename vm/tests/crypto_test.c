@@ -384,8 +384,20 @@ static void test_derive(void) {
   shared_is(bob, alice, rfc7748_shared);
 
   static const uint8_t zero[32] = {0};
+  /* An Error struct and the Optional enum its none fields need, so the kind of the error can be read (as dates_test). */
+  agc_program errors = {0};
+  agc_variant_def variants[2] = {{NULL, 0, 0, agc_new_enum(0, 0)}, {NULL, 0, 1, NULL}};
+  errors.variants = variants;
+  errors.variant_count = 2;
+  const agc_program *program = vm.rt->program;
+  vm.rt->program = &errors;
+  vm.rt->error_struct = 0;
   const agc_result *low = derive(alice, raw_x25519(false, zero));
+  vm.rt->error_struct = UINT32_MAX;
+  vm.rt->program = program;
   assert(!low->ok);
+  str_is(agc_as_string(&vm, agc_as_struct(&vm, low->value)->fields[AGC_ERROR_KIND]),
+         agc_error_kind_name(AGC_KIND_CRYPTO_KEY));
 
   const agc_result *gen_r = generate_str(agc_test_str("X25519"));
   assert(gen_r->ok);
