@@ -28,11 +28,11 @@ race:cmac_compute
 race:gcm_compute
 race:kdf_compute
 race:rsa_compute
-race:pkey_generate_ed25519_compute
+race:pkey_generate_compute
 race:pkey_raw_ed25519_compute
 race:pkey_from_pem_compute
 race:pkey_to_public_compute
 race:pkey_raw_export_compute
 race:pkey_to_pem_compute
-race:ed25519_sign_compute
-race:ed25519_verify_compute
+race:pkey_sign_compute
+race:pkey_verify_compute

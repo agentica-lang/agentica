@@ -158,6 +158,11 @@ typedef enum {
 /* Raw Ed25519 private seed and public key size, and signature size (RFC 8032). */
 #define AGC_ED25519_KEY_BYTES 32
 #define AGC_ED25519_SIG_BYTES 64
+/* An EC P-256 public point, uncompressed (0x04, X, Y). */
+#define AGC_EC_P256_POINT_BYTES 65
+/* The most bytes of an ECDSA P-256 signature in DER (two 33-byte INTEGERs in a SEQUENCE), the largest any key kind of
+   agc_pkey_sign writes. */
+#define AGC_PKEY_SIG_MAX_BYTES 72
 /* The most PEM bytes read for a single key (64 KiB, matching RSA-OAEP). */
 #define AGC_PKEY_MAX_PEM_BYTES 65536
 
@@ -182,13 +187,15 @@ void agc_pkey_free(void *key);
 /* Static display name for kind ("Ed25519", "X25519", "EC", "RSA"). */
 const char *agc_pkey_kind_name(agc_pkey_kind kind);
 
-/* Generates a fresh Ed25519 keypair, or NULL on library failure. */
-void *agc_pkey_generate_ed25519(void);
+/* Generates a fresh keypair of kind (Ed25519, or EC on the P-256 curve), or NULL on another kind or library
+   failure. */
+void *agc_pkey_generate(agc_pkey_kind kind);
 
 /* Imports a 32-byte raw Ed25519 private seed or public key, or NULL on wrong size or library failure. */
 void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n);
 
-/* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). */
+/* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
+   on a curve other than P-256 is UNSUPPORTED, and one that fails OpenSSL's key check is BAD. */
 agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
                                       bool *out_has_private);
 
@@ -204,12 +211,14 @@ bool agc_pkey_get_raw_public(const void *key, unsigned char *out, size_t *len);
 bool agc_pkey_to_pem(const void *key, bool is_private, char **out, size_t *out_n);
 void agc_pkey_pem_free(char *buf, size_t n, bool secret);
 
-/* Signs the data_n bytes at data with an Ed25519 private key into the 64-byte sig buffer. */
-bool agc_ed25519_sign(const void *key, const unsigned char *data, size_t data_n,
-                      unsigned char sig[AGC_ED25519_SIG_BYTES]);
+/* Signs the data_n bytes at data with a private key of kind into sig, *sig_n bytes: Ed25519 (64 bytes, RFC 8032), or
+   ECDSA P-256 with SHA-256 (DER, at most AGC_PKEY_SIG_MAX_BYTES). */
+bool agc_pkey_sign(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
+                   unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n);
 
-/* Verifies the sig_n-byte signature sig over data_n bytes at data with an Ed25519 key. */
-agc_sig_status agc_ed25519_verify(const void *key, const unsigned char *data, size_t data_n,
-                                  const unsigned char *sig, size_t sig_n);
+/* Verifies the sig_n-byte signature sig over data_n bytes at data with a key of kind, in the forms agc_pkey_sign
+   writes. */
+agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
+                               const unsigned char *sig, size_t sig_n);
 
 #endif

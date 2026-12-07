@@ -2,7 +2,7 @@
  * The crypto builtins (agc_crypto_builtins), the OpenSSL family: Digest hashes,
  * HMACs (RFC 2104), HMAC.secure_compare, OpenSSL.Random, Triple DES CBC and
  * AES-256-GCM (Cipher), CMAC, PBKDF2 and scrypt (KDF, compute jobs), RSA-OAEP
- * (RSA), OpenSSL.PKey (key handles and Ed25519) from digest.h, plus Base64 and
+ * (RSA), OpenSSL.PKey (key handles, Ed25519, ECDSA P-256) from digest.h, Base64 and
  * hex in plain C. Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
  * Base64/hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
  */
@@ -794,9 +794,9 @@ static agc_value pkey_value(agc_pkey *handle, void *key, agc_pkey_kind kind, boo
 }
 
 /* Out-of-line libcrypto wrappers for OpenSSL.PKey (named in vm/tools/tsan.supp; see digest_compute). */
-static __attribute__((noinline)) void *pkey_generate_ed25519_compute(agc_vm *vm, uint32_t span) {
-  void *key = agc_pkey_generate_ed25519();
-  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 key generation is not available", span);
+static __attribute__((noinline)) void *pkey_generate_compute(agc_vm *vm, agc_pkey_kind kind, uint32_t span) {
+  void *key = agc_pkey_generate(kind);
+  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
   return key;
 }
 
@@ -825,37 +825,51 @@ static __attribute__((noinline)) bool pkey_to_pem_compute(const void *key, bool 
   return agc_pkey_to_pem(key, is_private, out, out_n);
 }
 
-static __attribute__((noinline)) void ed25519_sign_compute(agc_vm *vm, const void *key, const uint8_t *data, size_t n,
-                                                           unsigned char sig[AGC_ED25519_SIG_BYTES], uint32_t span) {
-  if (!agc_ed25519_sign(key, data, n, sig)) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 signing failed", span);
+static __attribute__((noinline)) size_t pkey_sign_compute(agc_vm *vm, const agc_pkey *k, const uint8_t *data, size_t n,
+                                                          unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], uint32_t span) {
+  size_t sig_n = 0;
+  if (!agc_pkey_sign(k->key, (agc_pkey_kind)k->kind, data, n, sig, &sig_n))
+    agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL signing failed", span);
+  return sig_n;
 }
 
-static __attribute__((noinline)) bool ed25519_verify_compute(agc_vm *vm, const void *key, const uint8_t *data, size_t n,
-                                                             const uint8_t *sig, size_t sig_n, uint32_t span) {
-  agc_sig_status status = agc_ed25519_verify(key, data, n, sig, sig_n);
-  if (status == AGC_SIG_FAILED) agc_fail(vm, "RUNTIME-INTERNAL", "Ed25519 verification failed", span);
+static __attribute__((noinline)) bool pkey_verify_compute(agc_vm *vm, const agc_pkey *k, const uint8_t *data, size_t n,
+                                                          const uint8_t *sig, size_t sig_n, uint32_t span) {
+  agc_sig_status status = agc_pkey_verify(k->key, (agc_pkey_kind)k->kind, data, n, sig, sig_n);
+  if (status == AGC_SIG_FAILED) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL verification failed", span);
   return status == AGC_SIG_VALID;
 }
 
-static bool is_ed25519_alg(const agc_string *alg) {
-  static const char ed[] = "ed25519";
-  if (alg->bytes != sizeof ed - 1) return false;
-  for (size_t i = 0; i < sizeof ed - 1; i++) {
+/* True when alg is name, ASCII letters in any case. */
+static bool alg_is(const agc_string *alg, const char *name) {
+  size_t n = strlen(name);
+  if (alg->bytes != n) return false;
+  for (size_t i = 0; i < n; i++) {
     unsigned char c = (unsigned char)alg->data[i];
     if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
-    if (c != (unsigned char)ed[i]) return false;
+    if (c != (unsigned char)name[i]) return false;
   }
   return true;
 }
 
+static bool is_ed25519_alg(const agc_string *alg) { return alg_is(alg, "ed25519"); }
+
+/* The kind generate_key makes for alg: "Ed25519", or the P-256 curve by its Ruby name "prime256v1" or NIST "P-256". */
+static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
+  *kind = is_ed25519_alg(alg) ? AGC_PKEY_ED25519
+          : alg_is(alg, "prime256v1") || alg_is(alg, "p-256") ? AGC_PKEY_EC
+                                                               : 0;
+  return *kind != 0;
+}
+
 /* OpenSSL.PKey.generate_key(algorithm): generates a fresh private/public keypair handle. */
 static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t span) {
-  const agc_string *alg = agc_as_string(vm, args[0]);
-  if (!is_ed25519_alg(alg))
+  agc_pkey_kind kind;
+  if (!generate_kind(agc_as_string(vm, args[0]), &kind))
     return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
   agc_pkey *handle = agc_pkey_new();
-  return agc_result_value(
-    true, pkey_value(handle, pkey_generate_ed25519_compute(vm, span), AGC_PKEY_ED25519, true, AGC_ED25519_KEY_BYTES));
+  size_t size = kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES : AGC_ED25519_KEY_BYTES;
+  return agc_result_value(true, pkey_value(handle, pkey_generate_compute(vm, kind, span), kind, true, size));
 }
 
 /* Imports raw private or public key bytes for algorithm into an OpenSSL.PKey handle. */
@@ -981,27 +995,28 @@ static agc_value builtin_pkey_private_q(agc_vm *vm, agc_value *args, uint32_t sp
   return agc_bool(agc_as_pkey(vm, args[0])->has_private);
 }
 
-/* key.sign(data): signs data with an Ed25519 private key handle. */
+static bool signs(const agc_pkey *k) { return k->kind == AGC_PKEY_ED25519 || k->kind == AGC_PKEY_EC; }
+
+/* key.sign(data): an Ed25519 signature, or ECDSA P-256 with SHA-256 in DER. */
 static agc_value builtin_pkey_sign(agc_vm *vm, agc_value *args, uint32_t span) {
   const agc_pkey *k = agc_as_pkey(vm, args[0]);
-  if (k->kind != AGC_PKEY_ED25519 || !k->has_private)
-    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.sign needs an Ed25519 private key", span + 1);
+  if (!signs(k) || !k->has_private)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.sign needs an Ed25519 or EC private key", span + 1);
   size_t n;
   const uint8_t *data = agc_bytes_data(vm, args[1], &n);
-  agc_bytes *sig = agc_new_bytes(AGC_ED25519_SIG_BYTES);
-  ed25519_sign_compute(vm, k->key, data, n, sig->data, span);
-  return agc_bytes_value(sig);
+  unsigned char sig[AGC_PKEY_SIG_MAX_BYTES];
+  size_t sig_n = pkey_sign_compute(vm, k, data, n, sig, span);
+  return agc_bytes_value(agc_make_bytes(sig, sig_n));
 }
 
-/* key.verify(signature, data): verifies an Ed25519 signature. */
+/* key.verify(signature, data): checks a signature in the form key.sign gives. */
 static agc_value builtin_pkey_verify(agc_vm *vm, agc_value *args, uint32_t span) {
   const agc_pkey *k = agc_as_pkey(vm, args[0]);
-  if (k->kind != AGC_PKEY_ED25519)
-    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.verify needs an Ed25519 key", span + 1);
+  if (!signs(k)) agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.verify needs an Ed25519 or EC key", span + 1);
   size_t data_n, sig_n;
   const uint8_t *sig = agc_bytes_data(vm, args[1], &sig_n);
   const uint8_t *data = agc_bytes_data(vm, args[2], &data_n);
-  return agc_bool(ed25519_verify_compute(vm, k->key, data, data_n, sig, sig_n, span));
+  return agc_bool(pkey_verify_compute(vm, k, data, data_n, sig, sig_n, span));
 }
 
 const agc_builtin agc_crypto_builtins[] = {
