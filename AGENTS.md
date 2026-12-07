@@ -24,10 +24,9 @@ tests/              pytest: test_<area>.py; test_spec_<area>.py are the language
                     rules through the CLI; fixtures/ (goldens, Node/Python peers)
 examples/           small programs per feature (README.md lists them)
 docs/               grammar/ (the language definition, index: docs/grammar.md),
-                    vm/ (VM design), future/ (the design decisions of planned
-                    features and what was decided against), bdd.md (the BDD
-                    contract), vm-benchmarks.md; the agent evaluation lives
-                    in agentica-lang/evals
+                    vm/ (VM design), decisions/ (what was decided against, and
+                    why), bdd.md (the BDD contract), vm-benchmarks.md; the
+                    agent evaluation lives in agentica-lang/evals
 site/               Hugo documentation site: content/, content.es/ (Spanish
                     pages), versions/ and the layouts/ overrides; the look
                     and the layouts come from themes/docs-theme (a submodule)
@@ -35,7 +34,7 @@ benchmarks/         make bench: the VM programs, with their .expected goldens
 .agents/skills/     agent skills
 ```
 
-`docs/grammar.md` indexes `docs/grammar/`, and `docs/vm/` and `docs/future/`
+`docs/grammar.md` indexes `docs/grammar/`, and `docs/vm/` and `docs/decisions/`
 have a `README.md` index; files keep their section numbers (`§10.4`), so gaps
 stay.
 
@@ -170,10 +169,11 @@ broken VM or test runner cannot make its own tests pass.
 - Planned and pending work lives in GitHub issues of `agentica-lang/agentica`
   (kind label, `area:*` label, a milestone per release). A PR that finishes one
   says `Closes #N` and updates the development skill when it changes how to
-  work. Plans live in GitHub issues and shipped work in `CHANGELOG.md` and the
-  merged PR: a new plan goes in its GitHub issue, not in `docs/future/`, which
-  keeps only the decisions of a planned feature whose issue points there; a PR
-  that lands the feature deletes its section.
+  work. Plans and designs of planned features live in their GitHub issue;
+  shipped work lives in `CHANGELOG.md` and the merged PR. `docs/decisions/`
+  keeps only what was decided against, and why. A decision about a planned
+  feature goes in its issue; a PR that lands the feature moves its rules to the
+  grammar, `docs/vm/` or the site.
 - When the language changes, update `docs/grammar/`, the site page and the
   programming skill together. When a builtin or a `std/` module changes,
   update its page in `site/content/library/`, the only home of the library
