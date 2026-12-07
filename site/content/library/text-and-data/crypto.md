@@ -367,7 +367,7 @@ end
 ## ECDSA P-256
 
 ```signature
-OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.generate_key(algorithm: String, bits: Int = 2048) -> Result[OpenSSL.PKey]
 key.sign(data: Bytes, digest: String = "SHA256") -> Bytes
 key.verify(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 ```
@@ -441,7 +441,7 @@ false
 - PSS uses MGF1 with the same digest and a salt as long as the digest (32, 48 or 64 bytes). That is the salt JSON Web Signatures require (RFC 7518 §3.5) and the one most verifiers expect; OpenSSL's own default when signing is the longest salt the key allows, which is not the JWS form. `key.verify_pss` takes only that salt length, so a PSS signature made with another salt (Ruby's `salt_length: :max`, for one) gives `false`.
 - `key.verify` and `key.verify_pss` return `false` for a signature of the other padding or another digest, and for bytes that are not a signature of the key.
 - A digest name is `"SHA256"`, `"SHA384"` or `"SHA512"` in any letter case; another one (`"SHA1"`, `"SHA-256"`) stops the program with `RUNTIME-CRYPTO-DIGEST` at that argument.
-- `OpenSSL.PKey.generate_key("RSA", bits: n)` makes a key of 2048 to 16384 bits with the exponent 65537; other sizes give a `crypto.key` error. The key is made on the compute pool, so the task waits and the other tasks run meanwhile; a larger key takes much longer to make (a 16384-bit key can take minutes), and a cancelled task drops its key.
+- `OpenSSL.PKey.generate_key("RSA", bits: n)` makes a key of 2048 to 16384 bits with the exponent 65537; other sizes give a `crypto.key` error. The key is made on the compute pool, so the task waits and the other tasks run meanwhile; a larger key takes much longer to make (a 16384-bit key can take minutes), and a cancelled task drops its key. Signing is not: `key.sign` and `key.sign_pss` are one private-key operation on the scheduler, which a large key holds for a while (tens of milliseconds for an 8192-bit key).
 - `OpenSSL.PKey.read` refuses an RSA key under 2048 bits or over 16384 bits with a `crypto.key` error, also a public key that would only verify: a key under 2048 bits is too weak to trust a signature from (RFC 7518 §3.3 requires 2048 bits for `RS256`), and 16384 bits is OpenSSL's limit. A key of the RSA-PSS type (`id-RSASSA-PSS`, restricted to PSS) gives a `crypto.key` error too.
 
 ## Random

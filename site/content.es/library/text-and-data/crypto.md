@@ -2,7 +2,7 @@
 title: OpenSSL
 weight: 6
 description: La familia de integrados OpenSSL. OpenSSL.Digest calcula resúmenes de bytes con MD5, SHA-1, SHA-256 y SHA-512; OpenSSL.HMAC firma bytes con una clave y compara MAC en tiempo constante; OpenSSL.Cipher cifra con AES-256-GCM y Triple DES CBC; OpenSSL.KDF calcula hashes de contraseñas con PBKDF2 y scrypt; OpenSSL.CMAC da los MAC de los formatos de pago; OpenSSL.RSA cifra con una clave pública; OpenSSL.PKey gestiona claves opacas para firmas Ed25519, ECDSA P-256 y RSA, y OpenSSL.Random da bytes aleatorios seguros, hexadecimal y UUID.
-source_hash: "59b2dd774b3e"
+source_hash: "70a90391fa42"
 ---
 
 La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; nada está escrito en Agentica. Son los miembros de la familia `OpenSSL`, que se escriben `OpenSSL.Member.function`, y sus nombres y formas siguen a Ruby:
@@ -368,7 +368,7 @@ end
 ## ECDSA P-256 {#ecdsa-p-256}
 
 ```signature
-OpenSSL.PKey.generate_key(algorithm: String) -> Result[OpenSSL.PKey]
+OpenSSL.PKey.generate_key(algorithm: String, bits: Int = 2048) -> Result[OpenSSL.PKey]
 key.sign(data: Bytes, digest: String = "SHA256") -> Bytes
 key.verify(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 ```
@@ -442,7 +442,7 @@ false
 - PSS usa MGF1 con el mismo resumen criptográfico y una sal tan larga como el resumen (32, 48 o 64 bytes). Es la sal que exigen las JSON Web Signatures (RFC 7518 §3.5) y la que esperan la mayoría de los verificadores; el valor por defecto de OpenSSL al firmar es la sal más larga que admite la clave, que no es la forma de JWS. `key.verify_pss` solo acepta esa longitud de sal, así que una firma PSS hecha con otra sal (`salt_length: :max` de Ruby, por ejemplo) da `false`.
 - `key.verify` y `key.verify_pss` devuelven `false` para una firma del otro relleno o de otro resumen criptográfico, y para bytes que no son una firma de la clave.
 - El nombre de un resumen criptográfico es `"SHA256"`, `"SHA384"` o `"SHA512"`, en mayúsculas o minúsculas; otro (`"SHA1"`, `"SHA-256"`) detiene el programa con `RUNTIME-CRYPTO-DIGEST` en ese argumento.
-- `OpenSSL.PKey.generate_key("RSA", bits: n)` crea una clave de 2048 a 16384 bits con el exponente 65537; otros tamaños dan un error `crypto.key`. La clave se crea en el grupo de hilos de cómputo, así que la tarea espera y las demás tareas siguen ejecutándose; una clave más grande tarda mucho más en crearse (una clave de 16384 bits puede tardar minutos), y una tarea cancelada descarta su clave.
+- `OpenSSL.PKey.generate_key("RSA", bits: n)` crea una clave de 2048 a 16384 bits con el exponente 65537; otros tamaños dan un error `crypto.key`. La clave se crea en el grupo de hilos de cómputo, así que la tarea espera y las demás tareas siguen ejecutándose; una clave más grande tarda mucho más en crearse (una clave de 16384 bits puede tardar minutos), y una tarea cancelada descarta su clave. Firmar no: `key.sign` y `key.sign_pss` son una sola operación de clave privada en el planificador, que una clave grande ocupa un rato (decenas de milisegundos para una clave de 8192 bits).
 - `OpenSSL.PKey.read` rechaza una clave RSA de menos de 2048 bits o de más de 16384 bits con un error `crypto.key`, también una clave pública que solo verificaría: una clave de menos de 2048 bits es demasiado débil para confiar en una firma suya (RFC 7518 §3.3 exige 2048 bits para `RS256`), y 16384 bits es el límite de OpenSSL. Una clave del tipo RSA-PSS (`id-RSASSA-PSS`, limitada a PSS) también da un error `crypto.key`.
 
 ## Números aleatorios {#random}
