@@ -2,7 +2,7 @@
 
 tests/fixtures/regex/driver.agc reads one JSON case per line of stdin and prints one JSON reply per line. The peer is
 Python's re with re.ASCII, which is not the code under test, after mechanical translations of the forms where Python
-differs (48.4): `\\z` is `\\Z`, `(?<name>` is `(?P<name>`, and a `$` outside a class, in a pattern without `(?m)`, is
+differs: `\\z` is `\\Z`, `(?<name>` is `(?P<name>`, and a `$` outside a class, in a pattern without `(?m)`, is
 `\\Z` (Python's `$` also matches before a final newline). The Go rules that Python does not follow (the empty match
 right after a match is dropped, `split` ignores empty matches, the `$` template) are applied to Python's spans here.
 Whole-match spans are always compared; group spans only where no group sits inside a repetition, since Python keeps
@@ -154,7 +154,7 @@ def to_python(pattern):
 
 
 def go_spans(rx, text):
-    """Every match as a list of group spans, by Go's rule for empty matches (48.5)."""
+    """Every match as a list of group spans, by Go's rule for empty matches."""
     found = []
     pos = 0
     prev_end = -1
@@ -178,7 +178,7 @@ def flat(m):
 
 
 def expand(template, m, names):
-    """The template rules of 48.5, written apart from std/regex."""
+    """The template rules, written apart from std/regex."""
     out = []
     i = 0
     while i < len(template):
