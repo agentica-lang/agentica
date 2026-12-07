@@ -516,6 +516,7 @@ def test_a_module_makes_and_reads_errors_with_a_kind_and_details(tmp_path, demo)
 @NATIVE_CALLS
 @pytest.mark.parametrize("call", [
     'fail_kind("Db", "m", {})', 'fail_kind("db..x", "m", {})', 'fail_kind("", "m", {})',
+    'fail_kind("1db", "m", {})', 'fail_kind("db.", "m", {})',
     'dirty_fail_kind("db._x", "m", {})',
     "bad_error(0)", "bad_error(1)", "bad_error(2)", "bad_error(3)", "bad_error(4)", "bad_error(5)",
 ])
