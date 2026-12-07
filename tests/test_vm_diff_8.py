@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -22,10 +23,11 @@ from tests.agentica_test import (FIFO_FILE_REASON, RUN_TIMEOUT, TESTS, UNDER_WIN
                                  compile_agc, host_only, kill_process, process_alive, scaled, vm_binary, vm_command,
                                  vm_environment, wait_until)
 from tests.vm_diff_support import (
-    EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, SHARD_COUNT, Fixture, check_limited,
-    check_runaway, check_step_allowance, check_sweep, check_text_format, decode, exit_status, execute, fixture_programs,
-    last_limit, outcome, read_expected, read_expected_steps, run_fixture_vm, run_vm, run_vm_process, runaway_programs,
-    step_limited, style_options, shard_assignment)
+    EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, RUNAWAY_DIR, SHARD_COUNT, STACK_FIXTURES,
+    STACK_RUNAWAYS, Fixture, check_limited, check_runaway, check_step_allowance, check_sweep, check_text_format, decode,
+    exit_status, execute, fixture_programs, last_limit, outcome, read_expected, read_expected_steps, relocate_windows,
+    run_fixture_vm, run_vm, run_vm_process, runaway_programs, step_allowance, step_limited, style_options,
+    shard_assignment)
 
 
 def posix_only(why):
@@ -42,6 +44,31 @@ def _warmup():
     vm_binary()
 
 
+def test_a_lambda_shows_as_lambda_and_a_block_as_block(tmp_path):
+    program = tmp_path / "lambda.agc"
+    program.write_text(
+        "def main() -> Void\n"
+        "  f = ->(x: Int) { 8 / x }\n"
+        "  puts([1, 0].map do |x| f.call(x) end)\n"
+        "end\n",
+        encoding="utf-8")
+    bytecode = compile_agc(program, tmp_path / "lambda.agcb")
+    status, _stdout, stderr = run_vm_process(Fixture(), ["--json"], bytecode, [], cwd=tmp_path)
+    assert status == 1
+    stack = json.loads(stderr.splitlines()[-1])["stack"]
+    assert [frame["function"] for frame in stack] == ["lambda", "block", "main"]
+
+
+def test_the_golden_paths_of_windows_come_back_as_tokens_in_every_spelling_the_vm_prints():
+    folder = PureWindowsPath("D:/a/_temp/fixtures")
+    text = 'D:\\a\\_temp\\fixtures\\vm\\x.agc "D:\\\\a\\\\_temp\\\\fixtures\\\\y" D:/a/_temp/fixtures/z/w.agc:3'
+    assert relocate_windows(text, folder, "@fixtures") == '@fixtures/vm/x.agc "@fixtures/y" @fixtures/z/w.agc:3'
+    # The escapes of a printed message end the path (the limit of relocate_windows): "\\n" is a newline, not a folder n.
+    printed = 'path: D:/a/_temp/fixtures/missing\\n  system error D:\\a\\_temp\\fixtures/x\\\\n'
+    assert relocate_windows(printed, folder, "@fixtures") == 'path: @fixtures/missing\\n  system error @fixtures/x\\\\n'
+    # An argument has no escapes, so a folder named after one is a separator there.
+    assert relocate_windows("D:\\a\\_temp\\fixtures\\new.agc", folder, "@f", escapes=False) == "@f/new.agc"
+    assert relocate_windows("D:\\\\a\\\\_temp\\\\fixtures\\\\tab.agc", folder, "@f") == "@f/tab.agc"
 
 
 def words(text):
@@ -72,6 +99,14 @@ def fixture_bytecode(work, name):
 def vm(work, *argv, timeout=RUN_TIMEOUT):
     """`agentica run` with the given words (options, "--", file, arguments) and nothing else."""
     return execute([*vm_command(), *argv], cwd=work, env=vm_environment(), timeout=timeout)
+
+
+def test_the_stack_trace_tables_name_exactly_the_fixtures_with_sidecars():
+    def sidecars(folder):
+        return {path.name[:-len(".stack.json")] for path in folder.glob("*.stack.json")}
+
+    assert STACK_FIXTURES == sidecars(FIXTURE_DIR)
+    assert STACK_RUNAWAYS == sidecars(RUNAWAY_DIR)
 
 
 def test_shard_tables_name_real_fixtures_and_shards():
@@ -442,8 +477,8 @@ def test_a_crlf_program_under_a_non_ascii_path_gives_the_expected_outcome(tmp_pa
         else:
             check_text_format(on_vm, full, style)
     expected_steps = read_expected_steps(original)
-    check_step_allowance(lambda limit: step_limited(run_fixture_vm(PLAIN, bytecode, limit, tmp_path)), expected_steps,
-                         "CRLF program")
+    check_step_allowance(step_limited(run_fixture_vm(PLAIN, bytecode, step_allowance(expected_steps), tmp_path)),
+                         expected_steps, "CRLF program")
     limits = [1, expected_steps - 1, expected_steps, last_limit(expected_steps)]
     check_sweep([run_vm(PLAIN, bytecode, limit, cwd=tmp_path) for limit in limits], limits, full, "CRLF program")
 

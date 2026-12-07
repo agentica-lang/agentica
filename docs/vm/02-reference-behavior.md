@@ -199,8 +199,9 @@ in a PR that rewrites the goldens.
 
 - A runtime diagnostic carries a code, a message, a span and, when there is one,
   the call stack of the failing task (6.1). Only the code is contract. The
-  `--ai` and `--json` shapes are pinned by `tests/test_vm_stack.py` and the
-  `stack-trace-*` goldens in `tests/fixtures/vm/step-limited/`.
+  `--ai` and `--json` shapes are pinned by the `<name>.stack.*` sidecars of
+  `tests/fixtures/vm/` and `tests/fixtures/vm/step-limited/`
+  (`tests/vm_diff_support.py`).
 - `--json` keys and their order: `docs/grammar/07-diagnostics.md` §7.
 - A frame is `name at file:line:column`, with ` (N times)` for a merged run and
   ` (after a tail call)`. A cut stack shows `... N frames not shown ...` after

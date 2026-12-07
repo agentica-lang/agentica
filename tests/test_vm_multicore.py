@@ -10,6 +10,7 @@ that fire, the end of the run from any scheduler, standard input and FIFOs, sock
 several schedulers, and what still needs one scheduler.
 `make test-multicore` runs this module; `make vm-tsan-run` runs it on a ThreadSanitizer build.
 """
+import functools
 import hashlib
 import json
 import os
@@ -83,10 +84,13 @@ def program(tmp_path, name, text):
 # AGENTICA_VM_TRACE=sched,io shows one spawn and only output jobs). At four schedulers three of them stay idle, so a
 # short such run proves nothing its golden does not, and is left out. A run of SHORT_STEPS steps or more is kept: it
 # has several turns, so its task can move between schedulers, and the GC runs with the other schedulers parked. The
-# list must grow with the I/O builtins: a new module or Lazy terminal that does I/O goes here.
-SHARED_WORK = re.compile(r"\b(Task|Channel|TCP|TLS|HTTP|HttpWire|Process|Child|File|Dir|Path|Native|FrontEnd|Logger"
-                         r"|LogRegistry|Test|Time|KDF|Profile|ATS|System|import|extern|compute|gets"
-                         r"|write_lines|write_bytes)\b|\bIO\.(gets|read|eof|flush)")
+# list must grow with the I/O builtins: a new module or Lazy terminal that does I/O goes here. What it leaves out of the
+# words that look like work: `import` (a module is one more file of the same task), Path.join (the one Path call that
+# does no I/O), Time (the clock and the date types) and the System calls that only read the process (args, env, pid, os,
+# hostname, executable); System.exit, System.signal and System.subscribe stay.
+SHARED_WORK = re.compile(r"\b(Task|Channel|TCP|TLS|HTTP|HttpWire|Process|Child|File|Dir|Native|FrontEnd|Logger"
+                         r"|LogRegistry|Test|KDF|Profile|ATS|extern|compute|gets|write_lines|write_bytes)\b"
+                         r"|\bPath\.(?!join\b)|\bSystem\.(exit|signal|subscribe)\b|\bIO\.(gets|read|eof|flush)")
 SHORT_STEPS = 5000
 
 
@@ -111,8 +115,18 @@ def golden_outcome(path, tmp_path, flags, env=None):
     return diff.outcome(diff.run_fixture_vm(fixture, bytecode, 0, tmp_path, flags, env))
 
 
+@functools.cache
+def asan_build():
+    return b"__asan_init" in vm_binary().read_bytes()
+
+
+# Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
+# make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
+# binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
 @pytest.mark.parametrize("path", fixture_cases())
 def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
+    if asan_build() and not os.environ.get("AGENTICA_ASAN_REPLAY"):
+        pytest.skip("the golden replay of an ASan build repeats the one-scheduler goldens; TSan and release run it")
     assert golden_outcome(path, tmp_path, FLAGS) == diff.read_expected(path)
 
 

@@ -243,14 +243,15 @@ The ring, the reservations and the FIFOs of waiters are
   record step counts and run the `--max-steps` sweep. Their timing cases run
   alone with `make vm-task-map` (`references/vm-tests.md`).
 - `make vm-latency` runs `tests/test_vm_latency.py` alone (`PY_ALONE` in
-  `mk/test.mk`; CI runs it right after `make test`). On one scheduler, a
-  sleeping task and a stdin reader must wake within 250 ms beside CPU, sort and
-  concat tasks, and must not with `AGENTICA_VM_TEST_BLOCKING_OUTPUT=1` (stdout
-  and stderr on the blocking `FILE` fallback) or
-  `AGENTICA_VM_TEST_NO_TURN_COST=1` (no turn costs, `docs/vm/10-io-scheduler.md`
-  §10.2.1). A task reading a `File.Handle` in a loop must let `main` close it,
-  and the run must end. The test skips when `AGENTICA_VM_BINARY` names another
-  binary.
+  `mk/test.mk`; CI runs it right after `make test`, and the case that must fail
+  without turn costs is slow: `make vm-latency AGENTICA_TEST_SLOW=1` in the slow
+  job). On one scheduler, a sleeping task and a stdin reader must wake within
+  250 ms beside CPU, sort and concat tasks, and must not with
+  `AGENTICA_VM_TEST_BLOCKING_OUTPUT=1` (stdout and stderr on the blocking
+  `FILE` fallback) or `AGENTICA_VM_TEST_NO_TURN_COST=1` (no turn costs,
+  `docs/vm/10-io-scheduler.md` §10.2.1). A task reading a `File.Handle` in a
+  loop must let `main` close it, and the run must end. The test skips when
+  `AGENTICA_VM_BINARY` names another binary.
 - The `task-*` fixtures keep tasks from running side by side wherever the
   step-limit span matters, since with several runnable tasks the span depends on
   the interleaving.

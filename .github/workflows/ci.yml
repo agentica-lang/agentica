@@ -249,6 +249,9 @@ jobs:
         run: make test-slow SHARD=${{ matrix.shard }}/2
       - run: make vm-task-map
         if: matrix.shard == 2
+      - name: The latency check without turn costs, which must fail
+        run: make vm-latency AGENTICA_TEST_SLOW=1
+        if: matrix.shard == 2
 
   tests-shared:
     name: shared-state locks

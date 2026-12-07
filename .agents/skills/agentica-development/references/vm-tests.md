@@ -37,8 +37,9 @@ What the files cannot see, or how they must run:
 - `tests/test_vm_stdout.py` runs on Linux, macOS and Windows; the merged-pipe
   order case is skipped under Wine, which does not tell the two descriptors of
   one pipe apart.
-- `tests/test_vm_stack.py` keeps the `<name>.stack.*` sidecars; `make goldens`
-  rewrites them, read the diff by hand.
+- The `<name>.stack.*` sidecars are checked by the shard of their fixture
+  (`STACK_FIXTURES` in `tests/vm_diff_support.py`); `make goldens` rewrites
+  them, read the diff by hand.
 - The golden shards: `references/vm-build.md`. Shard 8 runs the VM command
   line, the product CLI and the cases that need more than a fixture (process
   trees, signals, a FIFO, raw bytes in a path or an argument). Modules that

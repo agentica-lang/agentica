@@ -128,9 +128,10 @@ functions up by name.
   the argument window to `R[0..]` (windows overlap). It does not touch the
   depth, so a deep tail recursion runs (the depth rule is in
   `docs/vm/05-values-execution-builtins.md` §6.1). Fixtures that must overflow
-  need a non-tail call (`stack-overflow.agc` uses `return down(n + 1) + 1`); the
-  deep tail-recursion case lives in `tests/test_vm_diff_8.py`. The loader treats
-  `TAIL_CALL` as a call for the termination rules.
+  need a non-tail call (`stack-trace-recursion.agc` uses
+  `return down(n + 1) + 1`); the deep tail-recursion case lives in
+  `tests/test_vm_diff_8.py`. The loader treats `TAIL_CALL` as a call for the
+  termination rules.
 - Closures: a `block-lit` becomes an extra IR function after the declared
   ones (`block@file:line:col`), lowered by a fresh `lower_function` context;
   its captures are the visible names its body (nested blocks included)

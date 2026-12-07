@@ -367,10 +367,14 @@ do not say:
   `tests/fixtures/fuzz/`. Then `vm-libfuzz-http-run` fuzzes the HTTP parsers
   for a tenth of the time (`vm/fuzz_http.c`, seeds in
   `tests/fixtures/fuzz/http/`).
-- `sweep.yml` (weekly, and by hand) runs `make sweep-full` and
-  `vm-jit-self-compile` (the front end compiles itself under `--jit on` and
+- `sweep.yml` (weekly, and by hand) runs `make sweep-full`, `make sweep-jit`
+  (the JIT sweep of three tasks with every limit; the fast tier takes a sample)
+  and `vm-jit-self-compile` (the front end compiles itself under `--jit on` and
   `always`, through the test-only `AGENTICA_VM_TEST_FRONT_END_JIT`), and its
-  `jit-stress` job runs the JIT goldens on the GC stress and ASan binaries.
+  `jit-stress` job (x86_64 and arm64) runs `make sweep-jit` and the JIT goldens
+  on the GC stress and ASan binaries, then `make vm-sanitize-replay`: the
+  golden replay on four schedulers on the ASan binary, which the fast and slow
+  tiers skip (`tests/test_vm_multicore.py`).
 - `jit-soak.yml` is the only daily schedule (`make test-jit-off`:
   `AGENTICA_JIT=off`). A canary in `tests/test_vm_jit.py` fails if the variable
   stops reaching the VMs. A test that needs one mode passes `--jit` itself (the

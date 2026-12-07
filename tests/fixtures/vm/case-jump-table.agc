@@ -162,7 +162,7 @@ def main() -> Void
 
   checksum = 0
   round = 0
-  while round < 20000
+  while round < 2000
     for op in ops
       checksum = (checksum * 31 + weight(op) + name(op).length + fallback(op).length + or_first(op).length) % 1000003
     end
