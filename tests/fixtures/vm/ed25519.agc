@@ -101,7 +101,7 @@ def main() -> Void
   puts("long sig #{re_pub.verify(sig + hex("00"), msg)}")
 
   # Key import/export error Results.
-  shape_error("bad alg", OpenSSL.PKey.generate_key("RSA"))
+  shape_error("bad alg", OpenSSL.PKey.generate_key("DSA"))
   shape_error("bad raw alg", OpenSSL.PKey.new_raw_private_key("RSA", hex("00" * 32)))
   shape_error("priv 31", OpenSSL.PKey.new_raw_private_key("Ed25519", hex("00" * 31)))
   shape_error("pub 33", OpenSSL.PKey.new_raw_public_key("Ed25519", hex("00" * 33)))

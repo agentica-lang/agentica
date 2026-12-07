@@ -373,12 +373,18 @@ ROWS: List[Model.Builtin] = [
   ),
   Model.Builtin(
     name: "OpenSSL.PKey.generate_key",
-    parameters: [Model.Named(name: "algorithm", type: Types.Type.String)],
+    parameters: [
+      Model.Named(name: "algorithm", type: Types.Type.String),
+      Model.Named(name: "bits", type: Types.Type.Int, default: Model.Default.Whole(2048)),
+    ],
     result: Types.Type.Result(Types.Type.Opaque("OpenSSL.PKey")),
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.generate_key",
     effects: ["random"],
-    description: "Generate a fresh keypair handle: \"Ed25519\", or \"prime256v1\" for an EC key on P-256; VM only.",
+    description: (
+      "Generate a fresh keypair handle: \"Ed25519\", \"prime256v1\" for an EC key on P-256, or \"RSA\" of bits " +
+      "(2048 to 16384); VM only."
+    ),
     alternatives: [],
   ),
   Model.Builtin(
@@ -498,12 +504,33 @@ ROWS: List[Model.Builtin] = [
     parameters: [
       Model.Named(name: "key", type: Types.Type.Opaque("OpenSSL.PKey")),
       Model.Named(name: "data", type: Types.Type.Bytes),
+      Model.Named(name: "digest", type: Types.Type.String, default: Model.Default.Text("SHA256")),
     ],
     result: Types.Type.Bytes,
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.sign",
     effects: ["random"],
-    description: "Sign data with a private key: Ed25519 (64 bytes), or ECDSA P-256 with SHA-256 (DER); VM only.",
+    description: (
+      "Sign data with a private key: Ed25519 (64 bytes), ECDSA P-256 with SHA-256 (DER), or RSA PKCS#1 v1.5 " +
+      "with digest SHA256, SHA384 or SHA512; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "OpenSSL.PKey.sign_pss",
+    parameters: [
+      Model.Named(name: "key", type: Types.Type.Opaque("OpenSSL.PKey")),
+      Model.Named(name: "data", type: Types.Type.Bytes),
+      Model.Named(name: "digest", type: Types.Type.String, default: Model.Default.Text("SHA256")),
+    ],
+    result: Types.Type.Bytes,
+    rule: Model.Rule.Plain,
+    implementation: "OpenSSL.PKey.sign_pss",
+    effects: ["random"],
+    description: (
+      "Sign data with an RSA private key in RSASSA-PSS: digest SHA256, SHA384 or SHA512, MGF1 on the same digest " +
+      "and a salt as long as the digest; VM only."
+    ),
     alternatives: [],
   ),
   Model.Builtin(
@@ -512,12 +539,31 @@ ROWS: List[Model.Builtin] = [
       Model.Named(name: "key", type: Types.Type.Opaque("OpenSSL.PKey")),
       Model.Named(name: "signature", type: Types.Type.Bytes),
       Model.Named(name: "data", type: Types.Type.Bytes),
+      Model.Named(name: "digest", type: Types.Type.String, default: Model.Default.Text("SHA256")),
     ],
     result: Types.Type.Bool,
     rule: Model.Rule.Plain,
     implementation: "OpenSSL.PKey.verify",
     effects: [],
-    description: "Verify an Ed25519 or ECDSA P-256 (SHA-256, DER) signature over data with a key; VM only.",
+    description: (
+      "Verify a signature of key.sign over data: Ed25519, ECDSA P-256 (SHA-256, DER) or RSA PKCS#1 v1.5 with " +
+      "digest; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "OpenSSL.PKey.verify_pss",
+    parameters: [
+      Model.Named(name: "key", type: Types.Type.Opaque("OpenSSL.PKey")),
+      Model.Named(name: "signature", type: Types.Type.Bytes),
+      Model.Named(name: "data", type: Types.Type.Bytes),
+      Model.Named(name: "digest", type: Types.Type.String, default: Model.Default.Text("SHA256")),
+    ],
+    result: Types.Type.Bool,
+    rule: Model.Rule.Plain,
+    implementation: "OpenSSL.PKey.verify_pss",
+    effects: [],
+    description: "Verify an RSASSA-PSS signature of key.sign_pss over data, digest and a salt as long as it; VM only.",
     alternatives: [],
   ),
 ]

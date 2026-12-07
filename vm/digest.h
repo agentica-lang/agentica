@@ -160,9 +160,13 @@ typedef enum {
 #define AGC_ED25519_SIG_BYTES 64
 /* An EC P-256 public point, uncompressed (0x04, X, Y). */
 #define AGC_EC_P256_POINT_BYTES 65
-/* The most bytes of an ECDSA P-256 signature in DER (two 33-byte INTEGERs in a SEQUENCE), the largest any key kind of
-   agc_pkey_sign writes. */
-#define AGC_PKEY_SIG_MAX_BYTES 72
+/* The sizes of an RSA key OpenSSL.PKey takes, in bits: below 2048 is too weak to sign with (NIST SP 800-131A), and
+   16384 is the longest modulus OpenSSL works with. */
+#define AGC_PKEY_RSA_MIN_BITS 2048
+#define AGC_PKEY_RSA_MAX_BITS 16384
+/* The most bytes of a signature agc_pkey_sign writes: an RSA signature of a 16384-bit key (an ECDSA P-256 one in DER
+   has at most 72, an Ed25519 one 64). */
+#define AGC_PKEY_SIG_MAX_BYTES AGC_RSA_MAX_BYTES
 /* The most PEM bytes read for a single key (64 KiB, matching RSA-OAEP). */
 #define AGC_PKEY_MAX_PEM_BYTES 65536
 
@@ -171,8 +175,13 @@ typedef enum {
   AGC_PKEY_PEM_DONE,
   AGC_PKEY_PEM_BAD,
   AGC_PKEY_PEM_UNSUPPORTED,
+  AGC_PKEY_PEM_RSA_SIZE,
   AGC_PKEY_PEM_FAILED,
 } agc_pkey_pem_status;
+
+/* The hash of a signature. An RSA key signs with any of them; an EC P-256 key with SHA-256 and Ed25519 with none of
+   them (it hashes the data itself), so for those two the caller passes SHA-256 and the adapter does not read it. */
+typedef enum { AGC_SIG_SHA256, AGC_SIG_SHA384, AGC_SIG_SHA512 } agc_sig_hash;
 
 /* The outcome of verifying a signature. */
 typedef enum {
@@ -187,15 +196,17 @@ void agc_pkey_free(void *key);
 /* Static display name for kind ("Ed25519", "X25519", "EC", "RSA"). */
 const char *agc_pkey_kind_name(agc_pkey_kind kind);
 
-/* Generates a fresh keypair of kind (Ed25519, or EC on the P-256 curve), or NULL on another kind or library
-   failure. */
-void *agc_pkey_generate(agc_pkey_kind kind);
+/* Generates a fresh keypair of kind (Ed25519, EC on the P-256 curve, or RSA of rsa_bits bits, from
+   AGC_PKEY_RSA_MIN_BITS to AGC_PKEY_RSA_MAX_BITS, with exponent 65537), or NULL on another kind or size or library
+   failure. rsa_bits is read for RSA only. An RSA key of 16384 bits takes OpenSSL a minute or more. */
+void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits);
 
 /* Imports a 32-byte raw Ed25519 private seed or public key, or NULL on wrong size or library failure. */
 void *agc_pkey_from_raw_ed25519(bool is_private, const unsigned char *key, size_t key_n);
 
 /* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
-   on a curve other than P-256 is UNSUPPORTED, and one that fails OpenSSL's key check is BAD. */
+   on a curve other than P-256 or an RSA-PSS key (its own OID) is UNSUPPORTED, an EC key that fails OpenSSL's key check
+   is BAD, and an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE. */
 agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
                                       bool *out_has_private);
 
@@ -211,14 +222,16 @@ bool agc_pkey_get_raw_public(const void *key, unsigned char *out, size_t *len);
 bool agc_pkey_to_pem(const void *key, bool is_private, char **out, size_t *out_n);
 void agc_pkey_pem_free(char *buf, size_t n, bool secret);
 
-/* Signs the data_n bytes at data with a private key of kind into sig, *sig_n bytes: Ed25519 (64 bytes, RFC 8032), or
-   ECDSA P-256 with SHA-256 (DER, at most AGC_PKEY_SIG_MAX_BYTES). */
-bool agc_pkey_sign(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
-                   unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n);
+/* Signs the data_n bytes at data with a private key of kind into sig, *sig_n bytes: Ed25519 (64 bytes, RFC 8032),
+   ECDSA P-256 with SHA-256 (DER, at most 72 bytes), or RSA with hash (the size of the modulus): RSASSA-PKCS1-v1_5,
+   or RSASSA-PSS when pss is true, with MGF1 on the same hash and a salt as long as the hash (RFC 8017 §8.1, §9.1; the
+   PS256/384/512 of RFC 7518 §3.5). pss is read for RSA only, and the caller has refused it for the other kinds. */
+bool agc_pkey_sign(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss, const unsigned char *data,
+                   size_t data_n, unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], size_t *sig_n);
 
 /* Verifies the sig_n-byte signature sig over data_n bytes at data with a key of kind, in the forms agc_pkey_sign
-   writes. */
-agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, const unsigned char *data, size_t data_n,
-                               const unsigned char *sig, size_t sig_n);
+   writes for the same hash and pss; a PSS signature must have a salt as long as the hash. */
+agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash hash, bool pss,
+                               const unsigned char *data, size_t data_n, const unsigned char *sig, size_t sig_n);
 
 #endif

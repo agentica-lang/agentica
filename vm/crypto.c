@@ -2,8 +2,9 @@
  * The crypto builtins (agc_crypto_builtins), the OpenSSL family: Digest hashes,
  * HMACs (RFC 2104), HMAC.secure_compare, OpenSSL.Random, Triple DES CBC and
  * AES-256-GCM (Cipher), CMAC, PBKDF2 and scrypt (KDF, compute jobs), RSA-OAEP
- * (RSA), OpenSSL.PKey (key handles, Ed25519, ECDSA P-256) from digest.h, Base64 and
- * hex in plain C. Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
+ * (RSA), OpenSSL.PKey (key handles, Ed25519, ECDSA P-256, RSA signatures, RSA
+ * key generation as a compute job) from digest.h, Base64 and hex in plain C.
+ * Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
  * Base64/hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
  */
 #include "services.h"
@@ -40,6 +41,16 @@ typedef struct {
   uint32_t span;
   bool ran, derived;
 } kdf_job;
+
+/* An RSA key generation on the compute pool: a 16384-bit key takes OpenSSL a minute or more, so it never runs on a
+   scheduler. Like a KDF job, it runs to its end once started; a cancel drops the key. Only the pool work writes `key`
+   and `ran`; the done half or `drop` frees the key it does not hand on. */
+typedef struct {
+  int bits;
+  uint32_t span;
+  void *key;
+  bool ran;
+} rsa_keygen_job;
 
 /* The message of a failed hash, by agc_digest_kind. */
 static const char *const digest_missing[] = {
@@ -794,10 +805,8 @@ static agc_value pkey_value(agc_pkey *handle, void *key, agc_pkey_kind kind, boo
 }
 
 /* Out-of-line libcrypto wrappers for OpenSSL.PKey (named in vm/tools/tsan.supp; see digest_compute). */
-static __attribute__((noinline)) void *pkey_generate_compute(agc_vm *vm, agc_pkey_kind kind, uint32_t span) {
-  void *key = agc_pkey_generate(kind);
-  if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
-  return key;
+static __attribute__((noinline)) void *pkey_generate_compute(agc_pkey_kind kind, int rsa_bits) {
+  return agc_pkey_generate(kind, rsa_bits);
 }
 
 static __attribute__((noinline)) void *pkey_raw_ed25519_compute(bool is_private, const uint8_t *key, size_t key_n) {
@@ -825,17 +834,19 @@ static __attribute__((noinline)) bool pkey_to_pem_compute(const void *key, bool 
   return agc_pkey_to_pem(key, is_private, out, out_n);
 }
 
-static __attribute__((noinline)) size_t pkey_sign_compute(agc_vm *vm, const agc_pkey *k, const uint8_t *data, size_t n,
+static __attribute__((noinline)) size_t pkey_sign_compute(agc_vm *vm, const agc_pkey *k, agc_sig_hash hash, bool pss,
+                                                          const uint8_t *data, size_t n,
                                                           unsigned char sig[AGC_PKEY_SIG_MAX_BYTES], uint32_t span) {
   size_t sig_n = 0;
-  if (!agc_pkey_sign(k->key, (agc_pkey_kind)k->kind, data, n, sig, &sig_n))
+  if (!agc_pkey_sign(k->key, (agc_pkey_kind)k->kind, hash, pss, data, n, sig, &sig_n))
     agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL signing failed", span);
   return sig_n;
 }
 
-static __attribute__((noinline)) bool pkey_verify_compute(agc_vm *vm, const agc_pkey *k, const uint8_t *data, size_t n,
-                                                          const uint8_t *sig, size_t sig_n, uint32_t span) {
-  agc_sig_status status = agc_pkey_verify(k->key, (agc_pkey_kind)k->kind, data, n, sig, sig_n);
+static __attribute__((noinline)) bool pkey_verify_compute(agc_vm *vm, const agc_pkey *k, agc_sig_hash hash, bool pss,
+                                                          const uint8_t *data, size_t n, const uint8_t *sig,
+                                                          size_t sig_n, uint32_t span) {
+  agc_sig_status status = agc_pkey_verify(k->key, (agc_pkey_kind)k->kind, hash, pss, data, n, sig, sig_n);
   if (status == AGC_SIG_FAILED) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL verification failed", span);
   return status == AGC_SIG_VALID;
 }
@@ -854,7 +865,8 @@ static bool alg_is(const agc_string *alg, const char *name) {
 
 static bool is_ed25519_alg(const agc_string *alg) { return alg_is(alg, "ed25519"); }
 
-/* The kind generate_key makes for alg: "Ed25519", or the P-256 curve by its Ruby name "prime256v1" or NIST "P-256". */
+/* The kind generate_key makes for alg: "Ed25519", the P-256 curve by its Ruby name "prime256v1" or NIST "P-256", or
+   "RSA". */
 static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
   if (is_ed25519_alg(alg)) {
     *kind = AGC_PKEY_ED25519;
@@ -864,17 +876,74 @@ static bool generate_kind(const agc_string *alg, agc_pkey_kind *kind) {
     *kind = AGC_PKEY_EC;
     return true;
   }
+  if (alg_is(alg, "rsa")) {
+    *kind = AGC_PKEY_RSA;
+    return true;
+  }
   return false;
 }
 
-/* OpenSSL.PKey.generate_key(algorithm): generates a fresh private/public keypair handle. */
+static void rsa_keygen_work(void *data) {
+  rsa_keygen_job *j = data;
+  j->key = pkey_generate_compute(AGC_PKEY_RSA, j->bits);
+  j->ran = true;
+}
+
+/* As kdf_done: a library failure fails the task when it runs in a turn; a dropped value or a job that never ran gives
+   Void. */
+static agc_value rsa_keygen_done(agc_vm *vm, void *data, agc_value context) {
+  (void)context;
+  rsa_keygen_job *j = data;
+  bool ran = j->ran;
+  void *key = j->key;
+  uint32_t span = j->span;
+  size_t size = (size_t)j->bits / 8;
+  free(j);
+  if (key) return agc_result_value(true, pkey_value(agc_pkey_new(), key, AGC_PKEY_RSA, true, size));
+  if (ran && vm->in_turn) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
+  return agc_void();
+}
+
+static void rsa_keygen_drop(void *data) {
+  rsa_keygen_job *j = data;
+  agc_pkey_free(j->key);
+  free(j);
+}
+
+/* Never reached, as kdf_expired. */
+static agc_value rsa_keygen_expired(agc_vm *vm, void *data, agc_value context) {
+  (void)context;
+  agc_fail(vm, "RUNTIME-INTERNAL", "an RSA key generation ended without its key", ((const rsa_keygen_job *)data)->span);
+}
+
+static const agc_io_kind rsa_keygen_io = {
+  rsa_keygen_work, rsa_keygen_done, rsa_keygen_expired, rsa_keygen_drop, false, "rsa-keygen", NULL, false, NULL};
+
+/* OpenSSL.PKey.generate_key(algorithm, bits): generates a fresh private/public keypair handle; bits is the size of an
+   RSA key, and another algorithm takes only its default (the call cannot tell it from no bits). */
 static agc_value builtin_pkey_generate_key(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_pkey_kind kind;
   if (!generate_kind(agc_as_string(vm, args[0]), &kind))
     return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
-  agc_pkey *handle = agc_pkey_new();
-  size_t size = kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES : AGC_ED25519_KEY_BYTES;
-  return agc_result_value(true, pkey_value(handle, pkey_generate_compute(vm, kind, span), kind, true, size));
+  int64_t bits = agc_as_int(vm, args[1]);
+  if (kind != AGC_PKEY_RSA) {
+    if (bits != AGC_PKEY_RSA_MIN_BITS)
+      return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: bits is for an RSA key only");
+    void *key = pkey_generate_compute(kind, 0);
+    if (!key) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key generation is not available", span);
+    size_t size = kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES : AGC_ED25519_KEY_BYTES;
+    return agc_result_value(true, pkey_value(agc_pkey_new(), key, kind, true, size));
+  }
+  if (bits < AGC_PKEY_RSA_MIN_BITS || bits > AGC_PKEY_RSA_MAX_BITS)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: an RSA key has 2048 to 16384 bits");
+  if (vm->rt->no_files) agc_fail(vm, "RUNTIME-INTERNAL", "the thread pool is off in this run", span);
+  agc_task_check_park(vm, "a callback of native code cannot wait for an RSA key generation", span);
+  rsa_keygen_job *j = calloc(1, sizeof *j);
+  if (!j) agc_out_of_memory();
+  j->bits = (int)bits;
+  j->span = span;
+  agc_io_compute(vm, &rsa_keygen_io, j, agc_void());
+  return agc_void();
 }
 
 /* Imports raw private or public key bytes for algorithm into an OpenSSL.PKey handle. */
@@ -920,6 +989,8 @@ static agc_value builtin_pkey_read(agc_vm *vm, agc_value *args, uint32_t span) {
                        "OpenSSL.PKey: the text holds no PEM public key or unencrypted private key");
     case AGC_PKEY_PEM_UNSUPPORTED:
       return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported key algorithm");
+    case AGC_PKEY_PEM_RSA_SIZE:
+      return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: an RSA key has 2048 to 16384 bits");
     case AGC_PKEY_PEM_FAILED: agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key decoder is not available", span);
   }
   return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "OpenSSL.PKey: PEM import failed");
@@ -1000,28 +1071,73 @@ static agc_value builtin_pkey_private_q(agc_vm *vm, agc_value *args, uint32_t sp
   return agc_bool(agc_as_pkey(vm, args[0])->has_private);
 }
 
-static bool signs(const agc_pkey *k) { return k->kind == AGC_PKEY_ED25519 || k->kind == AGC_PKEY_EC; }
+/* True when k signs: an Ed25519, EC or RSA key, and only RSA for PSS. */
+static bool signs(const agc_pkey *k, bool pss) {
+  return k->kind == AGC_PKEY_RSA || (!pss && (k->kind == AGC_PKEY_ED25519 || k->kind == AGC_PKEY_EC));
+}
 
-/* key.sign(data): an Ed25519 signature, or ECDSA P-256 with SHA-256 in DER. */
-static agc_value builtin_pkey_sign(agc_vm *vm, agc_value *args, uint32_t span) {
+/* The hash of the digest: argument of a signature by k, at span: an RSA key takes "SHA256", "SHA384" or "SHA512" (any
+   case), an EC P-256 key only its own "SHA256", and an Ed25519 key, which hashes the data itself, only "SHA256", the
+   default the call cannot tell from no digest. Any other digest halts with RUNTIME-CRYPTO-DIGEST. */
+static agc_sig_hash sig_hash(agc_vm *vm, const agc_pkey *k, agc_value digest, uint32_t span) {
+  const agc_string *name = agc_as_string(vm, digest);
+  if (alg_is(name, "sha256")) return AGC_SIG_SHA256;
+  if (k->kind == AGC_PKEY_RSA) {
+    if (alg_is(name, "sha384")) return AGC_SIG_SHA384;
+    if (alg_is(name, "sha512")) return AGC_SIG_SHA512;
+    agc_fail(vm, "RUNTIME-CRYPTO-DIGEST", "an RSA key signs with digest SHA256, SHA384 or SHA512", span);
+  }
+  agc_fail(vm, "RUNTIME-CRYPTO-DIGEST",
+           k->kind == AGC_PKEY_EC ? "an EC P-256 key signs with digest SHA256 only"
+                                  : "an Ed25519 key hashes the data itself: leave digest out",
+           span);
+}
+
+/* key.sign(data, digest) and key.sign_pss(data, digest): an Ed25519 signature, ECDSA P-256 with SHA-256 in DER, or
+   RSA with digest in PKCS#1 v1.5 or PSS. */
+static agc_value pkey_sign_value(agc_vm *vm, agc_value *args, uint32_t span, bool pss) {
   const agc_pkey *k = agc_as_pkey(vm, args[0]);
-  if (!signs(k) || !k->has_private)
-    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.sign needs an Ed25519 or EC private key", span + 1);
+  if (!signs(k, pss) || !k->has_private)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE",
+             pss ? "OpenSSL.PKey.sign_pss needs an RSA private key"
+                 : "OpenSSL.PKey.sign needs an Ed25519, EC or RSA private key",
+             span + 1);
+  agc_sig_hash hash = sig_hash(vm, k, args[2], span + 3);
   size_t n;
   const uint8_t *data = agc_bytes_data(vm, args[1], &n);
   unsigned char sig[AGC_PKEY_SIG_MAX_BYTES];
-  size_t sig_n = pkey_sign_compute(vm, k, data, n, sig, span);
+  size_t sig_n = pkey_sign_compute(vm, k, hash, pss, data, n, sig, span);
   return agc_bytes_value(agc_make_bytes(sig, sig_n));
 }
 
-/* key.verify(signature, data): checks a signature in the form key.sign gives. */
-static agc_value builtin_pkey_verify(agc_vm *vm, agc_value *args, uint32_t span) {
+static agc_value builtin_pkey_sign(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_sign_value(vm, args, span, false);
+}
+
+static agc_value builtin_pkey_sign_pss(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_sign_value(vm, args, span, true);
+}
+
+/* key.verify(signature, data, digest) and key.verify_pss: check a signature in the form the matching sign gives. */
+static agc_value pkey_verify_value(agc_vm *vm, agc_value *args, uint32_t span, bool pss) {
   const agc_pkey *k = agc_as_pkey(vm, args[0]);
-  if (!signs(k)) agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.verify needs an Ed25519 or EC key", span + 1);
+  if (!signs(k, pss))
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE",
+             pss ? "OpenSSL.PKey.verify_pss needs an RSA key" : "OpenSSL.PKey.verify needs an Ed25519, EC or RSA key",
+             span + 1);
+  agc_sig_hash hash = sig_hash(vm, k, args[3], span + 4);
   size_t data_n, sig_n;
   const uint8_t *sig = agc_bytes_data(vm, args[1], &sig_n);
   const uint8_t *data = agc_bytes_data(vm, args[2], &data_n);
-  return agc_bool(pkey_verify_compute(vm, k, data, data_n, sig, sig_n, span));
+  return agc_bool(pkey_verify_compute(vm, k, hash, pss, data, data_n, sig, sig_n, span));
+}
+
+static agc_value builtin_pkey_verify(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_verify_value(vm, args, span, false);
+}
+
+static agc_value builtin_pkey_verify_pss(agc_vm *vm, agc_value *args, uint32_t span) {
+  return pkey_verify_value(vm, args, span, true);
 }
 
 const agc_builtin agc_crypto_builtins[] = {
@@ -1069,7 +1185,7 @@ const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.KDF.scrypt", 6, builtin_scrypt, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.RSA.public_encrypt_oaep", 2, builtin_rsa_public_encrypt_oaep, AGC_NATIVE_NONE, AGC_COST_SIZE, false,
    false, false, false},
-  {"OpenSSL.PKey.generate_key", 1, builtin_pkey_generate_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.generate_key", 2, builtin_pkey_generate_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"OpenSSL.PKey.new_raw_private_key", 2, builtin_pkey_new_raw_private_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false,
    false, false},
   {"OpenSSL.PKey.new_raw_public_key", 2, builtin_pkey_new_raw_public_key, AGC_NATIVE_NONE, AGC_COST_NONE, false, false,
@@ -1086,8 +1202,10 @@ const agc_builtin agc_crypto_builtins[] = {
    false},
   {"OpenSSL.PKey.algorithm", 1, builtin_pkey_algorithm, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"OpenSSL.PKey.private?", 1, builtin_pkey_private_q, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
-  {"OpenSSL.PKey.sign", 2, builtin_pkey_sign, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
-  {"OpenSSL.PKey.verify", 3, builtin_pkey_verify, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.sign", 3, builtin_pkey_sign, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.sign_pss", 3, builtin_pkey_sign_pss, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.verify", 4, builtin_pkey_verify, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.verify_pss", 4, builtin_pkey_verify_pss, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
 };
 
 const size_t agc_crypto_builtin_count = sizeof agc_crypto_builtins / sizeof agc_crypto_builtins[0];
