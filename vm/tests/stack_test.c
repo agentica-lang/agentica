@@ -497,7 +497,27 @@ static void prelude_frames(void) {
   assert(o->span == span_at(F_BLOCK, 1));
 }
 
+static bool all_ones(size_t n) { return n && (n & (n + 1)) == 0; }
+
+/* A task's stack starts at 15 registers and 7 frames and grows through 2^k - 1 items: with libgc's byte for interior
+   pointers, an array of 2^k items took the next size class, or twice its size from 2 KB on (#2142). */
+static void small_first_stack(void) {
+  static agc_vm vm;
+  fixture *f = build();
+  agc_vm_init(&vm, &f->program, stdout, stderr, INT64_MAX);
+  agc_task *t = agc_new_task(&vm);
+  agc_task_enter(&vm, t, F_MAIN);
+  assert(t->reg_capacity == 15 && t->frame_capacity == 7);
+  for (uint32_t registers = 2; registers < 5000; registers += 37) {
+    f->fns[F_SPARE].registers = registers;
+    agc_task_enter(&vm, t, F_SPARE);
+    assert(t->reg_capacity >= registers && all_ones(t->reg_capacity));
+    assert(t->frame_capacity >= t->frame_count && all_ones(t->frame_capacity));
+  }
+}
+
 int main(void) {
+  small_first_stack();
   alone();
   prelude_frames();
   nested();

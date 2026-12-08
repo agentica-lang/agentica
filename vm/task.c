@@ -416,7 +416,7 @@ static agc_value monitor_down(agc_vm *vm, const agc_task *t) {
   const agc_runtime *rt = vm->rt;
   uint32_t reason = t->crashed ? rt->exit_crashed : t->cancelled ? rt->exit_cancelled : rt->exit_ok;
   agc_struct *s = agc_new_struct(rt->down_struct, 7);
-  agc_value empty = agc_string_value(agc_make_string("", 0, 0));
+  agc_value empty = agc_string_value(rt->empty_string);
   s->fields[0] = agc_int((int64_t)t->id);
   s->fields[1] = agc_enum_value(rt->program->variants[reason].shared);
   s->fields[2] = s->fields[3] = s->fields[4] = empty;
