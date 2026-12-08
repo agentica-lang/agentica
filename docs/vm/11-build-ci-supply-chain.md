@@ -122,4 +122,6 @@ The jobs, their triggers and caches are in the development skill's
   binary is signed ad hoc, which Apple silicon needs to start it; there is no
   Developer ID signature and no notarization. The same binary gives the same
   archive bytes, but the binary itself is not reproducible. A tag publishes
-  only after all five builds pass; a manual run publishes nothing.
+  only after all five builds pass, except that a macOS arm64 job no runner
+  took is left out (`references/ci.md` of the development skill); a manual run
+  publishes nothing.

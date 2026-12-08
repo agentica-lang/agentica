@@ -1,0 +1,69 @@
+name: Build and package the macOS binary
+description: >-
+  The steps of a macOS release job after the checkout, shared by macos-x86_64 and macos-arm64 of release.yml: set the
+  build environment, build, check, smoke-test, package, test the extracted package and upload the archive.
+inputs:
+  platform:
+    description: The platform of the archive (macos-x86_64 or macos-arm64)
+    required: true
+  version:
+    description: The version that the built binary must print
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set the build environment
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        # MACOSX_DEPLOYMENT_TARGET is the link target of the binary: clang reads it from the environment and the
+        # linker writes it as `minos`, which tools/release-check.sh compares. It does not prove that every object or
+        # API is safe on macOS 12, and CI does not run macOS 12.
+        {
+          echo "MACOSX_DEPLOYMENT_TARGET=12.0"
+          echo "AGENTICA_OPENSSL=vendored"
+          echo "AGENTICA_GC=vendored"
+          echo "AGENTICA_ZLIB=vendored"
+          echo "CCACHE="
+          echo "RELEASE_PLATFORM=$PLATFORM"
+        } >> "$GITHUB_ENV"
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - run: brew install make
+      shell: bash
+    - run: |
+        cc --version
+        uname -m
+      shell: bash
+    - name: Build the binary
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        gmake vm-test fixed-point
+        [ "$(dist/agentica --version)" = "$VERSION" ]
+        # strip removes the linker's signature, and an arm64 binary without one does not start: sign it ad hoc. This
+        # is not a Developer ID signature and not notarization (both need credentials).
+        strip -x dist/agentica
+        codesign --force --sign - dist/agentica
+    - name: Check the Mach-O binary
+      run: gmake release-check
+      shell: bash
+    - name: Smoke-test
+      shell: bash
+      run: |
+        ./dist/agentica examples/hello.agc
+        ./dist/agentica --version
+    - name: Package the binary
+      run: gmake release-package
+      shell: bash
+    - name: Test the extracted package
+      run: gmake release-smoke
+      shell: bash
+    - uses: actions/upload-artifact@v7
+      with:
+        name: agentica-${{ inputs.platform }}
+        path: dist/*.tar.gz
+        if-no-files-found: error

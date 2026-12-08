@@ -395,8 +395,18 @@ before a release tag); the Linux jobs also run the full golden sweep,
   (a link target, not proof that every API is safe on macOS 12), and the
   hardening. A change of a floor or of the allowed DLLs goes there.
 - `ZIG_VERSION` and `ZIG_SHA256` pin the Linux compiler; macOS builds use
-  `MACOSX_DEPLOYMENT_TARGET=12.0`. The `collect` job checks that exactly the
-  five archives of `VERSION` exist and writes `SHA256SUMS`.
+  `MACOSX_DEPLOYMENT_TARGET=12.0`; the two macOS jobs share the steps of
+  `.github/actions/macos-package`. The `collect` job checks that exactly the
+  five archives of `VERSION` exist and writes `SHA256SUMS`. One exception:
+  `macos-arm64` is a job of its own whose first step uploads the artifact
+  `started-macos-arm64`. When its result is `abandoned` (cancelled on the job
+  page) and `collect` finds no marker, GitHub gave it no runner: `collect`
+  accepts four archives, lists those four and writes the missing-archive
+  note. `abandoned` is what `needs.<job>.result` reported on run 48102747251
+  (2026-12-08); the contexts page does not list it. A `failure`, an
+  `abandoned` or `cancelled` after the marker (a timeout: the docs say GitHub
+  "cancels" such a job), no marker folder given, a result the script does not
+  know (exit 1, naming it), or any other missing archive refuses.
 - A `zig cc` link takes a helper it lacks from zig's `compiler_rt`, one object
   that also defines a stack protector with a constant canary, which then
   replaces glibc's. On Linux arm64 `__clear_cache` was such a helper, so
@@ -407,8 +417,11 @@ before a release tag); the Linux jobs also run the full golden sweep,
   `tools/release.py smoke` runs the extracted binary from a path with spaces
   and non-ASCII letters, with a system-only `PATH`. TLS is covered by the
   OpenSSL version line only.
-- `publish` runs only for a tag push equal to `VERSION`, after all five
-  builds pass, and creates the GitHub Release with empty notes.
+- `publish` runs only for a tag push equal to `VERSION`, after `collect`
+  passes, and creates the GitHub Release with empty notes, or with the
+  missing-archive line when no runner took `macos-arm64`. `collect` and
+  `publish` use `if: ${{ !cancelled() }}` so they run after a job that did not
+  succeed; the script decides, not the YAML.
 
 Before merging a change to `release.yml`, the packaging tools or the binary
 format, dispatch a dry run: `gh workflow run release.yml --ref BRANCH` (it only

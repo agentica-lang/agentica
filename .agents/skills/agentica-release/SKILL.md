@@ -91,6 +91,13 @@ git push origin <version>
   release with empty notes.
 - Watch it with `gh run list --workflow release.yml -L 3`, then
   `gh run watch <id>` in one background loop.
+- If GitHub gives the `macos-arm64` job no runner (its page says cancelled,
+  `needs.macos-arm64.result` is `abandoned`, and its first step, the
+  `started-macos-arm64` marker upload, never ran),
+  `publish` still runs: the release has four archives, a four-line
+  `SHA256SUMS` and a note that the macOS arm64 archive is missing. A job that
+  failed, or was cancelled after it started (a timeout), blocks it as any
+  other. See "Adding the macOS arm64 archive later".
 - If a job fails before `publish`, nothing is public yet. Read the log, fix it
   on master with a normal PR, then ask the owner before deleting and
   re-pushing the tag. Deleting a tag is outward-facing.
@@ -100,10 +107,11 @@ git push origin <version>
 
 ## 3. Release notes
 
-`publish` leaves the notes empty. Write them by hand, short: the key
-user-visible points, the breaking changes, for a beta what is missing on which
-system, and a link to the CHANGELOG section. Do not list PRs; details stay in
-`CHANGELOG.md`.
+`publish` leaves the notes empty (or with the one line about a missing macOS
+arm64 archive: keep it until the archive is added). Write them by hand,
+short: the key user-visible points, the breaking changes, for a beta what is
+missing on which system, and a link to the CHANGELOG section. Do not list PRs;
+details stay in `CHANGELOG.md`.
 
 ```bash
 gh release edit <version> --notes-file <file>
@@ -147,8 +155,9 @@ Work in a `git worktree add` from `origin/main`, never the main checkout.
 
 ## 6. Post-release checks
 
-- The release page has the five archives (`agentica-<version>-<platform>`) and
-  `SHA256SUMS`. A beta is Pre-release; a final release is Latest.
+- The release page has the five archives (`agentica-<version>-<platform>`;
+  four while the macOS arm64 one is missing) and `SHA256SUMS`. A beta is
+  Pre-release; a final release is Latest.
 - Download one archive, check it against `SHA256SUMS`, and run
   `bin/agentica --version`: it prints `<version>`.
 - CI and Pages on master are green, and the blog post is live.
@@ -157,6 +166,32 @@ Work in a `git worktree add` from `origin/main`, never the main checkout.
   `sha256-` and the base64 of the archive's SHA-256 bytes: without `nix`,
   `echo HEX | xxd -r -p | base64` with HEX from `SHA256SUMS`.
 - Report the release URL, the archives, the notes and anything skipped.
+
+### Adding the macOS arm64 archive later
+
+When the release went out without it, re-run only that job (`gh run rerun
+<run> --job <id>`; its `collect` and `publish` re-runs may fail on the existing
+release or artifact, which is expected). When the job passes, in a worktree of
+the tag:
+
+```bash
+gh run download <run> -p 'agentica-*' -D artifacts
+python3 -I tools/release.py collect --in artifacts --out release
+gh release upload <version> release/agentica-<version>-macos-arm64.tar.gz release/SHA256SUMS --clobber
+```
+
+Then take the missing-archive line out of the notes and do the Nix `hash`
+check of section 6 for it.
+
+If the first attempt of the job started (the marker is uploaded) and a re-run
+of it is not taken by a runner, the old marker stays in the run: `collect` sees
+`abandoned` or `cancelled` with a marker and blocks the release. That is safe,
+but not what happened. Publish by hand as for 0.42.0-beta.2: download the four
+archives, write their `SHA256SUMS` with `sha256sum`, `gh release create` with
+the missing-archive line in the notes, and ask the owner if unsure.
+
+`gh run download -p 'agentica-*'` also gets the four archives of the first
+attempt, and works only while the run's artifacts are retained.
 
 ## 7. Patch releases
 

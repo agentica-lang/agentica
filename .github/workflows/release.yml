@@ -9,7 +9,11 @@ name: Release
 # Each holds bin/, include/agentica_native.h (the C API of native modules), LICENSE, NOTICE and licenses/
 # (tools/release.py).
 # A tag push publishes them with SHA256SUMS once all five build and pass the tests of their extracted package; a manual
-# run (workflow_dispatch) only uploads the same files as artifacts.
+# run (workflow_dispatch) only uploads the same files as artifacts. The exception is macos-arm64: when GitHub gives its
+# job no runner (needs.macos-arm64.result is `abandoned`: seen on run 48102747251, 2026-12-08, and not on the contexts
+# page; the job page says cancelled; the job runs no step), the release goes out with four archives and a note, and the
+# archive is added later (the agentica-release skill). A macos-arm64 job that failed, was cancelled after it started
+# (a timeout, a lost runner), or ended with a result tools/release.py does not know, still blocks the release.
 on:
   push:
     tags:
@@ -125,62 +129,42 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  macos:
+  macos-x86_64:
     needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            platform: macos-x86_64
-          - runner: macos-latest
-            platform: macos-arm64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     timeout-minutes: 30
-    env:
-      # The link target of the binary: clang reads it from the environment and the linker writes it as `minos`, which
-      # tools/release-check.sh compares. It does not prove that every object or API is safe on macOS 12, and CI does not
-      # run macOS 12.
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
-      AGENTICA_OPENSSL: vendored
-      AGENTICA_GC: vendored
-      AGENTICA_ZLIB: vendored
-      CCACHE: ''
-      RELEASE_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/macos-package
         with:
-          python-version: '3.12'
-      - run: brew install make
-      - run: |
-          cc --version
-          uname -m
-      - name: Build the binary
-        run: |
-          gmake vm-test fixed-point
-          [ "$(dist/agentica --version)" = "${{ needs.version.outputs.version }}" ]
-          # strip removes the linker's signature, and an arm64 binary without one does not start: sign it ad hoc. This
-          # is not a Developer ID signature and not notarization (both need credentials).
-          strip -x dist/agentica
-          codesign --force --sign - dist/agentica
-      - name: Check the Mach-O binary
-        run: gmake release-check
-      - name: Smoke-test
-        run: |
-          ./dist/agentica examples/hello.agc
-          ./dist/agentica --version
-      - name: Package the binary
-        run: gmake release-package
-      - name: Test the extracted package
-        run: gmake release-smoke
+          platform: macos-x86_64
+          version: ${{ needs.version.outputs.version }}
+
+  # A job of its own, not a matrix leg: `needs.<job>.result` of a matrix does not say which leg ended how. GitHub
+  # sometimes gives this job no runner (the result is `abandoned`, its job page says cancelled), and a build that hits
+  # its timeout is `cancelled`. The first step uploads a marker, so `collect` can tell a job that never started from one
+  # that did: only the first is left out of the release (tools/release.py collect).
+  macos-arm64:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - run: echo started > started.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: agentica-${{ matrix.platform }}
-          path: dist/*.tar.gz
+          name: started-macos-arm64
+          path: started.txt
           if-no-files-found: error
+          overwrite: true  # a re-run of the failed job uploads the same name in the same run
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/macos-package
+        with:
+          platform: macos-arm64
+          version: ${{ needs.version.outputs.version }}
 
   windows:
     needs: version
@@ -229,7 +213,10 @@ jobs:
           if-no-files-found: error
 
   collect:
-    needs: [version, linux, macos, windows]
+    # `!cancelled()` runs it when a job before it did not succeed: the archives and the result of macos-arm64 decide
+    # (tools/release.py collect). A cancelled run still skips it.
+    if: ${{ !cancelled() }}
+    needs: [version, linux, macos-x86_64, macos-arm64, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -238,8 +225,16 @@ jobs:
         with:
           pattern: agentica-*
           path: artifacts
-      - name: Check that the five archives are there, once each, and write SHA256SUMS
-        run: python3 -I tools/release.py collect --in artifacts --out release
+      - uses: actions/download-artifact@v8
+        # The marker of the macos-arm64 job: absent when no runner ever took it. A failed download counts as absent.
+        continue-on-error: true
+        with:
+          name: started-macos-arm64
+          path: started
+      - name: Check that the archives are there, once each, and write SHA256SUMS
+        env:
+          MACOS_ARM64: ${{ needs.macos-arm64.result }}
+        run: python3 -I tools/release.py collect --in artifacts --out release --macos-arm64="$MACOS_ARM64" --macos-arm64-marker started
       - uses: actions/upload-artifact@v7
         with:
           name: release-sha256sums
@@ -248,8 +243,8 @@ jobs:
 
   publish:
     # Only a tag push publishes; `version` has checked that the tag is the VERSION file.
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [version, collect]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.collect.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: [version, collect, macos-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -266,9 +261,17 @@ jobs:
         with:
           name: release-sha256sums
           path: sums
+      - uses: actions/download-artifact@v8
+        # The marker of the macos-arm64 job: absent when no runner ever took it. A failed download counts as absent.
+        continue-on-error: true
+        with:
+          name: started-macos-arm64
+          path: started
       - name: Gather the release files
+        env:
+          MACOS_ARM64: ${{ needs.macos-arm64.result }}
         run: |
-          python3 -I tools/release.py collect --in artifacts --out release
+          python3 -I tools/release.py collect --in artifacts --out release --macos-arm64="$MACOS_ARM64" --macos-arm64-marker started --notes notes.txt
           diff sums/SHA256SUMS release/SHA256SUMS
           (cd release && sha256sum -c SHA256SUMS)
       - name: Publish GitHub Release
@@ -278,5 +281,5 @@ jobs:
           # A tag with a `-` (0.4.1-beta.1) is a SemVer pre-release.
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes "" --draft "${flags[@]}"
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes "$(cat notes.txt)" --draft "${flags[@]}"
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
