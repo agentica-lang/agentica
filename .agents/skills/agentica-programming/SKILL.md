@@ -53,13 +53,6 @@ in one command, `for f in cases/*.txt; do agentica p.agc < "$f" || break; done`.
 - A method not in `references/` does not exist (`contains?` on a List, `value!`,
   `len`, `trim`, `to_int`): `CHECK-UNKNOWN-METHOD`.
 
-## Logs
-
-A server, a worker, a package or a long tool logs with `std/logger`: `err`
-for a failure it handles, `warning` for a recovered problem, `info` for a few
-lifecycle events, `debug` for detail. The message is fixed; ids and values go
-in `fields`; never secrets (`references/logger.md`).
-
 ## References
 
 Read only what the task needs.
@@ -92,7 +85,8 @@ Read only what the task needs.
 | `binary.md` | bit operations, `std/binary` (integers and floats in bytes, frames), `Term.encode` and `Term.decode` (CBOR), `String.from_bytes` |
 | `crypto.md` | `OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `RSA`, `Random`), `Base64`, hex |
 | `regex.md` | `std/regex` and `/re/` literals |
-| `<name>.md` | `std/<name>`: `archive` (TAR/ZIP by allowlist), `cache` (string cache tasks share), `cookie`, `html`, `logger`, `mime`, `option_parser` (command-line options), `toml`, `uri` (percent-encoding, query strings) |
+| `logger.md` | `std/logger`: open it when writing a server, a worker, a package or any long-running program, which logs with it (levels, fields, no secrets) |
+| `<name>.md` | `std/<name>`: `archive` (TAR/ZIP by allowlist), `cache` (string cache tasks share), `cookie`, `html`, `mime`, `option_parser` (command-line options), `toml`, `uri` (percent-encoding, query strings) |
 | `eag.md` | `<<~EAG` templates and `std/eag` |
 | `native.md` | C functions (`extern`, `compute def`, `C.Pointer`, memory reads, resources) |
 | `native-modules.md` | C code written for Agentica (`extern module`, the types that cross) |

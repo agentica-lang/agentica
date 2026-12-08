@@ -42,8 +42,7 @@ ns per call with the loop included; it builds
 A new program needs `def scale() -> Int` returning 1 (the script rewrites it for
 `--size`), a deterministic checksum line, an entry in `NAMES` of `run.py` and
 its `.expected` (`python3 benchmarks/run.py --update-goldens --only NAME`; `make
-goldens` rewrites them all). A change that alters an output on purpose rewrites
-the goldens, and their diff is the review.
+goldens` rewrites them all).
 
 A test or a summary that wraps a runner script asserts that every row has
 the success status, not only that the rows exist (a missing runner printed
@@ -80,10 +79,9 @@ codes).
   alone.
 - Steps are exact and repeat from run to run, so they are the main evidence.
   Wall time is supporting: a profiled run is slower (up to 15 times on cheap
-  builtin calls, each of which it times), so time
-  without the profile, run the old and the new binary alternately (A B A B, a
-  few rounds of several runs), take the median of the round medians, record the
-  load average (`uptime`) and say "measured under load" above 2.
+  builtin calls, each of which it times), so time without the profile, by the
+  method of `docs/vm-benchmarks.md` (A B A B, median of the round medians, the
+  load average).
 - Start-up: a hello check is bound by memory it touches. Build
   like the release (`AGENTICA_GC=vendored AGENTICA_OPENSSL=vendored`), because
   the default links the system libgc and OpenSSL as shared libraries, and the

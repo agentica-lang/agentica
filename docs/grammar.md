@@ -2,10 +2,9 @@
 
 Implemented language behavior is defined by the Agentica front end and C VM.
 This index links to the grammar files, which keep global section numbers and
-headings. Planned work lives in GitHub issues.
-[`docs/decisions/`](decisions/README.md) holds what was decided against for
-ideas with no open issue; a planned feature's rejected options stay in its
-issue. The site displays these files in order as one page.
+headings. Planned work lives in GitHub issues, and
+[`docs/decisions/`](decisions/README.md) holds ideas with no issue that were
+decided against. The site displays these files in order as one page.
 
 - **§1:** [Overview](grammar/01-overview.md#1-what-we-want-to-validate)
 - **§2:** [Design decisions](grammar/01-overview.md#2-design-decisions)
