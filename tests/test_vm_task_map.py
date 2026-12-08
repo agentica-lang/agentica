@@ -396,11 +396,12 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         body = ("item " + number if number else "slow").encode()
+        # Before the answer: once the client has it, it starts the next item, and its start must not come first.
+        self.server.record("end", self.path)
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-        self.server.record("end", self.path)
 
     def client_closed_within(self, seconds):
         """Waits `seconds` for the answer; True, with the time in closed_at, when the client closes first."""
