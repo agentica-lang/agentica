@@ -119,10 +119,7 @@ int agc_sys_cond_init(agc_sys_cond *c) {
     return -err;
   }
   err = pthread_condattr_destroy(&attr);
-  if (err) {
-    pthread_cond_destroy(c);
-    pthread_condattr_destroy(&attr);
-  }
+  if (err) pthread_cond_destroy(c);
   return -err;
 }
 
@@ -150,6 +147,7 @@ uint64_t agc_sys_hrtime_ns(void) {
   return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
 }
 
+#if defined(__linux__)
 int agc_sys_exepath(char *buffer, size_t *size) {
   if (!buffer || !size || !*size) return -EINVAL;
   ssize_t n = (ssize_t)*size - 1;
@@ -159,15 +157,19 @@ int agc_sys_exepath(char *buffer, size_t *size) {
   *size = (size_t)n;
   return 0;
 }
+#else
+#error "agc_sys_exepath: unsupported system"
+#endif
 #endif
 
 int agc_sys_rwlock_init(agc_sys_rwlock *l) { return -pthread_rwlock_init(l, NULL); }
 
-/* libuv rounds the size up to the page; its floor (PTHREAD_STACK_MIN) is far below any size the VM asks for. */
+/* As libuv: the size rounded up to the page, then to PTHREAD_STACK_MIN (128 KiB with glibc on aarch64). */
 int agc_sys_thread_start(agc_sys_thread *t, size_t stack, void (*fn)(void *arg), void *arg) {
   if (stack == 0) return -EINVAL;
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   stack = (stack + page - 1) & ~(page - 1);
+  if (stack < (size_t)PTHREAD_STACK_MIN) stack = (size_t)PTHREAD_STACK_MIN;
   pthread_attr_t attr;
   if (pthread_attr_init(&attr)) abort();
   if (pthread_attr_setstacksize(&attr, stack)) abort();

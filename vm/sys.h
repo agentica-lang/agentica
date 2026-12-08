@@ -54,7 +54,8 @@ void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m);
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns);
 int agc_sys_rwlock_init(agc_sys_rwlock *l);
 
-/* STACK is rounded up to the page. POSIX needs a size (0 is -EINVAL); on Windows 0 is libuv's default. */
+/* STACK is rounded up to the page, and on POSIX to PTHREAD_STACK_MIN. POSIX needs a size (0 is -EINVAL); on Windows 0
+   is libuv's default. */
 int agc_sys_thread_start(agc_sys_thread *t, size_t stack, void (*fn)(void *arg), void *arg);
 int agc_sys_thread_join(agc_sys_thread *t);
 int agc_sys_thread_detach(agc_sys_thread *t);
@@ -65,6 +66,7 @@ void agc_sys_sleep_ms(unsigned ms);
 unsigned agc_sys_parallelism(void);
 agc_sys_handle_kind agc_sys_guess_handle(int fd);
 int64_t agc_sys_getpid(void);
+/* Windows: it makes and closes a libuv loop (libuv loads the call it needs then), and gives -1 when that fails. */
 int64_t agc_sys_getppid(void);
 /* libuv's text for an error code. */
 const char *agc_sys_strerror(int err);
