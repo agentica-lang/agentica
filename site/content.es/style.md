@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "52ce061546c5"
+source_hash: "b947eba5479a"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -827,6 +827,8 @@ end
 ```
 
 Un actor único y global, como un hub o un registro, puede guardar en cambio su dirección en una tabla `ATS` privada, por nombre, para que cualquier tarea lo alcance sin recibir un `Ref`. La tabla es una constante de la parte privada, antes de `Msg`, y las funciones buscan el nombre en cada llamada. Es una variante: úsala solo cuando el actor es global, porque una tabla es estado compartido que un `Ref` no necesita.
+
+La forma por nombre no da un `Ref` a quien llama, así que detenerlo es tarea del módulo: guarda el `Ref` en privado y exporta un `stop`, o el actor termina con un mensaje propio (`Actor.done`). Un actor supervisado también usa esta forma: su módulo exporta una función que da su `Supervisor.child`, cuyo bloque de registro pone cada dirección nueva en la tabla, porque un reinicio da una dirección nueva; quien llama sigue sin enviar mensajes por su cuenta.
 
 ```agentica {mode="check"}
 # good: one global actor, by name

@@ -53,6 +53,14 @@ constant of the private part before `Msg` (`ADDRESSES: ATS[String,
 Address[Msg]] = ATS.new()`), `put_new` in `start`, and a `get` of the name in
 each function. This is the variant, not the default.
 
+The by-name form keeps no `Ref` for callers, so stopping is the module's job:
+it keeps the `Ref` privately and exports a `stop`, or the actor ends on a
+message of its own (`Actor.done`). A supervised actor uses this form too: the
+module exports a function that gives its `Supervisor.child(name, behaviour)
+do |address| ADDRESSES.put(name, address) end` (the behaviour stays private; a
+restart gives a new address, which the register block stores), and callers
+still never cast.
+
 ```ruby
 module Hub
   def start() -> Result[Void]

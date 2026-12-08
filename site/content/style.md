@@ -827,6 +827,8 @@ end
 
 An actor that is single and global, such as a hub or a registry, can keep its address in a private `ATS` table by name instead, so that any task reaches it without being handed a `Ref`. The table is a constant of the private part, before `Msg`, and the functions look the name up on each call. It is a variant: use it only when the actor is global, since a table is shared state that a `Ref` does not need.
 
+The by-name form keeps no `Ref` for callers, so stopping is the module's job: it keeps the `Ref` privately and exports a `stop`, or the actor ends on a message of its own (`Actor.done`). A supervised actor also uses this form: its module exports a function that gives its `Supervisor.child`, whose register block puts each new address in the table, since a restart gives a new address; callers still never cast.
+
 ```agentica {mode="check"}
 # good: one global actor, by name
 import Actor from "std/actor"
