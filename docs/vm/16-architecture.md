@@ -91,12 +91,12 @@ in this model; §16.6 maps each to the component that enforces it.
 ### 16.3 Queues
 
 KISS. Every queue is an intrusive singly linked list with `first` and `last` and
-one `uv_mutex_t`, which libuv makes portable to Windows. The `next` link lives
+one `agc_sys_mutex` (`vm/sys.h`, §15.1). The `next` link lives
 in the task (run queue) or in the request entry (inbox). A task push allocates
 nothing; a request push allocates its entry. A push is O(1) at the tail and a
 pop is O(1) at the head.
 
-The run queue is `vm/runq.c` (a `uv_cond_t`; a push signals it after the
+The run queue is `vm/runq.c` (an `agc_sys_cond`; a push signals it after the
 unlock) and the inbox is `vm/inbox.c` (`agc_inbox_run` takes the whole list). A
 solo queue never waits: `agc_runq_wait` returns NULL when it is empty, and after
 the end it returns NULL even if tasks are left: the run is over. The rules:

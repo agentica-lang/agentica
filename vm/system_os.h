@@ -1,6 +1,6 @@
 /*
  * The name the operating system gives itself, for System.os. POSIX: the
- * sysname of uname(2), read through libuv. Windows: "Windows_NT", fixed,
+ * sysname of uname(2). Windows: "Windows_NT", fixed,
  * because libuv's Windows uv_os_uname also reads the registry and clears
  * every field when that fails. Implemented by system_posix.c and
  * system_windows.c.

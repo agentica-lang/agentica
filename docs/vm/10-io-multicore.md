@@ -3,13 +3,14 @@
 The multicore model (threads, queues and ownership) is in §16
 (`16-architecture.md`); this section keeps the rules that apply.
 
-- **Schedulers.** `N` defaults to `uv_available_parallelism()` (respects CPU
-  affinity); `--schedulers N` or the variable `AGENTICA_SCHEDULERS` sets it (the
-  flag rules are in `08-loader-and-cli.md`, the cases that force one scheduler
-  in §16.9, "`--schedulers N`"). `--schedulers 1` gives the N=1 order, which
-  still depends on timer and pool timing. `--seed` does not imply one scheduler;
-  at N>1 only per-task random values repeat (7.4). The thread split and shared
-  queue are in §16.2–16.3.
+- **Schedulers.** `N` defaults to `agc_sys_parallelism()` (libuv's
+  `uv_available_parallelism`, which respects CPU affinity); `--schedulers N` or
+  the variable `AGENTICA_SCHEDULERS` sets it (the flag rules are in
+  `08-loader-and-cli.md`, the cases that force one scheduler in §16.9,
+  "`--schedulers N`"). `--schedulers 1` gives the N=1 order, which still depends
+  on timer and pool timing. `--seed` does not imply one scheduler; at N>1 only
+  per-task random values repeat (7.4). The thread split and shared queue are in
+  §16.2–16.3.
 - **Run queue, idle schedulers and waking:** §16.3 and §16.4 (results are
   published before the task is enqueued). The park and wake protocol below
   handles races while a task is still parking.

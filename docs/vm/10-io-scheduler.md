@@ -482,21 +482,21 @@ section says how the scheduler and the loop keep them.
     process was given, since a reopen would reset the offset and `O_APPEND`. One
     job runs at a time.
   - **Windows.** `vm/stdio_windows.c` (`vm/stdio_posix.c` is the Linux and macOS
-    side) sorts the descriptor with `uv_guess_handle` into one of four write
-    modes (`agc_write_mode` in `vm/port.h` says which). A console is written by
-    a pool job on `WriteConsoleW`, not by `uv_tty_t`: libuv writes a console on
-    the loop thread, where a paused console (a selection, Ctrl+S) would stop
-    every task and the stop signals. Stdout and stderr in the THREAD mode (a
-    console, or a handle libuv refuses) hold one pool thread each, so with the
-    default pool of 4 they leave 2 for files, DNS and processes. Windows resets
-    a socket when its last handle closes, and the reader loses what it has not
-    read, so just before the exit a socket given as stdout or stderr gets
-    `shutdown(SD_SEND)`, under the conditions of `agc_output_end` and
-    `agc_stdio_end`. A socket that is not overlapped serializes its I/O, so when
-    it is both stdin and stdout, a blocked read stalls the writes of stdout, and
-    that output is lost after `--flush-timeout`. Where Unix makes one
-    non-blocking write (a stop signal, a final notice), Windows waits for the
-    request up to 200 ms, shared with the other final writes of the exit
+    side) sorts the descriptor with `agc_sys_guess_handle` into one of four
+    write modes (`agc_write_mode` in `vm/port.h` says which). A console is
+    written by a pool job on `WriteConsoleW`, not by `uv_tty_t`: libuv writes a
+    console on the loop thread, where a paused console (a selection, Ctrl+S)
+    would stop every task and the stop signals. Stdout and stderr in the THREAD
+    mode (a console, or a handle libuv refuses) hold one pool thread each, so
+    with the default pool of 4 they leave 2 for files, DNS and processes.
+    Windows resets a socket when its last handle closes, and the reader loses
+    what it has not read, so just before the exit a socket given as stdout or
+    stderr gets `shutdown(SD_SEND)`, under the conditions of `agc_output_end`
+    and `agc_stdio_end`. A socket that is not overlapped serializes its I/O, so
+    when it is both stdin and stdout, a blocked read stalls the writes of
+    stdout, and that output is lost after `--flush-timeout`. Where Unix makes
+    one non-blocking write (a stop signal, a final notice), Windows waits for
+    the request up to 200 ms, shared with the other final writes of the exit
     (`settle`).
   - **Descriptor guard.** A `File` path that names the reopened descriptor
     (above 2) through `/proc/self/fd` or `/proc/thread-self/fd` on Linux, or

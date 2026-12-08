@@ -2,14 +2,9 @@
  * The global run queue: the ready tasks, one FIFO shared by every scheduler
  * (docs/vm/16-architecture.md §16.3). An intrusive list through `agc_task.next`
  * and one mutex. Core layer.
- *
- * It includes <uv.h> only for `uv_mutex_t`, libuv's portable mutex: the VM has no other mutex type that builds on
- * Windows too, and the layer rule that keeps libuv to the loop and the stream services (docs/vm/15-layers.md §15.5,
- * rule 5) lists this file for that one type.
  */
 #include "core.h"
-
-#include <uv.h>
+#include "sys.h"
 
 /* The longest single condvar wait of agc_runq_wait_until. */
 #define WAIT_SLICE_MS UINT64_C(3600000)
@@ -20,8 +15,8 @@
    collector (docs/vm/16-architecture.md §16.5, "GC rule"). `solo` is true while one thread uses the queue: it takes no
    lock then, which is what one scheduler costs. */
 struct agc_runq {
-  uv_mutex_t lock;
-  uv_cond_t wake;
+  agc_sys_mutex lock;
+  agc_sys_cond wake;
   agc_task *first, *last;
   bool solo;
   /* Set under the lock; a spinning scheduler reads it without (agc_runq_spin). */
@@ -56,9 +51,18 @@ struct agc_runq {
   uint64_t signals;
 };
 
+/* A short lock, which the loop's thread may take: it is held to link or unlink tasks, its waits give it back
+   (agc_sys_cond_wait), and a push signals after the unlock, so the loop thread may wake a task (fail_stream under
+   agc_output_forward).
+   The helpers name the lock's class for cchecker, which cannot tell it through agc_sys_mutex_lock's parameter: a take
+   through that alone counts as blocking on a short path. */
+CC_ACQUIRES(q->lock) CC_ASSUME_SHORT static void queue_lock(agc_runq *q) { agc_sys_mutex_lock(&q->lock); }
+
+CC_RELEASES(q->lock) static void queue_unlock(agc_runq *q) { agc_sys_mutex_unlock(&q->lock); }
+
 agc_runq *agc_runq_new(void) {
   agc_runq *q = agc_alloc(sizeof *q);
-  if (uv_mutex_init(&q->lock) != 0 || uv_cond_init(&q->wake) != 0) agc_out_of_memory();
+  if (agc_sys_mutex_init(&q->lock) != 0 || agc_sys_cond_init(&q->wake) != 0) agc_out_of_memory();
   q->solo = true;
   return q;
 }
@@ -90,13 +94,13 @@ static void push(agc_runq *q, agc_task *t, bool own) {
     link_last(q, t);
     return;
   }
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   /* An own push into an empty queue neither signals nor tells the spinners: the pusher pops the task next
      (agc_runq_push_own), and a scheduler that stops spinning still finds it under the lock in its wait. */
   bool alone = own && !q->first;
   link_last(q, t);
   if (alone) {
-    uv_mutex_unlock(&q->lock);
+    queue_unlock(q);
     return;
   }
   /* A spinner takes the task, or finds it under this lock when it stops spinning: no futex wake. `spinning` is read
@@ -104,8 +108,8 @@ static void push(agc_runq *q, agc_task *t, bool own) {
   bool wake = atomic_load_explicit(&q->spinning, memory_order_seq_cst) == 0;
   atomic_store_explicit(&q->work, true, memory_order_seq_cst);
   if (wake) q->signals++;
-  uv_mutex_unlock(&q->lock);
-  if (wake) uv_cond_signal(&q->wake);
+  queue_unlock(q);
+  if (wake) agc_sys_cond_signal(&q->wake);
 }
 
 void agc_runq_push(agc_runq *q, agc_task *t) { push(q, t, false); }
@@ -123,13 +127,13 @@ void agc_runq_push_own(agc_runq *q, agc_task *t) { push(q, t, true); }
    none spins, signals one waiter, as agc_runq_push would have. An empty queue (the task was taken) sends nothing. */
 void agc_runq_kick(agc_runq *q) {
   if (q->solo) return;
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool queued = q->first != NULL;
   bool wake = queued && atomic_load_explicit(&q->spinning, memory_order_seq_cst) == 0;
   if (queued) atomic_store_explicit(&q->work, true, memory_order_seq_cst);
   if (wake) q->signals++;
-  uv_mutex_unlock(&q->lock);
-  if (wake) uv_cond_signal(&q->wake);
+  queue_unlock(q);
+  if (wake) agc_sys_cond_signal(&q->wake);
 }
 
 static agc_task *take_first(agc_runq *q) {
@@ -144,10 +148,10 @@ static agc_task *take_first(agc_runq *q) {
 /* One task, never a batch: the other schedulers would idle with work waiting. NULL when the queue is empty. */
 agc_task *agc_runq_pop(agc_runq *q) {
   if (q->solo) return take_first(q);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   agc_task *t = take_first(q);
   if (t) note_work(q);
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return t;
 }
 
@@ -180,8 +184,8 @@ static agc_task *take_waited(agc_runq *q, bool *chain) {
 
 /* The end of a wait or a spin: unlocks, then sends the chained wake if take_waited asked for one. */
 CC_RELEASES(q->lock) static agc_task *leave_with(agc_runq *q, agc_task *t, bool chain) {
-  uv_mutex_unlock(&q->lock);
-  if (chain) uv_cond_signal(&q->wake);
+  queue_unlock(q);
+  if (chain) agc_sys_cond_signal(&q->wake);
   return t;
 }
 
@@ -193,9 +197,9 @@ CC_RELEASES(q->lock) static agc_task *leave_with(agc_runq *q, agc_task *t, bool 
    caller makes no work, so a stall check that counts it as waiting is still right. */
 static void enter_idle(agc_runq *q) {
   if (++q->idle != q->count || !q->on_idle) return;
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   q->on_idle(q->on_idle_data);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
 }
 
 static void leave_idle(agc_runq *q) {
@@ -206,10 +210,10 @@ static void leave_idle(agc_runq *q) {
 agc_task *agc_runq_wait(agc_runq *q) {
   bool chain;
   if (q->solo) return take_waited(q, &chain);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   if (must_wait(q)) {
     enter_idle(q);
-    while (must_wait(q)) uv_cond_wait(&q->wake, &q->lock);
+    while (must_wait(q)) agc_sys_cond_wait(&q->wake, &q->lock);
     leave_idle(q);
   }
   agc_task *t = take_waited(q, &chain);
@@ -223,7 +227,7 @@ agc_task *agc_runq_wait(agc_runq *q) {
 agc_task *agc_runq_wait_until(agc_runq *q, uint64_t due_ms) {
   bool chain;
   if (q->solo) return take_waited(q, &chain);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool idle = false;
   while (must_wait(q)) {
     uint64_t now = agc_clock_ms();
@@ -236,7 +240,7 @@ agc_task *agc_runq_wait_until(agc_runq *q, uint64_t due_ms) {
     }
     /* At most an hour per wait, so the nanoseconds never overflow; the loop waits again for the rest. */
     uint64_t left = due_ms - now < WAIT_SLICE_MS ? due_ms - now : WAIT_SLICE_MS;
-    (void)uv_cond_timedwait(&q->wake, &q->lock, left * UINT64_C(1000000));
+    (void)agc_sys_cond_timedwait(&q->wake, &q->lock, left * UINT64_C(1000000));
   }
   if (idle) leave_idle(q);
   agc_task *t = take_waited(q, &chain);
@@ -249,9 +253,9 @@ uint64_t agc_pauses_for(uint64_t ns) {
   static _Atomic uint64_t calibrated;
   uint64_t took = atomic_load_explicit(&calibrated, memory_order_relaxed);
   if (!took) {
-    uint64_t start = uv_hrtime();
+    uint64_t start = agc_sys_hrtime_ns();
     for (unsigned k = 0; k < PAUSE_CALIBRATION; k++) AGC_CPU_PAUSE();
-    took = uv_hrtime() - start;
+    took = agc_sys_hrtime_ns() - start;
     if (!took) took = 1;
     atomic_store_explicit(&calibrated, took, memory_order_relaxed);
   }
@@ -324,7 +328,7 @@ agc_task *agc_runq_spin(agc_runq *q, uint32_t *level) {
   agc_task *t = NULL;
   if (found) {
     bool chain;
-    uv_mutex_lock(&q->lock);
+    queue_lock(q);
     t = take_waited(q, &chain);
     (void)leave_with(q, t, chain);
   }
@@ -347,9 +351,9 @@ bool agc_runq_spin_until(const agc_runq *q, uint32_t level, bool (*found)(void *
 }
 
 agc_runq_counts agc_runq_stats(agc_runq *q) {
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   agc_runq_counts c = {atomic_load(&q->spinning), q->idle, q->signals};
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return c;
 }
 
@@ -361,12 +365,12 @@ void agc_runq_nudge(agc_runq *q) {
     atomic_store_explicit(&q->nudged, true, memory_order_relaxed);
     return;
   }
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool wake = atomic_load_explicit(&q->spinning, memory_order_seq_cst) == 0;
   atomic_store_explicit(&q->nudged, true, memory_order_seq_cst);
   if (wake) q->signals++;
-  uv_mutex_unlock(&q->lock);
-  if (wake) uv_cond_signal(&q->wake);
+  queue_unlock(q);
+  if (wake) agc_sys_cond_signal(&q->wake);
 }
 
 bool agc_runq_nudged(const agc_runq *q) { return atomic_load_explicit(&q->nudged, memory_order_relaxed); }
@@ -375,9 +379,9 @@ bool agc_runq_nudged(const agc_runq *q) { return atomic_load_explicit(&q->nudged
    the nudge, so a nudge that falls after the clear is seen by the next waiter. */
 bool agc_runq_take_nudge(agc_runq *q) {
   if (q->solo) return atomic_exchange_explicit(&q->nudged, false, memory_order_relaxed);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool was = atomic_exchange_explicit(&q->nudged, false, memory_order_relaxed);
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return was;
 }
 
@@ -388,10 +392,10 @@ void agc_runq_end(agc_runq *q) {
     atomic_store_explicit(&q->ended, true, memory_order_relaxed);
     return;
   }
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   atomic_store_explicit(&q->ended, true, memory_order_relaxed);
-  uv_mutex_unlock(&q->lock);
-  uv_cond_broadcast(&q->wake);
+  queue_unlock(q);
+  agc_sys_cond_broadcast(&q->wake);
 }
 
 static bool unlink_from(agc_runq *q, const agc_task *t) {
@@ -413,18 +417,18 @@ static bool unlink_from(agc_runq *q, const agc_task *t) {
    is not in the queue, which for a READY task means a waker set the state and has not pushed yet. */
 bool agc_runq_remove(agc_runq *q, const agc_task *t) {
   if (q->solo) return unlink_from(q, t);
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool found = unlink_from(q, t);
   if (found) note_work(q);
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return found;
 }
 
 /* A scheduler thread starts using the queue. */
 void agc_runq_add_scheduler(agc_runq *q) {
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   q->count++;
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
 }
 
 /* FN runs without the queue's lock, on the scheduler that makes every scheduler idle, just before it waits
@@ -439,16 +443,16 @@ void agc_runq_on_idle(agc_runq *q, void (*fn)(void *data), void *data) {
    agc_runq_still_quiet. While that holds no scheduler can make work, so whatever else the caller then finds idle stays
    idle, unless the epoch moved: a scheduler woke in between. */
 bool agc_runq_quiet(agc_runq *q, uint64_t *epoch) {
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool quiet = q->count && q->idle == q->count && must_wait(q);
   *epoch = q->epoch;
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return quiet;
 }
 
 bool agc_runq_still_quiet(agc_runq *q, uint64_t epoch) {
-  uv_mutex_lock(&q->lock);
+  queue_lock(q);
   bool quiet = q->epoch == epoch && q->idle == q->count && must_wait(q);
-  uv_mutex_unlock(&q->lock);
+  queue_unlock(q);
   return quiet;
 }

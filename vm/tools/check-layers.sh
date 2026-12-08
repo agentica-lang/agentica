@@ -10,8 +10,9 @@ cd "$(dirname "$0")/.."
 core="value.c map.c list.c equal.c text.c unicode_data.c json_value.c interp.c task.c runq.c inbox.c compute.c sync.c timers.c task_map.c channel.c mutex.c loop.c input.c output.c stdio_posix.c stdio_windows.c poll_posix.c poll_windows.c clock_posix.c clock_windows.c random.c loader.c builtins.c diag.c trace.c profile.c cover.c jit/jit.c jit/emit_x64.c jit/emit_a64.c jit/mem_posix.c jit/mem_windows.c"
 services="strings.c bytes.c text_codec.c numbers.c dates.c crypto.c json.c json_typed.c term.c term_decode.c terminal.c files.c zlib.c tree.c stream.c lazy.c ats.c duplex.c process.c system.c tcp.c dns.c http_fields.c http_server.c http_wire.c tls_context.c logger.c regex.c testing.c session.c front_end.c ffi.c native_module.c"
 adapters="tls_openssl.c tls_trust.c tls_trust_posix.c tls_trust_darwin.c tls_trust_windows.c digest_openssl.c zlib_codec.c http_pico.c http_body.c file_io.c file_windows.c process_posix.c process_windows.c duplex_posix.c duplex_windows.c system_posix.c system_windows.c net_posix.c net_windows.c ffi_libffi.c ffi_none.c"
+sys="sys_posix.c sys_windows.c"
 driver="launch.c agentica.c builtin_tables.c fuzz.c fuzz_libfuzzer.c fuzz_http.c"
-headers="value.h error_kinds.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h cchecker.h jit/jit.h"
+headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h cchecker.h jit/jit.h"
 memory="agc_alloc agc_alloc_atomic agc_size_add agc_size_mul agc_out_of_memory"
 inc='^\s*#\s*include\s*["<](\.\.?/)?'
 found() { s=0; rg "$@" || s=$?; [ "$s" -le 1 ] || { bad "rg failed: $*"; return 1; }; [ "$s" -eq 0 ]; }
@@ -29,12 +30,14 @@ chain() {
 }
 
 for f in *.c *.h jit/*.c jit/*.h; do
-  case " $core $services $adapters $driver $headers " in *" $f "*) ;; *) bad "$f is in no layer" ;; esac
+  case " $core $services $adapters $sys $driver $headers " in *" $f "*) ;; *) bad "$f is in no layer" ;; esac
 done
-for f in $core $services $adapters $driver $headers; do [ -f "$f" ] || bad "$f is listed but missing"; done
+for f in $core $services $adapters $sys $driver $headers; do [ -f "$f" ] || bad "$f is listed but missing"; done
 
 chain value.h cchecker.h error_kinds.h trace.h
 chain error_kinds.h
+chain sys.h cchecker.h
+for f in $sys; do chain "$f" sys.h; done
 chain list_impl.h value.h
 chain port.h value.h
 chain core.h port.h
@@ -71,11 +74,11 @@ only 'picohttpparser\.h' "http_pico.c"
 only 'yyjson\.h' "json.c"
 only 'ffi\.h' "ffi_libffi.c"
 only 'zlib\.h' "zlib_codec.c"
-only 'uv\.h' "loop.c runq.c inbox.c compute.c sync.c stdio_windows.c poll_windows.c stream.c duplex.c process.c system.c tcp.c dns.c file_io.c file_windows.c duplex_windows.c system_posix.c net_windows.c launch.c"
+only 'uv\.h' "loop.c inbox.c stdio_windows.c poll_windows.c stream.c duplex.c process.c tcp.c dns.c file_io.c file_windows.c duplex_windows.c net_windows.c sys_posix.c sys_windows.c"
 if found -n --max-depth 1 '^[A-Za-z_][\w \*]*\bagc_\w+\([^{]*\)\s*;\s*$' --glob '*.c' .; then bad "an agc_ prototype in a .c file"; fi
 if found -n --max-depth 1 '^\s*extern\b.*\bagc_|^[A-Za-z_][\w \*]*\bagc_\w+\s*\[[^\]]*\]\s*;' --glob '*.c' .; then bad "an agc_ variable declared in a .c file"; fi
 
-for f in $core $services $adapters; do
+for f in $core $services $adapters $sys; do
   [ -f "$obj/${f%.c}.o" ] || { bad "$obj/${f%.c}.o is missing: build the VM first"; exit 1; }
 done
 tmp="$(mktemp -d)"
@@ -98,5 +101,9 @@ for f in $adapters; do
   symbols "$f" -u > "$tmp/used"
   sort -u "$tmp/used" | awk '/^agc_/' | comm -23 - "$tmp/adapter-ok" > "$tmp/hit"
   if [ -s "$tmp/hit" ]; then bad "adapter $f uses: $(tr '\n' ' ' < "$tmp/hit")"; fi
+done
+for f in $sys; do
+  symbols "$f" -u | awk '/^agc_/' | sort -u > "$tmp/hit"
+  if [ -s "$tmp/hit" ]; then bad "sys file $f uses VM symbols: $(tr '\n' ' ' < "$tmp/hit")"; fi
 done
 exit "$fail"

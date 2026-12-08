@@ -17,6 +17,7 @@
 #include "services.h"
 #include "file_io.h"
 #include "jit/jit.h"
+#include "sys.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -27,7 +28,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <uv.h>
 
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -152,18 +152,14 @@ bool agc_launch_bind(int64_t driver) {
 bool agc_launch_bind(int64_t driver) { return (int64_t)getppid() == driver; }
 #else
 bool agc_launch_bind(int64_t driver) {
-  uv_loop_t loop;
-  if (uv_loop_init(&loop) != 0) return false;
-  uv_pid_t parent = uv_os_getppid();
-  if (uv_loop_close(&loop) != 0) return false;
-  return parent > 0 && (int64_t)parent == driver;
+  int64_t parent = agc_sys_getppid();
+  return parent > 0 && parent == driver;
 }
 #endif
 
-const char *agc_launch_self_path(int argc, char **argv, const char *fallback, char *buffer, size_t size) {
-  uv_setup_args(argc, argv);
+const char *agc_launch_self_path(const char *fallback, char *buffer, size_t size) {
   size_t len = size;
-  if (!size || uv_exepath(buffer, &len) != 0 || len + 1 >= size) return fallback;
+  if (!size || agc_sys_exepath(buffer, &len) != 0 || len + 1 >= size) return fallback;
   buffer[len] = '\0';
   return buffer;
 }
@@ -466,7 +462,7 @@ void agc_launch_ignore_sigpipe(void) {
 void agc_launch_init_streams(void) {
 #ifdef _WIN32
   for (int fd = 0; fd <= 2; fd++)
-    if (uv_guess_handle(fd) != UV_UNKNOWN_HANDLE) _setmode(fd, _O_BINARY);
+    if (agc_sys_guess_handle(fd) != AGC_SYS_HANDLE_UNKNOWN) _setmode(fd, _O_BINARY);
   setvbuf(stdout, NULL, _IONBF, 0);
 #endif
 }
@@ -548,7 +544,7 @@ static uint64_t profile_every(int fd) {
    not fit in `cap` bytes. */
 static bool trace_file_name(const char *path, char *out, size_t cap) {
   char pid[24];
-  snprintf(pid, sizeof pid, "%lu", (unsigned long)uv_os_getpid());
+  snprintf(pid, sizeof pid, "%lu", (unsigned long)agc_sys_getpid());
   size_t used = 0, pid_size = strlen(pid);
   for (const char *at = path; *at;) {
     const char *piece = at;
@@ -619,7 +615,7 @@ uint8_t *agc_launch_read(int fd, size_t size) {
   return done == size ? data : NULL;
 }
 
-bool agc_launch_stderr_tty(void) { return uv_guess_handle(2) == UV_TTY; }
+bool agc_launch_stderr_tty(void) { return agc_sys_guess_handle(2) == AGC_SYS_HANDLE_TTY; }
 
 uint8_t *agc_launch_file(const char *path, bool driven, size_t *size) {
   int fd = agc_fs_bytecode_open(path, driven, AGC_MAX_FILE_BYTES, size);
@@ -643,10 +639,10 @@ static bool parse_schedulers(const char *text, int64_t *count) {
   return parse_count(text, count) && *count >= 1 && *count <= AGC_SCHEDULERS_MAX;
 }
 
-/* One scheduler per logical core (uv_available_parallelism, which counts the CPUs this process may run on), at most
+/* One scheduler per logical core (agc_sys_parallelism, which counts the CPUs this process may run on), at most
    AGC_SCHEDULERS_MAX. */
 int64_t agc_launch_default_schedulers(void) {
-  unsigned int cores = uv_available_parallelism();
+  unsigned int cores = agc_sys_parallelism();
   if (cores < 1) return 1;
   return cores > AGC_SCHEDULERS_MAX ? AGC_SCHEDULERS_MAX : (int64_t)cores;
 }

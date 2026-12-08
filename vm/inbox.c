@@ -2,16 +2,17 @@
  * The inbox of the I/O thread: a locked multi-producer queue of requests that the one consumer takes whole, and the
  * uv_async_t that wakes its loop. Core layer. Design: docs/vm/16-architecture.md §16.3 and §16.4.
  *
- * It includes <uv.h> for the mutex and the async handle (docs/vm/15-layers.md §15.5, rule 5). The entries are
+ * It includes <uv.h> for the async handle (docs/vm/15-layers.md §15.5, rule 5). The entries are
  * malloc'd by the poster and freed by the handler; the inbox links them and keeps no GC pointer.
  */
 #include "core.h"
+#include "sys.h"
 
 #include <stdlib.h>
 #include <uv.h>
 
 struct agc_inbox {
-  uv_mutex_t lock;
+  agc_sys_mutex lock;
   uv_async_t wake;
   agc_request *first, *last;
   /* Whether `first` is set: changed under the lock, read without it by agc_inbox_full. `watched`: the consumer spins on
@@ -25,12 +26,20 @@ struct agc_inbox {
    handler and the consumer keeps no remainder (§16.3, "Single-consumer queues"). Says whether there was a list. The
    loop calls it from the wake; the owner calls it where the loop will not: an inbox that is not kept alive does not
    make a loop with nothing else in it run, so agc_io_poll and the end of the run call it themselves. */
+/* A short lock, which the loop's thread may take: it is held to link one request, and the poster wakes the loop
+   after the unlock.
+   The helpers name the lock's class for cchecker, which cannot tell it through agc_sys_mutex_lock's parameter: a take
+   through that alone counts as blocking on a short path. */
+CC_ACQUIRES(in->lock) CC_ASSUME_SHORT static void inbox_lock(agc_inbox *in) { agc_sys_mutex_lock(&in->lock); }
+
+CC_RELEASES(in->lock) static void inbox_unlock(agc_inbox *in) { agc_sys_mutex_unlock(&in->lock); }
+
 bool agc_inbox_run(agc_inbox *in) {
-  uv_mutex_lock(&in->lock);
+  inbox_lock(in);
   agc_request *list = in->first;
   in->first = in->last = NULL;
   atomic_store_explicit(&in->full, false, memory_order_relaxed);
-  uv_mutex_unlock(&in->lock);
+  inbox_unlock(in);
   if (!list) return false;
   in->handle(in->owner, list);
   return true;
@@ -43,7 +52,7 @@ static void woken(uv_async_t *wake) {
 
 static void closed(uv_handle_t *handle) {
   agc_inbox *in = handle->data;
-  uv_mutex_destroy(&in->lock);
+  agc_sys_mutex_destroy(&in->lock);
   free(in);
 }
 
@@ -52,12 +61,12 @@ static void closed(uv_handle_t *handle) {
 agc_inbox *agc_inbox_open(struct uv_loop_s *loop, agc_inbox_fn handle, void *owner) {
   agc_inbox *in = calloc(1, sizeof *in);
   if (!in) agc_out_of_memory();
-  if (uv_mutex_init(&in->lock) != 0) {
+  if (agc_sys_mutex_init(&in->lock) != 0) {
     free(in);
     return NULL;
   }
   if (uv_async_init(loop, &in->wake, woken) != 0) {
-    uv_mutex_destroy(&in->lock);
+    agc_sys_mutex_destroy(&in->lock);
     free(in);
     return NULL;
   }
@@ -82,14 +91,14 @@ void agc_inbox_keep(agc_inbox *in, bool keep) {
    (§16.3). uv_async_send coalesces calls, which is why the handler takes the whole list. */
 void agc_inbox_post(agc_inbox *in, agc_request *entry) {
   entry->next = NULL;
-  uv_mutex_lock(&in->lock);
+  inbox_lock(in);
   if (in->last)
     in->last->next = entry;
   else
     in->first = entry;
   in->last = entry;
   atomic_store_explicit(&in->full, true, memory_order_seq_cst);
-  uv_mutex_unlock(&in->lock);
+  inbox_unlock(in);
   if (!atomic_load_explicit(&in->watched, memory_order_seq_cst)) uv_async_send(&in->wake);
 }
 

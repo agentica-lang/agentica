@@ -8,6 +8,7 @@
 #define _DARWIN_C_SOURCE
 #endif
 #include "core.h"
+#include "sys.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -125,7 +126,7 @@ struct agc_loop {
   /* Direct compute jobs whose work ended (compute_ended), for a scheduler (agc_io_service) to wake their task: the
      list holds the wait piece's reference. Under service_lock too. */
   job *finished, *finished_tail;
-  uv_mutex_t service_lock;
+  agc_sys_mutex service_lock;
   /* Jobs whose count reached zero, pushed by the holder that dropped the last reference. I/O role only: every
      reference is given back on the I/O thread (a scheduler posts a RELEASE), so the list needs no lock. */
   job *dead;
@@ -140,7 +141,7 @@ struct agc_loop {
      `closed` is set by agc_io_close once no thread posts any more, so a post after it is a bug that must be loud. */
   bool shared;
   _Atomic bool closed;
-  uv_thread_t owner;
+  agc_sys_thread owner;
   /* agc_io_hand_off: the drain gives detached jobs to the schedulers. */
   bool hand_off;
   /* The compute pool (vm/compute.c), made by agc_io_share or else by the first compute job's START. Set before the
@@ -150,7 +151,8 @@ struct agc_loop {
   agc_compute *_Atomic compute;
   agc_compute *direct;
   /* agc_io_compute_spin at N = 1: `spin_set` once it has set up the queue's spin (none on one CPU: `spin_off`), and
-     `spin_missed`, the uv_hrtime of a spin that found no end, which the next end compares with the longest spin. */
+     `spin_missed`, the agc_sys_hrtime_ns of a spin that found no end, which the next end compares with the longest
+     spin. */
   bool spin_set, spin_off;
   uint64_t spin_missed;
 };
@@ -602,7 +604,7 @@ static void compute_finished(void *item) {
   agc_loop *loop = j->loop;
   if (loop->spin_missed) {
     agc_runq_adapt(&loop->vm->spin_level,
-                   uv_hrtime() - loop->spin_missed < AGC_SPIN_BUDGET_NS << AGC_SPIN_LEVEL_MAX);
+                   agc_sys_hrtime_ns() - loop->spin_missed < AGC_SPIN_BUDGET_NS << AGC_SPIN_LEVEL_MAX);
     loop->spin_missed = 0;
   }
   work_finished(&j->work, 0);
@@ -620,14 +622,14 @@ static void compute_ended(void *item) {
   note_end(j);
   (void)agc_job_settle(&j->outcome, AGC_JOB_DONE);
   agc_loop *loop = j->loop;
-  uv_mutex_lock(&loop->service_lock);
+  agc_sys_mutex_lock(&loop->service_lock);
   j->finished_next = NULL;
   if (loop->finished_tail)
     loop->finished_tail->finished_next = j;
   else
     loop->finished = j;
   loop->finished_tail = j;
-  uv_mutex_unlock(&loop->service_lock);
+  agc_sys_mutex_unlock(&loop->service_lock);
   agc_runq_nudge(loop->vm->rt->runq);
 }
 
@@ -845,8 +847,7 @@ static void run_inbox(void *owner, agc_request *list) {
 /* True where the loop's thread is the caller: always while the loop is not shared (one thread plays both roles). */
 static bool on_io_thread(const agc_loop *loop) {
   if (!loop->shared) return true;
-  uv_thread_t self = uv_thread_self();
-  return uv_thread_equal(&self, &loop->owner) != 0;
+  return agc_sys_thread_equal(agc_sys_thread_self(), loop->owner);
 }
 
 /* Nothing posts after the inbox is closed: the schedulers have ended. A request from another thread now would have no
@@ -941,7 +942,7 @@ static agc_loop *new_loop(agc_vm *vm) {
   loop->spin_missed = 0;
   loop->waits = NULL;
   atomic_init(&loop->closed, false);
-  loop->owner = uv_thread_self();
+  loop->owner = agc_sys_thread_self();
 #if defined(_WIN32)
   loop->driver = NULL;
   loop->stop_signal_count = 0;
@@ -955,12 +956,12 @@ static agc_loop *new_loop(agc_vm *vm) {
   loop->reopen_init = loop->reopen_tick_init = false;
 #endif
 #endif
-  if (uv_mutex_init(&loop->service_lock) != 0) {
+  if (agc_sys_mutex_init(&loop->service_lock) != 0) {
     free(loop);
     return NULL;
   }
   if (uv_loop_init(&loop->uv) != 0) {
-    uv_mutex_destroy(&loop->service_lock);
+    agc_sys_mutex_destroy(&loop->service_lock);
     free(loop);
     return NULL;
   }
@@ -1084,7 +1085,7 @@ static void end_detached(agc_vm *vm, agc_resource *r) {
    second event too. */
 static bool hand_to_scheduler(agc_vm *vm, job *j) {
   agc_loop *loop = vm->rt->loop;
-  uv_mutex_lock(&loop->service_lock);
+  agc_sys_mutex_lock(&loop->service_lock);
   bool listed = j->in_service;
   if (!listed) {
     j->in_service = true;
@@ -1095,7 +1096,7 @@ static bool hand_to_scheduler(agc_vm *vm, job *j) {
       loop->service = j;
     loop->service_tail = j;
   }
-  uv_mutex_unlock(&loop->service_lock);
+  agc_sys_mutex_unlock(&loop->service_lock);
   if (listed) return false;
   agc_runq_nudge(vm->rt->runq);
   return true;
@@ -1146,14 +1147,14 @@ static void drain(agc_vm *vm) {
 static bool end_finished(agc_vm *vm, agc_loop *loop) {
   bool ran = false;
   for (;;) {
-    uv_mutex_lock(&loop->service_lock);
+    agc_sys_mutex_lock(&loop->service_lock);
     job *j = loop->finished;
     if (j) {
       loop->finished = j->finished_next;
       if (!loop->finished) loop->finished_tail = NULL;
       j->finished_next = NULL;
     }
-    uv_mutex_unlock(&loop->service_lock);
+    agc_sys_mutex_unlock(&loop->service_lock);
     if (!j) return ran;
     ran = true;
     if (!atomic_load(&j->ended) && j->res->native == j) {
@@ -1182,7 +1183,7 @@ bool agc_io_service(agc_vm *vm) {
   vm->service_saved = saved;
   vm->servicing = true;
   for (;;) {
-    uv_mutex_lock(&loop->service_lock);
+    agc_sys_mutex_lock(&loop->service_lock);
     job *j = loop->service;
     if (j) {
       loop->service = j->service_next;
@@ -1190,7 +1191,7 @@ bool agc_io_service(agc_vm *vm) {
       j->service_next = NULL;
       j->in_service = false;
     }
-    uv_mutex_unlock(&loop->service_lock);
+    agc_sys_mutex_unlock(&loop->service_lock);
     if (!j) break;
     if (!scratch) vm->task = scratch = agc_alloc(sizeof(agc_task));
     ran = true;
@@ -1937,7 +1938,7 @@ bool agc_io_share(agc_vm *vm, bool keep) {
   if (!loop->inbox) {
     loop->inbox = agc_inbox_open(&loop->uv, run_inbox, loop);
     if (!loop->inbox) return false;
-    loop->owner = uv_thread_self();
+    loop->owner = agc_sys_thread_self();
     loop->shared = true;
     loop->hand_off = true;
     /* The compute pool exists before the schedulers, so they give it their compute calls themselves (start_direct). A
@@ -2152,7 +2153,7 @@ bool agc_io_run_for(agc_vm *vm, uint64_t ms, bool alive_required) {
    target, which gives the task back (agc_io_service_reset). */
 void agc_io_pause(agc_vm *vm, uint64_t ms) {
   if (!agc_io_here(vm)) {
-    uv_sleep(1);
+    agc_sys_sleep_ms(1);
     return;
   }
   agc_task *saved = vm->task;
@@ -2192,7 +2193,7 @@ bool agc_io_compute_spin(agc_vm *vm) {
   if (!pool || loop->inbox || !agc_compute_running(pool)) return false;
   if (!loop->spin_set) {
     loop->spin_set = true;
-    loop->spin_off = uv_available_parallelism() <= 1;
+    loop->spin_off = agc_sys_parallelism() <= 1;
     if (!loop->spin_off) agc_runq_spin_setup(vm->rt->runq, 1, AGC_SPIN_BUDGET_NS);
   }
   if (loop->spin_off) return false;
@@ -2203,7 +2204,7 @@ bool agc_io_compute_spin(agc_vm *vm) {
   if (!caught && agc_compute_ended(pool)) caught = true;
   if (!caught) {
     if (loop->spin_missed) agc_runq_adapt(&vm->spin_level, false);
-    loop->spin_missed = uv_hrtime();
+    loop->spin_missed = agc_sys_hrtime_ns();
     return false;
   }
   agc_runq_adapt(&vm->spin_level, true);
@@ -2263,11 +2264,10 @@ void agc_io_serve(agc_vm *vm) {
   }
 }
 
-/* libuv owns the platform-specific monotonic clock. Keep its header inside the loop layer, and preserve errno because
-   tracing is observational and must not change the error of the operation it records. */
+/* Preserve errno: tracing is observational and must not change the error of the operation it records. */
 uint64_t agc_trace_now(void) {
   int saved = errno;
-  uint64_t now = uv_hrtime();
+  uint64_t now = agc_sys_hrtime_ns();
   errno = saved;
   return now;
 }
@@ -2587,9 +2587,9 @@ static void unwatch_stop(agc_loop *loop) {
 }
 
 static bool finish_native_close(agc_loop *loop) {
-  uint64_t deadline = uv_hrtime() + UINT64_C(1000000000);
+  uint64_t deadline = agc_sys_hrtime_ns() + UINT64_C(1000000000);
   while (uv_loop_alive(&loop->uv)) {
-    uint64_t now = uv_hrtime();
+    uint64_t now = agc_sys_hrtime_ns();
     if (now >= deadline) break;
     run_bounded(loop, (deadline - now + 999999) / 1000000);
   }
@@ -2599,7 +2599,7 @@ static bool finish_native_close(agc_loop *loop) {
 }
 
 static void free_loop(agc_vm *vm) {
-  uv_mutex_destroy(&vm->rt->loop->service_lock);
+  agc_sys_mutex_destroy(&vm->rt->loop->service_lock);
   free(vm->rt->loop);
   vm->rt->loop = NULL;
 }

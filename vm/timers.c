@@ -264,7 +264,7 @@ uint64_t agc_timers_next_due(const agc_vm *vm) {
 }
 
 /* The latest read of the monotonic clock in this process, in ms, never ahead of the exact clock: agc_clock_ms
-   (uv_hrtime) and Time.monotonic_ns raise it with exact reads of CLOCK_MONOTONIC, the clock that the coarse one
+   (agc_sys_hrtime_ns) and Time.monotonic_ns raise it with exact reads of CLOCK_MONOTONIC, the clock that the coarse one
    follows (Linux), and a job timer's fire with the loop's time, which is the coarse clock there. Only
    agc_clock_coarse_ms reads it. It is the process's, as the clock is. Relaxed: a reader that must see a raise (the
    task that a timer woke, after the read that fired it) is ordered after it by the wake. */

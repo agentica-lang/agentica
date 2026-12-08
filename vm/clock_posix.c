@@ -99,7 +99,7 @@ uint64_t agc_loop_clock_tick_ms(void) {
    when agc_coarse_clock_ms uses the coarse clock, and a failure when it does not, so that a kernel whose coarse clock
    really has a 1 ms tick (HZ 1000) does not get it either. The loop's clock is then the coarse one exactly when that
    function answers, which is how the VM knows to pad its timers by the coarse clock's lag (timer_length in vm/loop.c).
-   uv_hrtime and Time.monotonic_ns keep CLOCK_MONOTONIC. */
+   agc_sys_hrtime_ns and Time.monotonic_ns keep CLOCK_MONOTONIC. */
 int agc_uv_clock_getres(clockid_t id, struct timespec *res) {
   if (id != CLOCK_MONOTONIC_COARSE) return clock_getres(id, res);
   if (tick_plus_two() == 1) {

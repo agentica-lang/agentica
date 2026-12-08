@@ -48,6 +48,10 @@ plant strings.c '#include "core.h"'
 fails "a service that includes core.h" 'a service or adapter includes core\.h'
 plant http_body.c '#include "port.h"'
 fails "an adapter that includes port.h" 'an adapter includes the port'
+plant sys_posix.c '#include "value.h"'
+fails "a sys file that includes value.h" 'sys_posix\.c must include only: sys\.h'
+plant runq.c '#include <uv.h>'
+fails "uv.h in runq.c" 'include of uv\\.h outside'
 plant input.c '#include <uv.h>'
 fails "uv.h in input.c" 'include of uv\\.h outside'
 plant jit/jit.c '#include <uv.h>'
@@ -82,4 +86,8 @@ fails "a core file that calls a service function" 'core text\.c uses service or 
 plant http_body.c 'agc_value agc_plant(void) { return agc_error_value("plant"); }'
 build http_body.c "$@"
 fails "an adapter that calls a core function" 'adapter http_body\.c uses: .*agc_error_value'
+plant sys_posix.c 'void *agc_alloc(size_t size);'
+printf '%s\n' 'void *agc_sys_plant(void) { return agc_alloc(1); }' >> "$tmp/vm/sys_posix.c"
+build sys_posix.c "$@"
+fails "a sys file that calls a VM function" 'sys file sys_posix\.c uses VM symbols: .*agc_alloc'
 printf 'check-layers.sh: the planted violations fail as expected\n'
