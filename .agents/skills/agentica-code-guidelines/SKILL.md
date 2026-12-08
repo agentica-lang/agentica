@@ -215,12 +215,14 @@ Change style only in code you touch. Restyle untouched code separately.
 
 ## Actors
 
-- An actor is a module named after it (`Counter`): exported functions that
-  start it and talk to it, wrapping `Actor.cast` and `Actor.call`, and a
-  private `Msg` enum and a private `handle`. Callers never build a `Msg` or
-  call `Actor.cast` themselves.
-- Order the module top-down, like a class: the public functions, then
-  `private`, then the table of names (a constant), `Msg` and `handle`.
+- An actor is a module named after it (`Gate`). `start` gives a `Gate.Ref`
+  (`type Ref = Actor.Ref[Int, Msg]`, exported); the other exported functions
+  take it first and wrap `Actor.cast`, `Actor.call` and `Actor.stop`. `Msg`
+  and `handle` are private. Callers never build a `Msg` or call `Actor.cast`.
+- Order the module top-down, like a class: the alias, the public functions,
+  `private`, then `Msg` and `handle`.
+- A single global actor (a hub, a registry) may keep its address in a private
+  `ATS` table by name instead (a constant before `Msg`). Only then.
 
 ## Speed (only on a hot path)
 

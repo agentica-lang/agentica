@@ -1,42 +1,25 @@
-## An actor from std/actor: a counter that one task owns, reached by name through a constant table of addresses. The
-## module is the actor: its functions start it and talk to it, and its Msg and handler are private. Other tasks add to
-## it and read it through those functions; `stop` ends it, so a holder of the name can stop it too.
+## An actor from std/actor: a counter that one task owns. The module is the actor: `start` gives a `Counter.Ref`, its
+## functions take the ref and wrap `cast`, `call` and `stop`, and `Msg` and the handler are private. Other tasks add to
+## it and read it through those functions; they never build a message.
 
 import Actor from "std/actor"
 
 module Counter
-  def start(name: String, initial: Int) -> Result[Void]
-    actor = Actor.start(Actor.Behaviour(init: -> { initial }, handle: &handle))
-    return ok() if NAMES.put_new(name, actor.address)
+  type Ref = Actor.Ref[Int, Msg]
 
-    _ = Actor.stop(actor, 1000)
-    error("counter: #{name} is taken")
-  end
+  def start(initial: Int) -> Ref = Actor.start(Actor.Behaviour(init: -> { initial }, handle: &handle))
 
-  def add(name: String, n: Int) -> Result[Void]
-    address = try NAMES.get(name)
-    Actor.cast(address, Msg.Add(n))
-  end
+  def add(counter: Ref, n: Int) -> Result[Void] = Actor.cast(counter.address, Msg.Add(n))
 
-  def get(name: String) -> Result[Int]
-    address = try NAMES.get(name)
-    Actor.call(address, 1000) do |reply| Msg.Get(reply) end
-  end
+  def get(counter: Ref) -> Result[Int] = Actor.call(counter.address, 1000) do |reply| Msg.Get(reply) end
 
-  def stop(name: String) -> Result[Void]
-    address = try NAMES.get(name)
-    NAMES.delete(name)
-    Actor.cast(address, Msg.Stop)
-  end
+  def stop(counter: Ref) -> Result[Void] = Actor.stop(counter, 1000)
 
   private
-
-  NAMES: ATS[String, Address[Msg]] = ATS.new()
 
   enum Msg
     Add(Int)
     Get(Actor.Reply[Int])
-    Stop
   end
 
   def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -45,23 +28,18 @@ module Counter
       Msg.Get(reply) ->
         Actor.reply(reply, count)
         Actor.continue(count)
-      Msg.Stop -> Actor.done(count)
     end
   end
 end
 
-def visit(n: Int) -> Result[Void] = Counter.add("visits", n)
-
 def main() -> Void
-  puts(Counter.start("visits", 100))
-  puts(Counter.start("visits", 0))
-
-  visitors = [1, 2, 3, 4].map do |n| Task.spawn(&visit, n) end
+  counter = Counter.start(100)
+  visitors = [1, 2, 3, 4].map do |n| Task.spawn do Counter.add(counter, n) end end
   for visitor in visitors
     _ = Task.await(visitor)
   end
 
-  puts(Counter.get("visits"))
-  puts(Counter.stop("visits"))
-  puts(Counter.get("visits"))
+  puts(Counter.get(counter))
+  puts(Counter.stop(counter))
+  puts(Counter.get(counter))
 end

@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "17114259de73"
+source_hash: "52ce061546c5"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -755,7 +755,7 @@ end
 
 ## Actores {#actors}
 
-Un actor es un módulo con su nombre (`Counter`, `Gate`). El módulo exporta las funciones que inician el actor y hablan con él, que envuelven `Actor.cast` y `Actor.call`, y guarda un enum `Msg` privado y un `handle` privado. Quien llama nunca crea un `Msg` ni llama a `Actor.cast` por su cuenta, así que los mensajes pueden cambiar sin tocarlo. Escribe el módulo de arriba abajo, como una clase: primero las funciones públicas, luego `private`, y después la tabla de nombres, `Msg` y `handle`.
+Un actor es un módulo con su nombre (`Gate`). Su `start` da un `Gate.Ref`, un alias del `Actor.Ref` del actor, y las demás funciones exportadas lo reciben primero y envuelven `Actor.cast`, `Actor.call` y `Actor.stop`. El enum `Msg` y `handle` son privados: quien llama guarda el `Ref`, pero nunca crea un `Msg` (el comprobador rechaza `Gate.Msg` fuera del módulo) ni llama a `Actor.cast` por su cuenta. La interfaz es pequeña y oculta los mensajes, así que pueden cambiar sin tocar a quien llama. Escribe el módulo de arriba abajo, como una clase: el alias, las funciones públicas, luego `private`, y después `Msg` y `handle`.
 
 ```agentica {mode="check"}
 # bad
@@ -791,37 +791,21 @@ end
 import Actor from "std/actor"
 
 module Gate
-  def start(name: String) -> Result[Void]
-    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
-    return ok() if NAMES.put_new(name, actor.address)
+  type Ref = Actor.Ref[Int, Msg]
 
-    _ = Actor.stop(actor, 1000)
-    error("gate: #{name} is taken")
-  end
+  def start() -> Ref = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
 
-  def enter(name: String) -> Result[Void]
-    address = try NAMES.get(name)
-    Actor.cast(address, Msg.Enter)
-  end
+  def enter(gate: Ref) -> Result[Void] = Actor.cast(gate.address, Msg.Enter)
 
-  def visits(name: String) -> Result[Int]
-    address = try NAMES.get(name)
-    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
-  end
+  def visits(gate: Ref) -> Result[Int] = Actor.call(gate.address, 1000) do |reply| Msg.Visits(reply) end
 
-  def close(name: String) -> Result[Void]
-    address = try NAMES.get(name)
-    Actor.cast(address, Msg.Close)
-  end
+  def stop(gate: Ref) -> Result[Void] = Actor.stop(gate, 1000)
 
   private
-
-  NAMES: ATS[String, Address[Msg]] = ATS.new()
 
   enum Msg
     Enter
     Visits(Actor.Reply[Int])
-    Close
   end
 
   def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -830,16 +814,66 @@ module Gate
       Msg.Visits(reply) ->
         Actor.reply(reply, count)
         Actor.continue(count)
-      Msg.Close -> Actor.done(count)
     end
   end
 end
 
 def main() -> Void
-  _ = Gate.start("front")
-  _ = Gate.enter("front")
-  puts(Gate.visits("front"))
-  puts(Gate.close("front"))
+  gate = Gate.start()
+  _ = Gate.enter(gate)
+  puts(Gate.visits(gate))
+  puts(Gate.stop(gate))
+end
+```
+
+Un actor único y global, como un hub o un registro, puede guardar en cambio su dirección en una tabla `ATS` privada, por nombre, para que cualquier tarea lo alcance sin recibir un `Ref`. La tabla es una constante de la parte privada, antes de `Msg`, y las funciones buscan el nombre en cada llamada. Es una variante: úsala solo cuando el actor es global, porque una tabla es estado compartido que un `Ref` no necesita.
+
+```agentica {mode="check"}
+# good: one global actor, by name
+import Actor from "std/actor"
+
+module Hub
+  def start() -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if ADDRESSES.put_new("hub", actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("hub: already started")
+  end
+
+  def enter() -> Result[Void]
+    address = try ADDRESSES.get("hub")
+    Actor.cast(address, Msg.Enter)
+  end
+
+  def visits() -> Result[Int]
+    address = try ADDRESSES.get("hub")
+    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
+  end
+
+  private
+
+  ADDRESSES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  _ = Hub.start()
+  _ = Hub.enter()
+  puts(Hub.visits())
 end
 ```
 

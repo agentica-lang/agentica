@@ -84,7 +84,7 @@ Read only what the task needs.
 | `network.md` | TCP, TLS, DNS |
 | `http.md` | `std/http`: client, server, streaming, WebSocket |
 | `tasks.md` | Task, `Task.map`, Channel, ATS tables, timeouts, cancel, monitors, who owns state |
-| `actors.md` | `std/actor` (an actor is a module with a private `Msg`), `std/supervisor` |
+| `actors.md` | `std/actor` (an actor is a module: `Ref` alias, private `Msg`), `std/supervisor` |
 | `lazy.md` | Lazy pipelines, endless sources, big files |
 | `testing.md` | unit tests (`Test`, `*_test.agc`) |
 | `bdd.md` | `.feature` specs and step programs |

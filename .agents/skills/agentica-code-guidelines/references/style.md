@@ -116,8 +116,8 @@ sections Errors, Numbers and Tasks.
 
 ## Actors
 
-Pair for the module with a private `Msg`: `site/content/style.md`, section
-Actors.
+Pairs for the module with a private `Msg` (by reference, and by name for a
+global actor): `site/content/style.md`, section Actors.
 
 ## JSON
 

@@ -754,7 +754,7 @@ end
 
 ## Actors
 
-An actor is a module named after it (`Counter`, `Gate`). The module exports the functions that start the actor and talk to it, which wrap `Actor.cast` and `Actor.call`, and keeps a private `Msg` enum and a private `handle`. Callers never build a `Msg` or call `Actor.cast` themselves, so the messages can change without touching them. Write the module top-down, like a class: the public functions first, then `private`, then the table of names, `Msg` and `handle`.
+An actor is a module named after it (`Gate`). Its `start` gives a `Gate.Ref`, an alias of the actor's `Actor.Ref`, and the other exported functions take it first and wrap `Actor.cast`, `Actor.call` and `Actor.stop`. The `Msg` enum and `handle` are private: a caller holds the `Ref`, but never builds a `Msg` (the checker refuses `Gate.Msg` outside the module) or calls `Actor.cast` itself. The interface is small and hides the messages, so they can change without touching a caller. Write the module top-down, like a class: the alias, the public functions, then `private`, then `Msg` and `handle`.
 
 ```agentica {mode="check"}
 # bad
@@ -790,37 +790,21 @@ end
 import Actor from "std/actor"
 
 module Gate
-  def start(name: String) -> Result[Void]
-    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
-    return ok() if NAMES.put_new(name, actor.address)
+  type Ref = Actor.Ref[Int, Msg]
 
-    _ = Actor.stop(actor, 1000)
-    error("gate: #{name} is taken")
-  end
+  def start() -> Ref = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
 
-  def enter(name: String) -> Result[Void]
-    address = try NAMES.get(name)
-    Actor.cast(address, Msg.Enter)
-  end
+  def enter(gate: Ref) -> Result[Void] = Actor.cast(gate.address, Msg.Enter)
 
-  def visits(name: String) -> Result[Int]
-    address = try NAMES.get(name)
-    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
-  end
+  def visits(gate: Ref) -> Result[Int] = Actor.call(gate.address, 1000) do |reply| Msg.Visits(reply) end
 
-  def close(name: String) -> Result[Void]
-    address = try NAMES.get(name)
-    Actor.cast(address, Msg.Close)
-  end
+  def stop(gate: Ref) -> Result[Void] = Actor.stop(gate, 1000)
 
   private
-
-  NAMES: ATS[String, Address[Msg]] = ATS.new()
 
   enum Msg
     Enter
     Visits(Actor.Reply[Int])
-    Close
   end
 
   def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -829,16 +813,66 @@ module Gate
       Msg.Visits(reply) ->
         Actor.reply(reply, count)
         Actor.continue(count)
-      Msg.Close -> Actor.done(count)
     end
   end
 end
 
 def main() -> Void
-  _ = Gate.start("front")
-  _ = Gate.enter("front")
-  puts(Gate.visits("front"))
-  puts(Gate.close("front"))
+  gate = Gate.start()
+  _ = Gate.enter(gate)
+  puts(Gate.visits(gate))
+  puts(Gate.stop(gate))
+end
+```
+
+An actor that is single and global, such as a hub or a registry, can keep its address in a private `ATS` table by name instead, so that any task reaches it without being handed a `Ref`. The table is a constant of the private part, before `Msg`, and the functions look the name up on each call. It is a variant: use it only when the actor is global, since a table is shared state that a `Ref` does not need.
+
+```agentica {mode="check"}
+# good: one global actor, by name
+import Actor from "std/actor"
+
+module Hub
+  def start() -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if ADDRESSES.put_new("hub", actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("hub: already started")
+  end
+
+  def enter() -> Result[Void]
+    address = try ADDRESSES.get("hub")
+    Actor.cast(address, Msg.Enter)
+  end
+
+  def visits() -> Result[Int]
+    address = try ADDRESSES.get("hub")
+    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
+  end
+
+  private
+
+  ADDRESSES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  _ = Hub.start()
+  _ = Hub.enter()
+  puts(Hub.visits())
 end
 ```
 
