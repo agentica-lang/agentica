@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `agentica repl` parses each declaration of the session once instead of again for every entry, checks an entry of declarations alone once instead of twice, and compiles again only the functions that an entry changes or that use what it changes, so an entry after a few hundred `def`s takes about a third of the time (#1817).
+- A task starts with a small stack that grows as it calls deeper, so a task that has not run yet, such as the notice of a `Task.monitor` whose task just ended, takes about 2 KB instead of 14 KB (#2142).
 
 ### Fixed
 

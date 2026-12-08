@@ -2374,10 +2374,10 @@ def test_tail_calls_and_struct_updates_run_in_compiled_code_without_growing_the_
         "always": ["count_down", "drive", "is_even", "is_odd", "main", "noisy", "step"],
     }, lambda op: op in ("tail-call", "struct-with"))
     # The tail calls that leave are those of noisy, which `on` never compiles, and the first of each callee, before
-    # its compile; of the 2.6 million, none whose callee has code.
+    # its compile; of the 2.6 million, those whose callee has code only grow a task's small first stack (#2142).
     for mode in ("on", "always"):
         exits, with_code = tail_call_exits(bytecode, tmp_path, mode)
-        assert exits < 20 and with_code == 0, (mode, exits, with_code)
+        assert exits < 20 and with_code <= 6, (mode, exits, with_code)
     for style in ((), ("--json",)):
         code, stdout, stderr = assert_same(bytecode, *style)
         assert code == 0 and stdout.count("\n") == 2 * 3 + 2 * 6 * 2 + 3, (style, stdout, stderr)
