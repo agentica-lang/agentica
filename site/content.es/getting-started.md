@@ -2,7 +2,7 @@
 title: Primeros pasos
 weight: 1
 description: Instala Agentica, ejecuta tu primer programa y compruébalo.
-source_hash: "d4ab23804795"
+source_hash: "b6a42dd7a46f"
 ---
 
 ## Instalar {#install}
@@ -38,23 +38,26 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   outputs = { self, nixpkgs }:
     let
-      version = "0.41.0";
       releases = {
         x86_64-linux = {
+          version = "0.42.0";
           platform = "linux-x86_64";
-          hash = "sha256-//ETFqUdBMieCESU+a4wcmo4jAxlqn+LSyPBHzaHCnw=";
+          hash = "sha256-psAVuwBOuuwSBQLhTwVcU6bP0TZHpzlElvPtvjvZMsQ=";
         };
         aarch64-linux = {
+          version = "0.42.0";
           platform = "linux-arm64";
-          hash = "sha256-xbnIZ70avwD9bJLmMZANrUhte5RYX80tkq9RiCar2ac=";
+          hash = "sha256-ivypyzILk0zkT3t0ccvyX7uUsxfRQJzBuxefEzavdcc=";
         };
         aarch64-darwin = {
+          version = "0.41.0";
           platform = "macos-arm64";
           hash = "sha256-GH0imRDKkcBfUYgb407yXeFZ9+6OslGKMqVF3vvEIpM=";
         };
         x86_64-darwin = {
+          version = "0.42.0";
           platform = "macos-x86_64";
-          hash = "sha256-mGPXAZ68T4OGKscarhkMSjSviVCy3k/NMIr6+w91sMA=";
+          hash = "sha256-wii6f7vH5sSwVAZ7rfQAnjIfuBX2nX3lMsW2iS+39Q0=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
@@ -68,9 +71,9 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
         rec {
           agentica = pkgs.stdenvNoCC.mkDerivation {
             pname = "agentica";
-            inherit version;
+            inherit (release) version;
             src = pkgs.fetchurl {
-              url = "https://github.com/agentica-lang/agentica/releases/download/${version}/agentica-${version}-${release.platform}.tar.gz";
+              url = "https://github.com/agentica-lang/agentica/releases/download/${release.version}/agentica-${release.version}-${release.platform}.tar.gz";
               inherit (release) hash;
             };
             nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
@@ -103,7 +106,7 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
 
 `nix develop` abre un shell con `agentica` en el `PATH`, y `nix build` escribe `./result/bin/agentica`. El flake cubre Linux x86-64 y ARM64, y macOS Intel y Apple silicon; Windows no está incluido.
 
-Para pasar a una release más nueva, cambia `version` y cada `hash`. `nix store prefetch-file --json <archive URL>` imprime el `hash` en la forma que necesita el flake (`nix-prefetch-url` imprime un hash en base32).
+Para pasar a una release más nueva, cambia cada `version` y `hash`. macOS en Apple silicon se queda en 0.41.0: la release 0.42.0 no tiene archivo para él. `nix store prefetch-file --json <archive URL>` imprime el `hash` en la forma que necesita el flake (`nix-prefetch-url` imprime un hash en base32).
 
 ### Instálalo con tu agente de programación {#install-it-with-your-coding-agent}
 
