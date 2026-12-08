@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.42.0-beta.2] - 2026-12-08
+
 ### Added
 
 - `std/actor`: `Actor.poll(request, timeout_ms)` waits for a reply in slices and keeps the request open when the time runs out (#2155).
@@ -19,6 +21,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A type alias of an `Fn`, generic or not, is accepted as the last parameter after parameters with a default, so a block or `&name` fills it (`CHECK-DEFAULT-ORDER`) (#2159).
+- `Term.decode` no longer does arithmetic on a null pointer when it closes an empty List (undefined behaviour found by UBSan) (#2154).
 
 ## [0.42.0-beta.1] - 2026-12-08
 
@@ -1961,7 +1964,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...HEAD
+[0.42.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...0.42.0-beta.2
 [0.42.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.41.0...0.42.0-beta.1
 [0.41.0]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...0.41.0
 [0.41.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.40.0...0.41.0-beta.1
