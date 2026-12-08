@@ -1,7 +1,7 @@
 ---
 title: OpenSSL
 weight: 6
-description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519, ECDSA P-256 and RSA signatures and X25519 and ECDH key agreement, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
+description: The OpenSSL family of builtins. OpenSSL.Digest hashes bytes with MD5, SHA-1, SHA-256 and SHA-512, OpenSSL.HMAC signs bytes with a key and compares MACs in constant time, OpenSSL.Cipher encrypts with AES-256-GCM and Triple DES CBC, OpenSSL.KDF hashes passwords with PBKDF2 and scrypt, OpenSSL.CMAC gives the MACs of payment formats, OpenSSL.RSA encrypts with a public key, OpenSSL.PKey holds asymmetric key handles for Ed25519, ECDSA P-256 and RSA signatures and X25519 and ECDH key agreement, read and written as PEM or JWK, and OpenSSL.Random draws secure random bytes, hex and UUIDs.
 ---
 
 The VM computes these builtins with OpenSSL, the library it already uses for TLS; nothing is written in Agentica. They are the members of the `OpenSSL` family, written `OpenSSL.Member.function`, and the names and forms follow Ruby:
@@ -12,7 +12,7 @@ The VM computes these builtins with OpenSSL, the library it already uses for TLS
 - `OpenSSL.KDF`: the password hashes, as `OpenSSL::KDF`.
 - `OpenSSL.CMAC`: the CMACs of payment formats.
 - `OpenSSL.RSA`: encryption with an RSA public key, as `OpenSSL::PKey::RSA`.
-- `OpenSSL.PKey`: opaque asymmetric key handles, Ed25519, ECDSA P-256 and RSA signatures, and X25519 and ECDH key agreement, as `OpenSSL::PKey`.
+- `OpenSSL.PKey`: opaque asymmetric key handles, Ed25519, ECDSA P-256 and RSA signatures, X25519 and ECDH key agreement, and JWK keys, as `OpenSSL::PKey`.
 - `OpenSSL.Random`: the secure random draws, as Ruby's `SecureRandom`.
 
 `OpenSSL` is the one reserved name of the family: `Digest`, `Cipher` or `HMAC` stay free for a type or an import alias of the program. A member the family lacks, such as `OpenSSL.Ciphr`, is `CHECK-UNKNOWN-NAME`, and its help lists the members.
@@ -396,7 +396,7 @@ false
 ```
 
 - `key.sign(data)` hashes `data` with SHA-256 and returns the signature in DER, an ASN.1 sequence of `r` and `s` of 70 to 72 bytes (rarely fewer), as Ruby's `key.sign("SHA256", data)` and `openssl dgst -sha256 -sign` do. The key picks the hash: `digest` takes only `"SHA256"`, its default, and another digest stops the program with `RUNTIME-CRYPTO-DIGEST` at that argument. Each signature draws a fresh random nonce from OpenSSL, so two signatures of the same data differ and both verify. The signature `(r, n - s)` of a valid `(r, s)` verifies too (high and low S), so signatures are malleable: never use the bytes of a signature as an identifier.
-- `key.verify(signature, data)` returns `true` for a valid DER signature and `false` for any other bytes, the raw 64-byte `r || s` form of JWS included: convert that form to DER first.
+- `key.verify(signature, data)` returns `true` for a valid DER signature and `false` for any other bytes, the raw 64-byte `r || s` form of JWS included: [`key.verify_jws`](#jwk-and-jws) checks that form.
 - `OpenSSL.PKey.generate_key` also takes the NIST name `"P-256"`. An EC PEM on another curve (P-384, secp256k1) gives a `crypto.key` error, and so does a key that fails OpenSSL's check: a point off the curve, a private scalar of 0, or a private key whose public point does not match. A P-256 key written with explicit curve parameters loads as P-256.
 - An EC key has no raw form: `OpenSSL.PKey.new_raw_private_key`, `new_raw_public_key`, `key.raw_private_key` and `key.raw_public_key` give a `crypto.key` error for it.
 
@@ -488,6 +488,55 @@ def main() -> Void
   puts(x.derive(ec.public_key).ok?)
 end
 ```
+
+## JWK and JWS
+
+```signature
+OpenSSL.PKey.from_jwk(jwk: JSON.Value) -> Result[OpenSSL.PKey]
+key.public_to_jwk() -> Result[JSON.Value]
+key.private_to_jwk() -> Result[JSON.Value]
+key.sign_jws(data: Bytes) -> Bytes
+key.verify_jws(signature: Bytes, data: Bytes) -> Bool
+```
+
+`OpenSSL.PKey.from_jwk(jwk)` reads a JSON Web Key (RFC 7517), a JSON object such as one key of the `"keys"` of a JWK Set, and `key.public_to_jwk` and `key.private_to_jwk` write one: an Ed25519 or X25519 key (`"kty": "OKP"`, RFC 8037), an EC key on P-256 (`"kty": "EC"`, `"crv": "P-256"`) or an RSA key (`"kty": "RSA"`), with the numbers of RFC 7518 §6 in base64url. A JWK with `"d"` is a private key. `key.sign_jws(data)` signs with an EC key in the raw `r || s` form that JWS `ES256` uses (RFC 7518 §3.4), and `key.verify_jws(signature, data)` checks that form.
+
+```agentica
+def main() -> Void
+  key = OpenSSL.PKey.generate_key("prime256v1").unwrap!
+  jwk = key.public_to_jwk.unwrap!
+  puts(JSON.encode(jwk.get("crv").unwrap!))
+  peer = OpenSSL.PKey.from_jwk(jwk).unwrap!
+  _ = IO.inspect(peer)
+  sig = key.sign_jws("header.payload".bytes)
+  puts(sig.size)
+  puts(peer.verify_jws(sig, "header.payload".bytes))
+  puts(peer.verify(key.sign("header.payload".bytes), "header.payload".bytes))
+  ed = JSON.parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"ES256\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}",
+  )
+
+  case OpenSSL.PKey.from_jwk(ed.unwrap!)
+    ok(_) -> puts("imported")
+    error(e) -> puts(e.kind)
+  end
+end
+```
+
+```output
+"P-256"
+<OpenSSL.PKey EC public>
+64
+true
+true
+crypto.key
+```
+
+- A key's type and size are part of its handle, so the JWK must fit it: `kty` and `crv` name a key the handle holds, and an `alg` member, when there is one, is an algorithm of that key: `"EdDSA"` or `"Ed25519"` for Ed25519, `"ES256"` or an `"ECDH-ES"` one for EC, an `"ECDH-ES"` one for X25519, and `"RS256"` to `"PS512"` for RSA. Another JWK gives a `crypto.key` error: a symmetric `"oct"` key, another curve (P-384, X448), an `"RSA-OAEP"` key, a multi-prime RSA key (`"oth"`), or a member that is missing, not a string or not base64url without padding.
+- The numbers must make a valid key, or the JWK gives a `crypto.key` error: an EC point on the curve with `x`, `y` and `d` of 32 bytes each, an OKP `x` of 32 bytes that is the public key of its `d`, and an RSA key of 2048 to 16384 bits, as `OpenSSL.PKey.read` asks. A private RSA JWK needs `p`, `q`, `dp`, `dq` and `qi` as well as `d`.
+- Other members, such as `kid`, `use` and `key_ops`, are not read, and the exported JWK has only `kty`, `crv` (not for RSA) and the numbers, in the order of RFC 7518: add a `kid` to it yourself. Importing an exported JWK gives the same key back.
+- `key.private_to_jwk` gives a `crypto.key` error for a public-only key. Its JWK holds the private key in plain text, as `key.private_to_pem` does: keep it out of logs, and never send it where a public JWK goes.
+- `key.sign_jws` takes an EC private key and `key.verify_jws` an EC key; another key stops the program with `RUNTIME-CRYPTO-KEY-TYPE` at that argument. A signature that is not 64 bytes, the DER form of `key.sign` included, makes `verify_jws` return `false`. An Ed25519 signature (`EdDSA`) and the RSA ones (`RS256`, `PS256`) have one form, so `key.sign` and `key.sign_pss` already give their JWS bytes.
 
 ## Random
 

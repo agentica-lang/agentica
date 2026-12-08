@@ -1,7 +1,8 @@
 # Peer program for tests/test_vm_crypto.py: OpenSSL.PKey operations described
 # as JSON on stdin (RFC 8032 vectors, PEM verify and sign, generate and sign,
-# with a digest and PKCS#1 v1.5 or PSS for RSA, and key agreement with raw or
-# PEM keys), checked against the openssl CLI and Node's crypto.
+# with a digest and PKCS#1 v1.5 or PSS for RSA, key agreement with raw or PEM
+# keys, JWK export and import of a PEM key, and ES256 in the raw r||s form),
+# checked against the openssl CLI and Node's crypto.
 struct Case
   op: String
   alg: String
@@ -65,6 +66,20 @@ def run_case(c: Case) -> Map[String, String]
   elsif c.op == "derive_raw"
     priv = OpenSSL.PKey.new_raw_private_key(c.alg, hex(c.key_hex)).unwrap!
     return derive(priv, OpenSSL.PKey.new_raw_public_key(c.alg, hex(c.pub_hex)).unwrap!)
+  elsif c.op == "jwk"
+    key = OpenSSL.PKey.read(c.pem).unwrap!
+    public = key.public_to_jwk.unwrap!
+    private = key.private_to_jwk.unwrap!
+    return {
+      "public": JSON.encode(public),
+      "private": JSON.encode(private),
+      "public_pem": OpenSSL.PKey.from_jwk(public).unwrap!.public_to_pem.unwrap!,
+      "private_pem": OpenSSL.PKey.from_jwk(private).unwrap!.private_to_pem.unwrap!,
+    }
+  elsif c.op == "sign_jws_pem"
+    return {"sig": to_hex(OpenSSL.PKey.read(c.pem).unwrap!.sign_jws(hex(c.data_hex)))}
+  elsif c.op == "verify_jws_pem"
+    return {"verified": "#{OpenSSL.PKey.read(c.pem).unwrap!.verify_jws(hex(c.sig_hex), hex(c.data_hex))}"}
   elsif c.op == "derive_gen"
     priv = OpenSSL.PKey.generate_key(c.alg).unwrap!
     return derive(priv, OpenSSL.PKey.read(c.peer_pem).unwrap!).put("pub_pem", priv.public_to_pem.unwrap!)

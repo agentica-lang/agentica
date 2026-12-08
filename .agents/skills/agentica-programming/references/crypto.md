@@ -92,6 +92,11 @@ key.verify(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 key.sign_pss(data: Bytes, digest: String = "SHA256") -> Bytes          # RSA only
 key.verify_pss(signature: Bytes, data: Bytes, digest: String = "SHA256") -> Bool
 key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]                    # X25519, ECDH
+OpenSSL.PKey.from_jwk(jwk: JSON.Value) -> Result[OpenSSL.PKey]
+key.public_to_jwk() -> Result[JSON.Value]
+key.private_to_jwk() -> Result[JSON.Value]
+key.sign_jws(data: Bytes) -> Bytes                                      # EC: r || s
+key.verify_jws(signature: Bytes, data: Bytes) -> Bool
 ```
 
 - Raw Ed25519 and X25519 keys are 32 bytes; signatures are 64 bytes. Bad raw
@@ -103,6 +108,16 @@ key.derive(peer_key: OpenSSL.PKey) -> Result[Bytes]                    # X25519,
   (70-72 bytes, a fresh nonce each time), and `key.verify` takes DER only
   (raw JWS `r || s` is `false`). An EC PEM on another curve or failing
   OpenSSL's key check is `crypto.key`; EC keys have no raw form.
+- `from_jwk` reads one JWK (a JSON object, such as `set.get("keys")` then
+  `.at(i)`), private when it has `"d"`; `public_to_jwk` and `private_to_jwk`
+  write `kty`, `crv` (not RSA) and the base64url numbers, no `kid` or `alg`.
+  OKP (Ed25519, X25519), EC P-256 and RSA 2048-16384 only: `"oct"`, another
+  curve, an `alg` of another key (`"ES384"`, `"RSA-OAEP"`), a missing or
+  padded member, or numbers that are not a valid key give `crypto.key`.
+- `key.sign_jws(data)` is ES256 in the 64-byte raw `r || s` of JWS;
+  `key.verify_jws` is `false` for any other length (DER included). EC keys
+  only (`RUNTIME-CRYPTO-KEY-TYPE`); EdDSA, RS256 and PS256 JWS bytes are
+  plain `sign` and `sign_pss`.
 - `OpenSSL.PKey.generate_key("RSA", bits: 2048)` makes an RSA key (2048 to
   16384 bits, on the compute pool). `key.sign` is PKCS#1 v1.5 (RS256/384/512,
   deterministic) and `key.sign_pss` is PSS (PS256/384/512: MGF1 on the same
