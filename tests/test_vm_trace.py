@@ -324,7 +324,7 @@ end
 """
 
 
-def test_a_monitor_that_fires_allocates_under_3000_bytes(tmp_path, traced_vm):
+def test_a_monitor_that_fires_allocates_under_2400_bytes(tmp_path, traced_vm):
     # The monitors of a task fire together, each in a task of its own whose stack is alive until it runs (#2142).
     vm, version = traced_vm
     if b"sanitizer build" in version:
@@ -341,7 +341,8 @@ def test_a_monitor_that_fires_allocates_under_3000_bytes(tmp_path, traced_vm):
         return sum(a["scanned_bytes"] + a["atomic_bytes"] for a in allocs.values())
 
     n = 2000
-    assert (allocated(n) - allocated(0)) / n < 3000
+    # About 2100: two tasks, a stack of 15 registers and 7 frames, the notice and the monitor.
+    assert (allocated(n) - allocated(0)) / n < 2400
 
 
 def test_the_profile_counts_calls_and_steps_of_each_function_and_the_time_of_each_builtin(tmp_path, traced_vm):

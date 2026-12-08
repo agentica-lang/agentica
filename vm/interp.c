@@ -571,7 +571,7 @@ bool agc_turn_charge(agc_vm *vm) { return vm->task->turn_cost && apply_cost(vm);
 static size_t stack_capacity(size_t capacity, size_t first, size_t needed) {
   if (!capacity) capacity = first;
   while (capacity < needed) capacity = capacity * 2 + 1;
-  return capacity;
+  return capacity > AGC_MAX_REGISTERS ? AGC_MAX_REGISTERS : capacity;
 }
 
 static void ensure_registers(agc_vm *vm, agc_task *t, size_t needed, uint32_t span) {

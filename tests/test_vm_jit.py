@@ -494,7 +494,7 @@ end
 """
 
 # fib and down have no loop and are called natively from main's compiled loop and from their own compiled code. down
-# goes past the 64 frames a task starts with, so some calls grow the frames through the CALL exit, and its last calls
+# goes past the 7 frames a task starts with, so some calls grow the frames through the CALL exit, and its last calls
 # go deeper than AGC_JIT_NATIVE_DEPTH (256). The --max-steps sweep stops inside natively called frames.
 NATIVE = """def fib(n: Int) -> Int
   if n < 2
@@ -808,7 +808,7 @@ def compiled_in(lines):
 
 def tail_call_exits(bytecode, tmp_path, mode):
     """(TAIL_CALL exits, those whose callee had code) in a run with --jit MODE: a tail call of a function with code is
-    native, so the second count stays 0 unless the register file has to grow."""
+    native, so the second count stays at most a few: the grows of a task's small first stack."""
     for line in jit_trace(bytecode, tmp_path, mode):
         if " jit transition op=tail-call " in line:
             fields = dict(field.split("=") for field in line.split(" jit transition op=tail-call ")[1].split())
@@ -2374,10 +2374,10 @@ def test_tail_calls_and_struct_updates_run_in_compiled_code_without_growing_the_
         "always": ["count_down", "drive", "is_even", "is_odd", "main", "noisy", "step"],
     }, lambda op: op in ("tail-call", "struct-with"))
     # The tail calls that leave are those of noisy, which `on` never compiles, and the first of each callee, before
-    # its compile; of the 2.6 million, those whose callee has code only grow a task's small first stack (#2142).
+    # its compile; of the 2.6 million, those whose callee has code are a few grows of a task's small first stack.
     for mode in ("on", "always"):
         exits, with_code = tail_call_exits(bytecode, tmp_path, mode)
-        assert exits < 20 and with_code <= 6, (mode, exits, with_code)
+        assert exits < 20 and with_code <= 2, (mode, exits, with_code)
     for style in ((), ("--json",)):
         code, stdout, stderr = assert_same(bytecode, *style)
         assert code == 0 and stdout.count("\n") == 2 * 3 + 2 * 6 * 2 + 3, (style, stdout, stderr)
