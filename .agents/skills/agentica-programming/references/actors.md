@@ -66,8 +66,9 @@ the `Ref`; there are no methods.
   (even ones that do no work) keeps the timeout from running: a heartbeat, a
   lease or a retry needs `kind: Actor.TimeoutKind.Deadline`, where `after_ms`
   is a period from the last run (or `init`), messages do not move the
-  deadline, and a due one runs once before the next message (0 or less counts
-  as 1 ms). No timer task.
+  deadline (a shorter period moves it up, `none` clears it), and a due one
+  runs once before the next message, also before the messages `stop` leaves
+  (0 or less counts as 1 ms). No timer task.
 - Errors: `error("actor: timeout")` (inbox full or no answer in time) and
   `error("address: gone")` (the actor ended). A call whose actor crashes, a
   call to its own address from a handler, and two actors calling each other

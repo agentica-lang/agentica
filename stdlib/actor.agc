@@ -22,7 +22,7 @@ end
 ## A receive timeout. After `init` and after each message, `after_ms` gives how long the actor waits for the next
 ## one in that state (0 or less: only a message already waiting; none: no limit). When none comes in that time,
 ## `handle` runs with the state, in place of a message. The actor's own loop waits: there is no timer task.
-## With `kind: TimeoutKind.Deadline`, `after_ms` is a period instead: see `TimeoutKind`.
+## With `kind: TimeoutKind.Deadline` `after_ms` is a period instead, and 0 or less counts as 1 ms: see `TimeoutKind`.
 struct Timeout[S]
   after_ms: Fn[S, Optional[Int]]
   handle: Fn[S, Step[S]]
@@ -35,9 +35,10 @@ enum TimeoutKind
   ## running.
   Idle
   ## From when the deadline was set, and messages do not move it. It is set after `init`, and after each run of
-  ## `handle`, at `after_ms` from then (at least 1 ms). Once due, `handle` runs before the next message, even when
-  ## messages wait, and once: the next deadline comes from `after_ms` after that. A message that makes `after_ms` give
-  ## none clears it.
+  ## `handle`, at `after_ms` from then (at least 1 ms). `after_ms` is asked after each message too: `none` clears the
+  ## deadline, and a period that ends before the pending deadline moves it up. Once due, `handle` runs before the next
+  ## message, even when messages wait, and once: the next deadline comes from `after_ms` after that. A stopped actor
+  ## runs a due `handle` before the messages left in its inbox, and none when the inbox is empty.
   Deadline
 end
 
@@ -169,6 +170,9 @@ private
 # How long the loop waits for a message before it waits again: a receive always has a timeout.
 IDLE_MS = 60_000
 
+# The longest period of a deadline, about 31 years.
+MAX_PERIOD_MS = 1_000_000_000_000
+
 struct Setup[S, M]
   behaviour: Behaviour[S, M]
   inbox: Channel[M]
@@ -186,12 +190,26 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
   inbox = setup.inbox
   ActorInbox.set(inbox)
   state = behaviour.init.call()
+  clocked = deadline_timeout(behaviour.timeout)
   deadline: Optional[Int] = none
   while true
-    deadline = armed(behaviour.timeout, state, deadline)
-    wait = waiting(behaviour.timeout, state, deadline)
+    wait: Optional[Int] = none
+    due = false
+    case clocked
+      some(timeout) ->
+        now = Time.monotonic_ms
+        deadline = armed(timeout, state, deadline, now)
+        case deadline
+          some(at) ->
+            due = at <= now
+            wait = some(at - now)
+          none -> nil
+        end
+      none -> wait = waiting(behaviour.timeout, state)
+    end
+
     step = Step.Continue(state)
-    if due?(deadline, wait)
+    if due
       break if inbox.closed? and inbox.empty?
 
       step = ring(behaviour.timeout, state)
@@ -203,9 +221,11 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
           break if inbox.closed? and inbox.empty?
 
           # A wait without a timeout only ends to wait again.
-          if wait.some?
-            step = ring(behaviour.timeout, state)
-            deadline = none
+          case behaviour.timeout
+            some(timeout) if wait.some? ->
+              step = timeout.handle.call(state)
+              deadline = none
+            _ -> nil
           end
       end
     end
@@ -227,7 +247,19 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
   ok()
 end
 
-# The step of the timeout's `handle`: the loop only calls it for an actor that has a timeout.
+# The timeout when it is of the deadline kind: the loop of any other actor never looks at a deadline.
+def deadline_timeout[S](timeout: Optional[Timeout[S]]) -> Optional[Timeout[S]]
+  case timeout
+    some(t) ->
+      case t.kind
+        TimeoutKind.Deadline -> timeout
+        TimeoutKind.Idle -> none
+      end
+    none -> none
+  end
+end
+
+# The step of the timeout's `handle`, for a timeout that is due.
 def ring[S](timeout: Optional[Timeout[S]], state: S) -> Step[S]
   case timeout
     some(t) -> t.handle.call(state)
@@ -235,51 +267,37 @@ def ring[S](timeout: Optional[Timeout[S]], state: S) -> Step[S]
   end
 end
 
-# The pending deadline of a `Deadline` timeout: kept while `after_ms` gives some, cleared when it gives none, and set
-# when there is none yet. The period counts at least 1 ms, so that the messages get their turn after a timeout.
-def armed[S](timeout: Optional[Timeout[S]], state: S, deadline: Optional[Int]) -> Optional[Int]
-  case timeout
-    some(t) ->
-      case t.kind
-        TimeoutKind.Idle -> none
-        TimeoutKind.Deadline ->
-          case t.after_ms.call(state)
-            some(ms) ->
-              return deadline if deadline.some?
-
-              some(Time.monotonic_ms + [ms, 1].max.unwrap!)
-            none -> none
-          end
+# The pending deadline of a `Deadline` timeout at `now`: none when `after_ms` gives none, else the earlier of the
+# pending deadline and `now` plus the period, or that alone when none is pending. A period counts at least 1 ms, so
+# that the messages get their turn after a timeout, and at most MAX_PERIOD_MS, so that the sum does not overflow.
+def armed[S](timeout: Timeout[S], state: S, deadline: Optional[Int], now: Int) -> Optional[Int]
+  case timeout.after_ms.call(state)
+    some(ms) ->
+      due_at = now + clamped(ms)
+      case deadline
+        some(pending) if pending <= due_at -> deadline
+        _ -> some(due_at)
       end
     none -> none
   end
 end
 
-# A deadline that has passed runs its timeout before the next message; an idle wait of 0 only takes a message that
-# is already waiting.
-def due?(deadline: Optional[Int], wait: Optional[Int]) -> Bool
-  case wait
-    some(ms) -> deadline.some? and ms == 0
-    none -> false
-  end
+def clamped(ms: Int) -> Int
+  return 1 if ms < 1
+  return MAX_PERIOD_MS if ms > MAX_PERIOD_MS
+
+  ms
 end
 
 # How long the actor waits for a message in `state`: none without a timeout. A wait of 0 or less takes only a message
 # that is already waiting (`recv(0)`), as Erlang's `after 0`: a deadline kept in the state may have passed.
-def waiting[S](timeout: Optional[Timeout[S]], state: S, deadline: Optional[Int]) -> Optional[Int]
+def waiting[S](timeout: Optional[Timeout[S]], state: S) -> Optional[Int]
   case timeout
     some(t) ->
-      case t.kind
-        TimeoutKind.Idle -> idle_wait(t, state)
-        TimeoutKind.Deadline -> deadline.map(->(at) { [at - Time.monotonic_ms, 0].max.unwrap! })
+      case t.after_ms.call(state)
+        some(ms) -> some([ms, 0].max.unwrap!)
+        none -> none
       end
-    none -> none
-  end
-end
-
-def idle_wait[S](timeout: Timeout[S], state: S) -> Optional[Int]
-  case timeout.after_ms.call(state)
-    some(ms) -> some([ms, 0].max.unwrap!)
     none -> none
   end
 end
