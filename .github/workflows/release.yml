@@ -10,8 +10,9 @@ name: Release
 # (tools/release.py).
 # A tag push publishes them with SHA256SUMS once all five build and pass the tests of their extracted package; a manual
 # run (workflow_dispatch) only uploads the same files as artifacts. The exception is macos-arm64: when GitHub gives its
-# job no runner (the job is `cancelled`), the release goes out with four archives and a note, and the archive is added
-# later (the agentica-release skill). A failed macos-arm64 job still blocks the release.
+# job no runner (the job is `cancelled` and never started), the release goes out with four archives and a note, and the
+# archive is added later (the agentica-release skill). A macos-arm64 job that failed, or was cancelled after it started
+# (a timeout, a lost runner), still blocks the release.
 on:
   push:
     tags:
@@ -131,16 +132,6 @@ jobs:
     needs: version
     runs-on: macos-15-intel
     timeout-minutes: 30
-    env:
-      # The link target of the binary: clang reads it from the environment and the linker writes it as `minos`, which
-      # tools/release-check.sh compares. It does not prove that every object or API is safe on macOS 12, and CI does not
-      # run macOS 12.
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
-      AGENTICA_OPENSSL: vendored
-      AGENTICA_GC: vendored
-      AGENTICA_ZLIB: vendored
-      CCACHE: ''
-      RELEASE_PLATFORM: macos-x86_64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -150,20 +141,21 @@ jobs:
           platform: macos-x86_64
           version: ${{ needs.version.outputs.version }}
 
-  # A job of its own, not a matrix leg: `needs.<job>.result` of a matrix does not say which leg ended how, and GitHub
-  # sometimes gives this job no runner (it ends `cancelled`). `collect` then publishes without this archive.
+  # A job of its own, not a matrix leg: `needs.<job>.result` of a matrix does not say which leg ended how. GitHub
+  # sometimes gives this job no runner (it ends `cancelled`), but a build that hits its timeout is `cancelled` too. The
+  # first step uploads a marker, so `collect` can tell a job that never started from one that did: only the first is left
+  # out of the release (tools/release.py collect).
   macos-arm64:
     needs: version
     runs-on: macos-latest
     timeout-minutes: 30
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
-      AGENTICA_OPENSSL: vendored
-      AGENTICA_GC: vendored
-      AGENTICA_ZLIB: vendored
-      CCACHE: ''
-      RELEASE_PLATFORM: macos-arm64
     steps:
+      - run: echo started > started.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: started-macos-arm64
+          path: started.txt
+          if-no-files-found: error
       - uses: actions/checkout@v7
         with:
           submodules: true
@@ -231,10 +223,16 @@ jobs:
         with:
           pattern: agentica-*
           path: artifacts
+      - uses: actions/download-artifact@v8
+        # The marker of the macos-arm64 job: absent when no runner ever took it. A failed download counts as absent.
+        continue-on-error: true
+        with:
+          name: started-macos-arm64
+          path: started
       - name: Check that the archives are there, once each, and write SHA256SUMS
         env:
           MACOS_ARM64: ${{ needs.macos-arm64.result }}
-        run: python3 -I tools/release.py collect --in artifacts --out release --macos-arm64 "$MACOS_ARM64"
+        run: python3 -I tools/release.py collect --in artifacts --out release --macos-arm64 "$MACOS_ARM64" --macos-arm64-marker started
       - uses: actions/upload-artifact@v7
         with:
           name: release-sha256sums
@@ -243,7 +241,7 @@ jobs:
 
   publish:
     # Only a tag push publishes; `version` has checked that the tag is the VERSION file.
-    if: ${{ !cancelled() && needs.collect.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.collect.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
     needs: [version, collect, macos-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -261,11 +259,17 @@ jobs:
         with:
           name: release-sha256sums
           path: sums
+      - uses: actions/download-artifact@v8
+        # The marker of the macos-arm64 job: absent when no runner ever took it. A failed download counts as absent.
+        continue-on-error: true
+        with:
+          name: started-macos-arm64
+          path: started
       - name: Gather the release files
         env:
           MACOS_ARM64: ${{ needs.macos-arm64.result }}
         run: |
-          python3 -I tools/release.py collect --in artifacts --out release --macos-arm64 "$MACOS_ARM64" --notes notes.txt
+          python3 -I tools/release.py collect --in artifacts --out release --macos-arm64 "$MACOS_ARM64" --macos-arm64-marker started --notes notes.txt
           diff sums/SHA256SUMS release/SHA256SUMS
           (cd release && sha256sum -c SHA256SUMS)
       - name: Publish GitHub Release

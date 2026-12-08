@@ -142,41 +142,46 @@ def test_collect_needs_exactly_the_five_archives(archives):
         release.collect(gathered, out)
 
 
-def test_collect_leaves_out_macos_arm64_only_when_its_job_was_cancelled(archives):
+def test_collect_leaves_out_macos_arm64_only_when_no_runner_took_its_job(archives):
     tmp_path, packed = archives
     gathered = gather(tmp_path, packed)
-    out, notes = tmp_path / "release", tmp_path / "notes.txt"
+    out, notes, marker = tmp_path / "release", tmp_path / "notes.txt", tmp_path / "started"
     arm64 = gathered / "agentica-macos-arm64" / packed["macos-arm64"].name
 
     def listed():
         return sorted(line.split("  ")[1] for line in (out / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
 
-    # The archive is there: five lines and no note, whatever a cancelled job says.
-    release.collect(gathered, out, "cancelled", notes)
+    # No runner took the job (cancelled, no marker): the archive may be missing, and if it is there it is published.
+    release.collect(gathered, out, "cancelled", marker, notes)
     assert len(listed()) == 5 and notes.read_text(encoding="utf-8") == ""
-
     arm64.unlink()
     proc = subprocess.run(
         ["python3", "-I", str(ROOT / "tools" / "release.py"), "collect", "--in", str(gathered), "--out", str(out),
-         "--macos-arm64", "cancelled", "--notes", str(notes)],
+         "--macos-arm64", "cancelled", "--macos-arm64-marker", str(marker), "--notes", str(notes)],
         capture_output=True, text=True, cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert listed() == sorted(p.name for platform, p in packed.items() if platform != "macos-arm64")
     assert notes.read_text(encoding="utf-8") == release.MISSING_NOTE + "\n"
 
-    # Without the archive, any other result (or none) refuses: a failed build still blocks the release.
-    for result in ("success", "failure", "skipped"):
+    # Every other end of the job refuses without the archive: a build that failed, or one that started and was
+    # cancelled (a timeout, a lost runner), or one whose start nobody can show.
+    marker.mkdir()
+    (marker / "started.txt").write_text("started\n")
+    for result, folder in (("success", marker), ("failure", marker), ("skipped", marker), ("cancelled", marker),
+                           ("cancelled", None), ("failure", tmp_path / "none")):
         with pytest.raises(SystemExit):
-            release.collect(gathered, out, result, notes)
+            release.collect(gathered, out, result, folder, notes)
+    # ... and also with it: a job that did not finish is not trusted for the archive it uploaded.
     arm64.write_bytes(packed["macos-arm64"].read_bytes())
-    with pytest.raises(SystemExit):
-        release.collect(gathered, out, "failure", notes)
+    for result in ("failure", "cancelled"):
+        with pytest.raises(SystemExit):
+            release.collect(gathered, out, result, marker, notes)
 
     # Every other platform stays required.
     arm64.unlink()
     (gathered / "agentica-linux-arm64" / packed["linux-arm64"].name).unlink()
     with pytest.raises(SystemExit):
-        release.collect(gathered, out, "cancelled", notes)
+        release.collect(gathered, out, "cancelled", tmp_path / "none", notes)
 
 
 def test_zip_members_keep_the_executable_bit(archives):

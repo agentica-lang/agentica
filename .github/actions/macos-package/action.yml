@@ -1,8 +1,7 @@
 name: Build and package the macOS binary
 description: >-
   The steps of a macOS release job after the checkout, shared by macos-x86_64 and macos-arm64 of release.yml: build,
-  check, smoke-test, package, test the extracted package and upload the archive. The job sets the environment
-  (MACOSX_DEPLOYMENT_TARGET, the vendored libraries, RELEASE_PLATFORM).
+  set the build environment, build, check, smoke-test, package, test the extracted package and upload the archive.
 inputs:
   platform:
     description: The platform of the archive (macos-x86_64 or macos-arm64)
@@ -13,6 +12,22 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Set the build environment
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        # MACOSX_DEPLOYMENT_TARGET is the link target of the binary: clang reads it from the environment and the
+        # linker writes it as `minos`, which tools/release-check.sh compares. It does not prove that every object or
+        # API is safe on macOS 12, and CI does not run macOS 12.
+        {
+          echo "MACOSX_DEPLOYMENT_TARGET=12.0"
+          echo "AGENTICA_OPENSSL=vendored"
+          echo "AGENTICA_GC=vendored"
+          echo "AGENTICA_ZLIB=vendored"
+          echo "CCACHE="
+          echo "RELEASE_PLATFORM=$PLATFORM"
+        } >> "$GITHUB_ENV"
     - uses: actions/setup-python@v7
       with:
         python-version: '3.12'

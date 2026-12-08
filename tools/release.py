@@ -3,7 +3,7 @@
 
     release.py package --platform P --binary FILE --out DIR   write DIR/agentica-VERSION-P.(tar.gz|zip)
     release.py smoke ARCHIVE --platform P [--binary FILE]     extract and use the package away from the checkout
-    release.py collect --in DIR --out DIR [--macos-arm64 RESULT] [--notes FILE]
+    release.py collect --in DIR --out DIR [--macos-arm64 RESULT --macos-arm64-marker DIR] [--notes FILE]
                                                               check the five archives, copy them, write SHA256SUMS
     release.py name --platform P                              print the archive name
 
@@ -25,6 +25,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
+from enum import Enum
 from pathlib import Path
 from typing import NoReturn
 
@@ -39,8 +40,9 @@ PLATFORMS = {
     "macos-arm64": ("tar.gz", "agentica"),
 }
 
-# The macOS arm64 runners are scarce: when GitHub gives its job no runner the job ends `cancelled`, and the release goes
-# out without that archive (a failed job still blocks it). release.yml passes the job's result to `collect`.
+# The macOS arm64 runners are scarce: when GitHub gives its job no runner the job ends `cancelled` before its first step,
+# and the release goes out without that archive. A job that started (its marker artifact exists) and then failed or
+# was cancelled (a timeout, a lost runner) still blocks it. release.yml passes the job's result and the marker folder.
 OPTIONAL_PLATFORM = "macos-arm64"
 JOB_RESULTS = ("success", "failure", "cancelled", "skipped")
 MISSING_NOTE = "The macOS arm64 archive is missing from this release and will be added later."
@@ -499,20 +501,40 @@ def smoke(archive: Path, platform: str, binary: Path | None) -> None:
 # ---------------------------------------------------------------------------------------------------------------
 # collect: the five archives, exactly once each
 
-def collect(source: Path, out: Path, optional_result: str = "success", notes: Path | None = None) -> None:
+class Arm64(Enum):
+    """What the macOS arm64 job's end means for the release."""
+    REQUIRED = "its archive is required"   # success (or skipped: then the archive is missing and collect refuses)
+    NO_RUNNER = "no runner took the job"   # cancelled and never started: its archive may be missing
+    BLOCKED = "the job did not finish"     # failed, or cancelled after it started: refuse, archive or not
+
+
+def judge_macos_arm64(result: str, marker: Path | None) -> Arm64:
+    """`result` is needs.macos-arm64.result; `marker` is the folder where the marker artifact of the job's first step
+    was downloaded (None: unknown, so a cancelled job cannot be shown never to have started)."""
+    if result == "failure":
+        return Arm64.BLOCKED
+    if result != "cancelled":
+        return Arm64.REQUIRED
+    started = marker is None or (marker.is_dir() and any(marker.iterdir()))
+    return Arm64.BLOCKED if started else Arm64.NO_RUNNER
+
+
+def collect(source: Path, out: Path, arm64_result: str = "success", arm64_marker: Path | None = None,
+            notes: Path | None = None) -> None:
     """Check that `source` (searched recursively) holds the five archives of this version once each, copy them to
-    `out` and write SHA256SUMS there. When `optional_result` (the result of the macOS arm64 job) is `cancelled`, that
-    one archive may be missing: SHA256SUMS lists what exists and `notes` gets MISSING_NOTE. `failure` refuses, with or
-    without the archive. `notes` is written empty when nothing is missing."""
+    `out` and write SHA256SUMS there. Only when no runner ever took the macOS arm64 job (judge_macos_arm64) may that
+    archive be missing: SHA256SUMS lists what exists and `notes` gets MISSING_NOTE (empty when nothing is missing)."""
     ver = version()
     wanted = {archive_name(p, ver): p for p in PLATFORMS}
     optional = archive_name(OPTIONAL_PLATFORM, ver)
-    if optional_result == "failure":
-        fail(f"the {OPTIONAL_PLATFORM} job failed: {optional} cannot be left out")
+    arm64 = judge_macos_arm64(arm64_result, arm64_marker)
+    if arm64 is Arm64.BLOCKED:
+        fail(f"the {OPTIONAL_PLATFORM} job ended {arm64_result} after it started or without proof that it did not: "
+             f"{optional} cannot be left out")
     found: dict[str, list[Path]] = {}
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         found.setdefault(path.name, []).append(path)
-    excused = {optional} if optional_result == "cancelled" else set()
+    excused = {optional} if arm64 is Arm64.NO_RUNNER else set()
     missing = sorted(set(wanted) - set(found) - excused)
     extra = sorted(set(found) - set(wanted))
     repeated = sorted(f"{n}: {[str(p) for p in ps]}" for n, ps in found.items() if len(ps) > 1)
@@ -546,8 +568,10 @@ def main() -> None:
     p = sub.add_parser("collect")
     p.add_argument("--in", dest="source", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
-    p.add_argument("--macos-arm64", dest="optional_result", choices=JOB_RESULTS, default="success",
+    p.add_argument("--macos-arm64", dest="arm64_result", choices=JOB_RESULTS, default="success",
                    help="the result of the macOS arm64 job (release.yml needs.macos-arm64.result)")
+    p.add_argument("--macos-arm64-marker", dest="arm64_marker", type=Path,
+                   help="the folder of the job's marker artifact; empty or missing: the job never started")
     p.add_argument("--notes", type=Path, help="write the release note about a missing archive here (empty if none)")
     p = sub.add_parser("name")
     p.add_argument("--platform", required=True, choices=sorted(PLATFORMS))
@@ -557,7 +581,7 @@ def main() -> None:
     elif args.command == "smoke":
         smoke(args.archive.resolve(), args.platform, args.binary)
     elif args.command == "collect":
-        collect(args.source, args.out, args.optional_result, args.notes)
+        collect(args.source, args.out, args.arm64_result, args.arm64_marker, args.notes)
     else:
         print(archive_name(args.platform))
 

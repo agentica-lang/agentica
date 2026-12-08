@@ -91,10 +91,12 @@ git push origin <version>
   release with empty notes.
 - Watch it with `gh run list --workflow release.yml -L 3`, then
   `gh run watch <id>` in one background loop.
-- If GitHub gives the `macos-arm64` job no runner (it ends `cancelled`),
+- If GitHub gives the `macos-arm64` job no runner (it ends `cancelled`, and
+  its first step, the `started-macos-arm64` marker upload, never ran),
   `publish` still runs: the release has four archives, a four-line
   `SHA256SUMS` and a note that the macOS arm64 archive is missing. A job that
-  failed blocks it as any other. See "Adding the macOS arm64 archive later".
+  failed, or was cancelled after it started (a timeout), blocks it as any
+  other. See "Adding the macOS arm64 archive later".
 - If a job fails before `publish`, nothing is public yet. Read the log, fix it
   on master with a normal PR, then ask the owner before deleting and
   re-pushing the tag. Deleting a tag is outward-facing.
@@ -105,10 +107,10 @@ git push origin <version>
 ## 3. Release notes
 
 `publish` leaves the notes empty (or with the one line about a missing macOS
-arm64 archive: keep it until the archive is added). Write them by hand, short: the key
-user-visible points, the breaking changes, for a beta what is missing on which
-system, and a link to the CHANGELOG section. Do not list PRs; details stay in
-`CHANGELOG.md`.
+arm64 archive: keep it until the archive is added). Write them by hand,
+short: the key user-visible points, the breaking changes, for a beta what is
+missing on which system, and a link to the CHANGELOG section. Do not list PRs;
+details stay in `CHANGELOG.md`.
 
 ```bash
 gh release edit <version> --notes-file <file>
@@ -152,8 +154,9 @@ Work in a `git worktree add` from `origin/main`, never the main checkout.
 
 ## 6. Post-release checks
 
-- The release page has the five archives (`agentica-<version>-<platform>`; four
-  while the macOS arm64 one is missing) and `SHA256SUMS`. A beta is Pre-release; a final release is Latest.
+- The release page has the five archives (`agentica-<version>-<platform>`;
+  four while the macOS arm64 one is missing) and `SHA256SUMS`. A beta is
+  Pre-release; a final release is Latest.
 - Download one archive, check it against `SHA256SUMS`, and run
   `bin/agentica --version`: it prints `<version>`.
 - CI and Pages on master are green, and the blog post is live.
@@ -178,6 +181,9 @@ gh release upload <version> release/agentica-<version>-macos-arm64.tar.gz releas
 
 Then take the missing-archive line out of the notes and do the Nix `hash`
 check of section 6 for it.
+
+`gh run download -p 'agentica-*'` also gets the four archives of the first
+attempt, and works only while the run's artifacts are retained.
 
 ## 7. Patch releases
 

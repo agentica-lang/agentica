@@ -398,10 +398,12 @@ before a release tag); the Linux jobs also run the full golden sweep,
   `MACOSX_DEPLOYMENT_TARGET=12.0`; the two macOS jobs share the steps of
   `.github/actions/macos-package`. The `collect` job checks that exactly the
   five archives of `VERSION` exist and writes `SHA256SUMS`. One exception:
-  `macos-arm64` is a job of its own, and when its result is `cancelled` (GitHub
-  gave it no runner) `tools/release.py collect --macos-arm64 cancelled` accepts
-  four archives, lists those four and writes the missing-archive note. A
-  `failure` of that job, or any other missing archive, refuses.
+  `macos-arm64` is a job of its own whose first step uploads the artifact
+  `started-macos-arm64`. When its result is `cancelled` and `collect` finds no
+  marker (GitHub gave it no runner), `tools/release.py collect` accepts four
+  archives, lists those four and writes the missing-archive note. A `failure`,
+  a `cancelled` after the marker (a timeout: the docs say GitHub "cancels"
+  such a job), no marker folder given, or any other missing archive refuses.
 - A `zig cc` link takes a helper it lacks from zig's `compiler_rt`, one object
   that also defines a stack protector with a constant canary, which then
   replaces glibc's. On Linux arm64 `__clear_cache` was such a helper, so
@@ -414,7 +416,7 @@ before a release tag); the Linux jobs also run the full golden sweep,
   OpenSSL version line only.
 - `publish` runs only for a tag push equal to `VERSION`, after `collect`
   passes, and creates the GitHub Release with empty notes, or with the
-  missing-archive line when `macos-arm64` was cancelled. `collect` and
+  missing-archive line when no runner took `macos-arm64`. `collect` and
   `publish` use `if: ${{ !cancelled() }}` so they run after a job that did not
   succeed; the script decides, not the YAML.
 
