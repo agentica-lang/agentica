@@ -399,11 +399,14 @@ before a release tag); the Linux jobs also run the full golden sweep,
   `.github/actions/macos-package`. The `collect` job checks that exactly the
   five archives of `VERSION` exist and writes `SHA256SUMS`. One exception:
   `macos-arm64` is a job of its own whose first step uploads the artifact
-  `started-macos-arm64`. When its result is `cancelled` and `collect` finds no
-  marker (GitHub gave it no runner), `tools/release.py collect` accepts four
-  archives, lists those four and writes the missing-archive note. A `failure`,
-  a `cancelled` after the marker (a timeout: the docs say GitHub "cancels"
-  such a job), no marker folder given, or any other missing archive refuses.
+  `started-macos-arm64`. When its result is `abandoned` (cancelled on the job
+  page) and `collect` finds no marker, GitHub gave it no runner: `collect`
+  accepts four archives, lists those four and writes the missing-archive
+  note. `abandoned` is what `needs.<job>.result` reported on run 48102747251
+  (2026-12-08); the contexts page does not list it. A `failure`, an
+  `abandoned` or `cancelled` after the marker (a timeout: the docs say GitHub
+  "cancels" such a job), no marker folder given, a result the script does not
+  know (exit 1, naming it), or any other missing archive refuses.
 - A `zig cc` link takes a helper it lacks from zig's `compiler_rt`, one object
   that also defines a stack protector with a constant canary, which then
   replaces glibc's. On Linux arm64 `__clear_cache` was such a helper, so

@@ -40,11 +40,13 @@ PLATFORMS = {
     "macos-arm64": ("tar.gz", "agentica"),
 }
 
-# The macOS arm64 runners are scarce: when GitHub gives its job no runner the job ends `cancelled` before its first step,
-# and the release goes out without that archive. A job that started (its marker artifact exists) and then failed or
-# was cancelled (a timeout, a lost runner) still blocks it. release.yml passes the job's result and the marker folder.
+# The macOS arm64 runners are scarce: when GitHub gives its job no runner, needs.<job>.result says `abandoned` (seen on
+# run 48102747251 of release.yml; the contexts page lists only success, failure, cancelled and skipped, and the job page
+# says cancelled) and the job runs no step. The release then goes out without that archive. A job that started (its
+# marker artifact exists) and then failed or was cancelled (a timeout, a lost runner) still blocks it, and so does a
+# result this script does not know. release.yml passes the job's result and the marker folder.
 OPTIONAL_PLATFORM = "macos-arm64"
-JOB_RESULTS = ("success", "failure", "cancelled", "skipped")
+NO_RUNNER_RESULTS = ("abandoned", "cancelled")
 MISSING_NOTE = "The macOS arm64 archive is missing from this release and will be added later."
 
 # The C API of native modules (vm/agentica_native.h), for package CI that builds the published libraries of a module
@@ -504,17 +506,17 @@ def smoke(archive: Path, platform: str, binary: Path | None) -> None:
 class Arm64(Enum):
     """What the macOS arm64 job's end means for the release."""
     REQUIRED = "its archive is required"   # success (or skipped: then the archive is missing and collect refuses)
-    NO_RUNNER = "no runner took the job"   # cancelled and never started: its archive may be missing
-    BLOCKED = "the job did not finish"     # failed, or cancelled after it started: refuse, archive or not
+    NO_RUNNER = "no runner took the job"   # abandoned or cancelled, never started: its archive may be missing
+    BLOCKED = "the job did not finish"     # failed, cancelled after it started, or a result not known: refuse
 
 
 def judge_macos_arm64(result: str, marker: Path | None) -> Arm64:
     """`result` is needs.macos-arm64.result; `marker` is the folder where the marker artifact of the job's first step
-    was downloaded (None: unknown, so a cancelled job cannot be shown never to have started)."""
-    if result == "failure":
-        return Arm64.BLOCKED
-    if result != "cancelled":
+    was downloaded (None: unknown, so a job cannot be shown never to have started). Anything unknown is BLOCKED."""
+    if result in ("success", "skipped"):
         return Arm64.REQUIRED
+    if result not in NO_RUNNER_RESULTS:
+        return Arm64.BLOCKED
     started = marker is None or (marker.is_dir() and any(marker.iterdir()))
     return Arm64.BLOCKED if started else Arm64.NO_RUNNER
 
@@ -529,8 +531,8 @@ def collect(source: Path, out: Path, arm64_result: str = "success", arm64_marker
     optional = archive_name(OPTIONAL_PLATFORM, ver)
     arm64 = judge_macos_arm64(arm64_result, arm64_marker)
     if arm64 is Arm64.BLOCKED:
-        fail(f"the {OPTIONAL_PLATFORM} job ended {arm64_result} after it started or without proof that it did not: "
-             f"{optional} cannot be left out")
+        fail(f"the {OPTIONAL_PLATFORM} job ended {arm64_result!r}: it failed, it started and did not finish, or the "
+             f"result is not one this script knows, so {optional} cannot be left out")
     found: dict[str, list[Path]] = {}
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         found.setdefault(path.name, []).append(path)
@@ -568,8 +570,9 @@ def main() -> None:
     p = sub.add_parser("collect")
     p.add_argument("--in", dest="source", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
-    p.add_argument("--macos-arm64", dest="arm64_result", choices=JOB_RESULTS, default="success",
-                   help="the result of the macOS arm64 job (release.yml needs.macos-arm64.result)")
+    p.add_argument("--macos-arm64", dest="arm64_result", default="success",
+                   help="the result of the macOS arm64 job (release.yml needs.macos-arm64.result); one that is not "
+                        "success or skipped needs the marker folder, and an unknown value refuses")
     p.add_argument("--macos-arm64-marker", dest="arm64_marker", type=Path,
                    help="the folder of the job's marker artifact; empty or missing: the job never started")
     p.add_argument("--notes", type=Path, help="write the release note about a missing archive here (empty if none)")

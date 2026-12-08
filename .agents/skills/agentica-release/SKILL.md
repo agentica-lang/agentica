@@ -91,8 +91,9 @@ git push origin <version>
   release with empty notes.
 - Watch it with `gh run list --workflow release.yml -L 3`, then
   `gh run watch <id>` in one background loop.
-- If GitHub gives the `macos-arm64` job no runner (it ends `cancelled`, and
-  its first step, the `started-macos-arm64` marker upload, never ran),
+- If GitHub gives the `macos-arm64` job no runner (its page says cancelled,
+  `needs.macos-arm64.result` is `abandoned`, and its first step, the
+  `started-macos-arm64` marker upload, never ran),
   `publish` still runs: the release has four archives, a four-line
   `SHA256SUMS` and a note that the macOS arm64 archive is missing. A job that
   failed, or was cancelled after it started (a timeout), blocks it as any
@@ -184,10 +185,10 @@ check of section 6 for it.
 
 If the first attempt of the job started (the marker is uploaded) and a re-run
 of it is not taken by a runner, the old marker stays in the run: `collect` sees
-`cancelled` with a marker and blocks the release. That is safe, but not what
-happened. Publish by hand as for 0.42.0-beta.2: download the four archives,
-write their `SHA256SUMS` with `sha256sum`, `gh release create` with the
-missing-archive line in the notes, and ask the owner if unsure.
+`abandoned` or `cancelled` with a marker and blocks the release. That is safe,
+but not what happened. Publish by hand as for 0.42.0-beta.2: download the four
+archives, write their `SHA256SUMS` with `sha256sum`, `gh release create` with
+the missing-archive line in the notes, and ask the owner if unsure.
 
 `gh run download -p 'agentica-*'` also gets the four archives of the first
 attempt, and works only while the run's artifacts are retained.
