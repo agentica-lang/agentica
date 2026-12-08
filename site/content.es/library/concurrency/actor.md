@@ -1,15 +1,15 @@
 ---
 title: Actor (std)
 weight: 5
-description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send, await y poll, stop y un tiempo de espera de recepción.
-source_hash: "5af5e35f5d48"
+description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send, await, poll y give_up, stop y un tiempo de espera de recepción.
+source_hash: "b47137a7346e"
 ---
 
 `std/actor` está escrito en Agentica, sobre [Task](/library/concurrency/task/) y [Channel](/library/concurrency/channel/): `import Actor from "std/actor"`. Un actor es una tarea que posee su estado y atiende los mensajes de un buzón, uno a la vez, así que su estado no necesita bloqueo ni tabla `ATS`.
 
 - Un `Actor.Behaviour[S, M]` es una estructura de funciones, el contrato de un actor, ya que Agentica no tiene traits: `init` crea el primer estado y `handle` recibe el estado y un mensaje y da el siguiente paso. `S` es el estado y `M` el tipo de mensaje, un enum propio.
 - `Actor.start` lo ejecuta en una tarea propia y da un `Actor.Ref[S, M]`. Su `address` es el `Address[M]` del buzón: un dato que puede guardar una tabla, un mensaje o una estructura. `cast`, `call` y `send` reciben esa dirección; `stop` recibe el `Ref`.
-- Un módulo suele ocultar el enum de mensajes tras sus propias funciones (`Counter.add`, `Counter.get`), y guarda las direcciones de sus actores por nombre en una tabla constante, una por tipo de mensaje. La biblioteca no incluye un registro de nombres.
+- Un actor es un módulo con su nombre: `start` da su `Ref` como un alias exportado, y sus funciones reciben el `Ref` y envuelven `Actor.cast`, `Actor.call` y `Actor.stop`, así que el enum de mensajes queda privado y los llamadores nunca construyen un mensaje, como muestra la [guía de estilo](/style/#actors). Un único actor global puede, en cambio, guardar su dirección por nombre en una tabla constante ([Nombres y direcciones](#names-and-addresses)). La biblioteca no incluye un registro de nombres.
 - No hay métodos: llama a `Actor.cast(address, message)`.
 
 ## Actor.start {#actorstart}
@@ -51,6 +51,8 @@ Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 Errores: `actor: timeout` (clase `channel.timeout`) cuando el buzón sigue lleno o la respuesta no llega a tiempo, y `address: gone` (clase `channel.gone`) cuando el actor ha terminado. Una llamada cuyo actor falla o termina antes de responder espera hasta su tiempo de espera. Una llamada a la dirección del propio actor desde su handler, o dos actores que se llaman entre sí, también esperan hasta su tiempo de espera, ya que un actor atiende un mensaje de uno en uno; envía el trabajo a otra tarea.
 
 El tipo de la respuesta viene del tipo esperado (el tipo de retorno de la función que devuelve la llamada, o una anotación), o si no, del bloque: en `Msg.Get(reply)`, el payload de la variante hace que `reply` sea un `Actor.Reply[Int]`, así que `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` también funciona.
+
+El ejemplo de abajo llama a `cast` y `call` desde `main` para mostrar la API; un actor real los envuelve en un módulo, como muestra la [guía de estilo](/style/#actors).
 
 ```agentica
 import Actor from "std/actor"
@@ -192,6 +194,45 @@ error("actor: given up", kind: "actor.given_up")
 ok()
 ```
 
+## Actor.give_up {#actorgive_up}
+
+```signature
+Actor.give_up(request: Actor.Request[R]) -> Result[R]
+```
+
+Deja de esperar una solicitud y da lo que su actor respondió hasta ahora, para quien espera con su propio bucle, por ejemplo uno que también vigila una señal de vida, en lugar de con `await`. Primero cierra el canal de respuesta, así que el `reply` del actor da `false` a partir de entonces, y luego toma la respuesta que ya está ahí: una respuesta que llegó justo antes se devuelve, nunca se pierde. Si no hay ninguna da `actor: timeout` (clase `channel.timeout`), y se renuncia a la solicitud: un `give_up`, `await` o `poll` posterior de ella da `actor: given up` (clase `actor.given_up`), así que quien llama distingue una solicitud a la que renunció de un timeout. Una solicitud cuya respuesta ya se tomó da `actor: timeout`. `await` se rinde del mismo modo cuando se acaba su tiempo: su propio error es el timeout, y la siguiente espera da `actor: given up`. Cerrar el canal de respuesta a mano sin esa última toma pierde una respuesta que llegó en el plazo.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Get(Actor.Reply[Int])
+end
+
+def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Get(reply) ->
+      Actor.reply(reply, count)
+      Actor.continue(count)
+  end
+end
+
+def main() -> Void
+  actor = Actor.start(Actor.Behaviour(init: -> { 7 }, handle: &handle))
+  request = Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.sleep(50)
+  puts(Actor.give_up(request.unwrap!))
+  puts(Actor.give_up(request.unwrap!))
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+ok(7)
+error("actor: timeout", kind: "channel.timeout")
+ok()
+```
+
 ## Actor.stop {#actorstop}
 
 ```signature
@@ -204,7 +245,7 @@ Solo quien tiene el `Ref` puede detener el actor. Para detenerlo a través de un
 
 ## Nombres y direcciones {#names-and-addresses}
 
-Un módulo guarda las direcciones de sus actores en una tabla `ATS` constante y envuelve los mensajes en sus propias funciones, así que el llamador nunca ve el enum. Quien busca el nombre en cada llamada llega al actor que tiene ese nombre en ese momento.
+La forma estándar entrega al llamador un `Ref` (mira la [guía de estilo](/style/#actors)). Para llegar a un actor por nombre, por ejemplo uno global, un módulo guarda las direcciones de sus actores en una tabla `ATS` constante y envuelve los mensajes en sus propias funciones, así que el llamador nunca ve el enum. Quien busca el nombre en cada llamada llega al actor que tiene ese nombre en ese momento.
 
 ```agentica
 import Actor from "std/actor"
@@ -275,10 +316,10 @@ false
 ## Actor.Timeout {#actortimeout}
 
 ```signature
-Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]])
+Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]], kind: Actor.TimeoutKind = Actor.TimeoutKind.Idle)
 ```
 
-Un tiempo de espera de recepción despierta al actor cuando no llegó ningún mensaje a tiempo, sin ninguna tarea temporizadora. Después de `init` y después de cada mensaje (o tiempo de espera), el actor llama a `after_ms` con su estado: `some(ms)` espera como máximo ese tiempo al siguiente mensaje, y `none` espera sin límite. Si no llega ningún mensaje en ese tiempo, `handle` se ejecuta con el estado, en lugar de un mensaje, y da el siguiente paso igual que un handler de mensajes. Un mensaje vuelve a empezar la espera, como lo hace `receive ... after` en Erlang. Para un plazo que los mensajes no deben alargar, guarda el plazo en el estado y da lo que le queda: `some(deadline - Time.monotonic_ms)`, y hazlo también en el handler de mensajes cuando ya ha pasado. Una espera de 0 o menos toma solo un mensaje que ya está en el buzón, como `after 0` de Erlang: si no hay ninguno, `handle` se ejecuta de inmediato. Así, un plazo que pasó mientras se atendía un mensaje ejecuta el tiempo de espera a continuación. Un `after_ms` que siempre da 0 o menos mantiene ocupado al actor, igual que un bucle que nunca espera. Una detención o un fallo con una espera pendiente no deja nada, y un actor que un [supervisor](/library/concurrency/supervisor/) vuelve a iniciar espera desde su nuevo `init`.
+Un tiempo de espera de recepción despierta al actor cuando no llegó ningún mensaje a tiempo, sin ninguna tarea temporizadora. Después de `init` y después de cada mensaje (o tiempo de espera), el actor llama a `after_ms` con su estado: `some(ms)` espera como máximo ese tiempo al siguiente mensaje, y `none` espera sin límite. Si no llega ningún mensaje en ese tiempo, `handle` se ejecuta con el estado, en lugar de un mensaje, y da el siguiente paso igual que un handler de mensajes. Un mensaje vuelve a empezar la espera, como lo hace `receive ... after` en Erlang. Para un plazo que los mensajes no deben alargar, da al tiempo de espera `kind: Actor.TimeoutKind.Deadline` (abajo), o guarda el plazo en el estado y da lo que le queda: `some(deadline - Time.monotonic_ms)`. Una espera de 0 o menos toma solo un mensaje que ya está en el buzón, como `after 0` de Erlang: si no hay ninguno, `handle` se ejecuta de inmediato. Así, un plazo que pasó mientras se atendía un mensaje ejecuta el tiempo de espera a continuación. Un `after_ms` que siempre da 0 o menos mantiene ocupado al actor, igual que un bucle que nunca espera. Una detención o un fallo con una espera pendiente no deja nada, y un actor que un [supervisor](/library/concurrency/supervisor/) vuelve a iniciar espera desde su nuevo `init`.
 
 ```agentica
 import Actor from "std/actor"
@@ -315,6 +356,51 @@ end
 
 ```output
 ok(3)
+ok()
+```
+
+El tipo es `Actor.TimeoutKind.Idle` (el predeterminado) o `Actor.TimeoutKind.Deadline`. `Idle` mide `after_ms` desde el último mensaje, así que un actor cuyo buzón nunca está vacío nunca ve su tiempo de espera: un latido, un lease o un reintento no se ejecutan mientras sigan llegando mensajes, aunque esos mensajes no hagan trabajo. Con `Deadline`, `after_ms` es un período: el plazo se fija a `after_ms` desde `init`, y de nuevo desde el final de cada ejecución de `handle`, y los mensajes no lo mueven. Cuando vence, `handle` se ejecuta antes del siguiente mensaje, aunque haya mensajes esperando, y se ejecuta una sola vez: el siguiente plazo sale de `after_ms` después de eso. Un período de 0 o menos cuenta como 1 ms (en `Idle`, 0 toma solo un mensaje que ya espera), así que los mensajes siguen teniendo su turno, y el mayor período es de unos 31 años. También se pregunta a `after_ms` después de cada mensaje: `none` borra el plazo pendiente, un período que termina antes del plazo pendiente lo adelanta (un latido negociado después del inicio surte efecto de inmediato), y uno más largo se aplica solo después de que el plazo pendiente haya pasado. Para alejar un plazo, como un lease que renueva un mensaje, haz que `after_ms` dé `none` y luego `some(ms)` (dos mensajes, o un mensaje y el tiempo de espera): el `none` borra el plazo pendiente y el siguiente `some` fija uno nuevo; o deja que el handler compruebe su estado e ignore un tic temprano. Un handler de mensajes que se ejecuta pasado el plazo retrasa el tiempo de espera, que se ejecuta justo después. `Actor.stop` cierra el buzón y el actor atiende los mensajes que quedan en él: un plazo vencido se ejecuta una vez antes de ellos, y ninguno se ejecuta cuando el buzón ya está vacío.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Busy(Int)
+  Get(Actor.Reply[Int])
+end
+
+def handle(beats: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Busy(ms) ->
+      Task.sleep(ms)
+      Actor.continue(beats)
+    Msg.Get(reply) ->
+      Actor.reply(reply, beats)
+      Actor.continue(beats)
+  end
+end
+
+def every_20_ms(_beats: Int) -> Optional[Int] = some(20)
+
+def beat(beats: Int) -> Actor.Step[Int] = Actor.continue(beats + 1)
+
+def beats(address: Address[Msg]) -> Result[Int] = Actor.call(address, 5000) do |reply| Msg.Get(reply) end
+
+def main() -> Void
+  timeout = Actor.Timeout(after_ms: &every_20_ms, handle: &beat, kind: Actor.TimeoutKind.Deadline)
+  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle, timeout: some(timeout)))
+  # 300 messages of 1 ms each keep the inbox busy for 300 ms or more.
+  for _ in 1..300
+    _ = Actor.cast(actor.address, Msg.Busy(1))
+  end
+
+  puts(beats(actor.address).unwrap! >= 3)
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+true
 ok()
 ```
 

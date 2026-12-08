@@ -2,7 +2,7 @@
 title: Cadenas e interpolación
 weight: 3
 description: Literales de cadena, escapes, interpolación y métodos.
-source_hash: "d454a9bda6a7"
+source_hash: "c9d29cff06a7"
 ---
 
 ## Literales de cadena {#string-literals}
@@ -174,7 +174,7 @@ true
 
 ## Caracteres {#characters}
 
-No se puede indexar una cadena con `[i]`. Usa `at` para un carácter, y `code` y `String.from_code` para pasar de caracteres a números y al revés.
+No se puede indexar una cadena con `[i]`. Usa `at` para un carácter, `chars` para todos ellos (o `each_char` para recorrerlos), y `code` y `String.from_code` para pasar de caracteres a números y al revés.
 
 ```agentica
 def main() -> Void
@@ -182,7 +182,7 @@ def main() -> Void
   puts(word.at(3))
   puts("A".code)
   puts(String.from_code(66))
-  puts(word.split(""))
+  puts(word.chars)
 end
 ```
 

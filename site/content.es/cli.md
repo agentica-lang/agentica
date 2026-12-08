@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "fbe070a9557f"
+source_hash: "d090eb0a0810"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -122,6 +122,12 @@ agentica doc std/queue    # a file path works too; --json prints one JSON object
 ```
 
 Imprime las declaraciones exportadas en el orden del código fuente, cada una con su firma y su documentación `##`, y los campos de una estructura o las variantes de un enum. Solo lee el archivo, así que las importaciones del módulo no tienen que existir. Las declaraciones privadas (después de `private`) no se incluyen.
+
+```sh
+agentica doc . -o doc     # a Markdown page for each module of the folder, and doc/index.md
+```
+
+Con una carpeta, `doc` escribe una página Markdown por cada módulo que contiene en la carpeta que sigue a `-o` (`doc/` sin ella), en la ruta del módulo con `.md` en lugar de `.agc`, y un `index.md`: el `README.md` de la carpeta cuando lo hay, y luego cada módulo con el primer párrafo de su documentación. Una página tiene la documentación del módulo y luego cada exportación bajo un encabezado con su nombre, su firma, su documentación, sus campos o variantes, una línea "See:" y un enlace a la línea de su código fuente. La línea "See:" enlaza los nombres que escribe la firma: una exportación del módulo, de un módulo de la carpeta que este importa, o de un módulo de `std/`, a su página de este sitio. Se omiten los archivos de prueba (`*_test.agc`), las carpetas `test/`, `tests/`, `specs/` y `fixtures/`, la carpeta de salida, y lo que `check` omite en una carpeta (las carpetas ocultas, `_build/`, el `deps/` de un proyecto). Las páginas son Markdown simple, legible en GitHub, o el contenido de un generador de sitios estáticos. Una ejecución sobrescribe las páginas del mismo nombre, un `index.md` incluido, y no toca los demás archivos de la carpeta de salida, así que la página de un módulo quitado permanece hasta que la quites; el README se copia tal cual, así que sus enlaces relativos parten de la carpeta de salida. Un módulo que no pasa el análisis léxico o sintáctico es la respuesta (código de salida 1), y no se escribe nada. Se rechaza una carpeta de salida que contiene módulos de la carpeta, un módulo `index.agc` en su nivel superior, y una carpeta que solo tiene pruebas (`QUERY-USAGE`, código de salida 2). Con `--json` delante, `doc` imprime `{"out": OUT, "pages": N}`.
 
 Para aprender un módulo, `agentica help std/queue` lista sus exportaciones con la primera frase de cada documentación (como máximo unos 100 caracteres), y `agentica help std/queue.pop` imprime la firma y toda la documentación de una exportación (también los campos de una estructura o las variantes de un enum). `--json` imprime un objeto JSON, con el primer párrafo entero como `summary`. Un módulo o un nombre que no existe es `QUERY-NOT-FOUND` (código de salida 2); para un nombre ofrece la exportación más parecida.
 

@@ -2,7 +2,7 @@
 title: Supervisor (std)
 weight: 6
 description: El módulo std/supervisor, una tarea que inicia actores y reinicia solo el que falla (one for one), dentro de un límite de reinicios.
-source_hash: "9b8aa0dfe9f1"
+source_hash: "2b702dd7c6ea"
 ---
 
 `std/supervisor` está escrito en Agentica, sobre [Actor](/library/concurrency/actor/): `import Supervisor from "std/supervisor"`. Un supervisor es una tarea que inicia actores, sus hijos, y vuelve a iniciar un hijo que falla; los otros hijos siguen ejecutándose (one for one).

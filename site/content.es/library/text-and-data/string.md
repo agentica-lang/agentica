@@ -2,7 +2,7 @@
 title: String
 weight: 1
 description: Funciones para texto. Cada una es también un método de los valores String.
-source_hash: "e5e55cae4ba3"
+source_hash: "082a48bb2991"
 ---
 
 Las cadenas son texto Unicode. Las longitudes y los índices cuentan caracteres, no bytes; `bytesize` cuenta los bytes UTF-8.
@@ -99,6 +99,37 @@ end
 [""]
 a,,b,
 ["a", "b", "c"]
+```
+
+## each_char y chars {#each_char-and-chars}
+
+```signature
+String.each_char(string: String, block: Fn[String, Void]) -> Void
+String.chars(string: String) -> List[String]
+```
+
+`each_char` llama al bloque con cada carácter en orden, sin crear una lista; `chars` da los caracteres como una lista. Un carácter es la unidad de `length` y `at`. Una cadena no es una lista, como en Ruby: `for c in s` es `CHECK-NOT-A-LIST`, y `for c in s.chars` ocupa su lugar.
+
+```agentica
+def main() -> Void
+  "héllo".each_char do |c| puts(c) end
+  for c in "a😀".chars
+    puts(c.bytesize)
+  end
+
+  puts("".chars.size)
+end
+```
+
+```output
+h
+é
+l
+l
+o
+1
+4
+0
 ```
 
 ## join {#join}

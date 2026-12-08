@@ -2,7 +2,7 @@
 title: Regex (std)
 weight: 13
 description: El módulo std/regex, que busca, extrae, reemplaza y divide texto con expresiones regulares en tiempo lineal.
-source_hash: "5016d1429186"
+source_hash: "850ba2cc3e90"
 ---
 
 `std/regex` está escrito en Agentica: `import Regex from "std/regex"`. Toma la sintaxis de RE2 y de Go, da la coincidencia más a la izquierda y cuenta las posiciones en caracteres, como lo hacen `index_of` y `slice`. Su motor de coincidencias no usa retroceso, así que una búsqueda tarda un tiempo proporcional a la longitud del texto por el tamaño del patrón, sea cual sea la entrada. Nada en él detiene el programa: un patrón o una plantilla malos dan un error.
@@ -90,7 +90,7 @@ Los grupos se numeran desde 1 según su paréntesis de apertura. `Regex.named(m,
 - `match` da la coincidencia más a la izquierda, o `error("no match")`. Entre las alternativas gana la primera que coincide: `a|ab` sobre `ab` da `a`.
 - `find_all` da cada coincidencia de izquierda a derecha, sin solapamientos. Tras una coincidencia vacía, la búsqueda avanza un carácter, y una coincidencia vacía justo donde terminó la anterior se descarta, como en Go: reemplazar `x*` por `-` en `abxd` da `-a-b-d-` (Python da `-a-b--d-`).
 - `replace` reemplaza cada coincidencia que encuentra `find_all`.
-- `split` corta el texto en cada coincidencia que ocupe al menos un carácter, y conserva las partes vacías: `,a,,b,` dividido en `,` es `["", "a", "", "b", ""]`. Una coincidencia vacía no separa nada; para obtener los caracteres usa `s.split("")`.
+- `split` corta el texto en cada coincidencia que ocupe al menos un carácter, y conserva las partes vacías: `,a,,b,` dividido en `,` es `["", "a", "", "b", ""]`. Una coincidencia vacía no separa nada; para obtener los caracteres usa `s.chars`.
 
 ## Plantillas {#templates}
 
