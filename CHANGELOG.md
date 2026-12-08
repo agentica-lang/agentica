@@ -8,6 +8,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-08
+
+### Changed
+
+- The Spanish pages of the documentation site are up to date with the English ones (#2168), and duplicated or stale notes are pruned from the docs (#2169).
+- A release can be published without its macOS arm64 archive when GitHub gives that build no runner: the release notes say so, `SHA256SUMS` lists the four archives, and the archive and its line are added later (#2167).
+
 ## [0.42.0-beta.2] - 2026-12-08
 
 ### Added
@@ -1964,7 +1971,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0...HEAD
+[0.42.0]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...0.42.0
 [0.42.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...0.42.0-beta.2
 [0.42.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.41.0...0.42.0-beta.1
 [0.41.0]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...0.41.0
