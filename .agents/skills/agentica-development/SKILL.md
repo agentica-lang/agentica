@@ -16,7 +16,8 @@ This file says how to work and which reference to read; the tree is in
 
 - Read the GitHub issue of the work first
   (`gh issue view N -R agentica-lang/agentica`) and build only what it asks;
-  the design of a planned feature is in its issue.
+  the design of a planned feature is in its issue. What was decided against:
+  `docs/decisions/`.
 - One way per thing, and it is the Ruby form (name, method form, syntax). A
   builtin row has the Ruby name (`String.strip`, `Int.to_s`, `List.join`); a
   few keep an older Agentica name with the Ruby name as its alias

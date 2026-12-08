@@ -44,7 +44,7 @@ a pointer. Do not create files under `docs/` unless the user asks for one
 - `site/content/library/`: the only home of the builtin and `std/` reference.
 - `docs/vm/`: the VM design. `docs/bdd.md`: the contract for BDD.
 - GitHub issues: pending work and the designs of planned features.
-  `docs/decisions/`: what was decided against (AGENTS.md).
+  `docs/decisions/`: ideas with no issue, decided against (AGENTS.md).
 - `CHANGELOG.md` and the merged PR: shipped work.
 
 ## 3. Provable claims
