@@ -128,6 +128,7 @@ VM_BUILTINS = Set.new([
   "OpenSSL.PKey.private?", "OpenSSL.PKey.sign", "OpenSSL.PKey.verify", "OpenSSL.PKey.sign_pss",
   "OpenSSL.PKey.verify_pss", "OpenSSL.PKey.derive", "OpenSSL.PKey.from_jwk", "OpenSSL.PKey.public_to_jwk",
   "OpenSSL.PKey.private_to_jwk", "OpenSSL.PKey.sign_jws", "OpenSSL.PKey.verify_jws", "Task.demonitor", "Task.alive?",
+  "File.sync",
 ])
 
 ## The instruction of an operator on two Ints, by the token kind of the operator. `>` and `>=` use the instruction of

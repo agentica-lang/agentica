@@ -15,6 +15,7 @@ File.seek(handle: File.Handle, offset: Int, timeout_ms: Int = 30000) -> Result[V
 File.write(handle: File.Handle, text: String, timeout_ms: Int = 30000) -> Result[Void]
 File.write_bytes(handle: File.Handle, bytes: Bytes, timeout_ms: Int = 30000) -> Result[Void]
 File.flush(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
+File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]   # flush, then fdatasync
 File.close(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 File.each_line(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000) do |line| ... end -> Result[Void]
 File.foreach(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000) -> Lazy[String]   # lazy.md
@@ -198,6 +199,8 @@ error(...)` work inside it.
 - `close` flushes and is idempotent. `flush` and `close` return Results.
 - Output is buffered (4096 bytes per handle) until it overflows, `File.flush`,
   `File.close` or the end of the run, so a write error may show up late.
+- `flush` and `close` hand the data to the OS only; `File.sync` also waits until
+  it is on the disk (a write handle; a pipe or FIFO is an error).
 
 ## Timeouts
 
