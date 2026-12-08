@@ -37,23 +37,26 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   outputs = { self, nixpkgs }:
     let
-      version = "0.41.0";
       releases = {
         x86_64-linux = {
+          version = "0.42.0";
           platform = "linux-x86_64";
-          hash = "sha256-//ETFqUdBMieCESU+a4wcmo4jAxlqn+LSyPBHzaHCnw=";
+          hash = "sha256-psAVuwBOuuwSBQLhTwVcU6bP0TZHpzlElvPtvjvZMsQ=";
         };
         aarch64-linux = {
+          version = "0.42.0";
           platform = "linux-arm64";
-          hash = "sha256-xbnIZ70avwD9bJLmMZANrUhte5RYX80tkq9RiCar2ac=";
+          hash = "sha256-ivypyzILk0zkT3t0ccvyX7uUsxfRQJzBuxefEzavdcc=";
         };
         aarch64-darwin = {
+          version = "0.41.0";
           platform = "macos-arm64";
           hash = "sha256-GH0imRDKkcBfUYgb407yXeFZ9+6OslGKMqVF3vvEIpM=";
         };
         x86_64-darwin = {
+          version = "0.42.0";
           platform = "macos-x86_64";
-          hash = "sha256-mGPXAZ68T4OGKscarhkMSjSviVCy3k/NMIr6+w91sMA=";
+          hash = "sha256-wii6f7vH5sSwVAZ7rfQAnjIfuBX2nX3lMsW2iS+39Q0=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
@@ -67,9 +70,9 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
         rec {
           agentica = pkgs.stdenvNoCC.mkDerivation {
             pname = "agentica";
-            inherit version;
+            inherit (release) version;
             src = pkgs.fetchurl {
-              url = "https://github.com/agentica-lang/agentica/releases/download/${version}/agentica-${version}-${release.platform}.tar.gz";
+              url = "https://github.com/agentica-lang/agentica/releases/download/${release.version}/agentica-${release.version}-${release.platform}.tar.gz";
               inherit (release) hash;
             };
             nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
@@ -102,7 +105,7 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
 
 `nix develop` opens a shell with `agentica` on the `PATH`, and `nix build` writes `./result/bin/agentica`. The flake covers Linux x86-64 and ARM64, and macOS Intel and Apple silicon; Windows is not covered.
 
-To move to a newer release, change `version` and each `hash`. `nix store prefetch-file --json <archive URL>` prints the `hash` in the form the flake needs (`nix-prefetch-url` prints a base32 hash instead).
+To move to a newer release, change each `version` and `hash`. macOS on Apple silicon stays on 0.41.0: the 0.42.0 release has no archive for it. `nix store prefetch-file --json <archive URL>` prints the `hash` in the form the flake needs (`nix-prefetch-url` prints a base32 hash instead).
 
 ### Install it with your coding agent
 
