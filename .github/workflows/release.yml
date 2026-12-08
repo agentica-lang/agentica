@@ -156,6 +156,7 @@ jobs:
           name: started-macos-arm64
           path: started.txt
           if-no-files-found: error
+          overwrite: true  # a re-run of the failed job uploads the same name in the same run
       - uses: actions/checkout@v7
         with:
           submodules: true

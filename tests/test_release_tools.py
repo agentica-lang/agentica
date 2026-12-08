@@ -163,9 +163,13 @@ def test_collect_leaves_out_macos_arm64_only_when_no_runner_took_its_job(archive
     assert listed() == sorted(p.name for platform, p in packed.items() if platform != "macos-arm64")
     assert notes.read_text(encoding="utf-8") == release.MISSING_NOTE + "\n"
 
+    # A marker folder that exists but is empty (the download made it, found nothing) is also "never started".
+    marker.mkdir()
+    release.collect(gathered, out, "cancelled", marker, notes)
+    assert len(listed()) == 4
+
     # Every other end of the job refuses without the archive: a build that failed, or one that started and was
     # cancelled (a timeout, a lost runner), or one whose start nobody can show.
-    marker.mkdir()
     (marker / "started.txt").write_text("started\n")
     for result, folder in (("success", marker), ("failure", marker), ("skipped", marker), ("cancelled", marker),
                            ("cancelled", None), ("failure", tmp_path / "none")):
@@ -177,11 +181,12 @@ def test_collect_leaves_out_macos_arm64_only_when_no_runner_took_its_job(archive
         with pytest.raises(SystemExit):
             release.collect(gathered, out, result, marker, notes)
 
-    # Every other platform stays required.
+    # Every other platform stays required, even when the arm64 job never started.
     arm64.unlink()
+    (marker / "started.txt").unlink()
     (gathered / "agentica-linux-arm64" / packed["linux-arm64"].name).unlink()
     with pytest.raises(SystemExit):
-        release.collect(gathered, out, "cancelled", tmp_path / "none", notes)
+        release.collect(gathered, out, "cancelled", marker, notes)
 
 
 def test_zip_members_keep_the_executable_bit(archives):

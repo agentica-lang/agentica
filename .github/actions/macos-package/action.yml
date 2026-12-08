@@ -1,7 +1,7 @@
 name: Build and package the macOS binary
 description: >-
-  The steps of a macOS release job after the checkout, shared by macos-x86_64 and macos-arm64 of release.yml: build,
-  set the build environment, build, check, smoke-test, package, test the extracted package and upload the archive.
+  The steps of a macOS release job after the checkout, shared by macos-x86_64 and macos-arm64 of release.yml: set the
+  build environment, build, check, smoke-test, package, test the extracted package and upload the archive.
 inputs:
   platform:
     description: The platform of the archive (macos-x86_64 or macos-arm64)

@@ -182,6 +182,13 @@ gh release upload <version> release/agentica-<version>-macos-arm64.tar.gz releas
 Then take the missing-archive line out of the notes and do the Nix `hash`
 check of section 6 for it.
 
+If the first attempt of the job started (the marker is uploaded) and a re-run
+of it is not taken by a runner, the old marker stays in the run: `collect` sees
+`cancelled` with a marker and blocks the release. That is safe, but not what
+happened. Publish by hand as for 0.42.0-beta.2: download the four archives,
+write their `SHA256SUMS` with `sha256sum`, `gh release create` with the
+missing-archive line in the notes, and ask the owner if unsure.
+
 `gh run download -p 'agentica-*'` also gets the four archives of the first
 attempt, and works only while the run's artifacts are retained.
 
