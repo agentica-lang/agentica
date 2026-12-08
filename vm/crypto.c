@@ -3,7 +3,8 @@
  * HMACs (RFC 2104), HMAC.secure_compare, OpenSSL.Random, Triple DES CBC and
  * AES-256-GCM (Cipher), CMAC, PBKDF2 and scrypt (KDF, compute jobs), RSA-OAEP
  * (RSA), OpenSSL.PKey (key handles, Ed25519, ECDSA P-256, RSA signatures, RSA
- * key generation as a compute job, X25519 and ECDH key agreement) from digest.h, Base64 and hex in plain C.
+ * key generation as a compute job, X25519 and ECDH key agreement, JWK import and export, ECDSA in the raw r||s form
+ * of JWS) from digest.h, Base64 and hex in plain C.
  * Service layer. Design: docs/vm/02-reference-behavior.md §2.3;
  * Base64/hex follow RFC 4648 and Ruby, OpenSSL.Random.uuid RFC 9562.
  */
@@ -51,6 +52,17 @@ typedef struct {
   void *key;
   bool ran;
 } rsa_keygen_job;
+
+/* The JWK of a key kind: its kty and crv (RFC 7518 §6.1, RFC 8037 §2), the alg values a handle of the kind can do
+   (RFC 7518 §3.1 and §4.1, RFC 8037 §3.1, RFC 9864 for "Ed25519"), and the numbers of its public and private forms. An
+   RSA key takes RSA-OAEP and RSA-OAEP-256, for its public PEM to reach OpenSSL.RSA.public_encrypt_oaep, and not the
+   deprecated RSA1_5. The alg gates the import only: the handle keeps no alg, use or key_ops. */
+typedef struct {
+  agc_pkey_kind kind;
+  const char *kty, *crv;
+  const char *algs[9];
+  uint32_t public_numbers, private_numbers;
+} jwk_form;
 
 /* The message of a failed hash, by agc_digest_kind. */
 static const char *const digest_missing[] = {
@@ -857,6 +869,29 @@ static __attribute__((noinline)) agc_derive_status pkey_derive_compute(const agc
   return agc_pkey_derive(k->key, peer->key, (agc_pkey_kind)k->kind, secret);
 }
 
+static __attribute__((noinline)) agc_pkey_pem_status pkey_from_jwk_compute(agc_pkey_kind kind, bool is_private,
+                                                                         const agc_jwk_numbers *numbers, void **key,
+                                                                         size_t *size) {
+  return agc_pkey_from_jwk(kind, is_private, numbers, key, size);
+}
+
+static __attribute__((noinline)) bool pkey_jwk_number_compute(const agc_pkey *k, agc_jwk_member m,
+                                                              unsigned char out[AGC_JWK_NUMBER_MAX_BYTES],
+                                                              size_t *len) {
+  return agc_pkey_jwk_number(k->key, (agc_pkey_kind)k->kind, m, out, len);
+}
+
+static __attribute__((noinline)) bool ecdsa_der_to_raw_compute(const unsigned char *der, size_t der_n,
+                                                               unsigned char raw[AGC_ECDSA_P256_RAW_BYTES]) {
+  return agc_ecdsa_der_to_raw(der, der_n, raw);
+}
+
+static __attribute__((noinline)) bool ecdsa_raw_to_der_compute(const unsigned char raw[AGC_ECDSA_P256_RAW_BYTES],
+                                                               unsigned char der[AGC_ECDSA_P256_SIG_MAX_BYTES],
+                                                               size_t *der_n) {
+  return agc_ecdsa_raw_to_der(raw, der, der_n);
+}
+
 /* True when alg is name, ASCII letters in any case. */
 static bool alg_is(const agc_string *alg, const char *name) {
   size_t n = strlen(name);
@@ -1181,6 +1216,216 @@ static agc_value builtin_pkey_derive(agc_vm *vm, agc_value *args, uint32_t span)
   return agc_result_value(true, shared);
 }
 
+/* The JWK member names of the agc_jwk_member numbers. */
+static const char *const jwk_names[AGC_JWK_MEMBERS] = {
+  [AGC_JWK_N] = "n", [AGC_JWK_E] = "e", [AGC_JWK_X] = "x",   [AGC_JWK_Y] = "y",   [AGC_JWK_D] = "d",
+  [AGC_JWK_P] = "p", [AGC_JWK_Q] = "q", [AGC_JWK_DP] = "dp", [AGC_JWK_DQ] = "dq", [AGC_JWK_QI] = "qi"};
+
+#define JWK_HAS(m) (1u << (m))
+#define JWK_RSA_PRIVATE                                                                                              \
+  (JWK_HAS(AGC_JWK_N) | JWK_HAS(AGC_JWK_E) | JWK_HAS(AGC_JWK_D) | JWK_HAS(AGC_JWK_P) | JWK_HAS(AGC_JWK_Q) |         \
+   JWK_HAS(AGC_JWK_DP) | JWK_HAS(AGC_JWK_DQ) | JWK_HAS(AGC_JWK_QI))
+
+/* The JWK forms by key kind (jwk_form). */
+static const jwk_form jwk_forms[] = {
+  {AGC_PKEY_ED25519, "OKP", "Ed25519", {"EdDSA", "Ed25519"}, JWK_HAS(AGC_JWK_X), JWK_HAS(AGC_JWK_X) | JWK_HAS(AGC_JWK_D)},
+  {AGC_PKEY_X25519,
+   "OKP",
+   "X25519",
+   {"ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A192KW", "ECDH-ES+A256KW"},
+   JWK_HAS(AGC_JWK_X),
+   JWK_HAS(AGC_JWK_X) | JWK_HAS(AGC_JWK_D)},
+  {AGC_PKEY_EC,
+   "EC",
+   "P-256",
+   {"ES256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A192KW", "ECDH-ES+A256KW"},
+   JWK_HAS(AGC_JWK_X) | JWK_HAS(AGC_JWK_Y),
+   JWK_HAS(AGC_JWK_X) | JWK_HAS(AGC_JWK_Y) | JWK_HAS(AGC_JWK_D)},
+  {AGC_PKEY_RSA,
+   "RSA",
+   NULL,
+   {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RSA-OAEP", "RSA-OAEP-256"},
+   JWK_HAS(AGC_JWK_N) | JWK_HAS(AGC_JWK_E),
+   JWK_RSA_PRIVATE},
+};
+
+static bool text_is(const agc_string *s, const char *text) {
+  return s && s->bytes == strlen(text) && memcmp(s->data, text, s->bytes) == 0;
+}
+
+/* The member name of the JSON object j, or NULL. */
+static const agc_json_member *jwk_member(const agc_json *j, const char *name) {
+  size_t n = strlen(name);
+  return agc_json_find(j, agc_make_string(name, n, n));
+}
+
+/* The string of the member name of j, or NULL when j has no such member or it is not a string. */
+static const agc_string *jwk_text(agc_vm *vm, const agc_json *j, const char *name) {
+  const agc_json_member *m = jwk_member(j, name);
+  const agc_json *v = m ? agc_as_json(vm, m->value) : NULL;
+  return v && v->kind == AGC_JSON_STRING ? agc_as_string(vm, v->scalar) : NULL;
+}
+
+/* The form of kty and crv (RSA has no crv), compared case by case as RFC 7517 §4.1 asks, or NULL. */
+static const jwk_form *jwk_form_of(const agc_string *kty, const agc_string *crv) {
+  for (size_t i = 0; i < sizeof jwk_forms / sizeof jwk_forms[0]; i++) {
+    const jwk_form *f = &jwk_forms[i];
+    if (text_is(kty, f->kty) && (!f->crv || text_is(crv, f->crv))) return f;
+  }
+  return NULL;
+}
+
+static bool jwk_alg_fits(const jwk_form *f, const agc_string *alg) {
+  for (size_t i = 0; i < sizeof f->algs / sizeof f->algs[0] && f->algs[i]; i++)
+    if (text_is(alg, f->algs[i])) return true;
+  return false;
+}
+
+/* The bytes of a JWK number in base64url with no padding (RFC 7515 §2), into out of max bytes, or SIZE_MAX for empty
+   text, another alphabet, padding, spare bits that are not zero or more than max bytes. */
+static size_t jwk_decode(const agc_string *s, uint8_t *out, size_t max) {
+  size_t n = s->bytes, rest = n % 4, whole = n - rest;
+  if (n == 0 || rest == 1 || agc_size_add(whole / 4 * 3, rest ? rest - 1 : 0) > max) return SIZE_MAX;
+  for (size_t i = 0; i < n; i++) {
+    uint8_t c = (uint8_t)s->data[i];
+    if (c == '+' || c == '/' || b64_digit(c, true) < 0) return SIZE_MAX;
+  }
+  size_t got = b64_strict((const uint8_t *)s->data, whole, true, out);
+  if (got == SIZE_MAX || rest == 0) return got;
+  uint8_t last[4] = {'=', '=', '=', '='};
+  memcpy(last, s->data + whole, rest);
+  size_t tail = b64_strict(last, 4, true, out + got);
+  return tail == SIZE_MAX ? SIZE_MAX : got + tail;
+}
+
+/* OpenSSL.PKey.from_jwk(jwk): a key handle from a JWK (RFC 7517) of an Ed25519, X25519, EC P-256 or RSA key, private
+   when it has "d". The kty, the crv and an alg the JWK gives must be those of a key the handle holds; other members
+   (kid, use, key_ops) are not read. The numbers are decoded into one malloc'd block, wiped before it is freed. */
+static agc_value builtin_pkey_from_jwk(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_json *j = agc_as_json(vm, args[0]);
+  if (j->kind != AGC_JSON_OBJECT) return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: a JWK is a JSON object");
+  const jwk_form *form = jwk_form_of(jwk_text(vm, j, "kty"), jwk_text(vm, j, "crv"));
+  if (!form || jwk_member(j, "oth"))
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported JWK kty or crv");
+  if (jwk_member(j, "alg") && !jwk_alg_fits(form, jwk_text(vm, j, "alg")))
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the JWK alg does not fit its key");
+  bool is_private = jwk_member(j, "d") != NULL;
+  uint32_t wanted = is_private ? form->private_numbers : form->public_numbers;
+  const agc_string *texts[AGC_JWK_MEMBERS] = {NULL};
+  size_t text_bytes = 0;
+  for (int m = 0; m < AGC_JWK_MEMBERS; m++) {
+    if (!(wanted & JWK_HAS(m))) continue;
+    texts[m] = jwk_text(vm, j, jwk_names[m]);
+    if (!texts[m]) return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: a JWK member is missing or not a string");
+    text_bytes = agc_size_add(text_bytes, texts[m]->bytes);
+  }
+  agc_charge_bytes(vm, text_bytes);
+  const size_t block_n = (size_t)AGC_JWK_MEMBERS * AGC_JWK_NUMBER_MAX_BYTES;
+  uint8_t *block = malloc(block_n);
+  if (!block) agc_out_of_memory();
+  agc_jwk_numbers numbers = {{NULL}, {0}};
+  bool decoded = true;
+  for (int m = 0; m < AGC_JWK_MEMBERS && decoded; m++) {
+    if (!texts[m]) continue;
+    uint8_t *slot = block + (size_t)m * AGC_JWK_NUMBER_MAX_BYTES;
+    numbers.n[m] = jwk_decode(texts[m], slot, AGC_JWK_NUMBER_MAX_BYTES);
+    numbers.data[m] = slot;
+    decoded = numbers.n[m] != SIZE_MAX;
+  }
+  void *key = NULL;
+  size_t size = 0;
+  agc_pkey_pem_status status =
+    decoded ? pkey_from_jwk_compute(form->kind, is_private, &numbers, &key, &size) : AGC_PKEY_PEM_BAD;
+  agc_wipe(block, block_n);
+  free(block);
+  switch (status) {
+    case AGC_PKEY_PEM_DONE: return agc_result_value(true, pkey_value(agc_pkey_new(), key, form->kind, is_private, size));
+    case AGC_PKEY_PEM_BAD: return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the JWK does not hold a valid key");
+    case AGC_PKEY_PEM_UNSUPPORTED: return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: unsupported JWK kty or crv");
+    case AGC_PKEY_PEM_RSA_SIZE:
+      return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: an RSA key has 2048 to 16384 bits");
+    case AGC_PKEY_PEM_FAILED: break;
+  }
+  agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL key import is not available", span);
+}
+
+static agc_value json_text(const char *text) {
+  size_t n = strlen(text);
+  return agc_json_leaf(AGC_JSON_STRING, agc_string_value(agc_make_string(text, n, n)));
+}
+
+/* key.public_to_jwk and key.private_to_jwk: the JWK of the key as a JSON object, with kty, crv (not for RSA) and the
+   numbers of the key's public or private form in base64url (RFC 7518 §6, RFC 8037 §2). No alg: an RSA key signs under
+   several. Each number is wiped from the stack once it is text. */
+static agc_value pkey_to_jwk_value(agc_vm *vm, agc_value arg, bool is_private) {
+  const agc_pkey *k = agc_as_pkey(vm, arg);
+  if (is_private && !k->has_private)
+    return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: the key has no private key");
+  const jwk_form *form = NULL;
+  for (size_t i = 0; i < sizeof jwk_forms / sizeof jwk_forms[0]; i++)
+    if (jwk_forms[i].kind == (agc_pkey_kind)k->kind) form = &jwk_forms[i];
+  if (!form) return agc_error(vm, AGC_KIND_CRYPTO_KEY, "OpenSSL.PKey: this key type has no JWK");
+  agc_charge_bytes(vm, k->encoded_size);
+  agc_json_member *members = agc_alloc((2 + AGC_JWK_MEMBERS) * sizeof *members);
+  size_t count = 0;
+  members[count++] = agc_json_pair("kty", json_text(form->kty));
+  if (form->crv) members[count++] = agc_json_pair("crv", json_text(form->crv));
+  uint32_t numbers = is_private ? form->private_numbers : form->public_numbers;
+  unsigned char number[AGC_JWK_NUMBER_MAX_BYTES];
+  for (int m = 0; m < AGC_JWK_MEMBERS; m++) {
+    if (!(numbers & JWK_HAS(m))) continue;
+    size_t len = 0;
+    if (!pkey_jwk_number_compute(k, (agc_jwk_member)m, number, &len)) {
+      agc_wipe(number, sizeof number);
+      return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "OpenSSL.PKey: JWK export failed");
+    }
+    agc_value text = b64_encode(vm, number, len, b64_urlsafe, false, false);
+    agc_wipe(number, len);
+    members[count++] = agc_json_pair(jwk_names[m], agc_json_leaf(AGC_JSON_STRING, text));
+  }
+  return agc_result_value(true, agc_json_object(members, count));
+}
+
+static agc_value builtin_pkey_public_to_jwk(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_to_jwk_value(vm, args[0], false);
+}
+
+static agc_value builtin_pkey_private_to_jwk(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  return pkey_to_jwk_value(vm, args[0], true);
+}
+
+/* key.sign_jws(data): ECDSA P-256 with SHA-256 in the raw r||s form of JWS ES256 (RFC 7518 §3.4), from the DER
+   signature OpenSSL makes. */
+static agc_value builtin_pkey_sign_jws(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  if (k->kind != AGC_PKEY_EC || !k->has_private)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.sign_jws needs an EC private key", span + 1);
+  size_t n;
+  const uint8_t *data = agc_bytes_data(vm, args[1], &n);
+  unsigned char der[AGC_PKEY_SIG_MAX_BYTES], raw[AGC_ECDSA_P256_RAW_BYTES];
+  size_t der_n = pkey_sign_compute(vm, k, AGC_SIG_SHA256, false, data, n, der, span);
+  if (!ecdsa_der_to_raw_compute(der, der_n, raw)) agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL signing failed", span);
+  return agc_bytes_value(agc_make_bytes(raw, sizeof raw));
+}
+
+/* key.verify_jws(signature, data): checks a raw r||s ES256 signature; one of another length is false. */
+static agc_value builtin_pkey_verify_jws(agc_vm *vm, agc_value *args, uint32_t span) {
+  const agc_pkey *k = agc_as_pkey(vm, args[0]);
+  if (k->kind != AGC_PKEY_EC)
+    agc_fail(vm, "RUNTIME-CRYPTO-KEY-TYPE", "OpenSSL.PKey.verify_jws needs an EC key", span + 1);
+  size_t sig_n, data_n;
+  const uint8_t *sig = agc_bytes_data(vm, args[1], &sig_n);
+  const uint8_t *data = agc_bytes_data(vm, args[2], &data_n);
+  if (sig_n != AGC_ECDSA_P256_RAW_BYTES) return agc_bool(false);
+  unsigned char der[AGC_ECDSA_P256_SIG_MAX_BYTES];
+  size_t der_n = 0;
+  if (!ecdsa_raw_to_der_compute(sig, der, &der_n))
+    agc_fail(vm, "RUNTIME-INTERNAL", "OpenSSL verification failed", span);
+  return agc_bool(pkey_verify_compute(vm, k, AGC_SIG_SHA256, false, data, data_n, der, der_n, span));
+}
+
 const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.Random.hex", 1, builtin_random_hex, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.Random.uuid", 0, builtin_random_uuid, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
@@ -1248,6 +1493,13 @@ const agc_builtin agc_crypto_builtins[] = {
   {"OpenSSL.PKey.verify", 4, builtin_pkey_verify, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.PKey.verify_pss", 4, builtin_pkey_verify_pss, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"OpenSSL.PKey.derive", 2, builtin_pkey_derive, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.from_jwk", 1, builtin_pkey_from_jwk, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"OpenSSL.PKey.public_to_jwk", 1, builtin_pkey_public_to_jwk, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.private_to_jwk", 1, builtin_pkey_private_to_jwk, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false,
+   false},
+  {"OpenSSL.PKey.sign_jws", 2, builtin_pkey_sign_jws, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
+  {"OpenSSL.PKey.verify_jws", 3, builtin_pkey_verify_jws, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
 };
 
 const size_t agc_crypto_builtin_count = sizeof agc_crypto_builtins / sizeof agc_crypto_builtins[0];

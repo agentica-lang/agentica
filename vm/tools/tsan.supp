@@ -38,3 +38,7 @@ race:pkey_to_pem_compute
 race:pkey_sign_compute
 race:pkey_verify_compute
 race:pkey_derive_compute
+race:pkey_from_jwk_compute
+race:pkey_jwk_number_compute
+race:ecdsa_der_to_raw_compute
+race:ecdsa_raw_to_der_compute

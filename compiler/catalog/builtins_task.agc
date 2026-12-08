@@ -236,14 +236,43 @@ ROWS: List[Model.Builtin] = [
       Model.Named(name: "channel", type: Types.Type.Channel(Types.Type.Var("M"))),
       Model.Named(name: "message", type: Types.Type.Fn([Types.Type.Struct("TaskDown", [])], Types.Type.Var("M"))),
     ],
-    result: Types.Type.Void,
+    result: Types.Type.Opaque("Ref"),
     rule: Model.Rule.TaskMonitor,
     implementation: "Task.monitor",
     effects: ["concurrency"],
     description: (
       "When the task (or TaskRef) ends (returns, crashes or is cancelled), send message(TaskDown) into the channel " +
       "once, without waiting; at once for a task that has ended; past the capacity of a full channel, dropped when " +
-      "it is closed or a signal channel; a crash counts as observed only through a Task[R]; VM only."
+      "it is closed or a signal channel; a crash counts as observed only through a Task[R]; returns the Ref that " +
+      "Task.demonitor takes; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "Task.demonitor",
+    parameters: [Model.Named(name: "monitor", type: Types.Type.Opaque("Ref"))],
+    result: Types.Type.Bool,
+    rule: Model.Rule.Plain,
+    implementation: "Task.demonitor",
+    effects: ["concurrency"],
+    description: (
+      "Remove the monitor of the Ref that Task.monitor returned: its notice is never sent after the call; true " +
+      "when it had not been sent yet, even from the monitor's own message block; false when nothing is left to " +
+      "remove (the notice was sent or dropped, the message block crashed or was cancelled, or the monitor was " +
+      "removed before); VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "Task.alive?",
+    parameters: [Model.Named(name: "task", type: Types.Type.Task(Types.Type.Var("R")))],
+    result: Types.Type.Bool,
+    rule: Model.Rule.TaskTarget,
+    implementation: "Task.alive?",
+    effects: ["concurrency"],
+    description: (
+      "Whether the task (or TaskRef) has not ended yet: false once it has returned, crashed or been cancelled and " +
+      "closed what it owns, as Task.await sees it; takes no result and observes no crash; VM only."
     ),
     alternatives: [],
   ),
