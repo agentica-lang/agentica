@@ -133,7 +133,13 @@ Read first: `references/vm.md` and `references/vm-c.md`.
   reaches it) whose end hook `monitor_sent` offers the result with
   `agc_channel_offer` (never waits; dropped when closed or full) and observes a
   crashed target. The builtin checks the wrap and finds `TaskDown` and
-  `TaskExit` (`down_types`), so a task's end cannot fail on them.
+  `TaskExit` (`down_types`), so a task's end cannot fail on them. It returns a
+  Ref (numbered from `next_ref`) and files the monitor under it in
+  `rt->monitor_slots` until `monitor_sent` or `Task.demonitor` takes it out;
+  demonitor unlinks a WAITING monitor or marks a FIRED one REMOVED, under
+  `rt->sync` like `monitor_sent`, so nothing is offered after it
+  (`vm/tests/task_monitor_test.c` races the two). `Task.alive?` reads
+  `settled` only.
 - Spawns: `make_child` and `start_child` set the random stream and a test's
   `test` mark before another scheduler can run the child, and the child inherits
   its parent's `test` (`agc_task_spawn_seeded`). `agc_task_observe` marks a

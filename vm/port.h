@@ -499,6 +499,11 @@ typedef struct {
   /* A builtin that compiled code calls may fail across it, straight to the turn's target, so the call sets no catch
      (AGC_JIT_UNWINDS; set before the run starts). False keeps the catch: Windows, and the C tests by default. */
   bool jit_unwinds;
+  /* The monitors that Task.demonitor can still find, by the number of their Ref (vm/task.c): an open-addressing table
+     of `monitor_cap` slots (a power of two, or 0), `monitor_count` of them used. A monitor leaves it when demonitor
+     removes it or its notice is offered. Under rt->sync. */
+  struct agc_monitor **monitor_slots;
+  size_t monitor_cap, monitor_count;
 } agc_runtime;
 
 /* The life of a task (docs/vm/10-io-multicore.md §10.2.3, "Park and wake protocol"). READY: in the run queue, from a
@@ -553,16 +558,23 @@ typedef struct agc_link {
   struct agc_task *peer;
 } agc_link;
 
-/* A Task.monitor registration on its task (`monitors`, changed under rt->sync). When the task settles, the runtime
-   runs wrap(TaskDown) in a service task of its own and offers the result to channel without waiting (monitor_fire in
-   vm/task.c); `span` is the call, the spawn site of that task. `observes`: a notice that goes in observes a crash of
-   the task; false for a monitor through a TaskRef. */
+/* Where a monitor is: WAITING on its task's `monitors` list, FIRED (its wrap runs in a service task and the notice is
+   not offered yet), or REMOVED (Task.demonitor took it, so it sends nothing), all under rt->sync. */
+typedef enum { AGC_MONITOR_WAITING, AGC_MONITOR_FIRED, AGC_MONITOR_REMOVED } agc_monitor_state;
+
+/* A Task.monitor registration on its task (`monitors`, a list linked both ways, changed under rt->sync). When the
+   task settles, the runtime runs wrap(TaskDown) in a service task of its own and offers the result to channel without
+   waiting (monitor_fire in vm/task.c); `span` is the call, the spawn site of that task. `observes`: a notice that goes
+   in observes a crash of the task; false for a monitor through a TaskRef. `ref`: the number of the Ref that
+   Task.monitor returned, in rt->monitor_slots until the notice is offered; 0 for the notice of a trapped exit. */
 typedef struct agc_monitor {
-  struct agc_monitor *next;
+  struct agc_monitor *next, *prev;
   struct agc_task *target;
   agc_channel *channel;
   agc_value wrap;
+  uint64_t ref;
   uint32_t span;
+  agc_monitor_state state;
   bool observes;
 } agc_monitor;
 

@@ -111,7 +111,7 @@ program #227 0:1:1-1410:57:1
         value: call #106 716:34:30-730:34:44 name="Channel.new" piped=false type=Channel(Struct(TaskDown))
           arg: literal #105 728:34:42-729:34:43 value=int:1 type=Int
       body: expr-stmt #115 733:35:3-778:36:1
-        value: call #114 733:35:3-777:35:47 name="Task.monitor" piped=false type=Void
+        value: call #114 733:35:3-777:35:47 name="Task.monitor" piped=false type=Opaque(Ref)
           arg: name-ref #108 746:35:16-750:35:20 name="task" type=Task(Int)
           arg: name-ref #109 752:35:22-757:35:27 name="downs" type=Channel(Struct(TaskDown))
           arg: block-lit #113 759:35:29-777:35:47 type=Fn([Struct(TaskDown)], Struct(TaskDown))

@@ -417,7 +417,8 @@ end
 # TaskDown and gives the M the channel carries.
 def check_monitor(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
   target = try Args.task_argument(cx, st, site)
-  notice(cx, target.st, site, 1)
+  checked = try notice(cx, target.st, site, 1)
+  ok(State.Out(st: checked.st, type: site.selected.result))
 end
 
 # Task.trap_exit(channel, message): the channel and the block of Task.monitor, for the running task.

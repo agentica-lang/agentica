@@ -1,0 +1,20 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 125,
+  "stdout": [
+    "before the end: true",
+    "again: false",
+    "7",
+    "kept: TaskExit.Ok",
+    "nothing more: true",
+    "ended, not sent: true",
+    "sent: TaskExit.Ok",
+    "after the notice: false",
+    "nothing more: true",
+    "not a monitor: false",
+    "through a TaskRef: true, again false",
+    ""
+  ],
+  "stderr": []
+}

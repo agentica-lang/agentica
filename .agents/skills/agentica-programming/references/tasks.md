@@ -16,9 +16,11 @@ Task.sleep(milliseconds: Int) -> Void
 Task.cancel(task: Task[R]) -> Void
 Task.pending_count() -> Int
 Task.unobserved_crash() -> Result[String]
-Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Ref
+Task.demonitor(monitor: Ref) -> Bool
 Task.current() -> TaskRef
 task.id -> Int
+task.alive? -> Bool
 ```
 
 Start tasks before awaiting them to overlap I/O. A task calls a named function
@@ -151,8 +153,11 @@ Linking an ended task then sends a notice (one per call) instead of failing it.
 `Task.monitor(task, inbox) do |down| Msg.Down(down) end` sends
 `message(TaskDown(...))` into the channel once when the task ends (returns,
 crashes or is cancelled), at once for a task that has ended; several monitors of
-one task each get one, and none can be removed. Use the consumer's one channel
-of an enum (there is no `select`). `TaskDown` is a builtin record:
+one task each get one. It returns a `Ref`: `Task.demonitor(ref)` removes the
+monitor, and no notice of it arrives after the call (true when it had not sent
+yet, even from the monitor's own `message` block; false when nothing is left to
+remove: the notice was sent, or the block crashed). Use the consumer's one
+channel of an enum (there is no `select`). `TaskDown` is a builtin record:
 `task_id: Int` (equal to `task.id`), `reason: TaskExit` (`TaskExit.Ok`,
 `TaskExit.Crashed` or `TaskExit.Cancelled`), and for a crash its diagnostic: `code` (the stable
 `RUNTIME-` code, to match on), `message`, `file`, `line` and `column` (`""` and
@@ -161,13 +166,15 @@ goes in past its capacity, and only a closed or signal channel drops it. A
 crash whose notice went in counts as observed, unless the monitor came through
 a `TaskRef` (only the `Task[R]` holder observes). The `message` block runs in a
 task of its own. Monitor a task after any setup step that can fail: a failed
-start leaves a stale notice in the inbox.
+start leaves a stale notice in the inbox. `task.alive?` (a `Task[R]` or
+`TaskRef`) is false once the task has ended and closed what it owns; it takes no
+result and observes no crash.
 
 A drain (a graceful stop) never waits on one item while others could end at
 once: first stop every idle one without waiting, then wait for the busy ones.
 
 `Task.current` is the running task as a `TaskRef`: `Task.monitor`,
-`Task.cancel` and `.id` take it, but `Task.await` of it is
+`Task.cancel`, `.id` and `.alive?` take it, but `Task.await` of it is
 `CHECK-TYPE-MISMATCH`.
 
 ## Task.map

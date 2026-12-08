@@ -1,7 +1,7 @@
 ---
 title: Task
 weight: 1
-description: Start, link, await (with or without a timeout), pause, cancel, monitor and count lightweight tasks, map a block over a list with bounded concurrency, hand a handle to a task, and find their crashes.
+description: Start, link, await (with or without a timeout), pause, cancel, monitor and count lightweight tasks, ask whether one has ended, map a block over a list with bounded concurrency, hand a handle to a task, and find their crashes.
 ---
 
 Tasks run functions at the same time. See the tour page [Tasks](/tour/tasks/).
@@ -495,13 +495,13 @@ error("task: cancelled", kind: "task.cancelled")
 ## Task.monitor
 
 ```signature
-Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Ref
 ```
 
 When `task` ends for any reason (it returns, crashes or is cancelled), the runtime sends `message(TaskDown(...))` into `channel` once. There is no `select`, so the channel is usually the caller's one channel of an enum, with a variant for the notice: `Task.monitor(task, inbox) do |down| Msg.Down(down) end`.
 
 - `TaskDown` is a builtin record: `task_id: Int` (the `task.id` of the task), `reason: TaskExit`, then the diagnostic of a crash: `code: String` (the stable code, such as `RUNTIME-DIVISION-BY-ZERO`, to match on), `message: String`, and `file: String`, `line: Int` and `column: Int` where the error was raised. For `TaskExit.Ok` and `TaskExit.Cancelled` the strings are `""` and the numbers `0`. `TaskExit` is a builtin enum: `TaskExit.Ok`, `TaskExit.Crashed` or `TaskExit.Cancelled`, read as `Task.await` reads the end (a crash first, then a cancel). Both names are reserved.
-- A task that has ended already gets its notice at once, and a task may have several monitors, each with its own notice. A monitor cannot be removed.
+- A task that has ended already gets its notice at once, and a task may have several monitors, each with its own notice. The call returns a `Ref` that [Task.demonitor](#taskdemonitor) takes to remove the monitor; a call that drops it is fine.
 - The send never waits and never fails. A notice that finds the channel full goes in past its capacity, after the values already in it, so it is never lost while the channel is open: a `send` still finds the channel full until the receiver has taken the values over the capacity. The capacity does not bound these notices: each one waiting past it holds one more value in memory. A notice for a closed channel, or for the channel of [System.subscribe](/library/io-and-system/system/#systemsubscribe), is dropped without an error.
 - A crash whose notice goes into the channel counts as observed, like an await of it, so it does not make the run exit 1. It counts once the notice is in the channel, even if nobody ever receives it. A monitor through a `TaskRef` does not observe the crash: only the holder of the `Task[R]`, which can await it, does.
 - `task` may also be the `TaskRef` of [Task.current](#taskcurrent).
@@ -566,6 +566,42 @@ restart job 2 after RUNTIME-DIVISION-BY-ZERO
 
 The crash of the first attempt still goes to stderr when it happens.
 
+## Task.demonitor
+
+```signature
+Task.demonitor(monitor: Ref) -> Bool
+```
+
+Removes the monitor whose `Ref` [Task.monitor](#taskmonitor) returned. After the call its notice never goes into the channel, so a task that watches a short-lived peer, such as the caller of one request, can monitor it per request and remove the monitor when the request is done.
+
+- It gives `true` when the notice had not been sent yet, also when the task had ended and its `message` block was still running: the block may finish, but its value is not sent.
+- It gives `false` when nothing is left to remove: the notice is in the channel already (or a closed channel dropped it), the `message` block crashed or was cancelled, the monitor was removed before, or the `Ref` is not a monitor's. A notice sent before the call stays in the channel: after `false`, receive it or ignore it.
+- A removed monitor whose notice was not sent does not observe a crash.
+- A monitor's own `message` block can demonitor it (given its `Ref`, through a channel for example): the call gives `true` and the notice is dropped.
+
+```agentica
+def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!
+
+def main() -> Void
+  downs: Channel[TaskDown] = Channel.new(4)
+  go: Channel[Int] = Channel.new(1)
+  caller = Task.spawn(&wait_for, go)
+  watch = Task.monitor(caller, downs) do |down| down end
+  puts(Task.demonitor(watch))
+  _ = go.send(1, 1000)
+  puts(Task.await(caller))
+  puts(downs.empty?)
+  puts(Task.demonitor(watch))
+end
+```
+
+```output
+true
+1
+true
+false
+```
+
 ## Task.current
 
 ```signature
@@ -573,7 +609,7 @@ Task.current() -> TaskRef
 task.id() -> Int
 ```
 
-`Task.current` gives the running task as a `TaskRef`, so that another task can monitor it. `TaskRef` is a builtin type, reserved, for a task whose result type is not known where the call is: `Task.monitor`, `Task.cancel` and `id` take it, and an await of it is `CHECK-TYPE-MISMATCH` at the argument (it has no result to give; monitor it to learn when it ends). It prints as `<Task>` and has no equality. `task.id` gives the number that identifies a task in the run, for a `Task[R]` or a `TaskRef`: the `task_id` of its `TaskDown`.
+`Task.current` gives the running task as a `TaskRef`, so that another task can monitor it. `TaskRef` is a builtin type, reserved, for a task whose result type is not known where the call is: `Task.monitor`, `Task.cancel`, `id` and `alive?` take it, and an await of it is `CHECK-TYPE-MISMATCH` at the argument (it has no result to give; monitor it to learn when it ends). It prints as `<Task>` and has no equality. `task.id` gives the number that identifies a task in the run, for a `Task[R]` or a `TaskRef`: the `task_id` of its `TaskDown`.
 
 A child monitors the task that started it:
 
@@ -602,6 +638,38 @@ end
 ```output
 7
 parent ended: TaskExit.Ok
+```
+
+## Task.alive?
+
+```signature
+task.alive?() -> Bool
+```
+
+Gives `false` once the task (a `Task[R]` or a `TaskRef`) has ended, whether it returned, crashed or was cancelled, and has closed what it owns: the point where `Task.await` of it returns at once and its monitors send their notices. Until then it gives `true`.
+
+- It does not wait, takes no result and does not observe a crash: a crash that only `alive?` saw still makes the run exit 1.
+- `Task.alive?(task)` is the same call. To wait for the end, await the task or monitor it.
+
+```agentica
+def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!
+
+def main() -> Void
+  go: Channel[Int] = Channel.new(1)
+  task = Task.spawn(&wait_for, go)
+  puts(task.alive?)
+  _ = go.send(1, 1000)
+  while task.alive?
+    Task.sleep(1)
+  end
+
+  puts(Task.await(task))
+end
+```
+
+```output
+true
+1
 ```
 
 ## Task.pending_count

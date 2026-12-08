@@ -66,6 +66,7 @@ def method_aliases() -> Map[String, String]
     "Set.member?": "Set.include?",
     "String.size": "String.length",
     "String.to_s": "self",
+    "Task.alive?": "Task.alive?",
     "Task.id": "Task.id",
     "Time.Date.iso8601": "Time.Date.format_iso8601",
     "Time.DateTime.iso8601": "Time.DateTime.format_iso8601",
@@ -278,5 +279,6 @@ def foreign_kind_methods() -> Map[String, String]
     "String.to_int!": "use s.to_i!",
     "String.to_s": "a String is already text; s.to_s gives the same string",
     "String.trim": "use s.strip",
+    "Task.done?": "use !task.alive?: alive? is false once the task has ended",
   }
 end
