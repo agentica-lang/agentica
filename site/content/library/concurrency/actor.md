@@ -10,6 +10,7 @@ description: The std/actor module, a task that owns its state and handles the me
 - `Actor.start` runs it in a task of its own and gives an `Actor.Ref[S, M]`. Its `address` is the `Address[M]` of the inbox: data that a table, a message or a struct can hold. `cast`, `call` and `send` take that address; `stop` takes the `Ref`.
 - A module usually hides the message enum behind its own functions (`Counter.add`, `Counter.get`), and keeps the addresses of its actors by name in a constant table, one per message type. There is no registry inside the library.
 - There are no methods: call `Actor.cast(address, message)`.
+- For state with no message of its own, `Actor.state` makes the behaviour of an actor whose messages are blocks: no message enum and no `handle` (see [Actor.state](#actorstate)).
 
 ## Actor.start
 
@@ -239,6 +240,78 @@ Actor.stop(actor: Actor.Ref[S, M], timeout_ms: Int) -> Result[Void]
 Closes the inbox and waits at most `timeout_ms` for the actor to end: it handles the messages already in its inbox (so a call that is waiting there gets its answer), runs `terminate` and ends. A `cast`, `call` or `send` after the close gives `error("address: gone")`. An actor still running after `timeout_ms` is cancelled and `stop` gives `actor: timeout` (kind `task.timeout`). An actor that crashed gives its `task crashed: ...` error, and stopping it observes the crash. Stopping an actor that has ended gives how it ended. `timeout_ms` must be above 0, else `RUNTIME-INVALID-DURATION`, or `CHECK-INVALID-DURATION` when it is written as a number (or a constant of one).
 
 Only the holder of the `Ref` can stop the actor. To stop it through an address, give the message enum a `Stop` variant whose handler gives `Actor.done(state)`.
+
+## Actor.state
+
+```signature
+Actor.state(init: Fn[S]) -> Actor.Behaviour[S, Actor.Block[S]]
+Actor.update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, S]) -> Result[Void]
+Actor.get(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, R]) -> Result[R]
+Actor.get_and_update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, Actor.Pair[R, S]]) -> Result[R]
+Actor.Pair(reply: R, state: S)
+```
+
+`Actor.Block[S]` is another name for `Fn[S, S]`. The behaviour of an actor whose messages are blocks of its state, for state that one task owns when its operations only read the state or replace it. Each operation is written once, with no message enum, no `handle` and no `case`. It follows Elixir's `Agent`. `init` makes the first state, and `Actor.start(Actor.state { 0 })` starts the actor and gives an `Actor.Ref[S, Actor.Block[S]]`; `Actor.stop`, `Actor.Options` and a [supervisor](/library/concurrency/supervisor/) take it as any other.
+
+The blocks run in the actor's task, one at a time, in the order they came, so the state needs no lock and no `ATS` table. A block takes the state and gives a value: it cannot change the state in place, since values never change. Keep a block short: while it runs, the actor handles nothing else. A block that crashes ends the actor, as a handler that crashes does.
+
+- `update` sends a block that replaces the state with the value it gives for the current state, and returns once the block is in the inbox, without waiting for it to run. It is a `cast`, with its errors and its `timeout_ms`. The updates of one task reach the actor in the order it sent them, so a `get` after an `update` of the same task sees it.
+- `get` runs a block on the state and gives its value, all within `timeout_ms`; the state does not change. The value can be of any type, not the type of the state: it is how a caller reads one field of a struct. It is a `call`, with its errors: `actor: timeout` when the answer does not come in time (the actor keeps running, and the next `get` gets its own answer), and `address: gone` when the actor has ended. A block that crashes ends the actor and the `get` waits for its timeout, as a call to a crashed actor does.
+- `get_and_update` runs a block on the state, gives its `reply` to the caller and keeps its `state`, in one step that no other block can come between: reading a value and changing it, such as taking the next id. Agentica has no tuples, so the block gives an `Actor.Pair`. Errors as `get`. A `get_and_update` that gives up still runs when the actor reaches it, and its new state is kept: only the caller does not get the `reply`.
+
+`Actor.state` gives an ordinary `Behaviour`, so `.with(terminate: some(...))` adds a `terminate`, and `Supervisor.child` starts it. An actor that needs a message of its own (a call that is answered later, a message that ends it) has its own message enum.
+
+```agentica
+import Actor from "std/actor"
+
+module Ids
+  def start() -> Actor.Ref[Int, Actor.Block[Int]] = Actor.start(Actor.state { 1 })
+
+  def next(ids: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+    Actor.get_and_update(ids.address) do |n| Actor.Pair(reply: n, state: n + 1) end
+  end
+
+  def peek(ids: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int] = Actor.get(ids.address) do |n| n end
+end
+
+def main() -> Void
+  ids = Ids.start()
+  puts(Ids.next(ids))
+  puts(Ids.next(ids))
+  puts(Ids.peek(ids))
+  puts(Actor.stop(ids, 1000))
+end
+```
+
+```output
+ok(1)
+ok(2)
+ok(3)
+ok()
+```
+
+```agentica
+import Actor from "std/actor"
+
+struct Account
+  owner: String
+  cents: Int
+end
+
+def main() -> Void
+  account = Actor.start(Actor.state { Account(owner: "Ana", cents: 250) })
+  _ = Actor.update(account.address) do |a| a.with(cents: a.cents + 50) end
+  puts(Actor.get(account.address) do |a| "#{a.owner}: #{a.cents}" end)
+  puts(Actor.get(account.address) do |a| a.cents > 1000 end)
+  puts(Actor.stop(account, 1000))
+end
+```
+
+```output
+ok("Ana: 300")
+ok(false)
+ok()
+```
 
 ## Names and addresses
 

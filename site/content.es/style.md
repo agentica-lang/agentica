@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "eb64a4ac778d"
+source_hash: "509edb980268"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -797,9 +797,7 @@ module Counter
     Actor.update(counter.address) do |count| count + n end
   end
 
-  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
-    Actor.get(counter.address) do |count| count end
-  end
+  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int] = Actor.get(counter.address) do |count| count end
 end
 
 def main() -> Void

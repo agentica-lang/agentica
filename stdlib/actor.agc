@@ -79,6 +79,15 @@ struct Request[R]
   given_up: Channel[Bool]
 end
 
+## A message of an actor made by `state`: a function that gives the next state from the current one.
+type Block[S] = Fn[S, S]
+
+## What the block of `get_and_update` gives: the answer for the caller and the next state.
+struct Pair[R, S]
+  reply: R
+  state: S
+end
+
 ## Starts the actor in a task of its own, which owns the inbox: the inbox closes when the actor ends in any way.
 def start[S, M](behaviour: Behaviour[S, M], options: Options = Options()) -> Ref[S, M]
   inbox: Channel[M] = Channel.new(options.capacity)
@@ -202,6 +211,30 @@ def stop[S, M](actor: Ref[S, M], timeout_ms: Int) -> Result[Void]
       Task.cancel(actor.task)
       error("actor: timeout", kind: "task.timeout")
   end
+end
+
+## The behaviour of an actor whose messages are blocks: `init` makes the state and each message, a `Block`, gives the
+## next one. Each operation is written once, with no message enum and no `handle`, and `update`, `get` and
+## `get_and_update` take its address. The blocks run in the actor's task, one at a time, in the order they came. As
+## any behaviour it can take a `terminate` and a `timeout` (`.with(terminate: some(...))`), and a supervisor can start
+## it.
+def state[S](init: Fn[S]) -> Behaviour[S, Block[S]] = Behaviour(init: init, handle: &apply)
+
+## Sends a block that replaces the state with what it gives for it, and returns once the block is in the inbox, waiting
+## at most `timeout_ms` for room: a `cast`, with its errors.
+def update[S](address: Address[Block[S]], timeout_ms: Int = 5000, block: Fn[S, S]) -> Result[Void]
+  cast(address, block, timeout_ms)
+end
+
+## Runs `block` on the state and gives its answer, all within `timeout_ms`. The state does not change. Errors as
+## `call`.
+def get[S, R](address: Address[Block[S]], timeout_ms: Int = 5000, block: Fn[S, R]) -> Result[R]
+  get_and_update(address, timeout_ms) do |current| Pair(reply: block.call(current), state: current) end
+end
+
+## Runs `block` on the state, gives its `reply` and keeps its `state`, all within `timeout_ms`. Errors as `call`.
+def get_and_update[S, R](address: Address[Block[S]], timeout_ms: Int = 5000, block: Fn[S, Pair[R, S]]) -> Result[R]
+  call(address, timeout_ms) do |reply| ->(current: S) { respond(reply, block, current) } end
 end
 
 private
@@ -363,4 +396,12 @@ def waiting[S](timeout: Optional[Timeout[S]], state: S) -> Optional[Int]
       end
     none -> none
   end
+end
+
+def apply[S](current: S, change: Block[S]) -> Step[S] = continue(change.call(current))
+
+def respond[S, R](to: Reply[R], block: Fn[S, Pair[R, S]], current: S) -> S
+  pair = block.call(current)
+  reply(to, pair.reply)
+  pair.state
 end

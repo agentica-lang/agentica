@@ -10,9 +10,7 @@ module Counter
     Actor.update(counter.address) do |count| count + n end
   end
 
-  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
-    Actor.get(counter.address) do |count| count end
-  end
+  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int] = Actor.get(counter.address) do |count| count end
 
   def next_id(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
     Actor.get_and_update(counter.address) do |count| Actor.Pair(reply: count, state: count + 1) end

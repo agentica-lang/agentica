@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `std/actor`: `Actor.poll(request, timeout_ms)` waits for a reply in slices and keeps the request open when the time runs out (#2155).
+- `std/actor`: `Actor.state { init }` makes an actor whose messages are blocks, with `Actor.update`, `Actor.get` and `Actor.get_and_update`: no message enum and no `handle` (#2156).
 
 ### Changed
 

@@ -796,9 +796,7 @@ module Counter
     Actor.update(counter.address) do |count| count + n end
   end
 
-  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
-    Actor.get(counter.address) do |count| count end
-  end
+  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int] = Actor.get(counter.address) do |count| count end
 end
 
 def main() -> Void

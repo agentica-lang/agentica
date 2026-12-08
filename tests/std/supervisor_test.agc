@@ -283,3 +283,12 @@ def test_a_restarted_child_starts_its_receive_timeout_again() -> Result[Void]
   try reaches(w, "ticker", 100)
   Test.eq(Supervisor.stop(sup, 5000), ok())
 end
+
+def test_a_supervisor_starts_a_state_actor() -> Result[Void]
+  names: ATS[String, Address[Actor.Block[Int]]] = ATS.new()
+  child = Supervisor.child("n", Actor.state { 5 }) do |address| names.put("n", address) end
+  sup = Supervisor.start([child])
+  address = names.get("n").unwrap!
+  try Test.eq(Actor.get(address) do |n| n + 1 end, ok(6))
+  Supervisor.stop(sup, 1000)
+end

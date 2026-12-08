@@ -11,6 +11,7 @@ source_hash: "5af5e35f5d48"
 - `Actor.start` lo ejecuta en una tarea propia y da un `Actor.Ref[S, M]`. Su `address` es el `Address[M]` del buzón: un dato que puede guardar una tabla, un mensaje o una estructura. `cast`, `call` y `send` reciben esa dirección; `stop` recibe el `Ref`.
 - Un módulo suele ocultar el enum de mensajes tras sus propias funciones (`Counter.add`, `Counter.get`), y guarda las direcciones de sus actores por nombre en una tabla constante, una por tipo de mensaje. La biblioteca no incluye un registro de nombres.
 - No hay métodos: llama a `Actor.cast(address, message)`.
+- Para un estado sin mensajes propios, `Actor.state` crea el comportamiento de un actor cuyos mensajes son bloques: sin enum de mensajes y sin `handle` (consulta [Actor.state](#actorstate)).
 
 ## Actor.start {#actorstart}
 
@@ -201,6 +202,78 @@ Actor.stop(actor: Actor.Ref[S, M], timeout_ms: Int) -> Result[Void]
 Cierra el buzón y espera como máximo `timeout_ms` a que el actor termine: atiende los mensajes que ya están en su buzón (así una llamada que espera allí recibe su respuesta), ejecuta `terminate` y termina. Un `cast`, `call` o `send` después del cierre da `error("address: gone")`. Un actor que sigue en marcha pasado `timeout_ms` se cancela, y `stop` da `actor: timeout` (clase `task.timeout`). Un actor que falló da su error `task crashed: ...`, y detenerlo observa el fallo. Detener un actor que ya terminó da cómo terminó. `timeout_ms` debe ser mayor que 0; si no, `RUNTIME-INVALID-DURATION`, o `CHECK-INVALID-DURATION` cuando está escrito como número (o como una constante de uno).
 
 Solo quien tiene el `Ref` puede detener el actor. Para detenerlo a través de una dirección, da al enum de mensajes una variante `Stop` cuyo handler dé `Actor.done(state)`.
+
+## Actor.state {#actorstate}
+
+```signature
+Actor.state(init: Fn[S]) -> Actor.Behaviour[S, Actor.Block[S]]
+Actor.update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, S]) -> Result[Void]
+Actor.get(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, R]) -> Result[R]
+Actor.get_and_update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000, block: Fn[S, Actor.Pair[R, S]]) -> Result[R]
+Actor.Pair(reply: R, state: S)
+```
+
+`Actor.Block[S]` es otro nombre para `Fn[S, S]`. El comportamiento de un actor cuyos mensajes son bloques de su estado, para un estado que posee una tarea cuando sus operaciones solo leen el estado o lo reemplazan. Cada operación se escribe una sola vez, sin enum de mensajes, sin `handle` y sin `case`. Sigue el `Agent` de Elixir. `init` crea el primer estado, y `Actor.start(Actor.state { 0 })` inicia el actor y da un `Actor.Ref[S, Actor.Block[S]]`; `Actor.stop`, `Actor.Options` y un [supervisor](/library/concurrency/supervisor/) lo reciben como a cualquier otro.
+
+Los bloques se ejecutan en la tarea del actor, de uno en uno y en el orden en que llegaron, así que el estado no necesita bloqueo ni tabla `ATS`. Un bloque recibe el estado y da un valor: no puede cambiar el estado en su lugar, porque los valores nunca cambian. Mantén un bloque corto: mientras se ejecuta, el actor no atiende nada más. Un bloque que falla termina el actor, como lo hace un handler que falla.
+
+- `update` envía un bloque que reemplaza el estado por el valor que da para el estado actual, y devuelve cuando el bloque está en el buzón, sin esperar a que se ejecute. Es un `cast`, con sus errores y su `timeout_ms`. Las actualizaciones de una tarea llegan al actor en el orden en que las envió, así que un `get` después de un `update` de la misma tarea lo ve.
+- `get` ejecuta un bloque sobre el estado y da su valor, todo dentro de `timeout_ms`; el estado no cambia. El valor puede ser de cualquier tipo, no del tipo del estado: así quien llama lee un campo de una estructura. Es un `call`, con sus errores: `actor: timeout` cuando la respuesta no llega a tiempo (el actor sigue en marcha, y el siguiente `get` recibe su propia respuesta) y `address: gone` cuando el actor ha terminado. Un bloque que falla termina el actor y el `get` espera a su tiempo de espera, como una llamada a un actor que falló.
+- `get_and_update` ejecuta un bloque sobre el estado, da su `reply` a quien llama y conserva su `state`, en un solo paso en el que ningún otro bloque puede entrar: leer un valor y cambiarlo, como tomar el siguiente id. Agentica no tiene tuplas, así que el bloque da un `Actor.Pair`. Los errores son los de `get`. Un `get_and_update` que se rinde se ejecuta igualmente cuando el actor llega a él, y su nuevo estado se conserva: solo quien llama no recibe el `reply`.
+
+`Actor.state` da un `Behaviour` corriente, así que `.with(terminate: some(...))` añade un `terminate`, y `Supervisor.child` lo inicia. Un actor que necesita un mensaje propio (una llamada que se responde más tarde, un mensaje que lo termina) tiene su propio enum de mensajes.
+
+```agentica
+import Actor from "std/actor"
+
+module Ids
+  def start() -> Actor.Ref[Int, Actor.Block[Int]] = Actor.start(Actor.state { 1 })
+
+  def next(ids: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+    Actor.get_and_update(ids.address) do |n| Actor.Pair(reply: n, state: n + 1) end
+  end
+
+  def peek(ids: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int] = Actor.get(ids.address) do |n| n end
+end
+
+def main() -> Void
+  ids = Ids.start()
+  puts(Ids.next(ids))
+  puts(Ids.next(ids))
+  puts(Ids.peek(ids))
+  puts(Actor.stop(ids, 1000))
+end
+```
+
+```output
+ok(1)
+ok(2)
+ok(3)
+ok()
+```
+
+```agentica
+import Actor from "std/actor"
+
+struct Account
+  owner: String
+  cents: Int
+end
+
+def main() -> Void
+  account = Actor.start(Actor.state { Account(owner: "Ana", cents: 250) })
+  _ = Actor.update(account.address) do |a| a.with(cents: a.cents + 50) end
+  puts(Actor.get(account.address) do |a| "#{a.owner}: #{a.cents}" end)
+  puts(Actor.get(account.address) do |a| a.cents > 1000 end)
+  puts(Actor.stop(account, 1000))
+end
+```
+
+```output
+ok("Ana: 300")
+ok(false)
+ok()
+```
 
 ## Nombres y direcciones {#names-and-addresses}
 

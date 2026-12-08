@@ -995,3 +995,128 @@ def test_a_poll_of_an_actor_that_ended_without_answering_stays_none_until_give_u
   try Test.eq(Actor.poll(request, 20), ok(none))
   Test.eq(Actor.give_up(request), timeout_error())
 end
+
+def block_counter(initial: Int) -> Actor.Ref[Int, Actor.Block[Int]] = Actor.start(Actor.state { initial })
+
+def block_add(counter: Actor.Ref[Int, Actor.Block[Int]], n: Int) -> Result[Void]
+  Actor.update(counter.address) do |count| count + n end
+end
+
+def block_total(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+  Actor.get(counter.address) do |count| count end
+end
+
+def block_gone() -> Result[Int] = error("address: gone", kind: "channel.gone")
+
+def block_slow(count: Int) -> Int
+  Task.sleep(300)
+  count + 1000
+end
+
+def block_add_hundred(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Void]
+  for _ in 1..100
+    try block_add(counter, 1)
+  end
+
+  ok()
+end
+
+def test_block_updates_change_the_state_that_a_get_reads() -> Result[Void]
+  counter = block_counter(0)
+  for n in 1..10
+    try block_add(counter, n)
+  end
+
+  try Test.eq(block_total(counter), ok(55))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end
+
+def test_block_get_gives_a_value_of_another_type_and_leaves_the_state() -> Result[Void]
+  names = Actor.start(Actor.state { ["Ana"] })
+  try Actor.update(names.address) do |list| list.push("Bo") end
+  try Test.eq(Actor.get(names.address) do |list| list.join(", ") end, ok("Ana, Bo"))
+  try Test.eq(Actor.get(names.address) do |list| list.length end, ok(2))
+  Test.eq(Actor.stop(names, 5000), ok())
+end
+
+def test_block_get_and_update_answers_with_the_old_state_and_keeps_the_new_one() -> Result[Void]
+  counter = block_counter(5)
+  next_id: Result[Int] = Actor.get_and_update(counter.address) do |count|
+    Actor.Pair(reply: count, state: count + 1)
+  end
+
+  try Test.eq(next_id, ok(5))
+  try Test.eq(block_total(counter), ok(6))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end
+
+def test_block_tasks_that_update_one_actor_lose_no_update() -> Result[Void]
+  counter = block_counter(0)
+  workers = [1, 2, 3, 4].map do |_| Task.spawn(&block_add_hundred, counter) end
+  for worker in workers
+    try Task.await(worker)
+  end
+
+  try Test.eq(block_total(counter), ok(400))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end
+
+def test_block_a_flood_of_updates_waits_for_room_in_a_small_inbox() -> Result[Void]
+  counter = Actor.start(Actor.state { 0 }, Actor.Options(capacity: 4))
+  for _ in 1..2000
+    try block_add(counter, 1)
+  end
+
+  try Test.eq(block_total(counter), ok(2000))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end
+
+def test_block_a_get_times_out_and_the_next_get_gets_its_own_answer() -> Result[Void]
+  counter = block_counter(7)
+  late: Result[Int] = Actor.get(counter.address, 50) do |count| block_slow(count) end
+  try Test.eq(late, error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(block_total(counter), ok(7))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end
+
+def test_block_stop_runs_the_updates_already_sent_and_the_address_is_gone() -> Result[Void]
+  counter = block_counter(0)
+  for _ in 1..5
+    try block_add(counter, 2)
+  end
+
+  try Test.eq(Actor.stop(counter, 5000), ok())
+  try Test.eq(block_total(counter), block_gone())
+  Test.eq(block_add(counter, 1), error("address: gone", kind: "channel.gone"))
+end
+
+def test_block_a_crash_in_a_block_ends_the_actor_and_stop_reports_it() -> Result[Void]
+  counter = block_counter(10)
+  try Actor.update(counter.address) do |count| count / 0 end
+  stopped = Actor.stop(counter, 5000)
+  try Test.assert(stopped.to_s.include?("task crashed: RUNTIME-DIVISION-BY-ZERO"), stopped.to_s)
+  Test.eq(block_total(counter), block_gone())
+end
+
+# A state actor is a behaviour: it takes a terminate, which sees the last state.
+def test_block_terminate_sees_the_last_state() -> Result[Void]
+  seen: ATS[Int, Int] = ATS.new()
+  behaviour = Actor.state { 3 }.with(terminate: some(->(count) { seen.put(0, count) }))
+  counter = Actor.start(behaviour)
+  try Actor.update(counter.address) do |count| count * 5 end
+  try Test.eq(Actor.stop(counter, 5000), ok())
+  Test.eq(seen.get(0), ok(15))
+end
+
+# A call that gave up does not undo its block: the actor reaches it later and the new state is kept.
+def test_block_a_get_and_update_that_times_out_still_runs() -> Result[Void]
+  counter = block_counter(1)
+  late: Result[Int] = Actor.get_and_update(counter.address, 50) do |n|
+    Task.sleep(200)
+    Actor.Pair(reply: n, state: n + 10)
+  end
+
+  try Test.eq(late, error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(block_total(counter), ok(11))
+  Test.eq(Actor.stop(counter, 5000), ok())
+end

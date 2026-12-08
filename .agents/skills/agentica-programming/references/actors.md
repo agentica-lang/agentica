@@ -112,6 +112,63 @@ the `Ref`; there are no methods.
 - `init: -> { initial }` is a lambda, or use a named `&init`. Annotate
   `b: Actor.Behaviour[Int, Msg] = ...` when lambdas take parameters.
 
+## State that one task owns (`Actor.state`)
+
+```text
+Actor.state(init: Fn[S]) -> Actor.Behaviour[S, Actor.Block[S]]
+Actor.update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000,
+  block: Fn[S, S]) -> Result[Void]
+Actor.get(address: Address[Actor.Block[S]], timeout_ms: Int = 5000,
+  block: Fn[S, R]) -> Result[R]
+Actor.get_and_update(address: Address[Actor.Block[S]], timeout_ms: Int = 5000,
+  block: Fn[S, Actor.Pair[R, S]]) -> Result[R]
+Actor.Pair(reply: R, state: S)
+type Actor.Block[S] = Fn[S, S]
+```
+
+State that one task owns, when its operations only read the state or replace
+it, is an actor made by `Actor.state` by default: its messages are blocks of
+the state, so there is no `enum Msg`, no `handle` and no `case`. Use an actor
+with its own `enum Msg` (above) when it needs a call that is answered later or
+a message that ends it. The block comes last, after the optional `timeout_ms`:
+`Actor.start(Actor.state { 0 })`, `Actor.get(address) do |n| n end`,
+`Actor.get(address, 100) do |n| n end`. The ref is the ordinary
+`Actor.Ref[S, Actor.Block[S]]`: send through `ref.address`, stop with
+`Actor.stop(ref, timeout_ms)`.
+
+```ruby
+import Actor from "std/actor"
+
+module Counter
+  def start(initial: Int) -> Actor.Ref[Int, Actor.Block[Int]] =
+    Actor.start(Actor.state { initial })
+
+  def add(c: Actor.Ref[Int, Actor.Block[Int]], n: Int) -> Result[Void]
+    Actor.update(c.address) do |count| count + n end
+  end
+
+  def next_id(c: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+    Actor.get_and_update(c.address) do |count|
+      Actor.Pair(reply: count, state: count + 1)
+    end
+  end
+end
+```
+
+- `update` replaces the state and returns once the block is in the inbox (a
+  `cast`); `get` runs a block on the state and gives its value, of any type
+  (a `call`); `get_and_update` does both in one step. Agentica has no
+  tuples: its block gives an `Actor.Pair`.
+- The blocks run in the actor's task, one at a time, in the order they came.
+  Keep them short: the actor handles nothing else meanwhile. A block gives a
+  new state, it does not change the old one. A block that crashes ends the
+  actor.
+- Errors are the actor's: `actor: timeout`, `address: gone`; `stop` gives the
+  `task crashed: ...` error of a crashed actor. A `get_and_update` that gave
+  up still runs later and keeps its new state; only the `reply` is lost.
+- The behaviour is an ordinary `Behaviour`: `Actor.state { 0 }.with(terminate:
+  some(...))` adds a `terminate`, and `Supervisor.child` starts it.
+
 ## Supervisors (`std/supervisor`)
 
 ```text
