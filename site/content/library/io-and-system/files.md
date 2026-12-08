@@ -303,7 +303,7 @@ File.write(handle: File.Handle, text: String, timeout_ms: Int = 30000) -> Result
 File.flush(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 ```
 
-`write` adds text to an open file. `flush` sends what is buffered to the disk.
+`write` adds text to an open file. `flush` hands what is buffered to the operating system; after a power loss the data may still be missing. To wait until it is on the disk, use `File.sync`.
 
 ```agentica {mode="check"}
 def save_lines(path: String, lines: List[String]) -> Result[Void]
@@ -318,6 +318,32 @@ end
 
 def main() -> Void
   puts(save_lines("list.txt", ["a", "b"]))
+end
+```
+
+## File.sync
+
+```signature
+File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Writes what is buffered and waits until the file's data is on the disk, so it survives a power loss or a crash of the system. It is `fdatasync` on Linux, `F_FULLFSYNC` on macOS and `FlushFileBuffers` on Windows, and runs on the thread pool like the other calls on regular files.
+
+- The handle must be open for writing (`"write"`, `"append"`, `"create_private"` or `"temp"`); a read handle is `io.failed`, a closed one `io.closed`.
+- A pipe, FIFO or terminal has no disk behind it: the call is an error (`EINVAL`).
+- It does not sync the folder, so a file just created or renamed may still be missing from it after a power loss.
+- A timeout gives an error and closes the handle, as for the other calls on a handle, but the started sync runs to its end.
+
+```agentica {mode="check"}
+def append_record(path: String, record: String) -> Result[Void]
+  file = try File.open(path, "append", 1000)
+  try File.write(file, record + "\n", 1000)
+  try File.sync(file, 5000)
+  File.close(file, 1000)
+end
+
+def main() -> Void
+  puts(append_record("log.txt", "first"))
 end
 ```
 

@@ -57,6 +57,8 @@ int agc_fs_unlink(const char *path);
    name could not be made); -1 with errno on failure. */
 int agc_fs_open_beside(const char *path, CC_OWNS_OUT char **name);
 int agc_fs_fsync(int fd);
+/* The data of FD to the disk: fdatasync on Linux, F_FULLFSYNC on macOS, FlushFileBuffers on Windows. */
+int agc_fs_fdatasync(int fd);
 /* Flushes the folder of PATH to the disk, so a rename in it lasts; best effort, nothing on Windows. */
 void agc_fs_sync_folder(const char *path);
 /* The permission bits of the open file FD; on Windows only the owner write bit counts (read-only or not). */

@@ -276,6 +276,13 @@ int agc_fs_fsync(int fd) {
   return os_result(result);
 }
 
+int agc_fs_fdatasync(int fd) {
+  uv_fs_t req;
+  int result = uv_fs_fdatasync(NULL, &req, fd, NULL);
+  uv_fs_req_cleanup(&req);
+  return os_result(result);
+}
+
 void agc_fs_sync_folder(const char *path) {
 #ifdef _WIN32
   (void)path;

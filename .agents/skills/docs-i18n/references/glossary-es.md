@@ -343,6 +343,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | port | puerto | A TCP or HTTP port |
 | position | posición | A place in the source code |
 | post | artículo | A blog post; not "entrada", which is input |
+| power loss | corte de luz | The machine stops before data reaches the disk |
 | prefix | prefijo |  |
 | prelude | preludio | `prelude` in code stays |
 | previous | anterior | Pager link |
@@ -455,6 +456,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | supervisor | stays | The type `Supervisor` |
 | surrogate | sustituto | A UTF-16 surrogate |
 | sweep | barrer |  |
+| sync | sincronizar | Write a file's data to the disk; `File.sync` stays |
 | syntax | sintaxis | The shape of the program text |
 | tab | pestaña | A browser tab; the character is tabulador |
 | table | tabla | A Markdown table or a data table |

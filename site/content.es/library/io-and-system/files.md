@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "f522e79b3c9e"
+source_hash: "a60048ed81f7"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -304,7 +304,7 @@ File.write(handle: File.Handle, text: String, timeout_ms: Int = 30000) -> Result
 File.flush(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 ```
 
-`write` añade texto a un archivo abierto. `flush` vacía al disco lo que está en búfer.
+`write` añade texto a un archivo abierto. `flush` entrega al sistema operativo lo que está en búfer; tras un corte de luz los datos aún pueden faltar. Para esperar a que estén en el disco, usa `File.sync`.
 
 ```agentica {mode="check"}
 def save_lines(path: String, lines: List[String]) -> Result[Void]
@@ -319,6 +319,32 @@ end
 
 def main() -> Void
   puts(save_lines("list.txt", ["a", "b"]))
+end
+```
+
+## File.sync {#filesync}
+
+```signature
+File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Escribe lo que está en búfer y espera a que los datos del archivo estén en el disco, así que sobreviven a un corte de luz o a una caída del sistema. Es `fdatasync` en Linux, `F_FULLFSYNC` en macOS y `FlushFileBuffers` en Windows, y se ejecuta en el grupo de hilos como las demás llamadas sobre archivos regulares.
+
+- El handle debe estar abierto para escritura (`"write"`, `"append"`, `"create_private"` o `"temp"`); un handle de lectura da `io.failed`, y uno cerrado `io.closed`.
+- Una tubería, una FIFO o una terminal no tienen un disco detrás: la llamada da error (`EINVAL`).
+- No sincroniza la carpeta, así que un archivo recién creado o renombrado aún puede faltar en ella tras un corte de luz.
+- Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle, pero la sincronización iniciada llega hasta el final.
+
+```agentica {mode="check"}
+def append_record(path: String, record: String) -> Result[Void]
+  file = try File.open(path, "append", 1000)
+  try File.write(file, record + "\n", 1000)
+  try File.sync(file, 5000)
+  File.close(file, 1000)
+end
+
+def main() -> Void
+  puts(append_record("log.txt", "first"))
 end
 ```
 

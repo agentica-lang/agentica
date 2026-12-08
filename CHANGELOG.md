@@ -8,6 +8,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `File.sync(handle, timeout_ms)` writes a handle's buffered output and waits until the file's data is on the disk (fdatasync), for logs that must survive a power loss (#2172).
+
+### Fixed
+
+- The `File.flush` docs no longer say it writes to the disk: it hands the data to the OS, and `File.sync` makes it durable (#2172).
+
 ## [0.42.0] - 2026-12-08
 
 ### Changed

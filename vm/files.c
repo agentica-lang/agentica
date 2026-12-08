@@ -54,14 +54,14 @@
 typedef enum {
   FS_OK, FS_NOT_REGULAR, FS_TOO_BIG, FS_OPEN, FS_IS_DIR, FS_READ, FS_WRITE, FS_MISSING, FS_LINK, FS_EOF, FS_LONG_LINE,
   FS_MKDIR, FS_RESOLVE, FS_REMOVE, FS_TREE_DEEP, FS_REFUSED, FS_LOCK, FS_NOT_LOCKABLE, FS_RENAME, FS_CHMOD,
-  FS_SYMLINK, FS_READLINK, FS_COPY, FS_NO_MEMORY
+  FS_SYMLINK, FS_READLINK, FS_COPY, FS_SYNC, FS_NO_MEMORY
 } fs_status;
 
 typedef enum {
   OP_READ_TEXT, OP_WRITE_TEXT, OP_APPEND_TEXT, OP_STAT, OP_LIST, OP_MKDIR, OP_OPEN_READ, OP_OPEN_WRITE,
   OP_OPEN_APPEND, OP_READ_BYTES, OP_READ_LINE, OP_READ_BLOCK, OP_WRITE, OP_CLOSE, OP_REAL, OP_LSTAT,
   OP_OPEN_CREATE, OP_MKDIR_PRIVATE, OP_REMOVE, OP_TRY_LOCK, OP_RENAME, OP_SHA256, OP_REPLACE, OP_RENAME_OVER, OP_CHMOD,
-  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP, OP_BINREAD
+  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP, OP_BINREAD, OP_SYNC
 } op_kind;
 
 typedef struct {
@@ -1551,6 +1551,11 @@ static void work_write(op *o) {
   if (!write_all(o->st->fd, o->in, o->in_len, &o->err)) o->status = FS_WRITE;
 }
 
+static void work_sync(op *o) {
+  work_write(o);
+  if (o->status == FS_OK && agc_fs_fdatasync(o->st->fd) != 0) fail_op(o, FS_SYNC, errno);
+}
+
 static void work_close(op *o) {
   file_state *st = o->st;
   if (st->writable && st->end && !write_all(st->fd, st->buf, st->end, &o->err)) o->status = FS_WRITE;
@@ -1593,6 +1598,7 @@ static void work(void *data) {
     case OP_READ_LINE: work_read_line(o); break;
     case OP_READ_BLOCK: work_read_block(o); break;
     case OP_WRITE: work_write(o); break;
+    case OP_SYNC: work_sync(o); break;
     case OP_CLOSE: work_close(o); break;
     case OP_SHA256: work_sha256(o); break;
   }
@@ -1785,6 +1791,7 @@ static agc_value common_error(agc_vm *vm, const op *o) {
     case FS_TREE_DEEP: return error_of(vm, AGC_KIND_IO_FAILED, too_deep);
     case FS_REFUSED: return error_of(vm, AGC_KIND_ARGUMENT, refused_path);
     case FS_LOCK: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot lock file", o->err);
+    case FS_SYNC: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot sync file", o->err);
     case FS_NOT_LOCKABLE: return error_of(vm, AGC_KIND_IO_FAILED, not_lockable);
     case FS_CHMOD: return os_error(vm, "filesystem: cannot change the mode", o->path, path_len, o->err);
     case FS_READLINK: return os_error(vm, "filesystem: cannot read symbolic link", o->path, path_len, o->err);
@@ -2008,7 +2015,8 @@ static bool fs_denied(agc_vm *vm, uint32_t span) {
 static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
   o->vm = vm;
   if (!o->st || !o->st->poller) {
-    unsigned flags = o->kind == OP_WRITE || o->kind == OP_CLOSE || o->kind == OP_COPY ? AGC_JOB_FLUSH : 0;
+    unsigned flags =
+      o->kind == OP_WRITE || o->kind == OP_SYNC || o->kind == OP_CLOSE || o->kind == OP_COPY ? AGC_JOB_FLUSH : 0;
     agc_io_start_flags(vm, &file_io, o, context, timeout, more, flags);
     return agc_void();
   }
@@ -2292,6 +2300,12 @@ static file_state *read_state(agc_vm *vm, agc_value handle, int64_t *timeout, ag
   return usable(vm, handle, true, failure);
 }
 
+/* The same for a write handle. */
+static file_state *write_state(agc_vm *vm, agc_value handle, int64_t *timeout, agc_value *failure) {
+  if (blocked(vm, handle, timeout, failure)) return NULL;
+  return usable(vm, handle, false, failure);
+}
+
 static agc_value read_op(agc_vm *vm, agc_value handle, op_kind kind, size_t count, int64_t timeout) {
   agc_value failure;
   file_state *st = read_state(vm, handle, &timeout, &failure);
@@ -2347,10 +2361,11 @@ static agc_value builtin_read_line(agc_vm *vm, agc_value *args, uint32_t span) {
   return start(vm, o, args[0], timeout);
 }
 
-/* The buffered output, then `len` bytes of data and an LF when `newline`, in one write job. */
-static agc_value write_out(agc_vm *vm, agc_value handle, file_state *st, const uint8_t *data, size_t len, bool newline,
-                           int64_t timeout) {
-  op *o = call_op(vm, OP_WRITE, st);
+/* The buffered output, then `len` bytes of data and an LF when `newline`, in one job of KIND (a write, or a write and a
+   sync). */
+static agc_value write_out(agc_vm *vm, op_kind kind, agc_value handle, file_state *st, const uint8_t *data, size_t len,
+                           bool newline, int64_t timeout) {
+  op *o = call_op(vm, kind, st);
   o->in_len = agc_size_add(agc_size_add(st->end, len), newline ? 1 : 0);
   o->in = malloc(o->in_len ? o->in_len : 1);
   if (!o->in) agc_out_of_memory();
@@ -2363,10 +2378,9 @@ static agc_value write_out(agc_vm *vm, agc_value handle, file_state *st, const u
 
 static agc_value write_bytes(agc_vm *vm, agc_value handle, const uint8_t *data, size_t len, int64_t timeout) {
   agc_value failure;
-  if (blocked(vm, handle, &timeout, &failure)) return failure;
-  file_state *st = usable(vm, handle, false, &failure);
+  file_state *st = write_state(vm, handle, &timeout, &failure);
   if (!st) return failure;
-  if (st->end + len > WRITE_BUFFER) return write_out(vm, handle, st, data, len, false, timeout);
+  if (st->end + len > WRITE_BUFFER) return write_out(vm, OP_WRITE, handle, st, data, len, false, timeout);
   if (!st->buf) {
     st->buf = malloc(WRITE_BUFFER);
     if (!st->buf) agc_out_of_memory();
@@ -2393,16 +2407,26 @@ static agc_value builtin_write_bytes(agc_vm *vm, agc_value *args, uint32_t span)
   return write_bytes(vm, args[0], data, len, agc_as_int(vm, args[2]));
 }
 
-static agc_value builtin_flush(agc_vm *vm, agc_value *args, uint32_t span) {
+/* File.flush (KIND OP_WRITE) sends the buffered output; File.sync (OP_SYNC) sends it and then the file's data to the
+   disk, in the same pool job. A pipe, a FIFO or a terminal has no disk to reach: fsync refuses it with EINVAL, and so
+   does File.sync, before it starts a job. */
+static agc_value send_buffer(agc_vm *vm, agc_value *args, uint32_t span, op_kind kind) {
   if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
   agc_value failure;
   int64_t timeout = agc_as_int(vm, args[1]);
-  if (blocked(vm, args[0], &timeout, &failure)) return failure;
-  file_state *st = usable(vm, args[0], false, &failure);
+  file_state *st = write_state(vm, args[0], &timeout, &failure);
   if (!st) return failure;
-  if (!st->end) return ok_void();
-  return write_out(vm, args[0], st, NULL, 0, false, timeout);
+  if (kind == OP_WRITE && !st->end) return ok_void();
+  if (kind == OP_SYNC && st->poller)
+    return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot sync file", EINVAL);
+  return write_out(vm, kind, args[0], st, NULL, 0, false, timeout);
 }
+
+static agc_value builtin_flush(agc_vm *vm, agc_value *args, uint32_t span) {
+  return send_buffer(vm, args, span, OP_WRITE);
+}
+
+static agc_value builtin_sync(agc_vm *vm, agc_value *args, uint32_t span) { return send_buffer(vm, args, span, OP_SYNC); }
 
 static agc_value builtin_close(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
@@ -2672,7 +2696,7 @@ static agc_value writer_put(agc_vm *vm, agc_line_writer *w, file_state *st, agc_
     if (!st->buf) agc_out_of_memory();
     st->cap = CHUNK;
   }
-  if (total > st->cap - st->end) return write_out(vm, w->handle, st, data, len, newline, w->timeout);
+  if (total > st->cap - st->end) return write_out(vm, OP_WRITE, w->handle, st, data, len, newline, w->timeout);
   if (len) memcpy(st->buf + st->end, data, len);
   if (newline) st->buf[st->end + len] = '\n';
   st->end += total;
@@ -2938,6 +2962,7 @@ const agc_builtin agc_file_builtins[] = {
   {"File.readlink", 2, builtin_readlink, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.copy", 3, builtin_copy, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.binread", 2, builtin_binread, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
+  {"File.sync", 2, builtin_sync, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
 };
 
 const size_t agc_file_builtin_count = sizeof agc_file_builtins / sizeof agc_file_builtins[0];

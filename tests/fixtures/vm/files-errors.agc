@@ -51,6 +51,7 @@ def main() -> Void
   IO.inspect(File.read_bytes(h, 1, 0))
   IO.inspect(File.read_line(h, -5))
   IO.inspect(File.flush(h, 0))
+  IO.inspect(File.sync(h, 0))
   IO.inspect(File.close(h, 0))
   w = Result.unwrap!(File.open(at(dir, "w.txt"), "write", 60000))
   IO.inspect(File.write_bytes(w, "a".bytes, 0))

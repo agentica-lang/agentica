@@ -22,8 +22,8 @@ import time
 
 import pytest
 
-from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, ROOT, UNDER_WINE, WINDOWS, Child, cli, compile_agc,
-                                 host_only, output_lines, run, scaled, vm_command, vm_environment)
+from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, ROOT, TARGET_OS, UNDER_WINE, WINDOWS, Child, cli,
+                                 compile_agc, host_only, output_lines, run, scaled, tool, vm_command, vm_environment)
 from tests.test_vm_stdout import ROWS_PROGRAM, STUCK_ROWS
 from tests.vm_os_support import symlink
 from tests.windows_support import long_paths_enabled
@@ -1024,6 +1024,50 @@ end
 
 """ % literal(path))
     assert path.read_text() == "cleanup"
+
+
+SYNC_PROGRAM = """def kind(r: Result[Void]) -> String
+  case r
+    ok(_) -> return "ok"
+    error(e) -> return e.kind
+  end
+end
+
+def main() -> Void
+  path = System.args()[0]
+  out = File.open(path, "write").unwrap!
+  _ = File.write(out, "abc")
+  puts(kind(File.sync(out)))
+  _ = File.write(out, "de")
+  puts(kind(File.sync(out, 1000)))
+  puts(kind(File.sync(out, 0)))
+  _ = File.close(out)
+  puts(kind(File.sync(out)))
+  input = File.open(path, "read").unwrap!
+  puts(kind(File.sync(input)))
+  _ = File.close(input)
+end
+"""
+
+
+@host_only(TARGET_OS != "linux", "the counting fdatasync is an LD_PRELOAD library of glibc, which macOS and Windows "
+           "do not load; files-handles.agc checks File.sync's results everywhere")
+def test_file_sync_writes_the_buffer_then_fdatasyncs_the_file_and_refuses_a_closed_or_read_handle(new_dir):
+    root = new_dir()
+    shim, log, path = root / "fsync_shim.so", root / "sync.log", root / "data.txt"
+    built = run([tool("cc"), "-shared", "-fPIC", "-O1", "-o", str(shim), str(FIXTURES / "fsync_shim.c"), "-ldl"])
+    assert built.code == 0, built.stderr
+    source = root / "program.agc"
+    source.write_text(SYNC_PROGRAM, encoding="utf-8")
+    # An ASan VM checks that its runtime comes first among the loaded libraries; the shim only wraps two calls.
+    asan = ":".join(filter(None, [os.environ.get("ASAN_OPTIONS"), "verify_asan_link_order=0"]))
+    preload = ":".join(filter(None, [str(shim), os.environ.get("LD_PRELOAD")]))
+    env = vm_environment({"LD_PRELOAD": preload, "FSYNC_SHIM_LOG": str(log), "ASAN_OPTIONS": asan})
+    result = run(cli() + [source, path], env=env)
+    assert (result.code, result.stdout.splitlines()) == (0, ["ok", "ok", "argument", "io.closed", "io.failed"]), result
+    calls = log.read_text().splitlines() if log.exists() else []
+    synced = [line for line in calls if line.split(" ")[1] == str(path)]
+    assert synced == ["fdatasync %s 3" % path, "fdatasync %s 5" % path]
 
 
 REPLACE_PROGRAM = """def fill(letter: String) -> Bytes

@@ -1,7 +1,7 @@
 {
   "exit": 1,
   "code": "RUNTIME-INVALID-COUNT",
-  "steps": 462,
+  "steps": 467,
   "stdout": [
     "error(\"filesystem: path does not refer to a regular file\", kind: \"io.not_found\", code: 2, details: {\"path\": \"@tmp/missing\"})",
     "error(\"filesystem: path does not refer to a regular file\", kind: \"io.is_directory\", code: 21, details: {\"path\": \"@tmp\"})",
@@ -60,6 +60,7 @@
     "error(\"filesystem: invalid path \\\"\\\\u0000\\\"\", kind: \"argument\")",
     "error(\"filesystem: max_bytes must be between 1 and 1048576\", kind: \"argument\")",
     "error(\"filesystem: max_bytes must be between 1 and 1048576\", kind: \"argument\")",
+    "error(\"filesystem: timeout must be positive milliseconds\", kind: \"argument\")",
     "error(\"filesystem: timeout must be positive milliseconds\", kind: \"argument\")",
     "error(\"filesystem: timeout must be positive milliseconds\", kind: \"argument\")",
     "error(\"filesystem: timeout must be positive milliseconds\", kind: \"argument\")",

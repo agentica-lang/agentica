@@ -109,7 +109,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "File.flush",
     effects: ["filesystem"],
-    description: "Flush pending file output.",
+    description: "Hand the handle's buffered output to the OS; File.sync makes it durable.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -332,6 +332,22 @@ ROWS: List[Model.Builtin] = [
       "Make the symbolic link link whose text is target, which need not exist and is read from the folder of link " +
       "when relative; an existing path at link is an error, never replaced; io.unsupported on Windows without the " +
       "right to make links or where the system answers ENOTSUP; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "File.sync",
+    parameters: [
+      Model.Named(name: "handle", type: Types.Type.Opaque("File.Handle")),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int, default: Model.Default.Whole(30000)),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "File.sync",
+    effects: ["filesystem"],
+    description: (
+      "Write the handle's buffered output and wait until the OS has the file's data on the disk (fdatasync); " +
+      "the handle must be open for writing; VM only."
     ),
     alternatives: [],
   ),
