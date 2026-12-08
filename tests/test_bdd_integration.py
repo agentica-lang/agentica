@@ -24,7 +24,8 @@ except ImportError:  # Windows
     fcntl = None
 
 # The deadline of a step is scaled for slow runners, but stays under the 30 s deadline of a whole scenario (the
-# default of `agentica test --test-timeout-ms`), or a slow step would end as a scenario timeout instead.
+# default of `agentica test --test-timeout-ms`), or a slow step would end as a scenario timeout instead, except where a
+# test kills the driver itself (the kill-the-driver test).
 def ms(milliseconds):
     return str(min(scaled(milliseconds), 25000))
 
