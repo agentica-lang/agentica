@@ -2,7 +2,7 @@
 title: TOML (std)
 weight: 5
 description: El módulo std/toml, que lee y escribe documentos TOML 1.0.
-source_hash: "ac6f65c59e84"
+source_hash: "f81d81e494f1"
 ---
 
 `std/toml` está escrito en Agentica y lee y escribe todo TOML 1.0: `import Toml from "std/toml"`. `parse` crea un `Toml.Value` (un enum recursivo), `encode` lo vuelve a escribir y `to_json` lo convierte para que `JSON.decode` pueda rellenar una estructura. Cada función devuelve un `Result` y nunca detiene el programa, sea cual sea la entrada.
@@ -107,7 +107,7 @@ true
 
 ## Decodificación tipada {#typed-decoding}
 
-`Toml.to_json` convierte un `DateTime` en su cadena y mantiene separados los enteros y los flotantes (`port = 8080.0` no se decodifica en un `Int`). `inf` y `nan` no tienen forma JSON: dan error. Después, `JSON.decode(json, Config)` rellena una estructura, y sus errores nombran la ruta del campo.
+`Toml.to_json` convierte un `DateTime` en su cadena y mantiene separados los enteros y los flotantes (`port = 8080.0` no se decodifica en un `Int`). `inf` y `nan` no tienen forma JSON: dan error. Después, `JSON.decode(json, Config)` rellena una estructura, y sus errores nombran la ruta del campo. `JSON.decode(json, Config, strict: true)` también rechaza una clave que `Config` no tiene, con su ruta de clave (`limits.cpus: unknown key`).
 
 ```agentica
 import Toml from "std/toml"
@@ -125,7 +125,7 @@ end
 def load(text: String) -> Result[Config]
   doc = try Toml.parse(text)
   json = try Toml.to_json(doc)
-  JSON.decode(json, Config)
+  JSON.decode(json, Config, strict: true)
 end
 
 def main() -> Void
@@ -133,6 +133,7 @@ def main() -> Void
   puts(config.name)
   puts(config.limits.cpu)
   puts(load("name = \"web\"\nport = 8080.0\n[limits]\ncpu = 4\n").message)
+  puts(load("name = \"web\"\nport = 8080\n[limits]\ncpus = 4\n").message)
 end
 ```
 
@@ -140,4 +141,5 @@ end
 web
 4
 port: expected signed 64-bit Int
+limits.cpus: unknown key
 ```

@@ -1,8 +1,8 @@
 ---
 title: Tarea
 weight: 1
-description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
-source_hash: "6820a6e3a475"
+description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; pregunta si una ha terminado; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
+source_hash: "a295177bc42c"
 ---
 
 Las tareas ejecutan funciones al mismo tiempo. Consulta la página del tour [Tareas](/tour/tasks/).
@@ -90,7 +90,7 @@ Task.spawn_link(function: Fn[A, R], argument: A) -> Task[R]
 
 Inicia la tarea como `Task.spawn` (las mismas formas y el bloque) y la enlaza con el llamador antes de que pueda ejecutarse.
 
-- Un enlace une las dos tareas en ambos sentidos y dura hasta que una de las dos termina o `Task.unlink` lo quita. `Task.link` crea el mismo enlace entre tareas en marcha.
+- Un enlace une las dos tareas en ambos sentidos y dura hasta que una de las dos termina o [Task.unlink](#taskunlink) lo quita. [Task.link](#tasklink) crea el mismo enlace entre tareas en marcha.
 - Un fallo de un extremo termina la otra con el mismo diagnóstico: el mismo código, mensaje y lugar, así que una espera o un monitor de ella informa del error original. La tarea falla cuando le toca ejecutarse, y ninguno de su propio código se ejecuta entre medias. Una tarea que está en un turno en otro planificador cuando llega el fallo termina ese turno, y si devuelve algo en él, termina con su propio resultado. Cuando el fallo llega a `main`, la ejecución termina con ese diagnóstico.
 - El fallo sigue por los enlaces de las tareas que alcanza: una tarea hija fallida termina a su tarea padre, que termina a sus otras tareas hijas enlazadas, y así sucesivamente. Las tareas no enlazadas siguen el árbol de tareas: un fallo cancela a las tareas hijas de la tarea fallida.
 - Una devolución o una cancelación deja la otra tarea en marcha. Una cancelación de una tarea padre aún llega a sus tareas hijas, como para cualquier tarea. Una tarea que terminó antes de que llegue el fallo no falla.
@@ -116,6 +116,96 @@ end
 
 ```output
 true
+```
+
+## Task.link {#tasklink}
+
+```signature
+Task.link(task: Task[R]) -> Void
+```
+
+Enlaza al llamador y a `task` (un `Task[R]` o un `TaskRef`) en ambos sentidos, el enlace que crea `Task.spawn_link`: un fallo de cualquiera termina al otro con el mismo diagnóstico, como se describe allí.
+
+- Enlazar una tarea que ya está enlazada con el llamador no hace nada, y tampoco enlazar al propio llamador. Hay un solo enlace entre dos tareas.
+- Si `task` ya ha fallado, el fallo llega al llamador de inmediato: el llamador falla con ese diagnóstico justo después de la llamada, y ningún código suyo se ejecuta después. El fallo sigue contando una sola vez. Una tarea que devolvió un valor o fue cancelada no tiene enlace que tomar, y la llamada no hace nada. Un llamador que atrapa recibe un aviso en ambos casos ([Task.trap_exit](#tasktrap_exit)).
+- Una tarea hija que se enlaza con su padre queda enlazada como una tarea hija de `Task.spawn_link`: un fallo del padre la hace fallar con el diagnóstico del padre en lugar de cancelarla.
+- El árbol de tareas va primero: una tarea más profunda del árbol, bajo una tarea hija que no está enlazada, se cancela con el subárbol de esa tarea hija, aunque esté enlazada con la tarea fallida.
+
+```agentica
+def boom(go: Channel[Int]) -> Int
+  _ = go.recv(5000).unwrap!
+  10 / 0
+end
+
+def watcher(target: Task[Int]) -> Result[Int]
+  Task.link(target)
+  Task.sleep(60000)
+  ok(1)
+end
+
+def main() -> Void
+  go: Channel[Int] = Channel.new(1)
+  target = Task.spawn(&boom, go)
+  watching = Task.spawn(&watcher, target)
+  Task.sleep(10)
+  _ = go.send(1, 1000)
+  case Task.await(watching)
+    ok(n) -> puts(n)
+    error(e) -> puts(e.message.start_with?("task crashed: RUNTIME-DIVISION-BY-ZERO"))
+  end
+end
+```
+
+```output
+true
+```
+
+## Task.unlink {#taskunlink}
+
+```signature
+Task.unlink(task: Task[R]) -> Void
+```
+
+Quita el enlace entre el llamador y `task` (un `Task[R]` o un `TaskRef`), en ambos sentidos, lo haya creado `Task.link` o `Task.spawn_link`. Después, un fallo de cualquiera de los extremos ya no llega al otro.
+
+- Un fallo que llegó al llamador antes de la llamada aún lo hace fallar: el enlace se comprueba cuando ocurre el fallo, no cuando el llamador se ejecuta de nuevo. Del mismo modo, un llamador que atrapa aún puede recibir el aviso de un final anterior a la llamada.
+- Desenlazar una tarea que no está enlazada con el llamador no hace nada. Una tarea hija de `Task.spawn_link` que se desenlaza es como una tarea hija de `Task.spawn`: un fallo de su padre la cancela.
+
+## Task.trap_exit {#tasktrap_exit}
+
+```signature
+Task.trap_exit(channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+```
+
+Desde esta llamada, la tarea en ejecución atrapa las salidas: el final de una tarea enlazada con ella ya no la hace fallar, y `message(TaskDown(...))` entra en `channel` en su lugar, una vez por cada final de una tarea enlazada. Así vigila un supervisor a los trabajadores que enlaza y los reinicia. `TaskDown` es el registro de [Task.monitor](#taskmonitor).
+
+- Se envía cada final de una tarea enlazada: un fallo con su diagnóstico (`TaskExit.Crashed`), una devolución (`TaskExit.Ok`) y una cancelación (`TaskExit.Cancelled`).
+- El aviso llega como el de un monitor: una vez que la tarea terminada ha cerrado lo que posee, construido por `message` en una tarea propia. Un fallo atrapado cuenta como observado en cuanto su aviso está en el canal.
+- Enlazar una tarea que ya terminó envía su aviso de inmediato, haya fallado o no. Cada `Task.link` de ese tipo envía un aviso más, ya que no se guarda ningún enlace.
+- Un aviso se construye cuando la tarea termina, así que aún puede llegar, al canal anterior, el de un final anterior a una segunda llamada o a un `Task.unlink`.
+- Atrapar cubre solo lo que llega a la tarea. Su propio fallo sigue haciendo fallar a las tareas enlazadas con ella que no atrapan. Un fallo que le llegó antes de la llamada aún la hace fallar.
+- Una tarea hija de `Task.spawn_link` que atrapa no falla por un fallo de su padre: recibe el aviso y sigue, como una tarea hija no enlazada de su abuelo, así que un fallo de ese antecesor aún la cancela.
+- No hay forma de dejar de atrapar. Una segunda llamada reemplaza el canal y el mensaje.
+
+```agentica
+enum Msg
+  Down(TaskDown)
+end
+
+def worker() -> Int = 10 / 0
+
+def main() -> Void
+  inbox: Channel[Msg] = Channel.new(1)
+  Task.trap_exit(inbox) do |down| Msg.Down(down) end
+  _ = Task.spawn_link(&worker)
+  case inbox.recv(5000).unwrap!
+    Msg.Down(down) -> puts("#{down.reason} #{down.code}")
+  end
+end
+```
+
+```output
+TaskExit.Crashed RUNTIME-DIVISION-BY-ZERO
 ```
 
 ## Task.await {#taskawait}
@@ -406,13 +496,13 @@ error("task: cancelled", kind: "task.cancelled")
 ## Task.monitor {#taskmonitor}
 
 ```signature
-Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Void
+Task.monitor(task: Task[R], channel: Channel[M], message: Fn[TaskDown, M]) -> Ref
 ```
 
 Cuando `task` termina por cualquier motivo (devuelve un valor, falla o se cancela), el runtime envía `message(TaskDown(...))` a `channel` una sola vez. No hay `select`, así que el canal suele ser el único canal del llamador, un enum con una variante para el aviso: `Task.monitor(task, inbox) do |down| Msg.Down(down) end`.
 
 - `TaskDown` es un registro integrado: `task_id: Int` (el `task.id` de la tarea), `reason: TaskExit`, y luego el diagnóstico de un fallo: `code: String` (el código estable, como `RUNTIME-DIVISION-BY-ZERO`, para comparar), `message: String`, y `file: String`, `line: Int` y `column: Int`, donde se lanzó el error. Para `TaskExit.Ok` y `TaskExit.Cancelled` las cadenas son `""` y los números `0`. `TaskExit` es un enum integrado: `TaskExit.Ok`, `TaskExit.Crashed` o `TaskExit.Cancelled`, que se leen en el mismo orden que `Task.await` (primero un fallo, luego una cancelación). Los dos nombres están reservados.
-- Una tarea que ya terminó recibe su aviso de inmediato, y una tarea puede tener varios monitores, cada uno con su propio aviso. Un monitor no se puede quitar.
+- Una tarea que ya terminó recibe su aviso de inmediato, y una tarea puede tener varios monitores, cada uno con su propio aviso. La llamada devuelve un `Ref` que [Task.demonitor](#taskdemonitor) recibe para quitar el monitor; una llamada que lo descarta está bien.
 - El envío nunca espera y nunca falla. Un aviso que encuentra el canal lleno entra igual, por encima de su capacidad, después de los valores que ya hay en él; así que no se pierde mientras el canal esté abierto: un `send` sigue encontrando el canal lleno hasta que el receptor haya tomado los valores que exceden la capacidad. La capacidad no limita estos avisos: cada uno que queda por encima ocupa un valor más en memoria. Un aviso para un canal cerrado, o para el canal de [System.subscribe](/library/io-and-system/system/#systemsubscribe), se descarta sin error.
 - Un fallo cuyo aviso entra en el canal cuenta como observado, igual que una espera, así que no hace que la ejecución termine con código 1. Cuenta en cuanto el aviso está en el canal, aunque nadie lo reciba nunca. Un monitor a través de un `TaskRef` no observa el fallo: solo lo observa quien tiene el `Task[R]`, que puede esperarla.
 - `task` también puede ser el `TaskRef` de [Task.current](#taskcurrent).
@@ -477,6 +567,42 @@ restart job 2 after RUNTIME-DIVISION-BY-ZERO
 
 El fallo del primer intento sigue yendo a stderr en el momento en que ocurre.
 
+## Task.demonitor {#taskdemonitor}
+
+```signature
+Task.demonitor(monitor: Ref) -> Bool
+```
+
+Quita el monitor cuyo `Ref` devolvió [Task.monitor](#taskmonitor). Después de la llamada su aviso nunca entra en el canal, así que una tarea que vigila a un par de vida corta, como el llamador de una solicitud, puede vigilarlo por solicitud y quitar el monitor cuando la solicitud termina.
+
+- Da `true` cuando el aviso aún no se había enviado, también cuando la tarea había terminado y su bloque `message` seguía ejecutándose: el bloque puede terminar, pero su valor no se envía.
+- Da `false` cuando no queda nada que quitar: el aviso ya está en el canal (o un canal cerrado lo descartó), el bloque `message` falló o fue cancelado, el monitor se quitó antes, o el `Ref` no es el de un monitor. Un aviso enviado antes de la llamada se queda en el canal: después de `false`, recíbelo o ignóralo.
+- Un monitor quitado cuyo aviso no se envió no observa un fallo.
+- El propio bloque `message` de un monitor puede quitarlo (dado su `Ref`, por un canal, por ejemplo): la llamada da `true` y el aviso se descarta.
+
+```agentica
+def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!
+
+def main() -> Void
+  downs: Channel[TaskDown] = Channel.new(4)
+  go: Channel[Int] = Channel.new(1)
+  caller = Task.spawn(&wait_for, go)
+  watch = Task.monitor(caller, downs) do |down| down end
+  puts(Task.demonitor(watch))
+  _ = go.send(1, 1000)
+  puts(Task.await(caller))
+  puts(downs.empty?)
+  puts(Task.demonitor(watch))
+end
+```
+
+```output
+true
+1
+true
+false
+```
+
 ## Task.current {#taskcurrent}
 
 ```signature
@@ -484,7 +610,7 @@ Task.current() -> TaskRef
 task.id() -> Int
 ```
 
-`Task.current` da la tarea en ejecución como un `TaskRef`, para que otra tarea pueda vigilarla. `TaskRef` es un tipo integrado y reservado, para una tarea cuyo tipo de resultado no se conoce en el lugar de la llamada: `Task.monitor`, `Task.cancel` e `id` lo reciben, y una espera sobre él es `CHECK-TYPE-MISMATCH` en el argumento (no tiene resultado que dar; vigílalo para saber cuándo termina). Se imprime como `<Task>` y no tiene igualdad. `task.id` da el número que identifica una tarea en la ejecución, para un `Task[R]` o un `TaskRef`: el `task_id` de su `TaskDown`.
+`Task.current` da la tarea en ejecución como un `TaskRef`, para que otra tarea pueda vigilarla. `TaskRef` es un tipo integrado y reservado, para una tarea cuyo tipo de resultado no se conoce en el lugar de la llamada: `Task.monitor`, `Task.cancel`, `id` y `alive?` lo reciben, y una espera sobre él es `CHECK-TYPE-MISMATCH` en el argumento (no tiene resultado que dar; vigílalo para saber cuándo termina). Se imprime como `<Task>` y no tiene igualdad. `task.id` da el número que identifica una tarea en la ejecución, para un `Task[R]` o un `TaskRef`: el `task_id` de su `TaskDown`.
 
 Un hijo vigila la tarea que lo inició:
 
@@ -513,6 +639,38 @@ end
 ```output
 7
 parent ended: TaskExit.Ok
+```
+
+## Task.alive? {#taskalive}
+
+```signature
+task.alive?() -> Bool
+```
+
+Da `false` una vez que la tarea (un `Task[R]` o un `TaskRef`) ha terminado, haya devuelto un valor, fallado o sido cancelada, y ha cerrado lo que posee: el punto en que `Task.await` de ella devuelve el control de inmediato y sus monitores envían sus avisos. Hasta entonces da `true`.
+
+- No espera, no toma ningún resultado y no observa un fallo: un fallo que solo vio `alive?` aún hace que la ejecución termine con código 1.
+- `Task.alive?(task)` es la misma llamada. Para esperar el final, espera la tarea o vigílala.
+
+```agentica
+def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!
+
+def main() -> Void
+  go: Channel[Int] = Channel.new(1)
+  task = Task.spawn(&wait_for, go)
+  puts(task.alive?)
+  _ = go.send(1, 1000)
+  while task.alive?
+    Task.sleep(1)
+  end
+
+  puts(Task.await(task))
+end
+```
+
+```output
+true
+1
 ```
 
 ## Task.pending_count {#taskpending_count}
