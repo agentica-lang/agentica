@@ -37,6 +37,15 @@ struct Pair
   y: String
 end
 
+struct Unit
+end
+
+struct Empties
+  items: List[Int]
+  table: Map[String, Int]
+  unit: Unit
+end
+
 def hex(text: String) -> Bytes = OpenSSL.Digest.hexdecode(text).unwrap!
 
 def entry() -> Entry
@@ -83,6 +92,12 @@ def main() -> Void
   case Term.decode(big, Tree)
     ok(value) -> puts("tree #{Term.encode(value).unwrap! == big} #{big.size}")
     error(e) -> puts("tree #{e.message}")
+  end
+  # Empty containers, each the first one the decoder closes.
+  empties = Empties(items: [], table: {}, unit: Unit())
+  case Term.decode(Term.encode(empties).unwrap!, Empties)
+    ok(value) -> puts("empties #{value == empties} #{value.items} #{value.table}")
+    error(e) -> puts("empties #{e.message}")
   end
 
   # Keys in another order, and an ignored key that holds a list, a map and every simple value.

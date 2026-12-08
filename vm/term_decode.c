@@ -235,7 +235,9 @@ static const agc_string *missing_field(const decoder *d, const frame *f) {
 static bool close_frame(decoder *d, frame *f, agc_value *v, agc_value *error) {
   agc_vm *vm = d->vm;
   switch (f->kind) {
-    case FRAME_LIST: *v = agc_list_value(agc_list_from_array(d->vals + f->base, f->n)); break;
+    case FRAME_LIST:
+      *v = f->n ? agc_list_value(agc_list_from_array(d->vals + f->base, f->n)) : vm->rt->empty_list;
+      break;
     case FRAME_MAP: {
       agc_map *m = agc_as_map(vm, vm->rt->empty_map);
       for (size_t k = 0; k < f->n; k += 2) {
