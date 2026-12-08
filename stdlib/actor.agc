@@ -198,7 +198,7 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
     case clocked
       some(timeout) ->
         now = Time.monotonic_ms
-        deadline = armed(timeout, state, deadline, now)
+        deadline = next_deadline(timeout, state, deadline, now)
         case deadline
           some(at) ->
             due = at <= now
@@ -212,7 +212,7 @@ def run[S, M](setup: Setup[S, M]) -> Result[Void]
     if due
       break if inbox.closed? and inbox.empty?
 
-      step = ring(behaviour.timeout, state)
+      step = run_timeout(clocked.unwrap!, state)
       deadline = none
     else
       case inbox.recv(wait.unwrap_or(IDLE_MS))
@@ -259,21 +259,16 @@ def deadline_timeout[S](timeout: Optional[Timeout[S]]) -> Optional[Timeout[S]]
   end
 end
 
-# The step of the timeout's `handle`, for a timeout that is due.
-def ring[S](timeout: Optional[Timeout[S]], state: S) -> Step[S]
-  case timeout
-    some(t) -> t.handle.call(state)
-    none -> Step.Continue(state)
-  end
-end
+# The step of the timeout's `handle`, for a deadline that is due.
+def run_timeout[S](timeout: Timeout[S], state: S) -> Step[S] = timeout.handle.call(state)
 
 # The pending deadline of a `Deadline` timeout at `now`: none when `after_ms` gives none, else the earlier of the
 # pending deadline and `now` plus the period, or that alone when none is pending. A period counts at least 1 ms, so
 # that the messages get their turn after a timeout, and at most MAX_PERIOD_MS, so that the sum does not overflow.
-def armed[S](timeout: Timeout[S], state: S, deadline: Optional[Int], now: Int) -> Optional[Int]
+def next_deadline[S](timeout: Timeout[S], state: S, deadline: Optional[Int], now: Int) -> Optional[Int]
   case timeout.after_ms.call(state)
     some(ms) ->
-      due_at = now + clamped(ms)
+      due_at = now + clamp_period(ms)
       case deadline
         some(pending) if pending <= due_at -> deadline
         _ -> some(due_at)
@@ -282,7 +277,7 @@ def armed[S](timeout: Timeout[S], state: S, deadline: Optional[Int], now: Int) -
   end
 end
 
-def clamped(ms: Int) -> Int
+def clamp_period(ms: Int) -> Int
   return 1 if ms < 1
   return MAX_PERIOD_MS if ms > MAX_PERIOD_MS
 

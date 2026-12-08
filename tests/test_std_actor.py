@@ -23,7 +23,7 @@ import pytest
 from tests.agentica_test import TESTS, cli, run, vm_environment
 
 # A test file and how many tests it has.
-FILES = [("actor_test.agc", 41), ("supervisor_test.agc", 12)]
+FILES = [("actor_test.agc", 42), ("supervisor_test.agc", 12)]
 
 
 @pytest.mark.parametrize("name,count", FILES)

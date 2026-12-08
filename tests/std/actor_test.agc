@@ -691,6 +691,15 @@ def test_a_deadline_that_gives_none_is_dropped() -> Result[Void]
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
+def test_none_and_then_a_longer_period_push_the_pending_deadline_out() -> Result[Void]
+  actor = deadline_timed(some(300))
+  try Actor.cast(actor.address, Msg.Wait(none))
+  try Actor.cast(actor.address, Msg.Wait(some(60_000)))
+  Task.sleep(600)
+  try Test.eq((try ticks(actor.address)).ticks, 0)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
 def test_a_period_of_the_largest_int_does_not_crash_the_actor() -> Result[Void]
   actor = deadline_timed(some(9_223_372_036_854_775_807))
   try Actor.cast(actor.address, Msg.Add(1))
