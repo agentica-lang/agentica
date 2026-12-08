@@ -18,16 +18,22 @@ enum Msg
   Hold(Channel[Bool], Channel[Int])
   # For the actors with a receive timeout: the wait from now on, and the ticks and messages seen.
   Wait(Optional[Int])
+  # Takes `ms` to handle and does nothing else.
+  Busy(Int)
   Ticks(Channel[Timed])
 end
 
 # The state of an actor with a receive timeout: how long it waits, or the deadline it waits for (0: none), how often
-# its timeout ran and how many messages came.
+# its timeout ran, how many messages came, how many had come when the timeout last ran, when its slow tick ended and
+# the shortest time from the end of a slow tick to the start of the next.
 struct Timed
   after: Optional[Int]
   deadline: Int
   ticks: Int
   messages: Int
+  at_tick: Int
+  ended: Int
+  min_gap: Int
 end
 
 struct Probe
@@ -107,14 +113,62 @@ end
 def timed(after: Optional[Int]) -> Actor.Ref[Timed, Msg] = start_timed(after, 0)
 
 def start_timed(after: Optional[Int], deadline_in: Int) -> Actor.Ref[Timed, Msg]
-  timeout: Actor.Timeout[Timed] = Actor.Timeout(after_ms: &wait, handle: &tick)
+  start_kind(Actor.Timeout(after_ms: &wait, handle: &tick), after, deadline_in)
+end
+
+# A timeout of the deadline kind: `after_ms` gives the period held in the state.
+def deadline_timed(after: Optional[Int]) -> Actor.Ref[Timed, Msg]
+  timeout = Actor.Timeout(after_ms: &period, handle: &tick, kind: Actor.TimeoutKind.Deadline)
+  start_kind(timeout, after, 0)
+end
+
+def start_kind(timeout: Actor.Timeout[Timed], after: Optional[Int], deadline_in: Int) -> Actor.Ref[Timed, Msg]
   behaviour: Actor.Behaviour[Timed, Msg] = Actor.Behaviour(
-    init: -> { Timed(after: after, deadline: deadline_at(deadline_in), ticks: 0, messages: 0) },
+    init: -> { fresh(after, deadline_at(deadline_in), 1_000_000_000) },
     handle: &handle_timed,
     timeout: some(timeout),
   )
 
   Actor.start(behaviour)
+end
+
+def period(state: Timed) -> Optional[Int] = state.after
+
+# A tick that takes 80 ms and keeps the time from its end to the start of the next one.
+def slow_tick(state: Timed) -> Actor.Step[Timed]
+  started = Time.monotonic_ms
+  gap = state.min_gap
+  if state.ended > 0
+    gap = [gap, started - state.ended].min.unwrap!
+  end
+
+  Task.sleep(80)
+  Actor.continue(state.with(ticks: state.ticks + 1, ended: Time.monotonic_ms, min_gap: gap))
+end
+
+# A deadline actor that leaves what its terminate saw in the probe: key 0 how often it ran, 1 the ticks, 5 the messages
+# at the last tick, 6 the messages.
+def stoppable(p: Probe, after: Int) -> Actor.Ref[Timed, Msg]
+  timeout = Actor.Timeout(after_ms: &period, handle: &tick, kind: Actor.TimeoutKind.Deadline)
+  behaviour: Actor.Behaviour[Timed, Msg] = Actor.Behaviour(
+    init: -> { fresh(some(after), 0, 0) },
+    handle: &handle_timed,
+    terminate: some(->(state) { left(p, state) }),
+    timeout: some(timeout),
+  )
+
+  Actor.start(behaviour)
+end
+
+def left(p: Probe, state: Timed) -> Void
+  p.seen.add(0, 1)
+  p.seen.put(1, state.ticks)
+  p.seen.put(5, state.at_tick)
+  p.seen.put(6, state.messages)
+end
+
+def fresh(after: Optional[Int], deadline: Int, min_gap: Int) -> Timed
+  Timed(after: after, deadline: deadline, ticks: 0, messages: 0, at_tick: 0, ended: 0, min_gap: min_gap)
 end
 
 def deadline_at(ms: Int) -> Int
@@ -131,7 +185,7 @@ end
 
 # A deadline fires once, and so does a wait of 0 or less, which would run the timeout again at once.
 def tick(state: Timed) -> Actor.Step[Timed]
-  ticked = state.with(ticks: state.ticks + 1, deadline: 0)
+  ticked = state.with(ticks: state.ticks + 1, deadline: 0, at_tick: state.messages)
   case state.after
     some(ms) if ms <= 0 -> Actor.continue(ticked.with(after: none))
     _ -> Actor.continue(ticked)
@@ -149,6 +203,9 @@ def handle_timed(state: Timed, msg: Msg) -> Actor.Step[Timed]
     Msg.Nap(ms, reply) ->
       Task.sleep(ms)
       Actor.reply(reply, ms)
+      Actor.continue(seen)
+    Msg.Busy(ms) ->
+      Task.sleep(ms)
       Actor.continue(seen)
     Msg.Quit -> Actor.done(seen)
     _ -> Actor.continue(seen)
@@ -531,4 +588,226 @@ def test_a_thousand_actors_with_timeouts_need_no_more_tasks() -> Result[Void]
   end
 
   Test.eq(Task.pending_count(), base)
+end
+
+# Fills the inbox of `address` with `n` messages that take 1 ms each: the inbox stays busy for about `n` ms.
+def flood(address: Address[Msg], n: Int) -> Result[Void]
+  for _ in 1..n
+    try Actor.cast(address, Msg.Busy(1))
+  end
+
+  ok()
+end
+
+def test_a_deadline_timeout_runs_while_a_flood_of_messages_keeps_the_inbox_busy() -> Result[Void]
+  started = Time.monotonic_ms
+  actor = deadline_timed(some(20))
+  try flood(actor.address, 300)
+  state = try ticks(actor.address)
+  elapsed = Time.monotonic_ms - started
+  try Test.eq(state.messages, 300)
+  try Test.assert(state.ticks >= 3, "starved: #{state.ticks} ticks in #{elapsed} ms")
+  # At most one run per period, not a loop.
+  try Test.assert(state.ticks <= elapsed / 20 + 1, "a busy loop: #{state.ticks} ticks in #{elapsed} ms")
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_an_idle_timeout_does_not_run_while_the_same_flood_lasts() -> Result[Void]
+  actor = timed(some(100))
+  try flood(actor.address, 300)
+  state = try ticks(actor.address)
+  try Test.eq(state.ticks, 0)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_due_deadline_runs_before_the_messages_that_wait() -> Result[Void]
+  actor = deadline_timed(some(100))
+  nap = try Actor.send(actor.address) do |reply| Msg.Nap(400, reply) end
+  for _ in 1..3
+    try Actor.cast(actor.address, Msg.Add(1))
+  end
+
+  try Test.eq(Actor.await(nap, 5000), ok(400))
+  state = try ticked(actor.address, 1)
+  # The nap was the one message handled when the deadline passed: the three after it came later.
+  try Test.eq(state.at_tick, 1)
+  try Test.eq(state.messages, 4)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_messages_do_not_move_a_deadline() -> Result[Void]
+  actor = deadline_timed(some(100))
+  # Messages every 20 ms: an idle timeout of 100 ms would never run.
+  for _ in 1..15
+    try Actor.cast(actor.address, Msg.Add(1))
+    Task.sleep(20)
+  end
+
+  state = try ticks(actor.address)
+  try Test.assert(state.ticks >= 2, "moved by messages: #{state.ticks} ticks")
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_deadline_of_zero_or_less_runs_once_and_the_messages_still_come() -> Result[Void]
+  for after in [0, -5]
+    actor = deadline_timed(some(after))
+    for _ in 1..100
+      try Actor.cast(actor.address, Msg.Add(1))
+    end
+
+    state = try ticked(actor.address, 1)
+    # The timeout of this test leaves no wait after its first run: it runs once, as a loop would not.
+    try Test.eq(state.ticks, 1)
+    try Test.assert(state.messages >= 100, "messages starved")
+    try Test.eq(Actor.stop(actor, 5000), ok())
+  end
+
+  ok()
+end
+
+def zero_period(_state: Timed) -> Optional[Int] = some(0)
+
+def count_tick(state: Timed) -> Actor.Step[Timed] = Actor.continue(state.with(ticks: state.ticks + 1))
+
+def test_a_deadline_period_that_stays_at_zero_still_lets_the_messages_through() -> Result[Void]
+  timeout = Actor.Timeout(after_ms: &zero_period, handle: &count_tick, kind: Actor.TimeoutKind.Deadline)
+  actor = start_kind(timeout, none, 0)
+  for _ in 1..20
+    try Actor.cast(actor.address, Msg.Add(1))
+  end
+
+  state = try ticked(actor.address, 3)
+  try Test.eq(state.messages, 20)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_deadline_that_gives_none_is_dropped() -> Result[Void]
+  actor = deadline_timed(some(100))
+  try Actor.cast(actor.address, Msg.Wait(none))
+  Task.sleep(400)
+  try Test.eq((try ticks(actor.address)).ticks, 0)
+  try Actor.cast(actor.address, Msg.Wait(some(20)))
+  try ticked(actor.address, 2)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_none_and_then_a_longer_period_push_the_pending_deadline_out() -> Result[Void]
+  actor = deadline_timed(some(300))
+  try Actor.cast(actor.address, Msg.Wait(none))
+  try Actor.cast(actor.address, Msg.Wait(some(60_000)))
+  Task.sleep(600)
+  try Test.eq((try ticks(actor.address)).ticks, 0)
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_period_of_the_largest_int_does_not_crash_the_actor() -> Result[Void]
+  actor = deadline_timed(some(9_223_372_036_854_775_807))
+  try Actor.cast(actor.address, Msg.Add(1))
+  state = try ticks(actor.address)
+  try Test.eq([state.ticks, state.messages], [0, 1])
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_quiet_deadline_actor_runs_its_timeout_once_a_period() -> Result[Void]
+  started = Time.monotonic_ms
+  actor = deadline_timed(some(100))
+  Task.sleep(450)
+  state = try ticks(actor.address)
+  elapsed = Time.monotonic_ms - started
+  try Test.assert(state.ticks >= 2, "#{state.ticks} ticks in #{elapsed} ms")
+  try Test.assert(state.ticks <= elapsed / 100 + 1, "#{state.ticks} ticks in #{elapsed} ms")
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_the_deadline_counts_from_the_end_of_the_timeout() -> Result[Void]
+  timeout = Actor.Timeout(after_ms: &period, handle: &slow_tick, kind: Actor.TimeoutKind.Deadline)
+  actor = start_kind(timeout, some(100), 0)
+  state = try ticked(actor.address, 3)
+  try Test.assert(state.min_gap >= 90, "the next tick came #{state.min_gap} ms after the end of the last")
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_shorter_period_moves_the_pending_deadline_up_and_a_longer_one_waits_for_it() -> Result[Void]
+  shorter = deadline_timed(some(60_000))
+  try Actor.cast(shorter.address, Msg.Wait(some(50)))
+  try Test.assert((try ticked(shorter.address, 1)).ticks >= 1, "the long deadline was kept")
+  try Test.eq(Actor.stop(shorter, 5000), ok())
+  longer = deadline_timed(some(100))
+  try Actor.cast(longer.address, Msg.Wait(some(60_000)))
+  try ticked(longer.address, 1)
+  Task.sleep(300)
+  try Test.eq((try ticks(longer.address)).ticks, 1)
+  Test.eq(Actor.stop(longer, 5000), ok())
+end
+
+# The first deadline passes while a 300 ms nap runs, and the actor is stopped during the nap.
+def test_a_stopped_actor_runs_a_due_timeout_before_the_messages_left_and_none_when_there_are_no_more() -> Result[Void]
+  queued = probe()
+  actor = stoppable(queued, 100)
+  try Actor.cast(actor.address, Msg.Nap(300, Channel.new(1)))
+  for _ in 1..3
+    try Actor.cast(actor.address, Msg.Add(1))
+  end
+
+  Task.sleep(150)
+  try Test.eq(Actor.stop(actor, 5000), ok())
+  try Test.eq(queued.seen.to_map, {0: 1, 1: 1, 5: 1, 6: 4})
+  empty = probe()
+  last = stoppable(empty, 100)
+  try Actor.cast(last.address, Msg.Nap(300, Channel.new(1)))
+  Task.sleep(150)
+  try Test.eq(Actor.stop(last, 5000), ok())
+  Test.eq(empty.seen.to_map, {0: 1, 1: 0, 5: 0, 6: 1})
+end
+
+def test_an_await_of_zero_returns_an_answer_that_is_already_there() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  try Actor.cast(actor.address, Msg.Add(3))
+  request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.sleep(50)
+  try Test.eq(Actor.await(request, 0), ok(3))
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_give_up_returns_an_answer_that_is_already_there() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  try Actor.cast(actor.address, Msg.Add(7))
+  request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.sleep(50)
+  try Test.eq(Actor.give_up(request), ok(7))
+  try Test.eq(Actor.give_up(request), error("actor: timeout", kind: "channel.timeout"))
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_give_up_before_the_answer_makes_the_reply_give_false() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  request = try Actor.send(actor.address) do |reply| Msg.Offer(200, reply) end
+  try Test.eq(Actor.give_up(request), error("actor: timeout", kind: "channel.timeout"))
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {3: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+# The answer lands about when the caller gives up: each time the caller gets it, or the actor's reply gives false.
+def test_a_give_up_as_the_answer_lands_never_loses_it() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  answered = 0
+  for round in 1..60
+    ms = round % 4
+    request = try Actor.send(actor.address) do |reply| Msg.Offer(ms, reply) end
+    Task.sleep(ms)
+    case Actor.give_up(request)
+      ok(value) ->
+        try Test.eq(value, ms)
+        answered += 1
+      error(_) -> nil
+    end
+  end
+
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.get(2).unwrap_or(0), answered)
+  try Test.eq(p.seen.get(3).unwrap_or(0), 60 - answered)
+  Test.eq(Actor.stop(actor, 5000), ok())
 end

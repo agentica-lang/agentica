@@ -19,6 +19,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `std/actor`: `Actor.Timeout(..., kind: Actor.TimeoutKind.Deadline)` runs the timeout when its deadline is due, before the messages that wait, so a flood of messages no longer starves a heartbeat or a lease; `Actor.give_up(request)` stops waiting for a request and still returns an answer that landed just before (#2137).
 - `s.each_char do |c| ... end` and `s.chars`: visit or list the characters of a String, so `for c in s.chars` works (#2123).
 - `Task.trap_exit(channel) do |down| ... end`: the end of a task linked to the caller comes as a `TaskDown` message instead of failing it, for supervisors (#1954).
 - `Task.link(task)` and `Task.unlink(task)`: link two running tasks as `Task.spawn_link` does, or remove a link (#1954).
