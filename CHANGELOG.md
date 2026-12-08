@@ -8,20 +8,20 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-08
+
 ### Added
 
-- `File.sync(handle, timeout_ms)` writes a handle's buffered output and waits until the file's data is on the disk (fdatasync), for logs that must survive a power loss (#2172).
-
-### Fixed
-
-- The `File.flush` docs no longer say it writes to the disk: it hands the data to the OS, and `File.sync` makes it durable (#2172).
-
-## [0.42.0] - 2026-12-08
+- `File.sync(handle, timeout_ms)` writes a handle's buffered output and waits until the file's data is on the disk (#2172).
 
 ### Changed
 
 - The Spanish pages of the documentation site are up to date with the English ones (#2168), and duplicated or stale notes are pruned from the docs (#2169).
 - A release can be published without its macOS arm64 archive when GitHub gives that build no runner: the release notes say so, `SHA256SUMS` lists the four archives, and the archive and its line are added later (#2167).
+
+### Fixed
+
+- The `File.flush` docs no longer say it writes to the disk; `File.sync` makes data durable (#2172).
 
 ## [0.42.0-beta.2] - 2026-12-08
 
