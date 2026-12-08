@@ -170,13 +170,15 @@ typedef enum {
 #define AGC_PKEY_RSA_MAX_BITS 16384
 /* The most bytes of an ECDSA P-256 signature in DER: two 33-byte INTEGERs in a SEQUENCE. */
 #define AGC_ECDSA_P256_SIG_MAX_BYTES 72
+/* An ECDSA P-256 signature in the raw form of JWS (RFC 7518 §3.4): r then s, 32 bytes each. */
+#define AGC_ECDSA_P256_RAW_BYTES 64
 /* The most bytes of a signature agc_pkey_sign writes: an RSA signature of a 16384-bit key (an ECDSA P-256 one has at
    most AGC_ECDSA_P256_SIG_MAX_BYTES, an Ed25519 one 64). */
 #define AGC_PKEY_SIG_MAX_BYTES AGC_RSA_MAX_BYTES
 /* The most PEM bytes read for a single key (64 KiB, matching RSA-OAEP). */
 #define AGC_PKEY_MAX_PEM_BYTES 65536
 
-/* The outcome of decoding a PEM key. */
+/* The outcome of decoding a PEM or JWK key. */
 typedef enum {
   AGC_PKEY_PEM_DONE,
   AGC_PKEY_PEM_BAD,
@@ -221,7 +223,9 @@ void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char
 
 /* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
    on a curve other than P-256 or an RSA-PSS key (its own OID) is UNSUPPORTED, an EC key that fails OpenSSL's key check
-   is BAD, and an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE. */
+   is BAD, an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE, and an RSA key with an even
+   modulus or an exponent that is even, 1 or over 64 bits, or a private RSA key whose CRT numbers do not make one
+   two-prime key (a zero factor, three primes), is BAD. */
 agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
                                       bool *out_has_private);
 
@@ -254,5 +258,50 @@ agc_sig_status agc_pkey_verify(const void *key, agc_pkey_kind kind, agc_sig_hash
    all-zero X25519 secret; this adapter checks it too. secret is cleansed unless the result is AGC_DERIVE_DONE. */
 agc_derive_status agc_pkey_derive(const void *key, const void *peer, agc_pkey_kind kind,
                                   unsigned char secret[AGC_PKEY_SECRET_BYTES]);
+
+/* The key numbers of a JWK (RFC 7518 §6, RFC 8037 §2), big-endian: x, y and d of an OKP or EC key, and n, e, d, p, q,
+   dp, dq and qi of an RSA key, in the order a JWK lists them. */
+typedef enum {
+  AGC_JWK_N,
+  AGC_JWK_E,
+  AGC_JWK_X,
+  AGC_JWK_Y,
+  AGC_JWK_D,
+  AGC_JWK_P,
+  AGC_JWK_Q,
+  AGC_JWK_DP,
+  AGC_JWK_DQ,
+  AGC_JWK_QI,
+  AGC_JWK_MEMBERS
+} agc_jwk_member;
+
+/* The most bytes of one JWK key number: the modulus or private exponent of a 16384-bit RSA key. */
+#define AGC_JWK_NUMBER_MAX_BYTES AGC_RSA_MAX_BYTES
+
+/* The numbers of a JWK for agc_pkey_from_jwk; data[m] is NULL for a member the key does not give. */
+typedef struct {
+  const unsigned char *data[AGC_JWK_MEMBERS];
+  size_t n[AGC_JWK_MEMBERS];
+} agc_jwk_numbers;
+
+/* Builds a key of kind from the numbers of a JWK, a private key when is_private: Ed25519 or X25519 from x (and d, whose
+   public key must be x), EC P-256 from x and y of 32 bytes each (and d, 32 bytes), with OpenSSL's key check, or RSA
+   from n and e (and d, p, q, dp, dq and qi), of AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS (else RSA_SIZE) and with
+   an odd modulus and an odd exponent of 3 to 64 bits, and for a private key CRT numbers that make one two-prime key.
+   A number missing or of the wrong size, or a key that fails a check, is BAD. *out_size is the size of the key in
+   bytes (EVP_PKEY_get_size: the modulus of an RSA key). */
+agc_pkey_pem_status agc_pkey_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *numbers,
+                                      void **out_key, size_t *out_size);
+
+/* Writes the JWK number m of key, of kind, into out and its size into *len: 32 bytes for OKP and EC (RFC 7518
+   §6.2.1.2), the shortest big-endian form for RSA. False when the key has no such number. */
+bool agc_pkey_jwk_number(const void *key, agc_pkey_kind kind, agc_jwk_member m,
+                         unsigned char out[AGC_JWK_NUMBER_MAX_BYTES], size_t *len);
+
+/* Converts an ECDSA P-256 signature from the DER of agc_pkey_sign to the raw r||s form, or the raw form to DER (the
+   shortest form, *der_n bytes). False on a DER signature that does not parse or a library failure. */
+bool agc_ecdsa_der_to_raw(const unsigned char *der, size_t der_n, unsigned char raw[AGC_ECDSA_P256_RAW_BYTES]);
+bool agc_ecdsa_raw_to_der(const unsigned char raw[AGC_ECDSA_P256_RAW_BYTES],
+                          unsigned char der[AGC_ECDSA_P256_SIG_MAX_BYTES], size_t *der_n);
 
 #endif

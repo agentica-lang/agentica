@@ -1,8 +1,7 @@
 /*
- * OpenSSL.PKey opaque handles, Ed25519, ECDSA P-256 and RSA signature builtins, X25519 and
- * ECDH key agreement: raw and PEM import/export, public key extraction, signing, verification,
- * wrong-type and wrong-digest diagnostics, RSA key sizes, secret-free inspect forms, and GC
- * finalization.
+ * OpenSSL.PKey handles: Ed25519, ECDSA P-256 (DER and raw r||s) and RSA signatures, X25519 and ECDH, raw,
+ * PEM and JWK import and export, public keys, wrong-type and wrong-digest diagnostics, RSA key sizes,
+ * secret-free inspect forms, serialization costs and GC finalization.
  */
 #include "../core.h"
 #include "../digest.h"
@@ -353,6 +352,20 @@ static void test_ecdsa_p256(void) {
   assert(!agc_as_result(&vm, generate("EC", 2048))->ok);
 }
 
+/* The raw r||s form pads short INTEGERs to 32 bytes each, and DER made from it is the shortest form again. */
+static void test_ecdsa_raw_form(void) {
+  static const uint8_t short_der[] = {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x7f};
+  uint8_t raw[AGC_ECDSA_P256_RAW_BYTES], der[AGC_ECDSA_P256_SIG_MAX_BYTES];
+  assert(agc_ecdsa_der_to_raw(short_der, sizeof short_der, raw));
+  for (size_t i = 0; i < sizeof raw; i++) assert(raw[i] == (i == 31 ? 1 : i == 63 ? 0x7f : 0));
+  size_t der_n = 0;
+  assert(agc_ecdsa_raw_to_der(raw, der, &der_n) && der_n == sizeof short_der);
+  assert(memcmp(der, short_der, der_n) == 0);
+  memset(raw, 0xff, sizeof raw);
+  assert(agc_ecdsa_raw_to_der(raw, der, &der_n) && der_n == AGC_ECDSA_P256_SIG_MAX_BYTES);
+  assert(!agc_ecdsa_der_to_raw(short_der, 5, raw));
+}
+
 static agc_value raw_x25519(bool is_private, const uint8_t key[32]) {
   agc_value args[2] = {agc_test_str("X25519"), bytes_val(key, 32)};
   const char *row = is_private ? "OpenSSL.PKey.new_raw_private_key" : "OpenSSL.PKey.new_raw_public_key";
@@ -431,7 +444,8 @@ static void test_serialization_cost(void) {
   const agc_result *imported = agc_as_result(&vm, pkey_call("OpenSSL.PKey.read", 1, &pem));
   assert(imported->ok);
   agc_value large = imported->value;
-  const char *methods[] = {"OpenSSL.PKey.public_key", "OpenSSL.PKey.public_to_pem", "OpenSSL.PKey.private_to_pem"};
+  const char *methods[] = {"OpenSSL.PKey.public_key", "OpenSSL.PKey.public_to_pem", "OpenSSL.PKey.private_to_pem",
+                           "OpenSSL.PKey.public_to_jwk", "OpenSSL.PKey.private_to_jwk"};
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
     vm.task->turn_cost = 0;
     (void)pkey_call(methods[i], 1, &small);
@@ -440,6 +454,24 @@ static void test_serialization_cost(void) {
     (void)pkey_call(methods[i], 1, &large);
     assert(vm.task->turn_cost > small_cost);
   }
+}
+
+/* OpenSSL.PKey.from_jwk charges the text of the numbers it reads before it decodes them, valid or not. */
+static void test_jwk_import_cost(void) {
+  static const char small[] = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}";
+  char large[4096];
+  int n = snprintf(large, sizeof large, "{\"kty\":\"RSA\",\"e\":\"AQAB\",\"n\":\"%03000d\"}", 0);
+  assert(n > 3000 && (size_t)n < sizeof large);
+  int64_t cost[2];
+  const char *texts[2] = {small, large};
+  for (int i = 0; i < 2; i++) {
+    agc_value jwk;
+    assert(agc_json_parse(&vm, (const uint8_t *)texts[i], strlen(texts[i]), &jwk) == AGC_JSON_PARSED);
+    vm.task->turn_cost = 0;
+    assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.from_jwk", 1, &jwk))->ok);
+    cost[i] = vm.task->turn_cost;
+  }
+  assert(cost[1] > cost[0]);
 }
 
 static void test_inspect(void) {
@@ -503,9 +535,11 @@ int main(void) {
   test_rfc8032_and_raw_roundtrip();
   test_pem_and_wrong_key_type();
   test_ecdsa_p256();
+  test_ecdsa_raw_form();
   test_rsa();
   test_derive();
   test_serialization_cost();
+  test_jwk_import_cost();
   test_inspect();
   test_key_release();
   return 0;
