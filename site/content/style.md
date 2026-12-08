@@ -752,6 +752,96 @@ def main() -> Void
 end
 ```
 
+## Actors
+
+An actor is a module named after it (`Counter`, `Gate`). The module exports the functions that start the actor and talk to it, which wrap `Actor.cast` and `Actor.call`, and keeps a private `Msg` enum and a private `handle`. Callers never build a `Msg` or call `Actor.cast` themselves, so the messages can change without touching them. Write the module top-down, like a class: the public functions first, then `private`, then the table of names, `Msg` and `handle`.
+
+```agentica {mode="check"}
+# bad
+import Actor from "std/actor"
+
+module Counter
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+  end
+
+  def start() -> Actor.Ref[Int, Msg] = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Actor.cast(counter.address, Counter.Msg.Add(1))
+  puts(Actor.call(counter.address, 1000) do |reply| Counter.Msg.Get(reply) end)
+end
+```
+
+```agentica {mode="check"}
+# good
+import Actor from "std/actor"
+
+module Gate
+  def start(name: String) -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if NAMES.put_new(name, actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("gate: #{name} is taken")
+  end
+
+  def enter(name: String) -> Result[Void]
+    address = try NAMES.get(name)
+    Actor.cast(address, Msg.Enter)
+  end
+
+  def visits(name: String) -> Result[Int]
+    address = try NAMES.get(name)
+    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
+  end
+
+  def close(name: String) -> Result[Void]
+    address = try NAMES.get(name)
+    Actor.cast(address, Msg.Close)
+  end
+
+  private
+
+  NAMES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+    Close
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+      Msg.Close -> Actor.done(count)
+    end
+  end
+end
+
+def main() -> Void
+  _ = Gate.start("front")
+  _ = Gate.enter("front")
+  puts(Gate.visits("front"))
+  puts(Gate.close("front"))
+end
+```
+
 ## Effects
 
 Agentica has no monkey patching and a function is not a value, but a lambda is, so a test swaps an effect (a file read, the clock, an HTTP call, a random number) through a struct of `Fn` fields: the effects record. Build the real one once, at startup, from the configuration; a test builds another. The checker makes sure both have the same shape. The compiler does this with `Workspace` (`compiler/modules/workspace.agc`), which `io/host.agc` builds and `app/` passes in. It plays the part of a behaviour plus a mock in other languages. Where a real server on `localhost` port 0 is as simple, use it instead of faking the network.

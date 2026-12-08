@@ -213,6 +213,15 @@ Change style only in code you touch. Restyle untouched code separately.
 - A link does not end the other task when one of them returns or is cancelled;
   cancel a helper to stop it.
 
+## Actors
+
+- An actor is a module named after it (`Counter`): exported functions that
+  start it and talk to it, wrapping `Actor.cast` and `Actor.call`, and a
+  private `Msg` enum and a private `handle`. Callers never build a `Msg` or
+  call `Actor.cast` themselves.
+- Order the module top-down, like a class: the public functions, then
+  `private`, then the table of names (a constant), `Msg` and `handle`.
+
 ## Speed (only on a hot path)
 
 Profile first and keep a change only when measurement improves; see

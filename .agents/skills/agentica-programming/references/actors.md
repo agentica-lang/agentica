@@ -2,6 +2,69 @@
 
 Tasks, channels and `Address`: `tasks.md`.
 
+## The shape of an actor
+
+Write an actor as a module named after it. Its exported functions start it and
+talk to it (they wrap `Actor.cast` and `Actor.call`); its `Msg` enum, the table
+of names and `handle` are private. Callers never build a `Msg` or call
+`Actor.cast` themselves. Order the module top-down: the public functions, then
+`private`, then the table of names (a constant goes before the enum), `Msg` and
+`handle`. The API below is what the module's functions call.
+
+```ruby
+import Actor from "std/actor"
+
+module Counter
+  def start(name: String, initial: Int) -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { initial }, handle: &handle))
+    return ok() if NAMES.put_new(name, actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("counter: #{name} is taken")
+  end
+
+  def add(name: String, n: Int) -> Result[Void]
+    address = try NAMES.get(name)
+    Actor.cast(address, Msg.Add(n))
+  end
+
+  def get(name: String) -> Result[Int]
+    address = try NAMES.get(name)
+    Actor.call(address, 1000) do |reply| Msg.Get(reply) end
+  end
+
+  def stop(name: String) -> Result[Void]
+    address = try NAMES.get(name)
+    NAMES.delete(name)
+    Actor.cast(address, Msg.Stop)
+  end
+
+  private
+
+  NAMES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+    Stop
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+      Msg.Stop -> Actor.done(count)
+    end
+  end
+end
+```
+
+`stop` deletes the name, then casts `Stop`, whose handler gives `Actor.done`:
+the module ends its own actor, since callers hold no `Ref`. A call after that
+finds no name.
+
 ## Actors (`std/actor`)
 
 ```text
@@ -106,9 +169,8 @@ the `Ref`; there are no methods.
   or more (`RUNTIME-INVALID-DURATION`; `CHECK-INVALID-DURATION` for a literal
   or a constant of one); give `call` one above 0: `call(addr, 0)` still
   enqueues the message, then usually gives `actor: timeout`.
-- Names: a module keeps `NAMES: ATS[String, Address[Msg]] = ATS.new()` (a
-  constant goes before the enum in a module block) and wraps `cast` and `call`
-  in its own functions, so callers never see `Msg`.
+- Names: the module keeps `NAMES: ATS[String, Address[Msg]] = ATS.new()` (a
+  constant goes before the enum in a module block); see the shape above.
 - `init: -> { initial }` is a lambda, or use a named `&init`. Annotate
   `b: Actor.Behaviour[Int, Msg] = ...` when lambdas take parameters.
 

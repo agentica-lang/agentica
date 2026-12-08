@@ -114,6 +114,11 @@ another; the checker keeps both the same shape. Reference: `Workspace`
 Pairs for `&.`, sized numbers and `Task.spawn_link`: `site/content/style.md`,
 sections Errors, Numbers and Tasks.
 
+## Actors
+
+Pair for the module with a private `Msg`: `site/content/style.md`, section
+Actors.
+
 ## JSON
 
 Decode into the program's own types (`JSON.decode(text, T)`, `T.codec`), not

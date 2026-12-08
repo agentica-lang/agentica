@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "4ac553f6dd30"
+source_hash: "17114259de73"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -750,6 +750,96 @@ def main() -> Void
   inbox: Channel[Int] = Channel.new(1)
   _ticker = Task.spawn_link(&tick, inbox)
   puts(inbox.recv(60000))
+end
+```
+
+## Actores {#actors}
+
+Un actor es un módulo con su nombre (`Counter`, `Gate`). El módulo exporta las funciones que inician el actor y hablan con él, que envuelven `Actor.cast` y `Actor.call`, y guarda un enum `Msg` privado y un `handle` privado. Quien llama nunca crea un `Msg` ni llama a `Actor.cast` por su cuenta, así que los mensajes pueden cambiar sin tocarlo. Escribe el módulo de arriba abajo, como una clase: primero las funciones públicas, luego `private`, y después la tabla de nombres, `Msg` y `handle`.
+
+```agentica {mode="check"}
+# bad
+import Actor from "std/actor"
+
+module Counter
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+  end
+
+  def start() -> Actor.Ref[Int, Msg] = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Actor.cast(counter.address, Counter.Msg.Add(1))
+  puts(Actor.call(counter.address, 1000) do |reply| Counter.Msg.Get(reply) end)
+end
+```
+
+```agentica {mode="check"}
+# good
+import Actor from "std/actor"
+
+module Gate
+  def start(name: String) -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if NAMES.put_new(name, actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("gate: #{name} is taken")
+  end
+
+  def enter(name: String) -> Result[Void]
+    address = try NAMES.get(name)
+    Actor.cast(address, Msg.Enter)
+  end
+
+  def visits(name: String) -> Result[Int]
+    address = try NAMES.get(name)
+    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
+  end
+
+  def close(name: String) -> Result[Void]
+    address = try NAMES.get(name)
+    Actor.cast(address, Msg.Close)
+  end
+
+  private
+
+  NAMES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+    Close
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+      Msg.Close -> Actor.done(count)
+    end
+  end
+end
+
+def main() -> Void
+  _ = Gate.start("front")
+  _ = Gate.enter("front")
+  puts(Gate.visits("front"))
+  puts(Gate.close("front"))
 end
 ```
 

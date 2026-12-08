@@ -8,7 +8,7 @@ description: The std/actor module, a task that owns its state and handles the me
 
 - An `Actor.Behaviour[S, M]` is a struct of functions, the contract of an actor, since Agentica has no traits: `init` makes the first state and `handle` takes the state and a message and gives the next step. `S` is the state and `M` the message type, an enum of your own.
 - `Actor.start` runs it in a task of its own and gives an `Actor.Ref[S, M]`. Its `address` is the `Address[M]` of the inbox: data that a table, a message or a struct can hold. `cast`, `call` and `send` take that address; `stop` takes the `Ref`.
-- A module usually hides the message enum behind its own functions (`Counter.add`, `Counter.get`), and keeps the addresses of its actors by name in a constant table, one per message type. There is no registry inside the library.
+- An actor is a module named after it: it hides the message enum behind its own functions (`Counter.add`, `Counter.get`), and keeps the addresses of its actors by name in a constant table, one per message type, as [Names and addresses](#names-and-addresses) shows and the [style guide](/style/#actors) asks. There is no registry inside the library.
 - There are no methods: call `Actor.cast(address, message)`.
 
 ## Actor.start

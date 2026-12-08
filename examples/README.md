@@ -38,9 +38,9 @@ Run an example with `dist/agentica examples/<name>.agc`. The
   `Task.await`.
 - [`shared-cache.agc`](shared-cache.agc): tasks that share a cache and a counter
   in `ATS` tables.
-- [`actor.agc`](actor.agc): a counter actor from `std/actor`, reached by name
-  through a constant table of addresses, with `cast`, `call` and a `Stop`
-  message.
+- [`actor.agc`](actor.agc): a counter actor from `std/actor` as a module with a
+  private `Msg`, reached by name through a constant table of addresses, with
+  `cast`, `call` and a `Stop` message.
 - [`actor_send.agc`](actor_send.agc): requests to two actors at once with
   `Actor.send`, then `Actor.await` the answers in order.
 - [`process-tool.agc`](process-tool.agc): run another program.
