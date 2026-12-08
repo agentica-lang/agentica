@@ -85,7 +85,7 @@ Read only what the task needs.
 | `binary.md` | bit operations, `std/binary` (integers and floats in bytes, frames), `Term.encode` and `Term.decode` (CBOR), `String.from_bytes` |
 | `crypto.md` | `OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `RSA`, `Random`), `Base64`, hex |
 | `regex.md` | `std/regex` and `/re/` literals |
-| `logger.md` | `std/logger`: a server, worker, package or long tool logs with it (levels, fields, no secrets) |
+| `logger.md` | `std/logger`: open it when writing a server, a worker, a package or any long-running program, which logs with it (levels, fields, no secrets) |
 | `<name>.md` | `std/<name>`: `archive` (TAR/ZIP by allowlist), `cache` (string cache tasks share), `cookie`, `html`, `mime`, `option_parser` (command-line options), `toml`, `uri` (percent-encoding, query strings) |
 | `eag.md` | `<<~EAG` templates and `std/eag` |
 | `native.md` | C functions (`extern`, `compute def`, `C.Pointer`, memory reads, resources) |
