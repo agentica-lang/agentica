@@ -14,7 +14,7 @@ HEAD = """import Actor from "std/actor"
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 struct Point

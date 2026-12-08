@@ -6,7 +6,7 @@ import Actor from "std/actor"
 module Counter
   enum Msg
     Add(Int)
-    Get(Channel[Int])
+    Get(Actor.Reply[Int])
     Stop
   end
 
