@@ -43,6 +43,8 @@ Run an example with `dist/agentica examples/<name>.agc`. The
   message.
 - [`actor_send.agc`](actor_send.agc): requests to two actors at once with
   `Actor.send`, then `Actor.await` the answers in order.
+- [`actor_state.agc`](actor_state.agc): a counter actor from `Actor.state`:
+  `update`, `get` and `get_and_update` take blocks, with no message enum.
 - [`process-tool.agc`](process-tool.agc): run another program.
 - [`tcp_echo.agc`](tcp_echo.agc): a TCP echo: read a line from a socket and send
   it back.

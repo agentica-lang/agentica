@@ -213,6 +213,15 @@ Change style only in code you touch. Restyle untouched code separately.
 - A link does not end the other task when one of them returns or is cancelled;
   cancel a helper to stop it.
 
+## Actors
+
+- State that one task owns, when its operations only read the state or
+  replace it, is an actor made by `Actor.state`: a block per operation, no
+  `enum Msg` and no `handle`.
+- An actor with its own messages is a file module with a private `Msg` enum
+  and exported functions that wrap `Actor.cast` and `Actor.call`. Callers
+  never build or send a `Msg`.
+
 ## Speed (only on a hot path)
 
 Profile first and keep a change only when measurement improves; see

@@ -369,12 +369,13 @@ registry by name is a constant table:
 named `Address` is `CHECK-REDEFINED-NAME`.
 
 A counter or a cache that several tasks update goes in an `ATS` table (below);
-other shared state belongs to one owner task that receives messages on a
-channel. Apart from `ATS` tables and the `std/logger` registry there is no
-shared mutable state, and there is no `Agent`, `Mutex`, `Thread`, `SizedQueue`,
-`Enumerator` or `Fiber`; a `Lazy` is a recipe one terminal runs in the calling
-task, not a producer. A producer task sending into a channel is the generator:
-its capacity gives backpressure and `recv` is `next`.
+other shared state belongs to one owner task: an actor, `Actor.state` for a
+value that blocks read and replace (`actors.md`), or a task that receives
+messages on a channel. Apart from `ATS` tables and the `std/logger` registry
+there is no shared mutable state, and there is no `Mutex`, `Thread`,
+`SizedQueue`, `Enumerator` or `Fiber`; a `Lazy` is a recipe one terminal runs
+in the calling task, not a producer. A producer task sending into a channel is
+the generator: its capacity gives backpressure and `recv` is `next`.
 
 ## Relays and streams
 
@@ -406,8 +407,8 @@ streaming relay) follows these rules:
   input order: `Task.map(items, limit, timeout_ms)`.
 - Long-lived workers, producer and consumer, flows of unknown length, results in
   the order they end: tasks and a `Channel`.
-- Shared state: an `ATS` table (counter, cache) or one owner task receiving
-  messages: an actor (`actors.md`).
+- Shared state: an `ATS` table (counter, cache) or one owner task: an actor,
+  `Actor.state` by default (`actors.md`).
 - Each line of a big file in bounded memory: `File.each_line`.
 - An endless sequence or a source too big for a list: `Lazy` (`lazy.md`).
 

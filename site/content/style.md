@@ -752,6 +752,62 @@ def main() -> Void
 end
 ```
 
+## Actors
+
+State that one task owns, when its operations only read the state or replace it, is an actor made by `Actor.state`: each operation is a block, written once, with no message enum and no `handle`. An actor that needs its own messages (a call that is answered later, a monitor notice, a message that ends it) is a file module with a private `Msg` enum, a `handle`, and exported functions that wrap `Actor.cast` and `Actor.call`. In both shapes callers never build or send a `Msg`, so the enum can change without touching them.
+
+```agentica {mode="check"}
+# bad
+import Actor from "std/actor"
+
+module Counter
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+  end
+
+  def start() -> Actor.Ref[Int, Msg] = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Actor.cast(counter.address, Counter.Msg.Add(1))
+  puts(Actor.call(counter.address, 1000) do |reply| Counter.Msg.Get(reply) end)
+end
+```
+
+```agentica {mode="check"}
+# good
+import Actor from "std/actor"
+
+module Counter
+  def start() -> Actor.Ref[Int, Actor.Block[Int]] = Actor.start(Actor.state { 0 })
+
+  def add(counter: Actor.Ref[Int, Actor.Block[Int]], n: Int) -> Result[Void]
+    Actor.update(counter.address) do |count| count + n end
+  end
+
+  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+    Actor.get(counter.address) do |count| count end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Counter.add(counter, 1)
+  puts(Counter.get(counter))
+end
+```
+
 ## Effects
 
 Agentica has no monkey patching and a function is not a value, but a lambda is, so a test swaps an effect (a file read, the clock, an HTTP call, a random number) through a struct of `Fn` fields: the effects record. Build the real one once, at startup, from the configuration; a test builds another. The checker makes sure both have the same shape. The compiler does this with `Workspace` (`compiler/modules/workspace.agc`), which `io/host.agc` builds and `app/` passes in. It plays the part of a behaviour plus a mock in other languages. Where a real server on `localhost` port 0 is as simple, use it instead of faking the network.

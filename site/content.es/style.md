@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "4ac553f6dd30"
+source_hash: "eb64a4ac778d"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -750,6 +750,62 @@ def main() -> Void
   inbox: Channel[Int] = Channel.new(1)
   _ticker = Task.spawn_link(&tick, inbox)
   puts(inbox.recv(60000))
+end
+```
+
+## Actores {#actors}
+
+Un estado que posee una tarea, cuando sus operaciones solo leen el estado o lo reemplazan, es un actor creado con `Actor.state`: cada operación es un bloque, escrito una sola vez, sin enum de mensajes y sin `handle`. Un actor que necesita mensajes propios (una llamada que se responde más tarde, un aviso de un monitor, un mensaje que lo termina) es un módulo de archivo con un enum `Msg` privado, un `handle` y funciones exportadas que envuelven `Actor.cast` y `Actor.call`. En ambas formas, quien llama nunca crea ni envía un `Msg`, así que el enum puede cambiar sin tocarlo.
+
+```agentica {mode="check"}
+# bad
+import Actor from "std/actor"
+
+module Counter
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+  end
+
+  def start() -> Actor.Ref[Int, Msg] = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Actor.cast(counter.address, Counter.Msg.Add(1))
+  puts(Actor.call(counter.address, 1000) do |reply| Counter.Msg.Get(reply) end)
+end
+```
+
+```agentica {mode="check"}
+# good
+import Actor from "std/actor"
+
+module Counter
+  def start() -> Actor.Ref[Int, Actor.Block[Int]] = Actor.start(Actor.state { 0 })
+
+  def add(counter: Actor.Ref[Int, Actor.Block[Int]], n: Int) -> Result[Void]
+    Actor.update(counter.address) do |count| count + n end
+  end
+
+  def get(counter: Actor.Ref[Int, Actor.Block[Int]]) -> Result[Int]
+    Actor.get(counter.address) do |count| count end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Counter.add(counter, 1)
+  puts(Counter.get(counter))
 end
 ```
 
