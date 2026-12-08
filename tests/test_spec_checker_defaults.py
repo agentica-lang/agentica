@@ -482,6 +482,15 @@ MODULES = [
                   'def f(a: Int = CAP) -> Int\n  return a\nend\n\n'
                   'def g(a: Int = Second.LIMIT) -> Int\n  return a\nend\n\n' + main_with("  puts(f() + g())\n")},
      "CHECK-DEFAULT-VALUE", "root.agc", "LIMIT"),
+    ("an imported alias of an Fn, by module or by name, is a last parameter without a default",
+     {"lib.agc": "type Step = Fn[Int, Int]\n\ntype Same[T] = Fn[T, T]\n\n",
+      "root.agc": 'import Lib from "lib"\nimport {Step} from "lib"\n\n'
+                  'def by_module(offset: Int = 0, step: Lib.Same[Int]) -> Int\n  return step.call(1) + offset\nend\n\n'
+                  'def by_name(offset: Int = 0, step: Step) -> Int\n  return step.call(1) + offset\nend\n\n'
+                  'def inc(n: Int) -> Int\n  return n + 1\nend\n\n'
+                  + main_with("  puts(by_module() do |n| n + 1 end)\n  puts(by_name { |n| n + 1 })\n"
+                              "  puts(by_name(&inc))\n")},
+     None, None, None),
     ("a default that names an imported constant keeps the type check",
      {"limits.agc": 'LABEL = "x"\n',
       "root.agc": 'import {LABEL} from "limits"\n\n'

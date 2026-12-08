@@ -253,10 +253,10 @@ end
   fields all need defaults. Anything else (`some(1)` too, `SUM = 1 + 2`) is
   `CHECK-DEFAULT-VALUE`; a wrong type is `CHECK-TYPE-MISMATCH` at the default.
 - After a defaulted parameter every parameter needs a default
-  (`CHECK-DEFAULT-ORDER`), except a last `Fn` parameter, which a block or the
-  last argument always fills: with `def each_line(path: String, timeout_ms: Int
-  = 1000, f: Fn[String, Void])`, `each_line("a.txt", 50)` gives `50` to `f`
-  (`CHECK-TYPE-MISMATCH`).
+  (`CHECK-DEFAULT-ORDER`), except a last `Fn` parameter (or a type alias of
+  one), which a block or the last argument always fills: with `def
+  each_line(path: String, timeout_ms: Int = 1000, f: Fn[String, Void])`,
+  `each_line("a.txt", 50)` gives `50` to `f` (`CHECK-TYPE-MISMATCH`).
 - A call takes from the number of non-defaulted parameters up to all of them
   (`CHECK-ARITY`). A function value takes every argument (`.call` needs all).
   `main` and blocks take no defaults. A builtin can have defaults too
