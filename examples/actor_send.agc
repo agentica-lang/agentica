@@ -6,7 +6,7 @@ import Actor from "std/actor"
 WORK_MS = 300
 
 enum Msg
-  Work(Int, Channel[Int])
+  Work(Int, Actor.Reply[Int])
 end
 
 def handle(state: Int, message: Msg) -> Actor.Step[Int]

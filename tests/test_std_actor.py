@@ -3,7 +3,8 @@ suite (on four schedulers, tests/test_unit_test.py), here on one scheduler.
 
 actor_test covers cast, call, a timed-out call, stop, a handler that ends the actor, a crash, a stop that times out, a
 monitor notice, an init that monitors into its own inbox (Actor.inbox), a task the actor spawns that has no inbox, an
-actor that calls itself, answers that race the timeout of their call (taken or refused, never lost), a second reply,
+actor that calls itself, answers that race the timeout of their call (taken or refused, never lost), a reply to a
+caller that ended (cancelled while it waited, or returned without its await), a second reply,
 send and await (two actors handling at the same time, an await past its deadline, a second await, a stopped actor, an
 await of 0), give_up (an answer already there, before the answer, as the answer lands) and the receive timeout
 (repeated, next to messages, changed per message, 0 or less, a passed deadline, stop and crash with a wait pending,
@@ -23,7 +24,7 @@ import pytest
 from tests.agentica_test import TESTS, cli, run, vm_environment
 
 # A test file and how many tests it has.
-FILES = [("actor_test.agc", 42), ("supervisor_test.agc", 12)]
+FILES = [("actor_test.agc", 44), ("supervisor_test.agc", 12)]
 
 
 @pytest.mark.parametrize("name,count", FILES)

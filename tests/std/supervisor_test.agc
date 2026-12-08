@@ -3,7 +3,7 @@ import Supervisor from "std/supervisor"
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
   Divide(Int)
   Quit
 end

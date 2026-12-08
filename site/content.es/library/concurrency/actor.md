@@ -42,22 +42,22 @@ El buzón del actor en ejecución, como el `self()` de Erlang: `init`, un handle
 
 ```signature
 Actor.cast(address: Address[M], message: M, timeout_ms: Int = 5000) -> Result[Void]
-Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Channel[R], M]) -> Result[R]
-Actor.reply(channel: Channel[R], value: R) -> Bool
+Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Actor.Reply[R], M]) -> Result[R]
+Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 ```
 
 `cast` pone un mensaje en el buzón y regresa; espera como máximo `timeout_ms` a que haya sitio cuando el buzón está lleno. `call` crea un canal de respuesta, construye el mensaje alrededor de él con el bloque, lo envía y espera la respuesta, todo dentro de `timeout_ms`. El handler responde con `Actor.reply(channel, value)`, que nunca espera: indica si el llamador recibe el valor, y cierra el canal. Una llamada tiene una sola respuesta, así que una segunda da `false`. Una llamada que se rinde cierra su canal de respuesta, así que un `reply` posterior da `false` y el valor sigue siendo del actor (un pool devuelve al trabajador a su lugar); una respuesta que llegó justo antes de que la llamada se rindiera la devuelve la propia llamada. Así, una respuesta nunca se pierde: o la llamada la devuelve, o `reply` da `false`. La única excepción es el llamador que se cancela mientras espera: su canal sigue abierto, y `reply` da `true` por un valor que nadie lee. Cada llamada tiene su propio canal de respuesta, así que una respuesta nunca llega a una llamada posterior. Un `timeout_ms` de 0 lo intenta una vez: `cast` envía solo cuando hay sitio, y `call(address, 0)` igual pone el mensaje en el buzón y, después, casi siempre da `actor: timeout`. Da a `call` un tiempo de espera mayor que 0. Un `timeout_ms` negativo de `cast`, `send` o `call` es `RUNTIME-INVALID-DURATION`, y `CHECK-INVALID-DURATION` cuando está escrito como número (o como una constante de uno).
 
 Errores: `actor: timeout` (clase `channel.timeout`) cuando el buzón sigue lleno o la respuesta no llega a tiempo, y `address: gone` (clase `channel.gone`) cuando el actor ha terminado. Una llamada cuyo actor falla o termina antes de responder espera hasta su tiempo de espera. Una llamada a la dirección del propio actor desde su handler, o dos actores que se llaman entre sí, también esperan hasta su tiempo de espera, ya que un actor atiende un mensaje de uno en uno; envía el trabajo a otra tarea.
 
-El tipo de la respuesta viene del tipo esperado (el tipo de retorno de la función que devuelve la llamada, o una anotación), o si no, del bloque: en `Msg.Get(reply)`, el payload de la variante hace que `reply` sea un `Channel[Int]`, así que `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` también funciona.
+El tipo de la respuesta viene del tipo esperado (el tipo de retorno de la función que devuelve la llamada, o una anotación), o si no, del bloque: en `Msg.Get(reply)`, el payload de la variante hace que `reply` sea un `Actor.Reply[Int]`, así que `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` también funciona.
 
 ```agentica
 import Actor from "std/actor"
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -94,7 +94,7 @@ error("address: gone", kind: "channel.gone")
 ## Actor.send y Actor.await {#actorsend-and-actorawait}
 
 ```signature
-Actor.send(address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5000) -> Result[Actor.Request[R]]
+Actor.send(address: Address[M], make: Fn[Actor.Reply[R], M], timeout_ms: Int = 5000) -> Result[Actor.Request[R]]
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
 ```
 
@@ -104,7 +104,7 @@ Las dos mitades de `call`, para solicitudes a varios actores a la vez: primero `
 import Actor from "std/actor"
 
 enum Msg
-  Work(Int, Channel[Int])
+  Work(Int, Actor.Reply[Int])
 end
 
 def handle(state: Int, msg: Msg) -> Actor.Step[Int]
@@ -186,7 +186,7 @@ module Counter
 
   enum Msg
     Add(Int)
-    Get(Channel[Int])
+    Get(Actor.Reply[Int])
     Stop
   end
 
@@ -230,7 +230,7 @@ Un tiempo de espera de recepción despierta al actor cuando no llegó ningún me
 import Actor from "std/actor"
 
 enum Msg
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(ticks: Int, msg: Msg) -> Actor.Step[Int]
@@ -274,7 +274,7 @@ import Actor from "std/actor"
 enum Msg
   Down(TaskDown)
   Tick
-  Seen(Channel[Int])
+  Seen(Actor.Reply[Int])
 end
 
 def handle(seen: Int, msg: Msg) -> Actor.Step[Int]

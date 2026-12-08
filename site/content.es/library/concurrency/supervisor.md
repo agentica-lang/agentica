@@ -47,7 +47,7 @@ NAMES: ATS[String, Address[Msg]] = ATS.new()
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
   Divide(Int)
 end
 

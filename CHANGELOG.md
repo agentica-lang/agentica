@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `std/actor`: a message carries an `Actor.Reply[R]` (the reply channel and the calling task) where it carried a `Channel[R]`, and `Actor.reply` gives `false` when the caller has ended, so a resource handed over in the answer stays with the actor (#2139).
 - `agentica repl` parses each declaration of the session once instead of again for every entry, checks an entry of declarations alone once instead of twice, and compiles again only the functions that an entry changes or that use what it changes, so an entry after a few hundred `def`s takes about a third of the time (#1817).
 
 ### Fixed

@@ -3,7 +3,7 @@
 ## A `Behaviour` is a struct of functions, the contract of an actor, since Agentica has no traits: `init` makes the
 ## first state, `handle` takes the state and a message and gives the next step. `start` runs it in a task of its own
 ## and gives a `Ref`; its `address` is the `Address[M]` of the inbox, which is data, so a table of names can hold it.
-## `cast` sends a message, `call` sends one that carries a reply channel and waits for the answer, and `stop` ends the
+## `cast` sends a message, `call` sends one that carries a `Reply` and waits for the answer, and `stop` ends the
 ## actor after the messages already in its inbox. `send` and `await` are the two halves of `call`, so a caller can send
 ## to several actors first and then wait for each answer, and `give_up` ends a request that the caller stops waiting
 ## for. A `Timeout` wakes the actor when no message came in time, or, in deadline mode, when its deadline came.
@@ -61,6 +61,15 @@ struct Ref[S, M]
   task: Task[Result[Void]]
 end
 
+## What a handler answers a request with, as Erlang's `From`: the reply channel and the task that sent. `send` and
+## `call` build the message around it, and `reply` answers it.
+struct Reply[R]
+  private
+
+  answer: Channel[R]
+  caller: TaskRef
+end
+
 ## A request that `send` made: `await` gives its answer.
 struct Request[R]
   private
@@ -83,11 +92,13 @@ def continue[S](state: S) -> Step[S] = Step.Continue(state)
 def done[S](state: S) -> Step[S] = Step.Done(state)
 
 ## Answers a `call` and says whether the caller gets the value. It never waits, and it closes the channel: a call
-## has one answer. A caller that gave up closed the channel, and a second answer finds it closed: both give false, and
-## the value is still the actor's. A closed channel still gives its caller the answer it holds.
-def reply[R](channel: Channel[R], value: R) -> Bool
-  sent = channel.send(value, 0).ok?
-  channel.close
+## has one answer. It gives false, and the value is still the actor's, when the caller has ended (it returned, crashed
+## or was cancelled, so nobody will read the answer), gave up (it closed the channel) or was answered already. A caller
+## that ends after `reply` gave true leaves the value unread: that window is the caller's own code, not the actor's.
+## A closed channel still gives its caller the answer it holds.
+def reply[R](to: Reply[R], value: R) -> Bool
+  sent = to.caller.alive? and to.answer.send(value, 0).ok?
+  to.answer.close
   sent
 end
 
@@ -102,7 +113,7 @@ end
 
 ## Sends the message that `make` builds around a new reply channel and returns the answer, all within `timeout_ms`:
 ## `await(send(...))`. Errors as `send` and `await`.
-def call[M, R](address: Address[M], timeout_ms: Int, make: Fn[Channel[R], M]) -> Result[R]
+def call[M, R](address: Address[M], timeout_ms: Int, make: Fn[Reply[R], M]) -> Result[R]
   started = Time.monotonic_ms
   request = try send(address, make, timeout_ms)
   await(request, timeout_ms - (Time.monotonic_ms - started))
@@ -110,9 +121,9 @@ end
 
 ## Sends the message that `make` builds around a new reply channel, waiting at most `timeout_ms` for room in the inbox,
 ## and gives the request whose answer `await` takes. Errors as `cast`.
-def send[M, R](address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5000) -> Result[Request[R]]
+def send[M, R](address: Address[M], make: Fn[Reply[R], M], timeout_ms: Int = 5000) -> Result[Request[R]]
   answer: Channel[R] = Channel.new(1)
-  try cast(address, make.call(answer), timeout_ms)
+  try cast(address, make.call(Reply(answer: answer, caller: Task.current)), timeout_ms)
   ok(Request(answer: answer))
 end
 
@@ -136,7 +147,7 @@ def await[R](request: Request[R], timeout_ms: Int) -> Result[R]
 
   case request.answer.recv(timeout_ms)
     ok(value) ->
-      # Closed also when the handler sent without `reply`, so a second await gives up at once.
+      # Closed before the actor's own close lands, so a second await gives up at once.
       request.answer.close
       ok(value)
     error(_) -> give_up(request)

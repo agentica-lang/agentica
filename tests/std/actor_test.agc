@@ -2,25 +2,23 @@ import Actor from "std/actor"
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
   Divide(Int)
-  Nap(Int, Channel[Int])
+  Nap(Int, Actor.Reply[Int])
   Down(TaskDown)
   Quit
-  AskSelf(Channel[String])
+  AskSelf(Actor.Reply[String])
   # Naps, then answers and counts in the probe whether the caller got the answer (key 2) or not (key 3).
-  Offer(Int, Channel[Int])
+  Offer(Int, Actor.Reply[Int])
   # Answers 1, then 2 after 30 ms, and counts each as Offer does.
-  Twice(Channel[Int])
-  # Answers 9 with a plain send, which leaves the channel open.
-  Plain(Channel[Int])
-  # Counts in the probe (key 4) that it started, waits until `go` closes, then answers 1.
-  Hold(Channel[Bool], Channel[Int])
+  Twice(Actor.Reply[Int])
+  # Counts in the probe (key 4) that it started, waits until `go` closes, then answers 1 and counts it as Offer does.
+  Hold(Channel[Bool], Actor.Reply[Int])
   # For the actors with a receive timeout: the wait from now on, and the ticks and messages seen.
   Wait(Optional[Int])
   # Takes `ms` to handle and does nothing else.
   Busy(Int)
-  Ticks(Channel[Timed])
+  Ticks(Actor.Reply[Timed])
 end
 
 # The state of an actor with a receive timeout: how long it waits, or the deadline it waits for (0: none), how often
@@ -73,6 +71,9 @@ def handle(p: Probe, count: Int, msg: Msg) -> Actor.Step[Int]
       Task.sleep(ms)
       Actor.reply(reply, ms)
       Actor.continue(count)
+    Msg.Busy(ms) ->
+      Task.sleep(ms)
+      Actor.continue(count)
     Msg.Down(_) -> Actor.continue(count + 1)
     Msg.Quit -> Actor.done(count)
     Msg.AskSelf(reply) ->
@@ -90,13 +91,10 @@ def handle(p: Probe, count: Int, msg: Msg) -> Actor.Step[Int]
       Task.sleep(30)
       count_reply(p, Actor.reply(reply, 2))
       Actor.continue(count)
-    Msg.Plain(reply) ->
-      _ = reply.send(9, 0)
-      Actor.continue(count)
     Msg.Hold(go, reply) ->
       p.seen.add(4, 1)
       _ = go.recv(5000)
-      Actor.reply(reply, 1)
+      count_reply(p, Actor.reply(reply, 1))
       Actor.continue(count)
     _ -> Actor.continue(count)
   end
@@ -314,7 +312,7 @@ end
 def test_stop_cancels_an_actor_that_does_not_end_in_time() -> Result[Void]
   p = probe()
   actor = counter(p, Actor.Options())
-  try Actor.cast(actor.address, Msg.Nap(10_000, Channel.new(1)))
+  try Actor.cast(actor.address, Msg.Busy(10_000))
   try Test.eq(Actor.stop(actor, 50), error("actor: timeout", kind: "task.timeout"))
   try Test.eq(p.seen.to_map, {})
   Test.eq(get(actor.address, 1000), error("address: gone", kind: "channel.gone"))
@@ -419,6 +417,42 @@ def test_a_reply_to_a_caller_that_ended_gives_false() -> Result[Void]
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
+# The handler is in `Hold` before the caller ends, and answers after: the caller is gone when it replies.
+def test_a_reply_to_a_caller_that_was_cancelled_while_it_waited_gives_false() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  caller = Task.spawn do
+    answer: Result[Int] = Actor.call(actor.address, 60_000) do |reply| Msg.Hold(go, reply) end
+    answer
+  end
+
+  try Test.assert(held(p, 1), "the handler did not start")
+  Task.cancel(caller)
+  _ = Task.await(caller)
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {3: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_reply_to_a_caller_that_returned_without_awaiting_gives_false() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  caller = Task.spawn do
+    sent = Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+    sent.ok?
+  end
+
+  try Test.eq(Task.await(caller), true)
+  try Test.assert(held(p, 1), "the handler did not start")
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {3: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
 def test_a_second_reply_after_the_first_was_taken_gives_false() -> Result[Void]
   p = probe()
   actor = counter(p, Actor.Options())
@@ -440,7 +474,7 @@ def test_requests_sent_to_two_actors_first_are_handled_at_the_same_time() -> Res
   end
 
   # Both handlers run before either answers: calls one by one would wait for an answer that needs `go` first.
-  try Test.assert(both_started(p), "the handlers did not both start")
+  try Test.assert(held(p, 2), "the handlers did not both start")
   go.close
   for request in requests
     try Test.eq(Actor.await(request, 5000), ok(1))
@@ -453,9 +487,9 @@ def test_requests_sent_to_two_actors_first_are_handled_at_the_same_time() -> Res
   ok()
 end
 
-def both_started(p: Probe) -> Bool
+def held(p: Probe, handlers: Int) -> Bool
   for _ in 1..500
-    return true if p.seen.get(4).unwrap_or(0) == 2
+    return true if p.seen.get(4).unwrap_or(0) == handlers
 
     Task.sleep(10)
   end
@@ -477,9 +511,7 @@ def test_a_second_await_of_one_request_gives_a_timeout_at_once() -> Result[Void]
   actor = counter(probe(), Actor.Options())
   try Actor.cast(actor.address, Msg.Add(4))
   replied = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
-  plain = try Actor.send(actor.address) do |reply| Msg.Plain(reply) end
   try await_twice(replied, 4)
-  try await_twice(plain, 9)
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
@@ -744,7 +776,7 @@ end
 def test_a_stopped_actor_runs_a_due_timeout_before_the_messages_left_and_none_when_there_are_no_more() -> Result[Void]
   queued = probe()
   actor = stoppable(queued, 100)
-  try Actor.cast(actor.address, Msg.Nap(300, Channel.new(1)))
+  try Actor.cast(actor.address, Msg.Busy(300))
   for _ in 1..3
     try Actor.cast(actor.address, Msg.Add(1))
   end
@@ -754,7 +786,7 @@ def test_a_stopped_actor_runs_a_due_timeout_before_the_messages_left_and_none_wh
   try Test.eq(queued.seen.to_map, {0: 1, 1: 1, 5: 1, 6: 4})
   empty = probe()
   last = stoppable(empty, 100)
-  try Actor.cast(last.address, Msg.Nap(300, Channel.new(1)))
+  try Actor.cast(last.address, Msg.Busy(300))
   Task.sleep(150)
   try Test.eq(Actor.stop(last, 5000), ok())
   Test.eq(empty.seen.to_map, {0: 1, 1: 0, 5: 0, 6: 1})
