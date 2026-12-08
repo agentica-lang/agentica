@@ -15,12 +15,13 @@ Actor.Options(capacity: Int = 1024)
 Actor.continue(state: S) -> Actor.Step[S]
 Actor.done(state: S) -> Actor.Step[S]
 Actor.cast(address: Address[M], message: M, timeout_ms: Int = 5000) -> Result[Void]
-Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Channel[R], M]) -> Result[R]
-Actor.send(address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5000)
+Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Actor.Reply[R], M]) -> Result[R]
+Actor.send(address: Address[M], make: Fn[Actor.Reply[R], M], timeout_ms: Int = 5000)
   -> Result[Actor.Request[R]]
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
+Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
 Actor.give_up(request: Actor.Request[R]) -> Result[R]
-Actor.reply(channel: Channel[R], value: R) -> Bool
+Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 Actor.stop(actor: Actor.Ref[S, M], timeout_ms: Int) -> Result[Void]
 Actor.inbox() -> Channel[M]
 ```
@@ -39,25 +40,40 @@ the `Ref`; there are no methods.
   type (a wrong one crashes the handler with `RUNTIME-INTERNAL`). Outside
   the actor's task (also in a task it spawned) it crashes
   (`RUNTIME-UNWRAP-ERROR`).
-- `call` builds the message around a new reply channel and waits:
+- `call` builds the message around a new `Actor.Reply[R]` (the reply channel
+  and the calling task, as Erlang's `From`; the message variant holds
+  `Actor.Reply[Int]`, not a `Channel[Int]`) and waits:
   `Actor.call(addr, 1000) do |reply| Msg.Get(reply) end`; the handler answers
   with `Actor.reply(reply, value)`. The answer type comes from the expected
   type (the function's `Result[Int]`), or else from the variant the block
-  builds (`Msg.Get(Channel[Int])`), so the call works in `puts` too.
+  builds (`Msg.Get(Actor.Reply[Int])`), so the call works in `puts` too.
 - `send` and `await` are the two halves of `call`, for requests to several
   actors at once: `send` to each first
   (`try Actor.send(addr) do |reply| Msg.Get(reply) end`), then `await` each
   answer in order, so the waits overlap. `await` keeps the guarantees of
   `call` (on give-up it closes the channel); a second `await` of one request
-  gives `actor: timeout` at once. A caller with its own wait loop (it also
-  watches something) ends it with `Actor.give_up(request)`, never by closing
-  the channel: it closes, then takes an answer that landed at the deadline.
+  after its answer was taken gives `actor: timeout` at once. A caller with its own wait loop (it also
+  watches something) waits in slices with `Actor.poll(request, ms)`: it gives
+  `ok(some(value))` for the answer (the request is finished) and `ok(none)`
+  when the slice ran out, with the request still open and `reply` still
+  `true`; 0 does not wait. It ends the loop with `Actor.give_up(request)`,
+  never by closing the channel: it closes, then takes an answer that landed
+  at the deadline. A poll of an actor that ended stays `ok(none)`: bound the
+  loop. After a `give_up` (also an `await` that timed out), `await`, `poll`
+  and `give_up` give `actor: given up` (kind `actor.given_up`), not
+  `actor: timeout`. A request belongs to the task that sent it: that task
+  polls and gives up, and it is not shared between tasks.
 - `reply` gives whether the caller gets the value and closes the channel
-  (one answer per call; a second gives `false`). A call that gave up closed
-  its channel, so `reply` gives `false` and the value stays with the actor
-  (put a lent resource back). An answer is never lost (the call returns it,
-  or `reply` gives `false`) unless the caller is cancelled while it waits:
-  then `reply` gives `true` for a value nobody reads.
+  (one answer per call; a second gives `false`). It gives `false` when the
+  call gave up (it closed its channel) or the caller has ended (returned,
+  crashed or was cancelled while it waited), and the value stays with the
+  actor: release a resource that the answer would have handed over (a lent
+  worker, a channel id). A caller cancelled but still unwinding counts as
+  alive until it has ended. The caller is the task that ran `send` or `call`:
+  a request handed to another task cannot be answered once its sender ends.
+  An answer is never lost (the call returns it, or `reply` gives `false`);
+  the one window is a caller that ends after `reply` gave `true`. A `Reply`
+  cannot be built by hand: test a handler through a live actor.
 - `timeout: some(Actor.Timeout(after_ms: &wait, handle: &tick))`: after
   `init` and each message, `after_ms(state)` gives the wait (`some(ms)`;
   0 or less takes only a message already waiting, as Erlang's `after 0`;

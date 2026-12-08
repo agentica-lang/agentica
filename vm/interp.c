@@ -562,11 +562,23 @@ static bool apply_cost(agc_vm *vm) {
 
 bool agc_turn_charge(agc_vm *vm) { return vm->task->turn_cost && apply_cost(vm); }
 
+#define FIRST_REGISTERS 15
+#define FIRST_FRAMES 7
+
+/* A stack array grows through 2^k - 1 items, from FIRST: with the byte that libgc adds to each object for interior
+   pointers, an array of 2^k items of 16 or 32 bytes took the next size class, and from 2 KB on twice its size. A task
+   starts with a small stack (a monitor's wrap runs in a task of its own, #2142) and grows it as it calls deeper.
+   Out of line, so the clamp does not move plain_turn (make layout-check); only a grow calls it. */
+static __attribute__((noinline)) size_t stack_capacity(size_t capacity, size_t first, size_t needed) {
+  if (!capacity) capacity = first;
+  while (capacity < needed) capacity = capacity * 2 + 1;
+  return capacity > AGC_MAX_REGISTERS ? AGC_MAX_REGISTERS : capacity;
+}
+
 static void ensure_registers(agc_vm *vm, agc_task *t, size_t needed, uint32_t span) {
   if (needed <= t->reg_capacity) return;
   if (needed > AGC_MAX_REGISTERS) agc_fail(vm, "RUNTIME-STACK-OVERFLOW", "call depth limit exceeded", span);
-  size_t capacity = t->reg_capacity ? t->reg_capacity : 256;
-  while (capacity < needed) capacity *= 2;
+  size_t capacity = stack_capacity(t->reg_capacity, FIRST_REGISTERS, needed);
   agc_value *regs = agc_alloc(agc_size_mul(capacity, sizeof(agc_value)));
   if (t->reg_capacity) memcpy(regs, t->regs, t->reg_capacity * sizeof(agc_value));
   t->regs = regs;
@@ -575,7 +587,7 @@ static void ensure_registers(agc_vm *vm, agc_task *t, size_t needed, uint32_t sp
 
 static agc_frame *new_frame(agc_task *t) {
   if (t->frame_count == t->frame_capacity) {
-    uint32_t capacity = t->frame_capacity ? t->frame_capacity * 2 : 64;
+    uint32_t capacity = (uint32_t)stack_capacity(t->frame_capacity, FIRST_FRAMES, (size_t)t->frame_count + 1);
     agc_frame *frames = agc_alloc(agc_size_mul(capacity, sizeof(agc_frame)));
     if (t->frame_count) memcpy(frames, t->frames, t->frame_count * sizeof(agc_frame));
     t->frames = frames;
@@ -2325,6 +2337,11 @@ uint64_t agc_jit_block_next(agc_vm *vm) {
 /* The nested run is cold: in .text.unlikely it leaves plain_turn where it was in .text (make layout-check). */
 #define NESTED __attribute__((cold))
 
+/* The largest register and frame arrays that a level keeps cleared between native calls: sizes that ensure_registers
+   and new_frame give (stack_capacity). */
+#define NESTED_KEPT_REGISTERS 255
+#define NESTED_KEPT_FRAMES 63
+
 static NESTED agc_step nested_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   nested_barrier *b = (nested_barrier *)self;
   b->value = last;
@@ -2380,7 +2397,7 @@ static NESTED __attribute__((noinline)) agc_nested_stack *nested_stack_of(agc_ta
   agc_nested_stack *ns = t->nested[level];
   if (ns) return ns;
   ns = t->nested[level] = agc_alloc(sizeof *ns);
-  ns->frame_capacity = 64;
+  ns->frame_capacity = NESTED_KEPT_FRAMES;
   ns->frames = agc_alloc(agc_size_mul(ns->frame_capacity, sizeof(agc_frame)));
   ns->barrier.stepper.step = nested_step;
   ns->barrier.stepper.unlocked = true;
@@ -2514,11 +2531,6 @@ NESTED bool agc_task_run_nested(agc_vm *vm, agc_value fn, const agc_value *args,
   if (nested_stops(vm, t)) end_turn_now(vm);
   return ok;
 }
-
-/* The largest register and frame arrays that a level keeps cleared between native calls; the first sizes that
-   ensure_registers and new_frame give. */
-#define NESTED_KEPT_REGISTERS 256
-#define NESTED_KEPT_FRAMES 64
 
 /* The level that the native call used is the one at t->callbacks; a deeper one was cleared when the native call that
    used it returned. Past MAX_NESTED_CALLBACKS no callback ran (too_deep). Arrays that a deep callback grew are let go

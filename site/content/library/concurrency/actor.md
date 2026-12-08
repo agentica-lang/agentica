@@ -1,7 +1,7 @@
 ---
 title: Actor (std)
 weight: 5
-description: The std/actor module, a task that owns its state and handles the messages of one inbox, with cast, call, send, await and give_up, stop and a receive timeout.
+description: The std/actor module, a task that owns its state and handles the messages of one inbox, with cast, call, send, await, poll and give_up, stop and a receive timeout.
 ---
 
 `std/actor` is written in Agentica, on top of [Task](/library/concurrency/task/) and [Channel](/library/concurrency/channel/): `import Actor from "std/actor"`. An actor is a task that owns its state and handles the messages of one inbox, one at a time, so its state needs no lock and no `ATS` table.
@@ -41,22 +41,22 @@ The inbox of the running actor, as Erlang's `self()`: `init`, a handler, `termin
 
 ```signature
 Actor.cast(address: Address[M], message: M, timeout_ms: Int = 5000) -> Result[Void]
-Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Channel[R], M]) -> Result[R]
-Actor.reply(channel: Channel[R], value: R) -> Bool
+Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Actor.Reply[R], M]) -> Result[R]
+Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 ```
 
-`cast` puts a message in the inbox and returns; it waits at most `timeout_ms` for room when the inbox is full. `call` makes a reply channel, builds the message around it with the block, sends it and waits for the answer, all within `timeout_ms`. The handler answers with `Actor.reply(channel, value)`, which never waits, gives whether the caller gets the value and closes the channel: a call has one answer, so a second one gives `false`. A call that gives up closes its reply channel, so a later `reply` gives `false` and the value is still the actor's to keep (a pool puts the worker back); an answer that came just before the call gave up is returned by the call. So an answer is never lost: either the call returns it, or `reply` gives `false`. The one exception is a caller that is cancelled while it waits: its channel stays open, and `reply` gives `true` for a value nobody reads. Each call has its own reply channel, so an answer never reaches a later call. A `timeout_ms` of 0 tries once: `cast` sends only when there is room, and `call(address, 0)` still puts the message in the inbox, then usually gives `actor: timeout`. Give `call` a timeout above 0. A negative `timeout_ms` of `cast`, `send` or `call` is `RUNTIME-INVALID-DURATION`, and `CHECK-INVALID-DURATION` when it is written as a number (or a constant of one).
+`cast` puts a message in the inbox and returns; it waits at most `timeout_ms` for room when the inbox is full. `call` makes an `Actor.Reply[R]`, builds the message around it with the block, sends it and waits for the answer, all within `timeout_ms`. A `Reply` holds the reply channel and the task that called, as Erlang's `From` does, and it goes in the message where a channel would; only `send` and `call` make one, and `reply` is all a handler does with it. The handler answers with `Actor.reply(reply, value)`, which never waits, gives whether the caller gets the value and closes the channel: a call has one answer, so a second one gives `false`. A call that gives up closes its reply channel, so a later `reply` gives `false` and the value is still the actor's to keep (a pool puts the worker back); an answer that came just before the call gave up is returned by the call. A caller that has ended (it returned, crashed or was cancelled while it waited) cannot read the answer, so `reply` gives `false` for it too, and a resource handed over in the answer, such as a connection or a channel id, stays with the actor, which can release it. So an answer is never lost: either the call returns it, or `reply` gives `false`. A caller still counts as alive while it is cancelled but unwinding, until it has ended and closed what it owns. The caller is the task that ran `send` or `call`, so a request handed to another task can no longer be answered once its sender ends. The one window left is a caller that ends after `reply` gave `true`: that is the caller's own code, and the actor cannot see it. A `Reply` cannot be built by hand, so test a handler through a live actor. Each call has its own reply channel, so an answer never reaches a later call. A `timeout_ms` of 0 tries once: `cast` sends only when there is room, and `call(address, 0)` still puts the message in the inbox, then usually gives `actor: timeout`. Give `call` a timeout above 0. A negative `timeout_ms` of `cast`, `send` or `call` is `RUNTIME-INVALID-DURATION`, and `CHECK-INVALID-DURATION` when it is written as a number (or a constant of one).
 
 Errors: `actor: timeout` (kind `channel.timeout`) when the inbox stays full or the answer does not come in time, and `address: gone` (kind `channel.gone`) when the actor has ended. A call whose actor crashes or ends before it answers waits for its timeout. A call to the actor's own address from its handler, or two actors that call each other, wait for their timeouts too, since an actor handles one message at a time; send the work to another task instead.
 
-The type of the answer comes from the expected type (the result type of the function that returns the call, or an annotation), or else from the block: in `Msg.Get(reply)` the variant's payload makes `reply` a `Channel[Int]`, so `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` works too.
+The type of the answer comes from the expected type (the result type of the function that returns the call, or an annotation), or else from the block: in `Msg.Get(reply)` the variant's payload makes `reply` an `Actor.Reply[Int]`, so `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` works too.
 
 ```agentica
 import Actor from "std/actor"
 
 enum Msg
   Add(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -93,17 +93,17 @@ error("address: gone", kind: "channel.gone")
 ## Actor.send and Actor.await
 
 ```signature
-Actor.send(address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5000) -> Result[Actor.Request[R]]
+Actor.send(address: Address[M], make: Fn[Actor.Reply[R], M], timeout_ms: Int = 5000) -> Result[Actor.Request[R]]
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
 ```
 
-The two halves of `call`, for requests to several actors at once: `send` each request first, then `await` the answers in order, so the waits overlap. `send` makes a reply channel, builds the message around it with the block, waits at most `timeout_ms` for room in the inbox and gives an `Actor.Request[R]`; its errors are those of `cast`. `await` waits at most `timeout_ms` for the answer and keeps the guarantees of `call`: an await that gives up closes the reply channel, so a later `reply` gives `false`, and an answer that came just before is returned. A request has one answer: a second `await` gives `actor: timeout` at once. `call(address, timeout_ms) do ... end` is a `send` and an `await` within one `timeout_ms`. `send` takes `make` before `timeout_ms`, so with the block form pass the timeout by name: `Actor.send(address, timeout_ms: 100) do |reply| Msg.Get(reply) end`.
+The two halves of `call`, for requests to several actors at once: `send` each request first, then `await` the answers in order, so the waits overlap. `send` makes an `Actor.Reply[R]`, builds the message around it with the block, waits at most `timeout_ms` for room in the inbox and gives an `Actor.Request[R]`; its errors are those of `cast`. `await` waits at most `timeout_ms` for the answer and keeps the guarantees of `call`: an await that gives up closes the reply channel, so a later `reply` gives `false`, and an answer that came just before is returned. A request has one answer: a second `await` gives `actor: timeout` at once, and the `await` of a request that was given up gives `actor: given up` (kind `actor.given_up`), which a timeout never does. `call(address, timeout_ms) do ... end` is a `send` and an `await` within one `timeout_ms`. `send` takes `make` before `timeout_ms`, so with the block form pass the timeout by name: `Actor.send(address, timeout_ms: 100) do |reply| Msg.Get(reply) end`.
 
 ```agentica
 import Actor from "std/actor"
 
 enum Msg
-  Work(Int, Channel[Int])
+  Work(Int, Actor.Reply[Int])
 end
 
 def handle(state: Int, msg: Msg) -> Actor.Step[Int]
@@ -137,19 +137,73 @@ ok(20)
 true
 ```
 
+## Actor.poll
+
+```signature
+Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
+```
+
+Waits at most `timeout_ms` for the answer of a request and keeps the request open when the time runs out, for a caller that waits in slices and does other work or reads other state between them (`await` gives up at its deadline and closes the reply channel). `0` or less does not wait: it takes an answer that is already there. It gives `ok(some(value))` for the answer, and the request is finished then: a later `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran out: the actor's `reply` still gives `true` and a later `poll`, `await` or `give_up` still works. A request is polled by the task that sent it, and that task is alive while it polls, so an answer that comes between two polls is kept for the next one. A request belongs to the one task that sent it and waits on it: it is not shared between tasks, because `give_up` and `poll` read two channels one after the other. An actor that ended without answering cannot be seen from the request, so its polls give `ok(none)` until the caller ends the wait with `give_up` or `await`, which give `actor: timeout`. A request that was given up gives the error `actor: given up` (kind `actor.given_up`) at once, so it is not taken for a timeout.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Work(Int, Actor.Reply[Int])
+end
+
+def handle(state: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Work(n, reply) ->
+      Task.sleep(100)
+      Actor.reply(reply, n * 10)
+      Actor.continue(state)
+  end
+end
+
+def main() -> Void
+  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+  sent = Actor.send(actor.address) do |reply| Msg.Work(4, reply) end
+  request = sent.unwrap!
+  tries = 0
+  answer = Actor.poll(request, 0)
+  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  while answer == ok(none) and tries < 50
+    tries += 1
+    answer = Actor.poll(request, 20)
+  end
+
+  puts(answer)
+  puts(tries > 0)
+  puts(Actor.poll(request, 0))
+  other = Actor.send(actor.address) do |reply| Msg.Work(5, reply) end
+  _ = Actor.give_up(other.unwrap!)
+  puts(Actor.poll(other.unwrap!, 0))
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+ok(some(40))
+true
+error("actor: timeout", kind: "channel.timeout")
+error("actor: given up", kind: "actor.given_up")
+ok()
+```
+
 ## Actor.give_up
 
 ```signature
 Actor.give_up(request: Actor.Request[R]) -> Result[R]
 ```
 
-Stops waiting for a request and gives what its actor answered until now, for a caller that waits with its own loop, for example one that also watches a liveness signal, instead of with `await`. It closes the reply channel first, so the actor's `reply` gives `false` from then on, and then takes the answer that is already there: an answer that landed just before is returned, never lost. With none it gives `actor: timeout` (kind `channel.timeout`), as does a request that was awaited or given up before. `await` does the same when its time is up. Closing the reply channel by hand without that last take loses an answer that arrived at the deadline.
+Stops waiting for a request and gives what its actor answered until now, for a caller that waits with its own loop, for example one that also watches a liveness signal, instead of with `await`. It closes the reply channel first, so the actor's `reply` gives `false` from then on, and then takes the answer that is already there: an answer that landed just before is returned, never lost. With none it gives `actor: timeout` (kind `channel.timeout`), and the request is given up: a later `give_up`, `await` or `poll` of it gives `actor: given up` (kind `actor.given_up`), so a caller tells a request it gave up from a timeout. A request whose answer was taken gives `actor: timeout`. `await` gives up the same way when its time is up: its own error is the timeout, and the next wait gives `actor: given up`. Closing the reply channel by hand without that last take loses an answer that arrived at the deadline.
 
 ```agentica
 import Actor from "std/actor"
 
 enum Msg
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(count: Int, msg: Msg) -> Actor.Step[Int]
@@ -224,7 +278,7 @@ module Counter
 
   enum Msg
     Add(Int)
-    Get(Channel[Int])
+    Get(Actor.Reply[Int])
     Stop
   end
 
@@ -268,7 +322,7 @@ A receive timeout wakes the actor when no message came in time, with no timer ta
 import Actor from "std/actor"
 
 enum Msg
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(ticks: Int, msg: Msg) -> Actor.Step[Int]
@@ -309,7 +363,7 @@ import Actor from "std/actor"
 
 enum Msg
   Busy(Int)
-  Get(Channel[Int])
+  Get(Actor.Reply[Int])
 end
 
 def handle(beats: Int, msg: Msg) -> Actor.Step[Int]
@@ -357,7 +411,7 @@ import Actor from "std/actor"
 enum Msg
   Down(TaskDown)
   Tick
-  Seen(Channel[Int])
+  Seen(Actor.Reply[Int])
 end
 
 def handle(seen: Int, msg: Msg) -> Actor.Step[Int]

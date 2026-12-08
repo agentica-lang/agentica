@@ -469,7 +469,7 @@ class UnitTest(TestCase):
         # A race that fails once in many runs is named by the run that hit it.
         failed = [(file["path"], file["error"]) for file in report["files"] if file["error"]] + [
             (item["name"], item["error"]) for item in report_cases(report) if item["status"] != "passed"]
-        self.assertEqual((status, report["passed"], report["failed"]), (0, 119, 0), failed)
+        self.assertEqual((status, report["passed"], report["failed"]), (0, 130, 0), failed)
 
     @slow
     def test_a_stderr_flood_a_print_without_end_and_a_flooding_step_listing_hit_the_output_limits(self):

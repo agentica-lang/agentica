@@ -304,6 +304,47 @@ def test_the_gc_trace_counts_large_objects_and_the_freed_state_of_block_calls(tm
     assert counts["freed_bytes"] > 0
 
 
+MONITORS_SOURCE = """enum Msg
+  Down(TaskDown)
+end
+
+def wait_forever(inbox: Channel[Int]) -> Int
+  return inbox.recv(600000).unwrap!
+end
+
+def main() -> Void
+  idle: Channel[Int] = Channel.new(1)
+  target = Task.spawn(&wait_forever, idle)
+  inbox: Channel[Msg] = Channel.new(1)
+  System.args().first.to_i!.times do |_i|
+    Task.monitor(target, inbox) do |down| Msg.Down(down) end
+  end
+  Task.cancel(target)
+end
+"""
+
+
+def test_a_monitor_that_fires_allocates_under_2400_bytes(tmp_path, traced_vm):
+    # The monitors of a task fire together, each in a task of its own whose stack is alive until it runs (#2142).
+    vm, version = traced_vm
+    if b"sanitizer build" in version:
+        pytest.skip("gc trace test: sanitizer build, no libgc")
+    source = tmp_path / "monitors.agc"
+    source.write_text(MONITORS_SOURCE)
+    bytecode = compile_fixture(source, tmp_path)
+
+    def allocated(n):
+        path = tmp_path / ("monitors-%d.trace" % n)
+        settings = {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path}
+        assert run_vm(vm, bytecode, settings, args=[str(n)])[0] == 0
+        allocs, _ = gc_summary(trace_lines(path))
+        return sum(a["scanned_bytes"] + a["atomic_bytes"] for a in allocs.values())
+
+    n = 2000
+    # About 2100: two tasks, a stack of 15 registers and 7 frames, the notice and the monitor.
+    assert (allocated(n) - allocated(0)) / n < 2400
+
+
 def test_the_profile_counts_calls_and_steps_of_each_function_and_the_time_of_each_builtin(tmp_path, traced_vm):
     vm = traced_vm[0]
     source = tmp_path / "profile.agc"
