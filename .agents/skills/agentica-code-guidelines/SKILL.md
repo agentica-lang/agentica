@@ -215,14 +215,10 @@ Change style only in code you touch. Restyle untouched code separately.
 
 ## Actors
 
-- An actor is a module named after it (`Gate`). `start` gives a `Gate.Ref`
-  (`type Ref = Actor.Ref[Int, Msg]`, exported); the other exported functions
-  take it first and wrap `Actor.cast`, `Actor.call` and `Actor.stop`. `Msg`
-  and `handle` are private. Callers never build a `Msg` or call `Actor.cast`.
-- Order the module top-down, like a class: the alias, the public functions,
-  `private`, then `Msg` and `handle`.
-- A single global actor (a hub, a registry) may keep its address in a private
-  `ATS` table by name instead (a constant before `Msg`). Only then.
+An actor is a module named after it, with an exported `Ref` alias and a private
+`Msg`, so callers never build a message. The shape, ordered top-down, and the
+by-name variant for a single global actor: `agentica-programming`,
+`references/actors.md`.
 
 ## Speed (only on a hot path)
 

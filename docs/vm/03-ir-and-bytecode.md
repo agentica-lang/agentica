@@ -533,9 +533,7 @@ header and the entry.
   it (Field defaults): an older VM rejects such a file (trailing bytes), and
   the bytes of other programs do not change.
   A call `JSON.decode(<JSON.Value>, T)` needs no new kind, so an older VM loads
-  such a file and the call fails at run time with a wrong value type. Versions
-  7 and 8 are reserved by the rest of the sized numeric types (issue #984) and
-  the builtin `Time` types (issue #985).
+  such a file and the call fails at run time with a wrong value type.
 - The C loader is the only reader of this format and has no compatibility
   shims.
 

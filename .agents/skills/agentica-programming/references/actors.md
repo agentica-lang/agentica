@@ -50,8 +50,9 @@ Use it as `gate = Gate.start()`, `Gate.enter(gate)`, `Gate.visits(gate)`.
 A single global actor (a hub, a registry) may keep its address in a private
 `ATS` table by name instead, so any task reaches it without a `Ref`: a
 constant of the private part before `Msg` (`ADDRESSES: ATS[String,
-Address[Msg]] = ATS.new()`), `put_new` in `start`, and a `get` of the name in
-each function. This is the variant, not the default.
+Address[Msg]] = ATS.new()`), `put_new` in `start` (a name that is taken fails
+it), and a `get` of the name in each function. This is the variant, not the
+default.
 
 The by-name form keeps no `Ref` for callers, so stopping is the module's job:
 it keeps the `Ref` privately and exports a `stop`, or the actor ends on a
@@ -187,9 +188,6 @@ the `Ref`; there are no methods.
   or more (`RUNTIME-INVALID-DURATION`; `CHECK-INVALID-DURATION` for a literal
   or a constant of one); give `call` one above 0: `call(addr, 0)` still
   enqueues the message, then usually gives `actor: timeout`.
-- By name (the variant above): the module keeps
-  `ADDRESSES: ATS[String, Address[Msg]] = ATS.new()` (a constant goes before
-  the enum in a module block); a name that is taken fails `put_new`.
 - `init: -> { initial }` is a lambda, or use a named `&init`. Annotate
   `b: Actor.Behaviour[Int, Msg] = ...` when lambdas take parameters.
 

@@ -392,8 +392,7 @@ runs.
   worker it is done with by `Process.close`, which sends `SIGTERM`, then
   `SIGKILL` after one second. An interrupted run (Ctrl-C,
   `SIGTERM`) stops its children, but its temporary directory may stay until the
-  next `agentica test` removes it, because the VM does not unwind (until
-  signals, issue #991). On Linux the
+  next `agentica test` removes it, because the VM does not unwind. On Linux the
   runner also ends, and stops its children, when
   the driver is killed with `SIGKILL` (see
   [`vm/10-io-processes.md`](vm/10-io-processes.md) §10.4).

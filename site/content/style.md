@@ -825,58 +825,9 @@ def main() -> Void
 end
 ```
 
-An actor that is single and global, such as a hub or a registry, can keep its address in a private `ATS` table by name instead, so that any task reaches it without being handed a `Ref`. The table is a constant of the private part, before `Msg`, and the functions look the name up on each call. It is a variant: use it only when the actor is global, since a table is shared state that a `Ref` does not need.
+An actor that is single and global, such as a hub or a registry, can keep its address in a private `ATS` table by name instead, so that any task reaches it without being handed a `Ref`. The table is a constant of the private part, before `Msg`, and the functions look the name up on each call ([Names and addresses](/library/concurrency/actor/#names-and-addresses) has the module). It is a variant: use it only when the actor is global, since a table is shared state that a `Ref` does not need.
 
 The by-name form keeps no `Ref` for callers, so stopping is the module's job: it keeps the `Ref` privately and exports a `stop`, or the actor ends on a message of its own (`Actor.done`). A supervised actor also uses this form: its module exports a function that gives its `Supervisor.child`, whose register block puts each new address in the table, since a restart gives a new address; callers still never cast.
-
-```agentica {mode="check"}
-# good: one global actor, by name
-import Actor from "std/actor"
-
-module Hub
-  def start() -> Result[Void]
-    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
-    return ok() if ADDRESSES.put_new("hub", actor.address)
-
-    _ = Actor.stop(actor, 1000)
-    error("hub: already started")
-  end
-
-  def enter() -> Result[Void]
-    address = try ADDRESSES.get("hub")
-    Actor.cast(address, Msg.Enter)
-  end
-
-  def visits() -> Result[Int]
-    address = try ADDRESSES.get("hub")
-    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
-  end
-
-  private
-
-  ADDRESSES: ATS[String, Address[Msg]] = ATS.new()
-
-  enum Msg
-    Enter
-    Visits(Actor.Reply[Int])
-  end
-
-  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
-    case msg
-      Msg.Enter -> Actor.continue(count + 1)
-      Msg.Visits(reply) ->
-        Actor.reply(reply, count)
-        Actor.continue(count)
-    end
-  end
-end
-
-def main() -> Void
-  _ = Hub.start()
-  _ = Hub.enter()
-  puts(Hub.visits())
-end
-```
 
 ## Effects
 
