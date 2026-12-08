@@ -506,7 +506,7 @@ def register_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, types:
     params = params.push(type)
   end
 
-  try DefaultChecks.check_parameters(cx, st, node)
+  try DefaultChecks.check_parameters(cx, st, node, params)
   result = try Types.resolve_type(here, st, node.result, true)
   try check_inferable(cx, st, node, params, result)
   signature = State.Signature(

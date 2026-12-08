@@ -336,9 +336,10 @@ join(["a", "b"], "-")   # a-b
 
 A parameter written `NAME: type = expression` has a default value, which a call
 may leave out. After a parameter with a default, every parameter has a default,
-except a last parameter of type `Fn[...]`, which stays without one so that a
-block can still fill it. Any other parameter without a default after one with a
-default is `CHECK-DEFAULT-ORDER`, located at that parameter.
+except a last parameter of type `Fn[...]` (or a type alias of one), which stays
+without one so that a block can still fill it. Any other parameter without a
+default after one with a default is `CHECK-DEFAULT-ORDER`, located at that
+parameter.
 
 A default is a constant: an `Int`, `Float` or `String` literal (a minus sign is
 allowed before a number, and a string has no `#{...}`), the bytes of such a
@@ -402,13 +403,13 @@ run time.
 
 A call to a function with `N` parameters without a default and `M` in all takes
 `N` to `M` arguments; any other count is `CHECK-ARITY`. Arguments fill the
-parameters from the left. When the last parameter is an `Fn` without a default,
-the block (or else the last argument) always goes to it, and the other arguments
-fill the parameters before it from the left. With `def each_line(path: String,
-timeout_ms: Int = 1000, f: Fn[String, Void]) -> Void`, both `each_line("a.txt")
-do |line| ... end` and `each_line("a.txt", 50, &show)` are calls, and
-`each_line("a.txt", 50)` gives `50` to `f`, so it is `CHECK-TYPE-MISMATCH`, not
-`CHECK-ARITY`.
+parameters from the left. When the last parameter is an `Fn` (or a type alias
+of one) without a default, the block (or else the last argument) always goes to
+it, and the other arguments fill the parameters before it from the left. With
+`def each_line(path: String, timeout_ms: Int = 1000, f: Fn[String, Void]) ->
+Void`, both `each_line("a.txt") do |line| ... end` and
+`each_line("a.txt", 50, &show)` are calls, and `each_line("a.txt", 50)` gives
+`50` to `f`, so it is `CHECK-TYPE-MISMATCH`, not `CHECK-ARITY`.
 
 A call through an import alias leaves out defaults too (`Util.join(xs)`), and an
 alias call written without parentheses fills all its defaults: `x =
@@ -1153,7 +1154,7 @@ half: Fn[String, Result[Int]] = ->(s) {
 - A lambda has no name, so it cannot call itself: the variable it is assigned
   to does not exist inside it (`CHECK-UNKNOWN-NAME`); recursion uses `def`.
 - **In the place of a block.** A lambda written as the last argument of a call
-  whose last parameter is an `Fn` is that call's block:
+  whose last parameter is an `Fn` (or a type alias of one) is that call's block:
   `xs.map(->(x) { x * 2 })` means `xs.map do |x| x * 2 end`, with the
   parameter types from the expected `Fn`, and a lambda literal picks the block
   form of a builtin that has one (`File.open`). A lambda kept in a variable is
