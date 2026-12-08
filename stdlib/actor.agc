@@ -70,11 +70,13 @@ struct Reply[R]
   caller: TaskRef
 end
 
-## A request that `send` made: `await` gives its answer.
+## A request that `send` made: `await` gives its answer, and `poll` looks for it in slices.
 struct Request[R]
   private
 
   answer: Channel[R]
+  # Closed when the request is given up, so a later wait tells it from an answer already taken.
+  given_up: Channel[Bool]
 end
 
 ## Starts the actor in a task of its own, which owns the inbox: the inbox closes when the actor ends in any way.
@@ -124,24 +126,33 @@ end
 def send[M, R](address: Address[M], make: Fn[Reply[R], M], timeout_ms: Int = 5000) -> Result[Request[R]]
   answer: Channel[R] = Channel.new(1)
   try cast(address, make.call(Reply(answer: answer, caller: Task.current)), timeout_ms)
-  ok(Request(answer: answer))
+  ok(Request(answer: answer, given_up: Channel.new(1)))
 end
 
 ## Stops waiting for a request and gives what its actor answered until now: the reply channel is closed first, so the
 ## actor's `reply` gives false afterwards, and an answer that is already there is returned, never lost. Without one it
-## gives `actor: timeout`, as does a request that was awaited or given up before. For a caller that waits with its own
-## loop, for example one that also watches a liveness signal.
+## gives `actor: timeout`, and the request is given up: every later `give_up`, `await` or `poll` of it gives
+## `actor: given up` (kind `actor.given_up`). A request whose answer was taken gives `actor: timeout`. For a caller
+## that waits with its own loop, for example one that also watches a liveness signal.
 def give_up[R](request: Request[R]) -> Result[R]
-  request.answer.close
-  case request.answer.recv(0)
-    ok(value) -> ok(value)
-    error(_) -> error("actor: timeout", kind: "channel.timeout")
+  case phase(request)
+    Phase.GivenUp -> given_up_error()
+    Phase.Finished -> timeout_error()
+    Phase.Open ->
+      request.answer.close
+      case request.answer.recv(0)
+        ok(value) -> ok(value)
+        error(_) ->
+          request.given_up.close
+          timeout_error()
+      end
   end
 end
 
 ## Waits at most `timeout_ms` for the answer of a request. A request whose actor ends or crashes before it answers
 ## ends with `actor: timeout`. An await that gives up closes the reply channel, so a later `reply` gives false; an
-## answer that came just before is returned. A request has one answer: a second await gives `actor: timeout` at once.
+## answer that came just before is returned. A request has one answer: a second await gives `actor: timeout` at once,
+## and the await of a request given up gives `actor: given up`.
 def await[R](request: Request[R], timeout_ms: Int) -> Result[R]
   return give_up(request) if timeout_ms <= 0
 
@@ -151,6 +162,22 @@ def await[R](request: Request[R], timeout_ms: Int) -> Result[R]
       request.answer.close
       ok(value)
     error(_) -> give_up(request)
+  end
+end
+
+## Waits at most `timeout_ms` for the answer of a request, 0 or less taking only an answer that is already there, and
+## keeps the request open when the time runs out: a later `poll`, `await` or `give_up` still works, and the actor's
+## `reply` still gives true. It gives `ok(some(value))` for the answer, and the request is finished then: a later
+## `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran
+## out, also for an actor that ended without answering: end such a wait with `give_up` or `await`. A request given up
+## gives the error `actor: given up` (kind `actor.given_up`), not a timeout. For a caller that waits in slices, doing
+## other work between them.
+def poll[R](request: Request[R], timeout_ms: Int) -> Result[Optional[R]]
+  case request.answer.recv([timeout_ms, 0].max.unwrap!)
+    ok(value) ->
+      request.answer.close
+      ok(some(value))
+    error(_) -> nothing_came(request)
   end
 end
 
@@ -187,6 +214,35 @@ MAX_PERIOD_MS = 1_000_000_000_000
 struct Setup[S, M]
   behaviour: Behaviour[S, M]
   inbox: Channel[M]
+end
+
+# Where a request stands, read from its two channels, the one home of that state. A request is open until its answer
+# is taken (finished) or its caller gives up; an answer that landed and is not taken yet is still open.
+enum Phase
+  Open
+  Finished
+  GivenUp
+end
+
+def phase[R](request: Request[R]) -> Phase
+  return Phase.GivenUp if request.given_up.closed?
+  # `closed?` goes first: an answer can land between an `empty?` and a `closed?` after it.
+  return Phase.Finished if request.answer.closed? and request.answer.empty?
+
+  Phase.Open
+end
+
+def timeout_error[R]() -> Result[R] = error("actor: timeout", kind: "channel.timeout")
+
+def given_up_error[R]() -> Result[R] = error("actor: given up", kind: "actor.given_up")
+
+# A poll that got no value: a request still open is a timeout of the slice, one that ended gives its error.
+def nothing_came[R](request: Request[R]) -> Result[Optional[R]]
+  case phase(request)
+    Phase.Open -> ok(none)
+    Phase.Finished -> timeout_error()
+    Phase.GivenUp -> given_up_error()
+  end
 end
 
 # A closed inbox and a collected one both mean that the actor has ended: `channel.gone`.

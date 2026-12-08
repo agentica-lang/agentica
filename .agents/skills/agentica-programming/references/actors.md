@@ -19,6 +19,7 @@ Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Actor.Reply[R], M]) ->
 Actor.send(address: Address[M], make: Fn[Actor.Reply[R], M], timeout_ms: Int = 5000)
   -> Result[Actor.Request[R]]
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
+Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
 Actor.give_up(request: Actor.Request[R]) -> Result[R]
 Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 Actor.stop(actor: Actor.Ref[S, M], timeout_ms: Int) -> Result[Void]
@@ -52,8 +53,15 @@ the `Ref`; there are no methods.
   answer in order, so the waits overlap. `await` keeps the guarantees of
   `call` (on give-up it closes the channel); a second `await` of one request
   gives `actor: timeout` at once. A caller with its own wait loop (it also
-  watches something) ends it with `Actor.give_up(request)`, never by closing
-  the channel: it closes, then takes an answer that landed at the deadline.
+  watches something) waits in slices with `Actor.poll(request, ms)`: it gives
+  `ok(some(value))` for the answer (the request is finished) and `ok(none)`
+  when the slice ran out, with the request still open and `reply` still
+  `true`; 0 does not wait. It ends the loop with `Actor.give_up(request)`,
+  never by closing the channel: it closes, then takes an answer that landed
+  at the deadline. A poll of an actor that ended stays `ok(none)`: bound the
+  loop. After a `give_up` (also an `await` that timed out), `await`, `poll`
+  and `give_up` give `actor: given up` (kind `actor.given_up`), not
+  `actor: timeout`.
 - `reply` gives whether the caller gets the value and closes the channel
   (one answer per call; a second gives `false`). It gives `false` when the
   call gave up (it closed its channel) or the caller has ended (returned,

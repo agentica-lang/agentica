@@ -861,3 +861,123 @@ def test_a_give_up_as_the_answer_lands_never_loses_it() -> Result[Void]
   try Test.eq(p.seen.get(3).unwrap_or(0), 60 - answered)
   Test.eq(Actor.stop(actor, 5000), ok())
 end
+
+def given_up_error() -> Result[Int] = error("actor: given up", kind: "actor.given_up")
+
+def timeout_error() -> Result[Int] = error("actor: timeout", kind: "channel.timeout")
+
+def test_a_poll_gives_the_answer_and_finishes_the_request() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  try Actor.cast(actor.address, Msg.Add(3))
+  request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  try Test.eq(Actor.poll(request, 5000), ok(some(3)))
+  # A request has one answer: a poll, an await and a give_up after it all give the timeout of a finished request.
+  polled: Result[Optional[Int]] = Actor.poll(request, 5000)
+  try Test.eq(polled, error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(Actor.await(request, 5000), timeout_error())
+  try Test.eq(Actor.give_up(request), timeout_error())
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_poll_that_times_out_keeps_the_request_open_and_the_reply_gives_true() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.poll(request, 20), ok(none))
+  try Test.eq(Actor.poll(request, 20), ok(none))
+  go.close
+  try Test.eq(Actor.poll(request, 5000), ok(some(1)))
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {2: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_poll_of_zero_or_less_does_not_wait_and_takes_an_answer_that_is_there() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  # The handler holds for up to 5 s: a poll that waited would take longer than the bound.
+  started = Time.monotonic_ms
+  try Test.eq(Actor.poll(request, 0), ok(none))
+  try Test.eq(Actor.poll(request, -5), ok(none))
+  try Test.assert(Time.monotonic_ms - started < 1000, "the poll waited")
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(Actor.poll(request, 0), ok(some(1)))
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_an_await_after_a_poll_that_timed_out_gets_the_answer() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.poll(request, 20), ok(none))
+  go.close
+  try Test.eq(Actor.await(request, 5000), ok(1))
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_a_wait_after_a_give_up_gives_the_given_up_error_and_the_reply_gives_false() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.give_up(request), timeout_error())
+  polled: Result[Optional[Int]] = Actor.poll(request, 5000)
+  try Test.eq(polled, error("actor: given up", kind: "actor.given_up"))
+  try Test.eq(Actor.await(request, 5000), given_up_error())
+  try Test.eq(Actor.give_up(request), given_up_error())
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {3: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+# An await that timed out gave up too, so the next wait is told from the timeout the await itself gave.
+def test_an_await_that_timed_out_is_a_timeout_and_the_next_wait_is_given_up() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.await(request, 20), timeout_error())
+  try Test.eq(Actor.await(request, 20), given_up_error())
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(p.seen.to_map, {3: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+# Polls in slices while a flag decides whether to go on: the shape of a caller that watches something else.
+def test_a_caller_that_polls_in_slices_gets_the_answer_after_several_timeouts() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  slices = 0
+  answer = 0
+  for _ in 1..500
+    case try Actor.poll(request, 10)
+      some(value) ->
+        answer = value
+        break
+      none ->
+        slices += 1
+        if slices == 3
+          go.close
+        end
+    end
+  end
+
+  try Test.eq(answer, 1)
+  try Test.assert(slices >= 3, "the poll did not time out before the answer")
+  Test.eq(Actor.stop(actor, 5000), ok())
+end

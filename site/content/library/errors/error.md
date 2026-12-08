@@ -106,7 +106,7 @@ The `std/` modules give these kinds. A `std/` function that passes on the error 
 | `std/toml` | `toml.parse` (`parse`), `toml.decode` (`get` and `to_json`), `argument` (`encode`) |
 | `std/regex` | `regex.syntax` (a pattern or a `replace` template), `argument` (`named` with no such group) |
 | `std/option_parser` | `option_parser.parse` (a mistake in the words), `option_parser.help` (`--help`), `argument` (a bad specification) |
-| `std/actor`, `std/supervisor` | `channel.timeout`, `channel.gone` (the actor has ended), `task.timeout` (`stop`) |
+| `std/actor`, `std/supervisor` | `channel.timeout`, `actor.given_up` (a wait for a request that was given up), `channel.gone` (the actor has ended), `task.timeout` (`stop`) |
 | `std/heap` | `heap.empty` (`pop` and `peek` of an empty heap) |
 | `std/binary` | `binary.too_large` (a frame length over `max`), `number.range`, `argument` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |
