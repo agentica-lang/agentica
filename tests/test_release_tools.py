@@ -107,12 +107,18 @@ def test_the_same_binary_packs_to_the_same_bytes(tmp_path, monkeypatch):
         assert first.read_bytes() == second.read_bytes()
 
 
-def test_collect_needs_exactly_the_five_archives(archives):
-    tmp_path, packed = archives
+def gather(tmp_path, packed):
+    """The archives laid out as the artifact download does: one folder per platform."""
     gathered = tmp_path / "gathered"
     for platform, path in packed.items():
         (gathered / f"agentica-{platform}").mkdir(parents=True)
         (gathered / f"agentica-{platform}" / path.name).write_bytes(path.read_bytes())
+    return gathered
+
+
+def test_collect_needs_exactly_the_five_archives(archives):
+    tmp_path, packed = archives
+    gathered = gather(tmp_path, packed)
     out = tmp_path / "release"
     release.collect(gathered, out)
     sums = (out / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
@@ -134,6 +140,43 @@ def test_collect_needs_exactly_the_five_archives(archives):
     (gathered / "agentica-other" / "surprise.zip").write_bytes(b"x")
     with pytest.raises(SystemExit):
         release.collect(gathered, out)
+
+
+def test_collect_leaves_out_macos_arm64_only_when_its_job_was_cancelled(archives):
+    tmp_path, packed = archives
+    gathered = gather(tmp_path, packed)
+    out, notes = tmp_path / "release", tmp_path / "notes.txt"
+    arm64 = gathered / "agentica-macos-arm64" / packed["macos-arm64"].name
+
+    def listed():
+        return sorted(line.split("  ")[1] for line in (out / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+
+    # The archive is there: five lines and no note, whatever a cancelled job says.
+    release.collect(gathered, out, "cancelled", notes)
+    assert len(listed()) == 5 and notes.read_text(encoding="utf-8") == ""
+
+    arm64.unlink()
+    proc = subprocess.run(
+        ["python3", "-I", str(ROOT / "tools" / "release.py"), "collect", "--in", str(gathered), "--out", str(out),
+         "--macos-arm64", "cancelled", "--notes", str(notes)],
+        capture_output=True, text=True, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert listed() == sorted(p.name for platform, p in packed.items() if platform != "macos-arm64")
+    assert notes.read_text(encoding="utf-8") == release.MISSING_NOTE + "\n"
+
+    # Without the archive, any other result (or none) refuses: a failed build still blocks the release.
+    for result in ("success", "failure", "skipped"):
+        with pytest.raises(SystemExit):
+            release.collect(gathered, out, result, notes)
+    arm64.write_bytes(packed["macos-arm64"].read_bytes())
+    with pytest.raises(SystemExit):
+        release.collect(gathered, out, "failure", notes)
+
+    # Every other platform stays required.
+    arm64.unlink()
+    (gathered / "agentica-linux-arm64" / packed["linux-arm64"].name).unlink()
+    with pytest.raises(SystemExit):
+        release.collect(gathered, out, "cancelled", notes)
 
 
 def test_zip_members_keep_the_executable_bit(archives):
