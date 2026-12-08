@@ -453,6 +453,24 @@ def test_a_reply_to_a_caller_that_returned_without_awaiting_gives_false() -> Res
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
+# The caller of a request is the task that sent it: a request handed to its parent is not answered once the sender ended.
+def test_a_request_handed_to_another_task_gets_no_answer_once_its_sender_ended() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  sender = Task.spawn do
+    Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  end
+
+  request = try Task.await(sender)
+  try Test.assert(held(p, 1), "the handler did not start")
+  go.close
+  try get(actor.address, 5000)
+  try Test.eq(Actor.await(request, 100), error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(p.seen.to_map, {3: 1, 4: 1})
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
 def test_a_second_reply_after_the_first_was_taken_gives_false() -> Result[Void]
   p = probe()
   actor = counter(p, Actor.Options())

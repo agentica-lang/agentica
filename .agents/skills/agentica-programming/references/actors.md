@@ -59,9 +59,12 @@ the `Ref`; there are no methods.
   call gave up (it closed its channel) or the caller has ended (returned,
   crashed or was cancelled while it waited), and the value stays with the
   actor: release a resource that the answer would have handed over (a lent
-  worker, a channel id). An answer is never lost (the call returns it, or
-  `reply` gives `false`); the one window is a caller that ends after `reply`
-  gave `true`.
+  worker, a channel id). A caller cancelled but still unwinding counts as
+  alive until it has ended. The caller is the task that ran `send` or `call`:
+  a request handed to another task cannot be answered once its sender ends.
+  An answer is never lost (the call returns it, or `reply` gives `false`);
+  the one window is a caller that ends after `reply` gave `true`. A `Reply`
+  cannot be built by hand: test a handler through a live actor.
 - `timeout: some(Actor.Timeout(after_ms: &wait, handle: &tick))`: after
   `init` and each message, `after_ms(state)` gives the wait (`some(ms)`;
   0 or less takes only a message already waiting, as Erlang's `after 0`;
