@@ -1,10 +1,11 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 2112,
+  "steps": 2133,
   "stdout": [
     "entry true true {2: 1, 1: 5} Shape.Rect(2, -3)",
     "tree true 2412",
+    "empties true [] {}",
     "reordered ok",
     "ignored ok",
     "shape ok",
