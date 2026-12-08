@@ -8,6 +8,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `std/actor`: `Actor.poll(request, timeout_ms)` waits for a reply in slices and keeps the request open when the time runs out (#2155).
+
+### Changed
+
+- `std/actor`: a wait for a request that was given up (`await`, `poll` or `give_up` after a `give_up`, or after an `await` that timed out) gives `actor: given up` (kind `actor.given_up`) instead of `actor: timeout` (#2155).
+
 ## [0.42.0-beta.1] - 2026-12-08
 
 ### Added
