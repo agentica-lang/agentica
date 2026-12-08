@@ -24,7 +24,8 @@ except ImportError:  # Windows
     fcntl = None
 
 # The deadline of a step is scaled for slow runners, but stays under the 30 s deadline of a whole scenario (the
-# default of `agentica test --test-timeout-ms`), or a slow step would end as a scenario timeout instead.
+# default of `agentica test --test-timeout-ms`), or a slow step would end as a scenario timeout instead, except where a
+# test kills the driver itself (the kill-the-driver test).
 def ms(milliseconds):
     return str(min(scaled(milliseconds), 25000))
 
@@ -106,6 +107,8 @@ def describe_missing_run(temporary, driver, pid_file):
     return "\n".join([
         "no process names the run folder",
         "driver exit status (None while it runs): %s" % part(driver.process.poll),
+        "driver stdout so far:\n%s" % part(driver.stdout_text),
+        "driver stderr so far:\n%s" % part(driver.stderr_text),
         "pid file: %s" % part(lambda: repr(pid_file.read_text())),
         "folder: %s, real path %s" % (temporary, part(lambda: os.path.realpath(temporary))),
         "folder holds: %s" % part(lambda: sorted(os.listdir(temporary))),
@@ -948,7 +951,7 @@ def test_killing_the_driver_stops_the_runner_the_scenario_vm_and_the_program_and
         "holder.agc": HOLDER,
         "holder.feature": ('Feature: Killed\nScenario: held\nGiven the Agentica program "holder.agc"\n'
                            'Then I receive the line "ready" within ' + ms(5000) + ' milliseconds\n'
-                           "And the program exits with code 0 within " + ms(20000) + " milliseconds\n")})
+                           "And the program exits with code 0 within " + str(scaled(60000)) + " milliseconds\n")})
     temporary = directory / "tmp"
     temporary.mkdir(0o700)
     env = vm_environment({"TMPDIR": temporary})
@@ -956,7 +959,10 @@ def test_killing_the_driver_stops_the_runner_the_scenario_vm_and_the_program_and
     pid_file = directory / "pid.txt"
     program_pid_file = directory / "program-pid.txt"  # Windows only: the holder writes its own pid
     kill_at_end(cleanup, lambda: listed(temporary) + pid_in(pid_file) + pid_in(program_pid_file))
-    driver = Child(cli() + ["test", directory / "holder.feature"], env=env)
+    # The program never exits: the driver must outlive the slow process-list polls of Windows, so neither the scenario
+    # deadline nor the step may end it first. The test kills the driver itself.
+    driver = Child(cli() + ["test", "--test-timeout-ms", str(scaled(120000)), directory / "holder.feature"], env=env,
+                   capture_stderr=True)
     cleanup(driver.stop)
     assert wait_until(
         lambda: pid_file.exists() and any(c.isdigit() for c in pid_file.read_text()), scaled(20))

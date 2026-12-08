@@ -28,14 +28,16 @@ what tests/fixtures/gcm-peer.js (Node's crypto) sealed. Their vectors and errors
 fixtures kdf and aes-256-gcm. tests/fixtures/rsa-peer.agc encrypts with OpenSSL.RSA.public_encrypt_oaep
 and tests/fixtures/rsa-peer.js (Node's crypto) decrypts with the private key of
 tests/fixtures/rsa/; the errors are the VM fixture rsa-oaep. tests/fixtures/pkey-peer.agc runs OpenSSL.PKey
-operations: the Ed25519 ones against the openssl CLI, the ECDSA P-256 and RSA signature ones and X25519 and ECDH
-P-256 key agreement against tests/fixtures/pkey-peer.js (Node's crypto).
+operations: the Ed25519 ones, JWK export and import and ES256 in the raw r||s form against the openssl CLI and
+Python, the ECDSA P-256 and RSA signature ones and X25519 and ECDH P-256 key agreement against
+tests/fixtures/pkey-peer.js (Node's crypto).
 """
 import base64
 import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -531,14 +533,19 @@ def test_ed25519_inspect_hides_secret_bytes(tmp_path):
     assert seed_hex not in result.stdout and pub_hex not in result.stdout
 
 
-def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
+def openssl_cli():
     openssl = tool(os.environ.get("AGENTICA_TEST_OPENSSL") or "openssl")
     version = subprocess.run([openssl, "version"], capture_output=True, text=True, check=True)
     require(
         version.stdout.startswith("OpenSSL 3."),
-        f"the Ed25519 peer needs OpenSSL 3, found {version.stdout.strip()!r} at {openssl}; "
+        f"the peer needs OpenSSL 3, found {version.stdout.strip()!r} at {openssl}; "
         "set AGENTICA_TEST_OPENSSL to the OpenSSL 3 executable",
     )
+    return openssl
+
+
+def test_ed25519_openssl_cli_peer(tmp_path, pkey_peer):
+    openssl = openssl_cli()
     priv_pem = tmp_path / "cli_priv.pem"
     pub_pem = tmp_path / "cli_pub.pem"
     subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", str(priv_pem)], check=True)
@@ -772,6 +779,159 @@ def test_key_agreement_matches_a_node_peer(pkey_peer, node, kind, alg):
     assert mine[0]["secret"] != mine[1]["secret"]
 
 
+def b64url_int(text):
+    return int.from_bytes(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)), "big")
+
+
+def openssl_numbers(openssl, pem_path):
+    """The numbers `openssl pkey -text` prints for a private key, by its label, as ints."""
+    text = subprocess.run([openssl, "pkey", "-in", str(pem_path), "-noout", "-text"],
+                          capture_output=True, text=True, check=True).stdout
+    numbers, label = {}, None
+    for line in text.splitlines():
+        if re.fullmatch(r"\s+[0-9a-f]{2}(:[0-9a-f]{2})*:?", line):
+            numbers[label] += line.strip().replace(":", "")
+        elif re.fullmatch(r"\w+:", line.strip()):
+            label = line.strip()[:-1]
+            numbers[label] = ""
+        elif line.startswith("publicExponent:"):
+            numbers["publicExponent"] = format(int(line.split()[1]), "x")
+    return {name: int(digits, 16) for name, digits in numbers.items() if digits}
+
+
+# The member of a JWK (RFC 7518 §6, RFC 8037 §2) and the label of the same number in `openssl pkey -text`.
+JWK_OPENSSL_LABELS = {
+    "RSA": {"n": "modulus", "e": "publicExponent", "d": "privateExponent", "p": "prime1", "q": "prime2",
+            "dp": "exponent1", "dq": "exponent2", "qi": "coefficient"},
+    "OKP": {"x": "pub", "d": "priv"},
+    "EC": {"d": "priv"},
+}
+
+
+# JWK export and import against the openssl CLI: openssl makes a private key of each type, the VM reads its PEM and
+# exports both JWKs, Python checks every number against the ones `openssl pkey -text` prints, and the keys the VM
+# imports back from the JWKs give openssl's own PEMs.
+@pytest.mark.parametrize("genpkey, kty, crv", [
+    (["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"], "EC", "P-256"),
+    (["-algorithm", "ED25519"], "OKP", "Ed25519"),
+    (["-algorithm", "X25519"], "OKP", "X25519"),
+    (["-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"], "RSA", None),
+])
+def test_jwk_matches_the_openssl_cli(tmp_path, pkey_peer, genpkey, kty, crv):
+    openssl = openssl_cli()
+    priv = tmp_path / "key.pem"
+    subprocess.run([openssl, "genpkey", *genpkey, "-out", str(priv)], check=True)
+    priv_pem = subprocess.check_output([openssl, "pkey", "-in", str(priv)], text=True)
+    pub_pem = subprocess.check_output([openssl, "pkey", "-in", str(priv), "-pubout"], text=True)
+    answer = vm_pkey_run(pkey_peer, [pkey_case("jwk", pem=priv_pem)])[0]
+    public, private = json.loads(answer["public"]), json.loads(answer["private"])
+    numbers = openssl_numbers(openssl, priv)
+    assert (private["kty"], private.get("crv")) == (kty, crv)
+    for member, label in JWK_OPENSSL_LABELS[kty].items():
+        assert b64url_int(private[member]) == numbers[label], member
+    if kty == "EC":
+        point = numbers["pub"].to_bytes(65, "big")
+        assert (b64url_int(private["x"]), b64url_int(private["y"])) == (
+            int.from_bytes(point[1:33], "big"), int.from_bytes(point[33:], "big"))
+        assert len(private["x"]) == len(private["y"]) == len(private["d"]) == 43
+    assert public == {name: value for name, value in private.items() if name in ("kty", "crv", "x", "y", "n", "e")}
+    assert (answer["public_pem"], answer["private_pem"]) == (pub_pem, priv_pem)
+
+
+def pkcs1_pem(numbers):
+    """A PKCS#1 RSAPrivateKey PEM (RFC 8017 §A.1.2) of version 0 and the given numbers, encoded by hand."""
+    def length(n):
+        return bytes([n]) if n < 0x80 else bytes([0x82]) + n.to_bytes(2, "big")
+
+    def integer(x):
+        body = x.to_bytes(x.bit_length() // 8 + 1, "big")
+        return b"\x02" + length(len(body)) + body
+    body = b"".join(integer(x) for x in [0] + numbers)
+    der = base64.b64encode(b"\x30" + length(len(body)) + body).decode()
+    lines = [der[i:i + 64] for i in range(0, len(der), 64)]
+    return "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END RSA PRIVATE KEY-----\n"
+
+
+# OpenSSL.PKey.read refuses a private RSA PEM whose numbers are not one two-prime key: a zero factor, a CRT
+# coefficient of another key, or a key of three primes, which openssl makes. The same numbers as a whole key read. It
+# also refuses a consistent key with an even modulus (twice an odd prime as p), which OpenSSL cannot sign with.
+def test_read_refuses_rsa_private_pems_that_are_not_one_two_prime_key(tmp_path, pkey_peer):
+    openssl = openssl_cli()
+    two, three = tmp_path / "two.pem", tmp_path / "three.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(two)],
+                   check=True, capture_output=True)
+    subprocess.run([openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-pkeyopt",
+                    "rsa_keygen_primes:3", "-out", str(three)], check=True, capture_output=True)
+    numbers = openssl_numbers(openssl, two)
+    labels = ["modulus", "publicExponent", "privateExponent", "prime1", "prime2", "exponent1", "exponent2",
+              "coefficient"]
+
+    def pem(**changes):
+        return pkcs1_pem([changes.get(label, numbers[label]) for label in labels])
+    p, q, e = 2 * numbers["prime1"], numbers["prime2"], numbers["publicExponent"]
+    d = pow(e, -1, (p - 1) * (q - 1) // math.gcd(p - 1, q - 1))
+    even = pkcs1_pem([p * q, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p)])
+    # A d that agrees with e modulo q - 1 only (and one modulo p - 1 only), with its dp and dq: consistent with each
+    # other, so only the check of e * dp (e * dq) refuses it.
+    p1, q1 = numbers["prime1"] - 1, numbers["prime2"] - 1
+    wrong_dp = numbers["privateExponent"] + q1
+    wrong_dq = numbers["privateExponent"] + p1
+    pems = [pem(), pem(prime1=0), pem(coefficient=numbers["exponent1"]), three.read_text(), even,
+            pem(privateExponent=wrong_dp, exponent1=wrong_dp % p1, exponent2=wrong_dp % q1),
+            pem(privateExponent=wrong_dq, exponent1=wrong_dq % p1, exponent2=wrong_dq % q1)]
+    answers = vm_pkey_run(pkey_peer, [pkey_case("read_pem", pem=text) for text in pems])
+    assert [a["read"] for a in answers] == ["ok"] + ["crypto.key"] * 6
+
+
+def der_to_raw(der):
+    """The r||s of an ECDSA DER signature: a SEQUENCE of two INTEGERs, each at most 33 bytes."""
+    assert der[0] == 0x30 and der[1] == len(der) - 2
+    raw, at = b"", 2
+    for _ in range(2):
+        assert der[at] == 0x02
+        size = der[at + 1]
+        raw += int.from_bytes(der[at + 2:at + 2 + size], "big").to_bytes(32, "big")
+        at += 2 + size
+    return raw
+
+
+def raw_to_der(raw):
+    def integer(number):
+        body = number.lstrip(b"\x00") or b"\x00"
+        body = b"\x00" + body if body[0] & 0x80 else body
+        return bytes([0x02, len(body)]) + body
+    body = integer(raw[:32]) + integer(raw[32:])
+    return bytes([0x30, len(body)]) + body
+
+
+# ES256 in the raw r||s form of JWS against the openssl CLI, both ways: openssl signs in DER and the VM verifies the
+# r||s Python takes from it, and the VM signs in r||s and openssl verifies the DER Python makes of it.
+def test_es256_raw_signatures_match_the_openssl_cli(tmp_path, pkey_peer):
+    openssl = openssl_cli()
+    priv, pub, data, sig = (tmp_path / name for name in ("key.pem", "pub.pem", "data.bin", "sig.der"))
+    subprocess.run([openssl, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(priv)],
+                   check=True)
+    subprocess.run([openssl, "pkey", "-in", str(priv), "-pubout", "-out", str(pub)], check=True)
+    rng = random.Random(2082)
+    payloads = [rng.randbytes(size) for size in (0, 1, 1000)]
+    cases = []
+    for payload in payloads:
+        data.write_bytes(payload)
+        der = subprocess.check_output([openssl, "dgst", "-sha256", "-sign", str(priv), str(data)])
+        cases.append(pkey_case("verify_jws_pem", pem=pub.read_text(), data_hex=payload.hex(),
+                               sig_hex=der_to_raw(der).hex()))
+        cases.append(pkey_case("sign_jws_pem", pem=priv.read_text(), data_hex=payload.hex()))
+    answers = vm_pkey_run(pkey_peer, cases)
+    assert [a["verified"] for a in answers[0::2]] == ["true"] * len(payloads)
+    for payload, signed in zip(payloads, answers[1::2], strict=True):
+        raw = bytes.fromhex(signed["sig"])
+        assert len(raw) == 64
+        data.write_bytes(payload)
+        sig.write_bytes(raw_to_der(raw))
+        subprocess.run([openssl, "dgst", "-sha256", "-verify", str(pub), "-signature", str(sig), str(data)],
+                       check=True, capture_output=True)
+
+
 WRONG_KEY_PROGRAM = """\
 EC_PUBLIC = (
   "-----BEGIN PUBLIC KEY-----\\n" +
@@ -820,6 +980,10 @@ end
     ("x_priv.derive(ec_pub)", "KEY-TYPE", "ec_pub"),
     ("ec_priv.derive(x_pub)", "KEY-TYPE", "x_pub"),
     ("x_priv.sign(sig)", "KEY-TYPE", "x_priv"),
+    ('ed_priv.sign_jws("abc".bytes)', "KEY-TYPE", "ed_priv"),
+    ('ec_pub.sign_jws("abc".bytes)', "KEY-TYPE", "ec_pub"),
+    ('rsa_pub.verify_jws(sig, "abc".bytes)', "KEY-TYPE", "rsa_pub"),
+    ('rsa_priv.sign_jws("abc".bytes)', "KEY-TYPE", "rsa_priv"),
 ])
 def test_pkey_wrong_key_type_or_digest_diagnostic(tmp_path, call, code, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")

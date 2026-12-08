@@ -12,10 +12,12 @@
 #include <openssl/bn.h>
 #include <openssl/crypto.h>
 #include <openssl/decoder.h>
+#include <openssl/ec.h>
 #include <openssl/encoder.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
+#include <openssl/param_build.h>
 #include <openssl/params.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
@@ -456,6 +458,36 @@ const char *agc_pkey_kind_name(agc_pkey_kind kind) {
 
 static bool rsa_size_ok(int bits) { return bits >= AGC_PKEY_RSA_MIN_BITS && bits <= AGC_PKEY_RSA_MAX_BITS; }
 
+/* True when the CRT numbers of a private RSA key make one key: p, q, d, dp, dq and qi above 1, p * q = n (so two
+   primes only), dp = d mod (p - 1), dq = d mod (q - 1), e * dp = 1 mod (p - 1), e * dq = 1 mod (q - 1) and qi * q = 1
+   mod p. A product and a few reductions of numbers no longer than n, which take microseconds at 16384 bits, where
+   EVP_PKEY_check's primality tests take seconds.
+   Without it a key with p = 0 imports and every signature fails inside OpenSSL. */
+static bool rsa_private_consistent(const EVP_PKEY *pkey) {
+  static const char *const names[] = {OSSL_PKEY_PARAM_RSA_N,         OSSL_PKEY_PARAM_RSA_E,         OSSL_PKEY_PARAM_RSA_D,
+                                      OSSL_PKEY_PARAM_RSA_FACTOR1,   OSSL_PKEY_PARAM_RSA_FACTOR2,
+                                      OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+                                      OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
+  enum { N, E, D, P, Q, DP, DQ, QI, COUNT };
+  BIGNUM *v[COUNT] = {NULL};
+  BIGNUM *t = BN_secure_new(), *u = BN_secure_new();
+  BN_CTX *ctx = BN_CTX_secure_new();
+  bool ok = t && u && ctx;
+  for (int k = 0; ok && k < COUNT; k++)
+    ok = EVP_PKEY_get_bn_param(pkey, names[k], &v[k]) == 1 && (k == N || k == E || BN_cmp(v[k], BN_value_one()) > 0);
+  ok = ok && BN_mul(t, v[P], v[Q], ctx) && BN_cmp(t, v[N]) == 0;
+  ok = ok && BN_sub(u, v[P], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DP]) == 0 &&
+       BN_mod_mul(t, v[E], v[DP], u, ctx) && BN_is_one(t);
+  ok = ok && BN_sub(u, v[Q], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DQ]) == 0 &&
+       BN_mod_mul(t, v[E], v[DQ], u, ctx) && BN_is_one(t);
+  ok = ok && BN_mod_mul(t, v[QI], v[Q], v[P], ctx) && BN_is_one(t);
+  for (int k = 0; k < COUNT; k++) BN_clear_free(v[k]);
+  BN_clear_free(t);
+  BN_clear_free(u);
+  BN_CTX_free(ctx);
+  return ok;
+}
+
 void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits) {
   if (!digest_ready()) return NULL;
   EVP_PKEY *pkey = NULL;
@@ -516,8 +548,11 @@ agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_
     status = !is_p256(pkey)                 ? AGC_PKEY_PEM_UNSUPPORTED
              : !key_check(pkey, has_private) ? AGC_PKEY_PEM_BAD
                                             : AGC_PKEY_PEM_DONE;
-  else if (*out_kind == AGC_PKEY_RSA && !rsa_size_ok(EVP_PKEY_get_bits(pkey)))
-    status = AGC_PKEY_PEM_RSA_SIZE;
+  else if (*out_kind == AGC_PKEY_RSA)
+    status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))                 ? AGC_PKEY_PEM_RSA_SIZE
+             : rsa_key_numbers(pkey) != AGC_RSA_DONE        ? AGC_PKEY_PEM_BAD
+             : has_private && !rsa_private_consistent(pkey) ? AGC_PKEY_PEM_BAD
+                                                            : AGC_PKEY_PEM_DONE;
   if (status != AGC_PKEY_PEM_DONE) {
     EVP_PKEY_free(pkey);
     ERR_clear_error();
@@ -690,4 +725,155 @@ agc_derive_status agc_pkey_derive(const void *key, const void *peer, agc_pkey_ki
   ERR_clear_error();
   if (status != AGC_DERIVE_DONE) OPENSSL_cleanse(secret, AGC_PKEY_SECRET_BYTES);
   return status;
+}
+
+/* The OpenSSL parameter of JWK number m of an EC or RSA key, or NULL for one the key type does not have. */
+static const char *jwk_param(agc_pkey_kind kind, agc_jwk_member m) {
+  static const char *const ec[AGC_JWK_MEMBERS] = {
+    [AGC_JWK_X] = OSSL_PKEY_PARAM_EC_PUB_X, [AGC_JWK_Y] = OSSL_PKEY_PARAM_EC_PUB_Y, [AGC_JWK_D] = OSSL_PKEY_PARAM_PRIV_KEY};
+  static const char *const rsa[AGC_JWK_MEMBERS] = {
+    [AGC_JWK_N] = OSSL_PKEY_PARAM_RSA_N,         [AGC_JWK_E] = OSSL_PKEY_PARAM_RSA_E,
+    [AGC_JWK_D] = OSSL_PKEY_PARAM_RSA_D,         [AGC_JWK_P] = OSSL_PKEY_PARAM_RSA_FACTOR1,
+    [AGC_JWK_Q] = OSSL_PKEY_PARAM_RSA_FACTOR2,   [AGC_JWK_DP] = OSSL_PKEY_PARAM_RSA_EXPONENT1,
+    [AGC_JWK_DQ] = OSSL_PKEY_PARAM_RSA_EXPONENT2, [AGC_JWK_QI] = OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
+  if (m >= AGC_JWK_MEMBERS) return NULL;
+  return kind == AGC_PKEY_EC ? ec[m] : kind == AGC_PKEY_RSA ? rsa[m] : NULL;
+}
+
+/* An OKP key from x, and d when is_private: the public key OpenSSL derives from d must be x. */
+static EVP_PKEY *okp_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *num) {
+  const unsigned char *x = num->data[AGC_JWK_X], *d = num->data[AGC_JWK_D];
+  if (!x || num->n[AGC_JWK_X] != AGC_ED25519_KEY_BYTES) return NULL;
+  if (!is_private) return agc_pkey_from_raw(kind, false, x, num->n[AGC_JWK_X]);
+  if (!d || num->n[AGC_JWK_D] != AGC_ED25519_KEY_BYTES) return NULL;
+  EVP_PKEY *pkey = agc_pkey_from_raw(kind, true, d, num->n[AGC_JWK_D]);
+  unsigned char pub[AGC_ED25519_KEY_BYTES];
+  size_t len = sizeof pub;
+  if (pkey && (!agc_pkey_get_raw_public(pkey, pub, &len) || len != sizeof pub || CRYPTO_memcmp(pub, x, len) != 0)) {
+    EVP_PKEY_free(pkey);
+    pkey = NULL;
+  }
+  return pkey;
+}
+
+/* Pushes number m as the BIGNUM parameter of kind; true when the number is there and pushed. */
+static bool push_number(OSSL_PARAM_BLD *bld, BIGNUM **bn, agc_pkey_kind kind, agc_jwk_member m,
+                        const agc_jwk_numbers *num) {
+  if (!num->data[m] || num->n[m] == 0 || num->n[m] > AGC_JWK_NUMBER_MAX_BYTES) return false;
+  /* A secure BIGNUM puts its number in the secure block of the parameters, which OSSL_PARAM_free cleanses. */
+  *bn = BN_secure_new();
+  return *bn && BN_bin2bn(num->data[m], (int)num->n[m], *bn) && OSSL_PARAM_BLD_push_BN(bld, jwk_param(kind, m), *bn) == 1;
+}
+
+/* An EC P-256 or RSA key from its numbers, through OpenSSL's parameter builder. */
+static EVP_PKEY *params_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *num) {
+  static const agc_jwk_member rsa[] = {AGC_JWK_N, AGC_JWK_E, AGC_JWK_D, AGC_JWK_P,
+                                       AGC_JWK_Q, AGC_JWK_DP, AGC_JWK_DQ, AGC_JWK_QI};
+  BIGNUM *bn[8] = {NULL};
+  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+  bool built = bld != NULL;
+  unsigned char point[AGC_EC_P256_POINT_BYTES];
+  if (built && kind == AGC_PKEY_EC) {
+    const size_t half = (AGC_EC_P256_POINT_BYTES - 1) / 2;
+    built = num->data[AGC_JWK_X] && num->n[AGC_JWK_X] == half && num->data[AGC_JWK_Y] && num->n[AGC_JWK_Y] == half &&
+            (!is_private || num->n[AGC_JWK_D] == half);
+    if (built) {
+      point[0] = 0x04;
+      memcpy(point + 1, num->data[AGC_JWK_X], half);
+      memcpy(point + 1 + half, num->data[AGC_JWK_Y], half);
+      built = OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, "prime256v1", 0) == 1 &&
+              OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, point, sizeof point) == 1 &&
+              (!is_private || push_number(bld, &bn[0], kind, AGC_JWK_D, num));
+    }
+  } else if (built) {
+    for (size_t k = 0; built && k < (is_private ? 8 : 2); k++) built = push_number(bld, &bn[k], kind, rsa[k], num);
+  }
+  OSSL_PARAM *params = built ? OSSL_PARAM_BLD_to_param(bld) : NULL;
+  EVP_PKEY_CTX *ctx = params ? EVP_PKEY_CTX_new_from_name(NULL, kind == AGC_PKEY_EC ? "EC" : "RSA", NULL) : NULL;
+  EVP_PKEY *pkey = NULL;
+  if (ctx && EVP_PKEY_fromdata_init(ctx) == 1)
+    (void)EVP_PKEY_fromdata(ctx, &pkey, is_private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params);
+  EVP_PKEY_CTX_free(ctx);
+  OSSL_PARAM_free(params);
+  OSSL_PARAM_BLD_free(bld);
+  for (size_t k = 0; k < 8; k++) BN_clear_free(bn[k]);
+  return pkey;
+}
+
+agc_pkey_pem_status agc_pkey_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *numbers,
+                                      void **out_key, size_t *out_size) {
+  *out_key = NULL;
+  *out_size = 0;
+  if (!digest_ready()) return AGC_PKEY_PEM_FAILED;
+  bool okp = kind == AGC_PKEY_ED25519 || kind == AGC_PKEY_X25519;
+  if (!okp && kind != AGC_PKEY_EC && kind != AGC_PKEY_RSA) return AGC_PKEY_PEM_UNSUPPORTED;
+  EVP_PKEY *pkey = okp ? okp_from_jwk(kind, is_private, numbers) : params_from_jwk(kind, is_private, numbers);
+  agc_pkey_pem_status status = pkey ? AGC_PKEY_PEM_DONE : AGC_PKEY_PEM_BAD;
+  if (pkey && kind == AGC_PKEY_EC && !key_check(pkey, is_private)) status = AGC_PKEY_PEM_BAD;
+  if (pkey && kind == AGC_PKEY_RSA)
+    status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))                ? AGC_PKEY_PEM_RSA_SIZE
+             : rsa_key_numbers(pkey) != AGC_RSA_DONE               ? AGC_PKEY_PEM_BAD
+             : is_private && !rsa_private_consistent(pkey) ? AGC_PKEY_PEM_BAD
+                                                           : AGC_PKEY_PEM_DONE;
+  ERR_clear_error();
+  if (status != AGC_PKEY_PEM_DONE) {
+    EVP_PKEY_free(pkey);
+    return status;
+  }
+  *out_key = pkey;
+  *out_size = (size_t)EVP_PKEY_get_size(pkey);
+  return AGC_PKEY_PEM_DONE;
+}
+
+bool agc_pkey_jwk_number(const void *key, agc_pkey_kind kind, agc_jwk_member m,
+                         unsigned char out[AGC_JWK_NUMBER_MAX_BYTES], size_t *len) {
+  *len = 0;
+  if (!key || !digest_ready()) return false;
+  if (kind == AGC_PKEY_ED25519 || kind == AGC_PKEY_X25519) {
+    if (m != AGC_JWK_X && m != AGC_JWK_D) return false;
+    *len = AGC_JWK_NUMBER_MAX_BYTES;
+    return m == AGC_JWK_D ? agc_pkey_get_raw_private(key, out, len) : agc_pkey_get_raw_public(key, out, len);
+  }
+  const char *param = jwk_param(kind, m);
+  BIGNUM *bn = NULL;
+  bool done = param && EVP_PKEY_get_bn_param((const EVP_PKEY *)key, param, &bn) == 1;
+  int size = !done ? -1 : kind == AGC_PKEY_EC ? (AGC_EC_P256_POINT_BYTES - 1) / 2 : BN_num_bytes(bn);
+  done = done && size > 0 && size <= AGC_JWK_NUMBER_MAX_BYTES && BN_bn2binpad(bn, out, size) == size;
+  BN_clear_free(bn);
+  ERR_clear_error();
+  if (done) *len = (size_t)size;
+  return done;
+}
+
+bool agc_ecdsa_der_to_raw(const unsigned char *der, size_t der_n, unsigned char raw[AGC_ECDSA_P256_RAW_BYTES]) {
+  const int half = AGC_ECDSA_P256_RAW_BYTES / 2;
+  const unsigned char *at = der;
+  ECDSA_SIG *sig = der_n <= AGC_ECDSA_P256_SIG_MAX_BYTES ? d2i_ECDSA_SIG(NULL, &at, (long)der_n) : NULL;
+  const BIGNUM *r = NULL, *s = NULL;
+  if (sig) ECDSA_SIG_get0(sig, &r, &s);
+  bool done = sig && BN_bn2binpad(r, raw, half) == half && BN_bn2binpad(s, raw + half, half) == half;
+  ECDSA_SIG_free(sig);
+  ERR_clear_error();
+  return done;
+}
+
+bool agc_ecdsa_raw_to_der(const unsigned char raw[AGC_ECDSA_P256_RAW_BYTES],
+                          unsigned char der[AGC_ECDSA_P256_SIG_MAX_BYTES], size_t *der_n) {
+  const int half = AGC_ECDSA_P256_RAW_BYTES / 2;
+  *der_n = 0;
+  ECDSA_SIG *sig = ECDSA_SIG_new();
+  BIGNUM *r = BN_bin2bn(raw, half, NULL), *s = BN_bin2bn(raw + half, half, NULL);
+  bool done = sig && r && s && ECDSA_SIG_set0(sig, r, s) == 1;
+  if (!done) {
+    BN_free(r);
+    BN_free(s);
+  }
+  /* i2d with a NULL buffer gives the size first, so OpenSSL never writes past der. */
+  int size = done ? i2d_ECDSA_SIG(sig, NULL) : 0;
+  unsigned char *at = der;
+  done = done && size > 0 && size <= AGC_ECDSA_P256_SIG_MAX_BYTES && i2d_ECDSA_SIG(sig, &at) == size;
+  ECDSA_SIG_free(sig);
+  ERR_clear_error();
+  if (done) *der_n = (size_t)size;
+  return done;
 }
