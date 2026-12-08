@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "a60048ed81f7"
+source_hash: "e14c6d7dcd21"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -328,10 +328,11 @@ end
 File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 ```
 
-Escribe lo que está en búfer y espera a que los datos del archivo estén en el disco, así que sobreviven a un corte de luz o a una caída del sistema. Es `fdatasync` en Linux, `F_FULLFSYNC` en macOS y `FlushFileBuffers` en Windows, y se ejecuta en el grupo de hilos como las demás llamadas sobre archivos regulares.
+Escribe lo que está en búfer y espera a que los datos del archivo estén en el disco, así que sobreviven a un corte de luz o a una caída del sistema. Es `fdatasync` en Linux, `F_FULLFSYNC` en macOS (o lo más cercano que dé el sistema de archivos) y `FlushFileBuffers` en Windows, y se ejecuta en el grupo de hilos como las demás llamadas sobre archivos regulares.
 
 - El handle debe estar abierto para escritura (`"write"`, `"append"`, `"create_private"` o `"temp"`); un handle de lectura da `io.failed`, y uno cerrado `io.closed`.
-- Una tubería, una FIFO o una terminal no tienen un disco detrás: la llamada da error (`EINVAL`).
+- Una tubería, una FIFO o una terminal no tienen un disco detrás: la llamada da error (`EINVAL`) y no escribe la salida en búfer; la escribe el siguiente `File.flush` o `File.close`.
+- Después de un error, el estado de los datos del archivo es desconocido: en Linux, un segundo `File.sync` puede dar `ok` aunque los datos se hayan perdido. Cierra el archivo y recupéralo; no lo reintentes confiando en el resultado.
 - No sincroniza la carpeta, así que un archivo recién creado o renombrado aún puede faltar en ella tras un corte de luz.
 - Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle, pero la sincronización iniciada llega hasta el final.
 

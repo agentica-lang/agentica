@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import threading
 import time
@@ -1026,6 +1027,20 @@ end
     assert path.read_text() == "cleanup"
 
 
+def dynamic_elf(path):
+    """True when the ELF file at `path` names a dynamic loader (a PT_INTERP program header), so LD_PRELOAD applies."""
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if head[:4] != b"\x7fELF" or head[4] != 2:
+            return True
+        order = "<" if head[5] == 1 else ">"
+        phoff, = struct.unpack(order + "Q", head[32:40])
+        size, count = struct.unpack(order + "HH", head[54:58])
+        f.seek(phoff)
+        table = f.read(size * count)
+    return any(struct.unpack(order + "I", table[k * size:k * size + 4])[0] == 3 for k in range(count))
+
+
 SYNC_PROGRAM = """def kind(r: Result[Void]) -> String
   case r
     ok(_) -> return "ok"
@@ -1053,6 +1068,8 @@ end
 @host_only(TARGET_OS != "linux", "the counting fdatasync is an LD_PRELOAD library of glibc, which macOS and Windows "
            "do not load; files-handles.agc checks File.sync's results everywhere")
 def test_file_sync_writes_the_buffer_then_fdatasyncs_the_file_and_refuses_a_closed_or_read_handle(new_dir):
+    if not dynamic_elf(cli()[0]):
+        pytest.skip("host-only: a static binary does not load an LD_PRELOAD library")
     root = new_dir()
     shim, log, path = root / "fsync_shim.so", root / "sync.log", root / "data.txt"
     built = run([tool("cc"), "-shared", "-fPIC", "-O1", "-o", str(shim), str(FIXTURES / "fsync_shim.c"), "-ldl"])
@@ -1068,6 +1085,30 @@ def test_file_sync_writes_the_buffer_then_fdatasyncs_the_file_and_refuses_a_clos
     calls = log.read_text().splitlines() if log.exists() else []
     synced = [line for line in calls if line.split(" ")[1] == str(path)]
     assert synced == ["fdatasync %s 3" % path, "fdatasync %s 5" % path]
+
+
+@no_fifo
+def test_file_sync_of_a_fifo_is_io_failed_and_leaves_the_buffered_bytes_for_the_next_flush(new_dir, run_vm_bounded):
+    root = new_dir()
+    fifo = root / "fifo"
+    os.mkfifo(fifo)
+    code, output, errors = run_vm_bounded(root, r"""def main() -> Void
+  path = System.args()[0]
+  r = File.open(path, "read", 1000).unwrap!
+  w = File.open(path, "write", 1000).unwrap!
+  IO.inspect(File.write(w, "kept\n", 1000))
+  case File.sync(w, 1000)
+    ok(_) -> puts("ok")
+    error(e) -> puts(e.kind)
+  end
+  IO.inspect(File.flush(w, 1000))
+  IO.inspect(File.close(w, 1000))
+  IO.inspect(File.read_line(r, 5000))
+  IO.inspect(File.read_line(r, 5000))
+end
+""", fifo)
+    assert (code, output.splitlines()) == (0, ["ok()", "io.failed", "ok()", "ok()", 'ok("kept")',
+                                               'error("filesystem: end of file", kind: "io.eof")']), errors
 
 
 REPLACE_PROGRAM = """def fill(letter: String) -> Bytes

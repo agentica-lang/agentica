@@ -20,6 +20,7 @@ def main() -> Void
   IO.inspect(File.sync(out, 60000))
   more = Result.unwrap!(File.open(path, "append", 60000))
   IO.inspect(File.write(more, "\r\n\r", 60000))
+  IO.inspect(File.sync(more, 60000))
   IO.inspect(File.close(more, 60000))
   input = Result.unwrap!(File.open(path, "read", 60000))
   IO.inspect(File.write(input, "x", 60000))

@@ -157,6 +157,7 @@ static const char refused_path[] = "filesystem: refusing to remove /, . or ..";
 static const char refused_windows_path[] = "filesystem: refusing to remove an unsafe Windows path";
 #endif
 static const char not_lockable[] = "filesystem: only a regular file can be locked";
+static const char not_synced[] = "filesystem: cannot sync file";
 static const char not_seekable[] = "filesystem: cannot seek a pipe, FIFO or terminal";
 
 static void put(text *t, const char *data, size_t len) {
@@ -1791,7 +1792,7 @@ static agc_value common_error(agc_vm *vm, const op *o) {
     case FS_TREE_DEEP: return error_of(vm, AGC_KIND_IO_FAILED, too_deep);
     case FS_REFUSED: return error_of(vm, AGC_KIND_ARGUMENT, refused_path);
     case FS_LOCK: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot lock file", o->err);
-    case FS_SYNC: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot sync file", o->err);
+    case FS_SYNC: return agc_system_error(vm, AGC_FAMILY_IO, not_synced, o->err);
     case FS_NOT_LOCKABLE: return error_of(vm, AGC_KIND_IO_FAILED, not_lockable);
     case FS_CHMOD: return os_error(vm, "filesystem: cannot change the mode", o->path, path_len, o->err);
     case FS_READLINK: return os_error(vm, "filesystem: cannot read symbolic link", o->path, path_len, o->err);
@@ -2418,7 +2419,7 @@ static agc_value send_buffer(agc_vm *vm, agc_value *args, uint32_t span, op_kind
   if (!st) return failure;
   if (kind == OP_WRITE && !st->end) return ok_void();
   if (kind == OP_SYNC && st->poller)
-    return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot sync file", EINVAL);
+    return agc_system_error(vm, AGC_FAMILY_IO, not_synced, EINVAL);
   return write_out(vm, kind, args[0], st, NULL, 0, false, timeout);
 }
 

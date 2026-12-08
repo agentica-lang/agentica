@@ -327,10 +327,11 @@ end
 File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 ```
 
-Writes what is buffered and waits until the file's data is on the disk, so it survives a power loss or a crash of the system. It is `fdatasync` on Linux, `F_FULLFSYNC` on macOS and `FlushFileBuffers` on Windows, and runs on the thread pool like the other calls on regular files.
+Writes what is buffered and waits until the file's data is on the disk, so it survives a power loss or a crash of the system. It is `fdatasync` on Linux, `F_FULLFSYNC` on macOS (or the nearest the file system gives) and `FlushFileBuffers` on Windows, and runs on the thread pool like the other calls on regular files.
 
 - The handle must be open for writing (`"write"`, `"append"`, `"create_private"` or `"temp"`); a read handle is `io.failed`, a closed one `io.closed`.
-- A pipe, FIFO or terminal has no disk behind it: the call is an error (`EINVAL`).
+- A pipe, FIFO or terminal has no disk behind it: the call is an error (`EINVAL`) and does not write the buffered output; the next `File.flush` or `File.close` does.
+- After an error the state of the file's data is unknown: on Linux a second `File.sync` can give `ok` while the data is lost. Close the file and recover; do not retry and trust it.
 - It does not sync the folder, so a file just created or renamed may still be missing from it after a power loss.
 - A timeout gives an error and closes the handle, as for the other calls on a handle, but the started sync runs to its end.
 
