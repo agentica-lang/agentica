@@ -562,13 +562,14 @@ static bool apply_cost(agc_vm *vm) {
 
 bool agc_turn_charge(agc_vm *vm) { return vm->task->turn_cost && apply_cost(vm); }
 
-/* A stack array grows through 2^k - 1 items, from FIRST: with the byte that libgc adds to each object for interior
-   pointers, an array of 2^k items of 16 or 32 bytes took the next size class, and from 2 KB on twice its size. A task
-   starts with a small stack (a monitor's wrap runs in a task of its own, #2142) and grows it as it calls deeper. */
 #define FIRST_REGISTERS 15
 #define FIRST_FRAMES 7
 
-static size_t stack_capacity(size_t capacity, size_t first, size_t needed) {
+/* A stack array grows through 2^k - 1 items, from FIRST: with the byte that libgc adds to each object for interior
+   pointers, an array of 2^k items of 16 or 32 bytes took the next size class, and from 2 KB on twice its size. A task
+   starts with a small stack (a monitor's wrap runs in a task of its own, #2142) and grows it as it calls deeper.
+   Out of line, so the clamp does not move plain_turn (make layout-check); only a grow calls it. */
+static __attribute__((noinline)) size_t stack_capacity(size_t capacity, size_t first, size_t needed) {
   if (!capacity) capacity = first;
   while (capacity < needed) capacity = capacity * 2 + 1;
   return capacity > AGC_MAX_REGISTERS ? AGC_MAX_REGISTERS : capacity;
