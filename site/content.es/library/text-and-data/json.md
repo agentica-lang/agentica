@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "7e0fdb68f801"
+source_hash: "1fb061db2f53"
 ---
 
 Dos formas de trabajar con JSON:
@@ -47,9 +47,11 @@ end
 ```signature
 JSON.decode(text: String, type: T) -> Result[T]
 JSON.decode(json: JSON.Value, type: T) -> Result[T]
+JSON.decode(text: String, type: T, strict: Bool) -> Result[T]
+JSON.decode(json: JSON.Value, type: T, strict: Bool) -> Result[T]
 ```
 
-Lee JSON en una estructura o un [enum](#enums), o en un `List[T]` o `Map[String, T]` de ese tipo. El primer argumento es texto JSON o un `JSON.Value`, y el segundo el tipo: un tipo de estructura o enum con nombre, una instancia de una estructura genérica (`Box[Int]`), o `List[T]` o `Map[String, T]` escritos como tipo, no como valor. Un tipo suelto solo vale para `decode`, `schema` y `codec`, y `schema` y `codec` solo aceptan un tipo con nombre. Los campos pueden ser `Int`, los [tipos enteros de menos bits](/library/text-and-data/numbers/#int8-int16-int32-uint8-uint16-and-uint32) (`UInt8` y los demás), `UInt64`, `Float`, [`Float32`](/library/text-and-data/numbers/#float32) (el más cercano al texto del número, redondeado una sola vez), `Bool`, `String`, listas, mapas con clave `String`, estructuras y enums anidados o recursivos, instancias de estructuras genéricas cuyos campos son esos tipos para sus argumentos (`Box[List[Int]]`, `Tree[String]`), y `Optional` y `JSON.Field` de esos tipos; cualquier otro tipo anidado, incluida una instancia de enum genérico, es `CHECK-NOT-DECODABLE`, y también lo es una instancia cuyos argumentos anidan más de 32 niveles, como ocurre con una estructura cuyo campo se pasa a sí mismo un argumento más grande. Una clave que falta en un campo con valor predeterminado (`wire: String = ""`) da ese valor, así que una estructura más nueva sigue leyendo lo que escribió una versión anterior; `null` sigue siendo un error para ese campo salvo que sea un `Optional`. El JSON mal formado, los campos que faltan, los tipos incorrectos, el desbordamiento de `Int`, un entero fuera de su tipo de menos bits (`r: expected UInt8 from 0 to 255`), un número más allá del mayor `Float32` en un campo `Float32` y los números no finitos dan un Result de error con la ruta del campo o del índice. Las claves extra se ignoran. Un entero JSON puede decodificarse como `Float`; un decimal o un exponente nunca se decodifica como `Int`. Un mapa decodificado conserva el orden de las claves del objeto. Un valor `JSON.Value` se lee tal cual, con las mismas reglas y errores que su texto, así que no hace falta escribirlo con `JSON.encode` antes.
+Lee JSON en una estructura o un [enum](#enums), o en un `List[T]` o `Map[String, T]` de ese tipo. El primer argumento es texto JSON o un `JSON.Value`, y el segundo el tipo: un tipo de estructura o enum con nombre, una instancia de una estructura genérica (`Box[Int]`), o `List[T]` o `Map[String, T]` escritos como tipo, no como valor. Un tipo suelto solo vale para `decode`, `schema` y `codec`, y `schema` y `codec` solo aceptan un tipo con nombre. Los campos pueden ser `Int`, los [tipos enteros de menos bits](/library/text-and-data/numbers/#int8-int16-int32-uint8-uint16-and-uint32) (`UInt8` y los demás), `UInt64`, `Float`, [`Float32`](/library/text-and-data/numbers/#float32) (el más cercano al texto del número, redondeado una sola vez), `Bool`, `String`, listas, mapas con clave `String`, estructuras y enums anidados o recursivos, instancias de estructuras genéricas cuyos campos son esos tipos para sus argumentos (`Box[List[Int]]`, `Tree[String]`), y `Optional` y `JSON.Field` de esos tipos; cualquier otro tipo anidado, incluida una instancia de enum genérico, es `CHECK-NOT-DECODABLE`, y también lo es una instancia cuyos argumentos anidan más de 32 niveles, como ocurre con una estructura cuyo campo se pasa a sí mismo un argumento más grande. Una clave que falta en un campo con valor predeterminado (`wire: String = ""`) da ese valor, así que una estructura más nueva sigue leyendo lo que escribió una versión anterior; `null` sigue siendo un error para ese campo salvo que sea un `Optional`. El JSON mal formado, los campos que faltan, los tipos incorrectos, el desbordamiento de `Int`, un entero fuera de su tipo de menos bits (`r: expected UInt8 from 0 to 255`), un número más allá del mayor `Float32` en un campo `Float32` y los números no finitos dan un Result de error con la ruta del campo o del índice. Las claves extra se ignoran, salvo con `strict: true` (abajo). Un entero JSON puede decodificarse como `Float`; un decimal o un exponente nunca se decodifica como `Int`. Un mapa decodificado conserva el orden de las claves del objeto. Un valor `JSON.Value` se lee tal cual, con las mismas reglas y errores que su texto, así que no hace falta escribirlo con `JSON.encode` antes.
 
 ```agentica
 struct User
@@ -113,6 +115,34 @@ end
 error("[\"a\"].y: expected required field", kind: "json.decode")
 ```
 
+Con `strict: true`, un objeto que se lee como estructura solo puede tener las claves de la estructura, y un objeto de enum solo `tag` y `values`. La primera otra clave es el error `path.key: unknown key` (`path["key"]` para una clave que no es un nombre simple o que mide más de 64 bytes, con como máximo 64 bytes de ella), así que una clave mal escrita en una configuración es un error, no un valor predeterminado silencioso. La regla vale en todos los niveles: estructuras anidadas, elementos de lista, campos `Optional` y valores de mapa. Un campo `Map[String, T]` sigue aceptando cualquier clave. `strict: false` es el valor predeterminado.
+
+```agentica
+struct Server
+  host: String
+  timeout_ms: Int = 1000
+end
+
+struct Config
+  server: Server
+  replicas: List[Server] = []
+end
+
+def main() -> Void
+  text = "{\"server\": {\"host\": \"a\", \"timout_ms\": 5}}"
+  puts(JSON.decode(text, Config).ok?)
+  puts(JSON.decode(text, Config, strict: true))
+  listed = "{\"server\": {\"host\": \"a\"}, \"replicas\": [{\"host\": \"b\", \"port\": 1}]}"
+  puts(JSON.decode(listed, Config, strict: true))
+end
+```
+
+```output
+true
+error("server.timout_ms: unknown key", kind: "json.decode")
+error("replicas[0].port: unknown key", kind: "json.decode")
+```
+
 ## JSON.schema {#jsonschema}
 
 ```signature
@@ -144,6 +174,8 @@ end
 ```signature
 codec.decode(text: String) -> Result[T]
 codec.decode(json: JSON.Value) -> Result[T]
+codec.decode(text: String, strict: Bool) -> Result[T]
+codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members() -> List[StructMember]
@@ -310,7 +342,7 @@ true
 ```
 
 - `JSON.encode` y `JSON.from` escriben las dos claves, `tag` primero en el texto; una variante sin payload escribe `"values":[]`. Aceptan cualquier enum de usuario cuyos payloads se puedan escribir, incluidas las instancias genéricas como `Maybe[Int]`.
-- `JSON.decode(text, Shape)` y un campo de estructura de tipo `Shape` leen la misma forma. `values` puede omitirse en una variante sin payload, y las claves extra se ignoran, como en las estructuras. Solo se puede decodificar un enum no genérico, y solo cuando sus payloads se puedan decodificar: un enum con un payload que `decode` rechaza es `CHECK-NOT-DECODABLE`, al igual que una instancia genérica como `Maybe[Int]` en cualquier parte del destino.
+- `JSON.decode(text, Shape)` y un campo de estructura de tipo `Shape` leen la misma forma. `values` puede omitirse en una variante sin payload, y las claves extra se ignoran, como en las estructuras, salvo con `strict: true`. Solo se puede decodificar un enum no genérico, y solo cuando sus payloads se puedan decodificar: un enum con un payload que `decode` rechaza es `CHECK-NOT-DECODABLE`, al igual que una instancia genérica como `Maybe[Int]` en cualquier parte del destino.
 - Un error da la ruta como en una estructura, con `values[i]` para un elemento de payload, para un `tag` desconocido o que falta, para un `values` que falta o es incorrecto, para un número de elementos incorrecto o para un elemento incorrecto.
 - `JSON.schema(Shape)` da un `oneOf` con un objeto para cada variante: `tag` es `{"enum": ["Rect"]}`, y `values` es un arreglo con `minItems` y `maxItems` iguales al número de elementos de payload, y `prefixItems` con un esquema por elemento. Una variante sin payload recibe `"maxItems": 0` y solo `tag` es obligatorio. Un enum alcanzado desde una estructura va en `$defs`.
 - Un `JSON.Field` en un payload es `CHECK-JSON-FIELD-PLACE`: pertenece a un campo de estructura.

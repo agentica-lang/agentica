@@ -483,6 +483,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | trailer | stays |  |
 | traits | stays |  |
 | translation | traducción |  |
+| trap | atrapar | A task that traps exits: `Task.trap_exit` |
 | truthiness | stays |  |
 | tunnel | túnel |  |
 | turn | turno | A scheduler turn |
