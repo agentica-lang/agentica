@@ -16,6 +16,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `std/actor`: a wait for a request that was given up (`await`, `poll` or `give_up` after a `give_up`, or after an `await` that timed out) gives `actor: given up` (kind `actor.given_up`) instead of `actor: timeout` (#2155).
 
+### Fixed
+
+- A type alias of an `Fn`, generic or not, is accepted as the last parameter after parameters with a default, so a block or `&name` fills it (`CHECK-DEFAULT-ORDER`) (#2159).
+
 ## [0.42.0-beta.1] - 2026-12-08
 
 ### Added

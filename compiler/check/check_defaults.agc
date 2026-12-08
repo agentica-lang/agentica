@@ -1,8 +1,8 @@
-## The checks of default values, of parameters and of struct fields. The order and the shape of a default need no
-## types, so they run when the function or struct is registered (CHECK-DEFAULT-ORDER, CHECK-DEFAULT-VALUE); the type of
-## a default is checked with the function or in the order of the declarations, like an initializer
-## (CHECK-TYPE-MISMATCH). A field default follows the rule of a parameter default, except the order: a constructor
-## names its fields, so any field may have one.
+## The checks of default values, of parameters and of struct fields. The order and the shape of a default need only
+## the types of the signature, so they run when the function or struct is registered (CHECK-DEFAULT-ORDER,
+## CHECK-DEFAULT-VALUE); the type of a default is checked with the function or in the order of the declarations, like
+## an initializer (CHECK-TYPE-MISMATCH). A field default follows the rule of a parameter default, except the order: a
+## constructor names its fields, so any field may have one.
 
 import Model from "../catalog/builtin_model"
 import Ast from "../syntax/ast"
@@ -11,8 +11,9 @@ import State from "check_state"
 
 ## CHECK-DEFAULT-ORDER at the first parameter without a default that follows a parameter with one, unless it is the
 ## last and an Fn (the block of a call goes to it), and CHECK-DEFAULT-VALUE at the first default that is not a
-## constant. Parameters are read in order, so the first problem found is the leftmost.
-def check_parameters(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Bool]
+## constant. Parameters are read in order, so the first problem found is the leftmost. types are the resolved types of
+## the parameters, so an alias of an Fn counts as an Fn.
+def check_parameters(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, types: List[Types.Type]) -> Result[Bool]
   seen = false
   index = 0
   while index < node.params.size
@@ -22,7 +23,7 @@ def check_parameters(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Resu
         try check_value(cx, st, value, true, "make the parameter required")
         seen = true
       none ->
-        if seen and !(index == node.params.size - 1 and param.type.name == "Fn")
+        if seen and !(index == node.params.size - 1 and Types.is?(types[index], "Fn"))
           return error(order_failure(cx, st, param))
         end
     end

@@ -29,6 +29,13 @@ EACH_LINE = ('def each_line(path: String, timeout_ms: Int = 1000, f: Fn[String, 
              '  f.call(path)\nend\n\n'
              'def show(line: String) -> Void\n  puts(line)\nend\n\n')
 
+# A last parameter written as an alias of an Fn (plain, generic, an alias of an alias), after one with a default.
+FN_ALIAS = ('type Step = Fn[Int, Int]\n\ntype Same[T] = Fn[T, T]\n\ntype Again = Step\n\n'
+            'def plain(offset: Int = 0, step: Step) -> Int\n  return step.call(1) + offset\nend\n\n'
+            'def generic[T](value: T, times: Int = 1, step: Same[T]) -> T\n  return step.call(value)\nend\n\n'
+            'def chained(offset: Int = 0, step: Again) -> Int\n  return step.call(1) + offset\nend\n\n'
+            'def inc(n: Int) -> Int\n  return n + 1\nend\n\n'
+            'def twice(text: String) -> String\n  return text + text\nend\n\n')
 
 POINT = 'struct Point\n  x: Int = 0\n  y: Int\nend\n\n'
 # The HTTP records are std/http's re-exports of builtin records (HTTP.ClientOptions is HttpWire.ClientOptions).
@@ -77,6 +84,24 @@ SINGLE_FILE = [
     ("defaults only at the end: a last parameter that is not an Fn cannot",
      'def f(a: Int = 1, b: Int) -> Int\n  return a\nend\n\n' + main_with("  puts(f(1, 2))\n"),
      "CHECK-DEFAULT-ORDER", "b: Int"),
+    ("a last parameter that is an alias of an Fn may stay without a default: a block or &name fills it",
+     FN_ALIAS + main_with('  puts(plain() do |n| n + 1 end)\n  puts(plain { |n| n + 1 })\n  puts(plain(&inc))\n'
+                          '  puts(plain(2, &inc))\n'), None, None),
+    ("a last parameter that is a generic alias of an Fn may stay without a default",
+     FN_ALIAS + main_with('  puts(generic(1) do |n| n + 1 end)\n  puts(generic(1, 2) do |n| n + 1 end)\n'
+                          '  puts(generic(1, &inc))\n  puts(generic("a", &twice))\n'), None, None),
+    ("a last parameter that is an alias of an alias of an Fn may stay without a default",
+     FN_ALIAS + main_with('  puts(chained() do |n| n + 1 end)\n  puts(chained { |n| n + 1 })\n'
+                          '  puts(chained(&inc))\n'), None, None),
+    ("a last parameter that is an alias of a type that is not an Fn cannot",
+     'type Count = Int\n\ndef f(a: Int = 1, b: Count) -> Int\n  return a\nend\n\n' + main_with("  puts(f(1, 2))\n"),
+     "CHECK-DEFAULT-ORDER", "b: Count"),
+    ("a last parameter that is a generic alias of a type that is not an Fn cannot",
+     'type Items[T] = List[T]\n\ndef f(a: Int = 1, b: Items[Int]) -> Int\n  return a\nend\n\n'
+     + main_with("  puts(f(1, [2]))\n"), "CHECK-DEFAULT-ORDER", "b: Items[Int]"),
+    ("an alias of an Fn that is not the last parameter cannot stay without a default",
+     'type Step = Fn[Int, Int]\n\ndef f(a: Int = 1, g: Step, b: Int = 2) -> Int\n  return a\nend\n\n'
+     + main_with("  puts(f(1))\n"), "CHECK-DEFAULT-ORDER", "g: Step"),
     ("a default is a constant: a call",
      'def seed() -> Int\n  return 4\nend\n\ndef f(a: Int = seed()) -> Int\n  return a\nend\n\n'
      + main_with("  puts(f())\n"), "CHECK-DEFAULT-VALUE", "seed()"),

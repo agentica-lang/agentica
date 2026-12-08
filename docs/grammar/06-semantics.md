@@ -336,9 +336,10 @@ join(["a", "b"], "-")   # a-b
 
 A parameter written `NAME: type = expression` has a default value, which a call
 may leave out. After a parameter with a default, every parameter has a default,
-except a last parameter of type `Fn[...]`, which stays without one so that a
-block can still fill it. Any other parameter without a default after one with a
-default is `CHECK-DEFAULT-ORDER`, located at that parameter.
+except a last parameter of type `Fn[...]` (or a type alias of one), which stays
+without one so that a block can still fill it. Any other parameter without a
+default after one with a default is `CHECK-DEFAULT-ORDER`, located at that
+parameter.
 
 A default is a constant: an `Int`, `Float` or `String` literal (a minus sign is
 allowed before a number, and a string has no `#{...}`), the bytes of such a
