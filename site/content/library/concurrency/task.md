@@ -575,8 +575,9 @@ Task.demonitor(monitor: Ref) -> Bool
 Removes the monitor whose `Ref` [Task.monitor](#taskmonitor) returned. After the call its notice never goes into the channel, so a task that watches a short-lived peer, such as the caller of one request, can monitor it per request and remove the monitor when the request is done.
 
 - It gives `true` when the notice had not been sent yet, also when the task had ended and its `message` block was still running: the block may finish, but its value is not sent.
-- It gives `false` when the notice is in the channel already (or was dropped by a closed channel), when the monitor was removed before, and for a `Ref` that is not a monitor's. A notice sent before the call stays in the channel: after `false`, receive it or ignore it.
+- It gives `false` when nothing is left to remove: the notice is in the channel already (or a closed channel dropped it), the `message` block crashed or was cancelled, the monitor was removed before, or the `Ref` is not a monitor's. A notice sent before the call stays in the channel: after `false`, receive it or ignore it.
 - A removed monitor whose notice was not sent does not observe a crash.
+- A monitor's own `message` block can demonitor it (given its `Ref`, through a channel for example): the call gives `true` and the notice is dropped.
 
 ```agentica
 def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!

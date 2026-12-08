@@ -158,6 +158,33 @@ static void test_demonitor(void) {
   assert(vm.rt->monitor_count == 0);
 }
 
+/* The monitor that Ref REF names, read from the runtime's table. */
+static agc_monitor *find_monitor(agc_value ref) {
+  for (size_t k = 0; k < vm.rt->monitor_cap; k++) {
+    agc_monitor *m = vm.rt->monitor_slots[k];
+    if (m && m->ref == agc_as_ref(&vm, ref)) return m;
+  }
+  return NULL;
+}
+
+/* Monitors fired by the end are off their task's list, with stale links: removing the middle one (FIRED, its wrap not
+   run yet) leaves the task's list empty and the other two still send. */
+static void test_demonitor_fired(void) {
+  agc_value ch = channel();
+  agc_task *t = parked_task();
+  agc_value first = monitor(t, ch), middle = monitor(t, ch), last = monitor(t, ch);
+  assert(find_monitor(middle)->state == AGC_MONITOR_WAITING);
+  cancel(t);
+  assert(t->monitors == NULL);
+  assert(find_monitor(first)->state == AGC_MONITOR_FIRED && find_monitor(middle)->state == AGC_MONITOR_FIRED);
+  assert(demonitor(middle));
+  assert(t->monitors == NULL);
+  assert(demonitor(last));
+  assert(t->monitors == NULL);
+  assert(run_wraps() == 3 && drain(ch) == 1);
+  assert(!demonitor(first) && vm.rt->monitor_count == 0);
+}
+
 /* A crash monitor removed before its notice is sent does not observe the crash; one whose notice is sent does. */
 static void test_crash_observed(void) {
   agc_value ch = channel();
@@ -287,6 +314,7 @@ int main(void) {
   atomic_store(&main_task->state, AGC_TASK_RUNNING);
   build_program();
   AGC_TEST_RUN(test_demonitor());
+  AGC_TEST_RUN(test_demonitor_fired());
   AGC_TEST_RUN(test_crash_observed());
   AGC_TEST_RUN(test_many());
   AGC_TEST_RUN(test_alive());

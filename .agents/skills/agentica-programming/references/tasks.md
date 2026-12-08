@@ -155,7 +155,8 @@ Linking an ended task then sends a notice (one per call) instead of failing it.
 crashes or is cancelled), at once for a task that has ended; several monitors of
 one task each get one. It returns a `Ref`: `Task.demonitor(ref)` removes the
 monitor, and no notice of it arrives after the call (true when it had not sent
-yet; false when its notice is in the channel already). Use the consumer's one
+yet, even from the monitor's own `message` block; false when nothing is left to
+remove: the notice was sent, or the block crashed). Use the consumer's one
 channel of an enum (there is no `select`). `TaskDown` is a builtin record:
 `task_id: Int` (equal to `task.id`), `reason: TaskExit` (`TaskExit.Ok`,
 `TaskExit.Crashed` or `TaskExit.Cancelled`), and for a crash its diagnostic: `code` (the stable

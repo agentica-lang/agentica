@@ -1,6 +1,6 @@
 # Task.demonitor: a monitor removed before the end, or after its task ended but before its notice went in, sends
 # nothing and gives true; one whose notice is in the channel gives false, and so does a second call or a Ref that is
-# not a monitor's. A Task.monitor whose Ref is dropped still sends.
+# not a monitor's. A Task.monitor whose Ref is dropped still sends. A monitor through a TaskRef is removed the same way.
 def wait_for(go: Channel[Int]) -> Int = go.recv(5000).unwrap!
 
 def main() -> Void
@@ -23,4 +23,7 @@ def main() -> Void
   puts("after the notice: #{Task.demonitor(sent)}")
   puts("nothing more: #{inbox.empty?}")
   puts("not a monitor: #{Task.demonitor(Ref.new)}")
+
+  mine = Task.monitor(Task.current, inbox) do |down| down end
+  puts("through a TaskRef: #{Task.demonitor(mine)}, again #{Task.demonitor(mine)}")
 end

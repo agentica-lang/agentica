@@ -352,7 +352,8 @@ static void monitor_place(agc_monitor **slots, size_t cap, agc_monitor *m) {
   slots[at] = m;
 }
 
-/* Adds M to rt->monitor_slots, which stays at most three quarters full (linear probing). */
+/* Adds M to rt->monitor_slots, which stays at most three quarters full (linear probing). It grows under rt->sync and
+   never shrinks, by choice: its size follows the peak count of live monitors. */
 static void monitor_table_put(agc_vm *vm, agc_monitor *m) {
   agc_sync_assert(vm);
   agc_runtime *rt = vm->rt;
@@ -398,7 +399,10 @@ static void add_monitor(agc_task *t, agc_monitor *m) {
   t->monitors = m;
 }
 
+/* Unlinks M only while it is on its task's list: a fired monitor left the list in fire_monitors, and its `next` is
+   stale. */
 static void drop_monitor(agc_monitor *m) {
+  if (!m->prev && m->target->monitors != m) return;
   if (m->prev) m->prev->next = m->next;
   else m->target->monitors = m->next;
   if (m->next) m->next->prev = m->prev;

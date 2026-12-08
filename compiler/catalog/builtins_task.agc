@@ -257,7 +257,9 @@ ROWS: List[Model.Builtin] = [
     effects: ["concurrency"],
     description: (
       "Remove the monitor of the Ref that Task.monitor returned: its notice is never sent after the call; true " +
-      "when it had not been sent yet, false when it had, or the monitor was removed before; VM only."
+      "when it had not been sent yet, even from the monitor's own message block; false when nothing is left to " +
+      "remove (the notice was sent or dropped, the message block crashed or was cancelled, or the monitor was " +
+      "removed before); VM only."
     ),
     alternatives: [],
   ),
