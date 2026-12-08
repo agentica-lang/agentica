@@ -8,7 +8,7 @@ description: The std/actor module, a task that owns its state and handles the me
 
 - An `Actor.Behaviour[S, M]` is a struct of functions, the contract of an actor, since Agentica has no traits: `init` makes the first state and `handle` takes the state and a message and gives the next step. `S` is the state and `M` the message type, an enum of your own.
 - `Actor.start` runs it in a task of its own and gives an `Actor.Ref[S, M]`. Its `address` is the `Address[M]` of the inbox: data that a table, a message or a struct can hold. `cast`, `call` and `send` take that address; `stop` takes the `Ref`.
-- A module usually hides the message enum behind its own functions (`Counter.add`, `Counter.get`), and keeps the addresses of its actors by name in a constant table, one per message type. There is no registry inside the library.
+- An actor is a module named after it: `start` gives its `Ref` as an exported alias, and its functions take the `Ref` and wrap `Actor.cast`, `Actor.call` and `Actor.stop`, so the message enum stays private and callers never build a message, as the [style guide](/style/#actors) shows. A single global actor can instead keep its address by name in a constant table ([Names and addresses](#names-and-addresses)). There is no registry inside the library.
 - There are no methods: call `Actor.cast(address, message)`.
 
 ## Actor.start
@@ -50,6 +50,8 @@ Actor.reply(to: Actor.Reply[R], value: R) -> Bool
 Errors: `actor: timeout` (kind `channel.timeout`) when the inbox stays full or the answer does not come in time, and `address: gone` (kind `channel.gone`) when the actor has ended. A call whose actor crashes or ends before it answers waits for its timeout. A call to the actor's own address from its handler, or two actors that call each other, wait for their timeouts too, since an actor handles one message at a time; send the work to another task instead.
 
 The type of the answer comes from the expected type (the result type of the function that returns the call, or an annotation), or else from the block: in `Msg.Get(reply)` the variant's payload makes `reply` an `Actor.Reply[Int]`, so `puts(Actor.call(address, 1000) do |reply| Msg.Get(reply) end)` works too.
+
+The example below calls `cast` and `call` from `main` to show the API; a real actor wraps them in a module, as the [style guide](/style/#actors) shows.
 
 ```agentica
 import Actor from "std/actor"
@@ -242,7 +244,7 @@ Only the holder of the `Ref` can stop the actor. To stop it through an address, 
 
 ## Names and addresses
 
-A module keeps the addresses of its actors in a constant `ATS` table and wraps the messages in its own functions, so callers never see the enum. A caller that looks the name up on each call reaches the actor that holds the name now.
+The standard shape hands the caller a `Ref` (see the [style guide](/style/#actors)). To reach an actor by name instead, for example a global one, a module keeps the addresses of its actors in a constant `ATS` table and wraps the messages in its own functions, so callers never see the enum. A caller that looks the name up on each call reaches the actor that holds the name now.
 
 ```agentica
 import Actor from "std/actor"

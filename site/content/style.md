@@ -752,6 +752,132 @@ def main() -> Void
 end
 ```
 
+## Actors
+
+An actor is a module named after it (`Gate`). Its `start` gives a `Gate.Ref`, an alias of the actor's `Actor.Ref`, and the other exported functions take it first and wrap `Actor.cast`, `Actor.call` and `Actor.stop`. The `Msg` enum and `handle` are private: a caller holds the `Ref`, but never builds a `Msg` (the checker refuses `Gate.Msg` outside the module) or calls `Actor.cast` itself. The interface is small and hides the messages, so they can change without touching a caller. Write the module top-down, like a class: the alias, the public functions, then `private`, then `Msg` and `handle`.
+
+```agentica {mode="check"}
+# bad
+import Actor from "std/actor"
+
+module Counter
+  enum Msg
+    Add(Int)
+    Get(Actor.Reply[Int])
+  end
+
+  def start() -> Actor.Ref[Int, Msg] = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Add(n) -> Actor.continue(count + n)
+      Msg.Get(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  counter = Counter.start()
+  _ = Actor.cast(counter.address, Counter.Msg.Add(1))
+  puts(Actor.call(counter.address, 1000) do |reply| Counter.Msg.Get(reply) end)
+end
+```
+
+```agentica {mode="check"}
+# good
+import Actor from "std/actor"
+
+module Gate
+  type Ref = Actor.Ref[Int, Msg]
+
+  def start() -> Ref = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def enter(gate: Ref) -> Result[Void] = Actor.cast(gate.address, Msg.Enter)
+
+  def visits(gate: Ref) -> Result[Int] = Actor.call(gate.address, 1000) do |reply| Msg.Visits(reply) end
+
+  def stop(gate: Ref) -> Result[Void] = Actor.stop(gate, 1000)
+
+  private
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  gate = Gate.start()
+  _ = Gate.enter(gate)
+  puts(Gate.visits(gate))
+  puts(Gate.stop(gate))
+end
+```
+
+An actor that is single and global, such as a hub or a registry, can keep its address in a private `ATS` table by name instead, so that any task reaches it without being handed a `Ref`. The table is a constant of the private part, before `Msg`, and the functions look the name up on each call. It is a variant: use it only when the actor is global, since a table is shared state that a `Ref` does not need.
+
+The by-name form keeps no `Ref` for callers, so stopping is the module's job: it keeps the `Ref` privately and exports a `stop`, or the actor ends on a message of its own (`Actor.done`). A supervised actor also uses this form: its module exports a function that gives its `Supervisor.child`, whose register block puts each new address in the table, since a restart gives a new address; callers still never cast.
+
+```agentica {mode="check"}
+# good: one global actor, by name
+import Actor from "std/actor"
+
+module Hub
+  def start() -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if ADDRESSES.put_new("hub", actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("hub: already started")
+  end
+
+  def enter() -> Result[Void]
+    address = try ADDRESSES.get("hub")
+    Actor.cast(address, Msg.Enter)
+  end
+
+  def visits() -> Result[Int]
+    address = try ADDRESSES.get("hub")
+    Actor.call(address, 1000) do |reply| Msg.Visits(reply) end
+  end
+
+  private
+
+  ADDRESSES: ATS[String, Address[Msg]] = ATS.new()
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+
+def main() -> Void
+  _ = Hub.start()
+  _ = Hub.enter()
+  puts(Hub.visits())
+end
+```
+
 ## Effects
 
 Agentica has no monkey patching and a function is not a value, but a lambda is, so a test swaps an effect (a file read, the clock, an HTTP call, a random number) through a struct of `Fn` fields: the effects record. Build the real one once, at startup, from the configuration; a test builds another. The checker makes sure both have the same shape. The compiler does this with `Workspace` (`compiler/modules/workspace.agc`), which `io/host.agc` builds and `app/` passes in. It plays the part of a behaviour plus a mock in other languages. Where a real server on `localhost` port 0 is as simple, use it instead of faking the network.

@@ -2,6 +2,87 @@
 
 Tasks, channels and `Address`: `tasks.md`.
 
+## The shape of an actor
+
+Write an actor as a module named after it. `start` gives its `Ref`, exported as
+an alias (`type Ref = Actor.Ref[Int, Msg]`); the other exported functions take
+the `Ref` first and wrap `Actor.cast`, `Actor.call` and `Actor.stop`. `Msg`
+and `handle` are private: callers never build a `Msg` (`Gate.Msg` outside the
+module is `CHECK-IMPORT-NAME`) or call `Actor.cast` themselves, and a `Gate.Ref`
+can be a field, an argument, or `ref.task` for `Task.monitor`. Order the module
+top-down: the alias, the public functions, `private`, then `Msg` and `handle`.
+The API below is what these functions call.
+
+```ruby
+import Actor from "std/actor"
+
+module Gate
+  type Ref = Actor.Ref[Int, Msg]
+
+  def start() -> Ref = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+
+  def enter(gate: Ref) -> Result[Void] = Actor.cast(gate.address, Msg.Enter)
+
+  def visits(gate: Ref) -> Result[Int] = Actor.call(gate.address, 1000) do |reply| Msg.Visits(reply) end
+
+  def stop(gate: Ref) -> Result[Void] = Actor.stop(gate, 1000)
+
+  private
+
+  enum Msg
+    Enter
+    Visits(Actor.Reply[Int])
+  end
+
+  def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+    case msg
+      Msg.Enter -> Actor.continue(count + 1)
+      Msg.Visits(reply) ->
+        Actor.reply(reply, count)
+        Actor.continue(count)
+    end
+  end
+end
+```
+
+Use it as `gate = Gate.start()`, `Gate.enter(gate)`, `Gate.visits(gate)`.
+
+A single global actor (a hub, a registry) may keep its address in a private
+`ATS` table by name instead, so any task reaches it without a `Ref`: a
+constant of the private part before `Msg` (`ADDRESSES: ATS[String,
+Address[Msg]] = ATS.new()`), `put_new` in `start`, and a `get` of the name in
+each function. This is the variant, not the default.
+
+The by-name form keeps no `Ref` for callers, so stopping is the module's job:
+it keeps the `Ref` privately and exports a `stop`, or the actor ends on a
+message of its own (`Actor.done`). A supervised actor uses this form too: the
+module exports a function that gives its `Supervisor.child(name, behaviour)
+do |address| ADDRESSES.put(name, address) end` (the behaviour stays private; a
+restart gives a new address, which the register block stores), and callers
+still never cast.
+
+```ruby
+module Hub
+  def start() -> Result[Void]
+    actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+    return ok() if ADDRESSES.put_new("hub", actor.address)
+
+    _ = Actor.stop(actor, 1000)
+    error("hub: already started")
+  end
+
+  def enter() -> Result[Void]
+    address = try ADDRESSES.get("hub")
+    Actor.cast(address, Msg.Enter)
+  end
+
+  private
+
+  ADDRESSES: ATS[String, Address[Msg]] = ATS.new()
+  # enum Msg and handle as above
+end
+```
+
 ## Actors (`std/actor`)
 
 ```text
@@ -106,9 +187,9 @@ the `Ref`; there are no methods.
   or more (`RUNTIME-INVALID-DURATION`; `CHECK-INVALID-DURATION` for a literal
   or a constant of one); give `call` one above 0: `call(addr, 0)` still
   enqueues the message, then usually gives `actor: timeout`.
-- Names: a module keeps `NAMES: ATS[String, Address[Msg]] = ATS.new()` (a
-  constant goes before the enum in a module block) and wraps `cast` and `call`
-  in its own functions, so callers never see `Msg`.
+- By name (the variant above): the module keeps
+  `ADDRESSES: ATS[String, Address[Msg]] = ATS.new()` (a constant goes before
+  the enum in a module block); a name that is taken fails `put_new`.
 - `init: -> { initial }` is a lambda, or use a named `&init`. Annotate
   `b: Actor.Behaviour[Int, Msg] = ...` when lambdas take parameters.
 
