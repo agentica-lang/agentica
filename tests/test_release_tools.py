@@ -154,7 +154,7 @@ def test_collect_leaves_out_macos_arm64_only_when_no_runner_took_its_job(archive
     def command(result, folder):
         return subprocess.run(
             ["python3", "-I", str(ROOT / "tools" / "release.py"), "collect", "--in", str(gathered), "--out", str(out),
-             "--macos-arm64", result, "--macos-arm64-marker", str(folder), "--notes", str(notes)],
+             f"--macos-arm64={result}", "--macos-arm64-marker", str(folder), "--notes", str(notes)],
             capture_output=True, text=True, cwd=tmp_path)
 
     # No runner took the job (`abandoned` is what GitHub reports; `cancelled` is its other spelling), no marker: the
@@ -188,7 +188,7 @@ def test_collect_leaves_out_macos_arm64_only_when_no_runner_took_its_job(archive
             release.collect(gathered, out, result, marker, notes)
 
     # An unknown result is a refusal that names it (exit 1), not a usage error (exit 2).
-    for result in ("timed_out", ""):
+    for result in ("timed_out", "", "-x"):
         proc = command(result, tmp_path / "x")
         assert proc.returncode == 1 and repr(result) in proc.stderr, proc.stderr
 
