@@ -223,8 +223,9 @@ void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char
 
 /* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
    on a curve other than P-256 or an RSA-PSS key (its own OID) is UNSUPPORTED, an EC key that fails OpenSSL's key check
-   is BAD, an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE, and a private RSA key whose
-   CRT numbers do not make one two-prime key (a zero factor, three primes) is BAD. */
+   is BAD, an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE, and an RSA key with an even
+   modulus or an exponent that is even, 1 or over 64 bits, or a private RSA key whose CRT numbers do not make one
+   two-prime key (a zero factor, three primes), is BAD. */
 agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
                                       bool *out_has_private);
 

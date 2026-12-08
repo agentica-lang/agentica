@@ -37,6 +37,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -852,7 +853,8 @@ def pkcs1_pem(numbers):
 
 
 # OpenSSL.PKey.read refuses a private RSA PEM whose numbers are not one two-prime key: a zero factor, a CRT
-# coefficient of another key, or a key of three primes, which openssl makes. The same numbers as a whole key read.
+# coefficient of another key, or a key of three primes, which openssl makes. The same numbers as a whole key read. It
+# also refuses a consistent key with an even modulus (twice an odd prime as p), which OpenSSL cannot sign with.
 def test_read_refuses_rsa_private_pems_that_are_not_one_two_prime_key(tmp_path, pkey_peer):
     openssl = openssl_cli()
     two, three = tmp_path / "two.pem", tmp_path / "three.pem"
@@ -866,9 +868,19 @@ def test_read_refuses_rsa_private_pems_that_are_not_one_two_prime_key(tmp_path, 
 
     def pem(**changes):
         return pkcs1_pem([changes.get(label, numbers[label]) for label in labels])
-    pems = [pem(), pem(prime1=0), pem(coefficient=numbers["exponent1"]), three.read_text()]
+    p, q, e = 2 * numbers["prime1"], numbers["prime2"], numbers["publicExponent"]
+    d = pow(e, -1, (p - 1) * (q - 1) // math.gcd(p - 1, q - 1))
+    even = pkcs1_pem([p * q, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p)])
+    # A d that agrees with e modulo q - 1 only (and one modulo p - 1 only), with its dp and dq: consistent with each
+    # other, so only the check of e * dp (e * dq) refuses it.
+    p1, q1 = numbers["prime1"] - 1, numbers["prime2"] - 1
+    wrong_dp = numbers["privateExponent"] + q1
+    wrong_dq = numbers["privateExponent"] + p1
+    pems = [pem(), pem(prime1=0), pem(coefficient=numbers["exponent1"]), three.read_text(), even,
+            pem(privateExponent=wrong_dp, exponent1=wrong_dp % p1, exponent2=wrong_dp % q1),
+            pem(privateExponent=wrong_dq, exponent1=wrong_dq % p1, exponent2=wrong_dq % q1)]
     answers = vm_pkey_run(pkey_peer, [pkey_case("read_pem", pem=text) for text in pems])
-    assert [a["read"] for a in answers] == ["ok", "crypto.key", "crypto.key", "crypto.key"]
+    assert [a["read"] for a in answers] == ["ok"] + ["crypto.key"] * 6
 
 
 def der_to_raw(der):

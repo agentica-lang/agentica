@@ -210,6 +210,7 @@ def main() -> Void
   show("y padded", OpenSSL.PKey.from_jwk(es256_with("y", "\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0=\"")))
   show("y base64", OpenSSL.PKey.from_jwk(es256_with("y", "\"x/FEzRu9m36HLN/tue659LNpXW6pCyStikYjKIWI5a0\"")))
   show("y short", OpenSSL.PKey.from_jwk(es256_with("y", "\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5Q\"")))
+  show("y spare bits", OpenSSL.PKey.from_jwk(es256_with("y", "\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a1\"")))
   show("y off curve", OpenSSL.PKey.from_jwk(es256_with("y", "\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a4\"")))
   show("d of another key", OpenSSL.PKey.from_jwk(es256_with("d", "\"870MB6gfuTJ4HtUnUvYMyJpr5eUZNP4Bk43bVdj3eAE\"")))
   show("okp crv P-256", OpenSSL.PKey.from_jwk(jwk(ED25519_JWK.replace("Ed25519", "P-256"))))
@@ -226,6 +227,7 @@ def main() -> Void
   show("rsa q 0", OpenSSL.PKey.from_jwk(rsa_with({"q": "AA"}, 9)))
   show("rsa d 1", OpenSSL.PKey.from_jwk(rsa_with({"d": "AQ"}, 9)))
   show("rsa d dp dq 1", OpenSSL.PKey.from_jwk(rsa_with({"d": "AQ", "dp": "AQ", "dq": "AQ"}, 9)))
+  show("rsa e of another d", OpenSSL.PKey.from_jwk(rsa_with({"e": "AQAD"}, 9)))
   show("rsa p q swapped", OpenSSL.PKey.from_jwk(rsa_with({"p": rsa_member("q"), "q": rsa_member("p")}, 9)))
   show("rsa dp of q", OpenSSL.PKey.from_jwk(rsa_with({"dp": rsa_member("dq")}, 9)))
   show("rsa dq of p", OpenSSL.PKey.from_jwk(rsa_with({"dq": rsa_member("dp")}, 9)))
@@ -236,6 +238,7 @@ def main() -> Void
   n = b64(rsa_member("n"))
   even = b64_text(n.take(n.size - 1) + Bytes.from_list([Int.bit_and(n[n.size - 1], 254)]).unwrap!)
   show("rsa n even", OpenSSL.PKey.from_jwk(rsa_with({"n": even}, 3)))
+  show("rsa n leading zero", OpenSSL.PKey.from_jwk(rsa_with({"n": b64_text(hex("00") + n)}, 3)))
   show("rsa 16384 bits", OpenSSL.PKey.from_jwk(rsa_with({"n": b64_of(2048, 255)}, 3)))
   show(
     "rsa 16385 bits",

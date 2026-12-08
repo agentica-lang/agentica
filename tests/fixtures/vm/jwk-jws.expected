@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 4310,
+  "steps": 4642,
   "stdout": [
     "<OpenSSL.PKey EC private>",
     "<OpenSSL.PKey EC public>",
@@ -43,6 +43,7 @@
     "y padded error kind=crypto.key",
     "y base64 error kind=crypto.key",
     "y short error kind=crypto.key",
+    "y spare bits error kind=crypto.key",
     "y off curve error kind=crypto.key",
     "d of another key error kind=crypto.key",
     "okp crv P-256 error kind=crypto.key",
@@ -59,6 +60,7 @@
     "rsa q 0 error kind=crypto.key",
     "rsa d 1 error kind=crypto.key",
     "rsa d dp dq 1 error kind=crypto.key",
+    "rsa e of another d error kind=crypto.key",
     "rsa p q swapped error kind=crypto.key",
     "rsa dp of q error kind=crypto.key",
     "rsa dq of p error kind=crypto.key",
@@ -67,6 +69,7 @@
     "rsa e Ag error kind=crypto.key",
     "rsa e BA error kind=crypto.key",
     "rsa n even error kind=crypto.key",
+    "rsa n leading zero ok",
     "rsa 16384 bits ok",
     "rsa 16385 bits error kind=crypto.key",
     "ec d 31 bytes error kind=crypto.key",

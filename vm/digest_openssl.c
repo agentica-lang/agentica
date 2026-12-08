@@ -459,24 +459,27 @@ const char *agc_pkey_kind_name(agc_pkey_kind kind) {
 static bool rsa_size_ok(int bits) { return bits >= AGC_PKEY_RSA_MIN_BITS && bits <= AGC_PKEY_RSA_MAX_BITS; }
 
 /* True when the CRT numbers of a private RSA key make one key: p, q, d, dp, dq and qi above 1, p * q = n (so two
-   primes only), dp = d mod (p - 1), dq = d mod (q - 1) and qi * q = 1 mod p. A product and four reductions of numbers
-   no longer than n, which take microseconds at 16384 bits, where EVP_PKEY_check's primality tests take seconds.
+   primes only), dp = d mod (p - 1), dq = d mod (q - 1), e * dp = 1 mod (p - 1), e * dq = 1 mod (q - 1) and qi * q = 1
+   mod p. A product and a few reductions of numbers no longer than n, which take microseconds at 16384 bits, where
+   EVP_PKEY_check's primality tests take seconds.
    Without it a key with p = 0 imports and every signature fails inside OpenSSL. */
 static bool rsa_private_consistent(const EVP_PKEY *pkey) {
-  static const char *const names[] = {OSSL_PKEY_PARAM_RSA_N,         OSSL_PKEY_PARAM_RSA_D,
+  static const char *const names[] = {OSSL_PKEY_PARAM_RSA_N,         OSSL_PKEY_PARAM_RSA_E,         OSSL_PKEY_PARAM_RSA_D,
                                       OSSL_PKEY_PARAM_RSA_FACTOR1,   OSSL_PKEY_PARAM_RSA_FACTOR2,
                                       OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
                                       OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
-  enum { N, D, P, Q, DP, DQ, QI, COUNT };
+  enum { N, E, D, P, Q, DP, DQ, QI, COUNT };
   BIGNUM *v[COUNT] = {NULL};
   BIGNUM *t = BN_secure_new(), *u = BN_secure_new();
   BN_CTX *ctx = BN_CTX_secure_new();
   bool ok = t && u && ctx;
   for (int k = 0; ok && k < COUNT; k++)
-    ok = EVP_PKEY_get_bn_param(pkey, names[k], &v[k]) == 1 && (k == N || BN_cmp(v[k], BN_value_one()) > 0);
+    ok = EVP_PKEY_get_bn_param(pkey, names[k], &v[k]) == 1 && (k == N || k == E || BN_cmp(v[k], BN_value_one()) > 0);
   ok = ok && BN_mul(t, v[P], v[Q], ctx) && BN_cmp(t, v[N]) == 0;
-  ok = ok && BN_sub(u, v[P], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DP]) == 0;
-  ok = ok && BN_sub(u, v[Q], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DQ]) == 0;
+  ok = ok && BN_sub(u, v[P], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DP]) == 0 &&
+       BN_mod_mul(t, v[E], v[DP], u, ctx) && BN_is_one(t);
+  ok = ok && BN_sub(u, v[Q], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DQ]) == 0 &&
+       BN_mod_mul(t, v[E], v[DQ], u, ctx) && BN_is_one(t);
   ok = ok && BN_mod_mul(t, v[QI], v[Q], v[P], ctx) && BN_is_one(t);
   for (int k = 0; k < COUNT; k++) BN_clear_free(v[k]);
   BN_clear_free(t);
@@ -547,6 +550,7 @@ agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_
                                             : AGC_PKEY_PEM_DONE;
   else if (*out_kind == AGC_PKEY_RSA)
     status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))                 ? AGC_PKEY_PEM_RSA_SIZE
+             : rsa_key_numbers(pkey) != AGC_RSA_DONE        ? AGC_PKEY_PEM_BAD
              : has_private && !rsa_private_consistent(pkey) ? AGC_PKEY_PEM_BAD
                                                             : AGC_PKEY_PEM_DONE;
   if (status != AGC_PKEY_PEM_DONE) {
