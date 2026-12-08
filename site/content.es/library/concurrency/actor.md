@@ -1,7 +1,7 @@
 ---
 title: Actor (std)
 weight: 5
-description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send y await, stop y un tiempo de espera de recepción.
+description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send, await y poll, stop y un tiempo de espera de recepción.
 source_hash: "5af5e35f5d48"
 ---
 
@@ -98,7 +98,7 @@ Actor.send(address: Address[M], make: Fn[Actor.Reply[R], M], timeout_ms: Int = 5
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
 ```
 
-Las dos mitades de `call`, para solicitudes a varios actores a la vez: primero `send` a cada solicitud, y luego `await` a las respuestas en orden, así las esperas se solapan. `send` crea un `Actor.Reply[R]`, construye el mensaje alrededor de él con el bloque, espera como máximo `timeout_ms` a que haya sitio en el buzón y da un `Actor.Request[R]`; sus errores son los de `cast`. `await` espera como máximo `timeout_ms` la respuesta y mantiene las garantías de `call`: un await que se rinde cierra el canal de respuesta, así que un `reply` posterior da `false`, y una respuesta que llegó justo antes se devuelve. Una solicitud tiene una sola respuesta: un segundo `await` da `actor: timeout` de inmediato. `call(address, timeout_ms) do ... end` es un `send` y un `await` dentro de un solo `timeout_ms`. `send` recibe `make` antes que `timeout_ms`, así que con la forma de bloque pasa el tiempo de espera por nombre: `Actor.send(address, timeout_ms: 100) do |reply| Msg.Get(reply) end`.
+Las dos mitades de `call`, para solicitudes a varios actores a la vez: primero `send` a cada solicitud, y luego `await` a las respuestas en orden, así las esperas se solapan. `send` crea un `Actor.Reply[R]`, construye el mensaje alrededor de él con el bloque, espera como máximo `timeout_ms` a que haya sitio en el buzón y da un `Actor.Request[R]`; sus errores son los de `cast`. `await` espera como máximo `timeout_ms` la respuesta y mantiene las garantías de `call`: un await que se rinde cierra el canal de respuesta, así que un `reply` posterior da `false`, y una respuesta que llegó justo antes se devuelve. Una solicitud tiene una sola respuesta: un segundo `await` da `actor: timeout` de inmediato, y el `await` de una solicitud a la que se renunció da `actor: given up` (clase `actor.given_up`), cosa que un timeout nunca hace. `call(address, timeout_ms) do ... end` es un `send` y un `await` dentro de un solo `timeout_ms`. `send` recibe `make` antes que `timeout_ms`, así que con la forma de bloque pasa el tiempo de espera por nombre: `Actor.send(address, timeout_ms: 100) do |reply| Msg.Get(reply) end`.
 
 ```agentica
 import Actor from "std/actor"
@@ -136,6 +136,60 @@ end
 ok(10)
 ok(20)
 true
+```
+
+## Actor.poll {#actorpoll}
+
+```signature
+Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
+```
+
+Espera como máximo `timeout_ms` la respuesta de una solicitud y mantiene la solicitud abierta cuando se acaba el tiempo, para quien espera por tramos y hace otro trabajo o lee otro estado entre ellos (`await` se rinde en su plazo y cierra el canal de respuesta). `0` o menos no espera: toma una respuesta que ya está ahí. Da `ok(some(value))` con la respuesta, y entonces la solicitud termina: un `poll` o `await` posterior da `actor: timeout`, como después de un `await` que respondió. Da `ok(none)` cuando se acabó el tiempo: el `reply` del actor sigue dando `true` y un `poll`, `await` o `give_up` posterior sigue funcionando. Una solicitud la sondea la tarea que la envió, y esa tarea está viva mientras sondea, así que una respuesta que llega entre dos sondeos se guarda para el siguiente. Una solicitud pertenece a la única tarea que la envió y espera en ella: no se comparte entre tareas, porque `give_up` y `poll` leen dos canales uno tras otro. Un actor que terminó sin responder no se ve desde la solicitud, así que sus sondeos dan `ok(none)` hasta que quien llama termina la espera con `give_up` o `await`, que dan `actor: timeout`. Una solicitud a la que se renunció da el error `actor: given up` (clase `actor.given_up`) de inmediato, así que no se confunde con un timeout.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Work(Int, Actor.Reply[Int])
+end
+
+def handle(state: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Work(n, reply) ->
+      Task.sleep(100)
+      Actor.reply(reply, n * 10)
+      Actor.continue(state)
+  end
+end
+
+def main() -> Void
+  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
+  sent = Actor.send(actor.address) do |reply| Msg.Work(4, reply) end
+  request = sent.unwrap!
+  tries = 0
+  answer = Actor.poll(request, 0)
+  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  while answer == ok(none) and tries < 50
+    tries += 1
+    answer = Actor.poll(request, 20)
+  end
+
+  puts(answer)
+  puts(tries > 0)
+  puts(Actor.poll(request, 0))
+  other = Actor.send(actor.address) do |reply| Msg.Work(5, reply) end
+  _ = Actor.give_up(other.unwrap!)
+  puts(Actor.poll(other.unwrap!, 0))
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+ok(some(40))
+true
+error("actor: timeout", kind: "channel.timeout")
+error("actor: given up", kind: "actor.given_up")
+ok()
 ```
 
 ## Actor.stop {#actorstop}
