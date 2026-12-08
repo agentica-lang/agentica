@@ -8,33 +8,35 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- **Breaking:** `std/actor`: a message carries an `Actor.Reply[R]` (the reply channel and the calling task) where it carried a `Channel[R]`, and `Actor.reply` gives `false` when the caller has ended, so a resource handed over in the answer stays with the actor (#2139).
-- `agentica repl` parses each declaration of the session once instead of again for every entry, checks an entry of declarations alone once instead of twice, and compiles again only the functions that an entry changes or that use what it changes, so an entry after a few hundred `def`s takes about a third of the time (#1817).
-- A task starts with a small stack that grows as it calls deeper, so a task that has not run yet, such as the notice of a `Task.monitor` whose task just ended, takes about 2 KB instead of 14 KB (#2142).
-
-### Fixed
-
-- A cancelled read of a stdin that the VM cannot open again (a terminal after `su` or `sudo -u`, or no `/proc`) no longer takes the bytes typed after the cancel, so a child process gets them (#2016).
-- On Windows a cancelled read of stdin (a console or a pipe) no longer takes the input that comes after the cancel, so a child process gets it (#2016).
+## [0.42.0-beta.1] - 2026-12-08
 
 ### Added
 
-- `Task.monitor` returns a `Ref`, and `Task.demonitor(ref)` removes that monitor, so no notice of it comes after the call; `task.alive?` tells whether a task (or `TaskRef`) has not ended yet, without waiting, taking its result or observing a crash (#2138).
-- `std/actor`: `Actor.Timeout(..., kind: Actor.TimeoutKind.Deadline)` runs the timeout when its deadline is due, before the messages that wait, so a flood of messages no longer starves a heartbeat or a lease; `Actor.give_up(request)` stops waiting for a request and still returns an answer that landed just before (#2137).
-- `s.each_char do |c| ... end` and `s.chars`: visit or list the characters of a String, so `for c in s.chars` works (#2123).
-- `Task.trap_exit(channel) do |down| ... end`: the end of a task linked to the caller comes as a `TaskDown` message instead of failing it, for supervisors (#1954).
-- `Task.link(task)` and `Task.unlink(task)`: link two running tasks as `Task.spawn_link` does, or remove a link (#1954).
-- `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, with links between them, to `std/` pages and to the source lines, and an `index.md` (#469).
-- `JSON.decode(source, T, strict: true)` and `codec.decode(source, strict: true)`: a key that the struct does not have is an error with its key path (`server.timout_ms: unknown key`), for JSON and for TOML through `Toml.to_json` (#2007).
-- `OpenSSL.PKey` opaque key handles and Ed25519 signatures (`OpenSSL.PKey.generate_key`, `new_raw_private_key`, `new_raw_public_key`, `read`, and key methods `public_key`, `raw_private_key`, `raw_public_key`, `private_to_pem`, `public_to_pem`, `algorithm`, `private?`, `sign`, `verify`); `IO.inspect` never prints secret bytes (#2082).
-- ECDSA P-256 signatures on `OpenSSL.PKey`: `OpenSSL.PKey.generate_key("prime256v1")`, and `key.sign` and `key.verify` with SHA-256 and DER signatures on EC keys; `OpenSSL.PKey.read` refuses EC keys on other curves or that fail OpenSSL's key check; `key.sign` now has the `random` effect label for every key type, Ed25519 included (#2082).
-- RSA signatures on `OpenSSL.PKey`: `key.sign` and `key.verify` (PKCS#1 v1.5) and `key.sign_pss` and `key.verify_pss` (PSS) with `digest: "SHA256"`, `"SHA384"` or `"SHA512"` (#2082).
+- `Task.monitor` returns a `Ref`, `Task.demonitor(ref)` removes that monitor, and `task.alive?` tells whether a task has not ended yet (#2138).
+- `std/actor`: `Actor.Timeout(..., kind: Actor.TimeoutKind.Deadline)` runs the timeout when it is due, before the waiting messages; `Actor.give_up(request)` stops waiting for a request (#2137).
+- `s.each_char` and `s.chars`: visit or list the characters of a String (#2123).
+- `Task.trap_exit(channel) do |down| ... end`: the end of a linked task comes as a `TaskDown` message instead of failing the caller (#1954).
+- `Task.link(task)` and `Task.unlink(task)` (#1954).
+- `agentica doc DIR [-o OUT]`: a Markdown page for each module of a folder, and an `index.md` (#469).
+- `JSON.decode(source, T, strict: true)` and `codec.decode(source, strict: true)`: an unknown key is an error with its key path (#2007).
+- `OpenSSL.PKey`: key handles and Ed25519 signatures (`generate_key`, `new_raw_private_key`, `new_raw_public_key`, `read`, `sign`, `verify` and key methods); `IO.inspect` never prints secret bytes (#2082).
+- `OpenSSL.PKey`: ECDSA P-256 signatures (`generate_key("prime256v1")`); `key.sign` now has the `random` effect label for every key type (#2082).
+- `OpenSSL.PKey`: RSA signatures, PKCS#1 v1.5 (`sign`, `verify`) and PSS (`sign_pss`, `verify_pss`), with `digest: "SHA256"`, `"SHA384"` or `"SHA512"` (#2082).
 - `OpenSSL.PKey.generate_key("RSA", bits: 2048)` makes RSA keys of 2048 to 16384 bits; `OpenSSL.PKey.read` refuses RSA keys outside that range (#2082).
-- X25519 and ECDH P-256 key agreement on `OpenSSL.PKey`: `key.derive(peer_key)` returns the shared secret, and `generate_key`, `new_raw_private_key` and `new_raw_public_key` take `"X25519"`; a low-order X25519 peer is a `crypto.key` error (#2082).
+- `OpenSSL.PKey`: X25519 and ECDH P-256 key agreement with `key.derive(peer_key)` (#2082).
 - `key.sign` and `key.verify` on an EC or Ed25519 key halt with `RUNTIME-CRYPTO-DIGEST` for a digest the key does not sign with (#2082).
-- JWK keys and ES256 JWS signatures on `OpenSSL.PKey`: `OpenSSL.PKey.from_jwk(jwk)`, `key.public_to_jwk` and `key.private_to_jwk` for Ed25519, X25519, EC P-256 and RSA keys, and `key.sign_jws` and `key.verify_jws` for ECDSA in the raw `r || s` form; `OpenSSL.PKey.read` now refuses an RSA key with an even `n` or an unusual `e`, and a private RSA key whose numbers are not one key of two primes, three-prime keys included (#2082).
+- `OpenSSL.PKey`: JWK import and export (`from_jwk`, `public_to_jwk`, `private_to_jwk`) and ES256 JWS signatures (`sign_jws`, `verify_jws`); `read` refuses RSA keys that are not one key of two primes (#2082).
+
+### Changed
+
+- **Breaking:** `std/actor`: a message carries an `Actor.Reply[R]` where it carried a `Channel[R]`, and `Actor.reply` gives `false` when the caller has ended (#2139).
+- `agentica repl` is faster: an entry after a few hundred `def`s takes about a third of the time (#1817).
+- A task starts with a small stack that grows as it calls deeper: a pending `Task.monitor` notice takes about 2 KB instead of 14 KB (#2142).
+
+### Fixed
+
+- A cancelled read of a stdin that the VM cannot open again (a terminal after `su` or `sudo -u`, or no `/proc`) no longer takes the bytes typed after the cancel (#2016).
+- On Windows a cancelled read of stdin (a console or a pipe) no longer takes the input that comes after the cancel (#2016).
 
 ## [0.41.0] - 2026-12-02
 
@@ -1947,7 +1949,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.41.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...HEAD
+[0.42.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.41.0...0.42.0-beta.1
 [0.41.0]: https://github.com/agentica-lang/agentica/compare/0.41.0-beta.1...0.41.0
 [0.41.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.40.0...0.41.0-beta.1
 [0.40.0]: https://github.com/agentica-lang/agentica/compare/0.39.1...0.40.0
