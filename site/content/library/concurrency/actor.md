@@ -1,7 +1,7 @@
 ---
 title: Actor (std)
 weight: 5
-description: The std/actor module, a task that owns its state and handles the messages of one inbox, with cast, call, send and await, stop and a receive timeout.
+description: The std/actor module, a task that owns its state and handles the messages of one inbox, with cast, call, send, await and give_up, stop and a receive timeout.
 ---
 
 `std/actor` is written in Agentica, on top of [Task](/library/concurrency/task/) and [Channel](/library/concurrency/channel/): `import Actor from "std/actor"`. An actor is a task that owns its state and handles the messages of one inbox, one at a time, so its state needs no lock and no `ATS` table.
@@ -137,6 +137,45 @@ ok(20)
 true
 ```
 
+## Actor.give_up
+
+```signature
+Actor.give_up(request: Actor.Request[R]) -> Result[R]
+```
+
+Stops waiting for a request and gives what its actor answered until now, for a caller that waits with its own loop, for example one that also watches a liveness signal, instead of with `await`. It closes the reply channel first, so the actor's `reply` gives `false` from then on, and then takes the answer that is already there: an answer that landed just before is returned, never lost. With none it gives `actor: timeout` (kind `channel.timeout`), as does a request that was awaited or given up before. `await` does the same when its time is up. Closing the reply channel by hand without that last take loses an answer that arrived at the deadline.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Get(Channel[Int])
+end
+
+def handle(count: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Get(reply) ->
+      Actor.reply(reply, count)
+      Actor.continue(count)
+  end
+end
+
+def main() -> Void
+  actor = Actor.start(Actor.Behaviour(init: -> { 7 }, handle: &handle))
+  request = Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.sleep(50)
+  puts(Actor.give_up(request.unwrap!))
+  puts(Actor.give_up(request.unwrap!))
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+ok(7)
+error("actor: timeout", kind: "channel.timeout")
+ok()
+```
+
 ## Actor.stop
 
 ```signature
@@ -220,10 +259,10 @@ false
 ## Actor.Timeout
 
 ```signature
-Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]])
+Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]], kind: Actor.TimeoutKind = Actor.TimeoutKind.Idle)
 ```
 
-A receive timeout wakes the actor when no message came in time, with no timer task. After `init` and after each message (or timeout), the actor calls `after_ms` with its state: `some(ms)` waits at most that long for the next message, and `none` waits without a limit. When no message comes in that time, `handle` runs with the state, in place of a message, and gives the next step as a message handler does. A message starts the wait again, as a `receive ... after` does in Erlang. For a deadline that messages must not push back, keep the deadline in the state and give what is left of it: `some(deadline - Time.monotonic_ms)`, done in the message handler too once it has passed. A wait of 0 or less takes only a message that is already in the inbox, as Erlang's `after 0` does: with none there, `handle` runs at once. So a deadline that passed while a message was handled runs the timeout next. An `after_ms` that always gives 0 or less keeps the actor busy, as a loop that never waits does. A stop or a crash with a wait pending leaves nothing behind, and an actor that a [supervisor](/library/concurrency/supervisor/) starts again waits from its new `init`.
+A receive timeout wakes the actor when no message came in time, with no timer task. After `init` and after each message (or timeout), the actor calls `after_ms` with its state: `some(ms)` waits at most that long for the next message, and `none` waits without a limit. When no message comes in that time, `handle` runs with the state, in place of a message, and gives the next step as a message handler does. A message starts the wait again, as a `receive ... after` does in Erlang. For a deadline that messages must not push back, give the timeout `kind: Actor.TimeoutKind.Deadline` (below), or keep the deadline in the state and give what is left of it: `some(deadline - Time.monotonic_ms)`. A wait of 0 or less takes only a message that is already in the inbox, as Erlang's `after 0` does: with none there, `handle` runs at once. So a deadline that passed while a message was handled runs the timeout next. An `after_ms` that always gives 0 or less keeps the actor busy, as a loop that never waits does. A stop or a crash with a wait pending leaves nothing behind, and an actor that a [supervisor](/library/concurrency/supervisor/) starts again waits from its new `init`.
 
 ```agentica
 import Actor from "std/actor"
@@ -260,6 +299,51 @@ end
 
 ```output
 ok(3)
+ok()
+```
+
+The kind is `Actor.TimeoutKind.Idle` (the default) or `Actor.TimeoutKind.Deadline`. `Idle` measures `after_ms` from the last message, so an actor whose inbox is never empty never sees its timeout: a heartbeat, a lease or a retry then does not run while messages keep coming, even messages that do no work. With `Deadline`, `after_ms` is a period: the deadline is set at `after_ms` from `init`, and again from the end of each run of `handle`, and messages do not move it. Once it is due, `handle` runs before the next message, even when messages are waiting, and it runs once: the next deadline comes from `after_ms` after that. A period of 0 or less counts as 1 ms (in `Idle`, 0 takes only a message already waiting), so the messages still get their turn, and the largest period is about 31 years. `after_ms` is asked after each message too: `none` clears the pending deadline, a period that ends before the pending deadline moves it up (a heartbeat negotiated after the start takes effect at once), and a longer one applies only after the pending deadline has passed. To push a deadline out, such as a lease that a message renews, make `after_ms` give `none` and then `some(ms)` (two messages, or one message and the timeout): the `none` clears the pending deadline and the next `some` sets a new one; or let the handler check its state and ignore an early tick. A message handler that runs past the deadline delays the timeout, which runs right after it. `Actor.stop` closes the inbox and the actor handles the messages left in it: a due deadline runs once before them, and none runs when the inbox is already empty.
+
+```agentica
+import Actor from "std/actor"
+
+enum Msg
+  Busy(Int)
+  Get(Channel[Int])
+end
+
+def handle(beats: Int, msg: Msg) -> Actor.Step[Int]
+  case msg
+    Msg.Busy(ms) ->
+      Task.sleep(ms)
+      Actor.continue(beats)
+    Msg.Get(reply) ->
+      Actor.reply(reply, beats)
+      Actor.continue(beats)
+  end
+end
+
+def every_20_ms(_beats: Int) -> Optional[Int] = some(20)
+
+def beat(beats: Int) -> Actor.Step[Int] = Actor.continue(beats + 1)
+
+def beats(address: Address[Msg]) -> Result[Int] = Actor.call(address, 5000) do |reply| Msg.Get(reply) end
+
+def main() -> Void
+  timeout = Actor.Timeout(after_ms: &every_20_ms, handle: &beat, kind: Actor.TimeoutKind.Deadline)
+  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle, timeout: some(timeout)))
+  # 300 messages of 1 ms each keep the inbox busy for 300 ms or more.
+  for _ in 1..300
+    _ = Actor.cast(actor.address, Msg.Busy(1))
+  end
+
+  puts(beats(actor.address).unwrap! >= 3)
+  puts(Actor.stop(actor, 1000))
+end
+```
+
+```output
+true
 ok()
 ```
 

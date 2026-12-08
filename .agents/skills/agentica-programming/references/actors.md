@@ -9,7 +9,8 @@ import Actor from "std/actor"
 Actor.start(b: Actor.Behaviour[S, M], options: Actor.Options = Actor.Options()) -> Actor.Ref[S, M]
 Actor.Behaviour(init: Fn[S], handle: Fn[S, M, Actor.Step[S]],
   terminate: Optional[Fn[S, Void]] = none, timeout: Optional[Actor.Timeout[S]] = none)
-Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]])
+Actor.Timeout(after_ms: Fn[S, Optional[Int]], handle: Fn[S, Actor.Step[S]],
+  kind: Actor.TimeoutKind = Actor.TimeoutKind.Idle)  # Idle | Deadline
 Actor.Options(capacity: Int = 1024)
 Actor.continue(state: S) -> Actor.Step[S]
 Actor.done(state: S) -> Actor.Step[S]
@@ -18,6 +19,7 @@ Actor.call(address: Address[M], timeout_ms: Int, make: Fn[Channel[R], M]) -> Res
 Actor.send(address: Address[M], make: Fn[Channel[R], M], timeout_ms: Int = 5000)
   -> Result[Actor.Request[R]]
 Actor.await(request: Actor.Request[R], timeout_ms: Int) -> Result[R]
+Actor.give_up(request: Actor.Request[R]) -> Result[R]
 Actor.reply(channel: Channel[R], value: R) -> Bool
 Actor.stop(actor: Actor.Ref[S, M], timeout_ms: Int) -> Result[Void]
 Actor.inbox() -> Channel[M]
@@ -47,7 +49,9 @@ the `Ref`; there are no methods.
   (`try Actor.send(addr) do |reply| Msg.Get(reply) end`), then `await` each
   answer in order, so the waits overlap. `await` keeps the guarantees of
   `call` (on give-up it closes the channel); a second `await` of one request
-  gives `actor: timeout` at once.
+  gives `actor: timeout` at once. A caller with its own wait loop (it also
+  watches something) ends it with `Actor.give_up(request)`, never by closing
+  the channel: it closes, then takes an answer that landed at the deadline.
 - `reply` gives whether the caller gets the value and closes the channel
   (one answer per call; a second gives `false`). A call that gave up closed
   its channel, so `reply` gives `false` and the value stays with the actor
@@ -58,8 +62,14 @@ the `Ref`; there are no methods.
   `init` and each message, `after_ms(state)` gives the wait (`some(ms)`;
   0 or less takes only a message already waiting, as Erlang's `after 0`;
   `none`: no limit); with no message in that time, `handle(state)` gives the
-  next step. A message starts the wait again: for a deadline, keep it in the
-  state and give what is left. No timer task.
+  next step. A message starts the wait again, so a steady flow of messages
+  (even ones that do no work) keeps the timeout from running: a heartbeat, a
+  lease or a retry needs `kind: Actor.TimeoutKind.Deadline`, where `after_ms`
+  is a period from the last run (or `init`), messages do not move the
+  deadline (a shorter period moves it up, `none` clears it: `none` then
+  `some(ms)` pushes it out, as a lease a message renews), and a due one
+  runs once before the next message, also before the messages `stop` leaves
+  (0 or less counts as 1 ms). No timer task.
 - Errors: `error("actor: timeout")` (inbox full or no answer in time) and
   `error("address: gone")` (the actor ended). A call whose actor crashes, a
   call to its own address from a handler, and two actors calling each other
