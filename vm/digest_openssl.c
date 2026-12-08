@@ -458,6 +458,33 @@ const char *agc_pkey_kind_name(agc_pkey_kind kind) {
 
 static bool rsa_size_ok(int bits) { return bits >= AGC_PKEY_RSA_MIN_BITS && bits <= AGC_PKEY_RSA_MAX_BITS; }
 
+/* True when the CRT numbers of a private RSA key make one key: p, q, d, dp, dq and qi above 1, p * q = n (so two
+   primes only), dp = d mod (p - 1), dq = d mod (q - 1) and qi * q = 1 mod p. A product and four reductions of numbers
+   no longer than n, which take microseconds at 16384 bits, where EVP_PKEY_check's primality tests take seconds.
+   Without it a key with p = 0 imports and every signature fails inside OpenSSL. */
+static bool rsa_private_consistent(const EVP_PKEY *pkey) {
+  static const char *const names[] = {OSSL_PKEY_PARAM_RSA_N,         OSSL_PKEY_PARAM_RSA_D,
+                                      OSSL_PKEY_PARAM_RSA_FACTOR1,   OSSL_PKEY_PARAM_RSA_FACTOR2,
+                                      OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+                                      OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
+  enum { N, D, P, Q, DP, DQ, QI, COUNT };
+  BIGNUM *v[COUNT] = {NULL};
+  BIGNUM *t = BN_secure_new(), *u = BN_secure_new();
+  BN_CTX *ctx = BN_CTX_secure_new();
+  bool ok = t && u && ctx;
+  for (int k = 0; ok && k < COUNT; k++)
+    ok = EVP_PKEY_get_bn_param(pkey, names[k], &v[k]) == 1 && (k == N || BN_cmp(v[k], BN_value_one()) > 0);
+  ok = ok && BN_mul(t, v[P], v[Q], ctx) && BN_cmp(t, v[N]) == 0;
+  ok = ok && BN_sub(u, v[P], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DP]) == 0;
+  ok = ok && BN_sub(u, v[Q], BN_value_one()) && BN_mod(t, v[D], u, ctx) && BN_cmp(t, v[DQ]) == 0;
+  ok = ok && BN_mod_mul(t, v[QI], v[Q], v[P], ctx) && BN_is_one(t);
+  for (int k = 0; k < COUNT; k++) BN_clear_free(v[k]);
+  BN_clear_free(t);
+  BN_clear_free(u);
+  BN_CTX_free(ctx);
+  return ok;
+}
+
 void *agc_pkey_generate(agc_pkey_kind kind, int rsa_bits) {
   if (!digest_ready()) return NULL;
   EVP_PKEY *pkey = NULL;
@@ -518,8 +545,10 @@ agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_
     status = !is_p256(pkey)                 ? AGC_PKEY_PEM_UNSUPPORTED
              : !key_check(pkey, has_private) ? AGC_PKEY_PEM_BAD
                                             : AGC_PKEY_PEM_DONE;
-  else if (*out_kind == AGC_PKEY_RSA && !rsa_size_ok(EVP_PKEY_get_bits(pkey)))
-    status = AGC_PKEY_PEM_RSA_SIZE;
+  else if (*out_kind == AGC_PKEY_RSA)
+    status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))                 ? AGC_PKEY_PEM_RSA_SIZE
+             : has_private && !rsa_private_consistent(pkey) ? AGC_PKEY_PEM_BAD
+                                                            : AGC_PKEY_PEM_DONE;
   if (status != AGC_PKEY_PEM_DONE) {
     EVP_PKEY_free(pkey);
     ERR_clear_error();
@@ -768,8 +797,9 @@ static EVP_PKEY *params_from_jwk(agc_pkey_kind kind, bool is_private, const agc_
 }
 
 agc_pkey_pem_status agc_pkey_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *numbers,
-                                      void **out_key) {
+                                      void **out_key, size_t *out_size) {
   *out_key = NULL;
+  *out_size = 0;
   if (!digest_ready()) return AGC_PKEY_PEM_FAILED;
   bool okp = kind == AGC_PKEY_ED25519 || kind == AGC_PKEY_X25519;
   if (!okp && kind != AGC_PKEY_EC && kind != AGC_PKEY_RSA) return AGC_PKEY_PEM_UNSUPPORTED;
@@ -777,15 +807,17 @@ agc_pkey_pem_status agc_pkey_from_jwk(agc_pkey_kind kind, bool is_private, const
   agc_pkey_pem_status status = pkey ? AGC_PKEY_PEM_DONE : AGC_PKEY_PEM_BAD;
   if (pkey && kind == AGC_PKEY_EC && !key_check(pkey, is_private)) status = AGC_PKEY_PEM_BAD;
   if (pkey && kind == AGC_PKEY_RSA)
-    status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))       ? AGC_PKEY_PEM_RSA_SIZE
-             : rsa_key_numbers(pkey) != AGC_RSA_DONE ? AGC_PKEY_PEM_BAD
-                                                     : AGC_PKEY_PEM_DONE;
+    status = !rsa_size_ok(EVP_PKEY_get_bits(pkey))                ? AGC_PKEY_PEM_RSA_SIZE
+             : rsa_key_numbers(pkey) != AGC_RSA_DONE               ? AGC_PKEY_PEM_BAD
+             : is_private && !rsa_private_consistent(pkey) ? AGC_PKEY_PEM_BAD
+                                                           : AGC_PKEY_PEM_DONE;
   ERR_clear_error();
   if (status != AGC_PKEY_PEM_DONE) {
     EVP_PKEY_free(pkey);
     return status;
   }
   *out_key = pkey;
+  *out_size = (size_t)EVP_PKEY_get_size(pkey);
   return AGC_PKEY_PEM_DONE;
 }
 

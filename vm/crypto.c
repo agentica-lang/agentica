@@ -55,11 +55,12 @@ typedef struct {
 
 /* The JWK of a key kind: its kty and crv (RFC 7518 §6.1, RFC 8037 §2), the alg values a handle of the kind can do
    (RFC 7518 §3.1 and §4.1, RFC 8037 §3.1, RFC 9864 for "Ed25519"), and the numbers of its public and private forms. An
-   RSA handle does not decrypt, so the RSA key-encryption algs are not among its own. */
+   RSA key takes RSA-OAEP and RSA-OAEP-256, for its public PEM to reach OpenSSL.RSA.public_encrypt_oaep, and not the
+   deprecated RSA1_5. The alg gates the import only: the handle keeps no alg, use or key_ops. */
 typedef struct {
   agc_pkey_kind kind;
   const char *kty, *crv;
-  const char *algs[7];
+  const char *algs[9];
   uint32_t public_numbers, private_numbers;
 } jwk_form;
 
@@ -869,8 +870,9 @@ static __attribute__((noinline)) agc_derive_status pkey_derive_compute(const agc
 }
 
 static __attribute__((noinline)) agc_pkey_pem_status pkey_from_jwk_compute(agc_pkey_kind kind, bool is_private,
-                                                                         const agc_jwk_numbers *numbers, void **key) {
-  return agc_pkey_from_jwk(kind, is_private, numbers, key);
+                                                                         const agc_jwk_numbers *numbers, void **key,
+                                                                         size_t *size) {
+  return agc_pkey_from_jwk(kind, is_private, numbers, key, size);
 }
 
 static __attribute__((noinline)) bool pkey_jwk_number_compute(const agc_pkey *k, agc_jwk_member m,
@@ -1242,7 +1244,7 @@ static const jwk_form jwk_forms[] = {
   {AGC_PKEY_RSA,
    "RSA",
    NULL,
-   {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"},
+   {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RSA-OAEP", "RSA-OAEP-256"},
    JWK_HAS(AGC_JWK_N) | JWK_HAS(AGC_JWK_E),
    JWK_RSA_PRIVATE},
 };
@@ -1331,11 +1333,9 @@ static agc_value builtin_pkey_from_jwk(agc_vm *vm, agc_value *args, uint32_t spa
     decoded = numbers.n[m] != SIZE_MAX;
   }
   void *key = NULL;
+  size_t size = 0;
   agc_pkey_pem_status status =
-    decoded ? pkey_from_jwk_compute(form->kind, is_private, &numbers, &key) : AGC_PKEY_PEM_BAD;
-  size_t size = form->kind == AGC_PKEY_RSA ? numbers.n[AGC_JWK_N]
-                : form->kind == AGC_PKEY_EC ? AGC_EC_P256_POINT_BYTES
-                                            : AGC_ED25519_KEY_BYTES;
+    decoded ? pkey_from_jwk_compute(form->kind, is_private, &numbers, &key, &size) : AGC_PKEY_PEM_BAD;
   agc_wipe(block, block_n);
   free(block);
   switch (status) {

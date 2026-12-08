@@ -30,7 +30,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `OpenSSL.PKey.generate_key("RSA", bits: 2048)` makes RSA keys of 2048 to 16384 bits; `OpenSSL.PKey.read` refuses RSA keys outside that range (#2082).
 - X25519 and ECDH P-256 key agreement on `OpenSSL.PKey`: `key.derive(peer_key)` returns the shared secret, and `generate_key`, `new_raw_private_key` and `new_raw_public_key` take `"X25519"`; a low-order X25519 peer is a `crypto.key` error (#2082).
 - `key.sign` and `key.verify` on an EC or Ed25519 key halt with `RUNTIME-CRYPTO-DIGEST` for a digest the key does not sign with (#2082).
-- JWK keys and ES256 JWS signatures on `OpenSSL.PKey`: `OpenSSL.PKey.from_jwk(jwk)`, `key.public_to_jwk` and `key.private_to_jwk` for Ed25519, X25519, EC P-256 and RSA keys, and `key.sign_jws` and `key.verify_jws` for ECDSA in the raw `r || s` form (#2082).
+- JWK keys and ES256 JWS signatures on `OpenSSL.PKey`: `OpenSSL.PKey.from_jwk(jwk)`, `key.public_to_jwk` and `key.private_to_jwk` for Ed25519, X25519, EC P-256 and RSA keys, and `key.sign_jws` and `key.verify_jws` for ECDSA in the raw `r || s` form; `OpenSSL.PKey.read` now refuses a private RSA key whose numbers are not one key of two primes, three-prime keys included (#2082).
 
 ## [0.41.0] - 2026-12-02
 

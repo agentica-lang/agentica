@@ -223,7 +223,8 @@ void *agc_pkey_from_raw(agc_pkey_kind kind, bool is_private, const unsigned char
 
 /* Decodes the first PEM block as an unencrypted private keypair (PKCS#8) or public key (SPKI / PKCS#1). An EC key
    on a curve other than P-256 or an RSA-PSS key (its own OID) is UNSUPPORTED, an EC key that fails OpenSSL's key check
-   is BAD, and an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE. */
+   is BAD, an RSA key outside AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS is RSA_SIZE, and a private RSA key whose
+   CRT numbers do not make one two-prime key (a zero factor, three primes) is BAD. */
 agc_pkey_pem_status agc_pkey_from_pem(const char *pem, size_t pem_n, void **out_key, agc_pkey_kind *out_kind,
                                       bool *out_has_private);
 
@@ -285,10 +286,11 @@ typedef struct {
 /* Builds a key of kind from the numbers of a JWK, a private key when is_private: Ed25519 or X25519 from x (and d, whose
    public key must be x), EC P-256 from x and y of 32 bytes each (and d, 32 bytes), with OpenSSL's key check, or RSA
    from n and e (and d, p, q, dp, dq and qi), of AGC_PKEY_RSA_MIN_BITS..AGC_PKEY_RSA_MAX_BITS (else RSA_SIZE) and with
-   an odd modulus and an odd exponent of 3 to 64 bits. A number missing or of the wrong size, or a key that fails a
-   check, is BAD. */
+   an odd modulus and an odd exponent of 3 to 64 bits, and for a private key CRT numbers that make one two-prime key.
+   A number missing or of the wrong size, or a key that fails a check, is BAD. *out_size is the size of the key in
+   bytes (EVP_PKEY_get_size: the modulus of an RSA key). */
 agc_pkey_pem_status agc_pkey_from_jwk(agc_pkey_kind kind, bool is_private, const agc_jwk_numbers *numbers,
-                                      void **out_key);
+                                      void **out_key, size_t *out_size);
 
 /* Writes the JWK number m of key, of kind, into out and its size into *len: 32 bytes for OKP and EC (RFC 7518
    §6.2.1.2), the shortest big-endian form for RSA. False when the key has no such number. */

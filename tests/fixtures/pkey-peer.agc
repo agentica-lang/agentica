@@ -76,6 +76,11 @@ def run_case(c: Case) -> Map[String, String]
       "public_pem": OpenSSL.PKey.from_jwk(public).unwrap!.public_to_pem.unwrap!,
       "private_pem": OpenSSL.PKey.from_jwk(private).unwrap!.private_to_pem.unwrap!,
     }
+  elsif c.op == "read_pem"
+    case OpenSSL.PKey.read(c.pem)
+      ok(_) -> return {"read": "ok"}
+      error(e) -> return {"read": e.kind}
+    end
   elsif c.op == "sign_jws_pem"
     return {"sig": to_hex(OpenSSL.PKey.read(c.pem).unwrap!.sign_jws(hex(c.data_hex)))}
   elsif c.op == "verify_jws_pem"

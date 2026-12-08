@@ -456,6 +456,24 @@ static void test_serialization_cost(void) {
   }
 }
 
+/* OpenSSL.PKey.from_jwk charges the text of the numbers it reads before it decodes them, valid or not. */
+static void test_jwk_import_cost(void) {
+  static const char small[] = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}";
+  char large[4096];
+  int n = snprintf(large, sizeof large, "{\"kty\":\"RSA\",\"e\":\"AQAB\",\"n\":\"%03000d\"}", 0);
+  assert(n > 3000 && (size_t)n < sizeof large);
+  int64_t cost[2];
+  const char *texts[2] = {small, large};
+  for (int i = 0; i < 2; i++) {
+    agc_value jwk;
+    assert(agc_json_parse(&vm, (const uint8_t *)texts[i], strlen(texts[i]), &jwk) == AGC_JSON_PARSED);
+    vm.task->turn_cost = 0;
+    assert(!agc_as_result(&vm, pkey_call("OpenSSL.PKey.from_jwk", 1, &jwk))->ok);
+    cost[i] = vm.task->turn_cost;
+  }
+  assert(cost[1] > cost[0]);
+}
+
 static void test_inspect(void) {
   agc_value args[2] = {agc_test_str("Ed25519"), bytes_val(rfc8032_tv1_priv, sizeof rfc8032_tv1_priv)};
   agc_value priv = agc_as_result(&vm, pkey_call("OpenSSL.PKey.new_raw_private_key", 2, args))->value;
@@ -521,6 +539,7 @@ int main(void) {
   test_rsa();
   test_derive();
   test_serialization_cost();
+  test_jwk_import_cost();
   test_inspect();
   test_key_release();
   return 0;

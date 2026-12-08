@@ -837,6 +837,40 @@ def test_jwk_matches_the_openssl_cli(tmp_path, pkey_peer, genpkey, kty, crv):
     assert (answer["public_pem"], answer["private_pem"]) == (pub_pem, priv_pem)
 
 
+def pkcs1_pem(numbers):
+    """A PKCS#1 RSAPrivateKey PEM (RFC 8017 §A.1.2) of version 0 and the given numbers, encoded by hand."""
+    def length(n):
+        return bytes([n]) if n < 0x80 else bytes([0x82]) + n.to_bytes(2, "big")
+
+    def integer(x):
+        body = x.to_bytes(x.bit_length() // 8 + 1, "big")
+        return b"\x02" + length(len(body)) + body
+    body = b"".join(integer(x) for x in [0] + numbers)
+    der = base64.b64encode(b"\x30" + length(len(body)) + body).decode()
+    lines = [der[i:i + 64] for i in range(0, len(der), 64)]
+    return "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END RSA PRIVATE KEY-----\n"
+
+
+# OpenSSL.PKey.read refuses a private RSA PEM whose numbers are not one two-prime key: a zero factor, a CRT
+# coefficient of another key, or a key of three primes, which openssl makes. The same numbers as a whole key read.
+def test_read_refuses_rsa_private_pems_that_are_not_one_two_prime_key(tmp_path, pkey_peer):
+    openssl = openssl_cli()
+    two, three = tmp_path / "two.pem", tmp_path / "three.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(two)],
+                   check=True, capture_output=True)
+    subprocess.run([openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-pkeyopt",
+                    "rsa_keygen_primes:3", "-out", str(three)], check=True, capture_output=True)
+    numbers = openssl_numbers(openssl, two)
+    labels = ["modulus", "publicExponent", "privateExponent", "prime1", "prime2", "exponent1", "exponent2",
+              "coefficient"]
+
+    def pem(**changes):
+        return pkcs1_pem([changes.get(label, numbers[label]) for label in labels])
+    pems = [pem(), pem(prime1=0), pem(coefficient=numbers["exponent1"]), three.read_text()]
+    answers = vm_pkey_run(pkey_peer, [pkey_case("read_pem", pem=text) for text in pems])
+    assert [a["read"] for a in answers] == ["ok", "crypto.key", "crypto.key", "crypto.key"]
+
+
 def der_to_raw(der):
     """The r||s of an ECDSA DER signature: a SEQUENCE of two INTEGERs, each at most 33 bytes."""
     assert der[0] == 0x30 and der[1] == len(der) - 2
@@ -937,6 +971,7 @@ end
     ('ed_priv.sign_jws("abc".bytes)', "KEY-TYPE", "ed_priv"),
     ('ec_pub.sign_jws("abc".bytes)', "KEY-TYPE", "ec_pub"),
     ('rsa_pub.verify_jws(sig, "abc".bytes)', "KEY-TYPE", "rsa_pub"),
+    ('rsa_priv.sign_jws("abc".bytes)', "KEY-TYPE", "rsa_priv"),
 ])
 def test_pkey_wrong_key_type_or_digest_diagnostic(tmp_path, call, code, bad_arg):
     rsa_pem = (FIXTURES / "rsa" / "public.pem").read_text(encoding="ascii")

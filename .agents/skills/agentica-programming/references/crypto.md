@@ -112,8 +112,10 @@ key.verify_jws(signature: Bytes, data: Bytes) -> Bool
   `.at(i)`), private when it has `"d"`; `public_to_jwk` and `private_to_jwk`
   write `kty`, `crv` (not RSA) and the base64url numbers, no `kid` or `alg`.
   OKP (Ed25519, X25519), EC P-256 and RSA 2048-16384 only: `"oct"`, another
-  curve, an `alg` of another key (`"ES384"`, `"RSA-OAEP"`), a missing or
-  padded member, or numbers that are not a valid key give `crypto.key`.
+  curve, an `alg` of another key (`"ES384"`, `"RSA1_5"`), a missing or
+  padded member, or numbers that are not a valid key (RSA CRT numbers that
+  are not one two-prime key, also in `read`) give `crypto.key`. `alg` is
+  checked on import only: the handle keeps no `alg`, `use` or `key_ops`.
 - `key.sign_jws(data)` is ES256 in the 64-byte raw `r || s` of JWS;
   `key.verify_jws` is `false` for any other length (DER included). EC keys
   only (`RUNTIME-CRYPTO-KEY-TYPE`); EdDSA, RS256 and PS256 JWS bytes are

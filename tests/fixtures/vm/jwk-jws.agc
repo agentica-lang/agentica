@@ -133,6 +133,21 @@ def es256_with(name: String, value: String) -> JSON.Value
   jwk("{#{(kept + ["\"#{name}\":#{value}"]).join(",")}}")
 end
 
+# The first count members of the RFC 7515 RS256 key (3 is the public key), with those of changes in place of its own.
+def rsa_with(changes: Map[String, String], count: Int) -> JSON.Value
+  base = jwk(RS256_JWK)
+  names = ["kty", "n", "e", "d", "p", "q", "dp", "dq", "qi"].take(count)
+  members: Map[String, String] = {}
+  for name in names
+    members = members.put(name, changes.get(name, JSON.string(base.get(name).unwrap!).unwrap!))
+  end
+  jwk(JSON.encode(members))
+end
+
+def rsa_member(name: String) -> String = JSON.string(jwk(RS256_JWK).get(name).unwrap!).unwrap!
+
+def b64_of(count: Int, byte: Int) -> String = b64_text(Bytes.from_list(List.repeat(byte, count)).unwrap!)
+
 def main() -> Void
   ec = OpenSSL.PKey.from_jwk(jwk(ES256_JWK)).unwrap!
   _ = IO.inspect(ec)
@@ -202,7 +217,40 @@ def main() -> Void
   show("ed25519 x of another key", OpenSSL.PKey.from_jwk(jwk(ED25519_JWK.replace("11qY", "21qY"))))
   show("rsa no qi", OpenSSL.PKey.from_jwk(jwk(RS256_JWK.replace("\"qi\"", "\"q1\""))))
   show("rsa oth", OpenSSL.PKey.from_jwk(jwk(RS256_JWK.replace("\"kty\"", "\"oth\":[],\"kty\""))))
-  show("rsa alg RSA-OAEP", OpenSSL.PKey.from_jwk(jwk(RS256_JWK.replace("\"kty\"", "\"alg\":\"RSA-OAEP\",\"kty\""))))
+  for alg in ["RSA-OAEP", "RSA-OAEP-256", "RSA1_5"]
+    show("rsa alg #{alg}", OpenSSL.PKey.from_jwk(jwk(RS256_JWK.replace("\"kty\"", "\"alg\":\"#{alg}\",\"kty\""))))
+  end
+  show("rsa rebuilt private", OpenSSL.PKey.from_jwk(rsa_with({}, 9)))
+  show("rsa rebuilt public", OpenSSL.PKey.from_jwk(rsa_with({}, 3)))
+  show("rsa p 0", OpenSSL.PKey.from_jwk(rsa_with({"p": "AA"}, 9)))
+  show("rsa q 0", OpenSSL.PKey.from_jwk(rsa_with({"q": "AA"}, 9)))
+  show("rsa d 1", OpenSSL.PKey.from_jwk(rsa_with({"d": "AQ"}, 9)))
+  show("rsa d dp dq 1", OpenSSL.PKey.from_jwk(rsa_with({"d": "AQ", "dp": "AQ", "dq": "AQ"}, 9)))
+  show("rsa p q swapped", OpenSSL.PKey.from_jwk(rsa_with({"p": rsa_member("q"), "q": rsa_member("p")}, 9)))
+  show("rsa dp of q", OpenSSL.PKey.from_jwk(rsa_with({"dp": rsa_member("dq")}, 9)))
+  show("rsa dq of p", OpenSSL.PKey.from_jwk(rsa_with({"dq": rsa_member("dp")}, 9)))
+  show("rsa qi mismatched", OpenSSL.PKey.from_jwk(rsa_with({"qi": rsa_member("dp")}, 9)))
+  for e in ["AQ", "Ag", "BA"]
+    show("rsa e #{e}", OpenSSL.PKey.from_jwk(rsa_with({"e": e}, 3)))
+  end
+  n = b64(rsa_member("n"))
+  even = b64_text(n.take(n.size - 1) + Bytes.from_list([Int.bit_and(n[n.size - 1], 254)]).unwrap!)
+  show("rsa n even", OpenSSL.PKey.from_jwk(rsa_with({"n": even}, 3)))
+  show("rsa 16384 bits", OpenSSL.PKey.from_jwk(rsa_with({"n": b64_of(2048, 255)}, 3)))
+  show(
+    "rsa 16385 bits",
+    OpenSSL.PKey.from_jwk(rsa_with({"n": b64_text(Bytes.from_list([1] + List.repeat(255, 2048)).unwrap!)}, 3)),
+  )
+
+  show("ec d 31 bytes", OpenSSL.PKey.from_jwk(es256_with("d", "\"#{b64_of(31, 1)}\"")))
+  show("ec d 33 bytes", OpenSSL.PKey.from_jwk(es256_with("d", "\"#{b64_of(33, 1)}\"")))
+  x_long = b64_text(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU") + hex("01"))
+  show("ec x 33 bytes", OpenSSL.PKey.from_jwk(es256_with("x", "\"#{x_long}\"")))
+  show(
+    "ec d short form",
+    OpenSSL.PKey.from_jwk(jwk(ONE_JWK.replace("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE", "AQ"))),
+  )
+
   n_1024 = b64_text(Bytes.from_list(List.repeat(255, 128)).unwrap!)
   show("rsa 1024 bits", OpenSSL.PKey.from_jwk(jwk("{\"kty\":\"RSA\",\"n\":\"#{n_1024}\",\"e\":\"AQAB\"}")))
   show("private of public", ec.public_key.private_to_jwk)
