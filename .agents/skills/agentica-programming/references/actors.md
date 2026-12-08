@@ -52,7 +52,7 @@ the `Ref`; there are no methods.
   (`try Actor.send(addr) do |reply| Msg.Get(reply) end`), then `await` each
   answer in order, so the waits overlap. `await` keeps the guarantees of
   `call` (on give-up it closes the channel); a second `await` of one request
-  gives `actor: timeout` at once. A caller with its own wait loop (it also
+  after its answer was taken gives `actor: timeout` at once. A caller with its own wait loop (it also
   watches something) waits in slices with `Actor.poll(request, ms)`: it gives
   `ok(some(value))` for the answer (the request is finished) and `ok(none)`
   when the slice ran out, with the request still open and `reply` still
@@ -61,7 +61,8 @@ the `Ref`; there are no methods.
   at the deadline. A poll of an actor that ended stays `ok(none)`: bound the
   loop. After a `give_up` (also an `await` that timed out), `await`, `poll`
   and `give_up` give `actor: given up` (kind `actor.given_up`), not
-  `actor: timeout`.
+  `actor: timeout`. A request belongs to the task that sent it: that task
+  polls and gives up, and it is not shared between tasks.
 - `reply` gives whether the caller gets the value and closes the channel
   (one answer per call; a second gives `false`). It gives `false` when the
   call gave up (it closed its channel) or the caller has ended (returned,

@@ -143,7 +143,7 @@ true
 Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
 ```
 
-Waits at most `timeout_ms` for the answer of a request and keeps the request open when the time runs out, for a caller that waits in slices and does other work or reads other state between them (`await` gives up at its deadline and closes the reply channel). `0` or less does not wait: it takes an answer that is already there. It gives `ok(some(value))` for the answer, and the request is finished then: a later `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran out: the actor's `reply` still gives `true` and a later `poll`, `await` or `give_up` still works. A caller that polls is alive, so an answer that comes between two polls is kept for the next one. An actor that ended without answering cannot be seen from the request, so its polls give `ok(none)` until the caller ends the wait with `give_up` or `await`, which give `actor: timeout`. A request that was given up gives the error `actor: given up` (kind `actor.given_up`) at once, so it is not taken for a timeout.
+Waits at most `timeout_ms` for the answer of a request and keeps the request open when the time runs out, for a caller that waits in slices and does other work or reads other state between them (`await` gives up at its deadline and closes the reply channel). `0` or less does not wait: it takes an answer that is already there. It gives `ok(some(value))` for the answer, and the request is finished then: a later `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran out: the actor's `reply` still gives `true` and a later `poll`, `await` or `give_up` still works. A request is polled by the task that sent it, and that task is alive while it polls, so an answer that comes between two polls is kept for the next one. A request belongs to the one task that sent it and waits on it: it is not shared between tasks, because `give_up` and `poll` read two channels one after the other. An actor that ended without answering cannot be seen from the request, so its polls give `ok(none)` until the caller ends the wait with `give_up` or `await`, which give `actor: timeout`. A request that was given up gives the error `actor: given up` (kind `actor.given_up`) at once, so it is not taken for a timeout.
 
 ```agentica
 import Actor from "std/actor"
@@ -165,15 +165,16 @@ def main() -> Void
   actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
   sent = Actor.send(actor.address) do |reply| Msg.Work(4, reply) end
   request = sent.unwrap!
-  slices = 0
+  tries = 0
   answer = Actor.poll(request, 0)
-  while answer == ok(none)
-    slices += 1
+  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  while answer == ok(none) and tries < 50
+    tries += 1
     answer = Actor.poll(request, 20)
   end
 
   puts(answer)
-  puts(slices > 0)
+  puts(tries > 0)
   puts(Actor.poll(request, 0))
   other = Actor.send(actor.address) do |reply| Msg.Work(5, reply) end
   _ = Actor.give_up(other.unwrap!)

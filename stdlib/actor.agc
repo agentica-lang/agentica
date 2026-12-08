@@ -133,7 +133,8 @@ end
 ## actor's `reply` gives false afterwards, and an answer that is already there is returned, never lost. Without one it
 ## gives `actor: timeout`, and the request is given up: every later `give_up`, `await` or `poll` of it gives
 ## `actor: given up` (kind `actor.given_up`). A request whose answer was taken gives `actor: timeout`. For a caller
-## that waits with its own loop, for example one that also watches a liveness signal.
+## that waits with its own loop, for example one that also watches a liveness signal. A request belongs to the task
+## that sent it and waits on it: it is not shared between tasks, as `give_up` reads two channels one after the other.
 def give_up[R](request: Request[R]) -> Result[R]
   case phase(request)
     Phase.GivenUp -> given_up_error()
@@ -171,7 +172,7 @@ end
 ## `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran
 ## out, also for an actor that ended without answering: end such a wait with `give_up` or `await`. A request given up
 ## gives the error `actor: given up` (kind `actor.given_up`), not a timeout. For a caller that waits in slices, doing
-## other work between them.
+## other work between them, in the task that sent the request.
 def poll[R](request: Request[R], timeout_ms: Int) -> Result[Optional[R]]
   case request.answer.recv([timeout_ms, 0].max.unwrap!)
     ok(value) ->

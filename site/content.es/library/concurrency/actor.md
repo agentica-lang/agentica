@@ -144,7 +144,7 @@ true
 Actor.poll(request: Actor.Request[R], timeout_ms: Int) -> Result[Optional[R]]
 ```
 
-Espera como máximo `timeout_ms` la respuesta de una solicitud y mantiene la solicitud abierta cuando se acaba el tiempo, para quien espera por tramos y hace otro trabajo o lee otro estado entre ellos (`await` se rinde en su plazo y cierra el canal de respuesta). `0` o menos no espera: toma una respuesta que ya está ahí. Da `ok(some(value))` con la respuesta, y entonces la solicitud termina: un `poll` o `await` posterior da `actor: timeout`, como después de un `await` que respondió. Da `ok(none)` cuando se acabó el tiempo: el `reply` del actor sigue dando `true` y un `poll`, `await` o `give_up` posterior sigue funcionando. Quien sondea está vivo, así que una respuesta que llega entre dos sondeos se guarda para el siguiente. Un actor que terminó sin responder no se ve desde la solicitud, así que sus sondeos dan `ok(none)` hasta que quien llama termina la espera con `give_up` o `await`, que dan `actor: timeout`. Una solicitud a la que se renunció da el error `actor: given up` (clase `actor.given_up`) de inmediato, así que no se confunde con un timeout.
+Espera como máximo `timeout_ms` la respuesta de una solicitud y mantiene la solicitud abierta cuando se acaba el tiempo, para quien espera por tramos y hace otro trabajo o lee otro estado entre ellos (`await` se rinde en su plazo y cierra el canal de respuesta). `0` o menos no espera: toma una respuesta que ya está ahí. Da `ok(some(value))` con la respuesta, y entonces la solicitud termina: un `poll` o `await` posterior da `actor: timeout`, como después de un `await` que respondió. Da `ok(none)` cuando se acabó el tiempo: el `reply` del actor sigue dando `true` y un `poll`, `await` o `give_up` posterior sigue funcionando. Una solicitud la sondea la tarea que la envió, y esa tarea está viva mientras sondea, así que una respuesta que llega entre dos sondeos se guarda para el siguiente. Una solicitud pertenece a la única tarea que la envió y espera en ella: no se comparte entre tareas, porque `give_up` y `poll` leen dos canales uno tras otro. Un actor que terminó sin responder no se ve desde la solicitud, así que sus sondeos dan `ok(none)` hasta que quien llama termina la espera con `give_up` o `await`, que dan `actor: timeout`. Una solicitud a la que se renunció da el error `actor: given up` (clase `actor.given_up`) de inmediato, así que no se confunde con un timeout.
 
 ```agentica
 import Actor from "std/actor"
@@ -166,15 +166,16 @@ def main() -> Void
   actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))
   sent = Actor.send(actor.address) do |reply| Msg.Work(4, reply) end
   request = sent.unwrap!
-  slices = 0
+  tries = 0
   answer = Actor.poll(request, 0)
-  while answer == ok(none)
-    slices += 1
+  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  while answer == ok(none) and tries < 50
+    tries += 1
     answer = Actor.poll(request, 20)
   end
 
   puts(answer)
-  puts(slices > 0)
+  puts(tries > 0)
   puts(Actor.poll(request, 0))
   other = Actor.send(actor.address) do |reply| Msg.Work(5, reply) end
   _ = Actor.give_up(other.unwrap!)

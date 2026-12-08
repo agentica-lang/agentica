@@ -981,3 +981,17 @@ def test_a_caller_that_polls_in_slices_gets_the_answer_after_several_timeouts() 
   try Test.assert(slices >= 3, "the poll did not time out before the answer")
   Test.eq(Actor.stop(actor, 5000), ok())
 end
+
+# A request cannot see its actor: a poll of one that ended gives none until the caller gives up.
+def test_a_poll_of_an_actor_that_ended_without_answering_stays_none_until_give_up() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.stop(actor, 50), error("actor: timeout", kind: "task.timeout"))
+  _ = Task.await(actor.task)
+  try Test.eq(Actor.poll(request, 20), ok(none))
+  try Test.eq(Actor.poll(request, 20), ok(none))
+  Test.eq(Actor.give_up(request), timeout_error())
+end
