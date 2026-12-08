@@ -7,9 +7,9 @@
  * pool's `ended` callback on the pool thread. Core layer. Design: docs/vm/16-architecture.md §16.9, "Compute pool".
  */
 #include "core.h"
+#include "sys.h"
 
 #include <stdlib.h>
-#include <uv.h>
 
 /* The `kind` of a queue entry that a scheduler submitted (agc_compute_submit_direct); 0 is a loop's item. */
 #define DIRECT 1
@@ -34,8 +34,8 @@ typedef struct {
    the lock again and tests the queue before it waits, so no item is left behind. `spin_pauses` is 0 when the process
    may run on one CPU only, where a spin would only delay the thread that submits. */
 struct agc_compute {
-  uv_mutex_t lock;
-  uv_cond_t wake;
+  agc_sys_mutex lock;
+  agc_sys_cond wake;
   agc_request *first, *last;
   void *threads;
   worker *workers;
@@ -51,8 +51,8 @@ struct agc_compute {
 };
 
 static void destroy(agc_compute *pool) {
-  uv_cond_destroy(&pool->wake);
-  uv_mutex_destroy(&pool->lock);
+  agc_sys_cond_destroy(&pool->wake);
+  agc_sys_mutex_destroy(&pool->lock);
   agc_threads_free(pool->threads);
   free(pool->workers);
   free(pool);
@@ -78,7 +78,7 @@ static bool spin_for(agc_compute *pool, worker *w) {
   if (!pool->spin_pauses || pool->spinning >= pool->spin_max) return false;
   bool alone = pool->spinning++ == 0;
   uint64_t budget = alone ? pool->spin_pauses << w->level : pool->spin_pauses;
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   uint64_t spent = 0;
   unsigned pauses = 1;
   bool found;
@@ -88,7 +88,7 @@ static bool spin_for(agc_compute *pool, worker *w) {
     spent += pauses;
     pauses = agc_spin_step(pauses);
   }
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   pool->spinning--;
   if (alone && found) adapt(w, true);
   return alone && !found;
@@ -100,25 +100,25 @@ static bool spin_for(agc_compute *pool, worker *w) {
 static void serve(void *arg) {
   worker *w = arg;
   agc_compute *pool = w->pool;
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   for (;;) {
     bool missed = !pool->first && !pool->closed && spin_for(pool, w);
-    uint64_t slept = missed ? uv_hrtime() : 0;
+    uint64_t slept = missed ? agc_sys_hrtime_ns() : 0;
     while (!pool->first && !pool->closed) {
       pool->idle++;
-      uv_cond_wait(&pool->wake, &pool->lock);
+      agc_sys_cond_wait(&pool->wake, &pool->lock);
       pool->idle--;
     }
-    if (missed) adapt(w, pool->first && uv_hrtime() - slept < AGC_SPIN_BUDGET_NS << AGC_SPIN_LEVEL_MAX);
+    if (missed) adapt(w, pool->first && agc_sys_hrtime_ns() - slept < AGC_SPIN_BUDGET_NS << AGC_SPIN_LEVEL_MAX);
     agc_request *item = pool->first;
     if (pool->closed || !item) break;
     pool->first = item->next;
     if (!pool->first) pool->last = NULL;
     pool->queued--;
     w->busy = true;
-    uv_mutex_unlock(&pool->lock);
+    agc_sys_mutex_unlock(&pool->lock);
     item->call(item->subject);
-    uv_mutex_lock(&pool->lock);
+    agc_sys_mutex_lock(&pool->lock);
     w->busy = false;
     if (item->kind == DIRECT && pool->ended) {
       /* Under the lock, like the post: once the close has set `closed`, nobody takes the end any more. The count
@@ -136,7 +136,7 @@ static void serve(void *arg) {
     }
   }
   bool last = let_go(pool);
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   if (last) destroy(pool);
 }
 
@@ -166,19 +166,19 @@ agc_compute *agc_compute_open(struct uv_loop_s *loop, uint32_t size, void (*fini
   pool->ended = ended;
   pool->refs = 1;
   pool->spin_max = pool->size / 2 ? pool->size / 2 : 1;
-  if (uv_available_parallelism() > 1) {
+  if (agc_sys_parallelism() > 1) {
     uint64_t pauses = agc_pauses_for(AGC_SPIN_BUDGET_NS);
     uint64_t least = (uint64_t)2 * AGC_SPIN_PAUSES_MAX;
     pool->spin_pauses = pauses < least ? least : pauses;
   }
-  if (uv_mutex_init(&pool->lock) != 0) {
+  if (agc_sys_mutex_init(&pool->lock) != 0) {
     agc_threads_free(pool->threads);
     free(pool->workers);
     free(pool);
     return NULL;
   }
-  if (uv_cond_init(&pool->wake) != 0) {
-    uv_mutex_destroy(&pool->lock);
+  if (agc_sys_cond_init(&pool->wake) != 0) {
+    agc_sys_mutex_destroy(&pool->lock);
     agc_threads_free(pool->threads);
     free(pool->workers);
     free(pool);
@@ -229,7 +229,7 @@ static bool must_wake(const agc_compute *pool) { return pool->idle > 0 && pool->
 
 /* After the unlock, so the thread it wakes does not wait for the lock at once. */
 static void wake_one(agc_compute *pool, bool waiting) {
-  if (waiting) uv_cond_signal(&pool->wake);
+  if (waiting) agc_sys_cond_signal(&pool->wake);
 }
 
 static agc_request *new_entry(int kind, void (*work)(void *item), void *item) {
@@ -241,14 +241,14 @@ static agc_request *new_entry(int kind, void (*work)(void *item), void *item) {
 
 bool agc_compute_submit(agc_compute *pool, void (*work)(void *item), void *item) {
   agc_request *entry = new_entry(0, work, item);
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   if (!enqueue(pool, entry)) {
-    uv_mutex_unlock(&pool->lock);
+    agc_sys_mutex_unlock(&pool->lock);
     free(entry);
     return false;
   }
   bool waiting = must_wake(pool);
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   wake_one(pool, waiting);
   if (pool->running++ == 0) agc_inbox_keep(pool->done, true);
   return true;
@@ -259,21 +259,21 @@ bool agc_compute_submit(agc_compute *pool, void (*work)(void *item), void *item)
    agc_compute_end_direct counts exactly the items it turns over. */
 bool agc_compute_submit_direct(agc_compute *pool, void (*work)(void *item), void *item) {
   agc_request *entry = new_entry(DIRECT, work, item);
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   if (!pool->ended) {
-    uv_mutex_unlock(&pool->lock);
+    agc_sys_mutex_unlock(&pool->lock);
     free(entry);
     return false;
   }
   atomic_fetch_add_explicit(&pool->direct, 1, memory_order_seq_cst);
   if (!enqueue(pool, entry)) {
-    uv_mutex_unlock(&pool->lock);
+    agc_sys_mutex_unlock(&pool->lock);
     free(entry);
     atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
     return false;
   }
   bool waiting = must_wake(pool);
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   wake_one(pool, waiting);
   return true;
 }
@@ -282,10 +282,10 @@ bool agc_compute_submit_direct(agc_compute *pool, void (*work)(void *item), void
    yet: those now go through the inbox, which keeps the loop alive until the last one is back (the end of the run
    waits for a call that still holds a resource by running the loop). */
 void agc_compute_end_direct(agc_compute *pool) {
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   pool->ended = NULL;
   uint64_t left = atomic_load_explicit(&pool->direct, memory_order_seq_cst);
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   if (left && pool->running == 0) agc_inbox_keep(pool->done, true);
   pool->running += left;
 }
@@ -305,7 +305,7 @@ bool agc_compute_direct_busy(agc_compute *pool) {
 }
 
 void agc_compute_close(agc_compute *pool) {
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   pool->closed = true;
   /* Items that no thread took never run: the run is over. */
   for (agc_request *item = pool->first, *next; item; item = next) {
@@ -314,10 +314,10 @@ void agc_compute_close(agc_compute *pool) {
   }
   pool->first = pool->last = NULL;
   pool->queued = 0;
-  uv_cond_broadcast(&pool->wake);
+  agc_sys_cond_broadcast(&pool->wake);
   uint32_t started = pool->started;
   for (uint32_t k = 0; k < started; k++) pool->workers[k].join = !pool->workers[k].busy;
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   /* An idle thread ends at once. A thread inside a native call cannot be stopped: it is detached, ends after the call
      and drops the result, and the last thread out frees the pool. */
   for (uint32_t k = 0; k < started; k++) {
@@ -327,8 +327,8 @@ void agc_compute_close(agc_compute *pool) {
       agc_thread_detach(pool->threads, k);
   }
   agc_inbox_close(pool->done);
-  uv_mutex_lock(&pool->lock);
+  agc_sys_mutex_lock(&pool->lock);
   bool last = let_go(pool);
-  uv_mutex_unlock(&pool->lock);
+  agc_sys_mutex_unlock(&pool->lock);
   if (last) destroy(pool);
 }

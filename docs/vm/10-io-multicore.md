@@ -3,8 +3,8 @@
 The multicore model (threads, queues and ownership) is in §16
 (`16-architecture.md`); this section keeps the rules that apply.
 
-- **Schedulers.** `N` defaults to `uv_available_parallelism()` (respects CPU
-  affinity); `--schedulers N` or the variable `AGENTICA_SCHEDULERS` sets it (the
+- **Schedulers.** `N` defaults to `agc_sys_parallelism()` (libuv's
+  `uv_available_parallelism`, which respects CPU affinity); `--schedulers N` or the variable `AGENTICA_SCHEDULERS` sets it (the
   flag rules are in `08-loader-and-cli.md`, the cases that force one scheduler
   in §16.9, "`--schedulers N`"). `--schedulers 1` gives the N=1 order, which
   still depends on timer and pool timing. `--seed` does not imply one scheduler;

@@ -3,9 +3,9 @@
 It follows [§16](16-architecture.md).
 
 The C VM has three layers (core, services, adapters) with one-way dependencies,
-a driver that wires them, one port between the services and the core, one header
-per layer, and a CI check for the direction. Calls stay direct. It is not DDD
-and not a plugin system.
+the sys files under them, a driver that wires them, one port between the
+services and the core, one header per layer, and a CI check for the direction.
+Calls stay direct. It is not DDD and not a plugin system.
 
 Words. §14 calls everything under the scheduler "the VM core". Here **core** is
 narrower: the scheduler, the loop, the values and what they need. §14's five
@@ -21,13 +21,14 @@ A new `vm/*.c` file goes in one of them.
 
 - **Layer:** **Core**
   - **What:** values, the interpreter, the scheduler and the loop
-  - **May use:** `value.h`, `port.h`, `core.h`, `trace.h`, Boehm GC, libuv
+  - **May use:** `value.h`, `port.h`, `core.h`, `trace.h`, `sys.h`, Boehm GC,
+    libuv
 
 - **Layer:** **Services**
   - **What:** the libraries and handle kinds built on the port (strings,
     numbers, JSON, files, processes, TCP, HTTP, logger, `Test`)
-  - **May use:** `value.h`, `port.h`, `services.h`, `net.h`, `trace.h`, adapter
-    headers, libuv, yyjson (`json.c` only)
+  - **May use:** `value.h`, `port.h`, `services.h`, `net.h`, `trace.h`, `sys.h`,
+    adapter headers, libuv, yyjson (`json.c` only)
 
 - **Layer:** **Adapters**
   - **What:** one wrapper of a library or one operating-system side, each behind
@@ -35,6 +36,13 @@ A new `vm/*.c` file goes in one of them.
   - **May use:** their own header, their library, and from `value.h` only the
     memory functions (`agc_alloc`, `agc_alloc_atomic`, `agc_size_add`,
     `agc_size_mul`, `agc_out_of_memory`)
+
+- **Layer:** **Sys** (under the other three)
+  - **What:** the machine for any thread: locks, condition variables, threads,
+    the monotonic clock and small system calls, behind `sys.h`
+    (`sys_posix.c`, `sys_windows.c`)
+  - **May use:** `sys.h`, pthreads and libc on POSIX, libuv (Windows, and
+    `uv_available_parallelism` and `uv_strerror` on POSIX); no VM symbol
 
 - **Layer:** **Driver** (not a layer: it wires them)
   - **What:** `agentica.c`, `launch.c`, `builtin_tables.c` (§15.6), the
@@ -140,9 +148,11 @@ chosen at run time. None exists.
 - **The loop backend** is libuv's choice (io_uring or epoll). The VM only sets
   `UV_USE_IO_URING=0` for itself (`loop.c`) and drops it from children
   (`process.c`).
-- **Platforms** are chosen at compile time. An operating-system difference that
-  libuv does not hide goes in a platform adapter: a plain header plus one file
-  per system family, each guarded whole (`file_io.h` with `file_windows.c`;
+- **Platforms** are chosen at compile time. Threads, locks, the clock and the
+  small system calls go through `sys.h`: pthreads inline on POSIX, with libuv's
+  Unix rules copied, and libuv itself on Windows. An operating-system difference
+  that libuv does not hide goes in a platform adapter: a plain header plus one
+  file per system family, each guarded whole (`file_io.h` with `file_windows.c`;
   `process_os.h`, `duplex_os.h`, `system_os.h` and `net_os.h`, each with a
   `*_posix.c` and a `*_windows.c`). Shared code does not branch on `#ifdef`.
   Older code that still does (`file_io.c`, and blocks in `files.c`, `loop.c`,
@@ -194,7 +204,7 @@ file, the unused `static inline` in `trace.h` fails under `-Werror` with clang).
 
 `net.h` and `http_fields.h` include `services.h`; `net.h` also includes `tls.h`.
 `tls.h`, `http_parse.h`, `trace.h` and `cchecker.h` include nothing of
-ours.
+ours, and `sys.h` only `cchecker.h`.
 
 ### 15.5 The layer check
 
@@ -212,7 +222,8 @@ and runs `vm/tools/check-layers.sh <object dir>` and its negative self-test,
 5. a third-party header is included outside its place: `<gc.h>` only in
    `value.c`; `<openssl/...>`, `<picohttpparser.h>` and `"yyjson.h"` only in
    their one adapter or service file; `<uv.h>` only in the loop, the stream
-   services and the core files that need only `uv_mutex_t` or `uv_async_t`;
+   services, `inbox.c` and `stdio_windows.c` (their `uv_async_t`) and the sys
+   files;
 6. a `.c` file declares an `agc_` name at file scope instead of taking it from a
    header;
 7. **the link rule**: a core object's undefined symbols (`nm -u`) include a
@@ -223,7 +234,9 @@ and runs `vm/tools/check-layers.sh <object dir>` and its negative self-test,
 9. a header includes a header other than the one below it in the chain of
    §15.4, or `tls.h`, `http_parse.h`, `trace.h` or `cchecker.h` includes one of
    ours;
-10. `list_impl.h` is included from a file other than the three of §15.4.
+10. `list_impl.h` is included from a file other than the three of §15.4;
+11. a sys file includes a header of ours other than `sys.h`, or its object
+    uses an `agc_` symbol it does not define.
 
 The link rules (7, 8) are the authority: a declaration that rule 6 misses still
 fails there. The other rules need no build and give a fast, readable error. The

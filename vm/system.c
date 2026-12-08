@@ -1,15 +1,15 @@
 /*
  * System environment, host name and process identity, independent of child processes.
- * Native UTF-8 environment access comes from libuv on every platform.
+ * Native UTF-8 environment access comes from sys.h (libuv on Windows).
  * Service layer; the VM's private channel marker stays hidden.
  */
 #include "net_os.h"
 #include "services.h"
+#include "sys.h"
 #include "system_os.h"
 
 #include <stdlib.h>
 #include <string.h>
-#include <uv.h>
 
 static bool same_name(const agc_string *name, const char *expected) {
   if (name->bytes != strlen(expected)) return false;
@@ -32,8 +32,8 @@ char *agc_system_env(const char *name) {
     free(value);
     value = malloc(size);
     if (!value) agc_out_of_memory();
-    rc = uv_os_getenv(name, value, &size);
-  } while (rc == UV_ENOBUFS);
+    rc = agc_sys_getenv(name, value, &size);
+  } while (rc == AGC_SYS_ENOBUFS);
   if (rc == 0) return value;
   free(value);
   return NULL;
@@ -61,7 +61,7 @@ static agc_value builtin_pid(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)vm;
   (void)args;
   (void)span;
-  return agc_int((int64_t)uv_os_getpid());
+  return agc_int(agc_sys_getpid());
 }
 
 /* The name System.os gives for `sysname`: linux, macos or windows for Linux, Darwin or Windows_NT, else the lowercase
@@ -107,8 +107,8 @@ static agc_value builtin_hostname(agc_vm *vm, agc_value *args, uint32_t span) {
     free(name);
     name = malloc(size);
     if (!name) agc_out_of_memory();
-    rc = uv_os_gethostname(name, &size);
-  } while (rc == UV_ENOBUFS);
+    rc = agc_sys_hostname(name, &size);
+  } while (rc == AGC_SYS_ENOBUFS);
   if (rc != 0) {
     free(name);
     return agc_system_error(vm, AGC_FAMILY_IO, "system: cannot read the host name", agc_net_errno(rc));
@@ -141,7 +141,7 @@ static agc_value builtin_executable(agc_vm *vm, agc_value *args, uint32_t span) 
     if (!found) agc_out_of_memory();
     len = MAX;
     /* A path that fills the buffer may have been cut short: it is not given. */
-    if (uv_exepath(found, &len) != 0 || len + 1 >= MAX) len = 0;
+    if (agc_sys_exepath(found, &len) != 0 || len + 1 >= MAX) len = 0;
     path = found;
   }
   agc_value result = agc_string_value(agc_utf8_decode((const uint8_t *)path, len, "\xEF\xBF\xBD"));

@@ -3,12 +3,9 @@
  * for the task tree, the waiter lists, the Task.map groups and the logger table, the lock of each output stream, the
  * locks of the channels and the read-write locks of the ATS tables. All are solo until agc_share: while one thread runs
  * the VM they take nothing but a flag test, which is what one scheduler costs. Core layer.
- *
- * It includes <uv.h> only for `uv_mutex_t` and `uv_rwlock_t`, as runq.c does (docs/vm/15-layers.md §15.5, rule 5).
  */
 #include "core.h"
-
-#include <uv.h>
+#include "sys.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -19,23 +16,23 @@
 #include <sys/resource.h>
 #endif
 
-static agc_lock *lock_init(agc_lock *l, uv_mutex_t *mutex, const char *name) {
+static agc_lock *lock_init(agc_lock *l, agc_sys_mutex *mutex, const char *name) {
   l->name = name;
-  if (uv_mutex_init(mutex) != 0) agc_out_of_memory();
+  if (agc_sys_mutex_init(mutex) != 0) agc_out_of_memory();
   l->mutex = mutex;
   l->solo = true;
   return l;
 }
 
-agc_lock *agc_lock_new(const char *name) { return lock_init(agc_alloc(sizeof(agc_lock)), agc_alloc(sizeof(uv_mutex_t)), name); }
+agc_lock *agc_lock_new(const char *name) { return lock_init(agc_alloc(sizeof(agc_lock)), agc_alloc(sizeof(agc_sys_mutex)), name); }
 
 #define CACHE_LINE ((size_t)64)
-_Static_assert(sizeof(agc_lock) <= CACHE_LINE && sizeof(uv_mutex_t) <= CACHE_LINE, "a lock fits its cache lines");
+_Static_assert(sizeof(agc_lock) <= CACHE_LINE && sizeof(agc_sys_mutex) <= CACHE_LINE, "a lock fits its cache lines");
 
 /* A lock that shares no cache line with another: every scheduler takes the channel locks, each on its own channels. */
 static agc_lock *lock_apart(const char *name) {
   char *block = agc_alloc(4 * CACHE_LINE);
-  return lock_init((agc_lock *)(void *)(block + CACHE_LINE), (uv_mutex_t *)(void *)(block + 2 * CACHE_LINE), name);
+  return lock_init((agc_lock *)(void *)(block + CACHE_LINE), (agc_sys_mutex *)(void *)(block + 2 * CACHE_LINE), name);
 }
 
 static void share_channels(agc_runtime *rt) {
@@ -55,30 +52,30 @@ _Static_assert(AGC_TABLE_LOCKS == 64, "table_lock keeps 6 bits");
    live as long as the runtime, like the channel locks. */
 static void share_tables(agc_runtime *rt) {
   if (rt->table_locks) return;
-  uv_rwlock_t **locks = agc_alloc(AGC_TABLE_LOCKS * sizeof *locks);
+  agc_sys_rwlock **locks = agc_alloc(AGC_TABLE_LOCKS * sizeof *locks);
   for (size_t k = 0; k < AGC_TABLE_LOCKS; k++) {
-    char *block = agc_alloc(agc_size_add(sizeof(uv_rwlock_t), 2 * CACHE_LINE));
-    locks[k] = (uv_rwlock_t *)(void *)(block + CACHE_LINE);
-    if (uv_rwlock_init(locks[k]) != 0) agc_out_of_memory();
+    char *block = agc_alloc(agc_size_add(sizeof(agc_sys_rwlock), 2 * CACHE_LINE));
+    locks[k] = (agc_sys_rwlock *)(void *)(block + CACHE_LINE);
+    if (agc_sys_rwlock_init(locks[k]) != 0) agc_out_of_memory();
   }
   rt->table_locks = locks;
 }
 
-static uv_rwlock_t *table_lock(const agc_runtime *rt, const void *table) {
-  uv_rwlock_t **locks = rt->table_locks;
+static agc_sys_rwlock *table_lock(const agc_runtime *rt, const void *table) {
+  agc_sys_rwlock **locks = rt->table_locks;
   return locks[(((uint64_t)(uintptr_t)table >> 4) * UINT64_C(0x9E3779B97F4A7C15)) >> 58];
 }
 
 /* A table call holds the lock for less time than a sleep and a wake cost, so a thread that finds it taken spins for
    it first, as agc_lock_take_shared does for rt->sync. */
 void agc_table_lock_shared(const agc_runtime *rt, const void *table, bool write) {
-  uv_rwlock_t *lock = table_lock(rt, table);
+  agc_sys_rwlock *lock = table_lock(rt, table);
   uint64_t spent = 0;
   unsigned pauses = 1;
-  while ((write ? uv_rwlock_trywrlock(lock) : uv_rwlock_tryrdlock(lock)) != 0) {
+  while ((write ? agc_sys_rwlock_trywrlock(lock) : agc_sys_rwlock_tryrdlock(lock)) != 0) {
     if (spent >= rt->sync->spin) {
-      if (write) uv_rwlock_wrlock(lock);
-      else uv_rwlock_rdlock(lock);
+      if (write) agc_sys_rwlock_wrlock(lock);
+      else agc_sys_rwlock_rdlock(lock);
       return;
     }
     spent += pauses;
@@ -87,8 +84,8 @@ void agc_table_lock_shared(const agc_runtime *rt, const void *table, bool write)
 }
 
 void agc_table_unlock_shared(const agc_runtime *rt, const void *table, bool write) {
-  if (write) uv_rwlock_wrunlock(table_lock(rt, table));
-  else uv_rwlock_rdunlock(table_lock(rt, table));
+  if (write) agc_sys_rwlock_wrunlock(table_lock(rt, table));
+  else agc_sys_rwlock_rdunlock(table_lock(rt, table));
 }
 
 /* From here on take and drop lock. Like agc_runq_share it runs before the second thread exists, so thread creation
@@ -98,7 +95,7 @@ void agc_lock_share(agc_lock *l) { l->solo = false; }
 /* A token that differs for each live thread: its thread id (pthread_t, or the thread's HANDLE on Windows), unique among
    live threads. It used to be the address of a thread-local; on macOS arm64 the relock check then fired with an owner
    that was not the caller (CI job 118126582089), which a working mutex with unique tokens cannot produce. */
-static uintptr_t self(void) { return (uintptr_t)uv_thread_self(); }
+static uintptr_t self(void) { return (uintptr_t)agc_sys_thread_self(); }
 
 /* Names the lock, the owner it records and the calling thread's token, so that a failure seen once in CI says which
    lock and whether the owner was this thread. */
@@ -134,19 +131,19 @@ bool agc_lock_held(const agc_lock *l) {
    scheduler's run-queue locks, more than such a section. It tries again only when the owner token is clear. */
 void agc_lock_take_shared(agc_lock *l) {
   if (agc_lock_held(l)) misuse(l, "took a lock it already holds");
-  if (uv_mutex_trylock(l->mutex) != 0) {
+  if (agc_sys_mutex_trylock(l->mutex) != 0) {
     bool taken = false;
     uint64_t spent = 0;
     unsigned pauses = 1;
     while (spent < l->spin) {
       spent += pauses;
       pauses = agc_spin_step(pauses);
-      if (atomic_load_explicit(&l->owner, memory_order_relaxed) == 0 && uv_mutex_trylock(l->mutex) == 0) {
+      if (atomic_load_explicit(&l->owner, memory_order_relaxed) == 0 && agc_sys_mutex_trylock(l->mutex) == 0) {
         taken = true;
         break;
       }
     }
-    if (!taken) uv_mutex_lock(l->mutex);
+    if (!taken) agc_sys_mutex_lock(l->mutex);
   }
   atomic_store_explicit(&l->owner, self(), memory_order_relaxed);
 }
@@ -154,7 +151,7 @@ void agc_lock_take_shared(agc_lock *l) {
 void agc_lock_drop_shared(agc_lock *l) {
   if (!agc_lock_held(l)) misuse(l, "dropped a lock it does not hold");
   atomic_store_explicit(&l->owner, 0, memory_order_relaxed);
-  uv_mutex_unlock(l->mutex);
+  agc_sys_mutex_unlock(l->mutex);
 }
 
 void agc_log_init(agc_log_registry *log) {
@@ -213,7 +210,7 @@ void agc_share(agc_vm *vm) {
 }
 
 void *agc_threads_new(size_t n) {
-  uv_thread_t *threads = calloc(n, sizeof *threads);
+  agc_sys_thread *threads = calloc(n, sizeof *threads);
   if (!threads) agc_out_of_memory();
   return threads;
 }
@@ -226,7 +223,7 @@ void agc_threads_free(void *threads) { free(threads); }
 
 /* A scheduler runs the same interpreter and builtins as the main thread, so it gets the main thread's stack: the soft
    RLIMIT_STACK, kept between 8 MiB and 64 MiB, or 8 MiB where there is no such limit (Windows, or unlimited, where
-   libuv would fall back to a platform default that can be much smaller). */
+   agc_sys_thread_start would fall back to a platform default that can be much smaller). */
 static size_t scheduler_stack(void) {
 #ifndef _WIN32
   struct rlimit lim;
@@ -239,20 +236,18 @@ static size_t scheduler_stack(void) {
   return SCHEDULER_STACK_MIN;
 }
 
-/* libuv rounds the size up to the page size and to the system minimum (docs.libuv.org, uv_thread_create_ex). */
 int agc_thread_start(void *threads, size_t k, void (*fn)(void *arg), void *arg) {
-  uv_thread_options_t options = {UV_THREAD_HAS_STACK_SIZE, scheduler_stack()};
-  return uv_thread_create_ex(&((uv_thread_t *)threads)[k], &options, fn, arg);
+  return agc_sys_thread_start(&((agc_sys_thread *)threads)[k], scheduler_stack(), fn, arg);
 }
 
-/* Pieces of one line, put together with memcpy: no stdio, so a signal handler may call it with ERR 0 (uv_strerror,
+/* Pieces of one line, put together with memcpy: no stdio, so a signal handler may call it with ERR 0 (agc_sys_strerror,
    which formats a code it does not know into a buffer, is then not called). */
 _Noreturn void agc_thread_start_failed(const char *what, int err, const char *fix) {
   agc_tty_restore();
   const char *parts[] = {"agentica: cannot start ",
                          what,
                          err ? " (" : "",
-                         err ? uv_strerror(err) : "",
+                         err ? agc_sys_strerror(err) : "",
                          err ? ")" : "",
                          ": the system refused a thread or its memory (ulimit -v, ulimit -u); raise the limit or ",
                          fix};
@@ -274,6 +269,6 @@ _Noreturn void agc_thread_start_failed(const char *what, int err, const char *fi
 #endif
 }
 
-void agc_thread_join(void *threads, size_t k) { (void)uv_thread_join(&((uv_thread_t *)threads)[k]); }
+void agc_thread_join(void *threads, size_t k) { (void)agc_sys_thread_join(&((agc_sys_thread *)threads)[k]); }
 
-void agc_thread_detach(void *threads, size_t k) { (void)uv_thread_detach(&((uv_thread_t *)threads)[k]); }
+void agc_thread_detach(void *threads, size_t k) { (void)agc_sys_thread_detach(&((agc_sys_thread *)threads)[k]); }

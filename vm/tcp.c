@@ -11,6 +11,7 @@
 #include "http_fields.h"
 #include "net.h"
 #include "net_os.h"
+#include "sys.h"
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 #include <errno.h>
@@ -187,7 +188,7 @@ struct agc_conn {
   _Atomic size_t unsent;
   _Atomic size_t out_limit;
   _Atomic int out_error;
-  uv_mutex_t out_lock;
+  agc_sys_mutex out_lock;
   uint8_t *pend;
   size_t pend_len, pend_cap;
   bool pend_posted;
@@ -214,7 +215,7 @@ struct agc_conn {
      goodbye shut the session. */
   _Atomic bool tls_here;
   _Atomic bool tls_open;
-  uv_mutex_t tls_lock;
+  agc_sys_mutex tls_lock;
   bool tls_busy, tls_shut;
 };
 
@@ -243,8 +244,8 @@ static void settle(net *n) {
   free(n->out_data);
   free(n->out);
   free(n->pend);
-  uv_mutex_destroy(&n->out_lock);
-  uv_mutex_destroy(&n->tls_lock);
+  agc_sys_mutex_destroy(&n->out_lock);
+  agc_sys_mutex_destroy(&n->tls_lock);
   free(n->host);
   free(n);
 }
@@ -514,7 +515,7 @@ static uint8_t *take_out(net *n, size_t *len) {
 
 static void goodbye(net *n) {
   if (!n->tls || !n->handshaken || n->tls_failed || !n->connected || !n->conn || n->write_status < 0) return;
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   size_t len = 0;
   uint8_t *data = NULL;
   /* A scheduler's ciphertext is on its way (tls_direct_write), or records of the write buffer are dropped: close_notify
@@ -525,7 +526,7 @@ static void goodbye(net *n) {
     agc_tls_close(n->tls);
     data = take_out(n, &len);
   }
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   if (data && len <= CIPHER_SIZE && !n->flushing) {
     uv_buf_t b = uv_buf_init((char *)data, (unsigned)len);
     (void)uv_try_write((uv_stream_t *)&n->conn->tcp, &b, 1);
@@ -737,7 +738,7 @@ static void release_net(void *native) { post_release(native, "exit"); }
 static net *make_net(const agc_trace *trace, agc_loop *io, CC_OWNS char *host, int64_t port, bool listener,
                      int64_t linger_ms) {
   net *n = calloc(1, sizeof(net));
-  if (!n || uv_mutex_init(&n->out_lock) != 0 || uv_mutex_init(&n->tls_lock) != 0) agc_out_of_memory();
+  if (!n || agc_sys_mutex_init(&n->out_lock) != 0 || agc_sys_mutex_init(&n->tls_lock) != 0) agc_out_of_memory();
   n->linger_ms = linger_ms;
   n->trace = *trace;
   n->io = io;
@@ -985,12 +986,12 @@ static void handshake_failed(net *n, agc_tls_status status) {
    under tls_lock): that goes first, and the end of the send or the last byte of the buffer (out_settled) sends what
    was left (W_OWED). */
 static uint8_t *next_out(net *n, size_t *len) {
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   unsigned s = atomic_load_explicit(&n->wstate, memory_order_acquire);
   while ((s & (W_DIRECT | W_PARTIAL)) || atomic_load_explicit(&n->unsent, memory_order_acquire)) {
     if (atomic_compare_exchange_weak_explicit(&n->wstate, &s, s | W_OWED, memory_order_acq_rel,
                                               memory_order_acquire)) {
-      uv_mutex_unlock(&n->tls_lock);
+      agc_sys_mutex_unlock(&n->tls_lock);
       *len = 0;
       return NULL;
     }
@@ -1008,7 +1009,7 @@ static uint8_t *next_out(net *n, size_t *len) {
     data = take_out(n, len);
   }
   if (data) n->tls_busy = true;
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   return data;
 }
 
@@ -1022,9 +1023,9 @@ static void flush(net *n, uv_write_cb wrote) {
     if (rc < 0) n->write_status = rc;
     if (rc == 1) n->flushing = true;
   }
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   n->tls_busy = n->flushing;
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   if (n->plain && (n->write_status < 0 || n->plain_at >= n->plain_len)) {
     free(n->plain);
     n->plain = NULL;
@@ -1106,9 +1107,9 @@ static void advance(net *n) {
     atomic_store_explicit(&n->tls_open, true, memory_order_release);
     notify(n, n->opener);
   }
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   decrypt(n);
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   flush(n, tls_wrote);
 }
 
@@ -1134,7 +1135,7 @@ static void finish_reader(net *n) {
 }
 
 static void tls_read_in(net *n, ssize_t got) {
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   if (got > 0 && !agc_tls_feed_in(n->tls, n->cipher, (size_t)got)) n->in.error = ENOMEM;
   if (got == UV_EOF) {
     n->raw_eof = true;
@@ -1142,7 +1143,7 @@ static void tls_read_in(net *n, ssize_t got) {
   } else if (got < 0) {
     n->in.error = agc_net_errno((int)got);
   }
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   if (got < 0)
     AGC_TRACE(&n->trace, AGC_TRACE_IO, "tcp_eof socket=%" PRIu64 " error=%d", n->id, got == UV_EOF ? 0 : agc_net_errno((int)got));
   advance(n);
@@ -1844,7 +1845,7 @@ static bool takes_here(const net *n) {
    can decrypt into the input: true when the session has bytes to send (an alert), which the I/O thread sends. Under
    the claim W_RECV, with tls_here set. */
 static bool tls_got(net *n, int64_t got) {
-  uv_mutex_lock(&n->tls_lock);
+  agc_sys_mutex_lock(&n->tls_lock);
   if (got > 0 && !agc_tls_feed_in(n->tls, n->cipher, (size_t)got)) n->in.error = ENOMEM;
   if (got == 0) {
     n->raw_eof = true;
@@ -1857,7 +1858,7 @@ static bool tls_got(net *n, int64_t got) {
   decrypt(n);
   const uint8_t *data;
   bool out = agc_tls_out_peek(n->tls, &data) > 0;
-  uv_mutex_unlock(&n->tls_lock);
+  agc_sys_mutex_unlock(&n->tls_lock);
   return out;
 }
 
@@ -2266,13 +2267,13 @@ static int64_t direct_send(agc_vm *vm, agc_socket *sk, net **np, const uint8_t *
    is a step posted after it. */
 static void out_step(void *data) {
   net *n = data;
-  uv_mutex_lock(&n->out_lock);
+  agc_sys_mutex_lock(&n->out_lock);
   uint8_t *bytes = n->pend;
   size_t len = n->pend_len;
   n->pend = NULL;
   n->pend_len = n->pend_cap = 0;
   n->pend_posted = false;
-  uv_mutex_unlock(&n->out_lock);
+  agc_sys_mutex_unlock(&n->out_lock);
   /* The rest of a direct write is with the I/O thread now, as a send's is in begin_send (upgrade_refusal). */
   (void)atomic_fetch_and_explicit(&n->wstate, ~(unsigned)W_PARTIAL, memory_order_acq_rel);
   out_add(n, bytes, len, out_wrote);
@@ -2283,11 +2284,11 @@ static void out_step(void *data) {
 /* LEN bytes, which `unsent` counts already, go to the I/O thread behind what waits in `pend`. The caller holds the
    writer lock, and rt->sync or the claim W_DIRECT keeps the net. */
 static void out_pend(net *n, const uint8_t *data, size_t len) {
-  uv_mutex_lock(&n->out_lock);
+  agc_sys_mutex_lock(&n->out_lock);
   out_append(&n->pend, &n->pend_len, &n->pend_cap, data, len);
   bool post = !n->pend_posted;
   n->pend_posted = true;
-  uv_mutex_unlock(&n->out_lock);
+  agc_sys_mutex_unlock(&n->out_lock);
   if (post) agc_loop_call(n->io, out_step, n);
 }
 
@@ -2339,9 +2340,9 @@ static int tls_direct_write(agc_vm *vm, agc_socket *sk, net **np, const uint8_t 
   int rc = TLS_PASSED;
   while (*done < len && rc >= 0) {
     size_t step = len - *done < TLS_DIRECT_MAX ? len - *done : TLS_DIRECT_MAX;
-    uv_mutex_lock(&n->tls_lock);
+    agc_sys_mutex_lock(&n->tls_lock);
     if (n->tls_shut || (atomic_load_explicit(&n->wstate, memory_order_acquire) & W_SHUT)) {
-      uv_mutex_unlock(&n->tls_lock);
+      agc_sys_mutex_unlock(&n->tls_lock);
       break;
     }
     size_t cipher_len;
@@ -2349,7 +2350,7 @@ static int tls_direct_write(agc_vm *vm, agc_socket *sk, net **np, const uint8_t 
     uint8_t *cipher = seal_locked(n, data + *done, step, &cipher_len, &status);
     bool now = !n->tls_busy && !atomic_load_explicit(&n->unsent, memory_order_acquire);
     if (!status && !now) (void)atomic_fetch_add_explicit(&n->unsent, cipher_len, memory_order_acq_rel);
-    uv_mutex_unlock(&n->tls_lock);
+    agc_sys_mutex_unlock(&n->tls_lock);
     *done += step;
     size_t took = 0;
     if (!status && now && cipher) {
@@ -2381,9 +2382,9 @@ static int tls_buffer_here(net *n, const uint8_t *data, size_t len) {
   for (size_t at = 0; at < len && !status;) {
     size_t step = len - at < TLS_DIRECT_MAX ? len - at : TLS_DIRECT_MAX;
     size_t cipher_len;
-    uv_mutex_lock(&n->tls_lock);
+    agc_sys_mutex_lock(&n->tls_lock);
     uint8_t *cipher = seal_locked(n, data + at, step, &cipher_len, &status);
-    uv_mutex_unlock(&n->tls_lock);
+    agc_sys_mutex_unlock(&n->tls_lock);
     if (cipher && !status) {
       (void)atomic_fetch_add_explicit(&n->unsent, cipher_len, memory_order_acq_rel);
       out_add(n, cipher, cipher_len, out_wrote);

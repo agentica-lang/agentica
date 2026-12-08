@@ -6,9 +6,11 @@ Read first: `references/vm.md` and `references/vm-c.md`.
 
 Only the thread that owns the loop calls `uv_run`: the scheduler with N = 1
 (through `agc_io_poll` in `vm/task.c`), the I/O thread with N > 1. libuv
-callbacks only set flags and queue the task. Only `vm/loop.c`,
-`vm/stdio_windows.c`, `vm/stream.c`, `vm/process.c`, `vm/system.c` and
-`vm/tcp.c` include `uv.h`. `rg 'agc_io_|agc_loop_' vm/*.h` lists the API. Rules:
+callbacks only set flags and queue the task. The files that may include `uv.h`
+are the `only 'uv\.h'` list of `vm/tools/check-layers.sh`; locks, threads, the
+clock and small system calls go through `vm/sys.h` instead
+(`docs/vm/15-layers.md` §15.1). `rg 'agc_io_|agc_loop_' vm/*.h` lists the API.
+Rules:
 
 - At N > 1 a libuv step goes through `agc_io_call` or `agc_loop_call`, since
   `agc_io_uv` aborts off the I/O thread. A step posted from a hook with no VM

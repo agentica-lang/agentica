@@ -7,6 +7,7 @@
  */
 #ifdef _WIN32
 #include "core.h"
+#include "sys.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -23,7 +24,8 @@
    for a larger one). A byte of UTF-8 makes at most one unit, so a slice of that many bytes always fits. */
 #define CONSOLE_UNITS 8192
 /* How many times a cancel or the close of the stdin reader tries to cancel a blocking call that has not ended. The
-   tries are uv_sleep(1) apart, which is Sleep(1): about one timer tick (some 15.6 ms), so they wait at most 150 ms. */
+   tries are agc_sys_sleep_ms(1) apart, which is Sleep(1): about one timer tick (some 15.6 ms), so they wait at most
+   150 ms. */
 #define CANCEL_TRIES 10
 
 /* The flush of one standard C stream on a thread of its own (agc_stdio_flush): THREAD while it may still run, LOCKED,
@@ -69,7 +71,7 @@ struct agc_stdio {
 /* Windows has no open_memstream: a thread reads the other end of a pipe into memory as it is written. */
 struct agc_memstream {
   HANDLE read;
-  uv_thread_t thread;
+  agc_sys_thread thread;
   char *text;
   size_t len, cap;
   bool lost;
@@ -91,9 +93,9 @@ enum { NOT_READING, READING_LINE, READING_KEYS, READING_HANDLE };
    Only the thread uses them. */
 struct agc_stdin_reader {
   uv_async_t wake;
-  uv_mutex_t lock;
-  uv_cond_t asked;
-  uv_thread_t thread;
+  agc_sys_mutex lock;
+  agc_sys_cond asked;
+  agc_sys_thread thread;
   int fd;
   bool started, want, cancelled, enter_put, closed;
   int reading;
@@ -245,12 +247,12 @@ bool agc_stdio_open(agc_vm *vm, agc_output *out, int fd) {
   pipe_stream *stream = NULL;
   bool on_socket = false;
   agc_write_mode mode;
-  switch (uv_guess_handle(fd)) {
-    case UV_FILE: mode = AGC_WRITE_DISK; break;
+  switch (agc_sys_guess_handle(fd)) {
+    case AGC_SYS_HANDLE_FILE: mode = AGC_WRITE_DISK; break;
     /* A console is written by a pool thread, not by uv_tty_t: libuv's console write runs on the loop thread, and a
        console that is paused (a selection, Ctrl+S) would stop every task and the stop signals. */
-    case UV_TTY: mode = AGC_WRITE_THREAD; break;
-    case UV_NAMED_PIPE:
+    case AGC_SYS_HANDLE_TTY: mode = AGC_WRITE_THREAD; break;
+    case AGC_SYS_HANDLE_PIPE:
       stream = pipe_open(vm, fd);
       /* A handle that libuv refuses is still written off the loop, by a pool thread that may wait for the reader. */
       mode = stream ? AGC_WRITE_STREAM : AGC_WRITE_THREAD;
@@ -398,9 +400,9 @@ void agc_stdio_end(agc_output *out, agc_input *in) {
   PUBLIC_OBJECT_BASIC_INFORMATION info;
   if (NtQueryObject(handle, ObjectBasicInformation, &info, sizeof info, NULL) != 0 || info.HandleCount > ours) return;
   agc_stdin_reader *r = is_stdin ? in->reader : NULL;
-  if (r) uv_mutex_lock(&r->lock);
+  if (r) agc_sys_mutex_lock(&r->lock);
   if (!r || r->reading == NOT_READING) (void)shutdown((SOCKET)handle, SD_SEND);
-  if (r) uv_mutex_unlock(&r->lock);
+  if (r) agc_sys_mutex_unlock(&r->lock);
 }
 
 bool agc_stdio_try_first(const agc_output *s) {
@@ -462,7 +464,7 @@ FILE *agc_memstream_open(agc_memstream **ms) {
   }
   int fd = _open_osfhandle((intptr_t)write, _O_WRONLY | _O_BINARY | _O_NOINHERIT);
   FILE *file = fd < 0 ? NULL : _fdopen(fd, "wb");
-  if (!file || uv_thread_create(&c->thread, memstream_collect, c) != 0) {
+  if (!file || agc_sys_thread_start(&c->thread, 0, memstream_collect, c) != 0) {
     if (file) {
       fclose(file);
     } else if (fd >= 0) {
@@ -480,7 +482,7 @@ FILE *agc_memstream_open(agc_memstream **ms) {
 
 bool agc_memstream_take(FILE *file, agc_memstream *c, char **text, size_t *len) {
   bool ok = fclose(file) == 0;
-  uv_thread_join(&c->thread);
+  agc_sys_thread_join(&c->thread);
   CloseHandle(c->read);
   *text = c->text;
   *len = c->len;
@@ -492,7 +494,8 @@ bool agc_memstream_take(FILE *file, agc_memstream *c, char **text, size_t *len) 
 agc_stdin_reader *agc_stdin_new(int fd) {
   agc_stdin_reader *r = calloc(1, sizeof *r);
   if (!r) agc_out_of_memory();
-  if (uv_mutex_init(&r->lock) != 0 || uv_cond_init(&r->asked) != 0) agc_internal_abort("cannot make the stdin lock");
+  if (agc_sys_mutex_init(&r->lock) != 0 || agc_sys_cond_init(&r->asked) != 0)
+    agc_internal_abort("cannot make the stdin lock");
   r->fd = fd;
   r->handle = (HANDLE)_get_osfhandle(fd);
   r->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -505,8 +508,8 @@ static void reader_unref(agc_stdin_reader *r) {
   if (atomic_fetch_sub(&r->refs, 1) != 1) return;
   if (r->started) CloseHandle(r->thread);
   CloseHandle(r->stop);
-  uv_cond_destroy(&r->asked);
-  uv_mutex_destroy(&r->lock);
+  agc_sys_cond_destroy(&r->asked);
+  agc_sys_mutex_destroy(&r->lock);
   free(r->buf);
   free(r->units);
   free(r->spill);
@@ -524,21 +527,21 @@ static void *grow(void *data, size_t *cap, size_t n, size_t size) {
 
 /* Under the lock, the thread goes into a read of kind HOW, unless a cancel or the close came first (false). */
 static bool enter_read(agc_stdin_reader *r, int how) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   bool go = !r->cancelled && !r->closed;
   if (go) r->reading = how;
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   return go;
 }
 
 /* The thread left its read: true when a cancel came meanwhile, with *ENTER (when not NULL) true when that cancel put
    an Enter key in. */
 static bool leave_read(agc_stdin_reader *r, bool *enter) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   r->reading = NOT_READING;
   bool cancelled = r->cancelled;
   if (enter) *enter = r->enter_put;
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   return cancelled;
 }
 
@@ -646,37 +649,37 @@ static void reader_main(void *data) {
   agc_stdin_reader *r = data;
   DWORD mode;
   bool console = r->handle != INVALID_HANDLE_VALUE && GetConsoleMode(r->handle, &mode);
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   for (;;) {
-    while (!r->want && !r->closed) uv_cond_wait(&r->asked, &r->lock);
+    while (!r->want && !r->closed) agc_sys_cond_wait(&r->asked, &r->lock);
     if (r->closed) break;
     size_t room = r->room;
-    uv_mutex_unlock(&r->lock);
+    agc_sys_mutex_unlock(&r->lock);
     int n;
     do {
       n = console ? console_read(r, room) : handle_read(r, room);
     } while (n == -1 && errno == EINTR);
-    uv_mutex_lock(&r->lock);
+    agc_sys_mutex_lock(&r->lock);
     r->want = false;
     r->got = n;
     /* The close sets `closed` under the lock before it closes the handle, so a send here never reaches a closed one. */
     if (!r->closed) uv_async_send(&r->wake);
   }
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   reader_unref(r);
 }
 
 /* On the I/O thread: the read is in, so its job ends. The handle keeps the loop alive only while a read is out. */
 static void reader_woken(uv_async_t *wake) {
   agc_stdin_reader *r = wake->data;
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   agc_io_job *job = r->want ? NULL : r->job;
   if (job) {
     r->job = NULL;
     r->cancelled = r->enter_put = false;
     ResetEvent(r->stop);
   }
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   if (!job) return;
   uv_unref((uv_handle_t *)&r->wake);
   agc_io_ready(job);
@@ -693,10 +696,10 @@ static void reader_go(void *data) {
       agc_internal_abort("cannot make the stdin wake");
     uv_unref((uv_handle_t *)&r->wake);
     atomic_fetch_add(&r->refs, 1);
-    if (uv_thread_create(&r->thread, reader_main, r) != 0) agc_internal_abort("cannot start the stdin reader");
+    if (agc_sys_thread_start(&r->thread, 0, reader_main, r) != 0) agc_internal_abort("cannot start the stdin reader");
     r->started = true;
   }
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   if (r->cap < r->room) {
     uint8_t *grown = realloc(r->buf, r->room);
     if (!grown) agc_out_of_memory();
@@ -704,25 +707,25 @@ static void reader_go(void *data) {
     r->cap = r->room;
   }
   r->want = true;
-  uv_cond_signal(&r->asked);
-  uv_mutex_unlock(&r->lock);
+  agc_sys_cond_signal(&r->asked);
+  agc_sys_mutex_unlock(&r->lock);
   uv_ref((uv_handle_t *)&r->wake);
 }
 
 void agc_stdin_read(agc_vm *vm, agc_stdin_reader *r, agc_io_job *job, size_t room) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   r->loop = agc_io_loop(vm);
   r->job = job;
   r->room = room;
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   agc_io_call(vm, reader_go, r);
 }
 
 int64_t agc_stdin_take(agc_stdin_reader *r, const uint8_t **data) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   int64_t got = r->got;
   *data = r->buf;
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   return got;
 }
 
@@ -733,11 +736,11 @@ static void reader_closed(uv_handle_t *handle) { reader_unref(handle->data); }
    tried a few times, about a timer tick apart, until one cancels something or the thread left the read. */
 static void cancel_call(agc_stdin_reader *r, bool line) {
   for (int attempt = 0; attempt < CANCEL_TRIES; attempt++) {
-    uv_mutex_lock(&r->lock);
+    agc_sys_mutex_lock(&r->lock);
     bool reading = r->reading != NOT_READING && (line || r->reading != READING_LINE);
-    uv_mutex_unlock(&r->lock);
+    agc_sys_mutex_unlock(&r->lock);
     if (!reading || CancelSynchronousIo(r->thread)) break;
-    uv_sleep(1);
+    agc_sys_sleep_ms(1);
   }
 }
 
@@ -749,9 +752,9 @@ static void cancel_call(agc_stdin_reader *r, bool line) {
    shows as a new line; when the key cannot be put in, or a raw ReadConsoleW does not cancel, the tries of cancel_call
    hold the I/O thread for up to CANCEL_TRIES ticks. */
 void agc_stdin_cancel(agc_stdin_reader *r) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   if (!r->job) {
-    uv_mutex_unlock(&r->lock);
+    agc_sys_mutex_unlock(&r->lock);
     return;
   }
   r->cancelled = true;
@@ -768,7 +771,7 @@ void agc_stdin_cancel(agc_stdin_reader *r) {
     r->enter_put = WriteConsoleInputW(r->handle, &enter, 1, &written);
     line = !r->enter_put;
   }
-  uv_mutex_unlock(&r->lock);
+  agc_sys_mutex_unlock(&r->lock);
   if (r->started) cancel_call(r, line);
 }
 
@@ -778,12 +781,12 @@ void agc_stdin_cancel(agc_stdin_reader *r) {
    process may read the descriptor. Such a thread touches nothing of the closed loop and frees the reader when it
    leaves. */
 void agc_stdin_close(agc_stdin_reader *r) {
-  uv_mutex_lock(&r->lock);
+  agc_sys_mutex_lock(&r->lock);
   r->closed = true;
   r->job = NULL;
   SetEvent(r->stop);
-  uv_cond_signal(&r->asked);
-  uv_mutex_unlock(&r->lock);
+  agc_sys_cond_signal(&r->asked);
+  agc_sys_mutex_unlock(&r->lock);
   if (!r->started) {
     reader_unref(r);
     return;

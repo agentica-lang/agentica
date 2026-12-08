@@ -108,4 +108,5 @@ The vendored build (`mk/vm.mk`, `OSSL_OPTS`, the source of the flags):
   or io_uring. The model of §16 has one loop on the I/O thread, with the thread
   pool beside it. libuv types stay inside the I/O layer (`vm/loop.c` and the
   builtin files that use it), so a later swap stays local if measurements ask
-  for it.
+  for it. Locks, threads, the clock and small system calls go through
+  `vm/sys.h` (15.1): pthreads on POSIX, libuv on Windows.

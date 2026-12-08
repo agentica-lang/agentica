@@ -802,7 +802,7 @@ static inline unsigned agc_spin_step(unsigned pauses) {
 
 /* A lock that costs one flag test until the VM is shared (agc_share) and is a mutex after it. Once shared, a thread that
    takes a lock it holds, or drops one it does not hold, ends the process with a message instead of deadlocking (or, on
-   Windows, silently re-entering): `owner` is a per-thread token, zero when free. The mutex is a uv_mutex_t made in
+   Windows, silently re-entering): `owner` is a per-thread token, zero when free. The mutex is an agc_sys_mutex made in
    vm/sync.c. */
 struct agc_lock {
   /* What the lock guards ("sync", "stdout", ...), named in the message of a misuse. */
