@@ -12,9 +12,6 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/param.h>
-#include <sys/resource.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
@@ -166,47 +163,21 @@ int agc_sys_exepath(char *buffer, size_t *size) {
 
 int agc_sys_rwlock_init(agc_sys_rwlock *l) { return -pthread_rwlock_init(l, NULL); }
 
-static size_t min_stack(void) {
-#ifdef PTHREAD_STACK_MIN
-  if ((size_t)8192 < (size_t)PTHREAD_STACK_MIN) return PTHREAD_STACK_MIN;
-#endif
-  return 8192;
-}
-
-/* libuv's default: glibc's on Linux when the soft RLIMIT_STACK is unlimited or too small, else that limit. */
-static size_t default_stack(void) {
-#ifdef __linux__
-  size_t fallback = (size_t)2 << 20;
-#else
-  size_t fallback = 0;
-#endif
-  struct rlimit lim;
-  if (getrlimit(RLIMIT_STACK, &lim) || lim.rlim_cur == RLIM_INFINITY) return fallback;
-  lim.rlim_cur -= lim.rlim_cur % (rlim_t)sysconf(_SC_PAGESIZE);
-  return lim.rlim_cur >= (rlim_t)min_stack() ? (size_t)lim.rlim_cur : fallback;
-}
-
+/* libuv rounds the size up to the page; its floor (PTHREAD_STACK_MIN) is far below any size the VM asks for. */
 int agc_sys_thread_start(agc_sys_thread *t, size_t stack, void (*fn)(void *arg), void *arg) {
-  if (stack == 0) {
-    stack = default_stack();
-  } else {
-    size_t page = (size_t)sysconf(_SC_PAGESIZE);
-    stack = (stack + page - 1) & ~(page - 1);
-    if (stack < min_stack()) stack = min_stack();
-  }
-  pthread_attr_t attr_storage, *attr = NULL;
-  if (stack > 0) {
-    attr = &attr_storage;
-    if (pthread_attr_init(attr)) abort();
-    if (pthread_attr_setstacksize(attr, stack)) abort();
-  }
+  if (stack == 0) return -EINVAL;
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  stack = (stack + page - 1) & ~(page - 1);
+  pthread_attr_t attr;
+  if (pthread_attr_init(&attr)) abort();
+  if (pthread_attr_setstacksize(&attr, stack)) abort();
   /* pthread_create wants void *(*)(void *); the union keeps -Wcast-function-type quiet, as in libuv. */
   union {
     void (*in)(void *);
     void *(*out)(void *);
   } f = {.in = fn};
-  int err = pthread_create(t, attr, f.out, arg);
-  if (attr) pthread_attr_destroy(attr);
+  int err = pthread_create(t, &attr, f.out, arg);
+  pthread_attr_destroy(&attr);
   return -err;
 }
 
@@ -226,24 +197,9 @@ unsigned agc_sys_parallelism(void) { return uv_available_parallelism(); }
 
 const char *agc_sys_strerror(int err) { return uv_strerror(err); }
 
+/* The one POSIX caller asks for a terminal (agc_launch_stderr_tty): a TTY is what uv_guess_handle says first. */
 agc_sys_handle_kind agc_sys_guess_handle(int fd) {
-  if (fd < 0) return AGC_SYS_HANDLE_UNKNOWN;
-  if (isatty(fd)) return AGC_SYS_HANDLE_TTY;
-  struct stat s;
-  if (fstat(fd, &s)) return AGC_SYS_HANDLE_UNKNOWN;
-  if (S_ISREG(s.st_mode) || S_ISCHR(s.st_mode)) return AGC_SYS_HANDLE_FILE;
-  if (S_ISFIFO(s.st_mode)) return AGC_SYS_HANDLE_PIPE;
-  if (!S_ISSOCK(s.st_mode)) return AGC_SYS_HANDLE_UNKNOWN;
-  struct sockaddr_storage ss;
-  socklen_t len = sizeof ss;
-  if (getsockname(fd, (struct sockaddr *)&ss, &len)) return AGC_SYS_HANDLE_UNKNOWN;
-  int type;
-  len = sizeof type;
-  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len)) return AGC_SYS_HANDLE_UNKNOWN;
-  bool inet = ss.ss_family == AF_INET || ss.ss_family == AF_INET6;
-  if (inet && (type == SOCK_DGRAM || type == SOCK_STREAM)) return AGC_SYS_HANDLE_SOCKET;
-  if (type == SOCK_STREAM && ss.ss_family == AF_UNIX) return AGC_SYS_HANDLE_PIPE;
-  return AGC_SYS_HANDLE_UNKNOWN;
+  return fd >= 0 && isatty(fd) ? AGC_SYS_HANDLE_TTY : AGC_SYS_HANDLE_UNKNOWN;
 }
 
 int64_t agc_sys_getpid(void) { return (int64_t)getpid(); }

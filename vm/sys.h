@@ -34,7 +34,7 @@ typedef pthread_t agc_sys_thread;
 #define AGC_SYS_ENOBUFS (-ENOBUFS)
 #endif
 
-/* What a descriptor is, as uv_guess_handle sorts it. */
+/* What a descriptor is, as uv_guess_handle sorts it on Windows; POSIX tells only a TTY from the rest. */
 typedef enum {
   AGC_SYS_HANDLE_UNKNOWN,
   AGC_SYS_HANDLE_FILE,
@@ -54,7 +54,7 @@ void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m);
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns);
 int agc_sys_rwlock_init(agc_sys_rwlock *l);
 
-/* STACK 0 is libuv's default size; another is rounded up to the page and to the system minimum. */
+/* STACK is rounded up to the page. POSIX needs a size (0 is -EINVAL); on Windows 0 is libuv's default. */
 int agc_sys_thread_start(agc_sys_thread *t, size_t stack, void (*fn)(void *arg), void *arg);
 int agc_sys_thread_join(agc_sys_thread *t);
 int agc_sys_thread_detach(agc_sys_thread *t);
