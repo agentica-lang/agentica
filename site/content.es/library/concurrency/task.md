@@ -127,9 +127,9 @@ Task.link(task: Task[R]) -> Void
 Enlaza al llamador y a `task` (un `Task[R]` o un `TaskRef`) en ambos sentidos, el enlace que crea `Task.spawn_link`: un fallo de cualquiera termina al otro con el mismo diagnóstico, como se describe allí.
 
 - Enlazar una tarea que ya está enlazada con el llamador no hace nada, y tampoco enlazar al propio llamador. Hay un solo enlace entre dos tareas.
-- Si `task` ya ha fallado, el fallo llega al llamador de inmediato: el llamador falla con ese diagnóstico justo después de la llamada, y ninguno de su propio código se ejecuta después. El fallo sigue contando una sola vez. Una tarea que devolvió un valor o fue cancelada no tiene enlace que tomar, y la llamada no hace nada. Un llamador que atrapa recibe un aviso en ambos casos ([Task.trap_exit](#tasktrap_exit)).
+- Si `task` ya ha fallado, el fallo llega al llamador de inmediato: el llamador falla con ese diagnóstico justo después de la llamada, y ningún código suyo se ejecuta después. El fallo sigue contando una sola vez. Una tarea que devolvió un valor o fue cancelada no tiene enlace que tomar, y la llamada no hace nada. Un llamador que atrapa recibe un aviso en ambos casos ([Task.trap_exit](#tasktrap_exit)).
 - Una tarea hija que se enlaza con su padre queda enlazada como una tarea hija de `Task.spawn_link`: un fallo del padre la hace fallar con el diagnóstico del padre en lugar de cancelarla.
-- El árbol de tareas va primero: una tarea más abajo bajo la tarea fallida, bajo una tarea hija que no está enlazada, se cancela con el subárbol de esa tarea hija, aunque esté enlazada con la tarea fallida.
+- El árbol de tareas va primero: una tarea más profunda del árbol, bajo una tarea hija que no está enlazada, se cancela con el subárbol de esa tarea hija, aunque esté enlazada con la tarea fallida.
 
 ```agentica
 def boom(go: Channel[Int]) -> Int
