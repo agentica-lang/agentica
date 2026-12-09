@@ -563,8 +563,15 @@ void agc_list_evac(agc_evac *e, agc_list **slot) {
 }
 
 static bool holds_young(const agc_evac *e, const agc_value *items) {
-  for (size_t k = 0; k < LIST_WIDTH; k++)
-    if (items[k].tag >= AGC_T_STRING && agc_evac_young(e, items[k].as.p)) return true;
+  for (size_t k = 0; k < LIST_WIDTH; k++) {
+    switch (items[k].tag) {
+      case AGC_T_STRING: case AGC_T_BYTES: case AGC_T_RANGE: case AGC_T_RESULT: case AGC_T_STRUCT: case AGC_T_ENUM:
+      case AGC_T_FN: case AGC_T_LIST: case AGC_T_MAP: case AGC_T_SET: case AGC_T_JSON:
+        if (agc_evac_young(e, items[k].as.p)) return true;
+        break;
+      default: break;
+    }
+  }
   return false;
 }
 
@@ -606,13 +613,22 @@ void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
   c->chunk = NULL;
 }
 
-/* The leaves from `own` on and the tail were made for the builder and are zero (void) until written. */
+/* The items the builder has written since the last evacuation: the earlier ones point at copies already. Slabs of
+   slab_leaves(kind) leaves start at `own` (builder_advance), so the slab of the last leaf taken holds `next`. */
 void agc_list_builder_evac(agc_evac *e, agc_list_builder *b) {
   if (!b->out || b->kind) return;
-  size_t leaves = trie_items(b->n) >> LIST_BITS;
-  for (size_t k = b->own; k < leaves; k++) {
-    agc_value *items = (agc_value *)(void *)leaf_of(b->out, k);
-    for (size_t i = 0; i < LIST_WIDTH; i++) agc_evac_value(e, &items[i]);
+  size_t items = trie_items(b->n);
+  size_t done = items + (size_t)(b->next - (char *)b->out->tail) / sizeof(agc_value);
+  if (b->after) {
+    size_t per = slab_leaves(0);
+    size_t slab = b->own + (b->leaf - 1 - b->own) / per * per;
+    done = slab * LIST_WIDTH + (size_t)(b->next - leaf_of(b->out, slab)) / sizeof(agc_value);
   }
-  for (size_t i = 0; i < b->n - trie_items(b->n); i++) agc_evac_value(e, &b->out->tail[i]);
+  size_t from = b->evacuated > b->own * LIST_WIDTH ? b->evacuated : b->own * LIST_WIDTH;
+  for (size_t k = from; k < done; k++) {
+    agc_value *slot = k < items ? (agc_value *)(void *)leaf_of(b->out, k >> LIST_BITS) + (k & LIST_MASK)
+                                : &b->out->tail[k - items];
+    agc_evac_value(e, slot);
+  }
+  b->evacuated = done;
 }

@@ -78,11 +78,12 @@ typedef struct {
 
 typedef struct agc_list agc_list;
 
-/* `own` is the first leaf that the builder writes: those before it are shared with the list it started from. */
+/* `own` is the first leaf that the builder writes: those before it are shared with the list it started from.
+   `evacuated` counts the items an evacuation has already seen (agc_list_builder_evac). */
 typedef struct {
   agc_list *out;
   char *next, *stop, *after;
-  size_t n, leaf, own;
+  size_t n, leaf, own, evacuated;
   uint32_t kind;
 } agc_list_builder;
 
@@ -731,7 +732,7 @@ void agc_gc_stress_step(void);
 /* Lets go of the task's chunks; what is in them stays as long as anything points into it. */
 void agc_young_drop(agc_young *young);
 
-/* An evacuation (vm/nursery.c), at the end of a turn of the task that owns YOUNG once agc_young_due: the caller hands
+/* An evacuation (vm/nursery.c), at the start of a turn of the task that owns YOUNG once agc_young_due: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
    copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks are never rewound, so a
    value that something else still points into stays where it is, unchanged; values are immutable, so either copy

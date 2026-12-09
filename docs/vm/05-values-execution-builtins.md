@@ -160,7 +160,8 @@ does not make obvious:
   roots at the copies: the registers of its frames and, for a native frame
   (`agc_native_evac`), its list, block, accumulator, item and cursor, the
   items its list builder has written and a filter's kept items, which are
-  forwarded in place. Each layout copies its children
+  forwarded in place, each once (a count marks how far an evacuation has
+  seen them). Each layout copies its children
   (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
   leaf in a collector slab (a big build) that holds young values is copied
   too, as the slab may be shared and is never written. Then

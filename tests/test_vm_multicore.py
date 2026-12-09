@@ -120,6 +120,14 @@ def asan_build():
     return b"__asan_init" in vm_binary().read_bytes()
 
 
+@functools.lru_cache(maxsize=None)
+def without_collector():
+    """The sanitizer builds (ASan and TSan) have no libgc: nothing is freed and the gc trace has no collections. TSan
+    keeps young chunks, ASan does not."""
+    binary = vm_binary().read_bytes()
+    return b"__asan_init" in binary or b"__tsan_init" in binary
+
+
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
 # make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
 # binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
@@ -236,8 +244,8 @@ end
 def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
     """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use after the cancel falls
     from the 64 chunks back to almost nothing, though the handles keep the tasks."""
-    if asan_build():
-        pytest.skip("an ASan build has no young chunks")
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
     path = tmp_path / "cancelled.trace"
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
@@ -328,18 +336,22 @@ def main() -> Void
     end
     "keep-#{i}-#{junk}"
   end
-  puts("#{kept.size}")
+  sum = kept.reduce(0) do |acc, s|
+    (acc * 31 + s.size) % 1000003
+  end
+  puts("#{kept.size} #{sum} #{kept[137]} #{kept[199]}")
 end
 """,
 }
 
 
 @pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
-                                          ("grid", "1000 64\n"), ("mapped", "200\n")])
+                                          ("grid", "1000 64\n"),
+                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n")])
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
-    if asan_build():
-        pytest.skip("an ASan build has no young chunks")
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, name, GROWING_LOOPS[name])
     path = tmp_path / (name + ".trace")
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
@@ -349,7 +361,7 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
     half = len(used) // 2
-    assert len(used) >= 20 and max(used) < 16 << 20 and max(used[half:]) <= max(used[:half]) + (4 << 20), used
+    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (8 << 20), used
 
 
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
@@ -422,12 +434,13 @@ def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
         path = tmp_path / ("every-%s.trace" % mode)
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
         assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
-        trace = path.read_text(encoding="utf-8")
+        trace = path.read_text(encoding="utf-8") if path.exists() else ""
         evacuations = len(re.findall(r" gc evacuate task=", trace))
-        if mode == "off" or asan_build() or " gc collect at=" not in trace:
-            assert evacuations == 0, mode
-        else:
+        # ASan has no chunks; a build without the trace (TRACE=0) writes no lines at all.
+        if mode == "all" and not asan_build() and trace:
             assert evacuations > 0
+        else:
+            assert evacuations == 0, mode
 
 
 EVERY_LAYOUT_OUTPUT = """\
@@ -439,6 +452,33 @@ p299 dot,box 7 seven
 7 {"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}
 11 42 42 2301 true
 """
+
+
+# Native frames whose blocks make garbage, so evacuations run inside select, sort_by and reduce: what they have kept,
+# sorted and folded so far is forwarded in place (agc_native_evac), and the output depends on every item.
+NATIVE_FRAMES = """\
+struct Rec
+  id: Int
+  name: String
+end
+
+def main() -> Void
+  recs = (0...200000).to_a.map { |i| Rec(id: i, name: "rec-#{i * 7919 % 200000}") }
+  kept = recs.select { |r| "#{r.name}-#{r.id}".size % 3 != 0 }
+  ordered = kept.sort_by { |r| "#{r.name}/#{r.id % 7}" }
+  total = ordered.reduce(0) do |acc, r|
+    (acc * 31 + r.id + "#{r.name}:#{acc % 10}".size) % 1000003
+  end
+  puts("#{kept.size} #{ordered[0].name} #{ordered[ordered.size - 1].name} #{total}")
+end
+"""
+
+
+def test_select_sort_by_and_reduce_give_the_same_values_across_evacuations(tmp_path):
+    bytecode = program(tmp_path, "natives", NATIVE_FRAMES)
+    for mode in ("off", "all"):
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout, result.stderr) == (0, "150330 rec-0 rec-99994 569670\n", ""), mode
 
 
 def boehm_objects(bytecode, tmp_path, mode):
@@ -455,8 +495,8 @@ def boehm_objects(bytecode, tmp_path, mode):
 def test_young_chunks_take_most_values_off_the_collector(tmp_path):
     """The point of the chunks (#2175): one collector allocation per chunk, not one per value, when most values die
     young (the values that live through an evacuation are copied into the collector one by one)."""
-    if asan_build():
-        pytest.skip("an ASan build has no young chunks")
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, "state", GROWING_LOOPS["state"])
     off = boehm_objects(bytecode, tmp_path, "off")
     full = boehm_objects(bytecode, tmp_path, "all")

@@ -104,6 +104,8 @@ struct agc_native {
   /* Made by start_native or start_stepper, which nothing but its frame reaches, so finish_native frees it. The barrier
      of a callback of native code is part of its level's stack and is not. */
   bool owned;
+  /* The kept items an evacuation has seen (agc_native_evac). */
+  size_t kept_evacuated;
 };
 
 /* The native frame under a callback's frame (agc_task_run_nested). The callback returns into it, and its step keeps
@@ -2576,7 +2578,8 @@ void agc_steps_reset(agc_vm *vm, int64_t steps) {
   atomic_store(&vm->rt->steps_left, steps > vm->batch ? steps - vm->batch : 0);
 }
 
-/* The kept items of a filter, written in place like the builder's; a stepper keeps what it holds. */
+/* The kept items of a filter since the last evacuation, written in place like the builder's; a stepper keeps what it
+   holds. */
 void agc_native_evac(agc_evac *e, agc_native *st) {
   agc_evac_value(e, &st->list);
   agc_evac_value(e, &st->fn);
@@ -2584,6 +2587,8 @@ void agc_native_evac(agc_evac *e, agc_native *st) {
   agc_evac_value(e, &st->item);
   agc_list_cursor_evac(e, &st->items);
   agc_list_builder_evac(e, &st->out);
-  if (st->kind == AGC_NATIVE_FILTER && st->kept)
-    for (size_t k = 0; k < st->count; k++) agc_evac_value(e, &st->kept[k]);
+  if (st->kind == AGC_NATIVE_FILTER && st->kept) {
+    for (size_t k = st->kept_evacuated; k < st->count; k++) agc_evac_value(e, &st->kept[k]);
+    st->kept_evacuated = st->count;
+  }
 }
