@@ -135,15 +135,20 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
   return part;
 }
 
+static agc_young_window *window_of(agc_young *y) {
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
+  return y->window;
+}
+
 static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) {
   if (!y->chunks) {
     y->early += size;
     return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
   s->size = s->size ? (s->size < YOUNG_LAST ? s->size * 2 : YOUNG_LAST) : YOUNG_FIRST;
-  if (!y->window) y->window = agc_alloc(sizeof *y->window);
-  char **start = atomic ? &y->window->atomic_start : &y->window->scanned_start;
-  y->window->full += (size_t)(s->next - *start);
+  agc_young_window *w = window_of(y);
+  char **start = atomic ? &w->atomic_start : &w->scanned_start;
+  w->full += (size_t)(s->next - *start);
   size_t room;
   char *chunk = take(y, s->size - CHUNK_SLACK, atomic, &room);
   *start = chunk;
@@ -177,8 +182,8 @@ void *agc_young_alloc(agc_young *y, size_t size, bool atomic) {
 void *agc_young_alloc_values(agc_young *y, size_t size) {
   size_t room;
   if (size < AGC_YOUNG_SMALL) return bump(y, size, false);
-  if (!y->regions) return agc_alloc(size);
-  y->window->full += size;
+  if (!y->chunks) return agc_alloc(size);
+  window_of(y)->full += size;
   return take(y, size, false, &room);
 }
 
@@ -209,7 +214,9 @@ bool agc_evac_young(const agc_evac *e, const void *p) {
    copied once however often it leaves (a spawn for each of N tasks, a send for each). It starts small: most escapes
    copy a few objects, and one that finds nothing young allocates nothing. The queue is an array of the collector that
    only E (on the C stack) reaches. */
-void agc_evac_begin(agc_evac *e, agc_young *young) { *e = (agc_evac){.young = young}; }
+void agc_evac_begin(agc_evac *e, agc_young *young) {
+  *e = (agc_evac){.young = young, .copied = young->window ? young->window->used : 0};
+}
 
 static size_t slot_of(const agc_young_window *w, const void *p) {
   size_t k = (size_t)(((uintptr_t)p >> 4) * UINT64_C(0x9e3779b97f4a7c15)) & (w->cap - 1);
@@ -307,7 +314,7 @@ void agc_evac_end(agc_evac *e) {
   copy_children(e);
   agc_young *y = e->young;
   agc_young_window *w = y->window;
-  e->copied = w->used;
+  e->copied = w->used - e->copied;
   agc_young_release(y);
   if (y->hold) {
     w->held = y->region;

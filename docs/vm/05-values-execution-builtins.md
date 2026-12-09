@@ -170,8 +170,12 @@ does not make obvious:
   to its copy) belongs to the task and lasts for the window, so the escapes
   below and the evacuation share it: a value leaves the window once, however
   many tasks get it. The parts of a window are kept sorted by address, so
-  the test "is this object young" is a binary search. A `gc` trace line
-  `evacuate task= copied=` reports each one. The GC stress build evacuates
+  the test "is this object young" is a binary search. What only a task
+  with chunks needs (the table, the held parts, the count of bytes) is in an
+  `agc_young_window` made with the first chunk, so a task without chunks
+  stays small. A `gc` trace line
+  `evacuate task= copied=` reports each one, with the copies that it made
+  itself (not the escapes before it). The GC stress build evacuates
   at the start of every turn after one that bumped.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
   running task's chunks copied into libgc. A store of a value where another
@@ -182,7 +186,9 @@ does not make obvious:
   captures and arguments of a spawned task (`make_child`); a task's result
   (`run_task`); a monitor's and a trap's wrap; the logger registry; a `Lazy`
   node; a test case and a test note; the keys of a compacted map key list;
-  the context of a job (`start_job`); the function of a `Native.callback`
+  the context of a job (`start_job`); the text of a print that parks for
+  room in the output (`put` in `vm/output.c`); the function of a
+  `Native.callback`
   that the run keeps for its signature; the label of a profile section; the
   texts of a crash, when its task ends (`finish_task`). A list that a
   builder made outside the window (before the task took chunks, or built
@@ -200,7 +206,8 @@ does not make obvious:
   terminal, the block forms of `Mutex`, `Profile.measure`, `gsub` and the
   FFI) is not traced: with `all`, libgc keeps the chunks it points into; in
   the check mode the task does not evacuate while a stepper is on its
-  stack, so its window grows until the stepper ends. Tracers for steppers
+  stack, so its window grows until the stepper ends, and each turn start
+  of such a task walks its frames to find the stepper. Tracers for steppers
   come with F3.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
@@ -216,9 +223,12 @@ does not make obvious:
   process dies of the signal. Nothing is exempt: a task that prints or
   crashes is checked like any other. `make vm-gc-stress` runs the goldens
   in this mode.
-- Known for F3: a register of a live frame that the frame has not written
-  yet may hold a pointer into a window that was let go. Nothing reads it
-  today; chunk reuse must clear or skip such registers first. ASan builds
+- Known limits. A task that parks keeps its window until its next turn, so
+  many idle tasks hold about 1 MiB each; F3 evacuates at a park. The
+  mappings of the check mode are outside libgc, so `--max-heap` does not
+  count them. A register of a live frame that the frame has not written
+  yet may hold a pointer into a window that was let go: nothing reads it
+  today, and chunk reuse must clear or skip such registers first. ASan builds
   never use chunks.
 
 ### 5.4 Shared small values

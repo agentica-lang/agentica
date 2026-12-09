@@ -517,6 +517,35 @@ end
 }
 
 
+# A print of 3 KB every round into a pipe that is read slowly, so the task parks in the middle of a print with the
+# text it was given, and evacuations run before the rest goes out.
+SLOW_READER = """\
+def main() -> Void
+  pad = "p" * 3000
+  t = 0
+  for i in 0...300
+    for j in 0...400
+      t += "#{pad}#{j}".size
+    end
+    puts("line #{i} #{pad}")
+  end
+  puts(t)
+end
+"""
+
+
+def test_a_print_that_waits_for_a_slow_reader_keeps_its_text(tmp_path):
+    bytecode = program(tmp_path, "slow", SLOW_READER)
+    for mode in young_modes():
+        child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)],
+                                 stdout=subprocess.PIPE, env=vm_environment({"AGENTICA_GC_YOUNG": mode}))
+        time.sleep(0.5)
+        with child.stdout:
+            lines = b"".join(iter(lambda: time.sleep(0.01) or child.stdout.read1(16384), b"")).decode().splitlines()
+        assert (child.wait(), len(lines), lines[299], lines[300]) == (
+            0, 301, "line 299 " + "p" * 3000, "360327000"), mode
+
+
 @pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64")])
 def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, last):
     """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the

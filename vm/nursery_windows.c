@@ -6,6 +6,8 @@
 #ifdef _WIN32
 #include "core.h"
 
+bool agc_young_check_exists(void) { return false; }
+
 bool agc_young_check_setup(void) { return false; }
 
 char *agc_young_map(size_t size, bool scanned) {

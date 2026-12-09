@@ -81,6 +81,8 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
   (void)sigaction(sig, &check.before[sig == SIGBUS], NULL);
 }
 
+bool agc_young_check_exists(void) { return true; }
+
 bool agc_young_check_setup(void) {
   static bool done;
   if (done) return true;

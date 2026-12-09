@@ -590,6 +590,8 @@ static bool put(agc_vm *vm, agc_output *out, const agc_string *text, bool newlin
       stream_drop(vm, s->lock);
       return true;
     }
+    /* The wait outlives the turn, and no evacuation follows it. */
+    w.text = agc_escape(agc_string_value((agc_string *)text)).as.p;
     vm->task->output = w;
   }
   return take_turn(vm, out, new_writer);
