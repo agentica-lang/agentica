@@ -1028,10 +1028,6 @@ struct uv_loop_s *agc_io_uv(agc_vm *vm);
 agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                          int64_t timeout_ms);
 void agc_io_ready(agc_io_job *j);
-/* FN(data) runs at the detached end of job J (its task was cancelled), on a scheduler under rt->sync, before the job's
-   context handle is handed on: it gives back to the handle what the job took and its task never got (a file read's
-   line, #2205). Set by the owner right after the start, in the same turn. */
-void agc_io_give_back(agc_io_job *j, void (*fn)(void *data));
 /* Runs FN(DATA) on the I/O thread: at once where the caller is that thread (always while one thread plays both roles),
    else as a request in its inbox, after every request the caller posted before. A libuv step of a service that has no
    request of its own (the start of a stream write) goes through it. */
@@ -1088,6 +1084,12 @@ agc_io_job *agc_io_start_then(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void 
    limit, even after its task gave it up (a timeout or a cancel), as for a detached flush. */
 agc_io_job *agc_io_start_flags(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                                int64_t timeout_ms, agc_more_fn more, unsigned flags);
+/* agc_io_start_flags with GIVE_BACK, which runs at the job's detached end (its task was cancelled) if its work ran,
+   before the job's context handle is handed on: it gives back to the handle what the job took and its task never got
+   (a file read's line, #2205). It runs on a scheduler under rt->sync, or where the ready list is drained while one
+   thread plays both roles. */
+agc_io_job *agc_io_start_give_back(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
+                                   int64_t timeout_ms, agc_more_fn more, unsigned flags, void (*give_back)(void *data));
 #endif
 #if defined(__linux__) || defined(__APPLE__)
 int agc_fd_reopen(int fd, int access);

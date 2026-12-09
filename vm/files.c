@@ -1491,6 +1491,12 @@ static bool fill(op *o, bool *eof) {
 /* LEN bytes go back in front of the handle's unread input. */
 static void unread(file_state *st, const uint8_t *data, size_t len) {
   if (!len) return;
+  st->scan = 0;
+  if (len <= st->start) {
+    st->start -= len;
+    memcpy(st->buf + st->start, data, len);
+    return;
+  }
   size_t have = pending(st);
   size_t need = agc_size_add(have, len);
   if (need > st->cap) {
@@ -1503,7 +1509,6 @@ static void unread(file_state *st, const uint8_t *data, size_t len) {
   memcpy(st->buf, data, len);
   st->start = 0;
   st->end = need;
-  st->scan = 0;
 }
 
 static bool take_line(op *o, size_t len, size_t consume) {
@@ -2030,7 +2035,7 @@ static bool fs_denied(agc_vm *vm, uint32_t span) {
   return vm->rt->deny_fs;
 }
 
-/* A read whose task was cancelled after its work took the input (agc_io_give_back, #2205): the line or the bytes go
+/* A read whose task was cancelled after its work took the input (agc_io_start_give_back, #2205): the line or the bytes go
    back in front of the handle's input for the next reader. The job still holds the handle. A line's bytes are still in
    the buffer just before `start`, since nothing moved it after take_line. */
 static void give_back(void *data) {
@@ -2054,8 +2059,7 @@ static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
   if (!o->st || !o->st->poller) {
     unsigned flags =
       o->kind == OP_WRITE || o->kind == OP_SYNC || o->kind == OP_CLOSE || o->kind == OP_COPY ? AGC_JOB_FLUSH : 0;
-    agc_io_job *j = agc_io_start_flags(vm, &file_io, o, context, timeout, more, flags);
-    if (reads) agc_io_give_back(j, give_back);
+    agc_io_start_give_back(vm, &file_io, o, context, timeout, more, flags, reads ? give_back : NULL);
     return agc_void();
   }
   if (step(o)) return done(vm, o, context);
@@ -2066,8 +2070,7 @@ static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
     drop(o);
     agc_task_refuse_wait(vm);
   }
-  agc_io_job *j = agc_io_start_then(vm, &poll_io, o, context, timeout, begin_wait);
-  if (reads) agc_io_give_back(j, give_back);
+  agc_io_start_give_back(vm, &poll_io, o, context, timeout, begin_wait, 0, reads ? give_back : NULL);
   return agc_void();
 }
 

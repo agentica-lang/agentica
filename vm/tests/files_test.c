@@ -285,28 +285,36 @@ static void test_a_cancelled_task_takes_no_line(const char *directory) {
   assert(agc_fs_unlink(path) == 0);
 }
 
-/* A read of NAME whose job the pool serves, after which its task is cancelled: the job is detached and ends with its
-   result dropped, once it has handed the handle on. */
-static void serve_then_cancel(const char *name, agc_value *args, int writer, const char *sent) {
+/* A read of NAME that parks, whose task is cancelled: BUSY detaches it while its work or wait is under way, else once
+   the pool or the FIFO has served it. WRITER (or -1) is a FIFO's writer, which sends SENT after the park. The job
+   ends with its result dropped, through the drain, once it has handed the handle on. */
+static void cancel_read(const char *name, agc_value *args, bool busy, int writer, const char *sent) {
   task->state = AGC_TASK_RUNNING;
   task->parking = false;
   vm.task = task;
   (void)find(name)->fn(&vm, args, 0);
   assert(task->parking);
+  task->parking = false;
+  if (busy) agc_io_detach(&vm, task);
 #ifndef _WIN32
   if (writer >= 0) assert(write(writer, sent, strlen(sent)) == (ssize_t)strlen(sent));
 #else
   (void)writer;
   (void)sent;
 #endif
-  task->parking = false;
-  task->state = AGC_TASK_PARKED;
-  while (task->state == AGC_TASK_PARKED) assert(agc_io_poll(&vm, true));
-  while (agc_runq_pop(vm.rt->runq)) {}
-  task->state = AGC_TASK_RUNNING;
-  agc_io_detach(&vm, task);
+  if (!busy) {
+    task->state = AGC_TASK_PARKED;
+    while (task->state == AGC_TASK_PARKED) assert(agc_io_poll(&vm, true));
+    while (agc_runq_pop(vm.rt->runq)) {}
+    task->state = AGC_TASK_RUNNING;
+    agc_io_detach(&vm, task);
+  }
   const agc_resource *held = agc_as_handle(&vm, args[0]);
   while (held->holder) (void)agc_io_poll(&vm, false);
+}
+
+static void serve_then_cancel(const char *name, agc_value *args, int writer, const char *sent) {
+  cancel_read(name, args, false, writer, sent);
 }
 
 static void check_bytes(agc_value handle, int64_t count, const char *want) {
@@ -329,7 +337,7 @@ static void test_a_served_read_of_a_cancelled_task_gives_it_back(const char *dir
   agc_value bytes_args[] = {line_args[0], agc_int(3), agc_int(5000)};
   serve_then_cancel("File.read_bytes.bytes", bytes_args, -1, NULL);
   check_line(line_args[0], "two");
-  serve_then_cancel("File.read_line", line_args, -1, NULL);
+  cancel_read("File.read_line", line_args, true, -1, NULL);
   check_line(line_args[0], "end");
   ok(call("File.close", line_args));
   bytes_args[0] = ok(call("File.open", open_args));
@@ -352,6 +360,8 @@ static void test_a_served_read_of_a_cancelled_task_gives_it_back(const char *dir
   bytes_args[0] = line_args[0];
   serve_then_cancel("File.read_bytes.bytes", bytes_args, writer, "abc");
   check_bytes(line_args[0], 3, "abc");
+  cancel_read("File.read_line", line_args, true, writer, "late\n");
+  check_line(line_args[0], "late");
   ok(call("File.close", line_args));
   assert(close(writer) == 0);
   assert(agc_fs_unlink(fifo) == 0);
