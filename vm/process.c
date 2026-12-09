@@ -397,23 +397,21 @@ static void finished(proc *p, int64_t status) {
   if (p->linked) unlink_child(p);
 }
 
-/* UV_ESRCH means the child has already ended and only its exit callback is
-   still to come, which is the state we wanted: it is not a failed stop. The
-   mask is deliberate on every system, with no #ifdef. On Windows,
-   TerminateProcess on an ended process fails and libuv maps that to
-   UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
-   someone else reaped the child (a host with SIGCHLD set to SIG_IGN, or its
-   own reaper); no exit status is ever seen then. A narrow race stays: libuv (win/process.c, uv__kill) reports
-   UV_EACCES instead when the process has exited with the code 259 or its
-   handle is not yet signaled, and that is still a failed stop. If ESRCH ever
-   comes while `running` is still true, the exit is awaited, for up to REAP_MS
-   at the end of a run. */
+/* UV_ESRCH means the child has already ended and only its exit callback is still to come, which is the state we wanted:
+   it is not a failed stop. The mask is deliberate on every system, with no #ifdef. On Windows, TerminateProcess on an
+   ended process fails and libuv maps that to UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
+   someone else reaped the child (a host with SIGCHLD set to SIG_IGN, or its own reaper); no exit status is ever seen
+   then. On Windows a child in the middle of its exit, whose code still reads 259 and whose handle is not yet signaled,
+   makes libuv (win/process.c, uv__kill) give UV_EPERM instead: the termination has begun
+   (agc_proc_denied_stop_is_exit), so that is ESRCH too, and libuv's exit callback reaps the child (#2149). If ESRCH
+   ever comes while `running` is still true, the exit is awaited, for up to REAP_MS at the end of a run. */
 static int signal_child(proc *p, int sig) {
   /* The group's id is the child's pid: libuv's spawn returns after the child's setsid, so the group exists while the
      child runs. A group that is gone (ESRCH) leaves the child alone to signal, and only while it is unreaped: a reaped
      pid may already be another process's. A group the end-of-run wait found gone (group_gone) is not signalled. */
   int rc = p->group && !p->group_gone && p->process.pid > 0 ? uv_kill(-p->process.pid, sig) : UV_ESRCH;
   if (rc == UV_ESRCH && p->running) rc = uv_process_kill(&p->process, sig);
+  if (rc == UV_EPERM && agc_proc_denied_stop_is_exit()) rc = UV_ESRCH;
   if (rc == UV_ESRCH) rc = 0;
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "%s pid=%d group=%d rc=%d", sig == SIGKILL ? "kill" : "term",
             (int)p->process.pid, p->group ? 1 : 0, rc);

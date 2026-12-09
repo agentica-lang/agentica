@@ -92,6 +92,15 @@ static void set_path(const char *head, const char *tail) {
   assert(uv_os_setenv("PATH", joined) == 0);
 }
 
+/* A stop that Windows refuses (UV_EPERM) means a child that is already exiting; on POSIX it is a real refusal. */
+static void stop_rules(void) {
+#ifdef _WIN32
+  assert(agc_proc_denied_stop_is_exit());
+#else
+  assert(!agc_proc_denied_stop_is_exit());
+#endif
+}
+
 /* The name rules and the path test of process_os.h, on the strings alone: `win` is the answer on Windows, and every
    name is accepted on POSIX. */
 static void name_rules(void) {
@@ -878,6 +887,7 @@ int main(int argc, char **argv) {
   call("Process.close", args);
   options_shape_tests(self);
   name_rules();
+  stop_rules();
   search_tests(self);
   rest[0] = text("--channel");
   args[0] = text(self);
