@@ -400,9 +400,12 @@ static agc_value request_done(agc_vm *vm, void *data, agc_value context) {
 
 /* At a detach (the task was cancelled) a read leaves the reader slot at once, so it takes nothing that comes later,
    and a posted one that `finish` served gives its line back in front of the input (#2170): the task never took it,
-   and the job still holds the reader lock, so no other read has taken input since. A retry read of the parent
-   channel keeps its line for the retried call (keep_retry). At the deadline a read or a send is stopped
-   (stop_request). */
+   and the job still holds the reader lock, as every locked read does, so no other read has taken input since. A
+   retry read of the parent channel (agc_parent_line) takes no reader lock and keeps its line for the retried call
+   (keep_retry). The one cut not given back is a final line that the child's exit cut off (AGC_CUT_PARTIAL, whose
+   bytes are dropped): the next read then gives the end of input instead of `line cut off`. At the deadline of a
+   detached job, its timer's `pause` (stop_request) has stopped the request: a read or a shut is dropped here, and a
+   send ends with its write. */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
@@ -412,7 +415,7 @@ static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadl
   if (!q->finished)
     unlink_request(q);
   else if (!q->d->closed)
-    agc_inbuf_give_back(&q->d->in, &q->cut, true);
+    agc_inbuf_give_back(&q->d->in, &q->cut);
   return true;
 }
 
