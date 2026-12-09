@@ -35,7 +35,7 @@ void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m) { uv_cond_wait(cond(c)
    the time asked for, and uv_cond_timedwait rounds the nanoseconds down to milliseconds. The wait goes on for the rest,
    by the clock, so false always means that NS passed (#2187). */
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns) {
-  uint64_t deadline = agc_sys_hrtime_ns() + ns;
+  uint64_t start = agc_sys_hrtime_ns(), deadline = ns > UINT64_MAX - start ? UINT64_MAX : start + ns;
   for (uint64_t now = agc_sys_hrtime_ns(); now < deadline; now = agc_sys_hrtime_ns())
     if (uv_cond_timedwait(cond(c), mutex(m), agc_sys_wait_ms(deadline - now) * 1000000u) == 0) return true;
   return false;
