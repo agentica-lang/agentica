@@ -695,20 +695,29 @@ agc_alloc_counts agc_alloc_count_end(void);
    has bumped in since its last evacuation: what an evacuation copies out. */
 #define AGC_YOUNG_SMALL ((size_t)4096)
 typedef struct {
-  char *next, *end;
+  char *start, *next, *end;
   size_t size;
 } agc_young_space;
 typedef struct {
   char *start, *end;
 } agc_young_region;
 typedef struct {
+  const void *from;
+  void *to;
+} agc_evac_pair;
+typedef struct {
   agc_young_space scanned, atomic;
   uint64_t early;
-  agc_young_region *region;
-  uint32_t regions, region_cap;
-  /* `chunks`: the task has made `early` bytes, so since the start of a turn it takes chunks. `keep`: set by
-     agc_young_keep, for the window that runs. */
-  bool chunks, keep;
+  /* The bytes bumped in the parts of the window that take no more. */
+  size_t full;
+  /* `held`: the parts of the window before, which a job still reads (agc_young_hold). */
+  agc_young_region *region, *held;
+  uint32_t regions, region_cap, held_n;
+  /* The copy of each object that left the window, by an escape or the evacuation. */
+  agc_evac_pair *table;
+  size_t cap, used;
+  /* `chunks`: the task has made `early` bytes, so since the start of a turn it takes chunks. */
+  bool chunks, hold;
   /* The task's id, for the report of the check mode. */
   uint64_t owner;
 } agc_young;
@@ -745,29 +754,33 @@ void agc_young_leave(agc_young *outer);
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
 void agc_gc_stress_step(void);
 #endif
-/* Lets go of the task's chunks; what is in them stays as long as anything points into it (in the check mode, only
-   after agc_young_keep). */
+/* Lets go of the task's chunks; what is in them stays as long as anything points into it (in the check mode it is
+   gone). */
 void agc_young_drop(agc_young *young);
-/* Something that no evacuation follows may point into the chunks of YOUNG's window (NULL: of the task that the
-   thread runs): a stepper's state, or the data of a job that goes on without its task. They are then never reused
-   or unmapped. */
-void agc_young_keep(agc_young *young);
+/* For the evacuation that starts: the job that the task waits for may read the window through its data, so the parts
+   stay as they are until agc_young_release (the task took the job's result) or the next evacuation. */
+void agc_young_hold(agc_young *young);
+void agc_young_release(agc_young *young);
+/* Whether a pointer into a window that was let go faults (the check mode). A stepper's state is not followed, so
+   there an evacuation waits until no stepper is on the task's stack. */
+bool agc_young_strict(void);
 /* The escape barrier: V, with what it reaches in the chunks of the task that the thread runs copied into the
    collector. Every store of a value where another task can read it, or in an object that an evacuation does not
    follow (a channel, an ATS, a task's result, a stepper's state, a runtime cache), stores the result, so an
    evacuation only has to follow the task's own frames. The task may keep using V. */
 agc_value agc_young_escape(agc_value v);
+/* The same for a task that does not run: its end copies out what a crash left for others to read. */
+agc_value agc_young_escape_from(agc_young *young, agc_value v);
 /* Whether the task that the thread runs has chunks and the object at P is in none of them, so that no evacuation
    will follow it: what such an object holds must be escaped. */
 bool agc_young_outside(const void *p);
 static inline agc_value agc_escape(agc_value v) { return __builtin_expect(agc_young_on, 0) ? agc_young_escape(v) : v; }
 /* The check mode's chunks (vm/nursery_posix.c): mappings outside the collector, which scans the SCANNED ones.
-   agc_young_let_go takes the pages of START..END away (TOP is NULL), so a later access faults and the handler names
-   OWNER, or keeps the chunk for good, scanned up to TOP. agc_young_check_setup is false where there is no check
-   mode (Windows). */
+   agc_young_let_go takes the pages of START..END away, so a later access faults and the handler names OWNER.
+   agc_young_check_setup is false where there is no check mode (Windows). */
 bool agc_young_check_setup(void);
 char *agc_young_map(size_t size, bool scanned);
-void agc_young_let_go(char *start, char *end, char *top, uint64_t owner);
+void agc_young_let_go(char *start, char *end, uint64_t owner);
 
 /* An evacuation (vm/nursery.c), at the start of a turn of the task that owns YOUNG once agc_young_due: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
@@ -780,18 +793,13 @@ typedef enum {
   AGC_EVAC_JSON
 } agc_evac_kind;
 typedef struct {
-  const void *from;
-  void *to;
-} agc_evac_pair;
-typedef struct {
   void *object;
   uint32_t kind, aux;
 } agc_evac_item;
 typedef struct {
   agc_young *young;
-  agc_evac_pair *table;
   agc_evac_item *todo;
-  size_t cap, used, todo_cap, todo_n;
+  size_t todo_cap, todo_n, copied;
 } agc_evac;
 bool agc_young_due(const agc_young *young);
 void agc_evac_begin(agc_evac *e, agc_young *young);
@@ -806,12 +814,14 @@ void agc_list_evac(agc_evac *e, agc_list **slot);
    pointed at the copies. agc_young_escape_list is that, for the task that the thread runs. */
 void agc_list_evac_inside(agc_evac *e, agc_list *l);
 void agc_young_escape_list(agc_list *l);
-/* The list a cursor walks, and the items that a builder has written in place (its list is not moved). */
+/* The list a cursor walks, and a builder's: a list in the window is built again outside it, and the items written
+   since the last evacuation are copied in place. */
 void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c);
 void agc_list_builder_evac(agc_evac *e, agc_list_builder *b);
 /* The values a native frame of the interpreter holds (vm/interp.c). */
 struct agc_native;
 void agc_native_evac(agc_evac *e, struct agc_native *native);
+bool agc_native_steps(const struct agc_native *native);
 void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_map_evac(agc_evac *e, agc_map **slot);
 void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);

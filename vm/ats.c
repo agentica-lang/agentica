@@ -208,7 +208,7 @@ static agc_value builtin_new(agc_vm *vm, agc_value *args, uint32_t span) {
    it was. */
 static agc_value update(agc_vm *vm, agc_value *args, uint32_t span, change c) {
   table *t = table_arg(vm, args[0], span);
-  agc_value key = agc_escape(args[1]), result = agc_void(), bad = agc_int(0);
+  agc_value key = c == CHANGE_DELETE ? args[1] : agc_escape(args[1]), result = agc_void(), bad = agc_int(0);
   agc_value put = c == CHANGE_PUT || c == CHANGE_PUT_NEW ? agc_escape(args[2]) : agc_void();
   uint64_t hash = agc_key_hash(vm, key);
   int64_t by = c == CHANGE_ADD ? agc_as_int(vm, args[2]) : 0, sum = 0;

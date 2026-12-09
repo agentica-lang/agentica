@@ -23,7 +23,7 @@
    a mapping of its own, and Linux allows about 65,000 (vm.max_map_count). The oldest then goes back to the system. */
 #define GONE 8192
 
-/* A chunk with pointers that the collector scans from START to END: a task's current one, or one that was kept. */
+/* A chunk with pointers that the collector scans from START to END: those of the windows that tasks have. */
 typedef struct chunk {
   struct chunk *next, *prev;
   char *start, *end;
@@ -35,7 +35,7 @@ typedef struct {
 } gone;
 
 typedef struct {
-  char *start, *end, *top;
+  char *start, *end;
   uint64_t owner;
   size_t size;
   bool scanned;
@@ -55,7 +55,9 @@ static void push_chunks(void (*push)(char *start, char *end)) {
 }
 
 /* Reports a read or a write in a range that was let go, then gives the signal back to what handled it before, so
-   the instruction faults again and ends the process as any other bad access does. */
+   the instruction faults again and ends the process as any other bad access does. A slot of `was` that another
+   thread rewrites meanwhile may be read half new: the report then names the wrong task or is left out, and the
+   fault still ends the process. */
 static void on_fault(int sig, siginfo_t *info, void *context) {
   (void)context;
   const char *at = info->si_addr;
@@ -63,11 +65,12 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
     const char *start = atomic_load(&check.was[k].start);
     if (!start || at < start || at >= atomic_load(&check.was[k].end)) continue;
     uint64_t owner = atomic_load(&check.was[k].owner), now = agc_young_current ? agc_young_current->owner : 0;
-    char line[200];
+    char line[200], from[40] = "outside a turn";
+    if (agc_young_current) (void)snprintf(from, sizeof from, "task %llu", (unsigned long long)now);
     int n = snprintf(line, sizeof line,
-                     "agentica: young check: access at %p, in a chunk that task %llu let go, from %s %llu (%s)\n",
-                     (const void *)at, (unsigned long long)owner, agc_young_current ? "task" : "outside a turn",
-                     (unsigned long long)now, agc_young_current && now == owner ? "a missed root" : "a missed escape");
+                     "agentica: young check: access at %p, in a chunk that task %llu let go, from %s (%s)\n",
+                     (const void *)at, (unsigned long long)owner, from,
+                     agc_young_current && now == owner ? "a missed root" : "a missed escape");
     if (n > 0 && write(2, line, (size_t)n) < 0) n = 0;
 #if defined(__GLIBC__) || defined(__APPLE__)
     void *frames[32];
@@ -89,14 +92,26 @@ bool agc_young_check_setup(void) {
   (void)sigemptyset(&act.sa_mask);
   (void)sigaction(SIGSEGV, &act, &check.before[0]);
   (void)sigaction(SIGBUS, &act, &check.before[1]);
+#if defined(__GLIBC__) || defined(__APPLE__)
+  /* The first backtrace loads its unwinder, which the handler must not do. */
+  void *frame[1];
+  (void)backtrace(frame, 1);
+#endif
   agc_gc_roots(push_chunks);
   return true;
+}
+
+/* Each range let go may be a mapping of its own, and the system limits their number. */
+static _Noreturn void no_room(void) {
+  static const char text[] = "agentica: young check: cannot map a chunk (out of memory, or of mappings: vm.max_map_count)\n";
+  if (write(2, text, sizeof text - 1) < 0) abort();
+  agc_out_of_memory();
 }
 
 static void map_locked(void *data) {
   request *q = data;
   q->start = mmap(NULL, q->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-  if (q->start == MAP_FAILED) agc_out_of_memory();
+  if (q->start == MAP_FAILED) no_room();
   if (!q->scanned) return;
   chunk *c = malloc(sizeof *c);
   if (!c) agc_out_of_memory();
@@ -115,22 +130,15 @@ static void let_go_locked(void *data) {
   const request *q = data;
   chunk *c = check.chunks;
   while (c && c->start != q->start) c = c->next;
-  if (q->top) {
-    if (c) c->end = q->top;
-    return;
-  }
   if (c) {
     if (c->prev) c->prev->next = c->next;
     else check.chunks = c->next;
     if (c->next) c->next->prev = c->prev;
     free(c);
   }
-  /* Whole pages only: a range that starts inside a page shares it with a part that was kept. */
-  size_t page = (size_t)sysconf(_SC_PAGESIZE);
-  char *start = (char *)(((uintptr_t)q->start + page - 1) & ~(uintptr_t)(page - 1));
-  if (start >= q->end) return;
+  char *start = q->start;
   if (mmap(start, (size_t)(q->end - start), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
-    agc_out_of_memory();
+    no_room();
   gone *g = &check.was[check.next++ % GONE];
   char *old = atomic_exchange(&g->start, NULL);
   if (old) (void)munmap(old, (size_t)(atomic_load(&g->end) - old));
@@ -139,8 +147,8 @@ static void let_go_locked(void *data) {
   atomic_store(&g->start, start);
 }
 
-void agc_young_let_go(char *start, char *end, char *top, uint64_t owner) {
-  request q = {.start = start, .end = end, .top = top, .owner = owner};
+void agc_young_let_go(char *start, char *end, uint64_t owner) {
+  request q = {.start = start, .end = end, .owner = owner};
   agc_gc_locked(let_go_locked, &q);
 }
 #endif

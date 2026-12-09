@@ -3,18 +3,27 @@
  * as before, and a read through a pointer that was neither faults with a report that names the owner task. A build
  * or a system without the mode (ASan, Windows) skips.
  */
+#if defined(__SANITIZE_ADDRESS__) || defined(_WIN32)
+#define NO_CHECK 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NO_CHECK 1
+#endif
+#endif
 #include "../value.h"
 
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#ifndef _WIN32
+#ifndef NO_CHECK
+#include <signal.h>
+
 #include "test_child.h"
 #endif
 
 #define OWNER 7
 
-#ifndef _WIN32
+#ifndef NO_CHECK
 /* A struct in the task's chunks whose field is a string in them. */
 static agc_value record(const char *text) {
   agc_struct *s = agc_new_struct(0, 1);
@@ -42,7 +51,9 @@ static void faults(agc_value v, const char *reason) {
 
 int main(void) {
   agc_init();
-#ifndef _WIN32
+#ifdef NO_CHECK
+  puts("nursery tests skipped: no check mode in this build");
+#else
   agc_young_mode mode = AGC_YOUNG_OFF;
   assert(agc_young_setting("check", &mode) && mode == AGC_YOUNG_CHECK);
   agc_young_setup("check");
@@ -52,10 +63,13 @@ int main(void) {
   /* Chunks start with a turn. */
   (void)agc_young_enter(&young);
   (void)agc_alloc_young(16);
-  if (young.regions) {
+  assert(young.regions);
+  {
     agc_value rooted = record("rooted"), missed = record("missed"), sent = record("sent");
-    agc_value escaped = agc_escape(sent);
+    agc_value escaped = agc_escape(sent), again = sent;
     assert(!agc_young_outside(sent.as.p) && agc_young_outside(escaped.as.p));
+    /* One copy for a value, however often it leaves the window. */
+    assert(agc_escape(sent).as.p == escaped.as.p && young.used == 2);
     /* A struct too big for a chunk is a part of the window too, so an evacuation follows its fields. */
     agc_struct *big = agc_new_struct(0, 1000);
     big->fields[999] = record("big");
@@ -65,17 +79,29 @@ int main(void) {
     agc_evac_begin(&e, &young);
     agc_evac_value(&e, &rooted);
     agc_evac_value(&e, &wide);
+    agc_evac_value(&e, &again);
     agc_evac_end(&e);
-    assert(!young.regions && reads(rooted, "rooted") && reads(escaped, "sent"));
+    assert(!young.regions && reads(rooted, "rooted") && reads(escaped, "sent") && again.as.p == escaped.as.p);
     assert(reads(((const agc_struct *)wide.as.p)->fields[999], "big"));
     faults(missed, "a missed root");
+    /* Chunk after chunk, each filled to its last byte: the window that a job may still read (agc_young_hold) stays
+       whole past the evacuation, until the task has taken the job's result. */
+    agc_value first = record("first");
+    while (young.regions < 4 || young.scanned.next != young.scanned.end) (void)agc_alloc_young(16);
+    agc_value last = record("last");
+    agc_young_hold(&young);
+    agc_evac_begin(&e, &young);
+    agc_evac_end(&e);
+    assert(young.held_n >= 5 && reads(first, "first") && reads(last, "last"));
+    agc_young_release(&young);
+    assert(!young.held_n);
+    faults(first, "a missed root");
+    faults(last, "a missed root");
     agc_young_leave(NULL);
     faults(missed, "a missed escape");
     faults(sent, "a missed escape");
     puts("nursery tests passed");
-    return 0;
   }
 #endif
-  puts("nursery tests skipped: no check mode in this build");
   return 0;
 }

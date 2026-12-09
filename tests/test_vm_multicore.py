@@ -272,8 +272,41 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
 # slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
 # evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB. The last two pass values
 # between tasks every round, a kept string and the State itself: without the escape barrier (agc_escape) the receiver
-# keeps the sender's chunks, and they grow the same way.
+# keeps the sender's chunks, and they grow the same way. `fanned` gives one list of 6000 strings to 300 tasks that
+# hold it while main makes garbage: the list leaves its chunk once, not once for each spawn.
 GROWING_LOOPS = {
+    "fanned": """\
+def hold(kept: List[String], gate: Channel[Int], out: Channel[Int]) -> Void
+  gate.recv(60000).unwrap!
+  out.send(kept.size, 60000).unwrap!
+end
+
+def main() -> Void
+  gate: Channel[Int] = Channel.new(300)
+  out: Channel[Int] = Channel.new(300)
+  warm = 0
+  for j in 0...5000
+    warm += "warm-#{j}".size
+  end
+  Task.sleep(1)
+  kept = (0...6000).to_a.map { |i| "item-#{i}" }
+  tasks = (0...300).to_a.map { |_| Task.spawn { hold(kept, gate, out) } }
+  for _ in 0...100
+    for j in 0...20000
+      warm += "x#{j}".size
+    end
+  end
+  for _ in tasks
+    gate.send(1, 60000).unwrap!
+  end
+  total = 0
+  for t in tasks
+    Task.await(t)
+    total += out.recv(60000).unwrap!
+  end
+  puts("#{total} #{warm > 0}")
+end
+""",
     "sent": """\
 def produce(ch: Channel[String]) -> Void
   for i in 0...200
@@ -412,7 +445,8 @@ end
 @pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
                                           ("grid", "1000 64\n"),
                                           ("mapped", "200 923446 keep-137-108890 keep-199-108890\n"),
-                                          ("sent", "200 keep-137-108890\n"), ("bounced", "300000 128\n")])
+                                          ("sent", "200 keep-137-108890\n"), ("bounced", "300000 128\n"),
+                                          ("fanned", "1800000 true\n")])
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
     if without_collector():
@@ -427,6 +461,138 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
         pytest.skip("a build without the gc trace (TRACE=0)")
     half = len(used) // 2
     assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (8 << 20), used
+
+
+# Loops that print, crash a task or map a list every round. In the check mode a window that anything outside the
+# frames might read was once kept for good, 1 to 2 GB here; now only a job's and a stepper's hold one, for a while.
+CHECKED_LOOPS = {
+    "printed": """\
+def main() -> Void
+  total = 0
+  for i in 0...8000
+    junk = 0
+    for j in 0...2000
+      junk += "x#{j}".size
+    end
+    puts("line #{i} #{junk}")
+    total += junk
+  end
+  puts(total)
+end
+""",
+    "crashed": """\
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def worker(k: Int) -> Result[Int]
+  _ = churn(3000)
+  Task.sleep(0)
+  _ = churn(3000)
+  if k >= 0
+    puts(10 / (k - k))
+  end
+  ok(k)
+end
+
+def main() -> Void
+  n = 0
+  for k in 0...2000
+    t = Task.spawn { worker(k) }
+    case Task.await(t)
+      ok(_) -> n += 1
+      error(_) -> n += 2
+    end
+  end
+  puts(n)
+end
+""",
+}
+
+
+@pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64")])
+def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, last):
+    """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
+    process."""
+    if "check" not in young_modes() or without_collector():
+        pytest.skip("no check mode, or a sanitizer build")
+    bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
+    child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=vm_environment({"AGENTICA_GC_YOUNG": "check"}))
+    with child.stdout:
+        lines = child.stdout.read().decode().splitlines()
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+    assert (child.returncode, lines[-1:]) == (0, [last]) and peak < 256, peak
+
+
+# What a task leaves in a table of the run and another task reads after the first one's chunks are gone: the function
+# of a Native.callback, which the run makes once for each signature, and the label of a profile section. Both tasks
+# print, so the check mode must see a missed escape with a job of the output going on.
+RUN_TABLES = """\
+extern "libc.so.6"
+  callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
+  def qsort(base: C.Pointer, n: C.Long, size: C.Long, cmp: Cmp) -> Void
+end
+
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def by_value(a: C.Pointer, b: C.Pointer) -> Int
+  Native.get_int32(a, 0) - Native.get_int32(b, 0)
+end
+
+def sort_some(seed: Int) -> String
+  _ = churn(5000)
+  Task.sleep(1)
+  _ = churn(5000)
+  buf = Native.memory_pointer(4 * 8)
+  for i in 0...8
+    Native.put_int32(buf, i * 4, (i * 7 + seed) % 11)
+  end
+  cmp = Native.callback(Cmp, &by_value)
+  label = "section-#{seed % 2}-#{churn(3)}"
+  System.Profile.measure(label) do qsort(buf, 8, 4, cmp) end
+  out = (0...8).to_a.map { |i| Native.get_int32(buf, i * 4).to_s }.join(",")
+  Native.close(cmp)
+  puts("sorted #{seed}")
+  _ = churn(100000)
+  out
+end
+
+def main() -> Void
+  a = Task.spawn { sort_some(1) }
+  puts(Task.await(a))
+  _ = churn(100000)
+  b = Task.spawn { sort_some(2) }
+  puts(Task.await(b))
+  puts(sort_some(3))
+end
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the program names libc.so.6")
+def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_path):
+    bytecode = program(tmp_path, "tables", RUN_TABLES)
+    output = "sorted 1\n0,1,3,4,6,7,8,10\nsorted 2\n0,1,2,4,5,7,8,9\nsorted 3\n1,2,3,5,6,8,9,10\n"
+    for mode in young_modes():
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
+        # The profile trace, which keeps the labels, needs one scheduler.
+        env = vm_environment({"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "profile",
+                              "AGENTICA_VM_TRACE_FILE": tmp_path / ("tables-%s.trace" % mode)})
+        result = run([*vm_command(), "--schedulers", "1", "--", bytecode], env=env)
+        assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
 
 
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy

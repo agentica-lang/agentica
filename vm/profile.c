@@ -179,7 +179,7 @@ static uint32_t section_of(agc_profile *profile, const agc_string *label) {
   if (s->count >= PROFILE_SECTIONS) return overflow_section(s);
   s->items = room_for_one(s->items, s->count, &s->cap, sizeof *s->items, false);
   uint32_t id = s->count++;
-  s->items[id] = (section){.label = label};
+  s->items[id] = (section){.label = agc_escape(agc_string_value((agc_string *)label)).as.p};
   s->index = index_add(s->index, &s->slots, at, s->count, section_hash, s->items);
   return id;
 }

@@ -548,6 +548,10 @@ static agc_monitor *trap_notice(agc_task *trapper, agc_task *target) {
   return m;
 }
 
+static agc_string *out_of_chunks(agc_young *young, const agc_string *s) {
+  return s ? agc_young_escape_from(young, agc_string_value((agc_string *)s)).as.p : NULL;
+}
+
 static void finish_task(agc_vm *vm, agc_task *t) {
   agc_sync_assert(vm);
   t->left_children = t->children != NULL;
@@ -561,8 +565,16 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->nested = NULL;
   t->arena = NULL;
   t->cursor = NULL;
-  /* The failure that ends the run may still read the message of a crash in the task's chunks, and a job its data. */
-  if (t->crashed || t->parked) agc_young_keep(&t->young);
+  if (t->crashed && agc_young_on) {
+    /* What others read of a crash leaves the task's chunks before they go. */
+    agc_outcome *o = vm->outcome;
+    t->crash = out_of_chunks(&t->young, t->crash);
+    t->crash_message = out_of_chunks(&t->young, t->crash_message);
+    if (o->text) {
+      o->text = out_of_chunks(&t->young, o->text);
+      o->message = o->text->data;
+    }
+  }
   agc_young_drop(&t->young);
   t->inbox = agc_void();
   t->trap_channel = NULL;
@@ -1165,20 +1177,24 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start of a turn: the task
    runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the turn reads).
-   What else holds a value got it through agc_escape, or keeps the window (agc_young_keep): a stepper, a job. */
+   What else holds a value got it through agc_escape, but for two that no evacuation follows. A stepper's state: the
+   chunks stay alive under it, and in the check mode the evacuation waits until no stepper is on the stack. The data
+   of the job that woke the task, which holds what its start gave it until this turn takes its result
+   (agc_io_finish): the window's parts stay until then. */
 static void evacuate(agc_vm *vm, agc_task *t) {
   if (!agc_young_due(&t->young)) return;
+  for (uint32_t k = 0; agc_young_strict() && k < t->frame_count; k++)
+    if (t->frames[k].native && agc_native_steps(t->frames[k].native)) return;
+  if (t->parked) agc_young_hold(&t->young);
   agc_evac e;
   agc_evac_begin(&e, &t->young);
-  /* The job that woke the task still holds what its start gave it, until this turn takes its result. */
-  if (t->parked) agc_young_keep(&t->young);
   size_t live = live_registers(vm, t);
   for (size_t k = 0; k < live; k++) agc_evac_value(&e, &t->regs[k]);
   for (uint32_t k = 0; k < t->frame_count; k++)
     if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
-  AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.used);
+  AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.copied);
 }
 
 /* One turn of T on this scheduler and its end. True when `main` has returned. */

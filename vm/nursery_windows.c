@@ -14,10 +14,9 @@ char *agc_young_map(size_t size, bool scanned) {
   return NULL;
 }
 
-void agc_young_let_go(char *start, char *end, char *top, uint64_t owner) {
+void agc_young_let_go(char *start, char *end, uint64_t owner) {
   (void)start;
   (void)end;
-  (void)top;
   (void)owner;
 }
 #endif

@@ -3320,7 +3320,7 @@ static callback_data *callback_of(agc_vm *vm, const callback_data *want, char *e
     return NULL;
   }
   callback_data *cb = agc_alloc(sizeof *cb);
-  cb->fn = want->fn;
+  cb->fn = agc_escape(want->fn);
   cb->function = want->function;
   cb->result = want->result;
   cb->count = want->count;

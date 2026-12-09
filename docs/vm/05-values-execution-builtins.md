@@ -161,10 +161,16 @@ does not make obvious:
   roots at the copies: the registers of its frames and, for a native frame
   (`agc_native_evac`), its list, block, accumulator, item and cursor, the
   items its list builder has written and a filter's kept items, which are
-  forwarded in place, each once. Each layout copies its children
+  forwarded in place, each once. A builder's list that is in the window is
+  built again in libgc with the items written so far
+  (`agc_list_builder_evac`). Each layout copies its children
   (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
   leaf in a collector slab (a big build) that holds young values is copied
-  too. Then the window's chunks are let go. A `gc` trace line
+  too. Then the window's chunks are let go. The table (object in the window
+  to its copy) belongs to the task and lasts for the window, so the escapes
+  below and the evacuation share it: a value leaves the window once, however
+  many tasks get it. The parts of a window are kept sorted by address, so
+  the test "is this object young" is a binary search. A `gc` trace line
   `evacuate task= copied=` reports each one. The GC stress build evacuates
   at the start of every turn after one that bumped.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
@@ -172,22 +178,30 @@ does not make obvious:
   task can read it, or in an object that no evacuation follows, stores the
   result, so an evacuation only has to follow the task's own frames. The
   sites: `Channel.send`, `Address.send`, a monitor's notice and a close
-  reason (`vm/channel.c`); `ATS.put`, `put_new` and `push`; the captures and
-  arguments of a spawned task (`make_child`); a task's result (`run_task`); a
-  monitor's and a trap's wrap; the logger registry; a `Lazy` node; a
-  test case and a test note; the keys of a compacted map key list. A list
-  that a builder made outside the window (before the task took chunks, or
-  in a window that an evacuation let go) gets its young items copied when
-  the builder finishes (`agc_list_evac_inside`).
+  reason (`vm/channel.c`); `ATS.put`, `put_new`, `add` and `push`; the
+  captures and arguments of a spawned task (`make_child`); a task's result
+  (`run_task`); a monitor's and a trap's wrap; the logger registry; a `Lazy`
+  node; a test case and a test note; the keys of a compacted map key list;
+  the context of a job (`start_job`); the function of a `Native.callback`
+  that the run keeps for its signature; the label of a profile section; the
+  texts of a crash, when its task ends (`finish_task`). A list that a
+  builder made outside the window (before the task took chunks, or built
+  again by an evacuation) gets its young items copied when the builder
+  finishes (`agc_list_evac_inside`).
   The Globals table needs no barrier: a task whose bottom frame is the
   entry function, the only one that writes it, makes its values in libgc.
-- A window is kept, not let go, when something that no evacuation follows
-  may point into it (`agc_young_keep`): a stepper's state on the task's
-  stack, the list of a builder that is still filling it, a job that the turn
-  has not finished yet or that goes on without its task (a timeout, a
-  cancel, a detached job), and the chunks of a crashed task. What such a
-  holder gives to another task later is not copied, so that task keeps the
-  chunk. Tracers for steppers come with F3.
+- Two holders are not followed by an evacuation, and no window is kept for
+  good. The data of the job that woke the task holds what the job's start
+  gave it until the turn takes the result: when the task is parked on a job
+  at an evacuation, the parts of the window stay as they are
+  (`agc_young_hold`) until `agc_io_finish` or the next evacuation releases
+  them. A job that goes on without its task owns its data and reads no
+  chunk. A stepper's state (`File.each_line`, `Task.map`, a `Lazy`
+  terminal, the block forms of `Mutex`, `Profile.measure`, `gsub` and the
+  FFI) is not traced: with `all`, libgc keeps the chunks it points into; in
+  the check mode the task does not evacuate while a stepper is on its
+  stack, so its window grows until the stepper ends. Tracers for steppers
+  come with F3.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the
@@ -199,9 +213,9 @@ does not make obvious:
   later access faults: the handler prints
   `agentica: young check: access at ADDRESS, in a chunk that task N let go,
   from task M (a missed root | a missed escape)` and a backtrace, and the
-  process dies of the signal. A kept window stays mapped and scanned for the
-  life of the process, so check mode uses more memory and checks nothing in
-  kept windows. `make vm-gc-stress` runs the goldens in this mode.
+  process dies of the signal. Nothing is exempt: a task that prints or
+  crashes is checked like any other. `make vm-gc-stress` runs the goldens
+  in this mode.
 - Known for F3: a register of a live frame that the frame has not written
   yet may hold a pointer into a window that was let go. Nothing reads it
   today; chunk reuse must clear or skip such registers first. ASan builds
