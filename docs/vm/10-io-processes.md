@@ -50,7 +50,11 @@
   already ended, before its exit callback ran, is not a failure on any system
   (`UV_ESRCH` is read as stopped); on POSIX it means someone else reaped the
   child (`SIGCHLD` set to `SIG_IGN`, or its own reaper), and then
-  `Process.close` waits up to `REAP_MS`.
+  `Process.close` waits up to `REAP_MS`. On Windows a stop that the system
+  refuses (`UV_EPERM`) of a child in the middle of its exit is read as stopped
+  too (`agc_proc_denied_stop_is_exit`): `TerminateProcess` gives
+  `ERROR_ACCESS_DENIED` once a process has terminated, and libuv's exit callback
+  reaps it.
 - Windows arguments: libuv quotes each argument with the rules of the C runtime
   (`CommandLineToArgvW`), so every word arrives unchanged. The whole command
   line, counting the quotes that libuv adds, may hold 32767 characters; a longer
