@@ -156,6 +156,14 @@ The job graph and the reason for each job are in the comments of the YAML and of
 rebuilds nothing; the log line `no file of dist/ or build/ changed` is the
 proof). These are the rules they do not show.
 
+- Compile gate: `build` (VM and C tests, `-Werror`, ~100 s) is the first job;
+  every job that compiles on its own (`sanitizer-build`, `tsan-build`, `lint`,
+  `jit-arm64`) needs it, and `conformance` of `platforms.yml` needs its
+  `compile` job, so one compile error fails one job. Keep `fail-fast: false` in
+  matrices. An aggregator (`test`, `vm-sanitizers`, `conformance all-systems`)
+  must fail, not pass as skipped, when the gate failed. A new job that compiles
+  needs the gate.
+
 - `build/vm/flags` is shared by all build modes, so after a job runs another
   mode (`make vm-tsan-run`, `make vm-gc-stress`) make links that mode's
   binaries again. A job must not build two modes in a row and then use the

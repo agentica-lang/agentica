@@ -13,7 +13,8 @@ name: Platforms
 # passing job uploads the artifact `tested-<platform>-<tree id>`, and the push looks for that name (the tree of the merge
 # commit equals the tree the pull request tested only when master did not move in between; else the system runs again).
 # macOS Intel never has one, so it runs on every push. A pull request that changes only the docs, the site or Markdown
-# files does not start this workflow, as in ci.yml.
+# files does not start this workflow, as in ci.yml. A `compile` job (Linux, the VM and its C tests) runs first and
+# `conformance` needs it, so a compile error stops there.
 on:
   pull_request:
     paths-ignore:
@@ -88,9 +89,54 @@ jobs:
           TESTED: ${{ steps.tested.outputs.tested }}
         run: python3 tools/ci_systems.py platforms >> "$GITHUB_OUTPUT"
 
+  # The compile gate: the VM and every C test, built with -Werror as Linux builds them in conformance (system libraries; the
+  # native-library and ccache entries are restored, never saved here). A compile error fails this one job and skips
+  # `conformance`, instead of failing every system on its own `make vm-test`; `summary` then fails too, so the skipped
+  # conformance jobs are not a green result.
+  compile:
+    name: compile gate
+    needs: systems
+    if: needs.systems.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_OPENSSL: system
+      AGENTICA_ZLIB: system
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          tools: 'false'
+      - run: command -v ccache >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+      - run: mkdir -p build && make -s vm-third-party-key > build/native-deps-key
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/vm/release/uv
+            build/vm/release/libuv.a
+            build/vm/release/third-party-flags
+            build/vm/release/yyjson.o
+            build/vm/release/picohttpparser.o
+            build/vm/release/zlib
+            build/vm/release/libzlib.a
+            build/vm/gc.o
+            build/vm/gc-flags
+          key: native-deps-release-${{ hashFiles('build/native-deps-key') }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: build/ccache
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build the VM and the C tests
+        run: make -j"$(nproc)" vm-test-binaries
+
   conformance:
     name: conformance ${{ matrix.platform }}
-    needs: systems
+    needs: [systems, compile]
     if: needs.systems.outputs.count != '0'
     strategy:
       fail-fast: false
@@ -287,11 +333,15 @@ jobs:
   # (--missing-ok). A push that skipped a system does not run it: the pull request did.
   summary:
     name: conformance all-systems
-    needs: [systems, conformance]
-    if: ${{ !cancelled() && needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request') }}
+    needs: [systems, compile, conformance]
+    if: ${{ !cancelled() && (needs.compile.result == 'failure' || (needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: The compile gate passed (conformance was skipped when it did not)
+        env:
+          COMPILE: ${{ needs.compile.result }}
+        run: test "$COMPILE" = success
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
