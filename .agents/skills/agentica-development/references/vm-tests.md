@@ -48,6 +48,13 @@ What the files cannot see, or how they must run:
 
 ## Gotchas
 
+- The memory-bound tests expect `AGENTICA_GC_YOUNG` unset, as young chunks
+  (`vm/nursery.c`) keep memory that a value-by-value heap frees: the
+  heap-growth counts of `tests/test_single_binary.py`, the bounded streaming
+  of `tests/test_vm_file_lines.py` and the two `--max-heap` JSON cases of
+  `tests/test_vm_heap_limit.py` fail with it on. The young tests of
+  `tests/test_vm_multicore.py` set it themselves.
+
 - The tests that send `SIGHUP` or `SIGINT` (`tests/test_vm_stop.py`) start the
   VM through the `launch default` mode of `tests/fixtures/stop-peer.py`, so
   the result does not depend on how the test run was started.

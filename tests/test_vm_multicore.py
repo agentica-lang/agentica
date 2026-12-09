@@ -130,6 +130,148 @@ def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
     assert golden_outcome(path, tmp_path, FLAGS) == diff.read_expected(path)
 
 
+# The same replay with every value in young chunks (AGENTICA_GC_YOUNG=all, vm/nursery.c) and a heap that collects
+# often, in the slow tier: a chunk that the collector freed while a value in it was still in use would show here.
+@pytest.mark.slow
+@pytest.mark.parametrize("path", fixture_cases())
+def test_a_fixture_keeps_its_golden_on_four_schedulers_with_young_chunks(path, tmp_path):
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    young = {"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0"}
+    assert golden_outcome(path, tmp_path, FLAGS, young) == diff.read_expected(path)
+
+
+# Tasks on four schedulers build strings, lists, maps and structs in their young chunks, send them to the main task,
+# end (which lets their chunks go) or are cancelled in the middle of allocating, while the small heap collects often;
+# the main task reads every value after its maker has ended.
+YOUNG = """\
+struct Item
+  name: String
+  tags: List[String]
+end
+
+def build(k: Int, out: Channel[Map[String, Item]]) -> Int
+  items: Map[String, Item] = {}
+  for i in 0...10000
+    name = "item-#{k}-#{i}"
+    items = items.put(name, Item(name: name, tags: name.split("-")))
+  end
+  out.send(items, 60000).unwrap!
+  items.size
+end
+
+def spin(_k: Int) -> Int
+  total = 0
+  while true
+    total += "x#{total}".size
+  end
+  total
+end
+
+def main() -> Void
+  out: Channel[Map[String, Item]] = Channel.new(8)
+  spinners = (1..4).to_a.map { |k| Task.spawn(&spin, k) }
+  makers = (1..8).to_a.map { |k| Task.spawn { build(k, out) } }
+  sizes = makers.map { |t| Task.await(t) }
+  spinners.each { |t| Task.cancel(t) }
+  total = 0
+  for _ in 0...8
+    items = out.recv(60000).unwrap!
+    for name in items.keys
+      item = items.get(name).unwrap!
+      total += item.name.size + item.tags.size
+    end
+  end
+  puts("#{sizes.sum} #{total}")
+end
+"""
+
+
+def expected_young():
+    names = ["item-%d-%d" % (k, i) for k in range(1, 9) for i in range(10000)]
+    return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
+
+
+@pytest.mark.parametrize("mode", ["off", "atomic", "all"])
+def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
+    bytecode = program(tmp_path, "young", YOUNG)
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
+    assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
+
+
+# 64 tasks each make about 3 MB of strings, so each holds a young chunk of 1 MiB, then park; main cancels them all but
+# keeps their handles. No builtin collects, so main makes garbage before and after the cancel: each loop makes 1M
+# strings, about 50 MB, while libgc's own sizing (AGENTICA_GC_HEAP=0) collects every few MB to 30 MB here (about 70
+# collections a run in the gc trace), so collections see the 64 held chunks and run again after the cancel.
+CANCELLED_YOUNG = """\
+def fill(k: Int, ready: Channel[Int], hold: Channel[Int]) -> Int
+  total = 0
+  for i in 0...60000
+    total += "chunk-#{k}-#{i}-padding-padding".size
+  end
+  ready.send(total, 60000).unwrap!
+  hold.recv(600000).unwrap!
+end
+
+def main() -> Void
+  ready: Channel[Int] = Channel.new(64)
+  hold: Channel[Int] = Channel.new(1)
+  tasks = (1..64).to_a.map { |k| Task.spawn { fill(k, ready, hold) } }
+  for _ in 0...64
+    ready.recv(60000).unwrap!
+  end
+  garbage = 0
+  for i in 0...1000000
+    garbage += "held-#{i}-padding-padding-padding".size
+  end
+  tasks.each { |t| Task.cancel(t) }
+  for i in 0...1000000
+    garbage += "garbage-#{i}-padding-padding-padding".size
+  end
+  puts("#{tasks.size} #{garbage > 0}")
+end
+"""
+
+
+def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
+    """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use after the cancel falls
+    from the 64 chunks back to almost nothing, though the handles keep the tasks."""
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
+    path = tmp_path / "cancelled.trace"
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "atomic", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, "64 true\n"), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
+
+
+def boehm_objects(bytecode, tmp_path, mode):
+    """The objects the collector gave the program's turns one by one, from the gc trace's alloc lines."""
+    path = tmp_path / ("young-%s.trace" % mode)
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+    assert result.code == 0, result.stderr
+    lines = path.read_text(encoding="utf-8").splitlines()
+    counts = [re.search(r" alloc sched=[0-9]+ scanned_objects=([0-9]+) .*atomic_objects=([0-9]+)", line)
+              for line in lines]
+    return [sum(int(match.group(k)) for match in counts if match) for k in (1, 2)]
+
+
+def test_young_chunks_take_most_values_off_the_collector(tmp_path):
+    """The point of the chunks (#2175): one collector allocation per chunk, not one per value."""
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    bytecode = program(tmp_path, "young", YOUNG)
+    off = boehm_objects(bytecode, tmp_path, "off")
+    atomic = boehm_objects(bytecode, tmp_path, "atomic")
+    full = boehm_objects(bytecode, tmp_path, "all")
+    assert atomic[0] >= off[0] // 2 and atomic[1] * 10 < off[1], (off, atomic)
+    assert full[0] * 10 < off[0] and full[1] * 10 < off[1], (off, full)
+
+
 FAN_OUT = """\
 def work(n: Int) -> Int
   total = 0

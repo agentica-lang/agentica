@@ -142,6 +142,21 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval.
+- Young chunks (`vm/nursery.c`, phase F1 of #1695): an internal experiment
+  until the young space is collected (F3), with no user documentation.
+  `AGENTICA_GC_YOUNG=atomic` (pointer-free values: strings, bytes, ranges,
+  number list leaves) or `all` (also structs, enums, results, closures, list
+  and map nodes, JSON nodes) turns it on; the default is `off`. Those
+  constructors call `agc_alloc_young`: under 4 KiB, a task that has made
+  32 KiB of them bump-allocates in chunks of 32 KiB, doubling to 1 MiB, which
+  it takes from libgc, so libgc's lock is taken once per chunk (#2175).
+  `run_task` makes the task's space the thread's around the turn; other
+  threads and code outside a turn allocate as before, and `finish_task` lets
+  the chunks of every ending task go. A chunk is never rewound: libgc keeps
+  it while anything points into it. So memory is unbounded in a long-running
+  program: one small value that stays keeps its whole chunk, and a scanned
+  chunk also keeps what its dead values point to, so a loop that carries a
+  value grows with its iterations. ASan builds never use it.
 
 ### 5.4 Shared small values
 

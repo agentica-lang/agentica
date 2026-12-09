@@ -154,7 +154,7 @@ static size_t node_bytes(uint32_t leaves, uint32_t children) {
 }
 
 static agc_hamt *new_node(uint32_t datamap, uint32_t nodemap, uint32_t leaves, uint32_t children) {
-  agc_hamt *node = agc_alloc(node_bytes(leaves, children));
+  agc_hamt *node = agc_alloc_young(node_bytes(leaves, children));
   node->datamap = datamap;
   node->nodemap = nodemap;
   node->leaves = leaves;
@@ -164,7 +164,7 @@ static agc_hamt *new_node(uint32_t datamap, uint32_t nodemap, uint32_t leaves, u
 
 static agc_hamt *copy_node(const agc_hamt *node) {
   size_t bytes = node_bytes(node->leaves, node->children);
-  agc_hamt *copy = agc_alloc(bytes);
+  agc_hamt *copy = agc_alloc_young(bytes);
   memcpy(copy, node, bytes);
   return copy;
 }
@@ -287,7 +287,7 @@ static agc_hamt *put(agc_vm *vm, const agc_hamt *node, unsigned shift, const ham
   return reshape(node, bit, node->datamap | bit, node->nodemap, leaf, NULL);
 }
 
-agc_map *agc_new_map(void) { return agc_alloc(sizeof(agc_map)); }
+agc_map *agc_new_map(void) { return agc_alloc_young(sizeof(agc_map)); }
 
 static agc_map *map_with(agc_vm *vm, const agc_map *m, uint64_t hash, agc_value key, agc_value value, bool keep) {
   hamt_leaf leaf;
@@ -314,7 +314,7 @@ static agc_map *map_with(agc_vm *vm, const agc_map *m, uint64_t hash, agc_value 
   result->reversed = m->reversed;
   result->next_seq = m->next_seq;
   if (added) {
-    agc_keys *cell = agc_alloc(sizeof(agc_keys));
+    agc_keys *cell = agc_alloc_young(sizeof(agc_keys));
     cell->key = key;
     cell->next = m->reversed;
     cell->seq = m->next_seq;

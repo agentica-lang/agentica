@@ -22,7 +22,7 @@ typedef struct {
 } walk_frame;
 
 static agc_json *new_node(agc_json_kind kind, agc_value scalar) {
-  agc_json *j = agc_alloc(sizeof(agc_json));
+  agc_json *j = agc_alloc_young(sizeof(agc_json));
   j->kind = kind;
   j->scalar = scalar;
   j->count = 0;
@@ -144,7 +144,7 @@ agc_json *agc_json_container(bool object, size_t n, agc_list_builder *items) {
   agc_json *node = new_node(object ? AGC_JSON_OBJECT : AGC_JSON_ARRAY, agc_nil());
   *items = (agc_list_builder){0};
   if (object) {
-    node->members = n ? agc_alloc(agc_size_mul(n, sizeof(agc_json_member))) : NULL;
+    node->members = n ? agc_alloc_young(agc_size_mul(n, sizeof(agc_json_member))) : NULL;
   } else {
     agc_list_builder_sized(items, n);
     if (!n) node->scalar = agc_list_value(agc_list_builder_finish(items));

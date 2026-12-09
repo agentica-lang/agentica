@@ -36,7 +36,9 @@ static uint32_t kind_of(agc_value v) {
   return v.tag == AGC_T_INT || v.tag == AGC_T_FLOAT || v.tag == AGC_T_FLOAT32 ? v.tag : 0;
 }
 
-static void *items_alloc(uint32_t kind, size_t bytes) { return kind ? agc_alloc_atomic(bytes) : agc_alloc(bytes); }
+static void *items_alloc(uint32_t kind, size_t bytes) {
+  return kind ? agc_alloc_young_atomic(bytes) : agc_alloc_young(bytes);
+}
 
 /* Boehm adds a byte to each object for interior pointers: SLAB_BYTES - 1 keeps a slab in 16 heap blocks, not 17. */
 static size_t slab_leaves(uint32_t kind) { return (SLAB_BYTES - 1) / (LIST_WIDTH * stride_of(kind)); }
@@ -57,14 +59,14 @@ static void item_put(uint32_t kind, char *dst, agc_value v) {
 
 static agc_list *list_alloc(size_t len, size_t tail, uint32_t kind) {
   /* tail <= LIST_WIDTH, so the size cannot overflow */
-  agc_list *l = agc_alloc(sizeof(agc_list) + tail * stride_of(kind));
+  agc_list *l = agc_alloc_young(sizeof(agc_list) + tail * stride_of(kind));
   l->len = len;
   l->kind = len ? kind : 0;
   return l;
 }
 
 static list_branch *branch_copy(const list_branch *src) {
-  list_branch *b = agc_alloc(sizeof(list_branch));
+  list_branch *b = agc_alloc_young(sizeof(list_branch));
   memcpy(b, src, sizeof(list_branch));
   return b;
 }
@@ -79,7 +81,7 @@ static char *leaf_copy(uint32_t kind, const char *items, size_t count) {
 static list_branch *branch_chain(uint32_t shift, char *leaf) {
   void *node = leaf;
   for (uint32_t s = LIST_BITS; s <= shift; s += LIST_BITS) {
-    list_branch *b = agc_alloc(sizeof(list_branch));
+    list_branch *b = agc_alloc_young(sizeof(list_branch));
     b->child[0] = node;
     node = b;
   }
@@ -88,12 +90,12 @@ static list_branch *branch_chain(uint32_t shift, char *leaf) {
 
 static list_trie trie_add_leaf(list_branch *root, uint32_t shift, size_t off, char *leaf) {
   if (!root) {
-    list_branch *top = agc_alloc(sizeof(list_branch));
+    list_branch *top = agc_alloc_young(sizeof(list_branch));
     top->child[0] = leaf;
     return (list_trie){top, LIST_BITS};
   }
   if (off == (size_t)1 << (shift + LIST_BITS)) {
-    list_branch *top = agc_alloc(sizeof(list_branch));
+    list_branch *top = agc_alloc_young(sizeof(list_branch));
     top->child[0] = root;
     top->child[1] = branch_chain(shift, leaf);
     return (list_trie){top, shift + LIST_BITS};
@@ -135,7 +137,7 @@ static void trie_make(agc_list *l, size_t items, uint32_t kind, const agc_list *
   uint32_t shift = shift_for(items);
   size_t depth = shift / LIST_BITS;
   list_branch *path[MAX_LEVELS];
-  path[depth - 1] = agc_alloc(sizeof(list_branch));
+  path[depth - 1] = agc_alloc_young(sizeof(list_branch));
   l->root = path[depth - 1];
   l->shift = shift;
   char *next = NULL, *end = NULL;
@@ -143,7 +145,7 @@ static void trie_make(agc_list *l, size_t items, uint32_t kind, const agc_list *
     for (size_t d = depth - 1; d-- > 0 && !(k & LIST_MASK);) {
       size_t bits = LIST_BITS * (d + 1);
       if (k & (((size_t)1 << bits) - 1)) continue;
-      path[d] = agc_alloc(sizeof(list_branch));
+      path[d] = agc_alloc_young(sizeof(list_branch));
       path[d + 1]->child[(k >> bits) & LIST_MASK] = path[d];
     }
     if (src && k < shared) {
@@ -488,8 +490,8 @@ agc_list *agc_list_repeat(agc_value v, size_t n) {
   size_t count = items >> LIST_BITS;
   for (uint32_t s = LIST_BITS; s <= shift; s += LIST_BITS) {
     size_t used = ((count - 1) & LIST_MASK) + 1;
-    list_branch *f = agc_alloc(sizeof(list_branch));
-    list_branch *e = agc_alloc(sizeof(list_branch));
+    list_branch *f = agc_alloc_young(sizeof(list_branch));
+    list_branch *e = agc_alloc_young(sizeof(list_branch));
     for (size_t k = 0; k < LIST_WIDTH; k++) f->child[k] = full;
     for (size_t k = 0; k + 1 < used; k++) e->child[k] = full;
     e->child[used - 1] = last;
