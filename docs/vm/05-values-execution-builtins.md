@@ -142,8 +142,8 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval.
-- Young chunks (`vm/nursery.c`, phase F1 of #1695): an internal experiment
-  until the young space is collected (F3), with no user documentation.
+- Young chunks (`vm/nursery.c`, phases F1 and F2a of #1695): an internal
+  experiment until chunks are reused (F3), with no user documentation.
   `AGENTICA_GC_YOUNG=atomic` (pointer-free values: strings, bytes, ranges,
   number list leaves) or `all` (also structs, enums, results, closures, list
   and map nodes, JSON nodes) turns it on; the default is `off`. Those
@@ -153,10 +153,21 @@ does not make obvious:
   `run_task` makes the task's space the thread's around the turn; other
   threads and code outside a turn allocate as before, and `finish_task` lets
   the chunks of every ending task go. A chunk is never rewound: libgc keeps
-  it while anything points into it. So memory is unbounded in a long-running
-  program: one small value that stays keeps its whole chunk, and a scanned
-  chunk also keeps what its dead values point to, so a loop that carries a
-  value grows with its iterations. ASan builds never use it.
+  it while anything points into it. At the end of a turn that yields, once
+  the task has bumped 1 MiB since the last time, `evacuate` (`vm/task.c`)
+  copies the young values that the registers of the task's frames reach into
+  libgc, with a table that keeps their sharing, points the registers at the
+  copies and lets the scanned chunk go (each layout copies its children:
+  `agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`). Kept on,
+  its old part would keep the chunks its dead values point to, and so on
+  back. Native frames, steppers and collector objects (a `Ref`, a channel
+  buffer, a big list slab) keep the young values they hold where they are,
+  so each of those still keeps its chunk; values are immutable, so either
+  copy serves. With `all`, a loop that carries a small state now keeps a flat
+  heap; with `atomic`, a collector list of young strings still keeps their
+  chunks, so memory there is unbounded. A parked task is not evacuated. The
+  GC stress build evacuates at the end of every turn that yields. ASan
+  builds never use chunks.
 
 ### 5.4 Shared small values
 

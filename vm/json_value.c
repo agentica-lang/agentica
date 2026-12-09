@@ -521,3 +521,36 @@ const agc_json_member *agc_json_find(const agc_json *j, const agc_string *key) {
     if (key_compare(j->members[i].key, key) == 0) return &j->members[i];
   return NULL;
 }
+
+void agc_json_evac(agc_evac *e, agc_json **slot) {
+  if (agc_evac_young(e, *slot)) *slot = agc_evac_copy(e, *slot, sizeof(agc_json), false, AGC_EVAC_JSON, 0);
+}
+
+/* A new array for MEMBERS, young or not (a large one is made in the collector, and the sorted copy always is), so
+   that no old array keeps young keys and values. */
+static agc_json_member *evac_members(agc_evac *e, const agc_json_member *members, size_t count) {
+  agc_json_member *copy = agc_alloc(agc_size_mul(count, sizeof *copy));
+  memcpy(copy, members, count * sizeof *copy);
+  for (size_t k = 0; k < count; k++) {
+    agc_value key = agc_string_value(copy[k].key);
+    agc_evac_value(e, &key);
+    copy[k].key = key.as.p;
+    agc_evac_value(e, &copy[k].value);
+  }
+  return copy;
+}
+
+/* The arrays are copied with their node, so the queue holds nodes only. */
+void agc_json_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux) {
+  (void)kind;
+  (void)aux;
+  agc_json *j = object;
+  agc_evac_value(e, &j->scalar);
+  if (!j->members) return;
+  const agc_json_member *members = j->members;
+  j->members = evac_members(e, members, j->count);
+  if (j->sorted == members)
+    j->sorted = j->members;
+  else if (j->sorted)
+    j->sorted = evac_members(e, j->sorted, j->count);
+}

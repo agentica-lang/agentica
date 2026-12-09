@@ -553,3 +553,36 @@ agc_list *agc_list_concat(const agc_list *a, const agc_list *b) {
   builder_copy(&out, b, 0, b->len);
   return agc_list_builder_finish(&out);
 }
+
+static size_t tail_items(const agc_list *l) { return l->len ? ((l->len - 1) & LIST_MASK) + 1 : 0; }
+
+void agc_list_evac(agc_evac *e, agc_list **slot) {
+  const agc_list *l = *slot;
+  if (!agc_evac_young(e, l)) return;
+  *slot = agc_evac_copy(e, l, sizeof(agc_list) + tail_items(l) * stride_of(l->kind), false, AGC_EVAC_LIST, 0);
+}
+
+/* A branch at SHIFT holds branches at SHIFT - LIST_BITS, or leaves at LIST_BITS. AUX carries the shift and the kind. */
+static void evac_node(agc_evac *e, void **slot, uint32_t shift, uint32_t kind) {
+  if (!agc_evac_young(e, *slot)) return;
+  if (shift)
+    *slot = agc_evac_copy(e, *slot, sizeof(list_branch), false, AGC_EVAC_BRANCH, shift << 8 | kind);
+  else
+    *slot = agc_evac_copy(e, *slot, LIST_WIDTH * stride_of(kind), kind != 0, AGC_EVAC_LEAF, 0);
+}
+
+void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux) {
+  if (kind == AGC_EVAC_LIST) {
+    agc_list *l = object;
+    if (!l->kind)
+      for (size_t k = 0; k < tail_items(l); k++) agc_evac_value(e, &l->tail[k]);
+    if (l->root) evac_node(e, (void **)&l->root, l->shift, l->kind);
+  } else if (kind == AGC_EVAC_BRANCH) {
+    list_branch *b = object;
+    for (size_t k = 0; k < LIST_WIDTH; k++)
+      if (b->child[k]) evac_node(e, &b->child[k], (aux >> 8) - LIST_BITS, aux & 0xff);
+  } else {
+    agc_value *items = object;
+    for (size_t k = 0; k < LIST_WIDTH; k++) agc_evac_value(e, &items[k]);
+  }
+}

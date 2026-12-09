@@ -249,6 +249,136 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
     assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
 
 
+# Two long loops with a small live set (#2204's review): one carries a State with a 64-key map, one keeps a short
+# string per round of about 640 KB of temporaries. Without the evacuation at the end of each window their live values
+# keep every chunk, and the heap in use grows to hundreds of MB.
+GROWING_LOOPS = {
+    "state": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def main() -> Void
+  s = State(n: 0, m: {})
+  for i in 0...600000
+    s = State(n: s.n + 1, m: s.m.put("k#{i % 64}", i))
+  end
+  puts("#{s.n} #{s.m.size}")
+end
+""",
+    "kept": """\
+def main() -> Void
+  kept: List[String] = []
+  for i in 0...200
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    kept = kept.append("keep-#{i}-#{junk}")
+  end
+  puts("#{kept.size}")
+end
+""",
+}
+
+
+@pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n")])
+def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
+    """The heap in use after each collection stays at a few MB from the first collections to the last."""
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    bytecode = program(tmp_path, name, GROWING_LOOPS[name])
+    path = tmp_path / (name + ".trace")
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, output), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    half = len(used) // 2
+    assert len(used) >= 20 and max(used) < 16 << 20 and max(used[half:]) <= max(used[:half]) + (4 << 20), used
+
+
+# A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
+# them out of their chunks: long lists (trie branches and leaves of values, Floats and Float32s), struct, enum, map
+# with a deleted key, set, closure, Result, range, bytes, and JSON objects with and without a sorted copy of their
+# members (a lookup reads the copy).
+EVERY_LAYOUT = """\
+struct Point
+  x: Int
+  label: String
+end
+
+enum Shape
+  Dot
+  Box(Int, String)
+end
+
+def describe(shape: Shape) -> String
+  case shape
+    Shape.Dot -> "dot"
+    Shape.Box(n, name) -> "box #{n} #{name}"
+  end
+end
+
+def churn(rounds: Int) -> Int
+  total = 0
+  for i in 0...rounds
+    total += "garbage-#{i}-padding-padding".size
+  end
+  total
+end
+
+def main() -> Void
+  words = (0...2000).to_a.map { |i| "w#{i}" }
+  ints = (0...2000).to_a
+  floats = (0...100).to_a.map { |i| i.to_f / 4.0 }
+  narrow = (0...100).to_a.map { |i| i.to_float32 }
+  points = (0...300).to_a.map { |i| Point(x: i, label: "p#{i}") }
+  shapes: List[Shape] = [Shape.Dot, Shape.Box(7, "seven")]
+  table: Map[String, Point] = {}
+  for p in points
+    table = table.put(p.label, p)
+  end
+  table = table.delete("p5")
+  seen = Set.new(words)
+  keys = (0...10).to_a.reverse.map { |i| "\\"k#{i}\\": #{i}" }.join(", ")
+  doc = JSON.parse("{#{keys}, \\"list\\": [1, \\"two\\", 3.5]}").unwrap!
+  plain = JSON.parse("{\\"a\\": 1, \\"b\\": [true, null]}").unwrap!
+  data = "bytes-value".bytes
+  span = 3..9
+  parsed = "42".to_i
+  base = points.size
+  add = ->(n: Int) { n + base + words.size }
+  garbage = churn(400000)
+  puts("#{words.size} #{words[1999]} #{ints.sum} #{floats.sum} #{narrow[99]} #{narrow.size}")
+  puts("#{points[299].label} #{shapes.map { |s| describe(s) }.join(",")}")
+  puts("#{table.size} #{table.get("p299").unwrap!.x} #{table.get("p5").some?} #{table.keys.first}")
+  puts("#{seen.size} #{seen.include?("w1234")} #{seen.include?("w2000")}")
+  puts("#{doc} #{doc.get("k3").unwrap!} #{plain}")
+  puts("#{data.size} #{span.to_a.sum} #{parsed.unwrap!} #{add.call(1)} #{garbage > 0}")
+end
+"""
+
+
+def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
+    bytecode = program(tmp_path, "every", EVERY_LAYOUT)
+    for mode in ("off", "all"):
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
+
+
+EVERY_LAYOUT_OUTPUT = """\
+2000 w1999 1999000 1237.5 99.0 100
+p299 dot,box 7 seven
+299 299 false p0
+2000 true false
+{"k9":9,"k8":8,"k7":7,"k6":6,"k5":5,"k4":4,"k3":3,"k2":2,"k1":1,"k0":0,"list":[1,"two",3.5]} 3 {"a":1,"b":[true,null]}
+11 42 42 2301 true
+"""
+
+
 def boehm_objects(bytecode, tmp_path, mode):
     """The objects the collector gave the program's turns one by one, from the gc trace's alloc lines."""
     path = tmp_path / ("young-%s.trace" % mode)
@@ -261,10 +391,11 @@ def boehm_objects(bytecode, tmp_path, mode):
 
 
 def test_young_chunks_take_most_values_off_the_collector(tmp_path):
-    """The point of the chunks (#2175): one collector allocation per chunk, not one per value."""
+    """The point of the chunks (#2175): one collector allocation per chunk, not one per value, when most values die
+    young (the values that live through an evacuation are copied into the collector one by one)."""
     if asan_build():
         pytest.skip("an ASan build has no young chunks")
-    bytecode = program(tmp_path, "young", YOUNG)
+    bytecode = program(tmp_path, "state", GROWING_LOOPS["state"])
     off = boehm_objects(bytecode, tmp_path, "off")
     atomic = boehm_objects(bytecode, tmp_path, "atomic")
     full = boehm_objects(bytecode, tmp_path, "all")

@@ -1147,6 +1147,35 @@ static bool idle_wait(agc_vm *vm) {
   return agc_io_run_for(vm, due > now ? due - now : 0, false);
 }
 
+/* The registers of T's frames: a native frame takes the result in its base, and its callbacks start above it. */
+static size_t live_registers(const agc_vm *vm, const agc_task *t) {
+  size_t top = 0;
+  for (uint32_t k = 0; k < t->frame_count; k++) {
+    const agc_frame *f = &t->frames[k];
+    size_t end = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
+    if (end > top) top = end;
+  }
+  return top < t->reg_capacity ? top : t->reg_capacity;
+}
+
+/* Copies the young values that T's registers and fields reach out of its chunks (vm/nursery.c), after a turn that
+   yielded: no other thread touches a task that is neither parked nor queued. Native frames and steppers keep what
+   they hold, which stays where it is. */
+static void evacuate(agc_vm *vm, agc_task *t) {
+  if (t->callbacks || !agc_young_due(&t->young)) return;
+  agc_evac e;
+  agc_evac_begin(&e, &t->young);
+  size_t live = live_registers(vm, t);
+  for (size_t k = 0; k < live; k++) agc_evac_value(&e, &t->regs[k]);
+  agc_evac_value(&e, &t->trap_wrap);
+  if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
+  if (agc_evac_young(&e, t->build_spare)) {
+    t->build_spare = NULL;
+    t->build_spare_cap = 0;
+  }
+  agc_evac_end(&e);
+}
+
 /* One turn of T on this scheduler and its end. True when `main` has returned. */
 static bool run_task(agc_vm *vm, agc_task *t) {
   vm->task = t;
@@ -1157,7 +1186,10 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   bool young = !AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL);
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
-  if (young) agc_young_leave(outer);
+  if (young) {
+    agc_young_leave(outer);
+    if (ran && r == AGC_TURN_YIELD) evacuate(vm, t);
+  }
   t->steps += agc_turn_finish(vm);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */

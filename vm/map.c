@@ -627,3 +627,38 @@ agc_map *agc_map_delete_hash(agc_vm *vm, const agc_map *m, uint64_t hash, agc_va
 agc_map *agc_map_delete(agc_vm *vm, const agc_map *m, agc_value key) {
   return agc_map_delete_hash(vm, m, agc_key_hash(vm, key), key);
 }
+
+void agc_map_evac(agc_evac *e, agc_map **slot) {
+  if (agc_evac_young(e, *slot)) *slot = agc_evac_copy(e, *slot, sizeof(agc_map), false, AGC_EVAC_MAP, 0);
+}
+
+static void evac_node(agc_evac *e, agc_hamt **slot) {
+  const agc_hamt *n = *slot;
+  if (agc_evac_young(e, n)) *slot = agc_evac_copy(e, n, node_bytes(n->leaves, n->children), false, AGC_EVAC_HAMT, 0);
+}
+
+static void evac_cell(agc_evac *e, agc_keys **slot) {
+  if (agc_evac_young(e, *slot)) *slot = agc_evac_copy(e, *slot, sizeof(agc_keys), false, AGC_EVAC_KEYS, 0);
+}
+
+/* The dropped list is made in the collector (agc_map_delete_hash), never young. */
+void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux) {
+  (void)aux;
+  if (kind == AGC_EVAC_MAP) {
+    agc_map *m = object;
+    if (m->table) evac_node(e, &m->table);
+    if (m->reversed) evac_cell(e, &m->reversed);
+  } else if (kind == AGC_EVAC_HAMT) {
+    agc_hamt *n = object;
+    for (uint32_t k = 0; k < n->leaves; k++) {
+      agc_evac_value(e, &n->leaf[k].key);
+      agc_evac_value(e, &n->leaf[k].value);
+    }
+    agc_hamt **children = kids_mut(n);
+    for (uint32_t k = 0; k < n->children; k++) evac_node(e, &children[k]);
+  } else {
+    agc_keys *cell = object;
+    agc_evac_value(e, &cell->key);
+    if (cell->next) evac_cell(e, &cell->next);
+  }
+}

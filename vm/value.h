@@ -683,15 +683,22 @@ void agc_alloc_count_start(void);
 agc_alloc_counts agc_alloc_count_end(void);
 
 /* The young space of a task (vm/nursery.c): a bump region in a chunk that the collector gave, for each kind of
-   object (with pointers, and atomic). `early` counts the young bytes the task allocated before it took a chunk. */
+   object (with pointers, and atomic). `early` counts the young bytes the task allocated before it took a chunk.
+   `region` (an array of the collector, made with the first chunk) holds the `regions` parts of chunks that the task
+   has bumped in since its last evacuation: what an evacuation copies out. */
 #define AGC_YOUNG_SMALL ((size_t)4096)
 typedef struct {
   char *next, *end;
   size_t size;
 } agc_young_space;
 typedef struct {
+  char *start, *end;
+} agc_young_region;
+typedef struct {
   agc_young_space scanned, atomic;
   uint64_t early;
+  agc_young_region *region;
+  uint32_t regions;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
@@ -722,6 +729,45 @@ void agc_gc_stress_step(void);
 #endif
 /* Lets go of the task's chunks; what is in them stays as long as anything points into it. */
 void agc_young_drop(agc_young *young);
+
+/* An evacuation (vm/nursery.c), at the end of a turn of the task that owns YOUNG once agc_young_due: the caller hands
+   each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
+   copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks are never rewound, so a
+   value that something else still points into stays where it is, unchanged; values are immutable, so either copy
+   serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers under its AGC_EVAC_ kind and
+   the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
+typedef enum {
+  AGC_EVAC_VALUES, AGC_EVAC_LIST, AGC_EVAC_BRANCH, AGC_EVAC_LEAF, AGC_EVAC_MAP, AGC_EVAC_HAMT, AGC_EVAC_KEYS,
+  AGC_EVAC_JSON
+} agc_evac_kind;
+typedef struct {
+  const void *from;
+  void *to;
+} agc_evac_pair;
+typedef struct {
+  void *object;
+  uint32_t kind, aux;
+} agc_evac_item;
+typedef struct {
+  agc_young *young;
+  agc_evac_pair *table;
+  agc_evac_item *todo;
+  size_t cap, used, todo_cap, todo_n;
+} agc_evac;
+bool agc_young_due(const agc_young *young);
+void agc_evac_begin(agc_evac *e, agc_young *young);
+bool agc_evac_young(const agc_evac *e, const void *p);
+void agc_evac_value(agc_evac *e, agc_value *v);
+/* The copy of the young object at P, of SIZE bytes: the one made before, or a new one, queued under KIND with AUX
+   unless ATOMIC. */
+void *agc_evac_copy(agc_evac *e, const void *p, size_t size, bool atomic, agc_evac_kind kind, uint32_t aux);
+void agc_evac_end(agc_evac *e);
+void agc_list_evac(agc_evac *e, agc_list **slot);
+void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
+void agc_map_evac(agc_evac *e, agc_map **slot);
+void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
+void agc_json_evac(agc_evac *e, agc_json **slot);
+void agc_json_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 /* AGENTICA_GC_YOUNG: "off" (the default), "atomic" (pointer-free objects only) or "all". agc_young_setting is false
    for any other value (agc_launch_env reports it); agc_young_setup, from agc_init, keeps the default then. */
 typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ATOMIC, AGC_YOUNG_ALL } agc_young_mode;
