@@ -1152,7 +1152,12 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   atomic_store_explicit(&t->state, AGC_TASK_RUNNING, memory_order_relaxed);
   agc_turn_begin(vm);
   agc_turn_result r = AGC_TURN_DONE;
+  /* gc_survival measures what the collector is given object by object, so it runs without young chunks. */
+  bool young = !AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL);
+  agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
+  if (young) agc_young_leave(outer);
+  if (!ran || r == AGC_TURN_DONE) agc_young_drop(&t->young);
   t->steps += agc_turn_finish(vm);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */
@@ -1282,6 +1287,7 @@ static void sched_main(void *arg) {
     agc_io_service_reset(vm);
     agc_run_over(vm);
   }
+  agc_young_leave(NULL);
   trace_alloc(vm, false);
   agc_gc_thread_leave();
 }
@@ -1356,6 +1362,9 @@ agc_outcome agc_vm_run(agc_vm *vm) {
   trace_gc_start(vm);
   survival_start(vm);
   if (vm->rt->schedulers > 1) return run_threads(vm);
+  /* A failure that ends the run jumps over run_task's agc_young_leave; the young space of an outer run (a session's
+     front end) comes back here. */
+  agc_young *outer_young = agc_young_enter(NULL);
   if (AGC_CATCH(vm->fail) == 0) {
     agc_profile_start(vm);
     agc_task_enter(vm, vm->rt->main, vm->rt->program->entry);
@@ -1386,6 +1395,7 @@ agc_outcome agc_vm_run(agc_vm *vm) {
     agc_sync_reset(vm);
     agc_io_service_reset(vm);
   }
+  agc_young_leave(outer_young);
   trace_end(vm);
   return vm->rt->outcome;
 }

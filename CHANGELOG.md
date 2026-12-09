@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `AGENTICA_GC_YOUNG=atomic` or `all` lets each task allocate its values in chunks of its own, so allocating tasks scale across schedulers, for more memory; off by default (#2175).
 - `AGENTICA_VM_TRACE=gc_survival` reports how many small objects are still live at the end of each window of allocation, the share a young-generation collector would promote; `make gc-survival` runs it over the benchmarks (#1695).
 
 ### Fixed

@@ -682,6 +682,42 @@ typedef struct {
 void agc_alloc_count_start(void);
 agc_alloc_counts agc_alloc_count_end(void);
 
+/* The young space of a task (vm/nursery.c): a bump region in a chunk that the collector gave, for each kind of
+   object (with pointers, and atomic). `early` counts the young bytes the task allocated before it took a chunk. */
+#define AGC_YOUNG_SMALL ((size_t)4096)
+typedef struct {
+  char *next, *end;
+  size_t size;
+} agc_young_space;
+typedef struct {
+  agc_young_space scanned, atomic;
+  uint64_t early;
+} agc_young;
+/* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
+   and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
+   that with young allocation off (no young space) a constructor pays one thread-local load more than agc_alloc. */
+extern _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void *agc_young_alloc(agc_young *young, size_t size, bool atomic);
+static inline void *agc_alloc_young(size_t size) {
+  agc_young *y = agc_young_current;
+  return __builtin_expect(y != NULL, 0) ? agc_young_alloc(y, size, false) : agc_alloc(size);
+}
+static inline void *agc_alloc_young_atomic(size_t size) {
+  agc_young *y = agc_young_current;
+  return __builtin_expect(y != NULL, 0) ? agc_young_alloc(y, size, true) : agc_alloc_atomic(size);
+}
+/* Makes YOUNG the thread's young space and returns the one before (NULL outside a turn); with young allocation off it
+   changes nothing. agc_young_leave puts the one before back. */
+agc_young *agc_young_enter(agc_young *young);
+void agc_young_leave(agc_young *outer);
+/* Lets go of the task's chunks; what is in them stays as long as anything points into it. */
+void agc_young_drop(agc_young *young);
+/* AGENTICA_GC_YOUNG: "off" (the default), "atomic" (pointer-free objects only) or "all". agc_young_setting is false
+   for any other value (agc_launch_env reports it); agc_young_setup, from agc_init, keeps the default then. */
+typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ATOMIC, AGC_YOUNG_ALL } agc_young_mode;
+bool agc_young_setting(const char *text, agc_young_mode *out);
+void agc_young_setup(const char *text);
+
 /* The gc_survival trace (vm/gc_survival.c): the objects under AGC_SURVIVAL_SMALL bytes that the calling thread
    allocates, and how many of them a full collection at the first turn end past each window of bytes keeps. A site is
    the return address in the caller of agc_alloc or agc_alloc_atomic; the last slot of the table holds every site that

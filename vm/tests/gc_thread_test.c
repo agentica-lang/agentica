@@ -1,8 +1,8 @@
 /*
- * Boehm with threads (docs/vm/10-io-multicore.md §10.2.3, "GC"): threads that libuv starts register with the
- * collector, allocate, and are scanned and stopped by collections that any of them starts. Each thread keeps its list
- * head only in a local variable, so a collector that missed its stack would free live nodes, and the list check after
- * would fail. Also: agc_init's heap divisor and floor, and a collector abort's line. No collector under sanitizers.
+ * Boehm with threads (docs/vm/10-io-multicore.md §10.2.3, "GC"): threads that libuv starts register, allocate (also
+ * in young chunks, vm/nursery.c), and are scanned and stopped by collections that any of them starts. Each keeps its
+ * list head only in a local, so a missed stack or chunk would free live nodes. Also: agc_init's heap divisor and
+ * floor, and a collector abort's line. No collector under sanitizers.
  */
 #include "../value.h"
 
@@ -36,12 +36,13 @@ typedef struct node {
 
 static _Atomic int finished;
 static _Atomic bool failed;
+static bool young_nodes;
 
 /* Builds NODES nodes holding SEED + k, collects between rounds, and checks every node. */
 static void build_and_check(uint64_t seed) {
   node *head = NULL;
   for (uint64_t k = 0; k < NODES; k++) {
-    node *n = agc_alloc(sizeof *n);
+    node *n = young_nodes ? agc_alloc_young(sizeof *n) : agc_alloc(sizeof *n);
     n->next = head;
     n->value = seed + k;
     head = n;
@@ -59,7 +60,10 @@ static void work(void *arg) {
     atomic_store(&failed, true);
     return;
   }
+  agc_young young = {0};
+  agc_young *outer = agc_young_enter(&young);
   build_and_check((uint64_t)(uintptr_t)arg * 1000000u);
+  agc_young_leave(outer);
   atomic_fetch_add(&finished, 1);
   agc_gc_thread_leave();
 }
@@ -194,6 +198,46 @@ static void gc_aborts(void) {
 }
 #endif
 
+static void run_threads(void) {
+  atomic_store(&finished, 0);
+  uv_thread_t threads[THREADS];
+  for (uintptr_t k = 0; k < THREADS; k++) assert(uv_thread_create(&threads[k], work, (void *)(k + 1)) == 0);
+  build_and_check(0);
+  for (size_t k = 0; k < THREADS; k++) assert(uv_thread_join(&threads[k]) == 0);
+  assert(!atomic_load(&failed) && atomic_load(&finished) == THREADS);
+}
+
+/* AGENTICA_GC_YOUNG's values; then "all", and the bump itself: after the first young bytes a task allocates one by
+   one, small objects come 16-byte aligned and next to each other, and a big one or one outside a turn does not. */
+static void young_settings(void) {
+  agc_young_mode mode = AGC_YOUNG_ALL;
+  assert(agc_young_setting(NULL, &mode) && mode == AGC_YOUNG_ALL);
+  assert(agc_young_setting("off", &mode) && mode == AGC_YOUNG_OFF);
+  assert(agc_young_setting("atomic", &mode) && mode == AGC_YOUNG_ATOMIC);
+  assert(agc_young_setting("all", &mode) && mode == AGC_YOUNG_ALL);
+  assert(!agc_young_setting("on", &mode) && !agc_young_setting("ALL", &mode));
+  agc_young_setup("all");
+#if defined(__SANITIZE_ADDRESS__)
+  return;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+  return;
+#endif
+#endif
+  agc_young young = {0};
+  assert(agc_young_enter(&young) == NULL);
+  for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);
+  char *a = agc_alloc_young(0), *b = agc_alloc_young(24), *c = agc_alloc_young(8);
+  assert(((uintptr_t)a & 15) == 0 && b == a + 16 && c == b + 32);
+  char *big = agc_alloc_young(AGC_YOUNG_SMALL);
+  assert(big != c + 16);
+  agc_young_leave(NULL);
+  char *outside = agc_alloc_young(16);
+  assert(outside != c + 16);
+  agc_young_drop(&young);
+  assert(!young.scanned.next && !young.early);
+}
+
 int main(void) {
   agc_init();
 #if !defined(_WIN32) && !defined(AGC_NO_GC)
@@ -218,11 +262,10 @@ int main(void) {
   collect_beside_a_held_heap();
   assert(!atomic_load(&failed));
 #endif
-  uv_thread_t threads[THREADS];
-  for (uintptr_t k = 0; k < THREADS; k++) assert(uv_thread_create(&threads[k], work, (void *)(k + 1)) == 0);
-  build_and_check(0);
-  for (size_t k = 0; k < THREADS; k++) assert(uv_thread_join(&threads[k]) == 0);
-  assert(!atomic_load(&failed) && atomic_load(&finished) == THREADS);
+  run_threads();
+  young_nodes = true;
+  young_settings();
+  run_threads();
   /* The collector still works for the main thread once the others have left. */
   build_and_check(7);
   agc_gc_collect();

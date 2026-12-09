@@ -130,6 +130,98 @@ def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
     assert golden_outcome(path, tmp_path, FLAGS) == diff.read_expected(path)
 
 
+# The same replay with every value in young chunks (AGENTICA_GC_YOUNG=all, vm/nursery.c) and a heap that collects
+# often, in the slow tier: a chunk that the collector freed while a value in it was still in use would show here.
+@pytest.mark.slow
+@pytest.mark.parametrize("path", fixture_cases())
+def test_a_fixture_keeps_its_golden_on_four_schedulers_with_young_chunks(path, tmp_path):
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    young = {"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0"}
+    assert golden_outcome(path, tmp_path, FLAGS, young) == diff.read_expected(path)
+
+
+# Tasks on four schedulers build strings, lists, maps and structs in their young chunks, send them to the main task,
+# end (which lets their chunks go) or are cancelled in the middle of allocating, while the small heap collects often;
+# the main task reads every value after its maker has ended.
+YOUNG = """\
+struct Item
+  name: String
+  tags: List[String]
+end
+
+def build(k: Int, out: Channel[Map[String, Item]]) -> Int
+  items: Map[String, Item] = {}
+  for i in 0...10000
+    name = "item-#{k}-#{i}"
+    items = items.put(name, Item(name: name, tags: name.split("-")))
+  end
+  out.send(items, 60000).unwrap!
+  items.size
+end
+
+def spin(_k: Int) -> Int
+  total = 0
+  while true
+    total += "x#{total}".size
+  end
+  total
+end
+
+def main() -> Void
+  out: Channel[Map[String, Item]] = Channel.new(8)
+  spinners = (1..4).to_a.map { |k| Task.spawn(&spin, k) }
+  makers = (1..8).to_a.map { |k| Task.spawn { build(k, out) } }
+  sizes = makers.map { |t| Task.await(t) }
+  spinners.each { |t| Task.cancel(t) }
+  total = 0
+  for _ in 0...8
+    items = out.recv(60000).unwrap!
+    for name in items.keys
+      item = items.get(name).unwrap!
+      total += item.name.size + item.tags.size
+    end
+  end
+  puts("#{sizes.sum} #{total}")
+end
+"""
+
+
+def expected_young():
+    names = ["item-%d-%d" % (k, i) for k in range(1, 9) for i in range(10000)]
+    return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
+
+
+@pytest.mark.parametrize("mode", ["off", "atomic", "all"])
+def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
+    bytecode = program(tmp_path, "young", YOUNG)
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
+    assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
+
+
+def boehm_objects(bytecode, tmp_path, mode):
+    """The objects the collector gave the program's turns one by one, from the gc trace's alloc lines."""
+    path = tmp_path / ("young-%s.trace" % mode)
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+    assert result.code == 0, result.stderr
+    lines = path.read_text(encoding="utf-8").splitlines()
+    counts = [re.search(r" alloc sched=[0-9]+ scanned_objects=([0-9]+) .*atomic_objects=([0-9]+)", line)
+              for line in lines]
+    return [sum(int(match.group(k)) for match in counts if match) for k in (1, 2)]
+
+
+def test_young_chunks_take_most_values_off_the_collector(tmp_path):
+    """The point of the chunks (#2175): one collector allocation per chunk, not one per value."""
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    bytecode = program(tmp_path, "young", YOUNG)
+    off = boehm_objects(bytecode, tmp_path, "off")
+    atomic = boehm_objects(bytecode, tmp_path, "atomic")
+    full = boehm_objects(bytecode, tmp_path, "all")
+    assert atomic[0] >= off[0] // 2 and atomic[1] * 10 < off[1], (off, atomic)
+    assert full[0] * 10 < off[0] and full[1] * 10 < off[1], (off, full)
+
+
 FAN_OUT = """\
 def work(n: Int) -> Int
   total = 0

@@ -608,6 +608,17 @@ def test_a_bad_heap_size_is_a_start_error(tmp_path):
         assert (ran.code, ran.stdout) == (0, "hello\n")
 
 
+def test_a_bad_young_setting_is_a_start_error(tmp_path):
+    """AGENTICA_GC_YOUNG takes off, atomic or all (vm/nursery.c); anything else is a start error (status 2)."""
+    program = compile_agc(HELLO, tmp_path / "hello.agcb")
+    for setting in ("on", "ALL", "1"):
+        refused = run_vm(program, env=vm_environment({"AGENTICA_GC_YOUNG": setting}), timeout=scaled(10))
+        assert (refused.code, refused.stdout, "AGENTICA_GC_YOUNG needs" in refused.stderr) == (2, "", True)
+    for setting in ("", "off", "atomic", "all"):
+        ran = run_vm(program, env=vm_environment({"AGENTICA_GC_YOUNG": setting}), timeout=scaled(10))
+        assert (ran.code, ran.stdout) == (0, "hello\n")
+
+
 SCHEDULERS_RANGE = "needs an integer from 1 to 1024"
 RAN_ON = re.compile(r"^agc-trace \S+ sched run schedulers=([0-9]+)$", re.M)
 
