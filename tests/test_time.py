@@ -31,7 +31,8 @@ require(find_spec("hypothesis") is not None, "hypothesis is required (poetry ins
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
 # A fast run draws 20 lists, the slow tier the count of its profile. Not for the tests that check that every verdict came
-# up 100 times (`agree` and the comparisons), which need the draws of the profile.
+# up 100 times (`agree` and the comparisons): they need the 50 draws of the fast profile, and the slow tier skips them (their
+# `given` is inside the test, so pytest sees no property).
 EXAMPLES = settings() if SLOW else settings(max_examples=20)
 
 INT_MIN = -(2 ** 63)

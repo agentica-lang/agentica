@@ -33,8 +33,9 @@ Add one where the bugs hide in the input space, not in one example:
   replays the same few examples (derandomized, no example database), the slow
   tier draws 300 from a seed it prints (1000 with `AGENTICA_HYPOTHESIS_SOAK=1`,
   which the weekly sweep sets). A costly example lowers the counts with
-  `settings(max_examples=(500 if HYPOTHESIS_SOAK else 200) if SLOW else 25)`. Replay a slow-tier seed
-  with `PYTEST_ADDOPTS=--hypothesis-seed=N make test-slow TESTS=...`.
+  `settings(max_examples=(500 if HYPOTHESIS_SOAK else 200) if SLOW else 25)`.
+  Replay a slow-tier seed with
+  `PYTEST_ADDOPTS=--hypothesis-seed=N make test-slow TESTS=...`.
 - A failure prints the shrunk example and a `@reproduce_failure` line; put the
   program's input and the VM's output in the assertion message so the shrunk
   case reads alone.

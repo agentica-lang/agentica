@@ -185,8 +185,8 @@ proof). These are the rules they do not show.
   s). The weights come from a CI run: when a module gets slow or a new one is
   big, copy its `... passed in Ns` time from the log into the file. Changing `N`
   in `ci.yml` needs no other change. `tests/test_vm_multicore.py` takes about
-  140 s in the slow tier alone, so that tier cannot go below it without splitting the
-  module.
+  140 s in the slow tier alone, so that tier cannot go below it without
+  splitting the module.
 - **Four schedulers.** A VM runs on one scheduler per core unless its test
   pins a count, and the Linux runners have four cores, so `make test` in the
   fast shards already runs the TCP, TLS, HTTP, process and BDD modules on four
