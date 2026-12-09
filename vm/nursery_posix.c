@@ -96,9 +96,10 @@ bool agc_young_check_setup(void) {
 static void map_locked(void *data) {
   request *q = data;
   q->start = mmap(NULL, q->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-  chunk *c = q->scanned ? malloc(sizeof *c) : NULL;
-  if (q->start == MAP_FAILED || (q->scanned && !c)) agc_out_of_memory();
-  if (!c) return;
+  if (q->start == MAP_FAILED) agc_out_of_memory();
+  if (!q->scanned) return;
+  chunk *c = malloc(sizeof *c);
+  if (!c) agc_out_of_memory();
   *c = (chunk){check.chunks, NULL, q->start, q->start + q->size};
   if (c->next) c->next->prev = c;
   check.chunks = c;
