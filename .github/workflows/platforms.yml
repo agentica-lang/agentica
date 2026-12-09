@@ -6,10 +6,14 @@ name: Platforms
 # summary that fails when an area has no passed case, a module did not finish, or a case was skipped for a reason that is
 # not on the reviewed list (host-only: pairs in HOST_ONLY_ALLOWED; known-issue: numbers in KNOWN_ISSUES). A last job,
 # `conformance all-systems`, puts the five summaries side by side and fails when a case ran on no system.
-# Pushes to master and manual runs (`gh workflow run platforms.yml --ref BRANCH`) always run all five. A pull request
-# runs all five when tools/ci_changes.py says its files need them (the VM, the build, stage0, the release tooling, this
-# workflow, the test code that differs by system), and none otherwise; the `systems` job prints why. A pull request that
-# changes only the docs, the site or Markdown files does not start this workflow, as in ci.yml.
+# Manual runs (`gh workflow run platforms.yml --ref BRANCH`) run all five. A pull request runs the systems of
+# tools/ci_systems.py except macOS Intel (NOT_ON_PULL_REQUESTS: the slowest runner) when tools/ci_changes.py says its files
+# need them (the VM, the build, stage0, the release tooling, this workflow, the test code that differs by system), and none
+# otherwise; the `systems` job prints why. A push to master runs a system unless its tree already passed there: every
+# passing job uploads the artifact `tested-<platform>-<tree id>`, and the push looks for that name (the tree of the merge
+# commit equals the tree the pull request tested only when master did not move in between; else the system runs again).
+# macOS Intel never has one, so it runs on every push. A pull request that changes only the docs, the site or Markdown
+# files does not start this workflow, as in ci.yml.
 on:
   pull_request:
     paths-ignore:
@@ -31,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # A new push to a pull request cancels its older run. A master push gets a group of its own, so it is never cancelled or
 # replaced while it waits: every merge is tested.
@@ -68,9 +73,26 @@ jobs:
           else
             python3 tools/ci_changes.py --all | tee -a "$GITHUB_OUTPUT"
           fi
+      # On a push: the systems with a `tested-<platform>-<tree>` artifact (expired ones do not count: that system runs again).
+      - id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          tested=""
+          for platform in $(python3 tools/ci_systems.py names); do
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$platform-$tree" \
+              --jq '[.artifacts[] | select(.expired == false)] | length')
+            echo "$platform: $found artifact(s) for tree $tree"
+            if [ "$found" -gt 0 ]; then tested="$tested $platform"; fi
+          done
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
       - id: pick
         env:
-          ALL: ${{ github.event_name != 'pull_request' || steps.changes.outputs.platforms == 'true' }}
+          EVENT: ${{ github.event_name }}
+          NEEDED: ${{ steps.changes.outputs.platforms }}
+          TESTED: ${{ steps.tested.outputs.tested }}
         run: python3 tools/ci_systems.py platforms >> "$GITHUB_OUTPUT"
 
   conformance:
@@ -246,13 +268,30 @@ jobs:
         with:
           path: build/ccache
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+      # The last step, only when every step before it passed: the name of this artifact says that this tree passed on this
+      # system, which the `systems` job of a push to master looks for.
+      - id: tree
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p build/tested
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > build/tested/tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: tested-${{ matrix.platform }}-${{ steps.tree.outputs.tree }}
+          path: build/tested/tree.txt
+          retention-days: 14
 
-  # The five summaries side by side: a case that no system ran (host-only or open gap on all of them) proves nothing,
-  # and one job cannot see that. It runs only when all five systems were picked (always, when any is).
+  # The summaries side by side: a case that no system ran (host-only or open gap on all of them) proves nothing, and one job
+  # cannot see that. It runs when all five systems were picked, and on a pull request, which has no macOS Intel summary
+  # (--missing-ok). A push that skipped a system does not run it: the pull request did.
   summary:
     name: conformance all-systems
     needs: [systems, conformance]
-    if: ${{ !cancelled() && needs.conformance.result != 'skipped' && needs.systems.outputs.all == 'true' }}
+    if: ${{ !cancelled() && needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -265,4 +304,4 @@ jobs:
           pattern: conformance-*
           path: build/conformance-all
       - name: Every case ran on at least one system
-        run: python3 tools/conformance.py merge build/conformance-all
+        run: python3 tools/conformance.py merge build/conformance-all ${{ github.event_name == 'pull_request' && '--missing-ok macos-x86_64' || '' }}

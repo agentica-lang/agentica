@@ -27,9 +27,16 @@ def names(picked):
     return [s["platform"] for s in picked]
 
 
-def test_platforms_runs_all_five_or_none():
-    assert names(systems.platforms(True)) == systems.NAMES
-    assert systems.platforms(False) == []
+def test_platforms_runs_what_the_event_and_the_tested_trees_say():
+    four = [name for name in systems.NAMES if name != "macos-x86_64"]
+    assert names(systems.platforms("workflow_dispatch")) == systems.NAMES
+    assert names(systems.platforms("pull_request", needed=True)) == four
+    assert systems.platforms("pull_request", needed=False) == []
+    assert names(systems.platforms("push")) == systems.NAMES
+    assert names(systems.platforms("push", tested=["linux-x86_64", "windows-x86_64"])) == [
+        "linux-arm64", "macos-x86_64", "macos-arm64"]
+    # macOS Intel is never tested by a pull request, so a push runs it whatever the tested list says.
+    assert names(systems.platforms("push", tested=systems.NAMES)) == ["macos-x86_64"]
 
 
 def test_the_files_that_need_platforms_run_all_five(capsys):
@@ -45,7 +52,7 @@ def test_the_files_that_need_platforms_run_all_five(capsys):
                  "compiler/io/native_build.agc", "compiler/packages/native_library.agc",
                  "compiler/packages/native_build.agc", "pyproject.toml", "poetry.lock"):
         assert changes.classify(["compiler/app/cli.agc", path])["platforms"], path
-    assert "platforms: all five (vm/interp.c)" in capsys.readouterr().err
+    assert "platforms: the pull request systems (vm/interp.c)" in capsys.readouterr().err
     for files in (["compiler/app/cli.agc", "compiler/check/check_call.agc"], ["stdlib/cache.agc"], ["docs/x.md"],
                   ["tests/test_vm_bits.py", "tests/fixtures/vm/hello.agc"], [".github/workflows/ci.yml"]):
         assert not changes.classify(files)["platforms"], files

@@ -177,7 +177,8 @@ proof). These are the rules they do not show.
   names to require. Site examples is needed too when the PR touches
   `site/content/`. Docs-only PRs skip `ci.yml` and `platforms.yml` and do not
   wait for CI. With `watch-ci`: `--sha <head>`, and when Platforms runs also
-  `--require 'conformance (macos|windows)'`. A timing assertion of
+  `--require 'conformance (macos|windows)'` (a PR has no macOS Intel job: that
+  pattern matches macOS ARM and Windows). A timing assertion of
   `vm/tests/loop_test.c` can flake on macOS: rerun once (`gh run rerun ID
   --failed`) and say so.
 - **Shards.** `tools/shard_tests.py` splits the modules longest first with the
@@ -295,13 +296,21 @@ runs it (`make` first). Its docs are in that clone (`docs/settings.md`,
 
 ## Conformance matrix (`platforms.yml`)
 
-The header of `platforms.yml` says what it runs. It runs all five systems (Linux
-x86_64 and ARM64, Windows, macOS Intel and ARM) on a PR whose files need them
-(the VM, the build, stage0, the release tooling, the workflow and the test code
-that differs by system: `PLATFORM_PATHS` of `tools/ci_changes.py`; its `systems`
-job prints why), and on every push to master. Other PRs run none: merge when
-`test` is green; master's run catches the rare gap, fixed in a new PR at once.
-`gh workflow run platforms.yml --ref BRANCH` forces a run. No step checks or
+The header of `platforms.yml` says what it runs. It runs four systems (Linux
+x86_64 and ARM64, Windows, macOS ARM) on a PR whose files need them (the VM, the
+build, stage0, the release tooling, the workflow and the test code that differs
+by system: `PLATFORM_PATHS` of `tools/ci_changes.py`; its `systems` job prints
+why). macOS Intel (the slowest runner) never runs on a PR: it runs on every push
+to master and by hand (`NOT_ON_PULL_REQUESTS` of `tools/ci_systems.py`; move the
+name to `NOT_ON_PUSH` to make it manual only). A push to master runs a system
+unless its tree already passed: each passing job uploads the artifact
+`tested-<platform>-<tree id>`, and the `systems` job of the push looks for that
+name (it holds only when master did not move between the PR's last run and the
+merge; else the system runs again, as it does for a PR that did not need
+Platforms). `conformance all-systems` runs on a PR (without macOS Intel) and
+on a push that ran all five. Other PRs run none: merge when `test` is green;
+master's run catches the rare gap, fixed in a new PR at once.
+`gh workflow run platforms.yml --ref BRANCH` forces a run of all five. No step checks or
 regenerates the frozen `vm/unicode_data.c`. Not in the matrix: the Docker and
 Wine groups, the slow tier, sanitizers, fuzz and gc-stress (`ci.yml`,
 `fuzz.yml`). A new `tests/test_*.py` must be in an area of

@@ -10,7 +10,7 @@ It prints the lines a step appends to $GITHUB_OUTPUT:
     trace         make vm-trace-off
     cchecker      the cchecker job
     shared        the shared-state locks job (make test-shared): C, or a test file that is not only for the front end, CLI, std or BDD
-    platforms     platforms.yml: all five systems
+    platforms     platforms.yml: the systems of a pull request (all but macOS Intel)
     std_only      the light path: only portable std/ modules, their tests and docs changed
     std_tests     on the light path, the test modules of the changed std modules
     std_fixtures  on the light path, the VM goldens that import them
@@ -225,7 +225,7 @@ def classify(files, root=ROOT):
         print(f"full path: {reason}", file=sys.stderr)
         light = None
     platform = next((f for f in files if PLATFORM_PATHS.match(f)), None)
-    print(f"platforms: all five ({platform})" if platform else "platforms: none (no file needs them)", file=sys.stderr)
+    print(f"platforms: the pull request systems ({platform})" if platform else "platforms: none (no file needs them)", file=sys.stderr)
     return {
         "c": any(C_PATHS.match(f) for f in files),
         "trace": any(TRACE_PATHS.match(f) for f in files),
