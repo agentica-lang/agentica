@@ -250,8 +250,11 @@ jobs:
           targets: dist/agentica build/vm/release/bootstrap/agentica vm-test-binaries
       - name: Slow tests
         run: make test-slow SHARD=${{ matrix.shard }}/2
-      - run: make vm-task-map
+      - name: The task map timing cases, at half the deadline scale of the other jobs (the runner has the CPU to itself here)
+        run: make vm-task-map
         if: matrix.shard == 2
+        env:
+          AGENTICA_TEST_TIMEOUT_SCALE: '2'
       - name: The latency check without turn costs, which must fail
         run: make vm-latency AGENTICA_TEST_SLOW=1
         if: matrix.shard == 2

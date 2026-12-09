@@ -12,7 +12,7 @@ import tempfile
 from importlib.util import find_spec
 from pathlib import Path
 
-from tests.agentica_test import SLOW, require
+from tests.agentica_test import HYPOTHESIS_SOAK, SLOW, require
 from tests.spec_support import check_many
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
@@ -242,7 +242,7 @@ def check_batch(batch):
 
 
 # A property runs in both tiers (tests/conftest.py): a few batches in the fast tier, many in the slow one.
-@settings(max_examples=400 if SLOW else 25)
+@settings(max_examples=(400 if HYPOTHESIS_SOAK else 150) if SLOW else 25)
 @given(st.lists(cases(), min_size=BATCH, max_size=BATCH))
 def test_case_exhaustiveness_matches_the_model(batch):
     check_batch(batch)
