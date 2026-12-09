@@ -236,6 +236,55 @@ static void test_callback_refusals(const char *directory) {
 #endif
 }
 
+static bool cancelled_error(agc_value result) {
+  const agc_result *r = agc_as_result(&vm, result);
+  if (r->ok) return false;
+  const agc_string *message = agc_as_string(&vm, r->value);
+  return message->bytes == strlen("task: cancelled") && memcmp(message->data, "task: cancelled", message->bytes) == 0;
+}
+
+static void check_line(agc_value handle, const char *line) {
+  agc_value args[] = {handle, agc_int(5000)};
+  const agc_string *got = agc_as_string(&vm, ok(call("File.read_line", args)));
+  assert(got->bytes == strlen(line) && memcmp(got->data, line, got->bytes) == 0);
+}
+
+/* A read in a cancelled task takes nothing from a handle that tasks share (#2197): neither a line the buffer already
+   holds nor one a job would read, and the next reader gets it. */
+static void test_a_cancelled_task_takes_no_line(const char *directory) {
+  char path[4300];
+  assert(snprintf(path, sizeof path, "%s/cancelled.txt", directory) > 0);
+  write_test_file(path, (const uint8_t *)"one\ntwo\n", 8);
+  agc_value open_args[] = {string(path), string("read"), agc_int(5000)};
+  agc_value handle = ok(call("File.open", open_args));
+  agc_value line_args[] = {handle, agc_int(5000)};
+  agc_value bytes_args[] = {handle, agc_int(3), agc_int(5000)};
+  for (int round = 0; round < 3; round++) {
+    atomic_store(&task->cancelled, true);
+    assert(cancelled_error(call("File.read_line", line_args)));
+    assert(cancelled_error(call("File.read_bytes.bytes", bytes_args)));
+    atomic_store(&task->cancelled, false);
+    if (round == 0) check_line(handle, "one");
+    if (round == 1) check_line(handle, "two");
+  }
+  assert(!agc_as_result(&vm, call("File.read_line", line_args))->ok);
+  ok(call("File.close", line_args));
+  atomic_store(&task->cancelled, true);
+  assert(!cancelled_error(call("File.read_line", line_args)));
+  atomic_store(&task->cancelled, false);
+  open_args[1] = string("write");
+  line_args[0] = ok(call("File.open", open_args));
+  atomic_store(&task->cancelled, true);
+  agc_value refused = call("File.read_line", line_args);
+  atomic_store(&task->cancelled, false);
+  const agc_string *message = agc_as_string(&vm, agc_as_result(&vm, refused)->value);
+  const char *want = "filesystem: file handle is not open for reading";
+  assert(!agc_as_result(&vm, refused)->ok && message->bytes == strlen(want) &&
+         memcmp(message->data, want, message->bytes) == 0);
+  ok(call("File.close", line_args));
+  assert(agc_fs_unlink(path) == 0);
+}
+
 /* File.write_bytes and File.read_bytes on Bytes: a file reads back the same, chunk by chunk, and a write over 1 MiB
    is refused before anything is buffered. */
 static void test_byte_keys(const char *directory) {
@@ -565,6 +614,7 @@ int main(void) {
   test_byte_keys(directory);
   test_temp_files(directory);
   test_callback_refusals(directory);
+  test_a_cancelled_task_takes_no_line(directory);
   int fd = agc_fs_open(path, AGC_FS_READ);
   uint8_t data[257];
   assert(fd >= 0 && agc_fs_read(fd, data, sizeof data) == 256);

@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "e14c6d7dcd21"
+source_hash: "813465b96373"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -380,7 +380,7 @@ end
 File.read_line(handle: File.Handle, timeout_ms: Int = 30000) -> Result[String]
 ```
 
-Lee una línea sin su terminador (LF o CRLF; una última línea sin terminador también cuenta). El texto es UTF-8 estricto. Al final del archivo, o ante un UTF-8 no válido, devuelve un resultado de error. Recorre con `while line.ok?`, o usa `File.each_line`.
+Lee una línea sin su terminador (LF o CRLF; una última línea sin terminador también cuenta). El texto es UTF-8 estricto. Al final del archivo, o ante un UTF-8 no válido, devuelve un resultado de error. Recorre con `while line.ok?`, o usa `File.each_line`. En una tarea cancelada no toma nada y devuelve `error("task: cancelled")`, así que la línea queda para el siguiente lector de un handle que comparten varias tareas; `File.read_bytes` hace lo mismo.
 
 ## File.each_line {#fileeach_line}
 

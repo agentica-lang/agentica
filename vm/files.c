@@ -2307,9 +2307,16 @@ static file_state *write_state(agc_vm *vm, agc_value handle, int64_t *timeout, a
   return usable(vm, handle, false, failure);
 }
 
+/* read_state for a read that takes input: a cancelled task takes none (agc_read_cancelled), so the buffered line or the
+   bytes stay for the next reader of a shared handle. */
+static file_state *take_state(agc_vm *vm, agc_value handle, int64_t *timeout, agc_value *failure) {
+  file_state *st = read_state(vm, handle, timeout, failure);
+  return st && !agc_read_cancelled(vm, failure) ? st : NULL;
+}
+
 static agc_value read_op(agc_vm *vm, agc_value handle, op_kind kind, size_t count, int64_t timeout) {
   agc_value failure;
-  file_state *st = read_state(vm, handle, &timeout, &failure);
+  file_state *st = take_state(vm, handle, &timeout, &failure);
   if (!st) return failure;
   op *o = call_op(vm, kind, st);
   o->count = count;
@@ -2343,14 +2350,15 @@ static bool decode_line(agc_vm *vm, file_state *st, size_t len, size_t consume, 
    here, with no job and so no hop to the I/O thread. This is safe because a File handle's row is shared under
    rt->sync, which the builtin holds (with several schedulers the scan, the check and the copy run under it, as
    File.each_line's do), and blocked() having taken the lock means that no job holds the state: only a job of a call
-   holds the handle, and the buffer is read and moved by the job or by this code, never at the same time. Only a whole
-   line is taken here; an incomplete one, a line over LIMIT and the end of the file go to the job, which reads more
-   and builds the same errors. */
+   holds the handle, and the buffer is read and moved by the job or by this code, never at the same time. A cancelled
+   task is refused before the take (take_state), so the line stays for the next reader. Only a whole line is taken
+   here; an incomplete one, a line over LIMIT and the end of the file go to the job, which reads more and builds the
+   same errors. */
 static agc_value builtin_read_line(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
   int64_t timeout = agc_as_int(vm, args[1]);
   agc_value failure;
-  file_state *st = read_state(vm, args[0], &timeout, &failure);
+  file_state *st = take_state(vm, args[0], &timeout, &failure);
   if (!st) return failure;
   line_scan found = scan_line(st, 0, LIMIT + 1, LIMIT, false);
   if (found.kind == LINE_FOUND) {

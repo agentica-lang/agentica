@@ -379,7 +379,7 @@ end
 File.read_line(handle: File.Handle, timeout_ms: Int = 30000) -> Result[String]
 ```
 
-Reads one line without its line ending (LF or CRLF; a final line without one counts). The text is strict UTF-8. At the end of the file, or on invalid UTF-8, it gives an error result. Loop with `while line.ok?`, or use `File.each_line`.
+Reads one line without its line ending (LF or CRLF; a final line without one counts). The text is strict UTF-8. At the end of the file, or on invalid UTF-8, it gives an error result. Loop with `while line.ok?`, or use `File.each_line`. In a cancelled task it takes nothing and gives `error("task: cancelled")`, so the line stays for the next reader of a handle that tasks share; so does `File.read_bytes`.
 
 ## File.each_line
 
