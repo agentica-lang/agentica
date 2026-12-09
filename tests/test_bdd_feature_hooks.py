@@ -94,9 +94,8 @@ class Suite:
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
     def peers(self):
-        path = self.directory / "peer.log"
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        return [int(line.split()[2]) for line in lines]
+        logs = self.directory.glob("peer.log-*")
+        return [int(log.read_text(encoding="utf-8").split()[2]) for log in logs]
 
     def assert_peers_gone(self):
         for pid in self.peers():
