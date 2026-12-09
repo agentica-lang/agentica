@@ -5,6 +5,8 @@ import importlib.util
 import json
 import re
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -298,3 +300,24 @@ def test_the_std_modules_that_the_front_end_imports_are_not_portable():
             "analysis", "prelude/list"} <= front
     assert {"logger", "actor", "eag", "html"} <= front
     assert {"cache", "cookie", "option_parser", "supervisor"}.isdisjoint(front)
+
+
+def watch(*words, after=1):
+    return subprocess.run([sys.executable, str(ROOT / "tools" / "step_watch.py"), "--after", str(after), "--", *words],
+                          capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
+def test_step_watch_dumps_the_process_tree_of_a_slow_command_and_keeps_its_exit_code():
+    result = watch(sys.executable, "-c", "import sys, time; print('out', flush=True); time.sleep(3); sys.exit(7)")
+    assert result.returncode == 7
+    assert result.stdout == "out\n"
+    assert "still running after 1 s" in result.stderr
+    assert "WCHAN" in result.stderr and "time.sleep(3)" in result.stderr
+    assert re.search(r"pid \d+ wchan: ", result.stderr)
+
+
+def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_through():
+    result = watch(sys.executable, "-c", "import sys; print('out'); sys.exit(3)", after=30)
+    assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "")
+    assert watch("step-watch-no-such-command").returncode == 127

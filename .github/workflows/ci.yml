@@ -211,7 +211,8 @@ jobs:
       # The two static checks run even when a test failed, so one CI round reports both.
       - name: Every file of compiler/ checks, line width and style rules included (agentica check compiler)
         if: ${{ !cancelled() && matrix.shard == 2 }}
-        run: make check-compiler
+        timeout-minutes: 10
+        run: python3 tools/step_watch.py -- make check-compiler
       - name: Filesystem removal regressions in Actions-owned scratch
         if: matrix.shard == 2
         run: make test-remove-actions
@@ -221,7 +222,8 @@ jobs:
         run: make vm-latency
       - name: The layout of compiler/ and stdlib/ (agentica fmt --check)
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: make fmt-check
+        timeout-minutes: 5
+        run: python3 tools/step_watch.py -- make fmt-check
 
   # The slow tier (make test-slow), the modules split in two: the first shard holds tests/test_vm_multicore.py, which takes
   # the longest by far. The second shard also runs the timing cases of Task.map, which need the CPU alone (so they come
