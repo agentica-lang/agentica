@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 2262,
+  "steps": 2230,
   "stdout": [
     "handling",
     "error(\"task crashed: RUNTIME-DIVISION-BY-ZERO at @fixtures/vm/http-server-owner-crash.agc:20:9: division by zero\", kind: \"task.crashed\")",

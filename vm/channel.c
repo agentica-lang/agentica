@@ -401,7 +401,7 @@ agc_recv_status agc_channel_receive(agc_vm *vm, agc_channel *c, int64_t timeout,
       return AGC_RECV_FAILED;
     case TIMED_OUT: return AGC_RECV_TIMED_OUT;
     case CANCELLED:
-      (void)agc_read_cancelled(vm, out);
+      *out = agc_error(vm, AGC_KIND_TASK_CANCELLED, "task: cancelled");
       return AGC_RECV_FAILED;
     default: break;
   }
