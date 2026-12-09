@@ -285,6 +285,89 @@ static void test_a_cancelled_task_takes_no_line(const char *directory) {
   assert(agc_fs_unlink(path) == 0);
 }
 
+/* A read of NAME that parks, whose task is cancelled: BUSY detaches it while its work or wait is under way, else once
+   the pool or the FIFO has served it. WRITER (or -1) is a FIFO's writer, which sends SENT after the park. The job
+   ends with its result dropped, through the drain, once it has handed the handle on. */
+static void cancel_read(const char *name, agc_value *args, bool busy, int writer, const char *sent) {
+  task->state = AGC_TASK_RUNNING;
+  task->parking = false;
+  vm.task = task;
+  (void)find(name)->fn(&vm, args, 0);
+  assert(task->parking);
+  task->parking = false;
+  if (busy) agc_io_detach(&vm, task);
+#ifndef _WIN32
+  if (writer >= 0) assert(write(writer, sent, strlen(sent)) == (ssize_t)strlen(sent));
+#else
+  (void)writer;
+  (void)sent;
+#endif
+  if (!busy) {
+    task->state = AGC_TASK_PARKED;
+    while (task->state == AGC_TASK_PARKED) assert(agc_io_poll(&vm, true));
+    while (agc_runq_pop(vm.rt->runq)) {}
+    task->state = AGC_TASK_RUNNING;
+    agc_io_detach(&vm, task);
+  }
+  const agc_resource *held = agc_as_handle(&vm, args[0]);
+  while (held->holder) (void)agc_io_poll(&vm, false);
+}
+
+static void serve_then_cancel(const char *name, agc_value *args, int writer, const char *sent) {
+  cancel_read(name, args, false, writer, sent);
+}
+
+static void check_bytes(agc_value handle, int64_t count, const char *want) {
+  agc_value args[] = {handle, agc_int(count), agc_int(5000)};
+  size_t len;
+  const uint8_t *got = agc_bytes_data(&vm, ok(call("File.read_bytes.bytes", args)), &len);
+  assert(len == strlen(want) && memcmp(got, want, len) == 0);
+}
+
+/* A read that the pool served before its task was cancelled gives what it took back to the handle (#2205): a line
+   with its ending, a last line with none, and bytes from the buffer or from the file, so the next reader gets them. */
+static void test_a_served_read_of_a_cancelled_task_gives_it_back(const char *directory) {
+  char path[4300];
+  assert(snprintf(path, sizeof path, "%s/served.txt", directory) > 0);
+  write_test_file(path, (const uint8_t *)"one\r\ntwo\nend", 12);
+  agc_value open_args[] = {string(path), string("read"), agc_int(5000)};
+  agc_value line_args[] = {ok(call("File.open", open_args)), agc_int(5000)};
+  serve_then_cancel("File.read_line", line_args, -1, NULL);
+  check_line(line_args[0], "one");
+  agc_value bytes_args[] = {line_args[0], agc_int(3), agc_int(5000)};
+  serve_then_cancel("File.read_bytes.bytes", bytes_args, -1, NULL);
+  check_line(line_args[0], "two");
+  cancel_read("File.read_line", line_args, true, -1, NULL);
+  check_line(line_args[0], "end");
+  ok(call("File.close", line_args));
+  bytes_args[0] = ok(call("File.open", open_args));
+  serve_then_cancel("File.read_bytes.bytes", bytes_args, -1, NULL);
+  check_bytes(bytes_args[0], 5, "one\r\n");
+  line_args[0] = bytes_args[0];
+  ok(call("File.close", line_args));
+  assert(agc_fs_unlink(path) == 0);
+#ifndef _WIN32
+  char fifo[4300];
+  assert(snprintf(fifo, sizeof fifo, "%s/served-fifo", directory) > 0);
+  assert(mkfifo(fifo, 0600) == 0);
+  agc_value fifo_args[] = {string(fifo), string("read"), agc_int(5000)};
+  line_args[0] = ok(call("File.open", fifo_args));
+  int writer = open(fifo, O_WRONLY | O_NONBLOCK);
+  assert(writer >= 0);
+  serve_then_cancel("File.read_line", line_args, writer, "one\ntwo\n");
+  check_line(line_args[0], "one");
+  check_line(line_args[0], "two");
+  bytes_args[0] = line_args[0];
+  serve_then_cancel("File.read_bytes.bytes", bytes_args, writer, "abc");
+  check_bytes(line_args[0], 3, "abc");
+  cancel_read("File.read_line", line_args, true, writer, "late\n");
+  check_line(line_args[0], "late");
+  ok(call("File.close", line_args));
+  assert(close(writer) == 0);
+  assert(agc_fs_unlink(fifo) == 0);
+#endif
+}
+
 /* File.write_bytes and File.read_bytes on Bytes: a file reads back the same, chunk by chunk, and a write over 1 MiB
    is refused before anything is buffered. */
 static void test_byte_keys(const char *directory) {
@@ -615,6 +698,7 @@ int main(void) {
   test_temp_files(directory);
   test_callback_refusals(directory);
   test_a_cancelled_task_takes_no_line(directory);
+  test_a_served_read_of_a_cancelled_task_gives_it_back(directory);
   int fd = agc_fs_open(path, AGC_FS_READ);
   uint8_t data[257];
   assert(fd >= 0 && agc_fs_read(fd, data, sizeof data) == 256);
