@@ -38,7 +38,7 @@ SHARD_CHECK = $(if $(SHARD),$(if $(shell $(PYTHON) tools/shard_tests.py --valid 
 # A file that is not tests/test_<area>.py (a file of another kind, or a .py file elsewhere) would build a wrong module name below
 PY_NOT_DIR = $(foreach t,$(filter-out %.py,$(TESTS_NORM)),$(if $(wildcard $(t)/.),,$(t)))
 PY_BAD = $(PY_NOT_DIR) $(filter-out tests/test_%.py,$(PY_FILES)) $(foreach f,$(filter tests/test_%.py,$(PY_FILES)),$(if $(findstring /,$(f:tests/%=%)),$(f)))
-PY_CHECK = $(SHARD_CHECK)$(if $(strip $(PY_BAD)),$(error TESTS: $(strip $(PY_BAD)) is not a tests/test_<area>.py file))$(if $(and $(strip $(PY_DIR_TESTS)),$(if $(strip $(PY_DIR_TESTS_TIER)),,1)),$(error the slow tier selected no module of $(strip $(TESTS)): nothing would run))
+PY_CHECK = $(SHARD_CHECK)$(if $(strip $(PY_BAD)),$(error TESTS: $(strip $(PY_BAD)) is not a tests/test_<area>.py file))$(if $(and $(strip $(PY_DIR_TESTS)),$(if $(strip $(PY_DIR_TESTS_TIER)),,1)),$(error the slow tier selected no module of $(filter-out %.py,$(TESTS_NORM)): nothing would run))
 # AGENTICA_TEST_SLOW= keeps a stray flag in the environment from turning this into a slow run.
 test: $(PRODUCT)
 	@: $(PY_CHECK)

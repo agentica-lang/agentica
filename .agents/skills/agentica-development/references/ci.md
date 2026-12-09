@@ -199,12 +199,15 @@ proof). These are the rules they do not show.
   pinned `--jit off` numbers in the PR body; the label does not start CI:
   re-run the job.
 - `tests-shared` (`make test-shared`) runs when the PR changes C (the list
-  below), a module of `VM_PY_TESTS`, `tests/vm_diff_support.py`,
-  `tests/agentica_test.py`, `tests/conftest.py` or a fixture those modules read
-  (the `shared` output of `tools/ci_changes.py`, kept in step with
-  `VM_PY_TESTS` by `tests/test_ci_tools.py`). Not `stdlib/` or `compiler/`:
-  only C breaks a lock (an owner-approved trade-off). The `test` job expects
-  the job skipped when it does not run, and success otherwise.
+  below) or any file under `tests/` except those only the front-end, CLI, std
+  and BDD tests use (`SHARED_EXCLUDED` of `tools/ci_changes.py`: `test_spec_*`
+  but not `test_spec_type_at` and `test_spec_partial`, `test_frontend_*`,
+  `test_cli_*`, `fixtures/frontend/` but not `fixtures/frontend/catalog/`,
+  `fixtures/cli/`, `std/`, `bdd/`), so a new helper or fixture runs it by
+  default. `tests/test_ci_tools.py` fails when a module of `VM_PY_TESTS` or a
+  helper it imports falls in an exclusion. Not `stdlib/` or `compiler/`: only C
+  breaks a lock (an owner-approved trade-off). The `test` job expects the job
+  skipped when it does not run, and success otherwise.
 - The C half runs only when the merge commit changes `vm/`, the Makefile,
   `mk/*.mk`, `.gitmodules`, `.clang-tidy`, `ci.yml` or `.github/actions/` (the
   `changes` job: `tools/ci_changes.py`, tested in `tests/test_ci_tools.py`);

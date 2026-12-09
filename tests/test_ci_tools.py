@@ -155,8 +155,11 @@ def test_the_c_trace_and_cchecker_outputs_and_a_run_of_everything(capsys):
     assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c", "shared"]
     assert picked(["tests/fixtures/vm/hello.agc", "tests/fixtures/vm/hello.expected"]) == ["shared"]
     assert picked(["tests/test_vm_channel.py"]) == ["shared"]
-    assert picked(["tests/vm_diff_support.py", "tests/fixtures/http-peer.py"]) == ["shared"]
-    assert picked(["tests/fixtures/cli/forms.json", "compiler/lexer/lexer.agc", "tests/test_vm_latency.py"]) == []
+    assert picked(["tests/vm_os_support.py"]) == ["shared"]
+    assert picked(["tests/fixtures/frontend/catalog/x", "tests/test_spec_type_at.py"]) == ["shared"]
+    assert picked(["tests/fixtures/cli/forms.json", "tests/test_spec_checker.py", "tests/test_frontend_lexer.py",
+                   "tests/test_cli_forms.py", "tests/fixtures/frontend/frozen/a.json", "tests/std/x_test.agc",
+                   "tests/bdd/specs/a.feature", "compiler/lexer/lexer.agc", "stdlib/port.agc"]) == []
     assert picked(["cchecker-baseline.json"]) == ["cchecker"]
     assert picked(["compiler/app/cli.agc", "examples/ffi/main.agc"]) == []
     changes.main(["ci_changes.py", "--all"])
@@ -165,15 +168,26 @@ def test_the_c_trace_and_cchecker_outputs_and_a_run_of_everything(capsys):
                                                     "std_only=false", "std_tests=", "std_fixtures="]
 
 
-def test_the_shared_output_covers_every_module_that_make_test_shared_runs():
+def test_no_module_that_make_test_shared_runs_or_helper_it_imports_is_excluded_from_the_shared_output():
     listed = re.search(r"^VM_PY_TESTS = (.*)$", (ROOT / "mk" / "vm-test.mk").read_text(encoding="utf-8"), re.M).group(1)
-    modules = [word for word in listed.split() if word.startswith("tests/")]
-    modules += [f"tests/{path.name}" for path in (ROOT / "tests").glob("test_vm_diff_*.py")]
-    assert len(modules) > 20
-    assert [m for m in modules if not changes.SHARED_PATHS.match(m)] == []
+    todo = [word for word in listed.split() if word.startswith("tests/")]
+    todo += [f"tests/{path.name}" for path in (ROOT / "tests").glob("test_vm_diff_*.py")]
+    assert len(todo) > 20
+    imports = re.compile(r"^\s*(?:from tests\.(\w+) import|from tests import ([\w, ]+)|import tests\.(\w+))", re.M)
+    seen = set()
+    while todo:
+        module = todo.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        for first, listed_names, third in imports.findall((ROOT / module).read_text(encoding="utf-8")):
+            names = [first or third] if first or third else [name.strip() for name in listed_names.split(",")]
+            todo += [f"tests/{name}.py" for name in names if (ROOT / "tests" / f"{name}.py").is_file()]
+    assert "tests/vm_os_support.py" in seen and "tests/test_spec_type_at.py" in seen
+    assert [path for path in sorted(seen) if changes.SHARED_EXCLUDED.match(path)] == []
 
 
-SLOW_EVIDENCE = re.compile(r"@slow|agentica_slow|mark\.slow|@given")
+SLOW_EVIDENCE = re.compile(r"@slow|agentica_slow|mark\.slow|@given|\bSLOW\b")
 
 
 def test_no_test_module_outside_the_slow_tier_pattern_has_a_slow_case():
