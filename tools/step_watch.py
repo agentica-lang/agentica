@@ -4,13 +4,16 @@
     step_watch.py [--after SECONDS] -- COMMAND [ARG...]
 
 The command's output goes straight through and its exit status is the script's (128 + N when a signal N ended it). The
-command runs in its own session, so SIGINT and SIGTERM sent to this script reach all of its processes. The dump goes to
-standard error once, from a thread, and the script keeps waiting: it ends when the command does, even if `ps` or a
-/proc file is stuck on a task of the kernel, and the step's `timeout-minutes` still ends a hang. The dump has the
-processes of the command (children, reparented ones of its session or group) and, for every thread, its kernel wait
-(`wchan`, `syscall`, and the kernel `stack` through `sudo -n` unless STEP_WATCH_SUDO=0).
+command stays in this script's process group, so a signal to the group reaches it directly; SIGINT and SIGTERM sent to
+this script alone are forwarded, and on Linux the command dies with the script (PR_SET_PDEATHSIG). The dump goes to
+standard error once, from a thread, and ends with a `step_watch: end of the dump` line; the script keeps waiting: it
+ends when the command does, even if `ps` or a /proc file is stuck on a task of the kernel, and the step's
+`timeout-minutes` still ends a hang. The dump has the processes of the command (its children, grandchildren, ...) and,
+for every thread, its kernel wait (`wchan`, `syscall`, and the kernel `stack` through `sudo -n` unless
+STEP_WATCH_SUDO=0).
 """
 import argparse
+import ctypes
 import os
 import signal
 import subprocess
@@ -28,19 +31,15 @@ def run_ps(*args):
 
 
 def command_processes(root_pid):
-    children, rows = {}, []
-    for line in run_ps("-e", "-o", "pid=,ppid=,pgid=,sid=").splitlines():
-        pid, ppid, pgid, sid = (int(word) for word in line.split())
-        rows.append((pid, pgid, sid))
+    children = {}
+    for line in run_ps("-e", "-o", "pid=,ppid=").splitlines():
+        pid, ppid = (int(word) for word in line.split())
         children.setdefault(ppid, []).append(pid)
-    found, queue = set(), [root_pid]
+    found, queue = [], [root_pid]
     while queue:
         pid = queue.pop()
-        found.add(pid)
+        found.append(pid)
         queue.extend(children.get(pid, []))
-    for pid, pgid, sid in rows:
-        if root_pid in (pgid, sid):
-            found.add(pid)
     return sorted(found)
 
 
@@ -76,6 +75,18 @@ def read_stacks(paths):
     return "\n".join(texts + ([sudo_stacks(denied)] if denied else []))
 
 
+def dump_process(pid, done):
+    tids = sorted(os.listdir(f"/proc/{pid}/task"))
+    for tid in tids:
+        if done.is_set():
+            return
+        base = f"/proc/{pid}/task/{tid}"
+        print(f"step_watch: pid {pid} tid {tid} wchan: {read_proc(base + '/wchan')} syscall: "
+              f"{read_proc(base + '/syscall')}", file=sys.stderr)
+    print(f"step_watch: pid {pid} kernel stacks:\n{read_stacks([f'/proc/{pid}/task/{tid}/stack' for tid in tids])}",
+          file=sys.stderr)
+
+
 def dump(root_pid, after, done):
     print(f"step_watch: still running after {after} s; the process tree of pid {root_pid}:", file=sys.stderr)
     if not Path("/proc").is_dir():
@@ -84,20 +95,32 @@ def dump(root_pid, after, done):
     try:
         pids = command_processes(root_pid)
         print(run_ps("-ww", "-o", PS_COLUMNS, "-p", ",".join(map(str, pids))), end="", file=sys.stderr)
-        for pid in pids:
-            tids = sorted(os.listdir(f"/proc/{pid}/task")) if Path(f"/proc/{pid}/task").is_dir() else []
-            for tid in tids:
-                if done.is_set():
-                    print("step_watch: the command ended, the dump stops", file=sys.stderr)
-                    return
-                base = f"/proc/{pid}/task/{tid}"
-                print(f"step_watch: pid {pid} tid {tid} wchan: {read_proc(base + '/wchan')} syscall: "
-                      f"{read_proc(base + '/syscall')}", file=sys.stderr)
-            stacks = read_stacks([f"/proc/{pid}/task/{tid}/stack" for tid in tids])
-            print(f"step_watch: pid {pid} kernel stacks:\n{stacks}", file=sys.stderr)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        print(f"step_watch: the dump failed: {error}", file=sys.stderr)
+        print(f"step_watch: the process list failed: {error}", file=sys.stderr)
+        pids = [root_pid]
+    for pid in pids:
+        try:
+            dump_process(pid, done)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"step_watch: pid {pid}: {error}", file=sys.stderr)
+    print("step_watch: end of the dump", file=sys.stderr)
     sys.stderr.flush()
+
+
+def child_setup_hook(signals):
+    """Runs in the child before exec: it must not keep the signals that the parent blocks around Popen, and on Linux
+    it dies with the parent."""
+    prctl = ctypes.CDLL(None).prctl if sys.platform.startswith("linux") else None
+    parent = os.getpid()
+
+    def hook():
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
+        if prctl:
+            prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+            if os.getppid() != parent:
+                os._exit(1)
+
+    return hook
 
 
 def main(argv):
@@ -111,20 +134,23 @@ def main(argv):
     child = None
 
     def forward(number, frame):
-        if child is None:
-            os._exit(128 + number)
-        try:
-            os.killpg(child.pid, number)
-        except (AttributeError, OSError):
+        if child is not None:
             child.send_signal(number)
 
-    for name in (signal.SIGINT, signal.SIGTERM):
+    signals = (signal.SIGINT, signal.SIGTERM)
+    for name in signals:
         signal.signal(name, forward)
+    has_mask = hasattr(signal, "pthread_sigmask")
+    if has_mask:
+        signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     try:
-        child = subprocess.Popen(command, start_new_session=True)
+        child = subprocess.Popen(command, preexec_fn=child_setup_hook(signals) if has_mask else None)
     except OSError as error:
         print(f"step_watch: {command[0]}: {error.strerror}", file=sys.stderr)
         return 127
+    finally:
+        if has_mask:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
     done = threading.Event()
 
     def watch():

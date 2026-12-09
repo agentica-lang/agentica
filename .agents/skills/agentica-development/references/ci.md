@@ -51,8 +51,9 @@ release's `zig` install and `strip`). A new check gets a target first (in
   scenario deadline of `agentica test`.
 - The two static checks of the tests job (`check-compiler` takes 55-90 s,
   `fmt-check` under 15 s) have their own `timeout-minutes` (10 and 5) and run
-  under `tools/step_watch.py`: past 5 minutes it prints the process tree and
-  the kernel wait of each process to stderr (#2047), then keeps waiting.
+  under `tools/step_watch.py`: past `--after` (180 s and 60 s, well under
+  the timeouts) it prints the process tree and the kernel wait of each thread
+  to stderr (#2047), then keeps waiting.
 - `make tests KIND=fast|files|slow|all` selects a group (`DOCKER=1`, `WINE=1`;
   `TESTS=` narrows only host fast and slow runs).
 - The destructive filesystem group (`ISOLATED_PY_TESTS` of `mk/test.mk`) never

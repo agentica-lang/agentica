@@ -1,6 +1,8 @@
 """tools/ci_systems.py, tools/probe.py and tools/ci_changes.py: the systems that platforms.yml and probe.yml pick, the
-values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml."""
+values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml; and
+tools/step_watch.py, the wrapper of the static check steps (its dump of a slow command, its exit code and signals)."""
 import ast
+import contextlib
 import importlib.util
 import json
 import os
@@ -307,30 +309,69 @@ def test_the_std_modules_that_the_front_end_imports_are_not_portable():
 
 STEP_WATCH = [sys.executable, str(ROOT / "tools" / "step_watch.py")]
 PROC = pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
+POSIX = pytest.mark.skipif(os.name != "posix", reason="signals")
 
 
-def watch(*words, after=1, path=None):
+def watch_env(path=None):
     env = {**os.environ, "STEP_WATCH_SUDO": "0"}
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
+    return env
+
+
+def watch(*words, after=1, path=None):
     return subprocess.run([*STEP_WATCH, "--after", str(after), "--", *words], capture_output=True, text=True,
-                          timeout=60, env=env)
+                          timeout=60, env=watch_env(path))
+
+
+@contextlib.contextmanager
+def watching(tmp_path, *words, after=1, **popen):
+    """The wrapper around a long command, running; its standard error goes to a file that the test polls."""
+    log = tmp_path / "stderr.txt"
+    with log.open("w", encoding="utf-8") as err:
+        wrapper = subprocess.Popen([*STEP_WATCH, "--after", str(after), "--", *words], stdout=subprocess.PIPE,
+                                   stderr=err, text=True, env=watch_env(), **popen)
+        try:
+            yield wrapper, log
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+            wrapper.wait()
+            wrapper.stdout.close()
+
+
+def wait_for(log, marker, seconds=30):
+    deadline = time.monotonic() + seconds
+    while marker not in log.read_text(encoding="utf-8"):
+        assert time.monotonic() < deadline, log.read_text(encoding="utf-8")
+        time.sleep(0.05)
+    return log.read_text(encoding="utf-8")
+
+
+def is_gone(pid, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
 
 
 @PROC
-def test_step_watch_dumps_the_threads_of_a_slow_command_and_keeps_its_exit_code():
-    result = watch(sys.executable, "-c", "import sys, time; print('out', flush=True); time.sleep(3); sys.exit(7)")
-    assert result.returncode == 7
-    assert result.stdout == "out\n"
-    assert "still running after 1 s" in result.stderr
-    assert "WCHAN" in result.stderr and "time.sleep(3)" in result.stderr
-    assert re.search(r"pid \d+ tid \d+ wchan: \S+ syscall: ", result.stderr)
-
-
-@PROC
-def test_step_watch_dumps_the_children_of_the_command_too():
-    result = watch("sh", "-c", "sleep 3 & wait")
-    assert re.search(r"^\s*\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+sleep 3$", result.stderr, re.M)
+@POSIX
+def test_step_watch_dumps_the_threads_and_the_children_of_a_slow_command(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo out; sleep 30 & wait", start_new_session=True) as (wrapper, log):
+        dump = wait_for(log, "end of the dump")
+        os.killpg(wrapper.pid, signal.SIGTERM)
+        assert wrapper.wait(timeout=20) == 143
+        assert wrapper.stdout.read() == "out\n"
+    assert "still running after 1 s" in dump and "WCHAN" in dump
+    assert re.search(r"^\s*\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+sleep 30$", dump, re.M)
+    assert re.search(r"pid \d+ tid \d+ wchan: \S+ syscall: ", dump)
 
 
 def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_through():
@@ -340,6 +381,7 @@ def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_throug
 
 
 @PROC
+@POSIX
 def test_step_watch_ends_with_the_command_when_ps_is_stuck(tmp_path):
     fake = tmp_path / "ps"
     fake.write_text("#!/bin/sh\nexec sleep 15\n", encoding="utf-8")
@@ -350,13 +392,20 @@ def test_step_watch_ends_with_the_command_when_ps_is_stuck(tmp_path):
     assert time.monotonic() - started < 8
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals and sessions")
-def test_step_watch_sends_sigterm_to_the_command_and_exits_with_143():
-    wrapper = subprocess.Popen([*STEP_WATCH, "--", sys.executable, "-c",
-                                "import os, time; print(os.getpid(), flush=True); time.sleep(30)"],
-                               stdout=subprocess.PIPE, text=True)
-    pid = int(wrapper.stdout.readline())
-    wrapper.send_signal(signal.SIGTERM)
-    assert wrapper.wait(timeout=20) == 143
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+@POSIX
+def test_step_watch_ends_a_command_and_its_children_when_the_runner_signals_the_group(tmp_path):
+    # The runner signals the process group of the step; the wrapper is the leader of its own session here, as a step is.
+    with watching(tmp_path, "sh", "-c", "sleep 30 & echo $!; wait", after=300, start_new_session=True) as (wrapper, _):
+        grandchild = int(wrapper.stdout.readline())
+        os.killpg(wrapper.pid, signal.SIGTERM)
+        assert wrapper.wait(timeout=20) == 143
+        assert is_gone(grandchild)
+
+
+@POSIX
+def test_step_watch_forwards_a_signal_sent_to_the_wrapper_alone(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo $$; exec sleep 30", after=300) as (wrapper, _):
+        command = int(wrapper.stdout.readline())
+        wrapper.send_signal(signal.SIGINT)
+        assert wrapper.wait(timeout=20) == 130
+        assert is_gone(command)
