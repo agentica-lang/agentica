@@ -5,9 +5,11 @@ share still live after each window of about --window bytes is what a per-task nu
 compiled first and run from its bytecode, so its row is the program's alone; `self-check` and `self-compile` are the
 front end checking and compiling itself; `http-server` is examples/http_server.agc serving --requests GET requests
 over keep-alive connections from this script. The table is markdown; --sites names the allocation sites that kept
-the most bytes, with addr2line (the local build keeps its symbols).
+the most bytes. Naming a site needs the symbols of the binary (the local build keeps them), nm, addr2line and objdump;
+without them the "without frames" column is "-" and --sites stops with a message.
 """
 import argparse
+import functools
 import http.client
 import os
 import re
@@ -103,6 +105,24 @@ def symbols():
     return [(int(f[0], 16), f[2]) for f in (line.split() for line in nm.splitlines()) if len(f) == 3 and f[1] in "Tt"]
 
 
+@functools.cache
+def binary():
+    """(symbols, .text section) of the binary, or None when they cannot name a site: no out-of-line agc_alloc symbol
+    (a stripped binary), no ELF .text section (macOS, Windows) or a missing tool."""
+    try:
+        table = symbols()
+        if not any(name == "agc_alloc" for _, name in table):
+            return None
+        return table, text_section()
+    except (OSError, subprocess.CalledProcessError, StopIteration):
+        return None
+
+
+# Whether any site's callee was read; when none was (not x86-64, or calls through a PLT), the frame sites cannot be
+# told apart and the "without frames" column is the kept share.
+CALLEES_READ = []
+
+
 def by_site(runs, table):
     """{return address in the binary, or None for the sites past the table: [kept bytes, small bytes]} over RUNS."""
     alloc = next(address for address, name in table if name == "agc_alloc")
@@ -124,7 +144,10 @@ def callee(address, table, text):
     if not 0 <= at - offset < len(data) - 5 or data[at - offset] != 0xE8:
         return "?"
     target = address + int.from_bytes(data[at - offset + 1:at - offset + 5], "little", signed=True)
-    return next((name for start_at, name in table if start_at == target), "?")
+    name = next((name for start_at, name in table if start_at == target), "?")
+    if name != "?":
+        CALLEES_READ.append(name)
+    return name
 
 
 def text_section():
@@ -152,16 +175,23 @@ def is_frame(name):
     return caller in FRAME_CALLERS and called in ALLOCATORS
 
 
-def without_frames(runs, t, table, text):
-    """The kept share once the frame and builder sites among each run's top sites are left out."""
+def without_frames(runs, t):
+    """The kept share once the frame and builder sites among each run's top sites are left out; "-" without symbols."""
+    if binary() is None:
+        return "-"
+    table, text = binary()
     rows = by_site(runs, table)
     names = functions(rows, table, text)
     frames = [row for key, row in rows.items() if key in names and is_frame(names[key])]
     return share(t["kept_bytes"] - sum(row[0] for row in frames), t["bytes"] - sum(row[1] for row in frames))
 
 
-def site_names(runs, count, table, text):
+def site_names(runs, count):
     """The calls that kept the most bytes, summed over RUNS."""
+    if binary() is None:
+        sys.exit("--sites needs the symbol agc_alloc, an ELF .text section, nm, addr2line and objdump: %s is "
+                 "stripped or not ELF, or a tool is missing" % EXE)
+    table, text = binary()
     top = sorted(by_site(runs, table).items(), key=lambda item: -item[1][0])[:count]
     names = functions((key for key, _ in top), table, text)
     return [(names.get(key, "other sites"), row) for key, row in top]
@@ -180,7 +210,6 @@ def main():
     print("| program | small bytes | windows | dropped | kept bytes | without frames | kept objects | atomic of kept |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     every = []
-    table, text = symbols(), text_section()
     with tempfile.TemporaryDirectory(prefix="agc-survival-build-") as build:
         for name in names:
             if name == "self-check":
@@ -202,12 +231,17 @@ def main():
             t = total(runs)
             print("| %s | %d | %d | %d | %s | %s | %s | %s |" % (
                 name, t["bytes"], t["windows"], t["dropped"], share(t["kept_bytes"], t["bytes"]),
-                without_frames(runs, t, table, text), share(t["kept_objects"], t["objects"]),
+                without_frames(runs, t), share(t["kept_objects"], t["objects"]),
                 share(t["atomic_kept_bytes"], t["kept_bytes"])), flush=True)
     if args.sites:
         print("\n| site | kept bytes | small bytes |\n|---|---:|---:|")
-        for name, (kept, small) in site_names(every, args.sites, table, text):
+        for name, (kept, small) in site_names(every, args.sites):
             print("| %s | %d | %d |" % (name, kept, small))
+    if binary() is None:
+        print("\nThe binary has no symbols to name the sites with, so the \"without frames\" column is empty.")
+    elif not CALLEES_READ:
+        print("\nNo callee of a site could be read (not x86-64, or calls through a PLT), so the \"without frames\" "
+              "column is the kept share.")
 
 
 if __name__ == "__main__":
