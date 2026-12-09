@@ -32,8 +32,11 @@ release's `zig` install and `strip`). A new check gets a target first (in
   `TESTS` always runs, and a directory that selects nothing fails.
   `tests/test_ci_tools.py` fails when a module outside the pattern has a slow
   case or uses `SLOW`, so such a module needs the word `slow` or `hypothesis`.
-  `AGENTICA_HEAVY_RACE_REPEATS` (default 5) sets the slow-tier repeats of the
-  two heavy multicore race cases; the weekly sweep runs them 20 times.
+  `AGENTICA_RACE_REPEATS` and `AGENTICA_HEAVY_RACE_REPEATS` (default 3) set the
+  slow-tier repeats of the multicore race cases; the weekly sweep runs them 20
+  times. The slow tier draws 300 Hypothesis examples by default (the case
+  differential 150, the poll property 200); `AGENTICA_HYPOTHESIS_SOAK=1`, set by
+  the `properties` job of `sweep.yml`, restores 1000, 400 and 500.
 - Test helpers are in `tests/agentica_test.py`. A missing tool or binary fails
   when `CI` is set, and skips locally.
 - Property tests (Hypothesis): `references/property-tests.md`.
@@ -181,8 +184,8 @@ proof). These are the rules they do not show.
   seconds of `tests/shard_weights.txt` (a module that is not listed counts as 1
   s). The weights come from a CI run: when a module gets slow or a new one is
   big, copy its `... passed in Ns` time from the log into the file. Changing `N`
-  in `ci.yml` needs no other change. `tests/test_vm_multicore.py` takes 200 s in
-  the slow tier alone, so that tier cannot go below it without splitting the
+  in `ci.yml` needs no other change. `tests/test_vm_multicore.py` takes about
+  140 s in the slow tier alone, so that tier cannot go below it without splitting the
   module.
 - **Four schedulers.** A VM runs on one scheduler per core unless its test
   pins a count, and the Linux runners have four cores, so `make test` in the

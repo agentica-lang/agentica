@@ -161,6 +161,8 @@ SWEEP_WORKERS = _sweep_workers()
 # `make test-slow` sets this. The two tiers are exclusive: with the flag only @slow cases run, without it
 # the @slow cases are skipped.
 SLOW = os.environ.get("AGENTICA_TEST_SLOW", "") not in ("", "0")
+# The weekly soak of the properties (sweep.yml) sets this: the slow tier then draws the larger counts of Hypothesis.
+HYPOTHESIS_SOAK = os.environ.get("AGENTICA_HYPOTHESIS_SOAK", "") not in ("", "0")
 
 # Time limit of one line or one exit of a Child.
 WAIT_SECONDS = scaled(30)

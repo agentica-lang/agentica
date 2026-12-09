@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, PYTHON, SLOW, TARGET_OS, Pid, agc_literal, cli, compile_agc, host_only,
-                                 kill_process, process_alive, require, run, tool, vm_environment, wait_until)
+from tests.agentica_test import (FIXTURES, HYPOTHESIS_SOAK, PYTHON, SLOW, TARGET_OS, Pid, agc_literal, cli, compile_agc,
+                                 host_only, kill_process, process_alive, require, run, tool, vm_environment, wait_until)
 
 try:
     from hypothesis import given, settings, strategies as st
@@ -407,7 +407,7 @@ def poll_property(test):
     if given is None:
         return lambda poll_driver, schedulers: None
     # A property runs in both tiers (tests/conftest.py): a few examples in the fast one, more in the slow one.
-    return settings(max_examples=500 if SLOW else 5)(given(
+    return settings(max_examples=(500 if HYPOTHESIS_SOAK else 200) if SLOW else 5)(given(
         stream=poll_stream(), cuts=st.lists(st.integers(0, 200000), max_size=8),
         delays=st.lists(st.integers(0, 15), min_size=1, max_size=4), plan=poll_plan())(test))
 
