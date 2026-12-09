@@ -928,10 +928,11 @@ void agc_handle_hold(agc_vm *vm, agc_resource *handle);
 void agc_handle_let_go(agc_vm *vm, agc_resource *handle);
 /* The failure text of a negative channel timeout (Channel.send, Channel.recv, ch.lazy). */
 #define AGC_CHANNEL_BAD_TIMEOUT "channel timeout must be nonnegative"
-/* One receive from c, as Channel.recv does, for a stepper (Lazy over a channel). VALUE puts the
-   value in *out; CLOSED means closed and drained; FAILED is CLOSED for a channel closed with a reason, whose failed
-   Result it puts in *out; TIMED_OUT means the wait for this value passed timeout_ms; WAIT means the task parks (a
-   retry park), and the stepper calls this again with the same c and timeout when it wakes. */
+/* One receive from c, as Channel.recv does, for a stepper (Lazy over a channel). VALUE puts the value in *out; CLOSED
+   means closed and drained; FAILED is CLOSED for a channel closed with a reason, whose failed Result it puts in *out,
+   or a cancelled task, which takes nothing and gets error("task: cancelled") in *out; TIMED_OUT means the wait for this
+   value passed timeout_ms; WAIT means the task parks (a retry park), and the stepper calls this again with the same c
+   and timeout when it wakes. */
 typedef enum { AGC_RECV_VALUE, AGC_RECV_CLOSED, AGC_RECV_FAILED, AGC_RECV_TIMED_OUT, AGC_RECV_WAIT } agc_recv_status;
 agc_recv_status agc_channel_receive(agc_vm *vm, agc_channel *c, int64_t timeout_ms, agc_value *out);
 
@@ -1016,6 +1017,10 @@ void agc_task_observe(agc_vm *vm, agc_task *t);
 bool agc_report_unobserved(agc_vm *vm);
 bool agc_task_join(agc_vm *vm, agc_task *target);
 void agc_task_cancel(agc_vm *vm, agc_task *t);
+/* A read takes no input in a cancelled task, which ends at the end of its turn (#2170, docs/vm/14 §14.3): true when
+   the running task is cancelled, with error("task: cancelled") in *RESULT; the input stays for the next reader. A
+   locked builtin reads the flag under rt->sync, which the cancel walk holds too, so it does not change meanwhile. */
+bool agc_read_cancelled(agc_vm *vm, agc_value *result);
 
 struct uv_loop_s *agc_io_uv(agc_vm *vm);
 agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,

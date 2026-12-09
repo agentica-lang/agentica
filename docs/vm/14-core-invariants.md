@@ -146,7 +146,15 @@ moved first, so the child's end closes it. An end hook set after the spawn
 is cancelled too, so nothing waits for the hook. A turn that fails with a
 diagnostic that is not fatal in a task already cancelled (such as `Task.await`
 of that child) ends the task as cancelled, not as a crash: a flag set during the
-turn wins.
+turn wins. A read in that last turn takes no input (`agc_read_cancelled`,
+#2170): `TCP.accept`, `HttpWire.accept`, `TCP` and `HttpWire` reads, `Process`
+reads of stdout and of the channel, `Channel.recv` and the reads of stdin give
+`error("task: cancelled")` (`gets!` and `IO.read`, which have no `Result`, stop
+the task), and what was there (a line, a value, a connection) stays for the next
+reader; a value a send reserved for the task goes to the next receiver. A locked
+builtin reads the flag under `rt->sync`, which the cancel walk holds, so it does
+not change during the read; `TCP` looks again after `recv_here`, which drops
+`rt->sync` across the receive.
 
 A cancelled job is detached (`agc_io_detach`). A loop job is stopped by its
 `cancel` half. A wait that has taken nothing yet leaves its queue at once, on

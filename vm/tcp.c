@@ -1828,6 +1828,9 @@ static agc_value builtin_accept(agc_vm *vm, agc_value *args, uint32_t span) {
   int64_t timeout = agc_as_int(vm, args[1]);
   if (!n || n->closed) return agc_error(vm, AGC_KIND_NET_CLOSED, listener_closed);
   if (timeout <= 0) return agc_stream_bad_timeout(vm, AGC_STREAM_NETWORK);
+  /* An accept served before the detach would close its connection (request_cancel keeps a served accept's result). */
+  agc_value cancelled;
+  if (agc_read_cancelled(vm, &cancelled)) return cancelled;
   park(vm, new_request(vm, n, REQ_ACCEPT), args[0], timeout, begin_accept);
   return agc_void();
 }
@@ -1982,6 +1985,7 @@ static agc_value read_op(agc_vm *vm, const agc_value *args, request *want, bool 
   if (here || takes_here(n)) {
     if (!agc_inbuf_unread(&n->in, rest, rest_len)) agc_out_of_memory();
     rest_len = 0;
+    if (agc_read_cancelled(vm, &result)) return result;
     for (;;) {
       bool done = true;
       if (heads(kind) && n->closed) {
@@ -1996,8 +2000,11 @@ static agc_value read_op(agc_vm *vm, const agc_value *args, request *want, bool 
       }
       if (!done) {
         if (here || !recv_here(vm, sk, &n, want, &holding)) break;
-        if (n) continue;
-        result = agc_error(vm, AGC_KIND_NET_CLOSED, socket_closed);
+        /* recv_here dropped rt->sync across the receive, so a cancel may have come: the bytes stay in the input. */
+        if (!n)
+          result = agc_error(vm, AGC_KIND_NET_CLOSED, socket_closed);
+        else if (!agc_read_cancelled(vm, &result))
+          continue;
       }
       if (holding) agc_handle_let_go(vm, sk->reader);
       return result;

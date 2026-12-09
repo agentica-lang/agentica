@@ -12,14 +12,20 @@ import re
 import socket
 import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, TARGET_OS, TEST_SCHEDULERS, WAIT_SECONDS, Child, compile_text,
-                                 run, run_vm, scaled, start_vm, vm_environment)
+from tests.agentica_test import (FIXTURES, SLOW, TARGET_OS, TEST_SCHEDULERS, WAIT_SECONDS, Child, compile_text, require,
+                                 run, run_vm, scaled, start_vm, vm_command, vm_environment)
+
+try:
+    from hypothesis import given, settings, strategies as st
+except ImportError:  # the property test skips locally without Hypothesis and fails in CI (require)
+    given = settings = st = None
 
 PEER = FIXTURES / "tcp-peer.js"
 
@@ -1022,6 +1028,101 @@ def test_a_cancelled_accept_or_read_leaves_its_place_at_once(tmp_path):
     result = run_text(tmp_path, "cancelled_waits", CANCELLED_WAITS_PROGRAM)
     assert (result.code, result.stdout) == (0, '[error("task: timed out", kind: "task.timeout")]\nok("first")\n'
                                                '[error("task: timed out", kind: "task.timeout")]\nok("kept")\n'), result.stderr
+
+
+SHARED_READERS_PROGRAM = """\
+def reader(socket: TCP.Socket) -> Result[List[String]]
+  seen: List[String] = []
+  line = TCP.read_line(socket, 30000)
+  while line.ok?
+    text = line.unwrap!
+    seen = seen.push("#{text.split(":")[0]} #{text.length}")
+    line = TCP.read_line(socket, 30000)
+  end
+
+  ok(seen)
+end
+
+def main() -> Void
+  readers = System.args()[0].to_i!
+  cancel_ms = System.args()[1].to_i!
+  listener = TCP.listen("127.0.0.1", 0).unwrap!
+  puts(TCP.local_port(listener))
+  IO.flush()
+  socket = TCP.accept(listener, 30000).unwrap!
+  if cancel_ms > 0
+    first = Task.map([socket], 1, cancel_ms) do |s| TCP.read_line(s, 30000) end
+    case first[0]
+      ok(text) -> puts("#{text.split(":")[0]} #{text.length}")
+      error(e) -> _ = e
+    end
+
+  end
+
+  TCP.send(socket, "go\\n", 30000).unwrap!
+  jobs = (1..readers).to_a.map do |_k: Int| Task.spawn(&reader, socket) end
+  for job in jobs
+    for item in Task.await(job).unwrap!
+      puts(item)
+    end
+
+  end
+
+end
+"""
+
+
+def shared_readers(test):
+    if given is None:
+        return lambda tmp_path_factory: require(False, "hypothesis is required (poetry install --only test --no-root)")
+    shapes = st.tuples(st.sampled_from([0, 1, 2, 5, 100, 4095, 4096, 65535, 65536, 70000]), st.booleans())
+    return settings(max_examples=300 if SLOW else 8)(given(
+        lines=st.lists(shapes, min_size=1, max_size=30), final_newline=st.booleans(), readers=st.integers(1, 6),
+        cancel_ms=st.sampled_from([0, 1, 2, 3]), schedulers=st.integers(2, 8),
+        chunk=st.sampled_from([1, 7, 1000, 65536, 10**7]))(test))
+
+
+@shared_readers
+def test_tasks_sharing_a_socket_read_every_line_once_through_a_cancelled_read(tmp_path_factory, lines, final_newline,
+                                                                              readers, cancel_ms, schedulers, chunk):
+    """A Task.map item cancelled in its TCP.read_line, then several tasks reading lines of one socket: every line the
+    peer sent reaches exactly one reader, whole (#2170). A line used to go to the cancelled read."""
+    data = [b"%d:" % k + b"x" * size + (b"\r\n" if crlf else b"\n") for k, (size, crlf) in enumerate(lines)]
+    if not final_newline:
+        data[-1] = data[-1].rstrip(b"\r\n")
+    payload = b"".join(data)
+    bytecode = compile_text(SHARED_READERS_PROGRAM, "shared_readers", tmp_path_factory.mktemp("readers"))
+    vm = subprocess.Popen([*vm_command(), "--schedulers", str(schedulers), "--", str(bytecode), str(readers),
+                           str(cancel_ms)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=vm_environment(), text=True)
+    try:
+        port = int(vm.stdout.readline())
+
+        def peer():
+            with socket.create_connection(("127.0.0.1", port)) as s:
+                go = b""
+                while len(go) < 3:
+                    piece = s.recv(3 - len(go))
+                    assert piece, go
+                    go += piece
+                assert go == b"go\n"
+                for at in range(0, len(payload), chunk):
+                    s.sendall(payload[at:at + chunk])
+                s.shutdown(socket.SHUT_WR)
+                while s.recv(65536):
+                    pass
+
+        sender = threading.Thread(target=peer)
+        sender.start()
+        out, err = vm.communicate(timeout=scaled(120))
+        sender.join()
+    finally:
+        if vm.poll() is None:
+            vm.kill()
+            vm.wait()
+    assert vm.returncode == 0, err
+    got = sorted(tuple(map(int, line.split())) for line in out.splitlines())
+    assert got == sorted((k, len(b"%d:" % k) + size) for k, (size, _) in enumerate(lines))
 
 
 IDLE_PROGRAM = """\

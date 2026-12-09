@@ -285,6 +285,8 @@ static agc_value builtin_accept(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_http_server *hs = agc_as_http_server(vm, args[0]);
   server *s = open_server(hs);
   if (!s || hs->stop_at >= 0) return agc_error(vm, AGC_KIND_HTTP_CLOSED, server_closed);
+  agc_value cancelled;
+  if (agc_read_cancelled(vm, &cancelled)) return cancelled;
   if (agc_io_here(vm)) {
     agc_conn *c = take(s);
     if (c) return agc_result_value(true, agc_conn_socket(vm, c));

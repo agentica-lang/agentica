@@ -1944,6 +1944,7 @@ static agc_value read_op(agc_vm *vm, agc_value handle, req_kind kind, size_t cou
   proc *p = take_lock(vm, pr, pr->reader, &timeout, &result);
   if (!p) return result;
   if (p->inherit) return inherited(vm);
+  if (agc_read_cancelled(vm, &result)) return result;
   /* At N = 1 the buffer is this thread's: what is buffered is taken without a park. */
   if (agc_io_here(vm) && read_ready(p, kind, count)) return take(vm, p, kind, count);
   request *q = new_request(vm, p, kind);
@@ -2392,6 +2393,7 @@ static agc_value builtin_read_available(agc_vm *vm, agc_value *args, uint32_t sp
   proc *p = take_lock(vm, pr, pr->reader, &timeout, &result);
   if (!p) return result;
   if (!p->captured) return agc_error(vm, AGC_KIND_PROCESS_FAILED, "process: output is not captured");
+  if (agc_read_cancelled(vm, &result)) return result;
   if (!agc_io_here(vm) || !agc_proc_drains()) {
     start_request(vm, new_request(vm, p, REQ_AVAILABLE), agc_handle_value(pr->reader), timeout, begin_available);
     return agc_void();

@@ -146,12 +146,21 @@ static void wait_eof(int fd) {
   }
 }
 
-/* A VM listener and one accepted socket (socket_v) whose peer is the returned descriptor. */
-static int open_pair(void) {
+/* A listener and a raw client of it, not accepted yet; the client's descriptor. */
+static int listen_and_connect(void) {
   assert(agc_io_share(&vm, false));
   listener = ok_of(step(call("TCP.listen", 2, agc_test_str("127.0.0.1"), agc_int(0), agc_void(), agc_void())));
-  int fd = raw_connect(agc_as_listener(&vm, listener)->port);
-  socket_v = ok_of(step(call("TCP.accept", 2, listener, agc_int(5000), agc_void(), agc_void())));
+  return raw_connect(agc_as_listener(&vm, listener)->port);
+}
+
+static agc_value accept_call(void) {
+  return step(call("TCP.accept", 2, listener, agc_int(5000), agc_void(), agc_void()));
+}
+
+/* A VM listener and one accepted socket (socket_v) whose peer is the returned descriptor. */
+static int open_pair(void) {
+  int fd = listen_and_connect();
+  socket_v = ok_of(accept_call());
   return fd;
 }
 
@@ -161,6 +170,18 @@ static void close_pair(int fd) {
   close(fd);
   agc_test_pump_until_idle(&vm);
   agc_test_settle_loop(&vm);
+}
+
+/* A task cancelled while it runs accepts no connection in that last turn (#2170): the accept gives
+   error("task: cancelled") without a request, so no served accept closes the connection, which waits in the backlog
+   for the next accept. */
+static void test_a_cancelled_task_accepts_no_connection(void) {
+  int fd = listen_and_connect();
+  atomic_store(&vm.task->cancelled, true);
+  assert(error_is(accept_call(), "task: cancelled"));
+  atomic_store(&vm.task->cancelled, false);
+  socket_v = ok_of(accept_call());
+  close_pair(fd);
 }
 
 /* A read's START waits in the inbox when a second scheduler closes the socket, so the RELEASE is queued behind it.
@@ -852,6 +873,42 @@ static void wait_queued(int fd, int bytes) {
   }
 }
 
+/* At N > 1, "one" and "two" in the kernel input of the VM's side of a new pair (its descriptor in *MINE unless NULL);
+   returns the peer's descriptor. */
+static int queue_two_lines(int *mine) {
+  int fd = open_pair();
+  int side = vm_side(fd);
+  agc_runq_share(vm.rt->runq);
+  assert(send(fd, "one\ntwo\n", 8, 0) == 8);
+  wait_queued(side, 8);
+  if (mine) *mine = side;
+  return fd;
+}
+
+/* Two reads take "one" and "two" on the scheduler, without a park. */
+static void take_two_lines_here(void) {
+  calling first = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&first));
+  line_is(first.result, "one");
+  calling second = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&second));
+  line_is(second.result, "two");
+}
+
+/* A task cancelled while it runs takes no input in that last turn (#2170): a read that would take on the scheduler
+   gives error("task: cancelled"), and the lines stay for the next reads. */
+static void test_a_cancelled_task_takes_no_line(void) {
+  int fd = queue_two_lines(NULL);
+  atomic_store(&vm.task->cancelled, true);
+  calling refused = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  refused = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  atomic_store(&vm.task->cancelled, false);
+  take_two_lines_here();
+  close_pair(fd);
+}
+
 /* At N > 1 a read of a plain socket takes its input on the scheduler (#1197): with both lines in the kernel, the
    first read receives them and the second takes the buffered one, both without a park while the loop does not run.
    A read that finds nothing then parks, and a cancelled one stops the reading, so bytes that come after it stay in the
@@ -859,17 +916,9 @@ static void wait_queued(int fd, int bytes) {
    back-off) and waits on the I/O thread. The lines are in the kernel before each read: a first read that found
    nothing would park and spend the back-off, and the third would then receive its line without a park (#1812). */
 static void test_a_read_takes_buffered_input_on_the_scheduler(void) {
-  int fd = open_pair();
-  int mine = vm_side(fd);
-  agc_runq_share(vm.rt->runq);
-  assert(send(fd, "one\ntwo\n", 8, 0) == 8);
-  wait_queued(mine, 8);
-  calling first = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
-  assert(!start(&first));
-  line_is(first.result, "one");
-  calling second = call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void());
-  assert(!start(&second));
-  line_is(second.result, "two");
+  int mine;
+  int fd = queue_two_lines(&mine);
+  take_two_lines_here();
   calling cancelled = call("TCP.read_line", 2, socket_v, agc_int(60000), agc_void(), agc_void());
   assert(start(&cancelled));
   (void)agc_io_poll(&vm, false);
@@ -1515,6 +1564,8 @@ int main(void) {
   AGC_TEST_RUN(test_served_accept_of_a_cancelled_task());
   AGC_TEST_RUN(test_cancelled_read_leaves_the_reader_slot());
   AGC_TEST_RUN(test_a_served_read_of_a_cancelled_task_gives_its_line_back());
+  AGC_TEST_RUN(test_a_cancelled_task_takes_no_line());
+  AGC_TEST_RUN(test_a_cancelled_task_accepts_no_connection());
   AGC_TEST_RUN(test_a_read_takes_buffered_input_on_the_scheduler());
   AGC_TEST_RUN(test_a_pipelined_head_is_taken_on_the_scheduler());
   AGC_TEST_RUN(test_cancelled_tls_connect_past_its_deadline(false));

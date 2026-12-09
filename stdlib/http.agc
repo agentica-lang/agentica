@@ -1572,9 +1572,13 @@ def tunnel_opened(socket: TCP.Socket, proxy: Proxy, target: String, deadline: In
   ok(response.status)
 end
 
-# The one value of the cell of `conn`, which the call now holds. An empty cell means another call has it.
+# The one value of the cell of `conn`, which the call now holds. An empty cell means another call has it. A closed
+# cell is a connection that end_connection ended: it is over, whatever value the cell still holds.
 def take_exchange(conn: Connection) -> Result[Exchange]
-  case conn.cell.recv(0)
+  taken = conn.cell.recv(0)
+  return ok(settled(OVER, true)) if conn.cell.closed?
+
+  case taken
     ok(exchange) -> ok(exchange)
     error(_) -> error("http: the connection is in use by another call", kind: "argument")
   end
@@ -1584,12 +1588,12 @@ def put_exchange(conn: Connection, exchange: Exchange) -> Void
   _ = conn.cell.send(exchange, 0)
 end
 
-# Closes the socket and leaves the connection over, whatever it was doing. A cell that another call holds is left to
-# it: its next step fails on the closed socket.
+# Closes the socket and leaves the connection over, whatever it was doing: the closed cell makes every later
+# take_exchange see OVER, with no take here, which a cancelled task could not make (#2170). A call that holds the
+# exchange now fails its next step on the closed socket, and its put_exchange is dropped.
 def end_connection(conn: Connection) -> Void
   TCP.close(conn.socket)
-  _ = conn.cell.recv(0)
-  _ = conn.cell.send(settled(OVER, true), 0)
+  conn.cell.close
 end
 
 # The request head and body written and the response head read: the connection is now in the response, or ended.

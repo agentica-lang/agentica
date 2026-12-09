@@ -455,6 +455,56 @@ def run_program(tmp_path, name, text, *args):
     return output_lines(result.stdout)
 
 
+FINISH_PROGRAM = (
+    PRELUDE
+    + """
+def finish(conn: HTTP.Connection) -> Result[Void]
+  HTTP.finish(conn)
+  ok()
+end
+
+def step(r: Result[Bytes]) -> String
+  case r
+    ok(_) -> return "ok"
+    error(e) -> return e.kind
+  end
+end
+
+def sent(r: Result[HTTP.ResponseHead]) -> String
+  case r
+    ok(_) -> return "ok"
+    error(e) -> return e.kind
+  end
+end
+
+# Another task ends the connection in the middle of a body; every later call on it sees a closed connection.
+def main() -> Void
+  base = "http://127.0.0.1:#{System.args()[0]}"
+  conn = HTTP.start(base).unwrap!
+  _ = HTTP.send_request(conn, "GET", "/silent", "".bytes).unwrap!
+  puts("finished #{Task.await(Task.spawn(&finish, conn)).ok?}")
+  puts("read_body #{step(HTTP.read_body(conn))}")
+  puts("send_request #{sent(HTTP.send_request(conn, "GET", "/", "".bytes))}")
+  HTTP.finish(conn)
+  puts("again #{step(HTTP.read_body(conn))}")
+  Task.sleep(300)
+  puts("peer #{String.from_bytes(HTTP.get_response(base + "/seen/silent").unwrap!.body).unwrap!}")
+end
+"""
+)
+
+
+def test_a_connection_ended_by_another_task_is_closed_for_every_later_call(tmp_path, peer):
+    """HTTP.finish closes the connection's cell, with no take (#2170: a cancelled task takes nothing): the calls after
+    it, in any task, give http.closed, and the peer reads the end of input."""
+    assert run_program(tmp_path, "finish", FINISH_PROGRAM, peer.port) == [
+        "finished true",
+        "read_body http.closed",
+        "send_request http.closed",
+        "again http.closed",
+        "peer closed",
+    ]
+
 def test_a_stream_has_a_short_head_timeout_and_a_long_or_no_read_timeout(tmp_path, peer):
     lines = run_program(tmp_path, "stream", STREAM_PROGRAM, peer.port, LIMIT_MS, PAUSE_MS)
     assert lines == [

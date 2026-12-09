@@ -535,6 +535,7 @@ static bool usable(agc_vm *vm, const agc_duplex *d, bool pending, agc_value *res
 agc_value agc_duplex_read_line(agc_vm *vm, agc_duplex *d, agc_resource *lock, int64_t timeout) {
   agc_value result;
   if (!agc_stream_lock(vm, lock, AGC_STREAM_PROCESS, &timeout, &result)) return result;
+  if (agc_read_cancelled(vm, &result)) return result;
   if (agc_io_here(vm)) {
     if (!usable(vm, d, d->reader != NULL, &result)) return result;
     if (agc_inbuf_ready(&d->in, true, 0)) return take_line(vm, d);
