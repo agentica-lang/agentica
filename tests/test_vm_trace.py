@@ -37,6 +37,7 @@ GC_LINE = re.compile(
     rb" large_objects=[0-9]+ large_bytes=[0-9]+ freed_objects=[0-9]+ freed_bytes=[0-9]+"
     rb"|pauses total_us=[0-9]+ wall_us=[0-9]+ cpu_us=[0-9]+ wall_permille=[0-9]+ cpu_permille=[0-9]+ count=[0-9]+"
     rb" p50_us=[0-9]+ p99_us=[0-9]+ max_us=[0-9]+ used_last=[0-9]+ used_max=[0-9]+"
+    rb"|evacuate task=[0-9]+ copied=[0-9]+"
     rb")$")
 GC_FIELDS = re.compile(rb" gc (alloc sched=(\S+)|pauses) (.*)$")
 CATEGORY = re.compile(rb"^agc-trace \S+ (\S+)")

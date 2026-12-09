@@ -142,21 +142,44 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval.
-- Young chunks (`vm/nursery.c`, phase F1 of #1695): an internal experiment
-  until the young space is collected (F3), with no user documentation.
-  `AGENTICA_GC_YOUNG=atomic` (pointer-free values: strings, bytes, ranges,
-  number list leaves) or `all` (also structs, enums, results, closures, list
-  and map nodes, JSON nodes) turns it on; the default is `off`. Those
-  constructors call `agc_alloc_young`: under 4 KiB, a task that has made
-  32 KiB of them bump-allocates in chunks of 32 KiB, doubling to 1 MiB, which
-  it takes from libgc, so libgc's lock is taken once per chunk (#2175).
-  `run_task` makes the task's space the thread's around the turn; other
-  threads and code outside a turn allocate as before, and `finish_task` lets
-  the chunks of every ending task go. A chunk is never rewound: libgc keeps
-  it while anything points into it. So memory is unbounded in a long-running
-  program: one small value that stays keeps its whole chunk, and a scanned
-  chunk also keeps what its dead values point to, so a loop that carries a
-  value grows with its iterations. ASan builds never use it.
+- Young chunks (`vm/nursery.c`, phases F1 and F2a of #1695): an internal
+  experiment until chunks are reused (F3), with no user documentation.
+  `AGENTICA_GC_YOUNG=all` turns it on; the default is `off`. The constructors
+  of strings, bytes, ranges, structs, enums, results, closures, list and map
+  nodes and JSON nodes call `agc_alloc_young`: under 4 KiB, a task that has
+  made 32 KiB of them bump-allocates in chunks of 32 KiB, doubling to 1 MiB,
+  which it takes from libgc (pointer-free values in a chunk of their own), so
+  libgc's lock is taken once per chunk (#2175). `run_task` makes the task's
+  space the thread's around the turn; other threads and code outside a turn
+  allocate as before, and `finish_task` lets the chunks of every ending task
+  go. A chunk is never rewound: libgc keeps it while anything points into it,
+  and a kept chunk with pointers also keeps what its dead values point to.
+- At the start of a turn, once the task has bumped 1 MiB since the last time,
+  `evacuate` (`vm/task.c`) copies the young values that the task's frames
+  reach into libgc, with a table that keeps their sharing, and points the
+  roots at the copies: the registers of its frames and, for a native frame
+  (`agc_native_evac`), its list, block, accumulator, item and cursor, the
+  items its list builder has written and a filter's kept items, which are
+  forwarded in place, each once (a count marks how far an evacuation has
+  seen them). Each layout copies its children
+  (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
+  leaf in a collector slab (a big build) that holds young values is copied
+  too, as the slab may be shared and is never written. Then
+  the chunk with pointers is let go: kept on, its old part would keep the
+  chunks its dead values point to, and so on back. A `gc` trace line
+  `evacuate task= copied=` reports each one. The GC stress build evacuates
+  at the start of every turn after one that bumped.
+- What stays where it is: steppers, the trap wrap, the frames of a nested
+  turn of a callback from native code (`agc_task_run_nested`, which never
+  evacuates), collector objects (a `Ref`, a channel buffer) and values from
+  another task (a channel message, a `Task.await` result) keep the young
+  values they hold, and so keep their chunks; values are immutable, so
+  either copy serves.
+  After F2a, a task that carries a small state in its own locals or through
+  `List.map`, parked or not, keeps a flat heap; values that go from one task
+  to another still keep the sender's chunks, so a loop that passes its state
+  over a channel grows (the escape barrier, F2c). ASan builds never use
+  chunks.
 
 ### 5.4 Shared small values
 

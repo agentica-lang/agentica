@@ -1147,6 +1147,34 @@ static bool idle_wait(agc_vm *vm) {
   return agc_io_run_for(vm, due > now ? due - now : 0, false);
 }
 
+/* The registers of T's frames: a native frame takes the result in its base, and its callbacks start above it. */
+static size_t live_registers(const agc_vm *vm, const agc_task *t) {
+  size_t top = 0;
+  for (uint32_t k = 0; k < t->frame_count; k++) {
+    const agc_frame *f = &t->frames[k];
+    size_t end = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
+    if (end > top) top = end;
+  }
+  return top < t->reg_capacity ? top : t->reg_capacity;
+}
+
+/* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start of a turn: the task
+   runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the turn reads).
+   Steppers, the trap wrap (read by a linked task's end under rt->sync) and values in collector objects stay where they
+   are. */
+static void evacuate(agc_vm *vm, agc_task *t) {
+  if (!agc_young_due(&t->young)) return;
+  agc_evac e;
+  agc_evac_begin(&e, &t->young);
+  size_t live = live_registers(vm, t);
+  for (size_t k = 0; k < live; k++) agc_evac_value(&e, &t->regs[k]);
+  for (uint32_t k = 0; k < t->frame_count; k++)
+    if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
+  if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
+  agc_evac_end(&e);
+  AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.used);
+}
+
 /* One turn of T on this scheduler and its end. True when `main` has returned. */
 static bool run_task(agc_vm *vm, agc_task *t) {
   vm->task = t;
@@ -1155,6 +1183,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   agc_turn_result r = AGC_TURN_DONE;
   /* gc_survival measures what the collector is given object by object, so it runs without young chunks. */
   bool young = !AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL);
+  if (young && agc_young_on) evacuate(vm, t);
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
   if (young) agc_young_leave(outer);

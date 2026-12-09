@@ -553,3 +553,82 @@ agc_list *agc_list_concat(const agc_list *a, const agc_list *b) {
   builder_copy(&out, b, 0, b->len);
   return agc_list_builder_finish(&out);
 }
+
+static size_t tail_items(const agc_list *l) { return l->len ? ((l->len - 1) & LIST_MASK) + 1 : 0; }
+
+void agc_list_evac(agc_evac *e, agc_list **slot) {
+  const agc_list *l = *slot;
+  if (!agc_evac_young(e, l)) return;
+  *slot = agc_evac_copy(e, l, sizeof(agc_list) + tail_items(l) * stride_of(l->kind), false, AGC_EVAC_LIST, 0);
+}
+
+static bool holds_young(const agc_evac *e, const agc_value *items) {
+  for (size_t k = 0; k < LIST_WIDTH; k++) {
+    switch (items[k].tag) {
+      case AGC_T_STRING: case AGC_T_BYTES: case AGC_T_RANGE: case AGC_T_RESULT: case AGC_T_STRUCT: case AGC_T_ENUM:
+      case AGC_T_FN: case AGC_T_LIST: case AGC_T_MAP: case AGC_T_SET: case AGC_T_JSON:
+        if (agc_evac_young(e, items[k].as.p)) return true;
+        break;
+      default: break;
+    }
+  }
+  return false;
+}
+
+/* A branch at SHIFT holds branches at SHIFT - LIST_BITS, or leaves at LIST_BITS. AUX carries the shift and the kind.
+   A leaf in a collector slab (a big build) is copied too when it holds young values, so it does not keep their chunks;
+   the slab itself may be shared, so it is never written. */
+static void evac_node(agc_evac *e, void **slot, uint32_t shift, uint32_t kind) {
+  if (!agc_evac_young(e, *slot)) {
+    if (!shift && !kind && holds_young(e, *slot))
+      *slot = agc_evac_copy(e, *slot, LIST_WIDTH * sizeof(agc_value), false, AGC_EVAC_LEAF, 0);
+    return;
+  }
+  if (shift)
+    *slot = agc_evac_copy(e, *slot, sizeof(list_branch), false, AGC_EVAC_BRANCH, shift << 8 | kind);
+  else
+    *slot = agc_evac_copy(e, *slot, LIST_WIDTH * stride_of(kind), kind != 0, AGC_EVAC_LEAF, 0);
+}
+
+void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux) {
+  if (kind == AGC_EVAC_LIST) {
+    agc_list *l = object;
+    if (!l->kind)
+      for (size_t k = 0; k < tail_items(l); k++) agc_evac_value(e, &l->tail[k]);
+    if (l->root) evac_node(e, (void **)&l->root, l->shift, l->kind);
+  } else if (kind == AGC_EVAC_BRANCH) {
+    list_branch *b = object;
+    for (size_t k = 0; k < LIST_WIDTH; k++)
+      if (b->child[k]) evac_node(e, &b->child[k], (aux >> 8) - LIST_BITS, aux & 0xff);
+  } else {
+    agc_value *items = object;
+    for (size_t k = 0; k < LIST_WIDTH; k++) agc_evac_value(e, &items[k]);
+  }
+}
+
+void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
+  if (!c->list || !agc_evac_young(e, c->list)) return;
+  agc_list_evac(e, (agc_list **)&c->list);
+  c->start = c->end = 0;
+  c->chunk = NULL;
+}
+
+/* The items the builder has written since the last evacuation: the earlier ones point at copies already. Only the
+   builders of native frames get here, which share no leaves (agc_list_builder_sized), so their slabs of
+   slab_leaves(kind) leaves start at leaf 0 (builder_advance) and the slab of the last leaf taken holds `next`. */
+void agc_list_builder_evac(agc_evac *e, agc_list_builder *b) {
+  if (!b->out || b->kind) return;
+  size_t items = trie_items(b->n);
+  size_t done = items + (size_t)(b->next - (char *)b->out->tail) / sizeof(agc_value);
+  if (b->after) {
+    size_t per = slab_leaves(0);
+    size_t slab = (b->leaf - 1) / per * per;
+    done = slab * LIST_WIDTH + (size_t)(b->next - leaf_of(b->out, slab)) / sizeof(agc_value);
+  }
+  for (size_t k = b->evacuated; k < done; k++) {
+    agc_value *slot = k < items ? (agc_value *)(void *)leaf_of(b->out, k >> LIST_BITS) + (k & LIST_MASK)
+                                : &b->out->tail[k - items];
+    agc_evac_value(e, slot);
+  }
+  b->evacuated = done;
+}

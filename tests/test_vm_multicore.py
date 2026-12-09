@@ -120,6 +120,14 @@ def asan_build():
     return b"__asan_init" in vm_binary().read_bytes()
 
 
+@functools.lru_cache(maxsize=None)
+def without_collector():
+    """The sanitizer builds (ASan and TSan) have no libgc: nothing is freed and the gc trace has no collections. TSan
+    keeps young chunks, ASan does not."""
+    binary = vm_binary().read_bytes()
+    return b"__asan_init" in binary or b"__tsan_init" in binary
+
+
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
 # make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
 # binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
@@ -192,7 +200,7 @@ def expected_young():
     return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
 
 
-@pytest.mark.parametrize("mode", ["off", "atomic", "all"])
+@pytest.mark.parametrize("mode", ["off", "all"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
@@ -236,17 +244,242 @@ end
 def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
     """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use after the cancel falls
     from the 64 chunks back to almost nothing, though the handles keep the tasks."""
-    if asan_build():
-        pytest.skip("an ASan build has no young chunks")
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
     path = tmp_path / "cancelled.trace"
-    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "atomic", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
                                "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, "64 true\n"), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
     assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
+
+
+# Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
+# loop that parks on a channel every round and by List.map over a grid of 300 (a list whose leaves are in a collector
+# slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
+# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB.
+GROWING_LOOPS = {
+    "state": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def main() -> Void
+  s = State(n: 0, m: {})
+  for i in 0...600000
+    s = State(n: s.n + 1, m: s.m.put("k#{i % 64}", i))
+  end
+  puts("#{s.n} #{s.m.size}")
+end
+""",
+    "kept": """\
+def main() -> Void
+  kept: List[String] = []
+  for i in 0...200
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    kept = kept.append("keep-#{i}-#{junk}")
+  end
+  puts("#{kept.size}")
+end
+""",
+    "parked": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def produce(ch: Channel[Int], rounds: Int) -> Void
+  for i in 0...rounds
+    ch.send(i, 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new(1)
+  t = Task.spawn { produce(ch, 300000) }
+  s = State(n: 0, m: {})
+  for _ in 0...300000
+    i = ch.recv(60000).unwrap!
+    s = State(n: s.n + 1, m: s.m.put("k#{i % 64}", i))
+  end
+  Task.await(t)
+  puts("#{s.n} #{s.m.size}")
+end
+""",
+    "grid": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def main() -> Void
+  grid = (0...300).to_a.map { |i| State(n: i, m: {}) }
+  for _ in 0...1000
+    grid = grid.map { |s| State(n: s.n + 1, m: s.m.put("k#{s.n % 64}", s.n)) }
+  end
+  puts("#{grid[0].n} #{grid[299].m.size}")
+end
+""",
+    "mapped": """\
+def main() -> Void
+  kept = (0...200).to_a.map do |i|
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    "keep-#{i}-#{junk}"
+  end
+  sum = kept.reduce(0) do |acc, s|
+    (acc * 31 + s.size) % 1000003
+  end
+  puts("#{kept.size} #{sum} #{kept[137]} #{kept[199]}")
+end
+""",
+}
+
+
+@pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
+                                          ("grid", "1000 64\n"),
+                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n")])
+def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
+    """The heap in use after each collection stays at a few MB from the first collections to the last."""
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
+    bytecode = program(tmp_path, name, GROWING_LOOPS[name])
+    path = tmp_path / (name + ".trace")
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, output), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    half = len(used) // 2
+    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (8 << 20), used
+
+
+# A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
+# them out of their chunks: long lists (trie branches and leaves of values, Floats and Float32s), struct, enum, map
+# with a deleted key, set, closure, Result, range, bytes, and JSON objects with and without a sorted copy of their
+# members (a lookup reads the copy).
+EVERY_LAYOUT = """\
+struct Point
+  x: Int
+  label: String
+end
+
+enum Shape
+  Dot
+  Box(Int, String)
+end
+
+def describe(shape: Shape) -> String
+  case shape
+    Shape.Dot -> "dot"
+    Shape.Box(n, name) -> "box #{n} #{name}"
+  end
+end
+
+def churn(rounds: Int) -> Int
+  total = 0
+  for i in 0...rounds
+    total += "garbage-#{i}-padding-padding".size
+  end
+  total
+end
+
+def main() -> Void
+  words = (0...2000).to_a.map { |i| "w#{i}" }
+  ints = (0...2000).to_a
+  floats = (0...100).to_a.map { |i| i.to_f / 4.0 }
+  narrow = (0...100).to_a.map { |i| i.to_float32 }
+  points = (0...300).to_a.map { |i| Point(x: i, label: "p#{i}") }
+  shapes: List[Shape] = [Shape.Dot, Shape.Box(7, "seven")]
+  table: Map[String, Point] = {}
+  for p in points
+    table = table.put(p.label, p)
+  end
+  table = table.delete("p5")
+  seen = Set.new(words)
+  keys = (0...10).to_a.reverse.map { |i| "\\"k#{i}\\": #{i}" }.join(", ")
+  doc = JSON.parse("{#{keys}, \\"list\\": [1, \\"two\\", 3.5]}").unwrap!
+  plain = JSON.parse("{\\"a\\": 1, \\"b\\": [true, null]}").unwrap!
+  ordered = JSON.parse("{#{(0...10).to_a.map { |i| "\\"k#{i}\\": #{i}" }.join(", ")}}").unwrap!
+  data = "bytes-value".bytes
+  span = 3..9
+  parsed = "42".to_i
+  base = points.size
+  add = ->(n: Int) { n + base + words.size }
+  garbage = churn(400000)
+  puts("#{words.size} #{words[1999]} #{ints.sum} #{floats.sum} #{narrow[99]} #{narrow.size}")
+  puts("#{points[299].label} #{shapes.map { |s| describe(s) }.join(",")}")
+  puts("#{table.size} #{table.get("p299").unwrap!.x} #{table.get("p5").some?} #{table.keys.first}")
+  puts("#{seen.size} #{seen.include?("w1234")} #{seen.include?("w2000")}")
+  puts("#{doc} #{doc.get("k3").unwrap!} #{plain}")
+  puts("#{ordered.get("k7").unwrap!} #{ordered}")
+  puts("#{data.size} #{span.to_a.sum} #{parsed.unwrap!} #{add.call(1)} #{garbage > 0}")
+end
+"""
+
+
+def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
+    bytecode = program(tmp_path, "every", EVERY_LAYOUT)
+    # An ASan build has no chunks, so `all` would run `off` again.
+    for mode in ("off",) if asan_build() else ("off", "all"):
+        path = tmp_path / ("every-%s.trace" % mode)
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+        assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
+        trace = path.read_text(encoding="utf-8") if path.exists() else ""
+        evacuations = len(re.findall(r" gc evacuate task=", trace))
+        # A build without the trace (TRACE=0) writes no lines at all.
+        if mode == "all" and trace:
+            assert evacuations > 0
+        else:
+            assert evacuations == 0, mode
+
+
+EVERY_LAYOUT_OUTPUT = """\
+2000 w1999 1999000 1237.5 99.0 100
+p299 dot,box 7 seven
+299 299 false p0
+2000 true false
+{"k9":9,"k8":8,"k7":7,"k6":6,"k5":5,"k4":4,"k3":3,"k2":2,"k1":1,"k0":0,"list":[1,"two",3.5]} 3 {"a":1,"b":[true,null]}
+7 {"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}
+11 42 42 2301 true
+"""
+
+
+# Native frames whose blocks make garbage, so evacuations run inside select, sort_by and reduce: what they have kept,
+# sorted and folded so far is forwarded in place (agc_native_evac), and the output depends on every item.
+NATIVE_FRAMES = """\
+struct Rec
+  id: Int
+  name: String
+end
+
+def main() -> Void
+  recs = (0...200000).to_a.map { |i| Rec(id: i, name: "rec-#{i * 7919 % 200000}") }
+  kept = recs.select { |r| "#{r.name}-#{r.id}".size % 3 != 0 }
+  ordered = kept.sort_by { |r| "#{r.name}/#{r.id % 7}" }
+  total = ordered.reduce(0) do |acc, r|
+    (acc * 31 + r.id + "#{r.name}:#{acc % 10}".size) % 1000003
+  end
+  puts("#{kept.size} #{ordered[0].name} #{ordered[ordered.size - 1].name} #{total}")
+end
+"""
+
+
+def test_select_sort_by_and_reduce_give_the_same_values_across_evacuations(tmp_path):
+    bytecode = program(tmp_path, "natives", NATIVE_FRAMES)
+    for mode in ("off",) if asan_build() else ("off", "all"):
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout, result.stderr) == (0, "150330 rec-0 rec-99994 569670\n", ""), mode
 
 
 def boehm_objects(bytecode, tmp_path, mode):
@@ -261,14 +494,13 @@ def boehm_objects(bytecode, tmp_path, mode):
 
 
 def test_young_chunks_take_most_values_off_the_collector(tmp_path):
-    """The point of the chunks (#2175): one collector allocation per chunk, not one per value."""
-    if asan_build():
-        pytest.skip("an ASan build has no young chunks")
-    bytecode = program(tmp_path, "young", YOUNG)
+    """The point of the chunks (#2175): one collector allocation per chunk, not one per value, when most values die
+    young (the values that live through an evacuation are copied into the collector one by one)."""
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
+    bytecode = program(tmp_path, "state", GROWING_LOOPS["state"])
     off = boehm_objects(bytecode, tmp_path, "off")
-    atomic = boehm_objects(bytecode, tmp_path, "atomic")
     full = boehm_objects(bytecode, tmp_path, "all")
-    assert atomic[0] >= off[0] // 2 and atomic[1] * 10 < off[1], (off, atomic)
     assert full[0] * 10 < off[0] and full[1] * 10 < off[1], (off, full)
 
 
