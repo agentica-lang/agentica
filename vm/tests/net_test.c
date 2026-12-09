@@ -146,7 +146,6 @@ static void wait_eof(int fd) {
   }
 }
 
-/* A VM listener and one accepted socket (socket_v) whose peer is the returned descriptor. */
 /* A listener and a raw client of it, not accepted yet; the client's descriptor. */
 static int listen_and_connect(void) {
   assert(agc_io_share(&vm, false));
@@ -158,6 +157,7 @@ static agc_value accept_call(void) {
   return step(call("TCP.accept", 2, listener, agc_int(5000), agc_void(), agc_void()));
 }
 
+/* A VM listener and one accepted socket (socket_v) whose peer is the returned descriptor. */
 static int open_pair(void) {
   int fd = listen_and_connect();
   socket_v = ok_of(accept_call());

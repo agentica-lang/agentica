@@ -132,7 +132,8 @@ end
 ## Stops waiting for a request and gives what its actor answered until now: the reply channel is closed first, so the
 ## actor's `reply` gives false afterwards, and an answer that is already there is returned, never lost. Without one it
 ## gives `actor: timeout`, and the request is given up: every later `give_up`, `await` or `poll` of it gives
-## `actor: given up` (kind `actor.given_up`). A request whose answer was taken gives `actor: timeout`. For a caller
+## `actor: given up` (kind `actor.given_up`). A request whose answer was taken gives `actor: timeout`, and so does a
+## cancelled caller even when the answer is already there, as a cancelled task takes nothing. For a caller
 ## that waits with its own loop, for example one that also watches a liveness signal. A request belongs to the task
 ## that sent it and waits on it: it is not shared between tasks, as `give_up` reads two channels one after the other.
 def give_up[R](request: Request[R]) -> Result[R]
