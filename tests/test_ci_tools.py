@@ -37,6 +37,50 @@ def test_platforms_runs_what_the_event_and_the_tested_trees_say():
         "linux-arm64", "macos-x86_64", "macos-arm64"]
     # macOS Intel is never tested by a pull request, so a push runs it whatever the tested list says.
     assert names(systems.platforms("push", tested=systems.NAMES)) == ["macos-x86_64"]
+    assert names(systems.platforms("")) == systems.NAMES
+
+
+def test_a_failed_lookup_of_the_tested_trees_runs_every_system(monkeypatch, capsys):
+    asked = []
+
+    def count(name):
+        asked.append(name)
+        if name.startswith("tested-linux-arm64"):
+            return 1
+        if name.startswith("tested-windows"):
+            return 0
+        raise OSError("the API is down")
+
+    assert systems.tested_platforms("abc", count) == ["linux-arm64"]
+    assert not any("macos-x86_64" in name for name in asked)
+
+    def gh_fails(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "gh")
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(systems.subprocess, "run", gh_fails)
+    assert systems.main(["tested", "abc"]) == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("tested="))
+    assert line == "tested=" and names(systems.platforms("push", tested=line[7:].split())) == systems.NAMES
+
+
+def test_the_platforms_command_reads_event_needed_and_tested_from_the_environment(monkeypatch, capsys):
+    def picked(**env):
+        for key in ("EVENT", "NEEDED", "TESTED"):
+            monkeypatch.delenv(key, raising=False)
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        assert systems.main(["platforms"]) == 0
+        out = capsys.readouterr().out
+        matrix = json.loads(next(line for line in out.splitlines() if line.startswith("matrix=")).split("=", 1)[1])
+        return names(matrix["include"])
+
+    assert picked(EVENT="pull_request", NEEDED="true") == [n for n in systems.NAMES if n != "macos-x86_64"]
+    assert picked(EVENT="pull_request", NEEDED="false") == []
+    assert picked(EVENT="push", TESTED="linux-x86_64 linux-arm64 macos-x86_64") == [
+        "windows-x86_64", "macos-x86_64", "macos-arm64"]
+    assert picked(EVENT="push", TESTED="") == systems.NAMES
+    assert picked() == systems.NAMES
 
 
 def test_the_files_that_need_platforms_run_all_five(capsys):
@@ -52,11 +96,11 @@ def test_the_files_that_need_platforms_run_all_five(capsys):
                  "compiler/io/native_build.agc", "compiler/packages/native_library.agc",
                  "compiler/packages/native_build.agc", "pyproject.toml", "poetry.lock"):
         assert changes.classify(["compiler/app/cli.agc", path])["platforms"], path
-    assert "platforms: the pull request systems (vm/interp.c)" in capsys.readouterr().err
+    assert "platforms: needed (vm/interp.c)" in capsys.readouterr().err
     for files in (["compiler/app/cli.agc", "compiler/check/check_call.agc"], ["stdlib/cache.agc"], ["docs/x.md"],
                   ["tests/test_vm_bits.py", "tests/fixtures/vm/hello.agc"], [".github/workflows/ci.yml"]):
         assert not changes.classify(files)["platforms"], files
-    assert "platforms: none (no file needs them)" in capsys.readouterr().err
+    assert "platforms: not needed (no file needs them)" in capsys.readouterr().err
 
 
 def test_a_probe_names_systems_and_shorthands_and_refuses_an_unknown_one():

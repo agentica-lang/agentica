@@ -5,7 +5,7 @@ name: Platforms
 # runs the C tests, the fixed point and then every area of tools/conformance.py, and ends with a report in the job
 # summary that fails when an area has no passed case, a module did not finish, or a case was skipped for a reason that is
 # not on the reviewed list (host-only: pairs in HOST_ONLY_ALLOWED; known-issue: numbers in KNOWN_ISSUES). A last job,
-# `conformance all-systems`, puts the five summaries side by side and fails when a case ran on no system.
+# `conformance all-systems`, puts the summaries of the systems side by side and fails when a case ran on no system.
 # Manual runs (`gh workflow run platforms.yml --ref BRANCH`) run all five. A pull request runs the systems of
 # tools/ci_systems.py except macOS Intel (NOT_ON_PULL_REQUESTS: the slowest runner) when tools/ci_changes.py says its files
 # need them (the VM, the build, stage0, the release tooling, this workflow, the test code that differs by system), and none
@@ -35,7 +35,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 # A new push to a pull request cancels its older run. A master push gets a group of its own, so it is never cancelled or
 # replaced while it waits: every merge is tested.
@@ -55,6 +54,9 @@ jobs:
   systems:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
       count: ${{ steps.pick.outputs.count }}
@@ -78,16 +80,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          tested=""
-          for platform in $(python3 tools/ci_systems.py names); do
-            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$platform-$tree" \
-              --jq '[.artifacts[] | select(.expired == false)] | length')
-            echo "$platform: $found artifact(s) for tree $tree"
-            if [ "$found" -gt 0 ]; then tested="$tested $platform"; fi
-          done
-          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+        run: python3 tools/ci_systems.py tested "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT" || echo "tested=" >> "$GITHUB_OUTPUT"
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
@@ -234,6 +227,7 @@ jobs:
             build/conformance/summary.json
             build/conformance/**/*.xml
           if-no-files-found: error
+          overwrite: true
 
       # The JIT on macOS ARM, which ci.yml has no runner for (its jit-arm64 job is Linux ARM64): the areas above ran
       # with `on`, the default, and this runs the goldens and tests/test_vm_multicore.py with AGENTICA_JIT=always (four
@@ -270,8 +264,9 @@ jobs:
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
       # The last step, only when every step before it passed: the name of this artifact says that this tree passed on this
       # system, which the `systems` job of a push to master looks for.
+      # A manual run that links the system OpenSSL on macOS or Windows tests another build than a push does: no artifact.
       - id: tree
-        if: success()
+        if: success() && (github.event_name != 'workflow_dispatch' || inputs.openssl == 'vendored')
         shell: bash
         run: |
           mkdir -p build/tested
@@ -279,11 +274,12 @@ jobs:
           echo "$tree" > build/tested/tree.txt
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
-        if: success()
+        if: steps.tree.outcome == 'success'
         with:
           name: tested-${{ matrix.platform }}-${{ steps.tree.outputs.tree }}
           path: build/tested/tree.txt
           retention-days: 14
+          overwrite: true
 
   # The summaries side by side: a case that no system ran (host-only or open gap on all of them) proves nothing, and one job
   # cannot see that. It runs when all five systems were picked, and on a pull request, which has no macOS Intel summary

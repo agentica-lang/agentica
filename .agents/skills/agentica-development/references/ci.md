@@ -307,13 +307,16 @@ unless its tree already passed: each passing job uploads the artifact
 `tested-<platform>-<tree id>`, and the `systems` job of the push looks for that
 name (it holds only when master did not move between the PR's last run and the
 merge; else the system runs again, as it does for a PR that did not need
-Platforms). `conformance all-systems` runs on a PR (without macOS Intel) and
-on a push that ran all five. Other PRs run none: merge when `test` is green;
-master's run catches the rare gap, fixed in a new PR at once.
-`gh workflow run platforms.yml --ref BRANCH` forces a run of all five. No step checks or
-regenerates the frozen `vm/unicode_data.c`. Not in the matrix: the Docker and
-Wine groups, the slow tier, sanitizers, fuzz and gc-stress (`ci.yml`,
-`fuzz.yml`). A new `tests/test_*.py` must be in an area of
+Platforms; a failed lookup also runs it). `conformance all-systems` runs on a
+PR (without macOS Intel) and on a push that ran all five, so a PR merged over a
+failed `all-systems` is not checked across systems again on the push. Branch
+protection does not require `conformance macos-x86_64`. Other PRs run none:
+merge when `test` is green; master's run catches the rare gap, fixed in a new
+PR at once. `gh workflow run platforms.yml --ref BRANCH` forces a run of all
+five (a manual run with `openssl: system` leaves no `tested-` artifact). No
+step checks or regenerates the frozen `vm/unicode_data.c`. Not in the matrix:
+the Docker and Wine groups, the slow tier, sanitizers, fuzz and gc-stress
+(`ci.yml`, `fuzz.yml`). A new `tests/test_*.py` must be in an area of
 `tools/conformance.py` or in `EXCLUDED` with a reason
 (`tests/test_conformance.py`). Run one system by hand with `make conformance`.
 

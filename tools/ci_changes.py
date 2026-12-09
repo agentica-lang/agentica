@@ -225,7 +225,7 @@ def classify(files, root=ROOT):
         print(f"full path: {reason}", file=sys.stderr)
         light = None
     platform = next((f for f in files if PLATFORM_PATHS.match(f)), None)
-    print(f"platforms: the pull request systems ({platform})" if platform else "platforms: none (no file needs them)", file=sys.stderr)
+    print(f"platforms: needed ({platform})" if platform else "platforms: not needed (no file needs them)", file=sys.stderr)
     return {
         "c": any(C_PATHS.match(f) for f in files),
         "trace": any(TRACE_PATHS.match(f) for f in files),
