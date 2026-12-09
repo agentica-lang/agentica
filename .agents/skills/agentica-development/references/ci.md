@@ -156,6 +156,13 @@ The job graph and the reason for each job are in the comments of the YAML and of
 rebuilds nothing; the log line `no file of dist/ or build/ changed` is the
 proof). These are the rules they do not show.
 
+- Compile gate: `build` (the VM and the C tests, `-Werror`) is the first job;
+  every job that compiles on its own (`sanitizer-build`, `tsan-build`, `lint`,
+  `jit-arm64`) needs it, so one compile error fails one job. Keep
+  `fail-fast: false` in matrices. An aggregator (`test`, `vm-sanitizers`,
+  `conformance all-systems`) must fail, not pass as skipped, when the gate
+  failed (`vm-sanitizers` needs `build` for that). A new job that compiles
+  needs the gate.
 - `build/vm/flags` is shared by all build modes, so after a job runs another
   mode (`make vm-tsan-run`, `make vm-gc-stress`) make links that mode's
   binaries again. A job must not build two modes in a row and then use the
@@ -314,8 +321,12 @@ name (it holds only when master did not move between the PR's last run and the
 merge; else the system runs again, as it does for a PR that did not need
 Platforms; a failed lookup also runs it). `conformance all-systems` runs on a
 PR (without macOS Intel) and on a push that ran all five, so a PR merged over a
-failed `all-systems` is not checked across systems again on the push. Branch
-protection does not require `conformance macos-x86_64`. Other PRs run none:
+failed `all-systems` is not checked across systems again on the push. When it
+picked a system, `systems` also builds the VM and its C tests on Linux (the
+compile gate) and `conformance` needs it, so a Linux compile error skips every
+system and fails `all-systems`; a compile error of another system still fails
+only that system's job. Branch protection does not require
+`conformance macos-x86_64`. Other PRs run none:
 merge when `test` is green; master's run catches the rare gap, fixed in a new
 PR at once. `gh workflow run platforms.yml --ref BRANCH` forces a run of all
 five (a manual run with `openssl: system` leaves no `tested-` artifact). No

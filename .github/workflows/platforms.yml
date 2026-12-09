@@ -13,7 +13,8 @@ name: Platforms
 # passing job uploads the artifact `tested-<platform>-<tree id>`, and the push looks for that name (the tree of the merge
 # commit equals the tree the pull request tested only when master did not move in between; else the system runs again).
 # macOS Intel never has one, so it runs on every push. A pull request that changes only the docs, the site or Markdown
-# files does not start this workflow, as in ci.yml.
+# files does not start this workflow, as in ci.yml. When it picked a system, `systems` also compiles the VM and its C
+# tests on Linux (the compile gate) and `conformance` needs it, so a compile error there stops every system.
 on:
   pull_request:
     paths-ignore:
@@ -53,10 +54,15 @@ jobs:
   # HEAD is the merge commit on pull_request, so HEAD^1 is the base tip: this diffs the whole PR.
   systems:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
+    env:
+      AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_OPENSSL: system
+      AGENTICA_ZLIB: system
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
       count: ${{ steps.pick.outputs.count }}
@@ -87,6 +93,44 @@ jobs:
           NEEDED: ${{ steps.changes.outputs.platforms }}
           TESTED: ${{ steps.tested.outputs.tested }}
         run: python3 tools/ci_systems.py platforms >> "$GITHUB_OUTPUT"
+      # The compile gate, only when a system was picked: the VM and every C test, built with -Werror as the Linux conformance
+      # job builds them (system libraries; the native-library and ccache entries are restored here and saved by
+      # `conformance`). A compile error fails this job, which skips `conformance`, instead of failing every system on its own
+      # `make vm-test`; `summary` fails too, so the skipped jobs are not a green result. The other systems still compile
+      # on their own, and their errors fail only their job.
+      - if: steps.pick.outputs.count != '0'
+        run: git submodule update --init --force --depth=1 --recursive
+      - if: steps.pick.outputs.count != '0'
+        uses: ./.github/actions/setup
+        with:
+          tools: 'false'
+      - if: steps.pick.outputs.count != '0'
+        run: command -v ccache >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+      - if: steps.pick.outputs.count != '0'
+        run: mkdir -p build && make -s vm-third-party-key > build/native-deps-key
+      - if: steps.pick.outputs.count != '0'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/vm/release/uv
+            build/vm/release/libuv.a
+            build/vm/release/third-party-flags
+            build/vm/release/yyjson.o
+            build/vm/release/picohttpparser.o
+            build/vm/release/zlib
+            build/vm/release/libzlib.a
+            build/vm/gc.o
+            build/vm/gc-flags
+          key: native-deps-release-${{ hashFiles('build/native-deps-key') }}
+      - if: steps.pick.outputs.count != '0'
+        uses: actions/cache/restore@v6
+        with:
+          path: build/ccache
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
+      - name: Compile gate, the VM and the C tests
+        if: steps.pick.outputs.count != '0'
+        run: make -j"$(nproc)" vm-test-binaries
 
   conformance:
     name: conformance ${{ matrix.platform }}
@@ -288,10 +332,14 @@ jobs:
   summary:
     name: conformance all-systems
     needs: [systems, conformance]
-    if: ${{ !cancelled() && needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request') }}
+    if: ${{ !cancelled() && (needs.systems.result == 'failure' || (needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: The systems job passed, its compile gate included (conformance was skipped when it did not)
+        env:
+          SYSTEMS: ${{ needs.systems.result }}
+        run: test "$SYSTEMS" = success
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
