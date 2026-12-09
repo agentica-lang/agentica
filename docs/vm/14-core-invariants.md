@@ -173,7 +173,11 @@ between (a retry read of the parent channel takes no lock and keeps its line for
 the retried call). Any other wait that has taken something keeps its result: its
 `done` half runs and the result is dropped, so a served accept's socket is
 closed. A pool job runs to its end, which §14.1 keeps bounded except for its
-explicit stdin exceptions. A compute call that has started runs to its end too,
+explicit stdin exceptions. A `File.read_line` or `File.read_bytes` that its
+work served gives its line or bytes back to the front of the handle's buffer at
+its detached end (`agc_io_give_back`, #2205), before the handle's lock goes on,
+so the next reader gets them; a read of a FIFO does the same when its `cancel`
+half drops it. A compute call that has started runs to its end too,
 without bound, and its result is dropped; one still queued is skipped. A pool
 job that goes on to wait on the loop (`agc_io_start_then`, a whole-file call on
 a FIFO) is cancelled only in that loop phase (`cancellable` in `vm/loop.c`). A

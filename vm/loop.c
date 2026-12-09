@@ -172,6 +172,8 @@ struct agc_io_job {
   /* The job's data, which kind->drop or kind->done frees: agc_io_start hands it to the job. */
   CC_OWNS void *data;
   agc_more_fn more;
+  /* agc_io_give_back: set by the owner in the turn that started the job, read only by its detached end. */
+  void (*give_back)(void *data);
   agc_loop *loop;
   job *ready_next, *service_next, *finished_next;
   /* A GC pointer in malloc memory, which the collector does not scan: the registry keeps the resource alive until
@@ -1054,6 +1056,8 @@ static void end_detached(agc_vm *vm, agc_resource *r) {
   }
   atomic_store(&j->ended, true);
   close_timer_of(j);
+  /* Before the context's lock goes on, so no other call of the handle has taken input since the work. */
+  if (j->give_back && j->data && !atomic_load(&j->start_failed)) j->give_back(j->data);
   agc_value context = take_context(vm, r);
   void *data = j->data;
   j->data = NULL;
@@ -2384,6 +2388,8 @@ agc_value agc_io_finish(agc_vm *vm, agc_task *t) {
   return result;
 }
 
+void agc_io_give_back(agc_io_job *j, void (*fn)(void *data)) { j->give_back = fn; }
+
 /* The job loses its task on the I/O thread (detach_job), where its cancel half runs too. */
 void agc_io_detach(agc_vm *vm, agc_task *t) {
   agc_resource *r = t->parked;
@@ -2688,6 +2694,11 @@ agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, void *data, agc_va
 }
 
 void agc_io_ready(agc_io_job *j) { (void)j; }
+
+void agc_io_give_back(agc_io_job *j, void (*fn)(void *data)) {
+  (void)j;
+  (void)fn;
+}
 
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context, unsigned flags) {
   (void)context;

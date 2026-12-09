@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A `File.read_line` or `File.read_bytes` whose task is cancelled while the read runs gives the line or bytes back to the handle, so the next reader of a handle that tasks share gets them (#2205).
 - `File.read_line` and `File.read_bytes` in a cancelled task give `error("task: cancelled")` and leave the line or bytes for the next reader of a handle that tasks share (#2197).
 
 ## [0.42.2] - 2026-12-09
