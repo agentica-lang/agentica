@@ -3,9 +3,12 @@ values a probe accepts (probe.yml passes them straight from the dispatch inputs)
 import ast
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -302,22 +305,58 @@ def test_the_std_modules_that_the_front_end_imports_are_not_portable():
     assert {"cache", "cookie", "option_parser", "supervisor"}.isdisjoint(front)
 
 
-def watch(*words, after=1):
-    return subprocess.run([sys.executable, str(ROOT / "tools" / "step_watch.py"), "--after", str(after), "--", *words],
-                          capture_output=True, text=True, timeout=60)
+STEP_WATCH = [sys.executable, str(ROOT / "tools" / "step_watch.py")]
+PROC = pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
 
 
-@pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
-def test_step_watch_dumps_the_process_tree_of_a_slow_command_and_keeps_its_exit_code():
+def watch(*words, after=1, path=None):
+    env = {**os.environ, "STEP_WATCH_SUDO": "0"}
+    if path:
+        env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
+    return subprocess.run([*STEP_WATCH, "--after", str(after), "--", *words], capture_output=True, text=True,
+                          timeout=60, env=env)
+
+
+@PROC
+def test_step_watch_dumps_the_threads_of_a_slow_command_and_keeps_its_exit_code():
     result = watch(sys.executable, "-c", "import sys, time; print('out', flush=True); time.sleep(3); sys.exit(7)")
     assert result.returncode == 7
     assert result.stdout == "out\n"
     assert "still running after 1 s" in result.stderr
     assert "WCHAN" in result.stderr and "time.sleep(3)" in result.stderr
-    assert re.search(r"pid \d+ wchan: ", result.stderr)
+    assert re.search(r"pid \d+ tid \d+ wchan: \S+ syscall: ", result.stderr)
+
+
+@PROC
+def test_step_watch_dumps_the_children_of_the_command_too():
+    result = watch("sh", "-c", "sleep 3 & wait")
+    assert re.search(r"^\s*\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+sleep 3$", result.stderr, re.M)
 
 
 def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_through():
     result = watch(sys.executable, "-c", "import sys; print('out'); sys.exit(3)", after=30)
     assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "")
     assert watch("step-watch-no-such-command").returncode == 127
+
+
+@PROC
+def test_step_watch_ends_with_the_command_when_ps_is_stuck(tmp_path):
+    fake = tmp_path / "ps"
+    fake.write_text("#!/bin/sh\nexec sleep 15\n", encoding="utf-8")
+    fake.chmod(0o755)
+    started = time.monotonic()
+    result = watch(sys.executable, "-c", "import time; time.sleep(3)", path=tmp_path)
+    assert result.returncode == 0
+    assert time.monotonic() - started < 8
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals and sessions")
+def test_step_watch_sends_sigterm_to_the_command_and_exits_with_143():
+    wrapper = subprocess.Popen([*STEP_WATCH, "--", sys.executable, "-c",
+                                "import os, time; print(os.getpid(), flush=True); time.sleep(30)"],
+                               stdout=subprocess.PIPE, text=True)
+    pid = int(wrapper.stdout.readline())
+    wrapper.send_signal(signal.SIGTERM)
+    assert wrapper.wait(timeout=20) == 143
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
