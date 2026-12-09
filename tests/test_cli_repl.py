@@ -4,14 +4,14 @@ read the `--json` answers (one object per entry or command) and assert values, t
 text; one case reads the plain form."""
 import json
 import queue
-import statistics
+import re
 import subprocess
 import threading
 import time
 
 import pytest
 
-from tests.agentica_test import cli, run
+from tests.agentica_test import cli, run, vm_environment
 
 LIB = """\
 struct P
@@ -514,21 +514,39 @@ def test_the_plain_form(tmp_path):
     assert "(repl):4:1 error[CHECK-UNKNOWN-METHOD]" in got.stderr
 
 
+def traced_session(tmp_path, entries):
+    """The work of a piped session of ENTRIES bindings, from the trace (AGENTICA_VM_TRACE): the steps and builtin cost
+    of the front end's turns, and the bytes of each program the child loads after its first."""
+    folder = tmp_path / f"trace-{entries}"
+    folder.mkdir()
+    env = vm_environment({"AGENTICA_VM_TRACE": "sched,loader", "AGENTICA_VM_TRACE_FILE": folder / "{pid}.log"})
+    got = run([*cli(), "repl", "--json"], stdin="".join(f"x{k} = {k}\n" for k in range(entries)), cwd=tmp_path,
+              env=env)
+    assert got.code == 0, got.stderr
+    assert [answer["ok"] for answer in answers(got)] == [True] * entries
+    traces = [path.read_text(encoding="utf-8") for path in folder.iterdir()]
+    assert len(traces) == 2
+    loads = [[int(size) for size in re.findall(r" loader file bytes=(\d+)", trace)] for trace in traces]
+    assert all(loads), "a trace of the session is empty or cut: it has no loader line"
+    # The front end's first program is the whole compiler; the child's is the session's small start program.
+    front = max(range(len(traces)), key=lambda k: loads[k][0])
+    turns = re.findall(r" sched turn task=\d+ steps=(\d+) cost=(\d+)", traces[front])
+    return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:]
+
+
 @pytest.mark.slow
 def test_the_cost_of_an_entry_does_not_grow_with_the_session(tmp_path):
-    # Each entry binds a name: the medians of the first and of the last 50 answers stay close. An entry that compiled
-    # and wrote the whole session again took 25 times longer at the end, and one whose child loaded the whole program
-    # again twice as long.
-    session = Interactive(tmp_path)
-    times = []
-    try:
-        for k in range(800):
-            begun = time.perf_counter()
-            assert session.ask(f"x{k} = {k}")["ok"]
-            times.append(time.perf_counter() - begun)
-    finally:
-        session.close()
-    assert statistics.median(times[-50:]) < 1.6 * statistics.median(times[:50])
+    if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
+        pytest.skip("the CLI was built with TRACE=0")
+    # Each entry binds a name. The counts are the same on every run, whatever the load of the machine: the second 400
+    # entries cost the front end 1.05 times the first 400, and each file the child loads stays near 480 bytes. An entry
+    # that compiled and wrote the whole session again took 25 times longer at the end, and a child that loaded the
+    # whole program again loaded a file that grew with each entry.
+    start, _ = traced_session(tmp_path, 0)
+    half, _ = traced_session(tmp_path, 400)
+    whole, loads = traced_session(tmp_path, 800)
+    assert whole - half < 1.25 * (half - start)
+    assert len(loads) == 800 and max(loads[-50:]) < 1.5 * max(loads[:50])
 
 
 def test_a_builtin_record_that_only_a_later_entry_uses_is_built(tmp_path):
