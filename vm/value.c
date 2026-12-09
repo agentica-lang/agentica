@@ -405,9 +405,12 @@ bool agc_gc_heap_parse(const char *text, size_t *bytes) {
 }
 
 void agc_init(void) {
-  agc_young_setup(getenv("AGENTICA_GC_YOUNG"));
 #ifndef AGC_NO_GC
   if (GC_is_init_called()) return;
+#endif
+  /* Once, before any thread starts: the globals of vm/nursery.c are read without a lock. */
+  agc_young_setup(getenv("AGENTICA_GC_YOUNG"));
+#ifndef AGC_NO_GC
   own_signal_table();
   GC_set_all_interior_pointers(1);
   /* libgc lets about twice the live bytes / divisor be allocated between two collections, so a lower divisor collects

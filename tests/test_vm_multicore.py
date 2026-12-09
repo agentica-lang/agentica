@@ -200,7 +200,9 @@ def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode
 
 
 # 64 tasks each make about 3 MB of strings, so each holds a young chunk of 1 MiB, then park; main cancels them all but
-# keeps their handles, and makes garbage so the collector runs again.
+# keeps their handles. No builtin collects, so main makes garbage before and after the cancel: each loop makes 1M
+# strings, about 50 MB, while libgc's own sizing (AGENTICA_GC_HEAP=0) collects every few MB to 30 MB here (about 70
+# collections a run in the gc trace), so collections see the 64 held chunks and run again after the cancel.
 CANCELLED_YOUNG = """\
 def fill(k: Int, ready: Channel[Int], hold: Channel[Int]) -> Int
   total = 0
@@ -218,9 +220,12 @@ def main() -> Void
   for _ in 0...64
     ready.recv(60000).unwrap!
   end
-  tasks.each { |t| Task.cancel(t) }
   garbage = 0
-  for i in 0...400000
+  for i in 0...1000000
+    garbage += "held-#{i}-padding-padding-padding".size
+  end
+  tasks.each { |t| Task.cancel(t) }
+  for i in 0...1000000
     garbage += "garbage-#{i}-padding-padding-padding".size
   end
   puts("#{tasks.size} #{garbage > 0}")
