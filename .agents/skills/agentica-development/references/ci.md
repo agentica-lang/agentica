@@ -154,9 +154,11 @@ proof). These are the rules they do not show.
   first: its binaries would be relinked, and through the first binary of the
   bootstrap the stages would run again (about 45 s in sanitizer mode).
 - **TSan and native peers.** `make vm-tsan-native` runs the native-call,
-  native-module and FFI modules on the TSan binary at 2 and then 4 schedulers;
-  the `tsan-native` jobs run one count each (`TSAN_NATIVE_SCHEDULERS`, about 8
-  minutes each), and `vm-tsan-run` leaves those modules out. When the VM under
+  native-module and FFI modules on the TSan binary at the counts of
+  `TSAN_NATIVE_SCHEDULERS`: the `tsan-native` job runs 4 (about 8 minutes) and
+  `sweep.yml` runs 2. `vm-tsan-run` leaves those modules out, and also
+  `tests/test_bdd.py` and `tests/test_cli_coverage.py`, which `sweep.yml` runs
+  with `make vm-tsan-sweep`. When the VM under
   test is that binary, `shared_library` of `tests/test_vm_native.py` builds each
   peer with clang and `-fsanitize=thread`, so a race in a peer's C fails the
   run; the target sets `AGENTICA_TSAN_PEERS=1`, which makes the module fail
@@ -397,6 +399,9 @@ do not say:
   on the GC stress and ASan binaries, then `make vm-sanitize-replay`: the
   golden replay on four schedulers on the ASan binary, which the fast and slow
   tiers skip (`tests/test_vm_multicore.py`).
+  Its `tsan` job runs `make vm-tsan-sweep` and `make vm-tsan-native` on two
+  schedulers, and its `libfuzz` job runs `make vm-libfuzz-run` for 60 s and
+  `vm-libfuzz-http-run` for 20 s (pull requests ran them before).
 - `jit-soak.yml` is the only daily schedule (`make test-jit-off`:
   `AGENTICA_JIT=off`). A canary in `tests/test_vm_jit.py` fails if the variable
   stops reaching the VMs. A test that needs one mode passes `--jit` itself (the

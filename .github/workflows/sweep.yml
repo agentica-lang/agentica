@@ -117,3 +117,55 @@ jobs:
         env:
           SANITIZE: '1'
         run: make vm-sanitize-replay
+
+  # What the pull requests leave out of ThreadSanitizer: the BDD and coverage modules (vm-tsan-run of ci.yml runs the rest) and
+  # the native and FFI modules on two schedulers (ci.yml runs four, #1169). One make runs both, so the TSan binary is built once.
+  tsan:
+    name: ThreadSanitizer, the weekly modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      AGENTICA_TEST_TIMEOUT_SCALE: '4'
+      AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_SWEEP: sampled
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          sanitizers: 'true'
+      - run: make -j"$(nproc)" dist/agentica
+      - name: vm-tsan-sweep (tests/test_bdd.py, tests/test_cli_coverage.py on four schedulers) and vm-tsan-native on two schedulers
+        run: make -k vm-tsan-sweep vm-tsan-native TSAN_NATIVE_SCHEDULERS=2
+
+  # libFuzzer, as the pull requests ran it before (60 s of the fixtures and 20 s of the HTTP parsers); fuzz.yml runs it for an
+  # hour by hand. A crash, a JIT run that differs from the interpreter, a leak, an RSS overrun or a timeout fails it; the saved
+  # file reproduces it.
+  libfuzz:
+    name: libFuzzer, 60 s and 20 s
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      AGENTICA_REQUIRE_VM: '1'
+      SANITIZE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          sanitizers: 'true'
+      - name: vm-libfuzz-run, 60 s of libFuzzer
+        run: make -j"$(nproc)" vm-libfuzz-run LIBFUZZ_TIME=60 LIBFUZZ_TIMEOUT=30 LIBFUZZ_JOBS="$(nproc)" LIBFUZZ_FLAGS=-seed=1
+      - name: vm-libfuzz-http-run, 20 s of libFuzzer on the HTTP head and body parsers
+        if: ${{ !cancelled() }}
+        run: make -j"$(nproc)" vm-libfuzz-http-run LIBFUZZ_TIME=20 LIBFUZZ_JOBS="$(nproc)" LIBFUZZ_FLAGS=-seed=1
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: libfuzz-crashes
+          path: |
+            build/vm/libfuzz/crashes/
+            build/vm/libfuzz/http/crashes/
+          if-no-files-found: ignore
