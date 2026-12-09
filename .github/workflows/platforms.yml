@@ -264,7 +264,8 @@ jobs:
           key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
       # The last step, only when every step before it passed: the name of this artifact says that this tree passed on this
       # system, which the `systems` job of a push to master looks for.
-      # A manual run that links the system OpenSSL on macOS or Windows tests another build than a push does: no artifact.
+      # A manual run with `openssl: system` leaves no artifact (on macOS and Windows it tests another build than a push does;
+      # Linux always links the system one, so skipping it there is the safe direction).
       - id: tree
         if: success() && (github.event_name != 'workflow_dispatch' || inputs.openssl == 'vendored')
         shell: bash
