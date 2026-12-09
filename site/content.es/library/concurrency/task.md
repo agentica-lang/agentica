@@ -2,7 +2,7 @@
 title: Tarea
 weight: 1
 description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; pregunta si una ha terminado; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
-source_hash: "a295177bc42c"
+source_hash: "d6006f54ca1e"
 ---
 
 Las tareas ejecutan funciones al mismo tiempo. Consulta la página del tour [Tareas](/tour/tasks/).
@@ -464,7 +464,7 @@ Detiene una tarea que ya no necesitas, y todas las tareas que inició. No espera
 
 - Una tarea se cancela con `Task.cancel`, con el fallo de uno de sus antecesores, con el tiempo de espera agotado de su elemento de `Task.map` y con `HTTP.close_server` (las tareas de los handlers). También acepta el `TaskRef` de [Task.current](#taskcurrent). `main` no se puede cancelar: cancelar su `Task.current` no hace nada. Un tipo de argumento incorrecto es `CHECK-TYPE-MISMATCH` en el argumento.
 - Una pausa, una espera de canal, una espera de tarea o una espera de E/S terminan de inmediato; una tarea ocupada en un bucle de otro planificador se detiene al final de su turno actual, así que puede terminar como cancelada aunque haya llegado a su return.
-- Una cancelación que llega durante el turno gana aunque el turno haya devuelto el control, así que se pierde un elemento que una llamada que consume (lecturas de `Channel`, `TCP` o `Process`) ya tomó. Para detener un receptor sin perder ningún elemento, da a la lectura un tiempo de espera (`Process.poll_line`, una recepción con tiempo de espera) y deja que la tarea termine por sí sola.
+- Una cancelación que llega durante el turno gana aunque el turno haya devuelto el control. Una lectura que la tarea empieza después (`Channel`, `TCP`, `Process` o la entrada estándar) no toma nada: da `error("task: cancelled")` (`gets!` e `IO.read`, que no devuelven un `Result`, detienen la tarea en su lugar), y el elemento queda para el siguiente lector. Un elemento que una lectura tomó justo antes de que llegara la cancelación se pierde con la tarea. Para detener un receptor sin perder ningún elemento, da a la lectura un tiempo de espera (`Process.poll_line`, una recepción con tiempo de espera) y deja que la tarea termine por sí sola.
 - Sus handles se cierran como al terminar cualquier tarea, así que un canal que posee (de `Task.spawn_owning`) se cierra y sus receptores reciben `error("channel: closed")`.
 - Esperarla da `error("task: cancelled")` en una tarea de `Result`, y si no, detiene el programa con `RUNTIME-TASK-CANCELLED`.
 - Cancelar una tarea que ya terminó, o cancelarla dos veces, no hace nada. Cualquier tarea que tenga el handle puede cancelarla. Una tarea que se cancela a sí misma, o la que la inició, se detiene justo después de la llamada.

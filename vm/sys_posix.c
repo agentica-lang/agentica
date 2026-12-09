@@ -132,8 +132,8 @@ void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m) {
 }
 
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns) {
-  ns += agc_sys_hrtime_ns();
-  struct timespec ts = {(time_t)(ns / 1000000000u), (long)(ns % 1000000000u)};
+  uint64_t now = agc_sys_hrtime_ns(), at = ns > UINT64_MAX - now ? UINT64_MAX : now + ns;
+  struct timespec ts = {(time_t)(at / 1000000000u), (long)(at % 1000000000u)};
   int r = pthread_cond_timedwait(c, m, &ts);
   if (r == 0) return true;
   if (r == ETIMEDOUT) return false;

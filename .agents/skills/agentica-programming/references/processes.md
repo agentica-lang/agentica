@@ -73,6 +73,8 @@ Process.resize(process: Process, rows: Int, cols: Int) -> Result[Void]
 - `poll_line` is `read_line` whose timeout keeps the child and any part of a
   line: the error has kind `process.timeout` (end of output: `process.eof`), so
   a loop can poll the child between other work.
+- A read (`read_line`, `read_bytes`, `poll_line`, `channel_read_line`) whose
+  task is cancelled takes nothing: later output goes to the next read.
 - `close_stdin` flushes and closes input, idempotently; later sends fail. `wait`
   returns the host exit code (nonzero too), can be repeated, preserves unread
   stdout and waits for stderr forwarding to finish.

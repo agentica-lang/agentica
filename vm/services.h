@@ -194,6 +194,10 @@ agc_value agc_inbuf_cut_line_value(agc_vm *vm, agc_stream_area area, const agc_i
                                    const char *at_end);
 agc_value agc_inbuf_cut_bytes_value(agc_vm *vm, agc_stream_area area, const agc_inbuf_cut *cut);
 void agc_inbuf_cut_free(agc_inbuf_cut *cut);
+/* Puts a cut back in front of the input: its data, and a line's ending (LF or CRLF, what `taken` holds past `len`), so
+   the next read takes it first. For a read whose task was cancelled after the read was served (#2170). A cut of
+   another status gives nothing back. The buffer's owner only. */
+void agc_inbuf_give_back(agc_inbuf *b, const agc_inbuf_cut *cut);
 int agc_stream_write(struct uv_stream_s *stream, struct uv_write_s *req, uint8_t **copy, const uint8_t *data,
                      size_t len, void (*done)(struct uv_write_s *req, int status));
 

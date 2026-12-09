@@ -48,6 +48,15 @@ bool agc_proc_drains(void);
    process groups that a signal reaches: there a child started with `pgroup` is stopped alone. */
 bool agc_proc_groups(void);
 
+/* True where a stop of our own child that the system refuses for want of permission (libuv's UV_EPERM) means that the
+   child is already exiting (Windows). TerminateProcess fails with ERROR_ACCESS_DENIED, which libuv gives as UV_EPERM,
+   on a process that has terminated
+   (https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess), and
+   our handle, from CreateProcess, has PROCESS_ALL_ACCESS, so permission is never what is missing
+   (https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights). On POSIX an EPERM
+   is a real refusal. */
+bool agc_proc_denied_stop_is_exit(void);
+
 /* True where a child can run on a pseudo-terminal (Linux and macOS). */
 bool agc_proc_ptys(void);
 

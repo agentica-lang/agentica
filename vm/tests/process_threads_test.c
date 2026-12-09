@@ -151,9 +151,8 @@ static void test_close_queued_behind_a_read(void) {
   settle();
 }
 
-/* A task parked in read_line is cancelled from another thread before the child writes. The read stays in its slot
-   (a process read is cancelled only at its deadline), takes the first line when it comes, and a scheduler ends the
-   detached job and drops the result. Its end hands the reader lock on, and the next read takes the second line. */
+/* A task parked in read_line is cancelled from another thread before the child writes. The read leaves its slot at
+   the detach (#2170) and takes nothing; its end hands the reader lock on, and the next reads take both lines. */
 static void test_a_read_cancelled_from_another_thread(void) {
   assert(agc_io_share(&vm, false));
   agc_runq_share(vm.rt->runq);
@@ -165,6 +164,7 @@ static void test_a_read_cancelled_from_another_thread(void) {
   agc_value sent = step(call(two, "Process.send", 3, child, agc_test_str("go\n"), agc_int(5000), agc_void()));
   assert(agc_as_result(&vm, sent)->ok);
   end_detached_job();
+  assert(is_text(ok_of(read_line(two, 5000)), "first"));
   assert(is_text(ok_of(read_line(two, 5000)), "second"));
   close_child();
   settle();
@@ -275,20 +275,91 @@ static void test_a_poll_given_up_keeps_the_child_and_the_next_line(void) {
   settle();
 }
 
+/* The read's task is cancelled after `finish` served it (the task was woken): its job is detached and ended. */
+static void cancel_served(calling reading) {
+  assert(start(&reading));
+  wait_woken(&reading);
+  on_thread(detach_one, NULL);
+  end_detached_job();
+}
+
+static void next_bytes_are(int64_t count, const char *expected) {
+  agc_value bytes = ok_of(step(call(one, "Process.read_bytes.bytes", 3, child, agc_int(count), agc_int(5000),
+                                    agc_void())));
+  size_t len = 0;
+  const uint8_t *data = agc_bytes_data(&vm, bytes, &len);
+  assert(len == strlen(expected) && memcmp(data, expected, len) == 0);
+}
+
 /* A poll's task is cancelled after `finish` cut its line: the drop gives the line back, so the next poll reads it. */
 static void test_a_poll_cancelled_after_its_line_gives_the_line_back(void) {
   assert(agc_io_share(&vm, false));
   captured("printf 'first\\r\\nsecond\\n'; exec sleep 60");
-  calling polling = call(one, "Process.poll_line", 2, child, agc_int(60000), agc_void(), agc_void());
-  assert(start(&polling));
-  wait_woken(&polling);
-  on_thread(detach_one, NULL);
-  end_detached_job();
-  agc_value bytes = ok_of(step(call(one, "Process.read_bytes.bytes", 3, child, agc_int(7), agc_int(5000), agc_void())));
-  size_t len = 0;
-  const uint8_t *data = agc_bytes_data(&vm, bytes, &len);
-  assert(len == 7 && memcmp(data, "first\r\n", 7) == 0);
+  cancel_served(call(one, "Process.poll_line", 2, child, agc_int(60000), agc_void(), agc_void()));
+  next_bytes_are(7, "first\r\n");
   assert(is_text(ok_of(poll_line(5000)), "second"));
+  close_child();
+  settle();
+}
+
+/* The same for read_line, whose cancel gives its line back with the CRLF (#2170). */
+static void test_a_read_line_cancelled_after_its_line_gives_the_line_back(void) {
+  assert(agc_io_share(&vm, false));
+  captured("printf 'first\\r\\nsecond\\n'; exec sleep 60");
+  cancel_served(call(one, "Process.read_line", 2, child, agc_int(60000), agc_void(), agc_void()));
+  next_bytes_are(7, "first\r\n");
+  assert(is_text(ok_of(read_line(one, 5000)), "second"));
+  close_child();
+  settle();
+}
+
+/* A byte read gives its bytes back, with no line ending added. */
+static void test_a_read_bytes_cancelled_after_its_bytes_gives_them_back(void) {
+  assert(agc_io_share(&vm, false));
+  captured("printf 'abcdef\\n'; exec sleep 60");
+  cancel_served(call(one, "Process.read_bytes.bytes", 3, child, agc_int(3), agc_int(60000), agc_void()));
+  assert(is_text(ok_of(read_line(one, 5000)), "abcdef"));
+  close_child();
+  settle();
+}
+
+static agc_value channel_line(void) {
+  return step(call(one, "Process.channel_read_line", 2, child, agc_int(5000), agc_void(), agc_void()));
+}
+
+/* A channel read gives its line back to the channel's input (vm/duplex.c). */
+static void test_a_channel_read_cancelled_after_its_line_gives_the_line_back(void) {
+  assert(agc_io_share(&vm, false));
+  child = ok_of(step(call(one, "Process.spawn_channel.options", 3, agc_test_str("sh"),
+                          sh("printf 'one\\r\\ntwo\\n' >&4; exec sleep 60"),
+                          agc_test_process_options(agc_test_str(".")), agc_void())));
+  cancel_served(call(one, "Process.channel_read_line", 2, child, agc_int(60000), agc_void(), agc_void()));
+  assert(is_text(ok_of(channel_line()), "one"));
+  assert(is_text(ok_of(channel_line()), "two"));
+  close_child();
+  settle();
+}
+
+/* A task cancelled while it runs takes no output in that last turn (#2170): a read gives error("task: cancelled") at
+   once, without a request, and the line stays for the next read, on stdout and on the channel. */
+static void test_a_cancelled_task_takes_no_output(void) {
+  assert(agc_io_share(&vm, false));
+  child = ok_of(step(call(one, "Process.spawn_channel.options", 3, agc_test_str("sh"),
+                          sh("echo out; echo chan >&4; exec sleep 60"), agc_test_process_options(agc_test_str(".")),
+                          agc_void())));
+  atomic_store(&one->cancelled, true);
+  const char *reads[] = {"Process.read_line", "Process.poll_line", "Process.channel_read_line"};
+  for (size_t k = 0; k < sizeof reads / sizeof reads[0]; k++) {
+    calling refused = call(one, reads[k], 2, child, agc_int(5000), agc_void(), agc_void());
+    assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  }
+  calling refused = call(one, "Process.read_bytes.bytes", 3, child, agc_int(3), agc_int(5000), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  refused = call(one, "Process.read_available", 2, child, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  atomic_store(&one->cancelled, false);
+  assert(is_text(ok_of(read_line(one, 5000)), "out"));
+  assert(is_text(ok_of(channel_line()), "chan"));
   close_child();
   settle();
 }
@@ -404,6 +475,10 @@ int main(void) {
   test_a_poll_deadline_keeps_the_child_and_its_partial_line();
   test_a_poll_given_up_keeps_the_child_and_the_next_line();
   test_a_poll_cancelled_after_its_line_gives_the_line_back();
+  test_a_read_line_cancelled_after_its_line_gives_the_line_back();
+  test_a_read_bytes_cancelled_after_its_bytes_gives_them_back();
+  test_a_channel_read_cancelled_after_its_line_gives_the_line_back();
+  test_a_cancelled_task_takes_no_output();
   test_the_channel_through_posted_steps();
   test_a_spawn_in_a_callback();
 #if defined(AGC_TSAN)

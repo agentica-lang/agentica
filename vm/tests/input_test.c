@@ -160,6 +160,48 @@ static void close_the_pipe(void) {
   close(pipe_fds[1]);
 }
 
+/* A builtin of stdin called by T, which runs. */
+static agc_value call_io(agc_task *t, const char *name, uint32_t arity, agc_value *args) {
+  const agc_builtin *builtin = agc_find_builtin((const uint8_t *)name, strlen(name), arity);
+  assert(builtin);
+  vm.task = t;
+  t->state = AGC_TASK_RUNNING;
+  return builtin->fn(&vm, args, 0);
+}
+
+static bool cancelled_error(agc_value v) {
+  const agc_result *r = agc_as_result(&vm, v);
+  const agc_string *s = r->ok ? NULL : agc_as_string(&vm, r->value);
+  return s && s->bytes == strlen("task: cancelled") && memcmp(s->data, "task: cancelled", s->bytes) == 0;
+}
+
+/* A task cancelled while it runs takes no stdin in that last turn (#2170): IO.gets and IO.read_bytes give
+   error("task: cancelled"), IO.gets! and IO.read, which have no Result, stop it with RUNTIME-TASK-CANCELLED (its end
+   is then a cancel, not a crash), and the line stays for the next reader. */
+static void test_a_cancelled_task_takes_no_input(void) {
+  fresh();
+  put("kept\n");
+  agc_task *a = agc_test_task(), *b = agc_test_task();
+  atomic_store(&a->cancelled, true);
+  agc_value count = agc_int(4);
+  assert(cancelled_error(call_io(a, "IO.gets", 0, NULL)));
+  assert(cancelled_error(call_io(a, "IO.read_bytes.bytes", 1, &count)));
+  const char *stops[] = {"IO.gets!", "IO.read"};
+  for (size_t k = 0; k < sizeof stops / sizeof stops[0]; k++) {
+    if (AGC_CATCH(vm.fail) == 0) {
+      (void)call_io(a, stops[k], 0, NULL);
+      assert(!"a cancelled task read stdin");
+    }
+    assert(strcmp(vm.outcome->code, "RUNTIME-TASK-CANCELLED") == 0);
+  }
+  agc_string *line;
+  assert(gets_as(b, &line) == AGC_INPUT_WAIT);
+  pump_until_ready(b);
+  expect_line(b, "kept");
+  assert(agc_io_close(&vm));
+  close_the_pipe();
+}
+
 /* A fresh input where A starts the read and B waits for it. */
 static void two_readers_wait(agc_task **a, agc_task **b) {
   fresh();
@@ -435,6 +477,7 @@ int main(void) {
   agc_io_init();
   test_readers_share_a_read_that_leaves_the_pool_free_and_each_gets_eof_once();
 #ifndef _WIN32
+  test_a_cancelled_task_takes_no_input();
   test_a_cancelled_read_takes_no_byte_that_comes_later();
   test_a_read_that_ended_before_the_cancel_keeps_its_bytes();
 #endif

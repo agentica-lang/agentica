@@ -113,6 +113,7 @@ Read from the program's standard output.
 - `read_line` removes the line ending (LF or CRLF), takes at most 1 MiB and decodes strictly. At the end of output it gives an error, and a line over 1 MiB closes the program.
 - `read_bytes` takes `count` from 0 to 1048576, waits for that many bytes or the end of output, and gives them as [`Bytes`](/library/data-structures/bytes/). At the end of output they are empty.
 - A timeout of either closes the program; use [`Process.poll_line`](#processpoll_line) to wait and keep it.
+- A read whose task is cancelled takes nothing: the output that comes later goes to the next read.
 
 ## Process.poll_line
 
@@ -343,6 +344,7 @@ Process.channel_close(process: Process, timeout_ms: Int) -> Result[Void]
 - `channel_send` sends at most 1048576 bytes exactly as given: add your own `"\n"`.
 - `channel_close` closes only the sending side: the program reads end of input, and you can still read what it sends. Closing twice, or after exit, is fine.
 - A timeout in `channel_read_line` or `channel_send` closes the channel, not the program. Later calls give `error("process: channel is closed")`.
+- A `channel_read_line` whose task is cancelled takes nothing: the next line goes to the next read.
 - Without a channel all three give `error("process: the child has no channel")`.
 
 ```agentica {mode="check"}

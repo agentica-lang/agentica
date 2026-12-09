@@ -702,6 +702,12 @@ static void cancel_tree(agc_vm *vm, agc_task *root, const char *why, agc_task *h
 
 void agc_task_cancel(agc_vm *vm, agc_task *root) { cancel_tree(vm, root, NULL, NULL); }
 
+bool agc_read_cancelled(agc_vm *vm, agc_value *result) {
+  if (!vm->task || !atomic_load_explicit(&vm->task->cancelled, memory_order_acquire)) return false;
+  *result = agc_error(vm, AGC_KIND_TASK_CANCELLED, "task: cancelled");
+  return true;
+}
+
 /* The task takes the result of its job. agc_io_finish takes rt->sync itself for the parts that change shared lists (the
    hand-on of a handle's lock, a close) and for the halves of a kind marked `locked`; the rest, such as the text of a
    file read, is built outside the lock. */

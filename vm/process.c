@@ -263,6 +263,9 @@ static void closed_grace(uv_handle_t *h) {
 
 static bool line_kind(req_kind kind) { return kind == REQ_LINE || kind == REQ_POLL; }
 
+/* The kinds that take the child's standard output, and so the reader slot. */
+static bool reads_output(req_kind kind) { return line_kind(kind) || kind == REQ_BYTES || kind == REQ_AVAILABLE; }
+
 static bool wait_over(const proc *p) { return p->closed || (p->exited && p->err_done); }
 
 static bool output_over(const proc *p) {
@@ -344,6 +347,7 @@ static bool finish(request *q) {
     case REQ_AVAILABLE:
       if (reads) {
         size_t n = available_bytes(&p->out_buf);
+        q->cut.status = AGC_CUT_DATA;
         copy_bytes(&q->cut.data, &q->cut.len, pending_data(&p->out_buf), n);
         agc_inbuf_take(&p->out_buf, n);
       }
@@ -393,23 +397,21 @@ static void finished(proc *p, int64_t status) {
   if (p->linked) unlink_child(p);
 }
 
-/* UV_ESRCH means the child has already ended and only its exit callback is
-   still to come, which is the state we wanted: it is not a failed stop. The
-   mask is deliberate on every system, with no #ifdef. On Windows,
-   TerminateProcess on an ended process fails and libuv maps that to
-   UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
-   someone else reaped the child (a host with SIGCHLD set to SIG_IGN, or its
-   own reaper); no exit status is ever seen then. A narrow race stays: libuv (win/process.c, uv__kill) reports
-   UV_EACCES instead when the process has exited with the code 259 or its
-   handle is not yet signaled, and that is still a failed stop. If ESRCH ever
-   comes while `running` is still true, the exit is awaited, for up to REAP_MS
-   at the end of a run. */
+/* UV_ESRCH means the child has already ended and only its exit callback is still to come, which is the state we wanted:
+   it is not a failed stop. The mask is deliberate on every system, with no #ifdef. On Windows, TerminateProcess on an
+   ended process fails and libuv maps that to UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
+   someone else reaped the child (a host with SIGCHLD set to SIG_IGN, or its own reaper); no exit status is ever seen
+   then. On Windows a child in the middle of its exit, whose code still reads 259 and whose handle is not yet signaled,
+   makes libuv (win/process.c, uv__kill) give UV_EPERM instead: the termination has begun
+   (agc_proc_denied_stop_is_exit), so that is ESRCH too, and libuv's exit callback reaps the child (#2149). If ESRCH
+   ever comes while `running` is still true, the exit is awaited, for up to REAP_MS at the end of a run. */
 static int signal_child(proc *p, int sig) {
   /* The group's id is the child's pid: libuv's spawn returns after the child's setsid, so the group exists while the
      child runs. A group that is gone (ESRCH) leaves the child alone to signal, and only while it is unreaped: a reaped
      pid may already be another process's. A group the end-of-run wait found gone (group_gone) is not signalled. */
   int rc = p->group && !p->group_gone && p->process.pid > 0 ? uv_kill(-p->process.pid, sig) : UV_ESRCH;
   if (rc == UV_ESRCH && p->running) rc = uv_process_kill(&p->process, sig);
+  if (rc == UV_EPERM && agc_proc_denied_stop_is_exit()) rc = UV_ESRCH;
   if (rc == UV_ESRCH) rc = 0;
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "%s pid=%d group=%d rc=%d", sig == SIGKILL ? "kill" : "term",
             (int)p->process.pid, p->group ? 1 : 0, rc);
@@ -687,7 +689,7 @@ static void link_request(request *q, agc_io_job *job) {
   q->job = job;
   q->counted = true;
   p->users++;
-  if (line_kind(q->kind) || q->kind == REQ_BYTES || q->kind == REQ_AVAILABLE) {
+  if (reads_output(q->kind)) {
     p->reader = q;
   } else if (q->kind == REQ_SEND) {
     p->writer = q;
@@ -943,18 +945,12 @@ static bool stops_child(req_kind kind) {
   return kind == REQ_LINE || kind == REQ_BYTES || kind == REQ_AVAILABLE || kind == REQ_SEND || kind == REQ_SPAWN;
 }
 
-/* A poll_line keeps the child when its task gives it up (a timeout or a cancel). When `finish` had cut a line by then,
-   the line goes back to the front of stdout with its ending, so the next read finds it. Until then a captured child's
-   Process.output does not hold that line. */
-static void give_back(request *q) {
-  agc_inbuf_cut *cut = &q->cut;
-  const proc *p = q->p;
-  if (cut->status != AGC_CUT_DATA || p->closed || p->out_cut || p->err_cut) return;
-  const uint8_t *ending = (const uint8_t *)"\r\n";
-  size_t ending_len = cut->taken - cut->len;
-  if (!agc_inbuf_unread(&q->p->out_buf, ending + 2 - ending_len, ending_len) ||
-      !agc_inbuf_unread(&q->p->out_buf, cut->data, cut->len))
-    agc_out_of_memory();
+/* A poll_line keeps the child when its task gives it up (a timeout or a cancel), and so does every read at a cancel.
+   When `finish` had cut a line or bytes by then, they go back to the front of stdout, a line with its ending, so the
+   next read finds them. Until then a captured child's Process.output does not hold them. */
+static void give_back(const request *q) {
+  proc *p = q->p;
+  if (!p->closed && !p->out_cut && !p->err_cut) agc_inbuf_give_back(&p->out_buf, &q->cut);
 }
 
 /* What a deadline does to a posted request, on the I/O thread: the kind's `pause`, before EXPIRED is published, or
@@ -993,13 +989,15 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
   return agc_stream_timed_out(vm, AGC_STREAM_PROCESS);
 }
 
-/* The cancel half runs on the I/O thread when the job loses its task (a detach, or the deadline after it). */
+/* The cancel half runs on the I/O thread when the job loses its task (a detach, or the deadline after it). A read
+   leaves the reader slot at once, so it takes nothing that comes later, and one that `finish` served gives its line
+   or bytes back: the task never took them (#2170). */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
   request *q = data;
   q->detached = true;
-  if (q->kind != REQ_POLL) return deadline && q->kind != REQ_SEND;
+  if (!reads_output(q->kind)) return deadline && q->kind != REQ_SEND;
   /* Here, before a read that the canceller starts next, so the line keeps its place. */
   if (q->finished)
     give_back(q);
@@ -1946,6 +1944,7 @@ static agc_value read_op(agc_vm *vm, agc_value handle, req_kind kind, size_t cou
   proc *p = take_lock(vm, pr, pr->reader, &timeout, &result);
   if (!p) return result;
   if (p->inherit) return inherited(vm);
+  if (agc_read_cancelled(vm, &result)) return result;
   /* At N = 1 the buffer is this thread's: what is buffered is taken without a park. */
   if (agc_io_here(vm) && read_ready(p, kind, count)) return take(vm, p, kind, count);
   request *q = new_request(vm, p, kind);
@@ -2394,6 +2393,7 @@ static agc_value builtin_read_available(agc_vm *vm, agc_value *args, uint32_t sp
   proc *p = take_lock(vm, pr, pr->reader, &timeout, &result);
   if (!p) return result;
   if (!p->captured) return agc_error(vm, AGC_KIND_PROCESS_FAILED, "process: output is not captured");
+  if (agc_read_cancelled(vm, &result)) return result;
   if (!agc_io_here(vm) || !agc_proc_drains()) {
     start_request(vm, new_request(vm, p, REQ_AVAILABLE), agc_handle_value(pr->reader), timeout, begin_available);
     return agc_void();
