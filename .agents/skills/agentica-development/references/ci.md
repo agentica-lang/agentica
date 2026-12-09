@@ -325,7 +325,8 @@ failed `all-systems` is not checked across systems again on the push. When it
 picked a system, `systems` also builds the VM and its C tests on Linux (the
 compile gate) and `conformance` needs it, so a Linux compile error skips every
 system and fails `all-systems`; a compile error of another system still fails
-only that system's job. Branch protection does not require `conformance macos-x86_64`. Other PRs run none:
+only that system's job. Branch protection does not require
+`conformance macos-x86_64`. Other PRs run none:
 merge when `test` is green; master's run catches the rare gap, fixed in a new
 PR at once. `gh workflow run platforms.yml --ref BRANCH` forces a run of all
 five (a manual run with `openssl: system` leaves no `tested-` artifact). No
