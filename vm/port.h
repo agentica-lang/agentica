@@ -668,6 +668,8 @@ struct agc_task {
   /* An init or entry task of a session (FrontEnd.serve_session, vm/session.c): its crash is the answer to the front
      end, which shows it, so crash() prints nothing. */
   bool session;
+  /* Where the task's values are allocated while it runs (vm/nursery.c); only the thread that runs the task uses it. */
+  agc_young young;
 };
 
 /* Where agc_fail and agc_exit jump while compiled code calls a builtin (agc_jit_call_builtin, vm/jit/jit.c) in a run

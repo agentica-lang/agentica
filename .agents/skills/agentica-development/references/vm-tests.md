@@ -48,6 +48,20 @@ What the files cannot see, or how they must run:
 
 ## Gotchas
 
+- The memory-bound tests expect `AGENTICA_GC_YOUNG` unset, as young chunks
+  (`vm/nursery.c`) keep memory that a value-by-value heap frees: the
+  heap-growth counts of `tests/test_single_binary.py`, the bounded streaming
+  of `tests/test_vm_file_lines.py` and the two `--max-heap` JSON cases of
+  `tests/test_vm_heap_limit.py` fail with it on. The young tests of
+  `tests/test_vm_multicore.py` set it themselves.
+
+- The `VM_PY_TESTS` modules also run on the ASan (`-DAGC_NO_GC`) and TSan
+  binaries. A test that needs libgc skips like its neighbours
+  (`tests/test_vm_trace.py`): `if b"sanitizer build" in version:` then
+  `pytest.skip(...)` (#2199).
+- The bytecode cache key includes the binary, so a test that compiles with one
+  binary and runs another (`AGENTICA_COMPILE_BINARY`) always misses the cache
+  (#2203).
 - The tests that send `SIGHUP` or `SIGINT` (`tests/test_vm_stop.py`) start the
   VM through the `launch default` mode of `tests/fixtures/stop-peer.py`, so
   the result does not depend on how the test run was started.

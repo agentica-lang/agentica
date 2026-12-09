@@ -14,6 +14,7 @@ import pytest
 
 from tests.agentica_test import (
     BACKSTOP_GRACE,
+    HYPOTHESIS_SOAK,
     SLOW,
     SLOW_TEST_TIMEOUT,
     TEST_TIMEOUT,
@@ -40,7 +41,8 @@ if hypothesis_settings is not None:
     # can take a while for one example.
     hypothesis_settings.register_profile(
         "fast", max_examples=50, derandomize=True, database=None, deadline=None, print_blob=True)
-    hypothesis_settings.register_profile("slow", max_examples=1000, database=None, deadline=None, print_blob=True)
+    hypothesis_settings.register_profile(
+        "slow", max_examples=1000 if HYPOTHESIS_SOAK else 300, database=None, deadline=None, print_blob=True)
     hypothesis_settings.load_profile("slow" if SLOW else "fast")
 
 

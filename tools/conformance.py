@@ -8,7 +8,8 @@
                                            read the JUnit files that `make conformance-*` wrote under DIR, print what
                                            ran on this system and exit 1 when an area has no evidence; it also writes
                                            DIR/summary.json, the outcome of every case on this system
-    conformance.py merge DIR               read DIR/*/summary.json of every system and exit 1 when a system is
+    conformance.py merge DIR [--missing-ok P,..]
+                                           read DIR/*/summary.json of every system and exit 1 when a system is
                                            missing or a case ran on none of them
 
 The platform names are system and architecture, as the release packages are named: linux-x86_64, linux-arm64,
@@ -545,15 +546,17 @@ def report(directory: Path, name: str) -> tuple[str, bool]:
     return "\n".join(lines) + "\n", ok
 
 
-def merge(directory: Path) -> tuple[str, bool]:
+def merge(directory: Path, missing_ok: tuple[str, ...] = ()) -> tuple[str, bool]:
     """Compare the summaries of every system: every case must have passed on at least one of them, and a case
-    that no system ran is a test that proves nothing."""
+    that no system ran is a test that proves nothing. A system in `missing_ok` may have no summary (a pull request
+    does not run macOS Intel)."""
     summaries = {}
     for path in sorted(directory.glob("**/summary.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         summaries[data["platform"]] = data["cases"]
     lines = ["## Conformance across the systems", ""]
-    problems = [f"no summary of {platform_name}" for platform_name in PLATFORMS if platform_name not in summaries]
+    problems = [f"no summary of {platform_name}" for platform_name in PLATFORMS
+                if platform_name not in summaries and platform_name not in missing_ok]
     cases: dict[str, dict[str, str]] = {}
     for platform_name, found in summaries.items():
         for case, outcome in found.items():
@@ -562,12 +565,13 @@ def merge(directory: Path) -> tuple[str, bool]:
     never = sorted(case for case, by in cases.items() if "pass" not in by.values() and "tier" not in by.values())
     problems.extend(f"ran on no system: {case} ({', '.join(f'{p}: {o}' for p, o in sorted(cases[case].items()))})"
                     for case in never)
-    on_all = sum(1 for by in cases.values() if sum(1 for o in by.values() if o == "pass") == len(PLATFORMS))
-    lines.append(f"{len(cases)} cases, {on_all} passed on all {len(PLATFORMS)} systems.")
+    ran = [name for name in PLATFORMS if name in summaries or name not in missing_ok]
+    on_all = sum(1 for by in cases.values() if sum(1 for o in by.values() if o == "pass") == len(ran))
+    lines.append(f"{len(cases)} cases, {on_all} passed on all {len(ran)} systems.")
     lines.append("")
     lines.append("| system | passed | host-only | open gaps |")
     lines.append("| --- | ---: | ---: | ---: |")
-    for platform_name in PLATFORMS:
+    for platform_name in ran:
         found = summaries.get(platform_name, {})
         lines.append(f"| {platform_name} | {sum(1 for o in found.values() if o == 'pass')} | "
                      f"{sum(1 for o in found.values() if o == 'host-only')} | "
@@ -588,7 +592,9 @@ def main(argv: list[str]) -> int:
     reporter = commands.add_parser("report")
     reporter.add_argument("directory")
     reporter.add_argument("--platform", default=None)
-    commands.add_parser("merge").add_argument("directory")
+    merger = commands.add_parser("merge")
+    merger.add_argument("directory")
+    merger.add_argument("--missing-ok", default="", help="platforms (comma separated) that may have no summary")
     splitter = commands.add_parser("split")
     splitter.add_argument("batch")
     splitter.add_argument("directory")
@@ -608,7 +614,7 @@ def main(argv: list[str]) -> int:
         return 1 if problems else 0
     else:
         if args.command == "merge":
-            text, ok = merge(Path(args.directory))
+            text, ok = merge(Path(args.directory), tuple(filter(None, args.missing_ok.split(","))))
         else:
             text, ok = report(Path(args.directory), args.platform or this_platform())
         sys.stdout.write(text)

@@ -407,6 +407,10 @@ bool agc_gc_heap_parse(const char *text, size_t *bytes) {
 void agc_init(void) {
 #ifndef AGC_NO_GC
   if (GC_is_init_called()) return;
+#endif
+  /* Once, before any thread starts: the globals of vm/nursery.c are read without a lock. */
+  agc_young_setup(getenv("AGENTICA_GC_YOUNG"));
+#ifndef AGC_NO_GC
   own_signal_table();
   GC_set_all_interior_pointers(1);
   /* libgc lets about twice the live bytes / divisor be allocated between two collections, so a lower divisor collects
@@ -778,6 +782,10 @@ static void stress(void) {
 static void stress(void) {}
 #endif
 
+#ifdef AGC_GC_STRESS
+void agc_gc_stress_step(void) { stress(); }
+#endif
+
 static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
@@ -852,7 +860,7 @@ size_t agc_size_mul(size_t a, size_t b) {
 }
 
 agc_value agc_result_value(bool ok, agc_value value) {
-  agc_result *r = agc_alloc(sizeof(agc_result));
+  agc_result *r = agc_alloc_young(sizeof(agc_result));
   r->ok = ok;
   r->value = value;
   agc_value v;
@@ -880,7 +888,7 @@ agc_value agc_optional_value(agc_vm *vm, bool some, agc_value value, uint32_t sp
 }
 
 agc_value agc_range_value(int64_t start, int64_t end, bool exclusive) {
-  agc_range *r = agc_alloc_atomic(sizeof(agc_range));
+  agc_range *r = agc_alloc_young_atomic(sizeof(agc_range));
   r->start = start;
   r->end = end;
   r->exclusive = exclusive;
@@ -1073,28 +1081,28 @@ bool agc_range_bounds(const agc_range *r, int64_t *first, int64_t *last) {
 }
 
 agc_fn *agc_new_fn(uint32_t function, uint32_t n) {
-  agc_fn *f = agc_alloc(agc_size_add(sizeof(agc_fn), agc_size_mul(n, sizeof(agc_value))));
+  agc_fn *f = agc_alloc_young(agc_size_add(sizeof(agc_fn), agc_size_mul(n, sizeof(agc_value))));
   f->function = function;
   f->n = n;
   return f;
 }
 
 agc_struct *agc_new_struct(uint32_t type, uint32_t n) {
-  agc_struct *s = agc_alloc(agc_size_add(sizeof(agc_struct), agc_size_mul(n, sizeof(agc_value))));
+  agc_struct *s = agc_alloc_young(agc_size_add(sizeof(agc_struct), agc_size_mul(n, sizeof(agc_value))));
   s->type = type;
   s->n = n;
   return s;
 }
 
 agc_enum *agc_new_enum(uint32_t variant, uint32_t n) {
-  agc_enum *e = agc_alloc(agc_size_add(sizeof(agc_enum), agc_size_mul(n, sizeof(agc_value))));
+  agc_enum *e = agc_alloc_young(agc_size_add(sizeof(agc_enum), agc_size_mul(n, sizeof(agc_value))));
   e->variant = variant;
   e->n = n;
   return e;
 }
 
 agc_string *agc_new_string(size_t bytes, size_t chars) {
-  agc_string *s = agc_alloc_atomic(agc_size_add(sizeof(agc_string), bytes));
+  agc_string *s = agc_alloc_young_atomic(agc_size_add(sizeof(agc_string), bytes));
   s->bytes = bytes;
   s->chars = chars;
   return s;
@@ -1113,7 +1121,7 @@ agc_string *agc_small_string(agc_vm *vm, const char *data, size_t bytes, size_t 
 }
 
 agc_bytes *agc_new_bytes(size_t len) {
-  agc_bytes *b = agc_alloc_atomic(agc_size_add(sizeof(agc_bytes), len));
+  agc_bytes *b = agc_alloc_young_atomic(agc_size_add(sizeof(agc_bytes), len));
   b->len = len;
   return b;
 }

@@ -87,6 +87,10 @@ codes).
   builtin calls, each of which it times), so time without the profile, by the
   method of `docs/vm-benchmarks.md` (A B A B, median of the round medians, the
   load average).
+- To compare with a release, build like `release.yml`:
+  `AGENTICA_GC=vendored AGENTICA_OPENSSL=vendored AGENTICA_ZLIB=vendored`. A
+  system-libgc build was about 30% slower at 8 tasks and made master look
+  slower than 0.42.2.
 - Start-up: a hello check is bound by memory it touches. Build
   like the release (`AGENTICA_GC=vendored AGENTICA_OPENSSL=vendored`), because
   the default links the system libgc and OpenSSL as shared libraries, and the

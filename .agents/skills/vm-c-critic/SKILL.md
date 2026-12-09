@@ -107,6 +107,12 @@ A change that breaks a rule is a finding; older code is not.
 - **Diagnostics** (`vm-core.md`, "Diagnostics"): one code with a span; a new
   JSON key or line still reads in `stdlib/test/child.agc` (`vm_shape?`),
   `compiler/bdd/bdd_runner.agc` and the tests that parse `--json`.
+- **Trace, measurement and GC tools** (`vm-tasks.md`, `vm-tests.md`): run a
+  new one with `AGENTICA_SCHEDULERS=4`; its numbers must still mean something
+  or it must refuse or warn (#2199). A memory feature needs a long input with
+  bounded memory: a loop that allocates a lot, carries a small state and keeps
+  one small value per round; heap in use and RSS must stay flat (#2204: per-task
+  young chunks pinned 1 MB per kept 20-byte string).
 - **Hot paths** (`vm-c.md`): `agc_run_turn` in `vm/interp.c`, `CALL`,
   `TAIL_CALL`, `LIST_GET` and the arithmetic opcodes: new branches, calls,
   frame growth or allocation. Elsewhere: allocation per item where a bulk path

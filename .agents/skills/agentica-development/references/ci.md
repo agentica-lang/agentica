@@ -32,8 +32,11 @@ release's `zig` install and `strip`). A new check gets a target first (in
   `TESTS` always runs, and a directory that selects nothing fails.
   `tests/test_ci_tools.py` fails when a module outside the pattern has a slow
   case or uses `SLOW`, so such a module needs the word `slow` or `hypothesis`.
-  `AGENTICA_HEAVY_RACE_REPEATS` (default 5) sets the slow-tier repeats of the
-  two heavy multicore race cases; the weekly sweep runs them 20 times.
+  `AGENTICA_RACE_REPEATS` and `AGENTICA_HEAVY_RACE_REPEATS` (default 3) set the
+  slow-tier repeats of the multicore race cases; the weekly sweep runs them 20
+  times. The slow tier draws 300 Hypothesis examples by default (the case
+  differential 150, the poll property 200); `AGENTICA_HYPOTHESIS_SOAK=1`, set by
+  the `properties` job of `sweep.yml`, restores 1000, 400 and 500.
 - Test helpers are in `tests/agentica_test.py`. A missing tool or binary fails
   when `CI` is set, and skips locally.
 - Property tests (Hypothesis): `references/property-tests.md`.
@@ -154,9 +157,11 @@ proof). These are the rules they do not show.
   first: its binaries would be relinked, and through the first binary of the
   bootstrap the stages would run again (about 45 s in sanitizer mode).
 - **TSan and native peers.** `make vm-tsan-native` runs the native-call,
-  native-module and FFI modules on the TSan binary at 2 and then 4 schedulers;
-  the `tsan-native` jobs run one count each (`TSAN_NATIVE_SCHEDULERS`, about 8
-  minutes each), and `vm-tsan-run` leaves those modules out. When the VM under
+  native-module and FFI modules on the TSan binary at the counts of
+  `TSAN_NATIVE_SCHEDULERS`: the `tsan-native` job runs 4 (about 8 minutes) and
+  `sweep.yml` runs 2. `vm-tsan-run` leaves those modules out, and also
+  `tests/test_bdd.py` and `tests/test_cli_coverage.py`, which `sweep.yml` runs
+  with `make vm-tsan-sweep`. When the VM under
   test is that binary, `shared_library` of `tests/test_vm_native.py` builds each
   peer with clang and `-fsanitize=thread`, so a race in a peer's C fails the
   run; the target sets `AGENTICA_TSAN_PEERS=1`, which makes the module fail
@@ -172,16 +177,17 @@ proof). These are the rules they do not show.
   names to require. Site examples is needed too when the PR touches
   `site/content/`. Docs-only PRs skip `ci.yml` and `platforms.yml` and do not
   wait for CI. With `watch-ci`: `--sha <head>`, and when Platforms runs also
-  `--require 'conformance (macos|windows)'`. A timing assertion of
+  `--require 'conformance (macos|windows)'` (a PR has no macOS Intel job: that
+  pattern matches macOS ARM and Windows). A timing assertion of
   `vm/tests/loop_test.c` can flake on macOS: rerun once (`gh run rerun ID
   --failed`) and say so.
 - **Shards.** `tools/shard_tests.py` splits the modules longest first with the
   seconds of `tests/shard_weights.txt` (a module that is not listed counts as 1
   s). The weights come from a CI run: when a module gets slow or a new one is
   big, copy its `... passed in Ns` time from the log into the file. Changing `N`
-  in `ci.yml` needs no other change. `tests/test_vm_multicore.py` takes 200 s in
-  the slow tier alone, so that tier cannot go below it without splitting the
-  module.
+  in `ci.yml` needs no other change. `tests/test_vm_multicore.py` takes about
+  140 s in the slow tier alone, so that tier cannot go below it without
+  splitting the module.
 - **Four schedulers.** A VM runs on one scheduler per core unless its test
   pins a count, and the Linux runners have four cores, so `make test` in the
   fast shards already runs the TCP, TLS, HTTP, process and BDD modules on four
@@ -290,16 +296,27 @@ runs it (`make` first). Its docs are in that clone (`docs/settings.md`,
 
 ## Conformance matrix (`platforms.yml`)
 
-The header of `platforms.yml` says what it runs. It runs all five systems (Linux
-x86_64 and ARM64, Windows, macOS Intel and ARM) on a PR whose files need them
-(the VM, the build, stage0, the release tooling, the workflow and the test code
-that differs by system: `PLATFORM_PATHS` of `tools/ci_changes.py`; its `systems`
-job prints why), and on every push to master. Other PRs run none: merge when
-`test` is green; master's run catches the rare gap, fixed in a new PR at once.
-`gh workflow run platforms.yml --ref BRANCH` forces a run. No step checks or
-regenerates the frozen `vm/unicode_data.c`. Not in the matrix: the Docker and
-Wine groups, the slow tier, sanitizers, fuzz and gc-stress (`ci.yml`,
-`fuzz.yml`). A new `tests/test_*.py` must be in an area of
+The header of `platforms.yml` says what it runs. It runs four systems (Linux
+x86_64 and ARM64, Windows, macOS ARM) on a PR whose files need them (the VM, the
+build, stage0, the release tooling, the workflow and the test code that differs
+by system: `PLATFORM_PATHS` of `tools/ci_changes.py`; its `systems` job prints
+why). macOS Intel (the slowest runner) never runs on a PR: it runs on every push
+to master and by hand (`NOT_ON_PULL_REQUESTS` of `tools/ci_systems.py`; move the
+name to `NOT_ON_PUSH` to make it manual only). A push to master runs a system
+unless its tree already passed: each passing job uploads the artifact
+`tested-<platform>-<tree id>`, and the `systems` job of the push looks for that
+name (it holds only when master did not move between the PR's last run and the
+merge; else the system runs again, as it does for a PR that did not need
+Platforms; a failed lookup also runs it). `conformance all-systems` runs on a
+PR (without macOS Intel) and on a push that ran all five, so a PR merged over a
+failed `all-systems` is not checked across systems again on the push. Branch
+protection does not require `conformance macos-x86_64`. Other PRs run none:
+merge when `test` is green; master's run catches the rare gap, fixed in a new
+PR at once. `gh workflow run platforms.yml --ref BRANCH` forces a run of all
+five (a manual run with `openssl: system` leaves no `tested-` artifact). No
+step checks or regenerates the frozen `vm/unicode_data.c`. Not in the matrix:
+the Docker and Wine groups, the slow tier, sanitizers, fuzz and gc-stress
+(`ci.yml`, `fuzz.yml`). A new `tests/test_*.py` must be in an area of
 `tools/conformance.py` or in `EXCLUDED` with a reason
 (`tests/test_conformance.py`). Run one system by hand with `make conformance`.
 
@@ -397,6 +414,11 @@ do not say:
   on the GC stress and ASan binaries, then `make vm-sanitize-replay`: the
   golden replay on four schedulers on the ASan binary, which the fast and slow
   tiers skip (`tests/test_vm_multicore.py`).
+  Its `tsan` job runs `make vm-tsan-sweep` and `make vm-tsan-native` on two
+  schedulers, and its `libfuzz` job runs `make vm-libfuzz-run` for 60 s and
+  `vm-libfuzz-http-run` for 20 s (pull requests ran them before). Read the
+  Monday run: TSan findings in the BDD and coverage modules and in the
+  two-scheduler native run, and libFuzzer findings, show up there, not on PRs.
 - `jit-soak.yml` is the only daily schedule (`make test-jit-off`:
   `AGENTICA_JIT=off`). A canary in `tests/test_vm_jit.py` fails if the variable
   stops reaching the VMs. A test that needs one mode passes `--jit` itself (the

@@ -1,7 +1,7 @@
 # The C tests and the checks of the VM: vm-test, TSan, GC stress, sanitizers, fuzz, multicore, the vendored-library
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
-.PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
+.PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native vm-tsan-sweep test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
   vm-diff-build vm-diff-test sweep-full sweep-jit vm-sanitize-replay test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
@@ -57,7 +57,8 @@ vm-tsan:
 # test-multicore also runs the TCP, DNS, TLS, HTTP, process, BDD, native-call and coverage modules with every VM on four
 # schedulers (AGENTICA_VM_TEST_MODULE_SCHEDULERS, read by tests/agentica_test.py); test-multicore-modules runs only
 # those.
-# vm-tsan-run runs them too, except the native-call module, which vm-tsan-native runs with TSan-built peers.
+# vm-tsan-run runs them too, except the native-call module, which vm-tsan-native runs with TSan-built peers, and the BDD
+# and coverage modules, which vm-tsan-sweep runs weekly (273 of the 928 s of TSan modules).
 VM_MULTICORE_MODULES := tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_process.py \
   tests/test_process_lifecycle.py tests/test_bdd.py tests/test_vm_native.py tests/test_cli_coverage.py
 test-multicore: dist/agentica$(EXE)
@@ -74,14 +75,15 @@ test-multicore-modules-if-needed: dist/agentica$(EXE)
 	  echo "four cores: the default is four schedulers, the conformance areas ran these modules at four"; \
 	  else $(MAKE) --no-print-directory test-multicore-modules; fi
 
-# The native and FFI modules on the TSan binary, on two and then four schedulers (#1169). tests/test_vm_native.py
+# The native and FFI modules on the TSan binary, on four schedulers by default; the weekly sweep runs two (#1169). tests/test_vm_native.py
 # builds its peers (tests/fixtures/native/*.c, the module demo, examples/ffi/demo.c) with -fsanitize=thread when the VM
 # under test is this binary, so a race in a peer's C or between the peer and the VM fails the run. The TSan control
 # (tsan_finalize_control.c) is a program of its own with its own TSAN_OPTIONS, and the finalization hook stays
 # uninstrumented. vm-tsan-run leaves these modules to this target. AGENTICA_TSAN_PEERS=1 makes tests/test_vm_native.py
-# fail at import if its peers would not be built with TSan. TSAN_NATIVE_SCHEDULERS=4 runs one count (a CI job each).
+# fail at import if its peers would not be built with TSan. TSAN_NATIVE_SCHEDULERS is the counts to run: pull requests run 4,
+# sweep.yml runs 2 (`make vm-tsan-native TSAN_NATIVE_SCHEDULERS="2 4"` runs both).
 VM_TSAN_NATIVE_MODULES := tests/test_vm_native.py tests/test_vm_native_module.py tests/test_examples_ffi.py
-TSAN_NATIVE_SCHEDULERS ?= 2 4
+TSAN_NATIVE_SCHEDULERS ?= 4
 vm-tsan-native: dist/agentica$(EXE)
 	$(MAKE) build/vm/tsan/agentica$(EXE) TSAN=1 SANITIZE=0 GC_STRESS=0
 	for n in $(TSAN_NATIVE_SCHEDULERS); do \
@@ -94,7 +96,12 @@ vm-tsan-native: dist/agentica$(EXE)
 # SHARD=I/N runs shard I of N of these modules (tools/shard_tests.py, the tsan column of tests/shard_weights.txt: the CI
 # shards), the two runs below together being one list. The inner make gets SHARD= so that it does not split its list again.
 TSAN_RUN_ALONE := tests/test_vm_multicore.py
-TSAN_RUN_MODULES := $(filter-out $(VM_TSAN_NATIVE_MODULES),$(VM_MULTICORE_MODULES))
+TSAN_SWEEP_MODULES := tests/test_bdd.py tests/test_cli_coverage.py
+TSAN_RUN_MODULES := $(filter-out $(VM_TSAN_NATIVE_MODULES) $(TSAN_SWEEP_MODULES),$(VM_MULTICORE_MODULES))
+# The modules (argument 1) with every VM and the command line on the TSan binary, on four schedulers.
+TSAN_MODULES_RUN = AGENTICA_VM_BINARY=build/vm/tsan/agentica$(EXE) AGENTICA_TEST_EXECUTABLE=$(CURDIR)/build/vm/tsan/agentica$(EXE) \
+  AGENTICA_REQUIRE_VM=1 TSAN_OPTIONS="$(VM_TSAN_OPTIONS)" \
+  AGENTICA_VM_TEST_MODULE_SCHEDULERS=4 $(MAKE) --no-print-directory test-py SHARD= TESTS="$(1)"
 TSAN_RUN_PICKED = $(if $(SHARD),$(shell $(PYTHON) tools/shard_tests.py --weights tsan $(SHARD) $(TSAN_RUN_ALONE) $(TSAN_RUN_MODULES)),$(TSAN_RUN_ALONE) $(TSAN_RUN_MODULES))
 vm-tsan-run: dist/agentica$(EXE)
 	@: $(SHARD_CHECK)
@@ -104,9 +111,12 @@ vm-tsan-run: dist/agentica$(EXE)
 	$(MAKE) build/vm/tsan/agentica$(EXE) TSAN=1 SANITIZE=0 GC_STRESS=0
 	$(if $(filter $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED)),AGENTICA_VM_BINARY=build/vm/tsan/agentica$(EXE) AGENTICA_REQUIRE_VM=1 TSAN_OPTIONS="$(VM_TSAN_OPTIONS)" \
 	  $(MAKE) --no-print-directory test-py SHARD= TESTS="$(TSAN_RUN_ALONE)")
-	$(if $(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED)),AGENTICA_VM_BINARY=build/vm/tsan/agentica$(EXE) AGENTICA_TEST_EXECUTABLE=$(CURDIR)/build/vm/tsan/agentica$(EXE) \
-	  AGENTICA_REQUIRE_VM=1 TSAN_OPTIONS="$(VM_TSAN_OPTIONS)" \
-	  AGENTICA_VM_TEST_MODULE_SCHEDULERS=4 $(MAKE) --no-print-directory test-py SHARD= TESTS="$(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED))")
+	$(if $(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED)),$(call TSAN_MODULES_RUN,$(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED))))
+
+# The BDD and coverage modules, which vm-tsan-run leaves to the weekly sweep (sweep.yml).
+vm-tsan-sweep: dist/agentica$(EXE)
+	$(MAKE) build/vm/tsan/agentica$(EXE) TSAN=1 SANITIZE=0 GC_STRESS=0
+	$(call TSAN_MODULES_RUN,$(TSAN_SWEEP_MODULES))
 
 # The C tests as programs, without running them: windows-docker-build builds them in a container.
 vm-test-binaries: $(VM_TESTS)
