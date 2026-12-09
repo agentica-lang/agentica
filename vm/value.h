@@ -700,7 +700,7 @@ typedef struct {
 const char *agc_survival_start(size_t window, uint32_t sample, int64_t schedulers);
 void agc_survival_note(void *object, size_t size, bool atomic, const void *site);
 void agc_survival_turn_end(void);
-/* Closes the last window and stops: the totals, and in TOP up to ROOM sites, the most kept bytes first. Returns how
+/* Closes the last window if it is full, drops it otherwise, and stops: the totals, and in TOP up to ROOM sites, the most kept bytes first. Returns how
    many sites it wrote, or SIZE_MAX when the thread did not record. */
 size_t agc_survival_end(agc_survival_totals *totals, agc_survival_site *top, size_t room);
 /* Collects, then sets KEPT[k] to whether OBJECTS[k] (each one that agc_alloc or agc_alloc_atomic returned) is still

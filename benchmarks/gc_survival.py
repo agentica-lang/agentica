@@ -76,8 +76,12 @@ def served(program, requests, window, sample):
 
 
 # The sites of task frames, registers, native call state and list builders, which the plan of #1695 keeps out of the
-# nursery: the "without frames" column leaves them out of both the kept and the allocated bytes.
-FRAME_SITES = {"plain_turn", "jit_turn", "ensure_registers", "new_frame", "start_native", "builder_begin"}
+# nursery: the "without frames" column leaves them out of both the kept and the allocated bytes. A site is the return
+# address of a call, named "caller > callee": agc_alloc is inlined into the allocators of value.c (agc_new_struct and
+# others), so a struct that plain_turn makes is "plain_turn > agc_new_struct", and only plain_turn's own calls of
+# agc_alloc are frames.
+FRAME_CALLERS = {"plain_turn", "jit_turn", "ensure_registers", "new_frame", "start_native", "builder_begin"}
+ALLOCATORS = {"agc_alloc", "agc_alloc_atomic"}
 
 
 def total(runs):
@@ -93,42 +97,74 @@ def share(part, whole):
     return "%.1f%%" % (100.0 * part / whole) if whole else "-"
 
 
-def by_site(runs):
-    """{address in the binary, or None for the sites past the table: [kept bytes, small bytes]} over RUNS."""
-    nm = subprocess.run(["nm", str(EXE)], capture_output=True, text=True, check=True).stdout
-    alloc = int(next(line.split()[0] for line in nm.splitlines() if line.endswith(" agc_alloc")), 16)
+def symbols():
+    """The function symbols of the binary, as a sorted list of (address, name)."""
+    nm = subprocess.run(["nm", "-n", str(EXE)], capture_output=True, text=True, check=True).stdout
+    return [(int(f[0], 16), f[2]) for f in (line.split() for line in nm.splitlines()) if len(f) == 3 and f[1] in "Tt"]
+
+
+def by_site(runs, table):
+    """{return address in the binary, or None for the sites past the table: [kept bytes, small bytes]} over RUNS."""
+    alloc = next(address for address, name in table if name == "agc_alloc")
     rows = {}
     for run in runs:
         base = int(run["fields"]["base"], 16)
         for site in run["sites"]:
             address = int(site["site"], 16)
-            row = rows.setdefault(address - base + alloc - 1 if address else None, [0, 0])
+            row = rows.setdefault(address - base + alloc if address else None, [0, 0])
             row[0] += int(site["kept_bytes"])
             row[1] += int(site["bytes"])
     return rows
 
 
-def functions(keys):
-    """{key: (function, file:line)} for the addresses among KEYS, with addr2line."""
+def callee(address, table, text):
+    """The function that the call ending at ADDRESS calls: a 5-byte `call rel32` on x86-64, else "?"."""
+    start, offset, data = text
+    at = address - 5 - start + offset
+    if not 0 <= at - offset < len(data) - 5 or data[at - offset] != 0xE8:
+        return "?"
+    target = address + int.from_bytes(data[at - offset + 1:at - offset + 5], "little", signed=True)
+    return next((name for start_at, name in table if start_at == target), "?")
+
+
+def text_section():
+    """(address, file offset, bytes) of the binary's .text section."""
+    lines = subprocess.run(["objdump", "-h", str(EXE)], capture_output=True, text=True, check=True).stdout.splitlines()
+    fields = next(line.split() for line in lines if line.split()[1:2] == [".text"])
+    size, address, offset = int(fields[2], 16), int(fields[3], 16), int(fields[5], 16)
+    with open(EXE, "rb") as binary:
+        binary.seek(offset)
+        return address, offset, binary.read(size)
+
+
+def functions(keys, table, text):
+    """{key: "caller > callee"} for the addresses among KEYS."""
     addresses = [key for key in keys if key is not None]
-    named = subprocess.run(["addr2line", "-f", "-s", "-e", str(EXE), *("%x" % key for key in addresses)],
+    if not addresses:
+        return {}
+    named = subprocess.run(["addr2line", "-f", "-s", "-e", str(EXE), *("%x" % (key - 1) for key in addresses)],
                            capture_output=True, text=True, check=True).stdout.splitlines()
-    return {key: (named[2 * k], named[2 * k + 1]) for k, key in enumerate(addresses)}
+    return {key: "%s > %s" % (named[2 * k], callee(key, table, text)) for k, key in enumerate(addresses)}
 
 
-def without_frames(runs, t):
+def is_frame(name):
+    caller, _, called = name.partition(" > ")
+    return caller in FRAME_CALLERS and called in ALLOCATORS
+
+
+def without_frames(runs, t, table, text):
     """The kept share once the frame and builder sites among each run's top sites are left out."""
-    rows = by_site(runs)
-    names = functions(rows)
-    frames = [row for key, row in rows.items() if key in names and names[key][0] in FRAME_SITES]
+    rows = by_site(runs, table)
+    names = functions(rows, table, text)
+    frames = [row for key, row in rows.items() if key in names and is_frame(names[key])]
     return share(t["kept_bytes"] - sum(row[0] for row in frames), t["bytes"] - sum(row[1] for row in frames))
 
 
-def site_names(runs, count):
-    """The callers of agc_alloc that kept the most bytes, summed over RUNS."""
-    top = sorted(by_site(runs).items(), key=lambda item: -item[1][0])[:count]
-    names = functions(key for key, _ in top)
-    return [("%s (%s)" % names[key] if key in names else "other sites", row) for key, row in top]
+def site_names(runs, count, table, text):
+    """The calls that kept the most bytes, summed over RUNS."""
+    top = sorted(by_site(runs, table).items(), key=lambda item: -item[1][0])[:count]
+    names = functions((key for key, _ in top), table, text)
+    return [(names.get(key, "other sites"), row) for key, row in top]
 
 
 def main():
@@ -144,6 +180,7 @@ def main():
     print("| program | small bytes | windows | dropped | kept bytes | without frames | kept objects | atomic of kept |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     every = []
+    table, text = symbols(), text_section()
     with tempfile.TemporaryDirectory(prefix="agc-survival-build-") as build:
         for name in names:
             if name == "self-check":
@@ -165,11 +202,11 @@ def main():
             t = total(runs)
             print("| %s | %d | %d | %d | %s | %s | %s | %s |" % (
                 name, t["bytes"], t["windows"], t["dropped"], share(t["kept_bytes"], t["bytes"]),
-                without_frames(runs, t), share(t["kept_objects"], t["objects"]),
+                without_frames(runs, t, table, text), share(t["kept_objects"], t["objects"]),
                 share(t["atomic_kept_bytes"], t["kept_bytes"])), flush=True)
     if args.sites:
         print("\n| site | kept bytes | small bytes |\n|---|---:|---:|")
-        for name, (kept, small) in site_names(every, args.sites):
+        for name, (kept, small) in site_names(every, args.sites, table, text):
             print("| %s | %d | %d |" % (name, kept, small))
 
 

@@ -599,6 +599,7 @@ bool agc_gc_kept(void *const *objects, size_t n, uint8_t *kept) {
   (void)kept;
   return false;
 #else
+  /* Unlocked, but only this thread collects (gc_survival runs with one scheduler), so the count cannot move here. */
   kept_query q = {objects, n, kept, GC_get_gc_no()};
   GC_gcollect();
   return GC_call_with_alloc_lock(read_marks, &q) != NULL;

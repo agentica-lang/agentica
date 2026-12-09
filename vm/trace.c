@@ -315,6 +315,8 @@ void agc_trace_parse(agc_trace *trace, const char *names, int fd) {
   trace->fd = fd;
   trace->profile_every = 0;
   trace->profile_stacks = 0;
+  trace->survival_window = 0;
+  trace->survival_sample = 0;
   trace->start_ns = agc_trace_now();
   if (!AGC_TRACE_BUILD || !names) return;
   for (const char *at = names;;) {

@@ -411,7 +411,9 @@ SURVIVAL = re.compile(
 def test_gc_survival_reports_the_share_of_small_objects_live_at_each_window_end(tmp_path, traced_vm, program, least,
                                                                               most):
     """A map kept to the end keeps its entries through every window; strings dropped at once leave almost nothing."""
-    vm = traced_vm[0]
+    vm, version = traced_vm
+    if b"sanitizer build" in version:
+        pytest.skip("gc_survival test: sanitizer build, no libgc")
     source = tmp_path / "survival.agc"
     source.write_text(program)
     bytecode = compile_fixture(source, tmp_path)
@@ -455,6 +457,8 @@ def survival_run(vm, tmp_path, settings):
 ], ids=["bad-window", "bad-sample", "sample"])
 def test_gc_survival_settings_keep_their_default_when_not_understood(tmp_path, traced_vm, settings, warning, window,
                                                                     sample):
+    if b"sanitizer build" in traced_vm[1]:
+        pytest.skip("gc_survival test: sanitizer build, no libgc")
     lines = survival_run(traced_vm[0], tmp_path, {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc_survival",
                                                   **settings})
     assert (lines[0] == warning) if warning else lines[0].startswith(b"agc-trace +")
@@ -465,10 +469,12 @@ def test_gc_survival_settings_keep_their_default_when_not_understood(tmp_path, t
 
 
 def test_gc_survival_is_off_with_several_schedulers_and_not_part_of_all(tmp_path, traced_vm):
-    """Another scheduler's collection would replace the marks, so the trace says why it is off and records nothing."""
-    vm = traced_vm[0]
+    """Another scheduler's collection would replace the marks, so the trace says why it is off and records nothing.
+    A build without libgc (the sanitizer build) says that first."""
+    vm, version = traced_vm
+    why = b"the collector" if b"sanitizer build" in version else b"AGENTICA_SCHEDULERS=1"
     lines = survival_run(vm, tmp_path, {"AGENTICA_SCHEDULERS": "2", "AGENTICA_VM_TRACE": "gc_survival"})
-    assert lines == [b'agc-trace gc_survival is off: "it needs AGENTICA_SCHEDULERS=1"'], lines
+    assert lines == [b'agc-trace gc_survival is off: "it needs ' + why + b'"'], lines
     lines = survival_run(vm, tmp_path, {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "all"})
     assert lines and not any(b"gc_survival" in line for line in lines), lines
 

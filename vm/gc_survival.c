@@ -144,7 +144,7 @@ static int by_kept(const void *a, const void *b) {
 size_t agc_survival_end(agc_survival_totals *totals, agc_survival_site *top, size_t room) {
   survival_state *s = state;
   if (!s || !s->on) return SIZE_MAX;
-  close_window(s);
+  if (s->bytes >= s->window) close_window(s);
   s->on = false;
   *totals = s->totals;
   qsort(s->sites, SITE_SLOTS, sizeof s->sites[0], by_kept);
