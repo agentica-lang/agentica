@@ -8,9 +8,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
+## [0.42.1] - 2026-12-09
 
-- Allocating tasks scale better on the Linux and macOS release binaries: they wait less for the garbage collector's lock (#2175).
+### Fixed
+
+- Allocating tasks no longer stall on the garbage collector's lock on the Linux and macOS release binaries (#2175).
 
 ## [0.42.0] - 2026-12-08
 
@@ -1983,7 +1985,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.1...HEAD
+[0.42.1]: https://github.com/agentica-lang/agentica/compare/0.42.0...0.42.1
 [0.42.0]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...0.42.0
 [0.42.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...0.42.0-beta.2
 [0.42.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.41.0...0.42.0-beta.1
