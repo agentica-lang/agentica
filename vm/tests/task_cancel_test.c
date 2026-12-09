@@ -26,7 +26,7 @@
 #define MAX_FNS 23
 #define SCRATCH 20
 
-enum { B_SPAWN, B_AWAIT, B_SLEEP, B_MARK, B_CANCEL, B_CHECK, B_IO, B_FINISH, B_SELF, B_IO_SHORT, B_BLOCK, B_POOL, B_GATE, B_SETTLED, B_OWN, B_PRINT, B_DRAIN, B_KEEP, B_CLOSING, B_CLOSE_DONE, B_CRASH, B_WINDOW, B_CANCEL_SPAWN, B_CANCEL_AWAIT, B_CH_NEW, B_CH_SEND, B_CH_RECV, B_AWAIT_TIMED, B_MAP, B_COUNT };
+enum { B_SPAWN, B_AWAIT, B_SLEEP, B_MARK, B_CANCEL, B_CHECK, B_IO, B_FINISH, B_SELF, B_IO_SHORT, B_BLOCK, B_POOL, B_GATE, B_SETTLED, B_OWN, B_PRINT, B_DRAIN, B_KEEP, B_CLOSING, B_CLOSE_DONE, B_CRASH, B_WINDOW, B_CANCEL_SPAWN, B_CANCEL_AWAIT, B_CLOSED, B_CH_NEW, B_CH_SEND, B_CH_RECV, B_AWAIT_TIMED, B_MAP, B_COUNT };
 
 enum { F_MAIN, F_IO, F_SLEEPER, F_AWAITER, F_MARK, F_SELF, F_ITEM, F_PARENT, F_SHORT, F_POOL, F_OWN, F_RECV, F_PRINT, F_KEEP, F_CLOSER, F_FINISH, F_TIMED, F_MAP_ITEM, F_MAP_GROUP, F_MAP_CLOSING, F_MAP_CRASHING, F_SPAWNER, F_AWAIT_SPAWNER };
 
@@ -321,6 +321,17 @@ static agc_value test_window(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_void();
 }
 
+/* Waits until the task that called Test.closing as the Nth has ended. */
+static agc_value test_closed(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  size_t want = (size_t)agc_as_int(vm, args[0]);
+  if (closed_count >= want && closed[want - 1]->state == AGC_TASK_DONE) {
+    tries = 0;
+    return agc_void();
+  }
+  return nap_again(vm);
+}
+
 static agc_value test_close_done(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)span;
   agc_task_close_done(vm, agc_as_task(vm, args[0]));
@@ -401,6 +412,7 @@ static const agc_builtin test_builtins[] = {
   {"Test.window", 1, test_window, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Test.cancel_spawn", 1, test_cancel_spawn, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Test.cancel_await", 1, test_cancel_await, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"Test.closed", 1, test_closed, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 static void emit(prog *p, uint32_t f, agc_opcode op, uint32_t a, uint32_t bx, uint32_t span) {
@@ -1273,9 +1285,12 @@ static void check_map_late_closes(agc_vm *vm, int64_t n) {
 static void test_map_late_closes(void) {
   prog p;
   new_prog(&p);
-  map_group(&p, F_MAP_CRASHING, 1, 150);
+  /* The check runs as soon as item 2 has crashed, not after a fixed sleep: a stall of the process could make the
+     timer of item 1 and the wake of the caller due together, and the caller run before item 2 starts. Item 2 must
+     still be within its time then, which the 500 ms leave to any stall between two turns. */
+  map_group(&p, F_MAP_CRASHING, 1, 500);
   spawn(&p, F_MAIN, 0, F_MAP_GROUP, 0);
-  call_int(&p, F_MAIN, B_SLEEP, 225);
+  call_int(&p, F_MAIN, B_CLOSED, 2);
   call_int(&p, F_MAIN, B_CHECK, 1);
   call_reg(&p, F_MAIN, B_AWAIT, 0, 1);
   call_int(&p, F_MAIN, B_CHECK, 2);
