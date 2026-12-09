@@ -340,6 +340,26 @@ static void test_a_channel_read_cancelled_after_its_line_gives_the_line_back(voi
   settle();
 }
 
+/* A task cancelled while it runs takes no output in that last turn (#2170): a read gives error("task: cancelled") at
+   once, without a request, and the line stays for the next read, on stdout and on the channel. */
+static void test_a_cancelled_task_takes_no_output(void) {
+  assert(agc_io_share(&vm, false));
+  child = ok_of(step(call(one, "Process.spawn_channel.options", 3, agc_test_str("sh"),
+                          sh("echo out; echo chan >&4; exec sleep 60"), agc_test_process_options(agc_test_str(".")),
+                          agc_void())));
+  atomic_store(&one->cancelled, true);
+  const char *reads[] = {"Process.read_line", "Process.poll_line", "Process.channel_read_line"};
+  for (size_t k = 0; k < sizeof reads / sizeof reads[0]; k++) {
+    calling refused = call(one, reads[k], 2, child, agc_int(5000), agc_void(), agc_void());
+    assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  }
+  atomic_store(&one->cancelled, false);
+  assert(is_text(ok_of(read_line(one, 5000)), "out"));
+  assert(is_text(ok_of(channel_line()), "chan"));
+  close_child();
+  settle();
+}
+
 /* A task parked in a wait is cancelled, then the deadline passes. A scheduler finds the job still waiting and posts
    its cancel; the I/O thread stops the wait (the cancel half, at the deadline), the job comes back dropping, and a
    scheduler ends it with `drop`, which runs on the I/O thread. The child is closed after. */
@@ -454,6 +474,7 @@ int main(void) {
   test_a_read_line_cancelled_after_its_line_gives_the_line_back();
   test_a_read_bytes_cancelled_after_its_bytes_gives_them_back();
   test_a_channel_read_cancelled_after_its_line_gives_the_line_back();
+  test_a_cancelled_task_takes_no_output();
   test_the_channel_through_posted_steps();
   test_a_spawn_in_a_callback();
 #if defined(AGC_TSAN)

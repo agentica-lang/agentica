@@ -1982,6 +1982,7 @@ static agc_value read_op(agc_vm *vm, const agc_value *args, request *want, bool 
   if (here || takes_here(n)) {
     if (!agc_inbuf_unread(&n->in, rest, rest_len)) agc_out_of_memory();
     rest_len = 0;
+    if (agc_read_cancelled(vm, &result)) return result;
     for (;;) {
       bool done = true;
       if (heads(kind) && n->closed) {
@@ -1996,8 +1997,11 @@ static agc_value read_op(agc_vm *vm, const agc_value *args, request *want, bool 
       }
       if (!done) {
         if (here || !recv_here(vm, sk, &n, want, &holding)) break;
-        if (n) continue;
-        result = agc_error(vm, AGC_KIND_NET_CLOSED, socket_closed);
+        /* recv_here dropped rt->sync across the receive, so a cancel may have come: the bytes stay in the input. */
+        if (!n)
+          result = agc_error(vm, AGC_KIND_NET_CLOSED, socket_closed);
+        else if (!agc_read_cancelled(vm, &result))
+          continue;
       }
       if (holding) agc_handle_let_go(vm, sk->reader);
       return result;

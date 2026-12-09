@@ -49,9 +49,18 @@ static agc_value builtin_inspect(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static const char end_of_input[] = "IO.gets reached the end of input";
 
+/* A cancelled task reads no input (agc_read_cancelled): the reads with no Result stop the task, which ends as cancelled
+   at the end of its turn. */
+static void stop_cancelled(agc_vm *vm, uint32_t span) {
+  agc_value result;
+  if (agc_read_cancelled(vm, &result)) agc_fail(vm, "RUNTIME-TASK-CANCELLED", "task was cancelled", span);
+}
+
 static agc_value builtin_gets(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
   (void)span;
+  agc_value cancelled;
+  if (agc_read_cancelled(vm, &cancelled)) return cancelled;
   agc_string *line = NULL;
   agc_input_status status = agc_input_line(vm, &line);
   if (status == AGC_INPUT_WAIT) return agc_void();
@@ -62,6 +71,7 @@ static agc_value builtin_gets(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static agc_value builtin_gets_bang(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
+  stop_cancelled(vm, span);
   agc_string *line = NULL;
   agc_input_status status = agc_input_line(vm, &line);
   if (status == AGC_INPUT_WAIT) return agc_void();
@@ -71,7 +81,7 @@ static agc_value builtin_gets_bang(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static agc_value builtin_read(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
-  (void)span;
+  stop_cancelled(vm, span);
   agc_string *text = NULL;
   if (agc_input_all(vm, &text) == AGC_INPUT_WAIT) return agc_void();
   return agc_string_value(text);
@@ -88,6 +98,8 @@ static agc_value builtin_read_bytes(agc_vm *vm, agc_value *args, uint32_t span) 
   int64_t count = agc_as_int(vm, args[0]);
   if (count < 0 || count > AGC_MAX_READ_BYTES)
     return text_error(vm, AGC_KIND_ARGUMENT, "byte count must be between 0 and 1048576");
+  agc_value cancelled;
+  if (agc_read_cancelled(vm, &cancelled)) return cancelled;
   const agc_bytes *bytes = NULL;
   agc_input_status status = agc_input_bytes(vm, (size_t)count, &bytes);
   if (status == AGC_INPUT_WAIT) return agc_void();

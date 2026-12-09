@@ -240,6 +240,27 @@ static void test_cancelled_receiver(void) {
   assert(failed(recv(main_task, ch, 0), "channel: timed out"));
 }
 
+/* A task cancelled while it runs takes nothing in that last turn (#2170): its receive gives error("task: cancelled")
+   and the value stays for the next receiver, also when it was reserved for the task that a send woke. */
+static void test_cancelled_task_takes_no_value(void) {
+  agc_value ch = make_channel(2);
+  agc_task *a = agc_test_task(), *b = agc_test_task();
+  send(main_task, ch, 7, 0);
+  atomic_store(&a->cancelled, true);
+  assert(failed(recv(a, ch, 0), "task: cancelled"));
+  assert(got(recv(main_task, ch, 0), 7));
+  wait_recv(b, ch, 5000);
+  send(main_task, ch, 8, 0);
+  assert(next_ready() == b && b->channel.reserved);
+  atomic_store(&b->cancelled, true);
+  agc_value args[2] = {ch, agc_int(5000)};
+  assert(failed(now(b, RECV, args), "task: cancelled"));
+  assert(!b->channel.channel);
+  settle();
+  assert(got(recv(main_task, ch, 0), 8));
+  assert(failed(recv(main_task, ch, 0), "channel: timed out"));
+}
+
 static void test_value_back_to_buffer(void) {
   agc_value ch = make_channel(3);
   agc_task *a = agc_test_task();
@@ -711,6 +732,7 @@ static void all(void) {
   test_receiver_order();
   test_sender_order();
   test_cancelled_receiver();
+  test_cancelled_task_takes_no_value();
   test_value_back_to_buffer();
   test_values_back_in_send_order(false);
   test_values_back_in_send_order(true);

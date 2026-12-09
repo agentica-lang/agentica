@@ -15,7 +15,7 @@ _Static_assert(AGC_CHANNEL_LOCKS == 64, "lock_of keeps 6 bits");
 
 /* How a send or a receive ended while it held the channel's lock; the caller builds the value, parks or refuses after
    it drops the lock, so nothing raises under it. */
-typedef enum { DONE, CLOSED, TIMED_OUT, READ_ONLY, WAIT, REFUSED } status;
+typedef enum { DONE, CLOSED, TIMED_OUT, READ_ONLY, WAIT, REFUSED, CANCELLED } status;
 
 typedef struct {
   agc_value value;
@@ -297,7 +297,8 @@ static agc_value send_value(agc_vm *vm, agc_channel *c, agc_value v, int64_t tim
     case TIMED_OUT: return timed_out_error(vm);
     case READ_ONLY: return read_only_error(vm);
     case WAIT:
-    case REFUSED: break;
+    case REFUSED:
+    case CANCELLED: break;
   }
   park(vm, s, timeout);
   return agc_void();
@@ -341,9 +342,28 @@ static agc_value builtin_address_send(agc_vm *vm, agc_value *args, uint32_t span
 /* The number an address prints with (<Address 1>), counted per run from 1. */
 uint64_t agc_address_id(agc_vm *vm, agc_value v) { return ((const address *)agc_as_address(vm, v))->id; }
 
+/* T leaves its wait on C: a value reserved for it goes to the next receiver or back to the front of the channel, and a
+   slot reserved for it to the next sender. With the channel's lock held. */
+static void leave(agc_vm *vm, agc_channel *c, agc_task *t) {
+  const agc_channel_wait w = t->channel;
+  leave_queue(vm, c, t);
+  stop_waiting(t);
+  if (w.reserved && w.sending) {
+    if (!c->closed && !reserve_slot(vm, c)) c->reserved_slots--;
+  } else if (w.reserved && !reserve_value(vm, c, w.value, w.seq)) {
+    give_back(vm, c, w.value, w.seq);
+    c->reserved_values--;
+  }
+}
+
+/* A cancelled task takes nothing (#2170): it leaves the wait it was woken from, and the value stays in the channel. */
 static status receive_locked(agc_vm *vm, agc_channel *c, int64_t timeout, agc_value *out) {
   agc_task *t = vm->task;
   bool parked = resumed(t, c);
+  if (atomic_load_explicit(&t->cancelled, memory_order_acquire)) {
+    if (parked) leave(vm, c, t);
+    return CANCELLED;
+  }
   if (parked) {
     leave_queue(vm, c, t);
     if (t->channel.reserved) {
@@ -380,6 +400,9 @@ agc_recv_status agc_channel_receive(agc_vm *vm, agc_channel *c, int64_t timeout,
       *out = agc_result_value(false, reason);
       return AGC_RECV_FAILED;
     case TIMED_OUT: return AGC_RECV_TIMED_OUT;
+    case CANCELLED:
+      (void)agc_read_cancelled(vm, out);
+      return AGC_RECV_FAILED;
     default: break;
   }
   park(vm, s, timeout);
@@ -608,15 +631,7 @@ void agc_channel_leave(agc_vm *vm, agc_task *t) {
   agc_sync_assert(vm);
   agc_channel *c = t->channel.channel;
   lock(vm, c);
-  const agc_channel_wait w = t->channel;
-  leave_queue(vm, c, t);
-  stop_waiting(t);
-  if (w.reserved && w.sending) {
-    if (!c->closed && !reserve_slot(vm, c)) c->reserved_slots--;
-  } else if (w.reserved && !reserve_value(vm, c, w.value, w.seq)) {
-    give_back(vm, c, w.value, w.seq);
-    c->reserved_values--;
-  }
+  leave(vm, c, t);
   unlock(vm, c);
 }
 
