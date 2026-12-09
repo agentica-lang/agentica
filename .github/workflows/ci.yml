@@ -584,10 +584,12 @@ jobs:
           if-no-files-found: ignore
 
   # vm-sanitize-test, the modules split in two. The first shard also builds and runs the C tests and the fixed point of the
-  # sanitizer binary; the second runs the GC stress goldens (the stress binary is in the tsan-build artifact).
+  # sanitizer binary; the second runs the GC stress goldens (the stress binary is in the tsan-build artifact). The programs
+  # of the tests are compiled by the release binary (AGENTICA_COMPILE_BINARY, tests/agentica_test.py) and run on the
+  # sanitizer or GC stress binary, so the front end does not run under ASan for every fixture.
   sanitizer-tests:
     name: vm-sanitize-test (${{ matrix.shard }}/2)
-    needs: [changes, sanitizer-build, tsan-build]
+    needs: [changes, build, sanitizer-build, tsan-build]
     if: ${{ needs.changes.outputs.c != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -611,6 +613,15 @@ jobs:
           artifact: sanitizer-build
           extra: tsan-build
           targets: dist/agentica
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-build
+          path: ${{ runner.temp }}/release-artifact
+      - name: The release binary that compiles the programs of the tests
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "$RUNNER_TEMP/release-artifact/release-build.tar.gz" -C "$RUNNER_TEMP/release" dist/agentica
+          echo "AGENTICA_COMPILE_BINARY=$RUNNER_TEMP/release/dist/agentica" >> "$GITHUB_ENV"
       - if: matrix.shard == 1
         run: make -j"$(nproc)" vm-test
       - name: Fixed point of the front end on the sanitizer binary (builds the dist/agentica that the next step tests)

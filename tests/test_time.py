@@ -24,11 +24,15 @@ from importlib.util import find_spec
 
 import pytest
 
-from tests.agentica_test import FIXTURES, compile_agc, require, run_json_cases
+from tests.agentica_test import FIXTURES, SLOW, compile_agc, require, run_json_cases
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
 
-from hypothesis import given, strategies as st  # noqa: E402
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
+# A fast run draws 20 lists, the slow tier the count of its profile. Not for the tests that check that every verdict came
+# up 100 times (`agree` and the comparisons), which need the draws of the profile.
+EXAMPLES = settings() if SLOW else settings(max_examples=20)
 
 INT_MIN = -(2 ** 63)
 INT_MAX = 2 ** 63 - 1
@@ -402,6 +406,7 @@ def test_parses_agree_with_python(driver):
     agree(driver, spelled(), PARSE_VERDICTS)
 
 
+@EXAMPLES
 @given(st.lists(FORMATS, min_size=1, max_size=100))
 def test_the_text_is_pythons_and_a_parse_of_it_gives_the_value_back(driver, cases):
     check(driver, cases)
@@ -411,6 +416,7 @@ def test_the_text_is_pythons_and_a_parse_of_it_gives_the_value_back(driver, case
     assert [reply["fields"] for reply in parsed] == [list(args) for _, args in cases]
 
 
+@EXAMPLES
 @given(st.lists(st.tuples(st.sampled_from(PARSE_VERDICTS), st.tuples(st.text(max_size=40))), max_size=100))
 def test_any_text_parses_or_is_refused_as_an_argument(driver, cases):
     check(driver, cases)
@@ -633,6 +639,7 @@ STRFTIME = (
 def test_strftime_agrees_with_python(driver):
     counts = {}
 
+    @EXAMPLES
     @given(st.lists(STRFTIME, min_size=50, max_size=300))
     def run(cases):
         replies = run_json_cases(driver, [{"op": op, "args": list(args), "text": text} for op, args, text in cases])
@@ -675,6 +682,7 @@ def test_strftime_agrees_with_real_python_strftime(driver):
     saved = locale.setlocale(locale.LC_TIME)
     locale.setlocale(locale.LC_TIME, "C")
 
+    @EXAMPLES
     @given(st.lists(SHARED_STRFTIME, min_size=50, max_size=300))
     def run(cases):
         replies = run_json_cases(driver, [{"op": op, "args": list(args), "text": text} for op, args, text in cases])
