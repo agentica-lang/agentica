@@ -287,6 +287,7 @@ static status send_locked(agc_vm *vm, agc_channel *c, agc_value v, int64_t timeo
 
 /* The send of Channel.send and Address.send, after the timeout is checked. */
 static agc_value send_value(agc_vm *vm, agc_channel *c, agc_value v, int64_t timeout) {
+  v = agc_escape(v);
   lock(vm, c);
   status s = send_locked(vm, c, v, timeout);
   agc_value reason = c->reason;
@@ -445,6 +446,7 @@ static void unsubscribe(agc_vm *vm, agc_channel *c) {
 /* With rt->sync held, as the registry entry and the signal list need. REASON is an Error, or void for a plain close;
    a second close keeps the first one's. */
 static void shut(agc_vm *vm, agc_channel *c, agc_value reason) {
+  reason = agc_escape(reason);
   lock(vm, c);
   bool was_closed = c->closed;
   if (!was_closed) {
@@ -521,6 +523,7 @@ agc_resource *agc_channel_claim(agc_vm *vm, agc_channel *c) {
    the count is below the capacity, so the ring holds at most one value more than the capacity per monitor of the
    channel. False, and nothing sent, when the channel is closed or a signal channel (System.subscribe). */
 bool agc_channel_offer(agc_vm *vm, agc_channel *c, agc_value v) {
+  v = agc_escape(v);
   lock(vm, c);
   bool sent = !c->closed && !c->read_only && deliver(vm, c, v, true);
   unlock(vm, c);

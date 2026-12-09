@@ -53,6 +53,14 @@ What the files cannot see, or how they must run:
   the bounded streaming of `tests/test_vm_file_lines.py` and the monitor's
   allocation count in `tests/test_vm_trace.py` fail. The young tests of
   `tests/test_vm_multicore.py` set it themselves.
+- A store of a value where another task reads it, or in a collector object
+  that no evacuation follows, needs `agc_escape`
+  (`docs/vm/05-values-execution-builtins.md` §5.3). To find a missed one, run
+  the program or the test module with `AGENTICA_GC_YOUNG=check` (best on the
+  GC stress binary, `AGENTICA_VM_BINARY=build/vm/gcstress/agentica`): it
+  faults with a line that names the owner task and a backtrace
+  (`addr2line -f -e BINARY OFFSET`). `vm/tests/nursery_test.c` checks that
+  the mode catches one.
 
 - The `VM_PY_TESTS` modules also run on the ASan (`-DAGC_NO_GC`) and TSan
   binaries. A test that needs libgc skips like its neighbours

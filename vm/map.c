@@ -595,6 +595,7 @@ static void compact_keys(agc_vm *vm, agc_map *m) {
   for (const agc_keys *cell = m->reversed; cell && k < m->size; cell = cell->next) {
     if (seq_in(&dead, cell->seq)) continue;
     block[k] = *cell;
+    block[k].key = agc_escape(cell->key);
     block[k].next = k + 1 < m->size ? &block[k + 1] : NULL;
     k++;
   }

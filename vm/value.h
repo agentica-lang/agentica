@@ -667,6 +667,12 @@ void agc_gc_resume(void);
 bool agc_gc_stats(agc_gc_info *info);
 void agc_gc_measure(void);
 void agc_gc_collect(void);
+/* Memory outside the collector that points into it: at each collection MORE hands each range to `push`, with the
+   collector's lock held. agc_gc_locked runs FN under that lock, so what MORE reads changes only there; FN allocates
+   nothing from the collector. */
+typedef void (*agc_gc_roots_fn)(void (*push)(char *start, char *end));
+void agc_gc_roots(agc_gc_roots_fn more);
+void agc_gc_locked(void (*fn)(void *arg), void *arg);
 /* Gives back an object that the caller made with agc_alloc and that nothing else reaches, so its memory is reused
    before the next collection. A stale copy of the pointer on a stack is harmless while nothing reads through it. The
    fuzz build keeps the block, since agc_release_all frees it. */
@@ -699,7 +705,12 @@ typedef struct {
   agc_young_space scanned, atomic;
   uint64_t early;
   agc_young_region *region;
-  uint32_t regions;
+  uint32_t regions, region_cap;
+  /* `chunks`: the task has made `early` bytes, so since the start of a turn it takes chunks. `keep`: set by
+     agc_young_keep, for the window that runs. */
+  bool chunks, keep;
+  /* The task's id, for the report of the check mode. */
+  uint64_t owner;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
@@ -712,6 +723,12 @@ static inline void *agc_alloc_young(size_t size) {
   agc_young *y;
   if (__builtin_expect(agc_young_on, 0) && (y = agc_young_current) != NULL)
     return agc_young_alloc(y, size, false);
+  return agc_alloc(size);
+}
+void *agc_young_alloc_values(agc_young *young, size_t size);
+static inline void *agc_alloc_young_values(size_t size) {
+  agc_young *y;
+  if (__builtin_expect(agc_young_on, 0) && (y = agc_young_current) != NULL) return agc_young_alloc_values(y, size);
   return agc_alloc(size);
 }
 static inline void *agc_alloc_young_atomic(size_t size) {
@@ -728,8 +745,29 @@ void agc_young_leave(agc_young *outer);
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
 void agc_gc_stress_step(void);
 #endif
-/* Lets go of the task's chunks; what is in them stays as long as anything points into it. */
+/* Lets go of the task's chunks; what is in them stays as long as anything points into it (in the check mode, only
+   after agc_young_keep). */
 void agc_young_drop(agc_young *young);
+/* Something that no evacuation follows may point into the chunks of YOUNG's window (NULL: of the task that the
+   thread runs): a stepper's state, or the data of a job that goes on without its task. They are then never reused
+   or unmapped. */
+void agc_young_keep(agc_young *young);
+/* The escape barrier: V, with what it reaches in the chunks of the task that the thread runs copied into the
+   collector. Every store of a value where another task can read it, or in an object that an evacuation does not
+   follow (a channel, an ATS, a task's result, a stepper's state, a runtime cache), stores the result, so an
+   evacuation only has to follow the task's own frames. The task may keep using V. */
+agc_value agc_young_escape(agc_value v);
+/* Whether the task that the thread runs has chunks and the object at P is in none of them, so that no evacuation
+   will follow it: what such an object holds must be escaped. */
+bool agc_young_outside(const void *p);
+static inline agc_value agc_escape(agc_value v) { return __builtin_expect(agc_young_on, 0) ? agc_young_escape(v) : v; }
+/* The check mode's chunks (vm/nursery_posix.c): mappings outside the collector, which scans the SCANNED ones.
+   agc_young_let_go takes the pages of START..END away (TOP is NULL), so a later access faults and the handler names
+   OWNER, or keeps the chunk for good, scanned up to TOP. agc_young_check_setup is false where there is no check
+   mode (Windows). */
+bool agc_young_check_setup(void);
+char *agc_young_map(size_t size, bool scanned);
+void agc_young_let_go(char *start, char *end, char *top, uint64_t owner);
 
 /* An evacuation (vm/nursery.c), at the start of a turn of the task that owns YOUNG once agc_young_due: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
@@ -764,6 +802,10 @@ void agc_evac_value(agc_evac *e, agc_value *v);
 void *agc_evac_copy(agc_evac *e, const void *p, size_t size, bool atomic, agc_evac_kind kind, uint32_t aux);
 void agc_evac_end(agc_evac *e);
 void agc_list_evac(agc_evac *e, agc_list **slot);
+/* For a list outside the chunks that only its maker has: what it holds in them is copied out and the list is
+   pointed at the copies. agc_young_escape_list is that, for the task that the thread runs. */
+void agc_list_evac_inside(agc_evac *e, agc_list *l);
+void agc_young_escape_list(agc_list *l);
 /* The list a cursor walks, and the items that a builder has written in place (its list is not moved). */
 void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c);
 void agc_list_builder_evac(agc_evac *e, agc_list_builder *b);
@@ -775,9 +817,10 @@ void agc_map_evac(agc_evac *e, agc_map **slot);
 void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_json_evac(agc_evac *e, agc_json **slot);
 void agc_json_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
-/* AGENTICA_GC_YOUNG: "off" (the default) or "all". agc_young_setting is false for any other value (agc_launch_env
-   reports it); agc_young_setup, from agc_init, keeps the default then. */
-typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ALL } agc_young_mode;
+/* AGENTICA_GC_YOUNG: "off" (the default), "all" or "check" (`all` with chunks that fault once let go; not on
+   Windows). agc_young_setting is false for any other value (agc_launch_env reports it); agc_young_setup, from
+   agc_init, keeps the default then. */
+typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ALL, AGC_YOUNG_CHECK } agc_young_mode;
 bool agc_young_setting(const char *text, agc_young_mode *out);
 void agc_young_setup(const char *text);
 

@@ -128,6 +128,14 @@ def without_collector():
     return b"__asan_init" in binary or b"__tsan_init" in binary
 
 
+def young_modes():
+    """The values of AGENTICA_GC_YOUNG that this binary takes and that differ: an ASan build has no chunks, so `all`
+    would run `off` again; Windows has no check mode (chunks that fault once their task let them go)."""
+    if asan_build():
+        return ("off",)
+    return ("off", "all") if os.name == "nt" else ("off", "all", "check")
+
+
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
 # make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
 # binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
@@ -200,8 +208,10 @@ def expected_young():
     return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
 
 
-@pytest.mark.parametrize("mode", ["off", "all"])
+@pytest.mark.parametrize("mode", ["off", "all", "check"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
+    if mode not in young_modes():
+        pytest.skip("this binary has no %s mode" % mode)
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
@@ -260,8 +270,62 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
 # Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
 # loop that parks on a channel every round and by List.map over a grid of 300 (a list whose leaves are in a collector
 # slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
-# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB.
+# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB. The last two pass values
+# between tasks every round, a kept string and the State itself: without the escape barrier (agc_escape) the receiver
+# keeps the sender's chunks, and they grow the same way.
 GROWING_LOOPS = {
+    "sent": """\
+def produce(ch: Channel[String]) -> Void
+  for i in 0...200
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    ch.send("keep-#{i}-#{junk}", 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  ch: Channel[String] = Channel.new(1)
+  t = Task.spawn { produce(ch) }
+  kept: List[String] = []
+  for _ in 0...200
+    kept = kept.append(ch.recv(60000).unwrap!)
+  end
+  Task.await(t)
+  puts("#{kept.size} #{kept[137]}")
+end
+""",
+    "bounced": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def bounce(inbox: Channel[State], out: Channel[State], rounds: Int) -> Void
+  for i in 0...rounds
+    s = inbox.recv(60000).unwrap!
+    out.send(State(n: s.n + 1, m: s.m.put("k#{i % 64}", i)), 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  a: Channel[State] = Channel.new(1)
+  b: Channel[State] = Channel.new(1)
+  t = Task.spawn { bounce(a, b, 150000) }
+  a.send(State(n: 0, m: {}), 60000).unwrap!
+  last = State(n: 0, m: {})
+  for i in 0...150000
+    s = b.recv(60000).unwrap!
+    last = State(n: s.n + 1, m: s.m.put("j#{i % 64}", i))
+    if i < 149999
+      a.send(last, 60000).unwrap!
+    end
+  end
+  Task.await(t)
+  puts("#{last.n} #{last.m.size}")
+end
+""",
     "state": """\
 struct State
   n: Int
@@ -347,7 +411,8 @@ end
 
 @pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
                                           ("grid", "1000 64\n"),
-                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n")])
+                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n"),
+                                          ("sent", "200 keep-137-108890\n"), ("bounced", "300000 128\n")])
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
     if without_collector():
@@ -430,16 +495,15 @@ end
 
 def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
     bytecode = program(tmp_path, "every", EVERY_LAYOUT)
-    # An ASan build has no chunks, so `all` would run `off` again.
-    for mode in ("off",) if asan_build() else ("off", "all"):
+    for mode in young_modes():
         path = tmp_path / ("every-%s.trace" % mode)
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
         assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
         trace = path.read_text(encoding="utf-8") if path.exists() else ""
         evacuations = len(re.findall(r" gc evacuate task=", trace))
         # A build without the trace (TRACE=0) writes no lines at all.
-        if mode == "all" and trace:
-            assert evacuations > 0
+        if mode != "off" and trace:
+            assert evacuations > 0, mode
         else:
             assert evacuations == 0, mode
 
@@ -477,7 +541,7 @@ end
 
 def test_select_sort_by_and_reduce_give_the_same_values_across_evacuations(tmp_path):
     bytecode = program(tmp_path, "natives", NATIVE_FRAMES)
-    for mode in ("off",) if asan_build() else ("off", "all"):
+    for mode in young_modes():
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
         assert (result.code, result.stdout, result.stderr) == (0, "150330 rec-0 rec-99994 569670\n", ""), mode
 

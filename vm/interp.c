@@ -2581,6 +2581,7 @@ void agc_steps_reset(agc_vm *vm, int64_t steps) {
 /* The kept items of a filter since the last evacuation, written in place like the builder's; a stepper keeps what it
    holds. */
 void agc_native_evac(agc_evac *e, agc_native *st) {
+  if (st->stepper) agc_young_keep(e->young);
   agc_evac_value(e, &st->list);
   agc_evac_value(e, &st->fn);
   agc_evac_value(e, &st->acc);

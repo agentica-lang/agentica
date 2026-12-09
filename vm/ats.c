@@ -208,7 +208,8 @@ static agc_value builtin_new(agc_vm *vm, agc_value *args, uint32_t span) {
    it was. */
 static agc_value update(agc_vm *vm, agc_value *args, uint32_t span, change c) {
   table *t = table_arg(vm, args[0], span);
-  agc_value key = args[1], result = agc_void(), bad = agc_int(0);
+  agc_value key = agc_escape(args[1]), result = agc_void(), bad = agc_int(0);
+  agc_value put = c == CHANGE_PUT || c == CHANGE_PUT_NEW ? agc_escape(args[2]) : agc_void();
   uint64_t hash = agc_key_hash(vm, key);
   int64_t by = c == CHANGE_ADD ? agc_as_int(vm, args[2]) : 0, sum = 0;
   bool overflow = false;
@@ -220,12 +221,12 @@ static agc_value update(agc_vm *vm, agc_value *args, uint32_t span, change c) {
   agc_value now = agc_void();
   switch (c) {
     case CHANGE_PUT:
-      if (found) store(&found->value_tag, &found->value, args[2]);
-      else moved = append(t, hash, key, args[2]);
+      if (found) store(&found->value_tag, &found->value, put);
+      else moved = append(t, hash, key, put);
       break;
     case CHANGE_PUT_NEW:
       result = agc_bool(!found);
-      if (!found) moved = append(t, hash, key, args[2]);
+      if (!found) moved = append(t, hash, key, put);
       break;
     case CHANGE_DELETE:
       if (found) moved = remove_at(t, found, at);
@@ -330,12 +331,13 @@ static bool read_key(agc_vm *vm, agc_value *args, uint32_t span, agc_value *valu
    (the same object: lists never change). Else another call came first and it starts again, which is charged. */
 static agc_value builtin_push(agc_vm *vm, agc_value *args, uint32_t span) {
   table *t = table_arg(vm, args[0], span);
-  agc_value key = args[1];
+  agc_value key = agc_escape(args[1]);
   uint64_t hash = agc_key_hash(vm, key);
   for (;;) {
     agc_value seen = agc_void();
     bool had = read_at(vm, t, hash, key, &seen);
     agc_list *next = had ? agc_list_append(agc_as_list(vm, seen), args[2]) : agc_list_from_array(&args[2], 1);
+    next = agc_as_list(vm, agc_escape(agc_list_value(next)));
     size_t moved = 0;
     agc_table_lock(vm->rt, t, true);
     write_begin(t);

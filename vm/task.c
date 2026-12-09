@@ -325,6 +325,9 @@ static agc_task *make_child(agc_vm *vm, agc_task *parent, agc_value fn, const ag
   child->spawned = true;
   child->spawn_span = span;
   agc_task_call(vm, child, fn, 0, args, argc, 0, span);
+  /* The captures and the arguments, now in the child's registers. */
+  uint32_t registers = agc_young_on ? vm->rt->program->functions[child->frames[0].function].registers : 0;
+  for (uint32_t k = 0; k < registers; k++) child->regs[k] = agc_escape(child->regs[k]);
   return child;
 }
 
@@ -558,6 +561,8 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->nested = NULL;
   t->arena = NULL;
   t->cursor = NULL;
+  /* The failure that ends the run may still read the message of a crash in the task's chunks, and a job its data. */
+  if (t->crashed || t->parked) agc_young_keep(&t->young);
   agc_young_drop(&t->young);
   t->inbox = agc_void();
   t->trap_channel = NULL;
@@ -1160,12 +1165,13 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start of a turn: the task
    runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the turn reads).
-   Steppers, the trap wrap (read by a linked task's end under rt->sync) and values in collector objects stay where they
-   are. */
+   What else holds a value got it through agc_escape, or keeps the window (agc_young_keep): a stepper, a job. */
 static void evacuate(agc_vm *vm, agc_task *t) {
   if (!agc_young_due(&t->young)) return;
   agc_evac e;
   agc_evac_begin(&e, &t->young);
+  /* The job that woke the task still holds what its start gave it, until this turn takes its result. */
+  if (t->parked) agc_young_keep(&t->young);
   size_t live = live_registers(vm, t);
   for (size_t k = 0; k < live; k++) agc_evac_value(&e, &t->regs[k]);
   for (uint32_t k = 0; k < t->frame_count; k++)
@@ -1183,9 +1189,18 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   agc_turn_result r = AGC_TURN_DONE;
   /* gc_survival measures what the collector is given object by object, so it runs without young chunks. */
   bool young = !AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL);
-  if (young && agc_young_on) evacuate(vm, t);
+  if (young && agc_young_on) {
+    /* The entry function writes the Globals table, which every task reads: while it is the bottom frame, the task
+       makes its values in the collector. */
+    const agc_program *p = vm->rt->program;
+    if (p->global_count && t->frame_count && t->frames[0].function == p->entry) young = false;
+    t->young.owner = t->id;
+    evacuate(vm, t);
+  }
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
+  /* The result of a task that returned, before its chunks go and another task reads it. */
+  if (young && agc_young_on && !t->frame_count) t->result = agc_escape(t->result);
   if (young) agc_young_leave(outer);
   t->steps += agc_turn_finish(vm);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
@@ -1906,7 +1921,7 @@ static agc_value monitor(agc_vm *vm, agc_value *args, uint32_t span, bool observ
   agc_monitor *m = agc_alloc(sizeof *m);
   m->target = target;
   m->channel = channel;
-  m->wrap = args[2];
+  m->wrap = agc_escape(args[2]);
   m->span = span;
   m->observes = observes;
   m->ref = atomic_fetch_add_explicit(&vm->rt->next_ref, 1, memory_order_relaxed) + 1;
@@ -1930,7 +1945,7 @@ static agc_value builtin_trap_exit(agc_vm *vm, agc_value *args, uint32_t span) {
   down_types(vm);
   agc_task *t = vm->task;
   t->trap_channel = channel;
-  t->trap_wrap = args[1];
+  t->trap_wrap = agc_escape(args[1]);
   t->trap_span = span;
   t->trapping = true;
   return agc_void();

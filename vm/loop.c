@@ -2075,6 +2075,7 @@ agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, void *data, agc_va
 }
 
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context, unsigned flags) {
+  agc_young_keep(NULL);
   return start_job(vm, kind, data, context, -1, NULL, NULL, flags, NULL);
 }
 
@@ -2384,6 +2385,7 @@ agc_value agc_io_finish(agc_vm *vm, agc_task *t) {
     release(j);
     result = run_half(vm, trace.kind, true, data, context);
   } else {
+    agc_young_keep(&t->young);
     result = run_half(vm, trace.kind, false, j->data, context);
     if (waits) abandon_wait(j);
     release(j);
@@ -2399,6 +2401,7 @@ void agc_io_detach(agc_vm *vm, agc_task *t) {
   agc_resource *r = t->parked;
   t->parked = NULL;
   job *j = r->native;
+  agc_young_keep(&t->young);
   atomic_store(&j->detached, true);
   (void)agc_job_settle(&j->outcome, AGC_JOB_CANCELLED);
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_IO, "detach job=%" PRIu64 " kind=%s task=%" PRIu64, r->id, j->kind->name, t->id);

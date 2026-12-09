@@ -207,13 +207,19 @@ vm-libfuzz-http-run: vm-libfuzz-http
 # The golden tests compile with dist/agentica and run on the GC stress binary (AGENTICA_VM_BINARY): the front end does not
 # run under the stress. The binary links the stage2 that dist/agentica was built from.
 # A second pass runs them with young chunks, which the stress build evacuates at the start of every turn (vm/nursery.c);
-# its sweep takes only the ends, to keep the job short.
+# its sweep takes only the ends, to keep the job short. A third does the same in the check mode, where a chunk loses
+# its pages once its task lets it go, so a pointer that an evacuation or an escape missed faults (on Linux, where CI
+# runs this target).
 vm-gc-stress: dist/agentica$(EXE)
 	$(MAKE) build/vm/gcstress/agentica$(EXE) vm-test GC_STRESS=1 SANITIZE=0
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=all \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
+ifeq ($(shell uname -s),Linux)
+	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=check \
+	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
+endif
 
 # The same goldens on the GC stress binary with AGENTICA_JIT=always (weekly in sweep.yml).
 vm-gc-stress-jit: dist/agentica$(EXE)

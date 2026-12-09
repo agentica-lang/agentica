@@ -723,7 +723,8 @@ bool agc_launch_env(const char *name, agc_launch_options *options) {
   if (jit && *jit && !options->seen_jit) options->jit = (int)mode;
   agc_young_mode young = AGC_YOUNG_OFF;
   if (!agc_young_setting(getenv("AGENTICA_GC_YOUNG"), &young)) {
-    fprintf(stderr, "%s: AGENTICA_GC_YOUNG needs off or all\n", name);
+    const char *values = agc_young_check_setup() ? "off, all or check" : "off or all";
+    fprintf(stderr, "%s: AGENTICA_GC_YOUNG needs %s\n", name, values);
     return false;
   }
   /* agc_init has read it already and kept the default for a bad value; this says so before anything runs. */
