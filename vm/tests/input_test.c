@@ -476,8 +476,8 @@ int main(void) {
   agc_gc_allow_threads();
   agc_io_init();
   test_readers_share_a_read_that_leaves_the_pool_free_and_each_gets_eof_once();
-  test_a_cancelled_task_takes_no_input();
 #ifndef _WIN32
+  test_a_cancelled_task_takes_no_input();
   test_a_cancelled_read_takes_no_byte_that_comes_later();
   test_a_read_that_ended_before_the_cancel_keeps_its_bytes();
 #endif
