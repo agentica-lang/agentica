@@ -769,6 +769,41 @@ static void trace_alloc(const agc_vm *vm, bool io) {
     AGC_TRACE(tr, AGC_TRACE_GC, "alloc sched=%" PRIu32 ALLOC_FIELDS, vm->index, ALLOC_VALUES(c));
 }
 
+/* The gc_survival trace of the calling thread, when it recorded: the totals of its windows, then the sites that
+   kept the most bytes. A site is an address in the binary; `base` is the address of agc_alloc, so a reader can
+   subtract it and add agc_alloc's address from `nm` to name the caller (benchmarks/gc_survival.py does). */
+#define SURVIVAL_SITES 16
+static void trace_survival(const agc_vm *vm) {
+  const agc_trace *tr = &vm->rt->trace;
+  if (!AGC_TRACE_ON(tr, AGC_TRACE_GC_SURVIVAL)) return;
+  agc_survival_totals t;
+  agc_survival_site top[SURVIVAL_SITES];
+  size_t n = agc_survival_end(&t, top, SURVIVAL_SITES);
+  if (n == SIZE_MAX) return;
+  (void)agc_alloc_count_end();
+  uint64_t permille = t.bytes ? t.kept_bytes * 1000 / t.bytes : 0;
+  AGC_TRACE(tr, AGC_TRACE_GC_SURVIVAL,
+            "survival sched=%" PRIu32 " window=%" PRIu64 " windows=%" PRIu64 " dropped=%" PRIu64 " objects=%" PRIu64
+            " bytes=%" PRIu64
+            " kept_objects=%" PRIu64 " kept_bytes=%" PRIu64 " kept_permille=%" PRIu64 " atomic_bytes=%" PRIu64
+            " atomic_kept_bytes=%" PRIu64 " sample=%" PRIu32 " base=%" PRIxPTR,
+            vm->index, tr->survival_window ? tr->survival_window : (uint64_t)AGC_SURVIVAL_WINDOW, t.windows, t.dropped,
+            t.objects, t.bytes, t.kept_objects, t.kept_bytes, permille, t.atomic_bytes, t.atomic_kept_bytes,
+            tr->survival_sample ? tr->survival_sample : 1, (uintptr_t)agc_alloc);
+  for (size_t k = 0; k < n; k++)
+    AGC_TRACE(tr, AGC_TRACE_GC_SURVIVAL,
+              "survival_site sched=%" PRIu32 " site=%" PRIxPTR " objects=%" PRIu64 " bytes=%" PRIu64
+              " kept_bytes=%" PRIu64,
+              vm->index, top[k].site, top[k].objects, top[k].bytes, top[k].kept_bytes);
+}
+
+static void survival_start(const agc_vm *vm) {
+  const agc_trace *tr = &vm->rt->trace;
+  if (!AGC_TRACE_ON(tr, AGC_TRACE_GC_SURVIVAL)) return;
+  const char *off = agc_survival_start(tr->survival_window, tr->survival_sample, vm->rt->schedulers);
+  if (off) agc_trace_message(tr->fd, "gc_survival is off:", off, strlen(off), false);
+}
+
 static void trace_pauses(const agc_vm *vm) {
   const agc_trace *tr = &vm->rt->trace;
   agc_gc_pauses g;
@@ -794,6 +829,7 @@ static void trace_end(agc_vm *vm) {
     AGC_TRACE(tr, AGC_TRACE_SCHED, "exit task=%" PRIu64 " code=%" PRId64, task, o->exit_code);
   trace_gc(vm, "end");
   trace_alloc(vm, vm->rt->schedulers > 1);
+  trace_survival(vm);
   trace_pauses(vm);
   if (vm->rt->jit && AGC_TRACE_ON(tr, AGC_TRACE_JIT)) agc_jit_report(vm->rt->jit);
   agc_profile_report(vm);
@@ -1118,6 +1154,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   agc_turn_result r = AGC_TURN_DONE;
   bool ran = run_turn(vm, t, &r);
   t->steps += agc_turn_finish(vm);
+  if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */
   if (vm->direct) agc_io_submit_direct(vm);
   return agc_task_end_turn(vm, t, r, ran);
@@ -1317,6 +1354,7 @@ static agc_outcome run_threads(agc_vm *vm) {
 agc_outcome agc_vm_run(agc_vm *vm) {
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_SCHED, "run schedulers=%" PRId64, vm->rt->schedulers);
   trace_gc_start(vm);
+  survival_start(vm);
   if (vm->rt->schedulers > 1) return run_threads(vm);
   if (AGC_CATCH(vm->fail) == 0) {
     agc_profile_start(vm);
