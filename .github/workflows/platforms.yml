@@ -16,6 +16,7 @@ on:
       - 'docs/**'
       - 'site/**'
       - '**/*.md'
+      - '.github/ISSUE_TEMPLATE/**'
       - '.github/workflows/pages.yml'
       - '.github/workflows/site-examples.yml'
   push:
