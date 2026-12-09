@@ -30,7 +30,8 @@
   __attribute__((format(printf, format_index, first_argument)))
 #endif
 
-/* The event categories. The profile counts every step and call, which slows the run, so "all" leaves it out. */
+/* The event categories. The profile counts every step and call, and gc_survival collects the whole heap at the end of
+   each window (vm/gc_survival.c); both slow the run, so "all" leaves them out. */
 enum {
   AGC_TRACE_SCHED = 1u << 0,
   AGC_TRACE_IO = 1u << 1,
@@ -40,18 +41,23 @@ enum {
   AGC_TRACE_GC = 1u << 5,
   AGC_TRACE_PROFILE = 1u << 6,
   AGC_TRACE_JIT = 1u << 7,
+  AGC_TRACE_GC_SURVIVAL = 1u << 8,
   AGC_TRACE_ALL = ((1u << 6) - 1) | AGC_TRACE_JIT
 };
 
 /* `profile_every`: the profile writes folded stacks sampled every that many steps instead of its report
    (AGENTICA_PROFILE_FORMAT=folded), or 0. `profile_stacks`: the most distinct stacks it keeps, or 0 for its own limit
-   (set only by the test switch AGENTICA_VM_TEST_PROFILE_STACKS). */
+   (set only by the test switch AGENTICA_VM_TEST_PROFILE_STACKS). `survival_window`: the window of the gc_survival
+   category in bytes (AGENTICA_GC_SURVIVAL_WINDOW), or 0 for its default; `survival_sample`: it measures one window in
+   that many (AGENTICA_GC_SURVIVAL_SAMPLE), or every window for 0. */
 typedef struct {
   unsigned mask;
   int fd;
   uint64_t start_ns;
   uint64_t profile_every;
   uint32_t profile_stacks;
+  uint64_t survival_window;
+  uint32_t survival_sample;
 } agc_trace;
 
 typedef struct {

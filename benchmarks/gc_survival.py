@@ -1,0 +1,154 @@
+"""The gc_survival trace over the benchmark programs, the front end and an HTTP server (phase F0 of #1695).
+
+Each run has one scheduler and AGENTICA_VM_TRACE=gc_survival: of the objects under 4 KiB that the turns allocate, the
+share still live after each window of about --window bytes is what a per-task nursery would promote. A benchmark is
+compiled first and run from its bytecode, so its row is the program's alone; `self-check` and `self-compile` are the
+front end checking and compiling itself; `http-server` is examples/http_server.agc serving --requests GET requests
+over keep-alive connections from this script. The table is markdown; --sites names the allocation sites that kept
+the most bytes, with addr2line (the local build keeps its symbols).
+"""
+import argparse
+import http.client
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "benchmarks"))
+from run import EXE, FRONT_END, NAMES, PROGRAMS  # noqa: E402
+
+FIELDS = re.compile(r"(\w+)=(\S+)")
+
+
+def records(folder):
+    """The survival lines of every trace file: the totals of each runtime, with the sites after it."""
+    runs = []
+    for path in sorted(folder.iterdir()):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if " survival " in line:
+                runs.append({"fields": dict(FIELDS.findall(line)), "sites": []})
+            elif " survival_site " in line and runs:
+                runs[-1]["sites"].append(dict(FIELDS.findall(line)))
+    return runs
+
+
+def environment(folder, window, sample):
+    return {**os.environ, "AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc_survival",
+            "AGENTICA_VM_TRACE_FILE": str(Path(folder) / "{pid}.trace"), "AGENTICA_GC_SURVIVAL_WINDOW": window,
+            "AGENTICA_GC_SURVIVAL_SAMPLE": str(sample)}
+
+
+def traced(words, window, sample, cwd):
+    with tempfile.TemporaryDirectory(prefix="agc-survival-") as folder:
+        done = subprocess.run([str(EXE), *words], cwd=cwd, env=environment(folder, window, sample),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if done.returncode != 0:
+            sys.exit("%s failed (%d): %s" % (" ".join(words), done.returncode, done.stderr[-2000:]))
+        return records(Path(folder))
+
+
+def served(program, requests, window, sample):
+    """The server's runs after REQUESTS requests, 1000 per keep-alive connection, and a SIGTERM."""
+    with tempfile.TemporaryDirectory(prefix="agc-survival-") as folder:
+        server = subprocess.Popen([str(EXE), "run", "--", str(program), "serve"],
+                                  env=environment(folder, window, sample), stdout=subprocess.PIPE, text=True)
+        try:
+            port = int(server.stdout.readline())
+            for first in range(0, requests, 1000):
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+                for _ in range(first, min(first + 1000, requests)):
+                    connection.request("GET", "/")
+                    answer = connection.getresponse()
+                    if answer.status != 200 or answer.read() != b"hello\n":
+                        sys.exit("http-server: a wrong answer")
+                connection.close()
+            server.send_signal(signal.SIGTERM)
+            server.wait(timeout=60)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+        return records(Path(folder))
+
+
+def total(runs):
+    sums = {key: 0 for key in ("windows", "objects", "bytes", "kept_objects", "kept_bytes", "atomic_bytes")}
+    for run in runs:
+        for key in sums:
+            sums[key] += int(run["fields"][key])
+    return sums
+
+
+def share(part, whole):
+    return "%.1f%%" % (100.0 * part / whole) if whole else "-"
+
+
+def site_names(runs, count):
+    """The callers of agc_alloc that kept the most bytes, summed over RUNS and named with addr2line."""
+    nm = subprocess.run(["nm", str(EXE)], capture_output=True, text=True, check=True).stdout
+    alloc = int(next(line.split()[0] for line in nm.splitlines() if line.endswith(" agc_alloc")), 16)
+    kept = {}
+    for run in runs:
+        base = int(run["fields"]["base"], 16)
+        for site in run["sites"]:
+            address = int(site["site"], 16)
+            key = address - base + alloc - 1 if address else None
+            row = kept.setdefault(key, [0, 0])
+            row[0] += int(site["kept_bytes"])
+            row[1] += int(site["bytes"])
+    top = sorted(kept.items(), key=lambda item: -item[1][0])[:count]
+    addresses = ["%x" % key for key, _ in top if key is not None]
+    named = subprocess.run(["addr2line", "-f", "-s", "-e", str(EXE), *addresses], capture_output=True, text=True,
+                           check=True).stdout.splitlines()
+    names = dict(zip(addresses, ["%s (%s)" % (named[k], named[k + 1]) for k in range(0, len(named), 2)]))
+    return [(names.get("%x" % key, "other sites") if key is not None else "other sites", row) for key, row in top]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--window", default="1M", help="AGENTICA_GC_SURVIVAL_WINDOW (default 1M)")
+    parser.add_argument("--sample", type=int, default=1, help="measure one window in N for the benchmarks")
+    parser.add_argument("--front-sample", type=int, default=16, help="the same for self-check and self-compile")
+    parser.add_argument("--only", nargs="*", help="these benchmarks (default all); self-check, self-compile too")
+    parser.add_argument("--sites", type=int, default=0, help="name the N sites that kept the most bytes")
+    parser.add_argument("--requests", type=int, default=20000, help="the requests of the http-server run")
+    args = parser.parse_args()
+    names = args.only if args.only is not None else [*NAMES, "self-check", "self-compile", "http-server"]
+    print("| program | small bytes | windows | kept bytes | kept objects | atomic of kept |")
+    print("|---|---:|---:|---:|---:|---:|")
+    every = []
+    with tempfile.TemporaryDirectory(prefix="agc-survival-build-") as build:
+        for name in names:
+            if name == "self-check":
+                runs = traced(["--no-cache", "check", str(FRONT_END)], args.window, args.front_sample, ROOT)
+            elif name == "self-compile":
+                out = Path(build) / "front_end.agcb"
+                runs = traced(["--no-cache", "compile", str(FRONT_END), "-o", str(out)], args.window,
+                              args.front_sample, ROOT)
+            elif name == "http-server":
+                program = Path(build) / "http_server.agcb"
+                subprocess.run([str(EXE), "compile", str(ROOT / "examples" / "http_server.agc"), "-o", str(program)],
+                               check=True)
+                runs = served(program, args.requests, args.window, args.sample)
+            else:
+                program = Path(build) / (name + ".agcb")
+                subprocess.run([str(EXE), "compile", str(PROGRAMS / (name + ".agc")), "-o", str(program)], check=True)
+                runs = traced(["run", "--", str(program)], args.window, args.sample, ROOT)
+            every.extend(runs)
+            t = total(runs)
+            atomic = sum(int(run["fields"]["atomic_kept_bytes"]) for run in runs)
+            print("| %s | %d | %d | %s | %s | %s |" % (
+                name, t["bytes"], t["windows"], share(t["kept_bytes"], t["bytes"]),
+                share(t["kept_objects"], t["objects"]), share(atomic, t["kept_bytes"])), flush=True)
+    if args.sites:
+        print("\n| site | kept bytes | small bytes |\n|---|---:|---:|")
+        for name, (kept, small) in site_names(every, args.sites):
+            print("| %s | %d | %d |" % (name, kept, small))
+
+
+if __name__ == "__main__":
+    main()

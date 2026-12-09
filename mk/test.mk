@@ -2,7 +2,7 @@
 # conformance, goldens, fmt-check, check-compiler, benchmarks, jscpd (dup-check) and the Ubuntu test container. The C tests are in mk/vm-test.mk.
 
 .PHONY: test test-slow test-py tests tests-host tests-files tests-docker tests-wine test-cli conformance conformance-report \
-  fmt-check check-compiler goldens bench bench-native vm-latency vm-task-map test-distribution vm-golden-check dup-check dup-baseline \
+  fmt-check check-compiler goldens bench bench-native gc-survival vm-latency vm-task-map test-distribution vm-golden-check dup-check dup-baseline \
   docker-test-image windows-docker-remove-check windows-docker-remove-wine-check test-remove-actions test-jit-off probe
 
 # Tests live in tests/test_<area>.py and run through pytest; unittest.TestCase modules remain supported.
@@ -174,6 +174,10 @@ test-jit-off: $(PRODUCT) $(if $(filter true,$(GITHUB_ACTIONS)),vm-test-binaries)
 # Speed check (docs/vm-benchmarks.md): make bench BENCH_ARGS="--runs 3 --size 2"
 bench: $(PRODUCT)
 	python3 benchmarks/run.py $(BENCH_ARGS)
+
+# The gc_survival trace over the benchmarks, the front end and an HTTP server (#1695 F0): GC_SURVIVAL_ARGS="--sites 10"
+gc-survival: $(PRODUCT)
+	python3 benchmarks/gc_survival.py $(GC_SURVIVAL_ARGS)
 
 # The cost of one native call, module, extern def and compute def (benchmarks/native/run.py): BENCH_ARGS="--runs 9"
 bench-native: $(PRODUCT)

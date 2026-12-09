@@ -396,6 +396,42 @@ def test_the_profile_names_a_byte_builtin_by_its_catalog_name(tmp_path, traced_v
     assert not any(name.endswith(b".bytes") and name != b"String.bytes" for name in names), names
 
 
+KEEP = ('def main() -> Void\n  kept: Map[Int, String] = {}\n  for i in 0...20000\n'
+        '    kept = kept.put(i, "value #{i}")\n  end\n  puts(kept.length)\nend\n')
+DROP = ('def main() -> Void\n  total = 0\n  for i in 0...20000\n    total += "value #{i}".length\n  end\n'
+        "  puts(total)\nend\n")
+SURVIVAL = re.compile(
+    rb"^agc-trace \S+ gc_survival survival sched=0 window=65536 windows=([0-9]+) objects=([0-9]+) bytes=([0-9]+)"
+    rb" kept_objects=([0-9]+) kept_bytes=([0-9]+) kept_permille=([0-9]+) atomic_bytes=[0-9]+ atomic_kept_bytes=[0-9]+"
+    rb" sample=1 base=[0-9a-f]+$")
+
+
+@pytest.mark.parametrize("program, least, most", [(KEEP, 250, 1000), (DROP, 0, 50)], ids=["kept", "dropped"])
+def test_gc_survival_reports_the_share_of_small_objects_live_at_each_window_end(tmp_path, traced_vm, program, least,
+                                                                              most):
+    """A map kept to the end keeps its entries through every window; strings dropped at once leave almost nothing."""
+    vm = traced_vm[0]
+    source = tmp_path / "survival.agc"
+    source.write_text(program)
+    bytecode = compile_fixture(source, tmp_path)
+    path = tmp_path / "survival.trace"
+    plain = run_vm(vm, bytecode, {"AGENTICA_SCHEDULERS": "1"})
+    traced = run_vm(vm, bytecode, {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc_survival",
+                                   "AGENTICA_VM_TRACE_FILE": path, "AGENTICA_GC_SURVIVAL_WINDOW": "64K"})
+    assert traced == plain
+    lines = trace_lines(path)
+    totals = [SURVIVAL.match(line) for line in lines]
+    totals = [match for match in totals if match]
+    assert len(totals) == 1, lines
+    windows, objects, size, kept_objects, kept, permille = (int(group) for group in totals[0].groups())
+    assert windows >= 2 and 0 < kept_objects <= objects and 0 < kept <= size
+    assert least <= permille <= most and permille == kept * 1000 // size
+    sites = [re.match(rb"^agc-trace \S+ gc_survival survival_site sched=0 site=[0-9a-f]+ objects=[0-9]+ bytes=[0-9]+"
+                      rb" kept_bytes=([0-9]+)$", line) for line in lines]
+    kept_by_site = [int(match.group(1)) for match in sites if match]
+    assert 0 < len(kept_by_site) <= 16 and kept_by_site == sorted(kept_by_site, reverse=True)
+
+
 def test_the_profile_counts_each_opcode_the_pairs_and_the_paths_of_builtin_calls(tmp_path, traced_vm):
     vm = traced_vm[0]
     source = tmp_path / "ops.agc"

@@ -412,3 +412,14 @@ stages.
   same on every run and every system. The limits on depth and on kept stacks
   are in `vm/profile.c`. The front end of `agentica FILE.agc` writes no stacks
   once it has handed its program over, so the output is the program's.
+- `gc_survival` is not part of `all` either: it measures what a per-task
+  nursery would promote (phase F0 of #1695, `vm/gc_survival.c`). Each
+  scheduler thread records the objects under 4 KiB that it allocates, and at the
+  first turn end past each window of `AGENTICA_GC_SURVIVAL_WINDOW` bytes (1M by
+  default) it runs a full collection and counts the records that are still
+  live; `AGENTICA_GC_SURVIVAL_SAMPLE=N` measures one window in N and drops the
+  others. At the end each thread prints a `survival` line and the 16 allocation
+  sites that kept the most bytes. Use one scheduler: another thread's
+  collection moves the marks. `make gc-survival` runs it over
+  `benchmarks/programs`, the front end and an HTTP server
+  (`benchmarks/gc_survival.py`).

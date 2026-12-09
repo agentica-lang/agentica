@@ -539,6 +539,27 @@ static uint64_t profile_every(int fd) {
   return (uint64_t)every;
 }
 
+/* The window of the gc_survival trace, AGENTICA_GC_SURVIVAL_WINDOW in bytes with an optional K, M or G, and its
+   sample, AGENTICA_GC_SURVIVAL_SAMPLE: one window in that many is measured. A value that is not understood is said on
+   the trace output and keeps the default. */
+static void survival_settings(agc_trace *trace, int fd) {
+  if (!AGC_TRACE_ON(trace, AGC_TRACE_GC_SURVIVAL)) return;
+  const char *window = getenv("AGENTICA_GC_SURVIVAL_WINDOW");
+  size_t bytes = 0;
+  if (window && *window && agc_gc_heap_parse(window, &bytes) && bytes > 0)
+    trace->survival_window = bytes;
+  else if (window && *window)
+    agc_trace_message(fd, "AGENTICA_GC_SURVIVAL_WINDOW needs a positive size such as 1M, not", window,
+                      strlen(window), true);
+  const char *sample = getenv("AGENTICA_GC_SURVIVAL_SAMPLE");
+  int64_t every = 0;
+  if (sample && *sample && parse_count(sample, &every) && every >= 1 && every <= UINT32_MAX)
+    trace->survival_sample = (uint32_t)every;
+  else if (sample && *sample)
+    agc_trace_message(fd, "AGENTICA_GC_SURVIVAL_SAMPLE needs a count of windows such as 10, not", sample,
+                      strlen(sample), true);
+}
+
 /* The trace file name with every "{pid}" replaced by this process's id: the children of a test run (the front end, the
    runner, each scenario child) share one environment, so a pattern gives each its own file. False when the name does
    not fit in `cap` bytes. */
@@ -581,6 +602,7 @@ void agc_launch_trace(agc_launch *launch) {
     }
   }
   agc_trace_parse(&launch->trace, names, fd);
+  survival_settings(&launch->trace, fd);
   if (!AGC_TRACE_ON(&launch->trace, AGC_TRACE_PROFILE)) return;
   launch->trace.profile_every = profile_every(fd);
   /* Test-only: a small limit of folded stacks, so a test reaches it with a short program. */

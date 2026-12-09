@@ -39,6 +39,11 @@ plain call, and 1000 structs from one module call against 1000 extern calls, in
 ns per call with the loop included; it builds
 `tests/fixtures/native/module_demo.c` with the system compiler.
 
+`make gc-survival` (`benchmarks/gc_survival.py`) runs the `gc_survival` trace
+(`docs/vm/08-loader-and-cli.md`) over these programs, the self-check, the
+self-compile and `examples/http_server.agc`: the share of small objects still
+live at each window end, which a nursery would promote (#1695).
+
 A new program needs `def scale() -> Int` returning 1 (the script rewrites it for
 `--size`), a deterministic checksum line, an entry in `NAMES` of `run.py` and
 its `.expected` (`python3 benchmarks/run.py --update-goldens --only NAME`; `make

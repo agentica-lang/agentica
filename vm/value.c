@@ -71,6 +71,13 @@ typedef struct {
   bool off, seen;
   uint64_t used, found;
 } live_estimate;
+
+/* The objects of agc_gc_kept and the answer for each. */
+typedef struct {
+  void *const *objects;
+  size_t n;
+  uint8_t *kept;
+} kept_query;
 #endif
 
 #ifdef AGC_NO_GC
@@ -81,6 +88,12 @@ const char *__asan_default_options(void) { return "detect_leaks=0:allocator_may_
    vendored one gets the same define from the Makefile. */
 #define GC_THREADS
 #include <gc.h>
+/* GC_is_marked (agc_gc_kept): the vendored libgc has the header beside gc.h, a system one may have it in gc/ only. */
+#if __has_include(<gc_mark.h>)
+#include <gc_mark.h>
+#else
+#include <gc/gc_mark.h>
+#endif
 #ifdef _WIN32
 #include <signal.h>
 #endif
@@ -565,6 +578,32 @@ void agc_gc_collect(void) {
 #endif
 }
 
+#ifndef AGC_NO_GC
+/* GC_is_marked needs the allocation lock. A block that the collection emptied has no base any more. */
+static void *read_marks(void *data) {
+  const kept_query *q = data;
+  for (size_t k = 0; k < q->n; k++) {
+    const void *base = GC_base(q->objects[k]);
+    q->kept[k] = base && GC_is_marked(base);
+  }
+  return NULL;
+}
+#endif
+
+bool agc_gc_kept(void *const *objects, size_t n, uint8_t *kept) {
+#ifdef AGC_NO_GC
+  (void)objects;
+  (void)n;
+  (void)kept;
+  return false;
+#else
+  GC_gcollect();
+  kept_query q = {objects, n, kept};
+  (void)GC_call_with_alloc_lock(read_marks, &q);
+  return true;
+#endif
+}
+
 void agc_free(void *object) {
 #ifdef AGC_NO_GC
   if (!on_limit) free(object);
@@ -737,7 +776,29 @@ static void stress(void) {
 static void stress(void) {}
 #endif
 
-static __attribute__((noinline, cold)) void count_alloc(size_t size, bool atomic) {
+static inline void *scanned_block(size_t size) {
+#ifdef AGC_NO_GC
+  void *p = own(size ? size : 1);
+#else
+  void *p = GC_MALLOC(size ? size : 1);
+#endif
+  if (!p) agc_out_of_memory();
+  return p;
+}
+
+static inline void *atomic_block(size_t size) {
+#ifdef AGC_NO_GC
+  void *p = own(size ? size : 1);
+#else
+  void *p = GC_MALLOC_ATOMIC(size ? size : 1);
+#endif
+  if (!p) agc_out_of_memory();
+  return p;
+}
+
+/* The allocation of a thread that counts (the gc and gc_survival traces), out of line so that the plain path of
+   agc_alloc stays as it was. */
+static __attribute__((noinline, cold)) void *counted_alloc(size_t size, bool atomic, const void *site) {
   if (atomic) {
     counts.atomic_objects++;
     counts.atomic_bytes += size;
@@ -749,6 +810,9 @@ static __attribute__((noinline, cold)) void count_alloc(size_t size, bool atomic
     counts.large_objects++;
     counts.large_bytes += size;
   }
+  void *p = atomic ? atomic_block(size) : scanned_block(size);
+  agc_survival_note(p, size, atomic, site);
+  return p;
 }
 
 void agc_alloc_count_start(void) {
@@ -763,26 +827,14 @@ agc_alloc_counts agc_alloc_count_end(void) {
 
 void *agc_alloc(size_t size) {
   stress();
-  if (__builtin_expect(counting, 0)) count_alloc(size, false);
-#ifdef AGC_NO_GC
-  void *p = own(size ? size : 1);
-#else
-  void *p = GC_MALLOC(size ? size : 1);
-#endif
-  if (!p) agc_out_of_memory();
-  return p;
+  if (__builtin_expect(counting, 0)) return counted_alloc(size, false, __builtin_return_address(0));
+  return scanned_block(size);
 }
 
 void *agc_alloc_atomic(size_t size) {
   stress();
-  if (__builtin_expect(counting, 0)) count_alloc(size, true);
-#ifdef AGC_NO_GC
-  void *p = own(size ? size : 1);
-#else
-  void *p = GC_MALLOC_ATOMIC(size ? size : 1);
-#endif
-  if (!p) agc_out_of_memory();
-  return p;
+  if (__builtin_expect(counting, 0)) return counted_alloc(size, true, __builtin_return_address(0));
+  return atomic_block(size);
 }
 
 size_t agc_size_add(size_t a, size_t b) {

@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `AGENTICA_VM_TRACE=gc_survival` reports how many small objects are still live at the end of each window of allocation, the share a young-generation collector would promote; `make gc-survival` runs it over the benchmarks (#1695).
+
 ### Fixed
 
 - A read whose task is cancelled no longer loses a line: `TCP` reads give back a line that arrived as the cancel landed, and `Process.read_line`, `read_bytes` and `channel_read_line` no longer take the output that comes after the cancel (#2170).
