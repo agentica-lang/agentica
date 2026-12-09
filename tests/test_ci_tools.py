@@ -1,7 +1,9 @@
 """tools/ci_systems.py, tools/probe.py and tools/ci_changes.py: the systems that platforms.yml and probe.yml pick, the
 values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml."""
+import ast
 import importlib.util
 import json
+import re
 import subprocess
 
 import pytest
@@ -148,15 +150,94 @@ def test_the_front_end_std_modules_and_any_other_file_take_the_full_path(tree, c
 def test_the_c_trace_and_cchecker_outputs_and_a_run_of_everything(capsys):
     def picked(files):
         out = changes.classify(files)
-        return [key for key in ("c", "trace", "cchecker") if out[key]]
+        return [key for key in ("c", "trace", "cchecker", "shared") if out[key]]
 
-    assert picked(["vm/trace.c"]) == ["c", "trace", "cchecker"]
-    assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c"]
+    assert picked(["vm/trace.c"]) == ["c", "trace", "cchecker", "shared"]
+    assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c", "shared"]
+    assert picked(["tests/fixtures/vm/hello.agc", "tests/fixtures/vm/hello.expected"]) == ["shared"]
+    assert picked(["tests/test_vm_channel.py"]) == ["shared"]
+    assert picked(["tests/vm_os_support.py"]) == ["shared"]
+    assert picked(["tests/fixtures/frontend/catalog/x", "tests/test_spec_type_at.py"]) == ["shared"]
+    assert picked(["tests/fixtures/cli/forms.json", "tests/test_spec_checker.py", "tests/test_frontend_lexer.py",
+                   "tests/test_cli_forms.py", "tests/fixtures/frontend/frozen/a.json", "tests/std/x_test.agc",
+                   "tests/bdd/specs/a.feature", "compiler/lexer/lexer.agc", "stdlib/port.agc"]) == []
     assert picked(["cchecker-baseline.json"]) == ["cchecker"]
     assert picked(["compiler/app/cli.agc", "examples/ffi/main.agc"]) == []
     changes.main(["ci_changes.py", "--all"])
-    assert capsys.readouterr().out.splitlines() == ["c=true", "trace=true", "cchecker=true", "platforms=true",
+    assert capsys.readouterr().out.splitlines() == ["c=true", "trace=true", "cchecker=true", "shared=true",
+                                                    "platforms=true",
                                                     "std_only=false", "std_tests=", "std_fixtures="]
+
+
+TESTS_IMPORT = re.compile(r"^[ \t]*(?:from tests((?:\.\w+)*) import (\([^)]*\)|[^\n]*)|import tests((?:\.\w+)+))", re.M)
+# What only the front-end, CLI, std and BDD tests read: a path in a string, or a folder of FIXTURES.
+EXCLUDED_READ = re.compile(r"fixtures/frontend/(?!catalog)|fixtures/cli\b|tests/std\b|tests/bdd\b"
+                           r"|FIXTURES\s*/\s*[\"'](cli\b|frontend(?!/catalog))")
+
+
+def without_docstrings(text):
+    """The source of a module with no comments and no docstrings, so that a path in a sentence is not a read."""
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body:
+            if isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
+                body[0].value = ast.Constant(value="")
+    return ast.unparse(tree)
+
+
+def imported_tests_files(text):
+    """The tests/ files that `from tests.a.b import c`, `from tests import (a, b)` and `import tests.a.b` name."""
+    found = []
+    for dotted, names, plain in TESTS_IMPORT.findall(text):
+        base = (dotted or plain).replace(".", "/").strip("/")
+        listed = [] if plain else [n.split(" as ")[0].strip() for n in re.sub(r"#[^\n]*|[()]", "", names).split(",")]
+        for name in [""] + listed:
+            path = "/".join(part for part in ("tests", base, name) if part)
+            found += [f"{path}.py", f"{path}/__init__.py"]
+    return [path for path in found if (ROOT / path).is_file()]
+
+
+def test_no_module_that_make_test_shared_runs_or_helper_it_imports_is_excluded_from_the_shared_output():
+    listed = re.search(r"^VM_PY_TESTS = (.*)$", (ROOT / "mk" / "vm-test.mk").read_text(encoding="utf-8"), re.M).group(1)
+    todo = [word for word in listed.split() if word.startswith("tests/")] + ["tests/conftest.py"]
+    todo += [f"tests/{path.name}" for path in (ROOT / "tests").glob("test_vm_diff_*.py")]
+    assert len(todo) > 20
+    seen, reads = set(), []
+    while todo:
+        module = todo.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        text = (ROOT / module).read_text(encoding="utf-8")
+        todo += imported_tests_files(text)
+        code = re.sub(r"[\"']\s*/\s*[\"']", "/", without_docstrings(text))
+        reads += [f"{module}: {found.group(0)}" for found in EXCLUDED_READ.finditer(code)]
+    assert "tests/vm_os_support.py" in seen and "tests/test_spec_type_at.py" in seen
+    assert [path for path in sorted(seen) if changes.SHARED_EXCLUDED.match(path)] == []
+    assert reads == []
+
+
+def test_imported_tests_files_follow_dotted_and_parenthesised_imports():
+    assert imported_tests_files("from tests import (agentica_test,\n    vm_os_support as vos)\nimport tests.span_support\n"
+                                "from tests.agentica_test import run\n") == [
+        "tests/agentica_test.py", "tests/vm_os_support.py", "tests/span_support.py", "tests/agentica_test.py"]
+
+
+SLOW_EVIDENCE = re.compile(r"@slow|agentica_slow|mark\.slow|@given|\bSLOW\b")
+
+
+def test_no_test_module_outside_the_slow_tier_pattern_has_a_slow_case():
+    pattern = re.search(r"^SLOW_MODULE_PATTERN = (.*)$", (ROOT / "mk" / "test.mk").read_text(encoding="utf-8"), re.M)
+    selected = re.compile(pattern.group(1))
+    modules = {path: path.read_text(encoding="utf-8") for path in sorted((ROOT / "tests").glob("*.py"))}
+    helpers = [path.stem for path, text in modules.items()
+               if not path.name.startswith("test_") and path.stem not in ("agentica_test", "conftest")
+               and SLOW_EVIDENCE.search(text)]
+    for path, text in modules.items():
+        if path.name.startswith("test_") and not selected.search(text):
+            assert not SLOW_EVIDENCE.search(text), path.name
+            assert not [h for h in helpers if re.search(rf"\b{h}\b", text)], path.name
 
 
 def test_the_std_modules_that_the_front_end_imports_are_not_portable():

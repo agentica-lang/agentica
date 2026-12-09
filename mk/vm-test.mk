@@ -1,7 +1,7 @@
 # The C tests and the checks of the VM: vm-test, TSan, GC stress, sanitizers, fuzz, multicore, the vendored-library
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
-.PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native test-multicore test-multicore-modules vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
+.PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
   vm-diff-build vm-diff-test sweep-full sweep-jit vm-sanitize-replay test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
@@ -66,6 +66,13 @@ test-multicore: dist/agentica$(EXE)
 
 test-multicore-modules: dist/agentica$(EXE)
 	@AGENTICA_VM_TEST_MODULE_SCHEDULERS=4 $(MAKE) --no-print-directory test-py TESTS="$(VM_MULTICORE_MODULES)"
+
+# On a machine whose default is four schedulers, the conformance areas already ran these modules at four (each is in an
+# area of tools/conformance.py), so platforms.yml calls this target: it reruns them only where the core count differs.
+test-multicore-modules-if-needed: dist/agentica$(EXE)
+	@if $(PYTHON) -c 'import os, sys; sys.exit(0 if (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()) == 4 else 1)'; then \
+	  echo "four cores: the default is four schedulers, the conformance areas ran these modules at four"; \
+	  else $(MAKE) --no-print-directory test-multicore-modules; fi
 
 # The native and FFI modules on the TSan binary, on two and then four schedulers (#1169). tests/test_vm_native.py
 # builds its peers (tests/fixtures/native/*.c, the module demo, examples/ffi/demo.c) with -fsanitize=thread when the VM

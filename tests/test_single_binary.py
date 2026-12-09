@@ -648,7 +648,10 @@ def test_the_scheduler_count_is_checked_before_the_program_runs_and_the_flag_win
         ran[words + tuple(env.values())] = (got.code, got.stdout, scheduler_counts(got))
     assert ran == {("--schedulers", "1"): (0, "hello\n", [1]), ("--schedulers", "2"): (0, "hello\n", [2]),
                    ("3",): (0, "hello\n", [3]), ("--schedulers", "1", "3"): (0, "hello\n", [1])}
-    # The front end compiles on one scheduler whatever the count, so its output stays the same; the program gets N.
+    # The front end compiles on one scheduler whatever the count, so its output stays the same; the program gets N. The
+    # cache entry of this binary makes the launcher hand off (one start, then the program); an entry made by another
+    # binary (AGENTICA_COMPILE_BINARY) would not be one, so this binary makes it first.
+    assert agentica(HELLO, timeout=scaled(10)).stdout == "hello\n"
     got = agentica("--schedulers", "2", HELLO, env=vm_environment(sched_trace), timeout=scaled(10))
     assert (got.code, got.stdout, scheduler_counts(got)) == (0, "hello\n", [1, 2])
 

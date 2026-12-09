@@ -476,9 +476,21 @@ def _kill_and_collect(process):
     return process.communicate()
 
 
+def compile_command():
+    """The command that compiles: `cli()`, or the binary of AGENTICA_COMPILE_BINARY (a release build, so that a run on
+    a sanitizer or GC stress binary compiles its programs at release speed; the bytecode is the same)."""
+    override = os.environ.get("AGENTICA_COMPILE_BINARY")
+    if not override:
+        return cli()
+    path = ROOT / override
+    if not path.is_file():
+        _missing("the compile binary is not built (%s)" % path)
+    return [str(path)]
+
+
 def compile_agc(source, output):
     """Compile a .agc file to bytecode with the CLI; raises AssertionError if that fails."""
-    result = run(cli() + ["compile", source, "-o", output])
+    result = run(compile_command() + ["compile", source, "-o", output])
     if result.code != 0:
         raise AssertionError("compile failed for %s:\n%s" % (source, result.stderr))
     return Path(output)

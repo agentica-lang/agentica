@@ -9,6 +9,7 @@ It prints the lines a step appends to $GITHUB_OUTPUT:
     c             the C half (sanitizers, TSan, lint, layers, JIT on arm64)
     trace         make vm-trace-off
     cchecker      the cchecker job
+    shared        the shared-state locks job (make test-shared): C, or a test file that is not only for the front end, CLI, std or BDD
     platforms     platforms.yml: all five systems
     std_only      the light path: only portable std/ modules, their tests and docs changed
     std_tests     on the light path, the test modules of the changed std modules
@@ -40,6 +41,20 @@ C_PATHS = re.compile(
     r"vm/|tests/fixtures/native/|examples/ffi/[^/]*\.c$|Makefile$|mk/|\.gitmodules$|\.clang-tidy$"
     r"|\.github/workflows/ci\.yml$|\.github/actions/"
 )
+# `make test-shared` runs VM_PY_TESTS of mk/vm-test.mk: C and any change under tests/ run it, except the paths that only the
+# front-end, CLI, std and BDD tests use (a new helper or fixture runs it by default). test_std_analysis imports
+# test_spec_type_at and test_spec_partial and reads fixtures/frontend/catalog/, so those stay in; tests/test_ci_tools.py
+# checks that no module of VM_PY_TESTS or helper it imports is excluded. Not stdlib/ or compiler/: only C breaks a lock.
+SHARED_EXCLUDED = re.compile(
+    r"tests/(test_spec_(?!type_at\.py$|partial\.py$)[^/]*\.py$|test_frontend_[^/]*\.py$|test_cli_[^/]*\.py$"
+    r"|fixtures/frontend/(?!catalog/)|fixtures/cli/|std/|bdd/)"
+)
+
+
+def shared_changed(files):
+    return any(C_PATHS.match(f) or f.startswith("tests/") and not SHARED_EXCLUDED.match(f) for f in files)
+
+
 CCHECKER_PATHS = re.compile(
     r"vm/|Makefile$|mk/|\.gitmodules$|\.clang-tidy$|cchecker\.toml$|cchecker-baseline\.json$"
     r"|\.github/workflows/ci\.yml$|\.github/actions/"
@@ -215,6 +230,7 @@ def classify(files, root=ROOT):
         "c": any(C_PATHS.match(f) for f in files),
         "trace": any(TRACE_PATHS.match(f) for f in files),
         "cchecker": any(CCHECKER_PATHS.match(f) for f in files),
+        "shared": shared_changed(files),
         "platforms": platform is not None,
         "std_only": light is not None,
         "std_tests": " ".join(light[0]) if light else "",
@@ -223,7 +239,7 @@ def classify(files, root=ROOT):
 
 
 def everything():
-    return {"c": True, "trace": True, "cchecker": True, "platforms": True, "std_only": False, "std_tests": "",
+    return {"c": True, "trace": True, "cchecker": True, "shared": True, "platforms": True, "std_only": False, "std_tests": "",
             "std_fixtures": ""}
 
 
