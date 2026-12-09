@@ -78,12 +78,11 @@ typedef struct {
 
 typedef struct agc_list agc_list;
 
-/* `own` is the first leaf that the builder writes: those before it are shared with the list it started from.
-   `evacuated` counts the items an evacuation has already seen (agc_list_builder_evac). */
+/* `evacuated` counts the items an evacuation has already seen (agc_list_builder_evac). */
 typedef struct {
   agc_list *out;
   char *next, *stop, *after;
-  size_t n, leaf, own, evacuated;
+  size_t n, leaf, evacuated;
   uint32_t kind;
 } agc_list_builder;
 

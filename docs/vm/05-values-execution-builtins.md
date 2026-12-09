@@ -169,10 +169,12 @@ does not make obvious:
   chunks its dead values point to, and so on back. A `gc` trace line
   `evacuate task= copied=` reports each one. The GC stress build evacuates
   at the start of every turn after one that bumped.
-- What stays where it is: steppers, the trap wrap, collector objects (a
-  `Ref`, a channel buffer) and values from another task (a
-  channel message, a `Task.await` result) keep the young values they hold,
-  and so keep their chunks; values are immutable, so either copy serves.
+- What stays where it is: steppers, the trap wrap, the frames of a nested
+  turn of a callback from native code (`agc_task_run_nested`, which never
+  evacuates), collector objects (a `Ref`, a channel buffer) and values from
+  another task (a channel message, a `Task.await` result) keep the young
+  values they hold, and so keep their chunks; values are immutable, so
+  either copy serves.
   After F2a, a task that carries a small state in its own locals or through
   `List.map`, parked or not, keeps a flat heap; values that go from one task
   to another still keep the sender's chunks, so a loop that passes its state

@@ -1183,7 +1183,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   agc_turn_result r = AGC_TURN_DONE;
   /* gc_survival measures what the collector is given object by object, so it runs without young chunks. */
   bool young = !AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL);
-  if (young) evacuate(vm, t);
+  if (young && agc_young_on) evacuate(vm, t);
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
   if (young) agc_young_leave(outer);

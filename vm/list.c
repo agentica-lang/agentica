@@ -199,7 +199,7 @@ static void builder_begin(agc_list_builder *b, size_t n, uint32_t kind, const ag
   size_t items = trie_items(n);
   agc_list *l = list_alloc(n, n - items, kind);
   if (items) trie_make(l, items, kind, src, first, shared);
-  *b = (agc_list_builder){.out = l, .after = (char *)l->tail, .n = n, .kind = kind, .leaf = shared, .own = shared};
+  *b = (agc_list_builder){.out = l, .after = (char *)l->tail, .n = n, .kind = kind, .leaf = shared};
   builder_advance(b);
 }
 
@@ -613,19 +613,19 @@ void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
   c->chunk = NULL;
 }
 
-/* The items the builder has written since the last evacuation: the earlier ones point at copies already. Slabs of
-   slab_leaves(kind) leaves start at `own` (builder_advance), so the slab of the last leaf taken holds `next`. */
+/* The items the builder has written since the last evacuation: the earlier ones point at copies already. Only the
+   builders of native frames get here, which share no leaves (agc_list_builder_sized), so their slabs of
+   slab_leaves(kind) leaves start at leaf 0 (builder_advance) and the slab of the last leaf taken holds `next`. */
 void agc_list_builder_evac(agc_evac *e, agc_list_builder *b) {
   if (!b->out || b->kind) return;
   size_t items = trie_items(b->n);
   size_t done = items + (size_t)(b->next - (char *)b->out->tail) / sizeof(agc_value);
   if (b->after) {
     size_t per = slab_leaves(0);
-    size_t slab = b->own + (b->leaf - 1 - b->own) / per * per;
+    size_t slab = (b->leaf - 1) / per * per;
     done = slab * LIST_WIDTH + (size_t)(b->next - leaf_of(b->out, slab)) / sizeof(agc_value);
   }
-  size_t from = b->evacuated > b->own * LIST_WIDTH ? b->evacuated : b->own * LIST_WIDTH;
-  for (size_t k = from; k < done; k++) {
+  for (size_t k = b->evacuated; k < done; k++) {
     agc_value *slot = k < items ? (agc_value *)(void *)leaf_of(b->out, k >> LIST_BITS) + (k & LIST_MASK)
                                 : &b->out->tail[k - items];
     agc_evac_value(e, slot);

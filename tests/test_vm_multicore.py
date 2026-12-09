@@ -430,14 +430,15 @@ end
 
 def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
     bytecode = program(tmp_path, "every", EVERY_LAYOUT)
-    for mode in ("off", "all"):
+    # An ASan build has no chunks, so `all` would run `off` again.
+    for mode in ("off",) if asan_build() else ("off", "all"):
         path = tmp_path / ("every-%s.trace" % mode)
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
         assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
         trace = path.read_text(encoding="utf-8") if path.exists() else ""
         evacuations = len(re.findall(r" gc evacuate task=", trace))
-        # ASan has no chunks; a build without the trace (TRACE=0) writes no lines at all.
-        if mode == "all" and not asan_build() and trace:
+        # A build without the trace (TRACE=0) writes no lines at all.
+        if mode == "all" and trace:
             assert evacuations > 0
         else:
             assert evacuations == 0, mode
@@ -476,7 +477,7 @@ end
 
 def test_select_sort_by_and_reduce_give_the_same_values_across_evacuations(tmp_path):
     bytecode = program(tmp_path, "natives", NATIVE_FRAMES)
-    for mode in ("off", "all"):
+    for mode in ("off",) if asan_build() else ("off", "all"):
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
         assert (result.code, result.stdout, result.stderr) == (0, "150330 rec-0 rec-99994 569670\n", ""), mode
 
