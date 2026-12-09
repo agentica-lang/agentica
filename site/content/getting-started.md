@@ -39,24 +39,24 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
     let
       releases = {
         x86_64-linux = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "linux-x86_64";
-          hash = "sha256-psAVuwBOuuwSBQLhTwVcU6bP0TZHpzlElvPtvjvZMsQ=";
+          hash = "sha256-gXGF9WFw7viqPvalGHrq2Dm0CGfUwdWCY2iRAJHrpU8=";
         };
         aarch64-linux = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "linux-arm64";
-          hash = "sha256-ivypyzILk0zkT3t0ccvyX7uUsxfRQJzBuxefEzavdcc=";
+          hash = "sha256-ceLFNYB1KpNpQ14OihuyFgYwUVfYbaR1+5CWDlXCQpI=";
         };
         aarch64-darwin = {
-          version = "0.41.0";
+          version = "0.42.1";
           platform = "macos-arm64";
-          hash = "sha256-GH0imRDKkcBfUYgb407yXeFZ9+6OslGKMqVF3vvEIpM=";
+          hash = "sha256-4yhYzadm8l+kIljUhqZ8lGU3G4pN0vJCMuiXsxtNfMo=";
         };
         x86_64-darwin = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "macos-x86_64";
-          hash = "sha256-wii6f7vH5sSwVAZ7rfQAnjIfuBX2nX3lMsW2iS+39Q0=";
+          hash = "sha256-EqCSo37LiCNd3C7gyaTV3IncyiIL+JHHe9joAsxykUI=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
@@ -105,7 +105,7 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
 
 `nix develop` opens a shell with `agentica` on the `PATH`, and `nix build` writes `./result/bin/agentica`. The flake covers Linux x86-64 and ARM64, and macOS Intel and Apple silicon; Windows is not covered.
 
-To move to a newer release, change each `version` and `hash`. macOS on Apple silicon stays on 0.41.0: the 0.42.0 release has no archive for it. `nix store prefetch-file --json <archive URL>` prints the `hash` in the form the flake needs (`nix-prefetch-url` prints a base32 hash instead).
+To move to a newer release, change each `version` and `hash`. `nix store prefetch-file --json <archive URL>` prints the `hash` in the form the flake needs (`nix-prefetch-url` prints a base32 hash instead).
 
 ### Install it with your coding agent
 

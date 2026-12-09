@@ -2,7 +2,7 @@
 title: Primeros pasos
 weight: 1
 description: Instala Agentica, ejecuta tu primer programa y compruébalo.
-source_hash: "b6a42dd7a46f"
+source_hash: "122c941bb447"
 ---
 
 ## Instalar {#install}
@@ -40,24 +40,24 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
     let
       releases = {
         x86_64-linux = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "linux-x86_64";
-          hash = "sha256-psAVuwBOuuwSBQLhTwVcU6bP0TZHpzlElvPtvjvZMsQ=";
+          hash = "sha256-gXGF9WFw7viqPvalGHrq2Dm0CGfUwdWCY2iRAJHrpU8=";
         };
         aarch64-linux = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "linux-arm64";
-          hash = "sha256-ivypyzILk0zkT3t0ccvyX7uUsxfRQJzBuxefEzavdcc=";
+          hash = "sha256-ceLFNYB1KpNpQ14OihuyFgYwUVfYbaR1+5CWDlXCQpI=";
         };
         aarch64-darwin = {
-          version = "0.41.0";
+          version = "0.42.1";
           platform = "macos-arm64";
-          hash = "sha256-GH0imRDKkcBfUYgb407yXeFZ9+6OslGKMqVF3vvEIpM=";
+          hash = "sha256-4yhYzadm8l+kIljUhqZ8lGU3G4pN0vJCMuiXsxtNfMo=";
         };
         x86_64-darwin = {
-          version = "0.42.0";
+          version = "0.42.1";
           platform = "macos-x86_64";
-          hash = "sha256-wii6f7vH5sSwVAZ7rfQAnjIfuBX2nX3lMsW2iS+39Q0=";
+          hash = "sha256-EqCSo37LiCNd3C7gyaTV3IncyiIL+JHHe9joAsxykUI=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
@@ -106,7 +106,7 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
 
 `nix develop` abre un shell con `agentica` en el `PATH`, y `nix build` escribe `./result/bin/agentica`. El flake cubre Linux x86-64 y ARM64, y macOS Intel y Apple silicon; Windows no está incluido.
 
-Para pasar a una release más nueva, cambia cada `version` y `hash`. macOS en Apple silicon se queda en 0.41.0: la release 0.42.0 no tiene archivo para él. `nix store prefetch-file --json <archive URL>` imprime el `hash` en la forma que necesita el flake (`nix-prefetch-url` imprime un hash en base32).
+Para pasar a una release más nueva, cambia cada `version` y `hash`. `nix store prefetch-file --json <archive URL>` imprime el `hash` en la forma que necesita el flake (`nix-prefetch-url` imprime un hash en base32).
 
 ### Instálalo con tu agente de programación {#install-it-with-your-coding-agent}
 
