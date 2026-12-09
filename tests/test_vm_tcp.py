@@ -1086,8 +1086,7 @@ def shared_readers(test):
 def test_tasks_sharing_a_socket_read_every_line_once_through_a_cancelled_read(tmp_path_factory, lines, final_newline,
                                                                               readers, cancel_ms, schedulers, chunk):
     """A Task.map item cancelled in its TCP.read_line, then several tasks reading lines of one socket: every line the
-    peer sent reaches exactly one reader, whole (#2170). A line used to go to the cancelled read, or to a reader whose
-    task was cancelled during its turn."""
+    peer sent reaches exactly one reader, whole (#2170). A line used to go to the cancelled read."""
     data = [b"%d:" % k + b"x" * size + (b"\r\n" if crlf else b"\n") for k, (size, crlf) in enumerate(lines)]
     if not final_newline:
         data[-1] = data[-1].rstrip(b"\r\n")
@@ -1101,7 +1100,12 @@ def test_tasks_sharing_a_socket_read_every_line_once_through_a_cancelled_read(tm
 
         def peer():
             with socket.create_connection(("127.0.0.1", port)) as s:
-                assert s.recv(3) == b"go\n"
+                go = b""
+                while len(go) < 3:
+                    piece = s.recv(3 - len(go))
+                    assert piece, go
+                    go += piece
+                assert go == b"go\n"
                 for at in range(0, len(payload), chunk):
                     s.sendall(payload[at:at + chunk])
                 s.shutdown(socket.SHUT_WR)

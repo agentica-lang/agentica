@@ -353,6 +353,10 @@ static void test_a_cancelled_task_takes_no_output(void) {
     calling refused = call(one, reads[k], 2, child, agc_int(5000), agc_void(), agc_void());
     assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
   }
+  calling refused = call(one, "Process.read_bytes.bytes", 3, child, agc_int(3), agc_int(5000), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
+  refused = call(one, "Process.read_available", 2, child, agc_int(5000), agc_void(), agc_void());
+  assert(!start(&refused) && error_is(refused.result, "task: cancelled"));
   atomic_store(&one->cancelled, false);
   assert(is_text(ok_of(read_line(one, 5000)), "out"));
   assert(is_text(ok_of(channel_line()), "chan"));

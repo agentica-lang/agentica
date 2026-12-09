@@ -147,11 +147,20 @@ static void wait_eof(int fd) {
 }
 
 /* A VM listener and one accepted socket (socket_v) whose peer is the returned descriptor. */
-static int open_pair(void) {
+/* A listener and a raw client of it, not accepted yet; the client's descriptor. */
+static int listen_and_connect(void) {
   assert(agc_io_share(&vm, false));
   listener = ok_of(step(call("TCP.listen", 2, agc_test_str("127.0.0.1"), agc_int(0), agc_void(), agc_void())));
-  int fd = raw_connect(agc_as_listener(&vm, listener)->port);
-  socket_v = ok_of(step(call("TCP.accept", 2, listener, agc_int(5000), agc_void(), agc_void())));
+  return raw_connect(agc_as_listener(&vm, listener)->port);
+}
+
+static agc_value accept_call(void) {
+  return step(call("TCP.accept", 2, listener, agc_int(5000), agc_void(), agc_void()));
+}
+
+static int open_pair(void) {
+  int fd = listen_and_connect();
+  socket_v = ok_of(accept_call());
   return fd;
 }
 
@@ -161,6 +170,18 @@ static void close_pair(int fd) {
   close(fd);
   agc_test_pump_until_idle(&vm);
   agc_test_settle_loop(&vm);
+}
+
+/* A task cancelled while it runs accepts no connection in that last turn (#2170): the accept gives
+   error("task: cancelled") without a request, so no served accept closes the connection, which waits in the backlog
+   for the next accept. */
+static void test_a_cancelled_task_accepts_no_connection(void) {
+  int fd = listen_and_connect();
+  atomic_store(&vm.task->cancelled, true);
+  assert(error_is(accept_call(), "task: cancelled"));
+  atomic_store(&vm.task->cancelled, false);
+  socket_v = ok_of(accept_call());
+  close_pair(fd);
 }
 
 /* A read's START waits in the inbox when a second scheduler closes the socket, so the RELEASE is queued behind it.
@@ -1544,6 +1565,7 @@ int main(void) {
   AGC_TEST_RUN(test_cancelled_read_leaves_the_reader_slot());
   AGC_TEST_RUN(test_a_served_read_of_a_cancelled_task_gives_its_line_back());
   AGC_TEST_RUN(test_a_cancelled_task_takes_no_line());
+  AGC_TEST_RUN(test_a_cancelled_task_accepts_no_connection());
   AGC_TEST_RUN(test_a_read_takes_buffered_input_on_the_scheduler());
   AGC_TEST_RUN(test_a_pipelined_head_is_taken_on_the_scheduler());
   AGC_TEST_RUN(test_cancelled_tls_connect_past_its_deadline(false));

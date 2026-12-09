@@ -1828,6 +1828,9 @@ static agc_value builtin_accept(agc_vm *vm, agc_value *args, uint32_t span) {
   int64_t timeout = agc_as_int(vm, args[1]);
   if (!n || n->closed) return agc_error(vm, AGC_KIND_NET_CLOSED, listener_closed);
   if (timeout <= 0) return agc_stream_bad_timeout(vm, AGC_STREAM_NETWORK);
+  /* An accept served before the detach would close its connection (request_cancel keeps a served accept's result). */
+  agc_value cancelled;
+  if (agc_read_cancelled(vm, &cancelled)) return cancelled;
   park(vm, new_request(vm, n, REQ_ACCEPT), args[0], timeout, begin_accept);
   return agc_void();
 }
