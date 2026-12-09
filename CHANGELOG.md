@@ -12,6 +12,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `AGENTICA_VM_TRACE=gc_survival` reports how many small objects are still live at the end of each window of allocation, the share a young-generation collector would promote; `make gc-survival` runs it over the benchmarks (#1695).
 
+## [0.42.2] - 2026-12-09
+
 ### Fixed
 
 - A read whose task is cancelled no longer loses a line: `TCP` reads give back a line that arrived as the cancel landed, and `Process.read_line`, `read_bytes` and `channel_read_line` no longer take the output that comes after the cancel (#2170).
@@ -1995,7 +1997,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.2...HEAD
+[0.42.2]: https://github.com/agentica-lang/agentica/compare/0.42.1...0.42.2
 [0.42.1]: https://github.com/agentica-lang/agentica/compare/0.42.0...0.42.1
 [0.42.0]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...0.42.0
 [0.42.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.1...0.42.0-beta.2
