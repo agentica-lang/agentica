@@ -156,19 +156,20 @@ socket, of a child's output or of a child channel leaves the reader slot
 server's waiter does (`waiter_cancel`). The next connection then goes to a live
 accept, and the bytes stay in the input for the next read. A read that the I/O
 thread served before the cancel reached it gives its line (with its ending) or
-its bytes back to the front of the input, since its task never took them; its
-job still holds the reader lock, so no other read came in between. Any other
-wait that has taken something keeps its result: its `done` half runs and the
-result is dropped, so a served accept's socket is closed. A pool job runs to its
-end, which §14.1 keeps bounded except for its explicit stdin exceptions. A
-compute call that has started runs to its end too, without bound, and its result
-is dropped; one still queued is skipped. A pool job that goes on to wait on the
-loop (`agc_io_start_then`, a whole-file call on a FIFO) is cancelled only in
-that loop phase (`cancellable` in `vm/loop.c`). A pool kind with a `cancel` half
-that starts with no `more` step is `RUNTIME-INTERNAL` when it starts
-(`start_job`), never later in a cancel. A task parked in the FIFO of stdout or
-stderr leaves it (`agc_output_leave`, called from `unlink_task`), and the next
-writer is woken if its text now fits.
+its bytes back to the front of the input, since its task never took them; every
+locked read's job still holds the reader lock then, so no other read came in
+between (a retry read of the parent channel takes no lock and keeps its line for
+the retried call). Any other wait that has taken something keeps its result: its
+`done` half runs and the result is dropped, so a served accept's socket is
+closed. A pool job runs to its end, which §14.1 keeps bounded except for its
+explicit stdin exceptions. A compute call that has started runs to its end too,
+without bound, and its result is dropped; one still queued is skipped. A pool
+job that goes on to wait on the loop (`agc_io_start_then`, a whole-file call on
+a FIFO) is cancelled only in that loop phase (`cancellable` in `vm/loop.c`). A
+pool kind with a `cancel` half that starts with no `more` step is
+`RUNTIME-INTERNAL` when it starts (`start_job`), never later in a cancel. A task
+parked in the FIFO of stdout or stderr leaves it (`agc_output_leave`, called
+from `unlink_task`), and the next writer is woken if its text now fits.
 
 A `cancel` half returns true when the job can be dropped (`drop` frees its
 data). Stdin on the loop (`vm/input.c`) is the second way: its half stops the

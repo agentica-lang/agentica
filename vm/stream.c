@@ -187,9 +187,9 @@ bool agc_inbuf_unread(agc_inbuf *b, const uint8_t *data, size_t len) {
   return true;
 }
 
-void agc_inbuf_give_back(agc_inbuf *b, const agc_inbuf_cut *cut, bool line) {
+void agc_inbuf_give_back(agc_inbuf *b, const agc_inbuf_cut *cut) {
   if (cut->status != AGC_CUT_DATA) return;
-  size_t ending_len = line ? cut->taken - cut->len : 0;
+  size_t ending_len = cut->taken > cut->len ? cut->taken - cut->len : 0;
   if (!agc_inbuf_unread(b, (const uint8_t *)"\r\n" + 2 - ending_len, ending_len) ||
       !agc_inbuf_unread(b, cut->data, cut->len))
     agc_out_of_memory();

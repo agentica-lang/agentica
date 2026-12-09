@@ -263,6 +263,9 @@ static void closed_grace(uv_handle_t *h) {
 
 static bool line_kind(req_kind kind) { return kind == REQ_LINE || kind == REQ_POLL; }
 
+/* The kinds that take the child's standard output, and so the reader slot. */
+static bool reads_output(req_kind kind) { return line_kind(kind) || kind == REQ_BYTES || kind == REQ_AVAILABLE; }
+
 static bool wait_over(const proc *p) { return p->closed || (p->exited && p->err_done); }
 
 static bool output_over(const proc *p) {
@@ -344,6 +347,7 @@ static bool finish(request *q) {
     case REQ_AVAILABLE:
       if (reads) {
         size_t n = available_bytes(&p->out_buf);
+        q->cut.status = AGC_CUT_DATA;
         copy_bytes(&q->cut.data, &q->cut.len, pending_data(&p->out_buf), n);
         agc_inbuf_take(&p->out_buf, n);
       }
@@ -687,7 +691,7 @@ static void link_request(request *q, agc_io_job *job) {
   q->job = job;
   q->counted = true;
   p->users++;
-  if (line_kind(q->kind) || q->kind == REQ_BYTES || q->kind == REQ_AVAILABLE) {
+  if (reads_output(q->kind)) {
     p->reader = q;
   } else if (q->kind == REQ_SEND) {
     p->writer = q;
@@ -948,7 +952,7 @@ static bool stops_child(req_kind kind) {
    next read finds them. Until then a captured child's Process.output does not hold them. */
 static void give_back(const request *q) {
   proc *p = q->p;
-  if (!p->closed && !p->out_cut && !p->err_cut) agc_inbuf_give_back(&p->out_buf, &q->cut, line_kind(q->kind));
+  if (!p->closed && !p->out_cut && !p->err_cut) agc_inbuf_give_back(&p->out_buf, &q->cut);
 }
 
 /* What a deadline does to a posted request, on the I/O thread: the kind's `pause`, before EXPIRED is published, or
@@ -995,8 +999,7 @@ static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadl
   (void)context;
   request *q = data;
   q->detached = true;
-  if (!line_kind(q->kind) && q->kind != REQ_BYTES && q->kind != REQ_AVAILABLE)
-    return deadline && q->kind != REQ_SEND;
+  if (!reads_output(q->kind)) return deadline && q->kind != REQ_SEND;
   /* Here, before a read that the canceller starts next, so the line keeps its place. */
   if (q->finished)
     give_back(q);

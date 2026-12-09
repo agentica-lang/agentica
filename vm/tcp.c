@@ -1557,7 +1557,7 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
 /* A served read's cut goes back in front of the input, a line with its ending, so the next read takes it first. The
    job still holds the reader lock, so no other read has taken input since `finish`. I/O thread only. */
 static void give_back(const request *q) {
-  if (!q->closed && !q->n->closed) agc_inbuf_give_back(&q->n->in, &q->cut, q->kind == REQ_LINE);
+  if (!q->closed && !q->n->closed) agc_inbuf_give_back(&q->n->in, &q->cut);
 }
 
 /* On the I/O thread without rt->sync: it stops the request and the net only. A cancelled connect's socket resource is
