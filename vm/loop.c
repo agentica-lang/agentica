@@ -172,6 +172,8 @@ struct agc_io_job {
   /* The job's data, which kind->drop or kind->done frees: agc_io_start hands it to the job. */
   CC_OWNS void *data;
   agc_more_fn more;
+  /* agc_io_start_give_back: set before the START is posted, read only by the detached end. */
+  void (*give_back)(void *data);
   agc_loop *loop;
   job *ready_next, *service_next, *finished_next;
   /* A GC pointer in malloc memory, which the collector does not scan: the registry keeps the resource alive until
@@ -1054,6 +1056,8 @@ static void end_detached(agc_vm *vm, agc_resource *r) {
   }
   atomic_store(&j->ended, true);
   close_timer_of(j);
+  /* Before the context's lock goes on, so no other call of the handle has taken input since the work. */
+  if (j->give_back && j->data && !atomic_load(&j->start_failed)) j->give_back(j->data);
   agc_value context = take_context(vm, r);
   void *data = j->data;
   j->data = NULL;
@@ -1992,7 +1996,7 @@ static void job_parking(agc_vm *vm, const agc_io_kind *kind, void *data) {
 
 /* Returns the job without reading r->native after the START is posted: a detached job may be swept by then. */
 static job *start_job(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context, int64_t timeout_ms,
-                      const agc_task *task, agc_more_fn more, unsigned flags) {
+                      const agc_task *task, agc_more_fn more, unsigned flags, void (*give_back)(void *data)) {
   if (kind->work && kind->cancel && !more) job_refused(vm, kind, data, "a pool job cannot have a cancel half");
   /* A plain deadline is a task timer (vm/timers.c), not a job. */
   if (!kind->work && !kind->external) job_refused(vm, kind, data, "a job needs pool work or a wait");
@@ -2003,6 +2007,7 @@ static job *start_job(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, a
   j->kind = kind;
   j->data = data;
   j->more = more;
+  j->give_back = give_back;
   j->loop = loop;
   /* The holders (§16.5): the owner and the wait piece. The timer is no holder: it never touches `data`, and sweep waits
      for its close. */
@@ -2051,11 +2056,16 @@ agc_io_job *agc_io_start_then(agc_vm *vm, const agc_io_kind *kind, void *data, a
   return agc_io_start_flags(vm, kind, data, context, timeout_ms, more, 0);
 }
 
-// cchecker: ignore CC-OWN-LEAK: job_parking drops data before agc_task_parking could refuse the wait
 agc_io_job *agc_io_start_flags(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context, int64_t timeout_ms,
                                agc_more_fn more, unsigned flags) {
+  return agc_io_start_give_back(vm, kind, data, context, timeout_ms, more, flags, NULL);
+}
+
+// cchecker: ignore CC-OWN-LEAK: job_parking drops data before agc_task_parking could refuse the wait
+agc_io_job *agc_io_start_give_back(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context,
+                                   int64_t timeout_ms, agc_more_fn more, unsigned flags, void (*give_back)(void *data)) {
   job_parking(vm, kind, data);
-  job *j = start_job(vm, kind, data, context, timeout_ms, vm->task, more, flags);
+  job *j = start_job(vm, kind, data, context, timeout_ms, vm->task, more, flags, give_back);
   agc_task_park(vm, false);
   return j;
 }
@@ -2065,7 +2075,7 @@ agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, void *data, agc_va
 }
 
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context, unsigned flags) {
-  return start_job(vm, kind, data, context, -1, NULL, NULL, flags);
+  return start_job(vm, kind, data, context, -1, NULL, NULL, flags, NULL);
 }
 
 // cchecker: ignore CC-OWN-LEAK: job_parking drops data before agc_task_parking could refuse the wait
@@ -2073,7 +2083,7 @@ agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, void *data, agc_
   if (!kind->work || kind->external || kind->cancel || agc_is(context, AGC_T_HANDLE))
     job_refused(vm, kind, data, "a compute job needs pool work and nothing else");
   job_parking(vm, kind, data);
-  job *j = start_job(vm, kind, data, context, -1, vm->task, NULL, AGC_JOB_COMPUTE);
+  job *j = start_job(vm, kind, data, context, -1, vm->task, NULL, AGC_JOB_COMPUTE, NULL);
   agc_task_park(vm, false);
   return j;
 }

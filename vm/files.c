@@ -84,6 +84,8 @@ typedef struct {
   size_t in_len;
   CC_OWNS uint8_t *out;
   size_t out_len, out_cap, count, fail_at;
+  /* The bytes of the handle's buffer that a read's line took, its ending included (give_back). */
+  size_t consumed;
   fs_status status;
   int err, fd;
   bool owns_st, polled, locked, regular;
@@ -1486,6 +1488,29 @@ static bool fill(op *o, bool *eof) {
   return false;
 }
 
+/* LEN bytes go back in front of the handle's unread input. */
+static void unread(file_state *st, const uint8_t *data, size_t len) {
+  if (!len) return;
+  st->scan = 0;
+  if (len <= st->start) {
+    st->start -= len;
+    memcpy(st->buf + st->start, data, len);
+    return;
+  }
+  size_t have = pending(st);
+  size_t need = agc_size_add(have, len);
+  if (need > st->cap) {
+    uint8_t *bigger = realloc(st->buf, need);
+    if (!bigger) agc_out_of_memory();
+    st->buf = bigger;
+    st->cap = need;
+  }
+  memmove(st->buf + len, st->buf + st->start, have);
+  memcpy(st->buf, data, len);
+  st->start = 0;
+  st->end = need;
+}
+
 static bool take_line(op *o, size_t len, size_t consume) {
   file_state *st = o->st;
   o->out = malloc(len ? len : 1);
@@ -1496,6 +1521,7 @@ static bool take_line(op *o, size_t len, size_t consume) {
   if (len) memcpy(o->out, st->buf + st->start, len);
   o->out_len = len;
   st->start += consume;
+  o->consumed = consume;
   return true;
 }
 
@@ -2009,16 +2035,31 @@ static bool fs_denied(agc_vm *vm, uint32_t span) {
   return vm->rt->deny_fs;
 }
 
+/* A read whose task was cancelled after its work took the input (agc_io_start_give_back, #2205): the line or the bytes go
+   back in front of the handle's input for the next reader. The job still holds the handle. A line's bytes are still in
+   the buffer just before `start`, since nothing moved it after take_line. */
+static void give_back(void *data) {
+  op *o = data;
+  if (o->status != FS_OK || !o->out) return;
+  if (o->kind == OP_READ_LINE) {
+    o->st->start -= o->consumed;
+    o->st->scan = 0;
+  } else if (o->kind == OP_READ_BYTES) {
+    unread(o->st, o->out, o->out_len);
+  }
+}
+
 /* A write or close of a handle carries bytes that earlier calls already accepted: its pool work runs to its end after
    a timeout, so the end of the run waits for it as a flush, or those bytes would be lost at the exit. A copy is the
    same for another reason: it stops at its next block when the run is over, and the end waits for that short abort,
    which removes the new file, instead of leaving it behind. */
 static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
   o->vm = vm;
+  bool reads = o->kind == OP_READ_LINE || o->kind == OP_READ_BYTES;
   if (!o->st || !o->st->poller) {
     unsigned flags =
       o->kind == OP_WRITE || o->kind == OP_SYNC || o->kind == OP_CLOSE || o->kind == OP_COPY ? AGC_JOB_FLUSH : 0;
-    agc_io_start_flags(vm, &file_io, o, context, timeout, more, flags);
+    agc_io_start_give_back(vm, &file_io, o, context, timeout, more, flags, reads ? give_back : NULL);
     return agc_void();
   }
   if (step(o)) return done(vm, o, context);
@@ -2029,7 +2070,7 @@ static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
     drop(o);
     agc_task_refuse_wait(vm);
   }
-  agc_io_start_then(vm, &poll_io, o, context, timeout, begin_wait);
+  agc_io_start_give_back(vm, &poll_io, o, context, timeout, begin_wait, 0, reads ? give_back : NULL);
   return agc_void();
 }
 

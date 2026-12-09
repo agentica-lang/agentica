@@ -1084,6 +1084,12 @@ agc_io_job *agc_io_start_then(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void 
    limit, even after its task gave it up (a timeout or a cancel), as for a detached flush. */
 agc_io_job *agc_io_start_flags(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                                int64_t timeout_ms, agc_more_fn more, unsigned flags);
+/* agc_io_start_flags with GIVE_BACK, which runs at the job's detached end (its task was cancelled) if its work ran,
+   before the job's context handle is handed on: it gives back to the handle what the job took and its task never got
+   (a file read's line, #2205). It runs on a scheduler under rt->sync, or where the ready list is drained while one
+   thread plays both roles. */
+agc_io_job *agc_io_start_give_back(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
+                                   int64_t timeout_ms, agc_more_fn more, unsigned flags, void (*give_back)(void *data));
 #endif
 #if defined(__linux__) || defined(__APPLE__)
 int agc_fd_reopen(int fd, int access);

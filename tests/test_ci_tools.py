@@ -1,10 +1,17 @@
 """tools/ci_systems.py, tools/probe.py and tools/ci_changes.py: the systems that platforms.yml and probe.yml pick, the
-values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml."""
+values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml; and
+tools/step_watch.py, the wrapper of the static check steps (its dump of a slow command, its exit code and signals)."""
 import ast
+import contextlib
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -298,3 +305,132 @@ def test_the_std_modules_that_the_front_end_imports_are_not_portable():
             "analysis", "prelude/list"} <= front
     assert {"logger", "actor", "eag", "html"} <= front
     assert {"cache", "cookie", "option_parser", "supervisor"}.isdisjoint(front)
+
+
+STEP_WATCH = [sys.executable, str(ROOT / "tools" / "step_watch.py")]
+PROC = pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
+POSIX = pytest.mark.skipif(os.name != "posix", reason="signals")
+
+
+def watch_env(path=None, sudo="0"):
+    env = {**os.environ, "STEP_WATCH_SUDO": sudo}
+    if path:
+        env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
+    return env
+
+
+def watch(*words, after=1, path=None):
+    return subprocess.run([*STEP_WATCH, "--after", str(after), "--", *words], capture_output=True, text=True,
+                          timeout=60, env=watch_env(path))
+
+
+@contextlib.contextmanager
+def watching(tmp_path, *words, after=1, path=None, sudo="0", **popen):
+    """The wrapper around a long command, running; its standard error goes to a file that the test polls."""
+    log = tmp_path / "stderr.txt"
+    with log.open("w", encoding="utf-8") as err:
+        wrapper = subprocess.Popen([*STEP_WATCH, "--after", str(after), "--", *words], stdout=subprocess.PIPE,
+                                   stderr=err, text=True, env=watch_env(path, sudo), **popen)
+        try:
+            yield wrapper, log
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+            wrapper.wait()
+            wrapper.stdout.close()
+
+
+def wait_for(log, marker, seconds=30):
+    deadline = time.monotonic() + seconds
+    while marker not in log.read_text(encoding="utf-8"):
+        assert time.monotonic() < deadline, log.read_text(encoding="utf-8")
+        time.sleep(0.05)
+    return log.read_text(encoding="utf-8")
+
+
+def is_gone(pid, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def fake_tool(directory, name, body):
+    path = directory / name
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+@PROC
+@POSIX
+def test_step_watch_dumps_the_threads_and_the_children_of_a_slow_command(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo out; sleep 30 & wait", start_new_session=True) as (wrapper, log):
+        dump = wait_for(log, "end of the dump")
+        os.killpg(wrapper.pid, signal.SIGTERM)
+        assert wrapper.wait(timeout=20) == 143
+        assert wrapper.stdout.read() == "out\n"
+    assert "still running after 1 s" in dump and "WCHAN" in dump
+    assert re.search(r"^\s*\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+sleep 30$", dump, re.M)
+    assert re.search(r"pid \d+ tid \d+ wchan: \S+ syscall: ", dump)
+
+
+def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_through():
+    result = watch(sys.executable, "-c", "import sys; print('out'); sys.exit(3)", after=30)
+    assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "")
+    assert watch("step-watch-no-such-command").returncode == 127
+
+
+@PROC
+@POSIX
+def test_step_watch_ends_with_the_command_when_ps_is_stuck(tmp_path):
+    fake_tool(tmp_path, "ps", f'touch "{tmp_path}/ps.called"\nexec sleep 30')
+    started = time.monotonic()
+    result = watch(sys.executable, "-c", "import time; time.sleep(2)", path=tmp_path)
+    assert result.returncode == 0
+    assert time.monotonic() - started < 8
+    assert (tmp_path / "ps.called").exists()
+
+
+@POSIX
+def test_step_watch_ends_a_command_and_its_children_when_the_runner_signals_the_group(tmp_path):
+    # Simulates the runner, which signals the process group of the step: the wrapper leads its own session here.
+    with watching(tmp_path, "sh", "-c", "sleep 30 & echo $!; wait", after=300, start_new_session=True) as (wrapper, _):
+        grandchild = int(wrapper.stdout.readline())
+        os.killpg(wrapper.pid, signal.SIGTERM)
+        assert wrapper.wait(timeout=20) == 143
+        assert is_gone(grandchild)
+
+
+@POSIX
+def test_step_watch_forwards_a_signal_sent_to_the_wrapper_alone(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo $$; exec sleep 30", after=300) as (wrapper, _):
+        command = int(wrapper.stdout.readline())
+        wrapper.send_signal(signal.SIGINT)
+        assert wrapper.wait(timeout=20) == 130
+        assert is_gone(command)
+
+
+@PROC
+@POSIX
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads the kernel stacks itself, so sudo is never asked")
+def test_step_watch_reads_the_kernel_stacks_through_sudo(tmp_path):
+    fake_tool(tmp_path, "sudo", 'echo "fake-sudo-stack $*"')
+    with watching(tmp_path, "sleep", "30", path=tmp_path, sudo="1") as (wrapper, log):
+        dump = wait_for(log, "end of the dump")
+    assert re.search(r"kernel stacks:\nfake-sudo-stack -n tail -n \+1 /proc/\d+/task/\d+/stack", dump)
+
+
+@PROC
+@POSIX
+def test_step_watch_kills_the_command_when_the_wrapper_is_killed(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo $$; exec sleep 30", after=300, start_new_session=True) as (wrapper, _):
+        command = int(wrapper.stdout.readline())
+        wrapper.kill()
+        assert wrapper.wait(timeout=20) == -signal.SIGKILL
+        assert is_gone(command)
