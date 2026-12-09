@@ -23,8 +23,8 @@ ISOLATED_PY_TESTS = tests/test_vm_os_remove.py tests/test_bdd_cleanup.py tests/t
 PY_ISOLATED_SELECTED = $(filter $(ISOLATED_PY_TESTS),$(PY_FILES))
 PY_DIR_TESTS = $(filter-out $(PY_ALONE) $(ISOLATED_PY_TESTS),$(foreach t,$(filter-out %.py,$(TESTS_NORM)),$(wildcard $(t)/test_*.py)))
 # The slow tier starts only the modules of a directory that can have a slow case: the text "slow" (a mark or the @slow
-# decorator; the pattern is case-sensitive, so the SLOW constant does not count) or "hypothesis" (a property runs in both
-# tiers). tests/test_ci_tools.py checks that no module outside the pattern has a slow case. A module named in TESTS runs anyway.
+# decorator) or "hypothesis" (a property runs in both tiers). The pattern is case-sensitive, so a module that uses the SLOW
+# constant must also contain "slow" or "hypothesis"; tests/test_ci_tools.py checks it. A module named in TESTS runs anyway.
 SLOW_MODULE_PATTERN = slow|hypothesis
 PY_DIR_TESTS_TIER = $(if $(and $(filter-out 0,$(AGENTICA_TEST_SLOW)),$(strip $(PY_DIR_TESTS))),$(shell grep -lE '$(SLOW_MODULE_PATTERN)' $(PY_DIR_TESTS)),$(PY_DIR_TESTS))
 PY_TESTS_ALL = $(sort $(filter-out $(ISOLATED_PY_TESTS),$(PY_FILES)) $(PY_DIR_TESTS_TIER))

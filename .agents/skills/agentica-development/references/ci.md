@@ -31,7 +31,7 @@ release's `zig` install and `strip`). A new check gets a target first (in
   `mk/test.mk`), since the others would skip every case. A module named in
   `TESTS` always runs, and a directory that selects nothing fails.
   `tests/test_ci_tools.py` fails when a module outside the pattern has a slow
-  case, so a new slow case needs the word `slow` in its module.
+  case or uses `SLOW`, so such a module needs the word `slow` or `hypothesis`.
   `AGENTICA_HEAVY_RACE_REPEATS` (default 5) sets the slow-tier repeats of the
   two heavy multicore race cases; the weekly sweep runs them 20 times.
 - Test helpers are in `tests/agentica_test.py`. A missing tool or binary fails
@@ -204,8 +204,9 @@ proof). These are the rules they do not show.
   but not `test_spec_type_at` and `test_spec_partial`, `test_frontend_*`,
   `test_cli_*`, `fixtures/frontend/` but not `fixtures/frontend/catalog/`,
   `fixtures/cli/`, `std/`, `bdd/`), so a new helper or fixture runs it by
-  default. `tests/test_ci_tools.py` fails when a module of `VM_PY_TESTS` or a
-  helper it imports falls in an exclusion. Not `stdlib/` or `compiler/`: only C
+  default. `tests/test_ci_tools.py` fails when a module of `VM_PY_TESTS`, a
+  helper it imports (also `conftest.py`), or a path it reads falls in an
+  exclusion. Not `stdlib/` or `compiler/`: only C
   breaks a lock (an owner-approved trade-off). The `test` job expects the job
   skipped when it does not run, and success otherwise.
 - The C half runs only when the merge commit changes `vm/`, the Makefile,
