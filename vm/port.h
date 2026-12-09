@@ -1016,6 +1016,10 @@ void agc_task_observe(agc_vm *vm, agc_task *t);
 bool agc_report_unobserved(agc_vm *vm);
 bool agc_task_join(agc_vm *vm, agc_task *target);
 void agc_task_cancel(agc_vm *vm, agc_task *t);
+/* A read takes no input in a cancelled task, which ends at the end of its turn (#2170, docs/vm/14 §14.3): true when
+   the running task is cancelled, with error("task: cancelled") in *RESULT; the input stays for the next reader. A
+   locked builtin reads the flag under rt->sync, which the cancel walk holds too, so it does not change meanwhile. */
+bool agc_read_cancelled(agc_vm *vm, agc_value *result);
 
 struct uv_loop_s *agc_io_uv(agc_vm *vm);
 agc_io_job *agc_io_start(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
