@@ -26,7 +26,10 @@ release's `zig` install and `strip`). A new check gets a target first (in
   it; the diff is the review).
 - `test` and `test-slow` run one pytest process per module (`-O` needs GNU make
   4.0, so macOS jobs use `gmake`). `PY_ALONE` modules run only when named. A
-  directory in `TESTS` adds only its own `test_*.py`.
+  directory in `TESTS` adds only its own `test_*.py`; in the slow tier only
+  those that mention `slow` or `hypothesis` (`SLOW_MODULE_PATTERN` of
+  `mk/test.mk`), since the others would skip every case. A module named in
+  `TESTS` always runs.
   `AGENTICA_HEAVY_RACE_REPEATS` (default 5) sets the slow-tier repeats of the
   two heavy multicore race cases; the weekly sweep runs them 20 times.
 - Test helpers are in `tests/agentica_test.py`. A missing tool or binary fails
@@ -54,6 +57,9 @@ release's `zig` install and `strip`). A new check gets a target first (in
 - `vm-sanitize-build`, `vm-sanitize-test` and `vm-diff-test` do not depend on
   `dist/agentica` on purpose: they test the binary an earlier step built.
   `AGENTICA_VM_BINARY=path` makes the Python tests use another binary.
+  `AGENTICA_COMPILE_BINARY=path` makes only `compile_agc` use another one (the
+  sanitizer and GC stress jobs compile with the release binary and run on the
+  other build).
 - `VM_OS` is the target platform (`Windows_NT` for the cross build); `OS` stays
   the "is the host Windows" test.
 - `windows-docker-check` runs the C tests and the Windows `platforms.yml`
@@ -177,7 +183,9 @@ proof). These are the rules they do not show.
   pins a count, and the Linux runners have four cores, so `make test` in the
   fast shards already runs the TCP, TLS, HTTP, process and BDD modules on four
   schedulers; the fast jobs fail when `nproc` is below four.
-  `make test-multicore-modules` pins four on any machine (Platforms runs it),
+  `make test-multicore-modules` pins four on any machine (Platforms runs
+  `test-multicore-modules-if-needed`, which skips it on a four-core runner,
+  where the conformance areas already ran those modules at four),
   `make test-shared` pins one.
 - The vendored check is the last build step of `checks`: it rebuilds
   `build/vm/release/obj` with other flags, so nothing that builds may run after
@@ -187,6 +195,9 @@ proof). These are the rules they do not show.
   change gets the `layout-change` label (it accepts only exit code 4) and the
   pinned `--jit off` numbers in the PR body; the label does not start CI:
   re-run the job.
+- `tests-shared` (`make test-shared`) runs when the PR changes C (the list
+  below) or `tests/fixtures/vm/` (the `shared` output of `tools/ci_changes.py`);
+  the `test` job then expects it skipped.
 - The C half runs only when the merge commit changes `vm/`, the Makefile,
   `mk/*.mk`, `.gitmodules`, `.clang-tidy`, `ci.yml` or `.github/actions/` (the
   `changes` job: `tools/ci_changes.py`, tested in `tests/test_ci_tools.py`);
