@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Allocating tasks scale better on the Linux and macOS release binaries: they wait less for the garbage collector's lock (#2175).
+
 ## [0.42.0] - 2026-12-08
 
 ### Added

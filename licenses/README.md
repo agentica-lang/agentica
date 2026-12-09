@@ -18,7 +18,8 @@ Agentica is licensed under the Apache License 2.0 with the LLVM exception (SPDX:
 - Third-party components keep their own licenses, and the LLVM exception does
   not cover them; their notices apply wherever they are shipped:
   - the Boehm GC (`vm/third_party/bdwgc`): the Boehm-GC license, with its notice
-    in `README.QUICK`;
+    in `README.QUICK`; the vendored build compiles it through
+    `vm/third_party/gc_build.c`, which changes `AO_compiler_barrier` (#2175);
   - libuv (`vm/third_party/libuv`): MIT, with BSD-2-Clause and ISC parts in its
     `LICENSE-extra`;
   - yyjson (`vm/third_party/yyjson`): MIT;

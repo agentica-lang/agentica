@@ -22,7 +22,9 @@ behind them.
   the build. The mode of libgc and zlib is not remembered: pass the variable to
   every make command. `make vm-gc-stress` always uses the vendored GC (it needs
   `GC_DEBUG`), and `SANITIZE=1` links no libgc.
-- The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`.
+- The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`; it compiles
+  `vm/third_party/gc_build.c`, which includes `extra/gc.c` with
+  `AO_compiler_barrier` redefined as a CPU spin hint (#2175).
   `NO_EXECUTE_PERMISSION` keeps the heap without execute
   permission, since macOS on arm64 refuses writable and executable pages;
   `GC_BUILTIN_ATOMIC` avoids the `libatomic_ops` header.
