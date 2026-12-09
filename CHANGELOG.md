@@ -12,6 +12,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `AGENTICA_VM_TRACE=gc_survival` reports how many small objects are still live at the end of each window of allocation, the share a young-generation collector would promote; `make gc-survival` runs it over the benchmarks (#1695).
 
+### Fixed
+
+- `File.read_line` and `File.read_bytes` in a cancelled task give `error("task: cancelled")` and leave the line or bytes for the next reader of a handle that tasks share (#2197).
+
 ## [0.42.2] - 2026-12-09
 
 ### Fixed

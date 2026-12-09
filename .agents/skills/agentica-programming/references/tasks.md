@@ -114,10 +114,10 @@ keeps state) without a "stop" message. It does not wait: it marks the task and
 every task it started cancelled and returns. A cancelled task runs at most the
 rest of its current turn: a sleep, channel wait, await or I/O wait ends at once;
 a long loop stops at the end of its turn. A cancel during the turn wins even if
-the turn returned. A read started after the cancel (channel, TCP, process or
-stdin) takes nothing and gives `error("task: cancelled")` (`gets!` and `IO.read`
-stop the task), so the item stays for the next reader; one a read took just
-before is lost. To stop a reader without loss, read with a timeout
+the turn returned. A read started after the cancel (channel, TCP, process, file
+handle or stdin) takes nothing and gives `error("task: cancelled")` (`gets!`
+and `IO.read` stop the task), so the item stays for the next reader; one a read
+took just before is lost. To stop a reader without loss, read with a timeout
 (`Process.poll_line`, a receive with a timeout) and end the task yourself. Its
 handles close as for any task end (a channel it owns closes, and receivers get
 `error("channel: closed")`). Cancelling an ended task, or twice, does nothing.

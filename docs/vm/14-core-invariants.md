@@ -148,7 +148,8 @@ diagnostic that is not fatal in a task already cancelled (such as `Task.await`
 of that child) ends the task as cancelled, not as a crash: a flag set during the
 turn wins. A read in that last turn takes no input (`agc_read_cancelled`,
 #2170): `TCP.accept`, `HttpWire.accept`, `TCP` and `HttpWire` reads, `Process`
-reads of stdout and of the channel, `Channel.recv` and the reads of stdin give
+reads of stdout and of the channel, `File.read_line` and `File.read_bytes` on a
+handle (#2197), `Channel.recv` and the reads of stdin give
 `error("task: cancelled")` (`gets!` and `IO.read`, which have no `Result`, stop
 the task), and what was there (a line, a value, a connection) stays for the next
 reader; a value a send reserved for the task goes to the next receiver. A locked
