@@ -419,7 +419,7 @@ vm-third-party: $(GC_DEP) $(VM_GC) $(ZLIB_DEP) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(
 $(GC_DIR)/extra/gc.c:
 	@echo "missing $(GC_DIR): run git submodule update --init" >&2; exit 1
 
-build/vm/gc.o: $(GC_STAMP) $(GC_BUILD_SRC) | $(GC_DIR)/extra/gc.c
+build/vm/gc.o: $(GC_STAMP) | $(GC_BUILD_SRC) $(GC_DIR)/extra/gc.c
 	@mkdir -p build/vm
 	$(CCACHE) $(GC_COMPILE) -c $(GC_BUILD_SRC) -o $@
 

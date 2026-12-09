@@ -356,9 +356,9 @@ vendored-check:
 	@ossl=$$(awk -F= '/^(MAJOR|MINOR|PATCH)=/ { printf "%s%s", sep, $$2; sep = "." }' vm/third_party/openssl/VERSION.dat); \
 	  $(RUN_PROGRAM) $(VENDORED_BIN) run --version | grep -qF "OpenSSL $$ossl" || { echo "the vendored binary does not report OpenSSL $$ossl" >&2; exit 1; }
 
-# vendored-check, then the TLS and HTTP tests on that binary
+# vendored-check, then the TLS and HTTP tests and the libgc spin check on that binary
 vendored-test: vendored-check
-	AGENTICA_VM_BINARY=$(VENDORED_BIN) $(MAKE) --no-print-directory test-py JOBS=2 TESTS="tests/test_vm_tls.py tests/test_vm_http.py"
+	AGENTICA_VM_BINARY=$(VENDORED_BIN) $(MAKE) --no-print-directory test-py JOBS=2 TESTS="tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_gc_build.py"
 
 CLANG_TIDY ?= clang-tidy
 # vm/unicode_data.c is frozen table data (see its header), so it is not linted
