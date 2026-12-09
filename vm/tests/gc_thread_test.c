@@ -229,11 +229,12 @@ static void young_settings(void) {
   for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);
   char *a = agc_alloc_young(0), *b = agc_alloc_young(24), *c = agc_alloc_young(8);
   assert(((uintptr_t)a & 15) == 0 && b == a + 16 && c == b + 32);
-  char *big = agc_alloc_young(AGC_YOUNG_SMALL);
-  assert(big != c + 16);
+  char *next = young.scanned.next;
+  (void)agc_alloc_young(AGC_YOUNG_SMALL);
+  assert(young.scanned.next == next);
   agc_young_leave(NULL);
-  char *outside = agc_alloc_young(16);
-  assert(outside != c + 16);
+  (void)agc_alloc_young(16);
+  assert(young.scanned.next == next);
   agc_young_drop(&young);
   assert(!young.scanned.next && !young.early);
 }

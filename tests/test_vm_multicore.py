@@ -199,6 +199,51 @@ def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
 
 
+# 64 tasks each make about 3 MB of strings, so each holds a young chunk of 1 MiB, then park; main cancels them all but
+# keeps their handles, and makes garbage so the collector runs again.
+CANCELLED_YOUNG = """\
+def fill(k: Int, ready: Channel[Int], hold: Channel[Int]) -> Int
+  total = 0
+  for i in 0...60000
+    total += "chunk-#{k}-#{i}-padding-padding".size
+  end
+  ready.send(total, 60000).unwrap!
+  hold.recv(600000).unwrap!
+end
+
+def main() -> Void
+  ready: Channel[Int] = Channel.new(64)
+  hold: Channel[Int] = Channel.new(1)
+  tasks = (1..64).to_a.map { |k| Task.spawn { fill(k, ready, hold) } }
+  for _ in 0...64
+    ready.recv(60000).unwrap!
+  end
+  tasks.each { |t| Task.cancel(t) }
+  garbage = 0
+  for i in 0...400000
+    garbage += "garbage-#{i}-padding-padding-padding".size
+  end
+  puts("#{tasks.size} #{garbage > 0}")
+end
+"""
+
+
+def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
+    """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use after the cancel falls
+    from the 64 chunks back to almost nothing, though the handles keep the tasks."""
+    if asan_build():
+        pytest.skip("an ASan build has no young chunks")
+    bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
+    path = tmp_path / "cancelled.trace"
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "atomic", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, "64 true\n"), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
+
+
 def boehm_objects(bytecode, tmp_path, mode):
     """The objects the collector gave the program's turns one by one, from the gc trace's alloc lines."""
     path = tmp_path / ("young-%s.trace" % mode)

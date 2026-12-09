@@ -695,21 +695,31 @@ typedef struct {
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
-   that with young allocation off (no young space) a constructor pays one thread-local load more than agc_alloc. */
+   that with young allocation off a constructor pays one load of a global more than agc_alloc, and no thread-local
+   access (a call on macOS and MinGW). */
+extern bool agc_young_scanned_on, agc_young_atomic_on; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 extern _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 void *agc_young_alloc(agc_young *young, size_t size, bool atomic);
 static inline void *agc_alloc_young(size_t size) {
-  agc_young *y = agc_young_current;
-  return __builtin_expect(y != NULL, 0) ? agc_young_alloc(y, size, false) : agc_alloc(size);
+  agc_young *y;
+  if (__builtin_expect(agc_young_scanned_on, 0) && (y = agc_young_current) != NULL)
+    return agc_young_alloc(y, size, false);
+  return agc_alloc(size);
 }
 static inline void *agc_alloc_young_atomic(size_t size) {
-  agc_young *y = agc_young_current;
-  return __builtin_expect(y != NULL, 0) ? agc_young_alloc(y, size, true) : agc_alloc_atomic(size);
+  agc_young *y;
+  if (__builtin_expect(agc_young_atomic_on, 0) && (y = agc_young_current) != NULL)
+    return agc_young_alloc(y, size, true);
+  return agc_alloc_atomic(size);
 }
 /* Makes YOUNG the thread's young space and returns the one before (NULL outside a turn); with young allocation off it
    changes nothing. agc_young_leave puts the one before back. */
 agc_young *agc_young_enter(agc_young *young);
 void agc_young_leave(agc_young *outer);
+#ifdef AGC_GC_STRESS
+/* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
+void agc_gc_stress_step(void);
+#endif
 /* Lets go of the task's chunks; what is in them stays as long as anything points into it. */
 void agc_young_drop(agc_young *young);
 /* AGENTICA_GC_YOUNG: "off" (the default), "atomic" (pointer-free objects only) or "all". agc_young_setting is false

@@ -558,6 +558,7 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   t->nested = NULL;
   t->arena = NULL;
   t->cursor = NULL;
+  agc_young_drop(&t->young);
   t->inbox = agc_void();
   t->trap_channel = NULL;
   t->trap_wrap = agc_void();
@@ -1157,7 +1158,6 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);
   if (young) agc_young_leave(outer);
-  if (!ran || r == AGC_TURN_DONE) agc_young_drop(&t->young);
   t->steps += agc_turn_finish(vm);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */

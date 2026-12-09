@@ -17,7 +17,9 @@
 #define YOUNG_FIRST ((size_t)32 * 1024)
 #define YOUNG_LAST ((size_t)1024 * 1024)
 #define CHUNK_SLACK ((size_t)16)
+/* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
 #define ALIGN ((size_t)16)
+_Static_assert(sizeof(void *) == 8, "young chunks assume 64-bit targets and 16-byte granules");
 
 /* Never in ASan builds, where a chunk would hide each object from the per-object checks. Set once by agc_init, before
    any thread starts. */
@@ -32,7 +34,8 @@
 #define YOUNG_BUILD true
 #endif
 
-static agc_young_mode mode = AGC_YOUNG_OFF; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static agc_young_mode mode = AGC_YOUNG_OFF;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+bool agc_young_scanned_on, agc_young_atomic_on;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool agc_young_setting(const char *text, agc_young_mode *out) {
@@ -51,6 +54,8 @@ void agc_young_setup(const char *text) {
   agc_young_mode chosen = AGC_YOUNG_OFF;
   (void)agc_young_setting(text, &chosen);
   mode = YOUNG_BUILD ? chosen : AGC_YOUNG_OFF;
+  agc_young_atomic_on = mode != AGC_YOUNG_OFF;
+  agc_young_scanned_on = mode == AGC_YOUNG_ALL;
 }
 
 agc_young *agc_young_enter(agc_young *young) {
@@ -76,24 +81,17 @@ static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) 
   return chunk;
 }
 
-#ifdef AGC_GC_STRESS
-/* The GC stress build collects every 64 allocations (vm/value.c); young ones count too, so a chunk that only interior
-   pointers keep is collected under them as often. */
-static void stress(void) {
-  static _Atomic unsigned count;
-  if (++count % 64 == 0) agc_gc_collect();
-}
-#else
-static void stress(void) {}
-#endif
-
+/* The inline callers in value.h check the mode, so only the size sends a request to the collector here. A refill
+   and the collector's own allocations count for the GC stress build there; a bump counts here, so a chunk that only
+   interior pointers keep is collected under its values as often. */
 void *agc_young_alloc(agc_young *y, size_t size, bool atomic) {
-  stress();
-  if (size >= AGC_YOUNG_SMALL || (!atomic && mode != AGC_YOUNG_ALL))
-    return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+  if (size >= AGC_YOUNG_SMALL) return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   size_t n = (size + ALIGN - 1 + !size) & ~(ALIGN - 1);
   agc_young_space *s = atomic ? &y->atomic : &y->scanned;
-  if (n > (size_t)(s->end - s->next)) return refill(y, s, n, atomic);
+  if (!s->next || n > (size_t)(s->end - s->next)) return refill(y, s, n, atomic);
+#ifdef AGC_GC_STRESS
+  agc_gc_stress_step();
+#endif
   void *p = s->next;
   s->next += n;
   return p;

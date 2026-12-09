@@ -779,6 +779,10 @@ static void stress(void) {
 static void stress(void) {}
 #endif
 
+#ifdef AGC_GC_STRESS
+void agc_gc_stress_step(void) { stress(); }
+#endif
+
 static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
