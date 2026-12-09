@@ -10,7 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Tasks that allocate on several schedulers wait less for the garbage collector's lock: in the release binaries, 4 tasks that build strings on 4 cores finish about 1.5 times faster (#2175).
+- Allocating tasks scale better on the Linux and macOS release binaries: they wait less for the garbage collector's lock (#2175).
 
 ## [0.42.0] - 2026-12-08
 

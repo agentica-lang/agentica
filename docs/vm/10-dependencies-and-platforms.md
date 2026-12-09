@@ -19,9 +19,10 @@ upgraded only by a reviewed PR; `git submodule status` shows the pin.
 - **C compiler:** C11, gcc or clang. Windows: MSYS2 UCRT64 gcc. No MSVC: it
   lacks `__builtin_*_overflow`, and one compiler family keeps one Makefile.
 - **libc:** dynamic. A static glibc breaks NSS, and macOS forbids a static libc.
-- **Boehm GC** (`bdwgc`): the vendored mode compiles its single-file
-  amalgamation (`extra/gc.c`); the system mode needs libgc 8.2.0 or newer
-  (§11).
+- **Boehm GC** (`bdwgc`): the vendored mode compiles
+  `vm/third_party/gc_build.c`, which includes the single-file amalgamation
+  (`extra/gc.c`) with `AO_compiler_barrier` redefined as a CPU spin hint
+  (#2175); the system mode needs libgc 8.2.0 or newer (§11).
 - **yyjson:** only the reader is built, with the writer, file API, JSON Pointer
   and extensions disabled. The reader does not recurse and is fuzzed on
   OSS-Fuzz. It allocates with `malloc` and holds no GC pointers. In the
