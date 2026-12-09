@@ -9,7 +9,7 @@ It prints the lines a step appends to $GITHUB_OUTPUT:
     c             the C half (sanitizers, TSan, lint, layers, JIT on arm64)
     trace         make vm-trace-off
     cchecker      the cchecker job
-    shared        the shared-state locks job (make test-shared): C changed, or a VM golden did
+    shared        the shared-state locks job (make test-shared): C, or a module, helper or fixture of VM_PY_TESTS changed
     platforms     platforms.yml: all five systems
     std_only      the light path: only portable std/ modules, their tests and docs changed
     std_tests     on the light path, the test modules of the changed std modules
@@ -41,7 +41,18 @@ C_PATHS = re.compile(
     r"vm/|tests/fixtures/native/|examples/ffi/[^/]*\.c$|Makefile$|mk/|\.gitmodules$|\.clang-tidy$"
     r"|\.github/workflows/ci\.yml$|\.github/actions/"
 )
-SHARED_PATHS = re.compile(C_PATHS.pattern + r"|tests/fixtures/vm/")
+# `make test-shared` runs VM_PY_TESTS of mk/vm-test.mk (tests/test_ci_tools.py keeps this list in step with it): C, those
+# modules and their helpers, and the fixtures they read. Not stdlib/ or compiler/: only C breaks a lock.
+SHARED_PATHS = re.compile(
+    C_PATHS.pattern
+    + r"|tests/(test_vm_diff_[0-9]+|test_vm_(heap_limit|stop|signals|stdout|file_lines|os|tcp|dns|tls|http|websocket"
+    r"|http_proxy|test_protocol|child_channel|child_channel_posix|channel|trace|multicore|native|native_module|jit)"
+    r"|test_single_binary|test_std_analysis|vm_diff_support|agentica_test|conftest)\.py$"
+    r"|tests/fixtures/(vm|tls|native|rsa|single-binary|analysis)/"
+    r"|tests/fixtures/(channel-close-peer|channel-peer|channel-run|child-channel|child_channel|dns_shim|http-peer"
+    r"|http-proxy-peer|http-server-peer|http-stream-peer|lines-peer|multicore-child|stdout-peer|stop-peer|tcp-peer"
+    r"|test-protocol-peer|tls-peer|websocket_client)[^/]*$"
+)
 CCHECKER_PATHS = re.compile(
     r"vm/|Makefile$|mk/|\.gitmodules$|\.clang-tidy$|cchecker\.toml$|cchecker-baseline\.json$"
     r"|\.github/workflows/ci\.yml$|\.github/actions/"

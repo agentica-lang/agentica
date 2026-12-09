@@ -2,6 +2,7 @@
 values a probe accepts (probe.yml passes them straight from the dispatch inputs), and the `changes` job of ci.yml."""
 import importlib.util
 import json
+import re
 import subprocess
 
 import pytest
@@ -153,13 +154,39 @@ def test_the_c_trace_and_cchecker_outputs_and_a_run_of_everything(capsys):
     assert picked(["vm/trace.c"]) == ["c", "trace", "cchecker", "shared"]
     assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c", "shared"]
     assert picked(["tests/fixtures/vm/hello.agc", "tests/fixtures/vm/hello.expected"]) == ["shared"]
-    assert picked(["tests/fixtures/cli/forms.json", "compiler/lexer/lexer.agc"]) == []
+    assert picked(["tests/test_vm_channel.py"]) == ["shared"]
+    assert picked(["tests/vm_diff_support.py", "tests/fixtures/http-peer.py"]) == ["shared"]
+    assert picked(["tests/fixtures/cli/forms.json", "compiler/lexer/lexer.agc", "tests/test_vm_latency.py"]) == []
     assert picked(["cchecker-baseline.json"]) == ["cchecker"]
     assert picked(["compiler/app/cli.agc", "examples/ffi/main.agc"]) == []
     changes.main(["ci_changes.py", "--all"])
     assert capsys.readouterr().out.splitlines() == ["c=true", "trace=true", "cchecker=true", "shared=true",
                                                     "platforms=true",
                                                     "std_only=false", "std_tests=", "std_fixtures="]
+
+
+def test_the_shared_output_covers_every_module_that_make_test_shared_runs():
+    listed = re.search(r"^VM_PY_TESTS = (.*)$", (ROOT / "mk" / "vm-test.mk").read_text(encoding="utf-8"), re.M).group(1)
+    modules = [word for word in listed.split() if word.startswith("tests/")]
+    modules += [f"tests/{path.name}" for path in (ROOT / "tests").glob("test_vm_diff_*.py")]
+    assert len(modules) > 20
+    assert [m for m in modules if not changes.SHARED_PATHS.match(m)] == []
+
+
+SLOW_EVIDENCE = re.compile(r"@slow|agentica_slow|mark\.slow|@given")
+
+
+def test_no_test_module_outside_the_slow_tier_pattern_has_a_slow_case():
+    pattern = re.search(r"^SLOW_MODULE_PATTERN = (.*)$", (ROOT / "mk" / "test.mk").read_text(encoding="utf-8"), re.M)
+    selected = re.compile(pattern.group(1))
+    modules = {path: path.read_text(encoding="utf-8") for path in sorted((ROOT / "tests").glob("*.py"))}
+    helpers = [path.stem for path, text in modules.items()
+               if not path.name.startswith("test_") and path.stem not in ("agentica_test", "conftest")
+               and SLOW_EVIDENCE.search(text)]
+    for path, text in modules.items():
+        if path.name.startswith("test_") and not selected.search(text):
+            assert not SLOW_EVIDENCE.search(text), path.name
+            assert not [h for h in helpers if re.search(rf"\b{h}\b", text)], path.name
 
 
 def test_the_std_modules_that_the_front_end_imports_are_not_portable():

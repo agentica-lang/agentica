@@ -442,7 +442,7 @@ jobs:
 
   # The check that branch protection names: every job of the Linux tests passed. A job that failed, was cancelled or did not
   # run fails it, but cchecker, which runs when vm/, the build or its settings changed, the shared-state locks, which run
-  # when C or a VM golden changed, and on the light path (std_only) the slow tests, the shared-state locks and `checks`,
+  # when C or the tests it runs changed, and on the light path (std_only) the slow tests, the shared-state locks and `checks`,
   # which are skipped then.
   test:
     needs: [changes, build, tests-fast, tests-slow, tests-shared, checks, cchecker]

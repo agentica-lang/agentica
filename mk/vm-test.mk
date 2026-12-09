@@ -70,8 +70,8 @@ test-multicore-modules: dist/agentica$(EXE)
 # On a machine whose default is four schedulers, the conformance areas already ran these modules at four (each is in an
 # area of tools/conformance.py), so platforms.yml calls this target: it reruns them only where the core count differs.
 test-multicore-modules-if-needed: dist/agentica$(EXE)
-	@cores=$$($(PYTHON) -c 'import os; print(len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)'); \
-	  if [ "$$cores" = 4 ]; then echo "$$cores cores: the default is four schedulers, the conformance areas ran these modules at four"; \
+	@if $(PYTHON) -c 'import os, sys; sys.exit(0 if (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()) == 4 else 1)'; then \
+	  echo "four cores: the default is four schedulers, the conformance areas ran these modules at four"; \
 	  else $(MAKE) --no-print-directory test-multicore-modules; fi
 
 # The native and FFI modules on the TSan binary, on two and then four schedulers (#1169). tests/test_vm_native.py
