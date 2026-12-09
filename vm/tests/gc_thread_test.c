@@ -4,7 +4,7 @@
  * list head only in a local, so a missed stack or chunk would free live nodes. Also: agc_init's heap divisor and
  * floor, and a collector abort's line. No collector under sanitizers.
  */
-#include "test_support.h"
+#include "../value.h"
 
 #include <assert.h>
 #include <stdatomic.h>
@@ -14,8 +14,7 @@
 #if !defined(_WIN32) && !defined(AGC_NO_GC)
 #include <gc.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "test_child.h"
 #endif
 #if defined(_WIN32) && !defined(AGC_NO_GC)
 #define GC_THREADS

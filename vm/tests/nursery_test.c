@@ -3,9 +3,14 @@
  * as before, and a read through a pointer that was neither faults with a report that names the owner task. A build
  * or a system without the mode (ASan, Windows) skips.
  */
-#include "test_support.h"
+#include "../value.h"
 
+#include <assert.h>
 #include <stdio.h>
+#include <string.h>
+#ifndef _WIN32
+#include "test_child.h"
+#endif
 
 #define OWNER 7
 
