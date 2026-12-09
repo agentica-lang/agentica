@@ -804,14 +804,20 @@ static void test_served_accept_of_a_cancelled_task(void) {
   close_pair(fd);
 }
 
-/* A task parked in read_line is cancelled before any byte comes. The read leaves the reader slot at once (#403) and
-   its job's end hands the reader lock on, so the next read takes the line that arrives later: no byte is lost. */
-static void test_cancelled_read_leaves_the_reader_slot(void) {
+/* Parks the task in a TCP.read_line of the pair's socket, at N > 1; returns the peer's descriptor. */
+static int park_a_read_line(void) {
   int fd = open_pair();
   agc_runq_share(vm.rt->runq);
   calling reading = call("TCP.read_line", 2, socket_v, agc_int(60000), agc_void(), agc_void());
   assert(start(&reading));
   (void)agc_io_poll(&vm, false);
+  return fd;
+}
+
+/* A task parked in read_line is cancelled before any byte comes. The read leaves the reader slot at once (#403) and
+   its job's end hands the reader lock on, so the next read takes the line that arrives later: no byte is lost. */
+static void test_cancelled_read_leaves_the_reader_slot(void) {
+  int fd = park_a_read_line();
   on_thread(detach_task, NULL);
   end_detached_job();
   check_line_arrives(fd);
@@ -821,6 +827,19 @@ static void test_cancelled_read_leaves_the_reader_slot(void) {
 static void line_is(agc_value v, const char *text) {
   const agc_string *s = agc_as_string(&vm, ok_of(v));
   assert(s->bytes == strlen(text) && memcmp(s->data, text, s->bytes) == 0);
+}
+
+/* The I/O thread cut a parked read's line before the task's cancel reached it (#2170): the line goes back to the front
+   of the input with its CRLF, so the next reads take both lines in order. */
+static void test_a_served_read_of_a_cancelled_task_gives_its_line_back(void) {
+  int fd = park_a_read_line();
+  assert(send(fd, "one\r\ntwo\n", 9, 0) == 9);
+  wait_woken();
+  on_thread(detach_task, NULL);
+  end_detached_job();
+  line_is(step(call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void())), "one");
+  line_is(step(call("TCP.read_line", 2, socket_v, agc_int(5000), agc_void(), agc_void())), "two");
+  close_pair(fd);
 }
 
 /* Waits until BYTES bytes are in the kernel input of the descriptor FD: a send on macOS loopback may reach it later. */
@@ -1495,6 +1514,7 @@ int main(void) {
   AGC_TEST_RUN(test_cancelled_accept_leaves_the_queue());
   AGC_TEST_RUN(test_served_accept_of_a_cancelled_task());
   AGC_TEST_RUN(test_cancelled_read_leaves_the_reader_slot());
+  AGC_TEST_RUN(test_a_served_read_of_a_cancelled_task_gives_its_line_back());
   AGC_TEST_RUN(test_a_read_takes_buffered_input_on_the_scheduler());
   AGC_TEST_RUN(test_a_pipelined_head_is_taken_on_the_scheduler());
   AGC_TEST_RUN(test_cancelled_tls_connect_past_its_deadline(false));

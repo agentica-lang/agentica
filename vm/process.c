@@ -943,18 +943,12 @@ static bool stops_child(req_kind kind) {
   return kind == REQ_LINE || kind == REQ_BYTES || kind == REQ_AVAILABLE || kind == REQ_SEND || kind == REQ_SPAWN;
 }
 
-/* A poll_line keeps the child when its task gives it up (a timeout or a cancel). When `finish` had cut a line by then,
-   the line goes back to the front of stdout with its ending, so the next read finds it. Until then a captured child's
-   Process.output does not hold that line. */
-static void give_back(request *q) {
-  agc_inbuf_cut *cut = &q->cut;
-  const proc *p = q->p;
-  if (cut->status != AGC_CUT_DATA || p->closed || p->out_cut || p->err_cut) return;
-  const uint8_t *ending = (const uint8_t *)"\r\n";
-  size_t ending_len = cut->taken - cut->len;
-  if (!agc_inbuf_unread(&q->p->out_buf, ending + 2 - ending_len, ending_len) ||
-      !agc_inbuf_unread(&q->p->out_buf, cut->data, cut->len))
-    agc_out_of_memory();
+/* A poll_line keeps the child when its task gives it up (a timeout or a cancel), and so does every read at a cancel.
+   When `finish` had cut a line or bytes by then, they go back to the front of stdout, a line with its ending, so the
+   next read finds them. Until then a captured child's Process.output does not hold them. */
+static void give_back(const request *q) {
+  proc *p = q->p;
+  if (!p->closed && !p->out_cut && !p->err_cut) agc_inbuf_give_back(&p->out_buf, &q->cut, line_kind(q->kind));
 }
 
 /* What a deadline does to a posted request, on the I/O thread: the kind's `pause`, before EXPIRED is published, or
@@ -993,13 +987,16 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
   return agc_stream_timed_out(vm, AGC_STREAM_PROCESS);
 }
 
-/* The cancel half runs on the I/O thread when the job loses its task (a detach, or the deadline after it). */
+/* The cancel half runs on the I/O thread when the job loses its task (a detach, or the deadline after it). A read
+   leaves the reader slot at once, so it takes nothing that comes later, and one that `finish` served gives its line
+   or bytes back: the task never took them (#2170). */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
   request *q = data;
   q->detached = true;
-  if (q->kind != REQ_POLL) return deadline && q->kind != REQ_SEND;
+  if (!line_kind(q->kind) && q->kind != REQ_BYTES && q->kind != REQ_AVAILABLE)
+    return deadline && q->kind != REQ_SEND;
   /* Here, before a read that the canceller starts next, so the line keeps its place. */
   if (q->finished)
     give_back(q);
