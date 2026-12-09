@@ -1,10 +1,10 @@
 /*
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), off unless AGENTICA_GC_YOUNG is
- * `atomic` (pointer-free values) or `all`. Value constructors bump-allocate in chunks that the running task takes from
- * the collector, so libgc's lock is taken once per chunk, not once per 4 KiB block (#2175). A chunk is an ordinary
- * collected object, kept while anything points into it, and never rewound. At the end of a turn that yields, once
- * the task has bumped about 1 MiB, the evacuation copies the young values its registers reach into the collector and
- * lets the chunk go, so a few live values no longer keep whole chunks. Core layer.
+ * `all`. Value constructors bump-allocate in chunks that the running task takes from the collector, so libgc's lock is
+ * taken once per chunk, not once per 4 KiB block (#2175). A chunk is an ordinary collected object, kept while anything
+ * points into it, and never rewound. At the start of a turn, once the task has bumped about 1 MiB, the evacuation
+ * copies the young values that its frames reach into the collector and lets the chunk go, so a few live values no
+ * longer keep whole chunks. Core layer.
  */
 #include "core.h"
 
@@ -14,7 +14,7 @@
    few values (a parked server connection) holds no chunk. Then chunks of YOUNG_FIRST bytes, doubling up to
    YOUNG_LAST. libgc adds a byte to each object for interior pointers: CHUNK_SLACK keeps a chunk in whole blocks. */
 #ifdef AGC_GC_STRESS
-/* The GC stress build takes chunks at once and evacuates at the end of every turn that yields. */
+/* The GC stress build takes chunks at once and evacuates at the start of every turn after one that bumped. */
 #define YOUNG_EARLY ((uint64_t)1)
 #else
 #define YOUNG_EARLY ((uint64_t)32 * 1024)
@@ -22,8 +22,8 @@
 #define YOUNG_FIRST ((size_t)32 * 1024)
 #define YOUNG_LAST ((size_t)1024 * 1024)
 #define CHUNK_SLACK ((size_t)16)
-/* A task evacuates at the first end of a turn after it has bumped YOUNG_WINDOW bytes since the last one: a window of
-   about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
+/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation: a
+   window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
 #else
@@ -48,13 +48,13 @@ _Static_assert(sizeof(void *) == 8, "young chunks assume 64-bit targets and 16-b
 #endif
 
 static agc_young_mode mode = AGC_YOUNG_OFF;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-bool agc_young_scanned_on, agc_young_atomic_on;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+bool agc_young_on;                                         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool agc_young_setting(const char *text, agc_young_mode *out) {
-  static const char *const names[] = {"off", "atomic", "all"};
+  static const char *const names[] = {"off", "all"};
   if (!text || !*text) return true;
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < 2; k++) {
     if (strcmp(text, names[k]) == 0) {
       *out = (agc_young_mode)k;
       return true;
@@ -67,8 +67,7 @@ void agc_young_setup(const char *text) {
   agc_young_mode chosen = AGC_YOUNG_OFF;
   (void)agc_young_setting(text, &chosen);
   mode = YOUNG_BUILD ? chosen : AGC_YOUNG_OFF;
-  agc_young_atomic_on = mode != AGC_YOUNG_OFF;
-  agc_young_scanned_on = mode == AGC_YOUNG_ALL;
+  agc_young_on = mode == AGC_YOUNG_ALL;
 }
 
 agc_young *agc_young_enter(agc_young *young) {
@@ -234,6 +233,7 @@ void agc_evac_end(agc_evac *e) {
     }
   }
   agc_young *y = e->young;
+  memset(y->region, 0, y->regions * sizeof *y->region);
   y->regions = 0;
   y->scanned.next = y->scanned.end = NULL;
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);

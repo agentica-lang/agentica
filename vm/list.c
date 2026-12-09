@@ -199,7 +199,7 @@ static void builder_begin(agc_list_builder *b, size_t n, uint32_t kind, const ag
   size_t items = trie_items(n);
   agc_list *l = list_alloc(n, n - items, kind);
   if (items) trie_make(l, items, kind, src, first, shared);
-  *b = (agc_list_builder){.out = l, .after = (char *)l->tail, .n = n, .kind = kind, .leaf = shared};
+  *b = (agc_list_builder){.out = l, .after = (char *)l->tail, .n = n, .kind = kind, .leaf = shared, .own = shared};
   builder_advance(b);
 }
 
@@ -562,9 +562,21 @@ void agc_list_evac(agc_evac *e, agc_list **slot) {
   *slot = agc_evac_copy(e, l, sizeof(agc_list) + tail_items(l) * stride_of(l->kind), false, AGC_EVAC_LIST, 0);
 }
 
-/* A branch at SHIFT holds branches at SHIFT - LIST_BITS, or leaves at LIST_BITS. AUX carries the shift and the kind. */
+static bool holds_young(const agc_evac *e, const agc_value *items) {
+  for (size_t k = 0; k < LIST_WIDTH; k++)
+    if (items[k].tag >= AGC_T_STRING && agc_evac_young(e, items[k].as.p)) return true;
+  return false;
+}
+
+/* A branch at SHIFT holds branches at SHIFT - LIST_BITS, or leaves at LIST_BITS. AUX carries the shift and the kind.
+   A leaf in a collector slab (a big build) is copied too when it holds young values, so it does not keep their chunks;
+   the slab itself may be shared, so it is never written. */
 static void evac_node(agc_evac *e, void **slot, uint32_t shift, uint32_t kind) {
-  if (!agc_evac_young(e, *slot)) return;
+  if (!agc_evac_young(e, *slot)) {
+    if (!shift && !kind && holds_young(e, *slot))
+      *slot = agc_evac_copy(e, *slot, LIST_WIDTH * sizeof(agc_value), false, AGC_EVAC_LEAF, 0);
+    return;
+  }
   if (shift)
     *slot = agc_evac_copy(e, *slot, sizeof(list_branch), false, AGC_EVAC_BRANCH, shift << 8 | kind);
   else
@@ -585,4 +597,22 @@ void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t 
     agc_value *items = object;
     for (size_t k = 0; k < LIST_WIDTH; k++) agc_evac_value(e, &items[k]);
   }
+}
+
+void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
+  if (!c->list || !agc_evac_young(e, c->list)) return;
+  agc_list_evac(e, (agc_list **)&c->list);
+  c->start = c->end = 0;
+  c->chunk = NULL;
+}
+
+/* The leaves from `own` on and the tail were made for the builder and are zero (void) until written. */
+void agc_list_builder_evac(agc_evac *e, agc_list_builder *b) {
+  if (!b->out || b->kind) return;
+  size_t leaves = trie_items(b->n) >> LIST_BITS;
+  for (size_t k = b->own; k < leaves; k++) {
+    agc_value *items = (agc_value *)(void *)leaf_of(b->out, k);
+    for (size_t i = 0; i < LIST_WIDTH; i++) agc_evac_value(e, &items[i]);
+  }
+  for (size_t i = 0; i < b->n - trie_items(b->n); i++) agc_evac_value(e, &b->out->tail[i]);
 }

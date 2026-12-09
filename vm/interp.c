@@ -2575,3 +2575,15 @@ void agc_steps_reset(agc_vm *vm, int64_t steps) {
   sync_budget(vm);
   atomic_store(&vm->rt->steps_left, steps > vm->batch ? steps - vm->batch : 0);
 }
+
+/* The kept items of a filter, written in place like the builder's; a stepper keeps what it holds. */
+void agc_native_evac(agc_evac *e, agc_native *st) {
+  agc_evac_value(e, &st->list);
+  agc_evac_value(e, &st->fn);
+  agc_evac_value(e, &st->acc);
+  agc_evac_value(e, &st->item);
+  agc_list_cursor_evac(e, &st->items);
+  agc_list_builder_evac(e, &st->out);
+  if (st->kind == AGC_NATIVE_FILTER && st->kept)
+    for (size_t k = 0; k < st->count; k++) agc_evac_value(e, &st->kept[k]);
+}

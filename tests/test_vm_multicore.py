@@ -192,7 +192,7 @@ def expected_young():
     return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
 
 
-@pytest.mark.parametrize("mode", ["off", "atomic", "all"])
+@pytest.mark.parametrize("mode", ["off", "all"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
@@ -240,7 +240,7 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
         pytest.skip("an ASan build has no young chunks")
     bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
     path = tmp_path / "cancelled.trace"
-    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "atomic", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
                                "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, "64 true\n"), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
@@ -249,9 +249,10 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
     assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
 
 
-# Two long loops with a small live set (#2204's review): one carries a State with a 64-key map, one keeps a short
-# string per round of about 640 KB of temporaries. Without the evacuation at the end of each window their live values
-# keep every chunk, and the heap in use grows to hundreds of MB.
+# Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
+# loop that parks on a channel every round and by List.map over a grid of 300 (a list whose leaves are in a collector
+# slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
+# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB.
 GROWING_LOOPS = {
     "state": """\
 struct State
@@ -280,10 +281,61 @@ def main() -> Void
   puts("#{kept.size}")
 end
 """,
+    "parked": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def produce(ch: Channel[Int], rounds: Int) -> Void
+  for i in 0...rounds
+    ch.send(i, 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new(1)
+  t = Task.spawn { produce(ch, 300000) }
+  s = State(n: 0, m: {})
+  for _ in 0...300000
+    i = ch.recv(60000).unwrap!
+    s = State(n: s.n + 1, m: s.m.put("k#{i % 64}", i))
+  end
+  Task.await(t)
+  puts("#{s.n} #{s.m.size}")
+end
+""",
+    "grid": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def main() -> Void
+  grid = (0...300).to_a.map { |i| State(n: i, m: {}) }
+  for _ in 0...1000
+    grid = grid.map { |s| State(n: s.n + 1, m: s.m.put("k#{s.n % 64}", s.n)) }
+  end
+  puts("#{grid[0].n} #{grid[299].m.size}")
+end
+""",
+    "mapped": """\
+def main() -> Void
+  kept = (0...200).to_a.map do |i|
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    "keep-#{i}-#{junk}"
+  end
+  puts("#{kept.size}")
+end
+""",
 }
 
 
-@pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n")])
+@pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
+                                          ("grid", "1000 64\n"), ("mapped", "200\n")])
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
     if asan_build():
@@ -346,6 +398,7 @@ def main() -> Void
   keys = (0...10).to_a.reverse.map { |i| "\\"k#{i}\\": #{i}" }.join(", ")
   doc = JSON.parse("{#{keys}, \\"list\\": [1, \\"two\\", 3.5]}").unwrap!
   plain = JSON.parse("{\\"a\\": 1, \\"b\\": [true, null]}").unwrap!
+  ordered = JSON.parse("{#{(0...10).to_a.map { |i| "\\"k#{i}\\": #{i}" }.join(", ")}}").unwrap!
   data = "bytes-value".bytes
   span = 3..9
   parsed = "42".to_i
@@ -357,6 +410,7 @@ def main() -> Void
   puts("#{table.size} #{table.get("p299").unwrap!.x} #{table.get("p5").some?} #{table.keys.first}")
   puts("#{seen.size} #{seen.include?("w1234")} #{seen.include?("w2000")}")
   puts("#{doc} #{doc.get("k3").unwrap!} #{plain}")
+  puts("#{ordered.get("k7").unwrap!} #{ordered}")
   puts("#{data.size} #{span.to_a.sum} #{parsed.unwrap!} #{add.call(1)} #{garbage > 0}")
 end
 """
@@ -365,8 +419,15 @@ end
 def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
     bytecode = program(tmp_path, "every", EVERY_LAYOUT)
     for mode in ("off", "all"):
-        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        path = tmp_path / ("every-%s.trace" % mode)
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
         assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
+        trace = path.read_text(encoding="utf-8")
+        evacuations = len(re.findall(r" gc evacuate task=", trace))
+        if mode == "off" or asan_build() or " gc collect at=" not in trace:
+            assert evacuations == 0, mode
+        else:
+            assert evacuations > 0
 
 
 EVERY_LAYOUT_OUTPUT = """\
@@ -375,6 +436,7 @@ p299 dot,box 7 seven
 299 299 false p0
 2000 true false
 {"k9":9,"k8":8,"k7":7,"k6":6,"k5":5,"k4":4,"k3":3,"k2":2,"k1":1,"k0":0,"list":[1,"two",3.5]} 3 {"a":1,"b":[true,null]}
+7 {"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}
 11 42 42 2301 true
 """
 
@@ -397,9 +459,7 @@ def test_young_chunks_take_most_values_off_the_collector(tmp_path):
         pytest.skip("an ASan build has no young chunks")
     bytecode = program(tmp_path, "state", GROWING_LOOPS["state"])
     off = boehm_objects(bytecode, tmp_path, "off")
-    atomic = boehm_objects(bytecode, tmp_path, "atomic")
     full = boehm_objects(bytecode, tmp_path, "all")
-    assert atomic[0] >= off[0] // 2 and atomic[1] * 10 < off[1], (off, atomic)
     assert full[0] * 10 < off[0] and full[1] * 10 < off[1], (off, full)
 
 

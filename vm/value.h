@@ -78,10 +78,11 @@ typedef struct {
 
 typedef struct agc_list agc_list;
 
+/* `own` is the first leaf that the builder writes: those before it are shared with the list it started from. */
 typedef struct {
   agc_list *out;
   char *next, *stop, *after;
-  size_t n, leaf;
+  size_t n, leaf, own;
   uint32_t kind;
 } agc_list_builder;
 
@@ -704,18 +705,18 @@ typedef struct {
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
    that with young allocation off a constructor pays one load of a global more than agc_alloc, and no thread-local
    access (a call on macOS and MinGW). */
-extern bool agc_young_scanned_on, agc_young_atomic_on; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+extern bool agc_young_on; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 extern _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 void *agc_young_alloc(agc_young *young, size_t size, bool atomic);
 static inline void *agc_alloc_young(size_t size) {
   agc_young *y;
-  if (__builtin_expect(agc_young_scanned_on, 0) && (y = agc_young_current) != NULL)
+  if (__builtin_expect(agc_young_on, 0) && (y = agc_young_current) != NULL)
     return agc_young_alloc(y, size, false);
   return agc_alloc(size);
 }
 static inline void *agc_alloc_young_atomic(size_t size) {
   agc_young *y;
-  if (__builtin_expect(agc_young_atomic_on, 0) && (y = agc_young_current) != NULL)
+  if (__builtin_expect(agc_young_on, 0) && (y = agc_young_current) != NULL)
     return agc_young_alloc(y, size, true);
   return agc_alloc_atomic(size);
 }
@@ -763,14 +764,20 @@ void agc_evac_value(agc_evac *e, agc_value *v);
 void *agc_evac_copy(agc_evac *e, const void *p, size_t size, bool atomic, agc_evac_kind kind, uint32_t aux);
 void agc_evac_end(agc_evac *e);
 void agc_list_evac(agc_evac *e, agc_list **slot);
+/* The list a cursor walks, and the items that a builder has written in place (its list is not moved). */
+void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c);
+void agc_list_builder_evac(agc_evac *e, agc_list_builder *b);
+/* The values a native frame of the interpreter holds (vm/interp.c). */
+struct agc_native;
+void agc_native_evac(agc_evac *e, struct agc_native *native);
 void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_map_evac(agc_evac *e, agc_map **slot);
 void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_json_evac(agc_evac *e, agc_json **slot);
 void agc_json_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
-/* AGENTICA_GC_YOUNG: "off" (the default), "atomic" (pointer-free objects only) or "all". agc_young_setting is false
-   for any other value (agc_launch_env reports it); agc_young_setup, from agc_init, keeps the default then. */
-typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ATOMIC, AGC_YOUNG_ALL } agc_young_mode;
+/* AGENTICA_GC_YOUNG: "off" (the default) or "all". agc_young_setting is false for any other value (agc_launch_env
+   reports it); agc_young_setup, from agc_init, keeps the default then. */
+typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ALL } agc_young_mode;
 bool agc_young_setting(const char *text, agc_young_mode *out);
 void agc_young_setup(const char *text);
 

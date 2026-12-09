@@ -213,7 +213,7 @@ static void young_settings(void) {
   agc_young_mode mode = AGC_YOUNG_ALL;
   assert(agc_young_setting(NULL, &mode) && mode == AGC_YOUNG_ALL);
   assert(agc_young_setting("off", &mode) && mode == AGC_YOUNG_OFF);
-  assert(agc_young_setting("atomic", &mode) && mode == AGC_YOUNG_ATOMIC);
+  assert(!agc_young_setting("atomic", &mode));
   assert(agc_young_setting("all", &mode) && mode == AGC_YOUNG_ALL);
   assert(!agc_young_setting("on", &mode) && !agc_young_setting("ALL", &mode));
   agc_young_setup("all");
