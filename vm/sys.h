@@ -52,6 +52,12 @@ void agc_sys_cond_destroy(agc_sys_cond *c);
 void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m);
 /* False when NS nanoseconds passed first. */
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns);
+/* The whole milliseconds of a wait of NS nanoseconds, rounded up and kept below INFINITE (0xFFFFFFFF), the Windows
+   wait that never ends. */
+static inline uint64_t agc_sys_wait_ms(uint64_t ns) {
+  uint64_t ms = ns / 1000000u + (ns % 1000000u != 0);
+  return ms < UINT32_MAX ? ms : UINT32_MAX - 1;
+}
 int agc_sys_rwlock_init(agc_sys_rwlock *l);
 
 /* STACK is rounded up to the page, and on POSIX to PTHREAD_STACK_MIN. POSIX needs a size (0 is -EINVAL); on Windows 0

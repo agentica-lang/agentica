@@ -31,8 +31,14 @@ void agc_sys_cond_destroy(agc_sys_cond *c) { uv_cond_destroy(cond(c)); }
 void agc_sys_cond_signal(agc_sys_cond *c) { uv_cond_signal(cond(c)); }
 void agc_sys_cond_broadcast(agc_sys_cond *c) { uv_cond_broadcast(cond(c)); }
 void agc_sys_cond_wait(agc_sys_cond *c, agc_sys_mutex *m) { uv_cond_wait(cond(c), mutex(m)); }
+/* SleepConditionVariableCS counts its time-out in ticks of the system clock, so it can time out up to a tick before
+   the time asked for, and uv_cond_timedwait rounds the nanoseconds down to milliseconds. The wait goes on for the rest,
+   by the clock, so false always means that NS passed (#2187). */
 bool agc_sys_cond_timedwait(agc_sys_cond *c, agc_sys_mutex *m, uint64_t ns) {
-  return uv_cond_timedwait(cond(c), mutex(m), ns) == 0;
+  uint64_t deadline = agc_sys_hrtime_ns() + ns;
+  for (uint64_t now = agc_sys_hrtime_ns(); now < deadline; now = agc_sys_hrtime_ns())
+    if (uv_cond_timedwait(cond(c), mutex(m), agc_sys_wait_ms(deadline - now) * 1000000u) == 0) return true;
+  return false;
 }
 
 int agc_sys_rwlock_init(agc_sys_rwlock *l) { return uv_rwlock_init(rwlock(l)); }

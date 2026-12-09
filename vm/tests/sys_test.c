@@ -27,14 +27,26 @@ static void signal_later(void *arg) {
   agc_sys_mutex_unlock(&g->lock);
 }
 
+static void test_wait_ms(void) {
+  assert(agc_sys_wait_ms(0) == 0 && agc_sys_wait_ms(1) == 1 && agc_sys_wait_ms(1000000) == 1);
+  assert(agc_sys_wait_ms(1500000) == 2 && agc_sys_wait_ms(UINT64_C(20000000)) == 20);
+  assert(agc_sys_wait_ms(UINT64_MAX) == UINT32_MAX - 1);
+}
+
 static void test_timed_wait(void) {
   gate g = {.ready = false};
   assert(agc_sys_mutex_init(&g.lock) == 0 && agc_sys_cond_init(&g.wake) == 0);
   agc_sys_mutex_lock(&g.lock);
-  uint64_t start = agc_sys_hrtime_ns();
-  bool woken = agc_sys_cond_timedwait(&g.wake, &g.lock, UINT64_C(20000000));
-  /* A spurious wake would return true early; none is expected with nobody signalling, and the clock must show it. */
-  assert(!woken && agc_sys_hrtime_ns() - start >= UINT64_C(20000000));
+  /* A timed out wait lasts at least its time, by the clock, also when it is not a whole number of milliseconds or of
+     the ticks of the Windows clock (15.6 ms by default). A spurious wake would return true early; none is expected
+     with nobody signalling. */
+  static const uint64_t waits[] = {UINT64_C(1500000), UINT64_C(20000000), UINT64_C(20000000), UINT64_C(25300000)};
+  for (size_t k = 0; k < sizeof waits / sizeof waits[0]; k++) {
+    uint64_t start = agc_sys_hrtime_ns();
+    bool woken = agc_sys_cond_timedwait(&g.wake, &g.lock, waits[k]);
+    assert(!woken && agc_sys_hrtime_ns() - start >= waits[k]);
+  }
+  assert(!agc_sys_cond_timedwait(&g.wake, &g.lock, 0));
   agc_sys_mutex_unlock(&g.lock);
 
   agc_sys_thread t;
@@ -97,6 +109,7 @@ static void test_sizes(void) {
 }
 
 int main(void) {
+  test_wait_ms();
   test_timed_wait();
   test_trylock();
   test_small_stack();
