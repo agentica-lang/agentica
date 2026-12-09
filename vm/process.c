@@ -41,8 +41,6 @@
 #define ERR_CHUNK 4096
 #define REAP_MS 1000
 #define GRACE_MS 1000
-/* How long a stop that found the child in the middle of its exit waits for that exit (agc_proc_ends_within). */
-#define EXITING_MS 100
 #define GROUP_POLL_MS 20
 #define URING_ENV "UV_USE_IO_URING="
 #define CHANNEL_PREFIX AGC_CHANNEL_ENV "="
@@ -405,9 +403,10 @@ static void finished(proc *p, int64_t status) {
    TerminateProcess on an ended process fails and libuv maps that to
    UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
    someone else reaped the child (a host with SIGCHLD set to SIG_IGN, or its
-   own reaper); no exit status is ever seen then. On Windows libuv (win/process.c, uv__kill) reports UV_EACCES instead
-   when the child is in the middle of its exit (its code still reads 259 and its handle is not yet signaled): the
-   handle is then waited for, up to EXITING_MS, and a child that ended counts as ESRCH (#2149). If ESRCH ever
+   own reaper); no exit status is ever seen then. On Windows a child in the middle of its exit, whose code still reads
+   259 and whose handle is not yet signaled, makes libuv (win/process.c, uv__kill) give UV_EPERM instead: the
+   termination has begun (agc_proc_denied_stop_is_exit), so that is ESRCH too, and libuv's exit callback reaps the
+   child (#2149). If ESRCH ever
    comes while `running` is still true, the exit is awaited, for up to REAP_MS
    at the end of a run. */
 static int signal_child(proc *p, int sig) {
@@ -416,9 +415,7 @@ static int signal_child(proc *p, int sig) {
      pid may already be another process's. A group the end-of-run wait found gone (group_gone) is not signalled. */
   int rc = p->group && !p->group_gone && p->process.pid > 0 ? uv_kill(-p->process.pid, sig) : UV_ESRCH;
   if (rc == UV_ESRCH && p->running) rc = uv_process_kill(&p->process, sig);
-#ifdef _WIN32
-  if (rc == UV_EACCES && agc_proc_ends_within(p->process.process_handle, EXITING_MS)) rc = UV_ESRCH;
-#endif
+  if (rc == UV_EPERM && agc_proc_denied_stop_is_exit()) rc = UV_ESRCH;
   if (rc == UV_ESRCH) rc = 0;
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "%s pid=%d group=%d rc=%d", sig == SIGKILL ? "kill" : "term",
             (int)p->process.pid, p->group ? 1 : 0, rc);
