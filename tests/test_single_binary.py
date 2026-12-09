@@ -612,7 +612,7 @@ def test_a_bad_young_setting_is_a_start_error(tmp_path):
     """AGENTICA_GC_YOUNG takes off, all or check (vm/nursery.c); anything else is a start error (status 2), and so is
     check on Windows, which has no such mode."""
     program = compile_agc(HELLO, tmp_path / "hello.agcb")
-    windows = os.name == "nt"
+    windows = TARGET_OS == "windows"
     for setting in ("on", "ALL", "1", "atomic") + (("check",) if windows else ()):
         refused = run_vm(program, env=vm_environment({"AGENTICA_GC_YOUNG": setting}), timeout=scaled(10))
         assert (refused.code, refused.stdout, "AGENTICA_GC_YOUNG needs" in refused.stderr) == (2, "", True)

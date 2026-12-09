@@ -94,9 +94,11 @@ static void let_go(const agc_young_region *region, uint32_t regions, uint64_t ow
 }
 
 void agc_young_release(agc_young *young) {
-  let_go(young->held, young->held_n, young->owner);
-  young->held = NULL;
-  young->held_n = 0;
+  agc_young_window *w = young->window;
+  if (!w || !w->held_n) return;
+  let_go(w->held, w->held_n, young->owner);
+  w->held = NULL;
+  w->held_n = 0;
 }
 
 void agc_young_drop(agc_young *young) {
@@ -139,10 +141,12 @@ static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) 
     return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
   s->size = s->size ? (s->size < YOUNG_LAST ? s->size * 2 : YOUNG_LAST) : YOUNG_FIRST;
-  y->full += (size_t)(s->next - s->start);
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
+  char **start = atomic ? &y->window->atomic_start : &y->window->scanned_start;
+  y->window->full += (size_t)(s->next - *start);
   size_t room;
   char *chunk = take(y, s->size - CHUNK_SLACK, atomic, &room);
-  s->start = chunk;
+  *start = chunk;
   s->next = chunk + size;
   s->end = chunk + room;
   return chunk;
@@ -174,14 +178,16 @@ void *agc_young_alloc_values(agc_young *y, size_t size) {
   size_t room;
   if (size < AGC_YOUNG_SMALL) return bump(y, size, false);
   if (!y->regions) return agc_alloc(size);
-  y->full += size;
+  y->window->full += size;
   return take(y, size, false, &room);
 }
 
 /* The bytes bumped in the window: its full parts, and the two chunks up to their bump pointers. */
 bool agc_young_due(const agc_young *y) {
-  size_t open = (size_t)(y->scanned.next - y->scanned.start) + (size_t)(y->atomic.next - y->atomic.start);
-  return y->regions && y->full + open >= YOUNG_WINDOW;
+  const agc_young_window *w = y->window;
+  if (!y->regions) return false;
+  size_t open = (size_t)(y->scanned.next - w->scanned_start) + (size_t)(y->atomic.next - w->atomic_start);
+  return w->full + open >= YOUNG_WINDOW;
 }
 
 bool agc_evac_young(const agc_evac *e, const void *p) {
@@ -205,30 +211,30 @@ bool agc_evac_young(const agc_evac *e, const void *p) {
    only E (on the C stack) reaches. */
 void agc_evac_begin(agc_evac *e, agc_young *young) { *e = (agc_evac){.young = young}; }
 
-static size_t slot_of(const agc_young *y, const void *p) {
-  size_t k = (size_t)(((uintptr_t)p >> 4) * UINT64_C(0x9e3779b97f4a7c15)) & (y->cap - 1);
-  while (y->table[k].from && y->table[k].from != p) k = (k + 1) & (y->cap - 1);
+static size_t slot_of(const agc_young_window *w, const void *p) {
+  size_t k = (size_t)(((uintptr_t)p >> 4) * UINT64_C(0x9e3779b97f4a7c15)) & (w->cap - 1);
+  while (w->table[k].from && w->table[k].from != p) k = (k + 1) & (w->cap - 1);
   return k;
 }
 
-static void grow_table(agc_young *y) {
-  const agc_evac_pair *old = y->table;
-  size_t cap = y->cap;
-  y->cap = cap ? agc_size_mul(cap, 2) : 16;
-  y->table = agc_alloc(agc_size_mul(y->cap, sizeof *y->table));
+static void grow_table(agc_young_window *w) {
+  const agc_evac_pair *old = w->table;
+  size_t cap = w->cap;
+  w->cap = cap ? agc_size_mul(cap, 2) : 16;
+  w->table = agc_alloc(agc_size_mul(w->cap, sizeof *w->table));
   for (size_t k = 0; k < cap; k++)
-    if (old[k].from) y->table[slot_of(y, old[k].from)] = old[k];
+    if (old[k].from) w->table[slot_of(w, old[k].from)] = old[k];
 }
 
 void *agc_evac_copy(agc_evac *e, const void *p, size_t size, bool atomic, agc_evac_kind kind, uint32_t aux) {
-  agc_young *y = e->young;
-  if (y->used * 2 >= y->cap) grow_table(y);
-  size_t k = slot_of(y, p);
-  if (y->table[k].from) return y->table[k].to;
+  agc_young_window *w = e->young->window;
+  if (w->used * 2 >= w->cap) grow_table(w);
+  size_t k = slot_of(w, p);
+  if (w->table[k].from) return w->table[k].to;
   void *to = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   memcpy(to, p, size);
-  y->table[k] = (agc_evac_pair){p, to};
-  y->used++;
+  w->table[k] = (agc_evac_pair){p, to};
+  w->used++;
   if (atomic) return to;
   if (e->todo_n == e->todo_cap) {
     agc_evac_item *todo = agc_alloc(agc_size_mul(e->todo_cap ? e->todo_cap * 2 : 16, sizeof *todo));
@@ -300,25 +306,26 @@ static void copy_children(agc_evac *e) {
 void agc_evac_end(agc_evac *e) {
   copy_children(e);
   agc_young *y = e->young;
-  e->copied = y->used;
+  agc_young_window *w = y->window;
+  e->copied = w->used;
   agc_young_release(y);
   if (y->hold) {
-    y->held = y->region;
-    y->held_n = y->regions;
+    w->held = y->region;
+    w->held_n = y->regions;
     y->region = NULL;
     y->region_cap = 0;
   } else {
     let_go(y->region, y->regions, y->owner);
-    if (y->regions) memset(y->region, 0, y->regions * sizeof *y->region);
+    memset(y->region, 0, y->regions * sizeof *y->region);
   }
   if (mode == AGC_YOUNG_CHECK) y->atomic.next = y->atomic.end = NULL;
   y->regions = 0;
-  y->full = 0;
   y->hold = false;
-  y->table = NULL;
-  y->cap = y->used = 0;
-  y->scanned.start = y->scanned.next = y->scanned.end = NULL;
-  y->atomic.start = y->atomic.next;
+  w->full = 0;
+  w->table = NULL;
+  w->cap = w->used = 0;
+  y->scanned.next = y->scanned.end = w->scanned_start = NULL;
+  w->atomic_start = y->atomic.next;
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 

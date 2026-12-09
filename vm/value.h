@@ -695,7 +695,7 @@ agc_alloc_counts agc_alloc_count_end(void);
    has bumped in since its last evacuation: what an evacuation copies out. */
 #define AGC_YOUNG_SMALL ((size_t)4096)
 typedef struct {
-  char *start, *next, *end;
+  char *next, *end;
   size_t size;
 } agc_young_space;
 typedef struct {
@@ -705,17 +705,24 @@ typedef struct {
   const void *from;
   void *to;
 } agc_evac_pair;
+/* What only a task with chunks needs, made with its first chunk, so that a task without them stays small. */
 typedef struct {
-  agc_young_space scanned, atomic;
-  uint64_t early;
-  /* The bytes bumped in the parts of the window that take no more. */
+  /* Where the bytes bumped in each chunk of the window start, and the bytes bumped in the parts that take no more. */
+  char *scanned_start, *atomic_start;
   size_t full;
-  /* `held`: the parts of the window before, which a job still reads (agc_young_hold). */
-  agc_young_region *region, *held;
-  uint32_t regions, region_cap, held_n;
+  /* The parts of the window before, which a job still reads (agc_young_hold). */
+  agc_young_region *held;
+  uint32_t held_n;
   /* The copy of each object that left the window, by an escape or the evacuation. */
   agc_evac_pair *table;
   size_t cap, used;
+} agc_young_window;
+typedef struct {
+  agc_young_space scanned, atomic;
+  uint64_t early;
+  agc_young_region *region;
+  agc_young_window *window;
+  uint32_t regions, region_cap;
   /* `chunks`: the task has made `early` bytes, so since the start of a turn it takes chunks. */
   bool chunks, hold;
   /* The task's id, for the report of the check mode. */

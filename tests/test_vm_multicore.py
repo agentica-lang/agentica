@@ -133,7 +133,10 @@ def young_modes():
     would run `off` again; Windows has no check mode (chunks that fault once their task let them go)."""
     if asan_build():
         return ("off",)
-    return ("off", "all") if os.name == "nt" else ("off", "all", "check")
+    return ("off", "all") if WINDOWS else ("off", "all", "check")
+
+
+NO_CHECK_MODE = "host-only: Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
 
 
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
@@ -211,7 +214,7 @@ def expected_young():
 @pytest.mark.parametrize("mode", ["off", "all", "check"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
     if mode not in young_modes():
-        pytest.skip("this binary has no %s mode" % mode)
+        pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
@@ -519,7 +522,7 @@ def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, las
     """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
     process."""
     if "check" not in young_modes() or without_collector():
-        pytest.skip("no check mode, or a sanitizer build")
+        pytest.skip(NO_CHECK_MODE if WINDOWS else "a sanitizer build has no collector")
     bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
     child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, env=vm_environment({"AGENTICA_GC_YOUNG": "check"}))
@@ -527,7 +530,7 @@ def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, las
         lines = child.stdout.read().decode().splitlines()
     _, status, usage = os.wait4(child.pid, 0)
     child.returncode = os.waitstatus_to_exitcode(status)
-    peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+    peak = usage.ru_maxrss / (1 << 20 if TARGET_OS == "darwin" else 1 << 10)
     assert (child.returncode, lines[-1:]) == (0, [last]) and peak < 256, peak
 
 
@@ -581,7 +584,7 @@ end
 """
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the program names libc.so.6")
+@host_only(not TARGET_OS.startswith("linux"), "the program names the C library by glibc's file, libc.so.6")
 def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_path):
     bytecode = program(tmp_path, "tables", RUN_TABLES)
     output = "sorted 1\n0,1,3,4,6,7,8,10\nsorted 2\n0,1,2,4,5,7,8,9\nsorted 3\n1,2,3,5,6,8,9,10\n"

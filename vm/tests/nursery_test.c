@@ -69,7 +69,7 @@ int main(void) {
     agc_value escaped = agc_escape(sent), again = sent;
     assert(!agc_young_outside(sent.as.p) && agc_young_outside(escaped.as.p));
     /* One copy for a value, however often it leaves the window. */
-    assert(agc_escape(sent).as.p == escaped.as.p && young.used == 2);
+    assert(agc_escape(sent).as.p == escaped.as.p && young.window->used == 2);
     /* A struct too big for a chunk is a part of the window too, so an evacuation follows its fields. */
     agc_struct *big = agc_new_struct(0, 1000);
     big->fields[999] = record("big");
@@ -92,9 +92,9 @@ int main(void) {
     agc_young_hold(&young);
     agc_evac_begin(&e, &young);
     agc_evac_end(&e);
-    assert(young.held_n >= 5 && reads(first, "first") && reads(last, "last"));
+    assert(young.window->held_n >= 5 && reads(first, "first") && reads(last, "last"));
     agc_young_release(&young);
-    assert(!young.held_n);
+    assert(!young.window->held_n);
     faults(first, "a missed root");
     faults(last, "a missed root");
     agc_young_leave(NULL);
