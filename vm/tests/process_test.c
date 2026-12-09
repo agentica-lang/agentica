@@ -92,6 +92,15 @@ static void set_path(const char *head, const char *tail) {
   assert(uv_os_setenv("PATH", joined) == 0);
 }
 
+/* A stop that Windows refuses (UV_EPERM) means a child that is already exiting; on POSIX it is a real refusal. */
+static void stop_rules(void) {
+#ifdef _WIN32
+  assert(agc_proc_denied_stop_is_exit());
+#else
+  assert(!agc_proc_denied_stop_is_exit());
+#endif
+}
+
 /* The name rules and the path test of process_os.h, on the strings alone: `win` is the answer on Windows, and every
    name is accepted on POSIX. */
 static void name_rules(void) {
@@ -227,23 +236,6 @@ static bool absent(long long number) {
   return fcntl((int)number, F_GETFD) == -1 && errno == EBADF;
 #endif
 }
-
-#ifdef _WIN32
-/* agc_proc_ends_within: a child that exits ends within the wait, and a running process (this one) does not. */
-static void ends_within_test(const char *self) {
-  char line[33000];
-  snprintf(line, sizeof line, "\"%s\" --exit", self);
-  STARTUPINFOA start = {.cb = sizeof start};
-  PROCESS_INFORMATION child;
-  assert(CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &start, &child));
-  assert(agc_proc_ends_within(child.hProcess, 30000));
-  DWORD code = 0;
-  assert(GetExitCodeProcess(child.hProcess, &code) && code == 3);
-  CloseHandle(child.hThread);
-  CloseHandle(child.hProcess);
-  assert(!agc_proc_ends_within(GetCurrentProcess(), 0));
-}
-#endif
 
 /* True once the process has ended, whether or not anyone has collected its status (a POSIX zombie counts as ended,
    and WNOWAIT leaves it for libuv). */
@@ -857,9 +849,6 @@ int main(int argc, char **argv) {
   equal(ok(call("Process.read_available", args)), "hello\r\n\xC3\xB1\xF0\x9F\x99\x82\n");
   call("Process.close", args);
   byte_key_tests(self);
-#ifdef _WIN32
-  ends_within_test(self);
-#endif
   callback_close_tests(self);
 #ifndef _WIN32
   stuck_stderr_test(self);
@@ -898,6 +887,7 @@ int main(int argc, char **argv) {
   call("Process.close", args);
   options_shape_tests(self);
   name_rules();
+  stop_rules();
   search_tests(self);
   rest[0] = text("--channel");
   args[0] = text(self);

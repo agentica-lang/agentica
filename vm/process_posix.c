@@ -66,6 +66,8 @@ bool agc_proc_drains(void) { return true; }
 
 bool agc_proc_groups(void) { return true; }
 
+bool agc_proc_denied_stop_is_exit(void) { return false; }
+
 int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len) {
   for (;;) {
     ssize_t n = read((int)fd, buf, len);
