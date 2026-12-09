@@ -72,4 +72,10 @@ int agc_proc_pty_resize(intptr_t fd, int rows, int cols);
    there (always on Windows), or the system error number negated. fd is the pipe's descriptor (uv_os_fd_t). */
 int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len);
 
+/* True when the process of HANDLE (a uv_process_t's process_handle) ends within MS. A stop of a child that is in the
+   middle of its exit fails on Windows: TerminateProcess refuses with ERROR_ACCESS_DENIED, and libuv gives UV_EACCES
+   while the exit code still reads STILL_ACTIVE and the handle is not yet signaled. It exists only on Windows: a POSIX
+   stop does not fail that way. */
+bool agc_proc_ends_within(void *handle, unsigned ms);
+
 #endif

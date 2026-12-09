@@ -109,6 +109,10 @@ int agc_proc_env_name_compare(const char *a, size_t asize, const char *b, size_t
 
 bool agc_proc_env_case_blind(void) { return true; }
 
+bool agc_proc_ends_within(void *handle, unsigned ms) {
+  return WaitForSingleObject((HANDLE)handle, ms) == WAIT_OBJECT_0;
+}
+
 bool agc_proc_drains(void) { return false; }
 
 bool agc_proc_groups(void) { return false; }

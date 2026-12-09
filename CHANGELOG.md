@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A read whose task is cancelled no longer loses a line: `TCP` reads give back a line that arrived as the cancel landed, and `Process.read_line`, `read_bytes` and `channel_read_line` no longer take the output that comes after the cancel (#2170).
+- On Windows, `Process.close` of a child that was ending at that moment no longer fails with `RUNTIME-PROCESS-CLOSE` (#2149).
 
 ## [0.42.1] - 2026-12-09
 
