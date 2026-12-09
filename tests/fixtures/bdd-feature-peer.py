@@ -1,7 +1,8 @@
 """The server that the hooks of tests/test_bdd_feature_hooks.py start: a counter over HTTP on a free port.
 
-GET /hit adds one, GET /reset sets zero, and every answer is the count. It logs "start PORT PID" to the file named by
-the argument, and stops when it is killed.
+GET /hit adds one, GET /reset sets zero, and every answer is the count. It logs "start PORT PID" to a file of its own,
+the argument followed by "-PID": two peers that append to one file can overwrite each other on Windows, where an
+append seeks to the end and then writes. It stops when it is killed.
 """
 import http.server
 import os
@@ -36,7 +37,7 @@ class Server(http.server.HTTPServer):
 
 
 server = Server(("127.0.0.1", 0), Counter)
-with open(sys.argv[1], "a") as log:
+with open("%s-%d" % (sys.argv[1], os.getpid()), "x") as log:
     log.write("start %d %d\n" % (server.server_address[1], os.getpid()))
 print(server.server_address[1], flush=True)
 server.serve_forever()
