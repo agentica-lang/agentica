@@ -148,14 +148,17 @@ def test_the_front_end_std_modules_and_any_other_file_take_the_full_path(tree, c
 def test_the_c_trace_and_cchecker_outputs_and_a_run_of_everything(capsys):
     def picked(files):
         out = changes.classify(files)
-        return [key for key in ("c", "trace", "cchecker") if out[key]]
+        return [key for key in ("c", "trace", "cchecker", "shared") if out[key]]
 
-    assert picked(["vm/trace.c"]) == ["c", "trace", "cchecker"]
-    assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c"]
+    assert picked(["vm/trace.c"]) == ["c", "trace", "cchecker", "shared"]
+    assert picked(["tests/fixtures/native/peer.c", "examples/ffi/lib.c"]) == ["c", "shared"]
+    assert picked(["tests/fixtures/vm/hello.agc", "tests/fixtures/vm/hello.expected"]) == ["shared"]
+    assert picked(["tests/fixtures/cli/forms.json", "compiler/lexer/lexer.agc"]) == []
     assert picked(["cchecker-baseline.json"]) == ["cchecker"]
     assert picked(["compiler/app/cli.agc", "examples/ffi/main.agc"]) == []
     changes.main(["ci_changes.py", "--all"])
-    assert capsys.readouterr().out.splitlines() == ["c=true", "trace=true", "cchecker=true", "platforms=true",
+    assert capsys.readouterr().out.splitlines() == ["c=true", "trace=true", "cchecker=true", "shared=true",
+                                                    "platforms=true",
                                                     "std_only=false", "std_tests=", "std_fixtures="]
 
 
