@@ -312,8 +312,8 @@ PROC = pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /pr
 POSIX = pytest.mark.skipif(os.name != "posix", reason="signals")
 
 
-def watch_env(path=None):
-    env = {**os.environ, "STEP_WATCH_SUDO": "0"}
+def watch_env(path=None, sudo="0"):
+    env = {**os.environ, "STEP_WATCH_SUDO": sudo}
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     return env
@@ -325,12 +325,12 @@ def watch(*words, after=1, path=None):
 
 
 @contextlib.contextmanager
-def watching(tmp_path, *words, after=1, **popen):
+def watching(tmp_path, *words, after=1, path=None, sudo="0", **popen):
     """The wrapper around a long command, running; its standard error goes to a file that the test polls."""
     log = tmp_path / "stderr.txt"
     with log.open("w", encoding="utf-8") as err:
         wrapper = subprocess.Popen([*STEP_WATCH, "--after", str(after), "--", *words], stdout=subprocess.PIPE,
-                                   stderr=err, text=True, env=watch_env(), **popen)
+                                   stderr=err, text=True, env=watch_env(path, sudo), **popen)
         try:
             yield wrapper, log
         finally:
@@ -361,6 +361,12 @@ def is_gone(pid, seconds=10):
     return False
 
 
+def fake_tool(directory, name, body):
+    path = directory / name
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
 @PROC
 @POSIX
 def test_step_watch_dumps_the_threads_and_the_children_of_a_slow_command(tmp_path):
@@ -383,18 +389,17 @@ def test_step_watch_is_silent_for_a_fast_command_and_passes_the_exit_code_throug
 @PROC
 @POSIX
 def test_step_watch_ends_with_the_command_when_ps_is_stuck(tmp_path):
-    fake = tmp_path / "ps"
-    fake.write_text("#!/bin/sh\nexec sleep 15\n", encoding="utf-8")
-    fake.chmod(0o755)
+    fake_tool(tmp_path, "ps", f'touch "{tmp_path}/ps.called"\nexec sleep 30')
     started = time.monotonic()
-    result = watch(sys.executable, "-c", "import time; time.sleep(3)", path=tmp_path)
+    result = watch(sys.executable, "-c", "import time; time.sleep(2)", path=tmp_path)
     assert result.returncode == 0
     assert time.monotonic() - started < 8
+    assert (tmp_path / "ps.called").exists()
 
 
 @POSIX
 def test_step_watch_ends_a_command_and_its_children_when_the_runner_signals_the_group(tmp_path):
-    # The runner signals the process group of the step; the wrapper is the leader of its own session here, as a step is.
+    # Simulates the runner, which signals the process group of the step: the wrapper leads its own session here.
     with watching(tmp_path, "sh", "-c", "sleep 30 & echo $!; wait", after=300, start_new_session=True) as (wrapper, _):
         grandchild = int(wrapper.stdout.readline())
         os.killpg(wrapper.pid, signal.SIGTERM)
@@ -408,4 +413,24 @@ def test_step_watch_forwards_a_signal_sent_to_the_wrapper_alone(tmp_path):
         command = int(wrapper.stdout.readline())
         wrapper.send_signal(signal.SIGINT)
         assert wrapper.wait(timeout=20) == 130
+        assert is_gone(command)
+
+
+@PROC
+@POSIX
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads the kernel stacks itself, so sudo is never asked")
+def test_step_watch_reads_the_kernel_stacks_through_sudo(tmp_path):
+    fake_tool(tmp_path, "sudo", 'echo "fake-sudo-stack $*"')
+    with watching(tmp_path, "sleep", "30", path=tmp_path, sudo="1") as (wrapper, log):
+        dump = wait_for(log, "end of the dump")
+    assert re.search(r"kernel stacks:\nfake-sudo-stack -n tail -n \+1 /proc/\d+/task/\d+/stack", dump)
+
+
+@PROC
+@POSIX
+def test_step_watch_kills_the_command_when_the_wrapper_is_killed(tmp_path):
+    with watching(tmp_path, "sh", "-c", "echo $$; exec sleep 30", after=300, start_new_session=True) as (wrapper, _):
+        command = int(wrapper.stdout.readline())
+        wrapper.kill()
+        assert wrapper.wait(timeout=20) == -signal.SIGKILL
         assert is_gone(command)

@@ -4,8 +4,9 @@
     step_watch.py [--after SECONDS] -- COMMAND [ARG...]
 
 The command's output goes straight through and its exit status is the script's (128 + N when a signal N ended it). The
-command stays in this script's process group, so a signal to the group reaches it directly; SIGINT and SIGTERM sent to
-this script alone are forwarded, and on Linux the command dies with the script (PR_SET_PDEATHSIG). The dump goes to
+command stays in this script's process group, so a signal to the group reaches it and its children directly; SIGINT and
+SIGTERM sent to this script alone are forwarded, and the command (not its children, which rely on the group) dies with
+this script (PR_SET_PDEATHSIG). Only Linux with /proc gets the watch; anywhere else the command just runs. The dump goes to
 standard error once, from a thread, and ends with a `step_watch: end of the dump` line; the script keeps waiting: it
 ends when the command does, even if `ps` or a /proc file is stuck on a task of the kernel, and the step's
 `timeout-minutes` still ends a hang. The dump has the processes of the command (its children, grandchildren, ...) and,
@@ -13,7 +14,6 @@ for every thread, its kernel wait (`wchan`, `syscall`, and the kernel `stack` th
 STEP_WATCH_SUDO=0).
 """
 import argparse
-import ctypes
 import os
 import signal
 import subprocess
@@ -25,20 +25,23 @@ PS_COLUMNS = "pid,ppid,stat,etime,wchan:20,cmd"
 READ_TIMEOUT = 10
 
 
-def run_ps(*args):
+def run_ps(*args, check=True):
     return subprocess.run(["ps", *args], capture_output=True, text=True, timeout=READ_TIMEOUT,
-                          stdin=subprocess.DEVNULL, check=True).stdout
+                          stdin=subprocess.DEVNULL, check=check).stdout
 
 
 def command_processes(root_pid):
-    children = {}
-    for line in run_ps("-e", "-o", "pid=,ppid=").splitlines():
-        pid, ppid = (int(word) for word in line.split())
+    """The command's descendants and the processes of its group (reparented orphans stay in it)."""
+    children, rows = {}, []
+    for line in run_ps("-e", "-o", "pid=,ppid=,pgid=").splitlines():
+        pid, ppid, pgid = (int(word) for word in line.split())
+        rows.append((pid, pgid))
         children.setdefault(ppid, []).append(pid)
-    found, queue = [], [root_pid]
+    group = next((pgid for pid, pgid in rows if pid == root_pid), os.getpgrp())
+    found, queue = {pid for pid, pgid in rows if pgid == group}, [root_pid]
     while queue:
         pid = queue.pop()
-        found.append(pid)
+        found.add(pid)
         queue.extend(children.get(pid, []))
     return sorted(found)
 
@@ -89,12 +92,10 @@ def dump_process(pid, done):
 
 def dump(root_pid, after, done):
     print(f"step_watch: still running after {after} s; the process tree of pid {root_pid}:", file=sys.stderr)
-    if not Path("/proc").is_dir():
-        print("step_watch: no /proc here, no dump", file=sys.stderr)
-        return
     try:
         pids = command_processes(root_pid)
-        print(run_ps("-ww", "-o", PS_COLUMNS, "-p", ",".join(map(str, pids))), end="", file=sys.stderr)
+        # ps exits 1 when one of the pids has gone, and still prints the others
+        print(run_ps("-ww", "-o", PS_COLUMNS, "-p", ",".join(map(str, pids)), check=False), end="", file=sys.stderr)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"step_watch: the process list failed: {error}", file=sys.stderr)
         pids = [root_pid]
@@ -108,19 +109,24 @@ def dump(root_pid, after, done):
 
 
 def child_setup_hook(signals):
-    """Runs in the child before exec: it must not keep the signals that the parent blocks around Popen, and on Linux
-    it dies with the parent."""
-    prctl = ctypes.CDLL(None).prctl if sys.platform.startswith("linux") else None
-    parent = os.getpid()
+    """Runs in the child before exec: it gets the default signals back, unblocked (the parent blocks them around Popen),
+    and it dies with the parent."""
+    import ctypes
+    prctl, parent = ctypes.CDLL(None).prctl, os.getpid()
 
     def hook():
+        for number in signals:
+            signal.signal(number, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
-        if prctl:
-            prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
-            if os.getppid() != parent:
-                os._exit(1)
+        prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+        if os.getppid() != parent:
+            os._exit(1)
 
     return hook
+
+
+def exit_status(code):
+    return 128 - code if code < 0 else code
 
 
 def main(argv):
@@ -131,6 +137,12 @@ def main(argv):
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("no command")
+    if not (sys.platform.startswith("linux") and Path("/proc").is_dir()):
+        try:
+            return exit_status(subprocess.run(command).returncode)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"step_watch: {command[0]}: {getattr(error, 'strerror', None) or error}", file=sys.stderr)
+            return 127
     child = None
 
     def forward(number, frame):
@@ -140,17 +152,14 @@ def main(argv):
     signals = (signal.SIGINT, signal.SIGTERM)
     for name in signals:
         signal.signal(name, forward)
-    has_mask = hasattr(signal, "pthread_sigmask")
-    if has_mask:
-        signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+    signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     try:
-        child = subprocess.Popen(command, preexec_fn=child_setup_hook(signals) if has_mask else None)
-    except OSError as error:
-        print(f"step_watch: {command[0]}: {error.strerror}", file=sys.stderr)
+        child = subprocess.Popen(command, preexec_fn=child_setup_hook(signals))
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"step_watch: {command[0]}: {getattr(error, 'strerror', None) or error}", file=sys.stderr)
         return 127
     finally:
-        if has_mask:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
     done = threading.Event()
 
     def watch():
@@ -160,7 +169,7 @@ def main(argv):
     threading.Thread(target=watch, daemon=True).start()
     code = child.wait()
     done.set()
-    return 128 - code if code < 0 else code
+    return exit_status(code)
 
 
 if __name__ == "__main__":
