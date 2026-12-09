@@ -1554,21 +1554,31 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
   return agc_stream_timed_out(vm, AGC_STREAM_NETWORK);
 }
 
+/* A served read's cut goes back in front of the input, a line with its ending, so the next read takes it first. The
+   job still holds the reader lock, so no other read has taken input since `finish`. I/O thread only. */
+static void give_back(const request *q) {
+  if (!q->closed && !q->n->closed) agc_inbuf_give_back(&q->n->in, &q->cut);
+}
+
 /* On the I/O thread without rt->sync: it stops the request and the net only. A cancelled connect's socket resource is
    closed by its owner's end (agc_close_owned), on a scheduler.
    At a detach (the task was cancelled), an accept or a read that has taken nothing yet leaves its slot at once, as an
    HTTP server's waiter does (#403): the next connection goes to a live accept, and the bytes stay in the input for the
    next read, whose reader lock the job's end hands on. An accept in its TLS handshake leaves too, and drop_request
    closes its connection. A request that `finish` already filled keeps its result: its done half runs and the result
-   is dropped, so a served accept's socket is closed. A connect or a listen waits for its owner's close. A read or an
-   accept takes its data only in `finish`, and `q->finished` and the slots are written only on the I/O thread, where
-   this runs, so "has taken nothing" is exactly `!q->finished`. */
+   is dropped, so a served accept's socket is closed. A read that `finish` served before the cancel reached this
+   thread gives its cut back instead (give_back) and is dropped: its task never took it, and the bytes may have come
+   after the program saw the cancel (#2170). A connect or a listen waits for its owner's close. A read or an accept
+   takes its data only in `finish`, and `q->finished` and the slots are written only on the I/O thread, where this
+   runs, so "has taken nothing" is exactly `!q->finished`. */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
   request *q = data;
   if (q->kind == REQ_SEND || !q->counted) return false;
-  if (!deadline && (q->finished || (q->kind != REQ_ACCEPT && q->kind != REQ_FLUSH && !reads(q->kind)))) return false;
+  bool stops = q->finished ? reads(q->kind) : q->kind == REQ_ACCEPT || q->kind == REQ_FLUSH || reads(q->kind);
+  if (!deadline && !stops) return false;
+  if (q->finished && reads(q->kind)) give_back(q);
   unlink_request(q);
   if (q->kind == REQ_CONNECT) shut(q->n, "cancel");
   /* The next reader may take the input on its scheduler (takes_here), so no read callback writes it from now on. */

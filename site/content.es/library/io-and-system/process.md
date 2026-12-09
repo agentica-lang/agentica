@@ -2,7 +2,7 @@
 title: Process
 weight: 3
 description: Inicia otros programas, habla con ellos por su entrada y su salida, y espera a que terminen.
-source_hash: "208cfaba5a09"
+source_hash: "758bdbf266c5"
 ---
 
 Un `Process` es un handle opaco, sin constructor, campos, igualdad ni codificación JSON; `IO.inspect` imprime `<Process>`. Un programa puede iniciar otros programas, salvo que se ejecute con `--deny-run` (o `--sandbox`, o `agentica run --deny-run`). Entonces cada inicio devuelve un error que empieza con `denied: --deny-run`, en todas las tareas, y los bloques extern se rechazan como con `--deny-native`. El flag va antes del archivo fuente; los argumentos posteriores llegan a `System.args`. Con `agentica test`, un programa de pasos no puede iniciar un programa bajo prueba:
@@ -114,6 +114,7 @@ Lee de la salida estándar del programa.
 - `read_line` quita el fin de línea (LF o CRLF), toma como máximo 1 MiB y decodifica de forma estricta. Al final de la salida da un error, y una línea de más de 1 MiB cierra el programa.
 - `read_bytes` acepta un `count` de 0 a 1048576, espera esa cantidad de bytes o el fin de la salida, y los devuelve como [`Bytes`](/library/data-structures/bytes/). Al final de la salida vuelven vacíos.
 - Si cualquiera de los dos agota el tiempo de espera, se cierra el programa; usa [`Process.poll_line`](#processpoll_line) para esperar y conservarlo.
+- Una lectura cuya tarea se cancela no toma nada: la salida que llega después va a la siguiente lectura.
 
 ## Process.poll_line {#processpoll_line}
 
@@ -344,6 +345,7 @@ Process.channel_close(process: Process, timeout_ms: Int) -> Result[Void]
 - `channel_send` envía como máximo 1048576 bytes exactamente como se dan: añade tu propio `"\n"`.
 - `channel_close` cierra solo el lado que envía: el programa lee el fin de la entrada, y tú aún puedes leer lo que envía. Cerrarlo dos veces, o después de que el programa termine, no tiene problema.
 - Un tiempo de espera en `channel_read_line` o `channel_send` cierra el canal, no el programa. Las llamadas siguientes dan `error("process: channel is closed")`.
+- Un `channel_read_line` cuya tarea se cancela no toma nada: la siguiente línea va a la siguiente lectura.
 - Sin canal, las tres dan `error("process: the child has no channel")`.
 
 ```agentica {mode="check"}

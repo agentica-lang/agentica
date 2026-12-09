@@ -275,9 +275,13 @@ def test_poll_line_times_out_without_closing_the_child_or_losing_a_partial_line(
 
 
 @pytest.mark.parametrize("schedulers", ("1", "4"))
-def test_a_cancelled_poll_line_leaves_the_next_line_to_the_next_read(tmp_path, schedulers):
+@pytest.mark.parametrize("read", ("Process.poll_line(p, 5000)", "Process.read_line(p, 5000)",
+                                  "Process.read_bytes(p, 6, 5000)"))
+def test_a_cancelled_read_leaves_the_next_line_to_the_next_read(tmp_path, schedulers, read):
+    """A cancelled read takes nothing that comes later (#2170): only poll_line left the reader slot before."""
     node = tool("node")
-    prefix = "def poller(p: Process) -> Result[String]\n  Process.poll_line(p, 5000)\nend\n\n"
+    kind = "Bytes" if "read_bytes" in read else "String"
+    prefix = "def poller(p: Process) -> Result[%s]\n  %s\nend\n\n" % (kind, read)
     body = ("  t = Task.spawn(&poller, p)\n"
             "  Task.sleep(50)\n"
             "  Task.cancel(t)\n"
