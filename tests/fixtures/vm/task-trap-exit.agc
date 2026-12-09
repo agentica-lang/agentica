@@ -32,7 +32,9 @@ def main() -> Void
   go: Channel[Int] = Channel.new(4)
   boom = Task.spawn_link(&crasher, go)
   done = Task.spawn_link(&quick, go)
-  stopped = Task.spawn_link(&sleeper, go)
+  # The sleeper waits on a channel of its own: on several schedulers it could take one of the two values that
+  # crasher and quick wait for (#2191).
+  stopped = Task.spawn_link(&sleeper, Channel.new(1))
   other = Task.spawn(&bystander, boom)
   Task.monitor(other, notices) do |down| "bystander #{down.reason} #{down.code}" end
   Task.sleep(50)
