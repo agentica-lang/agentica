@@ -1,0 +1,42 @@
+"""The vendored libgc spins with a CPU hint before it sleeps on a contended lock (vm/third_party/gc_build.c, #2175).
+
+clang drops libgc's own spin loop, so without the wrapper `GC_generic_lock` holds no hint and allocating tasks wake
+each other through futexes. The case reads the built binary; `make vendored-test` runs it on the vendored link.
+"""
+import platform
+import re
+import subprocess
+import sys
+
+import pytest
+
+from tests.agentica_test import tool, vm_binary
+
+HINTS = {"x86_64": "pause", "aarch64": "isb"}
+
+
+def linked_libraries(path):
+    out = subprocess.run([tool("readelf"), "-d", str(path)], capture_output=True, text=True, check=True).stdout
+    return re.findall(r"\(NEEDED\).*\[(.+)\]", out)
+
+
+def lock_instructions(path):
+    """The instructions of GC_generic_lock and its split-off parts (gcc names them GC_generic_lock.part.N)."""
+    out = subprocess.run([tool("objdump"), "-d", "--no-show-raw-insn", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    blocks = re.findall(r"^[0-9a-f]+ <GC_generic_lock(?:\.[\w.]+)?>:\n(.*?)(?:\n\n|\Z)", out, re.M | re.S)
+    return [line.split("\t")[-1].split()[0] for block in blocks for line in block.splitlines() if "\t" in line]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the ELF binary with binutils; the release check is Linux")
+def test_the_vendored_libgc_lock_spins_with_the_cpu_hint():
+    hint = HINTS.get(platform.machine())
+    if hint is None:
+        pytest.skip("no spin hint is defined for %s" % platform.machine())
+    vm = vm_binary()
+    if any(name.startswith("libgc.") for name in linked_libraries(vm)):
+        pytest.skip("this binary links the system libgc (AGENTICA_GC=system), which the wrapper does not build")
+    instructions = lock_instructions(vm)
+    assert instructions, "GC_generic_lock is not in %s (stripped, or libgc renamed it)" % vm
+    assert hint in instructions, (
+        "GC_generic_lock has no %s: its spin has no CPU hint (is vm/third_party/gc_build.c built?)" % hint)
