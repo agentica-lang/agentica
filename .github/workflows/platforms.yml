@@ -196,10 +196,11 @@ jobs:
       - name: "Area multicore: programs on four schedulers (tests/test_vm_multicore.py)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ${{ matrix.make }} conformance-area/multicore PYTHON=${{ matrix.python }}
-      # ci.yml runs this step on Linux x86_64.
+      # ci.yml runs this step on Linux x86_64. A runner whose default is four schedulers already ran these modules at four
+      # in the areas above, so the target skips itself there.
       - name: The TCP, TLS, HTTP, process and BDD modules with every VM on four schedulers
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform != 'linux-x86_64' }}
-        run: ${{ matrix.make }} test-multicore-modules PYTHON=${{ matrix.python }}
+        run: ${{ matrix.make }} test-multicore-modules-if-needed PYTHON=${{ matrix.python }}
       - name: Evidence report (fails when an area has no passed case or a skip has no host-only reason)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ${{ matrix.make }} conformance-report PYTHON=${{ matrix.python }} CONFORMANCE_PLATFORM=${{ matrix.platform }}

@@ -21,7 +21,13 @@ PY_FILES = $(filter %.py,$(TESTS_NORM))
 PY_ALONE = tests/test_vm_latency.py tests/test_vm_task_map.py
 ISOLATED_PY_TESTS = tests/test_vm_os_remove.py tests/test_bdd_cleanup.py tests/test_windows_filesystem_safety.py
 PY_ISOLATED_SELECTED = $(filter $(ISOLATED_PY_TESTS),$(PY_FILES))
-PY_TESTS_ALL = $(sort $(filter-out $(ISOLATED_PY_TESTS),$(PY_FILES)) $(filter-out $(PY_ALONE) $(ISOLATED_PY_TESTS),$(foreach t,$(filter-out %.py,$(TESTS_NORM)),$(wildcard $(t)/test_*.py))))
+PY_DIR_TESTS = $(filter-out $(PY_ALONE) $(ISOLATED_PY_TESTS),$(foreach t,$(filter-out %.py,$(TESTS_NORM)),$(wildcard $(t)/test_*.py)))
+# The slow tier starts only the modules of a directory that can have a slow case: a word "slow" (a mark, the @slow decorator,
+# SLOW) or Hypothesis (a property runs in both tiers). The pattern is a superset of the modules with a slow case; a module
+# named in TESTS runs anyway.
+SLOW_MODULE_PATTERN = slow|hypothesis
+PY_DIR_TESTS_TIER = $(if $(and $(filter-out 0,$(AGENTICA_TEST_SLOW)),$(strip $(PY_DIR_TESTS))),$(shell grep -lE '$(SLOW_MODULE_PATTERN)' $(PY_DIR_TESTS)),$(PY_DIR_TESTS))
+PY_TESTS_ALL = $(sort $(filter-out $(ISOLATED_PY_TESTS),$(PY_FILES)) $(PY_DIR_TESTS_TIER))
 # SHARD=I/N keeps the modules of shard I of N (tools/shard_tests.py: a fixed split balanced by the SHARD_WEIGHTS column of
 # tests/shard_weights.txt: fast, slow with AGENTICA_TEST_SLOW, or the one a target sets), so CI runs the modules of one make
 # test, make test-slow, make vm-sanitize-test or make vm-tsan-run on N runners.
