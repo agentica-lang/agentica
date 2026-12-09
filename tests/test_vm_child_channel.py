@@ -13,7 +13,7 @@ import os
 import pytest
 
 from tests.agentica_test import (FIXTURES, Pid, compile_agc, kill_process, process_alive, run, run_vm, scaled, start_vm,
-                                 vm_binary, wait_until)
+                                 vm_binary, vm_environment, wait_until)
 
 PEER = FIXTURES / "child-channel-peer.js"
 WAIT = scaled(20)
@@ -96,6 +96,35 @@ def test_parent_side_send_read_available_close_timeouts_and_limits(bytecode, nod
         'read: error("process: the child has no channel", kind: "process.failed")', 'send: error("process: the child has no channel", kind: "process.failed")',
         'close: error("process: the child has no channel", kind: "process.failed")', "exit: ok(0)",
         'printed: ok("marker=None\\n")', 'not captured: error("process: output is not captured", kind: "process.failed")')
+
+
+CANCELLED_READ_PROGRAM = """\
+def reader(p: Process) -> Result[String]
+  Process.channel_read_line(p, 5000)
+end
+
+def main() -> Void
+  args = System.args()
+  p = Process.spawn_channel(args[0], [args[1], "child", "echo"], Process.Options(timeout_ms: 5000)).unwrap!
+  t = Task.spawn(&reader, p)
+  Task.sleep(50)
+  Task.cancel(t)
+  IO.inspect(Task.await(t))
+  Result.unwrap!(Process.channel_send(p, "first\\n", 2000))
+  IO.inspect(Process.channel_read_line(p, 5000))
+end
+"""
+
+
+@pytest.mark.parametrize("schedulers", ("1", "4"))
+def test_a_cancelled_read_leaves_the_next_line_to_the_next_read(tmp_path, node, schedulers):
+    """A cancelled channel_read_line takes nothing that comes later (#2170)."""
+    source = tmp_path / "cancelled.agc"
+    source.write_text(CANCELLED_READ_PROGRAM, encoding="utf-8")
+    result = run_vm(compile_agc(source, tmp_path / "cancelled.agcb"), args=[node, PEER],
+                    env=vm_environment({"AGENTICA_SCHEDULERS": schedulers}))
+    assert result.code == 0, result.stderr
+    assert result.stdout == lines('error("task: cancelled", kind: "task.cancelled")', 'ok("FIRST")')
 
 
 def test_a_child_ends_when_its_parent_is_killed(tmp_path, request, adopt, node):

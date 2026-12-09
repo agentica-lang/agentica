@@ -398,11 +398,22 @@ static agc_value request_done(agc_vm *vm, void *data, agc_value context) {
   return result;
 }
 
+/* At a detach (the task was cancelled) a read leaves the reader slot at once, so it takes nothing that comes later,
+   and a posted one that `finish` served gives its line back in front of the input (#2170): the task never took it,
+   and the job still holds the reader lock, so no other read has taken input since. A retry read of the parent
+   channel keeps its line for the retried call (keep_retry). At the deadline a read or a send is stopped
+   (stop_request). */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
-  const request *q = data;
-  return deadline && q->kind != DX_SEND;
+  request *q = data;
+  if (deadline) return q->kind != DX_SEND;
+  if (q->kind != DX_READ || q->retry || !q->counted) return false;
+  if (!q->finished)
+    unlink_request(q);
+  else if (!q->d->closed)
+    agc_inbuf_give_back(&q->d->in, &q->cut, true);
+  return true;
 }
 
 /* A deadline stops a posted request on the I/O thread: the kind's `pause`, or the step that `expired` posts when the
