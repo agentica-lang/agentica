@@ -413,13 +413,15 @@ stages.
   are in `vm/profile.c`. The front end of `agentica FILE.agc` writes no stacks
   once it has handed its program over, so the output is the program's.
 - `gc_survival` is not part of `all` either: it measures what a per-task
-  nursery would promote (phase F0 of #1695, `vm/gc_survival.c`). Each
-  scheduler thread records the objects under 4 KiB that it allocates, and at the
-  first turn end past each window of `AGENTICA_GC_SURVIVAL_WINDOW` bytes (1M by
+  nursery would promote (phase F0 of #1695, `vm/gc_survival.c`). The scheduler
+  thread records the objects under 4 KiB that it allocates, and at the first
+  turn end past each window of `AGENTICA_GC_SURVIVAL_WINDOW` bytes (1M by
   default) it runs a full collection and counts the records that are still
-  live; `AGENTICA_GC_SURVIVAL_SAMPLE=N` measures one window in N and drops the
-  others. At the end each thread prints a `survival` line and the 16 allocation
-  sites that kept the most bytes. Use one scheduler: another thread's
-  collection moves the marks. `make gc-survival` runs it over
+  live; `AGENTICA_GC_SURVIVAL_SAMPLE=N` records one window in N. A window whose
+  collection did not run (the collector paused) counts as `dropped`. At the end
+  it prints a `survival` line and the 16 allocation sites that kept the most
+  bytes. It needs one scheduler and the collector: otherwise it says why on the
+  trace output and records nothing. With `gc` on too, its collections show in
+  the `gc` pause records. `make gc-survival` runs it over
   `benchmarks/programs`, the front end and an HTTP server
   (`benchmarks/gc_survival.py`).

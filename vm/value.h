@@ -689,22 +689,22 @@ agc_alloc_counts agc_alloc_count_end(void);
 #define AGC_SURVIVAL_SMALL ((size_t)4096)
 #define AGC_SURVIVAL_WINDOW ((size_t)1 << 20)
 typedef struct {
-  uint64_t windows, objects, bytes, kept_objects, kept_bytes, atomic_bytes, atomic_kept_bytes;
+  uint64_t windows, dropped, objects, bytes, kept_objects, kept_bytes, atomic_bytes, atomic_kept_bytes;
 } agc_survival_totals;
 typedef struct {
   uintptr_t site;
   uint64_t objects, bytes, kept_bytes;
 } agc_survival_site;
 /* WINDOW in bytes, 0 for AGC_SURVIVAL_WINDOW; one window in SAMPLE is measured (0 is every one). It starts the
-   thread's allocation counts too. */
-void agc_survival_start(size_t window, uint32_t sample);
+   thread's allocation counts too. Returns NULL, or why it did not start (several SCHEDULERS, no collector). */
+const char *agc_survival_start(size_t window, uint32_t sample, int64_t schedulers);
 void agc_survival_note(void *object, size_t size, bool atomic, const void *site);
 void agc_survival_turn_end(void);
 /* Closes the last window and stops: the totals, and in TOP up to ROOM sites, the most kept bytes first. Returns how
    many sites it wrote, or SIZE_MAX when the thread did not record. */
 size_t agc_survival_end(agc_survival_totals *totals, agc_survival_site *top, size_t room);
 /* Collects, then sets KEPT[k] to whether OBJECTS[k] (each one that agc_alloc or agc_alloc_atomic returned) is still
-   live. False without the collector. */
+   live. False when no collection ran (the collector paused, or none in the build). */
 bool agc_gc_kept(void *const *objects, size_t n, uint8_t *kept);
 
 /* The stops of the world and the heap in use after each collection, recorded from agc_gc_record_start on (the gc

@@ -75,8 +75,14 @@ def served(program, requests, window, sample):
         return records(Path(folder))
 
 
+# The sites of task frames, registers, native call state and list builders, which the plan of #1695 keeps out of the
+# nursery: the "without frames" column leaves them out of both the kept and the allocated bytes.
+FRAME_SITES = {"plain_turn", "jit_turn", "ensure_registers", "new_frame", "start_native", "builder_begin"}
+
+
 def total(runs):
-    sums = {key: 0 for key in ("windows", "objects", "bytes", "kept_objects", "kept_bytes", "atomic_bytes")}
+    keys = ("windows", "dropped", "objects", "bytes", "kept_objects", "kept_bytes", "atomic_kept_bytes")
+    sums = {key: 0 for key in keys}
     for run in runs:
         for key in sums:
             sums[key] += int(run["fields"][key])
@@ -87,25 +93,42 @@ def share(part, whole):
     return "%.1f%%" % (100.0 * part / whole) if whole else "-"
 
 
-def site_names(runs, count):
-    """The callers of agc_alloc that kept the most bytes, summed over RUNS and named with addr2line."""
+def by_site(runs):
+    """{address in the binary, or None for the sites past the table: [kept bytes, small bytes]} over RUNS."""
     nm = subprocess.run(["nm", str(EXE)], capture_output=True, text=True, check=True).stdout
     alloc = int(next(line.split()[0] for line in nm.splitlines() if line.endswith(" agc_alloc")), 16)
-    kept = {}
+    rows = {}
     for run in runs:
         base = int(run["fields"]["base"], 16)
         for site in run["sites"]:
             address = int(site["site"], 16)
-            key = address - base + alloc - 1 if address else None
-            row = kept.setdefault(key, [0, 0])
+            row = rows.setdefault(address - base + alloc - 1 if address else None, [0, 0])
             row[0] += int(site["kept_bytes"])
             row[1] += int(site["bytes"])
-    top = sorted(kept.items(), key=lambda item: -item[1][0])[:count]
-    addresses = ["%x" % key for key, _ in top if key is not None]
-    named = subprocess.run(["addr2line", "-f", "-s", "-e", str(EXE), *addresses], capture_output=True, text=True,
-                           check=True).stdout.splitlines()
-    names = dict(zip(addresses, ["%s (%s)" % (named[k], named[k + 1]) for k in range(0, len(named), 2)]))
-    return [(names.get("%x" % key, "other sites") if key is not None else "other sites", row) for key, row in top]
+    return rows
+
+
+def functions(keys):
+    """{key: (function, file:line)} for the addresses among KEYS, with addr2line."""
+    addresses = [key for key in keys if key is not None]
+    named = subprocess.run(["addr2line", "-f", "-s", "-e", str(EXE), *("%x" % key for key in addresses)],
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    return {key: (named[2 * k], named[2 * k + 1]) for k, key in enumerate(addresses)}
+
+
+def without_frames(runs, t):
+    """The kept share once the frame and builder sites among each run's top sites are left out."""
+    rows = by_site(runs)
+    names = functions(rows)
+    frames = [row for key, row in rows.items() if key in names and names[key][0] in FRAME_SITES]
+    return share(t["kept_bytes"] - sum(row[0] for row in frames), t["bytes"] - sum(row[1] for row in frames))
+
+
+def site_names(runs, count):
+    """The callers of agc_alloc that kept the most bytes, summed over RUNS."""
+    top = sorted(by_site(runs).items(), key=lambda item: -item[1][0])[:count]
+    names = functions(key for key, _ in top)
+    return [("%s (%s)" % names[key] if key in names else "other sites", row) for key, row in top]
 
 
 def main():
@@ -118,8 +141,8 @@ def main():
     parser.add_argument("--requests", type=int, default=20000, help="the requests of the http-server run")
     args = parser.parse_args()
     names = args.only if args.only is not None else [*NAMES, "self-check", "self-compile", "http-server"]
-    print("| program | small bytes | windows | kept bytes | kept objects | atomic of kept |")
-    print("|---|---:|---:|---:|---:|---:|")
+    print("| program | small bytes | windows | dropped | kept bytes | without frames | kept objects | atomic of kept |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|")
     every = []
     with tempfile.TemporaryDirectory(prefix="agc-survival-build-") as build:
         for name in names:
@@ -140,10 +163,10 @@ def main():
                 runs = traced(["run", "--", str(program)], args.window, args.sample, ROOT)
             every.extend(runs)
             t = total(runs)
-            atomic = sum(int(run["fields"]["atomic_kept_bytes"]) for run in runs)
-            print("| %s | %d | %d | %s | %s | %s |" % (
-                name, t["bytes"], t["windows"], share(t["kept_bytes"], t["bytes"]),
-                share(t["kept_objects"], t["objects"]), share(atomic, t["kept_bytes"])), flush=True)
+            print("| %s | %d | %d | %d | %s | %s | %s | %s |" % (
+                name, t["bytes"], t["windows"], t["dropped"], share(t["kept_bytes"], t["bytes"]),
+                without_frames(runs, t), share(t["kept_objects"], t["objects"]),
+                share(t["atomic_kept_bytes"], t["kept_bytes"])), flush=True)
     if args.sites:
         print("\n| site | kept bytes | small bytes |\n|---|---:|---:|")
         for name, (kept, small) in site_names(every, args.sites):

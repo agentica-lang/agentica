@@ -77,6 +77,7 @@ typedef struct {
   void *const *objects;
   size_t n;
   uint8_t *kept;
+  uint64_t gc_no;
 } kept_query;
 #endif
 
@@ -582,11 +583,12 @@ void agc_gc_collect(void) {
 /* GC_is_marked needs the allocation lock. A block that the collection emptied has no base any more. */
 static void *read_marks(void *data) {
   const kept_query *q = data;
+  if (GC_get_gc_no() == q->gc_no) return NULL;
   for (size_t k = 0; k < q->n; k++) {
     const void *base = GC_base(q->objects[k]);
     q->kept[k] = base && GC_is_marked(base);
   }
-  return NULL;
+  return data;
 }
 #endif
 
@@ -597,10 +599,9 @@ bool agc_gc_kept(void *const *objects, size_t n, uint8_t *kept) {
   (void)kept;
   return false;
 #else
+  kept_query q = {objects, n, kept, GC_get_gc_no()};
   GC_gcollect();
-  kept_query q = {objects, n, kept};
-  (void)GC_call_with_alloc_lock(read_marks, &q);
-  return true;
+  return GC_call_with_alloc_lock(read_marks, &q) != NULL;
 #endif
 }
 
