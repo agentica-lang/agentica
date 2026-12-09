@@ -20,7 +20,9 @@
 
 typedef enum { LEN_INT, LEN_CHAR, LEN_SHORT, LEN_LONG, LEN_LLONG, LEN_SIZE, LEN_MAX, LEN_PTRDIFF } length_kind;
 
-static const char *const category_names[] = {"sched", "io", "proc", "tls", "loader", "gc", "profile", "jit"};
+static const char *const category_names[] = {
+  "sched", "io", "proc", "tls", "loader", "gc", "profile", "jit", "gc_survival",
+};
 static const char hex_digits[] = "0123456789abcdef";
 
 static size_t utf8_width(unsigned char c) { return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; }
@@ -313,6 +315,8 @@ void agc_trace_parse(agc_trace *trace, const char *names, int fd) {
   trace->fd = fd;
   trace->profile_every = 0;
   trace->profile_stacks = 0;
+  trace->survival_window = 0;
+  trace->survival_sample = 0;
   trace->start_ns = agc_trace_now();
   if (!AGC_TRACE_BUILD || !names) return;
   for (const char *at = names;;) {
