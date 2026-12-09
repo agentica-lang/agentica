@@ -75,7 +75,7 @@ test-multicore-modules-if-needed: dist/agentica$(EXE)
 	  echo "four cores: the default is four schedulers, the conformance areas ran these modules at four"; \
 	  else $(MAKE) --no-print-directory test-multicore-modules; fi
 
-# The native and FFI modules on the TSan binary, on two and then four schedulers (#1169). tests/test_vm_native.py
+# The native and FFI modules on the TSan binary, on four schedulers by default; the weekly sweep runs two (#1169). tests/test_vm_native.py
 # builds its peers (tests/fixtures/native/*.c, the module demo, examples/ffi/demo.c) with -fsanitize=thread when the VM
 # under test is this binary, so a race in a peer's C or between the peer and the VM fails the run. The TSan control
 # (tsan_finalize_control.c) is a program of its own with its own TSAN_OPTIONS, and the finalization hook stays

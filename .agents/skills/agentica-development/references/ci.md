@@ -401,7 +401,9 @@ do not say:
   tiers skip (`tests/test_vm_multicore.py`).
   Its `tsan` job runs `make vm-tsan-sweep` and `make vm-tsan-native` on two
   schedulers, and its `libfuzz` job runs `make vm-libfuzz-run` for 60 s and
-  `vm-libfuzz-http-run` for 20 s (pull requests ran them before).
+  `vm-libfuzz-http-run` for 20 s (pull requests ran them before). Read the
+  Monday run: TSan findings in the BDD and coverage modules and in the
+  two-scheduler native run, and libFuzzer findings, show up there, not on PRs.
 - `jit-soak.yml` is the only daily schedule (`make test-jit-off`:
   `AGENTICA_JIT=off`). A canary in `tests/test_vm_jit.py` fails if the variable
   stops reaching the VMs. A test that needs one mode passes `--jit` itself (the
