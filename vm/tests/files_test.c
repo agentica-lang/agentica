@@ -272,6 +272,16 @@ static void test_a_cancelled_task_takes_no_line(const char *directory) {
   atomic_store(&task->cancelled, true);
   assert(!cancelled_error(call("File.read_line", line_args)));
   atomic_store(&task->cancelled, false);
+  open_args[1] = string("write");
+  line_args[0] = ok(call("File.open", open_args));
+  atomic_store(&task->cancelled, true);
+  agc_value refused = call("File.read_line", line_args);
+  atomic_store(&task->cancelled, false);
+  const agc_string *message = agc_as_string(&vm, agc_as_result(&vm, refused)->value);
+  const char *want = "filesystem: file handle is not open for reading";
+  assert(!agc_as_result(&vm, refused)->ok && message->bytes == strlen(want) &&
+         memcmp(message->data, want, message->bytes) == 0);
+  ok(call("File.close", line_args));
   assert(agc_fs_unlink(path) == 0);
 }
 

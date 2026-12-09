@@ -2350,9 +2350,10 @@ static bool decode_line(agc_vm *vm, file_state *st, size_t len, size_t consume, 
    here, with no job and so no hop to the I/O thread. This is safe because a File handle's row is shared under
    rt->sync, which the builtin holds (with several schedulers the scan, the check and the copy run under it, as
    File.each_line's do), and blocked() having taken the lock means that no job holds the state: only a job of a call
-   holds the handle, and the buffer is read and moved by the job or by this code, never at the same time. Only a whole
-   line is taken here; an incomplete one, a line over LIMIT and the end of the file go to the job, which reads more
-   and builds the same errors. */
+   holds the handle, and the buffer is read and moved by the job or by this code, never at the same time. A cancelled
+   task is refused before the take (take_state), so the line stays for the next reader. Only a whole line is taken
+   here; an incomplete one, a line over LIMIT and the end of the file go to the job, which reads more and builds the
+   same errors. */
 static agc_value builtin_read_line(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
   int64_t timeout = agc_as_int(vm, args[1]);

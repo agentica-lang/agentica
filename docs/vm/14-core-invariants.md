@@ -155,7 +155,9 @@ the task), and what was there (a line, a value, a connection) stays for the next
 reader; a value a send reserved for the task goes to the next receiver. A locked
 builtin reads the flag under `rt->sync`, which the cancel walk holds, so it does
 not change during the read; `TCP` looks again after `recv_here`, which drops
-`rt->sync` across the receive.
+`rt->sync` across the receive. `File.seek` is not refused: it takes no input, so
+a seek in a cancelled task moves the handle for the other readers but loses no
+line.
 
 A cancelled job is detached (`agc_io_detach`). A loop job is stopped by its
 `cancel` half. A wait that has taken nothing yet leaves its queue at once, on
