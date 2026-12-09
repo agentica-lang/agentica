@@ -151,9 +151,8 @@ static void test_close_queued_behind_a_read(void) {
   settle();
 }
 
-/* A task parked in read_line is cancelled from another thread before the child writes. The read stays in its slot
-   (a process read is cancelled only at its deadline), takes the first line when it comes, and a scheduler ends the
-   detached job and drops the result. Its end hands the reader lock on, and the next read takes the second line. */
+/* A task parked in read_line is cancelled from another thread before the child writes. The read leaves its slot at
+   the detach (#2170) and takes nothing; its end hands the reader lock on, and the next reads take both lines. */
 static void test_a_read_cancelled_from_another_thread(void) {
   assert(agc_io_share(&vm, false));
   agc_runq_share(vm.rt->runq);
@@ -165,6 +164,7 @@ static void test_a_read_cancelled_from_another_thread(void) {
   agc_value sent = step(call(two, "Process.send", 3, child, agc_test_str("go\n"), agc_int(5000), agc_void()));
   assert(agc_as_result(&vm, sent)->ok);
   end_detached_job();
+  assert(is_text(ok_of(read_line(two, 5000)), "first"));
   assert(is_text(ok_of(read_line(two, 5000)), "second"));
   close_child();
   settle();
