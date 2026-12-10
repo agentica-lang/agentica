@@ -2,12 +2,15 @@
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), off unless AGENTICA_GC_YOUNG is
  * `all` or `check`. Value constructors bump-allocate in chunks that the running task takes from the collector, so
  * libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has bumped about 1 MiB, the
- * evacuation copies the young values that its frames reach into the collector and lets the chunk go; agc_escape
+ * evacuation copies the young values that its frames reach into the collector and lets the chunk go; at the end of
+ * a turn it does so from 64 KiB, and lets every chunk go, when the task parks (YOUNG_PARK), and for a task that
+ * holds its share while the chunks of the tasks that can run are over their budget (YOUNG_BUDGET). agc_escape
  * copies a value before another task or an object without a tracer gets it. With `all` a chunk is a collected
  * object, so a pointer that both missed still reads; with `check` it is a mapping that loses its pages. Core layer.
  */
 #include "core.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 /* Below this many bytes of young objects a task allocates them one by one in the collector, so a task that makes
@@ -28,9 +31,31 @@
    window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
+#define YOUNG_PARK ((size_t)1)
 #else
 #define YOUNG_WINDOW ((size_t)1024 * 1024)
+/* A task that ends a turn parked evacuates once it has bumped this much, and lets every chunk go: under it, a task
+   that parks every few instructions (a ping-pong over a channel) keeps its window. */
+#define YOUNG_PARK ((size_t)64 * 1024)
 #endif
+/* The chunks of the tasks of a runtime that can run, together (agc_young.sum). Over YOUNG_BUDGET a task that ends a
+   turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
+   go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
+   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
+   that kept chunks is not in the sum, which it cannot bring down until it runs. Nor are the parts that a job holds
+   (agc_young_hold), and a task whose park failed is out until its next turn: the sum is then low, and the budget
+   only looser. */
+#define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
+/* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
+   chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
+   window. */
+#define YOUNG_REST ((size_t)4)
+
+static void give_back(agc_young *y, size_t kept) {
+  agc_young_window *w = y->window;
+  if (y->sum && !w->uncounted) atomic_fetch_sub_explicit(y->sum, w->taken - kept, memory_order_relaxed);
+  w->taken = kept;
+}
 /* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
 #define ALIGN ((size_t)16)
 _Static_assert(sizeof(void *) == 8, "young chunks assume 64-bit targets and 16-byte granules");
@@ -102,6 +127,7 @@ void agc_young_release(agc_young *young) {
 
 void agc_young_drop(agc_young *young) {
   agc_young_release(young);
+  if (young->window) give_back(young, 0);
   let_go(young->region, young->regions, young->owner);
   memset(young, 0, sizeof *young);
 }
@@ -120,6 +146,11 @@ static void add_region(agc_young *y, char *start, char *end) {
   y->region[at] = (agc_young_region){start, end};
 }
 
+static agc_young_window *window_of(agc_young *y) {
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
+  return y->window;
+}
+
 /* A part of the window of SIZE bytes: a collected object, or in the check mode a mapping of whole pages. */
 static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
   *room = size;
@@ -131,12 +162,9 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
     part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
   add_region(y, part, part + *room);
+  window_of(y)->taken += *room;
+  if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;
-}
-
-static agc_young_window *window_of(agc_young *y) {
-  if (!y->window) y->window = agc_alloc(sizeof *y->window);
-  return y->window;
 }
 
 static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) {
@@ -187,11 +215,56 @@ void *agc_young_alloc_values(agc_young *y, size_t size) {
 }
 
 /* The bytes bumped in the window: its full parts, and the two chunks up to their bump pointers. */
-bool agc_young_due(const agc_young *y) {
+static bool bumped(const agc_young *y, size_t bytes) {
   const agc_young_window *w = y->window;
   if (!y->regions) return false;
   size_t open = (size_t)(y->scanned.next - w->scanned_start) + (size_t)(y->atomic.next - w->atomic_start);
-  return w->full + open >= YOUNG_WINDOW;
+  return w->full + open >= bytes;
+}
+
+bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
+
+bool agc_young_park_due(const agc_young *y, size_t scan) {
+  if (!y->regions) return false;
+  /* An evacuation reads every register of the task's frames, so the mark is at least their bytes: a task that parks
+     deep in a recursion reads them once per as many bytes made, and holds in chunks at most what its registers
+     take. */
+#ifdef AGC_GC_STRESS
+  /* The GC stress build evacuates at every park. */
+  scan = 0;
+#endif
+  size_t mark = scan > YOUNG_PARK ? scan : YOUNG_PARK;
+  return bumped(y, mark) || y->window->taken >= YOUNG_REST * mark;
+}
+
+bool agc_young_crowded(const agc_young *y) {
+  return y->regions && y->sum && atomic_load_explicit(y->sum, memory_order_relaxed) >= YOUNG_BUDGET;
+}
+
+/* The share has the same floor as the mark of a park: with many tasks it is a few KiB, and a task deep in a
+   recursion would read all its registers at every turn. */
+bool agc_young_share_due(const agc_young *y, uint64_t tasks, size_t scan) {
+  size_t share = YOUNG_BUDGET / (tasks ? tasks : 1);
+  return y->regions && y->window->taken >= (share > scan ? share : scan);
+}
+
+void agc_young_count(agc_young *y, bool counted) {
+  agc_young_window *w = y->window;
+  if (y->sum && counted) atomic_fetch_add_explicit(y->sum, w->taken, memory_order_relaxed);
+  if (y->sum && !counted) atomic_fetch_sub_explicit(y->sum, w->taken, memory_order_relaxed);
+  w->uncounted = !counted;
+}
+
+/* After an evacuation without a hold: the rest of the pointer-free chunk goes too, and the next chunks start small
+   again, so a task that waits holds no chunk. */
+void agc_young_idle(agc_young *y) {
+  agc_young_window *w = y->window;
+  let_go(y->region, y->regions, y->owner);
+  give_back(y, 0);
+  memset(y->region, 0, y->regions * sizeof *y->region);
+  y->regions = 0;
+  y->atomic.next = y->atomic.end = w->atomic_start = NULL;
+  y->atomic.size = y->scanned.size = 0;
 }
 
 bool agc_evac_young(const agc_evac *e, const void *p) {
@@ -332,6 +405,8 @@ void agc_evac_end(agc_evac *e) {
   w->cap = w->used = 0;
   y->scanned.next = y->scanned.end = w->scanned_start = NULL;
   w->atomic_start = y->atomic.next;
+  /* The pointer-free chunk stays whole while its rest is the window. */
+  give_back(y, y->atomic.next ? y->atomic.size - CHUNK_SLACK : 0);
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 

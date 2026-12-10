@@ -212,10 +212,29 @@ does not make obvious:
   (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
   points again what it derived from one (the bytes of a text).
   `agc_task_stepper` refuses a stepper without a hook. The barrier of a native
-  callback has none and does not go through it: only the start of a turn
-  evacuates, and the barrier is on no stack by then. The session child of
+  callback has none and does not go through it: only the start and the end
+  of a turn evacuate, and the barrier is on no stack then. The session child of
   `agentica repl` runs without young chunks, whatever the setting: it keeps
   the answer of an entry across a wait.
+- An evacuation also runs at the end of a turn, before the park is published
+  or the task is queued again, and then lets every chunk go, the pointer-free
+  one too (`agc_young_idle`). When the turn ends parked: once the task has
+  bumped its mark, or holds four times the mark in chunks (the pointer-free
+  chunk that the last evacuation left it, which stays whole while its rest is
+  the window). The mark is 64 KiB, or the bytes of the registers up to the top
+  frame when they are more: the evacuation reads them all, so a task that
+  parks deep in a recursion does not pay for that at every park. A task parked
+  on a job keeps its window, which the job's data may read: a connection that
+  waits for its next request is one. A task parked under both marks keeps its
+  chunks, usually about 64 KiB, under 256 KiB. When the task yields: while the
+  chunks of the tasks that can run are over 32 MiB together
+  (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a task
+  that holds its share, the budget by the number of tasks, and at least the
+  bytes of its registers. A sum over the budget has a task with its share, so
+  those evacuations bring it down (but for a task whose registers are more
+  than its chunks); a parked task that kept chunks is not in the sum
+  (`agc_young_parked`), which it could only pin. So many tasks that run in
+  turns hold about the budget, not a window each.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the
@@ -230,8 +249,7 @@ does not make obvious:
   process dies of the signal. Nothing is exempt: a task that prints or
   crashes is checked like any other. `make vm-gc-stress` runs the goldens
   in this mode.
-- Known limits. A task that parks keeps its window until its next turn, so
-  many idle tasks hold about 1 MiB each; F3 evacuates at a park. The mappings
+- Known limits. The mappings
   of the check mode are outside libgc, so `--max-heap` does not count them. An
   evacuation clears the registers above the task's frames, which held stale
   pointers into the window, and first halves the register file when a deep

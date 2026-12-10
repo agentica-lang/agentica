@@ -710,6 +710,10 @@ typedef struct {
   /* Where the bytes bumped in each chunk of the window start, and the bytes bumped in the parts that take no more. */
   char *scanned_start, *atomic_start;
   size_t full;
+  /* The bytes of the chunks it holds. They are in the sum of the runtime (agc_young.sum) unless `uncounted`: a
+     parked task that kept chunks (agc_young_parked), which cannot give them back until it runs. */
+  size_t taken;
+  bool uncounted;
   /* The parts of the window before, which a job still reads (agc_young_hold). */
   agc_young_region *held;
   uint32_t held_n;
@@ -729,6 +733,8 @@ typedef struct {
   bool chunks, hold;
   /* The task's id, for the report of the check mode. */
   uint64_t owner;
+  /* The bytes of the chunks of the tasks of this runtime that can run (agc_runtime.young_taken); NULL counts none. */
+  _Atomic size_t *sum;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
@@ -793,7 +799,7 @@ bool agc_young_check_setup(void);
 char *agc_young_map(size_t size, bool scanned);
 void agc_young_let_go(char *start, char *end, uint64_t owner);
 
-/* An evacuation (vm/nursery.c), at the start of a turn of the task that owns YOUNG once agc_young_due: the caller hands
+/* An evacuation (vm/nursery.c), at the start or the end of a turn of the task that owns YOUNG: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
    copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks are never rewound, so a
    value that something else still points into stays where it is, unchanged; values are immutable, so either copy
@@ -813,6 +819,23 @@ typedef struct {
   size_t todo_cap, todo_n, copied;
 } agc_evac;
 bool agc_young_due(const agc_young *young);
+/* The same at the end of a turn, after which agc_young_idle lets go what agc_evac_end keeps for the next window. For
+   a task that ends it parked: at a lower mark, which grows with SCAN, the bytes of the registers an evacuation reads
+   (0 asks whether any SCAN could make it due). For any other: while the chunks of the tasks that can run are over
+   their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS, and SCAN at least. agc_young_parked takes the
+   chunks that a parked task still holds out of the sum, and agc_young_resumed, at the start of its next turn, puts
+   them back. */
+bool agc_young_park_due(const agc_young *young, size_t scan);
+bool agc_young_crowded(const agc_young *young);
+bool agc_young_share_due(const agc_young *young, uint64_t tasks, size_t scan);
+void agc_young_count(agc_young *young, bool counted);
+static inline void agc_young_parked(agc_young *young) {
+  if (young->window && young->window->taken && !young->window->uncounted) agc_young_count(young, false);
+}
+static inline void agc_young_resumed(agc_young *young) {
+  if (young->window && young->window->uncounted) agc_young_count(young, true);
+}
+void agc_young_idle(agc_young *young);
 void agc_evac_begin(agc_evac *e, agc_young *young);
 bool agc_evac_young(const agc_evac *e, const void *p);
 void agc_evac_value(agc_evac *e, agc_value *v);
