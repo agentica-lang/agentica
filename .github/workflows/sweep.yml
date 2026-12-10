@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   sweep:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_TEST_TIMEOUT_SCALE: '4'
@@ -64,7 +64,7 @@ jobs:
       matrix:
         include:
           - machine: x86_64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - machine: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
@@ -122,7 +122,7 @@ jobs:
   # the native and FFI modules on two schedulers (ci.yml runs four, #1169). One make runs both, so the TSan binary is built once.
   tsan:
     name: ThreadSanitizer, the weekly modules
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_TEST_TIMEOUT_SCALE: '4'
@@ -144,7 +144,7 @@ jobs:
   # file reproduces it.
   libfuzz:
     name: libFuzzer, 60 s and 20 s
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -175,7 +175,7 @@ jobs:
   # profile or the counts above; tests/test_vm_tcp.py and tests/test_prop_cache_compiler.py have counts of their own that CI keeps.
   properties:
     name: Hypothesis properties, the large counts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_TEST_TIMEOUT_SCALE: '4'

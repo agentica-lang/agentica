@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   vm-libfuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       SECONDS_TO_FUZZ: ${{ inputs.seconds || 3600 }}

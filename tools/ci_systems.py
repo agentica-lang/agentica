@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 SYSTEMS = [
-    {"platform": "linux-x86_64", "runner": "ubuntu-latest", "make": "make", "python": "python3", "shell": "bash"},
+    {"platform": "linux-x86_64", "runner": "ubuntu-24.04", "make": "make", "python": "python3", "shell": "bash"},
     {"platform": "linux-arm64", "runner": "ubuntu-24.04-arm", "make": "make", "python": "python3", "shell": "bash"},
     {"platform": "windows-x86_64", "runner": "windows-2025", "make": "make", "python": "python", "shell": "msys2 {0}"},
     {"platform": "macos-x86_64", "runner": "macos-15-intel", "make": "gmake", "python": "python3", "shell": "bash"},

@@ -53,7 +53,7 @@ jobs:
   # Picks the systems from the event and, on a pull request, from the changed files; `conformance` runs this matrix.
   # HEAD is the merge commit on pull_request, so HEAD^1 is the base tip: this diffs the whole PR.
   systems:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -333,7 +333,7 @@ jobs:
     name: conformance all-systems
     needs: [systems, conformance]
     if: ${{ !cancelled() && (needs.systems.result == 'failure' || (needs.conformance.result != 'skipped' && (needs.systems.outputs.all == 'true' || github.event_name == 'pull_request'))) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: The systems job passed, its compile gate included (conformance was skipped when it did not)

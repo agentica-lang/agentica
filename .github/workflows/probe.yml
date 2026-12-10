@@ -51,7 +51,7 @@ env:
 jobs:
   # Checks the inputs before any runner builds: an unknown system or a malformed value fails here, in seconds.
   systems:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
