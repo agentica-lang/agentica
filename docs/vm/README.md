@@ -74,8 +74,7 @@ out-of-memory exit. `--max-heap SIZE` bounds that memory (6.3).
 - **§1:** Overview, golden contract, pipeline and trust model (this file).
 - **§2:** [Reference behavior](02-reference-behavior.md)—steps, values,
   diagnostics, JSON and files.
-- **§§3–4:** [IR and bytecode](03-ir-and-bytecode.md), including the
-  file format.
+- **§§3–4:** [IR and bytecode](03-ir-and-bytecode.md).
 - **§§5–7:** [VM core](05-values-execution-builtins.md): values, execution
   and builtins.
 - **§§8–9:** [Loader and CLI](08-loader-and-cli.md), packaging and tracing.
@@ -92,3 +91,5 @@ out-of-memory exit. `--max-heap SIZE` bounds that memory (6.3).
 - **§15:** [VM layers](15-layers.md).
 - **§16:** [VM architecture](16-architecture.md).
 - **§17:** [Persistent lists](17-lists.md).
+- **§18:** [The `.agcb` bytecode format](18-bytecode-format.md): versions,
+  file layout, instruction set, builtin profile and conformance.

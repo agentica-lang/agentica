@@ -269,7 +269,7 @@ The user-facing rules (which fields are required, the `JSON.Field` and
   looked up in the object's sorted index; the members are scanned only to name
   the unknown key.
 - A missing key of a field with a default takes the default of the Field
-  defaults section (03 4.6): a constant, an empty List or Map, or a variant
+  defaults section (§18.3.4): a constant, an empty List or Map, or a variant
   without a payload. Only the missing key: `null` is decoded as the field type.
   `JSON.schema` leaves such a field out of `required`.
 - A `JSON.Field[T]` field (type kind 7) is `Absent` when its key is missing and
@@ -529,7 +529,7 @@ The user-facing rules (the types they take, the form of each, the limits) are in
 
 `Term.decode(bytes, Type)` (`vm/term_decode.c`) builds the struct or enum that
 the checker named, found as `JSON.decode` finds its target (`agc_decode_target`,
-the type table of 4.6 of `03-ir-and-bytecode.md`: the field types of the struct,
+the type table of §18.3.2: the field types of the struct,
 the payload types of the enum, the instances of generic structs). The checker
 admits only the types that `Term.encode` writes, and it refuses a generic enum
 as `JSON.decode` does.

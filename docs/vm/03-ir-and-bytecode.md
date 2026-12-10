@@ -163,100 +163,10 @@ span index `s`. An instruction that needs several spans (`STEP n`,
 
 ### 4.2 Instruction set
 
-`R[x]` is a register, `K[x]` a constant. Each instruction reads values through
-checked accessors (5.2). A wrong tag is `RUNTIME-INTERNAL`, never undefined
-behavior.
-
-- **Group:** Move
-  - **Opcodes:** `MOVE a b`, `CONST a bx`
-  - **Meaning:** `R[a] = R[b]`, `R[a] = K[bx]`
-
-- **Group:** Budget
-  - **Opcodes:** `STEP a`
-  - **Meaning:** Charge `a` steps. With `k < a` left, fail at span `s + k`.
-
-- **Group:** Int
-  - **Opcodes:** `ADD_I SUB_I MUL_I DIV_I MOD_I`, `NEG_I`
-  - **Meaning:** Checked int64 ops. Fail at the operator span.
-
-- **Group:** UInt64
-  - **Opcodes:** `ADD_U SUB_U MUL_U DIV_U MOD_U`, `LT_U LE_U` (opcodes 55 to 61)
-  - **Meaning:** Unsigned uint64 ops on two UInt64 values (tag `AGC_T_UINT64`):
-    a sum or product above 2^64 - 1 and a difference below 0 fail with
-    `RUNTIME-INTEGER-OVERFLOW`, `DIV_U` and `MOD_U` fail on a zero divisor, and
-    `LT_U` and `LE_U` order the values as unsigned numbers. `>` and `>=` swap
-    the operands, and `EQ`, `NE` and `SAME` compare the 64 bits. An `Int` in
-    an operand is `RUNTIME-INTERNAL`.
-
-- **Group:** Float
-  - **Opcodes:** `ADD_F SUB_F MUL_F DIV_F`, `NEG_F`
-  - **Meaning:** IEEE. `DIV_F` fails on a zero divisor. Two Float32s (tag
-    `AGC_T_FLOAT32`) take the same opcodes, and `LT_F LE_F` too: the operation
-    runs in binary64 and rounds once to binary32 (§2.2 of
-    `02-reference-behavior.md`). A Float with a Float32 is a wrong tag, never a
-    widening.
-
-- **Group:** Text
-  - **Opcodes:** `CONCAT`, `TO_TEXT`, `INSPECT`
-  - **Meaning:** String `+`; text form (2.4); debug form (2.4).
-
-- **Group:** Logic, compare
-  - **Opcodes:** `NOT`; `LT_I LE_I LT_F LE_F`; `EQ NE`; `SAME`
-  - **Meaning:** Bool not; ordering; `=` for numbers and `equal?` for String,
-    Bool, Nil and Range; `SAME` is the `case` literal test (`eqv?` for Float).
-
-- **Group:** Jump
-  - **Opcodes:** `JUMP bx`, `JUMP_IF_FALSE a bx`, `JUMP_IF_TRUE a bx`,
-    `JUMP_VARIANT a b c`
-  - **Meaning:** Go to `bx`; test Bool `R[a]`. `JUMP_VARIANT` (opcode 53) is
-    followed by `c` `JUMP`s, its table: for the enum in `R[a]` with variant
-    `v`, it goes where entry `v - b` goes when `b <= v < b + c`, else to the
-    instruction after the table.
-
-- **Group:** Trap
-  - **Opcodes:** `NO_MATCH a`
-  - **Meaning:** `NO_MATCH` (opcode 54) ends a `case` that no arm matched:
-    it fails with `RUNTIME-CASE-NO-MATCH` at its span, showing the debug form
-    of `R[a]`, the scrutinee.
-
-- **Group:** Call
-  - **Opcodes:** `CALL a bx`, `CALL_VALUE a b`, `CALL_BUILTIN a bx`, `TAIL_CALL
-    a bx`, `RETURN a`, `CLOSURE a bx`
-  - **Meaning:** 4.3.
-
-- **Group:** Data
-  - **Opcodes:** `LIST a b c`, `LIST_LEN a b`, `LIST_GET a b c`, `MAP a b c`,
-    `MAP_GET a b c`, `STRUCT a b c`, `STRUCT_WITH a b c`, `FIELD a b c`, `ENUM a
-    b c`, `IS_VARIANT a b c`, `PAYLOAD a b c`
-  - **Meaning:** Lists, maps, structs and enums. `LIST_GET` and `MAP_GET` fail
-    at the index span. `STRUCT_WITH`: `R[a]` is a copy of the struct in `R[b]`
-    whose fields listed in update entry `c` (4.6) are overwritten by `R[b+1]`,
-    `R[b+2]`, ... in that order.
-
-- **Group:** Result
-  - **Opcodes:** `TRY a b`, `IS_OK a b`, `RESULT_VALUE a b`, `TRY_STEP a b`
-  - **Meaning:** `TRY`: if `R[b]` is an error, return it, else `R[a]` = its
-    value. `TRY_STEP` (opcode 52) is `TRY` in the block of a `Lazy` method: on
-    an error it also sets `escaped` on the stepper of the frame below (4.3), so
-    the terminal ends the pipeline with that error instead of taking it as the
-    block's value. The frame below must be the native frame of a `Lazy`
-    terminal (`agc_stepper.lazy`), else `RUNTIME-INTERNAL`: another stepper
-    (`File.each_line`, `System.Profile.measure`) or a native loop such as
-    `List.map` is refused.
-
-- **Group:** Range
-  - **Opcodes:** `RANGE a b c`, `RANGE_BOUNDS a b`
-  - **Meaning:** `RANGE` from Int `R[b]` to `R[b+1]`, `c` 0 for `..`, 1 for
-    `...`. `RANGE_BOUNDS`: first value into `R[a]`, last included value into
-    `R[a+1]`, non-empty flag into `R[a+2]`.
-
-- **Group:** Global
-  - **Opcodes:** `GLOBAL a bx`, `GLOBAL_SET a bx`
-  - **Meaning:** `R[a] = G[bx]` and `G[bx] = R[a]`, where `G` is the table of
-    the Globals section (4.6), the module constants of
-    the grammar's `Module constants` section. `GLOBAL` of a slot that was
-    never
-    set is `RUNTIME-INTERNAL`.
+The opcode table, with each opcode's operands, encoding and meaning, is in
+[§18](18-bytecode-format.md#184-instructions). Each instruction reads values
+through checked accessors (5.2). A wrong tag is `RUNTIME-INTERNAL`, never
+undefined behavior.
 
 There are 62 opcodes. Everything else, including `ok`, `error`, `puts` and every
 module function, is a builtin. Opcode numbers are positions in one list shared
@@ -281,10 +191,10 @@ counts are those of the file's opcodes.
 
 Details that code and tests rely on:
 
-- `EQ` and `NE` accept pairs of Int, Float, Bool, Nil, String or Range (ranges
-  by start, end and kind). Other pairs are `RUNTIME-INTERNAL`. The checker
-  allows `==` only on those types, so lists, maps, structs, enums and Results
-  never reach `EQ` or `SAME`.
+- `EQ` and `NE` accept pairs of Int, Float, UInt64, Float32, Bool, Nil, String
+  or Range (ranges by start, end and kind). Other pairs are `RUNTIME-INTERNAL`.
+  The checker allows `==` only on those types, so lists, maps, structs, enums
+  and Results never reach `EQ` or `SAME`.
 - `SAME` is false when the tags differ. Float compares by `eqv?`, so `-0.0` does
   not match `0.0` and NaN matches NaN.
 - `LIST_GET` checks `0 <= i < len` on the int64 before using it.
@@ -381,161 +291,18 @@ The file lists the builtins it uses as `(key, arity)`. The key is the
 implementation key in `compiler/catalog/builtins_<module>.agc`, not the written
 name: `puts` and `IO.puts` both import `"puts"`. Overloads such as `Map.get` and
 `ok` are separate entries by arity. The loader resolves each pair against the C
-table and rejects unknown pairs. There are no internal helper builtins with one
-exception: `__fail_arg(code, index, message)` is a prelude-only builtin (4.7).
-Its name starts with `__`, no program can call it (the checker knows it only in
-the files of the prelude), and the loader rejects a call to it from a function
-that has no prelude flag. `List.concat`, which the lowerer emits for long list
-literals, is the catalog builtin of that name.
+table and rejects unknown pairs. The only internal helper builtins are the
+prelude-only ones: `__fail_arg(code, index, message)` (4.7) and the `__lazy_*`
+builtins of `Lazy`. Their names start with `__`, no program can call them (the
+checker knows them only in the files of the prelude), and the loader rejects a
+call to one from a function that has no prelude flag. `List.concat`, which the
+lowerer emits for long list literals, is the catalog builtin of that name.
 
 ### 4.6 File format
 
-All integers are little-endian. `str` is a `u32` byte length plus UTF-8 bytes.
-Sections come in this fixed order. Each starts with a `u32` count, except the
-header and the entry.
-
-- **Section:** Header
-  - **Entry:** magic `"AGCB"`, `u32` format version (6), `str` Agentica version
-    (the `VERSION` file)
-
-- **Section:** Sources
-  - **Entry:** `str` name, `str` full text. The name is the path from the folder
-    of the entry file (`main.agc`, `lib/util.agc`, `../shared/x.agc`) or
-    `std/NAME.agc` (a user file under a `std/` folder is `./std/NAME.agc`),
-    never an absolute path, so the bytes do not depend on where the program
-    lives. The VM prints it in diagnostics and stack traces, under
-    `--source-root DIR` when given (§9).
-
-- **Section:** Spans
-  - **Entry:** `u32` source, start line, start column, end line, end column.
-    Span 0 is the program span.
-
-- **Section:** Constants
-  - **Entry:** `u8` kind (0 Void, 1 Nil, 2 false, 3 true, 4 Int, 5 Float, 6
-    String, 7 Bytes, 8 UInt64, 9 Float32), then `i64`, `f64` bits or `str`. A
-    kind 8 is the 64 bits of a UInt64, written as the `i64` of the same bits. A
-    Bytes is written as a `str` but its bytes need not be UTF-8; the front end
-    writes one for `"text".bytes` on a literal without interpolation. A Float32
-    is the decimal text of its literal, `[-]digits[.digits][(e|E)[+-]digits]`,
-    which the loader rounds once to the nearest binary32 (ties to even) with
-    exact integer arithmetic, no libc and no locale (`agc_read_float32`); any
-    other text, or one that rounds past the largest Float32, is refused
-
-- **Section:** Structs
-  - **Entry:** `str` display name, `u32` field count, each field's `str` name
-
-- **Section:** Types
-  - **Entry:** `u32` type count. Each entry is a `u8` kind (0 Int, 1 Float, 2
-    Bool, 3 String, 4 List, 5 Map with String keys, 6 Struct, 7 JSON.Field, 8
-    Optional, 9 Enum, 10 struct instance, 11 to 17 Int8, Int16, Int32, UInt8,
-    UInt16, UInt32 and UInt64, 18 Float32, 19 Bytes, 20 Nil, 21 Map with Int
-    keys) and, for 4 to 10 and 21, a `u32` operand:
-    the item, value, `JSON.Field` or `Optional` payload type index (smaller
-    than the entry's own), the struct index, the enum index or the index of a
-    record of the Struct instances section. Kinds 19 to 21 are for
-    `Term.decode` alone: `JSON.decode` fails on them (`RUNTIME` error result),
-    and `JSON.schema` writes a string, null and an object for them. A field
-    default `{}` fits a Map with Int keys. A file with a kind 7 entry has
-    the `JSON.Field` enum (by that name; Absent, Null, Value, with arities 0, 0
-    and 1) in its Enums section, at most once; an enum named `JsonField` is a
-    plain enum; one with a kind 8 entry has the `Optional` enum
-    (None, Some, with arities 0 and 1), at most once. An enum named
-    `JSON.Node`, which `JSON.node` builds, is Null, Bool, Int, BigInt, Float,
-    String, Array and Object (arities 0, then 1), at most once. Then a `u32`
-    count of decodable structs, each a `u32` struct index (increasing), the
-    `str` linked name and one `u32` type index per field. A linked name with a
-    `[` (`List[@2::Point]`) stands for a `List` or `Map` target of
-    `JSON.decode`: the struct has exactly one field, and the root is decoded as
-    that field's type.
-
-- **Section:** Enums
-  - **Entry:** `str` display name, `u32` variant count, each `str` name and
-    `u32` arity. Variants are numbered globally in file order.
-
-- **Section:** Updates
-  - **Entry:** `u32` struct index, `u32` field count k (1 to the struct's field
-    count), k `u32` field indexes, strictly increasing and below the struct's
-    field count. One entry per distinct set of fields of a struct that a
-    `.with(...)` changes; `STRUCT_WITH` names an entry.
-
-- **Section:** Globals
-  - **Entry:** `u32` slot count, nothing else (at most 65,535). The slots are
-    the module constants (the grammar's `Module constants` section); the
-    initializers are ordinary functions that the entry calls. A program without
-    constants writes 0.
-
-- **Section:** Builtins
-  - **Entry:** `str` name, `u32` arity
-
-- **Section:** Functions
-  - **Entry:** `str` name, `u32` params, captures, registers, span, prelude flag
-    (0 or 1, 4.7), instruction count, the instructions, then one `u32` span
-    index per instruction
-
-- **Section:** Entry
-  - **Entry:** `u32` index of the entry function: `main`, or `<start>` in a file
-    with module constants, which sets the slots and tail-calls `main`
-
-- **Section:** Decodable enums (optional, last)
-  - **Entry:** a file may end after the Entry without this section, and the
-    writer leaves it out unless a program uses a type name as a value
-    (`JSON.decode(text, T)`) and an enum is reachable from such a name or from a
-    struct that `JSON.decode` can build, so it is not in the bytes of other
-    programs. It is a `u32` count (at least 1), then for each enum a `u32` enum
-    index (increasing), the `str` linked name and one `u32` type index for each
-    payload item of its variants, in order (the variant arities in the Enums
-    section give how many). A file with a type of kind 9 has the record of that
-    enum. Fewer than 4 bytes after the Entry are trailing bytes. The count is 0
-    only when the Struct instances section follows.
-
-- **Section:** Struct instances (optional, last)
-  - **Entry:** the instances of generic structs that `JSON.decode` can build
-    (`Box[Int]`), written only when there is one, after the Decodable enums
-    section (empty when no enum is decodable). It is a `u32` count (at least
-    1), then for each instance a `u32` struct index, the `str` linked name with
-    the type arguments (`@2::Box[Int]`), which no decodable struct or other
-    instance shares, and one `u32` type index for each field of the struct. A
-    file with a type of kind 10 has that record. `JSON.decode` builds a struct
-    of the struct index whose fields are read as the instance's types;
-    `JSON.schema` describes it under its linked name. The count is 0 only when
-    the Field defaults section follows.
-
-- **Section:** Field defaults (optional, last)
-  - **Entry:** the defaults that `JSON.decode` gives a missing key, written only
-    when a struct it can build, alone or as an instance, has a field with a
-    default (none for an `Optional` or `JSON.Field` field, whose missing key
-    already has a value). It is a `u32` count (at least 1), then for each field
-    in increasing (struct, field) order a `u32` struct index, a `u32` field
-    index, a `u32` kind (1 the constant of the `u32` number, 2 an empty List, 3
-    an empty Map, 4 the variant of the number, which has no payload) and the
-    `u32` number (0 for 2 and 3). The loader checks that the default fits the
-    field type of the struct and of each of its instances.
-
-- The Sources section embeds the full source texts, so the VM prints diagnostics
-  without reading files. Each span's file keeps the name the front end gave it
-  (`std/` modules by their `std/...` key).
-- Only struct, enum and instance entries can make cycles in the Types section,
-  and they go through the decodable struct records, the Decodable enums section
-  and the Struct instances section.
-  `compiler/bytecode/bytecode_types.agc` interns each distinct type once,
-  children first. A program without a JSON type argument writes two zero
-  counts.
-- The Globals section holds only a count: the loader allocates the slots as
-  zeroed memory inside the program, so the collector scans them like constants.
-  It rejects a count above 65,535 (the bytes left in the file cannot bound it)
-  and charges the array to the load budget. The entry rules of 8 apply only to a
-  file with a count above zero: a file with no slots has a plain `main` as
-  entry, and a program may call `main()`.
-- The VM accepts only its own format version and Agentica version. Any change to
-  the layout or to an opcode's meaning bumps the format version. A new opcode,
-  type kind or constant kind does not: an older VM rejects the file as unknown.
-  Nor does a new optional section at the end, written only when a program needs
-  it (Field defaults): an older VM rejects such a file (trailing bytes), and
-  the bytes of other programs do not change.
-  A call `JSON.decode(<JSON.Value>, T)` needs no new kind, so an older VM loads
-  such a file and the call fails at run time with a wrong value type.
-- The C loader is the only reader of this format and has no compatibility
-  shims.
+The layout of the file, the versions and how a reader checks them, and the
+fields of every section are in [§18](18-bytecode-format.md). The C loader is
+the only reader that this repository ships.
 
 ### 4.7 The prelude
 
@@ -568,13 +335,13 @@ the call in the program.
   Frames with the flag are left out of stack traces (plain, `--ai` and
   `--json`), so a block called by a prelude function shows next the frame of
   the program that called the prelude.
-- **`__fail_arg`.** `__fail_arg(code: String, index: Int, message: String)`
-  ends the run with a diagnostic of that code and message at argument `index`
-  of the call of the prelude function. The code must be `RUNTIME-` followed by
-  upper case letters, digits and `-` (at most 64 bytes); any other code is
-  `RUNTIME-INTERNAL`. It is the only prelude-only builtin: the loader rejects
-  a `CALL_BUILTIN` of it, or of any builtin whose name starts with `__`, from a
-  function without the flag.
+- **`__fail_arg`.** `__fail_arg(code: String, index: Int, message: String)` ends
+  the run with a diagnostic of that code and message at argument `index` of the
+  call of the prelude function. The code must be `RUNTIME-` followed by upper
+  case letters, digits and `-` (at most 64 bytes); any other code is
+  `RUNTIME-INTERNAL`. It is a prelude-only builtin, like `__lazy_*`: the loader
+  rejects a `CALL_BUILTIN` of it, or of any builtin whose name starts with `__`,
+  from a function without the flag.
 - **Cost.** The steps of a prelude function are steps of the program: the
   budget (`--max-steps`) is the caller's. A step limit reached inside a prelude
   function is `RUNTIME-STEP-LIMIT` at the call in the program.
