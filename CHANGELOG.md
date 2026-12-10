@@ -8,9 +8,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
-
-- `AGENTICA_VM_TRACE=gc_survival` reports how many small objects are still live at the end of each window of allocation, the share a young-generation collector would promote; `make gc-survival` runs it over the benchmarks (#1695).
+## [0.43.0-beta.1] - 2026-12-10
 
 ### Fixed
 
@@ -2002,7 +2000,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.42.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...HEAD
+[0.43.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.42.2...0.43.0-beta.1
 [0.42.2]: https://github.com/agentica-lang/agentica/compare/0.42.1...0.42.2
 [0.42.1]: https://github.com/agentica-lang/agentica/compare/0.42.0...0.42.1
 [0.42.0]: https://github.com/agentica-lang/agentica/compare/0.42.0-beta.2...0.42.0
