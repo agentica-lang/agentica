@@ -463,7 +463,10 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
     half = len(used) // 2
-    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (8 << 20), used
+    # One collection may find chunks of up to 1 MiB each that a stale word still points into, so a single peak is some
+    # MB over the rest (9 MB over in 30 runs of `sent` with AGENTICA_JIT=always, with no growth over 5 times the
+    # rounds); a loop that keeps its chunks passes 100 MB.
+    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
 
 
 # Loops that print, crash a task or map a list every round. In the check mode a window that anything outside the
