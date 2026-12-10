@@ -751,6 +751,8 @@ struct agc_vm {
      agc_io_service_reset when a `done` raises. */
   agc_task *service_saved;
   bool servicing;
+  /* The chunks that this scheduler's tasks let go (vm/nursery.c). */
+  agc_young_pool young_pool;
   /* The scheduler's number: 0 for the one that runs `main` first (docs/vm/16-architecture.md §16.9, "Threads"). */
   uint32_t index;
   /* The runnext slot of a scheduler thread (§16.9, "Wakes between schedulers"): a task that this scheduler wakes

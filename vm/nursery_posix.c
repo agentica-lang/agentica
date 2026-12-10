@@ -41,12 +41,31 @@ typedef struct {
   bool scanned;
 } request;
 
+/* What agc_young_stale asks about a slot of `was`. */
+typedef struct {
+  const char *at;
+  size_t slot;
+  uint64_t owner;
+  bool inside;
+} stale_look;
+
+#define LEAVES ((size_t)1 << 16)
+typedef struct {
+  _Atomic uint16_t over, from;
+} where;
+_Static_assert(GONE < UINT16_MAX, "a slot of `was`, plus one, fits a where");
+
 /* Changed under the collector's lock (agc_gc_locked), which its scan of the chunks holds; the fault handler reads
-   `was` without it. */
+   `was` without it, and agc_young_stale reads the leaves without it and `was` under it. */
 static struct {
   chunk *chunks;
   gone was[GONE];
   size_t next;
+  /* For agc_young_stale, which runs for every root that is not young: the slot of `was`, plus one, of the range
+     that holds the first byte of each 64 KiB of the address space, and of the range that starts after it (ranges are
+     64 KiB or more, so one at most), in leaves of 2^16 made when first written. The directory of LEAVES pointers is
+     made by agc_young_check_setup, outside the collector's heap and its roots. */
+  _Atomic(where *) *leaf;
   struct sigaction before[2];
 } check; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -87,6 +106,8 @@ bool agc_young_check_setup(void) {
   static bool done;
   if (done) return true;
   done = true;
+  check.leaf = calloc(LEAVES, sizeof *check.leaf);
+  if (!check.leaf) agc_out_of_memory();
   struct sigaction act;
   memset(&act, 0, sizeof act);
   act.sa_sigaction = on_fault;
@@ -131,6 +152,28 @@ char *agc_young_map(size_t size, bool scanned) {
   return q.start;
 }
 
+static where *leaf_of(uintptr_t unit, bool make) {
+  if (unit >> 16 >= LEAVES || !check.leaf) return NULL;
+  where *leaf = atomic_load(&check.leaf[unit >> 16]);
+  if (leaf || !make) return leaf;
+  leaf = calloc((size_t)1 << 16, sizeof *leaf);
+  if (!leaf) agc_out_of_memory();
+  atomic_store(&check.leaf[unit >> 16], leaf);
+  return leaf;
+}
+
+/* Writes TO where the range START..END is noted as FROM (zero: nowhere yet, or no longer). */
+static void note(const char *start, const char *end, uint16_t from, uint16_t to) {
+  uintptr_t first = (uintptr_t)start >> 16, last = ((uintptr_t)end - 1) >> 16;
+  for (uintptr_t unit = first; unit <= last; unit++) {
+    where *leaf = leaf_of(unit, to != 0);
+    if (!leaf) continue;
+    _Atomic uint16_t *at = unit == first && ((uintptr_t)start & 0xffff) ? &leaf[unit & 0xffff].from
+                                                                         : &leaf[unit & 0xffff].over;
+    if (atomic_load(at) == from) atomic_store(at, to);
+  }
+}
+
 static void let_go_locked(void *data) {
   const request *q = data;
   chunk *c = check.chunks;
@@ -145,12 +188,50 @@ static void let_go_locked(void *data) {
   agc_heap_give((size_t)(q->end - start));
   if (mmap(start, (size_t)(q->end - start), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
     no_room();
-  gone *g = &check.was[check.next++ % GONE];
+  size_t slot = check.next++ % GONE;
+  gone *g = &check.was[slot];
   char *old = atomic_exchange(&g->start, NULL);
-  if (old) (void)munmap(old, (size_t)(atomic_load(&g->end) - old));
+  if (old) {
+    note(old, atomic_load(&g->end), (uint16_t)(slot + 1), 0);
+    (void)munmap(old, (size_t)(atomic_load(&g->end) - old));
+  }
   atomic_store(&g->end, q->end);
   atomic_store(&g->owner, q->owner);
   atomic_store(&g->start, start);
+  note(start, q->end, 0, (uint16_t)(slot + 1));
+}
+
+static void stale_locked(void *data) {
+  stale_look *q = data;
+  const gone *g = &check.was[q->slot];
+  const char *start = atomic_load(&g->start);
+  q->inside = start && q->at >= start && q->at < atomic_load(&g->end);
+  q->owner = atomic_load(&g->owner);
+}
+
+/* A root that an evacuation reads may point into no chunk that was let go: nothing reads through it, so it does not
+   fault, but once chunks are used again (the pool of vm/nursery.c) the evacuation would take what is there now for
+   the root's object. The leaves say without the lock which slots of `was` may hold P, which is none for a root
+   that is right; a slot is then read under the lock, where no let_go_locked rewrites it meanwhile. */
+void agc_young_stale(const void *p, uint64_t task) {
+  const where *leaf = leaf_of((uintptr_t)p >> 16, false);
+  if (!leaf) return;
+  const where *w = &leaf[((uintptr_t)p >> 16) & 0xffff];
+  uint16_t slots[2] = {atomic_load_explicit(&w->over, memory_order_relaxed),
+                       atomic_load_explicit(&w->from, memory_order_relaxed)};
+  for (int n = 0; n < 2; n++) {
+    if (!slots[n]) continue;
+    stale_look q = {.at = p, .slot = slots[n] - 1u};
+    agc_gc_locked(stale_locked, &q);
+    if (!q.inside) continue;
+    char line[200];
+    int len = snprintf(line, sizeof line,
+                       "agentica: young check: a root of task %llu points to %p, in a chunk that task %llu let go "
+                       "(a stale root)\n",
+                       (unsigned long long)task, p, (unsigned long long)q.owner);
+    if (len > 0 && write(2, line, (size_t)len) < 0) len = 0;
+    abort();
+  }
 }
 
 void agc_young_let_go(char *start, char *end, uint64_t owner) {

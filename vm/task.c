@@ -1167,6 +1167,7 @@ bool agc_task_end_turn(agc_vm *vm, agc_task *t, agc_turn_result r, bool ran) {
    alive means a stall. With a timer the loop runs once until the nearest deadline at most, alive or not. A pending
    channel wait starts its clock first, so it bounds the wait. */
 static bool idle_wait(agc_vm *vm) {
+  agc_young_pool_clear();
   agc_timers_settle(vm);
   uint64_t due = agc_timers_next_due(vm);
   if (due == UINT64_MAX) return agc_io_poll(vm, true);
@@ -1358,6 +1359,7 @@ static void sched_turns(agc_vm *vm, void (*thread)(void *arg)) {
         /* After the spin, which often finds the peer that ends a pending channel wait; before the wait it bounds. */
         agc_timers_settle(vm);
         uint64_t due = agc_timers_next_due(vm);
+        agc_young_pool_clear();
         t = due == UINT64_MAX ? agc_runq_wait(q) : agc_runq_wait_until(q, due);
       }
       if (!t || !(t = admit(vm, t))) continue;
@@ -1386,6 +1388,7 @@ static void sched_main(void *arg) {
      as the thread start itself can, and ends the same way. */
   if (!agc_gc_thread_enter()) agc_thread_start_failed("a scheduler thread", 0, SCHEDULERS_FIX);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC)) agc_alloc_count_start();
+  (void)agc_young_pool_enter(&vm->young_pool);
   if (AGC_CATCH(vm->fail) == 0) {
     sched_turns(vm, sched_main);
   } else {
@@ -1394,6 +1397,8 @@ static void sched_main(void *arg) {
     agc_run_over(vm);
   }
   agc_young_leave(NULL);
+  agc_young_pool_clear();
+  (void)agc_young_pool_enter(NULL);
   trace_alloc(vm, false);
   agc_gc_thread_leave();
 }
@@ -1471,6 +1476,7 @@ agc_outcome agc_vm_run(agc_vm *vm) {
   /* A failure that ends the run jumps over run_task's agc_young_leave; the young space of an outer run (a session's
      front end) comes back here. */
   agc_young *outer_young = agc_young_enter(NULL);
+  agc_young_pool *outer_pool = agc_young_pool_enter(&vm->young_pool);
   if (AGC_CATCH(vm->fail) == 0) {
     agc_profile_start(vm);
     agc_task_enter(vm, vm->rt->main, vm->rt->program->entry);
@@ -1502,6 +1508,8 @@ agc_outcome agc_vm_run(agc_vm *vm) {
     agc_io_service_reset(vm);
   }
   agc_young_leave(outer_young);
+  agc_young_pool_clear();
+  (void)agc_young_pool_enter(outer_pool);
   trace_end(vm);
   return vm->rt->outcome;
 }

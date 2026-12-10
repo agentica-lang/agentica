@@ -27,8 +27,9 @@ short = ["release_step", "drop_request", "half_close_step", "direct_over", "clos
 # What the code knows and cchecker cannot see.
 [assume]
 # AGC_TRACE (vm/trace.h) calls agc_trace_emit only when the category is on in the mask of a debug run
-# (AGENTICA_VM_TRACE), so the write inside it is not on a path of a normal run.
-stop = ["agc_trace_emit"]
+# (AGENTICA_VM_TRACE), so the write inside it is not on a path of a normal run. agc_young_stale (vm/nursery_posix.c)
+# is called in the young check mode alone, and writes one line before it ends the process.
+stop = ["agc_trace_emit", "agc_young_stale"]
 
 # Fine on the loop thread, each for its reason:
 # - agc_proc_read_now: a read of a libuv pipe, which is O_NONBLOCK (EAGAIN is AGC_PROC_NOTHING).

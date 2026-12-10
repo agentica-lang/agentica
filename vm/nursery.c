@@ -5,8 +5,8 @@
  * evacuation copies the young values that its frames reach into the collector and lets the chunk go; at the end of
  * a turn it does so from 64 KiB, and lets every chunk go, when the task parks (YOUNG_PARK), and for a task that
  * holds its share while the chunks of the tasks that can run are over their budget (YOUNG_BUDGET). agc_escape
- * copies a value before another task or an object without a tracer gets it. With `all` a chunk is a collected
- * object, so a pointer that both missed still reads; with `check` it is a mapping that loses its pages. Core layer.
+ * copies a value before another task or an object without a tracer gets it. With `all` the scheduler's next task
+ * takes a chunk let go (agc_young_pool); with `check` it loses its pages and is never used again. Core layer.
  */
 #include "core.h"
 
@@ -109,12 +109,86 @@ agc_young *agc_young_enter(agc_young *young) {
 
 void agc_young_leave(agc_young *outer) { agc_young_current = outer; }
 
+/* Only this thread reads or writes its pool, so a chunk changes tasks without a lock or the collector. */
+static _Thread_local agc_young_pool *pool; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+agc_young_pool *agc_young_pool_enter(agc_young_pool *next) {
+  agc_young_pool *before = pool;
+  pool = next;
+  return before;
+}
+
+void agc_young_pool_clear(void) {
+  if (pool) memset(pool, 0, sizeof *pool);
+}
+
+_Static_assert(YOUNG_FIRST << (AGC_YOUNG_SIZES - 1) == YOUNG_LAST, "a pool has a row for each chunk size");
+
+/* The pool's row for a chunk of the space S, as a region names it (never zero). */
+static uint32_t row_of(size_t size, bool atomic) {
+  return 1 + 2 * (uint32_t)__builtin_ctzll(size / YOUNG_FIRST) + atomic;
+}
+
+static size_t row_room(uint32_t row) { return (YOUNG_FIRST << ((row - 1) / 2)) - CHUNK_SLACK; }
+
+static char **row_slots(uint32_t row) { return pool->chunk[(row - 1) & 1][(row - 1) / 2]; }
+
+/* A chunk of the pool reads as zero when it has pointers, as one of the collector does: cleared when it was let go,
+   so it holds on to nothing meanwhile. The GC stress build fills every part let go with bytes that are no value, so
+   a read through a pointer that an evacuation or an escape missed fails in `all` too, and clears the chunk here. */
+#define GONE_BYTE 0xEE
+
+static char *pooled(uint32_t row) {
+  if (!pool) return NULL;
+  char **slot = row_slots(row);
+  for (int k = 0; k < AGC_YOUNG_SPARE; k++) {
+    char *chunk = slot[k];
+    if (!chunk) continue;
+    slot[k] = NULL;
+    pool->bytes -= row_room(row);
+#ifdef AGC_GC_STRESS
+    if (!((row - 1) & 1)) memset(chunk, 0, row_room(row));
+#endif
+    return chunk;
+  }
+  return NULL;
+}
+
+static void reuse(const agc_young_region *r) {
+#ifdef AGC_GC_STRESS
+  memset(r->start, GONE_BYTE, (size_t)(r->end - r->start));
+#endif
+  if (!r->pool || !pool || pool->bytes + row_room(r->pool) > AGC_YOUNG_POOL) return;
+  char **slot = row_slots(r->pool);
+  for (int k = 0; k < AGC_YOUNG_SPARE; k++) {
+    if (slot[k]) continue;
+    slot[k] = r->end - row_room(r->pool);
+    pool->bytes += row_room(r->pool);
+#ifndef AGC_GC_STRESS
+    if (!((r->pool - 1) & 1)) memset(slot[k], 0, row_room(r->pool));
+#endif
+    return;
+  }
+}
 
 void agc_young_hold(agc_young *young) { young->hold = true; }
 
+/* Under --max-heap a collection frees no chunk of a pool, so once the heap is nearly full the pools go: each
+   scheduler that runs lets its chunks go at its next evacuation and empties its own pool here, with no other
+   thread's pool to reach, and an idle one holds none. Asked once for all the parts. */
 static void let_go(const agc_young_region *region, uint32_t regions, uint64_t owner) {
-  for (uint32_t k = 0; mode == AGC_YOUNG_CHECK && k < regions; k++)
-    agc_young_let_go(region[k].start, region[k].end, owner);
+  agc_young_pool *kept = pool;
+  if (regions && kept && mode != AGC_YOUNG_CHECK && agc_heap_tight()) {
+    agc_young_pool_clear();
+    pool = NULL;
+  }
+  for (uint32_t k = 0; k < regions; k++) {
+    if (mode == AGC_YOUNG_CHECK)
+      agc_young_let_go(region[k].start, region[k].end, owner);
+    else
+      reuse(&region[k]);
+  }
+  pool = kept;
 }
 
 void agc_young_release(agc_young *young) {
@@ -133,7 +207,7 @@ void agc_young_drop(agc_young *young) {
 }
 
 /* The parts are sorted by address, so agc_evac_young is a binary search. */
-static void add_region(agc_young *y, char *start, char *end) {
+static void add_region(agc_young *y, char *start, char *end, uint32_t row) {
   if (y->regions == y->region_cap) {
     uint32_t cap = y->region_cap ? y->region_cap * 2 : 32;
     agc_young_region *region = agc_alloc(agc_size_mul(cap, sizeof *region));
@@ -143,7 +217,7 @@ static void add_region(agc_young *y, char *start, char *end) {
   }
   uint32_t at = y->regions++;
   for (; at && y->region[at - 1].start > start; at--) y->region[at] = y->region[at - 1];
-  y->region[at] = (agc_young_region){start, end};
+  y->region[at] = (agc_young_region){start, end, row};
 }
 
 static agc_young_window *window_of(agc_young *y) {
@@ -151,17 +225,20 @@ static agc_young_window *window_of(agc_young *y) {
   return y->window;
 }
 
-/* A part of the window of SIZE bytes: a collected object, or in the check mode a mapping of whole pages. */
-static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
+/* A part of the window of SIZE bytes: a chunk of the thread's pool (ROW, zero for a part that is no chunk), else a
+   collected object; in the check mode a mapping of whole pages, which is never used again. */
+static char *take(agc_young *y, size_t size, bool atomic, size_t *room, uint32_t row) {
   *room = size;
   char *part;
   if (mode == AGC_YOUNG_CHECK) {
     *room = (size + CHECK_PAGE - 1) & ~(CHECK_PAGE - 1);
     part = agc_young_map(*room, !atomic);
+    row = 0;
   } else {
-    part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+    part = row ? pooled(row) : NULL;
+    if (!part) part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
-  add_region(y, part, part + *room);
+  add_region(y, part, part + *room, row);
   window_of(y)->taken += *room;
   if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;
@@ -177,7 +254,7 @@ static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) 
   char **start = atomic ? &w->atomic_start : &w->scanned_start;
   w->full += (size_t)(s->next - *start);
   size_t room;
-  char *chunk = take(y, s->size - CHUNK_SLACK, atomic, &room);
+  char *chunk = take(y, s->size - CHUNK_SLACK, atomic, &room, row_of(s->size, atomic));
   *start = chunk;
   s->next = chunk + size;
   s->end = chunk + room;
@@ -211,7 +288,7 @@ void *agc_young_alloc_values(agc_young *y, size_t size) {
   if (size < AGC_YOUNG_SMALL) return bump(y, size, false);
   if (!y->chunks) return agc_alloc(size);
   window_of(y)->full += size;
-  return take(y, size, false, &room);
+  return take(y, size, false, &room, 0);
 }
 
 /* The bytes bumped in the window: its full parts, and the two chunks up to their bump pointers. */
@@ -279,6 +356,7 @@ bool agc_evac_young(const agc_evac *e, const void *p) {
     else
       return true;
   }
+  if (mode == AGC_YOUNG_CHECK && p) agc_young_stale(p, e->young->owner);
   return false;
 }
 
@@ -388,6 +466,15 @@ void agc_evac_end(agc_evac *e) {
   agc_young_window *w = y->window;
   e->copied = w->used - e->copied;
   agc_young_release(y);
+  /* The pointer-free chunk that stays: the part bumped so far is let go without it, and its rest is the part that
+     gives the chunk to a pool, later. */
+  uint32_t kept = 0;
+  for (uint32_t k = 0; mode != AGC_YOUNG_CHECK && y->atomic.next && k < y->regions; k++) {
+    if (y->region[k].end != y->atomic.end) continue;
+    kept = y->region[k].pool;
+    y->region[k].pool = 0;
+    y->region[k].end = y->atomic.next;
+  }
   if (y->hold) {
     w->held = y->region;
     w->held_n = y->regions;
@@ -407,7 +494,7 @@ void agc_evac_end(agc_evac *e) {
   w->atomic_start = y->atomic.next;
   /* The pointer-free chunk stays whole while its rest is the window. */
   give_back(y, y->atomic.next ? y->atomic.size - CHUNK_SLACK : 0);
-  if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
+  if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end, kept);
 }
 
 bool agc_young_inside(const void *p) {

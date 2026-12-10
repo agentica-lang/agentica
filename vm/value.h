@@ -656,6 +656,8 @@ void agc_heap_limit_set(size_t bytes, bool json);
 size_t agc_heap_limit(void);
 /* Whether OUTSIDE bytes, held outside the collector's heap, fit under the limit; it may collect to find out. */
 bool agc_heap_room(size_t outside);
+/* With a limit, whether the memory in use is near it: a holder of memory that no collection frees lets it go. */
+bool agc_heap_tight(void);
 /* The count of that memory for the whole process: agc_heap_take adds BYTES and ends the run when they do not fit
    (agc_heap_limit_reached), agc_heap_give takes them off. */
 void agc_heap_take(size_t bytes);
@@ -702,9 +704,21 @@ typedef struct {
   char *next, *end;
   size_t size;
 } agc_young_space;
+/* `pool`: zero, or which chunks of a pool take the chunk that ends at `end` once the part is let go. */
 typedef struct {
   char *start, *end;
+  uint32_t pool;
 } agc_young_region;
+/* The chunks that the tasks of a scheduler let go, up to two of each size and kind and AGC_YOUNG_POOL bytes in all,
+   for the next task that needs one (vm/nursery.c). The collector reaches them through here: the pool is in an object
+   of the collector (agc_vm). */
+#define AGC_YOUNG_SIZES 6
+#define AGC_YOUNG_SPARE 2
+#define AGC_YOUNG_POOL ((size_t)4 * 1024 * 1024)
+typedef struct {
+  char *chunk[2][AGC_YOUNG_SIZES][AGC_YOUNG_SPARE];
+  size_t bytes;
+} agc_young_pool;
 typedef struct {
   const void *from;
   void *to;
@@ -769,12 +783,15 @@ static inline void *agc_alloc_young_atomic(size_t size) {
    changes nothing. agc_young_leave puts the one before back. */
 agc_young *agc_young_enter(agc_young *young);
 void agc_young_leave(agc_young *outer);
+/* Makes POOL the one that this thread's tasks let chunks go to and take them from, and returns the one before (NULL:
+   chunks go back to the collector). agc_young_pool_clear empties it: before the thread waits for work. */
+agc_young_pool *agc_young_pool_enter(agc_young_pool *pool);
+void agc_young_pool_clear(void);
 #ifdef AGC_GC_STRESS
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
 void agc_gc_stress_step(void);
 #endif
-/* Lets go of the task's chunks; what is in them stays as long as anything points into it (in the check mode it is
-   gone). */
+/* Lets go of the task's chunks: the thread's pool gives them to the next task (in the check mode they are gone). */
 void agc_young_drop(agc_young *young);
 /* For the evacuation that starts: the job that the task waits for may read the window through its data, so the parts
    stay as they are until agc_young_release (the task took the job's result) or the next evacuation. */
@@ -802,13 +819,15 @@ bool agc_young_check_exists(void);
 bool agc_young_check_setup(void);
 char *agc_young_map(size_t size, bool scanned);
 void agc_young_let_go(char *start, char *end, uint64_t owner);
+/* Ends the process with a report when P is in a range that was let go: a root of TASK that an evacuation missed. */
+void agc_young_stale(const void *p, uint64_t task);
 
 /* An evacuation (vm/nursery.c), at the start or the end of a turn of the task that owns YOUNG: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
-   copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks are never rewound, so a
-   value that something else still points into stays where it is, unchanged; values are immutable, so either copy
-   serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers under its AGC_EVAC_ kind and
-   the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
+   copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks let go are used again
+   (the scheduler's pool), so whatever else pointed into the window got a copy first (agc_escape); values are
+   immutable, so either copy serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers
+   under its AGC_EVAC_ kind and the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
 typedef enum {
   AGC_EVAC_VALUES, AGC_EVAC_LIST, AGC_EVAC_BRANCH, AGC_EVAC_LEAF, AGC_EVAC_MAP, AGC_EVAC_HAMT, AGC_EVAC_KEYS,
   AGC_EVAC_JSON
