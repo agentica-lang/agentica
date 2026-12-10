@@ -490,8 +490,8 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
 
 
 # Tasks that each make about 1 MB of strings, in turns, and then wait on a channel. A window per task would be 600 MB
-# for 300 of them: a task gives its chunks back when it parks, and every task at the end of each turn while the chunks
-# of all tasks are over their budget (vm/nursery.c).
+# for 300 of them: a task gives its chunks back when it parks, and at the end of a turn when it holds its share while
+# the chunks of the tasks that can run are over their budget (vm/nursery.c).
 WAITING_TASKS = """\
 def worker(ch: Channel[Int], k: Int) -> Int
   t = 0
@@ -535,8 +535,10 @@ def test_many_tasks_with_young_chunks_hold_a_budget_and_not_a_window_each(tmp_pa
                 env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, total + "\n"), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
-    # 33 MB with 300 tasks and 39 MB with 3000, against 20 MB without chunks; a window per task is 560 MB and 3.9 GB.
-    assert not used or max(used) < 96 << 20, max(used)
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    # 34 MB with 300 tasks and 41 MB with 3000, against 20 MB without chunks; a window per task is 560 MB and 3.9 GB.
+    assert max(used) < 96 << 20, max(used)
 
 
 # Loops that print, crash a task or map a list every round. In the check mode a window that anything outside the

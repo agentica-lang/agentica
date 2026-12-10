@@ -710,8 +710,10 @@ typedef struct {
   /* Where the bytes bumped in each chunk of the window start, and the bytes bumped in the parts that take no more. */
   char *scanned_start, *atomic_start;
   size_t full;
-  /* The bytes of the chunks it holds, as counted in the sum of all tasks (vm/nursery.c). */
+  /* The bytes of the chunks it holds. They are in the sum of the runtime (agc_young.sum) unless `uncounted`: a
+     parked task that kept chunks (agc_young_parked), which cannot give them back until it runs. */
   size_t taken;
+  bool uncounted;
   /* The parts of the window before, which a job still reads (agc_young_hold). */
   agc_young_region *held;
   uint32_t held_n;
@@ -731,6 +733,8 @@ typedef struct {
   bool chunks, hold;
   /* The task's id, for the report of the check mode. */
   uint64_t owner;
+  /* The bytes of the chunks of the tasks of this runtime that can run (agc_runtime.young_taken); NULL counts none. */
+  _Atomic size_t *sum;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
@@ -815,10 +819,13 @@ typedef struct {
   size_t todo_cap, todo_n, copied;
 } agc_evac;
 bool agc_young_due(const agc_young *young);
-/* The same at the end of a turn: for a task that ends it parked, at a lower mark, and for any task while the chunks
-   of all tasks are over their budget. agc_young_idle after that evacuation lets go what agc_evac_end keeps for the
-   next window. */
-bool agc_young_end_due(const agc_young *young, bool parked);
+/* The same at the end of a turn: for a task that ends it parked, at a lower mark, and while the chunks of the tasks
+   that can run are over their budget, for a task that holds its share of it (the budget by TASKS). agc_young_idle after that evacuation lets go what agc_evac_end
+   keeps for the next window. agc_young_parked takes the chunks that a parked task still holds out of the sum, and
+   agc_young_resumed, at the start of its next turn, puts them back. */
+bool agc_young_end_due(const agc_young *young, bool parked, uint64_t tasks);
+void agc_young_parked(agc_young *young);
+void agc_young_resumed(agc_young *young);
 void agc_young_idle(agc_young *young);
 void agc_evac_begin(agc_evac *e, agc_young *young);
 bool agc_evac_young(const agc_evac *e, const void *p);

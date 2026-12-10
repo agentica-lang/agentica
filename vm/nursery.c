@@ -2,7 +2,9 @@
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), off unless AGENTICA_GC_YOUNG is
  * `all` or `check`. Value constructors bump-allocate in chunks that the running task takes from the collector, so
  * libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has bumped about 1 MiB, the
- * evacuation copies the young values that its frames reach into the collector and lets the chunk go; agc_escape
+ * evacuation copies the young values that its frames reach into the collector and lets the chunk go; at the end of
+ * a turn it does so from 64 KiB, and lets every chunk go, when the task parks or while the chunks of the tasks that
+ * can run are over their budget (YOUNG_PARK, YOUNG_BUDGET). agc_escape
  * copies a value before another task or an object without a tracer gets it. With `all` a chunk is a collected
  * object, so a pointer that both missed still reads; with `check` it is a mapping that loses its pages. Core layer.
  */
@@ -36,13 +38,19 @@
    that parks every few instructions (a ping-pong over a channel) keeps its window. */
 #define YOUNG_PARK ((size_t)64 * 1024)
 #endif
-/* The chunks of all tasks together. Over YOUNG_BUDGET every task evacuates at the end of each turn and lets its
-   chunks go, so many tasks that run in turns hold about the budget and not a window each. */
+/* The chunks of the tasks of a runtime that can run, together (agc_young.sum). Over YOUNG_BUDGET a task that ends a
+   turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
+   go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
+   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
+   that kept chunks is not in the sum, which it cannot bring down until it runs. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
-static _Atomic size_t taken; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* A task that ends a turn with this much in chunks gives them back whatever it bumped: the rest of a chunk of up to
+   1 MiB that an evacuation at the start of a turn left it. */
+#define YOUNG_REST (4 * YOUNG_PARK)
 
-static void give_back(agc_young_window *w, size_t kept) {
-  atomic_fetch_sub_explicit(&taken, w->taken - kept, memory_order_relaxed);
+static void give_back(agc_young *y, size_t kept) {
+  agc_young_window *w = y->window;
+  if (y->sum && !w->uncounted) atomic_fetch_sub_explicit(y->sum, w->taken - kept, memory_order_relaxed);
   w->taken = kept;
 }
 /* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
@@ -116,7 +124,7 @@ void agc_young_release(agc_young *young) {
 
 void agc_young_drop(agc_young *young) {
   agc_young_release(young);
-  if (young->window) give_back(young->window, 0);
+  if (young->window) give_back(young, 0);
   let_go(young->region, young->regions, young->owner);
   memset(young, 0, sizeof *young);
 }
@@ -152,7 +160,7 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
   }
   add_region(y, part, part + *room);
   window_of(y)->taken += *room;
-  atomic_fetch_add_explicit(&taken, *room, memory_order_relaxed);
+  if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;
 }
 
@@ -213,9 +221,25 @@ static bool bumped(const agc_young *y, size_t bytes) {
 
 bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
 
-bool agc_young_end_due(const agc_young *y, bool parked) {
-  if (atomic_load_explicit(&taken, memory_order_relaxed) >= YOUNG_BUDGET) return bumped(y, 1);
-  return parked && bumped(y, YOUNG_PARK);
+bool agc_young_end_due(const agc_young *y, bool parked, uint64_t tasks) {
+  if (!y->regions) return false;
+  if (parked) return bumped(y, YOUNG_PARK) || y->window->taken >= YOUNG_REST;
+  if (!y->sum || atomic_load_explicit(y->sum, memory_order_relaxed) < YOUNG_BUDGET) return false;
+  return y->window->taken >= YOUNG_BUDGET / (tasks ? tasks : 1);
+}
+
+void agc_young_parked(agc_young *y) {
+  agc_young_window *w = y->window;
+  if (!w || w->uncounted || !w->taken) return;
+  if (y->sum) atomic_fetch_sub_explicit(y->sum, w->taken, memory_order_relaxed);
+  w->uncounted = true;
+}
+
+void agc_young_resumed(agc_young *y) {
+  agc_young_window *w = y->window;
+  if (!w || !w->uncounted) return;
+  if (y->sum) atomic_fetch_add_explicit(y->sum, w->taken, memory_order_relaxed);
+  w->uncounted = false;
 }
 
 /* After an evacuation without a hold: the rest of the pointer-free chunk goes too, and the next chunks start small
@@ -223,7 +247,7 @@ bool agc_young_end_due(const agc_young *y, bool parked) {
 void agc_young_idle(agc_young *y) {
   agc_young_window *w = y->window;
   let_go(y->region, y->regions, y->owner);
-  give_back(w, 0);
+  give_back(y, 0);
   memset(y->region, 0, y->regions * sizeof *y->region);
   y->regions = 0;
   y->atomic.next = y->atomic.end = w->atomic_start = NULL;
@@ -368,7 +392,7 @@ void agc_evac_end(agc_evac *e) {
   w->cap = w->used = 0;
   y->scanned.next = y->scanned.end = w->scanned_start = NULL;
   w->atomic_start = y->atomic.next;
-  give_back(w, (size_t)(y->atomic.end - y->atomic.next));
+  give_back(y, (size_t)(y->atomic.end - y->atomic.next));
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 

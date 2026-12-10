@@ -1192,7 +1192,7 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
    turn reads). A stepper's state is a root too, through its `evac` hook. What else holds a value got it through
    agc_escape, but for one that no evacuation follows: the data of the job that woke the task, which holds what its
    start gave it until this turn takes its result (agc_io_finish): the window's parts stay until then. With ALL
-   every chunk goes, the pointer-free one too, and the register file keeps its size. */
+   every chunk goes, the pointer-free one too. */
 static void evacuate(agc_vm *vm, agc_task *t, bool all) {
   if (t->parked) agc_young_hold(&t->young);
   agc_evac e;
@@ -1208,7 +1208,7 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
      that finds it so: a task that goes deep again and again keeps its file, and one that stays shallow pays, over
      all its evacuations, about twice the size the file had. Half of 2^k - 1 registers is the size before it
      (stack_capacity in vm/interp.c), and the next deep call grows the file as the first one did. */
-  bool oversized = !all && t->reg_capacity > 4 * (live + REGISTERS_SPARE);
+  bool oversized = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
   if (oversized && t->young.window->oversized) {
     size_t half = (t->reg_capacity - 1) / 2;
     agc_value *regs = agc_alloc(agc_size_mul(half, sizeof *regs));
@@ -1216,7 +1216,7 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
     t->regs = regs;
     t->reg_capacity = half;
   }
-  if (!all) t->young.window->oversized = oversized;
+  t->young.window->oversized = oversized;
   for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
   if (all) agc_young_idle(&t->young);
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu registers=%zu", t->id, e.copied,
@@ -1237,6 +1237,8 @@ static bool run_task(agc_vm *vm, agc_task *t) {
     const agc_program *p = vm->rt->program;
     if (p->global_count && t->frame_count && t->frames[0].function == p->entry) young = false;
     t->young.owner = t->id;
+    t->young.sum = &vm->rt->young_taken;
+    agc_young_resumed(&t->young);
     if (agc_young_due(&t->young)) evacuate(vm, t, false);
   }
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
@@ -1248,8 +1250,9 @@ static bool run_task(agc_vm *vm, agc_task *t) {
      still this scheduler's until agc_task_end_turn publishes the park or queues it, as at the start of a turn. One
      parked on a job keeps the window, which the job's data may read. */
   if (young && agc_young_on && ran && r != AGC_TURN_DONE && !t->parked &&
-      agc_young_end_due(&t->young, r == AGC_TURN_PARKED))
+      agc_young_end_due(&t->young, r == AGC_TURN_PARKED, pending_tasks(vm) + 1))
     evacuate(vm, t, true);
+  if (young && agc_young_on && ran && r == AGC_TURN_PARKED) agc_young_parked(&t->young);
   t->steps += agc_turn_finish(vm);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */

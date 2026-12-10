@@ -218,12 +218,17 @@ does not make obvious:
   the answer of an entry across a wait.
 - An evacuation also runs at the end of a turn, before the park is published
   or the task is queued again, and then lets every chunk go, the pointer-free
-  one too (`agc_young_idle`): when the turn ends parked and the task has
-  bumped 64 KiB (a task parked on a job keeps its window, which the job's data
-  may read), and for every task while the chunks of all tasks together are
-  over 32 MiB (`YOUNG_BUDGET`, `vm/nursery.c`). So a task that waits holds no
-  chunk, and many tasks that run in turns hold about the budget, not a window
-  each.
+  one too (`agc_young_idle`). When the turn ends parked: once the task has
+  bumped 64 KiB, or holds 256 KiB in chunks (the rest of a large chunk). A
+  task parked on a job keeps its window, which the job's data may read, and a
+  task parked under both marks keeps its chunks, about 64 KiB. When the turn
+  ends any other way: while the chunks of the tasks that can run are over 32
+  MiB together (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`),
+  for a task that holds its share, the budget by the number of tasks. A sum
+  over the budget has a task with its share, so those evacuations bring it
+  down; a parked task that kept chunks is not in the sum (`agc_young_parked`),
+  which it could only pin. So many tasks that run in turns hold about the
+  budget, not a window each.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

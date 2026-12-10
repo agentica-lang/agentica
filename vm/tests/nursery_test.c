@@ -57,13 +57,15 @@ int main(void) {
   agc_young_mode mode = AGC_YOUNG_OFF;
   assert(agc_young_setting("check", &mode) && mode == AGC_YOUNG_CHECK);
   agc_young_setup("check");
-  agc_young young = {.owner = OWNER};
+  /* The bytes of the chunks the task holds are in the sum of its runtime, and leave it with them. */
+  _Atomic size_t sum = 0;
+  agc_young young = {.owner = OWNER, .sum = &sum};
   (void)agc_young_enter(&young);
   for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);
   /* Chunks start with a turn. */
   (void)agc_young_enter(&young);
   (void)agc_alloc_young(16);
-  assert(young.regions);
+  assert(young.regions && sum && sum == young.window->taken);
   {
     agc_value rooted = record("rooted"), missed = record("missed"), sent = record("sent");
     agc_value escaped = agc_escape(sent), again = sent;
@@ -82,6 +84,7 @@ int main(void) {
     agc_evac_value(&e, &again);
     agc_evac_end(&e);
     assert(!young.regions && reads(rooted, "rooted") && reads(escaped, "sent") && again.as.p == escaped.as.p);
+    assert(!sum);
     assert(reads(((const agc_struct *)wide.as.p)->fields[999], "big"));
     faults(missed, "a missed root");
     /* Chunk after chunk, each filled to its last byte: the window that a job may still read (agc_young_hold) stays
@@ -92,11 +95,34 @@ int main(void) {
     agc_young_hold(&young);
     agc_evac_begin(&e, &young);
     agc_evac_end(&e);
-    assert(young.window->held_n >= 5 && reads(first, "first") && reads(last, "last"));
+    assert(young.window->held_n >= 5 && reads(first, "first") && reads(last, "last") && !sum);
     agc_young_release(&young);
     assert(!young.window->held_n);
     faults(first, "a missed root");
     faults(last, "a missed root");
+    /* A parked task that kept chunks is out of the sum until it runs; giving them back, or the end of the task,
+       takes out what is in. */
+    (void)agc_alloc_young(16);
+    size_t taken = young.window->taken;
+    assert(taken && sum == taken);
+    agc_young_parked(&young);
+    assert(!sum && young.window->taken == taken);
+    agc_young_resumed(&young);
+    assert(sum == taken);
+    agc_evac_begin(&e, &young);
+    agc_evac_end(&e);
+    agc_young_idle(&young);
+    assert(!sum && !young.regions);
+    (void)agc_alloc_young(16);
+    assert(sum);
+    agc_young_parked(&young);
+    agc_young_drop(&young);
+    assert(!sum);
+    young = (agc_young){.owner = OWNER, .sum = &sum, .chunks = true};
+    (void)agc_alloc_young(16);
+    assert(sum);
+    agc_young_drop(&young);
+    assert(!sum);
     agc_young_leave(NULL);
     faults(missed, "a missed escape");
     faults(sent, "a missed escape");
