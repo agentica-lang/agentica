@@ -704,22 +704,24 @@ end
 def test_the_pools_of_young_chunks_go_when_the_heap_is_near_its_limit(tmp_path):
     if "all" not in young_modes() or without_collector():
         pytest.skip("needs young chunks and the collector")
-    if SCHEDULERS != "4" or stress_build():
-        pytest.skip("the limit is measured at four schedulers on a build that is not the GC stress one")
-    # 64 MB is 8 MB over what the run needs on Linux x86-64; how libgc grows its heap differs elsewhere.
-    if not TARGET_OS.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        pytest.skip("the limit is measured on Linux x86-64")
+    if stress_build():
+        pytest.skip("the GC stress build evacuates at every turn and needs another limit")
+    # Measured at four schedulers on Linux x86-64: 64 MB is 8 MB over what the run needs there, and under the 80 MB
+    # that pools which kept their chunks needed. How libgc grows its heap differs elsewhere, so the other systems get
+    # more room and only show that the run ends.
+    measured = TARGET_OS.startswith("linux") and platform.machine() in ("x86_64", "AMD64")
     bytecode = program(tmp_path, "pools", POOLS_UNDER_A_LIMIT)
-    result = vm(bytecode, "--max-heap", "64m", env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))
+    result = run([*vm_command(), "--schedulers", "4", "--max-heap", "64m" if measured else "96m", "--", bytecode],
+                 env=vm_environment({"AGENTICA_GC_YOUNG": "all"}), timeout=scaled(300))
     assert (result.code, result.stdout) == (0, "300000 75911112\n"), result.stderr
 
 
 # Eight tasks each send 3000 young lines to a process that reads nothing for 200 ms, so a send waits on a full pipe,
 # then wait for the line it answers, while eight more churn on the same schedulers and take the chunks that are let
-# go. In the GC stress build every turn that bumped evacuates and every chunk let go is filled, so a line or a note
-# that went to a pool while something still read it gives another checksum, another sum or a fault. These builtins
-# give their jobs copies (start_job escapes the context), so this is the shape under the pool, not a proof of
-# agc_young_hold: nursery_test.c has that one.
+# go. The test is for the GC stress build, where every turn that bumped evacuates and every chunk let go is filled,
+# so a line or a note that went to a pool while something still read it gives another checksum, another sum or a
+# fault. These builtins give their jobs copies (start_job escapes the context), so this is the shape under the pool,
+# not a proof of agc_young_hold: nursery_test.c has that one.
 HELD_BY_A_JOB = """\
 struct Note
   name: String
@@ -761,11 +763,10 @@ end
 
 
 @host_only(WINDOWS, "the job is the read of a `sh` process, a POSIX program")
-def test_tasks_that_wait_on_a_job_keep_their_values_while_others_take_chunks_in_the_stress_build(tmp_path):
-    if not stress_build():
-        # make vm-gc-stress sets the mark: there a binary that is not the stress build is a failure, not a skip.
-        assert not os.environ.get("AGENTICA_EXPECT_GC_STRESS"), "AGENTICA_VM_BINARY is not a GC stress build"
-        pytest.skip("for the GC stress build, which fills every chunk let go")
+def test_tasks_that_wait_on_a_job_keep_their_values_while_others_take_chunks(tmp_path):
+    """Runs on every build; the GC stress build is the one that shows a chunk taken too early, and make vm-gc-stress
+    sets a mark so that its step fails on any other binary."""
+    assert stress_build() or not os.environ.get("AGENTICA_EXPECT_GC_STRESS"), "not a GC stress build"
     bytecode = program(tmp_path, "held", HELD_BY_A_JOB)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))
     assert (result.code, result.stdout, result.stderr) == (0, "36847644 462400\n", "")
