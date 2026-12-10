@@ -690,7 +690,7 @@ static void load_tables(reader *r, agc_program *p) {
   agc_time_structs(p, p->time_structs);
 }
 
-/* The optional section after the entry (docs/vm/03-ir-and-bytecode.md 4.6): the enums that JSON.decode may build,
+/* The optional section after the entry (docs/vm/18-bytecode-format.md 18.3.4): the enums that JSON.decode may build,
    each with its index (increasing), its linked name and one type index for each payload item of its variants, in
    order. A file without it has no type of kind enum. It is empty only when the Instances section follows. */
 static void load_json_enums(reader *r, agc_program *p) {
@@ -719,7 +719,7 @@ static void load_json_enums(reader *r, agc_program *p) {
   reject_duplicate_names(r, p, names, count);
 }
 
-/* The optional last section of the file (4.6): the instances of generic structs that JSON.decode may build, each with
+/* The optional last section of the file (18.3.4): the instances of generic structs that JSON.decode may build, each with
    its struct index, its linked name with the type arguments, which no decodable struct or enum shares, and one type index for
    each field of the struct. A file without it has no type of kind instance. */
 /* No two of the decodable structs, the decodable enums and the instances share a JSON name. */
@@ -780,7 +780,7 @@ static bool default_fits(const agc_program *p, uint32_t t, const agc_field_defau
   }
 }
 
-/* The optional section after the instances (4.6): the defaults that JSON.decode gives a missing key. Each record is a
+/* The optional section after the instances (18.3.4): the defaults that JSON.decode gives a missing key. Each record is a
    struct, a field, a kind and a number, in increasing (struct, field) order. A struct must be one that JSON.decode may
    build, alone or as an instance, and the default must fit the field type in each of them. */
 static void load_field_defaults(reader *r, agc_program *p) {

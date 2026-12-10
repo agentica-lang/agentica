@@ -318,7 +318,7 @@ into its slot; an assignment to an existing local goes through a temporary and
 resolves labels, merges adjacent `step`s (split above 65535), and builds the
 constant pool, builtin imports (name and arity) and the span table (span 0 is
 the program span; multi-span instructions take consecutive entries). The format
-is `docs/vm/03-ir-and-bytecode.md` 4.6; the C loader is its only reader.
+is `docs/vm/18-bytecode-format.md`; the C loader is its only reader.
 
 - `tests/test_frontend_bytecode.py` compares `OPCODES` with `agc_opcode` in
   `vm/value.h`.

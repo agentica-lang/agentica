@@ -1324,7 +1324,7 @@ static void test_fuzz_timed_waits(void) {
   free(b.data);
 }
 
-/* The Decodable enums section (docs/vm/03-ir-and-bytecode.md 4.6). The tables have no structs, an Int type (0) and an
+/* The Decodable enums section (docs/vm/18-bytecode-format.md 18.3.4). The tables have no structs, an Int type (0) and an
    enum type (1) of enum `enum_arg`, and the enums E(A(Int), B) and F(C(Int, Int)); the tail has records of E and F, in the order and with the type indexes the arguments give. */
 static buffer enum_tables(uint32_t enum_arg) {
   buffer t;
@@ -1554,7 +1554,7 @@ static void json_enum_tests(void) {
   free(three.data);
 }
 
-/* The Instances section (docs/vm/03-ir-and-bytecode.md 4.6). The tables have the struct Box(value), a type of kind
+/* The Instances section (docs/vm/18-bytecode-format.md 18.3.4). The tables have the struct Box(value), a type of kind
    `field` (0, Int in instance_tables) and a type of kind instance (1) of instance `instance_arg`, and no decodable
    struct or enum. */
 static buffer field_tables(uint8_t field, uint32_t kind, uint32_t instance_arg) {

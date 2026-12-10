@@ -44,9 +44,10 @@ stop = ["agc_trace_emit"]
 # - agc_proc_pty_spawn: its fork waits on the report pipe only until the child's execve or its failure, as uv_spawn
 #   does for every other child. fork_pty holds libuv's cloexec lock around it, as uv_spawn does; the thread pool
 #   holds that lock only around an open.
+# - agc_proc_reap: waitpid with WNOHANG, which never blocks.
 short = ["agc_proc_read_now", "read_once", "agc_fd_reopen", "agc_stdio_try", "call_on", "agc_compute_submit",
          "agc_compute_submit_direct", "release_state", "agc_register", "agc_unregister", "agc_proc_pty_spawn",
-         "fork_pty"]
+         "fork_pty", "agc_proc_reap"]
 
 # No short_locks: the inbox, run-queue and TLS-session locks are taken through helpers marked CC_ACQUIRES and
 # CC_ASSUME_SHORT (queue_lock in vm/runq.c, inbox_lock in vm/inbox.c, tls_take in vm/tcp.c), whose comments say why

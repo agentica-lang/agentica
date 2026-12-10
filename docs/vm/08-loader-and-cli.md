@@ -120,7 +120,7 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   file under a `std/` folder as `./std/NAME.agc`, which is joined. A leading
   `./` is dropped, an absolute name is left as it is, and the bytes added over
   all names are capped at 64 MiB (past it, exit 2). The `.agcb` stores names
-  relative to the folder of the entry file (4.6). DIR is not normalized: an
+  relative to the folder of the entry file (§18.3). DIR is not normalized: an
   imported file above the root prints as `DIR/../shared/x.agc`.
 - `--coverage FILE` counts, for each span of the program, the STEPs that ran it
   (`vm/cover.c`). Every scheduler gets a profile that writes no report
