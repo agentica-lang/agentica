@@ -10,6 +10,7 @@ that fire, the end of the run from any scheduler, standard input and FIFOs, sock
 several schedulers, and what still needs one scheduler.
 `make test-multicore` runs this module; `make vm-tsan-run` runs it on a ThreadSanitizer build.
 """
+import contextlib
 import functools
 import hashlib
 import json
@@ -537,16 +538,31 @@ end
 """
 
 
+@contextlib.contextmanager
+def started(bytecode, mode, **streams):
+    """A run of BYTECODE whose output the test reads itself: killed after 2 minutes (scaled), which ends the read, and
+    at the end of the block if it still runs."""
+    child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)], stdout=subprocess.PIPE,
+                             env=vm_environment({"AGENTICA_GC_YOUNG": mode}), **streams)
+    watchdog = threading.Timer(scaled(120), child.kill)
+    watchdog.start()
+    try:
+        with child.stdout:
+            yield child
+    finally:
+        watchdog.cancel()
+        if child.returncode is None:
+            child.kill()
+            child.wait()
+
+
 def test_a_print_that_waits_for_a_slow_reader_keeps_its_text(tmp_path):
     bytecode = program(tmp_path, "slow", SLOW_READER)
     for mode in young_modes():
-        child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)],
-                                 stdout=subprocess.PIPE, env=vm_environment({"AGENTICA_GC_YOUNG": mode}))
-        time.sleep(0.5)
-        with child.stdout:
+        with started(bytecode, mode) as child:
+            time.sleep(0.5)
             lines = b"".join(iter(lambda: time.sleep(0.01) or child.stdout.read1(16384), b"")).decode().splitlines()
-        assert (child.wait(), len(lines), lines[299], lines[300]) == (
-            0, 301, "line 299 " + "p" * 3000, "360327000"), mode
+            assert (child.wait(), len(lines), lines[-2:]) == (0, 301, ["line 299 " + "p" * 3000, "360327000"]), mode
 
 
 @pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64")])
@@ -556,12 +572,10 @@ def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, las
     if "check" not in young_modes() or without_collector():
         pytest.skip(NO_CHECK_MODE if WINDOWS else "a sanitizer build has no collector")
     bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
-    child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)], stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, env=vm_environment({"AGENTICA_GC_YOUNG": "check"}))
-    with child.stdout:
+    with started(bytecode, "check", stderr=subprocess.DEVNULL) as child:
         lines = child.stdout.read().decode().splitlines()
-    _, status, usage = os.wait4(child.pid, 0)
-    child.returncode = os.waitstatus_to_exitcode(status)
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
     peak = usage.ru_maxrss / (1 << 20 if TARGET_OS == "darwin" else 1 << 10)
     assert (child.returncode, lines[-1:]) == (0, [last]) and peak < 256, peak
 

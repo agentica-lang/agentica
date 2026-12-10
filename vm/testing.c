@@ -81,7 +81,9 @@ static agc_value builtin_error(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static agc_value builtin_skip(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_string *reason = agc_as_string(vm, args[0]);
-  agc_value error = agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason));
+  /* The test is skipped when its result is this very error: it leaves the task's chunks here, so no copy is made
+     of it later. */
+  agc_value error = agc_escape(agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason)));
   agc_test_note *n = note_test(vm, span, reason, NULL, NULL, true);
   agc_value payload = agc_as_result(vm, error)->value;
   if (n && agc_is_error(vm, payload)) n->skipped_by = agc_as_struct(vm, payload);

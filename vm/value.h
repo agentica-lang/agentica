@@ -781,6 +781,8 @@ agc_value agc_young_escape_from(agc_young *young, agc_value v);
 /* Whether the task that the thread runs has chunks and the object at P is in none of them, so that no evacuation
    will follow it: what such an object holds must be escaped. */
 bool agc_young_outside(const void *p);
+/* Whether the object at P is in the chunks of the task that the thread runs. */
+bool agc_young_inside(const void *p);
 static inline agc_value agc_escape(agc_value v) { return __builtin_expect(agc_young_on, 0) ? agc_young_escape(v) : v; }
 /* The check mode's chunks (vm/nursery_posix.c): mappings outside the collector, which scans the SCANNED ones.
    agc_young_let_go takes the pages of START..END away, so a later access faults and the handler names OWNER.

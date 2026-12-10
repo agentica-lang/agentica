@@ -190,7 +190,10 @@ does not make obvious:
   room in the output (`put` in `vm/output.c`); the function of a
   `Native.callback`
   that the run keeps for its signature; the label of a profile section; the
-  texts of a crash, when its task ends (`finish_task`). A list that a
+  texts of a crash, when its task ends (`finish_task`); the error of a
+  `Test.skip`, which the test runner knows by its address; the step of a
+  `Lazy` zlib node. The FFI's memo of signatures, keyed by the address of
+  the String, does not keep a signature that is in a chunk. A list that a
   builder made outside the window (before the task took chunks, or built
   again by an evacuation) gets its young items copied when the builder
   finishes (`agc_list_evac_inside`).
@@ -201,8 +204,10 @@ does not make obvious:
   gave it until the turn takes the result: when the task is parked on a job
   at an evacuation, the parts of the window stay as they are
   (`agc_young_hold`) until `agc_io_finish` or the next evacuation releases
-  them. A job that goes on without its task owns its data and reads no
-  chunk. A stepper's state (`File.each_line`, `Task.map`, a `Lazy`
+  them. A job that goes on without its task (a timeout, a cancel) owns
+  its data and reads no chunk; the one job whose C code reads VM values in
+  place, a `compute def` of a native module, gets its argument list escaped
+  before the call (`module_call`), and the job's context keeps those copies. A stepper's state (`File.each_line`, `Task.map`, a `Lazy`
   terminal, the block forms of `Mutex`, `Profile.measure`, `gsub` and the
   FFI) is not traced: with `all`, libgc keeps the chunks it points into; in
   the check mode the task does not evacuate while a stepper is on its
@@ -226,8 +231,9 @@ does not make obvious:
 - Known limits. A task that parks keeps its window until its next turn, so
   many idle tasks hold about 1 MiB each; F3 evacuates at a park. The
   mappings of the check mode are outside libgc, so `--max-heap` does not
-  count them. A register of a live frame that the frame has not written
-  yet may hold a pointer into a window that was let go: nothing reads it
+  count them. An evacuation clears the registers above the task's frames,
+  which held stale pointers into the window; a register of a live frame
+  that the frame has not written yet may still hold one: nothing reads it
   today, and chunk reuse must clear or skip such registers first. ASan builds
   never use chunks.
 

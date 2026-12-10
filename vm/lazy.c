@@ -252,7 +252,7 @@ static agc_value builtin_zlib(agc_vm *vm, agc_value *args, uint32_t span) {
   lazy_node *node = lazy_new_step(vm, args[0], LAZY_ZLIB, agc_void(), kind);
   node->level = agc_as_int(vm, args[2]);
   node->cap = agc_as_int(vm, args[3]);
-  node->value = agc_zstep_check(vm, kind, node->level, node->cap);
+  node->value = agc_escape(agc_zstep_check(vm, kind, node->level, node->cap));
   return agc_lazy_value(node);
 }
 

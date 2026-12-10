@@ -4,10 +4,12 @@ Each case runs the CLI as a child on the fixtures of tests/fixtures/unit/ and co
 and --ai formats. The report of a hung test waits for a short --test-timeout-ms.
 """
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-from tests.agentica_test import FIXTURES, TESTS, TestCase, cli, report_cases, run, scaled, slow, vm_environment
+from tests.agentica_test import (FIXTURES, TARGET_OS, TESTS, TestCase, cli, report_cases, run, scaled, slow,
+                                 vm_environment)
 
 UNIT = FIXTURES / "unit"
 STD_TESTS = str(TESTS / "std")
@@ -154,6 +156,20 @@ class UnitTest(TestCase):
         self.assertRegex(plain.stdout, r"(?m)^SKIP \S*skips_test\.agc / skips on this machine\r?\n  no NeuronCore on this machine\r?$")
         self.assertIn("0 passed, 0 failed, 3 skipped, 0 not executed, 0 file errors", plain.stdout)
         self.assertNotIn("not shown for a skip", plain.stdout)
+
+    def test_a_skip_holds_when_the_test_task_allocates_in_young_chunks(self):
+        # The skip is known by the address of its error, which must be the same when the test returns it: with young
+        # chunks (vm/nursery.c) the error leaves them at the skip, not at the return.
+        source = ("def churn(n: Int) -> Int\n  t = 0\n  for i in 0...n\n    t += \"junk-#{i}-pad\".size\n  end\n"
+                  "  t\nend\n\ndef test_skips_after_work() -> Result[Void]\n  _ = churn(5000)\n  Task.sleep(0)\n"
+                  "  return Test.skip(\"not here\") if churn(10) > 0\n\n  Test.eq(1, 1)\nend\n")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "young_skip_test.agc"
+            path.write_text(source, encoding="utf-8")
+            for mode in ("off", "all") + (() if TARGET_OS == "windows" else ("check",)):
+                result = run(cli() + ["test", str(path)], env=vm_environment({"AGENTICA_GC_YOUNG": mode}))
+                self.assertEqual(result.code, 0, (mode, result.stdout))
+                self.assertIn("0 passed, 0 failed, 1 skipped", result.stdout, mode)
 
     def test_an_assertion_message_writes_a_re_exported_builtin_type_as_a_program_does(self):
         # HTTP.Header and Logger.Level are the builtin types HttpWire.Header and LogRegistry.Level, which std/http and

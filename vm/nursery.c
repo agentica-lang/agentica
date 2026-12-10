@@ -336,6 +336,12 @@ void agc_evac_end(agc_evac *e) {
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 
+bool agc_young_inside(const void *p) {
+  const agc_young *y = agc_young_current;
+  agc_evac e = {.young = (agc_young *)y};
+  return y && agc_evac_young(&e, p);
+}
+
 bool agc_young_outside(const void *p) {
   const agc_young *y = agc_young_current;
   if (!y || !y->regions) return false;

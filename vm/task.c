@@ -568,8 +568,10 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   if (t->crashed && agc_young_on) {
     /* What others read of a crash leaves the task's chunks before they go. */
     agc_outcome *o = vm->outcome;
-    t->crash = out_of_chunks(&t->young, t->crash);
-    t->crash_message = out_of_chunks(&t->young, t->crash_message);
+    agc_string *crash = out_of_chunks(&t->young, t->crash), *message = out_of_chunks(&t->young, t->crash_message);
+    /* Others may read both by now: written only when a copy was made. */
+    if (crash != t->crash) t->crash = crash;
+    if (message != t->crash_message) t->crash_message = message;
     if (o->text) {
       o->text = out_of_chunks(&t->young, o->text);
       o->message = o->text->data;
@@ -1194,6 +1196,8 @@ static void evacuate(agc_vm *vm, agc_task *t) {
     if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
+  /* What the registers above the frames still hold of the window that is gone. */
+  for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.copied);
 }
 

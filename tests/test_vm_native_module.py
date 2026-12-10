@@ -81,9 +81,9 @@ def demo(tmp_path_factory):
 ADD = 'extern module "LIBRARY"\n  def add(a: Int, b: Int) -> Int\nend\n\n'
 
 
-def run_main(tmp_path, demo, body, types=TYPES, module=MODULE, *flags):
+def run_main(tmp_path, demo, body, types=TYPES, module=MODULE, *flags, env=None):
     text = (types + module).replace("LIBRARY", literal(demo)) + "def main() -> Void\n" + body + "end\n"
-    return agentica("--json", *flags, program(tmp_path, text))
+    return agentica("--json", *flags, program(tmp_path, text), env=env)
 
 
 def line_of(text, needle):
@@ -292,6 +292,53 @@ def until_entered() -> Void
 end
 
 """
+
+
+# A dirty call reads its arguments in place on a pool thread, and goes on after its task is cancelled and gone. With
+# young chunks (vm/nursery.c) the arguments leave the task's chunks at the call: in the check mode a read of a chunk
+# that the task let go faults.
+CANCELLED = """extern module "LIBRARY"
+  compute def gated_sum(map: Map[String, Int]) -> Int
+  def gate_entered?() -> Bool
+  def gate(on: Bool) -> Void
+end
+
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-padpadpad".size
+  end
+  return t
+end
+
+def worker() -> Int
+  warm = churn(5000)
+  Task.sleep(0)
+  map: Map[String, Int] = {}
+  for i in 0...300
+    map = map.put("key-#{i}-#{warm}", i)
+  end
+  return gated_sum(map)
+end
+
+"""
+
+
+@NATIVE_CALLS
+def test_a_cancelled_dirty_call_still_reads_its_arguments(tmp_path, demo):
+    body = """  waiting = Task.spawn(&worker)
+  while !gate_entered?()
+    Task.sleep(1)
+  end
+  Task.cancel(waiting)
+  puts(churn(200000) > 0)
+  gate(true)
+  Task.sleep(300)
+  puts("left")
+"""
+    for mode in ("off", "all") + (() if TARGET_OS == "windows" else ("check",)):
+        result = run_main(tmp_path, demo, body, "", CANCELLED, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout) == (0, "true\nleft\n"), (mode, result.stderr)
 
 
 # A compute def of a module runs on the compute pool: its values are built once it returns. A resource of the module

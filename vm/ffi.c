@@ -1010,6 +1010,8 @@ static ffi_entry *call_entry(agc_vm *vm, agc_value signature, bool layout, uint3
     agc_sync_take(vm);
     e = find_entry(vm, text, layout, span);
     agc_sync_drop(vm);
+    /* A signature made at run time in the task's chunks is not kept: its address may name another text later. */
+    if (__builtin_expect(agc_young_on, 0) && agc_young_inside(text)) return e;
     keys[1] = keys[0];
     entries[1] = entries[0];
     keys[0] = text;
@@ -2273,6 +2275,9 @@ static void check_held_open(agc_vm *vm, agc_c_resource *const *held, uint32_t ho
 static agc_value module_call(agc_vm *vm, const ffi_entry *e, agc_value list, uint32_t span) {
   agc_value argv[AGC_FFI_MAX_PARAMS];
   agc_c_resource *held[AGC_FFI_MAX_PARAMS];
+  /* C reads the arguments of a dirty call in place on a pool thread, and goes on after a cancel: they leave the
+     task's chunks first, and the job's context keeps these copies. */
+  if (e->compute) list = agc_escape(list);
   uint32_t holds = agc_native_arguments(vm, e->module, agc_as_list(vm, list), argv, held, span);
   if (e->compute) {
     agc_sync_take(vm);
