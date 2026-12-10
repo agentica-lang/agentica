@@ -72,7 +72,10 @@ The multicore model (threads, queues and ownership) is in §16
     Quotas), `young_taken` (the bytes of the young chunks of the tasks that
     can run, §5.3: relaxed adds and subtractions by the scheduler that runs
     the task, and a read that only picks when to evacuate, so a stale value
-    costs nothing), `outcome` (set once by a CAS, 6.2), `out` and `err` (one
+    costs nothing), `young_parked` (the tasks parked with young chunks,
+    under `sync`; `agc_task.young_listed` is an atomic that the parking
+    scheduler sets and the sweeping one clears), `outcome` (set once by a
+    CAS, 6.2), `out` and `err` (one
     lock per stream, see Output) and `sync`, the one lock of the task tree
     and the other shared state (§16.9). Stdin (`in`) is a handle on the I/O
     loop.
@@ -149,7 +152,9 @@ The multicore model (threads, queues and ownership) is in §16
   record on the C stack of a native call, since a callback gets no context but
   its own data), the two `_Thread_local` pointers of `vm/nursery.c` (the
   young space of the task that the thread runs and the pool of its scheduler,
-  which the allocator reads with no context), the ranges of the young check
+  which the allocator reads with no context) and its atomic count of the
+  bytes held as young chunks (read by the collector's callback, which gets no
+  context), the ranges of the young check
   mode in `vm/nursery_posix.c` (changed under the collector's lock; read
   without it by a fault handler, which gets no context, and by the stale-root
   check, which reads atomic slot numbers without it and the range of a slot

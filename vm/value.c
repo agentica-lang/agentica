@@ -624,6 +624,14 @@ void agc_gc_resume(void) {
 #endif
 }
 
+uint64_t agc_gc_number(void) {
+#ifdef AGC_NO_GC
+  return 0;
+#else
+  return (uint64_t)GC_get_gc_no();
+#endif
+}
+
 bool agc_gc_stats(agc_gc_info *info) {
 #ifdef AGC_NO_GC
   (void)info;

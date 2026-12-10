@@ -671,6 +671,9 @@ void agc_gc_blocking(void (*fn)(void *arg), void *arg);
 void agc_gc_pause(void);
 void agc_gc_resume(void);
 bool agc_gc_stats(agc_gc_info *info);
+/* How many collections have run, read without the collector's lock: a caller compares two reads to see that one ran
+   in between, and a read that is late by one only acts a turn later. Zero without a collector. */
+uint64_t agc_gc_number(void);
 void agc_gc_measure(void);
 void agc_gc_collect(void);
 /* Memory outside the collector that points into it: at each collection MORE hands each range to `push`, with the

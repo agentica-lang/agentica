@@ -1120,6 +1120,21 @@ agc_task *agc_task_next(agc_vm *vm) {
    cancel that loses to a normal end (cancel_one finds the task DONE) changes nothing: the task keeps its own result. A
    flag set during the turn wins, even when the turn returned or failed (a failure that is not fatal). Returns true
    when `main` has returned. */
+/* Publishes the park of a task that is PARKING, or queues it when a waker marked it meanwhile; then the second look
+   at the cancel flag and the link, as the comment of agc_task_end_turn says. */
+static void publish_park(agc_vm *vm, agc_task *t) {
+  if (!agc_task_commit_park(t)) {
+    requeue(vm, t);
+  } else if (atomic_load_explicit(&t->cancelled, memory_order_seq_cst) && agc_task_claim(t)) {
+    end_cancelled_locked(vm, t);
+  } else if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst) && agc_task_claim(t)) {
+    agc_sync_take(vm);
+    unlink_task(vm, t);
+    agc_sync_drop(vm);
+    enqueue(vm, t);
+  }
+}
+
 bool agc_task_end_turn(agc_vm *vm, agc_task *t, agc_turn_result r, bool ran) {
   trace_turn(vm, t, r, ran);
   trace_gc(vm, "turn");
@@ -1150,15 +1165,10 @@ bool agc_task_end_turn(agc_vm *vm, agc_task *t, agc_turn_result r, bool ran) {
       finish_task(vm, t);
       agc_sync_drop(vm);
     }
-  } else if (r == AGC_TURN_YIELD || !agc_task_commit_park(t)) {
+  } else if (r == AGC_TURN_YIELD) {
     requeue(vm, t);
-  } else if (atomic_load_explicit(&t->cancelled, memory_order_seq_cst) && agc_task_claim(t)) {
-    end_cancelled_locked(vm, t);
-  } else if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst) && agc_task_claim(t)) {
-    agc_sync_take(vm);
-    unlink_task(vm, t);
-    agc_sync_drop(vm);
-    enqueue(vm, t);
+  } else {
+    publish_park(vm, t);
   }
   return main_done;
 }
@@ -1224,6 +1234,52 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
             t->reg_capacity);
 }
 
+/* A task that parks with chunks, under the marks of a park, is listed for the next collection. */
+static void list_parked(agc_vm *vm, agc_task *t) {
+  agc_runtime *rt = vm->rt;
+  agc_sync_take(vm);
+  if (rt->young_parked_n == rt->young_parked_cap) {
+    uint32_t cap = rt->young_parked_cap ? rt->young_parked_cap * 2 : 64;
+    agc_task **list = agc_alloc(agc_size_mul(cap, sizeof *list));
+    if (rt->young_parked_n) memcpy(list, rt->young_parked, rt->young_parked_n * sizeof *list);
+    rt->young_parked = list;
+    rt->young_parked_cap = cap;
+  }
+  rt->young_parked[rt->young_parked_n++] = t;
+  agc_sync_drop(vm);
+}
+
+/* Between two turns, once a collection has run since this scheduler last looked: every task that is parked with
+   chunks gives them back, as a collector retires the allocation buffers of its threads. The collector's callback
+   runs with its lock held and the world maybe stopped, so nothing is evacuated there: the first scheduler to see the
+   new count takes the whole list. It takes each task as the task's own turn had it (PARKED to PARKING, so a waker
+   only marks it and a canceller leaves it to this end), evacuates it, and publishes the park again. A task that runs
+   or is queued by now lists itself at its next park; one parked on a job keeps its window, which the job may read.
+   Schedulers that sleep need no wake: with nobody running nothing allocates, and no collection runs. */
+static void young_sweep(agc_vm *vm) {
+  uint64_t ran = agc_gc_number();
+  if (ran == vm->young_swept) return;
+  vm->young_swept = ran;
+  agc_runtime *rt = vm->rt;
+  if (!agc_young_on) return;
+  agc_sync_take(vm);
+  agc_task **list = rt->young_parked;
+  uint32_t n = rt->young_parked_n;
+  rt->young_parked = NULL;
+  rt->young_parked_n = rt->young_parked_cap = 0;
+  agc_sync_drop(vm);
+  for (uint32_t k = 0; k < n; k++) {
+    agc_task *t = list[k];
+    atomic_store_explicit(&t->young_listed, false, memory_order_release);
+    agc_task_state expected = AGC_TASK_PARKED;
+    if (!atomic_compare_exchange_strong_explicit(&t->state, &expected, AGC_TASK_PARKING, memory_order_seq_cst,
+                                                 memory_order_seq_cst))
+      continue;
+    if (!t->parked && t->frame_count && t->young.regions) evacuate(vm, t, true);
+    publish_park(vm, t);
+  }
+}
+
 /* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The registers an evacuation
    reads are taken as those up to the top frame's, with no walk of the frames: this runs at every park. The tasks
    are counted only over the budget. */
@@ -1266,6 +1322,9 @@ static bool run_task(agc_vm *vm, agc_task *t) {
     evacuate(vm, t, true);
   if (young && agc_young_on && ran && r == AGC_TURN_PARKED) agc_young_parked(&t->young);
   t->steps += agc_turn_finish(vm);
+  if (young && agc_young_on && ran && r == AGC_TURN_PARKED && !t->parked && t->young.regions &&
+      !atomic_exchange_explicit(&t->young_listed, true, memory_order_acq_rel))
+    list_parked(vm, t);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();
   /* The compute call that the turn started goes to the pool now that rt->sync is free (agc_io_compute). */
   if (vm->direct) agc_io_submit_direct(vm);
@@ -1345,6 +1404,7 @@ static void sched_turns(agc_vm *vm, void (*thread)(void *arg)) {
   if (vm->index == 0 && entry_over(vm)) start_others(vm, thread);
   for (;;) {
     if (atomic_load_explicit(&rt->over, memory_order_acquire)) return;
+    young_sweep(vm);
     agc_task *t = agc_task_next(vm);
     if (!t) {
       if (agc_runq_take_nudge(q)) {
@@ -1483,6 +1543,7 @@ agc_outcome agc_vm_run(agc_vm *vm) {
     trace_spawn(vm, vm->rt->main, NULL);
     enqueue(vm, vm->rt->main);
     for (;;) {
+      young_sweep(vm);
       agc_task *t = agc_task_next(vm);
       if (!t) {
         if (check_stop(vm) || agc_timers_run(vm) || agc_io_compute_spin(vm)) continue;

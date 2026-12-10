@@ -490,6 +490,10 @@ typedef struct {
   char young_before[64];
   _Atomic size_t young_taken;
   char young_after[64 - sizeof(size_t)];
+  /* The tasks that parked with young chunks, under `sync`: the scheduler that first sees that a collection ran
+     evacuates them and lets their chunks go (young_sweep in vm/task.c). */
+  agc_task **young_parked;
+  uint32_t young_parked_n, young_parked_cap;
   /* A run started without --max-steps: only there may BddScenario.budget set steps_left, so --max-steps stays a hard
      limit for the whole run. Set once at launch. */
   bool budget_settable;
@@ -679,6 +683,8 @@ struct agc_task {
   bool session;
   /* Where the task's values are allocated while it runs (vm/nursery.c); only the thread that runs the task uses it. */
   agc_young young;
+  /* In agc_runtime.young_parked: set by the scheduler that parks the task, cleared by the one that sweeps. */
+  _Atomic bool young_listed;
 };
 
 /* Where agc_fail and agc_exit jump while compiled code calls a builtin (agc_jit_call_builtin, vm/jit/jit.c) in a run
@@ -753,6 +759,8 @@ struct agc_vm {
   bool servicing;
   /* The chunks that this scheduler's tasks let go (vm/nursery.c). */
   agc_young_pool young_pool;
+  /* The collections that had run when this scheduler last swept the parked tasks (agc_gc_number). */
+  uint64_t young_swept;
   /* The scheduler's number: 0 for the one that runs `main` first (docs/vm/16-architecture.md §16.9, "Threads"). */
   uint32_t index;
   /* The runnext slot of a scheduler thread (§16.9, "Wakes between schedulers"): a task that this scheduler wakes

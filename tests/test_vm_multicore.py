@@ -814,6 +814,44 @@ end
 """
 
 
+# The same tasks, and then main makes 40,000 strings too big for a chunk, so the collector runs while they wait. Each
+# holds two chunks under the marks of a park, 115 MB together, which stayed until the tasks ran again.
+PARKED_AT_A_COLLECTION = MAPPED.replace("  ch.close()\n", """\
+  garbage = 0
+  for i in 0...40000
+    garbage += ("garbage-#{i}-" * 800).size
+  end
+  ch.close()
+""").replace("  puts(total)\n", "  puts(total + garbage % 7)\n")
+
+
+def test_a_collection_takes_the_chunks_of_the_tasks_that_are_parked(tmp_path):
+    """The scheduler that first sees that a collection ran evacuates every task parked with chunks (young_sweep in
+    vm/task.c), so the heap in use falls back to the live data while the tasks still wait."""
+    if "all" not in young_modes() or without_collector() or stress_build():
+        pytest.skip("needs young chunks and the collector; in the GC stress build every park evacuates")
+    bytecode = program(tmp_path, "parked-collection", PARKED_AT_A_COLLECTION)
+    path = tmp_path / "parked-collection.trace"
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path}, timeout=scaled(300))
+    assert (result.code, result.stdout, result.stderr) == (0, "48939005\n", "")
+    if "check" in young_modes():
+        checked = vm(bytecode, env={"AGENTICA_GC_YOUNG": "check"}, timeout=scaled(300))
+        assert (checked.code, checked.stdout, checked.stderr) == (0, "48939005\n", "")
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    # 9 MB at the end here, 115 MB before the sweep existed.
+    assert used[-1] < 32 << 20, (max(used), used[-1])
+    # With the growth from the live data on, the chunks in use do not count as live: a heap of 88 MB at the end, 224 MB
+    # when they did.
+    sized = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path},
+               timeout=scaled(300))
+    assert (sized.code, sized.stdout, sized.stderr) == (0, "48939005\n", "")
+    heap = [int(n) for n in re.findall(r" gc collect at=\w+ .* heap=([0-9]+)", path.read_text(encoding="utf-8"))]
+    assert heap and heap[-1] < 160 << 20, heap[-1:]
+
+
 def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):
     if "check" not in young_modes():
         pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
