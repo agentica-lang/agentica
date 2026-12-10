@@ -220,10 +220,11 @@ def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
 
 
-# 64 tasks each make about 3 MB of strings, so each holds a young chunk of 1 MiB, then park; main cancels them all but
-# keeps their handles. No builtin collects, so main makes garbage before and after the cancel: each loop makes 1M
-# strings, about 50 MB, while libgc's own sizing (AGENTICA_GC_HEAP=0) collects every few MB to 30 MB here (about 70
-# collections a run in the gc trace), so collections see the 64 held chunks and run again after the cancel.
+# 64 tasks each make about 3 MB of strings, in chunks of up to 1 MiB, then park; main cancels them all but keeps their
+# handles. No builtin collects, so main makes garbage before and after the cancel: each loop makes 1M strings, about
+# 50 MB, while libgc's own sizing (AGENTICA_GC_HEAP=0) collects every few MB to 30 MB here (about 70 collections a run
+# in the gc trace), so collections run while the tasks are parked and again after the cancel. A window per parked
+# task was 64 MB and more until the cancel.
 CANCELLED_YOUNG = """\
 def fill(k: Int, ready: Channel[Int], hold: Channel[Int]) -> Int
   total = 0
@@ -254,9 +255,9 @@ end
 """
 
 
-def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
-    """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use after the cancel falls
-    from the 64 chunks back to almost nothing, though the handles keep the tasks."""
+def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
+    """A task gives its chunks back when it parks, and all tasks share a budget of 32 MiB while they run; finish_task
+    drops what a task that ends still has, a cancelled one too, though the handles keep the tasks."""
     if without_collector():
         pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
@@ -267,7 +268,7 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    assert max(used) > 48 << 20 and used[-1] < max(used) // 8, (max(used), used[-1])
+    assert max(used) < 64 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
 
 
 # Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
