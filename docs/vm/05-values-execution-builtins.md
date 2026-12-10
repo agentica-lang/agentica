@@ -394,7 +394,9 @@ At startup the VM sets `GC_set_oom_fn` and `GC_set_abort_func`. Their handlers
 allocate nothing, write one fixed line with `write(2)`
 (`agentica: out of memory`, or `agentica: internal GC error` for an abort)
 and call `_Exit(70)`. There are no atexit handlers and no stdio flush, so
-buffered stdout is lost. The handlers do not stop the children either: they
+buffered stdout is lost. When several threads run out of memory together,
+the first writes the line; a later one waits at most 100 ms for it, then
+exits. The handlers do not stop the children either: they
 see EOF or `EPIPE` and end by themselves (10.4). libgc warnings are
 ignored (`GC_set_warn_proc`), so they never reach the program's stderr.
 
@@ -415,8 +417,9 @@ allocate. Three things to know:
   memory outside the heap (`agc_heap_take`); the mappings of the young check
   mode (§5.3) are in it too. That memory is checked against the limit when it
   is taken: bytes that do not fit get one collection first, since the heap
-  may be full of garbage, and then end the run the same way. Other malloc'd buffers (I/O, zlib, TLS) are not
-  counted; their builtins take their own `max_bytes`.
+  may be full of garbage, and then end the run the same way. Other malloc'd
+  buffers (I/O, zlib, TLS) are not counted; their builtins take their own
+  `max_bytes`.
 - A build without the collector (`AGC_NO_GC`: the sanitizers) frees nothing,
   so it counts the bytes it hands out from the start of the program.
 

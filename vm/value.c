@@ -211,15 +211,15 @@ static _Noreturn void leave(void) {
 #endif
 }
 
-/* The first thread that ends the run for memory writes the line; one that comes later gives it up to 100 ms to
-   write it, then leaves without a line. The first may be stopped by a collection of the later one, so the wait has
-   an end. */
+/* At most one line, normally exactly one: the first thread that ends the run for memory writes it, and one that
+   comes later waits up to 100 ms for that. The first may be stopped (a GC abort with the world stopped, another
+   thread's collection, the system), so the wait has an end, and a later thread that saw no line writes it. */
 static _Noreturn void end_with(const char *line, size_t len) {
   static atomic_flag ending = ATOMIC_FLAG_INIT;
   static atomic_bool written;
   if (atomic_flag_test_and_set(&ending)) {
     for (int tries = 0; tries < 100 && !atomic_load(&written); tries++) agc_sys_sleep_ms(1);
-    leave();
+    if (atomic_exchange(&written, true)) leave();
   }
   agc_tty_restore();
   ssize_t ignored = write(2, line, len);
