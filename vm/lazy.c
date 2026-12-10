@@ -37,6 +37,7 @@ typedef struct {
   bool dropping;          /* drop_while: still dropping */
   agc_value *items;       /* each_slice and chunk_while: the group so far; each_cons: a ring of the last items */
   size_t len, cap, head;  /* items used, allocated, and (each_cons) the oldest */
+  size_t evacuated;       /* each_slice and chunk_while: the items of the group an evacuation has seen */
   agc_value prev;         /* chunk_while: the item before */
   agc_list_cursor rest;   /* flat_map: the rest of the list the callback gave */
   bool pending;           /* flat_map: rest has items; a zlib step: its stream has more to give for the last item */
@@ -69,7 +70,7 @@ typedef struct {
   lazy_terminal terminal;
   agc_value fn, acc;
   agc_value *out;
-  size_t out_len, out_cap;
+  size_t out_len, out_cap, out_evacuated; /* out_evacuated: the items an evacuation has seen (lazy_evac) */
   agc_list_cursor items;  /* a list source */
   int64_t next, last;     /* a range source: the next value and the last one */
   bool more, started;     /* a range source has values left; produce gave its seed */
@@ -276,7 +277,7 @@ static void lazy_push(lazy_stage *s, agc_value item) {
 /* The buffer as a new list; the stage starts empty again. */
 static agc_value lazy_group(lazy_stage *s) {
   agc_value list = agc_list_value(agc_list_from_array(s->items, s->len));
-  s->len = 0;
+  s->len = s->evacuated = 0;
   return list;
 }
 
@@ -761,6 +762,8 @@ static agc_step lazy_step(agc_vm *vm, agc_stepper *self, agc_value last) {
         /* The item's bytes go to the stream; lazy_next gives its output, so the item itself goes no further. A Bytes
            item lends its own data: s->in points into it, and with interior pointers on that keeps it alive. */
         size_t n = 0;
+        /* No evacuation follows s->in: the item leaves the task's chunks first. */
+        run->item = agc_escape(run->item);
         s->in = agc_bytes_data(vm, run->item, &n);
         s->in_len = n;
         s->in_at = 0;
@@ -775,6 +778,27 @@ static agc_step lazy_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   }
 }
 
+/* Every value of the run; the nodes hold theirs outside the chunks (lazy_new_step). */
+static void lazy_evac(agc_evac *e, agc_stepper *self) {
+  lazy_run *run = (lazy_run *)self;
+  agc_value *values[] = {&run->item, &run->fn, &run->acc, &run->seed, &run->io_last, &run->final, &run->refused};
+  for (size_t k = 0; k < sizeof values / sizeof values[0]; k++) agc_evac_value(e, values[k]);
+  for (size_t k = run->out_evacuated; k < run->out_len; k++) agc_evac_value(e, &run->out[k]);
+  run->out_evacuated = run->out_len;
+  agc_list_cursor_evac(e, &run->items);
+  if (run->lines) agc_lines_evac(e, run->lines);
+  if (run->sink) agc_writer_evac(e, run->sink);
+  for (size_t i = 0; i < run->count; i++) {
+    lazy_stage *s = &run->stages[i];
+    /* A group only grows until lazy_group empties it; the ring of each_cons, at most its size, is written in place. */
+    size_t from = run->nodes[i]->kind == LAZY_EACH_CONS ? 0 : s->evacuated;
+    for (size_t k = from; k < s->len; k++) agc_evac_value(e, &s->items[k]);
+    s->evacuated = s->len;
+    agc_evac_value(e, &s->prev);
+    agc_list_cursor_evac(e, &s->rest);
+  }
+}
+
 /* Starts a terminal on the calling task. fn is the callback (none for to_a) and acc the initial value of reduce;
    write_lines and write_bytes pass their path and timeout in them. */
 static agc_value lazy_start(agc_vm *vm, agc_value recipe, lazy_terminal terminal, agc_value fn, agc_value acc,
@@ -784,6 +808,7 @@ static agc_value lazy_start(agc_vm *vm, agc_value recipe, lazy_terminal terminal
   if (terminal != LAZY_TO_A && !writes) agc_as_fn(vm, fn);
   lazy_run *run = agc_alloc(sizeof(lazy_run));
   run->stepper.step = lazy_step;
+  run->stepper.evac = lazy_evac;
   run->stepper.no_block = true;
   run->stepper.lazy = true;
   run->terminal = terminal;

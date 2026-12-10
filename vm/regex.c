@@ -657,6 +657,15 @@ static void load_starts(rx_run *r) {
   if (all) r->has_first = false;
 }
 
+/* The text, whose bytes the run reads through `s`, the result and the list being built. */
+static void regex_evac(agc_evac *e, agc_stepper *self) {
+  rx_run *r = (rx_run *)self;
+  agc_evac_value(e, &r->text);
+  r->s = (const uint8_t *)((const agc_string *)r->text.as.p)->data;
+  agc_evac_value(e, &r->result);
+  agc_list_builder_evac(e, &r->out);
+}
+
 /* RegexEngine.search(text, ops, xs, ys, classes, ncap, mode): the stepper of one search (MODE_TEST, MODE_FIRST) or of
    every match (MODE_ALL), with the captures as character indexes, -1 for a group that did not take part. */
 static agc_value builtin_search(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -687,6 +696,7 @@ static agc_value builtin_search(agc_vm *vm, agc_value *args, uint32_t span) {
   r->prev_end = -1;
   agc_charge(vm, (n + r->class_start[agc_list_len(agc_as_list(vm, args[4]))] / 2) / RX_WORK_PER_COST);
   r->stepper.step = regex_step;
+  r->stepper.evac = regex_evac;
   /* The step reads the immutable text and writes only this run, which belongs to the calling task. */
   r->stepper.unlocked = true;
   r->stepper.no_block = true;

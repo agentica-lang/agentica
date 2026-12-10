@@ -199,7 +199,7 @@ does not make obvious:
   (`agc_list_evac_inside`). The Globals table needs no barrier: a task whose
   bottom frame is the entry function, the only one that writes it, makes its
   values in libgc.
-- Two holders are not followed by an evacuation, and no window is kept for
+- One holder is not followed by an evacuation, and no window is kept for
   good. The data of the job that woke the task holds what the job's start
   gave it until the turn takes the result: when the task is parked on a job
   at an evacuation, the parts of the window stay as they are
@@ -207,13 +207,15 @@ does not make obvious:
   them. A job that goes on without its task (a timeout, a cancel) owns
   its data and reads no chunk; the one job whose C code reads VM values in
   place, a `compute def` of a native module, gets its argument list escaped
-  before the call (`module_call`), and the job's context keeps those copies. A stepper's state (`File.each_line`, `Task.map`, a `Lazy`
-  terminal, the block forms of `Mutex`, `Profile.measure`, `gsub` and the
-  FFI) is not traced: with `all`, libgc keeps the chunks it points into; in
-  the check mode the task does not evacuate while a stepper is on its
-  stack, so its window grows until the stepper ends, and each turn start
-  of such a task walks its frames to find the stepper. Tracers for steppers
-  come with F3.
+  before the call (`module_call`), and the job's context keeps those copies.
+  A stepper's state lives in libgc and is a root: its `evac` hook
+  (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
+  points again what it derived from one (the bytes of a text).
+  `agc_task_stepper` refuses a stepper without a hook. The barrier of a native
+  callback has none and does not go through it: only the start of a turn
+  evacuates, and the barrier is on no stack by then. The session child of
+  `agentica repl` runs without young chunks, whatever the setting: it keeps
+  the answer of an entry across a wait.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

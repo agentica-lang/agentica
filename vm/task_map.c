@@ -107,7 +107,7 @@ static void collect(agc_vm *vm, map_group *g) {
     g->ended = it->next;
     if (!g->ended) g->ended_last = NULL;
     it->next = NULL;
-    g->slots[it->index] = item_result(vm, g, it->task);
+    g->slots[it->index] = agc_escape(item_result(vm, g, it->task));
     g->settled++;
   }
 }
@@ -120,7 +120,7 @@ static void expire(agc_vm *vm, map_group *g, uint64_t now) {
   while (g->oldest && g->oldest->deadline <= now) {
     map_item *it = g->oldest;
     running_remove(g, it);
-    g->slots[it->index] = agc_error(vm, AGC_KIND_TASK_TIMEOUT, "task: timed out");
+    g->slots[it->index] = agc_escape(agc_error(vm, AGC_KIND_TASK_TIMEOUT, "task: timed out"));
     g->settled++;
     if (it->task->crashed) agc_task_observe(vm, it->task);
     agc_task_cancel(vm, it->task);
@@ -167,6 +167,14 @@ static agc_step map_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   return (agc_step){.kind = AGC_STEP_WAIT};
 }
 
+/* The items and the function; the results are escaped where a slot is written (collect, expire), so an evacuation
+   does not walk them. */
+static void map_evac(agc_evac *e, agc_stepper *self) {
+  map_group *g = (map_group *)self;
+  agc_list_evac(e, (agc_list **)&g->items);
+  agc_evac_value(e, &g->fn);
+}
+
 /* The arguments are checked before any item starts, and before the empty-list shortcut. */
 static agc_value builtin_map(agc_vm *vm, agc_value *args, uint32_t span) {
   const agc_list *items = agc_as_list(vm, args[0]);
@@ -180,6 +188,7 @@ static agc_value builtin_map(agc_vm *vm, agc_value *args, uint32_t span) {
   if (count == 0) return args[0];
   map_group *g = agc_alloc(sizeof(map_group));
   g->stepper.step = map_step;
+  g->stepper.evac = map_evac;
   g->caller = vm->task;
   g->items = items;
   g->fn = args[3];

@@ -945,6 +945,8 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   /* A session loads a longer program over the running one (agc_load_session) between its entries: the JIT, the
      profile and the coverage size their tables by the first program's functions, and a session never has them. */
   if (options->session) rt->session = agc_session_new(options->deny_native);
+  /* Nor young chunks: the session keeps the answer of an entry across a wait, where no evacuation follows it. */
+  if (options->session) agc_young_setup("off");
   /* The front end runs in the interpreter: --jit, `on` by default, is for the user's program. Under `on` the front end
      compiles a small program slower (on such a short run its own compiles cost more than they save), though it
      compiles itself faster. Test-only:

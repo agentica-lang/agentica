@@ -78,6 +78,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 # Windows and macOS do not drop the SYN of a connect to a full
 # accept queue, so that one case of tests/test_vm_http_timeouts.py skips there (its https case, a server that never
 # speaks, runs everywhere); a system with no IPv6 loopback skips the ::1 case of tests/test_vm_http_connect_to.py.
+# Windows has no check mode of the young chunks (AGENTICA_GC_YOUNG=check), which tests/test_vm_multicore.py and one
+# case of tests/test_cli_repl.py need.
 # Golden fixtures named -posix or -windows are allowed by name (host_only_fixture).
 _NEEDS_POSIX = frozenset({
     "tests/test_bdd_feature_hooks.py", "tests/test_bdd_integration.py", "tests/test_bdd_posix.py",
@@ -95,7 +97,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_cli_coverage.py", "tests/test_vm_native.py", "tests/test_vm_http_proxy.py", "tests/test_vm_crypto.py",
     "tests/test_vm_dns.py", "tests/test_error_kinds.py", "tests/test_vm_signals.py", "tests/test_examples.py",
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
-    "tests/test_vm_list_float32.py",
+    "tests/test_vm_list_float32.py", "tests/test_cli_repl.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",

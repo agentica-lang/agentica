@@ -839,6 +839,15 @@ static bool distance_walk(distance_run *r, size_t budget, size_t *cells) {
   }
 }
 
+/* The two texts; `b` points into the bytes of the second one, and moves with it. */
+static void distance_evac(agc_evac *e, agc_stepper *self) {
+  distance_run *r = (distance_run *)self;
+  const char *before = ((const agc_string *)r->texts[1].as.p)->data;
+  agc_evac_value(e, &r->texts[0]);
+  agc_evac_value(e, &r->texts[1]);
+  r->b = (const uint8_t *)((const agc_string *)r->texts[1].as.p)->data + (r->b - (const uint8_t *)before);
+}
+
 static agc_step distance_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   (void)last;
   distance_run *r = (distance_run *)self;
@@ -869,7 +878,8 @@ static agc_value edit_distance(agc_vm *vm, agc_value *args, uint32_t span, bool 
   size_t xb = x->bytes - prefix - suffix, yb = y->bytes - prefix - suffix;
   size_t xn = agc_utf8_count((const uint8_t *)xs, xb), yn = agc_utf8_count((const uint8_t *)ys, yb);
   agc_charge(vm, (x->bytes + y->bytes) / AGC_COST_BYTES);
-  if (xn > yn) {
+  bool swapped = xn > yn;
+  if (swapped) {
     const char *ts = xs;
     size_t tb = xb, tn = xn;
     xs = ys, xb = yb, xn = yn;
@@ -884,7 +894,8 @@ static agc_value edit_distance(agc_vm *vm, agc_value *args, uint32_t span, bool 
   distance_run local, *r = direct ? &local : agc_alloc(sizeof *r);
   uint32_t small_points[DISTANCE_STACK];
   size_t small_row[DISTANCE_STACK + 1];
-  *r = (distance_run){.texts = {args[0], args[1]}, .b = (const uint8_t *)ys, .n = xn, .m = yn, .b_bytes = yb,
+  *r = (distance_run){.texts = {args[swapped ? 1 : 0], args[swapped ? 0 : 1]},
+                      .b = (const uint8_t *)ys, .n = xn, .m = yn, .b_bytes = yb,
                       .cap = cap, .top = cap + 1, .i = 1, .span = span};
   r->a = code_points(xs, xb, xn, direct ? small_points : NULL);
   r->row = direct && xn < DISTANCE_STACK + 1 ? small_row : agc_alloc_atomic(agc_size_mul(xn + 1, sizeof *r->row));
@@ -897,6 +908,7 @@ static agc_value edit_distance(agc_vm *vm, agc_value *args, uint32_t span, bool 
     return agc_int((int64_t)r->result);
   }
   r->stepper.step = distance_step;
+  r->stepper.evac = distance_evac;
   /* The step reads the immutable texts and writes only this run, which belongs to the calling task. */
   r->stepper.unlocked = true;
   r->stepper.no_block = true;
@@ -960,6 +972,13 @@ static double jaro_winkler_of(const jaro_run *r) {
   return jaro + (double)prefix * 0.1 * (1.0 - jaro);
 }
 
+/* The run reads its own copies of the code points; the texts are only kept. */
+static void jaro_evac(agc_evac *e, agc_stepper *self) {
+  jaro_run *r = (jaro_run *)self;
+  agc_evac_value(e, &r->texts[0]);
+  agc_evac_value(e, &r->texts[1]);
+}
+
 static agc_step jaro_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   (void)last;
   jaro_run *r = (jaro_run *)self;
@@ -1017,6 +1036,7 @@ static agc_value builtin_jaro_winkler(agc_vm *vm, agc_value *args, uint32_t span
     return agc_float(jaro_winkler_of(r));
   }
   r->stepper.step = jaro_step;
+  r->stepper.evac = jaro_evac;
   /* The step reads the immutable texts and writes only this run, which belongs to the calling task. */
   r->stepper.unlocked = true;
   r->stepper.no_block = true;

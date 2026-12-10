@@ -159,9 +159,13 @@ typedef agc_step (*agc_step_fn)(agc_vm *vm, agc_stepper *self, agc_value last);
    `escaped`: set by the interpreter when a callback of this step returns through a failed TRY_STEP (a `try` in the
    block of a Lazy method), so the `last` it gets is an error Result that ends the run, not the block's value. Only
    the Lazy terminals read it, and they clear it. `lazy`: this step is a Lazy terminal, set by vm/lazy.c; a failed
-   TRY_STEP whose frame below is any other native frame is RUNTIME-INTERNAL. */
+   TRY_STEP whose frame below is any other native frame is RUNTIME-INTERNAL. `evac`: hands every value the state
+   holds to an evacuation of its task (agc_evac_value, vm/nursery.c) and points again what it derived from one (the
+   bytes of a text); agc_stepper_holds_none is the hook of a state without values. agc_task_stepper refuses a stepper
+   without one. */
 struct agc_stepper {
   agc_step_fn step;
+  void (*evac)(agc_evac *e, agc_stepper *self);
   bool unlocked;
   bool no_block;
   bool escaped;
@@ -974,6 +978,7 @@ void agc_task_check_wait(agc_vm *vm);
 void agc_task_unpark(agc_vm *vm);
 void agc_task_park(agc_vm *vm, bool retry);
 void agc_task_stepper(agc_vm *vm, agc_stepper *stepper);
+void agc_stepper_holds_none(agc_evac *e, agc_stepper *self);
 /* Asks the interpreter to call the builtin's last argument, a block of no parameters, in place of the builtin's result,
    with no native frame: the block's value is the call's (Profile.measure with the profile off). The call counts one
    step, as a stepper's call does. */

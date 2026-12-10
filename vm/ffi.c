@@ -2538,6 +2538,10 @@ static agc_value builtin_from_string(agc_vm *vm, agc_value *args, uint32_t span)
    with what the block returned, an error Result from a `try` included. Ownership wins: a buffer that the block handed
    to another task (Task.spawn_owning) is left to its new owner, whose end frees it. A runtime failure in the block
    never comes back here: it ends the task, and the owner's end frees the buffer. */
+static void buffer_block_evac(agc_evac *e, agc_stepper *self) {
+  agc_evac_value(e, &((buffer_block *)self)->buffer);
+}
+
 static agc_step buffer_block_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   buffer_block *b = (buffer_block *)self;
   if (!b->called) {
@@ -2555,6 +2559,7 @@ static agc_value buffer_for_block(agc_vm *vm, agc_value buffer) {
   buffer_block *b = agc_alloc(sizeof *b);
   b->buffer = buffer;
   b->stepper.step = buffer_block_step;
+  b->stepper.evac = buffer_block_evac;
   agc_task_stepper(vm, &b->stepper);
   return agc_void();
 }
@@ -2645,6 +2650,7 @@ static agc_value builtin_native_arena(agc_vm *vm, agc_value *args, uint32_t span
   (void)span;
   arena_block *b = agc_alloc(sizeof *b);
   b->stepper.step = arena_step;
+  b->stepper.evac = agc_stepper_holds_none;
   b->stepper.unlocked = true;
   agc_task_stepper(vm, &b->stepper);
   return agc_void();

@@ -262,6 +262,8 @@ agc_step agc_profile_measure_step(agc_vm *vm, agc_stepper *self, agc_value last)
 
 uint32_t agc_profile_measure_label(const agc_stepper *stepper) { return ((const measure *)stepper)->section; }
 
+static void measure_evac(agc_evac *e, agc_stepper *self) { agc_evac_value(e, &((measure *)self)->label); }
+
 /* Profile.measure(label, block). With the profile off it only has the block called in its place. With it on it is a
    stepper, whose native frame stands for the label in a folded stack; the step touches only the task and the profile,
    which runs on one scheduler, so it needs no lock. Both ways count the same one step for the call of the block. */
@@ -274,6 +276,7 @@ static agc_value builtin_measure(agc_vm *vm, agc_value *args, uint32_t span) {
   }
   measure *m = agc_alloc(sizeof *m);
   m->stepper.step = agc_profile_measure_step;
+  m->stepper.evac = measure_evac;
   m->stepper.unlocked = true;
   m->label = args[0];
   agc_task_stepper(vm, &m->stepper);

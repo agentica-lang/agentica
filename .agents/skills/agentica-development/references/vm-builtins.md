@@ -53,8 +53,10 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    keeps the arguments and re-runs the call on wake. A builtin that must
    call its block and also park between the calls (`File.each_line`) is a
    stepper: its state struct starts with an `agc_stepper` whose `step`
-   function is set, the builtin calls `agc_task_stepper(vm, &state->stepper)`
-   and returns, and `CALL_BUILTIN` pushes a native frame on the block (the
+   function and `evac` hook are set (the hook gives an evacuation every value
+   of the state, `agc_stepper_holds_none` when it has none; the state itself
+   is made with `agc_alloc`), the builtin calls
+   `agc_task_stepper(vm, &state->stepper)` and returns, and `CALL_BUILTIN` pushes a native frame on the block (the
    builtin's last argument). Each time the frame runs, `step(vm, self, last)`
    returns `AGC_STEP_CALL` (call the block with `value`, or the `fn` the step
    names; `AGC_STEP_CALL2` passes `second` too), `AGC_STEP_WAIT` (it started

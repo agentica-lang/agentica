@@ -63,6 +63,9 @@ def host_only(condition, reason):
     return pytest.mark.skipif(condition, reason="host-only: " + reason)
 
 
+NO_CHECK_MODE = "host-only: Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
+
+
 def known_issue(condition, number, reason):
     """pytest.mark.skipif(condition, ...) with a "known-issue: #N" reason: the promise holds on this system but its
     test does not exist yet (or the product has a bug), and issue N says so."""

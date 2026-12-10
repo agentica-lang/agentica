@@ -131,6 +131,9 @@ typedef struct agc_line_writer agc_line_writer;
 typedef enum { AGC_WRITER_READY, AGC_WRITER_WAIT, AGC_WRITER_END } agc_writer_status;
 typedef enum { AGC_WRITE_LINES, AGC_WRITE_BYTES } agc_writer_form;
 agc_line_writer *agc_writer_new(agc_vm *vm, agc_value path, int64_t timeout, agc_writer_form form, uint32_t span);
+/* The values of a reader and of a writer, for the `evac` hook of the stepper that drives it. */
+void agc_lines_evac(agc_evac *e, agc_line_reader *r);
+void agc_writer_evac(agc_evac *e, agc_line_writer *w);
 agc_writer_status agc_writer_next(agc_vm *vm, agc_line_writer *w, agc_value last, agc_value line, agc_value *out);
 void agc_writer_stop(agc_line_writer *w, agc_value outcome);
 /* S as a malloc'd path of the host, joined to the VM's directory when relative. agc_host_path_try gives NULL for an S
