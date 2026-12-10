@@ -112,9 +112,28 @@ int main(void) {
     agc_evac_begin(&e, &young);
     agc_evac_end(&e);
     agc_young_idle(&young);
-    assert(!sum && !young.regions);
+    assert(!sum && !young.regions && !agc_young_park_due(&young, 0) && !agc_young_share_due(&young, 1 << 20));
     (void)agc_alloc_young(16);
     assert(sum);
+#ifndef AGC_GC_STRESS
+    /* A park is due from 64 KiB bumped, or from the registers' bytes when they are more, or with 256 KiB in chunks;
+       over the budget, a task with its share is due. */
+    assert(!agc_young_park_due(&young, 0) && !agc_young_crowded(&young));
+    for (int k = 0; k < 70; k++) (void)agc_alloc_young(1000);
+    assert(agc_young_park_due(&young, 0) && !agc_young_park_due(&young, (size_t)16 << 20));
+    taken = young.window->taken;
+    assert(sum == taken && taken < ((size_t)1 << 20) && !agc_young_share_due(&young, 2));
+    sum = (size_t)32 << 20;
+    assert(agc_young_crowded(&young) && agc_young_share_due(&young, 1024) && !agc_young_share_due(&young, 16));
+    young.sum = NULL;
+    assert(!agc_young_crowded(&young));
+    young.sum = &sum;
+    sum = taken;
+    young.window->taken = (size_t)4 << 20;
+    assert(agc_young_park_due(&young, (size_t)1 << 20) && !agc_young_park_due(&young, (size_t)2 << 20));
+    young.window->taken = taken;
+#endif
+
     agc_young_parked(&young);
     agc_young_drop(&young);
     assert(!sum);

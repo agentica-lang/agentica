@@ -3,8 +3,8 @@
  * `all` or `check`. Value constructors bump-allocate in chunks that the running task takes from the collector, so
  * libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has bumped about 1 MiB, the
  * evacuation copies the young values that its frames reach into the collector and lets the chunk go; at the end of
- * a turn it does so from 64 KiB, and lets every chunk go, when the task parks or while the chunks of the tasks that
- * can run are over their budget (YOUNG_PARK, YOUNG_BUDGET). agc_escape
+ * a turn it does so from 64 KiB, and lets every chunk go, when the task parks (YOUNG_PARK), and for a task that
+ * holds its share while the chunks of the tasks that can run are over their budget (YOUNG_BUDGET). agc_escape
  * copies a value before another task or an object without a tracer gets it. With `all` a chunk is a collected
  * object, so a pointer that both missed still reads; with `check` it is a mapping that loses its pages. Core layer.
  */
@@ -44,9 +44,11 @@
    with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
    that kept chunks is not in the sum, which it cannot bring down until it runs. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
-/* A task that ends a turn with this much in chunks gives them back whatever it bumped: the rest of a chunk of up to
-   1 MiB that an evacuation at the start of a turn left it. */
-#define YOUNG_REST (4 * YOUNG_PARK)
+/* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
+   chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
+   window. */
+#define YOUNG_REST ((size_t)4)
+
 
 static void give_back(agc_young *y, size_t kept) {
   agc_young_window *w = y->window;
@@ -221,25 +223,28 @@ static bool bumped(const agc_young *y, size_t bytes) {
 
 bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
 
-bool agc_young_end_due(const agc_young *y, bool parked, uint64_t tasks) {
+bool agc_young_park_due(const agc_young *y, size_t scan) {
   if (!y->regions) return false;
-  if (parked) return bumped(y, YOUNG_PARK) || y->window->taken >= YOUNG_REST;
-  if (!y->sum || atomic_load_explicit(y->sum, memory_order_relaxed) < YOUNG_BUDGET) return false;
-  return y->window->taken >= YOUNG_BUDGET / (tasks ? tasks : 1);
+  /* An evacuation reads every register of the task's frames, so the mark is at least their bytes: a task that parks
+     deep in a recursion reads them once per as many bytes made, and holds in chunks at most what its registers
+     take. */
+  size_t mark = scan > YOUNG_PARK ? scan : YOUNG_PARK;
+  return bumped(y, mark) || y->window->taken >= YOUNG_REST * mark;
 }
 
-void agc_young_parked(agc_young *y) {
-  agc_young_window *w = y->window;
-  if (!w || w->uncounted || !w->taken) return;
-  if (y->sum) atomic_fetch_sub_explicit(y->sum, w->taken, memory_order_relaxed);
-  w->uncounted = true;
+bool agc_young_crowded(const agc_young *y) {
+  return y->regions && y->sum && atomic_load_explicit(y->sum, memory_order_relaxed) >= YOUNG_BUDGET;
 }
 
-void agc_young_resumed(agc_young *y) {
+bool agc_young_share_due(const agc_young *y, uint64_t tasks) {
+  return y->regions && y->window->taken >= YOUNG_BUDGET / (tasks ? tasks : 1);
+}
+
+void agc_young_count(agc_young *y, bool counted) {
   agc_young_window *w = y->window;
-  if (!w || !w->uncounted) return;
-  if (y->sum) atomic_fetch_add_explicit(y->sum, w->taken, memory_order_relaxed);
-  w->uncounted = false;
+  if (y->sum && counted) atomic_fetch_add_explicit(y->sum, w->taken, memory_order_relaxed);
+  if (y->sum && !counted) atomic_fetch_sub_explicit(y->sum, w->taken, memory_order_relaxed);
+  w->uncounted = !counted;
 }
 
 /* After an evacuation without a hold: the rest of the pointer-free chunk goes too, and the next chunks start small
@@ -392,7 +397,8 @@ void agc_evac_end(agc_evac *e) {
   w->cap = w->used = 0;
   y->scanned.next = y->scanned.end = w->scanned_start = NULL;
   w->atomic_start = y->atomic.next;
-  give_back(y, (size_t)(y->atomic.end - y->atomic.next));
+  /* The pointer-free chunk stays whole while its rest is the window. */
+  give_back(y, y->atomic.next ? y->atomic.size - CHUNK_SLACK : 0);
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 

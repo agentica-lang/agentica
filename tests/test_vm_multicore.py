@@ -271,6 +271,59 @@ def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
     assert max(used) < 64 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
 
 
+# 32 tasks each make about 1 MB of strings and park on a job (the read of a process that says nothing), so each keeps
+# its window, which the job's data may read. main cancels them all but keeps their handles, with garbage before and
+# after as above.
+CANCELLED_ON_A_JOB = """\
+def fill(k: Int, ready: Channel[Int]) -> Int
+  total = 0
+  for i in 0...18000
+    total += "chunk-#{k}-#{i}-padding-padding".size
+  end
+  quiet = Process.spawn("sleep", ["60"]).unwrap!
+  ready.send(total, 60000).unwrap!
+  case Process.read_line(quiet, 60000)
+    ok(_) -> total + 1
+    error(_) -> total
+  end
+end
+
+def main() -> Void
+  ready: Channel[Int] = Channel.new(32)
+  tasks = (1..32).to_a.map { |k| Task.spawn { fill(k, ready) } }
+  for _ in 0...32
+    ready.recv(60000).unwrap!
+  end
+  garbage = 0
+  for i in 0...1000000
+    garbage += "held-#{i}-padding-padding-padding".size
+  end
+  tasks.each { |t| Task.cancel(t) }
+  for i in 0...1000000
+    garbage += "garbage-#{i}-padding-padding-padding".size
+  end
+  puts("#{tasks.size} #{garbage > 0}")
+end
+"""
+
+
+@host_only(WINDOWS, "the job is the read of a `sleep` process, a POSIX program")
+def test_a_task_cancelled_while_parked_on_a_job_lets_its_young_chunks_go(tmp_path):
+    """finish_task drops the chunks of every task that ends, a cancelled one too: the heap in use falls from the 32
+    windows back to almost nothing, though the handles keep the tasks."""
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
+    bytecode = program(tmp_path, "cancelled-job", CANCELLED_ON_A_JOB)
+    path = tmp_path / "cancelled-job.trace"
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, "32 true\n"), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    assert max(used) > 24 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
+
+
 # Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
 # loop that parks on a channel every round and by List.map over a grid of 300 (a list whose leaves are in a collector
 # slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
@@ -489,6 +542,53 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
 
 
+# A task that an evacuation at the start of a turn left with the rest of a pointer-free chunk of 1 MiB, of which it
+# then uses little before it waits: the whole chunk stays while its rest is the window, so the park gives it back.
+# 200 of them held 204 MB.
+REST_KEPT = """\
+def idler(ch: Channel[Int], k: Int) -> Int
+  t = 0
+  for i in 0...300
+    t += "warm-#{i}-#{k}-padpadpadpadpad".size
+  end
+  Task.sleep(0)
+  src = "abcdefghijklmnopqrstuv," * 60000
+  t += src.split(",").size
+  src = ""
+  Task.sleep(0)
+  case ch.recv(600000)
+    ok(v) -> t + v
+    error(_) -> t
+  end
+end
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new()
+  ids: List[Task[Int]] = []
+  for k in 0...200
+    ids = ids.push(Task.spawn { idler(ch, k) })
+    Task.sleep(2)
+  end
+  garbage = 0
+  for i in 0...1000000
+    garbage += "garbage-#{i}-padpadpadpadpadpad".size
+  end
+  ch.close()
+  total = 0
+  for t in ids
+    total += Task.await(t)
+  end
+  puts("#{total} #{garbage > 0}")
+end
+"""
+
+
+def test_a_parked_task_gives_back_the_chunk_whose_rest_was_its_window(tmp_path):
+    bytecode = program(tmp_path, "rest", REST_KEPT)
+    result = vm(bytecode, "--max-heap", "128m", env={"AGENTICA_GC_YOUNG": "all"})
+    assert (result.code, result.stdout) == (0, "13625200 true\n"), result.stderr
+
+
 # Tasks that each make about 1 MB of strings, in turns, and then wait on a channel. A window per task would be 600 MB
 # for 300 of them: a task gives its chunks back when it parks, and at the end of a turn when it holds its share while
 # the chunks of the tasks that can run are over their budget (vm/nursery.c).
@@ -534,6 +634,9 @@ def test_many_tasks_with_young_chunks_hold_a_budget_and_not_a_window_each(tmp_pa
     result = vm(bytecode, "--max-heap", "128m", args=[str(count)], timeout=scaled(300),
                 env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, total + "\n"), result.stderr
+    if count == 300 and "check" in young_modes():
+        checked = vm(bytecode, args=["300"], timeout=scaled(300), env={"AGENTICA_GC_YOUNG": "check"})
+        assert (checked.code, checked.stdout, checked.stderr) == (0, total + "\n", "")
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")

@@ -1223,6 +1223,18 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
             t->reg_capacity);
 }
 
+/* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The registers an evacuation
+   reads are taken as those up to the top frame's, with no walk of the frames: this runs at every park. The tasks
+   are counted only over the budget. */
+static bool end_due(const agc_vm *vm, const agc_task *t, bool parked) {
+  const agc_young *y = &t->young;
+  if (!parked) return agc_young_crowded(y) && agc_young_share_due(y, pending_tasks(vm) + 1);
+  if (!t->frame_count) return false;
+  const agc_frame *f = &t->frames[t->frame_count - 1];
+  size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
+  return agc_young_park_due(y, top * sizeof(agc_value));
+}
+
 /* One turn of T on this scheduler and its end. True when `main` has returned. */
 static bool run_task(agc_vm *vm, agc_task *t) {
   vm->task = t;
@@ -1249,8 +1261,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   /* A task that waits gives its window back first, and so does every task while all of them hold too much: it is
      still this scheduler's until agc_task_end_turn publishes the park or queues it, as at the start of a turn. One
      parked on a job keeps the window, which the job's data may read. */
-  if (young && agc_young_on && ran && r != AGC_TURN_DONE && !t->parked &&
-      agc_young_end_due(&t->young, r == AGC_TURN_PARKED, pending_tasks(vm) + 1))
+  if (young && agc_young_on && ran && r != AGC_TURN_DONE && !t->parked && end_due(vm, t, r == AGC_TURN_PARKED))
     evacuate(vm, t, true);
   if (young && agc_young_on && ran && r == AGC_TURN_PARKED) agc_young_parked(&t->young);
   t->steps += agc_turn_finish(vm);
