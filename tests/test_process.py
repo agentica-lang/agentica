@@ -26,6 +26,9 @@ except ImportError:  # the property test skips locally without Hypothesis and fa
 
 PEER = FIXTURES / "process-peer.js"
 PY_PEER = FIXTURES / "process-peer.py"
+# The grace of a captured child's stop: GRACE_MS in vm/process.c.
+GRACE_SECONDS = 1.0
+GRACE_SLACK = 0.05
 
 
 def spawn(node, mode, extra=""):
@@ -647,14 +650,16 @@ def test_closing_a_child_started_with_pgroup_stops_its_own_children(tmp_path, st
 
 
 def stopped_family(tmp_path, ending, *mode):
-    """Starts the Python peer in family mode as a captured pgroup child, prints its grandchild's pid, then closes it
-    and returns at once, or just returns: either way the end of the run comes inside the child's 1 s grace."""
+    """Starts the Python peer in family mode as a captured pgroup child, prints its grandchild's pid and the
+    CLOCK_MONOTONIC time in ns, then closes it and returns at once, or just returns: either way the end of the run
+    comes inside the child's 1 s grace. Gives the pid and the ns from that time to the end of the run."""
     stop = "  Process.close(p)\n" if ending == "close" else ""
     words = ", ".join(agc_literal(word) for word in ("family",) + mode)
     text = ('def main() -> Void\n  p = Result.unwrap!(Process.spawn_captured(%s, [%s, %s], Process.Options(timeout_ms: 5000, pgroup: true)))\n'
-            '  puts(Result.unwrap!(Process.read_line(p, 5000)))\n%send\n\n' % (agc_literal(PYTHON), agc_literal(PY_PEER),
-                                                                               words, stop))
-    return Pid(output(tmp_path, text).strip())
+            '  puts(Result.unwrap!(Process.read_line(p, 5000)))\n  puts(Time.monotonic_ns())\n%send\n\n'
+            % (agc_literal(PYTHON), agc_literal(PY_PEER), words, stop))
+    pid, mark = output(tmp_path, text).split()
+    return Pid(pid), time.clock_gettime_ns(time.CLOCK_MONOTONIC) - int(mark)
 
 
 @host_only(TARGET_OS == "windows", "Windows has no process groups that a stop signals; pgroup stops the child alone")
@@ -662,7 +667,7 @@ def stopped_family(tmp_path, ending, *mode):
 def test_a_pgroup_descendant_that_ignores_sigterm_gets_sigkill_after_the_grace(tmp_path, ending):
     """The captured child dies of the SIGTERM at once, but its grandchild ignores it: when the grace is over, the group
     gets SIGKILL although its leader was already reaped."""
-    pid = stopped_family(tmp_path, ending, "stubborn")
+    pid, _ = stopped_family(tmp_path, ending, "stubborn")
     try:
         assert wait_until(lambda: not process_alive(pid))
     finally:
@@ -674,13 +679,14 @@ def test_a_pgroup_descendant_that_ignores_sigterm_gets_sigkill_after_the_grace(t
 def test_a_pgroup_descendant_gets_the_whole_grace_after_its_leader_is_reaped(tmp_path, ending):
     """The grandchild takes 100 ms on SIGTERM, then writes a marker: the end of the run waits for it within the grace
     instead of sending SIGKILL once the leader is reaped. A loaded host may not run the grandchild's handler within the
-    1 s grace (#2221): then the run must have lasted the whole grace."""
+    grace (#2221): then the stop must have lasted the whole grace."""
     marker = tmp_path / "marker"
-    started = time.monotonic()
-    pid = stopped_family(tmp_path, ending, "slow", str(marker))
-    elapsed = time.monotonic() - started
+    pid, stop_ns = stopped_family(tmp_path, ending, "slow", str(marker))
     try:
-        assert (marker.exists() and marker.read_text() == "done") or elapsed >= 0.95, elapsed
+        if marker.exists():
+            assert marker.read_text() == "done"
+        else:
+            assert stop_ns / 1e9 >= GRACE_SECONDS - GRACE_SLACK, stop_ns
     finally:
         kill_process(pid)
 
