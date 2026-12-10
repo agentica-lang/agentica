@@ -145,6 +145,7 @@ static char *pooled(uint32_t row) {
     char *chunk = slot[k];
     if (!chunk) continue;
     slot[k] = NULL;
+    pool->bytes -= row_room(row);
 #ifdef AGC_GC_STRESS
     if (!((row - 1) & 1)) memset(chunk, 0, row_room(row));
 #endif
@@ -158,10 +159,19 @@ static void reuse(const agc_young_region *r) {
   memset(r->start, GONE_BYTE, (size_t)(r->end - r->start));
 #endif
   if (!r->pool || !pool) return;
+  /* Under --max-heap a collection frees no chunk of a pool, so once the heap is nearly full the pools go: each
+     scheduler that runs lets a chunk go at its next evacuation and empties its own here, with no other thread's
+     pool to reach, and an idle one holds none. */
+  if (agc_heap_tight()) {
+    agc_young_pool_clear();
+    return;
+  }
+  if (pool->bytes + row_room(r->pool) > AGC_YOUNG_POOL) return;
   char **slot = row_slots(r->pool);
   for (int k = 0; k < AGC_YOUNG_SPARE; k++) {
     if (slot[k]) continue;
     slot[k] = r->end - row_room(r->pool);
+    pool->bytes += row_room(r->pool);
 #ifndef AGC_GC_STRESS
     if (!((r->pool - 1) & 1)) memset(slot[k], 0, row_room(r->pool));
 #endif

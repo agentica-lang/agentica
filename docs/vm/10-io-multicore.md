@@ -150,8 +150,10 @@ The multicore model (threads, queues and ownership) is in §16
   its own data), the two `_Thread_local` pointers of `vm/nursery.c` (the
   young space of the task that the thread runs and the pool of its scheduler,
   which the allocator reads with no context), the ranges of the young check
-  mode in `vm/nursery_posix.c` (changed under the collector's lock and read
-  by a fault handler, which gets no context), and three of `vm/value.c`: the
+  mode in `vm/nursery_posix.c` (changed under the collector's lock; read
+  without it by a fault handler, which gets no context, and by the stale-root
+  check, which reads atomic slot numbers without it and the range of a slot
+  under it), and three of `vm/value.c`: the
   record of the collector's event callback for the `gc` trace (the pauses and
   the heap in use) and the live estimate the same callback sizes the heap from
   (both written with the collector's lock held, since the callback gets no

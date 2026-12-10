@@ -85,7 +85,32 @@ static void reuses(void) {
   agc_young_drop(&other);
   assert(pool.chunk[0][0][0] == scanned && pool.chunk[0][1][0] && pool.chunk[1][0][0] == atomic);
   agc_young_pool_clear();
-  assert(!pool.chunk[0][0][0] && !pool.chunk[0][1][0] && !pool.chunk[1][0][0]);
+  assert(!pool.chunk[0][0][0] && !pool.chunk[0][1][0] && !pool.chunk[1][0][0] && !pool.bytes);
+  /* The pool keeps AGC_YOUNG_POOL bytes at most: the rest of what a task lets go is the collector's again. */
+  agc_young wide = {.owner = OWNER + 2, .chunks = true};
+  (void)agc_young_enter(&wide);
+  (void)agc_alloc_young(1000);
+  while (wide.window->taken < 3 * AGC_YOUNG_POOL) (void)agc_alloc_young(1000);
+  agc_young_drop(&wide);
+  assert(pool.bytes > AGC_YOUNG_POOL / 2 && pool.bytes <= AGC_YOUNG_POOL);
+  /* Under --max-heap with three quarters of the limit in use (here bytes counted outside the heap), a chunk let go
+     empties the pool and stays out of it, since no collection frees a chunk of a pool. */
+  const size_t limit = (size_t)1 << 30, most = limit / 8 * 7;
+  agc_heap_limit_set(limit, false);
+  agc_heap_take(most);
+  agc_young tight = {.owner = OWNER + 3, .chunks = true};
+  (void)agc_young_enter(&tight);
+  (void)agc_alloc_young(1000);
+  agc_young_drop(&tight);
+  assert(!pool.bytes && !pool.chunk[0][0][0] && !pool.chunk[0][5][0]);
+  agc_heap_give(most);
+  tight = (agc_young){.owner = OWNER + 3, .chunks = true};
+  (void)agc_young_enter(&tight);
+  (void)agc_alloc_young(1000);
+  agc_young_drop(&tight);
+  assert(pool.bytes && pool.chunk[0][0][0]);
+  agc_heap_limit_set(0, false);
+  agc_young_pool_clear();
   agc_young_leave(NULL);
   (void)agc_young_pool_enter(NULL);
 }

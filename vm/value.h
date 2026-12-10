@@ -656,6 +656,8 @@ void agc_heap_limit_set(size_t bytes, bool json);
 size_t agc_heap_limit(void);
 /* Whether OUTSIDE bytes, held outside the collector's heap, fit under the limit; it may collect to find out. */
 bool agc_heap_room(size_t outside);
+/* With a limit, whether the memory in use is near it: a holder of memory that no collection frees lets it go. */
+bool agc_heap_tight(void);
 /* The count of that memory for the whole process: agc_heap_take adds BYTES and ends the run when they do not fit
    (agc_heap_limit_reached), agc_heap_give takes them off. */
 void agc_heap_take(size_t bytes);
@@ -707,12 +709,15 @@ typedef struct {
   char *start, *end;
   uint32_t pool;
 } agc_young_region;
-/* The chunks that the tasks of a scheduler let go, a few of each size and kind, for the next task that needs one
-   (vm/nursery.c). The collector reaches them through here: the pool is in an object of the collector (agc_vm). */
+/* The chunks that the tasks of a scheduler let go, up to two of each size and kind and AGC_YOUNG_POOL bytes in all,
+   for the next task that needs one (vm/nursery.c). The collector reaches them through here: the pool is in an object
+   of the collector (agc_vm). */
 #define AGC_YOUNG_SIZES 6
 #define AGC_YOUNG_SPARE 2
+#define AGC_YOUNG_POOL ((size_t)4 * 1024 * 1024)
 typedef struct {
   char *chunk[2][AGC_YOUNG_SIZES][AGC_YOUNG_SPARE];
+  size_t bytes;
 } agc_young_pool;
 typedef struct {
   const void *from;
@@ -819,9 +824,9 @@ void agc_young_stale(const void *p, uint64_t task);
 
 /* An evacuation (vm/nursery.c), at the start or the end of a turn of the task that owns YOUNG: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
-   copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks are never rewound, so a
-   value that something else still points into stays where it is, unchanged; values are immutable, so either copy
-   serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers under its AGC_EVAC_ kind and
+   copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks let go are used again
+   (the scheduler's pool), so whatever else pointed into the window got a copy first (agc_escape); values are
+   immutable, so either copy serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers under its AGC_EVAC_ kind and
    the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
 typedef enum {
   AGC_EVAC_VALUES, AGC_EVAC_LIST, AGC_EVAC_BRANCH, AGC_EVAC_LEAF, AGC_EVAC_MAP, AGC_EVAC_HAMT, AGC_EVAC_KEYS,

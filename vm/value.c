@@ -248,9 +248,21 @@ static size_t heap_in_use(void) {
 #endif
 }
 
+/* Memory outside the collector's heap that --max-heap counts (yyjson's blocks, the mappings of the young check
+   mode), of every thread. The bytes are added first, so two takers cannot both fit in the same room. */
+static atomic_size_t heap_outside; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static bool fits(size_t outside) {
   size_t used = heap_in_use();
   return used < heap_limit && outside <= heap_limit - used;
+}
+
+/* With a limit, whether three quarters of it are in use: what holds memory that a collection does not free (the
+   pools of young chunks, vm/nursery.c) lets it go then. Two reads under the collector's lock. */
+bool agc_heap_tight(void) {
+  if (!heap_limit) return false;
+  size_t used = heap_in_use(), outside = atomic_load_explicit(&heap_outside, memory_order_relaxed);
+  return used >= heap_limit / 4 * 3 || outside >= heap_limit / 4 * 3 - used;
 }
 
 /* Bytes that do not fit get one collection, as the heap's own growth does, since most of what is in use may be
@@ -262,10 +274,6 @@ bool agc_heap_room(size_t outside) {
 #endif
   return fits(outside);
 }
-
-/* Memory outside the collector's heap that --max-heap counts (yyjson's blocks, the mappings of the young check
-   mode), of every thread. The bytes are added first, so two takers cannot both fit in the same room. */
-static atomic_size_t heap_outside; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void agc_heap_take(size_t bytes) {
   size_t held = atomic_fetch_add(&heap_outside, bytes);

@@ -155,21 +155,24 @@ does not make obvious:
   other threads and code outside a turn allocate as before, and `finish_task`
   lets the chunks of every ending task go.
 - A chunk that is let go is used again. Each scheduler has a pool
-  (`agc_vm.young_pool`): two chunks of each size and kind, which only its
-  thread reads and writes. A window's chunks go there when the window is let
-  go, and the next task that needs a chunk of that size on that scheduler
-  takes one from there before it asks libgc, so a task that allocates in a
-  loop gets its own chunk back and libgc sees only what survives. A chunk
-  with pointers is cleared when it goes in, so it holds on to nothing and
-  reads as zero when it comes out. A pool that is full gives the chunk back
-  to libgc, and a scheduler empties its pool before it waits for work, so
-  idle schedulers hold no chunk. The pointer-free chunk that a task keeps
-  across an evacuation goes to the pool when the task lets its rest go. A
-  part that is no chunk (a big struct) always goes back to libgc. So with
-  `all` a pointer that an evacuation or an escape missed reads another
-  task's values, or zero: the check mode, where no chunk is used again,
-  is what shows that there is none, and the GC stress build fills every
-  part that is let go with the byte `0xEE`, which is no value.
+  (`agc_vm.young_pool`): up to two chunks of each size and kind and 4 MiB in
+  all, which only its thread reads and writes. A window's chunks go there when
+  the window is let go, and the next task that needs a chunk of that size on
+  that scheduler takes one from there before it asks libgc, so a task that
+  allocates in a loop gets its own chunk back and libgc sees only what survives.
+  A chunk with pointers is cleared when it goes in, so it holds on to nothing
+  and reads as zero when it comes out. A pool that is full gives the chunk back
+  to libgc, and a scheduler empties its pool before it waits for work, so idle
+  schedulers hold no chunk. A collection frees no chunk of a pool, so under
+  `--max-heap` a scheduler that lets a chunk go while three quarters of the
+  limit are in use (`agc_heap_tight`) empties its pool and keeps none: each
+  thread drops its own, so no thread reaches another's pool. The pointer-free
+  chunk that a task keeps across an evacuation goes to the pool when the task
+  lets its rest go. A part that is no chunk (a big struct) always goes back to
+  libgc. So with `all` a pointer that an evacuation or an escape missed reads
+  another task's values, or zero: the check mode, where no chunk is used again,
+  is what shows that there is none, and the GC stress build fills every part
+  that is let go with the byte `0xEE`, which is no value.
 - At the start of a turn, once the task has bumped 1 MiB since the last time,
   `evacuate` (`vm/task.c`) copies the young values that the task's frames
   reach into libgc, with a table that keeps their sharing, and points the

@@ -129,6 +129,13 @@ def without_collector():
     return b"__asan_init" in binary or b"__tsan_init" in binary
 
 
+@functools.lru_cache(maxsize=None)
+def stress_build():
+    """The GC stress build (make vm-gc-stress), which keeps its symbols: a collection every 64 allocations, an
+    evacuation at every turn, and every young chunk let go filled with a byte that is no value."""
+    return b"agc_gc_stress_step" in vm_binary().read_bytes()
+
+
 def young_modes():
     """The values of AGENTICA_GC_YOUNG that this binary takes and that differ: an ASan build has no chunks, so `all`
     would run `off` again; Windows has no check mode (chunks that fault once their task let them go)."""
@@ -528,18 +535,21 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
         pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, name, GROWING_LOOPS[name])
     path = tmp_path / (name + ".trace")
-    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
-                               "AGENTICA_VM_TRACE_FILE": path})
+    # The limit bounds the heap to the end of the run, however often the collector runs: a loop that gets its own
+    # chunks back asks it for little, so the collections are few (4 for `state` on Linux, 3 for `kept` on macOS,
+    # hundreds without young chunks), and the first may come before the heap has anything in use (a sample of 0).
+    result = vm(bytecode, "--max-heap", "96m", env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0",
+                                                    "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, output), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
+    used = [n for n in used if n]
     half = len(used) // 2
     # One collection may find chunks of up to 1 MiB each that a stale word still points into, so a single peak is some
     # MB over the rest: `sent` with AGENTICA_JIT=always peaks between 3 and 9 MB over 30 runs on x86-64 and reached
     # 14 MB once on arm64, with no growth over 5 times the rounds. A loop that keeps its chunks passes 100 MB.
-    # A loop that gets its own chunks back asks the collector for little, so the collections are few.
-    assert len(used) >= 4 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
+    assert len(used) >= 2 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
 
 
 # A task that an evacuation at the start of a turn left with the rest of a pointer-free chunk of 1 MiB, of which it
@@ -604,26 +614,29 @@ end
 
 
 def collections(tmp_path, bytecode, mode):
-    """The output of a run and the lines of its gc trace: how many collections, how many evacuations."""
+    """The output of a run and the lines of its gc trace: how many collections, how many evacuations; None for both
+    in a build without the trace (TRACE=0), which writes no line."""
     path = tmp_path / ("%s.trace" % mode)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
-    trace = path.read_text(encoding="utf-8")
+    trace = path.read_text(encoding="utf-8") if path.exists() else ""
+    if " gc alloc sched=" not in trace:
+        return result, None, None
     return result, len(re.findall(r" gc collect ", trace)), len(re.findall(r" gc evacuate ", trace))
 
 
 def test_a_task_takes_again_the_chunks_it_let_go(tmp_path):
     """The chunks of a window go to the scheduler's pool and are the next ones taken, so the collector is asked for a
     few chunks, not for one per window: it collects far less often than without young chunks."""
-    if "all" not in young_modes() or without_collector():
-        pytest.skip("needs young chunks and the collector")
+    if "all" not in young_modes() or without_collector() or stress_build():
+        pytest.skip("needs young chunks and a collector that collects when the heap asks")
     bytecode = program(tmp_path, "churns", CHURNS_YOUNG)
     counts = {}
     for mode in ("off", "all"):
         result, counts[mode], _ = collections(tmp_path, bytecode, mode)
         assert (result.code, result.stdout, result.stderr) == (0, "73888890\n", "")
-    if not counts["off"]:
+    if counts["off"] is None:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    assert counts["all"] * 3 <= counts["off"], counts
+    assert counts["off"] and counts["all"] * 3 <= counts["off"], counts
 
 
 # A program with module constants: its entry sets them and hands over to main.
@@ -647,9 +660,109 @@ def test_main_takes_chunks_in_a_program_with_module_constants(tmp_path):
     bytecode = program(tmp_path, "constants", CONSTANTS_YOUNG)
     result, collected, evacuated = collections(tmp_path, bytecode, "all")
     assert (result.code, result.stdout, result.stderr) == (0, "2488890\n", "")
-    if not collected and not evacuated:
+    if evacuated is None:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    assert evacuated >= 5, evacuated
+    assert evacuated >= 5, (collected, evacuated)
+
+
+# Eight tasks that churn while main keeps 300,000 strings, about 30 MB: every scheduler has chunks in its pool, which
+# no collection frees. With pools that kept theirs the run needed 80 MB; it passes with 56 MB, and fails with 48.
+POOLS_UNDER_A_LIMIT = """\
+struct Pair
+  a: String
+  b: Int
+end
+
+def churn(k: Int, rounds: Int) -> Int
+  t = 0
+  for i in 0...rounds
+    p = Pair(a: "junk-#{i}-#{k}-padpadpad", b: i)
+    t += p.a.size + p.b % 3
+  end
+  t
+end
+
+def main() -> Void
+  ws = (0...8).to_a.map { |k| Task.spawn { churn(k, 400000) } }
+  kept: List[String] = []
+  for i in 0...300000
+    kept = kept.push("kept-#{i}-" + ("p" * 40))
+    if i % 1000 == 0
+      Task.sleep(0)
+    end
+  end
+  total = 0
+  for t in ws
+    total += Task.await(t)
+  end
+  puts("#{kept.size} #{total}")
+end
+"""
+
+
+def test_the_pools_of_young_chunks_go_when_the_heap_is_near_its_limit(tmp_path):
+    if "all" not in young_modes() or without_collector():
+        pytest.skip("needs young chunks and the collector")
+    if SCHEDULERS != "4" or stress_build():
+        pytest.skip("the limit is measured at four schedulers on a build that is not the GC stress one")
+    bytecode = program(tmp_path, "pools", POOLS_UNDER_A_LIMIT)
+    result = vm(bytecode, "--max-heap", "64m", env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))
+    assert (result.code, result.stdout) == (0, "300000 75911112\n"), result.stderr
+
+
+# Eight tasks each send 3000 young lines to a process that reads nothing for 200 ms, so a send waits on a full pipe,
+# then wait for the line it answers, while eight more churn on the same schedulers and take the chunks that are let
+# go. In the GC stress build every turn that bumped evacuates and every chunk let go is filled, so a line or a note
+# that went to a pool while something still read it gives another checksum, another sum or a fault. These builtins
+# give their jobs copies (start_job escapes the context), so this is the shape under the pool, not a proof of
+# agc_young_hold: nursery_test.c has that one.
+HELD_BY_A_JOB = """\
+struct Note
+  name: String
+  n: Int
+end
+
+def holder(k: Int) -> Int
+  child = Process.spawn("sh", ["-c", "sleep 0.2; cksum"]).unwrap!
+  sum = 0
+  for i in 0...3000
+    note = Note(name: "note-#{k}-#{i}-padding-padding-padding\\n", n: i)
+    Process.send(child, note.name, 60000).unwrap!
+    sum += note.name.size + note.n
+  end
+  Process.close_stdin(child, 60000).unwrap!
+  line = Process.read_line(child, 60000).unwrap!
+  sum + line.split(" ")[0].to_i! % 1000
+end
+
+def churn(k: Int) -> Int
+  t = 0
+  for _ in 0...20
+    for i in 0...300
+      t += Note(name: "junk-#{k}-#{i}", n: i).name.size
+    end
+    Task.sleep(0)
+  end
+  t
+end
+
+def main() -> Void
+  held = (0...8).to_a.map { |k| Task.spawn { holder(k) } }
+  busy = (0...8).to_a.map { |k| Task.spawn { churn(k) } }
+  a = held.map { |t| Task.await(t) }.sum
+  b = busy.map { |t| Task.await(t) }.sum
+  puts("#{a} #{b}")
+end
+"""
+
+
+@host_only(WINDOWS, "the job is the read of a `sh` process, a POSIX program")
+def test_tasks_that_wait_on_a_job_keep_their_values_while_others_take_chunks_in_the_stress_build(tmp_path):
+    if not stress_build():
+        pytest.skip("for the GC stress build, which fills every chunk let go")
+    bytecode = program(tmp_path, "held", HELD_BY_A_JOB)
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))
+    assert (result.code, result.stdout, result.stderr) == (0, "36847644 462400\n", "")
 
 
 # 2000 tasks that each hold two chunks while they wait: 1000 strings so the task takes chunks from its next turn (32 KB
