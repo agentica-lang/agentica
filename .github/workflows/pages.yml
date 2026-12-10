@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The pins of Hugo and Dart Sass. The theme's tools/site_versions.py builds dev and every tag that uses the docs
     # theme with these, and a tag from before the theme with the pins of its own tree; keep the four names and the
@@ -90,7 +90,7 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       pages: write

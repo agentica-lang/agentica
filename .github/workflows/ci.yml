@@ -55,7 +55,7 @@ env:
 jobs:
   warm-third-party:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_GC: vendored
@@ -79,7 +79,7 @@ jobs:
 
   dup-check:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -95,7 +95,7 @@ jobs:
   # report.
   coverage:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -122,7 +122,7 @@ jobs:
   # skips the other test jobs and `checks`.
   changes:
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       c: ${{ steps.changes.outputs.c }}
@@ -151,7 +151,7 @@ jobs:
   # the C test programs, with the stage files and objects that make needs to see them as up to date.
   build:
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -180,7 +180,7 @@ jobs:
   tests-fast:
     name: fast tests (${{ matrix.shard }}/2)
     needs: [changes, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -237,7 +237,7 @@ jobs:
     name: slow tests (${{ matrix.shard }}/2)
     needs: [changes, build]
     if: needs.changes.outputs.std_only != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -270,7 +270,7 @@ jobs:
     name: shared-state locks
     needs: [changes, build]
     if: needs.changes.outputs.std_only != 'true' && needs.changes.outputs.shared != 'false'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -293,7 +293,7 @@ jobs:
     name: C tests, layout, fixed point, JIT goldens, stage0, vendored libraries, copy-paste
     needs: [changes, build]
     if: needs.changes.outputs.std_only != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -391,7 +391,7 @@ jobs:
   cchecker:
     needs: [changes, build]
     if: ${{ needs.changes.outputs.cchecker != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -457,7 +457,7 @@ jobs:
   test:
     needs: [changes, build, tests-fast, tests-slow, tests-shared, checks, cchecker]
     if: ${{ always() && github.event_name != 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every job of the tests succeeded, cchecker unless it was skipped, the skipped jobs of the light path
@@ -495,7 +495,7 @@ jobs:
   sanitizer-build:
     needs: [changes, build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -525,7 +525,7 @@ jobs:
     name: ThreadSanitizer and GC stress builds
     needs: [changes, build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -560,7 +560,7 @@ jobs:
     name: vm-lint, vm-trace-off
     needs: [changes, build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -586,7 +586,7 @@ jobs:
     name: vm-sanitize-test (${{ matrix.shard }}/2)
     needs: [changes, build, sanitizer-build, tsan-build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -633,7 +633,7 @@ jobs:
     name: vm-tsan-run (${{ matrix.shard }}/2)
     needs: [changes, sanitizer-build, tsan-build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -665,7 +665,7 @@ jobs:
     name: vm-tsan-native (4 schedulers)
     needs: [changes, sanitizer-build, tsan-build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -689,7 +689,7 @@ jobs:
   vm-layers:
     needs: [changes, sanitizer-build]
     if: ${{ needs.changes.outputs.c != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
@@ -737,7 +737,7 @@ jobs:
   vm-sanitizers:
     needs: [changes, build, sanitizer-build, tsan-build, lint, sanitizer-tests, tsan-run, tsan-native, vm-layers, jit-arm64]
     if: ${{ always() && github.event_name != 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: The build (the compile gate) succeeded, and every job of the sanitizer half did, or C did not change
