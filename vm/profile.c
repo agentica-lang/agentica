@@ -161,8 +161,8 @@ static uint32_t overflow_section(struct agc_profile_sections *s) {
   if (s->overflow == NO_SECTION) {
     s->items = room_for_one(s->items, s->count, &s->cap, sizeof *s->items, false);
     s->overflow = s->count++;
-    s->items[s->overflow] = (section){.label = agc_make_string(OVERFLOW_LABEL, strlen(OVERFLOW_LABEL),
-                                                               strlen(OVERFLOW_LABEL))};
+    agc_string *label = agc_make_string(OVERFLOW_LABEL, strlen(OVERFLOW_LABEL), strlen(OVERFLOW_LABEL));
+    s->items[s->overflow] = (section){.label = agc_escape(agc_string_value(label)).as.p};
   }
   return s->overflow;
 }

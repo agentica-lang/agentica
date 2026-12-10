@@ -644,6 +644,95 @@ def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_pat
         assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
 
 
+# A task that measures more labels than the profile has sections (4096): the rest share one section, whose label the
+# task makes and the report of the run reads after the task's chunks are gone.
+MANY_SECTIONS = """\
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def work() -> Int
+  t = churn(5000)
+  Task.sleep(1)
+  for k in 0...4200
+    t += System.Profile.measure("label-#{k}") do k end
+  end
+  for k in 0...3000
+    t += System.Profile.measure("label-x#{k}") do churn(20) end
+  end
+  t + churn(200000)
+end
+
+def main() -> Void
+  w = Task.spawn { work() }
+  puts(Task.await(w))
+  _ = churn(200000)
+end
+"""
+
+
+def test_the_label_of_the_shared_profile_section_outlives_its_task(tmp_path):
+    bytecode = program(tmp_path, "sections", MANY_SECTIONS)
+    for mode in young_modes():
+        path = tmp_path / ("sections-%s.trace" % mode)
+        env = vm_environment({"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "profile", "AGENTICA_VM_TRACE_FILE": path})
+        result = run([*vm_command(), "--schedulers", "1", "--", bytecode], env=env)
+        assert (result.code, result.stdout) == (0, "12400680\n"), (mode, result.stderr)
+        # A build without the trace (TRACE=0) writes no file.
+        assert not path.exists() or "name=[overflow]" in path.read_text(encoding="utf-8"), mode
+
+
+# A call 9000 frames deep leaves a register file of some 300,000 registers. An evacuation makes it small again
+# (evacuate in vm/task.c), and a second deep call, after 1.5 million strings, grows it again and returns the same sum.
+DEEP_THEN_FLAT = """\
+def deep(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int
+  return a + b + c + d + e + f + g + h if n == 0
+  x1 = (a + 1) % 1000
+  x2 = (b + x1) % 1000
+  x3 = (c + x2) % 1000
+  x4 = (d + x3) % 1000
+  x5 = (e + x4) % 1000
+  x6 = (f + x5) % 1000
+  x7 = (g + x6) % 1000
+  x8 = (h + x7) % 1000
+  y = deep(n - 1, x1, x2, x3, x4, x5, x6, x7, x8)
+  y % 1000003 + x8 % 7 + x1 % 3 + x2 % 5 + x3 % 11 + x4 % 13 + x5 % 17 + x6 % 19 + x7 % 23
+end
+
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-padpadpad-#{i * 3}".size
+  end
+  t
+end
+
+def work() -> String
+  first = deep(9000, 1, 2, 3, 4, 5, 6, 7, 8)
+  kept = "kept-#{first}"
+  made = churn(1500000)
+  "#{kept} #{made} #{deep(9000, 1, 2, 3, 4, 5, 6, 7, 8) == first}"
+end
+
+def main() -> Void
+  t = Task.spawn { work() }
+  puts(Task.await(t))
+end
+"""
+
+
+def test_a_deep_call_before_and_after_evacuations_gives_the_same_value(tmp_path):
+    bytecode = program(tmp_path, "deep", DEEP_THEN_FLAT)
+    outputs = {mode: vm(bytecode, env={"AGENTICA_GC_YOUNG": mode}) for mode in young_modes()}
+    for mode, result in outputs.items():
+        assert (result.code, result.stdout, result.stderr) == (0, outputs["off"].stdout, ""), mode
+    assert re.fullmatch(r"kept-\d+ \d+ true\n", outputs["off"].stdout)
+
+
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
 # them out of their chunks: long lists (trie branches and leaves of values, Floats and Float32s), struct, enum, map
 # with a deleted key, set, closure, Result, range, bytes, and JSON objects with and without a sorted copy of their

@@ -1177,6 +1177,8 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
   return top < t->reg_capacity ? top : t->reg_capacity;
 }
 
+#define REGISTERS_SPARE ((size_t)256)
+
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start of a turn: the task
    runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the turn reads).
    What else holds a value got it through agc_escape, but for two that no evacuation follows. A stepper's state: the
@@ -1196,7 +1198,16 @@ static void evacuate(agc_vm *vm, agc_task *t) {
     if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
-  /* What the registers above the frames still hold of the window that is gone. */
+  /* What the registers above the frames still hold of the window that is gone. A register file that a deep call
+     left much larger than the frames need is made again at twice their size, so this costs what the frames do, not
+     what the deepest call of the task did; the next deep call grows it as the first one did. */
+  size_t room = 2 * (live + REGISTERS_SPARE);
+  if (t->reg_capacity > 2 * room) {
+    agc_value *regs = agc_alloc(room * sizeof *regs);
+    memcpy(regs, t->regs, live * sizeof *regs);
+    t->regs = regs;
+    t->reg_capacity = room;
+  }
   for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.copied);
 }

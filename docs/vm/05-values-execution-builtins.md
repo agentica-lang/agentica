@@ -181,24 +181,23 @@ does not make obvious:
   running task's chunks copied into libgc. A store of a value where another
   task can read it, or in an object that no evacuation follows, stores the
   result, so an evacuation only has to follow the task's own frames. The
-  sites: `Channel.send`, `Address.send`, a monitor's notice and a close
-  reason (`vm/channel.c`); `ATS.put`, `put_new`, `add` and `push`; the
-  captures and arguments of a spawned task (`make_child`); a task's result
-  (`run_task`); a monitor's and a trap's wrap; the logger registry; a `Lazy`
-  node; a test case and a test note; the keys of a compacted map key list;
-  the context of a job (`start_job`); the text of a print that parks for
-  room in the output (`put` in `vm/output.c`); the function of a
-  `Native.callback`
-  that the run keeps for its signature; the label of a profile section; the
-  texts of a crash, when its task ends (`finish_task`); the error of a
-  `Test.skip`, which the test runner knows by its address; the step of a
-  `Lazy` zlib node. The FFI's memo of signatures, keyed by the address of
+  sites: `Channel.send`, `Address.send`, a monitor's notice and a close reason
+  (`vm/channel.c`); `ATS.put`, `put_new`, `add` and `push`; the captures and
+  arguments of a spawned task (`make_child`); a task's result (`run_task`); a
+  monitor's and a trap's wrap; the logger registry; a `Lazy` node; a test case
+  and a test note; the keys of a compacted map key list; the context of a job
+  (`start_job`); the text of a print that parks for room in the output (`put`
+  in `vm/output.c`); the function of a `Native.callback` that the run keeps
+  for its signature; the label of a profile section (the shared `[overflow]`
+  one too); the texts of a crash, when its task ends (`finish_task`); the
+  error of a `Test.skip`, which the test runner knows by its address; the step
+  of a `Lazy` zlib node. The FFI's memo of signatures, keyed by the address of
   the String, does not keep a signature that is in a chunk. A list that a
-  builder made outside the window (before the task took chunks, or built
-  again by an evacuation) gets its young items copied when the builder
-  finishes (`agc_list_evac_inside`).
-  The Globals table needs no barrier: a task whose bottom frame is the
-  entry function, the only one that writes it, makes its values in libgc.
+  builder made outside the window (before the task took chunks, or built again
+  by an evacuation) gets its young items copied when the builder finishes
+  (`agc_list_evac_inside`). The Globals table needs no barrier: a task whose
+  bottom frame is the entry function, the only one that writes it, makes its
+  values in libgc.
 - Two holders are not followed by an evacuation, and no window is kept for
   good. The data of the job that woke the task holds what the job's start
   gave it until the turn takes the result: when the task is parked on a job
@@ -229,13 +228,14 @@ does not make obvious:
   crashes is checked like any other. `make vm-gc-stress` runs the goldens
   in this mode.
 - Known limits. A task that parks keeps its window until its next turn, so
-  many idle tasks hold about 1 MiB each; F3 evacuates at a park. The
-  mappings of the check mode are outside libgc, so `--max-heap` does not
-  count them. An evacuation clears the registers above the task's frames,
-  which held stale pointers into the window; a register of a live frame
-  that the frame has not written yet may still hold one: nothing reads it
-  today, and chunk reuse must clear or skip such registers first. ASan builds
-  never use chunks.
+  many idle tasks hold about 1 MiB each; F3 evacuates at a park. The mappings
+  of the check mode are outside libgc, so `--max-heap` does not count them. An
+  evacuation clears the registers above the task's frames, which held stale
+  pointers into the window, and first makes the register file again at twice
+  what the frames need when a deep call left it more than twice that, so the
+  clearing costs what the frames do; a register of a live frame that the frame
+  has not written yet may still hold one: nothing reads it today, and chunk
+  reuse must clear or skip such registers first. ASan builds never use chunks.
 
 ### 5.4 Shared small values
 
