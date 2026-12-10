@@ -536,21 +536,24 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
         pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, name, GROWING_LOOPS[name])
     path = tmp_path / (name + ".trace")
-    # The limit bounds the heap to the end of the run, however often the collector runs: a loop that gets its own
-    # chunks back asks it for little, so the collections are few (4 for `state` on Linux, 3 for `kept` on macOS,
-    # hundreds without young chunks), and the first may come before the heap has anything in use (a sample of 0).
+    # A loop that gets its own chunks back asks the collector for little, so the collections are few (4 for `state`
+    # on Linux, hundreds without young chunks) and may be none: `lazy` on macOS arm64 with AGENTICA_JIT=always ends
+    # before the first one, so every line of the trace has `used=0`, the heap in use after the last collection. What
+    # every traced run has is the size of the heap in its last line, which a loop that keeps its chunks takes past
+    # 100 MB (8 MB for `state` here, 25 MB for `grid`); the limit ends such a run too.
     result = vm(bytecode, "--max-heap", "96m", env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0",
                                                     "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
     assert (result.code, result.stdout) == (0, output), result.stderr
-    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
-    if not used:
+    lines = re.findall(r" gc collect at=\w+ .* heap=([0-9]+) .* used=([0-9]+)", path.read_text(encoding="utf-8"))
+    if not lines:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    used = [n for n in used if n]
+    assert int(lines[-1][0]) < 48 << 20, lines[-1]
+    used = [int(n) for _, n in lines if int(n)]
     half = len(used) // 2
     # One collection may find chunks of up to 1 MiB each that a stale word still points into, so a single peak is some
     # MB over the rest: `sent` with AGENTICA_JIT=always peaks between 3 and 9 MB over 30 runs on x86-64 and reached
-    # 14 MB once on arm64, with no growth over 5 times the rounds. A loop that keeps its chunks passes 100 MB.
-    assert len(used) >= 2 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
+    # 14 MB once on arm64, with no growth over 5 times the rounds.
+    assert not used or (max(used) < 32 << 20 and max(used[half:]) <= max(used[:half] or used) + (16 << 20)), used
 
 
 # A task that an evacuation at the start of a turn left with the rest of a pointer-free chunk of 1 MiB, of which it
