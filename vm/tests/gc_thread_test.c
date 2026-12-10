@@ -14,8 +14,7 @@
 #if !defined(_WIN32) && !defined(AGC_NO_GC)
 #include <gc.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "test_child.h"
 #endif
 #if defined(_WIN32) && !defined(AGC_NO_GC)
 #define GC_THREADS
@@ -28,6 +27,13 @@
 #define THREADS 4
 #define NODES 20000
 #define ROUNDS 5
+
+#if !defined(_WIN32) && !defined(AGC_NO_GC)
+typedef struct {
+  GC_abort_func on_abort;
+  const char *message;
+} abort_call;
+#endif
 
 typedef struct node {
   struct node *next;
@@ -46,7 +52,11 @@ static void build_and_check(uint64_t seed) {
     n->next = head;
     n->value = seed + k;
     head = n;
-    if (k % (NODES / ROUNDS) == 0) agc_gc_collect();
+    if (k % (NODES / ROUNDS) == 0) {
+      agc_gc_collect();
+      /* As a new turn does: a task takes chunks from the turn after its first young bytes. */
+      if (agc_young_current) (void)agc_young_enter(agc_young_current);
+    }
   }
   uint64_t expect = seed + NODES;
   for (const node *n = head; n; n = n->next) {
@@ -155,29 +165,17 @@ static void collect_beside_a_held_heap(void) {
 #endif
 
 #if !defined(_WIN32) && !defined(AGC_NO_GC)
+static void call_abort(void *arg) {
+  const abort_call *call = arg;
+  call->on_abort(call->message);
+}
+
 /* The abort function agc_init sets, called with MESSAGE in a child: it must exit 70 with LINE alone on stderr. The
    function is read before the fork: GC_get_abort_func takes libgc's lock, which a child must not wait on. */
 static void gc_abort_ends_with(const char *message, const char *line) {
-  GC_abort_func on_abort = GC_get_abort_func();
-  int out[2];
-  assert(pipe(out) == 0);
-  fflush(NULL);
-  pid_t pid = fork();
-  assert(pid >= 0);
-  if (pid == 0) {
-    dup2(out[1], 2);
-    on_abort(message);
-    _exit(0);
-  }
-  close(out[1]);
+  abort_call call = {GC_get_abort_func(), message};
   char text[256];
-  size_t n = 0;
-  ssize_t got;
-  while (n < sizeof text - 1 && (got = read(out[0], text + n, sizeof text - 1 - n)) > 0) n += (size_t)got;
-  text[n] = 0;
-  close(out[0]);
-  int status = 0;
-  assert(waitpid(pid, &status, 0) == pid);
+  int status = agc_test_child(call_abort, &call, text, sizeof text);
   assert(WIFEXITED(status) && WEXITSTATUS(status) == 70);
   assert(strcmp(text, line) == 0);
 }
@@ -227,6 +225,8 @@ static void young_settings(void) {
   agc_young young = {0};
   assert(agc_young_enter(&young) == NULL);
   for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);
+  /* Chunks start with a turn. */
+  assert(agc_young_enter(&young) == &young);
   char *a = agc_alloc_young(0), *b = agc_alloc_young(24), *c = agc_alloc_young(8);
   assert(((uintptr_t)a & 15) == 0 && b == a + 16 && c == b + 32);
   char *next = young.scanned.next;

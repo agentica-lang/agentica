@@ -1,10 +1,10 @@
 /*
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), off unless AGENTICA_GC_YOUNG is
- * `all`. Value constructors bump-allocate in chunks that the running task takes from the collector, so libgc's lock is
- * taken once per chunk, not once per 4 KiB block (#2175). A chunk is an ordinary collected object, kept while anything
- * points into it, and never rewound. At the start of a turn, once the task has bumped about 1 MiB, the evacuation
- * copies the young values that its frames reach into the collector and lets the chunk go, so a few live values no
- * longer keep whole chunks. Core layer.
+ * `all` or `check`. Value constructors bump-allocate in chunks that the running task takes from the collector, so
+ * libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has bumped about 1 MiB, the
+ * evacuation copies the young values that its frames reach into the collector and lets the chunk go; agc_escape
+ * copies a value before another task or an object without a tracer gets it. With `all` a chunk is a collected
+ * object, so a pointer that both missed still reads; with `check` it is a mapping that loses its pages. Core layer.
  */
 #include "core.h"
 
@@ -22,6 +22,8 @@
 #define YOUNG_FIRST ((size_t)32 * 1024)
 #define YOUNG_LAST ((size_t)1024 * 1024)
 #define CHUNK_SLACK ((size_t)16)
+/* The check mode maps whole pages; 64 KiB covers the page size of every target. */
+#define CHECK_PAGE ((size_t)65536)
 /* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation: a
    window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
 #ifdef AGC_GC_STRESS
@@ -29,7 +31,6 @@
 #else
 #define YOUNG_WINDOW ((size_t)1024 * 1024)
 #endif
-#define REGIONS 32
 /* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
 #define ALIGN ((size_t)16)
 _Static_assert(sizeof(void *) == 8, "young chunks assume 64-bit targets and 16-byte granules");
@@ -52,12 +53,12 @@ bool agc_young_on;                                         // NOLINT(cppcoreguid
 _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool agc_young_setting(const char *text, agc_young_mode *out) {
-  static const char *const names[] = {"off", "all"};
+  static const char *const names[] = {"off", "all", "check"};
   if (!text || !*text) return true;
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < 3; k++) {
     if (strcmp(text, names[k]) == 0) {
       *out = (agc_young_mode)k;
-      return true;
+      return k != AGC_YOUNG_CHECK || !YOUNG_BUILD || agc_young_check_setup();
     }
   }
   return false;
@@ -65,46 +66,100 @@ bool agc_young_setting(const char *text, agc_young_mode *out) {
 
 void agc_young_setup(const char *text) {
   agc_young_mode chosen = AGC_YOUNG_OFF;
-  (void)agc_young_setting(text, &chosen);
+  if (!agc_young_setting(text, &chosen)) chosen = AGC_YOUNG_OFF;
   mode = YOUNG_BUILD ? chosen : AGC_YOUNG_OFF;
-  agc_young_on = mode == AGC_YOUNG_ALL;
+  agc_young_on = mode != AGC_YOUNG_OFF;
 }
 
+/* A task starts to take chunks here, between two turns, and never inside one: a constructor that makes an object
+   and then its parts would else leave the object in the collector with parts in a chunk, where no evacuation
+   follows them. */
 agc_young *agc_young_enter(agc_young *young) {
   agc_young *outer = agc_young_current;
-  if (mode != AGC_YOUNG_OFF) agc_young_current = young;
+  if (mode == AGC_YOUNG_OFF) return outer;
+  if (young && young->early >= YOUNG_EARLY) young->chunks = true;
+  agc_young_current = young;
   return outer;
 }
 
 void agc_young_leave(agc_young *outer) { agc_young_current = outer; }
 
-void agc_young_drop(agc_young *young) { memset(young, 0, sizeof *young); }
+bool agc_young_strict(void) { return mode == AGC_YOUNG_CHECK; }
 
-/* A chunk taken past the last region is left out of the window: what is in it is never copied, only kept. */
+void agc_young_hold(agc_young *young) { young->hold = true; }
+
+static void let_go(const agc_young_region *region, uint32_t regions, uint64_t owner) {
+  for (uint32_t k = 0; mode == AGC_YOUNG_CHECK && k < regions; k++)
+    agc_young_let_go(region[k].start, region[k].end, owner);
+}
+
+void agc_young_release(agc_young *young) {
+  agc_young_window *w = young->window;
+  if (!w || !w->held_n) return;
+  let_go(w->held, w->held_n, young->owner);
+  w->held = NULL;
+  w->held_n = 0;
+}
+
+void agc_young_drop(agc_young *young) {
+  agc_young_release(young);
+  let_go(young->region, young->regions, young->owner);
+  memset(young, 0, sizeof *young);
+}
+
+/* The parts are sorted by address, so agc_evac_young is a binary search. */
 static void add_region(agc_young *y, char *start, char *end) {
-  if (!y->region) y->region = agc_alloc(REGIONS * sizeof *y->region);
-  if (y->regions < REGIONS) y->region[y->regions++] = (agc_young_region){start, end};
+  if (y->regions == y->region_cap) {
+    uint32_t cap = y->region_cap ? y->region_cap * 2 : 32;
+    agc_young_region *region = agc_alloc(agc_size_mul(cap, sizeof *region));
+    if (y->regions) memcpy(region, y->region, y->regions * sizeof *region);
+    y->region = region;
+    y->region_cap = cap;
+  }
+  uint32_t at = y->regions++;
+  for (; at && y->region[at - 1].start > start; at--) y->region[at] = y->region[at - 1];
+  y->region[at] = (agc_young_region){start, end};
+}
+
+/* A part of the window of SIZE bytes: a collected object, or in the check mode a mapping of whole pages. */
+static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
+  *room = size;
+  char *part;
+  if (mode == AGC_YOUNG_CHECK) {
+    *room = (size + CHECK_PAGE - 1) & ~(CHECK_PAGE - 1);
+    part = agc_young_map(*room, !atomic);
+  } else {
+    part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+  }
+  add_region(y, part, part + *room);
+  return part;
+}
+
+static agc_young_window *window_of(agc_young *y) {
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
+  return y->window;
 }
 
 static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) {
-  if (y->early < YOUNG_EARLY) {
+  if (!y->chunks) {
     y->early += size;
     return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
   s->size = s->size ? (s->size < YOUNG_LAST ? s->size * 2 : YOUNG_LAST) : YOUNG_FIRST;
-  size_t room = s->size - CHUNK_SLACK;
-  char *chunk = atomic ? agc_alloc_atomic(room) : agc_alloc(room);
+  agc_young_window *w = window_of(y);
+  char **start = atomic ? &w->atomic_start : &w->scanned_start;
+  w->full += (size_t)(s->next - *start);
+  size_t room;
+  char *chunk = take(y, s->size - CHUNK_SLACK, atomic, &room);
+  *start = chunk;
   s->next = chunk + size;
   s->end = chunk + room;
-  add_region(y, chunk, s->end);
   return chunk;
 }
 
-/* The inline callers in value.h check the mode, so only the size sends a request to the collector here. A refill
-   and the collector's own allocations count for the GC stress build there; a bump counts here, so a chunk that only
-   interior pointers keep is collected under its values as often. */
-void *agc_young_alloc(agc_young *y, size_t size, bool atomic) {
-  if (size >= AGC_YOUNG_SMALL) return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+/* A refill and the collector's own allocations count for the GC stress build there; a bump counts here, so a chunk
+   that only interior pointers keep is collected under its values as often. */
+static void *bump(agc_young *y, size_t size, bool atomic) {
   size_t n = (size + ALIGN - 1 + !size) & ~(ALIGN - 1);
   agc_young_space *s = atomic ? &y->atomic : &y->scanned;
   if (!s->next || n > (size_t)(s->end - s->next)) return refill(y, s, n, atomic);
@@ -116,64 +171,83 @@ void *agc_young_alloc(agc_young *y, size_t size, bool atomic) {
   return p;
 }
 
-/* The bytes bumped in the window: a region up to the bump pointer of the chunk it is in, else whole. */
-static size_t window_bytes(const agc_young *y) {
-  size_t n = 0;
-  for (uint32_t k = 0; k < y->regions; k++) {
-    const agc_young_region *r = &y->region[k];
-    const char *top = r->end;
-    if (y->scanned.next >= r->start && y->scanned.next <= r->end) top = y->scanned.next;
-    if (y->atomic.next >= r->start && y->atomic.next <= r->end) top = y->atomic.next;
-    n += (size_t)(top - r->start);
-  }
-  return n;
+/* The inline callers in value.h check the mode, so only the size sends a request to the collector here. */
+void *agc_young_alloc(agc_young *y, size_t size, bool atomic) {
+  if (size >= AGC_YOUNG_SMALL) return atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+  return bump(y, size, atomic);
 }
 
-bool agc_young_due(const agc_young *young) { return young->regions && window_bytes(young) >= YOUNG_WINDOW; }
+/* A struct, an enum or a closure of any size is filled with values the task has, so one too big for a chunk is a
+   part of the window by itself while the window has young values: in the collector, nothing would follow it. */
+void *agc_young_alloc_values(agc_young *y, size_t size) {
+  size_t room;
+  if (size < AGC_YOUNG_SMALL) return bump(y, size, false);
+  if (!y->chunks) return agc_alloc(size);
+  window_of(y)->full += size;
+  return take(y, size, false, &room);
+}
+
+/* The bytes bumped in the window: its full parts, and the two chunks up to their bump pointers. */
+bool agc_young_due(const agc_young *y) {
+  const agc_young_window *w = y->window;
+  if (!y->regions) return false;
+  size_t open = (size_t)(y->scanned.next - w->scanned_start) + (size_t)(y->atomic.next - w->atomic_start);
+  return w->full + open >= YOUNG_WINDOW;
+}
 
 bool agc_evac_young(const agc_evac *e, const void *p) {
+  const agc_young_region *r = e->young->region;
   const char *c = p;
-  for (uint32_t k = 0; k < e->young->regions; k++)
-    if (c >= e->young->region[k].start && c < e->young->region[k].end) return true;
+  for (uint32_t lo = 0, hi = e->young->regions; lo < hi;) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (c < r[mid].start)
+      hi = mid;
+    else if (c >= r[mid].end)
+      lo = mid + 1;
+    else
+      return true;
+  }
   return false;
 }
 
-/* The table and the queue are arrays of the collector that only E (on the C stack) reaches, so a collection during
-   the evacuation keeps both the young objects and their copies. */
+/* The table of the window's copies is the task's: an escape and the evacuation that follows share it, so a value is
+   copied once however often it leaves (a spawn for each of N tasks, a send for each). It starts small: most escapes
+   copy a few objects, and one that finds nothing young allocates nothing. The queue is an array of the collector that
+   only E (on the C stack) reaches. */
 void agc_evac_begin(agc_evac *e, agc_young *young) {
-  *e = (agc_evac){.young = young, .cap = 1024, .todo_cap = 256};
-  e->table = agc_alloc(e->cap * sizeof *e->table);
-  e->todo = agc_alloc(e->todo_cap * sizeof *e->todo);
+  *e = (agc_evac){.young = young, .copied = young->window ? young->window->used : 0};
 }
 
-static size_t slot_of(const agc_evac *e, const void *p) {
-  size_t k = (size_t)(((uintptr_t)p >> 4) * UINT64_C(0x9e3779b97f4a7c15)) & (e->cap - 1);
-  while (e->table[k].from && e->table[k].from != p) k = (k + 1) & (e->cap - 1);
+static size_t slot_of(const agc_young_window *w, const void *p) {
+  size_t k = (size_t)(((uintptr_t)p >> 4) * UINT64_C(0x9e3779b97f4a7c15)) & (w->cap - 1);
+  while (w->table[k].from && w->table[k].from != p) k = (k + 1) & (w->cap - 1);
   return k;
 }
 
-static void grow_table(agc_evac *e) {
-  agc_evac_pair *old = e->table;
-  size_t cap = e->cap;
-  e->cap = agc_size_mul(cap, 2);
-  e->table = agc_alloc(agc_size_mul(e->cap, sizeof *e->table));
+static void grow_table(agc_young_window *w) {
+  const agc_evac_pair *old = w->table;
+  size_t cap = w->cap;
+  w->cap = cap ? agc_size_mul(cap, 2) : 16;
+  w->table = agc_alloc(agc_size_mul(w->cap, sizeof *w->table));
   for (size_t k = 0; k < cap; k++)
-    if (old[k].from) e->table[slot_of(e, old[k].from)] = old[k];
+    if (old[k].from) w->table[slot_of(w, old[k].from)] = old[k];
 }
 
 void *agc_evac_copy(agc_evac *e, const void *p, size_t size, bool atomic, agc_evac_kind kind, uint32_t aux) {
-  size_t k = slot_of(e, p);
-  if (e->table[k].from) return e->table[k].to;
+  agc_young_window *w = e->young->window;
+  if (w->used * 2 >= w->cap) grow_table(w);
+  size_t k = slot_of(w, p);
+  if (w->table[k].from) return w->table[k].to;
   void *to = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   memcpy(to, p, size);
-  e->table[k] = (agc_evac_pair){p, to};
-  if (++e->used * 2 > e->cap) grow_table(e);
+  w->table[k] = (agc_evac_pair){p, to};
+  w->used++;
   if (atomic) return to;
   if (e->todo_n == e->todo_cap) {
-    agc_evac_item *todo = agc_alloc(agc_size_mul(e->todo_cap * 2, sizeof *todo));
-    memcpy(todo, e->todo, e->todo_n * sizeof *todo);
+    agc_evac_item *todo = agc_alloc(agc_size_mul(e->todo_cap ? e->todo_cap * 2 : 16, sizeof *todo));
+    if (e->todo_n) memcpy(todo, e->todo, e->todo_n * sizeof *todo);
     e->todo = todo;
-    e->todo_cap *= 2;
+    e->todo_cap = e->todo_cap ? e->todo_cap * 2 : 16;
   }
   e->todo[e->todo_n++] = (agc_evac_item){to, kind, aux};
   return to;
@@ -216,9 +290,7 @@ void agc_evac_value(agc_evac *e, agc_value *v) {
   }
 }
 
-/* The chunk with pointers is let go: kept on, its old part would keep the chunks before it, whose values that part
-   points to, and so on back. An atomic chunk points nowhere, so what is left of it is the next window. */
-void agc_evac_end(agc_evac *e) {
+static void copy_children(agc_evac *e) {
   while (e->todo_n) {
     agc_evac_item it = e->todo[--e->todo_n];
     if (it.kind == AGC_EVAC_VALUES) {
@@ -232,9 +304,63 @@ void agc_evac_end(agc_evac *e) {
       agc_json_evac_scan(e, it.kind, it.object, it.aux);
     }
   }
+}
+
+/* The chunk with pointers is let go: kept on, its old part would keep the chunks before it, whose values that part
+   points to, and so on back. An atomic chunk points nowhere, so what is left of it is the next window, except in the
+   check mode, where a stale pointer to a string must fault too. With agc_young_hold the parts stay, as they are,
+   until agc_young_release. */
+void agc_evac_end(agc_evac *e) {
+  copy_children(e);
   agc_young *y = e->young;
-  memset(y->region, 0, y->regions * sizeof *y->region);
+  agc_young_window *w = y->window;
+  e->copied = w->used - e->copied;
+  agc_young_release(y);
+  if (y->hold) {
+    w->held = y->region;
+    w->held_n = y->regions;
+    y->region = NULL;
+    y->region_cap = 0;
+  } else {
+    let_go(y->region, y->regions, y->owner);
+    memset(y->region, 0, y->regions * sizeof *y->region);
+  }
+  if (mode == AGC_YOUNG_CHECK) y->atomic.next = y->atomic.end = NULL;
   y->regions = 0;
-  y->scanned.next = y->scanned.end = NULL;
+  y->hold = false;
+  w->full = 0;
+  w->table = NULL;
+  w->cap = w->used = 0;
+  y->scanned.next = y->scanned.end = w->scanned_start = NULL;
+  w->atomic_start = y->atomic.next;
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
+
+bool agc_young_inside(const void *p) {
+  const agc_young *y = agc_young_current;
+  agc_evac e = {.young = (agc_young *)y};
+  return y && agc_evac_young(&e, p);
+}
+
+bool agc_young_outside(const void *p) {
+  const agc_young *y = agc_young_current;
+  if (!y || !y->regions) return false;
+  agc_evac e = {.young = (agc_young *)y};
+  return !agc_evac_young(&e, p);
+}
+
+void agc_young_escape_list(agc_list *l) {
+  agc_evac e = {.young = agc_young_current};
+  agc_list_evac_inside(&e, l);
+  copy_children(&e);
+}
+
+agc_value agc_young_escape_from(agc_young *y, agc_value v) {
+  if (!y || !y->regions) return v;
+  agc_evac e = {.young = y};
+  agc_evac_value(&e, &v);
+  copy_children(&e);
+  return v;
+}
+
+agc_value agc_young_escape(agc_value v) { return agc_young_escape_from(agc_young_current, v); }

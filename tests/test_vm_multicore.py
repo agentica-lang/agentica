@@ -10,6 +10,7 @@ that fire, the end of the run from any scheduler, standard input and FIFOs, sock
 several schedulers, and what still needs one scheduler.
 `make test-multicore` runs this module; `make vm-tsan-run` runs it on a ThreadSanitizer build.
 """
+import contextlib
 import functools
 import hashlib
 import json
@@ -128,6 +129,17 @@ def without_collector():
     return b"__asan_init" in binary or b"__tsan_init" in binary
 
 
+def young_modes():
+    """The values of AGENTICA_GC_YOUNG that this binary takes and that differ: an ASan build has no chunks, so `all`
+    would run `off` again; Windows has no check mode (chunks that fault once their task let them go)."""
+    if asan_build():
+        return ("off",)
+    return ("off", "all") if WINDOWS else ("off", "all", "check")
+
+
+NO_CHECK_MODE = "host-only: Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
+
+
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
 # make vm-tsan-run runs it under ThreadSanitizer. make vm-sanitize-replay (weekly, sweep.yml) runs it on the ASan
 # binary with AGENTICA_ASAN_REPLAY=1, which is what finds heap errors in task migration, wake-ups and worker jobs.
@@ -200,8 +212,10 @@ def expected_young():
     return "%d %d\n" % (len(names), sum(len(name) + 3 for name in names))
 
 
-@pytest.mark.parametrize("mode", ["off", "all"])
+@pytest.mark.parametrize("mode", ["off", "all", "check"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
+    if mode not in young_modes():
+        pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
@@ -260,8 +274,95 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
 # Long loops with a small live set (the reviews of #2204 and #2213): a State with a 64-key map carried by a loop, by a
 # loop that parks on a channel every round and by List.map over a grid of 300 (a list whose leaves are in a collector
 # slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
-# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB.
+# evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB. The last two pass values
+# between tasks every round, a kept string and the State itself: without the escape barrier (agc_escape) the receiver
+# keeps the sender's chunks, and they grow the same way. `fanned` gives one list of 6000 strings to 300 tasks that
+# hold it while main makes garbage: the list leaves its chunk once, not once for each spawn.
 GROWING_LOOPS = {
+    "fanned": """\
+def hold(kept: List[String], gate: Channel[Int], out: Channel[Int]) -> Void
+  gate.recv(60000).unwrap!
+  out.send(kept.size, 60000).unwrap!
+end
+
+def main() -> Void
+  gate: Channel[Int] = Channel.new(300)
+  out: Channel[Int] = Channel.new(300)
+  warm = 0
+  for j in 0...5000
+    warm += "warm-#{j}".size
+  end
+  Task.sleep(1)
+  kept = (0...6000).to_a.map { |i| "item-#{i}" }
+  tasks = (0...300).to_a.map { |_| Task.spawn { hold(kept, gate, out) } }
+  for _ in 0...100
+    for j in 0...20000
+      warm += "x#{j}".size
+    end
+  end
+  for _ in tasks
+    gate.send(1, 60000).unwrap!
+  end
+  total = 0
+  for t in tasks
+    Task.await(t)
+    total += out.recv(60000).unwrap!
+  end
+  puts("#{total} #{warm > 0}")
+end
+""",
+    "sent": """\
+def produce(ch: Channel[String]) -> Void
+  for i in 0...200
+    junk = 0
+    for j in 0...20000
+      junk += "x#{j}".size
+    end
+    ch.send("keep-#{i}-#{junk}", 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  ch: Channel[String] = Channel.new(1)
+  t = Task.spawn { produce(ch) }
+  kept: List[String] = []
+  for _ in 0...200
+    kept = kept.append(ch.recv(60000).unwrap!)
+  end
+  Task.await(t)
+  puts("#{kept.size} #{kept[137]}")
+end
+""",
+    "bounced": """\
+struct State
+  n: Int
+  m: Map[String, Int]
+end
+
+def bounce(inbox: Channel[State], out: Channel[State], rounds: Int) -> Void
+  for i in 0...rounds
+    s = inbox.recv(60000).unwrap!
+    out.send(State(n: s.n + 1, m: s.m.put("k#{i % 64}", i)), 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  a: Channel[State] = Channel.new(1)
+  b: Channel[State] = Channel.new(1)
+  t = Task.spawn { bounce(a, b, 150000) }
+  a.send(State(n: 0, m: {}), 60000).unwrap!
+  last = State(n: 0, m: {})
+  for i in 0...150000
+    s = b.recv(60000).unwrap!
+    last = State(n: s.n + 1, m: s.m.put("j#{i % 64}", i))
+    if i < 149999
+      a.send(last, 60000).unwrap!
+    end
+  end
+  Task.await(t)
+  puts("#{last.n} #{last.m.size}")
+end
+""",
     "state": """\
 struct State
   n: Int
@@ -347,7 +448,9 @@ end
 
 @pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
                                           ("grid", "1000 64\n"),
-                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n")])
+                                          ("mapped", "200 923446 keep-137-108890 keep-199-108890\n"),
+                                          ("sent", "200 keep-137-108890\n"), ("bounced", "300000 128\n"),
+                                          ("fanned", "1800000 true\n")])
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
     if without_collector():
@@ -361,7 +464,184 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
     half = len(used) // 2
-    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (8 << 20), used
+    # One collection may find chunks of up to 1 MiB each that a stale word still points into, so a single peak is some
+    # MB over the rest: `sent` with AGENTICA_JIT=always peaks between 3 and 9 MB over 30 runs on x86-64 and reached
+    # 14 MB once on arm64, with no growth over 5 times the rounds. A loop that keeps its chunks passes 100 MB.
+    assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
+
+
+# Loops that print, crash a task or map a list every round. In the check mode a window that anything outside the
+# frames might read was once kept for good, 1 to 2 GB here; now only a job's and a stepper's hold one, for a while.
+CHECKED_LOOPS = {
+    "printed": """\
+def main() -> Void
+  total = 0
+  for i in 0...8000
+    junk = 0
+    for j in 0...2000
+      junk += "x#{j}".size
+    end
+    puts("line #{i} #{junk}")
+    total += junk
+  end
+  puts(total)
+end
+""",
+    "crashed": """\
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def worker(k: Int) -> Result[Int]
+  _ = churn(3000)
+  Task.sleep(0)
+  _ = churn(3000)
+  if k >= 0
+    puts(10 / (k - k))
+  end
+  ok(k)
+end
+
+def main() -> Void
+  n = 0
+  for k in 0...2000
+    t = Task.spawn { worker(k) }
+    case Task.await(t)
+      ok(_) -> n += 1
+      error(_) -> n += 2
+    end
+  end
+  puts(n)
+end
+""",
+}
+
+
+# A print of 3 KB every round into a pipe that is read slowly, so the task parks in the middle of a print with the
+# text it was given, and evacuations run before the rest goes out.
+SLOW_READER = """\
+def main() -> Void
+  pad = "p" * 3000
+  t = 0
+  for i in 0...300
+    for j in 0...400
+      t += "#{pad}#{j}".size
+    end
+    puts("line #{i} #{pad}")
+  end
+  puts(t)
+end
+"""
+
+
+@contextlib.contextmanager
+def started(bytecode, mode, **streams):
+    """A run of BYTECODE whose output the test reads itself: killed after 2 minutes (scaled), which ends the read, and
+    at the end of the block if it still runs."""
+    child = subprocess.Popen([str(part) for part in (*vm_command(), *FLAGS, "--", bytecode)], stdout=subprocess.PIPE,
+                             env=vm_environment({"AGENTICA_GC_YOUNG": mode}), **streams)
+    watchdog = threading.Timer(scaled(120), child.kill)
+    watchdog.start()
+    try:
+        with child.stdout:
+            yield child
+    finally:
+        watchdog.cancel()
+        if child.returncode is None:
+            child.kill()
+            child.wait()
+
+
+def test_a_print_that_waits_for_a_slow_reader_keeps_its_text(tmp_path):
+    bytecode = program(tmp_path, "slow", SLOW_READER)
+    for mode in young_modes():
+        with started(bytecode, mode) as child:
+            time.sleep(0.5)
+            lines = b"".join(iter(lambda: time.sleep(0.01) or child.stdout.read1(16384), b"")).decode().splitlines()
+            assert (child.wait(), len(lines), lines[-2:]) == (0, 301, ["line 299 " + "p" * 3000, "360327000"]), mode
+
+
+@pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64")])
+def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, last):
+    """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
+    process."""
+    if "check" not in young_modes() or without_collector():
+        pytest.skip(NO_CHECK_MODE if WINDOWS else "a sanitizer build has no collector")
+    bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
+    with started(bytecode, "check", stderr=subprocess.DEVNULL) as child:
+        lines = child.stdout.read().decode().splitlines()
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+    peak = usage.ru_maxrss / (1 << 20 if TARGET_OS == "darwin" else 1 << 10)
+    assert (child.returncode, lines[-1:]) == (0, [last]) and peak < 256, peak
+
+
+# What a task leaves in a table of the run and another task reads after the first one's chunks are gone: the function
+# of a Native.callback, which the run makes once for each signature, and the label of a profile section. Both tasks
+# print, so the check mode must see a missed escape with a job of the output going on.
+RUN_TABLES = """\
+extern "libc.so.6"
+  callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
+  def qsort(base: C.Pointer, n: C.Long, size: C.Long, cmp: Cmp) -> Void
+end
+
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def by_value(a: C.Pointer, b: C.Pointer) -> Int
+  Native.get_int32(a, 0) - Native.get_int32(b, 0)
+end
+
+def sort_some(seed: Int) -> String
+  _ = churn(5000)
+  Task.sleep(1)
+  _ = churn(5000)
+  buf = Native.memory_pointer(4 * 8)
+  for i in 0...8
+    Native.put_int32(buf, i * 4, (i * 7 + seed) % 11)
+  end
+  cmp = Native.callback(Cmp, &by_value)
+  label = "section-#{seed % 2}-#{churn(3)}"
+  System.Profile.measure(label) do qsort(buf, 8, 4, cmp) end
+  out = (0...8).to_a.map { |i| Native.get_int32(buf, i * 4).to_s }.join(",")
+  Native.close(cmp)
+  puts("sorted #{seed}")
+  _ = churn(100000)
+  out
+end
+
+def main() -> Void
+  a = Task.spawn { sort_some(1) }
+  puts(Task.await(a))
+  _ = churn(100000)
+  b = Task.spawn { sort_some(2) }
+  puts(Task.await(b))
+  puts(sort_some(3))
+end
+"""
+
+
+@host_only(not TARGET_OS.startswith("linux"), "the program names the C library by glibc's file, libc.so.6")
+def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_path):
+    bytecode = program(tmp_path, "tables", RUN_TABLES)
+    output = "sorted 1\n0,1,3,4,6,7,8,10\nsorted 2\n0,1,2,4,5,7,8,9\nsorted 3\n1,2,3,5,6,8,9,10\n"
+    for mode in young_modes():
+        result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
+        assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
+        # The profile trace, which keeps the labels, needs one scheduler.
+        env = vm_environment({"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "profile",
+                              "AGENTICA_VM_TRACE_FILE": tmp_path / ("tables-%s.trace" % mode)})
+        result = run([*vm_command(), "--schedulers", "1", "--", bytecode], env=env)
+        assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
 
 
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
@@ -430,16 +710,15 @@ end
 
 def test_values_of_every_young_layout_read_the_same_after_evacuations(tmp_path):
     bytecode = program(tmp_path, "every", EVERY_LAYOUT)
-    # An ASan build has no chunks, so `all` would run `off` again.
-    for mode in ("off",) if asan_build() else ("off", "all"):
+    for mode in young_modes():
         path = tmp_path / ("every-%s.trace" % mode)
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
         assert (result.code, result.stdout, result.stderr) == (0, EVERY_LAYOUT_OUTPUT, ""), mode
         trace = path.read_text(encoding="utf-8") if path.exists() else ""
         evacuations = len(re.findall(r" gc evacuate task=", trace))
         # A build without the trace (TRACE=0) writes no lines at all.
-        if mode == "all" and trace:
-            assert evacuations > 0
+        if mode != "off" and trace:
+            assert evacuations > 0, mode
         else:
             assert evacuations == 0, mode
 
@@ -477,7 +756,7 @@ end
 
 def test_select_sort_by_and_reduce_give_the_same_values_across_evacuations(tmp_path):
     bytecode = program(tmp_path, "natives", NATIVE_FRAMES)
-    for mode in ("off",) if asan_build() else ("off", "all"):
+    for mode in young_modes():
         result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode})
         assert (result.code, result.stdout, result.stderr) == (0, "150330 rec-0 rec-99994 569670\n", ""), mode
 

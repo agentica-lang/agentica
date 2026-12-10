@@ -243,17 +243,22 @@ static void builder_replay(agc_list_builder *wide, const agc_list *src, size_t c
 /* The items written so far are the first `done` of the half-built list: the slabs, then the tail. A numeric builder
    shares no leaves, so its slab starts at a multiple of slab_leaves(kind) leaves (511 for Float32, 255 for Int and
    Float). */
-static void builder_demote(agc_list_builder *b) {
-  const agc_list *half = b->out;
+static size_t builder_done(const agc_list_builder *b) {
   size_t slab = (b->leaf - 1) / slab_leaves(b->kind) * slab_leaves(b->kind);
   size_t stride = stride_of(b->kind);
-  size_t done = b->after ? slab * LIST_WIDTH + (size_t)(b->next - leaf_of(half, slab)) / stride
-                         : trie_items(b->n) + (size_t)(b->next - (char *)half->tail) / stride;
-  agc_list_builder wide;
-  builder_begin(&wide, b->n, 0, NULL, 0, 0);
-  builder_replay(&wide, half, done);
-  *b = wide;
+  return b->after ? slab * LIST_WIDTH + (size_t)(b->next - leaf_of(b->out, slab)) / stride
+                  : trie_items(b->n) + (size_t)(b->next - (char *)b->out->tail) / stride;
 }
+
+/* The same items in a new list of KIND. */
+static void builder_again(agc_list_builder *b, uint32_t kind) {
+  agc_list_builder again;
+  builder_begin(&again, b->n, kind, NULL, 0, 0);
+  builder_replay(&again, b->out, builder_done(b));
+  *b = again;
+}
+
+static void builder_demote(agc_list_builder *b) { builder_again(b, 0); }
 
 static agc_list *list_wide(const agc_list *l) {
   agc_list_builder b;
@@ -355,8 +360,12 @@ void agc_list_builder_more(agc_list_builder *b, agc_value v) {
   builder_push(b, v);
 }
 
+/* A builder makes its list before the items. No evacuation follows a list that is not in the task's chunks (made
+   before the task took one, or built again outside them by agc_list_builder_evac), so what it holds in the chunks
+   leaves them here (agc_list_evac_inside). */
 agc_list *agc_list_builder_finish(agc_list_builder *b) {
   if (!b->out || b->after || b->next != b->stop) abort();
+  if (__builtin_expect(agc_young_on, 0) && agc_young_outside(b->out)) agc_young_escape_list(b->out);
   return b->out;
 }
 
@@ -606,6 +615,23 @@ void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t 
   }
 }
 
+/* A branch outside the chunks is one of the list's own, made with it: its leaves may hold young items. */
+static void evac_inside(agc_evac *e, void **slot, uint32_t shift, uint32_t kind) { // NOLINT(misc-no-recursion)
+  if (!shift || agc_evac_young(e, *slot)) {
+    evac_node(e, slot, shift, kind);
+    return;
+  }
+  list_branch *b = *slot;
+  for (size_t k = 0; k < LIST_WIDTH; k++)
+    if (b->child[k]) evac_inside(e, &b->child[k], shift - LIST_BITS, kind);
+}
+
+void agc_list_evac_inside(agc_evac *e, agc_list *l) {
+  if (!l->kind)
+    for (size_t k = 0; k < tail_items(l); k++) agc_evac_value(e, &l->tail[k]);
+  if (l->root) evac_inside(e, (void **)&l->root, l->shift, l->kind);
+}
+
 void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
   if (!c->list || !agc_evac_young(e, c->list)) return;
   agc_list_evac(e, (agc_list **)&c->list);
@@ -617,14 +643,16 @@ void agc_list_cursor_evac(agc_evac *e, agc_list_cursor *c) {
    builders of native frames get here, which share no leaves (agc_list_builder_sized), so their slabs of
    slab_leaves(kind) leaves start at leaf 0 (builder_advance) and the slab of the last leaf taken holds `next`. */
 void agc_list_builder_evac(agc_evac *e, agc_list_builder *b) {
-  if (!b->out || b->kind) return;
-  size_t items = trie_items(b->n);
-  size_t done = items + (size_t)(b->next - (char *)b->out->tail) / sizeof(agc_value);
-  if (b->after) {
-    size_t per = slab_leaves(0);
-    size_t slab = (b->leaf - 1) / per * per;
-    done = slab * LIST_WIDTH + (size_t)(b->next - leaf_of(b->out, slab)) / sizeof(agc_value);
+  if (!b->out) return;
+  /* A list in the window, made whole when the builder began, is built again in the collector: no task's young space
+     is the thread's during an evacuation. */
+  if (agc_evac_young(e, b->out)) {
+    size_t evacuated = b->evacuated;
+    builder_again(b, b->kind);
+    b->evacuated = evacuated;
   }
+  if (b->kind) return;
+  size_t items = trie_items(b->n), done = builder_done(b);
   for (size_t k = b->evacuated; k < done; k++) {
     agc_value *slot = k < items ? (agc_value *)(void *)leaf_of(b->out, k >> LIST_BITS) + (k & LIST_MASK)
                                 : &b->out->tail[k - items];

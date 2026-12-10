@@ -142,44 +142,100 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval.
-- Young chunks (`vm/nursery.c`, phases F1 and F2a of #1695): an internal
+- Young chunks (`vm/nursery.c`, phases F1 to F2c of #1695): an internal
   experiment until chunks are reused (F3), with no user documentation.
   `AGENTICA_GC_YOUNG=all` turns it on; the default is `off`. The constructors
   of strings, bytes, ranges, structs, enums, results, closures, list and map
   nodes and JSON nodes call `agc_alloc_young`: under 4 KiB, a task that has
-  made 32 KiB of them bump-allocates in chunks of 32 KiB, doubling to 1 MiB,
-  which it takes from libgc (pointer-free values in a chunk of their own), so
-  libgc's lock is taken once per chunk (#2175). `run_task` makes the task's
-  space the thread's around the turn; other threads and code outside a turn
-  allocate as before, and `finish_task` lets the chunks of every ending task
-  go. A chunk is never rewound: libgc keeps it while anything points into it,
-  and a kept chunk with pointers also keeps what its dead values point to.
+  made 32 KiB of them bump-allocates, from its next turn on, in chunks of
+  32 KiB, doubling to 1 MiB, which it takes from libgc (pointer-free values in
+  a chunk of their own), so libgc's lock is taken once per chunk (#2175). A
+  struct, an enum or a closure too big for a chunk is a part of the window by
+  itself. `run_task` makes the task's space the thread's around the turn;
+  other threads and code outside a turn allocate as before, and `finish_task`
+  lets the chunks of every ending task go. A chunk is never rewound: libgc
+  keeps it while anything points into it.
 - At the start of a turn, once the task has bumped 1 MiB since the last time,
   `evacuate` (`vm/task.c`) copies the young values that the task's frames
   reach into libgc, with a table that keeps their sharing, and points the
   roots at the copies: the registers of its frames and, for a native frame
   (`agc_native_evac`), its list, block, accumulator, item and cursor, the
   items its list builder has written and a filter's kept items, which are
-  forwarded in place, each once (a count marks how far an evacuation has
-  seen them). Each layout copies its children
+  forwarded in place, each once. A builder's list that is in the window is
+  built again in libgc with the items written so far
+  (`agc_list_builder_evac`). Each layout copies its children
   (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
   leaf in a collector slab (a big build) that holds young values is copied
-  too, as the slab may be shared and is never written. Then
-  the chunk with pointers is let go: kept on, its old part would keep the
-  chunks its dead values point to, and so on back. A `gc` trace line
-  `evacuate task= copied=` reports each one. The GC stress build evacuates
+  too. Then the window's chunks are let go. The table (object in the window
+  to its copy) belongs to the task and lasts for the window, so the escapes
+  below and the evacuation share it: a value leaves the window once, however
+  many tasks get it. The parts of a window are kept sorted by address, so
+  the test "is this object young" is a binary search. What only a task
+  with chunks needs (the table, the held parts, the count of bytes) is in an
+  `agc_young_window` made with the first chunk, so a task without chunks
+  stays small. A `gc` trace line
+  `evacuate task= copied=` reports each one, with the copies that it made
+  itself (not the escapes before it). The GC stress build evacuates
   at the start of every turn after one that bumped.
-- What stays where it is: steppers, the trap wrap, the frames of a nested
-  turn of a callback from native code (`agc_task_run_nested`, which never
-  evacuates), collector objects (a `Ref`, a channel buffer) and values from
-  another task (a channel message, a `Task.await` result) keep the young
-  values they hold, and so keep their chunks; values are immutable, so
-  either copy serves.
-  After F2a, a task that carries a small state in its own locals or through
-  `List.map`, parked or not, keeps a flat heap; values that go from one task
-  to another still keep the sender's chunks, so a loop that passes its state
-  over a channel grows (the escape barrier, F2c). ASan builds never use
-  chunks.
+- The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
+  running task's chunks copied into libgc. A store of a value where another
+  task can read it, or in an object that no evacuation follows, stores the
+  result, so an evacuation only has to follow the task's own frames. The
+  sites: `Channel.send`, `Address.send`, a monitor's notice and a close
+  reason (`vm/channel.c`); `ATS.put`, `put_new`, `add` and `push`; the
+  captures and arguments of a spawned task (`make_child`); a task's result
+  (`run_task`); a monitor's and a trap's wrap; the logger registry; a `Lazy`
+  node; a test case and a test note; the keys of a compacted map key list;
+  the context of a job (`start_job`); the text of a print that parks for
+  room in the output (`put` in `vm/output.c`); the function of a
+  `Native.callback`
+  that the run keeps for its signature; the label of a profile section; the
+  texts of a crash, when its task ends (`finish_task`); the error of a
+  `Test.skip`, which the test runner knows by its address; the step of a
+  `Lazy` zlib node. The FFI's memo of signatures, keyed by the address of
+  the String, does not keep a signature that is in a chunk. A list that a
+  builder made outside the window (before the task took chunks, or built
+  again by an evacuation) gets its young items copied when the builder
+  finishes (`agc_list_evac_inside`).
+  The Globals table needs no barrier: a task whose bottom frame is the
+  entry function, the only one that writes it, makes its values in libgc.
+- Two holders are not followed by an evacuation, and no window is kept for
+  good. The data of the job that woke the task holds what the job's start
+  gave it until the turn takes the result: when the task is parked on a job
+  at an evacuation, the parts of the window stay as they are
+  (`agc_young_hold`) until `agc_io_finish` or the next evacuation releases
+  them. A job that goes on without its task (a timeout, a cancel) owns
+  its data and reads no chunk; the one job whose C code reads VM values in
+  place, a `compute def` of a native module, gets its argument list escaped
+  before the call (`module_call`), and the job's context keeps those copies. A stepper's state (`File.each_line`, `Task.map`, a `Lazy`
+  terminal, the block forms of `Mutex`, `Profile.measure`, `gsub` and the
+  FFI) is not traced: with `all`, libgc keeps the chunks it points into; in
+  the check mode the task does not evacuate while a stepper is on its
+  stack, so its window grows until the stepper ends, and each turn start
+  of such a task walks its frames to find the stepper. Tracers for steppers
+  come with F3.
+- `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
+  in ASan builds) is `all` with chunks that prove the two rules above
+  (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the
+  ones with pointers through its other-roots hook
+  (`GC_set_push_other_roots`, the list changed under its lock). When a
+  window is let go, the pages of all its chunks are replaced by a mapping
+  without access, the pointer-free ones too, so the addresses are not given
+  out again (the last 8192 ranges; older ones go back to the system). A
+  later access faults: the handler prints
+  `agentica: young check: access at ADDRESS, in a chunk that task N let go,
+  from task M (a missed root | a missed escape)` and a backtrace, and the
+  process dies of the signal. Nothing is exempt: a task that prints or
+  crashes is checked like any other. `make vm-gc-stress` runs the goldens
+  in this mode.
+- Known limits. A task that parks keeps its window until its next turn, so
+  many idle tasks hold about 1 MiB each; F3 evacuates at a park. The
+  mappings of the check mode are outside libgc, so `--max-heap` does not
+  count them. An evacuation clears the registers above the task's frames,
+  which held stale pointers into the window; a register of a live frame
+  that the frame has not written yet may still hold one: nothing reads it
+  today, and chunk reuse must clear or skip such registers first. ASan builds
+  never use chunks.
 
 ### 5.4 Shared small values
 

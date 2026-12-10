@@ -114,8 +114,8 @@ static lazy_node *lazy_new_source(lazy_kind kind, agc_value value, agc_value fn)
   lazy_node *node = agc_alloc(sizeof(lazy_node));
   node->kind = kind;
   node->depth = 1;
-  node->value = value;
-  node->fn = fn;
+  node->value = agc_escape(value);
+  node->fn = agc_escape(fn);
   return node;
 }
 
@@ -129,7 +129,7 @@ static lazy_node *lazy_new_step(agc_vm *vm, agc_value parent, lazy_kind kind, ag
   node->kind = kind;
   node->parent = before;
   node->depth = agc_size_add(before->depth, 1);
-  node->fn = fn;
+  node->fn = agc_escape(fn);
   node->count = count;
   return node;
 }
@@ -252,7 +252,7 @@ static agc_value builtin_zlib(agc_vm *vm, agc_value *args, uint32_t span) {
   lazy_node *node = lazy_new_step(vm, args[0], LAZY_ZLIB, agc_void(), kind);
   node->level = agc_as_int(vm, args[2]);
   node->cap = agc_as_int(vm, args[3]);
-  node->value = agc_zstep_check(vm, kind, node->level, node->cap);
+  node->value = agc_escape(agc_zstep_check(vm, kind, node->level, node->cap));
   return agc_lazy_value(node);
 }
 

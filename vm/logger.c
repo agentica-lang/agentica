@@ -62,7 +62,7 @@ static void append(agc_log_registry *log, agc_value name, int64_t rank, agc_valu
     log->items = items;
     log->cap = cap;
   }
-  log->items[log->count++] = (agc_log_handler){name, handler, rank};
+  log->items[log->count++] = (agc_log_handler){agc_escape(name), agc_escape(handler), rank};
   if (rank < read_rank(&log->lowest)) set_ranks(log, read_rank(&log->level), rank);
 }
 

@@ -2026,7 +2026,7 @@ static job *start_job(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, a
   j->timed = timeout_ms >= 0;
   agc_resource *r = agc_register(vm, j, NULL);
   r->kind = AGC_RESOURCE_JOB;
-  r->context = context;
+  r->context = agc_escape(context);
   j->res = r;
   const agc_trace *tr = &vm->rt->trace;
   if (!(flags & AGC_JOB_QUIET) && AGC_TRACE_ON(tr, AGC_TRACE_IO)) {
@@ -2388,6 +2388,7 @@ agc_value agc_io_finish(agc_vm *vm, agc_task *t) {
     if (waits) abandon_wait(j);
     release(j);
   }
+  agc_young_release(&t->young);
   trace_finish(vm, &trace, done, result);
   close_pending(vm, context);
   sweep_here(vm);

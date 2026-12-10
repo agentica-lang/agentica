@@ -28,15 +28,20 @@ static agc_string *lit(const char *text) {
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
 
+/* A note and a test case outlive the turns of the task that makes them, and other tasks read them. */
+static agc_string *kept(agc_vm *vm, agc_string *s) {
+  return s ? agc_as_string(vm, agc_escape(agc_string_value(s))) : NULL;
+}
+
 /* The note of the running test: the first failure, or a skip until a failure comes. */
 static agc_test_note *note_test(agc_vm *vm, uint32_t span, agc_string *message, agc_string *expected,
                                 agc_string *actual, bool skip) {
   agc_task *test = vm->task->test;
   if (!test || test->state == AGC_TASK_DONE || (test->note && (skip || !test->note->skip))) return NULL;
   agc_test_note *n = agc_alloc(sizeof(agc_test_note));
-  n->message = message;
-  n->expected = expected;
-  n->actual = actual;
+  n->message = kept(vm, message);
+  n->expected = kept(vm, expected);
+  n->actual = kept(vm, actual);
   n->span = span;
   n->skip = skip;
   test->note = n;
@@ -52,9 +57,9 @@ static agc_value failed(agc_vm *vm, uint32_t span, agc_string *message, agc_stri
 
 static agc_value builtin_test(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_test_case *c = agc_alloc(sizeof(agc_test_case));
-  c->name = agc_as_string(vm, args[0]);
+  c->name = kept(vm, agc_as_string(vm, args[0]));
   agc_as_fn(vm, args[1]);
-  c->body = args[1];
+  c->body = agc_escape(args[1]);
   c->span = span;
   return agc_test_case_value(c);
 }
@@ -76,7 +81,9 @@ static agc_value builtin_error(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static agc_value builtin_skip(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_string *reason = agc_as_string(vm, args[0]);
-  agc_value error = agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason));
+  /* The test is skipped when its result is this very error: it leaves the task's chunks here, so no copy is made
+     of it later. */
+  agc_value error = agc_escape(agc_error_string(vm, AGC_KIND_TEST_SKIPPED, agc_concat(lit("skipped: "), reason)));
   agc_test_note *n = note_test(vm, span, reason, NULL, NULL, true);
   agc_value payload = agc_as_result(vm, error)->value;
   if (n && agc_is_error(vm, payload)) n->skipped_by = agc_as_struct(vm, payload);

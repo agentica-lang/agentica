@@ -122,6 +122,9 @@ static bool heap_limit_json; // NOLINT(cppcoreguidelines-avoid-non-const-global-
    §10.2.3). */
 static pause_record pause_log; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static live_estimate live_last; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* The roots of agc_gc_roots, and the procedure libgc had before. */
+static agc_gc_roots_fn roots_more; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static GC_push_other_roots_proc roots_before; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 /* The counts of the calling thread while it counts (agc_alloc_count_start): plain integers, never a GC pointer. */
 static _Thread_local bool counting; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -408,8 +411,6 @@ void agc_init(void) {
 #ifndef AGC_NO_GC
   if (GC_is_init_called()) return;
 #endif
-  /* Once, before any thread starts: the globals of vm/nursery.c are read without a lock. */
-  agc_young_setup(getenv("AGENTICA_GC_YOUNG"));
 #ifndef AGC_NO_GC
   own_signal_table();
   GC_set_all_interior_pointers(1);
@@ -441,6 +442,48 @@ void agc_init(void) {
      never entered from inside a collection or in the middle of a builtin. */
   GC_set_finalize_on_demand(1);
   GC_set_on_collection_event(on_gc_event);
+#endif
+  /* Once, before any thread starts: the globals of vm/nursery.c are read without a lock. After the collector's start,
+     as the check mode adds its roots. */
+  agc_young_setup(getenv("AGENTICA_GC_YOUNG"));
+}
+
+#ifndef AGC_NO_GC
+static void push_range(char *start, char *end) { GC_push_all(start, end); }
+
+/* libgc pushes the thread stacks from the procedure that was there before. */
+static void GC_CALLBACK push_roots(void) {
+  if (roots_before) roots_before();
+  roots_more(push_range);
+}
+
+static void *locked_call(void *data) {
+  const blocking_call *call = data;
+  call->fn(call->arg);
+  return NULL;
+}
+#endif
+
+void agc_gc_roots(agc_gc_roots_fn more) {
+#ifdef AGC_NO_GC
+  (void)more;
+#else
+  if (roots_more) return;
+  roots_more = more;
+  roots_before = GC_get_push_other_roots();
+  GC_set_push_other_roots(push_roots);
+#endif
+}
+
+void agc_gc_locked(void (*fn)(void *arg), void *arg) {
+#ifdef AGC_NO_GC
+  static atomic_flag busy = ATOMIC_FLAG_INIT;
+  while (atomic_flag_test_and_set(&busy)) {}
+  fn(arg);
+  atomic_flag_clear(&busy);
+#else
+  blocking_call call = {fn, arg};
+  (void)GC_call_with_alloc_lock(locked_call, &call);
 #endif
 }
 
@@ -1081,21 +1124,21 @@ bool agc_range_bounds(const agc_range *r, int64_t *first, int64_t *last) {
 }
 
 agc_fn *agc_new_fn(uint32_t function, uint32_t n) {
-  agc_fn *f = agc_alloc_young(agc_size_add(sizeof(agc_fn), agc_size_mul(n, sizeof(agc_value))));
+  agc_fn *f = agc_alloc_young_values(agc_size_add(sizeof(agc_fn), agc_size_mul(n, sizeof(agc_value))));
   f->function = function;
   f->n = n;
   return f;
 }
 
 agc_struct *agc_new_struct(uint32_t type, uint32_t n) {
-  agc_struct *s = agc_alloc_young(agc_size_add(sizeof(agc_struct), agc_size_mul(n, sizeof(agc_value))));
+  agc_struct *s = agc_alloc_young_values(agc_size_add(sizeof(agc_struct), agc_size_mul(n, sizeof(agc_value))));
   s->type = type;
   s->n = n;
   return s;
 }
 
 agc_enum *agc_new_enum(uint32_t variant, uint32_t n) {
-  agc_enum *e = agc_alloc_young(agc_size_add(sizeof(agc_enum), agc_size_mul(n, sizeof(agc_value))));
+  agc_enum *e = agc_alloc_young_values(agc_size_add(sizeof(agc_enum), agc_size_mul(n, sizeof(agc_value))));
   e->variant = variant;
   e->n = n;
   return e;
