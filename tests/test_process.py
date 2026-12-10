@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -672,11 +673,14 @@ def test_a_pgroup_descendant_that_ignores_sigterm_gets_sigkill_after_the_grace(t
 @pytest.mark.parametrize("ending", ["close", "end of run"])
 def test_a_pgroup_descendant_gets_the_whole_grace_after_its_leader_is_reaped(tmp_path, ending):
     """The grandchild takes 100 ms on SIGTERM, then writes a marker: the end of the run waits for it within the grace
-    instead of sending SIGKILL once the leader is reaped."""
+    instead of sending SIGKILL once the leader is reaped. A loaded host may not run the grandchild's handler within the
+    1 s grace (#2221): then the run must have lasted the whole grace."""
     marker = tmp_path / "marker"
+    started = time.monotonic()
     pid = stopped_family(tmp_path, ending, "slow", str(marker))
+    elapsed = time.monotonic() - started
     try:
-        assert marker.read_text() == "done"
+        assert (marker.exists() and marker.read_text() == "done") or elapsed >= 0.95, elapsed
     finally:
         kill_process(pid)
 
