@@ -238,25 +238,26 @@ does not make obvious:
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the
-  ones with pointers through its other-roots hook
-  (`GC_set_push_other_roots`, the list changed under its lock). When a
-  window is let go, the pages of all its chunks are replaced by a mapping
-  without access, the pointer-free ones too, so the addresses are not given
-  out again (the last 8192 ranges; older ones go back to the system). A
-  later access faults: the handler prints
+  ones with pointers through its other-roots hook (`GC_set_push_other_roots`,
+  the list changed under its lock). When a window is let go, the pages of all
+  its chunks are replaced by a mapping without access, the pointer-free ones
+  too, so the addresses are not given out again (the last 8192 ranges; older
+  ones go back to the system). A later access faults: the handler prints
   `agentica: young check: access at ADDRESS, in a chunk that task N let go,
   from task M (a missed root | a missed escape)` and a backtrace, and the
-  process dies of the signal. Nothing is exempt: a task that prints or
-  crashes is checked like any other. `make vm-gc-stress` runs the goldens
-  in this mode.
-- Known limits. The mappings
-  of the check mode are outside libgc, so `--max-heap` does not count them. An
-  evacuation clears the registers above the task's frames, which held stale
-  pointers into the window, and first halves the register file when a deep
-  call left it more than four times what the frames need, from the second
-  evacuation in a row that finds it so; a register of a live frame that the frame
-  has not written yet may still hold one: nothing reads it today, and chunk
-  reuse must clear or skip such registers first. ASan builds never use chunks.
+  process dies of the signal. The mappings are outside libgc, so the bytes of
+  those that have pages count against `--max-heap` with the heap
+  (`agc_heap_room`): a program over its limit ends the same way in this mode.
+  Nothing is exempt: a task that prints or crashes is checked like any other.
+  `make vm-gc-stress` runs the goldens in this mode, and the weekly sweep the
+  VM test modules (`make sweep-young-check`).
+- Known limits. An evacuation clears the registers above the task's frames,
+  which held stale pointers into the window, and first halves the register
+  file when a deep call left it more than four times what the frames need,
+  from the second evacuation in a row that finds it so; a register of a live
+  frame that the frame has not written yet may still hold one: nothing reads
+  it today, and chunk reuse must clear or skip such registers first. ASan
+  builds never use chunks.
 
 ### 5.4 Shared small values
 

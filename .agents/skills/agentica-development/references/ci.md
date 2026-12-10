@@ -433,6 +433,9 @@ do not say:
   on the GC stress and ASan binaries, then `make vm-sanitize-replay`: the
   golden replay on four schedulers on the ASan binary, which the fast and slow
   tiers skip (`tests/test_vm_multicore.py`).
+  Its `young-check` job runs `make sweep-young-check`: the VM test modules
+  with `AGENTICA_GC_YOUNG=check`, in the interpreter and with
+  `AGENTICA_JIT=always`.
   Its `tsan` job runs `make vm-tsan-sweep` and `make vm-tsan-native` on two
   schedulers, and its `libfuzz` job runs `make vm-libfuzz-run` for 60 s and
   `vm-libfuzz-http-run` for 20 s (pull requests ran them before). Read the
