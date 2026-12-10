@@ -68,21 +68,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-      - run: python3 -m pip install poetry==2.1.2
-      - run: poetry install --only test --no-root
-      - run: |
-          python3 --version
-          command -v pkg-config >/dev/null && pkg-config --atleast-version=3.0.0 openssl && pkg-config --atleast-version=8.2.0 bdw-gc && pkg-config --atleast-version=1.2.0 zlib || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libgc-dev zlib1g-dev pkg-config; }
-          dpkg -s libsqlite3-0 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-0; }
+      - uses: ./.github/actions/setup
       - run: make vm-diff-build
-      - name: The VM test modules with AGENTICA_GC_YOUNG=check, then also with AGENTICA_JIT=always
+      - name: The VM test modules with AGENTICA_GC_YOUNG=check
         run: make sweep-young-check
+      - name: The same with AGENTICA_JIT=always
+        if: ${{ !cancelled() }}
+        run: make sweep-young-check-jit
 
   # The JIT under the GC stress and sanitizer binaries, on both machines with an emitter; on arm64 also the front end
   # compiling itself with the JIT on it (the sweep job above does that on x86-64).

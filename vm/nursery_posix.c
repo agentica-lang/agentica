@@ -42,12 +42,9 @@ typedef struct {
 } request;
 
 /* Changed under the collector's lock (agc_gc_locked), which its scan of the chunks holds; the fault handler reads
-   `was` without it, and agc_young_map reads `mapped`: the bytes of the mappings that have pages, which count
-   against --max-heap as the collector's heap does. Like the collector and its limit, the check mode belongs to the
-   process, not to a runtime. */
+   `was` without it. */
 static struct {
   chunk *chunks;
-  _Atomic size_t mapped;
   gone was[GONE];
   size_t next;
   struct sigaction before[2];
@@ -117,7 +114,6 @@ static void map_locked(void *data) {
   request *q = data;
   q->start = mmap(NULL, q->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   if (q->start == MAP_FAILED) no_room();
-  atomic_fetch_add_explicit(&check.mapped, q->size, memory_order_relaxed);
   if (!q->scanned) return;
   chunk *c = malloc(sizeof *c);
   if (!c) agc_out_of_memory();
@@ -127,9 +123,9 @@ static void map_locked(void *data) {
 }
 
 char *agc_young_map(size_t size, bool scanned) {
-  /* Outside the collector's lock: finding room may collect. */
-  size_t mapped = atomic_load_explicit(&check.mapped, memory_order_relaxed);
-  if (agc_heap_limit() && !agc_heap_room(agc_size_add(mapped, size))) agc_heap_limit_reached();
+  /* A mapping with pages counts against --max-heap as the collector's heap does, until its task lets it go. Outside
+     the collector's lock: finding room may collect. */
+  agc_heap_take(size);
   request q = {.size = size, .scanned = scanned};
   agc_gc_locked(map_locked, &q);
   return q.start;
@@ -146,7 +142,7 @@ static void let_go_locked(void *data) {
     free(c);
   }
   char *start = q->start;
-  atomic_fetch_sub_explicit(&check.mapped, (size_t)(q->end - start), memory_order_relaxed);
+  agc_heap_give((size_t)(q->end - start));
   if (mmap(start, (size_t)(q->end - start), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
     no_room();
   gone *g = &check.was[check.next++ % GONE];

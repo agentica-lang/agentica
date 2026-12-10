@@ -247,7 +247,9 @@ does not make obvious:
   from task M (a missed root | a missed escape)` and a backtrace, and the
   process dies of the signal. The mappings are outside libgc, so the bytes of
   those that have pages count against `--max-heap` with the heap
-  (`agc_heap_room`): a program over its limit ends the same way in this mode.
+  (`agc_heap_take`, the one count of memory outside the heap, which a JSON
+  parse uses too, and which lowers the size libgc may grow the heap to): a
+  program over its limit ends the same way in this mode.
   Nothing is exempt: a task that prints or crashes is checked like any other.
   `make vm-gc-stress` runs the goldens in this mode, and the weekly sweep the
   VM test modules (`make sweep-young-check`).
