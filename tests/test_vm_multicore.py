@@ -488,6 +488,56 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     assert len(used) >= 20 and max(used) < 32 << 20 and max(used[half:]) <= max(used[:half]) + (16 << 20), used
 
 
+# Tasks that each make about 1 MB of strings, in turns, and then wait on a channel. A window per task would be 600 MB
+# for 300 of them: a task gives its chunks back when it parks, and every task at the end of each turn while the chunks
+# of all tasks are over their budget (vm/nursery.c).
+WAITING_TASKS = """\
+def worker(ch: Channel[Int], k: Int) -> Int
+  t = 0
+  for i in 0...2000
+    t += "junk-#{i}-#{k}-padpadpad".size
+  end
+  Task.sleep(0)
+  for i in 0...8000
+    t += "more-#{i}-#{k}-padpadpad".size
+  end
+  case ch.recv(600000)
+    ok(v) -> t + v
+    error(_) -> t
+  end
+end
+
+def main() -> Void
+  count = System.args()[0].to_i!
+  ch: Channel[Int] = Channel.new()
+  tasks = (0...count).to_a.map { |k| Task.spawn { worker(ch, k) } }
+  Task.sleep(300)
+  for k in 0...count
+    _ = ch.send(k, 60000)
+  end
+  total = 0
+  for t in tasks
+    total += Task.await(t)
+  end
+  puts(total)
+end
+"""
+
+
+@pytest.mark.parametrize("count, total", [(300, "67278850"), pytest.param(3000, "706738500", marks=pytest.mark.slow)])
+def test_many_tasks_with_young_chunks_hold_a_budget_and_not_a_window_each(tmp_path, count, total):
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
+    bytecode = program(tmp_path, "waiting", WAITING_TASKS)
+    path = tmp_path / "waiting.trace"
+    result = vm(bytecode, "--max-heap", "128m", args=[str(count)], timeout=scaled(300),
+                env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+    assert (result.code, result.stdout) == (0, total + "\n"), result.stderr
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    # 33 MB with 300 tasks and 39 MB with 3000, against 20 MB without chunks; a window per task is 560 MB and 3.9 GB.
+    assert not used or max(used) < 96 << 20, max(used)
+
+
 # Loops that print, crash a task or map a list every round. In the check mode a window that anything outside the
 # frames might read was once kept for good, 1 to 2 GB here; now only a job's and a stepper's hold one, for a while.
 CHECKED_LOOPS = {

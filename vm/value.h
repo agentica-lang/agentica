@@ -710,6 +710,8 @@ typedef struct {
   /* Where the bytes bumped in each chunk of the window start, and the bytes bumped in the parts that take no more. */
   char *scanned_start, *atomic_start;
   size_t full;
+  /* The bytes of the chunks it holds, as counted in the sum of all tasks (vm/nursery.c). */
+  size_t taken;
   /* The parts of the window before, which a job still reads (agc_young_hold). */
   agc_young_region *held;
   uint32_t held_n;
@@ -813,6 +815,11 @@ typedef struct {
   size_t todo_cap, todo_n, copied;
 } agc_evac;
 bool agc_young_due(const agc_young *young);
+/* The same at the end of a turn: for a task that ends it parked, at a lower mark, and for any task while the chunks
+   of all tasks are over their budget. agc_young_idle after that evacuation lets go what agc_evac_end keeps for the
+   next window. */
+bool agc_young_end_due(const agc_young *young, bool parked);
+void agc_young_idle(agc_young *young);
 void agc_evac_begin(agc_evac *e, agc_young *young);
 bool agc_evac_young(const agc_evac *e, const void *p);
 void agc_evac_value(agc_evac *e, agc_value *v);

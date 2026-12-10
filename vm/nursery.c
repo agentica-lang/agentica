@@ -8,6 +8,7 @@
  */
 #include "core.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 /* Below this many bytes of young objects a task allocates them one by one in the collector, so a task that makes
@@ -28,9 +29,22 @@
    window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
+#define YOUNG_PARK ((size_t)1)
 #else
 #define YOUNG_WINDOW ((size_t)1024 * 1024)
+/* A task that ends a turn parked evacuates once it has bumped this much, and lets every chunk go: under it, a task
+   that parks every few instructions (a ping-pong over a channel) keeps its window. */
+#define YOUNG_PARK ((size_t)64 * 1024)
 #endif
+/* The chunks of all tasks together. Over YOUNG_BUDGET every task evacuates at the end of each turn and lets its
+   chunks go, so many tasks that run in turns hold about the budget and not a window each. */
+#define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
+static _Atomic size_t taken; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void give_back(agc_young_window *w, size_t kept) {
+  atomic_fetch_sub_explicit(&taken, w->taken - kept, memory_order_relaxed);
+  w->taken = kept;
+}
 /* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
 #define ALIGN ((size_t)16)
 _Static_assert(sizeof(void *) == 8, "young chunks assume 64-bit targets and 16-byte granules");
@@ -102,6 +116,7 @@ void agc_young_release(agc_young *young) {
 
 void agc_young_drop(agc_young *young) {
   agc_young_release(young);
+  if (young->window) give_back(young->window, 0);
   let_go(young->region, young->regions, young->owner);
   memset(young, 0, sizeof *young);
 }
@@ -120,6 +135,11 @@ static void add_region(agc_young *y, char *start, char *end) {
   y->region[at] = (agc_young_region){start, end};
 }
 
+static agc_young_window *window_of(agc_young *y) {
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
+  return y->window;
+}
+
 /* A part of the window of SIZE bytes: a collected object, or in the check mode a mapping of whole pages. */
 static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
   *room = size;
@@ -131,12 +151,9 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room) {
     part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
   }
   add_region(y, part, part + *room);
+  window_of(y)->taken += *room;
+  atomic_fetch_add_explicit(&taken, *room, memory_order_relaxed);
   return part;
-}
-
-static agc_young_window *window_of(agc_young *y) {
-  if (!y->window) y->window = agc_alloc(sizeof *y->window);
-  return y->window;
 }
 
 static void *refill(agc_young *y, agc_young_space *s, size_t size, bool atomic) {
@@ -187,11 +204,30 @@ void *agc_young_alloc_values(agc_young *y, size_t size) {
 }
 
 /* The bytes bumped in the window: its full parts, and the two chunks up to their bump pointers. */
-bool agc_young_due(const agc_young *y) {
+static bool bumped(const agc_young *y, size_t bytes) {
   const agc_young_window *w = y->window;
   if (!y->regions) return false;
   size_t open = (size_t)(y->scanned.next - w->scanned_start) + (size_t)(y->atomic.next - w->atomic_start);
-  return w->full + open >= YOUNG_WINDOW;
+  return w->full + open >= bytes;
+}
+
+bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
+
+bool agc_young_end_due(const agc_young *y, bool parked) {
+  if (atomic_load_explicit(&taken, memory_order_relaxed) >= YOUNG_BUDGET) return bumped(y, 1);
+  return parked && bumped(y, YOUNG_PARK);
+}
+
+/* After an evacuation without a hold: the rest of the pointer-free chunk goes too, and the next chunks start small
+   again, so a task that waits holds no chunk. */
+void agc_young_idle(agc_young *y) {
+  agc_young_window *w = y->window;
+  let_go(y->region, y->regions, y->owner);
+  give_back(w, 0);
+  memset(y->region, 0, y->regions * sizeof *y->region);
+  y->regions = 0;
+  y->atomic.next = y->atomic.end = w->atomic_start = NULL;
+  y->atomic.size = y->scanned.size = 0;
 }
 
 bool agc_evac_young(const agc_evac *e, const void *p) {
@@ -332,6 +368,7 @@ void agc_evac_end(agc_evac *e) {
   w->cap = w->used = 0;
   y->scanned.next = y->scanned.end = w->scanned_start = NULL;
   w->atomic_start = y->atomic.next;
+  give_back(w, (size_t)(y->atomic.end - y->atomic.next));
   if (y->atomic.next) add_region(y, y->atomic.next, y->atomic.end);
 }
 

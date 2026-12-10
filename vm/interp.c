@@ -110,8 +110,8 @@ struct agc_native {
 
 /* The native frame under a callback's frame (agc_task_run_nested). The callback returns into it, and its step keeps
    the value and ends the turn, so the turn loop stops there and never runs the frames below, which are copies of the
-   outer turn's, kept only for stack traces. It has no `evac` hook: only the start of a turn evacuates (run_task), and
-   the barrier is on no stack by then. */
+   outer turn's, kept only for stack traces. It has no `evac` hook: only the start and the end of a turn evacuate
+   (run_task), and the barrier is on no stack then. */
 typedef struct {
   agc_stepper stepper;
   agc_value value;
