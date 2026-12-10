@@ -772,7 +772,6 @@ void agc_young_hold(agc_young *young);
 void agc_young_release(agc_young *young);
 /* Whether a pointer into a window that was let go faults (the check mode). A stepper's state is not followed, so
    there an evacuation waits until no stepper is on the task's stack. */
-bool agc_young_strict(void);
 /* The escape barrier: V, with what it reaches in the chunks of the task that the thread runs copied into the
    collector. Every store of a value where another task can read it, or in an object that an evacuation does not
    follow (a channel, an ATS, a task's result, a stepper's state, a runtime cache), stores the result, so an
@@ -833,7 +832,6 @@ void agc_list_builder_evac(agc_evac *e, agc_list_builder *b);
 /* The values a native frame of the interpreter holds (vm/interp.c). */
 struct agc_native;
 void agc_native_evac(agc_evac *e, struct agc_native *native);
-bool agc_native_steps(const struct agc_native *native);
 void agc_list_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_map_evac(agc_evac *e, agc_map **slot);
 void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);

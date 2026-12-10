@@ -37,6 +37,7 @@ typedef struct {
   bool dropping;          /* drop_while: still dropping */
   agc_value *items;       /* each_slice and chunk_while: the group so far; each_cons: a ring of the last items */
   size_t len, cap, head;  /* items used, allocated, and (each_cons) the oldest */
+  size_t evacuated;       /* each_slice and chunk_while: the items of the group an evacuation has seen */
   agc_value prev;         /* chunk_while: the item before */
   agc_list_cursor rest;   /* flat_map: the rest of the list the callback gave */
   bool pending;           /* flat_map: rest has items; a zlib step: its stream has more to give for the last item */
@@ -276,7 +277,7 @@ static void lazy_push(lazy_stage *s, agc_value item) {
 /* The buffer as a new list; the stage starts empty again. */
 static agc_value lazy_group(lazy_stage *s) {
   agc_value list = agc_list_value(agc_list_from_array(s->items, s->len));
-  s->len = 0;
+  s->len = s->evacuated = 0;
   return list;
 }
 
@@ -789,7 +790,10 @@ static void lazy_evac(agc_evac *e, agc_stepper *self) {
   if (run->sink) agc_writer_evac(e, run->sink);
   for (size_t i = 0; i < run->count; i++) {
     lazy_stage *s = &run->stages[i];
-    for (size_t k = 0; k < s->cap; k++) agc_evac_value(e, &s->items[k]);
+    /* A group only grows until lazy_group empties it; the ring of each_cons, at most its size, is written in place. */
+    size_t from = run->nodes[i]->kind == LAZY_EACH_CONS ? 0 : s->evacuated;
+    for (size_t k = from; k < s->len; k++) agc_evac_value(e, &s->items[k]);
+    s->evacuated = s->len;
     agc_evac_value(e, &s->prev);
     agc_list_cursor_evac(e, &s->rest);
   }

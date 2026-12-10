@@ -114,8 +114,6 @@ typedef struct agc_line_reader agc_line_reader;
 typedef enum { AGC_LINES_LINE, AGC_LINES_WAIT, AGC_LINES_END } agc_lines_status;
 bool agc_lines_buffer_ok(int64_t buffer_bytes);
 agc_line_reader *agc_lines_new(agc_vm *vm, agc_value path, int64_t buffer_bytes, int64_t timeout, uint32_t span);
-/* The values of a reader and of a writer, for the `evac` hook of the stepper that drives it. */
-void agc_lines_evac(agc_evac *e, agc_line_reader *r);
 /* The same reader over the bytes of a regular file (File.chunks): each LINE is a Bytes of `size` bytes, the last one
    shorter, and a file that is not regular is refused when it opens. */
 bool agc_chunks_size_ok(int64_t size);
@@ -133,6 +131,8 @@ typedef struct agc_line_writer agc_line_writer;
 typedef enum { AGC_WRITER_READY, AGC_WRITER_WAIT, AGC_WRITER_END } agc_writer_status;
 typedef enum { AGC_WRITE_LINES, AGC_WRITE_BYTES } agc_writer_form;
 agc_line_writer *agc_writer_new(agc_vm *vm, agc_value path, int64_t timeout, agc_writer_form form, uint32_t span);
+/* The values of a reader and of a writer, for the `evac` hook of the stepper that drives it. */
+void agc_lines_evac(agc_evac *e, agc_line_reader *r);
 void agc_writer_evac(agc_evac *e, agc_line_writer *w);
 agc_writer_status agc_writer_next(agc_vm *vm, agc_line_writer *w, agc_value last, agc_value line, agc_value *out);
 void agc_writer_stop(agc_line_writer *w, agc_value outcome);

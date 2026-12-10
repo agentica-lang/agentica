@@ -110,7 +110,8 @@ struct agc_native {
 
 /* The native frame under a callback's frame (agc_task_run_nested). The callback returns into it, and its step keeps
    the value and ends the turn, so the turn loop stops there and never runs the frames below, which are copies of the
-   outer turn's, kept only for stack traces. */
+   outer turn's, kept only for stack traces. It has no `evac` hook: only the start of a turn evacuates (run_task), and
+   the barrier is on no stack by then. */
 typedef struct {
   agc_stepper stepper;
   agc_value value;
@@ -2578,11 +2579,9 @@ void agc_steps_reset(agc_vm *vm, int64_t steps) {
   atomic_store(&vm->rt->steps_left, steps > vm->batch ? steps - vm->batch : 0);
 }
 
-bool agc_native_steps(const agc_native *st) { return st->stepper && !st->stepper->evac; }
-
 /* The kept items of a filter since the last evacuation, written in place like the builder's. */
 void agc_native_evac(agc_evac *e, agc_native *st) {
-  if (st->stepper && st->stepper->evac) st->stepper->evac(e, st->stepper);
+  if (st->stepper) st->stepper->evac(e, st->stepper);
   agc_evac_value(e, &st->list);
   agc_evac_value(e, &st->fn);
   agc_evac_value(e, &st->acc);

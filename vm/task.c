@@ -227,7 +227,10 @@ bool agc_task_claim(agc_task *t) {
                                                  memory_order_acquire);
 }
 
-void agc_task_stepper(agc_vm *vm, agc_stepper *stepper) { vm->task->stepper = stepper; }
+void agc_task_stepper(agc_vm *vm, agc_stepper *stepper) {
+  if (!stepper->evac) agc_fail(vm, "RUNTIME-INTERNAL", "a stepper without an evac hook", 0);
+  vm->task->stepper = stepper;
+}
 
 void agc_stepper_holds_none(agc_evac *e, agc_stepper *self) {
   (void)e;
@@ -1186,14 +1189,11 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start of a turn: the task
    runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the turn reads).
-   What else holds a value got it through agc_escape, but for two that no evacuation follows. The state of a stepper
-   without an `evac` hook: the chunks stay alive under it, and in the check mode the evacuation waits until it is off
-   the stack. The data of the job that woke the task, which holds what its start gave it until this turn takes its
-   result (agc_io_finish): the window's parts stay until then. */
+   A stepper's state is a root too, through its `evac` hook. What else holds a value got it through agc_escape, but
+   for one that no evacuation follows: the data of the job that woke the task, which holds what its start gave it
+   until this turn takes its result (agc_io_finish): the window's parts stay until then. */
 static void evacuate(agc_vm *vm, agc_task *t) {
   if (!agc_young_due(&t->young)) return;
-  for (uint32_t k = 0; agc_young_strict() && k < t->frame_count; k++)
-    if (t->frames[k].native && agc_native_steps(t->frames[k].native)) return;
   if (t->parked) agc_young_hold(&t->young);
   agc_evac e;
   agc_evac_begin(&e, &t->young);

@@ -84,7 +84,6 @@ agc_young *agc_young_enter(agc_young *young) {
 
 void agc_young_leave(agc_young *outer) { agc_young_current = outer; }
 
-bool agc_young_strict(void) { return mode == AGC_YOUNG_CHECK; }
 
 void agc_young_hold(agc_young *young) { young->hold = true; }
 

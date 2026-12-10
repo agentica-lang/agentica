@@ -161,8 +161,8 @@ typedef agc_step (*agc_step_fn)(agc_vm *vm, agc_stepper *self, agc_value last);
    the Lazy terminals read it, and they clear it. `lazy`: this step is a Lazy terminal, set by vm/lazy.c; a failed
    TRY_STEP whose frame below is any other native frame is RUNTIME-INTERNAL. `evac`: hands every value the state
    holds to an evacuation of its task (agc_evac_value, vm/nursery.c) and points again what it derived from one (the
-   bytes of a text); agc_stepper_holds_none is the hook of a state without values. A stepper with no hook is not
-   followed: in the check mode its task does not evacuate while it is on the stack. */
+   bytes of a text); agc_stepper_holds_none is the hook of a state without values. agc_task_stepper refuses a stepper
+   without one. */
 struct agc_stepper {
   agc_step_fn step;
   void (*evac)(agc_evac *e, agc_stepper *self);

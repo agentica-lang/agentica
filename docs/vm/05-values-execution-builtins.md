@@ -210,13 +210,12 @@ does not make obvious:
   before the call (`module_call`), and the job's context keeps those copies.
   A stepper's state lives in libgc and is a root: its `evac` hook
   (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
-  points again what it derived from one (the bytes of a text). A stepper
-  without a hook is not followed: with `all`, libgc keeps the chunks it points
-  into; in the check mode its task does not evacuate while it is on the stack.
-  Every stepper has one (`tests/test_vm_style.py`) but the barrier of a native
-  callback, which holds no young value. The session child of `agentica repl`
-  runs without young chunks, whatever the setting: it keeps the answer of an
-  entry across a wait.
+  points again what it derived from one (the bytes of a text).
+  `agc_task_stepper` refuses a stepper without a hook. The barrier of a native
+  callback has none and does not go through it: only the start of a turn
+  evacuates, and the barrier is on no stack by then. The session child of
+  `agentica repl` runs without young chunks, whatever the setting: it keeps
+  the answer of an entry across a wait.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

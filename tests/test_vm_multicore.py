@@ -31,9 +31,9 @@ try:
 except ImportError:
     fcntl = None
 
-from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, TARGET_OS, UNDER_WINE, WINDOWS, Pid, cli,
-                                 compile_agc, compile_text, host_only, kill_process, process_alive, require, run,
-                                 scaled, tool, vm_binary, vm_command, vm_environment, wait_readable, wait_until)
+from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, NO_CHECK_MODE, PYTHON, TARGET_OS, UNDER_WINE, WINDOWS,
+                                 Pid, cli, compile_agc, compile_text, host_only, kill_process, process_alive, require,
+                                 run, scaled, tool, vm_binary, vm_command, vm_environment, wait_readable, wait_until)
 from tests import vm_diff_support as diff
 
 SCHEDULERS = os.environ.get("AGENTICA_VM_TEST_SCHEDULER_COUNT", "4")
@@ -137,7 +137,6 @@ def young_modes():
     return ("off", "all") if WINDOWS else ("off", "all", "check")
 
 
-NO_CHECK_MODE = "host-only: Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
 
 
 # Under ASan the fast and slow tiers leave the replay out: it repeats the one-scheduler goldens of the same binary, and
@@ -766,7 +765,8 @@ def test_a_deep_call_before_and_after_evacuations_gives_the_same_value(tmp_path)
 
 # Every stepper whose state holds values, with blocks that make garbage, so evacuations run while each is on the
 # stack and follow its state (the `evac` hook of agc_stepper): Lazy sources, stages and terminals, a line writer and
-# File.each_line, Task.map, a regex search, the two string distances and Profile.measure.
+# File.each_line, Task.map, a regex search, the two string distances, a zlib step and Profile.measure (a stepper only
+# with the profile on, which needs one scheduler).
 STEPPERS = """\
 import Regex from "std/regex"
 
@@ -796,25 +796,31 @@ def main() -> Void
   flat = (0...1500).lazy.flat_map { |n| ["f#{n}", "g#{n}-#{churn(100, n)}"] }.with_index do |s, index| s.size + index end
   flat_sum = flat.reduce(0) do |sum, n| sum + n end
   cubes = Task.map((1..300).to_a, 16, 60000, &cube)
-  text = (0...4000).to_a.map { |n| "w#{n} #{churn(20, n) % 10}" }.join(" ")
+  text = (0...300000).to_a.map { |n| "w#{n} #{n % 10}" }.join(" ")
   found = Regex.find_all(text, Regex.compile("w[0-9]+7 ").unwrap!).map do |m| "#{m.start}" end
-  left = (0...900).to_a.map { |n| "#{n % 10}" }.join("")
-  right = (0...900).to_a.map { |n| "#{(n * 7) % 10}" }.join("")
+  left = (0...6000).to_a.map { |n| "#{n % 10}" }.join("")
+  right = (0...6000).to_a.map { |n| "#{(n * 7) % 10}" }.join("")
+  packed = (0...600).lazy.map { |n| "z#{n}-#{churn(150, n)}-".bytes }.gzip.to_a.unwrap!
+  round = packed.lazy.gunzip.map { |b| b.size + churn(150, b.size) % 2 }.reduce(0) do |sum, n| sum + n end
+  big = Bytes.concat([("abcdefgh" * 400000).bytes].lazy.gzip.to_a.unwrap!)
+  parts = [big].lazy.gunzip.map { |b| b.size + churn(3000, b.size) % 2 }.reduce(0) do |sum, n| sum + n end
   measured = System.Profile.measure("steppers-#{seen}") do churn(40000, 1) end
   puts("#{written} #{read.ok?} #{seen} #{sliced.size} #{sliced[428]} #{runs} #{flat_sum}")
   puts("#{cubes.size} #{cubes[299]} #{found.size} #{found[30]} #{left.edit_distance(right)} #{left.jaro_winkler(right)}")
-  puts(measured)
+  puts("#{measured} #{Bytes.concat(packed).size > 100} #{round} #{parts}")
 end
 """
 
 
 def test_the_state_of_each_stepper_is_followed_by_evacuations(tmp_path):
     bytecode = program(tmp_path, "steppers", STEPPERS)
-    output = ('ok() true 26890 429 43 ok(3015) ok(4518780)\n300 ok("cube-27000000-6490") 399 2109 720 0.88\n868890\n')
+    output = ('ok() true 26890 429 43 ok(3015) ok(4518780)\n300 ok("cube-27000000-6490") 29999 2109 4800 0.88\n'
+              '868890 true ok(5890) ok(3200000)\n')
     for mode in young_modes():
         path = tmp_path / ("steppers-%s.trace" % mode)
-        result = vm(bytecode, args=[tmp_path / ("rows-%s.txt" % mode)],
-                    env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+        env = {"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc,profile", "AGENTICA_VM_TRACE_FILE": path}
+        result = run([*vm_command(), "--schedulers", "1", "--", bytecode, tmp_path / ("rows-%s.txt" % mode)],
+                     env=vm_environment(env))
         assert (result.code, result.stdout, result.stderr) == (0, output, ""), mode
         # A build without the trace (TRACE=0) writes no file.
         if mode != "off" and path.exists():

@@ -894,7 +894,8 @@ static agc_value edit_distance(agc_vm *vm, agc_value *args, uint32_t span, bool 
   distance_run local, *r = direct ? &local : agc_alloc(sizeof *r);
   uint32_t small_points[DISTANCE_STACK];
   size_t small_row[DISTANCE_STACK + 1];
-  *r = (distance_run){.texts = {args[swapped ? 1 : 0], args[swapped ? 0 : 1]}, .b = (const uint8_t *)ys, .n = xn, .m = yn, .b_bytes = yb,
+  *r = (distance_run){.texts = {args[swapped ? 1 : 0], args[swapped ? 0 : 1]},
+                      .b = (const uint8_t *)ys, .n = xn, .m = yn, .b_bytes = yb,
                       .cap = cap, .top = cap + 1, .i = 1, .span = span};
   r->a = code_points(xs, xb, xn, direct ? small_points : NULL);
   r->row = direct && xn < DISTANCE_STACK + 1 ? small_row : agc_alloc_atomic(agc_size_mul(xn + 1, sizeof *r->row));
