@@ -156,8 +156,8 @@ The job graph and the reason for each job are in the comments of the YAML and of
 rebuilds nothing; the log line `no file of dist/ or build/ changed` is the
 proof). These are the rules they do not show.
 
-- Runners are pinned (`ubuntu-24.04`, never `ubuntu-latest`): the floating
-  label moved to 26.04, whose `apt-get update` lacked the Ubuntu archives
+- Linux runners are pinned (`ubuntu-24.04`), never the floating `latest`
+  label: it moved to 26.04, whose `apt-get update` lacked the Ubuntu archives
   (`libgc-dev` not found). Moving to a newer image is a deliberate change.
 - Compile gate: `build` (the VM and the C tests, `-Werror`) is the first job;
   every job that compiles on its own (`sanitizer-build`, `tsan-build`, `lint`,
