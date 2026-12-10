@@ -716,6 +716,8 @@ typedef struct {
   /* The copy of each object that left the window, by an escape or the evacuation. */
   agc_evac_pair *table;
   size_t cap, used;
+  /* The task's register file was much larger than its frames need at the last evacuation (evacuate, vm/task.c). */
+  bool oversized;
 } agc_young_window;
 typedef struct {
   agc_young_space scanned, atomic;
