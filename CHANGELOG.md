@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A program that runs out of memory or reaches `--max-heap` on several schedulers at once writes its `RUNTIME-HEAP-LIMIT` or out-of-memory line once, not once per scheduler.
+
 ## [0.43.0-beta.1] - 2026-12-10
 
 ### Fixed

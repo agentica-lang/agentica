@@ -6,6 +6,7 @@
  * Design: docs/vm/05-values-execution-builtins.md §5.
  */
 #include "core.h"
+#include "sys.h"
 
 #include <float.h>
 #include <math.h>
@@ -201,19 +202,7 @@ static bool over_limit; // NOLINT(cppcoreguidelines-avoid-non-const-global-varia
 static atomic_size_t heap_used; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
-/* The thread that ends the run for memory writes its line alone; one that comes later spins until the exit, which
-   is one write away. */
-static void ends_once(void) {
-  static atomic_flag ending = ATOMIC_FLAG_INIT;
-  while (atomic_flag_test_and_set(&ending)) {
-  }
-}
-
-_Noreturn void agc_out_of_memory(void) {
-  ends_once();
-  agc_tty_restore();
-  ssize_t ignored = write(2, oom_line, sizeof oom_line - 1);
-  (void)ignored;
+static _Noreturn void leave(void) {
 #ifdef AGC_FUZZ
   /* 70 is libFuzzer's timeout exit code, so abort() (a crash) is used instead and the input is saved. */
   abort();
@@ -222,13 +211,28 @@ _Noreturn void agc_out_of_memory(void) {
 #endif
 }
 
-_Noreturn void agc_heap_limit_reached(void) {
-  ends_once();
+/* The first thread that ends the run for memory writes the line; one that comes later gives it up to 100 ms to
+   write it, then leaves without a line. The first may be stopped by a collection of the later one, so the wait has
+   an end. */
+static _Noreturn void end_with(const char *line, size_t len) {
+  static atomic_flag ending = ATOMIC_FLAG_INIT;
+  static atomic_bool written;
+  if (atomic_flag_test_and_set(&ending)) {
+    for (int tries = 0; tries < 100 && !atomic_load(&written); tries++) agc_sys_sleep_ms(1);
+    leave();
+  }
   agc_tty_restore();
-  ssize_t ignored = heap_limit_json ? write(2, limit_json, sizeof limit_json - 1)
-                                    : write(2, limit_line, sizeof limit_line - 1);
+  ssize_t ignored = write(2, line, len);
   (void)ignored;
-  _Exit(70);
+  atomic_store(&written, true);
+  leave();
+}
+
+_Noreturn void agc_out_of_memory(void) { end_with(oom_line, sizeof oom_line - 1); }
+
+_Noreturn void agc_heap_limit_reached(void) {
+  if (heap_limit_json) end_with(limit_json, sizeof limit_json - 1);
+  end_with(limit_line, sizeof limit_line - 1);
 }
 
 size_t agc_heap_limit(void) { return heap_limit; }
@@ -263,29 +267,12 @@ bool agc_heap_room(size_t outside) {
    mode), of every thread. The bytes are added first, so two takers cannot both fit in the same room. */
 static atomic_size_t heap_outside; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/* The heap may grow to the limit less the memory outside it. The count is read again after the store, so the last
-   of two threads that changed it leaves the bound of the count it has now. Zero would mean no bound. */
-static void heap_bound(void) {
-#ifndef AGC_NO_GC
-  if (!heap_limit) return;
-  size_t outside;
-  do {
-    outside = atomic_load(&heap_outside);
-    GC_set_max_heap_size(outside < heap_limit ? heap_limit - outside : 1);
-  } while (atomic_load(&heap_outside) != outside);
-#endif
-}
-
 void agc_heap_take(size_t bytes) {
   size_t held = atomic_fetch_add(&heap_outside, bytes);
   if (held > SIZE_MAX - bytes || !agc_heap_room(held + bytes)) agc_heap_limit_reached();
-  heap_bound();
 }
 
-void agc_heap_give(size_t bytes) {
-  atomic_fetch_sub(&heap_outside, bytes);
-  heap_bound();
-}
+void agc_heap_give(size_t bytes) { atomic_fetch_sub(&heap_outside, bytes); }
 
 /* A limit under the heap the process already has is that heap: it cannot shrink, only stop growing. */
 void agc_heap_limit_set(size_t bytes, bool json) {
@@ -297,7 +284,6 @@ void agc_heap_limit_set(size_t bytes, bool json) {
   heap_limit_json = json;
 #ifndef AGC_NO_GC
   GC_set_max_heap_size(bytes);
-  heap_bound();
   /* libgc gives up at the first growth the limit refuses, even when most of the heap is garbage it has not
      collected yet; with retries it collects first. */
   GC_set_max_retries(bytes ? 2 : 0);
@@ -307,9 +293,9 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 #ifndef AGC_NO_GC
 static void *on_gc_oom(size_t size) {
   if (heap_limit) {
-    size_t heap = GC_get_heap_size(), outside = atomic_load(&heap_outside);
-    size_t bound = outside < heap_limit ? heap_limit - outside : 0;
-    if (heap >= bound || size >= bound - heap || bound - heap - size <= HEAP_LIMIT_SLACK) agc_heap_limit_reached();
+    size_t heap = GC_get_heap_size();
+    if (heap >= heap_limit || size >= heap_limit - heap || heap_limit - heap - size <= HEAP_LIMIT_SLACK)
+      agc_heap_limit_reached();
   }
   agc_out_of_memory();
   return NULL;
