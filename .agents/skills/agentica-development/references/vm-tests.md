@@ -66,8 +66,9 @@ What the files cannot see, or how they must run:
   chunk let go.
 - With `all`, a loop that makes small values gets its own chunks back and
   causes few collections (3 or 4 where `off` has hundreds; on macOS the first
-  sample of the heap in use may be 0). A test that reads the `gc collect` lines of the
-  trace after such a loop makes values of 4 KiB or more, which go to libgc.
+  sample of the heap in use may be 0). A test that reads the `gc collect`
+  lines of the trace after such a loop makes values of 4 KiB or more, which
+  go to libgc.
 
 - The `VM_PY_TESTS` modules also run on the ASan (`-DAGC_NO_GC`) and TSan
   binaries. A test that needs libgc skips like its neighbours

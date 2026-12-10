@@ -258,7 +258,8 @@ static bool fits(size_t outside) {
 }
 
 /* With a limit, whether three quarters of it are in use: what holds memory that a collection does not free (the
-   pools of young chunks, vm/nursery.c) lets it go then. Two reads under the collector's lock. */
+   pools of young chunks, vm/nursery.c) lets it go then. The heap's size and its free bytes are two reads, each
+   under the collector's lock, so not one picture of the heap: the answer only says when to let memory go. */
 bool agc_heap_tight(void) {
   if (!heap_limit) return false;
   size_t used = heap_in_use(), outside = atomic_load_explicit(&heap_outside, memory_order_relaxed);

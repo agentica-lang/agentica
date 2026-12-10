@@ -158,15 +158,7 @@ static void reuse(const agc_young_region *r) {
 #ifdef AGC_GC_STRESS
   memset(r->start, GONE_BYTE, (size_t)(r->end - r->start));
 #endif
-  if (!r->pool || !pool) return;
-  /* Under --max-heap a collection frees no chunk of a pool, so once the heap is nearly full the pools go: each
-     scheduler that runs lets a chunk go at its next evacuation and empties its own here, with no other thread's
-     pool to reach, and an idle one holds none. */
-  if (agc_heap_tight()) {
-    agc_young_pool_clear();
-    return;
-  }
-  if (pool->bytes + row_room(r->pool) > AGC_YOUNG_POOL) return;
+  if (!r->pool || !pool || pool->bytes + row_room(r->pool) > AGC_YOUNG_POOL) return;
   char **slot = row_slots(r->pool);
   for (int k = 0; k < AGC_YOUNG_SPARE; k++) {
     if (slot[k]) continue;
@@ -181,13 +173,22 @@ static void reuse(const agc_young_region *r) {
 
 void agc_young_hold(agc_young *young) { young->hold = true; }
 
+/* Under --max-heap a collection frees no chunk of a pool, so once the heap is nearly full the pools go: each
+   scheduler that runs lets its chunks go at its next evacuation and empties its own pool here, with no other
+   thread's pool to reach, and an idle one holds none. Asked once for all the parts. */
 static void let_go(const agc_young_region *region, uint32_t regions, uint64_t owner) {
+  agc_young_pool *kept = pool;
+  if (regions && kept && mode != AGC_YOUNG_CHECK && agc_heap_tight()) {
+    agc_young_pool_clear();
+    pool = NULL;
+  }
   for (uint32_t k = 0; k < regions; k++) {
     if (mode == AGC_YOUNG_CHECK)
       agc_young_let_go(region[k].start, region[k].end, owner);
     else
       reuse(&region[k]);
   }
+  pool = kept;
 }
 
 void agc_young_release(agc_young *young) {

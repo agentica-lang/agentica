@@ -217,7 +217,7 @@ vm-gc-stress: dist/agentica$(EXE)
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=all \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
-	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 \
+	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_EXPECT_GC_STRESS=1 \
 	  PYTEST_ADDOPTS="-k tasks_that_wait_on_a_job_keep_their_values" \
 	  $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_multicore.py"
 ifeq ($(shell uname -s),Linux)

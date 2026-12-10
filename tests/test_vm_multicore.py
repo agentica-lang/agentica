@@ -15,6 +15,7 @@ import functools
 import hashlib
 import json
 import os
+import platform
 import re
 import signal
 import socket
@@ -705,6 +706,9 @@ def test_the_pools_of_young_chunks_go_when_the_heap_is_near_its_limit(tmp_path):
         pytest.skip("needs young chunks and the collector")
     if SCHEDULERS != "4" or stress_build():
         pytest.skip("the limit is measured at four schedulers on a build that is not the GC stress one")
+    # 64 MB is 8 MB over what the run needs on Linux x86-64; how libgc grows its heap differs elsewhere.
+    if not TARGET_OS.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
+        pytest.skip("the limit is measured on Linux x86-64")
     bytecode = program(tmp_path, "pools", POOLS_UNDER_A_LIMIT)
     result = vm(bytecode, "--max-heap", "64m", env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))
     assert (result.code, result.stdout) == (0, "300000 75911112\n"), result.stderr
@@ -759,6 +763,8 @@ end
 @host_only(WINDOWS, "the job is the read of a `sh` process, a POSIX program")
 def test_tasks_that_wait_on_a_job_keep_their_values_while_others_take_chunks_in_the_stress_build(tmp_path):
     if not stress_build():
+        # make vm-gc-stress sets the mark: there a binary that is not the stress build is a failure, not a skip.
+        assert not os.environ.get("AGENTICA_EXPECT_GC_STRESS"), "AGENTICA_VM_BINARY is not a GC stress build"
         pytest.skip("for the GC stress build, which fills every chunk let go")
     bytecode = program(tmp_path, "held", HELD_BY_A_JOB)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all"}, timeout=scaled(300))

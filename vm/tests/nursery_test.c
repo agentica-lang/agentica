@@ -86,13 +86,16 @@ static void reuses(void) {
   assert(pool.chunk[0][0][0] == scanned && pool.chunk[0][1][0] && pool.chunk[1][0][0] == atomic);
   agc_young_pool_clear();
   assert(!pool.chunk[0][0][0] && !pool.chunk[0][1][0] && !pool.chunk[1][0][0] && !pool.bytes);
-  /* The pool keeps AGC_YOUNG_POOL bytes at most: the rest of what a task lets go is the collector's again. */
+  /* The pool keeps AGC_YOUNG_POOL bytes at most: the rest of what a task lets go is the collector's again. Two
+     chunks of each size and kind, which this task has, are nearly twice that. */
   agc_young wide = {.owner = OWNER + 2, .chunks = true};
   (void)agc_young_enter(&wide);
   (void)agc_alloc_young(1000);
-  while (wide.window->taken < 3 * AGC_YOUNG_POOL) (void)agc_alloc_young(1000);
+  while (wide.window->taken < 2 * AGC_YOUNG_POOL) (void)agc_alloc_young(1000);
+  while (wide.window->taken < 4 * AGC_YOUNG_POOL) (void)agc_alloc_young_atomic(1000);
   agc_young_drop(&wide);
   assert(pool.bytes > AGC_YOUNG_POOL / 2 && pool.bytes <= AGC_YOUNG_POOL);
+  assert(!pool.chunk[0][AGC_YOUNG_SIZES - 1][1] || !pool.chunk[1][AGC_YOUNG_SIZES - 1][1]);
   /* Under --max-heap with three quarters of the limit in use (here bytes counted outside the heap), a chunk let go
      empties the pool and stays out of it, since no collection frees a chunk of a pool. */
   const size_t limit = (size_t)1 << 30, most = limit / 8 * 7;

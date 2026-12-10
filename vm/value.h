@@ -826,8 +826,8 @@ void agc_young_stale(const void *p, uint64_t task);
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the
    copy, then agc_evac_end copies what those copies reach and starts a new window. The chunks let go are used again
    (the scheduler's pool), so whatever else pointed into the window got a copy first (agc_escape); values are
-   immutable, so either copy serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers under its AGC_EVAC_ kind and
-   the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
+   immutable, so either copy serves. Each layout copies its own children: agc_evac_copy queues a copy with pointers
+   under its AGC_EVAC_ kind and the scan of that kind (list.c, map.c, json_value.c) hands each child back. */
 typedef enum {
   AGC_EVAC_VALUES, AGC_EVAC_LIST, AGC_EVAC_BRANCH, AGC_EVAC_LEAF, AGC_EVAC_MAP, AGC_EVAC_HAMT, AGC_EVAC_KEYS,
   AGC_EVAC_JSON
