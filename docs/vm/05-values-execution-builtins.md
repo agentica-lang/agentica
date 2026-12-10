@@ -174,7 +174,8 @@ does not make obvious:
   with chunks needs (the table, the held parts, the count of bytes) is in an
   `agc_young_window` made with the first chunk, so a task without chunks
   stays small. A `gc` trace line
-  `evacuate task= copied=` reports each one, with the copies that it made
+  `evacuate task= copied= registers=` reports each one, with the size of
+  the task's register file after it and the copies that it made
   itself (not the escapes before it). The GC stress build evacuates
   at the start of every turn after one that bumped.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
@@ -231,9 +232,9 @@ does not make obvious:
   many idle tasks hold about 1 MiB each; F3 evacuates at a park. The mappings
   of the check mode are outside libgc, so `--max-heap` does not count them. An
   evacuation clears the registers above the task's frames, which held stale
-  pointers into the window, and first makes the register file again at twice
-  what the frames need when a deep call left it more than twice that, so the
-  clearing costs what the frames do; a register of a live frame that the frame
+  pointers into the window, and first halves the register file when a deep
+  call left it more than four times what the frames need, from the second
+  evacuation in a row that finds it so; a register of a live frame that the frame
   has not written yet may still hold one: nothing reads it today, and chunk
   reuse must clear or skip such registers first. ASan builds never use chunks.
 

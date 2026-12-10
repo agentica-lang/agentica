@@ -1199,17 +1199,22 @@ static void evacuate(agc_vm *vm, agc_task *t) {
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
   /* What the registers above the frames still hold of the window that is gone. A register file that a deep call
-     left much larger than the frames need is made again at twice their size, so this costs what the frames do, not
-     what the deepest call of the task did; the next deep call grows it as the first one did. */
-  size_t room = 2 * (live + REGISTERS_SPARE);
-  if (t->reg_capacity > 2 * room) {
-    agc_value *regs = agc_alloc(room * sizeof *regs);
+     left more than four times what the frames need (and some spare) is halved, from the second evacuation in a row
+     that finds it so: a task that goes deep again and again keeps its file, and one that stays shallow pays, over
+     all its evacuations, about twice the size the file had. Half of 2^k - 1 registers is the size before it
+     (stack_capacity in vm/interp.c), and the next deep call grows the file as the first one did. */
+  bool oversized = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
+  if (oversized && t->young.window->oversized) {
+    size_t half = (t->reg_capacity - 1) / 2;
+    agc_value *regs = agc_alloc(agc_size_mul(half, sizeof *regs));
     memcpy(regs, t->regs, live * sizeof *regs);
     t->regs = regs;
-    t->reg_capacity = room;
+    t->reg_capacity = half;
   }
+  t->young.window->oversized = oversized;
   for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
-  AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu", t->id, e.copied);
+  AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu registers=%zu", t->id, e.copied,
+            t->reg_capacity);
 }
 
 /* One turn of T on this scheduler and its end. True when `main` has returned. */

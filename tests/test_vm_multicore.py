@@ -727,10 +727,21 @@ end
 
 def test_a_deep_call_before_and_after_evacuations_gives_the_same_value(tmp_path):
     bytecode = program(tmp_path, "deep", DEEP_THEN_FLAT)
-    outputs = {mode: vm(bytecode, env={"AGENTICA_GC_YOUNG": mode}) for mode in young_modes()}
+    outputs, sizes = {}, {}
+    for mode in young_modes():
+        path = tmp_path / ("deep-%s.trace" % mode)
+        outputs[mode] = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc",
+                                          "AGENTICA_VM_TRACE_FILE": path})
+        trace = path.read_text(encoding="utf-8") if path.exists() else ""
+        sizes[mode] = [int(n) for n in re.findall(r" gc evacuate task=\d+ copied=\d+ registers=(\d+)", trace)]
+        assert len(sizes[mode]) == trace.count(" gc evacuate task="), mode
     for mode, result in outputs.items():
         assert (result.code, result.stdout, result.stderr) == (0, outputs["off"].stdout, ""), mode
     assert re.fullmatch(r"kept-\d+ \d+ true\n", outputs["off"].stdout)
+    # The register file of the deep call is halved at each evacuation of the flat part (a build without the trace,
+    # TRACE=0, shows none), down to a size the second deep call has to grow.
+    for seen in sizes.values():
+        assert not seen or (max(seen) > 100000 and min(seen) < 4096), seen
 
 
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
