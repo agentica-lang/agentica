@@ -76,15 +76,17 @@ Agentica version and one format version, and must check both as above.
 - A table is a `u32` count and then the entries. Before it allocates, the
   reader checks that `count * minimum entry size` fits in the bytes left, else
   `<what> count exceeds the file`. The minimum sizes are in the tables below.
-- Every index is checked against the table it names. Every reject is an
+- Every index in a table field is checked against the table it names, and
+  every instruction operand against the real table size, except `FIELD` and
+  `PAYLOAD`, whose `c` is checked against the largest field count or arity of
+  the file and then at run time (18.4.3). Every reject is an
   `invalid bytecode` error (exit 2), and no program code runs before the whole
   file is checked.
 - Limits: a file is at most 256 MiB (`AGC_MAX_FILE_BYTES`). The loader has a
   memory budget of 4 times the file length plus 1 MiB, charged by each
   allocation, and rejects a file that needs more (`file needs too much memory`).
 - An index that `u16` operands cannot hold (more than 65,535 structs or
-  variants) is refused by the writer (`BYTECODE-LIMIT`); the reader checks every
-  operand against the real table size.
+  variants) is refused by the writer (`BYTECODE-LIMIT`).
 
 ### 18.3 File layout
 
@@ -119,16 +121,18 @@ The reader checks each field as it reads it, with these rules.
 
 **Header.** The magic is exactly `AGCB`. The two versions as in 18.1.
 
-**Sources.** The name is the path from the folder of the entry file
-(`main.agc`, `lib/util.agc`, `../x.agc`), `std/NAME.agc` for a standard module
-(a user file in a `std/` folder is `./std/NAME.agc`), `<prelude>/NAME.agc` for
-the prelude, or `pkg/NAME@VERSION/...` for a fetched package; never an absolute
-path. The VM prints it in diagnostics. The text is the whole source. A prelude
-source has an empty text. The loader marks a source as library code when its
-name starts with `std/`, `<prelude>/` or `pkg/` (except a `pkg/` folder whose
-label ends in `@workspace` or `@path`); this matters only to `--coverage`.
-Each source's text is split on LF to find its lines, and the length of each
-line is counted in characters.
+**Sources.** The name is the path from the folder of the entry file (`main.agc`,
+`lib/util.agc`, `../x.agc`), `std/NAME.agc` for a standard module (a user file
+in a `std/` folder is `./std/NAME.agc`), `<prelude>/NAME.agc` for the prelude,
+or `pkg/NAME@VERSION/...` for a fetched package; never an absolute path. The VM
+prints it in diagnostics. The text is the whole source. A prelude source has an
+empty text. The loader marks a source as library code when its name starts with
+`std/`, `<prelude>/` or `pkg/` (except a `pkg/` folder whose label ends in
+`@workspace` or `@path`); this matters only to `--coverage`. `--source-root DIR`
+puts `DIR/` before the relative names that do not start with `std/` after the
+load ([§9](08-loader-and-cli.md#9-cli-and-packaging)); the file keeps the names
+as written. Each source's text is split on LF to find its lines, and the length
+of each line is counted in characters.
 
 **Spans.** At least one span (span 0 is the program span). Each: the source
 index is in range; start and end lines are from 1 to the source's line count;
@@ -232,11 +236,15 @@ After the types comes the **decodable struct records**: a `u32` count (min 8),
 and for each record a `u32` struct index (strictly increasing, in range), the
 `str` linked name, and one `u32` type index for each field of that struct (each
 in range). A linked name with a `[` (`List[@2::Point]`) stands for a root that
-is a List or Map; the struct then has exactly one field. No two records of
-structs, enums and instances may have the same linked name. A type of kind 6
-must name a struct that has a record (`type names a struct without field
-types`). A type of kind 7 needs the `JSON.Field` enum, and one of kind 8 needs
-the `Optional` enum.
+is a List or Map; the struct then has exactly one field. Two structs may not
+share a linked name, and two decodable enums may not (checked as each section is
+read). The check across structs, enums and instances runs only when the Struct
+instances section is present (`check_json_names`). A type of kind 6 must name a
+struct that has a record (`type names a struct without field types`). A type of
+kind 9 needs the record of its enum in the Decodable enums section (`type names
+an enum without payload types`). A type of kind 7 needs the `JSON.Field` enum,
+and one of kind 8 needs the `Optional` enum. Kinds 19 to 21 are for
+`Term.decode` alone: `JSON.decode` fails on them.
 
 #### 18.3.3 A function
 
@@ -285,6 +293,13 @@ one is written then).
   default must fit the field's type in the struct record and in every instance
   of the struct (an Int in range for a narrow integer type; an exact tag
   otherwise), and the struct must be one `JSON.decode` can build.
+
+The writer emits them only when needed: Decodable enums when a program uses a
+type name as a value (`JSON.decode(text, T)`) and an enum is reachable from it;
+Struct instances when a generic struct instance is decodable; Field defaults
+when a struct that `JSON.decode` can build has a field with a default. A field
+of type `Optional` or `JSON.Field` never has a default record, since a missing
+key already has a value.
 
 A VM that does not implement typed JSON parses these sections and keeps
 nothing from them.
@@ -347,7 +362,7 @@ num  opcode         operands  meaning
  21  SUB_F          a b c     Float subtract
  22  MUL_F          a b c     Float multiply
  23  DIV_F          a b c     Float divide; a zero divisor (either sign) fails
- 24  NEG_F          a b       Float negate
+ 24  NEG_F          a b       Float negate; also one Float32
  25  LT_F           a b c     Float < to Bool; NaN gives false
  26  LE_F           a b c     Float <= to Bool
  27  CONCAT         a b c     String R[b] + R[c]
@@ -410,7 +425,7 @@ The loader checks, besides register operands and windows:
 - ENUM: c in variants; window of its arity.
 - IS_VARIANT: c in variants.
 - PAYLOAD: c below the largest arity of any variant.
-- TAIL_CALL: as CALL.
+- TAIL_CALL: as CALL, but no argument-span check for a prelude function.
 - MAP: c <= 255; window of 2c.
 - CALL_VALUE: window R[a .. a+b].
 - CLOSURE: bx in functions; window of its captures; not an entry with globals.
@@ -472,10 +487,10 @@ must do the same and must not read memory past what a tag allows.
   an Int, UInt64, Ref, String or Bytes (`agc_key_hash` in `vm/map.c`); another
   tag is `RUNTIME-INTERNAL`.
 - **`FIELD`, `PAYLOAD`:** read item `c` of the value's own items; past them is
-  `RUNTIME-INTERNAL`. The loader checks `c` only against the largest count of
-  the file.
+  `RUNTIME-INTERNAL` at span 0. The loader checks `c` only against the largest
+  count of the file.
 - **`STRUCT_WITH`:** the receiver must be a struct of the update's type with
-  that type's field count, else `RUNTIME-INTERNAL`.
+  that type's field count, else `RUNTIME-INTERNAL` at span 0.
 - **`ENUM`** of a variant with arity 0 gives the one shared value of that
   variant. **`IS_VARIANT`** compares the global variant number.
 - **`JUMP_VARIANT a b c`** is followed by `c` `JUMP` instructions, the table.
@@ -598,9 +613,9 @@ calls it.
 - The **key** is the implementation key of the compiler catalog
   (`compiler/catalog/builtins_<module>.agc`), such as `puts` (for both `puts`
   and `IO.puts`), `Map.get.optional`, `String.index_of.optional`,
-  `Bytes.Builder.write`. Overloads are separate pairs by arity (`Map.get` 2 and
-  3, `ok` 0 and 1). The VM finds the pair in its own table (the first match
-  wins); there is no other way to find a builtin.
+  `Bytes.Builder.write`. Overloads are separate pairs by arity
+  (`Map.get.optional` 2 and `Map.get` 3, `ok` 0 and 1). The VM finds the pair in
+  its own table (the first match wins); there is no other way to find a builtin.
 - The **call** reads its arguments from the window `R[a .. a+arity-1]`, in
   order, and writes the result to `R[a]`. The loader checks the window against
   the arity. An argument that is a block or `&name` is a function value.
@@ -622,11 +637,11 @@ calls it.
 
 #### 18.5.1 The `core` profile
 
-A VM that does not implement all the builtins of the C VM declares a
-profile: the set of `(key, arity)` pairs it implements. This is the proposed
-`core` profile for a small VM: Int, Float, String, List, Map, Set, Range,
-Result and Optional, JSON, cooperative tasks and channels, timers and clocks,
-and standard input and output. Every pair below exists in the C VM (a test,
+A VM that does not implement all the builtins of the C VM declares a profile:
+the set of `(key, arity)` pairs it implements. This is the proposed `core`
+profile for a small VM: Int, Float, String, List, Map, Set, Range, Result and
+Optional, untyped JSON, cooperative tasks and channels, timers and clocks, and
+standard input and output. Every pair below exists in the C VM (a test,
 `tests/test_bytecode_format_doc.py`, checks the names against the tables of
 `vm/`).
 
@@ -663,7 +678,7 @@ map     Map.put/3 Map.has_key?/2 Map.size/1 Map.keys/1 Map.values/1
 json    JSON.parse/1 JSON.encode/1 JSON.from/1 JSON.object/1 JSON.array/1
         JSON.null/0 JSON.null?/1 JSON.get/2 JSON.at/2 JSON.string/1
         JSON.int/1 JSON.float/1 JSON.bool/1 JSON.list/1 JSON.kind/1
-        JSON.node/1 JSON.decode/2 JSON.decode/3 JSON.schema/1
+        JSON.node/1
 tasks   Task.spawn/1 Task.spawn/2 Task.await/1 Task.await/2
         Task.await_result/1 Task.await_result/2 Task.cancel/1 Task.current/0
         Task.id/1 Task.alive?/1 Task.pending_count/0 Task.sleep/1
@@ -674,7 +689,8 @@ time    Time.now_ms/0 Time.monotonic_ms/0 Time.monotonic_ns/0
 
 `__fail_arg/3` is in the profile because the prelude functions of ordinary
 programs call it; it is the only `__` builtin of the profile. The profile has
-no Bytes, UInt64, Float32 or narrow integers, no files, paths, processes,
+no typed JSON (`JSON.decode`, `JSON.schema`), no Bytes, UInt64, Float32 or
+narrow integers, no files, paths, processes,
 sockets, TLS, HTTP, regular expressions, crypto, logging, random numbers,
 `Task.map`, task links and monitors, actors, `Native.*` calls or `Lazy`.
 `Time` is the clock; `Task.sleep` and the timeout of `Task.await` are the
@@ -717,13 +733,18 @@ input, `NAME.args` the program arguments (double-quoted strings; `@fixtures/x`
 is the absolute path of `tests/fixtures/x`, `@tmp` a fresh scratch folder),
 `NAME.env` the environment (`("NAME" . "value")` pairs), `NAME.channel` a
 program for the channel peer, and a name that starts with `spawn-denied` runs
-with process spawning denied. Set `AGENTICA_SCHEDULERS=1`: the goldens are taken
-at one scheduler. `tests/vm_diff_support.py` is the reference runner (the
-`Fixture` class reads the sidecars) and [§12.1](12-testing-and-pr-plan.md)
-describes the checks:
+with process spawning denied. The goldens are taken at one scheduler
+(`AGENTICA_SCHEDULERS=1`) with `LC_ALL=C.UTF-8` and `LANG=C.UTF-8`, and the VM
+runs with `--json`, `--source-root` set to the folder `tests/fixtures/vm` (so
+stored names print under it), `--deny-run` for the `spawn-denied*` fixtures, and
+`--max-steps N` in the sweeps. `tests/vm_diff_support.py` is the reference
+runner (the `Fixture` class reads the sidecars) and
+[§12.1](12-testing-and-pr-plan.md) describes the checks:
 
 - The exit code, stdout and the program's stderr are equal to the golden.
-- The diagnostic code, found on the last stderr line of the VM, is equal to
+- The diagnostic code is the `code` of the last stderr line, a JSON
+  diagnostic, when the exit code is 1 (and that line is not a task crash
+  record); that line is cut from the stderr before it is compared. It equals
   `code`. Message text and spans are not compared.
 - The steps: the VM may charge fewer than `steps`, and at most
   `max(10, steps / 10)` more. Runs with `--max-steps N` must give the golden

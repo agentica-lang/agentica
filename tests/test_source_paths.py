@@ -87,7 +87,7 @@ def pad_source_names(data, extra):
     """The bytes of an .agcb with `extra` more sources that have an empty name and an empty text.
 
     They go after the real ones, so every span still points at its source. Only the Sources section is read, with
-    the layout of docs/vm/03-ir-and-bytecode.md 4.6: magic, u32 format, str version, u32 count, (str, str) entries.
+    the layout of docs/vm/18-bytecode-format.md 18.3: magic, u32 format, str version, u32 count, (str, str) entries.
     """
     def skip_string(pos):
         return pos + 4 + struct.unpack_from("<I", data, pos)[0]

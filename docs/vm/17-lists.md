@@ -166,7 +166,7 @@ vm-latency`, run alone, must still pass its 250 ms limit.
 
 ### 17.7 Loader and untrusted input
 
-- A `.agcb` has no list constants (§4.6). Lists exist only as the result of
+- A `.agcb` has no list constants (§18.3.1). Lists exist only as the result of
   `LIST`, a builtin or the runtime. The loader checks the registers of
   `LIST_LEN`, `LIST_GET` and the window of `LIST`.
 - The limits stay as they are: 1,048,576 items for `List.repeat` and

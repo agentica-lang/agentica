@@ -266,6 +266,7 @@ EXCLUDED = {
     "tests/test_site_examples.py": "the code blocks of the site, checked with the site build",
     "tests/test_site_translations.py": "tools/site_translations.py, the Spanish pages against the English ones; "
         "pages.yml runs the tool, and this module tests it",
+    "tests/test_bytecode_format_doc.py": "a check of the docs against vm/ sources, the same on every system",
     "tests/test_frontend_bytecode.py": "frozen goldens of the front end stages; the spec and golden areas run it live",
     "tests/test_frontend_catalog.py": "frozen goldens of the front end stages; the spec and golden areas run it live",
     "tests/test_frontend_check.py": "frozen goldens of the front end stages; the spec and golden areas run it live",

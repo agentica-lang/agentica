@@ -198,55 +198,31 @@ Details that code and tests rely on:
 - `SAME` is false when the tags differ. Float compares by `eqv?`, so `-0.0` does
   not match `0.0` and NaN matches NaN.
 - `LIST_GET` checks `0 <= i < len` on the int64 before using it.
-- `MAP` puts its `c <= 255` pairs in order with the rule of `Map.put`: a
-  repeated key keeps its first position and takes the last value. A key that is
-  not Int or String (only in a hand-made file) is `RUNTIME-INTERNAL`.
-- A nullary `ENUM` returns the variant's shared value. `IS_VARIANT` compares the
-  global variant id, which is unique per enum declaration.
-- `FIELD` and `PAYLOAD` read item `c` of the value's own `n`. Past it is
-  `RUNTIME-INTERNAL`.
+- The semantics of `MAP`, `ENUM`, `FIELD`, `PAYLOAD` and `CALL_VALUE`, and of
+  `GLOBAL`, `GLOBAL_SET` and `TRY`, are in
+  [§18.4](18-bytecode-format.md#184-instructions).
 - `STRUCT_WITH`: the receiver must be the struct type that update entry `c`
   names, with the field count of that type's table entry (a hand-made file may
   put another value there); anything else is `RUNTIME-INTERNAL` (5.2). The
   loader has checked every field index of the entry, so the writes need no
   bounds test. The copy is linear in the field count, so the instruction
   charges `n * sizeof(agc_value)` bytes of cost, like `CONCAT`.
-- `GLOBAL` and `GLOBAL_SET` index the Globals table; the loader has checked
-  `bx` against the slot count. A slot starts as zeroed memory, which is tag 0,
-  `AGC_T_VOID`. No module constant has type `Void`, so tag 0 means "never set",
-  and `GLOBAL` of such a slot is `RUNTIME-INTERNAL` (only a hand-made file can
-  do it, or a `GLOBAL_SET` of a `Void`, which unsets the slot again). Neither
-  instruction charges cost beyond the `STEP`s of its function. `GLOBAL_SET` is
-  the only instruction that writes to the loaded program; the loader's Globals
-  rules (§8) make each one run at most once, before `main`, and
-  `10-io-multicore.md` §10.2.3 says why that makes the table safe to share.
-- An error in `TRY` returns from the frame like `RETURN`. An error in a `TRY` of
-  the entry function is `RUNTIME-INTERNAL` (the checker allows `try` only in
-  functions that return Result).
-- `CALL_VALUE` checks that `R[a]` is a function value whose function takes
-  exactly `b` parameters and has as many captures as the value holds.
+- `GLOBAL_SET` is the only instruction that writes to the loaded program; the
+  loader's Globals rules (§8) make each one run at most once, before `main`,
+  and `10-io-multicore.md` §10.2.3 says why that makes the table safe to share.
 
 ### 4.3 Calls, call windows and resumable builtins
 
-- `CALL a bx` starts the callee's frame at the caller's `R[a]`, so the arguments
-  are already its parameters. The result lands in `R[a]`. `CALL_VALUE` does the
-  same one register higher and checks the parameter count at run time; a
-  closure's captures follow the parameters. The lowerer keeps call windows at
-  the top of the live registers. A corrupt file that breaks this mixes up values
-  but stays memory safe.
-- `TAIL_CALL a bx` replaces the current frame. It grows the registers if the
-  callee needs more, moves the arguments down to the frame's base and jumps to
-  the callee. The callee's `RETURN` writes the result register of the `CALL`
-  that made the frame. `CALL`, `RETURN` and `TAIL_CALL` charge no steps. The
-  lowering puts the same `step`s before a tail call as before a call, so step
-  counts do not change.
+- The frames of `CALL`, `CALL_VALUE` and `TAIL_CALL` are in
+  [§18.4.5](18-bytecode-format.md#1845-calls-frames-tail-calls-and-closures).
+  The lowerer keeps call windows at the top of the live registers; a corrupt
+  file that breaks this mixes up values but stays memory safe. The lowering puts
+  the same `step`s before a tail call as before a call, so step counts do not
+  change.
 - `List.map`, `filter`, `reduce`, `each`, `any?`, `all?` and `sort_by` are
-  resumable builtins. `CALL_BUILTIN` pushes a native frame whose state lives in
-  a GC object that bytecode cannot reach. The interpreter pushes each callback
-  as a normal frame and resumes the native frame when the callback returns. No
-  builtin calls the interpreter from C, so a task can block inside a callback.
-  Iteration is bounded by the list length. `sort_by` collects all keys first,
-  then sorts.
+  resumable builtins that run as native frames (§18.4.5). The state lives in a
+  GC object that bytecode cannot reach. Iteration is bounded by the list
+  length. `sort_by` collects all keys first, then sorts.
 - `File.each_line` is a resumable builtin that also parks between callbacks (a
   stepper). `CALL_BUILTIN` runs the builtin function, which checks its arguments
   and installs a step function on the task; the interpreter then pushes a native
@@ -289,14 +265,15 @@ stops with `RUNTIME-STEP-LIMIT`.
 
 The file lists the builtins it uses as `(key, arity)`. The key is the
 implementation key in `compiler/catalog/builtins_<module>.agc`, not the written
-name: `puts` and `IO.puts` both import `"puts"`. Overloads such as `Map.get` and
-`ok` are separate entries by arity. The loader resolves each pair against the C
-table and rejects unknown pairs. The only internal helper builtins are the
-prelude-only ones: `__fail_arg(code, index, message)` (4.7) and the `__lazy_*`
-builtins of `Lazy`. Their names start with `__`, no program can call them (the
-checker knows them only in the files of the prelude), and the loader rejects a
-call to one from a function that has no prelude flag. `List.concat`, which the
-lowerer emits for long list literals, is the catalog builtin of that name.
+name: `puts` and `IO.puts` both import `"puts"`. Overloads such as
+`Map.get.optional` (2) and `Map.get` (3), or `ok` (0 and 1), are separate
+entries by arity. The loader resolves each pair against the C table and rejects
+unknown pairs. The only internal helper builtins are the prelude-only ones:
+`__fail_arg(code, index, message)` (4.7) and the `__lazy_*` builtins of `Lazy`.
+Their names start with `__`, no program can call them (the checker knows them
+only in the files of the prelude), and the loader rejects a call to one from a
+function that has no prelude flag. `List.concat`, which the lowerer emits for
+long list literals, is the catalog builtin of that name.
 
 ### 4.6 File format
 
