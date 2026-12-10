@@ -226,14 +226,15 @@ does not make obvious:
   parks deep in a recursion does not pay for that at every park. A task parked
   on a job keeps its window, which the job's data may read: a connection that
   waits for its next request is one. A task parked under both marks keeps its
-  chunks, usually about 64 KiB, under 256 KiB. When the turn ends any other way:
-  while the chunks of the tasks that can run are over 32 MiB together
+  chunks, usually about 64 KiB, under 256 KiB. When the task yields: while the
+  chunks of the tasks that can run are over 32 MiB together
   (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a task
-  that holds its share, the budget by the number of tasks. A sum over the
-  budget has a task with its share, so those evacuations bring it down; a
-  parked task that kept chunks is not in the sum (`agc_young_parked`), which
-  it could only pin. So many tasks that run in turns hold about the budget,
-  not a window each.
+  that holds its share, the budget by the number of tasks, and at least the
+  bytes of its registers. A sum over the budget has a task with its share, so
+  those evacuations bring it down (but for a task whose registers are more
+  than its chunks); a parked task that kept chunks is not in the sum
+  (`agc_young_parked`), which it could only pin. So many tasks that run in
+  turns hold about the budget, not a window each.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

@@ -1228,11 +1228,11 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
    are counted only over the budget. */
 static bool end_due(const agc_vm *vm, const agc_task *t, bool parked) {
   const agc_young *y = &t->young;
-  if (!parked) return agc_young_crowded(y) && agc_young_share_due(y, pending_tasks(vm) + 1);
-  if (!t->frame_count) return false;
+  if (!t->frame_count || (!parked && !agc_young_crowded(y))) return false;
   const agc_frame *f = &t->frames[t->frame_count - 1];
   size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
-  return agc_young_park_due(y, top * sizeof(agc_value));
+  size_t scan = top * sizeof(agc_value);
+  return parked ? agc_young_park_due(y, scan) : agc_young_share_due(y, pending_tasks(vm) + 1, scan);
 }
 
 /* One turn of T on this scheduler and its end. True when `main` has returned. */

@@ -584,6 +584,8 @@ end
 
 
 def test_a_parked_task_gives_back_the_chunk_whose_rest_was_its_window(tmp_path):
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
     bytecode = program(tmp_path, "rest", REST_KEPT)
     result = vm(bytecode, "--max-heap", "128m", env={"AGENTICA_GC_YOUNG": "all"})
     assert (result.code, result.stdout) == (0, "13625200 true\n"), result.stderr

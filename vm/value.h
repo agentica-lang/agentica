@@ -822,12 +822,12 @@ bool agc_young_due(const agc_young *young);
 /* The same at the end of a turn, after which agc_young_idle lets go what agc_evac_end keeps for the next window. For
    a task that ends it parked: at a lower mark, which grows with SCAN, the bytes of the registers an evacuation reads
    (0 asks whether any SCAN could make it due). For any other: while the chunks of the tasks that can run are over
-   their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS. agc_young_parked takes the
+   their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS, and SCAN at least. agc_young_parked takes the
    chunks that a parked task still holds out of the sum, and agc_young_resumed, at the start of its next turn, puts
    them back. */
 bool agc_young_park_due(const agc_young *young, size_t scan);
 bool agc_young_crowded(const agc_young *young);
-bool agc_young_share_due(const agc_young *young, uint64_t tasks);
+bool agc_young_share_due(const agc_young *young, uint64_t tasks, size_t scan);
 void agc_young_count(agc_young *young, bool counted);
 static inline void agc_young_parked(agc_young *young) {
   if (young->window && young->window->taken && !young->window->uncounted) agc_young_count(young, false);

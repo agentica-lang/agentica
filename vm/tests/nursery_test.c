@@ -112,7 +112,7 @@ int main(void) {
     agc_evac_begin(&e, &young);
     agc_evac_end(&e);
     agc_young_idle(&young);
-    assert(!sum && !young.regions && !agc_young_park_due(&young, 0) && !agc_young_share_due(&young, 1 << 20));
+    assert(!sum && !young.regions && !agc_young_park_due(&young, 0) && !agc_young_share_due(&young, 1 << 20, 0));
     (void)agc_alloc_young(16);
     assert(sum);
 #ifndef AGC_GC_STRESS
@@ -122,9 +122,11 @@ int main(void) {
     for (int k = 0; k < 70; k++) (void)agc_alloc_young(1000);
     assert(agc_young_park_due(&young, 0) && !agc_young_park_due(&young, (size_t)16 << 20));
     taken = young.window->taken;
-    assert(sum == taken && taken < ((size_t)1 << 20) && !agc_young_share_due(&young, 2));
+    assert(sum == taken && taken < ((size_t)1 << 20) && !agc_young_share_due(&young, 2, 0));
     sum = (size_t)32 << 20;
-    assert(agc_young_crowded(&young) && agc_young_share_due(&young, 1024) && !agc_young_share_due(&young, 16));
+    assert(agc_young_crowded(&young) && agc_young_share_due(&young, 1024, 0) && !agc_young_share_due(&young, 16, 0));
+    /* The registers' bytes are a floor of the share. */
+    assert(!agc_young_share_due(&young, 1024, (size_t)1 << 20));
     young.sum = NULL;
     assert(!agc_young_crowded(&young));
     young.sum = &sum;

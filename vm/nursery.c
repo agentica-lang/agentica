@@ -42,13 +42,14 @@
    turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
    go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
    with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
-   that kept chunks is not in the sum, which it cannot bring down until it runs. */
+   that kept chunks is not in the sum, which it cannot bring down until it runs. Nor are the parts that a job holds
+   (agc_young_hold), and a task whose park failed is out until its next turn: the sum is then low, and the budget
+   only looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
    window. */
 #define YOUNG_REST ((size_t)4)
-
 
 static void give_back(agc_young *y, size_t kept) {
   agc_young_window *w = y->window;
@@ -228,6 +229,10 @@ bool agc_young_park_due(const agc_young *y, size_t scan) {
   /* An evacuation reads every register of the task's frames, so the mark is at least their bytes: a task that parks
      deep in a recursion reads them once per as many bytes made, and holds in chunks at most what its registers
      take. */
+#ifdef AGC_GC_STRESS
+  /* The GC stress build evacuates at every park. */
+  scan = 0;
+#endif
   size_t mark = scan > YOUNG_PARK ? scan : YOUNG_PARK;
   return bumped(y, mark) || y->window->taken >= YOUNG_REST * mark;
 }
@@ -236,8 +241,11 @@ bool agc_young_crowded(const agc_young *y) {
   return y->regions && y->sum && atomic_load_explicit(y->sum, memory_order_relaxed) >= YOUNG_BUDGET;
 }
 
-bool agc_young_share_due(const agc_young *y, uint64_t tasks) {
-  return y->regions && y->window->taken >= YOUNG_BUDGET / (tasks ? tasks : 1);
+/* The share has the same floor as the mark of a park: with many tasks it is a few KiB, and a task deep in a
+   recursion would read all its registers at every turn. */
+bool agc_young_share_due(const agc_young *y, uint64_t tasks, size_t scan) {
+  size_t share = YOUNG_BUDGET / (tasks ? tasks : 1);
+  return y->regions && y->window->taken >= (share > scan ? share : scan);
 }
 
 void agc_young_count(agc_young *y, bool counted) {
