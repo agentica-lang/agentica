@@ -656,6 +656,10 @@ void agc_heap_limit_set(size_t bytes, bool json);
 size_t agc_heap_limit(void);
 /* Whether OUTSIDE bytes, held outside the collector's heap, fit under the limit; it may collect to find out. */
 bool agc_heap_room(size_t outside);
+/* The count of that memory for the whole process: agc_heap_take adds BYTES and ends the run when they do not fit
+   (agc_heap_limit_reached), agc_heap_give takes them off. */
+void agc_heap_take(size_t bytes);
+void agc_heap_give(size_t bytes);
 _Noreturn void agc_heap_limit_reached(void);
 unsigned agc_gc_version(void);
 void agc_gc_allow_threads(void);

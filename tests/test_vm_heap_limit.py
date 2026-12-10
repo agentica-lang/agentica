@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_binary
+from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment
 
 # A sanitizer build has no collector, and a GC stress build collects at every allocation.
 OTHER_BUILD = bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
@@ -88,6 +88,28 @@ def main() -> Void
 end
 """
 
+# Eight tasks that each keep every string they make.
+MANY_GROW = """\
+def grower(k: Int) -> Int
+  kept: List[String] = []
+  n = 0
+  while true
+    kept = kept.push("item number #{n} of #{k} with some text to take space")
+    n += 1
+  end
+
+  kept.size
+end
+
+def main() -> Void
+  ids = (0...8).to_a.map { |k| Task.spawn { grower(k) } }
+  for t in ids
+    Task.await(t)
+  end
+
+end
+"""
+
 CODE = "RUNTIME-HEAP-LIMIT"
 
 
@@ -99,6 +121,15 @@ def test_a_program_that_keeps_growing_ends_with_the_heap_limit(tmp_path):
     result = run_vm(bytecode, "--json", "--max-heap", str(64 << 20), timeout=scaled(120))
     assert (result.code, result.stdout) == (70, "1000\n"), result
     assert json.loads(result.stderr)["code"] == CODE, result
+
+
+@pytest.mark.skipif(OTHER_BUILD, reason="needs the collector of the default build")
+def test_schedulers_that_reach_the_limit_together_write_one_line(tmp_path):
+    bytecode = compile_text(MANY_GROW, "many", tmp_path)
+    env = vm_environment({"AGENTICA_SCHEDULERS": "4"})
+    for _ in range(3):
+        result = run_vm(bytecode, "--max-heap", "64M", timeout=scaled(120), env=env)
+        assert result.code == 70 and result.stderr.count(CODE) == 1, result
 
 
 def test_the_flag_reaches_a_program_run_from_its_source(tmp_path):

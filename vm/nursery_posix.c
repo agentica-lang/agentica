@@ -123,6 +123,9 @@ static void map_locked(void *data) {
 }
 
 char *agc_young_map(size_t size, bool scanned) {
+  /* A mapping with pages counts against --max-heap as the collector's heap does, until its task lets it go. Outside
+     the collector's lock: finding room may collect. */
+  agc_heap_take(size);
   request q = {.size = size, .scanned = scanned};
   agc_gc_locked(map_locked, &q);
   return q.start;
@@ -139,6 +142,7 @@ static void let_go_locked(void *data) {
     free(c);
   }
   char *start = q->start;
+  agc_heap_give((size_t)(q->end - start));
   if (mmap(start, (size_t)(q->end - start), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
     no_room();
   gone *g = &check.was[check.next++ % GONE];

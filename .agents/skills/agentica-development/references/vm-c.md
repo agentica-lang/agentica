@@ -208,7 +208,8 @@ else 0). SIGPIPE is ignored and every write is checked.
   `GC_REGISTER_FINALIZER_NO_ORDER` (the macro that matches the GC-debug build)
   and runs between turns (`agc_gc_finalize_pending`), never inside an
   allocation. OOM and abort
-  handlers only `write(2)` and `_Exit(70)`.
+  handlers only `write(2)` and `_Exit(70)`; for the memory exits a later
+  thread waits at most 100 ms for the first one's line, then exits.
 - `agc_weak` (`vm/value.c`) is the one weak reference: register it with
   `GC_GENERAL_REGISTER_DISAPPEARING_LINK` (the plain
   `GC_general_register_disappearing_link` clears a live object's link in the

@@ -591,6 +591,57 @@ def test_a_parked_task_gives_back_the_chunk_whose_rest_was_its_window(tmp_path):
     assert (result.code, result.stdout) == (0, "13625200 true\n"), result.stderr
 
 
+# 2000 tasks that each hold two chunks while they wait: 1000 strings so the task takes chunks from its next turn (32 KB
+# made, YOUNG_EARLY), a turn boundary, then 100 strings in chunks, under the mark of a park (64 KiB), so the park keeps
+# them. main closes the channel once every task has said it is there. In the check mode a chunk is a mapping of 64 KiB
+# outside the collector's heap: 256 MB of them, which --max-heap counts as it counts the heap. Not for a GC stress
+# binary, where every park evacuates.
+MAPPED = """\
+def idler(ch: Channel[Int], ready: Channel[Int], k: Int) -> Int
+  t = 0
+  for i in 0...1000
+    t += "junk-#{i}-#{k}-padpadpad".size
+  end
+  Task.sleep(0)
+  for i in 0...100
+    t += "more-#{i}-#{k}-padpadpad".size
+  end
+  ready.send(k, 60000).unwrap!
+  case ch.recv(600000)
+    ok(v) -> t + v
+    error(_) -> t
+  end
+end
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new()
+  ready: Channel[Int] = Channel.new(2000)
+  ids = (0...2000).to_a.map { |k| Task.spawn { idler(ch, ready, k) } }
+  for _ in 0...2000
+    ready.recv(60000).unwrap!
+  end
+  ch.close()
+  total = 0
+  for t in ids
+    total += Task.await(t)
+  end
+  puts(total)
+end
+"""
+
+
+def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):
+    if "check" not in young_modes():
+        pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
+    if without_collector():
+        pytest.skip("a sanitizer build has no collector")
+    bytecode = program(tmp_path, "mapped", MAPPED)
+    roomy = vm(bytecode, "--max-heap", "1g", env={"AGENTICA_GC_YOUNG": "check"})
+    assert (roomy.code, roomy.stdout, roomy.stderr) == (0, "48939000\n", "")
+    tight = vm(bytecode, "--max-heap", "64m", env={"AGENTICA_GC_YOUNG": "check"})
+    assert (tight.code, tight.stdout) == (70, "") and "RUNTIME-HEAP-LIMIT" in tight.stderr, tight.stderr
+
+
 # Tasks that each make about 1 MB of strings, in turns, and then wait on a channel. A window per task would be 600 MB
 # for 300 of them: a task gives its chunks back when it parks, and at the end of a turn when it holds its share while
 # the chunks of the tasks that can run are over their budget (vm/nursery.c).

@@ -55,6 +55,27 @@ jobs:
           AGENTICA_HEAVY_RACE_REPEATS: '20'
         run: poetry run python -m pytest tests/test_vm_multicore.py -q -k 20x
 
+  # The VM test modules with young chunks that fault once let go, in the interpreter and with the JIT on every loop.
+  young-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      AGENTICA_TEST_TIMEOUT_SCALE: '4'
+      AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_GC: vendored
+      AGENTICA_ZLIB: vendored
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+      - run: make vm-diff-build
+      - name: The VM test modules with AGENTICA_GC_YOUNG=check
+        run: make sweep-young-check
+      - name: The same with AGENTICA_JIT=always
+        if: ${{ !cancelled() }}
+        run: make sweep-young-check-jit
+
   # The JIT under the GC stress and sanitizer binaries, on both machines with an emitter; on arm64 also the front end
   # compiling itself with the JIT on it (the sweep job above does that on x86-64).
   jit-stress:
