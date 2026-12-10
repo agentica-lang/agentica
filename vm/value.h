@@ -786,6 +786,8 @@ void agc_young_leave(agc_young *outer);
 /* Makes POOL the one that this thread's tasks let chunks go to and take them from, and returns the one before (NULL:
    chunks go back to the collector). agc_young_pool_clear empties it: before the thread waits for work. */
 agc_young_pool *agc_young_pool_enter(agc_young_pool *pool);
+/* The bytes of the chunks that the windows and the pools of every thread hold now. */
+size_t agc_young_bytes(void);
 void agc_young_pool_clear(void);
 #ifdef AGC_GC_STRESS
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */

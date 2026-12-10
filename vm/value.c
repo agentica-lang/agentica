@@ -393,7 +393,10 @@ static void GC_CALLBACK on_gc_event(GC_EventType event) {
     if (event == GC_EVENT_MARK_START) {
       if (e->off || !e->seen) return;
       uint64_t garbage = stats.bytes_reclaimed_since_gc > e->found ? stats.bytes_reclaimed_since_gc - e->found : 0;
-      grow_from_live(e->used > garbage ? e->used - garbage : 0);
+      /* Less the young chunks that tasks and pools hold (vm/nursery.c): in use, and no data that a collection
+         marks, so the heap is not sized to three times them. */
+      uint64_t live = e->used > garbage ? e->used - garbage : 0, young = agc_young_bytes();
+      grow_from_live(live > young ? live - young : 0);
       return;
     }
     e->seen = true;

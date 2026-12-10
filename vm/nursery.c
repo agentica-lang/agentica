@@ -51,8 +51,14 @@
    window. */
 #define YOUNG_REST ((size_t)4)
 
+/* The bytes of the chunks that windows and pools hold, of every thread: the collector finds them in use, and they are
+   no live data to size its next collection from (agc_young_bytes, vm/value.c). Relaxed: a count for an estimate. */
+static atomic_size_t held; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+
 static void give_back(agc_young *y, size_t kept) {
   agc_young_window *w = y->window;
+  atomic_fetch_sub_explicit(&held, w->taken - kept, memory_order_relaxed);
   if (y->sum && !w->uncounted) atomic_fetch_sub_explicit(y->sum, w->taken - kept, memory_order_relaxed);
   w->taken = kept;
 }
@@ -89,6 +95,11 @@ bool agc_young_setting(const char *text, agc_young_mode *out) {
   return false;
 }
 
+/* Zero in the check mode, whose chunks are mappings outside the collector's heap. */
+size_t agc_young_bytes(void) {
+  return mode == AGC_YOUNG_ALL ? atomic_load_explicit(&held, memory_order_relaxed) : 0;
+}
+
 void agc_young_setup(const char *text) {
   agc_young_mode chosen = AGC_YOUNG_OFF;
   if (!agc_young_setting(text, &chosen)) chosen = AGC_YOUNG_OFF;
@@ -119,7 +130,9 @@ agc_young_pool *agc_young_pool_enter(agc_young_pool *next) {
 }
 
 void agc_young_pool_clear(void) {
-  if (pool) memset(pool, 0, sizeof *pool);
+  if (!pool) return;
+  atomic_fetch_sub_explicit(&held, pool->bytes, memory_order_relaxed);
+  memset(pool, 0, sizeof *pool);
 }
 
 _Static_assert(YOUNG_FIRST << (AGC_YOUNG_SIZES - 1) == YOUNG_LAST, "a pool has a row for each chunk size");
@@ -146,6 +159,7 @@ static char *pooled(uint32_t row) {
     if (!chunk) continue;
     slot[k] = NULL;
     pool->bytes -= row_room(row);
+    atomic_fetch_sub_explicit(&held, row_room(row), memory_order_relaxed);
 #ifdef AGC_GC_STRESS
     if (!((row - 1) & 1)) memset(chunk, 0, row_room(row));
 #endif
@@ -164,6 +178,7 @@ static void reuse(const agc_young_region *r) {
     if (slot[k]) continue;
     slot[k] = r->end - row_room(r->pool);
     pool->bytes += row_room(r->pool);
+    atomic_fetch_add_explicit(&held, row_room(r->pool), memory_order_relaxed);
 #ifndef AGC_GC_STRESS
     if (!((r->pool - 1) & 1)) memset(slot[k], 0, row_room(r->pool));
 #endif
@@ -240,6 +255,7 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room, uint32_t
   }
   add_region(y, part, part + *room, row);
   window_of(y)->taken += *room;
+  atomic_fetch_add_explicit(&held, *room, memory_order_relaxed);
   if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;
 }
