@@ -117,14 +117,15 @@ static uint64_t wait_start(uint64_t length, uint64_t *now) {
 
 /* Starts the clock of this scheduler's pending wait, with the heap's lock held. A task that was woken already has its
    wake: its resume ends the wait, so it needs no deadline and the entry is dropped, which is what spares the clock in
-   a ping-pong. */
+   a ping-pong. A task found PARKING still waits: its turn is over (resume disarms before a task parks again), so a
+   sweeper holds it for an evacuation (young_sweep in vm/task.c) and parks it again, and it needs its deadline. */
 static void start_pending(agc_vm *vm, uint64_t *now) {
   agc_timers *h = &vm->timers;
   agc_task *t = atomic_load_explicit(&h->pending, memory_order_relaxed);
   if (!t) return;
   atomic_store_explicit(&h->pending, NULL, memory_order_relaxed);
   t->timer.pending = false;
-  if (atomic_load_explicit(&t->state, memory_order_acquire) != AGC_TASK_PARKED) {
+  if (!agc_task_waiting(t)) {
     t->timer.heap = NULL;
     unclaim(vm);
     return;

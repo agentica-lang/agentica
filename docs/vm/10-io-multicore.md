@@ -38,7 +38,11 @@ The multicore model (threads, queues and ownership) is in §16
   dropped. A scheduler that finds WOKEN at the end of the turn queues the task
   itself, and `run_task` sets RUNNING when a turn starts. A resumed task
   re-checks its condition, so a wake is only a hint. No wake is lost, and a task
-  is queued at most once. Which waker wins is in §16.5.
+  is queued at most once. Which waker wins is in §16.5. One more party takes
+  a PARKED task: the sweep after a collection (§5.3, `young_sweep`) CASes it
+  back to PARKING, evacuates its young chunks and publishes the park again as
+  the end of a turn does, so wakers, cancellers and a pending timer treat it
+  as a task whose turn has not ended yet.
   In `vm/task.c`, `agc_task_parking` marks the task PARKING before the builtin
   registers anything (`agc_io_start_then` marks before the job exists), and
   `agc_task_unpark` takes it back to RUNNING when the wait turns out to be
@@ -73,7 +77,8 @@ The multicore model (threads, queues and ownership) is in §16
     can run, §5.3: relaxed adds and subtractions by the scheduler that runs
     the task, and a read that only picks when to evacuate, so a stale value
     costs nothing), `young_parked` (the tasks parked with young chunks,
-    under `sync`; `agc_task.young_listed` is an atomic that the parking
+    under `sync`; `young_swept`, the collection count that one scheduler
+    moves on by a CAS to sweep them; `agc_task.young_listed` is an atomic that the parking
     scheduler sets and the sweeping one clears), `outcome` (set once by a
     CAS, 6.2), `out` and `err` (one
     lock per stream, see Output) and `sync`, the one lock of the task tree

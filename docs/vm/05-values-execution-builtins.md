@@ -142,8 +142,9 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval. The young chunks that tasks and pools hold
-  (`agc_young_bytes`, `vm/nursery.c`) are taken out of the estimate: they are
-  in use, and counted as live they sized the heap to three times them.
+  (`agc_young_bytes`, `vm/nursery.c`, read when the collection ends) are
+  taken out of the estimate: they are in use, and counted as live they sized
+  the heap to three times them.
 - Young chunks (`vm/nursery.c`, #1695): an internal experiment, with no user
   documentation.
   `AGENTICA_GC_YOUNG=all` turns it on; the default is `off`. The constructors
@@ -262,17 +263,21 @@ does not make obvious:
   (`agc_runtime.young_parked`, under `rt->sync`, once: `agc_task.young_listed`).
   The collector's callback runs with its lock held and maybe the world stopped,
   so nothing is evacuated there. Between two turns each scheduler compares the
-  number of collections (`agc_gc_number`) with the one it saw last, and the
-  first to see a new one takes the whole list (`young_sweep`, `vm/task.c`). It
-  takes each task the way the task's own turn had it, PARKED back to PARKING, so
-  a waker only marks the task and a canceller leaves it to this end; it
-  evacuates the task, lets every chunk go, and publishes the park again
-  (`publish_park`, the same end as a turn's). A task that runs or is queued by
-  then lists itself at its next park. A task parked on a job keeps its window.
-  Schedulers that sleep are not woken: while no task runs nothing allocates, so
-  no collection runs. The marks of a park stay: with chunks used again,
-  collections are few (4 where `off` has hundreds), and the marks bound what
-  parked tasks hold between two of them.
+  number of collections (`agc_gc_number`) with the one of the last sweep
+  (`agc_runtime.young_swept`), and the one that moves it on by a CAS takes the
+  whole list (`young_sweep`, `vm/task.c`). It takes each task the way the task's
+  own turn had it, PARKED back to PARKING: a waker only marks the task, a
+  canceller leaves it to this end, and the pending slot of a timer (a channel
+  wait with a timeout whose clock has not started, `start_pending` in
+  `vm/timers.c`) keeps a task it finds PARKING, which before could only mean a
+  task already woken. The sweep evacuates the task, lets every chunk go, and
+  publishes the park again (`publish_park`, the same end as a turn's). A task it
+  finds PARKING is still in the turn that listed it and goes back on the list;
+  one that runs or is queued lists itself at its next park. A task parked on a
+  job keeps its window. Schedulers that sleep are not woken: while no task runs
+  nothing allocates, so no collection runs. The marks of a park stay: with
+  chunks used again, collections are few (4 where `off` has hundreds), and the
+  marks bound what parked tasks hold between two of them.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

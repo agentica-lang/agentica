@@ -68,8 +68,9 @@ static void requeue(agc_vm *vm, agc_task *t) {
 
 /* A waker acts only on a task that waits (docs/vm/10-io-multicore.md §10.2.3), and the CAS lets one waker win, so a
    task is queued at most once. A PARKED task is in no queue: the winner makes it READY and pushes it. A PARKING task
-   is still in its own turn: the winner only marks it WOKEN and queues nothing; the scheduler finds the mark when it
-   tries to publish PARKED (agc_task_commit_park) and queues the task itself. acq_rel: whoever runs the task next sees
+   is still in its own turn, or a sweeper took it back from PARKED for an evacuation (young_sweep): the winner only
+   marks it WOKEN and queues nothing; the scheduler finds the mark when it tries to publish PARKED
+   (agc_task_commit_park) and queues the task itself. acq_rel: whoever runs the task next sees
    what the waker wrote first (a job's result). Any other state is a stale wake and changes nothing. */
 void agc_task_wake(agc_vm *vm, agc_task *t, const char *by) {
   agc_task_state seen = atomic_load_explicit(&t->state, memory_order_acquire);
@@ -211,7 +212,8 @@ void agc_task_park(agc_vm *vm, bool retry) {
 /* The end of a turn that waits: PARKING to PARKED, the one CAS that decides. It holds unless a waker got in first,
    and then the state is WOKEN and nobody queued the task: the caller queues it, and its next turn looks at the wait
    again (a job's result is taken by `resume`, a retry runs the builtin again). The CAS is the last access of the
-   scheduler to the task: once the task is PARKED a waker may queue it and another scheduler run it. */
+   scheduler to the task: once the task is PARKED a waker may queue it and another scheduler run it, or a sweeper take
+   it back to PARKING (young_sweep), which then publishes the park with this CAS as well. */
 bool agc_task_commit_park(agc_task *t) {
   agc_task_state expected = AGC_TASK_PARKING;
   return atomic_compare_exchange_strong_explicit(&t->state, &expected, AGC_TASK_PARKED, memory_order_seq_cst,
@@ -641,7 +643,8 @@ static void end_cancelled_locked(agc_vm *vm, agc_task *t) {
 }
 
 /* The flag is set first, then the state decides who ends the task, and exactly one party does (§16.11):
-   - A task that runs, parks or was woken (RUNNING, PARKING, WOKEN) is on a scheduler's turn. That scheduler reads the
+   - A task that runs, parks or was woken (RUNNING, PARKING, WOKEN) is on a scheduler's turn, or held by a sweeper
+     (young_sweep), which ends its hold as a turn ends (publish_park). That scheduler reads the
      flag at the end of the turn and again after it publishes PARKED (agc_task_end_turn), so it ends the task within a
      turn; a canceller on the same scheduler only has to end the turn (`yield`).
    - A READY task is in the queue, or a waker set READY and has not pushed yet. The canceller takes it out of the queue
@@ -1098,7 +1101,8 @@ static agc_task *next_ready(agc_vm *vm) {
    is seen at the end of the turn. NULL when the queue is empty. */
 agc_task *agc_task_next(agc_vm *vm) {
   /* Between turns vm->task still names the last task, which may be DONE. That is safe for cancel_one: it compares a
-     task with vm->task only in the states of a turn (RUNNING, PARKING, WOKEN), which a DONE task never has again. */
+     task with vm->task only in the states of a turn (RUNNING, PARKING, WOKEN), which a DONE task never has again. A
+     task that a sweeper holds in PARKING is no scheduler's vm->task, or the one of a turn that is over. */
   /* A scheduler holds rt->sync only inside a builtin or an ending, never between turns. */
   if (vm->sync_depth) agc_fail(vm, "RUNTIME-INTERNAL", "rt->sync held between turns", 0);
   agc_gc_finalize_pending();
@@ -1106,6 +1110,22 @@ agc_task *agc_task_next(agc_vm *vm) {
     agc_task *t = next_ready(vm);
     if (!t) return NULL;
     if ((t = admit(vm, t))) return t;
+  }
+}
+
+/* Publishes the park of a task that is PARKING, or queues it when a waker marked it meanwhile; then the second look
+   at the cancel flag and the link, as the comment of agc_task_end_turn says. The end of a turn, and of a sweeper's
+   hold of a parked task (young_sweep). */
+static void publish_park(agc_vm *vm, agc_task *t) {
+  if (!agc_task_commit_park(t)) {
+    requeue(vm, t);
+  } else if (atomic_load_explicit(&t->cancelled, memory_order_seq_cst) && agc_task_claim(t)) {
+    end_cancelled_locked(vm, t);
+  } else if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst) && agc_task_claim(t)) {
+    agc_sync_take(vm);
+    unlink_task(vm, t);
+    agc_sync_drop(vm);
+    enqueue(vm, t);
   }
 }
 
@@ -1120,21 +1140,6 @@ agc_task *agc_task_next(agc_vm *vm) {
    cancel that loses to a normal end (cancel_one finds the task DONE) changes nothing: the task keeps its own result. A
    flag set during the turn wins, even when the turn returned or failed (a failure that is not fatal). Returns true
    when `main` has returned. */
-/* Publishes the park of a task that is PARKING, or queues it when a waker marked it meanwhile; then the second look
-   at the cancel flag and the link, as the comment of agc_task_end_turn says. */
-static void publish_park(agc_vm *vm, agc_task *t) {
-  if (!agc_task_commit_park(t)) {
-    requeue(vm, t);
-  } else if (atomic_load_explicit(&t->cancelled, memory_order_seq_cst) && agc_task_claim(t)) {
-    end_cancelled_locked(vm, t);
-  } else if (atomic_load_explicit(&t->link_origin, memory_order_seq_cst) && agc_task_claim(t)) {
-    agc_sync_take(vm);
-    unlink_task(vm, t);
-    agc_sync_drop(vm);
-    enqueue(vm, t);
-  }
-}
-
 bool agc_task_end_turn(agc_vm *vm, agc_task *t, agc_turn_result r, bool ran) {
   trace_turn(vm, t, r, ran);
   trace_gc(vm, "turn");
@@ -1249,19 +1254,22 @@ static void list_parked(agc_vm *vm, agc_task *t) {
   agc_sync_drop(vm);
 }
 
-/* Between two turns, once a collection has run since this scheduler last looked: every task that is parked with
-   chunks gives them back, as a collector retires the allocation buffers of its threads. The collector's callback
-   runs with its lock held and the world maybe stopped, so nothing is evacuated there: the first scheduler to see the
-   new count takes the whole list. It takes each task as the task's own turn had it (PARKED to PARKING, so a waker
-   only marks it and a canceller leaves it to this end), evacuates it, and publishes the park again. A task that runs
-   or is queued by now lists itself at its next park; one parked on a job keeps its window, which the job may read.
-   Schedulers that sleep need no wake: with nobody running nothing allocates, and no collection runs. */
+/* Between two turns, once a collection has run since the last sweep: every task that is parked with chunks gives
+   them back, as a collector retires the allocation buffers of its threads. The collector's callback runs with its
+   lock held and the world maybe stopped, so nothing is evacuated there: the one scheduler that moves the runtime's
+   count on takes the whole list. It takes each task as the task's own turn had it (PARKED to PARKING, so a waker only
+   marks it, a canceller leaves it to this end, and a pending timer keeps its entry: start_pending in vm/timers.c),
+   evacuates it, and publishes the park again. A task still PARKING is in the turn that listed it, or parks again
+   while this sweep had its flag: it goes back on the list, for the next collection. A task that runs or is queued
+   lists itself at its next park; one parked on a job keeps its window, which the job may read. Schedulers that sleep
+   need no wake: with nobody running nothing allocates, and no collection runs. */
 static void young_sweep(agc_vm *vm) {
-  uint64_t ran = agc_gc_number();
-  if (ran == vm->young_swept) return;
-  vm->young_swept = ran;
   agc_runtime *rt = vm->rt;
-  if (!agc_young_on) return;
+  uint64_t ran = agc_gc_number(), swept = atomic_load_explicit(&rt->young_swept, memory_order_relaxed);
+  if (ran == swept || !agc_young_on) return;
+  if (!atomic_compare_exchange_strong_explicit(&rt->young_swept, &swept, ran, memory_order_acq_rel,
+                                               memory_order_relaxed))
+    return;
   agc_sync_take(vm);
   agc_task **list = rt->young_parked;
   uint32_t n = rt->young_parked_n;
@@ -1273,8 +1281,11 @@ static void young_sweep(agc_vm *vm) {
     atomic_store_explicit(&t->young_listed, false, memory_order_release);
     agc_task_state expected = AGC_TASK_PARKED;
     if (!atomic_compare_exchange_strong_explicit(&t->state, &expected, AGC_TASK_PARKING, memory_order_seq_cst,
-                                                 memory_order_seq_cst))
+                                                 memory_order_seq_cst)) {
+      if (expected == AGC_TASK_PARKING && !atomic_exchange_explicit(&t->young_listed, true, memory_order_acq_rel))
+        list_parked(vm, t);
       continue;
+    }
     if (!t->parked && t->frame_count && t->young.regions) evacuate(vm, t, true);
     publish_park(vm, t);
   }

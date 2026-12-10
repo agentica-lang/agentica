@@ -494,6 +494,8 @@ typedef struct {
      evacuates them and lets their chunks go (young_sweep in vm/task.c). */
   agc_task **young_parked;
   uint32_t young_parked_n, young_parked_cap;
+  /* The collections that had run at the last sweep (agc_gc_number): the scheduler that moves it on sweeps. */
+  _Atomic uint64_t young_swept;
   /* A run started without --max-steps: only there may BddScenario.budget set steps_left, so --max-steps stays a hard
      limit for the whole run. Set once at launch. */
   bool budget_settable;
@@ -759,8 +761,6 @@ struct agc_vm {
   bool servicing;
   /* The chunks that this scheduler's tasks let go (vm/nursery.c). */
   agc_young_pool young_pool;
-  /* The collections that had run when this scheduler last swept the parked tasks (agc_gc_number). */
-  uint64_t young_swept;
   /* The scheduler's number: 0 for the one that runs `main` first (docs/vm/16-architecture.md §16.9, "Threads"). */
   uint32_t index;
   /* The runnext slot of a scheduler thread (§16.9, "Wakes between schedulers"): a task that this scheduler wakes
