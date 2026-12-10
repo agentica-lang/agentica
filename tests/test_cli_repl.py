@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from tests.agentica_test import cli, run, vm_environment
+from tests.agentica_test import WINDOWS, cli, host_only, run, vm_environment
 
 LIB = """\
 struct P
@@ -30,9 +30,9 @@ end
 """
 
 
-def repl(tmp_path, *lines, json_style=True):
+def repl(tmp_path, *lines, json_style=True, env=None):
     words = [*cli(), "repl", "--json"] if json_style else [*cli(), "repl"]
-    return run(words, stdin="".join(line + "\n" for line in lines), cwd=tmp_path)
+    return run(words, stdin="".join(line + "\n" for line in lines), cwd=tmp_path, env=vm_environment(env))
 
 
 class Interactive:
@@ -87,6 +87,18 @@ def test_a_name_keeps_its_value_and_type_across_entries(tmp_path):
     assert (found[2]["value"], found[2]["type"]) == ("5", "Int")
     assert (found[3]["value"], found[3]["type"]) == ('"text"', "String")
     assert [answer["line"] for answer in found] == [1, 2, 3, 4]
+
+
+@host_only(WINDOWS, "Windows has no check mode, whose chunks are mappings that lose their pages (mmap)")
+def test_a_long_session_keeps_its_answers_when_young_chunks_lose_their_pages(tmp_path):
+    """Each print of 3 KB may park the session's task with the answer of the entry before in hand (vm/session.c),
+    which no evacuation follows: the session child runs without young chunks whatever AGENTICA_GC_YOUNG says. With
+    them, in the check mode, the read of that answer faults."""
+    entries = [line for k in range(1500)
+               for line in ('puts("line %d " + ("x" * 3000))' % k, 'v%d = "val-%d-" * 3' % (k % 50, k))]
+    result = repl(tmp_path, *entries, json_style=False, env={"AGENTICA_GC_YOUNG": "check"})
+    lines = result.stdout.splitlines()
+    assert (result.code, len(lines), lines[-1]) == (0, 1500, "line 1499 " + "x" * 3000), result.stderr[:300]
 
 
 def test_an_effect_runs_once(tmp_path):

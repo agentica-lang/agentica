@@ -2578,10 +2578,11 @@ void agc_steps_reset(agc_vm *vm, int64_t steps) {
   atomic_store(&vm->rt->steps_left, steps > vm->batch ? steps - vm->batch : 0);
 }
 
-bool agc_native_steps(const agc_native *st) { return st->stepper != NULL; }
+bool agc_native_steps(const agc_native *st) { return st->stepper && !st->stepper->evac; }
 
 /* The kept items of a filter since the last evacuation, written in place like the builder's. */
 void agc_native_evac(agc_evac *e, agc_native *st) {
+  if (st->stepper && st->stepper->evac) st->stepper->evac(e, st->stepper);
   agc_evac_value(e, &st->list);
   agc_evac_value(e, &st->fn);
   agc_evac_value(e, &st->acc);

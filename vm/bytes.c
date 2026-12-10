@@ -317,6 +317,7 @@ static agc_value builtin_build(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)span;
   builder *b = agc_alloc(sizeof *b);
   b->stepper.step = build_step;
+  b->stepper.evac = agc_stepper_holds_none;
   b->stepper.unlocked = true;
   b->owner = vm->task;
   if (b->owner->build_spare) {

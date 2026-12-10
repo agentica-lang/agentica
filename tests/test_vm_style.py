@@ -211,6 +211,17 @@ def test_no_late_type_definition_or_static_prototype_in_vm_c_files():
     problems = [p for f in files for p in text_problems(f, (VM_DIR / f).read_text(encoding="utf-8"))]
     assert problems == [], "\n".join(problems)
 
+def test_every_stepper_has_a_hook_for_evacuations():
+    """A stepper's state is followed by an evacuation of its task through its `evac` hook (vm/port.h); one without
+    it makes the task wait in the check mode. The barrier of a callback of native code (vm/interp.c) holds no value
+    and never sees a turn start."""
+    for name in vm_files():
+        text = (VM_DIR / name).read_text(encoding="utf-8")
+        steps = len(re.findall(r"stepper\.step = ", text))
+        if steps and name != "interp.c":
+            assert steps == len(re.findall(r"stepper\.evac = ", text)), name
+
+
 def test_header_comment_bounds():
     def body(n):
         return "\n".join(" * line %d" % i for i in range(n))

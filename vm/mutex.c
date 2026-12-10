@@ -109,6 +109,7 @@ static agc_value builtin_synchronize(agc_vm *vm, agc_value *args, uint32_t span)
   b->mutex = agc_as_mutex(vm, args[0]);
   b->span = span;
   b->stepper.step = sync_step;
+  b->stepper.evac = agc_stepper_holds_none;
   agc_task_stepper(vm, &b->stepper);
   return agc_void();
 }

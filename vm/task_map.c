@@ -167,6 +167,15 @@ static agc_step map_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   return (agc_step){.kind = AGC_STEP_WAIT};
 }
 
+/* The items, the function and the results so far: an item's result is escaped by its task, a timeout's error is made
+   here. */
+static void map_evac(agc_evac *e, agc_stepper *self) {
+  map_group *g = (map_group *)self;
+  agc_list_evac(e, (agc_list **)&g->items);
+  agc_evac_value(e, &g->fn);
+  for (size_t k = 0; k < g->count; k++) agc_evac_value(e, &g->slots[k]);
+}
+
 /* The arguments are checked before any item starts, and before the empty-list shortcut. */
 static agc_value builtin_map(agc_vm *vm, agc_value *args, uint32_t span) {
   const agc_list *items = agc_as_list(vm, args[0]);
@@ -180,6 +189,7 @@ static agc_value builtin_map(agc_vm *vm, agc_value *args, uint32_t span) {
   if (count == 0) return args[0];
   map_group *g = agc_alloc(sizeof(map_group));
   g->stepper.step = map_step;
+  g->stepper.evac = map_evac;
   g->caller = vm->task;
   g->items = items;
   g->fn = args[3];

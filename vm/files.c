@@ -2544,6 +2544,18 @@ static agc_value lines_refused(agc_vm *vm, const agc_string *path, int64_t timeo
   return agc_void();
 }
 
+void agc_lines_evac(agc_evac *e, agc_line_reader *r) {
+  agc_evac_value(e, &r->path);
+  agc_evac_value(e, &r->handle);
+  agc_evac_value(e, &r->outcome);
+}
+
+void agc_writer_evac(agc_evac *e, agc_line_writer *w) {
+  agc_evac_value(e, &w->path);
+  agc_evac_value(e, &w->handle);
+  agc_evac_value(e, &w->outcome);
+}
+
 static void lines_init(agc_line_reader *r, agc_value path, size_t limit, int64_t timeout) {
   r->phase = LINES_START;
   r->path = path;
@@ -2695,6 +2707,8 @@ static agc_step lines_step(agc_vm *vm, agc_stepper *self, agc_value last) {
   return (agc_step){.kind = AGC_STEP_END, .value = out};
 }
 
+static void lines_evac(agc_evac *e, agc_stepper *self) { agc_lines_evac(e, &((lines *)self)->reader); }
+
 static agc_value builtin_each_line(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return fs_refused(vm, args[0]);
   const agc_string *path = agc_as_string(vm, args[0]);
@@ -2706,6 +2720,7 @@ static agc_value builtin_each_line(agc_vm *vm, agc_value *args, uint32_t span) {
   if (!agc_is(refused, AGC_T_VOID)) return refused;
   lines *s = agc_alloc(sizeof(lines));
   s->stepper.step = lines_step;
+  s->stepper.evac = lines_evac;
   lines_init(&s->reader, args[0], (size_t)limit, timeout);
   agc_task_stepper(vm, &s->stepper);
   return agc_void();

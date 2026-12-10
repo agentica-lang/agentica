@@ -276,7 +276,8 @@ def test_a_cancelled_parked_task_lets_its_young_chunks_go(tmp_path):
 # slab); a short string kept per round of about 640 KB of temporaries, by a loop and by List.map. Without the
 # evacuation their live values keep every chunk, and the heap in use grows to hundreds of MB. The last two pass values
 # between tasks every round, a kept string and the State itself: without the escape barrier (agc_escape) the receiver
-# keeps the sender's chunks, and they grow the same way. `fanned` gives one list of 6000 strings to 300 tasks that
+# keeps the sender's chunks, and they grow the same way. `lazy` keeps one string per item of a Lazy run: its state
+# is followed by the evacuation (the stepper's `evac` hook), so the run keeps no window. `fanned` gives one list of 6000 strings to 300 tasks that
 # hold it while main makes garbage: the list leaves its chunk once, not once for each spawn.
 GROWING_LOOPS = {
     "fanned": """\
@@ -414,6 +415,24 @@ def main() -> Void
   puts("#{s.n} #{s.m.size}")
 end
 """,
+    "lazy": """\
+def churn(n: Int, k: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-#{k}-padpadpad".size
+  end
+  t
+end
+
+def main() -> Void
+  kept = (0...400).lazy.map { |k| "keep-#{k}-#{churn(12000, k)}" }.to_a.unwrap!
+  more = 0
+  for r in 0...200
+    more += churn(5000, r)
+  end
+  puts("#{kept.size} #{kept[399]} #{more}")
+end
+""",
     "grid": """\
 struct State
   n: Int
@@ -447,7 +466,7 @@ end
 
 
 @pytest.mark.parametrize("name, output", [("state", "600000 64\n"), ("kept", "200\n"), ("parked", "300000 64\n"),
-                                          ("grid", "1000 64\n"),
+                                          ("grid", "1000 64\n"), ("lazy", "400 keep-399-276890 22228000\n"),
                                           ("mapped", "200 923446 keep-137-108890 keep-199-108890\n"),
                                           ("sent", "200 keep-137-108890\n"), ("bounced", "300000 128\n"),
                                           ("fanned", "1800000 true\n")])
@@ -565,7 +584,8 @@ def test_a_print_that_waits_for_a_slow_reader_keeps_its_text(tmp_path):
             assert (child.wait(), len(lines), lines[-2:]) == (0, 301, ["line 299 " + "p" * 3000, "360327000"]), mode
 
 
-@pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64")])
+@pytest.mark.parametrize("name, last", [("printed", "71120000"), ("crashed", "4000"), ("grid", "1000 64"),
+                                        ("lazy", "400 keep-399-276890 22228000")])
 def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, last):
     """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
     process."""
@@ -742,6 +762,63 @@ def test_a_deep_call_before_and_after_evacuations_gives_the_same_value(tmp_path)
     # TRACE=0, shows none), down to a size the second deep call has to grow.
     for seen in sizes.values():
         assert not seen or (max(seen) > 100000 and min(seen) < 4096), seen
+
+
+# Every stepper whose state holds values, with blocks that make garbage, so evacuations run while each is on the
+# stack and follow its state (the `evac` hook of agc_stepper): Lazy sources, stages and terminals, a line writer and
+# File.each_line, Task.map, a regex search, the two string distances and Profile.measure.
+STEPPERS = """\
+import Regex from "std/regex"
+
+def churn(n: Int, k: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-#{k}-padpadpad".size
+  end
+  t
+end
+
+def cube(n: Int) -> Result[String]
+  ok("cube-#{n * n * n}-#{churn(300, n)}")
+end
+
+def main() -> Void
+  out = System.args()[0]
+  written = (0...2000).lazy.map { |n| "row-#{n}-#{churn(200, n)}" }.write_lines(out, 60000)
+  read = File.each_line(out, 1024, 60000) do |line|
+    return error("short") if line.size + churn(200, line.size) % 7 < 5
+    ok()
+  end
+  seen = File.read_text(out, 60000).unwrap!.size
+  sliced = (0...3000).lazy.map { |n| "s#{n}-#{churn(100, n)}" }.each_slice(7).map { |g| g.join("+").size }.to_a.unwrap!
+  chunks = (0...3000).lazy.map { |n| "c#{n / 5}-#{churn(100, n) % 3}" }.chunk_while { |a, b| a.size == b.size }
+  runs = chunks.reduce(0) do |sum, chunk| sum + chunk.size + chunk[0].size end
+  flat = (0...1500).lazy.flat_map { |n| ["f#{n}", "g#{n}-#{churn(100, n)}"] }.with_index do |s, index| s.size + index end
+  flat_sum = flat.reduce(0) do |sum, n| sum + n end
+  cubes = Task.map((1..300).to_a, 16, 60000, &cube)
+  text = (0...4000).to_a.map { |n| "w#{n} #{churn(20, n) % 10}" }.join(" ")
+  found = Regex.find_all(text, Regex.compile("w[0-9]+7 ").unwrap!).map do |m| "#{m.start}" end
+  left = (0...900).to_a.map { |n| "#{n % 10}" }.join("")
+  right = (0...900).to_a.map { |n| "#{(n * 7) % 10}" }.join("")
+  measured = System.Profile.measure("steppers-#{seen}") do churn(40000, 1) end
+  puts("#{written} #{read.ok?} #{seen} #{sliced.size} #{sliced[428]} #{runs} #{flat_sum}")
+  puts("#{cubes.size} #{cubes[299]} #{found.size} #{found[30]} #{left.edit_distance(right)} #{left.jaro_winkler(right)}")
+  puts(measured)
+end
+"""
+
+
+def test_the_state_of_each_stepper_is_followed_by_evacuations(tmp_path):
+    bytecode = program(tmp_path, "steppers", STEPPERS)
+    output = ('ok() true 26890 429 43 ok(3015) ok(4518780)\n300 ok("cube-27000000-6490") 399 2109 720 0.88\n868890\n')
+    for mode in young_modes():
+        path = tmp_path / ("steppers-%s.trace" % mode)
+        result = vm(bytecode, args=[tmp_path / ("rows-%s.txt" % mode)],
+                    env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path})
+        assert (result.code, result.stdout, result.stderr) == (0, output, ""), mode
+        # A build without the trace (TRACE=0) writes no file.
+        if mode != "off" and path.exists():
+            assert path.read_text(encoding="utf-8").count(" gc evacuate task=") > 50, mode
 
 
 # A value of each young layout, held in main's registers while churn makes about 20 MB of strings, so evacuations copy
