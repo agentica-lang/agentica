@@ -3,12 +3,15 @@
  * as before, and a read through a pointer that was neither faults with a report that names the owner task. A build
  * or a system without the mode (ASan, Windows) skips.
  */
-#if defined(__SANITIZE_ADDRESS__) || defined(_WIN32)
-#define NO_CHECK 1
+#if defined(__SANITIZE_ADDRESS__)
+#define NO_YOUNG 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
-#define NO_CHECK 1
+#define NO_YOUNG 1
 #endif
+#endif
+#if defined(NO_YOUNG) || defined(_WIN32)
+#define NO_CHECK 1
 #endif
 #include "../value.h"
 
@@ -23,7 +26,14 @@
 
 #define OWNER 7
 
+#ifndef NO_YOUNG
 #ifndef NO_CHECK
+typedef struct {
+  agc_young *young;
+  agc_value v;
+} stale_root;
+#endif
+
 /* A struct in the task's chunks whose field is a string in them. */
 static agc_value record(const char *text) {
   agc_struct *s = agc_new_struct(0, 1);
@@ -36,6 +46,52 @@ static bool reads(agc_value v, const char *text) {
   return s->bytes == strlen(text) && memcmp(s->data, text, s->bytes) == 0;
 }
 
+/* With `all`, the chunks that a task lets go wait in the thread's pool and are the next ones taken, by this task or
+   another: one with pointers reads as zero then. The GC stress build fills what is let go, so a value that the
+   evacuation missed no longer reads. */
+static void reuses(void) {
+  agc_young_setup("all");
+  agc_young_pool pool;
+  memset(&pool, 0, sizeof pool);
+  (void)agc_young_pool_enter(&pool);
+  agc_young young = {.owner = OWNER, .chunks = true};
+  (void)agc_young_enter(&young);
+  agc_value kept = record("kept"), missed = record("missed");
+  char *scanned = young.window->scanned_start, *atomic = young.window->atomic_start;
+  size_t room = (size_t)(young.scanned.end - scanned);
+  assert(!pool.chunk[0][0][0] && !pool.chunk[1][0][0]);
+  agc_evac e;
+  agc_evac_begin(&e, &young);
+  agc_evac_value(&e, &kept);
+  agc_evac_end(&e);
+  /* The pointer-free chunk stays with the task while its rest is the window. */
+  assert(reads(kept, "kept") && pool.chunk[0][0][0] == scanned && !pool.chunk[1][0][0]);
+#ifdef AGC_GC_STRESS
+  assert(*(const unsigned char *)missed.as.p == 0xEE);
+#else
+  (void)missed;
+#endif
+  agc_young_idle(&young);
+  assert(pool.chunk[1][0][0] == atomic);
+  agc_young_drop(&young);
+  agc_young other = {.owner = OWNER + 1, .chunks = true};
+  (void)agc_young_enter(&other);
+  agc_value next = record("next");
+  assert(other.window->scanned_start == scanned && other.window->atomic_start == atomic && reads(next, "next"));
+  assert(!pool.chunk[0][0][0] && !pool.chunk[1][0][0]);
+  for (const char *p = other.scanned.next; p < scanned + room; p++) assert(!*p);
+  /* Each size has its row, and a task that ends gives all its chunks. */
+  while (other.regions < 3) (void)agc_alloc_young(1000);
+  agc_young_drop(&other);
+  assert(pool.chunk[0][0][0] == scanned && pool.chunk[0][1][0] && pool.chunk[1][0][0] == atomic);
+  agc_young_pool_clear();
+  assert(!pool.chunk[0][0][0] && !pool.chunk[0][1][0] && !pool.chunk[1][0][0]);
+  agc_young_leave(NULL);
+  (void)agc_young_pool_enter(NULL);
+}
+#endif
+
+#ifndef NO_CHECK
 static void read_it(void *arg) { _exit(reads(*(const agc_value *)arg, "missed") ? 0 : 1); }
 
 /* A child reads V, which no evacuation saw: it must die of the fault, after a line with OWNER and REASON. */
@@ -47,10 +103,30 @@ static void faults(agc_value v, const char *reason) {
   (void)snprintf(owner, sizeof owner, "a chunk that task %d let go", OWNER);
   assert(strncmp(text, "agentica: young check: ", 23) == 0 && strstr(text, owner) && strstr(text, reason));
 }
+
+/* A child gives V, which points into a chunk let go, to an evacuation of YOUNG as a root: it must be reported, since
+   nothing reads through it. */
+static void root_it(void *arg) {
+  stale_root *s = arg;
+  agc_evac e;
+  agc_evac_begin(&e, s->young);
+  agc_evac_value(&e, &s->v);
+  _exit(0);
+}
+
+static void stale(agc_young *young, agc_value v) {
+  char text[4096];
+  stale_root s = {young, v};
+  int status = agc_test_child(root_it, &s, text, sizeof text);
+  assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && strstr(text, "(a stale root)"));
+}
 #endif
 
 int main(void) {
   agc_init();
+#ifndef NO_YOUNG
+  reuses();
+#endif
 #ifdef NO_CHECK
   puts("nursery tests skipped: no check mode in this build");
 #else
@@ -87,6 +163,7 @@ int main(void) {
     assert(!sum);
     assert(reads(((const agc_struct *)wide.as.p)->fields[999], "big"));
     faults(missed, "a missed root");
+    stale(&young, missed);
     /* Chunk after chunk, each filled to its last byte: the window that a job may still read (agc_young_hold) stays
        whole past the evacuation, until the task has taken the job's result. */
     agc_value first = record("first");

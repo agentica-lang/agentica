@@ -21,4 +21,9 @@ void agc_young_let_go(char *start, char *end, uint64_t owner) {
   (void)end;
   (void)owner;
 }
+
+void agc_young_stale(const void *p, uint64_t task) {
+  (void)p;
+  (void)task;
+}
 #endif

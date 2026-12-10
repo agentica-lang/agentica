@@ -702,9 +702,18 @@ typedef struct {
   char *next, *end;
   size_t size;
 } agc_young_space;
+/* `pool`: zero, or which chunks of a pool take the chunk that ends at `end` once the part is let go. */
 typedef struct {
   char *start, *end;
+  uint32_t pool;
 } agc_young_region;
+/* The chunks that the tasks of a scheduler let go, a few of each size and kind, for the next task that needs one
+   (vm/nursery.c). The collector reaches them through here: the pool is in an object of the collector (agc_vm). */
+#define AGC_YOUNG_SIZES 6
+#define AGC_YOUNG_SPARE 2
+typedef struct {
+  char *chunk[2][AGC_YOUNG_SIZES][AGC_YOUNG_SPARE];
+} agc_young_pool;
 typedef struct {
   const void *from;
   void *to;
@@ -769,12 +778,15 @@ static inline void *agc_alloc_young_atomic(size_t size) {
    changes nothing. agc_young_leave puts the one before back. */
 agc_young *agc_young_enter(agc_young *young);
 void agc_young_leave(agc_young *outer);
+/* Makes POOL the one that this thread's tasks let chunks go to and take them from, and returns the one before (NULL:
+   chunks go back to the collector). agc_young_pool_clear empties it: before the thread waits for work. */
+agc_young_pool *agc_young_pool_enter(agc_young_pool *pool);
+void agc_young_pool_clear(void);
 #ifdef AGC_GC_STRESS
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
 void agc_gc_stress_step(void);
 #endif
-/* Lets go of the task's chunks; what is in them stays as long as anything points into it (in the check mode it is
-   gone). */
+/* Lets go of the task's chunks: the thread's pool gives them to the next task (in the check mode they are gone). */
 void agc_young_drop(agc_young *young);
 /* For the evacuation that starts: the job that the task waits for may read the window through its data, so the parts
    stay as they are until agc_young_release (the task took the job's result) or the next evacuation. */
@@ -802,6 +814,8 @@ bool agc_young_check_exists(void);
 bool agc_young_check_setup(void);
 char *agc_young_map(size_t size, bool scanned);
 void agc_young_let_go(char *start, char *end, uint64_t owner);
+/* Ends the process with a report when P is in a range that was let go: a root of TASK that an evacuation missed. */
+void agc_young_stale(const void *p, uint64_t task);
 
 /* An evacuation (vm/nursery.c), at the start or the end of a turn of the task that owns YOUNG: the caller hands
    each root to agc_evac_value, which copies the young values it reaches into the collector and points the root at the

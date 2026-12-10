@@ -142,8 +142,8 @@ does not make obvious:
   estimate lags one collection; `agc_gc_collect` (the hand-off from the front
   end to the program) drops it, so the compiler's live data does not size the
   program's first interval.
-- Young chunks (`vm/nursery.c`, phases F1 to F2c of #1695): an internal
-  experiment until chunks are reused (F3), with no user documentation.
+- Young chunks (`vm/nursery.c`, #1695): an internal experiment, with no user
+  documentation.
   `AGENTICA_GC_YOUNG=all` turns it on; the default is `off`. The constructors
   of strings, bytes, ranges, structs, enums, results, closures, list and map
   nodes and JSON nodes call `agc_alloc_young`: under 4 KiB, a task that has
@@ -153,8 +153,23 @@ does not make obvious:
   struct, an enum or a closure too big for a chunk is a part of the window by
   itself. `run_task` makes the task's space the thread's around the turn;
   other threads and code outside a turn allocate as before, and `finish_task`
-  lets the chunks of every ending task go. A chunk is never rewound: libgc
-  keeps it while anything points into it.
+  lets the chunks of every ending task go.
+- A chunk that is let go is used again. Each scheduler has a pool
+  (`agc_vm.young_pool`): two chunks of each size and kind, which only its
+  thread reads and writes. A window's chunks go there when the window is let
+  go, and the next task that needs a chunk of that size on that scheduler
+  takes one from there before it asks libgc, so a task that allocates in a
+  loop gets its own chunk back and libgc sees only what survives. A chunk
+  with pointers is cleared when it goes in, so it holds on to nothing and
+  reads as zero when it comes out. A pool that is full gives the chunk back
+  to libgc, and a scheduler empties its pool before it waits for work, so
+  idle schedulers hold no chunk. The pointer-free chunk that a task keeps
+  across an evacuation goes to the pool when the task lets its rest go. A
+  part that is no chunk (a big struct) always goes back to libgc. So with
+  `all` a pointer that an evacuation or an escape missed reads another
+  task's values, or zero: the check mode, where no chunk is used again,
+  is what shows that there is none, and the GC stress build fills every
+  part that is let go with the byte `0xEE`, which is no value.
 - At the start of a turn, once the task has bumped 1 MiB since the last time,
   `evacuate` (`vm/task.c`) copies the young values that the task's frames
   reach into libgc, with a table that keeps their sharing, and points the
@@ -256,10 +271,13 @@ does not make obvious:
 - Known limits. An evacuation clears the registers above the task's frames,
   which held stale pointers into the window, and first halves the register
   file when a deep call left it more than four times what the frames need,
-  from the second evacuation in a row that finds it so; a register of a live
-  frame that the frame has not written yet may still hold one: nothing reads
-  it today, and chunk reuse must clear or skip such registers first. ASan
-  builds never use chunks.
+  from the second evacuation in a row that finds it so. A register of a live
+  frame that the frame has not written yet holds what an earlier call left
+  there since the last evacuation, a value of the window, which is copied
+  like any other. A root that points into a chunk let go would be taken for
+  a young value once that chunk is used again: the check mode ends the run
+  with `a stale root` when an evacuation or an escape meets one
+  (`agc_young_stale`). ASan builds never use chunks.
 
 ### 5.4 Shared small values
 

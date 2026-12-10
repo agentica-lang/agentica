@@ -88,7 +88,9 @@ The multicore model (threads, queues and ownership) is in §16
     and the writes cannot interleave with another task.
   - The I/O thread owns the loop, the inbox (§16.4) and the resource registry
     (which has its own leaf lock, §16.9).
-  - Per scheduler: the turn counter and the running task's context. Per task:
+  - Per scheduler: the turn counter, the running task's context and
+    `young_pool`, the young chunks that its tasks let go (§5.3), which only
+    the thread that runs the scheduler reads and writes. Per task:
     the registers and frames, `random` (7.4), the `fail` jmp_buf target (armed
     on the thread that runs the turn), the string cursor cache, and `parked`.
   - A runtime diagnostic or `System.exit` on any scheduler ends the run (6.2):
@@ -145,11 +147,16 @@ The multicore model (threads, queues and ownership) is in §16
   `CRYPTO_ONCE` and a list filled once and read-only after, shared by every
   runtime), `current_site` of `vm/ffi.c` (a `_Thread_local` pointer to a
   record on the C stack of a native call, since a callback gets no context but
-  its own data), and three of `vm/value.c`: the record of the collector's event
-  callback for the `gc` trace (the pauses and the heap in use) and the live
-  estimate the same callback sizes the heap from (both written with the
-  collector's lock held, since the callback gets no context), and the
-  `_Thread_local` allocation counts of each thread (integers only).
+  its own data), the two `_Thread_local` pointers of `vm/nursery.c` (the
+  young space of the task that the thread runs and the pool of its scheduler,
+  which the allocator reads with no context), the ranges of the young check
+  mode in `vm/nursery_posix.c` (changed under the collector's lock and read
+  by a fault handler, which gets no context), and three of `vm/value.c`: the
+  record of the collector's event callback for the `gc` trace (the pauses and
+  the heap in use) and the live estimate the same callback sizes the heap from
+  (both written with the collector's lock held, since the callback gets no
+  context), and the `_Thread_local` allocation counts of each thread (integers
+  only).
 
   `setenv("UV_USE_IO_URING", "0", 0)` runs once at start-up (`agc_io_init`,
   before any loop exists), since `setenv` is not thread-safe. `agc_io_init`

@@ -60,7 +60,13 @@ What the files cannot see, or how they must run:
   GC stress binary, `AGENTICA_VM_BINARY=build/vm/gcstress/agentica`): it
   faults with a line that names the owner task and a backtrace
   (`addr2line -f -e BINARY OFFSET`). `vm/tests/nursery_test.c` checks that
-  the mode catches one.
+  the mode catches one. With `all` a missed one reads another task's values:
+  a chunk let go is taken again (the scheduler's pool). A line that ends in
+  `(a stale root)` is a root that an evacuation met and that points into a
+  chunk let go.
+- With `all`, a loop that makes small values gets its own chunks back and
+  causes few collections. A test that reads the `gc collect` lines of the
+  trace after such a loop makes values of 4 KiB or more, which go to libgc.
 
 - The `VM_PY_TESTS` modules also run on the ASan (`-DAGC_NO_GC`) and TSan
   binaries. A test that needs libgc skips like its neighbours
