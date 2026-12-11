@@ -76,7 +76,13 @@ def register_resources(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Resu
         Ast.Decl.Resource(node) ->
           here = State.within(found, module.file, module.prefix)
           try check_new_name(here, st, node.name, node.name_span)
-          found = try register_callback(here.with(resources: here.resources.add(node.name)), st, node)
+          host_resources = here.host_resources
+          if node.host
+            host_resources = host_resources.put(node.name, true)
+          end
+
+          next_cx = here.with(resources: here.resources.add(node.name), host_resources: host_resources)
+          found = try register_callback(next_cx, st, node)
         _ -> st = st
       end
     end
@@ -518,7 +524,7 @@ def register_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, types:
   )
 
   natives = cx.natives
-  if node.native.some?
+  if node.native.some? or node.host.some?
     natives = natives.add(node.name)
   end
 

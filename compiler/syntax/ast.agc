@@ -129,6 +129,7 @@ struct ModuleDecl
   doc: Optional[String]
   span: Source.Span
   private_mark: Optional[PrivateMark] = none
+  host: Bool = false
 end
 
 ## A module constant: NAME[: Type] = value (docs/grammar/06-semantics.md). Unlike the other declarations
@@ -163,6 +164,8 @@ struct FunctionDecl
   span: Source.Span
   # Written `def name() -> Type = value`: the body is the one `return value`, and the formatter keeps the form.
   expression: Bool = false
+  # Host module function key (`"Module.name"`), `none` for any other function.
+  host: Optional[String] = none
 end
 
 ## The C side of an extern function: the library it is in, as written, its C name (the def's name or the string after
@@ -289,6 +292,7 @@ struct ResourceDecl
   module: String
   doc: Optional[String]
   span: Source.Span
+  host: Bool = false
 end
 
 ## The C function type of a callback of an extern block: its parameters and result with the Agentica types that the

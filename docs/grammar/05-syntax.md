@@ -11,7 +11,7 @@ program          = [ NL ], [ module_doc ], { declaration },
                    [ private_line, { declaration } ], EOF ;
 private_line     = "private", NL ;
 module_doc       = DOC, NL, NL ;
-declaration      = import_decl | reexport_decl | extern_decl
+declaration      = import_decl | reexport_decl | extern_decl | host_module_decl
                  | [ DOC, NL ], ( constant_decl | function_decl | struct_decl | enum_decl
                  | alias_decl ) ;
 constant_decl    = CONST_NAME, [ ":", type ], "=", expression, NL ;

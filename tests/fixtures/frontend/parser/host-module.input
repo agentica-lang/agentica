@@ -1,0 +1,9 @@
+## A host module declaration.
+host module Serial
+  ## A serial port resource.
+  resource Port
+
+  ## Opens a serial port.
+  def open(port: Int, baud: Int) -> Result[Port]
+  def close(port: Port) -> Void
+end

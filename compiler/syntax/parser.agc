@@ -4064,6 +4064,8 @@ def starts_member?(e: Base.Env, pos: Int, member: String) -> Bool
     )
   end
 
+  return kind == "def" or resource_start?(e, pos) if member == "host module"
+
   (
     kind == "def" or
     kind == "struct" or
@@ -4071,7 +4073,8 @@ def starts_member?(e: Base.Env, pos: Int, member: String) -> Bool
     (kind == "export" and !reexport_start?(e, pos)) or
     constant_start?(e, pos) or
     (kind == "name" and e.tokens[pos].lexeme == "type") or
-    module_start?(e, pos)
+    module_start?(e, pos) or
+    host_start?(e, pos)
   )
 end
 
@@ -4423,6 +4426,8 @@ def parse_declaration(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) ->
 
   return parse_module_decl(e, pos, ids, doc) if module_start?(e, pos)
 
+  return parse_host_module_decl(e, pos, ids, doc) if host_start?(e, pos)
+
   parse_enum_decl(e, pos, ids, doc)
 end
 
@@ -4476,6 +4481,7 @@ def declaration_start?(e: Base.Env, at: Int) -> Bool
     constant_start?(e, at) or
     (kind == "name" and e.tokens[at].lexeme == "type") or
     module_start?(e, at) or
+    host_start?(e, at) or
     extern_start?(e, at)
   )
 end
@@ -4483,6 +4489,214 @@ end
 # `compute` is a plain name: inside an extern block, before def, it makes the function a compute call.
 def compute_start?(e: Base.Env, at: Int) -> Bool
   e.tokens[at].kind == "name" and e.tokens[at].lexeme == "compute" and Base.kind_at(e, at + 1) == "def"
+end
+
+# `host` is a plain name: it starts a host module block only before `module`.
+def host_start?(e: Base.Env, at: Int) -> Bool
+  (
+    e.tokens[at].kind == "name" and
+    e.tokens[at].lexeme == "host" and
+    Base.kind_at(e, at + 1) == "name" and
+    e.tokens[at + 1].lexeme == "module"
+  )
+end
+
+# `host module Name NL { resource | def } end NL`: a host module declaration with opaque resources and bodyless defs.
+def parse_host_module_decl(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) -> Result[DeclAt]
+  after_name = try Base.expect(e, pos + 2, "type-name", "a host module name", false)
+  host_name = e.tokens[pos + 2].lexeme
+  name_span = e.tokens[pos + 2].span
+  cursor = try Base.expect(e, after_name, "NL", "a newline after the host module name", false)
+  members: List[Ast.Decl] = []
+  next_id = ids
+  looping = true
+  while looping
+    cursor = Base.skip_newlines(e, cursor)
+    if e.tokens[cursor].kind == "end"
+      looping = false
+    else
+      taken = try documented(e, cursor, "host module")
+      try no_export(e, taken.pos)
+      member = try parse_host_member(e, taken.pos, next_id, taken.doc, host_name)
+      members = members.push(member.node)
+      cursor = member.pos
+      next_id = member.ids
+    end
+  end
+
+  close = try expect_end(e, cursor)
+  stop = try expect_statement_end(e, close, "a newline after end")
+  published = publish(members, members.size, next_id)
+  node = Ast.Decl.Module(
+    Ast.ModuleDecl(
+      id: published.ids,
+      name: host_name,
+      name_span: name_span,
+      declarations: published.nodes,
+      doc: doc,
+      span: Base.span_from(e, pos, stop),
+      private_mark: none,
+      host: true,
+    ),
+  )
+
+  decl_at(node, stop, published.ids)
+end
+
+# One member of a host module block at pos (after its doc): `resource Name` or bodyless `def`.
+def parse_host_member(e: Base.Env, pos: Int, ids: Int, doc: Optional[String], host_name: String) -> Result[DeclAt]
+  return parse_host_resource(e, pos, ids, doc) if resource_start?(e, pos)
+
+  return parse_host_function(e, pos, ids, doc, host_name) if e.tokens[pos].kind == "def"
+
+  error(
+    Base.bail(
+      e,
+      pos,
+      "PARSE-HOST-MODULE",
+      "a host module declares only resource and bodyless def",
+      Base.hint("write resource Name or def name(params) -> Type"),
+    ),
+  )
+end
+
+# `resource Name NL` inside a host module: no free function.
+def parse_host_resource(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) -> Result[DeclAt]
+  after_name = try Base.expect(e, pos + 1, "type-name", "a resource name", false)
+  if Base.kind_at(e, after_name) != "NL" and Base.kind_at(e, after_name) != "EOF"
+    return error(
+      Base.bail(
+        e,
+        after_name,
+        "PARSE-HOST-MODULE",
+        "a resource of a host module takes no free function",
+        Base.hint("write resource #{e.tokens[pos + 1].lexeme}"),
+      ),
+    )
+  end
+
+  stop = try expect_statement_end(e, after_name, "a newline after the resource")
+  node = Ast.Decl.Resource(
+    Ast.ResourceDecl(
+      id: ids,
+      name: e.tokens[pos + 1].lexeme,
+      name_span: e.tokens[pos + 1].span,
+      free: "",
+      by_ref: false,
+      callback: none,
+      module: "",
+      doc: doc,
+      span: Base.span_from(e, pos, stop),
+      host: true,
+    ),
+  )
+
+  decl_at(node, stop, ids)
+end
+
+# `def name(params) -> Type NL` inside a host module: no type parameters, no defaults, no ..., no out, no body.
+def parse_host_function(e: Base.Env, pos: Int, ids: Int, doc: Optional[String], host_name: String) -> Result[DeclAt]
+  after_name = try Base.expect(e, pos + 1, "name", "a function name", true)
+  if Base.kind_at(e, after_name) == "left-bracket"
+    return error(
+      Base.bail(
+        e,
+        after_name,
+        "PARSE-HOST-MODULE",
+        "a host module function cannot have type parameters",
+        Base.hint("write concrete types in the signature"),
+      ),
+    )
+  end
+
+  after_open = try Base.expect(e, after_name, "left-paren", "\"(\"", false)
+  params = try parse_parameters(e, after_open, ids, true)
+  after_params = try Base.expect(e, params.pos, "right-paren", "\")\"", false)
+  after_arrow = try Base.expect(e, after_params, "arrow", "\"->\"", false)
+  result = try Base.parse_type(e, after_arrow, params.ids)
+  if e.tokens[result.pos].kind == "assign"
+    return error(
+      Base.bail(
+        e,
+        result.pos,
+        "PARSE-HOST-MODULE",
+        "a host module function has no body",
+        Base.hint("remove = ...; the host VM provides the implementation"),
+      ),
+    )
+  end
+
+  if Base.kind_at(e, result.pos) != "NL" and Base.kind_at(e, result.pos) != "EOF"
+    return error(
+      Base.bail(
+        e,
+        result.pos,
+        "PARSE-HOST-MODULE",
+        "expected a newline after the host function signature",
+        Base.hint("a host module function has no body"),
+      ),
+    )
+  end
+
+  stop = try expect_statement_end(e, result.pos, "a newline after the function")
+  if params.fixed >= 0
+    return error(
+      Base.bail(
+        e,
+        params.mark,
+        "PARSE-HOST-MODULE",
+        "a host module function cannot be variadic",
+        Base.hint("take the values in a List"),
+      ),
+    )
+  end
+
+  index = 0
+  for param in params.nodes
+    if params.outs[index]
+      return error(
+        Base.bail_span(
+          "PARSE-HOST-MODULE",
+          "a host module function has no out parameters",
+          param.span,
+          Base.hint("return the values in a struct or Result"),
+        ),
+      )
+    end
+
+    if param.default.some?
+      return error(
+        Base.bail_span(
+          "PARSE-HOST-MODULE",
+          "the parameter \"#{param.name}\" of a host module function cannot have a default value",
+          param.span,
+          Base.hint("write the parameter without = value"),
+        ),
+      )
+    end
+
+    index += 1
+  end
+
+  name = e.tokens[pos + 1].lexeme
+  node = Ast.Decl.Function(
+    Ast.FunctionDecl(
+      id: result.ids,
+      name: name,
+      name_span: e.tokens[pos + 1].span,
+      type_parameters: [],
+      type_parameter_spans: [],
+      params: params.nodes,
+      result: result.node,
+      body: [],
+      doc: doc,
+      native: none,
+      span: Base.span_from(e, pos, stop),
+      host: some("#{host_name}.#{name}"),
+    ),
+  )
+
+  decl_at(node, stop, result.ids)
 end
 
 # `extern` is a plain name: it starts a block only at the top level and before a string.
@@ -4789,12 +5003,15 @@ def parse_body(e: Base.Env, start: Int, first_id: Int, nested: Bool) -> Result[B
     after_import = false
     if kind == "EOF" or (nested and kind == "end")
       looping = false
-    elsif nested and (kind == "import" or reexport_start?(e, cursor) or extern_start?(e, cursor))
+    elsif (
+      nested and
+      (kind == "import" or reexport_start?(e, cursor) or extern_start?(e, cursor) or host_start?(e, cursor))
+    )
       return error(
         Base.unexpected_help(
           e,
           cursor,
-          "a module block holds no import, re-export or extern block",
+          "a module block holds no import, re-export, extern block or host module",
           "write it at the top level of the file, outside the module block",
         ),
       )

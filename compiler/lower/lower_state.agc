@@ -90,6 +90,7 @@ struct Cx
   expression: Fn[Cx, Fx, Ast.Expr, Int, Bool, Bool, Result[Out]]
   block: Fn[Cx, Fx, Ast.BlockLit, List[String], Result[Fx]]
   case_value: Fn[Cx, Fx, Ast.CaseStmt, Int, Result[Out]]
+  host_functions: Map[String, String] = {}
 end
 
 ## What changes while a function is lowered: the code so far (in order), the next free register and the highest one

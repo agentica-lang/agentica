@@ -11,6 +11,8 @@ import State from "../check/check_state"
 import Defaults from "../check/defaults"
 import Formats from "../check/check_format"
 import Spec from "../check/format_spec"
+import Diag from "../diagnostics/diagnostic"
+import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstWalk from "../syntax/ast_walk"
 import Names from "../syntax/prelude_name"
@@ -257,6 +259,19 @@ def lower_call(
     # The span of each argument follows the span of the call, so the VM can name the argument a prelude function
     # rejects (docs/vm/03-ir-and-bytecode.md).
     fx = Lowering.emit(fx, "call", [base, cx.functions[target]], builtin_spans(node, shape))
+  elsif cx.host_functions.has_key?(target)
+    return error(
+      Failure.pack(
+        Failure.problem(
+          cx.file,
+          "",
+          "LOWER-HOST-MODULE",
+          "host module function \"#{cx.host_functions[target]}\" cannot be compiled yet",
+          span,
+          Diag.Help.NoHelp,
+        ),
+      ),
+    )
   else
     op = "call"
     if tail
@@ -1136,6 +1151,21 @@ def lower_function_ref(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FunctionRef, 
   name = node.name
   if cx.bodies.has_key?(node.id)
     name = Names.prelude_name(cx.bodies[node.id])
+  end
+
+  if cx.host_functions.has_key?(name)
+    return error(
+      Failure.pack(
+        Failure.problem(
+          cx.file,
+          "",
+          "LOWER-HOST-MODULE",
+          "host module function \"#{cx.host_functions[name]}\" cannot be compiled yet",
+          node.span,
+          Diag.Help.NoHelp,
+        ),
+      ),
+    )
   end
 
   ok(lower_closure(fx, cx.functions[name], [], node.span, want))

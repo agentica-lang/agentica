@@ -161,6 +161,7 @@ struct Cx
   lenient: Set[String]
   std: Set[String]
   modules: List[Linker.LinkedModule]
+  host_resources: Map[String, Bool] = {}
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from

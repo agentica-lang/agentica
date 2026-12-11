@@ -290,6 +290,7 @@ struct Walk
   cached: Bool
   stubs: Bool
   stubbed: Int
+  host_modules: Map[String, Bool] = {}
 end
 
 # A file that was read and parsed, ready to join the walk.
@@ -510,6 +511,22 @@ end
 # (`unshadowed`). It has the imports of the file, so a cache that reuses checks sees a change below the file. The file
 # and the importers see only its exports, through the block's name.
 def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
+  host_modules = walk.host_modules
+  if block.host
+    if host_modules.has_key?(block.name)
+      return error(
+        Failure.fail_at(
+          Failure.Site(file: file.file, span: block.name_span),
+          "CHECK-REDEFINED-NAME",
+          "host module \"#{block.name}\" is already declared",
+          Failure.hint("each host module name in a program must be unique; rename or remove one"),
+        ),
+      )
+    end
+
+    host_modules = host_modules.put(block.name, true)
+  end
+
   try Declarations.check_order(file.file, block.declarations, block.private_mark)
   collected = try collect(file.file, block.declarations)
   try unshadowed(file, block.declarations)
@@ -556,7 +573,14 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
     block: block.name,
   )
 
-  ok(walk.with(seen: walk.seen.put(key, 0), done: walk.done.put(key, module), order: walk.order.push(key)))
+  ok(
+    walk.with(
+      seen: walk.seen.put(key, 0),
+      done: walk.done.put(key, module),
+      order: walk.order.push(key),
+      host_modules: host_modules,
+    ),
+  )
 end
 
 # Refuses a declaration of a module block whose name the file already gives a meaning: one name means one thing in a
