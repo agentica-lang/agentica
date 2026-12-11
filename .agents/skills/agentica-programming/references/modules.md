@@ -168,7 +168,7 @@ turn them into strings (`CHECK-TYPE-MISMATCH` for equality, `to_s` and
 interpolation). JSON encoding and decoding give `CHECK-NOT-ENCODABLE`.
 
 Import and re-export host modules normally. `agentica check` and
-`agentica compile` work without the host VM. Call `Module.fn(...)` directly
+`agentica compile` work without the host VM. Call host functions directly
 (`&Module.fn` gives `LOWER-UNSUPPORTED`). The VM must provide the builtin
 key `<Module>.<fn>` and arity for each call or it rejects the bytecode at
 load time (exit `2`, `unknown builtin: <Module>.<fn>/<arity>`).
