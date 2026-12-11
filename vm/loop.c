@@ -2161,7 +2161,9 @@ bool agc_io_run_for(agc_vm *vm, uint64_t ms, bool alive_required) {
    task (agc_own would give it their resources, a compute call would take its value) or its young window (a shared
    handle or value they store must outlive the task's chunks). So, as in agc_io_service, a scratch task is current, no
    turn is, agc_young_current is NULL, and a done half that raises ends the run through the scheduler's failure
-   target, which gives the task and the young window back (agc_io_service_reset / outer agc_young_leave). */
+   target, which gives the task back (agc_io_service_reset) and restores the run's outer young window
+   (agc_vm_run's agc_young_leave, NULL here, not the waiting task's window; safe because the run ends and never
+   resumes the task). */
 void agc_io_pause(agc_vm *vm, uint64_t ms) {
   if (!agc_io_here(vm)) {
     agc_sys_sleep_ms(1);

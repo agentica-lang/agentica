@@ -1518,6 +1518,8 @@ def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_pat
 # the output holds runs the loop while it waits (agc_io_pause), and that drain ends the detached jobs that are ready:
 # here the close of a file on /dev/full that a cancelled task owned, whose flush fails. Its `done` half keeps the
 # error on the handle, which main reads after its own chunks are gone, so the error must not be made in them.
+# This relies on work_close finishing in the libuv pool before noisy() finishes writing; a slow pool makes the test
+# pass without exercising the drain, never fail.
 DETACHED_IN_A_CALLBACK = """\
 extern "libc.so.6"
   callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
