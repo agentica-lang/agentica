@@ -1261,12 +1261,16 @@ static void list_parked(agc_vm *vm, agc_task *t) {
    marks it, a canceller leaves it to this end, and a pending timer keeps its entry: start_pending in vm/timers.c),
    evacuates it, and publishes the park again. A task still PARKING is in the turn that listed it, or parks again
    while this sweep had its flag: it goes back on the list, for the next collection. A task that runs or is queued
-   lists itself at its next park; one parked on a job keeps its window, which the job may read. Schedulers that sleep
-   need no wake: with nobody running nothing allocates, and no collection runs. */
+   lists itself at its next park; one parked on a job keeps its window, which the job may read (it can come back on
+   the list from PARKING, and is never evacuated). Schedulers that sleep need no wake: with nobody running nothing
+   allocates, and no collection runs. The chunks go to the collector, not to this scheduler's pool: no task of this
+   scheduler let them go, and a scheduler that stays busy would keep them, up to its pool's size, for nobody. While
+   the park is published vm->task names the task, as at the end of its turn (a cancelled task is ended there). */
 static void young_sweep(agc_vm *vm) {
+  if (!agc_young_on) return;
   agc_runtime *rt = vm->rt;
   uint64_t ran = agc_gc_number(), swept = atomic_load_explicit(&rt->young_swept, memory_order_relaxed);
-  if (ran == swept || !agc_young_on) return;
+  if (ran == swept) return;
   if (!atomic_compare_exchange_strong_explicit(&rt->young_swept, &swept, ran, memory_order_acq_rel,
                                                memory_order_relaxed))
     return;
@@ -1276,6 +1280,8 @@ static void young_sweep(agc_vm *vm) {
   rt->young_parked = NULL;
   rt->young_parked_n = rt->young_parked_cap = 0;
   agc_sync_drop(vm);
+  agc_task *own = vm->task;
+  agc_young_pool *pool = agc_young_pool_enter(NULL);
   for (uint32_t k = 0; k < n; k++) {
     agc_task *t = list[k];
     atomic_store_explicit(&t->young_listed, false, memory_order_release);
@@ -1287,8 +1293,11 @@ static void young_sweep(agc_vm *vm) {
       continue;
     }
     if (!t->parked && t->frame_count && t->young.regions) evacuate(vm, t, true);
+    vm->task = t;
     publish_park(vm, t);
   }
+  vm->task = own;
+  (void)agc_young_pool_enter(pool);
 }
 
 /* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The registers an evacuation

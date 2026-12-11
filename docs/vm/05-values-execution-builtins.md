@@ -270,14 +270,15 @@ does not make obvious:
   canceller leaves it to this end, and the pending slot of a timer (a channel
   wait with a timeout whose clock has not started, `start_pending` in
   `vm/timers.c`) keeps a task it finds PARKING, which before could only mean a
-  task already woken. The sweep evacuates the task, lets every chunk go, and
-  publishes the park again (`publish_park`, the same end as a turn's). A task it
-  finds PARKING is still in the turn that listed it and goes back on the list;
-  one that runs or is queued lists itself at its next park. A task parked on a
-  job keeps its window. Schedulers that sleep are not woken: while no task runs
-  nothing allocates, so no collection runs. The marks of a park stay: with
-  chunks used again, collections are few (4 where `off` has hundreds), and the
-  marks bound what parked tasks hold between two of them.
+  task already woken. The sweep evacuates the task, lets every chunk go to the
+  collector (not to the sweeper's pool, which a busy scheduler would keep for
+  nobody), and publishes the park again (`publish_park`, the same end as a
+  turn's). A task it finds PARKING is still in the turn that listed it and goes
+  back on the list; one that runs or is queued lists itself at its next park. A
+  task parked on a job keeps its window. Schedulers that sleep are not woken:
+  while no task runs nothing allocates, so no collection runs. The marks of a
+  park stay: with chunks used again, collections are few (4 where `off` has
+  hundreds), and the marks bound what parked tasks hold between two of them.
 - `AGENTICA_GC_YOUNG=check` (Linux and macOS; a start error on Windows, `off`
   in ASan builds) is `all` with chunks that prove the two rules above
   (`vm/nursery_posix.c`). A chunk is a mapping outside libgc; libgc scans the

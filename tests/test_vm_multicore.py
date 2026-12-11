@@ -275,7 +275,10 @@ def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    assert max(used) < 64 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
+    # At the end: about 1 MB of data and the pool of the scheduler that runs main, 4 MiB that it never clears since it
+    # never sleeps. A second scheduler that ran main may still have its pool when the last collection runs, so the
+    # bound has room for two; 64 tasks that kept their chunks would hold far more.
+    assert max(used) < 64 << 20 and used[-1] < 12 << 20, (max(used), used[-1])
 
 
 # 32 tasks each make about 1 MB of strings and park on a job (the read of a process that says nothing), so each keeps

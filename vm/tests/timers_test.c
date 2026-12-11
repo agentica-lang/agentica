@@ -179,6 +179,14 @@ static void test_pending(void) {
   agc_task *e = parked_within(&vm, 60000);
   agc_timers_disarm(&vm, e);
   assert(!e->timer.heap && !e->timer.pending && !atomic_load(&vm.timers.pending));
+  /* A task that a sweeper took back to PARKING (young_sweep in vm/task.c) still waits: its clock starts. */
+  agc_task *held = parked_within(&vm, 60000);
+  atomic_store(&held->state, AGC_TASK_PARKING);
+  vm.task = vm.rt->main;
+  agc_timers_settle(&vm);
+  assert(!held->timer.pending && held->timer.heap == &vm.timers && vm.timers.count == 4);
+  atomic_store(&held->state, AGC_TASK_PARKED);
+  agc_timers_disarm(&vm, held);
   agc_timers_disarm(&vm, a);
   agc_timers_disarm(&vm, b);
   agc_timers_disarm(&vm, d);

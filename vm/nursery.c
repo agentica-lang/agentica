@@ -52,7 +52,9 @@
 #define YOUNG_REST ((size_t)4)
 
 /* The bytes of the chunks that windows and pools hold, of every thread: the collector finds them in use, and they are
-   no live data to size its next collection from (agc_young_bytes, vm/value.c). Relaxed: a count for an estimate. */
+   no live data to size its next collection from (agc_young_bytes, vm/value.c). Relaxed: a count for an estimate. It
+   is the process's, not a runtime's, and errs high after a run ends, which drops neither the window of `main` nor
+   those of the tasks still pending: a later run in the same process starts with a live estimate that much lower. */
 static atomic_size_t held; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 
