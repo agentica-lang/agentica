@@ -643,7 +643,7 @@ def collections(tmp_path, bytecode, mode):
 def test_young_chunks_are_on_by_default_and_can_be_disabled(tmp_path):
     """Observe nursery evacuations through the CLI GC trace."""
     bytecode = program(tmp_path, "young-default", CHURNS_YOUNG)
-    default_on = not without_collector()
+    default_on = not without_collector() and not asan_build()
     for mode, expected in ((None, default_on), ("", default_on), ("off", False)):
         result, _, evacuations = collections(tmp_path, bytecode, mode)
         assert (result.code, result.stdout, result.stderr) == (0, "73888890\n", "")

@@ -214,13 +214,17 @@ static void young_settings(void) {
   assert(agc_young_setting("all", &mode) && mode == AGC_YOUNG_ALL);
   assert(!agc_young_setting("on", &mode) && !agc_young_setting("ALL", &mode));
   agc_young_setup("all");
-#if defined(__SANITIZE_ADDRESS__)
-  return;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-  return;
+#ifdef AGC_NO_GC
+  agc_young_mode expected = AGC_YOUNG_OFF;
+#else
+  agc_young_mode expected = agc_young_on ? AGC_YOUNG_ALL : AGC_YOUNG_OFF;
 #endif
-#endif
+  agc_young_mode other = expected == AGC_YOUNG_ALL ? AGC_YOUNG_OFF : AGC_YOUNG_ALL;
+  mode = other;
+  assert(agc_young_setting(NULL, &mode) && mode == expected);
+  mode = other;
+  assert(agc_young_setting("", &mode) && mode == expected);
+  if (!agc_young_on) return;
   agc_young young = {0};
   assert(agc_young_enter(&young) == NULL);
   for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);
