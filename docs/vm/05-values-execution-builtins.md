@@ -145,9 +145,10 @@ does not make obvious:
   (`agc_young_bytes`, `vm/nursery.c`, read when the collection ends) are
   taken out of the estimate: they are in use, and counted as live they sized
   the heap to three times them.
-- Young chunks (`vm/nursery.c`, #1695): an internal experiment, with no user
-  documentation.
-  `AGENTICA_GC_YOUNG=all` turns it on; the default is `off`. The constructors
+- Young chunks (`vm/nursery.c`, #1695) are on by default (`all`) when
+  `AGENTICA_GC_YOUNG` is unset or empty. Builds without libgc default to
+  `off`, and ASan always runs with young chunks disabled.
+  `AGENTICA_GC_YOUNG=off` turns them off. The constructors
   of strings, bytes, ranges, structs, enums, results, closures, list and map
   nodes and JSON nodes call `agc_alloc_young`: under 4 KiB, a task that has
   made 32 KiB of them bump-allocates, from its next turn on, in chunks of

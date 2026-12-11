@@ -48,11 +48,10 @@ What the files cannot see, or how they must run:
 
 ## Gotchas
 
-- The memory-bound tests expect `AGENTICA_GC_YOUNG` unset, as young chunks
-  (`vm/nursery.c`) keep memory that a value-by-value heap frees: with `all`,
-  the bounded streaming of `tests/test_vm_file_lines.py` and the monitor's
-  allocation count in `tests/test_vm_trace.py` fail. The young tests of
-  `tests/test_vm_multicore.py` set it themselves.
+- The bounded streaming test in `tests/test_vm_file_lines.py` and the
+  monitor allocation test in `tests/test_vm_trace.py` set
+  `AGENTICA_GC_YOUNG=off` to measure the collector's per-value allocation.
+  The VM normally defaults to `all`.
 - A store of a value where another task reads it, or in a collector object
   that no evacuation follows, needs `agc_escape`
   (`docs/vm/05-values-execution-builtins.md` §5.3). To find a missed one, run

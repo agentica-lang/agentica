@@ -640,6 +640,18 @@ def collections(tmp_path, bytecode, mode):
     return result, len(re.findall(r" gc collect ", trace)), len(re.findall(r" gc evacuate ", trace))
 
 
+def test_young_chunks_are_on_by_default_and_can_be_disabled(tmp_path):
+    """Observe nursery evacuations through the CLI GC trace."""
+    bytecode = program(tmp_path, "young-default", CHURNS_YOUNG)
+    default_on = not without_collector() and not asan_build()
+    for mode, expected in ((None, default_on), ("", default_on), ("off", False)):
+        result, _, evacuations = collections(tmp_path, bytecode, mode)
+        assert (result.code, result.stdout, result.stderr) == (0, "73888890\n", "")
+        if evacuations is None:
+            pytest.skip("a build without the gc allocation trace")
+        assert bool(evacuations) == expected, mode
+
+
 def test_a_task_takes_again_the_chunks_it_let_go(tmp_path):
     """The chunks of a window go to the scheduler's pool and are the next ones taken, so the collector is asked for a
     few chunks, not for one per window: it collects far less often than without young chunks."""

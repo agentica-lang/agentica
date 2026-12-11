@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Young memory is on by default. Set `AGENTICA_GC_YOUNG=off` to disable it. Eight allocating tasks finished 48% sooner across schedulers, with HTTP server memory still around 40 MB (#2175).
+
 ## [0.44.0-alpha.1] - 2026-12-11
 
 ### Added

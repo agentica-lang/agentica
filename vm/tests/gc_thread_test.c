@@ -208,20 +208,23 @@ static void run_threads(void) {
 /* AGENTICA_GC_YOUNG's values; then "all", and the bump itself: after the first young bytes a task allocates one by
    one, small objects come 16-byte aligned and next to each other, and a big one or one outside a turn does not. */
 static void young_settings(void) {
-  agc_young_mode mode = AGC_YOUNG_ALL;
-  assert(agc_young_setting(NULL, &mode) && mode == AGC_YOUNG_ALL);
+  agc_young_mode mode;
   assert(agc_young_setting("off", &mode) && mode == AGC_YOUNG_OFF);
   assert(!agc_young_setting("atomic", &mode));
   assert(agc_young_setting("all", &mode) && mode == AGC_YOUNG_ALL);
   assert(!agc_young_setting("on", &mode) && !agc_young_setting("ALL", &mode));
   agc_young_setup("all");
-#if defined(__SANITIZE_ADDRESS__)
-  return;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-  return;
+#ifdef AGC_NO_GC
+  agc_young_mode expected = AGC_YOUNG_OFF;
+#else
+  agc_young_mode expected = agc_young_on ? AGC_YOUNG_ALL : AGC_YOUNG_OFF;
 #endif
-#endif
+  agc_young_mode other = expected == AGC_YOUNG_ALL ? AGC_YOUNG_OFF : AGC_YOUNG_ALL;
+  mode = other;
+  assert(agc_young_setting(NULL, &mode) && mode == expected);
+  mode = other;
+  assert(agc_young_setting("", &mode) && mode == expected);
+  if (!agc_young_on) return;
   agc_young young = {0};
   assert(agc_young_enter(&young) == NULL);
   for (int k = 0; k < 64; k++) (void)agc_alloc_young(1000);

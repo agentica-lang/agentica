@@ -1,12 +1,12 @@
 /*
- * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), off unless AGENTICA_GC_YOUNG is
- * `all` or `check`. Value constructors bump-allocate in chunks that the running task takes from the collector, so
- * libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has bumped about 1 MiB, the
- * evacuation copies the young values that its frames reach into the collector and lets the chunk go; at the end of
- * a turn it does so from 64 KiB, and lets every chunk go, when the task parks (YOUNG_PARK), and for a task that
- * holds its share while the chunks of the tasks that can run are over their budget (YOUNG_BUDGET). agc_escape
- * copies a value before another task or an object without a tracer gets it. With `all` the scheduler's next task
- * takes a chunk let go (agc_young_pool); with `check` it loses its pages and is never used again. Core layer.
+ * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), on by default with libgc.
+ * AGENTICA_GC_YOUNG can select `off` or `check`. Value constructors bump-allocate in chunks that the running task
+ * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task
+ * has bumped about 1 MiB, the evacuation copies the young values that its frames reach into the collector and lets
+ * the chunk go; at the end of a turn it does so from 64 KiB, and lets every chunk go, when the task parks
+ * (YOUNG_PARK), and for a task that holds its share while the chunks of the tasks that can run are over their
+ * budget (YOUNG_BUDGET). agc_escape copies values before another task or an object without a tracer gets them.
+ * With `all` the scheduler's next task takes a chunk let go (agc_young_pool); with `check` it loses its pages. Core layer.
  */
 #include "core.h"
 
@@ -86,7 +86,14 @@ _Thread_local agc_young *agc_young_current; // NOLINT(cppcoreguidelines-avoid-no
 
 bool agc_young_setting(const char *text, agc_young_mode *out) {
   static const char *const names[] = {"off", "all", "check"};
-  if (!text || !*text) return true;
+  if (!text || !*text) {
+#ifdef AGC_NO_GC
+    *out = AGC_YOUNG_OFF;
+#else
+    *out = YOUNG_BUILD ? AGC_YOUNG_ALL : AGC_YOUNG_OFF;
+#endif
+    return true;
+  }
   for (int k = 0; k < 3; k++) {
     if (strcmp(text, names[k]) == 0) {
       *out = (agc_young_mode)k;
@@ -102,7 +109,7 @@ size_t agc_young_bytes(void) {
 }
 
 void agc_young_setup(const char *text) {
-  agc_young_mode chosen = AGC_YOUNG_OFF;
+  agc_young_mode chosen;
   if (!agc_young_setting(text, &chosen)) chosen = AGC_YOUNG_OFF;
   mode = YOUNG_BUILD ? chosen : AGC_YOUNG_OFF;
   agc_young_on = mode != AGC_YOUNG_OFF;

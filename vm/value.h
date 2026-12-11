@@ -881,9 +881,9 @@ void agc_map_evac(agc_evac *e, agc_map **slot);
 void agc_map_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
 void agc_json_evac(agc_evac *e, agc_json **slot);
 void agc_json_evac_scan(agc_evac *e, agc_evac_kind kind, void *object, uint32_t aux);
-/* AGENTICA_GC_YOUNG: "off" (the default), "all" or "check" (`all` with chunks that fault once let go; not on
-   Windows). agc_young_setting is false for any other value (agc_launch_env reports it); agc_young_setup, from
-   agc_init, keeps the default then. */
+/* AGENTICA_GC_YOUNG: "off", "all" (the default with libgc) or "check" (`all` with chunks that fault once let go;
+   not on Windows). agc_young_setting is false for any other value (agc_launch_env reports it); agc_young_setup,
+   from agc_init, falls back to "off" then. */
 typedef enum { AGC_YOUNG_OFF, AGC_YOUNG_ALL, AGC_YOUNG_CHECK } agc_young_mode;
 bool agc_young_setting(const char *text, agc_young_mode *out);
 void agc_young_setup(const char *text);

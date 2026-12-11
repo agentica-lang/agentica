@@ -213,8 +213,9 @@ vm-libfuzz-http-run: vm-libfuzz-http
 # wait on a job while others take the chunks let go, which the stress build fills, and jobs of every kind that run
 # while their task is parked, in the check mode.
 vm-gc-stress: dist/agentica$(EXE)
-	$(MAKE) build/vm/gcstress/agentica$(EXE) vm-test GC_STRESS=1 SANITIZE=0
-	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} \
+	AGENTICA_GC_YOUNG=off $(MAKE) build/vm/gcstress/agentica$(EXE) vm-test GC_STRESS=1 SANITIZE=0
+	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_GC_YOUNG=off \
+	  AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=all \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
@@ -230,7 +231,7 @@ endif
 vm-gc-stress-jit: dist/agentica$(EXE)
 	$(MAKE) build/vm/gcstress/agentica$(EXE) GC_STRESS=1 SANITIZE=0
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=always \
-	  AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
+	  AGENTICA_GC_YOUNG=off AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
 
 # Line and function coverage of vm/ (#1234): the COVERAGE=1 binary and C tests (mk/vm.mk; gcc, or COVERAGE_CC=clang), the C
 # tests and the goldens on them (COVERAGE_TESTS, compiled by dist/agentica; the sweep is `ends` unless AGENTICA_SWEEP says

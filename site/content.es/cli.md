@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "d090eb0a0810"
+source_hash: "1e4b04c74e77"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -213,7 +213,9 @@ La primera línea es la declaración. Cada una de las demás líneas es un uso, 
 
 Un flag tiene prioridad sobre su variable de entorno.
 
-Tres variables no tienen flag. `AGENTICA_GC_HEAP` (predeterminado `32M`: bytes, o un número con `K`, `M` o `G`; `0` para el tamaño propio del recolector, sin suelo ni crecimiento a partir de los datos vivos; un valor incorrecto termina con el código de salida 2) fija el heap con el que arranca el recolector de basura: uno más grande se detiene menos veces y usa más memoria. El propio `GC_INITIAL_HEAP_SIZE` del recolector tiene prioridad sobre ella cuando está definido. `GC_FREE_SPACE_DIVISOR` (la VM usa 2; 3 usa menos memoria, 1 va más rápido) fija a qué velocidad crece el heap. Tras cada recolección, la VM deja además asignar cerca del doble de los datos vivos antes de la siguiente (como mucho 256 MiB, y menos con un divisor mayor), así que un programa que mantiene muchos datos vivos recolecta menos veces, con un heap de unas tres veces esos datos; `--max-heap` sigue poniéndole un límite. `AGENTICA_PERF_MAP=1` pone nombre a las funciones compiladas para `perf` de Linux (ver [Perfil](/library/testing/profile/#linux-perf)).
+Varias variables no tienen flag. `AGENTICA_GC_HEAP` (predeterminado `32M`: bytes, o un número con `K`, `M` o `G`; `0` para el tamaño propio del recolector, sin suelo ni crecimiento a partir de los datos vivos; un valor incorrecto termina con el código de salida 2) fija el heap con el que arranca el recolector de basura: uno más grande se detiene menos veces y usa más memoria. El propio `GC_INITIAL_HEAP_SIZE` del recolector tiene prioridad sobre ella cuando está definido. `GC_FREE_SPACE_DIVISOR` (la VM usa 2; 3 usa menos memoria, 1 va más rápido) fija a qué velocidad crece el heap. Tras cada recolección, la VM deja además asignar cerca del doble de los datos vivos antes de la siguiente (como mucho 256 MiB, y menos con un divisor mayor), así que un programa que mantiene muchos datos vivos recolecta menos veces, con un heap de unas tres veces esos datos; `--max-heap` sigue poniéndole un límite. `AGENTICA_PERF_MAP=1` pone nombre a las funciones compiladas para `perf` de Linux (ver [Perfil](/library/testing/profile/#linux-perf)).
+
+`AGENTICA_GC_YOUNG` controla cómo asignan memoria las tareas. El valor predeterminado `all` se aplica cuando la variable no está definida o está vacía en las compilaciones con libgc. Usa `off` para desactivar la asignación en trozos por tarea. En Linux y macOS, `check` también detecta accesos a trozos liberados. Las compilaciones sin libgc usan `off` de forma predeterminada.
 
 ## Comandos {#commands}
 

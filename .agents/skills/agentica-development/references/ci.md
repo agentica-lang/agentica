@@ -432,7 +432,8 @@ do not say:
   `jit-stress` job (x86_64 and arm64) runs `make sweep-jit` and the JIT goldens
   on the GC stress and ASan binaries, then `make vm-sanitize-replay`: the
   golden replay on four schedulers on the ASan binary, which the fast and slow
-  tiers skip (`tests/test_vm_multicore.py`).
+  tiers skip (`tests/test_vm_multicore.py`). The GC stress golden runs
+  that exercise per-value allocation explicitly use `AGENTICA_GC_YOUNG=off`.
   Its `young-check` job runs `make sweep-young-check` and
   `sweep-young-check-jit`: the VM test modules with `AGENTICA_GC_YOUNG=check`,
   and the same with `AGENTICA_JIT=always`.
