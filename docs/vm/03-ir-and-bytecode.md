@@ -168,11 +168,10 @@ The opcode table, with each opcode's operands, encoding and meaning, is in
 through checked accessors (5.2). A wrong tag is `RUNTIME-INTERNAL`, never
 undefined behavior.
 
-There are 62 opcodes. Everything else, including `ok`, `error`, `puts` and every
+Everything that is not an opcode, including `ok`, `error`, `puts` and every
 module function, is a builtin. Opcode numbers are positions in one list shared
 by `OPCODES` in `compiler/bytecode/bytecode_tables.agc` and `agc_opcode` in
-`vm/value.h`. New opcodes are appended at the end; that does not bump the
-format version, and an older VM rejects the opcode as unknown.
+`vm/value.h`; new opcodes are appended (§18.1).
 
 Fused opcodes. After it has checked a file, the loader rewrites a `STEP` whose
 next instruction is `MOVE`, `CONST`, `FIELD`, `LIST_GET`, `IS_VARIANT`,
@@ -263,17 +262,13 @@ stops with `RUNTIME-STEP-LIMIT`.
 
 ### 4.5 Builtin imports
 
-The file lists the builtins it uses as `(key, arity)`. The key is the
-implementation key in `compiler/catalog/builtins_<module>.agc`, not the written
-name: `puts` and `IO.puts` both import `"puts"`. Overloads such as
-`Map.get.optional` (2) and `Map.get` (3), or `ok` (0 and 1), are separate
-entries by arity. The loader resolves each pair against the C table and rejects
-unknown pairs. The only internal helper builtins are the prelude-only ones:
-`__fail_arg(code, index, message)` (4.7) and the `__lazy_*` builtins of `Lazy`.
-Their names start with `__`, no program can call them (the checker knows them
-only in the files of the prelude), and the loader rejects a call to one from a
-function that has no prelude flag. `List.concat`, which the lowerer emits for
-long list literals, is the catalog builtin of that name.
+The file names each builtin it uses as `(key, arity)` (§18.5): the key is the
+implementation key of the catalog, not the written name (`puts` and `IO.puts`
+both import `"puts"`). The only internal helper builtins are the prelude-only
+ones: `__fail_arg(code, index, message)` (4.7) and the `__lazy_*` builtins of
+`Lazy`. No program can call them (the checker knows them only in the files of
+the prelude). `List.concat`, which the lowerer emits for long list literals, is
+the catalog builtin of that name.
 
 ### 4.6 File format
 
@@ -289,9 +284,8 @@ Agentica code that the compiler adds to a program: the bodies of `List.find`,
 functions, with differences that make an error inside them read as an error at
 the call in the program.
 
-- **The flag.** The Functions section gives each function a `u32` prelude flag,
-  0 or 1; any other value is a rejected file. The flag is 1 for the functions
-  whose source is a prelude file. The name of such a source starts with
+- **The flag.** The prelude flag of a function (§18.3.3) is 1 for the
+  functions whose source is a prelude file. The name of such a source starts with
   `<prelude>/` (`<prelude>/list.agc`) and it has no text; every span in its
   functions is the single span `1:1-1:1`. The VM never prints it.
 - **Argument spans.** The compiler emits a call of a prelude function as a
@@ -316,9 +310,7 @@ the call in the program.
   the run with a diagnostic of that code and message at argument `index` of the
   call of the prelude function. The code must be `RUNTIME-` followed by upper
   case letters, digits and `-` (at most 64 bytes); any other code is
-  `RUNTIME-INTERNAL`. It is a prelude-only builtin, like `__lazy_*`: the loader
-  rejects a `CALL_BUILTIN` of it, or of any builtin whose name starts with `__`,
-  from a function without the flag.
+  `RUNTIME-INTERNAL`.
 - **Cost.** The steps of a prelude function are steps of the program: the
   budget (`--max-steps`) is the caller's. A step limit reached inside a prelude
   function is `RUNTIME-STEP-LIMIT` at the call in the program.

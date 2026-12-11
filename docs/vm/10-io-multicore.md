@@ -73,17 +73,13 @@ The multicore model (threads, queues and ownership) is in §16
   - The runtime is read-only after start-up (`program` with its constants,
     except the Globals table below; `args`; `cwd`; `no_files`; the config),
     except the shared fields under rules: the atomic `steps_left` (10.2.1,
-    Quotas), `young_taken` (the bytes of the young chunks of the tasks that
-    can run, §5.3: relaxed adds and subtractions by the scheduler that runs
-    the task, and a read that only picks when to evacuate, so a stale value
-    costs nothing), `young_parked` (the tasks parked with young chunks,
-    under `sync`; `young_swept`, the collection count that one scheduler
-    moves on by a CAS to sweep them; `agc_task.young_listed` is an atomic that the parking
-    scheduler sets and the sweeping one clears), `outcome` (set once by a
-    CAS, 6.2), `out` and `err` (one
-    lock per stream, see Output) and `sync`, the one lock of the task tree
-    and the other shared state (§16.9). Stdin (`in`) is a handle on the I/O
-    loop.
+    Quotas), `young_taken` (relaxed adds and subtractions by the scheduler that
+    runs the task, and a read that only picks when to evacuate, so a stale
+    value costs nothing), `young_parked` (under `sync`), `young_swept` (moved
+    on by one scheduler with a CAS; §5.3 has the three), `outcome` (set once
+    by a CAS, 6.2), `out` and `err` (one lock per stream, see Output) and
+    `sync`, the one lock of the task tree and the other shared state (§16.9).
+    Stdin (`in`) is a handle on the I/O loop.
   - The `std/logger` registry (`log` in the runtime, `vm/logger.c`) holds the
     global level, the lowest handler rank and an array of (name, rank, handler)
     in the GC heap, reached only by the `LogRegistry` builtins. It is the
