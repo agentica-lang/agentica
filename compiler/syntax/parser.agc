@@ -2797,7 +2797,7 @@ def parse_extern_block(e: Base.Env, pos: Int, ids: Int) -> Result[DeclsAt]
   looping = true
   while looping
     cursor = Base.skip_newlines(e, cursor)
-    if e.tokens[cursor].kind == "end" or e.tokens[cursor].kind == "EOF"
+    if e.tokens[cursor].kind == "end"
       looping = false
     else
       taken = try documented(e, cursor, "extern")
