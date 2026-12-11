@@ -2106,6 +2106,9 @@ int main(void) {
   s = base();
   s.builtin = "putz";
   assert(!loads(s, "unknown builtin"));
+  s.builtin = "Serial.open";
+  s.builtin_arity = 2;
+  assert(!loads(s, "unknown builtin: Serial.open/2"));
 
   s = base();
   s.name = "\xC0\xAF";

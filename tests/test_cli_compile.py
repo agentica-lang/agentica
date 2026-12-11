@@ -104,6 +104,24 @@ def test_a_compile_under_a_deny_flag_fills_the_entry_that_a_run_under_it_reads(t
     assert {entry: entry.stat().st_mtime_ns for entry in entries(tmp_path)} == written
 
 
+def test_host_module_call_compiles_and_is_rejected_by_vm_loader(tmp_path):
+    host_prog = (
+        "host module Serial\n  def open(port: Int, baud: Int) -> Int\nend\n\n"
+        'def main() -> Void\n  puts("before")\n  _ = Serial.open(0, 115200)\nend\n'
+    )
+    write(tmp_path, {"host.agc": host_prog})
+    compiled = agentica(tmp_path, "compile", "host.agc", "-o", "out.agcb")
+    assert (compiled.code, compiled.stdout, compiled.stderr) == (0, "", "")
+
+    ran = agentica(tmp_path, "host.agc")
+    assert (ran.code, ran.stdout) == (2, "")
+    assert ran.stderr.endswith("invalid bytecode: unknown builtin: Serial.open/2\n")
+
+    ran_bc = agentica(tmp_path, "run", "--", "out.agcb")
+    assert (ran_bc.code, ran_bc.stdout) == (2, "")
+    assert ran_bc.stderr.endswith("invalid bytecode: unknown builtin: Serial.open/2\n")
+
+
 def on_a_terminal(folder, *words):
     """Runs with stderr on a pseudo-terminal: the exit code, stdout and what stderr showed. The terminal side stays
     open while the output is read: macOS drops what is unread once it closes."""

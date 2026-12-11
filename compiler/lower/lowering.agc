@@ -101,6 +101,7 @@ def run(
   defaults: Set[String],
 ) -> Result[Ir.Program]
   functions: List[Located] = []
+  host_functions: Map[String, String] = {}
   constants: List[LocatedConst] = []
   structs: List[LocatedStruct] = []
   callbacks: List[Ast.ResourceDecl] = []
@@ -110,7 +111,12 @@ def run(
     for decl in module.declarations
       decls = decls.push(decl)
       case decl
-        Ast.Decl.Function(node) -> functions = functions.push(Located(file: module.file, function: node))
+        Ast.Decl.Function(node) ->
+          case node.host
+            some(key) -> host_functions = host_functions.put(node.name, key)
+            none -> functions = functions.push(Located(file: module.file, function: node))
+          end
+
         Ast.Decl.Constant(node) -> constants = constants.push(LocatedConst(file: module.file, constant: node))
         Ast.Decl.Struct(node) -> structs = structs.push(LocatedStruct(file: module.file, decl: node))
         Ast.Decl.Resource(node) ->
@@ -242,20 +248,12 @@ def run(
     layouts = layouts.put(callback.name, Native.callback_signature(callback))
   end
 
-  host_functions: Map[String, String] = {}
-  for entry in functions
-    case entry.function.host
-      some(key) -> host_functions = host_functions.put(entry.function.name, key)
-      none -> host_functions = host_functions
-    end
-  end
-
   cx = cx.with(layouts: layouts, host_functions: host_functions)
 
   for entry in functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
-    if kept.include?(function.name) or function.host.some?
+    if kept.include?(function.name)
       held = Ir.Function(
         name: function.name,
         params: params.size,

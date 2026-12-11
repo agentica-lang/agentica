@@ -110,7 +110,11 @@ def main() -> Void
   end
 end
 """
-    assert check_file(write_agc(tmp_path, "program.agc", prog)).code == 0
+    prog_path = write_agc(tmp_path, "program.agc", prog)
+    assert check_file(prog_path).code == 0
+    ran = run(cli() + [prog_path])
+    assert (ran.code, ran.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.close/1" in ran.stderr
 
 
 def test_call_type_mismatch_and_arity(tmp_path):
@@ -297,17 +301,33 @@ def test_host_module_decl_order(tmp_path):
     assert_rule(check_diagnostic(outer_order, tmp_path), outer_order, "CHECK-DECL-ORDER", "host module Serial\nend\n")
 
 
-def test_compile_host_call_fails_with_lower_host_module(tmp_path):
-    call_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  _ = Serial.open()\nend\n"
+def test_compile_and_load_refusal_of_host_calls(tmp_path):
+    call_text = (
+        "host module Serial\n  def open(port: Int, baud: Int) -> Int\nend\n\n"
+        'def main() -> Void\n  puts("before")\n  _ = Serial.open(baud: 115200, port: 0)\nend\n'
+    )
     prog = write_agc(tmp_path, "program.agc", call_text)
     out = str(tmp_path / "out.agcb")
-    p_call = problem_of(compile_file(prog, out))
-    assert (p_call["code"], covered(call_text, p_call["range"])) == ("LOWER-HOST-MODULE", "Serial.open()")
+    assert compile_file(prog, out).code == 0
 
-    ref_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  f = Serial.open\n  _ = f\nend\n"
+    ran_source = run(cli() + [prog])
+    assert (ran_source.code, ran_source.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.open/2" in ran_source.stderr
+
+    ran_bytecode = run(cli() + ["run", "--", out])
+    assert (ran_bytecode.code, ran_bytecode.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.open/2" in ran_bytecode.stderr
+
+    ref_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  f = &Serial.open\n  _ = f\nend\n"
     ref_prog = write_agc(tmp_path, "ref.agc", ref_text)
     p_ref = problem_of(compile_file(ref_prog, out))
-    assert (p_ref["code"], covered(ref_text, p_ref["range"])) == ("LOWER-HOST-MODULE", "Serial.open")
+    assert (p_ref["code"], covered(ref_text, p_ref["range"])) == ("LOWER-UNSUPPORTED", "&Serial.open")
 
-    unused = write_agc(tmp_path, "unused.agc", "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\nend\n")
+    unused = write_agc(
+        tmp_path,
+        "unused.agc",
+        'host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  puts("ok")\nend\n',
+    )
     assert compile_file(unused, out).code == 0
+    ran_unused = run(cli() + [unused])
+    assert (ran_unused.code, ran_unused.stdout, ran_unused.stderr) == (0, "ok\n", "")

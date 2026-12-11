@@ -210,6 +210,31 @@ end
 
 The alias must be an import of the file, and the module must export the name (`CHECK-IMPORT-NAME`). The name must not be a declaration, another re-export or an import alias of the file (`CHECK-REDEFINED-NAME`). There is no `as` and no wildcard: a facade that wants another name writes a wrapper function. A re-export adds no local name, so inside the facade the name is still `Shapes.area`. Re-exports follow the imports, and one after a declaration needs a blank line (`PARSE-MISSING-BLANK-LINE`).
 
+## Host modules
+
+`host module Name ... end` at the top level of a file declares typed functions and opaque `resource` handles provided by a host VM (such as an embedded board runtime), so programs type-check with `agentica check` on any machine before running on the target VM:
+
+```agentica {mode="check"}
+host module Serial
+  resource Port
+
+  def open(port: Int, baud: Int) -> Result[Port]
+  def write(port: Port, data: Bytes) -> Result[Int]
+  def close(port: Port) -> Void
+end
+
+def main() -> Void
+  case Serial.open(0, 115200)
+    ok(port) ->
+      _ = Serial.write(port, "hi".bytes)
+      Serial.close(port)
+    error(_) -> nil
+  end
+end
+```
+
+Parameters and return types must be host-crossable (`Int`, `Float`, `Float32`, `Int8`..`32`, `UInt8`..`64`, `Bool`, `String`, `Bytes`, `Void` for return, `List`, `Optional`, `Result`, `Map` with `Int`/`String`/`Bytes` keys, non-generic structs/enums of those types, and `host module` `resource` types; `CHECK-HOST-TYPE`). A `host module` name is unique across the program (`CHECK-REDEFINED-NAME`), and declarations can be imported and re-exported with `import` and `export` like any other module. Each call compiles to a VM builtin call of `"<Module>.<fn>"` with its arity: if the VM running the bytecode does not provide that builtin, it rejects the file before running with exit `2` (`invalid bytecode: unknown builtin: Serial.open/2`). See the [modules reference](/reference/modules/#host-modules) for every rule.
+
 ## Module blocks
 
 `module Name ... end` groups declarations under a name, so one file can hold several modules. A block holds constants, structs, enums, type aliases and functions with the layout rules of a file, its own `private` line included: what is above it is visible outside the block, and a block with no `private` is public as a whole. Save this as `agents.agc`:
