@@ -359,3 +359,166 @@ def test_compile_and_load_refusal_of_host_calls(tmp_path):
     assert compile_file(unused, out).code == 0
     ran_unused = run(cli() + [unused])
     assert (ran_unused.code, ran_unused.stdout, ran_unused.stderr) == (0, "ok\n", "")
+
+
+def _query(*args, cwd=None):
+    result = run(cli() + ["--json"] + list(args), cwd=cwd)
+    assert result.code == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)
+
+
+def _pos(text, needle, offset=0):
+    at = text.index(needle) + offset
+    before = text[:at]
+    line = before.count("\n") + 1
+    col = at - before.rfind("\n")
+    return line, col
+
+
+def test_host_module_query_outline_symbol_type_at_refs_and_doc(tmp_path):
+    serial = """## Serial port host module.
+host module Serial
+  ## An open serial port handle.
+  resource Port
+
+  ## Opens a serial port.
+  def open(id: Int) -> Result[Port]
+  def close(port: Port) -> Void
+end
+"""
+    facade = """import {Serial} from "./serial"
+
+export Serial.open
+export Serial.Port
+"""
+    app = """import Board from "./serial"
+import {open, Port} from "./facade"
+
+def use_port(p: Board.Serial.Port) -> Port
+  Board.Serial.close(p)
+  p
+end
+
+def main() -> Void
+  case open(0)
+    ok(p) -> _ = use_port(p)
+    error(_) -> nil
+  end
+end
+"""
+    write_agc(tmp_path, "serial.agc", serial)
+    write_agc(tmp_path, "facade.agc", facade)
+    write_agc(tmp_path, "app.agc", app)
+
+    # outline: indexes host module, resource, and bodyless def with docs and signatures
+    outlined = _query("outline", "serial.agc", cwd=tmp_path)
+    mod_item = outlined["items"][0]
+    assert (mod_item["kind"], mod_item["name"], mod_item["signature"], mod_item["doc"]) == (
+        "module",
+        "Serial",
+        "host module Serial",
+        "Serial port host module.",
+    )
+    assert [(i["kind"], i["name"], i["signature"], i["doc"]) for i in mod_item["items"]] == [
+        ("resource", "Port", "resource Port", "An open serial port handle."),
+        ("function", "open", "open(id: Int) -> Result[Port]", "Opens a serial port."),
+        ("function", "close", "close(port: Port) -> Void", None),
+    ]
+
+    # doc: same clean signatures
+    documented = _query("doc", "serial.agc", cwd=tmp_path)
+    doc_mod = documented["items"][0]
+    assert doc_mod["signature"] == "host module Serial"
+    assert [i["signature"] for i in doc_mod["items"]] == [
+        "resource Port",
+        "open(id: Int) -> Result[Port]",
+        "close(port: Port) -> Void",
+    ]
+
+    # symbol: resolves bare, module-qualified, and import-aliased names
+    sym_mod = _query("symbol", "Serial", "app.agc", cwd=tmp_path)["matches"][0]
+    assert (sym_mod["kind"], sym_mod["signature"], sym_mod["doc"]) == (
+        "module",
+        "host module Serial",
+        "Serial port host module.",
+    )
+    sym_res = _query("symbol", "Board.Serial.Port", "app.agc", cwd=tmp_path)["matches"][0]
+    assert (sym_res["kind"], sym_res["signature"], sym_res["doc"]) == (
+        "resource",
+        "resource Port",
+        "An open serial port handle.",
+    )
+    sym_fn = _query("symbol", "Board.Serial.open", "app.agc", cwd=tmp_path)["matches"][0]
+    assert (sym_fn["kind"], sym_fn["signature"], sym_fn["doc"]) == (
+        "function",
+        "open(id: Int) -> Result[Port]",
+        "Opens a serial port.",
+    )
+
+    # type-at (hover + go-to-definition)
+    line, col = _pos(serial, "Port]", 0)
+    ta_res = _query("type-at", f"serial.agc:{line}:{col}", cwd=tmp_path)
+    assert (ta_res["kind"], ta_res["type"]) == ("type", "Port")
+    assert (ta_res["definition"]["kind"], ta_res["definition"]["signature"], ta_res["definition"]["doc"]) == (
+        "resource",
+        "resource Port",
+        "An open serial port handle.",
+    )
+    assert ta_res["definition"]["name_span"]["range"]["start"] == {"line": 4, "column": 12}
+
+    line, col = _pos(app, "Board.Serial.Port", 13)
+    ta_qual_res = _query("type-at", f"app.agc:{line}:{col}", cwd=tmp_path)
+    assert (ta_qual_res["kind"], ta_qual_res["type"], ta_qual_res["definition"]["file"]) == (
+        "type",
+        "Board.Serial.Port",
+        "serial.agc",
+    )
+
+    line, col = _pos(app, "open(0)", 0)
+    ta_call = _query("type-at", f"app.agc:{line}:{col}", cwd=tmp_path)
+    assert (ta_call["kind"], ta_call["type"]) == ("name", "Result[Board.Serial.Port]")
+    assert (ta_call["definition"]["file"], ta_call["definition"]["signature"], ta_call["definition"]["doc"]) == (
+        "serial.agc",
+        "open(id: Int) -> Result[Port]",
+        "Opens a serial port.",
+    )
+    assert ta_call["definition"]["name_span"]["range"]["start"] == {"line": 7, "column": 7}
+
+    # refs: module, resource, and function across files (by name and by position)
+    refs_mod = _query("refs", "Serial", "serial.agc", "facade.agc", "app.agc", cwd=tmp_path)
+    assert refs_mod["definition"]["signature"] == "host module Serial"
+    assert {(r["span"]["file"], r["kind"]) for r in refs_mod["references"]} >= {
+        ("facade.agc", "import"),
+        ("app.agc", "qualifier"),
+    }
+
+    line, col = _pos(serial, "resource Port", 9)
+    refs_port = _query("refs", f"serial.agc:{line}:{col}", "facade.agc", "app.agc", cwd=tmp_path)
+    assert refs_port["definition"]["signature"] == "resource Port"
+    assert {(r["span"]["file"], r["kind"]) for r in refs_port["references"]} >= {
+        ("serial.agc", "type"),
+        ("facade.agc", "export"),
+        ("app.agc", "import"),
+        ("app.agc", "type"),
+    }
+
+    line, col = _pos(serial, "def open", 4)
+    refs_open = _query("refs", f"serial.agc:{line}:{col}", "facade.agc", "app.agc", cwd=tmp_path)
+    assert {(r["span"]["file"], r["kind"]) for r in refs_open["references"]} >= {
+        ("facade.agc", "export"),
+        ("app.agc", "import"),
+        ("app.agc", "call"),
+    }
+
+
+def test_host_diagnostics_report_spans_across_imported_modules(tmp_path):
+    bad_serial = "host module Serial\n  def bad(f: Fn[Int, Int]) -> Void\nend\n"
+    app = 'import {Serial} from "./serial"\n\ndef main() -> Void\n  Serial.bad { |x: Int| x }\nend\n'
+    write_agc(tmp_path, "serial.agc", bad_serial)
+    app_path = write_agc(tmp_path, "app.agc", app)
+    diag = problem_of(check_file(app_path))
+    assert (diag["code"], diag["file"], covered(bad_serial, diag["range"])) == (
+        "CHECK-HOST-TYPE",
+        str(tmp_path / "serial.agc"),
+        "Fn[Int, Int]",
+    )

@@ -398,7 +398,7 @@ def resource_item(node: Ast.ResourceDecl, doc: Optional[String], span: Source.Sp
   end
 
   signature = "resource #{node.name}, #{word}: #{node.free}"
-  if node.module != ""
+  if node.module != "" or node.host
     signature = "resource #{node.name}"
   end
 
@@ -440,12 +440,17 @@ def module_item(node: Ast.ModuleDecl, doc: Optional[String], span: Source.Span, 
     items = items.concat(items_of(declaration, text, {}))
   end
 
+  signature = "module #{node.name}"
+  if node.host
+    signature = "host module #{node.name}"
+  end
+
   Item(
     kind: "module",
     name: node.name,
     name_span: node.name_span,
     exported: exported,
-    signature: "module #{node.name}",
+    signature: signature,
     doc: cleaned(chosen(doc, node.doc)),
     span: span,
     detail: Detail.Module(items),
