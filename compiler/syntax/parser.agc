@@ -2797,7 +2797,7 @@ def parse_extern_block(e: Base.Env, pos: Int, ids: Int) -> Result[DeclsAt]
   looping = true
   while looping
     cursor = Base.skip_newlines(e, cursor)
-    if e.tokens[cursor].kind == "end"
+    if e.tokens[cursor].kind == "end" or e.tokens[cursor].kind == "EOF"
       looping = false
     else
       taken = try documented(e, cursor, "extern")
@@ -4512,7 +4512,7 @@ def parse_host_module_decl(e: Base.Env, pos: Int, ids: Int, doc: Optional[String
   looping = true
   while looping
     cursor = Base.skip_newlines(e, cursor)
-    if e.tokens[cursor].kind == "end"
+    if e.tokens[cursor].kind == "end" or e.tokens[cursor].kind == "EOF"
       looping = false
     else
       taken = try documented(e, cursor, "host module")
@@ -5075,6 +5075,17 @@ def parse_body(e: Base.Env, start: Int, first_id: Int, nested: Bool) -> Result[B
       after_declaration = true
     elsif declaration_start?(e, cursor) or kind == "DOC"
       taken = try documented(e, cursor, "declaration")
+      if nested and host_start?(e, taken.pos)
+        return error(
+          Base.unexpected_help(
+            e,
+            taken.pos,
+            "a module block holds no host module",
+            "write it at the top level of the file, outside the module block",
+          ),
+        )
+      end
+
       parsed = try parse_declaration(e, taken.pos, next_id, taken.doc)
       declarations = declarations.push(parsed.node)
       cursor = parsed.pos
