@@ -275,7 +275,10 @@ def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
         pytest.skip("a build without the gc trace (TRACE=0)")
-    assert max(used) < 64 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
+    # At the end: about 1 MB of data and the pool of the scheduler that runs main, 4 MiB that it never clears since it
+    # never sleeps. A second scheduler that ran main may still have its pool when the last collection runs, so the
+    # bound has room for two; 64 tasks that kept their chunks would hold far more.
+    assert max(used) < 64 << 20 and used[-1] < 12 << 20, (max(used), used[-1])
 
 
 # 32 tasks each make about 1 MB of strings and park on a job (the read of a process that says nothing), so each keeps
@@ -812,6 +815,178 @@ def main() -> Void
   puts(total)
 end
 """
+
+
+# The same tasks, and then main makes 40,000 strings too big for a chunk, so the collector runs while they wait. Each
+# holds two chunks under the marks of a park, 115 MB together, which stayed until the tasks ran again.
+PARKED_AT_A_COLLECTION = MAPPED.replace("  ch.close()\n", """\
+  garbage = 0
+  for i in 0...40000
+    garbage += ("garbage-#{i}-" * 800).size
+  end
+  ch.close()
+""").replace("  puts(total)\n", "  puts(total + garbage % 7)\n")
+
+
+def test_a_collection_takes_the_chunks_of_the_tasks_that_are_parked(tmp_path):
+    """The scheduler that first sees that a collection ran evacuates every task parked with chunks (young_sweep in
+    vm/task.c), so the heap in use falls back to the live data while the tasks still wait."""
+    if "all" not in young_modes() or without_collector() or stress_build():
+        pytest.skip("needs young chunks and the collector; in the GC stress build every park evacuates")
+    bytecode = program(tmp_path, "parked-collection", PARKED_AT_A_COLLECTION)
+    path = tmp_path / "parked-collection.trace"
+    result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
+                               "AGENTICA_VM_TRACE_FILE": path}, timeout=scaled(300))
+    assert (result.code, result.stdout, result.stderr) == (0, "48939005\n", "")
+    if "check" in young_modes():
+        checked = vm(bytecode, env={"AGENTICA_GC_YOUNG": "check"}, timeout=scaled(300))
+        assert (checked.code, checked.stdout, checked.stderr) == (0, "48939005\n", "")
+    used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
+    if not used:
+        pytest.skip("a build without the gc trace (TRACE=0)")
+    # 9 MB at the end here, 115 MB before the sweep existed.
+    assert used[-1] < 32 << 20, (max(used), used[-1])
+    # With the growth from the live data on, the chunks in use do not count as live: a heap of 88 MB at the end, 224 MB
+    # when they did. The bound is between the two, with room for a platform whose heap grows in larger steps.
+    sized = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path},
+               timeout=scaled(300))
+    assert (sized.code, sized.stdout, sized.stderr) == (0, "48939005\n", "")
+    heap = [int(n) for n in re.findall(r" gc collect at=\w+ .* heap=([0-9]+)", path.read_text(encoding="utf-8"))]
+    assert heap and heap[-1] < 160 << 20, heap[-1:]
+
+
+# Tasks deep in a recursion wait on a channel with a timeout of 1 ms while others make the collector run. The
+# clock of such a wait starts when the task's scheduler next settles its timers; a sweep that held the task in PARKING
+# just then lost the deadline, and the task waited for ever.
+SWEPT_TIMEOUTS = """\
+def bottom(dead: Channel[Int], k: Int, round: Int) -> Int
+  t = 0
+  for i in 0...800
+    t += "w-#{i}-#{k}-#{round}-padpadpad".size
+  end
+  case dead.recv(1)
+    ok(v) -> t + v
+    error(_) -> t + 1
+  end
+end
+
+def deep(dead: Channel[Int], n: Int, k: Int, round: Int) -> Int
+  if n == 0
+    bottom(dead, k, round)
+  else
+    deep(dead, n - 1, k, round) + 1
+  end
+end
+
+def waiter(dead: Channel[Int], k: Int) -> Int
+  t = 0
+  for round in 0...ROUNDS
+    t += deep(dead, 3000, k, round)
+  end
+  t
+end
+
+def churn(n: Int) -> Int
+  g = 0
+  for i in 0...n
+    g += ("garbage-#{i}-" * 800).size
+  end
+  g
+end
+
+def main() -> Void
+  dead: Channel[Int] = Channel.new()
+  ws = (0...32).to_a.map { |k| Task.spawn { waiter(dead, k) } }
+  cs = (0...4).to_a.map { |_k| Task.spawn { churn(CHURN) } }
+  total = 0
+  for t in ws
+    total += Task.await(t)
+  end
+  for c in cs
+    total += Task.await(c) % 7
+  end
+  puts(total > 0)
+end
+"""
+
+# Rounds of 200 tasks that wait deep in a recursion on a channel with a long timeout: ten get a value, all are
+# cancelled, while three tasks make the collector run. The cancel meets tasks that the sweep holds.
+SWEPT_CANCELS = """\
+def bottom(ch: Channel[Int], k: Int) -> Int
+  t = 0
+  for i in 0...800
+    t += "w-#{i}-#{k}-padpadpad".size
+  end
+  case ch.recv(600000)
+    ok(v) -> t + v
+    error(_) -> t
+  end
+end
+
+def deep(ch: Channel[Int], n: Int, k: Int) -> Int
+  if n == 0
+    bottom(ch, k)
+  else
+    deep(ch, n - 1, k) + 1
+  end
+end
+
+def waiter(ch: Channel[Int], k: Int) -> Result[Int]
+  ok(deep(ch, 200 + k * 5, k))
+end
+
+def churn(n: Int) -> Int
+  g = 0
+  for i in 0...n
+    g += ("garbage-#{i}-" * 800).size
+  end
+  g
+end
+
+def main() -> Void
+  ch: Channel[Int] = Channel.new()
+  cs = (0...3).to_a.map { |_k| Task.spawn { churn(CHURN) } }
+  done = 0
+  for _ in 0...ROUNDS
+    ws = (0...200).to_a.map { |k| Task.spawn { waiter(ch, k) } }
+    Task.sleep(5)
+    for i in 0...10
+      ch.send(i, 1000).unwrap!
+    end
+    for t in ws
+      Task.cancel(t)
+    end
+    for t in ws
+      case Task.await(t)
+        ok(_) -> done += 1
+        error(_) -> done += 0
+      end
+    end
+  end
+  for c in cs
+    done += Task.await(c) % 7
+  end
+  puts(done > 0)
+end
+"""
+
+
+SWEPT = {"timeouts": (SWEPT_TIMEOUTS, 100, 60000), "cancels": (SWEPT_CANCELS, 25, 40000)}
+
+
+@pytest.mark.parametrize("name", sorted(SWEPT))
+def test_tasks_that_a_sweep_holds_keep_their_timeouts_and_their_cancels(tmp_path, name):
+    """A timeout or a cancel that meets a task while the sweep after a collection holds it (young_sweep in vm/task.c)
+    is not lost: the run ends, on four and on eight schedulers."""
+    if "all" not in young_modes() or without_collector():
+        pytest.skip("needs young chunks and the collector")
+    source, rounds, churn = SWEPT[name]
+    text = source.replace("ROUNDS", str(rounds)).replace("CHURN", str(churn))
+    bytecode = program(tmp_path, f"swept-{name}", text)
+    for schedulers in ("4", "8"):
+        result = run([*vm_command(), "--schedulers", schedulers, "--", bytecode],
+                     env=vm_environment({"AGENTICA_GC_YOUNG": "all"}), timeout=scaled(120))
+        assert (result.code, result.stdout, result.stderr) == (0, "true\n", ""), schedulers
 
 
 def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):

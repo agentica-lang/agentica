@@ -152,6 +152,8 @@ the end it returns NULL even if tasks are left: the run is over. The rules:
   - **The PARKING window.** Between the mark and the final CAS, the task still
     runs on its scheduler while its job may already be started, or done. §10.2.3
     covers it.
+    A PARKED task is in that window once more while the sweep after a
+    collection evacuates its young chunks (§10.2.3).
   - **A lock wait with a deadline.** The task is in the handle's lock FIFO, and
     its timer is in its scheduler's heap (§16.9). §16.6 says who takes it out.
 
@@ -535,7 +537,9 @@ one exit path are as in §16.1 to §16.6. What differs:
   cancel flag, and then the state says who ends the task. Exactly one party
   does. A task on a turn (RUNNING, PARKING or WOKEN) is left to its scheduler,
   which reads the flag at the end of the turn and again after it publishes
-  PARKED (`agc_task_end_turn`). Only the canceller's own task gets `vm->yield`;
+  PARKED (`agc_task_end_turn`). A scheduler that holds a parked task in PARKING
+  for the sweep after a collection does the same when it publishes the park
+  again (`publish_park`). Only the canceller's own task gets `vm->yield`;
   another scheduler's task stops within one turn (§10.2.3). A READY task is
   taken out of the queue and ended; if it is not in the queue (a waker set READY
   and has not pushed, or a scheduler has popped it), `agc_task_next` ends it

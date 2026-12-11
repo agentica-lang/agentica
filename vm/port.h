@@ -490,6 +490,12 @@ typedef struct {
   char young_before[64];
   _Atomic size_t young_taken;
   char young_after[64 - sizeof(size_t)];
+  /* The tasks that parked with young chunks, under `sync`: the scheduler that first sees that a collection ran
+     evacuates them and lets their chunks go (young_sweep in vm/task.c). */
+  agc_task **young_parked;
+  uint32_t young_parked_n, young_parked_cap;
+  /* The collections that had run at the last sweep (agc_gc_number): the scheduler that moves it on sweeps. */
+  _Atomic uint64_t young_swept;
   /* A run started without --max-steps: only there may BddScenario.budget set steps_left, so --max-steps stays a hard
      limit for the whole run. Set once at launch. */
   bool budget_settable;
@@ -519,7 +525,9 @@ typedef struct {
    spawn, a yield or a wake. RUNNING: a scheduler runs its turn. PARKING: the turn is about to wait (agc_task_parking,
    before the wait is registered), and a wake that arrives now has to be seen by the task. PARKED: waiting, in no
    queue. WOKEN: a waker got in while the task was PARKING; nothing was queued, and the end of the turn sends the task
-   back to the queue. DONE: ended. Only agc_task_wake changes the state of a task that is not running its turn. */
+   back to the queue. DONE: ended. A task that is not running its turn changes state by agc_task_wake, by a claim
+   of a PARKED task (agc_task_claim), and by the sweep after a collection, which takes a PARKED task back to PARKING
+   while it evacuates it and then publishes the park again (young_sweep in vm/task.c). */
 typedef enum {
   AGC_TASK_READY, AGC_TASK_RUNNING, AGC_TASK_PARKING, AGC_TASK_PARKED, AGC_TASK_WOKEN, AGC_TASK_DONE
 } agc_task_state;
@@ -677,8 +685,11 @@ struct agc_task {
   /* An init or entry task of a session (FrontEnd.serve_session, vm/session.c): its crash is the answer to the front
      end, which shows it, so crash() prints nothing. */
   bool session;
-  /* Where the task's values are allocated while it runs (vm/nursery.c); only the thread that runs the task uses it. */
+  /* Where the task's values are allocated while it runs (vm/nursery.c); only the thread that runs the task uses it,
+     or the sweeper that holds the task in PARKING (young_sweep in vm/task.c). */
   agc_young young;
+  /* In agc_runtime.young_parked: set by the scheduler that parks the task, cleared by the one that sweeps. */
+  _Atomic bool young_listed;
 };
 
 /* Where agc_fail and agc_exit jump while compiled code calls a builtin (agc_jit_call_builtin, vm/jit/jit.c) in a run

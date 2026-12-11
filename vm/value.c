@@ -70,7 +70,7 @@ typedef struct {
    the bytes on the free lists, which also counts as live. Written under the collector's lock. */
 typedef struct {
   bool off, seen;
-  uint64_t used, found;
+  uint64_t used, found, young;
 } live_estimate;
 
 /* The objects of agc_gc_kept and the answer for each. */
@@ -393,12 +393,16 @@ static void GC_CALLBACK on_gc_event(GC_EventType event) {
     if (event == GC_EVENT_MARK_START) {
       if (e->off || !e->seen) return;
       uint64_t garbage = stats.bytes_reclaimed_since_gc > e->found ? stats.bytes_reclaimed_since_gc - e->found : 0;
-      grow_from_live(e->used > garbage ? e->used - garbage : 0);
+      /* Less the young chunks that tasks and pools held when `used` was read (vm/nursery.c): in use, and no data
+         that a collection marks, so the heap is not sized to three times them. */
+      uint64_t live = e->used > garbage ? e->used - garbage : 0;
+      grow_from_live(live > e->young ? live - e->young : 0);
       return;
     }
     e->seen = true;
     e->used = stats.heapsize_full > stats.free_bytes_full ? stats.heapsize_full - stats.free_bytes_full : 0;
     e->found = stats.bytes_reclaimed_since_gc;
+    e->young = agc_young_bytes();
     if (!r->on) return;
     r->used_last = e->used;
     if (r->used_last > r->used_max) r->used_max = r->used_last;
@@ -618,6 +622,14 @@ void agc_gc_pause(void) {
 void agc_gc_resume(void) {
 #if !defined(AGC_NO_GC) && !defined(AGC_GC_STRESS)
   GC_enable();
+#endif
+}
+
+uint64_t agc_gc_number(void) {
+#ifdef AGC_NO_GC
+  return 0;
+#else
+  return (uint64_t)GC_get_gc_no();
 #endif
 }
 

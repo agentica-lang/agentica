@@ -54,9 +54,11 @@ static void reuses(void) {
   agc_young_pool pool;
   memset(&pool, 0, sizeof pool);
   (void)agc_young_pool_enter(&pool);
+  const size_t held = agc_young_bytes();
   agc_young young = {.owner = OWNER, .chunks = true};
   (void)agc_young_enter(&young);
   agc_value kept = record("kept"), missed = record("missed");
+  assert(agc_young_bytes() == held + young.window->taken);
   char *scanned = young.window->scanned_start, *atomic = young.window->atomic_start;
   size_t room = (size_t)(young.scanned.end - scanned);
   assert(!pool.chunk[0][0][0] && !pool.chunk[1][0][0]);
@@ -86,6 +88,8 @@ static void reuses(void) {
   assert(pool.chunk[0][0][0] == scanned && pool.chunk[0][1][0] && pool.chunk[1][0][0] == atomic);
   agc_young_pool_clear();
   assert(!pool.chunk[0][0][0] && !pool.chunk[0][1][0] && !pool.chunk[1][0][0] && !pool.bytes);
+  /* What windows and pools hold is counted for the collector's estimate, and comes back to where it was. */
+  assert(agc_young_bytes() == held);
   /* The pool keeps AGC_YOUNG_POOL bytes at most: the rest of what a task lets go is the collector's again. Two
      chunks of each size and kind, which this task has, are nearly twice that. */
   agc_young wide = {.owner = OWNER + 2, .chunks = true};

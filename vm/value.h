@@ -671,6 +671,9 @@ void agc_gc_blocking(void (*fn)(void *arg), void *arg);
 void agc_gc_pause(void);
 void agc_gc_resume(void);
 bool agc_gc_stats(agc_gc_info *info);
+/* How many collections have run, read without the collector's lock: a caller compares two reads to see that one ran
+   in between, and a read that is late by one only acts a turn later. Zero without a collector. */
+uint64_t agc_gc_number(void);
 void agc_gc_measure(void);
 void agc_gc_collect(void);
 /* Memory outside the collector that points into it: at each collection MORE hands each range to `push`, with the
@@ -786,6 +789,8 @@ void agc_young_leave(agc_young *outer);
 /* Makes POOL the one that this thread's tasks let chunks go to and take them from, and returns the one before (NULL:
    chunks go back to the collector). agc_young_pool_clear empties it: before the thread waits for work. */
 agc_young_pool *agc_young_pool_enter(agc_young_pool *pool);
+/* The bytes of the chunks that the windows and the pools of every thread hold now. */
+size_t agc_young_bytes(void);
 void agc_young_pool_clear(void);
 #ifdef AGC_GC_STRESS
 /* The GC stress build's step (vm/value.c): a full collection every 64 allocations, bumped young ones included. */
