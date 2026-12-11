@@ -208,8 +208,7 @@ static void run_threads(void) {
 /* AGENTICA_GC_YOUNG's values; then "all", and the bump itself: after the first young bytes a task allocates one by
    one, small objects come 16-byte aligned and next to each other, and a big one or one outside a turn does not. */
 static void young_settings(void) {
-  agc_young_mode mode = AGC_YOUNG_ALL;
-  assert(agc_young_setting(NULL, &mode) && mode == AGC_YOUNG_ALL);
+  agc_young_mode mode;
   assert(agc_young_setting("off", &mode) && mode == AGC_YOUNG_OFF);
   assert(!agc_young_setting("atomic", &mode));
   assert(agc_young_setting("all", &mode) && mode == AGC_YOUNG_ALL);

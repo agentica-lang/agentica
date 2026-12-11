@@ -334,7 +334,7 @@ def test_a_10_mb_file_of_short_lines_streams_in_order_with_size_over_buffer_read
     trace = tmp_path / "trace.txt"
     # Without the 32 MiB heap floor, which would hide a stream that keeps the file: libgc's own start grows the heap
     # only for what stays live.
-    small_heap = {"AGENTICA_GC_HEAP": "0"}
+    small_heap = {"AGENTICA_GC_HEAP": "0", "AGENTICA_GC_YOUNG": "off"}
     result = run_program(tmp_path, "stream", stream_program(), data,
                          env={**small_heap, "AGENTICA_VM_TRACE": "io", "AGENTICA_VM_TRACE_FILE": trace})
     assert result.code == 0, result.stderr

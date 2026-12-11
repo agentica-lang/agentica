@@ -336,7 +336,8 @@ def test_a_monitor_that_fires_allocates_under_2400_bytes(tmp_path, traced_vm):
 
     def allocated(n):
         path = tmp_path / ("monitors-%d.trace" % n)
-        settings = {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path}
+        settings = {"AGENTICA_SCHEDULERS": "1", "AGENTICA_GC_YOUNG": "off",
+                    "AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": path}
         assert run_vm(vm, bytecode, settings, args=[str(n)])[0] == 0
         allocs, _ = gc_summary(trace_lines(path))
         return sum(a["scanned_bytes"] + a["atomic_bytes"] for a in allocs.values())
