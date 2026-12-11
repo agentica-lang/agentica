@@ -161,6 +161,7 @@ AREAS = {
             "tests/test_spec_package_version.py", "tests/test_spec_package_src.py",
             "tests/test_spec_parser.py", "tests/test_spec_style.py",
             "tests/test_spec_patterns.py", "tests/test_spec_case_differential.py", "tests/test_spec_extern.py",
+            "tests/test_spec_host.py",
             "tests/test_spec_generic_structs.py",
             "tests/test_spec_errors.py", "tests/test_spec_package_agentica.py",
             "tests/test_spec_generics.py", "tests/test_spec_bytes.py", "tests/test_spec_optional.py",
