@@ -221,9 +221,11 @@ does not make obvious:
   bottom frame is the entry function, the only one that writes it, makes its
   values in libgc.
 - A builtin gives its job escaped copies. From the moment a job is
-  published (`agc_io_start` and its forms, `agc_io_compute`) until its
+  published (`agc_io_start` and its forms, `agc_io_compute`, and a detached
+  job of `agc_io_detached`: the output drain, a file close) until its
   `drop`, its `data`, buffers and callbacks hold malloc'd copies (a path, the
-  bytes of a send) or values that went through `agc_escape`, never a pointer
+  bytes of a send) or values that went through `agc_escape` and that the
+  job's context keeps (libgc does not scan malloc'd data), never a pointer
   into the task's chunks or into its registers: the task is evacuated while
   it waits (at the end of the turn that parked it, at a collection, at the
   start of the turn that takes the result), and the job may go on after a
@@ -248,8 +250,9 @@ does not make obvious:
   the window). The mark is 64 KiB, or the bytes of the registers up to the top
   frame when they are more: the evacuation reads them all, so a task that
   parks deep in a recursion does not pay for that at every park. A task parked
-  under both marks keeps its chunks, usually about 64 KiB, under 256 KiB. When the task yields: while the
-  chunks of the tasks that can run are over 32 MiB together
+  under both marks keeps its chunks, usually about 64 KiB, under 256 KiB.
+  When the task yields: while the chunks of the tasks that can run are over
+  32 MiB together
   (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a task
   that holds its share, the budget by the number of tasks, and at least the
   bytes of its registers. A sum over the budget has a task with its share, so

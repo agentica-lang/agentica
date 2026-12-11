@@ -328,6 +328,7 @@ def test_a_task_parked_on_a_job_lets_its_young_chunks_go(tmp_path, cancelled):
     if without_collector():
         pytest.skip("a sanitizer build has no collector")
     text = CANCELLED_ON_A_JOB if cancelled else CANCELLED_ON_A_JOB.replace("  tasks.each { |t| Task.cancel(t) }\n", "")
+    assert cancelled or text != CANCELLED_ON_A_JOB
     bytecode = program(tmp_path, "parked-job", text)
     path = tmp_path / "parked-job.trace"
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
@@ -735,7 +736,7 @@ def test_the_pools_of_young_chunks_go_when_the_heap_is_near_its_limit(tmp_path):
 # go. The test is for the GC stress build, where every turn that bumped evacuates and every chunk let go is filled,
 # so a line or a note that went to a pool while something still read it gives another checksum, another sum or a
 # fault. These builtins give their jobs copies (start_job escapes the context), and so does every kind:
-# test_io_jobs_that_time_out_or_are_cancelled_read_no_young_chunk checks that in the check mode.
+# test_a_job_reads_no_young_chunk_of_its_parked_task checks that in the check mode.
 HELD_BY_A_JOB = """\
 struct Note
   name: String
@@ -786,13 +787,16 @@ def test_tasks_that_wait_on_a_job_keep_their_values_while_others_take_chunks(tmp
     assert (result.code, result.stdout, result.stderr) == (0, "36847644 462400\n", "")
 
 
-# Tasks with young chunks wait on a job of each kind with arguments made in those chunks (a path, a host, a line to
-# send, a process argument), while another task makes the collector run: a TCP send on a full socket and a read that
-# nothing answers (one across several collections), a file write and append with a deadline of 1 ms, a process that
-# reads its input late and one that says nothing, a DNS lookup, and an HTTP server whose keep-alive connections wait
-# for their next request or their idle timeout. A deadline fires after the park evacuated the task, and main cancels
-# one task of each kind while it waits. In the check mode a job that read the window of its task after the task let
-# it go (a pointer kept from its start) would fault: a builtin gives its job copies (docs/vm/05, §5.3).
+# A task parked on a job is evacuated, and lets its young chunks go, while its job still runs: a pool thread does the
+# work, the I/O thread starts the wait and fills the result, and the task's next turn runs `done` or `expired` on the
+# job's data after the evacuation at the start of that turn. So a job that kept a pointer into the chunks of its task
+# (a path, a host, a line to send, a process argument made there) would read memory that was let go, which faults in
+# the check mode. Tasks with young chunks wait on a job of each kind with such arguments, while another task makes the
+# collector run: a TCP send on a full socket and a read that nothing answers (one across several collections), a
+# file write and append with a deadline of 1 ms, a process that reads its input late and one that says nothing, a DNS
+# lookup, a TLS context with a CA path and ALPN names, PBKDF2, an RSA key, reads of standard input from a pipe, and an
+# HTTP server whose keep-alive connections wait for their next request or their idle timeout. Deadlines fire after
+# the park evacuated the task, and main cancels one task of each kind while it waits (docs/vm/05, §5.3).
 IO_JOBS = """\
 import HTTP from "std/http"
 
@@ -828,7 +832,7 @@ def drain(socket: TCP.Socket) -> Int
   while got > last
     last = got
     Task.sleep(20)
-    case TCP.recv_bytes(socket, 1048576, 5000)
+    case TCP.recv_bytes(socket, 262144, 5000)
       ok(b) -> got += b.size
       error(_) -> last = got
     end
@@ -838,17 +842,15 @@ end
 
 def tcp_send(port: Int, k: Int, parked: Channel[Int]) -> Int
   socket = TCP.connect("127.0.0.1", port, 5000).unwrap!
-  big = "b" * 1000000
-  for _ in 0...3
-    _ = TCP.send(socket, big, 5000)
-  end
   sent = 0
-  for i in 0...12
-    _ = churn(k, 3000)
-    if i == 6
+  for i in 0...8000
+    if i % 500 == 0
+      _ = churn(k, 3000)
+    end
+    if i == 4000
       parked.send(k, 60000).unwrap!
     end
-    _ = TCP.send(socket, "line-#{k}-#{i}-" * 150, wait_ms(i))
+    _ = TCP.send(socket, "line-#{k}-#{i}-" * 150, wait_ms(i % 100))
     sent += 1
   end
   TCP.close(socket)
@@ -926,6 +928,33 @@ def lookups(k: Int, parked: Channel[Int]) -> Int
   done
 end
 
+def secrets(tls: String, k: Int, parked: Channel[Int]) -> Int
+  done = 0
+  for i in 0...3
+    _ = churn(k, 3000)
+    if i == 1
+      parked.send(k, 60000).unwrap!
+    end
+    _ = OpenSSL.KDF.pbkdf2_hmac_sha256("secret-#{k}-#{i}".bytes, "salt-#{k}-#{i}".bytes, 20000, 32)
+    ca = Path.join([tls, "c" + "a.pem"]).unwrap!
+    _ = TLS.client_context(TLS.ClientOptions(ca_file: ca, alpn: ["proto-#{k}", "h-#{i}"]))
+    done += 1
+  end
+  _ = OpenSSL.PKey.generate_key("R" + "SA", 2048)
+  done
+end
+
+def stdin_lines(k: Int, parked: Channel[Int]) -> Int
+  _ = churn(k, 3000)
+  parked.send(k, 60000).unwrap!
+  lines = 0
+  while Result.ok?(IO.gets())
+    lines += 1
+    _ = churn(k, 300)
+  end
+  lines
+end
+
 def handle(request: HTTP.Request) -> Result[HTTP.Response]
   _ = churn(7, 200)
   ok(HTTP.Response(status: 200, headers: [], body: "hello #{request.path}\\n".bytes))
@@ -975,16 +1004,20 @@ def main() -> Void
   writers = (0...4).to_a.map { |k| Task.spawn { file_write(dir, 20 + k, parked) } }
   children = (0...4).to_a.map { |k| Task.spawn { process_send(30 + k, parked) } }
   dns = (0...4).to_a.map { |k| Task.spawn { lookups(40 + k, parked) } }
-  for _ in 0...20
+  crypto = (0...4).to_a.map { |k| Task.spawn { secrets(System.args()[1], 70 + k, parked) } }
+  input = Task.spawn { stdin_lines(80, parked) }
+  for _ in 0...25
     parked.recv(60000).unwrap!
   end
   Task.sleep(5)
-  [senders, readers, writers, children, dns].each { |ts| Task.cancel(ts[0]) }
+  [senders, readers, writers, children, dns, crypto].each { |ts| Task.cancel(ts[0]) }
   puts("tcp send #{senders.drop(1).map { |t| Task.await(t) }}")
   puts("tcp read #{readers.drop(1).map { |t| Task.await(t) }}")
   puts("files #{writers.drop(1).map { |t| Task.await(t) }}")
   puts("process #{children.drop(1).map { |t| Task.await(t) }}")
   puts("dns #{dns.drop(1).map { |t| Task.await(t) }}")
+  puts("crypto #{crypto.drop(1).map { |t| Task.await(t) }}")
+  puts("stdin #{Task.await(input)}")
   accepted.each { |s| TCP.close(s) }
   puts("drained #{drains.map { |t| Task.await(t) > 0 }}")
   server = HTTP.serve("127.0.0.1", 0, HTTP.app(&handle)).unwrap!
@@ -999,11 +1032,13 @@ def main() -> Void
 end
 """
 IO_JOBS_OUT = """\
-tcp send [12, 12, 12]
+tcp send [8000, 8000, 8000]
 tcp read [6, 6, 6]
 files [6, 6, 6]
 process [6, 6, 6]
 dns [6, 6, 6]
+crypto [3, 3, 3]
+stdin 300
 drained [true, true, true, true]
 http [20, 20, 20, 20, 20, 20, 20, 20]
 http idle closed [1, 1, 1, 1]
@@ -1013,14 +1048,16 @@ true
 
 @host_only(WINDOWS, "the jobs include `sh` and `sleep` processes, POSIX programs")
 @pytest.mark.parametrize("schedulers", ["1", "4"])
-def test_io_jobs_that_time_out_or_are_cancelled_read_no_young_chunk(tmp_path, schedulers):
+def test_a_job_reads_no_young_chunk_of_its_parked_task(tmp_path, schedulers):
     if "check" not in young_modes():
         pytest.skip("an ASan build has no young chunks")
     bytecode = program(tmp_path, "io-jobs", IO_JOBS)
     files = tmp_path / "files"
     files.mkdir()
-    result = run([*vm_command(), "--schedulers", schedulers, "--", bytecode, str(files)],
-                 env=vm_environment({"AGENTICA_GC_YOUNG": "check", "AGENTICA_GC_HEAP": "0"}), timeout=scaled(120))
+    lines = "".join("input line %d\n" % k for k in range(300))
+    result = run([*vm_command(), "--schedulers", schedulers, "--", bytecode, str(files), str(FIXTURES / "tls")],
+                 stdin=lines, env=vm_environment({"AGENTICA_GC_YOUNG": "check", "AGENTICA_GC_HEAP": "0"}),
+                 timeout=scaled(120))
     assert (result.code, result.stdout, result.stderr) == (0, IO_JOBS_OUT, "")
 
 

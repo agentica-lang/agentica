@@ -210,8 +210,8 @@ vm-libfuzz-http-run: vm-libfuzz-http
 # its sweep takes only the ends, to keep the job short. A third does the same in the check mode, where a chunk loses
 # its pages once its task lets it go, so a pointer that an evacuation or an escape missed faults (on Linux, where CI
 # runs this target). Between them, the two tests of tests/test_vm_multicore.py that are for this build: tasks that
-# wait on a job while others take the chunks let go, which the stress build fills, and jobs of every kind that time out
-# or are cancelled in the check mode.
+# wait on a job while others take the chunks let go, which the stress build fills, and jobs of every kind that run
+# while their task is parked, in the check mode.
 vm-gc-stress: dist/agentica$(EXE)
 	$(MAKE) build/vm/gcstress/agentica$(EXE) vm-test GC_STRESS=1 SANITIZE=0
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=$${AGENTICA_SWEEP:-sampled} \
@@ -219,7 +219,7 @@ vm-gc-stress: dist/agentica$(EXE)
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=all \
 	  $(MAKE) --no-print-directory test-py TESTS="$(VM_DIFF_TESTS)"
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_EXPECT_GC_STRESS=1 \
-	  PYTEST_ADDOPTS="-k 'tasks_that_wait_on_a_job_keep_their_values or io_jobs_that_time_out'" \
+	  PYTEST_ADDOPTS="-k 'tasks_that_wait_on_a_job_keep_their_values or job_reads_no_young_chunk_of_its_parked_task'" \
 	  $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_multicore.py"
 ifeq ($(shell uname -s),Linux)
 	AGENTICA_VM_BINARY=build/vm/gcstress/agentica$(EXE) AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_GC_YOUNG=check \
