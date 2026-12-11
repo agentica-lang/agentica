@@ -1326,6 +1326,7 @@ end
 
 @pytest.mark.parametrize("mode", young_modes())
 def test_runnext_handed_to_queue_before_young_sweep(tmp_path, mode):
+    """Smoke run under young_modes() (no timing bound) exercising young_sweep alongside a ping-pong pair."""
     if mode not in ("all", "check"):
         pytest.skip("exercises young_sweep")
     bytecode = program(tmp_path, "runnext-sweep", RUNNEXT_BEFORE_SWEEP)
