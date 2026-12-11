@@ -220,20 +220,18 @@ does not make obvious:
   (`agc_list_evac_inside`). The Globals table needs no barrier: a task whose
   bottom frame is the entry function, the only one that writes it, makes its
   values in libgc.
-- A builtin gives its job escaped copies. From the moment a job is
-  published (`agc_io_start` and its forms, `agc_io_compute`, and a detached
-  job of `agc_io_detached`: the output drain, a file close) until its
-  `drop`, its `data`, buffers and callbacks hold malloc'd copies (a path, the
-  bytes of a send) or values that went through `agc_escape` and that the
-  job's context keeps (libgc does not scan malloc'd data), never a pointer
-  into the task's chunks or into its registers: the task is evacuated while
-  it waits (at the end of the turn that parked it, at a collection, at the
-  start of the turn that takes the result), and the job may go on after a
-  timeout or a cancel. `start_job` escapes the job's context; the one job
-  whose C code reads VM values in place, a `compute def` of a native module,
-  gets its argument list escaped before the call (`module_call`), and the
-  context keeps those copies. So no window is kept for a job, and a task
-  parked on one is evacuated like any other parked task.
+- From publication (`agc_io_start` and its forms, `agc_io_compute`, or
+  `agc_io_detached` for work such as output drain or file close) through
+  `drop`, a job's data, buffers and callbacks hold malloc'd copies or
+  values escaped with `agc_escape` and kept by its context. Libgc does not
+  scan malloc'd data. A job must never borrow pointers into a task's chunks
+  or registers: it can outlive a timeout or cancel. The task keeps no young
+  window for the job and is evacuated like any parked task: at the end of
+  the turn that parks it, at a collection and at the start of the turn
+  that takes the result.
+  `start_job` escapes the context. A native `compute def` is the only job
+  that reads VM values in place. `module_call` escapes its argument list
+  before the call, and the context keeps the escaped values.
   A stepper's state lives in libgc and is a root: its `evac` hook
   (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
   points again what it derived from one (the bytes of a text).

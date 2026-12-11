@@ -234,7 +234,7 @@ def main() -> Void
 end
 ```
 
-Parameters and return types must be host-crossable (`Int`, `Float`, `Float32`, `Int8`..`32`, `UInt8`..`64`, `Bool`, `String`, `Bytes`, `Void` for return, `List`, `Optional`, `Result`, `Map` with `Int`/`String`/`Bytes` keys, non-generic structs/enums of those types, and `host module` `resource` types; `CHECK-HOST-TYPE`). A `host module` name is unique across the program (`CHECK-REDEFINED-NAME`), and declarations can be imported and re-exported with `import` and `export` like any other module. Each call compiles to a VM builtin call of `"<Module>.<fn>"` with its arity: if the VM running the bytecode does not provide that builtin, it rejects the file before running with exit `2` (`invalid bytecode: unknown builtin: Serial.open/2`). See the [modules reference](/reference/modules/#host-modules) for every rule.
+Host parameter and return types must be able to cross the host boundary. This includes opaque resource handles. Each host module name is unique across the program and can be imported and re-exported like any other module. When a call needs a builtin the VM lacks, it rejects the bytecode before running with exit code 2 and a diagnostic such as `invalid bytecode: unknown builtin: Serial.open/2`. The [modules reference](/reference/modules/#host-modules) lists the supported types and how calls map to builtins.
 
 ## Module blocks
 
