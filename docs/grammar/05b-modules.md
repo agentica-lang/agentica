@@ -306,9 +306,9 @@ host_def         = "def", NAME, "(", [ host_parameters ], ")", "->", type, NL ;
   (imports, aliases, and `export` do not change the key). A VM without that
   builtin rejects the file at load time before running, with exit `2` and
   `invalid bytecode: unknown builtin: <Module>.<fn>/<arity>`; a program that
-  declares a `host module` without calling its functions runs normally. Function
-  references to host functions (`&Module.fn` or `f = Module.fn`) fail to
-  compile with `LOWER-UNSUPPORTED`.
+  declares a `host module` without calling its functions runs normally.
+  Function references to host functions (`&Module.fn`) fail to compile with
+  `LOWER-UNSUPPORTED`.
 
 #### Standard library and external libraries
 

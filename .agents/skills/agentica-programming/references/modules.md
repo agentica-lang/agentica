@@ -173,7 +173,7 @@ VM (for example, an embedded target):
   the host VM. Each call lowers to a builtin call of `"<Module>.<fn>"` with
   its arity; a VM without that builtin rejects the file at load time (exit `2`,
   `unknown builtin: <Module>.<fn>/<arity>`). Function references to host
-  functions (`f = Module.fn`) fail to compile with `LOWER-UNSUPPORTED`.
+  functions (`&Module.fn`) fail to compile with `LOWER-UNSUPPORTED`.
 
 ## Standard library and external libraries
 

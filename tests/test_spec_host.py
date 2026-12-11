@@ -1,7 +1,8 @@
 """Host modules (`host module Name ... end`) through `agentica --json check` and `compile`."""
 import json
+import re
 
-from tests.agentica_test import cli, run
+from tests.agentica_test import ROOT, cli, run
 from tests.spec_support import Batch, assert_rule, check_diagnostic, covered
 
 
@@ -291,6 +292,33 @@ def test_host_module_redefined_name_program_wide(tmp_path):
 
     builtin_name = "host module File\nend\n\ndef main() -> Void\nend\n"
     assert_rule(check_diagnostic(builtin_name, tmp_path), builtin_name, "CHECK-REDEFINED-NAME", "File")
+
+    for name in ("Profile", "Native"):
+        text = f"host module {name}\nend\n\ndef main() -> Void\nend\n"
+        assert_rule(check_diagnostic(text, tmp_path), text, "CHECK-REDEFINED-NAME", name)
+
+
+def _builtin_prefixes():
+    tables = (ROOT / "compiler" / "lower" / "lower_tables.agc").read_text(encoding="utf-8")
+    vm_start = tables.index("VM_BUILTINS = Set.new([")
+    vm_keys = re.findall(r'"([^"]+)"', tables[vm_start:tables.index("\n])", vm_start)])
+    codec_start = tables.index("CODEC_BUILTINS = Set.new([")
+    codec_keys = re.findall(r'"([^"]+)"', tables[codec_start:tables.index("])", codec_start)])
+    extra = re.findall(r'ENUM_(?:NAME|PARSE) = "([^"]+)"', tables)
+    return sorted({k.split(".")[0] for k in vm_keys + codec_keys + extra if "." in k and not k.startswith("__")})
+
+
+BUILTIN_PREFIXES = _builtin_prefixes()
+
+
+def _host_builtin_prefix_program(name):
+    return f"host module {name}\nend\n\ndef main() -> Void\nend\n"
+
+
+@table("name", BUILTIN_PREFIXES, _host_builtin_prefix_program)
+def test_host_module_rejects_every_builtin_prefix(checked, name):
+    text = _host_builtin_prefix_program(name)
+    assert_rule(checked(text), text, "CHECK-REDEFINED-NAME", name)
 
 
 def test_host_module_decl_order(tmp_path):
