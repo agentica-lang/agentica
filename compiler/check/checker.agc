@@ -15,6 +15,7 @@ import Constants from "check_const"
 import DefaultChecks from "check_defaults"
 import Expr from "check_expr"
 import Help from "check_help"
+import Hosts from "check_host"
 import Natives from "check_native"
 import Register from "check_register"
 import State from "check_state"
@@ -405,6 +406,7 @@ def check_all(
   end
 
   st = try Natives.check_all(cx, st, linked.modules, taken.clean)
+  st = try Hosts.check_all(cx, st, linked.modules, taken.clean)
   cx = cx.with(json_needs: json_needs(cx, st, linked.modules))
   problems: List[Failure.Problem] = []
   failed: List[String] = []
@@ -463,7 +465,7 @@ def parameter_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> 
   for decl in module.declarations
     case decl
       Ast.Decl.Function(node) ->
-        next if node.native.some?
+        next if node.native.some? or node.host.some?
 
         case cx.functions.get(node.name)
           some(signature) ->

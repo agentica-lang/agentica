@@ -360,7 +360,7 @@ end
 # the value fits on the line is read from the layout (one_line_form), not from the source, so a value that the source
 # spreads over lines and the layout joins is a one-line def already on the first run.
 def one_line_body?(c: Context, node: Ast.FunctionDecl) -> Bool
-  return false if node.native.some? or node.body.size != 1 or not written?(node.result.span)
+  return false if node.native.some? or node.host.some? or node.body.size != 1 or not written?(node.result.span)
 
   return false if void_result?(c, node.result)
 
@@ -456,8 +456,13 @@ def module_block_doc(c: Context, node: Ast.ModuleDecl) -> Docs.Doc
     items = items.concat(private_items(c, node.private_mark.unwrap!))
   end
 
+  prefix = ""
+  if node.host
+    prefix = "host "
+  end
+
   items = items.concat(dangling_items(c, Comments.key_of("ModuleDecl", node.span)))
-  Docs.Doc.Concat([text("module #{node.name}"), body(c, items), Docs.Doc.HardLine, text("end")])
+  Docs.Doc.Concat([text("#{prefix}module #{node.name}"), body(c, items), Docs.Doc.HardLine, text("end")])
 end
 
 def import_doc(c: Context, node: Ast.ImportDecl) -> Docs.Doc
@@ -494,6 +499,8 @@ end
 
 # A def with its body: also a one-line def that does not stay one (one_line_form).
 def function_doc(c: Context, node: Ast.FunctionDecl) -> Docs.Doc
+  return Docs.Doc.Group(signature_doc(c, node)) if node.host.some?
+
   key = Comments.key_of("FunctionDecl", node.span)
   stmts = node.body
   if not void_result?(c, node.result)

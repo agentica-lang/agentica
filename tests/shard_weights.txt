@@ -56,6 +56,7 @@ tests/test_spec_extern.py 6 1 0 0
 tests/test_spec_generic_structs.py 1 0 0 0
 tests/test_spec_generics.py 2 0 0 0
 tests/test_spec_help_std.py 1 0 0 0
+tests/test_spec_host.py 2 0 0 0
 tests/test_spec_implicit_return.py 1 0 0 0
 tests/test_spec_json_enum.py 1 0 0 0
 tests/test_spec_json_lists.py 1 0 0 0

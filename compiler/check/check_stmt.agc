@@ -1520,4 +1520,4 @@ def statement_span(statement: Ast.Stmt) -> Source.Span
 end
 
 # Whether the function is declared in an extern block.
-def extern?(node: Ast.FunctionDecl) -> Bool = node.native.some?
+def extern?(node: Ast.FunctionDecl) -> Bool = node.native.some? or node.host.some?

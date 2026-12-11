@@ -190,7 +190,8 @@ def check_native_target(cx: State.Cx, st: State.St, site: State.Site, closed: Bo
   target = try State.expr(cx, st, site.args[0], T.Type.Unknown)
   opaque = T.is?(target.type, "Opaque")
   pointer = closed and opaque and T.name(target.type) == "C.Pointer"
-  if !pointer and (!opaque or !cx.resources.include?(T.name(target.type)))
+  host_res = opaque and cx.host_resources.has_key?(T.name(target.type))
+  if !pointer and (!opaque or !cx.resources.include?(T.name(target.type)) or host_res)
     name = "Native.close requires a resource"
     if closed
       name = "Native.closed? requires a resource or a C.Pointer"

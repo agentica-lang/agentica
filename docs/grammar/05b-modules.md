@@ -271,6 +271,38 @@ end
   `main` (`CHECK-MAIN`, at the name). There is no mutable module state, and
   `extern module` keeps its meaning.
 
+#### Host modules
+
+`host module Name ... end` at the top level of a file declares typed functions
+and opaque `resource` types provided by a host VM:
+
+```ebnf
+host_module_decl = "host", "module", TYPE_NAME, NL,
+                   { [ DOC, NL ], ( host_resource | host_def ) },
+                   "end", NL ;
+host_resource    = "resource", TYPE_NAME, NL ;
+host_def         = "def", NAME, "(", [ host_parameters ], ")", "->", type, NL ;
+```
+
+- `host` is contextual before `module` at file top level; inside a `module`
+  block or `def` it is `PARSE-UNEXPECTED-TOKEN`. Blank-line rules follow
+  `module Name ... end` (`PARSE-MISSING-BLANK-LINE`).
+- Inside `host module`, only `resource Name` and bodyless `def` (no `= expr`,
+  no body, no `compute`, no default parameters, no generic type parameters, no
+  `...`, no `out`) are allowed (`PARSE-HOST-MODULE`).
+- `Name` must be unique program-wide and cannot collide with declarations,
+  import aliases, or builtin modules (`CHECK-REDEFINED-NAME`). Declaration order
+  follows `module Name ... end` (`CHECK-DECL-ORDER`).
+- Parameter and return types of a `host module` `def` must be host-crossable:
+  `Int`, `Float`, `Float32`, `Int8`/`16`/`32`, `UInt8`/`16`/`32`/`64`, `Bool`,
+  `String`, `Bytes`, `Void` (return only), `List[T]`, `Optional[T]`,
+  `Result[T]`, `Map[K, V]` (`Int`/`String`/`Bytes` keys), non-generic user
+  `struct`/`enum` whose fields/payloads cross, and `host module` `resource`
+  types (`CHECK-HOST-TYPE`).
+- A `resource Name` is an opaque handle type: no `==`/`!=`, no `to_s` or
+  interpolation (`CHECK-TYPE-MISMATCH`), no `JSON.encode`/`JSON.decode`
+  (`CHECK-NOT-ENCODABLE`), and no direct construction.
+
 #### Standard library and external libraries
 
 - `import Queue from "std/queue"` loads the standard library embedded at build

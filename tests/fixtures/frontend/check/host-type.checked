@@ -1,0 +1,1 @@
+ERROR CHECK-HOST-TYPE 34:2:16-46:2:28 "Fn[Int, Int] does not cross to a host module" "a host module takes and returns Int, Float, Float32, Int8..32, UInt8..64, Bool, String, Bytes, Void as the result, a List, Optional or Result of them, a Map with Int, String or Bytes keys, non-generic structs and enums of those types, and host module resources" file="host-type.agc"

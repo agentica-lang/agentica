@@ -129,6 +129,11 @@ def print_decl(out: List[String], at: Margin, role: String, decl: Ast.Decl) -> L
       end
 
       attrs += doc_attr(node.doc) + native_attr(node.name, node.native)
+      case node.host
+        some(key) -> attrs += " host=#{Text.quote(key)}"
+        none -> attrs = attrs
+      end
+
       if node.expression
         attrs += " expression"
       end
@@ -203,6 +208,10 @@ def print_decl(out: List[String], at: Margin, role: String, decl: Ast.Decl) -> L
         attrs += " module=#{Text.quote(node.module)}"
       end
 
+      if node.host
+        attrs += " host=true"
+      end
+
       case node.callback
         some(callback) ->
           attrs = "#{name_attr(node.name)} codes=#{Text.quote(callback.codes)}#{doc_attr(node.doc)}"
@@ -239,7 +248,12 @@ def private_attr(mark: Optional[Ast.PrivateMark]) -> String
 end
 
 def module_attrs(node: Ast.ModuleDecl) -> String
-  name_attr(node.name) + doc_attr(node.doc) + private_attr(node.private_mark)
+  extra = ""
+  if node.host
+    extra = " host=true"
+  end
+
+  name_attr(node.name) + extra + doc_attr(node.doc) + private_attr(node.private_mark)
 end
 
 def doc_attr(doc: Optional[String]) -> String = text_attr(" doc=", doc)

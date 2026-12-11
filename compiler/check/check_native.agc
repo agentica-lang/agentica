@@ -18,6 +18,12 @@ import T from "../syntax/types"
 import State from "check_state"
 import Types from "check_types"
 
+## The types written in the fields of a struct or the payloads of an enum, in order, and the file that declares it.
+struct Written
+  file: String
+  refs: List[Ast.TypeRef]
+end
+
 ## The state with the types of the functions of the extern module blocks recorded, for the modules that are not clean
 ## (a clean module keeps the types of the check it was taken from); the first problem is CHECK-NATIVE-TYPE.
 def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], clean: Set[String]) -> Result[State.St]
@@ -50,6 +56,42 @@ def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], cl
   ok(current)
 end
 
+## The field types of each struct and the payload types of each enum of the program, by linked name.
+def written_types(modules: List[Linker.LinkedModule]) -> Map[String, Written]
+  found: Map[String, Written] = {}
+  for module in modules
+    for decl in module.declarations
+      case decl
+        Ast.Decl.Struct(node) ->
+          refs = node.fields.map do |field: Ast.FieldDecl| field.type end
+          found = found.put(node.name, Written(file: module.file, refs: refs))
+        Ast.Decl.Enum(node) ->
+          refs: List[Ast.TypeRef] = []
+          for variant in node.variants
+            refs = refs.concat(variant.payload_types)
+          end
+
+          found = found.put(node.name, Written(file: module.file, refs: refs))
+        _ -> next
+      end
+    end
+  end
+
+  found
+end
+
+## Whether the type is a struct or an enum of the program with no type arguments: a struct whose fields the program
+## declares (a builtin record has none), or an enum that is not builtin.
+def user_type?(cx: State.Cx, type: T.Type) -> Bool
+  return false if T.args(type).size > 0
+
+  case type
+    T.Type.Struct(name, _) -> cx.field_sites.has_key?(name)
+    T.Type.Enum(name, _) -> !ENUMS.has_key?(name)
+    _ -> false
+  end
+end
+
 private
 
 # The kinds of type that cross as they are, and the keys of a Map that crosses (the keys of vm/map.c).
@@ -67,12 +109,6 @@ RESOURCE_HELP = (
   "a resource of the module block crosses as a whole parameter type, and in a result outside the fields of a struct " +
   "or the payloads of an enum"
 )
-
-# The types written in the fields of a struct or the payloads of an enum, in order, and the file that declares it.
-struct Written
-  file: String
-  refs: List[Ast.TypeRef]
-end
 
 # What check_ref needs besides the walk: the written types of the user types, and the library of each resource of a
 # module block, by linked name.
@@ -103,30 +139,6 @@ def resource_owners(modules: List[Linker.LinkedModule]) -> Map[String, String]
     for decl in module.declarations
       case decl
         Ast.Decl.Resource(node) if node.module != "" -> found = found.put(node.name, node.module)
-        _ -> next
-      end
-    end
-  end
-
-  found
-end
-
-# The field types of each struct and the payload types of each enum of the program, by linked name.
-def written_types(modules: List[Linker.LinkedModule]) -> Map[String, Written]
-  found: Map[String, Written] = {}
-  for module in modules
-    for decl in module.declarations
-      case decl
-        Ast.Decl.Struct(node) ->
-          refs = node.fields.map do |field: Ast.FieldDecl| field.type end
-          found = found.put(node.name, Written(file: module.file, refs: refs))
-        Ast.Decl.Enum(node) ->
-          refs: List[Ast.TypeRef] = []
-          for variant in node.variants
-            refs = refs.concat(variant.payload_types)
-          end
-
-          found = found.put(node.name, Written(file: module.file, refs: refs))
         _ -> next
       end
     end
@@ -218,18 +230,6 @@ def check_ref(
   end
 
   ok(current)
-end
-
-# Whether the type is a struct or an enum of the program with no type arguments: a struct whose fields the program
-# declares (a builtin record has none), or an enum that is not builtin.
-def user_type?(cx: State.Cx, type: T.Type) -> Bool
-  return false if T.args(type).size > 0
-
-  case type
-    T.Type.Struct(name, _) -> cx.field_sites.has_key?(name)
-    T.Type.Enum(name, _) -> !ENUMS.has_key?(name)
-    _ -> false
-  end
 end
 
 # The user type NAME, reached from the signature type at ref: CHECK-NATIVE-TYPE there when another user type of the

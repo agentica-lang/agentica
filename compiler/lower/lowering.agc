@@ -242,12 +242,20 @@ def run(
     layouts = layouts.put(callback.name, Native.callback_signature(callback))
   end
 
-  cx = cx.with(layouts: layouts)
+  host_functions: Map[String, String] = {}
+  for entry in functions
+    case entry.function.host
+      some(key) -> host_functions = host_functions.put(entry.function.name, key)
+      none -> host_functions = host_functions
+    end
+  end
+
+  cx = cx.with(layouts: layouts, host_functions: host_functions)
 
   for entry in functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
-    if kept.include?(function.name)
+    if kept.include?(function.name) or function.host.some?
       held = Ir.Function(
         name: function.name,
         params: params.size,

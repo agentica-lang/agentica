@@ -1,0 +1,18 @@
+program #17 0:1:1-206:10:1
+  declaration: export-decl #16 30:2:1-206:10:1 doc="A host module declaration."
+    declaration: module-decl #15 30:2:1-206:10:1 name="Serial" host=true doc="A host module declaration."
+      declaration: export-decl #12 80:4:3-94:5:1 doc="A serial port resource."
+        declaration: resource-decl #0 80:4:3-94:5:1 name="Port" free="" host=true doc="A serial port resource."
+      declaration: export-decl #13 123:7:3-170:8:1 doc="Opens a serial port."
+        declaration: function-decl #7 123:7:3-170:8:1 name="open" doc="Opens a serial port." host="Serial.open"
+          param: param #2 132:7:12-141:7:21 name="port"
+            type: type-ref #1 138:7:18-141:7:21 name="Int"
+          param: param #4 143:7:23-152:7:32 name="baud"
+            type: type-ref #3 149:7:29-152:7:32 name="Int"
+          result: type-ref #6 157:7:37-169:7:49 name="Result"
+            arg: type-ref #5 164:7:44-168:7:48 name="Port"
+      declaration: export-decl #14 172:8:3-202:9:1
+        declaration: function-decl #11 172:8:3-202:9:1 name="close" host="Serial.close"
+          param: param #9 182:8:13-192:8:23 name="port"
+            type: type-ref #8 188:8:19-192:8:23 name="Port"
+          result: type-ref #10 197:8:28-201:8:32 name="Void"
