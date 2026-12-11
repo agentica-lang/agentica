@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.44.0-alpha.1] - 2026-12-11
+
 ### Added
 
 - Programs can now declare, check, and compile calls to `host module` functions for host VMs; a VM without the declared builtin rejects the bytecode at load time with exit `2` and `unknown builtin: <Module>.<fn>/<arity>` (#2241).
@@ -2014,7 +2016,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.43.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...HEAD
+[0.44.0-alpha.1]: https://github.com/agentica-lang/agentica/compare/0.43.0...0.44.0-alpha.1
 [0.43.0]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...0.43.0
 [0.43.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.42.2...0.43.0-beta.1
 [0.42.2]: https://github.com/agentica-lang/agentica/compare/0.42.1...0.42.2
