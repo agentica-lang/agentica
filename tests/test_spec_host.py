@@ -1,6 +1,7 @@
 """Host modules (`host module Name ... end`) through `agentica --json check` and `compile`."""
 import json
 import re
+from pathlib import Path
 
 from tests.agentica_test import ROOT, cli, run
 from tests.spec_support import Batch, assert_rule, check_diagnostic, covered
@@ -517,8 +518,8 @@ def test_host_diagnostics_report_spans_across_imported_modules(tmp_path):
     write_agc(tmp_path, "serial.agc", bad_serial)
     app_path = write_agc(tmp_path, "app.agc", app)
     diag = problem_of(check_file(app_path))
-    assert (diag["code"], diag["file"], covered(bad_serial, diag["range"])) == (
+    assert (diag["code"], Path(diag["file"]), covered(bad_serial, diag["range"])) == (
         "CHECK-HOST-TYPE",
-        str(tmp_path / "serial.agc"),
+        tmp_path / "serial.agc",
         "Fn[Int, Int]",
     )
