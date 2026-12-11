@@ -36,7 +36,8 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    are described under the golden harness in `references/vm-build.md`.
 4. A blocking builtin checks its arguments, fills a `malloc`'d
    request (no GC pointers; strings through `agc_cstr` or a `malloc`'d
-   copy), and calls `agc_io_start` with an `agc_io_kind`: `work` runs in
+   copy, never a pointer into a value, which the task's evacuation frees:
+   `docs/vm/05-values-execution-builtins.md` §5.3), and calls `agc_io_start` with an `agc_io_kind`: `work` runs in
    the libuv pool and may only do system calls on that request; `done`
    and `expired` run on the interpreter thread and return the value
    (built only from work that ran: a cancelled job's `work` may be skipped,

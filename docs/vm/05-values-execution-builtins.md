@@ -220,15 +220,18 @@ does not make obvious:
   (`agc_list_evac_inside`). The Globals table needs no barrier: a task whose
   bottom frame is the entry function, the only one that writes it, makes its
   values in libgc.
-- One holder is not followed by an evacuation, and no window is kept for
-  good. The data of the job that woke the task holds what the job's start
-  gave it until the turn takes the result: when the task is parked on a job
-  at an evacuation, the parts of the window stay as they are
-  (`agc_young_hold`) until `agc_io_finish` or the next evacuation releases
-  them. A job that goes on without its task (a timeout, a cancel) owns
-  its data and reads no chunk; the one job whose C code reads VM values in
-  place, a `compute def` of a native module, gets its argument list escaped
-  before the call (`module_call`), and the job's context keeps those copies.
+- A builtin gives its job escaped copies. From the moment a job is
+  published (`agc_io_start` and its forms, `agc_io_compute`) until its
+  `drop`, its `data`, buffers and callbacks hold malloc'd copies (a path, the
+  bytes of a send) or values that went through `agc_escape`, never a pointer
+  into the task's chunks or into its registers: the task is evacuated while
+  it waits (at the end of the turn that parked it, at a collection, at the
+  start of the turn that takes the result), and the job may go on after a
+  timeout or a cancel. `start_job` escapes the job's context; the one job
+  whose C code reads VM values in place, a `compute def` of a native module,
+  gets its argument list escaped before the call (`module_call`), and the
+  context keeps those copies. So no window is kept for a job, and a task
+  parked on one is evacuated like any other parked task.
   A stepper's state lives in libgc and is a root: its `evac` hook
   (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
   points again what it derived from one (the bytes of a text).
@@ -245,9 +248,7 @@ does not make obvious:
   the window). The mark is 64 KiB, or the bytes of the registers up to the top
   frame when they are more: the evacuation reads them all, so a task that
   parks deep in a recursion does not pay for that at every park. A task parked
-  on a job keeps its window, which the job's data may read: a connection that
-  waits for its next request is one. A task parked under both marks keeps its
-  chunks, usually about 64 KiB, under 256 KiB. When the task yields: while the
+  under both marks keeps its chunks, usually about 64 KiB, under 256 KiB. When the task yields: while the
   chunks of the tasks that can run are over 32 MiB together
   (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a task
   that holds its share, the budget by the number of tasks, and at least the

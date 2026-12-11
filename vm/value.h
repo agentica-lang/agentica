@@ -735,9 +735,6 @@ typedef struct {
      parked task that kept chunks (agc_young_parked), which cannot give them back until it runs. */
   size_t taken;
   bool uncounted;
-  /* The parts of the window before, which a job still reads (agc_young_hold). */
-  agc_young_region *held;
-  uint32_t held_n;
   /* The copy of each object that left the window, by an escape or the evacuation. */
   agc_evac_pair *table;
   size_t cap, used;
@@ -751,7 +748,7 @@ typedef struct {
   agc_young_window *window;
   uint32_t regions, region_cap;
   /* `chunks`: the task has made `early` bytes, so since the start of a turn it takes chunks. */
-  bool chunks, hold;
+  bool chunks;
   /* The task's id, for the report of the check mode. */
   uint64_t owner;
   /* The bytes of the chunks of the tasks of this runtime that can run (agc_runtime.young_taken); NULL counts none. */
@@ -798,10 +795,6 @@ void agc_gc_stress_step(void);
 #endif
 /* Lets go of the task's chunks: the thread's pool gives them to the next task (in the check mode they are gone). */
 void agc_young_drop(agc_young *young);
-/* For the evacuation that starts: the job that the task waits for may read the window through its data, so the parts
-   stay as they are until agc_young_release (the task took the job's result) or the next evacuation. */
-void agc_young_hold(agc_young *young);
-void agc_young_release(agc_young *young);
 /* Whether a pointer into a window that was let go faults (the check mode). A stepper's state is not followed, so
    there an evacuation waits until no stepper is on the task's stack. */
 /* The escape barrier: V, with what it reaches in the chunks of the task that the thread runs copied into the
