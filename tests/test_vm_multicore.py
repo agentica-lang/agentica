@@ -1326,9 +1326,7 @@ end
 
 @pytest.mark.parametrize("mode", young_modes())
 def test_runnext_handed_to_queue_before_young_sweep(tmp_path, mode):
-    """Smoke run under young_modes() (no timing bound) exercising young_sweep alongside a ping-pong pair."""
-    if mode not in ("all", "check"):
-        pytest.skip("exercises young_sweep")
+    """Smoke run under young_modes(), no timing bound: young_sweep beside a ping-pong pair; `off` is the baseline."""
     bytecode = program(tmp_path, "runnext-sweep", RUNNEXT_BEFORE_SWEEP)
     result = run([*vm_command(), "--schedulers", "4", "--", bytecode],
                  env=vm_environment({"AGENTICA_GC_YOUNG": mode}), timeout=scaled(120))
