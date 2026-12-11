@@ -218,6 +218,7 @@ The alias must be an import of the file, and the module must export the name (`C
 host module Serial
   resource Port
 
+
   def open(port: Int, baud: Int) -> Result[Port]
   def write(port: Port, data: Bytes) -> Result[Int]
   def close(port: Port) -> Void
