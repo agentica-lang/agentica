@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.44.0-beta.1] - 2026-12-11
+
 ### Changed
 
 - Young memory is on by default. Set `AGENTICA_GC_YOUNG=off` to disable it. Eight allocating tasks finished 48% sooner across schedulers, with HTTP server memory still around 40 MB (#2175).
@@ -2020,7 +2022,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...HEAD
+[0.44.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...0.44.0-beta.1
 [0.44.0-alpha.1]: https://github.com/agentica-lang/agentica/compare/0.43.0...0.44.0-alpha.1
 [0.43.0]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...0.43.0
 [0.43.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.42.2...0.43.0-beta.1
