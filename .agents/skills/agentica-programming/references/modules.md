@@ -150,30 +150,28 @@ import, re-export or extern block inside.
 
 ## Host modules
 
-`host module Name ... end` at file top level declares `resource Name` opaque
-handles and bodyless `def name(params) -> Type` functions provided by a host
-VM (for example, an embedded target):
+Declare host-provided functions at file top level with
+`host module Name ... end`. Put opaque `resource Name` handles before
+bodyless `def name(params) -> Type` signatures (`CHECK-DECL-ORDER`).
+Bodies (including `= expr`), `compute`, defaults, type parameters, `...`
+and `out` give `PARSE-HOST-MODULE`. Names must be unique across the program and
+cannot match declarations, import aliases or builtin modules
+(`CHECK-REDEFINED-NAME`).
 
-- Only `resource Name` and bodyless `def` (no body, no `= expr`, no `compute`,
-  no defaults, no type parameters, no `...`, no `out`) are allowed
-  (`PARSE-HOST-MODULE`). `resource` declarations come before `def`
-  (`CHECK-DECL-ORDER`).
-- `Name` must be unique program-wide and cannot collide with declarations,
-  import aliases or builtin modules (`CHECK-REDEFINED-NAME`).
-- Parameter and return types must be host-crossable: `Int`, `Float`, `Float32`,
-  `Int8`..`32`, `UInt8`..`64`, `Bool`, `String`, `Bytes`, `Void` (return only),
-  `List[T]`, `Optional[T]`, `Result[T]`, `Map[K, V]` (`Int`/`String`/`Bytes`
-  keys), non-generic structs/enums of those types, and `host module` `resource`
-  types (`CHECK-HOST-TYPE`).
-- `resource` types are opaque (`Types.Type.Opaque`): no `==`/`!=`, no `to_s` or
-  interpolation (`CHECK-TYPE-MISMATCH`), no `JSON.encode`/`JSON.decode`
-  (`CHECK-NOT-ENCODABLE`), and no direct construction.
-- Programs import and re-export `host module` names with `import` and `export`,
-  and `agentica check` and `agentica compile` validate them without requiring
-  the host VM. Each call lowers to a builtin call of `"<Module>.<fn>"` with
-  its arity; a VM without that builtin rejects the file at load time (exit `2`,
-  `unknown builtin: <Module>.<fn>/<arity>`). Function references to host
-  functions (`&Module.fn`) fail to compile with `LOWER-UNSUPPORTED`.
+Host parameter and return types are limited to `Int`, `Float`, `Float32`,
+`Int8`/16/32, `UInt8`/16/32/64, `Bool`, `String`, `Bytes`, `Void` (return
+only), host resources, and lists, optionals, results, maps and non-generic
+structs/enums of those types. Map keys must be `Int`, `String` or `Bytes`
+(`CHECK-HOST-TYPE`).
+Programs cannot construct resources directly, compare them for equality or
+turn them into strings (`CHECK-TYPE-MISMATCH` for equality, `to_s` and
+interpolation). JSON encoding and decoding give `CHECK-NOT-ENCODABLE`.
+
+Import and re-export host modules normally. `agentica check` and
+`agentica compile` work without the host VM. Call `Module.fn(...)` directly
+(`&Module.fn` gives `LOWER-UNSUPPORTED`). The VM must provide the builtin
+key `<Module>.<fn>` and arity for each call or it rejects the bytecode at
+load time (exit `2`, `unknown builtin: <Module>.<fn>/<arity>`).
 
 ## Standard library and external libraries
 
