@@ -11,6 +11,7 @@ import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
 import Checker from "../check/checker"
 import Defaults from "../check/defaults"
+import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Declarations from "../modules/declarations"
 import Linker from "../modules/linker"
@@ -26,7 +27,7 @@ import Scans from "lower_scan"
 import Lowering from "lower_state"
 import Native from "lower_native"
 import Stmt from "lower_stmt"
-import {BUILTIN_STRUCTS} from "lower_tables"
+import {BUILTIN_STRUCTS, CODEC_BUILTINS, ENUM_NAME, ENUM_PARSE, VM_BUILTINS} from "lower_tables"
 
 ## The result of lowering: the program, or the first problem (the file it is in comes with it).
 enum Lowered
@@ -101,6 +102,7 @@ def run(
   defaults: Set[String],
 ) -> Result[Ir.Program]
   functions: List[Located] = []
+  host_functions: Map[String, String] = {}
   constants: List[LocatedConst] = []
   structs: List[LocatedStruct] = []
   callbacks: List[Ast.ResourceDecl] = []
@@ -110,7 +112,28 @@ def run(
     for decl in module.declarations
       decls = decls.push(decl)
       case decl
-        Ast.Decl.Function(node) -> functions = functions.push(Located(file: module.file, function: node))
+        Ast.Decl.Function(node) ->
+          case node.host
+            some(key) ->
+              if VM_BUILTINS.include?(key) or CODEC_BUILTINS.include?(key) or key == ENUM_NAME or key == ENUM_PARSE
+                return error(
+                  Failure.pack(
+                    Failure.problem(
+                      module.file,
+                      "",
+                      "LOWER-UNSUPPORTED",
+                      "host module function \"#{key}\" collides with a VM builtin",
+                      node.span,
+                      Diag.Help.NoHelp,
+                    ),
+                  ),
+                )
+              end
+
+              host_functions = host_functions.put(node.name, key)
+            none -> functions = functions.push(Located(file: module.file, function: node))
+          end
+
         Ast.Decl.Constant(node) -> constants = constants.push(LocatedConst(file: module.file, constant: node))
         Ast.Decl.Struct(node) -> structs = structs.push(LocatedStruct(file: module.file, decl: node))
         Ast.Decl.Resource(node) ->
@@ -242,20 +265,12 @@ def run(
     layouts = layouts.put(callback.name, Native.callback_signature(callback))
   end
 
-  host_functions: Map[String, String] = {}
-  for entry in functions
-    case entry.function.host
-      some(key) -> host_functions = host_functions.put(entry.function.name, key)
-      none -> host_functions = host_functions
-    end
-  end
-
   cx = cx.with(layouts: layouts, host_functions: host_functions)
 
   for entry in functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
-    if kept.include?(function.name) or function.host.some?
+    if kept.include?(function.name)
       held = Ir.Function(
         name: function.name,
         params: params.size,

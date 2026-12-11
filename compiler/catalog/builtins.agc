@@ -48,6 +48,19 @@ FAMILY_TYPES = Set.new(FAMILY_TYPE_NAMES)
 HANDLES = Set.new(HANDLE_TYPES)
 RESERVED = Set.new(RESERVED_TYPE_NAMES)
 
+## Every builtin module or type prefix (reserved types, std-only modules, builtin types, catalog rows, and internal
+## VM-only prefixes) that a `host module` cannot take.
+TYPE_PREFIXES = Set.new(TYPE_NAMES.map do |name: String| name.split(".")[0] end)
+ROW_PREFIXES = Set.new(
+  BUILTIN_ROWS.flat_map do |row: Model.Builtin| [row.name.split(".")[0], row.implementation.split(".")[0]] end,
+)
+BUILTIN_MODULES = (
+  RESERVED.union(Set.new(STD_ONLY_IMPORTS.keys))
+    .union(TYPE_PREFIXES)
+    .union(ROW_PREFIXES)
+    .union(Set.new(["Enum", "Format", "Value"]))
+)
+
 STD_ONLY = STD_ONLY_IMPORTS
 
 ## The kinds of the errors that the builtins and std/ build.

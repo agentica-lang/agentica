@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Programs can now declare, check, and compile calls to `host module` functions for host VMs; a VM without the declared builtin rejects the bytecode at load time with exit `2` and `unknown builtin: <Module>.<fn>/<arity>` (#2241).
+
 ### Changed
 
 - With `AGENTICA_GC_YOUNG=all`, a task that waits on I/O (a socket read, a keep-alive HTTP connection, a file or process job) no longer keeps its young memory while it waits: an HTTP server with 64 keep-alive clients peaks at about 40 MB instead of about 280 MB (#2175).

@@ -1049,7 +1049,7 @@ static void load(reader *r, agc_program *p) {
     agc_string *name = read_string(r);
     uint32_t arity = read_u32(r);
     p->builtins[i] = agc_find_builtin((const uint8_t *)name->data, name->bytes, arity);
-    if (!p->builtins[i]) reject(r, "unknown builtin");
+    if (!p->builtins[i]) reject(r, "unknown builtin: %.*s/%u", agc_trace_len(name->bytes), name->data, (unsigned)arity);
     if (p->native_import == UINT32_MAX && strncmp(p->builtins[i]->name, AGC_NATIVE_PREFIX, AGC_NATIVE_PREFIX_LEN) == 0)
       p->native_import = i;
   }

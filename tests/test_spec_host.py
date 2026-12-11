@@ -1,7 +1,8 @@
 """Host modules (`host module Name ... end`) through `agentica --json check` and `compile`."""
 import json
+import re
 
-from tests.agentica_test import cli, run
+from tests.agentica_test import ROOT, cli, run
 from tests.spec_support import Batch, assert_rule, check_diagnostic, covered
 
 
@@ -110,7 +111,11 @@ def main() -> Void
   end
 end
 """
-    assert check_file(write_agc(tmp_path, "program.agc", prog)).code == 0
+    prog_path = write_agc(tmp_path, "program.agc", prog)
+    assert check_file(prog_path).code == 0
+    ran = run(cli() + [prog_path])
+    assert (ran.code, ran.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.close/1" in ran.stderr
 
 
 def test_call_type_mismatch_and_arity(tmp_path):
@@ -288,6 +293,33 @@ def test_host_module_redefined_name_program_wide(tmp_path):
     builtin_name = "host module File\nend\n\ndef main() -> Void\nend\n"
     assert_rule(check_diagnostic(builtin_name, tmp_path), builtin_name, "CHECK-REDEFINED-NAME", "File")
 
+    for name in ("Profile", "Native"):
+        text = f"host module {name}\nend\n\ndef main() -> Void\nend\n"
+        assert_rule(check_diagnostic(text, tmp_path), text, "CHECK-REDEFINED-NAME", name)
+
+
+def _builtin_prefixes():
+    tables = (ROOT / "compiler" / "lower" / "lower_tables.agc").read_text(encoding="utf-8")
+    vm_start = tables.index("VM_BUILTINS = Set.new([")
+    vm_keys = re.findall(r'"([^"]+)"', tables[vm_start:tables.index("\n])", vm_start)])
+    codec_start = tables.index("CODEC_BUILTINS = Set.new([")
+    codec_keys = re.findall(r'"([^"]+)"', tables[codec_start:tables.index("])", codec_start)])
+    extra = re.findall(r'ENUM_(?:NAME|PARSE) = "([^"]+)"', tables)
+    return sorted({k.split(".")[0] for k in vm_keys + codec_keys + extra if "." in k and not k.startswith("__")})
+
+
+BUILTIN_PREFIXES = _builtin_prefixes()
+
+
+def _host_builtin_prefix_program(name):
+    return f"host module {name}\nend\n\ndef main() -> Void\nend\n"
+
+
+@table("name", BUILTIN_PREFIXES, _host_builtin_prefix_program)
+def test_host_module_rejects_every_builtin_prefix(checked, name):
+    text = _host_builtin_prefix_program(name)
+    assert_rule(checked(text), text, "CHECK-REDEFINED-NAME", name)
+
 
 def test_host_module_decl_order(tmp_path):
     inner_order = "host module Serial\n  def open() -> Void\n  resource Port\nend\n\ndef main() -> Void\nend\n"
@@ -297,17 +329,33 @@ def test_host_module_decl_order(tmp_path):
     assert_rule(check_diagnostic(outer_order, tmp_path), outer_order, "CHECK-DECL-ORDER", "host module Serial\nend\n")
 
 
-def test_compile_host_call_fails_with_lower_host_module(tmp_path):
-    call_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  _ = Serial.open()\nend\n"
+def test_compile_and_load_refusal_of_host_calls(tmp_path):
+    call_text = (
+        "host module Serial\n  def open(port: Int, baud: Int) -> Int\nend\n\n"
+        'def main() -> Void\n  puts("before")\n  _ = Serial.open(baud: 115200, port: 0)\nend\n'
+    )
     prog = write_agc(tmp_path, "program.agc", call_text)
     out = str(tmp_path / "out.agcb")
-    p_call = problem_of(compile_file(prog, out))
-    assert (p_call["code"], covered(call_text, p_call["range"])) == ("LOWER-HOST-MODULE", "Serial.open()")
+    assert compile_file(prog, out).code == 0
 
-    ref_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  f = Serial.open\n  _ = f\nend\n"
+    ran_source = run(cli() + [prog])
+    assert (ran_source.code, ran_source.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.open/2" in ran_source.stderr
+
+    ran_bytecode = run(cli() + ["run", "--", out])
+    assert (ran_bytecode.code, ran_bytecode.stdout) == (2, "")
+    assert "invalid bytecode: unknown builtin: Serial.open/2" in ran_bytecode.stderr
+
+    ref_text = "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  f = &Serial.open\n  _ = f\nend\n"
     ref_prog = write_agc(tmp_path, "ref.agc", ref_text)
     p_ref = problem_of(compile_file(ref_prog, out))
-    assert (p_ref["code"], covered(ref_text, p_ref["range"])) == ("LOWER-HOST-MODULE", "Serial.open")
+    assert (p_ref["code"], covered(ref_text, p_ref["range"])) == ("LOWER-UNSUPPORTED", "&Serial.open")
 
-    unused = write_agc(tmp_path, "unused.agc", "host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\nend\n")
+    unused = write_agc(
+        tmp_path,
+        "unused.agc",
+        'host module Serial\n  def open() -> Int\nend\n\ndef main() -> Void\n  puts("ok")\nend\n',
+    )
     assert compile_file(unused, out).code == 0
+    ran_unused = run(cli() + [unused])
+    assert (ran_unused.code, ran_unused.stdout, ran_unused.stderr) == (0, "ok\n", "")

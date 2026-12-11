@@ -12,7 +12,7 @@
 ## of their ids. Nothing but the checker's tables reads a node id, so the program means the same.
 
 import Builtins from "../catalog/builtins"
-import {BARE_NAMES, ENUMS, OPAQUE_TYPES, RECORDS, RESERVED, STD_ONLY} from "../catalog/builtins"
+import {BARE_NAMES, BUILTIN_MODULES, ENUMS, OPAQUE_TYPES, RECORDS, RESERVED, STD_ONLY} from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
 import Packages from "../packages/package_import"
 import PackageCache from "../packages/package_cache"
@@ -520,6 +520,17 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
           "CHECK-REDEFINED-NAME",
           "host module \"#{block.name}\" is already declared",
           Failure.hint("each host module name in a program must be unique; rename or remove one"),
+        ),
+      )
+    end
+
+    if BUILTIN_MODULES.include?(block.name)
+      return error(
+        Failure.fail_at(
+          Failure.Site(file: file.file, span: block.name_span),
+          "CHECK-REDEFINED-NAME",
+          "host module \"#{block.name}\" collides with a builtin module",
+          Failure.hint("choose another name; builtin module names cannot be declared as host modules"),
         ),
       )
     end

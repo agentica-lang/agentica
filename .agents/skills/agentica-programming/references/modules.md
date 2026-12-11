@@ -148,6 +148,33 @@ file's `private` is importable: `import {Counter} from "agents"` (an alias) or
 (`CHECK-REDEFINED-NAME`); a block inside a block is `PARSE-NESTED-MODULE`; no
 import, re-export or extern block inside.
 
+## Host modules
+
+`host module Name ... end` at file top level declares `resource Name` opaque
+handles and bodyless `def name(params) -> Type` functions provided by a host
+VM (for example, an embedded target):
+
+- Only `resource Name` and bodyless `def` (no body, no `= expr`, no `compute`,
+  no defaults, no type parameters, no `...`, no `out`) are allowed
+  (`PARSE-HOST-MODULE`). `resource` declarations come before `def`
+  (`CHECK-DECL-ORDER`).
+- `Name` must be unique program-wide and cannot collide with declarations,
+  import aliases or builtin modules (`CHECK-REDEFINED-NAME`).
+- Parameter and return types must be host-crossable: `Int`, `Float`, `Float32`,
+  `Int8`..`32`, `UInt8`..`64`, `Bool`, `String`, `Bytes`, `Void` (return only),
+  `List[T]`, `Optional[T]`, `Result[T]`, `Map[K, V]` (`Int`/`String`/`Bytes`
+  keys), non-generic structs/enums of those types, and `host module` `resource`
+  types (`CHECK-HOST-TYPE`).
+- `resource` types are opaque (`Types.Type.Opaque`): no `==`/`!=`, no `to_s` or
+  interpolation (`CHECK-TYPE-MISMATCH`), no `JSON.encode`/`JSON.decode`
+  (`CHECK-NOT-ENCODABLE`), and no direct construction.
+- Programs import and re-export `host module` names with `import` and `export`,
+  and `agentica check` and `agentica compile` validate them without requiring
+  the host VM. Each call lowers to a builtin call of `"<Module>.<fn>"` with
+  its arity; a VM without that builtin rejects the file at load time (exit `2`,
+  `unknown builtin: <Module>.<fn>/<arity>`). Function references to host
+  functions (`&Module.fn`) fail to compile with `LOWER-UNSUPPORTED`.
+
 ## Standard library and external libraries
 
 - `import Queue from "std/queue"` loads the standard library embedded at build

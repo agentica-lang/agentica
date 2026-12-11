@@ -11,8 +11,6 @@ import State from "../check/check_state"
 import Defaults from "../check/defaults"
 import Formats from "../check/check_format"
 import Spec from "../check/format_spec"
-import Diag from "../diagnostics/diagnostic"
-import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstWalk from "../syntax/ast_walk"
 import Names from "../syntax/prelude_name"
@@ -148,6 +146,8 @@ def lower_call(
     target = Names.prelude_name(cx.bodies[node.id])
   elsif form.ok?
     key = form.unwrap!.implementation
+  elsif cx.host_functions.has_key?(target)
+    key = cx.host_functions[target]
   end
 
   if key == "Task.await"
@@ -163,7 +163,8 @@ def lower_call(
     return lower_optional(cx, fx, Defaults.in_parameter_order(node), want, void, checked, tail)
   end
 
-  builtin = key != "" and VM_BUILTINS.include?(key)
+  host = cx.host_functions.has_key?(target)
+  builtin = host or (key != "" and VM_BUILTINS.include?(key))
   return error(Lowering.unsupported(cx, "the builtin #{node.name}", span)) if form.ok? and !builtin and !prelude
 
   if !builtin and !cx.functions.has_key?(target)
@@ -194,7 +195,7 @@ def lower_call(
   fill = cx.fills.get(node.name)
   shape = Defaults.Shape(required: count, total: count, fn_last: false)
   # A builtin or prelude form with defaults; `builtin` and `prelude` are true only when the form exists.
-  defaulted = (builtin or prelude) and Builtins.defaulted?(form.unwrap!)
+  defaulted = form.ok? and (builtin or prelude) and Builtins.defaulted?(form.unwrap!)
   if fill.some?
     shape = fill.unwrap!.shape
   elsif defaulted
@@ -259,19 +260,6 @@ def lower_call(
     # The span of each argument follows the span of the call, so the VM can name the argument a prelude function
     # rejects (docs/vm/03-ir-and-bytecode.md).
     fx = Lowering.emit(fx, "call", [base, cx.functions[target]], builtin_spans(node, shape))
-  elsif cx.host_functions.has_key?(target)
-    return error(
-      Failure.pack(
-        Failure.problem(
-          cx.file,
-          "",
-          "LOWER-HOST-MODULE",
-          "host module function \"#{cx.host_functions[target]}\" cannot be compiled yet",
-          span,
-          Diag.Help.NoHelp,
-        ),
-      ),
-    )
   else
     op = "call"
     if tail
@@ -1154,18 +1142,8 @@ def lower_function_ref(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FunctionRef, 
   end
 
   if cx.host_functions.has_key?(name)
-    return error(
-      Failure.pack(
-        Failure.problem(
-          cx.file,
-          "",
-          "LOWER-HOST-MODULE",
-          "host module function \"#{cx.host_functions[name]}\" cannot be compiled yet",
-          node.span,
-          Diag.Help.NoHelp,
-        ),
-      ),
-    )
+    what = "a function reference to host module function \"#{cx.host_functions[name]}\""
+    return error(Lowering.unsupported(cx, what, node.span))
   end
 
   ok(lower_closure(fx, cx.functions[name], [], node.span, want))
