@@ -2158,9 +2158,10 @@ bool agc_io_run_for(agc_vm *vm, uint64_t ms, bool alive_required) {
 }
 
 /* The loop run happens inside a turn: the drain may end detached jobs, whose done halves must not see the waiting
-   task (agc_own would give it their resources, a compute call would take its value). So, as in agc_io_service, a
-   scratch task is current, no turn is, and a done half that raises ends the run through the scheduler's failure
-   target, which gives the task back (agc_io_service_reset). */
+   task (agc_own would give it their resources, a compute call would take its value) or its young window (a shared
+   handle or value they store must outlive the task's chunks). So, as in agc_io_service, a scratch task is current, no
+   turn is, agc_young_current is NULL, and a done half that raises ends the run through the scheduler's failure
+   target, which gives the task and the young window back (agc_io_service_reset / outer agc_young_leave). */
 void agc_io_pause(agc_vm *vm, uint64_t ms) {
   if (!agc_io_here(vm)) {
     agc_sys_sleep_ms(1);
@@ -2175,7 +2176,9 @@ void agc_io_pause(agc_vm *vm, uint64_t ms) {
   vm->jit_catch = NULL;
   vm->in_code = false;
   vm->in_turn = false;
+  agc_young *outer_young = agc_young_enter(NULL);
   (void)agc_io_run_for(vm, ms, true);
+  agc_young_leave(outer_young);
   vm->in_turn = in_turn;
   vm->in_code = in_code;
   vm->jit_catch = jit_catch;

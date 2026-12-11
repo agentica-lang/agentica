@@ -1514,6 +1514,69 @@ def test_what_a_task_leaves_in_the_tables_of_the_run_outlives_its_chunks(tmp_pat
         assert (result.code, result.stdout) == (0, output), (mode, result.stderr)
 
 
+# The end of a detached job inside a turn (#2239). At one scheduler a callback of native code that prints more than
+# the output holds runs the loop while it waits (agc_io_pause), and that drain ends the detached jobs that are ready:
+# here the close of a file on /dev/full that a cancelled task owned, whose flush fails. Its `done` half keeps the
+# error on the handle, which main reads after its own chunks are gone, so the error must not be made in them.
+DETACHED_IN_A_CALLBACK = """\
+extern "libc.so.6"
+  callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
+  def qsort(base: C.Pointer, n: C.Long, size: C.Long, cmp: Cmp) -> Void
+end
+
+def churn(n: Int) -> Int
+  t = 0
+  for i in 0...n
+    t += "junk-#{i}-pad".size
+  end
+  t
+end
+
+def noisy(a: C.Pointer, b: C.Pointer) -> Int
+  for k in 0...3000
+    puts("line #{k} #{"p" * 80}")
+  end
+  Native.get_int32(a, 0) - Native.get_int32(b, 0)
+end
+
+def owner(handles: Channel[File.Handle], never: Channel[Int]) -> Int
+  file = File.open("/dev/full", "write").unwrap!
+  _ = File.write(file, "lost", 1000)
+  handles.send(file, 60000).unwrap!
+  never.recv(600000).unwrap_or(0)
+end
+
+def main() -> Void
+  _ = churn(5000)
+  handles: Channel[File.Handle] = Channel.new(1)
+  never: Channel[Int] = Channel.new()
+  w = Task.spawn { owner(handles, never) }
+  file = handles.recv(60000).unwrap!
+  Task.sleep(5)
+  Task.cancel(w)
+  buf = Native.memory_pointer(8)
+  Native.put_int32(buf, 0, 2)
+  Native.put_int32(buf, 4, 1)
+  qsort(buf, 2, 4, Native.callback(Cmp, &noisy))
+  _ = churn(100000)
+  Task.sleep(1)
+  IO.inspect(File.close(file, 1000))
+end
+"""
+
+
+@host_only(not TARGET_OS.startswith("linux"), "the program names glibc's libc.so.6 and writes to /dev/full")
+def test_a_detached_job_that_a_callback_ends_makes_no_value_in_its_task_chunks(tmp_path):
+    bytecode = program(tmp_path, "detached-callback", DETACHED_IN_A_CALLBACK)
+    for mode in young_modes():
+        result = run([*vm_command(), "--schedulers", "1", "--", bytecode],
+                     env=vm_environment({"AGENTICA_GC_YOUNG": mode}), timeout=scaled(60))
+        lines = result.stdout.splitlines()
+        assert (result.code, len(lines)) == (0, 3001), (mode, result.stderr)
+        assert lines[-1].startswith('error("filesystem: cannot write the file'), (mode, lines[-1])
+        assert lines[-1].endswith(', kind: "io.failed", code: 28)'), (mode, lines[-1])
+
+
 # A task that measures more labels than the profile has sections (4096): the rest share one section, whose label the
 # task makes and the report of the run reads after the task's chunks are gone.
 MANY_SECTIONS = """\
