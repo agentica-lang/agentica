@@ -154,6 +154,7 @@ void agc_share(agc_vm *vm);
 bool agc_task_commit_park(agc_task *t);
 bool agc_task_claim(agc_task *t);
 agc_task *agc_task_next(agc_vm *vm);
+void agc_young_sweep(agc_vm *vm);
 bool agc_task_end_turn(agc_vm *vm, agc_task *t, agc_turn_result r, bool ran);
 
 /* The inbox of the I/O thread (docs/vm/16-architecture.md §16.4): requests from any thread, handled on the loop's

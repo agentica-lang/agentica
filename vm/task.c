@@ -1263,7 +1263,7 @@ static void list_parked(agc_vm *vm, agc_task *t) {
    collection runs. The chunks go to the collector, not to this scheduler's pool: no task of this scheduler let them
    go, and a scheduler that stays busy would keep them, up to its pool's size, for nobody. While the park is published
    vm->task names the task, as at the end of its turn (a cancelled task is ended there). */
-static void young_sweep(agc_vm *vm) {
+void agc_young_sweep(agc_vm *vm) {
   if (!agc_young_on) return;
   agc_runtime *rt = vm->rt;
   uint64_t ran = agc_gc_number(), swept = atomic_load_explicit(&rt->young_swept, memory_order_relaxed);
@@ -1271,6 +1271,15 @@ static void young_sweep(agc_vm *vm) {
   if (!atomic_compare_exchange_strong_explicit(&rt->young_swept, &swept, ran, memory_order_acq_rel,
                                                memory_order_relaxed))
     return;
+  /* A task woken into this scheduler's runnext slot cannot run on an idle scheduler while this one sweeps, and any
+     task woken or requeued during the sweep would otherwise be held here too. */
+  if (vm->runnext) {
+    agc_task *next = vm->runnext;
+    vm->runnext = NULL;
+    agc_runq_push(rt->runq, next);
+  }
+  bool runnext_on = vm->runnext_on;
+  vm->runnext_on = false;
   agc_sync_take(vm);
   agc_task **list = rt->young_parked;
   uint32_t n = rt->young_parked_n;
@@ -1294,6 +1303,7 @@ static void young_sweep(agc_vm *vm) {
     publish_park(vm, t);
   }
   vm->task = own;
+  vm->runnext_on = runnext_on;
   (void)agc_young_pool_enter(pool);
 }
 
@@ -1420,7 +1430,7 @@ static void sched_turns(agc_vm *vm, void (*thread)(void *arg)) {
   if (vm->index == 0 && entry_over(vm)) start_others(vm, thread);
   for (;;) {
     if (atomic_load_explicit(&rt->over, memory_order_acquire)) return;
-    young_sweep(vm);
+    agc_young_sweep(vm);
     agc_task *t = agc_task_next(vm);
     if (!t) {
       if (agc_runq_take_nudge(q)) {
@@ -1559,7 +1569,7 @@ agc_outcome agc_vm_run(agc_vm *vm) {
     trace_spawn(vm, vm->rt->main, NULL);
     enqueue(vm, vm->rt->main);
     for (;;) {
-      young_sweep(vm);
+      agc_young_sweep(vm);
       agc_task *t = agc_task_next(vm);
       if (!t) {
         if (check_stop(vm) || agc_timers_run(vm) || agc_io_compute_spin(vm)) continue;

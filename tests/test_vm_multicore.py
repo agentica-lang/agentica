@@ -1272,6 +1272,67 @@ def test_tasks_that_a_sweep_holds_keep_their_timeouts_and_their_cancels(tmp_path
         assert (result.code, result.stdout, result.stderr) == (0, "true\n", ""), schedulers
 
 
+# Parked waiters with young chunks sit in young_parked while a ping-pong pair runs beside string churn that triggers
+# collections: a task woken into runnext before a sweep is handed to the global queue so an idle scheduler can take it.
+RUNNEXT_BEFORE_SWEEP = """\
+def waiter(dead: Channel[Int], k: Int) -> Int
+  xs: List[String] = []
+  for i in 0...300
+    xs = xs.push("w-#{i}-#{k}-pad")
+  end
+  case dead.recv(60000)
+    ok(v) -> v + xs.size
+    error(_) -> xs.size
+  end
+end
+
+def main() -> Void
+  dead: Channel[Int] = Channel.new()
+  waiters = (0...120).to_a.map { |k| Task.spawn { waiter(dead, k) } }
+  ping: Channel[Int] = Channel.new()
+  pong: Channel[Int] = Channel.new()
+  responder = Task.spawn do
+    while true
+      case ping.recv(10000)
+        ok(v) ->
+          if v < 0
+            break
+          end
+          _ = pong.send(v, 10000)
+        error(_) -> break
+      end
+    end
+  end
+  total = 0
+  g = 0
+  for round in 0...300
+    _ = ping.send(round, 10000)
+    g += ("c-#{round}-" * 3000).size
+    case pong.recv(10000)
+      ok(v) -> total += v
+      error(_) -> nil
+    end
+  end
+  _ = ping.send(-1, 10000)
+  dead.close()
+  for w in waiters
+    _ = Task.await(w)
+  end
+  Task.await(responder)
+  puts("#{total}:#{g % 7}")
+end
+"""
+
+
+@pytest.mark.parametrize("mode", young_modes())
+def test_runnext_handed_to_queue_before_young_sweep(tmp_path, mode):
+    """Smoke run under young_modes(), no timing bound: young_sweep beside a ping-pong pair; `off` is the baseline."""
+    bytecode = program(tmp_path, "runnext-sweep", RUNNEXT_BEFORE_SWEEP)
+    result = run([*vm_command(), "--schedulers", "4", "--", bytecode],
+                 env=vm_environment({"AGENTICA_GC_YOUNG": mode}), timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, "44850:5\n", ""), mode
+
+
 def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):
     if "check" not in young_modes():
         pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")

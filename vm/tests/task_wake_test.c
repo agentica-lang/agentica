@@ -247,6 +247,43 @@ static void test_runnext(void) {
   vm.runnext_on = false;
 }
 
+/* A sweep after a collection hands the task in runnext to the global queue first, so an idle scheduler can take it
+   instead of waiting for the sweep; a task woken during the sweep also goes to the queue, vm.runnext_on comes back
+   after, and when no collection ran, runnext stays. */
+static void test_runnext_before_sweep(void) {
+  agc_young_setup("all");
+  if (!agc_young_on) return;
+  agc_runq *q = vm.rt->runq;
+  agc_vm other;
+  agc_vm_init_context(&other, vm.rt);
+  vm.runnext_on = other.runnext_on = true;
+  agc_task *a = agc_new_task(&vm);
+  agc_task *parked = agc_new_task(&vm);
+  agc_task *waiter = agc_new_task(&vm);
+
+  wake_parked(&vm, a);
+  assert(vm.runnext == a && agc_test_ready_head(q) == NULL);
+  atomic_store(&vm.rt->young_swept, agc_gc_number());
+  agc_young_sweep(&vm);
+  assert(vm.runnext == a && agc_runq_pop(q) == NULL);
+
+  atomic_store(&parked->state, AGC_TASK_PARKED);
+  atomic_store(&parked->cancelled, true);
+  atomic_store(&waiter->state, AGC_TASK_PARKED);
+  agc_task_enqueue(&parked->waiters, &parked->waiters_tail, waiter);
+  agc_task **list = agc_alloc(sizeof *list);
+  list[0] = parked;
+  vm.rt->young_parked = list;
+  vm.rt->young_parked_n = vm.rt->young_parked_cap = 1;
+
+  atomic_store(&vm.rt->young_swept, agc_gc_number() - 1);
+  agc_young_sweep(&vm);
+  assert(vm.runnext == NULL && vm.runnext_on);
+  assert(agc_task_next(&other) == a && agc_task_next(&other) == waiter && agc_task_next(&other) == NULL);
+
+  vm.runnext_on = false;
+}
+
 int main(void) {
   agc_test_deadline(300);
   agc_init();
@@ -258,6 +295,7 @@ int main(void) {
   test_cancel_ready();
   test_cancel_against_park();
   test_runnext();
+  test_runnext_before_sweep();
   puts("task wake tests passed");
   return 0;
 }
