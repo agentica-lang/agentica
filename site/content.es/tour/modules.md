@@ -2,7 +2,7 @@
 title: Módulos e importaciones
 weight: 13
 description: Divide un programa en archivos, haz públicas las declaraciones y usa la biblioteca estándar.
-source_hash: "ca9eeafd0d9a"
+source_hash: "52f1e3de29a1"
 ---
 
 ## Un archivo, un módulo {#one-file-one-module}
@@ -210,6 +210,32 @@ end
 ```
 
 El alias debe ser una importación del archivo, y el módulo debe exportar el nombre (`CHECK-IMPORT-NAME`). El nombre no debe ser una declaración, otra reexportación ni un alias de importación del archivo (`CHECK-REDEFINED-NAME`). No hay `as` ni comodín: una fachada que quiera otro nombre escribe una función envoltorio. Una reexportación no añade ningún nombre local, así que dentro de la fachada el nombre sigue siendo `Shapes.area`. Las reexportaciones siguen a las importaciones, y una que va después de una declaración necesita una línea en blanco (`PARSE-MISSING-BLANK-LINE`).
+
+## Módulos host {#host-modules}
+
+`host module Name ... end` en el nivel superior de un archivo declara funciones con tipo y handles `resource` opacos que ofrece una VM host (como el runtime de una placa embebida), así que los programas comprueban sus tipos con `agentica check` en cualquier máquina antes de ejecutarse en la VM de destino:
+
+```agentica {mode="check"}
+host module Serial
+  resource Port
+
+
+  def open(port: Int, baud: Int) -> Result[Port]
+  def write(port: Port, data: Bytes) -> Result[Int]
+  def close(port: Port) -> Void
+end
+
+def main() -> Void
+  case Serial.open(0, 115200)
+    ok(port) ->
+      _ = Serial.write(port, "hi".bytes)
+      Serial.close(port)
+    error(_) -> nil
+  end
+end
+```
+
+Los parámetros y los tipos de retorno deben poder cruzar al host (`Int`, `Float`, `Float32`, `Int8`..`32`, `UInt8`..`64`, `Bool`, `String`, `Bytes`, `Void` para el retorno, `List`, `Optional`, `Result`, `Map` con claves `Int`/`String`/`Bytes`, estructuras/enums no genéricos de esos tipos y tipos `resource` de `host module`; `CHECK-HOST-TYPE`). El nombre de un `host module` es único en todo el programa (`CHECK-REDEFINED-NAME`), y sus declaraciones se pueden importar y reexportar con `import` y `export` como cualquier otro módulo. Cada llamada se compila a una llamada a un integrado de la VM de `"<Module>.<fn>"` con su aridad: si la VM que ejecuta el bytecode no ofrece ese integrado, rechaza el archivo antes de ejecutarlo con código de salida `2` (`invalid bytecode: unknown builtin: Serial.open/2`). Consulta la [referencia de módulos](/reference/modules/#host-modules) para cada regla.
 
 ## Bloques de módulo {#module-blocks}
 
