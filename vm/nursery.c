@@ -42,9 +42,8 @@
    turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
    go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
    with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
-   that kept chunks is not in the sum, which it cannot bring down until it runs. Nor are the parts that a job holds
-   (agc_young_hold), and a task whose park failed is out until its next turn: the sum is then low, and the budget
-   only looser. */
+   that kept chunks is not in the sum, which it cannot bring down until it runs, and a task whose park failed is out
+   until its next turn: the sum is then low, and the budget only looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
@@ -188,8 +187,6 @@ static void reuse(const agc_young_region *r) {
   }
 }
 
-void agc_young_hold(agc_young *young) { young->hold = true; }
-
 /* Under --max-heap a collection frees no chunk of a pool, so once the heap is nearly full the pools go: each
    scheduler that runs lets its chunks go at its next evacuation and empties its own pool here, with no other
    thread's pool to reach, and an idle one holds none. Asked once for all the parts. */
@@ -208,16 +205,7 @@ static void let_go(const agc_young_region *region, uint32_t regions, uint64_t ow
   pool = kept;
 }
 
-void agc_young_release(agc_young *young) {
-  agc_young_window *w = young->window;
-  if (!w || !w->held_n) return;
-  let_go(w->held, w->held_n, young->owner);
-  w->held = NULL;
-  w->held_n = 0;
-}
-
 void agc_young_drop(agc_young *young) {
-  agc_young_release(young);
   if (young->window) give_back(young, 0);
   let_go(young->region, young->regions, young->owner);
   memset(young, 0, sizeof *young);
@@ -350,8 +338,8 @@ void agc_young_count(agc_young *y, bool counted) {
   w->uncounted = !counted;
 }
 
-/* After an evacuation without a hold: the rest of the pointer-free chunk goes too, and the next chunks start small
-   again, so a task that waits holds no chunk. */
+/* After an evacuation: the rest of the pointer-free chunk goes too, and the next chunks start small again, so a task
+   that waits holds no chunk. */
 void agc_young_idle(agc_young *y) {
   agc_young_window *w = y->window;
   let_go(y->region, y->regions, y->owner);
@@ -476,14 +464,12 @@ static void copy_children(agc_evac *e) {
 
 /* The chunk with pointers is let go: kept on, its old part would keep the chunks before it, whose values that part
    points to, and so on back. An atomic chunk points nowhere, so what is left of it is the next window, except in the
-   check mode, where a stale pointer to a string must fault too. With agc_young_hold the parts stay, as they are,
-   until agc_young_release. */
+   check mode, where a stale pointer to a string must fault too. */
 void agc_evac_end(agc_evac *e) {
   copy_children(e);
   agc_young *y = e->young;
   agc_young_window *w = y->window;
   e->copied = w->used - e->copied;
-  agc_young_release(y);
   /* The pointer-free chunk that stays: the part bumped so far is let go without it, and its rest is the part that
      gives the chunk to a pool, later. */
   uint32_t kept = 0;
@@ -493,18 +479,10 @@ void agc_evac_end(agc_evac *e) {
     y->region[k].pool = 0;
     y->region[k].end = y->atomic.next;
   }
-  if (y->hold) {
-    w->held = y->region;
-    w->held_n = y->regions;
-    y->region = NULL;
-    y->region_cap = 0;
-  } else {
-    let_go(y->region, y->regions, y->owner);
-    memset(y->region, 0, y->regions * sizeof *y->region);
-  }
+  let_go(y->region, y->regions, y->owner);
+  memset(y->region, 0, y->regions * sizeof *y->region);
   if (mode == AGC_YOUNG_CHECK) y->atomic.next = y->atomic.end = NULL;
   y->regions = 0;
-  y->hold = false;
   w->full = 0;
   w->table = NULL;
   w->cap = w->used = 0;

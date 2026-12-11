@@ -35,12 +35,15 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    rules change. The fixture sidecars (`.stdin`, `.args`, `.env` and `.channel`)
    are described under the golden harness in `references/vm-build.md`.
 4. A blocking builtin checks its arguments, fills a `malloc`'d
-   request (no GC pointers; strings through `agc_cstr` or a `malloc`'d
-   copy), and calls `agc_io_start` with an `agc_io_kind`: `work` runs in
-   the libuv pool and may only do system calls on that request; `done`
-   and `expired` run on the interpreter thread and return the value
-   (built only from work that ran: a cancelled job's `work` may be skipped,
-   as the `ran` flag in `vm/ffi.c` records); `drop` frees a request
+   request (no GC pointers: a value it needs is escaped and kept by the
+   job's context; strings through `agc_cstr` or a `malloc`'d copy, never a
+   pointer into a value, which the task's evacuation frees:
+   `docs/vm/05-values-execution-builtins.md` §5.3), and calls
+   `agc_io_start` with an `agc_io_kind`: `work` runs in the libuv pool
+   and may only do system calls on that request; `done` and `expired`
+   run on the interpreter thread and return the value (built only from
+   work that ran: a cancelled job's `work` may be skipped, as the `ran`
+   flag in `vm/ffi.c` records); `drop` frees a request
    whose timeout already fired; the optional
    `cancel` half (last field, external kinds only) says whether a
    detached job (its task was cancelled) may end through `drop`, at

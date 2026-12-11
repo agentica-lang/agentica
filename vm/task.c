@@ -1206,11 +1206,9 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start or the end of a turn:
    the task runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the
    turn reads). A stepper's state is a root too, through its `evac` hook. What else holds a value got it through
-   agc_escape, but for one that no evacuation follows: the data of the job that woke the task, which holds what its
-   start gave it until this turn takes its result (agc_io_finish): the window's parts stay until then. With ALL
+   agc_escape; the data of a job holds no value of the window (docs/vm/05-values-execution-builtins.md §5.3). With ALL
    every chunk goes, the pointer-free one too. */
 static void evacuate(agc_vm *vm, agc_task *t, bool all) {
-  if (t->parked) agc_young_hold(&t->young);
   agc_evac e;
   agc_evac_begin(&e, &t->young);
   size_t live = live_registers(vm, t);
@@ -1261,11 +1259,10 @@ static void list_parked(agc_vm *vm, agc_task *t) {
    marks it, a canceller leaves it to this end, and a pending timer keeps its entry: start_pending in vm/timers.c),
    evacuates it, and publishes the park again. A task still PARKING is in the turn that listed it, or parks again
    while this sweep had its flag: it goes back on the list, for the next collection. A task that runs or is queued
-   lists itself at its next park; one parked on a job keeps its window, which the job may read (it can come back on
-   the list from PARKING, and is never evacuated). Schedulers that sleep need no wake: with nobody running nothing
-   allocates, and no collection runs. The chunks go to the collector, not to this scheduler's pool: no task of this
-   scheduler let them go, and a scheduler that stays busy would keep them, up to its pool's size, for nobody. While
-   the park is published vm->task names the task, as at the end of its turn (a cancelled task is ended there). */
+   lists itself at its next park. Schedulers that sleep need no wake: with nobody running nothing allocates, and no
+   collection runs. The chunks go to the collector, not to this scheduler's pool: no task of this scheduler let them
+   go, and a scheduler that stays busy would keep them, up to its pool's size, for nobody. While the park is published
+   vm->task names the task, as at the end of its turn (a cancelled task is ended there). */
 static void young_sweep(agc_vm *vm) {
   if (!agc_young_on) return;
   agc_runtime *rt = vm->rt;
@@ -1292,7 +1289,7 @@ static void young_sweep(agc_vm *vm) {
         list_parked(vm, t);
       continue;
     }
-    if (!t->parked && t->frame_count && t->young.regions) evacuate(vm, t, true);
+    if (t->frame_count && t->young.regions) evacuate(vm, t, true);
     vm->task = t;
     publish_park(vm, t);
   }
@@ -1336,13 +1333,12 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   if (young && agc_young_on && !t->frame_count) t->result = agc_escape(t->result);
   if (young) agc_young_leave(outer);
   /* A task that waits gives its window back first, and so does every task while all of them hold too much: it is
-     still this scheduler's until agc_task_end_turn publishes the park or queues it, as at the start of a turn. One
-     parked on a job keeps the window, which the job's data may read. */
-  if (young && agc_young_on && ran && r != AGC_TURN_DONE && !t->parked && end_due(vm, t, r == AGC_TURN_PARKED))
+     still this scheduler's until agc_task_end_turn publishes the park or queues it, as at the start of a turn. */
+  if (young && agc_young_on && ran && r != AGC_TURN_DONE && end_due(vm, t, r == AGC_TURN_PARKED))
     evacuate(vm, t, true);
   if (young && agc_young_on && ran && r == AGC_TURN_PARKED) agc_young_parked(&t->young);
   t->steps += agc_turn_finish(vm);
-  if (young && agc_young_on && ran && r == AGC_TURN_PARKED && !t->parked && t->young.regions &&
+  if (young && agc_young_on && ran && r == AGC_TURN_PARKED && t->young.regions &&
       !atomic_exchange_explicit(&t->young_listed, true, memory_order_acq_rel))
     list_parked(vm, t);
   if (AGC_TRACE_ON(&vm->rt->trace, AGC_TRACE_GC_SURVIVAL)) agc_survival_turn_end();

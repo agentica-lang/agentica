@@ -2388,7 +2388,6 @@ agc_value agc_io_finish(agc_vm *vm, agc_task *t) {
     if (waits) abandon_wait(j);
     release(j);
   }
-  agc_young_release(&t->young);
   trace_finish(vm, &trace, done, result);
   close_pending(vm, context);
   sweep_here(vm);

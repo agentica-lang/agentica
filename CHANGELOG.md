@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- With `AGENTICA_GC_YOUNG=all`, a task that waits on I/O (a socket read, a keep-alive HTTP connection, a file or process job) no longer keeps its young memory while it waits: an HTTP server with 64 keep-alive clients peaks at about 40 MB instead of about 280 MB (#2175).
+
 ## [0.43.0] - 2026-12-11
 
 ### Fixed

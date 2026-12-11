@@ -196,19 +196,6 @@ int main(void) {
     assert(reads(((const agc_struct *)wide.as.p)->fields[999], "big"));
     faults(missed, "a missed root");
     stale(&young, missed);
-    /* Chunk after chunk, each filled to its last byte: the window that a job may still read (agc_young_hold) stays
-       whole past the evacuation, until the task has taken the job's result. */
-    agc_value first = record("first");
-    while (young.regions < 4 || young.scanned.next != young.scanned.end) (void)agc_alloc_young(16);
-    agc_value last = record("last");
-    agc_young_hold(&young);
-    agc_evac_begin(&e, &young);
-    agc_evac_end(&e);
-    assert(young.window->held_n >= 5 && reads(first, "first") && reads(last, "last") && !sum);
-    agc_young_release(&young);
-    assert(!young.window->held_n);
-    faults(first, "a missed root");
-    faults(last, "a missed root");
     /* A parked task that kept chunks is out of the sum until it runs; giving them back, or the end of the task,
        takes out what is in. */
     (void)agc_alloc_young(16);
