@@ -8,9 +8,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ### Fixed
 
-- A program that runs out of memory or reaches `--max-heap` on several schedulers at once writes its `RUNTIME-HEAP-LIMIT` or out-of-memory line once, not once per scheduler.
+- A program that runs out of memory or reaches `--max-heap` on several schedulers at once reports it once, not once per scheduler.
 
 ## [0.43.0-beta.1] - 2026-12-10
 
@@ -2004,7 +2006,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.43.0...HEAD
+[0.43.0]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...0.43.0
 [0.43.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.42.2...0.43.0-beta.1
 [0.42.2]: https://github.com/agentica-lang/agentica/compare/0.42.1...0.42.2
 [0.42.1]: https://github.com/agentica-lang/agentica/compare/0.42.0...0.42.1
