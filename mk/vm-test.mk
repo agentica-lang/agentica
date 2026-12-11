@@ -270,8 +270,12 @@ coverage: dist/agentica$(EXE)
 	$(COVERAGE_REPORT) || exit 1; \
 	echo "coverage: $(COVERAGE_DIR)/lcov.info"; \
 	if command -v genhtml >/dev/null; then \
-	  lcov_major=$$(genhtml --version | sed -n 's/.*LCOV version \([0-9][0-9]*\).*/\1/p'); \
-	  ignore=; if [ "$${lcov_major:-1}" -ge 2 ]; then ignore="--ignore-errors inconsistent,range"; fi; \
+	  lcov_version=$$(genhtml --version | sed -n 's/.*LCOV version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p'); \
+	  lcov_major=$${lcov_version%% *}; lcov_minor=$${lcov_version##* }; \
+	  ignore=; \
+	  if [ "$${lcov_major:-1}" -ge 3 ] || { [ "$${lcov_major:-1}" -eq 2 ] && [ "$${lcov_minor:-0}" -ge 1 ]; }; then \
+	    ignore="--ignore-errors inconsistent,range"; \
+	  elif [ "$${lcov_major:-1}" -eq 2 ]; then ignore="--ignore-errors inconsistent"; fi; \
 	  genhtml --quiet $$ignore --output-directory $(COVERAGE_DIR)/html $(COVERAGE_DIR)/lcov.info || exit 1; \
 	fi; \
 	exit $$status
