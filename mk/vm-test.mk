@@ -446,8 +446,8 @@ vm-lint-gcstress:
 # development skill says how to change both). vm/tests/ is test harness code and not checked: cchecker reads a database of its
 # own without it (CCHECKER_DB), so each run is a full run, which checks the names of the settings and reports a stale ignore of
 # the rules. It exits 1 on a finding that is not in the baseline, which fails the CI job `cchecker`.
-CCHECKER_VERSION := 0.8.0
-CCHECKER_COMMIT := 6f94efd9307ff126025cd34f025e6e4804f3ba37
+CCHECKER_VERSION := 0.9.0
+CCHECKER_COMMIT := 4a6e890851d284712a8db79d402d20fb692929e8
 CCHECKER_DIR := build/cchecker/$(CCHECKER_VERSION)
 CCHECKER_FLAGS ?=
 CCHECKER_DB := build/cchecker/compile_commands.json
