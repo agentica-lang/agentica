@@ -8,9 +8,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-14
+
 ### Fixed
 
-- The VM loads a `.agcb` with many field defaults and many generic struct instances in linear time; a crafted file could make it hang (#2231).
+- A crafted `.agcb` with many field defaults and struct instances no longer makes the loader hang (#2231).
 
 ## [0.44.0-beta.1] - 2026-12-11
 
@@ -2026,7 +2028,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0...HEAD
+[0.44.0]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...0.44.0
 [0.44.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...0.44.0-beta.1
 [0.44.0-alpha.1]: https://github.com/agentica-lang/agentica/compare/0.43.0...0.44.0-alpha.1
 [0.43.0]: https://github.com/agentica-lang/agentica/compare/0.43.0-beta.1...0.43.0
