@@ -23,8 +23,10 @@ behind them.
   every make command. `make vm-gc-stress` always uses the vendored GC (it needs
   `GC_DEBUG`), and `SANITIZE=1` links no libgc.
 - The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`; it compiles
-  `vm/third_party/gc_build.c`, which includes `extra/gc.c` with
-  `AO_compiler_barrier` redefined as a CPU spin hint (#2175).
+  `vm/third_party/gc_build.c`, which includes `extra/gc.c`. The pin is a
+  bdwgc master commit, not a release (§10): 8.2.12 spins on a contended lock
+  with a bare compiler barrier, which clang drops, and master's `SPIN_HINT`
+  (`pause`, `isb`) replaced the hint we added ourselves (#2175).
   `NO_EXECUTE_PERMISSION` keeps the heap without execute
   permission, since macOS on arm64 refuses writable and executable pages;
   `GC_BUILTIN_ATOMIC` avoids the `libatomic_ops` header.

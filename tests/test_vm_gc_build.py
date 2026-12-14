@@ -1,7 +1,8 @@
-"""The vendored libgc spins with a CPU hint before it sleeps on a contended lock (vm/third_party/gc_build.c, #2175).
+"""The vendored libgc spins with a CPU hint before it sleeps on a contended lock (#2175).
 
-clang drops libgc's own spin loop, so without the wrapper `GC_generic_lock` holds no hint and allocating tasks wake
-each other through futexes. The case reads the built binary; `make vendored-test` runs it on the vendored link.
+Up to 8.2.12, libgc's spin loop held only a compiler barrier, which clang drops, so `GC_generic_lock` held no hint and
+allocating tasks woke each other through futexes; the pinned bdwgc (27835746) spins with `SPIN_HINT`. The case reads
+the built binary; `make vendored-test` runs it on the vendored link.
 """
 import platform
 import re
@@ -35,8 +36,8 @@ def test_the_vendored_libgc_lock_spins_with_the_cpu_hint():
         skip(SKIP_HOST_ONLY, "no spin hint is defined for %s" % platform.machine())
     vm = vm_binary()
     if any(name.startswith("libgc.") for name in linked_libraries(vm)):
-        skip(SKIP_BUILD, "this binary links the system libgc (AGENTICA_GC=system), which the wrapper does not build")
+        skip(SKIP_BUILD, "this binary links the system libgc (AGENTICA_GC=system), not the pinned bdwgc")
     instructions = lock_instructions(vm)
     assert instructions, "GC_generic_lock is not in %s (stripped, or libgc renamed it)" % vm
     assert hint in instructions, (
-        "GC_generic_lock has no %s: its spin has no CPU hint (is vm/third_party/gc_build.c built?)" % hint)
+        "GC_generic_lock has no %s: its spin has no CPU hint (is the bdwgc pin older than 27835746?)" % hint)

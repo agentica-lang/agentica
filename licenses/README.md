@@ -17,9 +17,7 @@ Agentica is licensed under the Apache License 2.0 with the LLVM exception (SPDX:
   exception also lets you set that part aside for the combined software.
 - Third-party components keep their own licenses, and the LLVM exception does
   not cover them; their notices apply wherever they are shipped:
-  - the Boehm GC (`vm/third_party/bdwgc`): the Boehm-GC license, with its notice
-    in `README.QUICK`; the vendored build compiles it through
-    `vm/third_party/gc_build.c`, which changes `AO_compiler_barrier` (#2175);
+  - the Boehm GC (`vm/third_party/bdwgc`): the Boehm-GC license, in its `LICENSE`;
   - libuv (`vm/third_party/libuv`): MIT, with BSD-2-Clause and ISC parts in its
     `LICENSE-extra`;
   - yyjson (`vm/third_party/yyjson`): MIT;
@@ -39,7 +37,7 @@ Agentica is licensed under the Apache License 2.0 with the LLVM exception (SPDX:
     generated again): used under Apache-2.0, whose text is in `LICENSE`;
 
 Every release archive (Linux, macOS and Windows) ships these notices in
-`licenses/`: `bdwgc/NOTICE`, `libuv/LICENSE` and `LICENSE-extra`,
+`licenses/`: `bdwgc/LICENSE`, `libuv/LICENSE` and `LICENSE-extra`,
 `yyjson/LICENSE`, `picohttpparser/LICENSE` (the notice from
 `picohttpparser.h`), `openssl/LICENSE.txt`, `libffi/LICENSE`, `zlib/LICENSE`,
 `unicode/LICENSE.txt` (also in this repository). All of these libraries are built into the program, so no archive

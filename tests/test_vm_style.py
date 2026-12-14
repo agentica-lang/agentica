@@ -279,10 +279,7 @@ def test_no_union_is_zeroed_with_a_brace_initializer():
 # stays "internal GC error". An update of bdwgc that adds or rewords one fails here until this table is reviewed.
 # The regex sees only a literal first argument, not the aborts built by ABORT_ON_REMAP_FAIL (os_dep.c), "... failed".
 GC_MEMORY_ABORTS = {
-    "Could not allocate memory for procedure stack": True,
-    "Could not map memory for procedure stack": True,
-    "Failed to allocate freelist for new kind": True,
-    "Failed to allocate memory for the initial thread": True,
+    "Failed to allocate free list for new kind": True,
     "Failed to allocate memory for thread registering": True,
     "Insufficient memory for address map": True,
     "Insufficient memory for back edges": True,
@@ -299,17 +296,17 @@ GC_MEMORY_ABORTS = {
     "Duplicate large block deallocation": False,
     "Failed to create key for local allocator": False,
     "Failed to set thread specific allocation pointers": False,
-    "GC_init_gcj_malloc: bad index": False,
-    "GC_unix_get_mem: Memory returned by mmap is not aligned to HBLKSIZE.": False,
+    "GC_init_gcj_malloc_mp: bad index": False,
+    "GC_init_gcj_malloc_mp: bad offset": False,
     "Invalid pointer passed to realloc()": False,
     "MAKE_BACK_GRAPH: Out of in-progress space: ": False,
-    "Needed too much space for back edges: adjust ": False,
+    "Memory returned by mmap is not aligned to HBLKSIZE": False,
+    "Needed too much space for back edges:": False,
     "Redirected malloc() called during GC init": False,
     "Too many GC-allocated memory sections: Increase MAX_HEAP_SECTS": False,
     "VirtualAlloc remapping failed": False,
     "mach_port_allocate failed (exception port)": False,
     "mach_port_allocate failed (reply port)": False,
-    "munmap failed (for procedure stack space)": False,
 }
 GC_MEMORY_WORDS = re.compile(r"memory|space|alloc", re.I)
 

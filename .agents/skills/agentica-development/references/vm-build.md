@@ -196,8 +196,8 @@ for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
   the save of the callee-saved registers below that address, so a value kept
   only in a register across `an_blocking` was collected (macOS x86_64).
   `agc_gc_blocking` saves the registers in a frame of its own first. Linux
-  shows the bug with the vendored libgc built by clang with `-DNO_GETCONTEXT`
-  added to `GC_COMPILE` (`mk/vm.mk`).
+  shows the bug with a vendored libgc 8.2 (the pin has the upstream fix)
+  built by clang with `-DNO_GETCONTEXT` added to `GC_COMPILE` (`mk/vm.mk`).
 - `.gitattributes` keeps LF on checkout (GitHub's Windows runners set
   `core.autocrlf`). Git detects files with NUL bytes as binary; a binary
   fixture without them needs a `binary` line there.
