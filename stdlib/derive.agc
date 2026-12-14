@@ -107,7 +107,9 @@ def framed_optional(text: Optional[String]) -> String
 end
 
 def required(map: Map[String, String], name: String) -> Result[String]
-  map.get(name).to_result("the field #{name} is missing")
+  return error("the field #{name} is missing", kind: "argument") if !map.has_key?(name)
+
+  ok(map[name])
 end
 
 def int_field(map: Map[String, String], name: String) -> Result[Int] = parse_int(name, try required(map, name))
@@ -116,25 +118,26 @@ def float_field(map: Map[String, String], name: String) -> Result[Float] = parse
 
 def bool_field(map: Map[String, String], name: String) -> Result[Bool] = parse_bool(name, try required(map, name))
 
+# A number that does not parse keeps the kind of its error: number.parse, or number.range for an Int.
 def parse_int(name: String, text: String) -> Result[Int]
-  found = text.to_i
-  return error("the field #{name}: #{found.message}") if !found.ok?
-
-  found
+  case text.to_i
+    ok(found) -> ok(found)
+    error(problem) -> error("the field #{name}: #{problem.message}", kind: problem.kind)
+  end
 end
 
 def parse_float(name: String, text: String) -> Result[Float]
-  found = text.to_f
-  return error("the field #{name}: #{found.message}") if !found.ok?
-
-  found
+  case text.to_f
+    ok(found) -> ok(found)
+    error(problem) -> error("the field #{name}: #{problem.message}", kind: problem.kind)
+  end
 end
 
 def parse_bool(name: String, text: String) -> Result[Bool]
   return ok(true) if text == "true"
   return ok(false) if text == "false"
 
-  error("the field #{name}: cannot convert \"#{text}\" to Bool")
+  error("the field #{name}: cannot convert \"#{text}\" to Bool", kind: "argument")
 end
 
 def optional_int(map: Map[String, String], name: String) -> Result[Optional[Int]]

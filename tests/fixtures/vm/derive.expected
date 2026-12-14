@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 3322,
+  "steps": 3212,
   "stdout": [
     "name=ann;age=41;score=1.5;admin=true;nick=an;ratio=1e+16",
     "name=ñandú|x;age=-3;score=-0.0;admin=false;rank=7;flag=false",
