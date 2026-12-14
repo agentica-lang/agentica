@@ -203,6 +203,20 @@ struct Cx
   template: Bool = false
 end
 
+## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last
+## of which gives the value, and whether that value is a Result of the field's type rather than the field's type.
+struct BuiltField
+  name: String
+  body: List[Ast.Stmt]
+  result: Bool
+end
+
+## What a `T.build` makes: the linked name of the struct and a BuiltField for each field, in declaration order.
+struct Built
+  owner: String
+  fields: List[BuiltField]
+end
+
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
 ## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Fields is a `comptime for`
 ## over the fields of a type parameter (Cx.field_needs); Pass is a call or a reference of a generic function, with the
@@ -233,7 +247,8 @@ end
 ## itself is no use of it (check_variables.agc). slots holds, by the id of each call with named arguments, the
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
-## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc).
+## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc), and
+## built, by the id of each `T.build`, the checked copy of its block for each field (Built).
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
@@ -261,6 +276,7 @@ struct St
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[Types.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
+  built: Map[Int, Built] = {}
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
 end

@@ -114,6 +114,49 @@ def lower_case_value(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.CaseStmt, want:
   ok(Lowering.Out(fx: done.with(next: entry), slot: target.slot))
 end
 
+## Lowers a `T.build` (Cx.build_value): each copy of the block computes its field into the register of the field's
+## position, in a scope of its own. A copy that gives a Result goes on with its value when it is `ok` and otherwise
+## ends the build with that error; the struct is made from the registers and wrapped in `ok`.
+def lower_build(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.MethodCall, want: Int) -> Result[Lowering.Out]
+  span = node.span
+  built = cx.built[node.id]
+  info = cx.structs[built.owner]
+  fx = Lowering.step(fx, span)
+  saved = fx.next
+  made = Lowering.target(fx, want)
+  fx = Lowering.new_label(made.fx)
+  done_label = fx.labels - 1
+  dst = made.slot
+  start = fx.next
+  for _ in info.fields
+    fx = Lowering.alloc(fx)
+  end
+
+  after = fx.next
+  for field in built.fields
+    slot = start + info.positions[field.name]
+    before = fx
+    fx = try lower_arm_body(cx, fx, field.body, slot)
+    fx = leave(fx, before).with(next: after)
+    if field.result
+      fx = Lowering.new_label(Lowering.alloc(fx))
+      good = fx.labels - 1
+      test = fx.next - 1
+      fx = Lowering.emit_at(fx, "is-ok", [test, slot], span)
+      fx = Lowering.emit_at(fx, "jump-if-true", [test, good], span)
+      fx = Lowering.emit_at(fx, "move", [dst, slot], span)
+      fx = Lowering.emit_at(fx, "jump", [done_label], span)
+      fx = Lowering.place(fx, good)
+      fx = Lowering.emit_at(fx, "result-value", [slot, slot], span).with(next: after)
+    end
+  end
+
+  fx = Lowering.emit_at(fx, "struct", [dst, start, info.index], span)
+  fx = Lowering.emit_builtin(fx, dst, "ok", 1, [span, span])
+  fx = Lowering.place(fx, done_label)
+  ok(Lowering.Out(fx: Lowering.release(fx, saved, want, dst), slot: dst))
+end
+
 private
 
 # The statements in order.

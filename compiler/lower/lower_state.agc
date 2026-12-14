@@ -64,8 +64,9 @@ end
 ## fills the functions that have default values, by name; field_fills the
 ## structs that have fields with a default, by name; reads what a constant read becomes; slots the parameter of each
 ## argument of a call with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being
-## lowered and index its position in the sources. expression lowers an expression, lowers an expression, block lowers a
-## block as a function, and case_value lowers a case that gives a value: the cycles between expressions, statements and
+## lowered and index its position in the sources. built holds the checked copies of each `T.build`, by its id
+## (State.St.built). expression lowers an expression, block lowers a block as a function, case_value lowers a case that
+## gives a value, and build_value a `T.build`: the cycles between expressions, statements and
 ## blocks go through these fields, because a module cannot import one that imports it.
 struct Cx
   types: List[Types.Type]
@@ -91,6 +92,8 @@ struct Cx
   expression: Fn[Cx, Fx, Ast.Expr, Int, Bool, Bool, Result[Out]]
   block: Fn[Cx, Fx, Ast.BlockLit, List[String], Result[Fx]]
   case_value: Fn[Cx, Fx, Ast.CaseStmt, Int, Result[Out]]
+  build_value: Fn[Cx, Fx, Ast.MethodCall, Int, Result[Out]]
+  built: Map[Int, State.Built] = {}
   host_functions: Map[String, String] = {}
 end
 

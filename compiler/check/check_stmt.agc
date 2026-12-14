@@ -95,7 +95,77 @@ def check_case_value(cx: State.Cx, st: State.St, node: Ast.CaseStmt, expected: T
   ok(State.Out(st: done.st, type: done.type))
 end
 
+## Checks `T.build do |field| ... end` (Comptime.build?): a copy of the block for each field of the struct, with fresh
+## ids, checked in a scope of its own with the block's name standing for that field. The last statement of each copy,
+## after its trailing `comptime if` takes the field's branch, gives the field's type or a Result of it; the build is a
+## Result of the struct, recorded for the lowering (State.St.built). Building sets every field, so private fields
+## follow construction: CHECK-PRIVATE-FIELD outside the struct's module. In a template's own check the copies are left
+## to its instances, and a type parameter it builds is a field need.
+def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[State.Out]
+  block = Comptime.build_block(node).unwrap!
+  if st.capture.some?
+    message = "T.build cannot be inside a block or a lambda"
+    help = "build the struct in the body of the function"
+    return error(State.fail_help(cx, st, "CHECK-COMPTIME-PLACE", message, node.span, help))
+  end
+
+  if block.params.size != 1 or block.params[0].type.some?
+    message = "T.build takes a block with one parameter, the field, and no type"
+    return error(State.fail_help(cx, st, "CHECK-ARITY", message, node.span, "write T.build do |field| ... end"))
+  end
+
+  name = Comptime.build_name(node)
+  if cx.template
+    current = Comptime.left_to_instances(cx, st, block.body, [])
+    if cx.type_params.include?(name)
+      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
+      return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name))))
+    end
+
+    owner = try Comptime.build_owner(cx, current, node)
+    return ok(State.Out(st: current, type: T.Type.Result(owner)))
+  end
+
+  owner = try Comptime.build_owner(cx, st, node)
+  struct_name = T.name(owner)
+  hidden = State.private_fields(cx, struct_name)
+  head = Source.Span(start: Ast.expr_span(node.target).start, stop: node.name_span.stop)
+  return error(State.private_field(cx, st, struct_name, hidden[0], head)) if hidden.size > 0
+
+  current = st
+  fields: List[State.BuiltField] = []
+  for field in Types.instance_fields(cx, owner, cx.structs[struct_name])
+    first = current.types.size
+    if first < cx.copies_from
+      first = cx.copies_from
+    end
+
+    copy = AstCopy.copy_body(block.body, first)
+    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    bound = State.ComptimeField(owner: struct_name, name: field.name, type: field.type)
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound))
+    made = built_field(inside, State.enter(current.with(loops: 0)), copy.body, field, block.span)
+    return error(Comptime.in_copy(made.message, head, struct_name, field.name)) if !made.ok?
+
+    current = State.leave(made.unwrap!.st, current).with(loops: current.loops)
+    if fields.empty?
+      current = State.mirror(current, copy.ids)
+    end
+
+    fields = fields.push(made.unwrap!.field)
+  end
+
+  built = State.Built(owner: struct_name, fields: fields)
+  ok(State.Out(st: current.with(built: current.built.put(node.id, built)), type: T.Type.Result(owner)))
+end
+
 private
+
+# A checked copy of a `T.build` block: the state after it and the field it gives.
+struct BuiltCopy
+  st: State.St
+  field: State.BuiltField
+end
 
 # What the arms of a case have covered so far: the variants named, the literals seen, and whether a wildcard arm came.
 # `variants` has every unguarded variant pattern, nested ones too, for the exhaustiveness of nested patterns.
@@ -665,7 +735,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
     done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
-    return error(Comptime.in_copy(done.message, node, owner, field.name)) if !done.ok?
+    return error(Comptime.in_copy(done.message, Ast.expr_span(node.iterable), owner, field.name)) if !done.ok?
 
     current = State.leave(done.unwrap!, current).with(loops: current.loops)
     if statements.empty?
@@ -1627,3 +1697,50 @@ end
 
 # Whether the function is declared in an extern block.
 def extern?(node: Ast.FunctionDecl) -> Bool = node.native.some? or node.host.some?
+
+# One copy of a `T.build` block for `field`: every statement but the last, then the last as the value, which is the
+# field's type (or a list or map literal that takes it) or a Result of it. A block with no value at its end is
+# CHECK-TYPE-MISMATCH there, or at the block when it is empty.
+def built_field(
+  cx: State.Cx,
+  st: State.St,
+  statements: List[Ast.Stmt],
+  field: Model.Named,
+  span: Source.Span,
+) -> Result[BuiltCopy]
+  body = try Comptime.tail_value(cx, st, statements)
+  value: Optional[Ast.Expr] = none
+  if !body.empty?
+    case body[body.size - 1]
+      Ast.Stmt.Expression(last) -> value = some(last.value)
+      _ -> value = none
+    end
+  end
+
+  if value.none?
+    at = span
+    if !body.empty?
+      at = statement_span(body[body.size - 1])
+    end
+
+    message = "the block of T.build gives no value for field \"#{field.name}\" of type #{T.to_text(field.type)}"
+    help = "end the block with a value of the field's type or a Result of it"
+    return error(State.fail_help(cx, st, "CHECK-TYPE-MISMATCH", message, at, help))
+  end
+
+  done = try check_block(cx, st, body.take(body.size - 1))
+  wanted = T.Type.Unknown
+  case value.unwrap!
+    Ast.Expr.ListLit(_) -> wanted = field.type
+    Ast.Expr.MapLit(_) -> wanted = field.type
+    _ -> wanted = wanted
+  end
+
+  out = try State.expr(cx, done, value.unwrap!, wanted)
+  result = T.is?(out.type, "Result") and !T.is?(field.type, "Result") and T.same?(T.item(out.type), field.type)
+  if !result
+    try State.ensure(cx, out.st, out.type, field.type, Ast.expr_span(value.unwrap!))
+  end
+
+  ok(BuiltCopy(st: out.st, field: State.BuiltField(name: field.name, body: body, result: result)))
+end

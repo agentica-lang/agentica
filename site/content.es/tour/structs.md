@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "f0df600260e7"
+source_hash: "c5dedaacd6a7"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -337,6 +337,33 @@ label=n value=7
 ```
 
 Una llamada que fija `T` a algo que no es una estructura con campos, como `row(5)`, es `CHECK-COMPTIME-STRUCT` en el argumento. Una llamada que fija `T` a una estructura con campos privados solo funciona en el propio módulo de la estructura cuando la plantilla recorre `T`, como en JSON (`CHECK-PRIVATE-FIELD` en el argumento). Fuera de las formas comptime, `value.age` sobre un `T` es un error, aunque cada llamada pase una estructura con `age`.
+
+`T.build do |field| ... end` va en el otro sentido: construye una estructura a partir de un valor por campo. El bloque se comprueba una vez por campo y termina con el valor del campo, o un `Result` de él; la construcción siempre es un `Result` de la estructura y se detiene en el primer error:
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+def decode[T](row: Map[String, String]) -> Result[T]
+  T.build do |field|
+    text = row.get(field.name, "")
+    comptime if field.type == Int
+      text.to_i
+    else
+      text
+    end
+  end
+end
+
+def main() -> Void
+  found: Result[User] = decode({"name": "Ana", "age": "41"})
+  puts(found.unwrap!.age)
+end
+```
+
+Una construcción que no puede fallar también da un `Result`, así que termina con `.unwrap!` o `try`. Como una construcción con nombres, solo da valor a campos privados en el propio módulo de la estructura (`CHECK-PRIVATE-FIELD`).
 
 `Type.codec` está junto a él: el [códec](/library/text-and-data/json/#tcodec) de una estructura o enum que JSON puede leer, un `Codec[T]` con los mismos `members` más `decode`, `encode` y `from`. Así el código genérico obtiene los campos y el JSON de un tipo que no puede nombrar.
 

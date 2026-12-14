@@ -415,6 +415,11 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
     return rewrite_members(cx, node, parts[0], parts[1])
   end
 
+  if parts.size == 2 and parts[1] == "build" and build_block?(node)
+    known = Resolve.declared_type?(cx, parts[0])
+    return rewrite_build(cx, node, parts[0], known) if known or cx.type_parameters.include?(parts[0])
+  end
+
   if parts.size == 2 and parts[1] == "parse" and node.parenthesized and !node.piped
     return rewrite_parse(cx, node, parts[0]) if Resolve.declared_type?(cx, parts[0])
   end
@@ -519,22 +524,12 @@ def parameter_members(cx: Resolve.Context, node: Ast.ForStmt) -> Optional[Ast.Ex
       return none if !plain or parts.size != 2 or parts[1] != "members"
       return none if !cx.type_parameters.include?(parts[0])
 
-      start = call.span.start
-      size = parts[0].length
-      stop = Source.Position(offset: start.offset + size, line: start.line, column: start.column + size)
-      receiver = Ast.TypeName(
-        id: cx.ids + call.id,
-        name: parts[0],
-        args: [],
-        span: Source.Span(start: start, stop: stop),
-      )
-
-      name_span = member_span(cx, call, size, "members")
+      name_span = member_span(cx, call, parts[0].length, "members")
       some(
         Ast.Expr.FieldAccess(
           Ast.FieldAccess(
             id: call.id,
-            target: Ast.Expr.TypeName(receiver),
+            target: parameter_receiver(cx, call, parts[0]),
             name: "members",
             name_span: name_span,
             span: call.span,
@@ -543,6 +538,43 @@ def parameter_members(cx: Resolve.Context, node: Ast.ForStmt) -> Optional[Ast.Ex
       )
     _ -> none
   end
+end
+
+# The type parameter `name` written at the start of the call, as a type name with an id past the ids of the program.
+def parameter_receiver(cx: Resolve.Context, call: Ast.Call, name: String) -> Ast.Expr
+  start = call.span.start
+  size = name.length
+  stop = Source.Position(offset: start.offset + size, line: start.line, column: start.column + size)
+  Ast.Expr.TypeName(
+    Ast.TypeName(id: cx.ids + call.id, name: name, args: [], span: Source.Span(start: start, stop: stop)),
+  )
+end
+
+# `Type.build do |field| ... end`: one block (not a lambda), not piped.
+def build_block?(node: Ast.Call) -> Bool
+  return false if node.args.size != 1 or node.piped or node.parenthesized
+
+  case node.args[0]
+    Ast.Expr.BlockLit(block) -> !block.lambda
+    _ -> false
+  end
+end
+
+# `Type.build do |field| ... end` on a declared type or a type parameter is a method call on the type name, which the
+# checker copies once per field (check_stmt.agc).
+def rewrite_build(cx: Resolve.Context, node: Ast.Call, written: String, declared: Bool) -> Result[Ast.Expr]
+  receiver = parameter_receiver(cx, node, written)
+  if declared
+    receiver = try type_receiver(cx, node, written)
+  end
+
+  args = try rewrite_exprs(cx, node.args)
+  name_span = member_span(cx, node, written.length, "build")
+  ok(
+    Ast.Expr.MethodCall(
+      Ast.MethodCall(id: node.id, target: receiver, name: "build", name_span: name_span, args: args, span: node.span),
+    ),
+  )
 end
 
 # Type.parse(text), not piped, on a type of this file or one it imports by name is a method call on the type name, as

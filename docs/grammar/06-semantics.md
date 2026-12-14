@@ -786,6 +786,35 @@ a generic struct has its type argument (`value: Int` here). The rules:
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 
+`T.build do |field| ... end` builds a struct from one value per field. `T` is
+a struct with fields, or a type parameter of a template bound to one
+(`CHECK-COMPTIME-STRUCT` at the type name otherwise). The block is copied and
+checked once per field, as a `comptime for` body is, with `field` standing for
+that field; a `comptime if` at its end keeps the field's branch. The last
+statement of each copy gives the field's type or a `Result` of it
+(`CHECK-TYPE-MISMATCH` otherwise). The build is always a `Result` of the
+struct: it stops at the first copy that gives an error, and a build that
+cannot fail needs `.unwrap!` or `try`.
+
+```ruby
+def decode[T](row: Map[String, String]) -> Result[T]
+  T.build do |field|
+    text = row.get(field.name, "")
+    comptime if field.type == Int
+      text.to_i
+    else
+      text
+    end
+  end
+end
+```
+
+The block takes one parameter with no type (`CHECK-ARITY`), and `T.build` is
+not allowed in a block or a lambda (`CHECK-COMPTIME-PLACE`). Building sets
+every field, so private fields follow construction: `CHECK-PRIVATE-FIELD`
+outside the struct's module. In a template, `T.build` needs the fields of `T`,
+as a loop over `T.members` does.
+
 ### Private fields
 
 The fields after the `private` line of a struct body are private to the module

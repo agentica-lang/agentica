@@ -235,18 +235,11 @@ def without(modules: List[Linker.LinkedModule], templates: List[String]) -> List
   end
 end
 
-## The names a scan of a body found called, with each template replaced by its instances (`instance_at`), which are
-## the functions the lowering keeps.
-def called(names: List[String], instance_at: Map[Int, String]) -> List[String]
-  return names if instance_at.empty?
-
-  out: List[String] = []
-  for name in names
-    instances = instance_at.values.filter do |instance: String| instance.start_with?("#{name}[") end
-    out = out.concat(instances)
-    if instances.empty?
-      out = out.push(name)
-    end
+## The instances of each template, by the linked name of the template.
+def called(instances: List[State.Instance]) -> Map[String, List[String]]
+  out: Map[String, List[String]] = {}
+  for asked in instances
+    out = out.put(asked.template, out.get(asked.template, []).push(asked.name))
   end
 
   out
@@ -264,6 +257,7 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template]) -> Bool
     case node
       Walk.Node.Stmt(Ast.Stmt.For(loop)) -> return true if loop.compile_time
       Walk.Node.Stmt(Ast.Stmt.If(branch)) -> return true if branch.compile_time
+      Walk.Node.Expr(Ast.Expr.MethodCall(call)) -> return true if Comptime.build?(call)
       Walk.Node.Expr(Ast.Expr.Call(call)) -> return true if templates.has_key?(call.name)
       Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> return true if templates.has_key?(ref.name)
       _ -> at = at
@@ -288,6 +282,11 @@ def iterated_parameters(decl: Ast.FunctionDecl) -> Set[String]
         named = Comptime.head_parameter(loop, decl.type_parameters)
         if named.some?
           found = found.push(named.unwrap!)
+        end
+
+      Walk.Node.Expr(Ast.Expr.MethodCall(call)) ->
+        if Comptime.build?(call) and decl.type_parameters.include?(Comptime.build_name(call))
+          found = found.push(Comptime.build_name(call))
         end
 
       _ -> at = at

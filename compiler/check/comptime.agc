@@ -6,6 +6,7 @@
 import Failure from "../diagnostics/problem"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import Walk from "../syntax/ast_walk"
 import T from "../syntax/types"
 import CheckTypes from "check_types"
@@ -122,14 +123,78 @@ def hands_on?(cx: State.Cx, node: Walk.Node) -> Bool
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.
-def in_copy(problem: String, node: Ast.ForStmt, owner: String, field: String) -> String
+def in_copy(problem: String, head: Source.Span, owner: String, field: String) -> String
   found = Failure.unpack(problem)
-  label = Failure.Label(
-    span: Ast.expr_span(node.iterable),
-    text: "in the copy for field \"#{field}\" of #{T.display_name(owner)}",
-  )
+  label = Failure.Label(span: head, text: "in the copy for field \"#{field}\" of #{T.display_name(owner)}")
 
   Failure.pack(found.with(labels: found.labels.push(label)))
+end
+
+## True for `T.build do |field| ... end` as the linker writes it: a method call `build` on a type name with one block.
+def build?(node: Ast.MethodCall) -> Bool
+  return false if node.name != "build" or node.args.size != 1 or node.safe.some?
+
+  build_name(node) != "" and build_block(node).some?
+end
+
+## The block of a `T.build`.
+def build_block(node: Ast.MethodCall) -> Optional[Ast.BlockLit]
+  case node.args[0]
+    Ast.Expr.BlockLit(block) if !block.lambda -> some(block)
+    _ -> none
+  end
+end
+
+## The type name a `T.build` is called on, "" for any other receiver.
+def build_name(node: Ast.MethodCall) -> String
+  case node.target
+    Ast.Expr.TypeName(name) -> name.name
+    _ -> ""
+  end
+end
+
+## The struct type a `T.build` makes: the type bound to a type parameter in an instance, else a declared struct with no
+## type parameters. Anything else, or a struct with no fields, is CHECK-COMPTIME-STRUCT at the type name.
+def build_owner(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[T.Type]
+  name = build_name(node)
+  found = cx.bound_types.get(name)
+  if found.none? and cx.structs.has_key?(name) and !cx.aliases.has_key?(name)
+    if cx.struct_params.get(name, []).empty?
+      found = some(T.Type.Struct(name, []))
+    end
+  end
+
+  if found.some? and T.tag(found.unwrap!) == "Struct" and cx.structs.has_key?(T.name(found.unwrap!))
+    return ok(found.unwrap!) if !cx.structs[T.name(found.unwrap!)].empty?
+  end
+
+  message = "T.build makes a struct with fields, and #{T.display_name(name)} is not one"
+  help = "call build on a struct with fields, such as User.build do |field| ... end"
+  error(State.fail_help(cx, st, "CHECK-COMPTIME-STRUCT", message, Ast.expr_span(node.target), help))
+end
+
+## The statements of a copy of a `T.build` block with each `comptime if` at its end replaced by the branch the field
+## takes, so that the last statement is the field's value.
+def tail_value(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> Result[List[Ast.Stmt]]
+  body = statements
+  while !body.empty?
+    last = body[body.size - 1]
+    case last
+      Ast.Stmt.If(node) if node.compile_time ->
+        chosen = try choose(cx, st, node)
+        branch: List[Ast.Stmt] = []
+        if chosen >= 0 and chosen < node.branches.size
+          branch = node.branches[chosen].body
+        elsif chosen >= 0
+          branch = node.else_body.unwrap!
+        end
+
+        body = body.take(body.size - 1).concat(branch)
+      _ -> return ok(body)
+    end
+  end
+
+  ok(body)
 end
 
 ## The index of the branch of a `comptime if` whose condition holds for the fields bound in `cx`: the first one, the
@@ -160,6 +225,17 @@ def expand(modules: List[Linker.LinkedModule], unrolled: Map[Int, List[Ast.Stmt]
   modules.map do |module: Linker.LinkedModule|
     module.with(declarations: module.declarations.map do |decl: Ast.Decl| expand_decl(decl, unrolled) end)
   end
+end
+
+## The copies of each `T.build` (State.St.built) with the `comptime for` and `comptime if` inside them expanded.
+def expand_built(built: Map[Int, State.Built], unrolled: Map[Int, List[Ast.Stmt]]) -> Map[Int, State.Built]
+  out: Map[Int, State.Built] = {}
+  for id in built.keys
+    fields = built[id].fields.map do |field: State.BuiltField| field.with(body: expand_stmts(field.body, unrolled)) end
+    out = out.put(id, built[id].with(fields: fields))
+  end
+
+  out
 end
 
 private

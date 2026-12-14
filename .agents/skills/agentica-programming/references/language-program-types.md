@@ -260,6 +260,11 @@ end
   `T` or JSON-encodes it, works only from the struct's module
   (`CHECK-PRIVATE-FIELD` at the argument); nesting without end is
   `CHECK-EXPANSION-LIMIT`.
+- `T.build do |field| ... end` builds a struct (or a template's `T`): the
+  block is checked once per field and ends with the field's value or a
+  `Result` of it (a trailing `comptime if` picks it). It is always
+  `Result[T]`, stopping at the first error; use `.unwrap!` or `try` when it
+  cannot fail. Private fields: only in the struct's module.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that

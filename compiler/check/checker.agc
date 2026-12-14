@@ -22,6 +22,7 @@ import State from "check_state"
 import Statements from "check_stmt"
 import CheckTypes from "check_types"
 import Reuse from "check_reuse"
+import Comptime from "comptime"
 import Templates from "comptime_templates"
 import Prelude from "prelude_files"
 
@@ -38,10 +39,12 @@ import Prelude from "prelude_files"
 ## call of a generic function or builtin, by id of the call (State.record_type_args), for `Analysis.bodies`.
 ## constant_types is the type of each constant
 ## by linked name (a later check of the same program takes them with the entries of the modules it does not check
-## again). unrolled is the statements of the checked copies of each `comptime for`, by its id (State.St.unrolled),
-## which the lowering puts in place of the loop (Comptime.expand). templates are the linked names of the templates,
-## which the lowering leaves out, instances the checked instances in the modules of their templates, which it adds,
-## and instance_at the instance each call or reference of a template names, by its id (comptime_templates.agc).
+## again). program is what the lowering reads in place of the linked modules: the templates left out, their checked
+## instances added in copies of the modules of their templates, and each `comptime for` and `comptime if` replaced by
+## its checked copies (Comptime.expand). built holds the checked copies of each `T.build`, expanded the same way, by
+## its id (State.St.built), which the lowering turns into the struct. templates are the linked names of the templates,
+## called the instances of each template by its linked name, and instance_at the instance each call or reference of a
+## template names, by its id (comptime_templates.agc).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -54,9 +57,10 @@ struct Checked
   bound: Map[Int, List[T.Type]]
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[T.Type]] = {}
-  unrolled: Map[Int, List[Ast.Stmt]] = {}
+  program: List[Linker.LinkedModule] = []
+  built: Map[Int, State.Built] = {}
   templates: List[String] = []
-  instances: List[Linker.LinkedModule] = []
+  called: Map[String, List[String]] = {}
   instance_at: Map[Int, String] = {}
 end
 
@@ -473,6 +477,7 @@ def check_all(
   # the program. With modules taken from an earlier check that order, and so those ids, can differ from a cold check;
   # no answer reads them, so nothing may rely on them.
   attached = try Prelude.attach(settings, base, st)
+  unrolled = attached.st.unrolled
   checked = Checked(
     types: attached.st.types,
     resolved: attached.st.resolved,
@@ -485,9 +490,10 @@ def check_all(
     bound: attached.st.bound,
     slots: attached.st.slots,
     type_args: attached.st.type_args,
-    unrolled: attached.st.unrolled,
+    program: Comptime.expand(Templates.without(linked.modules, templates.keys).concat(expanded.modules), unrolled),
+    built: Comptime.expand_built(attached.st.built, unrolled),
     templates: templates.keys,
-    instances: expanded.modules,
+    called: Templates.called(attached.st.instances),
     instance_at: attached.st.instance_at,
   )
 

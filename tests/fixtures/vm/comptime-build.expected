@@ -1,0 +1,14 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 192,
+  "stdout": [
+    "user Ana 41 true",
+    "user Bo 7 false",
+    "point 42",
+    "error",
+    "error",
+    ""
+  ],
+  "stderr": []
+}
