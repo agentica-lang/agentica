@@ -555,7 +555,7 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
       conditions = conditions.push(branch.condition)
     end
 
-    return ok(Comptime.left_to_instances(st, bodies.concat(node.else_body.unwrap_or([])), conditions))
+    return ok(Comptime.left_to_instances(cx, st, bodies.concat(node.else_body.unwrap_or([])), conditions))
   end
 
   chosen = try Comptime.choose(cx, st, node)
@@ -640,17 +640,11 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     )
   end
 
-  return ok(Comptime.left_to_instances(st, node.body, [node.iterable])) if cx.template
+  return ok(Comptime.left_to_instances(cx, st, [Ast.Stmt.For(node)], [])) if cx.template
 
   iterated = try Comptime.owner(cx, st, node)
   owner = T.name(iterated)
-  reader = Comptime.reader_of(cx, node)
-  judge = cx
-  if reader.some?
-    judge = cx.with(prefix: reader.unwrap!)
-  end
-
-  head = try State.expr(judge, st, node.iterable, T.Type.Unknown)
+  head = try State.expr(cx, st, node.iterable, T.Type.Unknown)
   current = head.st
   try State.reserve_local(cx, current, node.variable, node.variable_span)
   if cx.comptime_fields.has_key?(node.variable) or State.lookup(current, node.variable).some?
@@ -668,7 +662,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
 
     copy = AstCopy.copy_body(node.body, first)
     current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
-    bound = State.ComptimeField(owner: owner, name: field.name, type: field.type, reader: reader)
+    bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
     done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
     return error(Comptime.in_copy(done.message, node, owner, field.name)) if !done.ok?

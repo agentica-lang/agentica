@@ -762,12 +762,13 @@ a generic struct has its type argument (`value: Int` here). The rules:
 - A call that binds an iterated `T` to anything but a struct with fields is
   `CHECK-COMPTIME-STRUCT` at the first argument whose type holds `T`, or at the
   call when the expected result binds it.
-- The call that binds `T` decides privacy, as for JSON: an instance reads
-  fields as the module of that call would (a call inside an instance passes
-  on the module that asked for it). A loop over a struct with private fields
-  is `CHECK-PRIVATE-FIELD` at the head of the loop in an instance asked for
-  outside the struct's module; a template that never loops over that struct
-  takes it from anywhere.
+- The call that binds `T` decides privacy, as for JSON. A template that loops
+  over `T.members`, directly or through the generic functions it calls, needs
+  the fields of `T`: a call that binds `T` to a type holding a struct with
+  private fields (`Box[Secret]` holds `Secret`) is `CHECK-PRIVATE-FIELD` at
+  that argument outside the struct's module. A template that never loops over
+  `T` takes it from anywhere. One instance serves every call with the same
+  types, and reads the fields that those calls were allowed to read.
 - A problem in an instance points at the template's line, with the field's
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.

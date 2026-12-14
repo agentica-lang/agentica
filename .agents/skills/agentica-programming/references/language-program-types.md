@@ -255,9 +255,11 @@ end
   type its calls bind. The body is checked once with `T` opaque, as any
   generic (`value.age` on a `T` is an error); only the comptime forms are
   checked per type (`field.type == T` compares with that type). `T` must be
-  bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the argument); a
-  loop over private fields works only when the call is in the struct's module
-  (`CHECK-PRIVATE-FIELD`); nesting without end is `CHECK-EXPANSION-LIMIT`.
+  bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the argument);
+  binding `T` to a struct with private fields, when the template loops over
+  `T` or JSON-encodes it, works only from the struct's module
+  (`CHECK-PRIVATE-FIELD` at the argument); nesting without end is
+  `CHECK-EXPANSION-LIMIT`.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that

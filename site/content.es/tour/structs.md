@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "18ad9bcdf82f"
+source_hash: "f0df600260e7"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -336,7 +336,7 @@ name=Ana age=30
 label=n value=7
 ```
 
-Una llamada que fija `T` a algo que no es una estructura con campos, como `row(5)`, es `CHECK-COMPTIME-STRUCT` en el argumento. Un bucle sobre una estructura con campos privados solo funciona para una llamada en el propio módulo de la estructura (`CHECK-PRIVATE-FIELD`). Fuera de las formas comptime, `value.age` sobre un `T` es un error, aunque cada llamada pase una estructura con `age`.
+Una llamada que fija `T` a algo que no es una estructura con campos, como `row(5)`, es `CHECK-COMPTIME-STRUCT` en el argumento. Una llamada que fija `T` a una estructura con campos privados solo funciona en el propio módulo de la estructura cuando la plantilla recorre `T`, como en JSON (`CHECK-PRIVATE-FIELD` en el argumento). Fuera de las formas comptime, `value.age` sobre un `T` es un error, aunque cada llamada pase una estructura con `age`.
 
 `Type.codec` está junto a él: el [códec](/library/text-and-data/json/#tcodec) de una estructura o enum que JSON puede leer, un `Codec[T]` con los mismos `members` más `decode`, `encode` y `from`. Así el código genérico obtiene los campos y el JSON de un tipo que no puede nombrar.
 

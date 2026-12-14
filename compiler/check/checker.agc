@@ -161,6 +161,12 @@ struct JsonPass
   found: Map[String, T.Type]
 end
 
+# What the generic functions need of their type arguments: Cx.json_needs and Cx.field_needs.
+struct Needs
+  json: Map[String, List[T.Type]]
+  fields: Map[String, List[T.Type]]
+end
+
 def recovered(result: Result[Recovered]) -> Recovering
   return Recovering.Done(result.unwrap!) if result.ok?
 
@@ -430,7 +436,8 @@ def check_all(
     cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
   end
 
-  cx = cx.with(json_needs: json_needs(cx, st, linked.modules))
+  needs = json_needs(cx, st, linked.modules)
+  cx = cx.with(json_needs: needs.json, field_needs: needs.fields)
   problems: List[Failure.Problem] = []
   failed: List[String] = []
   for module in linked.modules
@@ -458,7 +465,7 @@ def check_all(
     end
   end
 
-  expanded = try Templates.expand_all(cx, st, templates, recover, &Statements.check_function)
+  expanded = try Templates.expand_all(cx, st, templates, recover, failed, &Statements.check_function)
   st = expanded.st
   problems = problems.concat(expanded.problems)
   failed = failed.concat(expanded.failed)
@@ -516,25 +523,29 @@ def parameter_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> 
   out
 end
 
-# Cx.json_needs: the body of each generic function of every module is checked once with no needs known, which gives
-# what its own JSON.encode and JSON.from calls need and the generic functions it calls; then a callee's needs, bound by
+# Cx.json_needs and Cx.field_needs: the body of each generic function of every module (a template with its comptime
+# forms left out) is checked once with no needs known, which gives what its own JSON.encode and JSON.from calls and
+# `comptime for` loops over a type parameter need and the generic functions it calls; then a callee's needs, bound by
 # each call, become the caller's until nothing changes. A body that fails is left out here: the check of the bodies
 # reports it. A need is a variable of the function or an Optional, JSON.Field or Map key of one, so a function has a
 # few at most and the loop ends.
-def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Map[String, List[T.Type]]
+def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Needs
   needs: Map[String, List[T.Type]] = {}
+  fields: Map[String, List[T.Type]] = {}
   passes: List[JsonPass] = []
   for module in modules
     # A body with a name nobody reads still has its needs; the check of the bodies reports the name.
     here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]))
     for decl in module.declarations
       case decl
-        Ast.Decl.Function(node) if node.type_parameters.size > 0 and !cx.templates.has_key?(node.name) ->
-          step = Statements.check_function(here, st.with(json_uses: []), node)
+        Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
+          template = here.with(template: cx.templates.has_key?(node.name))
+          step = Statements.check_function(template, st.with(json_uses: []), node)
           if step.ok?
             for use in step.unwrap!.json_uses
               case use
                 State.JsonUse.Need(type) -> needs = add_json_need(needs, node.name, type)
+                State.JsonUse.Fields(type) -> fields = add_json_need(fields, node.name, type)
                 State.JsonUse.Pass(callee, found) ->
                   passes = passes.push(JsonPass(caller: node.name, callee: callee, found: found))
               end
@@ -560,10 +571,21 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
           end
         end
       end
+
+      # The caller's module checks the parts of a bound field need that it fixes; its variables pass on.
+      for need in fields.get(pass.callee).unwrap_or([])
+        for name in CheckTypes.variable_names(CheckTypes.substitute(need, pass.found))
+          grown = add_json_need(fields, pass.caller, T.Type.Var(name))
+          if grown[pass.caller].size != fields.get(pass.caller).unwrap_or([]).size
+            fields = grown
+            changed = true
+          end
+        end
+      end
     end
   end
 
-  needs
+  Needs(json: needs, fields: fields)
 end
 
 def add_json_need(needs: Map[String, List[T.Type]], name: String, need: T.Type) -> Map[String, List[T.Type]]

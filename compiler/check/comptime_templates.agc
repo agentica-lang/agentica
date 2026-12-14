@@ -13,6 +13,7 @@ import Walk from "../syntax/ast_walk"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import CheckTypes from "check_types"
+import Comptime from "comptime"
 import State from "check_state"
 
 ## The most instances a program may ask for: polymorphic recursion (a template that calls itself with List[T]) would
@@ -72,9 +73,10 @@ end
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
 ## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the
 ## first argument that binds it (`params` and `spans`, else `span`), and CHECK-EXPANSION-LIMIT when the bound types are
-## too big or there are too many instances. The instance reads private fields as the module of the call would
-## (`reader`; the reader of the instance being checked, inside one), so an instance is kept for each reader. A binding
-## that still holds a type variable asks for nothing: only the check of a template's own body sees one.
+## too big or there are too many instances. The call has passed the JSON and field needs of the template
+## (CheckTypes.check_json_needs), so the instance, shared by every call with the same types, may read private fields
+## of the structs in the types those needs bind. A binding that still holds a type variable asks for nothing: only the
+## check of a template's own body sees one.
 def request(
   cx: State.Cx,
   st: State.St,
@@ -109,8 +111,7 @@ def request(
     end
   end
 
-  reader = cx.reader.unwrap_or(cx.prefix)
-  known = existing(st, callee, types, reader)
+  known = existing(st, callee, types)
   return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
 
   if st.instances.size >= LIMIT
@@ -120,19 +121,25 @@ def request(
   end
 
   name = instance_name(st, callee, types)
-  asked = State.Instance(name: name, template: callee, types: types, reader: reader, file: cx.file, span: span)
+  opened: List[String] = []
+  for need in cx.field_needs.get(callee).unwrap_or([]).concat(cx.json_needs.get(callee).unwrap_or([]))
+    opened = opened.concat(CheckTypes.named_inside(cx, CheckTypes.substitute(need, found)))
+  end
+
+  asked = State.Instance(name: name, template: callee, types: types, opened: opened, file: cx.file, span: span)
   ok(st.with(instance_at: st.instance_at.put(id, name), instances: st.instances.push(asked)))
 end
 
 ## Checks every instance asked for, the ones that the checked instances ask for too, in order. Each is a copy of its
 ## template with fresh ids after the ids so far, named for its types and with no type parameters, checked in the module
 ## of the template with its type parameters bound. A problem in one says which instance it is and where it was asked
-## for; with `recover` the others are still checked.
+## for; with `recover` the others are still checked, and no instance of a template whose own body failed (`broken`).
 def expand_all(
   cx: State.Cx,
   st: State.St,
   templates: Map[String, Template],
   recover: Bool,
+  broken: List[String],
   check: Fn[State.Cx, State.St, Ast.FunctionDecl, Result[State.St]],
 ) -> Result[Expanded]
   current = st
@@ -145,6 +152,11 @@ def expand_all(
   while at < current.instances.size
     asked = current.instances[at]
     at += 1
+    if broken.include?(asked.template)
+      failed = failed.push(asked.name)
+      next
+    end
+
     template = templates[asked.template]
     first = current.types.size
     if first < cx.copies_from
@@ -169,7 +181,7 @@ def expand_all(
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
       bound_types: bound,
-      reader: some(asked.reader),
+      opened: asked.opened,
       type_params: [],
       functions: cx.functions.put(asked.name, signature),
     )
@@ -273,20 +285,9 @@ def iterated_parameters(decl: Ast.FunctionDecl) -> Set[String]
     at += 1
     case node
       Walk.Node.Stmt(Ast.Stmt.For(loop)) ->
-        if loop.compile_time
-          case loop.iterable
-            Ast.Expr.FieldAccess(access) ->
-              case access.target
-                Ast.Expr.TypeName(name) ->
-                  if decl.type_parameters.include?(name.name)
-                    found = found.push(name.name)
-                  end
-
-                _ -> found = found
-              end
-
-            _ -> found = found
-          end
+        named = Comptime.head_parameter(loop, decl.type_parameters)
+        if named.some?
+          found = found.push(named.unwrap!)
         end
 
       _ -> at = at
@@ -302,11 +303,9 @@ def fields?(cx: State.Cx, type: T.Type) -> Bool
   T.tag(type) == "Struct" and cx.structs.has_key?(T.name(type)) and !cx.structs[T.name(type)].empty?
 end
 
-# The name of the instance of `callee` for `types` and `reader` asked for already.
-def existing(st: State.St, callee: String, types: List[T.Type], reader: String) -> Optional[String]
-  found = st.instances.find do |asked: State.Instance|
-    asked.template == callee and asked.reader == reader and same?(asked.types, types)
-  end
+# The name of the instance of `callee` for `types` asked for already.
+def existing(st: State.St, callee: String, types: List[T.Type]) -> Optional[String]
+  found = st.instances.find do |asked: State.Instance| asked.template == callee and same?(asked.types, types) end
 
   return none if !found.ok?
 

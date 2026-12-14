@@ -5,6 +5,8 @@ Each case is checked with `--json check`: a refused program gives its code and t
 help text are not asserted (AGENTS.md).
 """
 
+import json
+
 from tests.agentica_test import cli, run
 from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered
 
@@ -62,7 +64,76 @@ SPREAD = template("spread[T](value: T, n: Int) -> Int", "puts(field.name)",
 AGE = template("older[T](value: T) -> Int", "puts(value[field])", last="value.age + 1")
 LIB = CELLS + template("tag[T, U](handle: T, value: U) -> Int", "puts(value[field])", last="0").replace(
     "T.members", "U.members")
+DEEP_LIB = """struct Box[T]
+  value: T
+end
+
+def inner[T](x: T) -> String
+  out: List[String] = []
+  comptime for field in T.members
+    out = out.push(deep(x[field]))
+  end
+  out.join(" ")
+end
+
+def deep[U](y: U) -> String
+  out: List[String] = []
+  comptime for field in U.members
+    out = out.push("#{field.name}=#{y[field]}")
+  end
+  out.join(" ")
+end
+
+def via[T](x: T) -> String = inner(x)
+def via2[T](x: T) -> String = via(x)
+"""
+JSON_LIB = """struct Row
+  id: Int
+end
+
+def enc[T](value: T) -> String
+  comptime for field in Row.members
+    puts(field.name)
+  end
+
+  JSON.encode(value)
+end
+
+def tree[T](value: T) -> JSON.Value
+  comptime for field in Row.members
+    puts(field.name)
+  end
+
+  JSON.from(value)
+end
+"""
+OWN_LIB = """struct Secret
+  id: Int
+
+  private
+
+  pin: String
+end
+
+""" + CELLS + """def tagged[T](value: T) -> List[String]
+  comptime for field in T.members
+    puts(field.name)
+  end
+
+  cells(Secret(id: 1, pin: "p"))
+end
+"""
 CONN = "struct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\ndef open() -> Conn = Conn(id: 1, secret: \"s\")\n"
+
+
+
+def uses(lib, call, mine=""):
+    """A main that imports `lib` as L and the module of CONN as C, declares `mine` and puts `call`."""
+    return {"main.agc": 'import L from "lib"\nimport C from "conn"\n\n%sdef main() -> Void\n  puts(%s)\nend\n' % (
+        mine, call), "lib.agc": lib, "conn.agc": CONN}
+
+
+MINE = "struct Mine\n  name: String\n\n  private\n\n  key: String\nend\n\n"
 
 # (name, program, code or None, the text the span covers or None)
 CASES = [
@@ -102,6 +173,19 @@ CASES = [
     ("private fields of a struct that the template never reads",
      {"main.agc": 'import L from "lib"\nimport C from "conn"\n\nstruct Row\n  id: Int\nend\n\ndef main() -> Void\n'
                   '  puts(L.tag(C.open(), Row(id: 1)))\nend\n', "lib.agc": LIB, "conn.agc": CONN}, None, None),
+    ("private fields reached through generic functions and a generic struct",
+     uses(DEEP_LIB, "L.via2(L.Box(value: C.open()))"), "CHECK-PRIVATE-FIELD", "L.Box(value: C.open())"),
+    ("JSON.encode in a template of another module's private struct", uses(JSON_LIB, "L.enc(C.open())"),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("JSON.from in a template of another module's private struct", uses(JSON_LIB, "L.tree(C.open())"),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("JSON.encode in a template of the caller's private struct",
+     uses(JSON_LIB, 'L.enc(Mine(name: C.open().id.to_s, key: "k"))', MINE), None, None),
+    ("JSON.from in a template of the caller's private struct",
+     uses(JSON_LIB, 'L.tree(Mine(name: C.open().id.to_s, key: "k"))', MINE), None, None),
+    ("a template that loops over its own module's private struct for another module",
+     uses(OWN_LIB, "L.tagged(Row(a: C.open().id))", "struct Row\n  a: Int\nend\n\n"),
+     None, None),
     ("private fields bound in their module",
      {"main.agc": 'import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n  puts(L.cells(open()))\nend\n",
       "lib.agc": LIB}, None, None),
@@ -133,8 +217,8 @@ def test_private_fields_are_read_as_the_module_that_asked_for_the_instance(tmp_p
         main.write_text('import L from "lib"\nimport S from "conn"\n\ndef main() -> Void\n%s\nend\n' % "\n".join(
             "  " + line for line in lines), encoding="utf-8")
         found = check_paths([str(main)])[str(main)]
-        assert (found["code"], found["file"].split("/")[-1], covered(LIB, found["range"])) == (
-            "CHECK-PRIVATE-FIELD", "lib.agc", "T"), lines
+        assert (found["code"], found["file"].split("/")[-1], covered(main.read_text(), found["range"])) == (
+            "CHECK-PRIVATE-FIELD", "main.agc", "S.open()"), lines
 
 
 def test_the_module_of_the_private_fields_reads_them_through_a_template(tmp_path):
@@ -144,6 +228,30 @@ def test_the_module_of_the_private_fields_reads_them_through_a_template(tmp_path
                                        encoding="utf-8")
     result = run(cli() + [str(tmp_path / "main.agc")])
     assert (result.code, result.stdout) == (0, '["id=1", "secret=s"]\n'), result.stderr
+
+
+def test_one_instance_serves_every_module_that_asks_for_it(tmp_path):
+    structs = "".join("struct S%d\n  a: Int\nend\n\n" % index for index in range(40))
+    (tmp_path / "types.agc").write_text(structs + CELLS, encoding="utf-8")
+    for module in range(30):
+        calls = "".join("  n += Ty.cells(Ty.S%d(a: 1)).size\n" % index for index in range(40))
+        (tmp_path / ("m%d.agc" % module)).write_text(
+            'import Ty from "types"\n\ndef run() -> Int\n  n = 0\n%s  n\nend\n' % calls, encoding="utf-8")
+    imports = "".join('import M%d from "m%d"\n' % (module, module) for module in range(30))
+    total = " + ".join("M%d.run()" % module for module in range(30))
+    main = tmp_path / "main.agc"
+    main.write_text("%s\ndef main() -> Void\n  puts(%s)\nend\n" % (imports, total), encoding="utf-8")
+    assert check_paths([str(main)])[str(main)] is None
+
+
+def test_a_template_whose_own_body_fails_gives_no_problems_of_its_instances(tmp_path):
+    source = program("puts(older(user))", templates=AGE.replace("value.age + 1", '1 + ""'))
+    path = tmp_path / "main.agc"
+    path.write_text(source, encoding="utf-8")
+    line = source.split("\n").index("  puts(older(user))") + 1
+    result = run(cli() + ["--json", "type-at", "--partial", "%s:%d:3" % (path, line)])
+    assert result.code == 0, result.stderr
+    assert [found["code"] for found in json.loads(result.stdout)["diagnostics"]] == ["CHECK-TYPE-MISMATCH"]
 
 
 def test_a_problem_in_an_instance_names_the_field_and_the_call_that_asked_for_it(checked):

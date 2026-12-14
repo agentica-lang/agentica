@@ -335,7 +335,7 @@ name=Ana age=30
 label=n value=7
 ```
 
-A call that binds `T` to something other than a struct with fields, such as `row(5)`, is `CHECK-COMPTIME-STRUCT` at the argument. A loop over a struct with private fields works only for a call in the struct's own module (`CHECK-PRIVATE-FIELD`). Outside the comptime forms, `value.age` on a `T` is an error, even when every caller passes a struct with `age`.
+A call that binds `T` to something other than a struct with fields, such as `row(5)`, is `CHECK-COMPTIME-STRUCT` at the argument. A call that binds `T` to a struct with private fields works only in the struct's own module when the template loops over `T`, as for JSON (`CHECK-PRIVATE-FIELD` at the argument). Outside the comptime forms, `value.age` on a `T` is an error, even when every caller passes a struct with `age`.
 
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.
 

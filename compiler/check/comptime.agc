@@ -45,13 +45,14 @@ def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[T.Type]
   )
 end
 
-## The prefix whose view of private fields a loop over a bound type parameter takes (Cx.reader), `none` for any other
-## head.
-def reader_of(cx: State.Cx, node: Ast.ForStmt) -> Optional[String]
+## The type parameter among `params` whose fields the `comptime for` loops over (`T.members`), if any.
+def head_parameter(node: Ast.ForStmt, params: List[String]) -> Optional[String]
+  return none if !node.compile_time
+
   case node.iterable
     Ast.Expr.FieldAccess(access) ->
       case access.target
-        Ast.Expr.TypeName(name) if cx.bound_types.has_key?(name.name) -> cx.reader
+        Ast.Expr.TypeName(name) if params.include?(name.name) -> some(name.name)
         _ -> none
       end
 
@@ -60,8 +61,9 @@ def reader_of(cx: State.Cx, node: Ast.ForStmt) -> Optional[String]
 end
 
 ## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
-## as read, so a local that only a comptime body uses is no unused variable.
-def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
+## as read, so a local that only a comptime body uses is no unused variable, and each `comptime for` over a type
+## parameter is a field need of the template (State.JsonUse.Fields).
+def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
   current = st
   work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   work = work.concat(conditions.map do |expr: Ast.Expr| Walk.Node.Expr(expr) end)
@@ -72,6 +74,15 @@ def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List
     binding = case node
       Walk.Node.Expr(Ast.Expr.Name(name)) -> State.lookup(current, name.name)
       _ -> none
+    end
+
+    iterated = case node
+      Walk.Node.Stmt(Ast.Stmt.For(loop)) -> head_parameter(loop, cx.type_params)
+      _ -> none
+    end
+
+    if iterated.some?
+      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(iterated.unwrap!)))
     end
 
     if binding.some?
