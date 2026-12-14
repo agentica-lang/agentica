@@ -518,9 +518,9 @@ def print_container_expr(out: List[String], at: Margin, role: String, expr: Ast.
       lines = print_expr(lines, child, "left", node.left)
       print_expr(lines, child, "right", node.right)
     Ast.Expr.RegexLit(node) ->
-      # The call is made from the body and flags, so the text form shows only those.
       attrs = " body=#{Text.quote(node.body)} flags=#{Text.quote(node.flags)}"
-      out.push(head(at, role, "regex-lit", node.id, node.span, attrs))
+      lines = out.push(head(at, role, "regex-lit", node.id, node.span, attrs))
+      print_expr(lines, child, "call", node.call)
     Ast.Expr.EagLit(node) ->
       lines = out.push(head(at, role, "eag-lit", node.id, node.span, ""))
       print_expr(lines, child, "call", node.call)

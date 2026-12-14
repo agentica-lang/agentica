@@ -1,6 +1,7 @@
-## A copy of a tree with fresh node ids and the same spans. The copy numbers its nodes from a first id in the order of
-## the ids of the original, so a parsed tree and its copy differ only by a shift of every id. Nodes that share an id
-## (a TypedTarget and its target) share it in the copy too.
+## A copy of a tree with fresh node ids and the same spans. The copy numbers its nodes from a first id without gaps,
+## keeping the relative order of the original ids; nodes that share an id (a TypedTarget and its target) share it in
+## the copy too. A copy of a linked tree does not keep the linker's layout of receiver ids (total + the id of a call,
+## Linker.Linked.ids): a table sized by ids must grow to next_id.
 
 import Ast from "ast"
 
@@ -52,7 +53,7 @@ def numbering(found: List[Int], first_id: Int) -> Map[Int, Int]
   ids
 end
 
-def at(ids: Map[Int, Int], id: Int) -> Int = ids.get(id, id)
+def at(ids: Map[Int, Int], id: Int) -> Int = ids.get(id, -1)
 
 def ids_type(found: List[Int], node: Ast.TypeRef) -> List[Int]
   out = found
