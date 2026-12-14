@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The VM loads a `.agcb` with many field defaults and many generic struct instances in linear time; a crafted file could make it hang (#2231).
+
 ## [0.44.0-beta.1] - 2026-12-11
 
 ### Changed

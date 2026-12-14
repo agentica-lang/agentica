@@ -786,6 +786,19 @@ static bool default_fits(const agc_program *p, uint32_t t, const agc_field_defau
 static void load_field_defaults(reader *r, agc_program *p) {
   uint32_t count = read_count(r, 16, "field default");
   if (count == 0) reject(r, "empty field defaults section");
+  /* The file's instances chained by struct, so that each default reads only those of its struct (a scan of all of them
+     per default is quadratic): first[s - held] and next[k - held_instances], UINT32_MAX at the end. A default is of a
+     struct the file adds, and no instance of the session is. */
+  uint32_t held = HELD(r, struct_count), held_instances = HELD(r, instance_count);
+  uint32_t *first = load_alloc(r, agc_size_mul(p->struct_count - held, sizeof(uint32_t)), true);
+  uint32_t *next = load_alloc(r, agc_size_mul(p->instance_count - held_instances, sizeof(uint32_t)), true);
+  for (uint32_t i = held; i < p->struct_count; i++) first[i - held] = UINT32_MAX;
+  for (uint32_t k = p->instance_count; k-- > held_instances;) {
+    uint32_t s = p->instances[k].struct_index;
+    if (s < held) continue;
+    next[k - held_instances] = first[s - held];
+    first[s - held] = k;
+  }
   if (!p->field_defaults)
     p->field_defaults = load_alloc(r, agc_size_mul(p->struct_count, sizeof(agc_field_default *)), false);
   uint64_t last = 0;
@@ -795,7 +808,7 @@ static void load_field_defaults(reader *r, agc_program *p) {
     d.kind = read_u32(r);
     d.number = read_u32(r);
     if (s >= p->struct_count) reject(r, "struct index out of range");
-    if (s < HELD(r, struct_count)) reject(r, "a field default of a struct of the session");
+    if (s < held) reject(r, "a field default of a struct of the session");
     if (field >= p->structs[s].count) reject(r, "field out of range");
     uint64_t at = ((uint64_t)s << 32) | field;
     if (i && at <= last) reject(r, "field defaults out of order");
@@ -813,8 +826,7 @@ static void load_field_defaults(reader *r, agc_program *p) {
       built = true;
       if (!default_fits(p, p->structs[s].field_types[field], &d)) reject(r, "field default does not fit its type");
     }
-    for (uint32_t k = 0; k < p->instance_count; k++) {
-      if (p->instances[k].struct_index != s) continue;
+    for (uint32_t k = first[s - held]; k != UINT32_MAX; k = next[k - held_instances]) {
       built = true;
       if (!default_fits(p, p->instances[k].field_types[field], &d)) reject(r, "field default does not fit its type");
     }
