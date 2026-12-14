@@ -260,7 +260,8 @@ end
   to a struct with private fields works only from the struct's module
   (`CHECK-PRIVATE-FIELD` at the argument). Outside its comptime forms an
   instance reports no `CHECK-UNUSED-*` error. A function that expands to more
-  than 200,000 nodes, or nesting without end, is `CHECK-EXPANSION-LIMIT`.
+  than 250,000 nodes or 1,000 instances (its copies and every instance it
+  reaches), or nesting without end, is `CHECK-EXPANSION-LIMIT`.
 - `T.build do |field| ... end` builds a struct (or a template's `T`): the
   block is checked once per field and ends with the field's value or a
   `Result` of it (a trailing `comptime if` picks it). It is always

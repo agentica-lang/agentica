@@ -896,6 +896,50 @@ def test_the_expansion_budget_of_a_function_does_not_depend_on_a_clean_module(ws
     assert codes == [0, 0]
 
 
+def shared_instance(ws, lib, early, heavy, edited):
+    """Checks main, which calls b.g (`heavy`) and a.early (`early`), both of lib; then again after `edited` replaces
+    b.g. Each check answers alike cold and warm: g is charged for the instance it shares with early either way."""
+    (ws.project / "lib.agc").write_text(lib, encoding="utf-8")
+    (ws.project / "a.agc").write_text('import L from "lib"\n\n' + early, encoding="utf-8")
+    main = ws.project / "shared_main.agc"
+    main.write_text('import A from "a"\nimport B from "b"\n\n'
+                    "def main() -> Void\n  puts(B.g())\n  puts(A.early())\nend\n", encoding="utf-8")
+    codes = []
+    for body in (heavy, edited):
+        (ws.project / "b.agc").write_text('import L from "lib"\n\n' + body, encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    return codes
+
+
+def test_a_function_is_charged_for_an_instance_that_another_module_asked_for_first(ws):
+    """The nodes of an instance count for every function that reaches it, not only for the first."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(30)) + "end\n\n"
+    lib = ("struct One\n  a: Int\nend\n\n" + wide + "def tpl[T](v: T) -> Int\n  x = 0\n"
+           "  comptime for f in One.members\n    x += 1\n  end\n\n"
+           + "".join("  x += %d\n" % k for k in range(200)) + "  x\nend\n")
+    body = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(17))
+    singles = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(2344))
+    heavy = ("def g() -> Int\n  w = L.Wide(%s)\n  total = 0\n" % ", ".join("f%d: 1" % k for k in range(30))
+             + "  comptime for a in L.Wide.members\n    comptime for b in L.Wide.members\n" + body
+             + "    end\n  end\n\n" + singles + "  total + L.tpl(1)\nend\n")
+    edited = heavy.replace("total + L.tpl", "total - L.tpl")
+    codes = shared_instance(ws, lib, "def early() -> Int = L.tpl(1)\n", heavy, edited)
+    assert codes[0] == codes[1]
+
+
+def test_a_function_counts_an_instance_that_another_module_asked_for_first(ws):
+    """Every instance that a function reaches counts toward its 1,000, not only the ones it asked for first."""
+    structs = "".join("struct S%d\n  id: Int\nend\n\n" % index for index in range(1001))
+    lib = structs + ("def describe[T](value: T) -> String\n  parts: List[String] = []\n"
+                     "  comptime for field in T.members\n    parts = parts.push(\"#{field.name}=#{value[field]}\")\n"
+                     "  end\n\n  parts.join(\",\")\nend\n")
+    calls = "".join("  out += L.describe(L.S%d(id: %d))\n" % (index, index) for index in range(1001))
+    heavy = "def g() -> String\n  out = \"\"\n" + calls + "  out\nend\n"
+    codes = shared_instance(ws, lib, "def early() -> String = L.describe(L.S0(id: 0))\n", heavy,
+                            heavy.replace('out = ""', 'out = "-"'))
+    assert codes == [1, 1]
+
+
 def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):
     """The stub of a module keeps the body of its templates, which each new instance checks again."""
     main = ws.project / "tpl_main.agc"

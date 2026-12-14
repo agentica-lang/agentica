@@ -233,8 +233,8 @@ def check_function_body(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> R
   return ok(st) if extern?(node)
 
   signature = cx.functions[node.name]
-  root = cx.root
-  if root == ""
+  root = st.root
+  if cx.holder == ""
     root = node.name
   end
 

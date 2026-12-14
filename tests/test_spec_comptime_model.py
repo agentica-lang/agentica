@@ -20,14 +20,15 @@ def form(head, value, start='out = ""'):
         head, start, value)
 
 
-OWNER = STRUCT + TICK + OPEN + form("forge[T](text: String) -> Result[T]", "JSON.decode(text, T)", 'out: Result[T] = error("none")') \
+RESULT = 'out: Result[T] = error("none")'
+OWNER = STRUCT + TICK + OPEN + form("forge[T](text: String) -> Result[T]", "JSON.decode(text, T)", RESULT) \
     + form("pack[T](value: T) -> String", "Term.encode(value).unwrap!.size.to_s") \
-    + form("unpack[T](text: String) -> Result[T]", "Term.decode(text.bytes, T)", 'out: Result[T] = error("none")') \
+    + form("unpack[T](text: String) -> Result[T]", "Term.decode(text.bytes, T)", RESULT) \
     + form("shape[T](value: T) -> String", "JSON.schema(T).to_s")
 
 LIB = TICK + form("pack[T](value: T) -> String", "Term.encode(value).unwrap!.size.to_s") \
     + form("shape[T](value: T) -> String", "JSON.schema(T).to_s") \
-    + form("forge[T](text: String) -> Result[T]", "JSON.decode(text, T)", 'out: Result[T] = error("none")')
+    + form("forge[T](text: String) -> Result[T]", "JSON.decode(text, T)", RESULT)
 
 
 def stranger(call, forged=False):
@@ -116,6 +117,22 @@ def heavy(fields, lines):
     return wide(fields, 2).replace("      total += w[a] + w[b]\n", body)
 
 
+def loops(name, last):
+    """A template `name` with a 10x10 comptime loop over Wide whose result adds `last`."""
+    return ("def %s\n  w = Wide(%s)\n  total = 0\n  comptime for a in Wide.members\n"
+            "    comptime for b in Wide.members\n      total += w[a] + w[b]\n    end\n  end\n\n  %s\nend\n\n"
+            % (name, ", ".join("f%d: 1" % index for index in range(10)), last))
+
+
+WIDE = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(10)) + "end\n\n"
+TREE = WIDE + "".join(loops("t%d[T](v: T) -> Int" % depth, "total + t%d(some(v)) + t%d([v])" % (depth + 1, depth + 1))
+                      for depth in range(8)) + loops("t8[T](v: T) -> Int", "total") \
+    + "def main() -> Void\n  puts(t0(1))\nend\n"
+SPREAD = WIDE + loops("heavy[T](v: T, depth: Int) -> Int",
+                      "return total if depth <= 0\n\n  total + heavy(some(v), depth - 1) + heavy([v], depth - 1)") \
+    + "def main() -> Void\n  puts(heavy(0, 8))\nend\n"
+
+
 # (name, program, code or None, the text the span covers or None)
 CASES = [
     ("a stranger forges a private struct through JSON.decode", stranger('C.forge("{}")', True),
@@ -128,7 +145,8 @@ CASES = [
      "C.open()"),
     ("the owner's struct through Term.encode", owner("L.pack(open())"), None, None),
     ("the owner's struct through JSON.schema", owner("L.shape(open())"), None, None),
-    ("the owner's struct through JSON.decode", owner('found: Result[Conn] = L.forge("{}")\n  found.ok?.to_s'), None, None),
+    ("the owner's struct through JSON.decode", owner('found: Result[Conn] = L.forge("{}")\n  found.ok?.to_s'), None,
+     None),
     ("a local read only in a branch the type does not take",
      {"main.agc": 'import L from "lib"\n\nstruct Blob\n  name: String\n  tag: String\nend\n\n'
                   'def main() -> Void\n  puts(L.ints(Blob(name: "a", tag: "t")))\nend\n', "lib.agc": UNUSED},
@@ -143,6 +161,8 @@ CASES = [
     ("three nested loops past the budget", wide(30, 3), "CHECK-EXPANSION-LIMIT", "Wide.members"),
     ("four nested loops past the budget", wide(20, 4), "CHECK-EXPANSION-LIMIT", "Wide.members"),
     ("two nested loops over a long body past the budget", heavy(30, 50), "CHECK-EXPANSION-LIMIT", "Wide.members"),
+    ("a tree of templates whose instances reach past the budget", TREE, "CHECK-EXPANSION-LIMIT", "Wide.members"),
+    ("a template that spreads into instances past the budget", SPREAD, "CHECK-EXPANSION-LIMIT", "Wide.members"),
     ("a dropped Result in a comptime body of an instance", store('save("#{field.name}=#{value[field]}")'),
      "CHECK-UNUSED-RESULT", 'save("#{field.name}=#{value[field]}")'),
     ("a dropped value in a comptime body of an instance", store('"#{field.name}".upcase'), "CHECK-UNUSED-VALUE",

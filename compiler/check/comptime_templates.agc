@@ -108,27 +108,31 @@ def request(
   end
 
   known = existing(st, callee, types)
-  return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
+  if known.some?
+    reached = try Comptime.ask(cx, st, known.unwrap!, span)
+    return ok(reached.with(instance_at: reached.instance_at.put(id, known.unwrap!)))
+  end
 
-  counted = try Comptime.instance_limit(cx, st, span)
-  spent = try Comptime.spend(cx, counted, span, AstCopy.copy_function(decl, 0).next_id)
-  name = instance_name(spent, callee, types)
+  name = instance_name(st, callee, types)
   opened: List[String] = []
   for type in types
     opened = opened.concat(CheckTypes.named_inside(cx, type))
   end
 
-  asked = State.Instance(
-    name: name,
-    template: callee,
-    types: types,
-    opened: opened,
-    file: cx.file,
-    span: span,
-    root: spent.root,
+  size = st.sizes.get(callee, -1)
+  if size < 0
+    size = AstCopy.copy_function(decl, 0).next_id
+  end
+
+  asked = State.Instance(name: name, template: callee, types: types, opened: opened, file: cx.file, span: span)
+  current = st.with(
+    instance_at: st.instance_at.put(id, name),
+    instances: st.instances.push(asked),
+    sizes: st.sizes.put(callee, size),
+    reaches: st.reaches.put(name, State.Reach(size: size, asks: [], roots: [])),
   )
 
-  ok(spent.with(instance_at: spent.instance_at.put(id, name), instances: spent.instances.push(asked)))
+  Comptime.ask(cx, current, name, span)
 end
 
 ## Checks every instance asked for, the ones that the checked instances ask for too, in order. Each is a copy of its
@@ -182,7 +186,7 @@ def expand_all(
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
       quiet: true,
-      root: asked.root,
+      holder: asked.name,
       bound_types: bound,
       opened: asked.opened,
       type_params: [],
@@ -190,6 +194,10 @@ def expand_all(
     )
 
     step = check.call(here, current, node)
+    if step.ok?
+      step = Comptime.charge_copies(here, step.unwrap!, asked.name, template.decl.name_span)
+    end
+
     if !step.ok?
       problem = asked_at(Failure.unpack(step.message), asked)
       return error(Failure.pack(problem)) if !recover

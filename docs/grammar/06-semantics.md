@@ -783,14 +783,17 @@ a generic struct has its type argument (`value: Int` here). The rules:
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.
 - The comptime forms of a template that no call asks for are never checked.
-- Each function, and each instance, may expand to at most 200,000 nodes: the
-  nodes of each copy of a `comptime for` body or a `T.build` block, and of
-  each new instance it asks for, count. One more is `CHECK-EXPANSION-LIMIT`
-  at the form or the call that asks for it, so nested loops over wide structs
-  stop early. The check of one function may ask for at most 1,000 instances,
-  through other instances too. A type of an instance nested deeper than 32
-  levels or holding more than 10,000 types (a template that calls itself with
-  `Box[T]` or `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call too.
+- Each function of the program may expand to at most 250,000 nodes and 1,000
+  instances. Its own comptime copies (of a `comptime for` body or a `T.build`
+  block) count, and so does every instance it reaches, through other
+  instances too: each once, with its template and its own copies, whether
+  another function asked for it first or not. So a function's answer depends
+  only on its own code and the templates it reaches. One more is
+  `CHECK-EXPANSION-LIMIT` at the form or the call that goes past it, so
+  nested loops over wide structs and templates that spread into instances stop
+  early. A type of an instance nested deeper than 32 levels or holding more
+  than 10,000 types (a template that calls itself with `Box[T]` or
+  `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call too.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 

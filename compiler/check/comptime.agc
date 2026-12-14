@@ -14,13 +14,14 @@ import State from "check_state"
 
 TYPE_TESTS = ["struct?", "optional?", "list?"]
 
-## How many nodes the comptime copies (of a `comptime for` body or a `T.build` block) and the new template instances of
-## one function, or of one instance, may hold: nested loops multiply them. Each function has its own, so the answer
-## for a module never depends on another.
-BUDGET = 200000
+## How many nodes a function of the program may expand to: the nodes of its comptime copies (of a `comptime for` body
+## or a `T.build` block) and of every template instance it reaches, through other instances too, each counted once
+## with its own copies. Nested loops and templates that call templates multiply them. Each function has its own count,
+## so the answer for a module never depends on another or on the order of the checks.
+BUDGET = 250000
 
-## How many instances the check of one function may ask for, through other instances too: a template that calls itself
-## with other types (spread(some(value)) and spread([value])) would ask for new ones without end.
+## How many instances a function of the program may reach: a template that calls itself with other types
+## (spread(some(value)) and spread([value])) would ask for new ones without end.
 INSTANCES = 1000
 
 ## The struct type whose fields the loop iterates: the head is `S.members` with S a struct or a builtin record, or a
@@ -95,28 +96,79 @@ def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List
   current
 end
 
-## The state after a copy or a new instance of `nodes` nodes, or CHECK-EXPANSION-LIMIT at `span` past BUDGET.
+## The state after a comptime copy of `nodes` nodes, or CHECK-EXPANSION-LIMIT at `span` past BUDGET. In a function of
+## the program the copy counts at once; in an instance it waits until the instance is checked (`charge_copies`), and
+## must fit beside the most that a function reaching it has spent.
 def spend(cx: State.Cx, st: State.St, span: Source.Span, nodes: Int) -> Result[State.St]
-  if st.expansions + nodes > BUDGET
-    message = "the comptime copies and template instances of this function hold more than #{BUDGET} nodes"
-    help = "nested comptime loops multiply their copies; loop over fewer fields, nest fewer loops or move code out"
-    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
+  if cx.holder == ""
+    charge = charge_of(st, st.root)
+    return over(cx, st, span, st.root) if charge.nodes + nodes > BUDGET
+
+    return ok(st.with(charges: st.charges.put(st.root, charge.with(nodes: charge.nodes + nodes))))
+  end
+
+  for root in st.reaches[cx.holder].roots
+    return over(cx, st, span, root) if charge_of(st, root).nodes + st.expansions + nodes > BUDGET
   end
 
   ok(st.with(expansions: st.expansions + nodes))
 end
 
-## The state after one more instance asked for by the check of st.root, or CHECK-EXPANSION-LIMIT at `span` past
-## INSTANCES.
-def instance_limit(cx: State.Cx, st: State.St, span: Source.Span) -> Result[State.St]
-  count = st.rooted.get(st.root, 0)
-  if count >= INSTANCES
-    message = "the check of #{T.display_name(st.root)} asks for more than #{INSTANCES} instances of templates"
-    help = "a template that calls itself with bigger or other types asks for new instances without end"
-    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
+## The state after the code being checked asked for the instance `name`, new or known: each function that reaches the
+## code reaches the instance and, once each, every instance that one asks for.
+def ask(cx: State.Cx, st: State.St, name: String, span: Source.Span) -> Result[State.St]
+  roots = [st.root]
+  current = st
+  if cx.holder != ""
+    holder = st.reaches[cx.holder]
+    roots = holder.roots
+    if !holder.asks.include?(name)
+      current = current.with(reaches: current.reaches.put(cx.holder, holder.with(asks: holder.asks.push(name))))
+    end
   end
 
-  ok(st.with(rooted: st.rooted.put(st.root, count + 1)))
+  for root in roots
+    current = try reach(cx, current, root, name, span)
+  end
+
+  ok(current)
+end
+
+## The state after the checked comptime copies of the instance `name` (st.expansions nodes) were added to its size and
+## to each function that reaches it.
+def charge_copies(cx: State.Cx, st: State.St, name: String, span: Source.Span) -> Result[State.St]
+  found = st.reaches[name]
+  current = st.with(reaches: st.reaches.put(name, found.with(size: found.size + st.expansions)))
+  for root in found.roots
+    charge = charge_of(current, root).with(nodes: charge_of(current, root).nodes + st.expansions)
+    return over(cx, current, span, root) if charge.nodes > BUDGET
+
+    current = current.with(charges: current.charges.put(root, charge))
+  end
+
+  ok(current)
+end
+
+## The state after the function `root` reached the instance `name` and what it asks for, each instance once, or
+## CHECK-EXPANSION-LIMIT at `span` past BUDGET or INSTANCES.
+def reach(cx: State.Cx, st: State.St, root: String, name: String, span: Source.Span) -> Result[State.St]
+  current = st
+  charge = charge_of(st, root)
+  work = [name]
+  while !work.empty?
+    next_name = work[work.size - 1]
+    work = work.take(work.size - 1)
+    next if charge.reached.include?(next_name)
+
+    found = current.reaches[next_name]
+    charge = State.Charge(nodes: charge.nodes + found.size, reached: charge.reached.add(next_name))
+    return over(cx, current, span, root) if charge.nodes > BUDGET or charge.reached.size > INSTANCES
+
+    current = current.with(reaches: current.reaches.put(next_name, found.with(roots: found.roots.push(root))))
+    work = work.concat(found.asks)
+  end
+
+  ok(current.with(charges: current.charges.put(root, charge)))
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.
@@ -503,4 +555,15 @@ end
 
 def expand_case(node: Ast.CaseStmt, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.CaseStmt
   node.with(arms: node.arms.map do |arm: Ast.CaseArm| arm.with(body: expand_stmts(arm.body, unrolled)) end)
+end
+
+def charge_of(st: State.St, root: String) -> State.Charge
+  st.charges.get(root, State.Charge(nodes: 0, reached: Set.new([])))
+end
+
+def over(cx: State.Cx, st: State.St, span: Source.Span, root: String) -> Result[State.St]
+  message = "#{T.display_name(root)} expands to more than #{BUDGET} nodes or #{INSTANCES} template instances"
+  help = "its comptime copies count, and so does every template instance it reaches, with the instances those ask "
+  help += "for; nest fewer loops, call templates with fewer types, or split the function"
+  error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
 end
