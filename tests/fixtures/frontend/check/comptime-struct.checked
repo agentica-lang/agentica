@@ -1,0 +1,1 @@
+ERROR CHECK-COMPTIME-STRUCT 179:11:14-180:11:15 "cells loops over the fields of T, and Int is not a struct with fields" "pass a value of a struct with fields for T" signature="main() -> Void" file="comptime-struct.agc"

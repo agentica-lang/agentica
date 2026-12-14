@@ -2,7 +2,7 @@
 title: Análisis de código (std)
 weight: 8
 description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol y refs.
-source_hash: "1b3795bdf856"
+source_hash: "871d8eb52090"
 ---
 
 `std/analysis` responde, dentro de un programa, a las preguntas que responde la línea de comandos: `import Analysis from "std/analysis"`. Las respuestas son estructuras simples. Las funciones `*_json` dan los mismos bytes que la salida `--json` de `agentica outline`, `type-at`, `symbol` y `refs` ([Línea de comandos](/cli/#query-the-code)), y `Analysis.diagnostic_json` da lo que `--json check` escribe en stderr.
@@ -114,7 +114,7 @@ Un `Node` tiene un `kind`, su `type`, su `range`, un `text`, un `target`, `new`,
 - `op`: un operador binario, escrito en `text` como en el código fuente (`+`, `<=`, `==`, `!=`, ...); sus dos hijos tienen sus tipos. `and`, `or`, `not` (`text` `!`) y `neg` (menos unario, `text` `-`) son clases propias. `-9223372036854775808`, que solo cabe bajo su signo menos, es un único nodo `int`.
 - `try`, `return` e `interpolation`, cuyos hijos son partes `string` y expresiones con tipo.
 - `if`: un `branch` (la condición, y luego un `block`) por cada `if` y `elsif`, luego un `block` para `else`; un `comptime if` es `comptime-if`, sus condiciones no tienen tipo, y solo la rama elegida para el primer campo del `comptime for` que lo rodea tiene tipos. `case`: el valor, y luego un `arm` por rama: su patrón, un `guard` cuando se escribe, y un `block`. Un `case` que da un valor tiene su tipo, y el último nodo del bloque de cada rama es el valor de esa rama. Un patrón es un `wildcard`, un `literal` o un `variant` (`target` `Shape.Square`, `ok`, `error`, `some` o `none`) cuyos hijos son sus huecos: `bind`, `skip` o un patrón anidado. Una rama de varios patrones (`"ex", "px" ->`) tiene un nodo `alternatives` cuyos hijos son esos patrones.
-- `while`: la condición, y luego un `block`. `for`: `text` es la variable, con su tipo, luego el iterable y un `block`. `comptime-for` es un `comptime for`, que no tiene bucle en tiempo de ejecución: su variable no tiene tipo, y su `block` es el cuerpo tal como está escrito, con los tipos de la copia para el primer campo. `next` y `break` no tienen hijos.
+- `while`: la condición, y luego un `block`. `for`: `text` es la variable, con su tipo, luego el iterable y un `block`. `comptime-for` es un `comptime for`, que no tiene bucle en tiempo de ejecución: su variable no tiene tipo, y su `block` es el cuerpo tal como está escrito, con los tipos de la copia para el primer campo. Una plantilla (una función genérica con formas comptime) tiene los tipos de su primera instancia en los archivos comprobados; sin ninguna, sus formas comptime no tienen tipos. `next` y `break` no tienen hijos.
 - `list`: sus elementos. `map`: un `entry` por cada par clave-valor, su clave y luego su valor. `range`: `text` `..` o `...`, y luego sus dos extremos.
 - `struct`: `target` es el nombre enlazado de la estructura, y luego un nodo `named` por cada `name: value` tal como se escribió (`text` es el nombre, y su hijo es el valor). `with`: la estructura, y luego sus nodos `named`. `variant` como valor: `target` igual que en un patrón, luego sus argumentos, y un nodo `named` por cada uno con nombre.
 - `field`: `text` es el campo, y su hijo es la estructura. `method`: un método que tienen todos los tipos y que no es un integrado (`to_s`, `inspect` de una estructura, `T.members`), `text` es su nombre, luego el receptor y los argumentos.

@@ -87,11 +87,25 @@ enum Resolved
   Field(String)
 end
 
-## The field that the name of a `comptime for` stands for in one copy of the body: the linked name of the struct and
-## the field's name.
+## The field that the name of a `comptime for` stands for in one copy of the body: the linked name of the struct, the
+## field's name and its type (with the struct's type arguments put in, when the struct is a bound type parameter).
 struct ComptimeField
   owner: String
   name: String
+  type: Types.Type
+end
+
+## An instance of a template (a generic function with comptime forms, comptime_templates.agc) that a call asks for:
+## its name (`template[User]`), the template, the types bound to its type parameters in order, the structs and enums
+## whose private fields it may read (the ones in the types its JSON and field needs bind, which every call that asked
+## for it was allowed to read), and where it was first asked for (the file and the span of the call).
+struct Instance
+  name: String
+  template: String
+  types: List[Types.Type]
+  opened: List[String]
+  file: String
+  span: Source.Span
 end
 
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
@@ -142,11 +156,17 @@ end
 ## and a Map key or Set element may be one. json_needs holds, by linked name, what each generic function needs of its
 ## type arguments for the JSON.encode and JSON.from calls of its body and of the generic functions it calls
 ## (checker.agc computes it before the bodies are checked): each is a type variable, or an Optional, JSON.Field or Map
-## key of one, that must be encodable once the variables are bound. lenient is the files in which a name that nothing
-## reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused import. std is the prefixes of the
-## modules of the standard library. modules are the linked modules (for Linker.std_written). comptime_fields holds,
-## by the name of each `comptime for` around the code being checked, the field that its copy stands for, and
-## copies_from the first id a copy of its body may take (Checker.copies_from).
+## key of one, that must be encodable once the variables are bound. field_needs holds, the same way, the types whose
+## fields a template loops over (`comptime for field in T.members`), directly or through the generic functions it
+## calls: the private fields of every struct in them must be visible where the variables are bound. lenient is the
+## files in which a name that nothing reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused
+## import. std is the prefixes of the modules of the standard library. modules are the linked modules (for
+## Linker.std_written). comptime_fields holds, by the name of each `comptime for` around the code being checked, the
+## field that its copy stands for, and copies_from the first id a copy of its body may take (Checker.copies_from).
+## templates holds each template by linked name; while an instance is checked, bound_types holds the type bound to each
+## type parameter of its template and opened the structs whose private fields it may read (State.Instance.opened).
+## template is true while the body of a template is checked once for any type, where its comptime forms are left to the
+## instances.
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -176,13 +196,20 @@ struct Cx
   host_resources: Map[String, Bool] = {}
   comptime_fields: Map[String, ComptimeField] = {}
   copies_from: Int = 0
+  templates: Map[String, Ast.FunctionDecl] = {}
+  bound_types: Map[String, Types.Type] = {}
+  opened: List[String] = []
+  field_needs: Map[String, List[Types.Type]] = {}
+  template: Bool = false
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
-## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Pass is a call or a
-## reference of a generic function, with the type arguments it binds, which may hold the variables of the body.
+## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Fields is a `comptime for`
+## over the fields of a type parameter (Cx.field_needs); Pass is a call or a reference of a generic function, with the
+## type arguments it binds, which may hold the variables of the body.
 enum JsonUse
   Need(Types.Type)
+  Fields(Types.Type)
   Pass(String, Map[String, Types.Type])
 end
 
@@ -207,6 +234,8 @@ end
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
 ## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc).
+## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
+## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -232,6 +261,8 @@ struct St
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[Types.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
+  instance_at: Map[Int, String] = {}
+  instances: List[Instance] = []
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many
@@ -551,7 +582,7 @@ def private_fields(cx: Cx, name: String) -> List[String]
   return [] if site.none? or site.unwrap!.hidden.size == 0
 
   declared = name.slice(0, name.length - Types.display_name(name).length)
-  return [] if declared == cx.prefix or declared == cx.homes.get(cx.prefix, cx.prefix)
+  return [] if cx.opened.include?(name) or declared == cx.prefix or declared == cx.homes.get(cx.prefix, cx.prefix)
 
   site.unwrap!.hidden
 end

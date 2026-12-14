@@ -20,6 +20,7 @@ import Rules from "check_rules"
 import State from "check_state"
 import Statements from "check_stmt"
 import CheckTypes from "check_types"
+import Templates from "comptime_templates"
 
 ## Checks an expression against the type the context expects (Unknown when none). completion says a Void value is
 ## allowed here: a statement, the last expression of a block, a return.
@@ -313,6 +314,10 @@ def check_function_ref(cx: State.Cx, st: State.St, node: Ast.FunctionRef, expect
   end
 
   current = try CheckTypes.check_json_needs(cx, st, node.name, found, [], [], node.span)
+  if cx.templates.has_key?(node.name)
+    current = try Templates.request(cx, current, node.id, node.name, found, [], [], node.span)
+  end
+
   ok(State.Out(st: current, type: CheckTypes.substitute(type, found)))
 end
 

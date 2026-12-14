@@ -816,6 +816,14 @@ def test_a_duration_that_names_a_long_constant_of_a_stubbed_module_answers_alike
     assert json.loads(failed[0][2])["code"] == "CHECK-INVALID-DURATION"
 
 
+def alike_cold_and_warm(ws, main):
+    """The exit code of `check` of `main`, after asserting that a run without the cache and two with it agree."""
+    cold, warm, again = (ask(ws, ["--json", *flags, "check", main]) for flags in (["--no-cache"], [], []))
+    assert (cold.code, cold.stdout, cold.stderr) == (warm.code, warm.stdout, warm.stderr), main.read_text()
+    assert (warm.code, warm.stdout, warm.stderr) == (again.code, again.stdout, again.stderr), main.read_text()
+    return cold.code
+
+
 ROWS = ("struct Row\n  name: String\n  size: Int\nend\n\n"
         "def cells(row: Row) -> List[String]\n  out: List[String] = []\n  comptime for field in Row.members\n"
         "    out = out.push(\"#{field.name}=#{row[field]}\")\n  end\n\n  out\nend\n")
@@ -834,9 +842,32 @@ def test_a_module_with_a_comptime_loop_answers_alike_cold_and_warm_across_edits(
     for line, rows in steps:
         (ws.project / "rows.agc").write_text(rows, encoding="utf-8")
         main.write_text('import Rows from "rows"\n\ndef main() -> Void\n  %s\nend\n' % line, encoding="utf-8")
-        cold, warm, again = (ask(ws, ["--json", *flags, "check", main]) for flags in (["--no-cache"], [], []))
-        assert (cold.code, cold.stdout, cold.stderr) == (warm.code, warm.stdout, warm.stderr), line
-        assert (warm.code, warm.stdout, warm.stderr) == (again.code, again.stdout, again.stderr), line
-        codes.append(cold.code)
+        codes.append(alike_cold_and_warm(ws, main))
     assert codes == [0, 0, 1, 0]
     assert entries(ws)
+
+
+TEMPLATE = ("def cells[T](value: T) -> List[String]\n  out: List[String] = []\n  comptime for field in T.members\n"
+            "    out = out.push(\"#{field.name}=#{value[field]}\")\n  end\n\n  out\nend\n\n"
+            "def plain(n: Int) -> Int\n  return n + 1\nend\n")
+
+
+def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):
+    """The stub of a module keeps the body of its templates, which each new instance checks again."""
+    main = ws.project / "tpl_main.agc"
+    steps = [
+        'puts(Tpl.cells(Row(name: "a", size: 1)))',
+        'puts(Tpl.cells(Row(name: "b", size: 2)))',
+        "puts(Tpl.cells(5))",
+        'puts(Tpl.cells(Row(name: "c", size: 2)).size + Tpl.plain(1))',
+    ]
+    (ws.project / "tpl.agc").write_text(TEMPLATE, encoding="utf-8")
+    codes = []
+    for line in steps:
+        main.write_text('import Tpl from "tpl"\n\nstruct Row\n  name: String\n  size: Int\nend\n\n'
+                        "def main() -> Void\n  %s\nend\n" % line, encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0, 1, 0]
+    stubs = [path.read_bytes() for path in entries(ws) if b"def cells" in path.read_bytes()]
+    assert len(stubs) == 1 and b"comptime for field in T.members" in stubs[0]
+    assert b"return n + 1" not in stubs[0]

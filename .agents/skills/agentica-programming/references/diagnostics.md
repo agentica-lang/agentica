@@ -115,10 +115,12 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   String uses `s.at(i)` or `s.slice(start, length)`); `for` over something that
   is not a list, set or range.
 - `CHECK-COMPTIME-ITERABLE`, `CHECK-COMPTIME-FIELD`, `CHECK-COMPTIME-PLACE`,
-  `CHECK-COMPTIME-CONDITION`, `PARSE-COMPTIME-FORM`: `comptime for f in
-  User.members` needs a struct's `members`; use `f` only as `f.name`,
-  `value[f]` or, in a `comptime if` condition, `f.type`; no `break`/`next`
-  straight in it, and not in a block (`language-program-types.md`).
+  `CHECK-COMPTIME-CONDITION`, `CHECK-COMPTIME-STRUCT`, `CHECK-EXPANSION-LIMIT`,
+  `PARSE-COMPTIME-FORM`: `comptime for f in User.members` needs a struct's
+  `members`; use `f` only as `f.name`, `value[f]` or, in a `comptime if`
+  condition, `f.type`; no `break`/`next` straight in it, and not in a block; a
+  template's `T` must be a struct with fields, and may not nest without end
+  (`language-program-types.md`).
 - `CHECK-UNKNOWN-VARIANT`, `CHECK-ENUM-POSITIONAL-ARGS`,
   `CHECK-ENUM-TYPE-INFERENCE`: unknown enum variant; named arguments to a
   variant; a generic enum or struct type not known from payloads, field values

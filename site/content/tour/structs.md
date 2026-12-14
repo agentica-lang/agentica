@@ -302,6 +302,41 @@ email given: false
 
 `user[field] + 1` would not check for `name`, but the branch with it is only kept for `age`. A condition that is not about the field, such as `user.age > 1`, is `CHECK-COMPTIME-CONDITION`.
 
+A generic function with these forms is a template: its type parameter can be the struct, `T.members`. The body is checked once with `T` opaque, as in any generic function, and each call checks the comptime forms and runs a copy of the body for the type it binds.
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+struct Box[T]
+  label: String
+  value: T
+end
+
+def row[T](value: T) -> String
+  cells: List[String] = []
+  comptime for field in T.members
+    cells = cells.push("#{field.name}=#{value[field]}")
+  end
+
+  cells.join(" ")
+end
+
+def main() -> Void
+  puts(row(User(name: "Ana", age: 30)))
+  puts(row(Box(label: "n", value: 7)))
+end
+```
+
+```output
+name=Ana age=30
+label=n value=7
+```
+
+A call that binds `T` to something other than a struct with fields, such as `row(5)`, is `CHECK-COMPTIME-STRUCT` at the argument. A call that binds `T` to a struct with private fields works only in the struct's own module when the template loops over `T`, as for JSON (`CHECK-PRIVATE-FIELD` at the argument). Outside the comptime forms, `value.age` on a `T` is an error, even when every caller passes a struct with `age`.
+
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.
 
 ## Type parameters

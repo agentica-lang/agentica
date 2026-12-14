@@ -115,8 +115,19 @@ end
 ## private field that the module being checked may not name: a JSON codec reads and writes every field, so only the
 ## module of such a struct derives one (Type.codec, JSON.encode, JSON.from, JSON.decode, JSON.schema).
 def no_private_inside(cx: State.Cx, st: State.St, type: ResolvedType, span: Source.Span) -> Result[Void]
+  for name in named_inside(cx, type)
+    hidden = State.private_fields(cx, name)
+    return error(State.private_field(cx, st, name, hidden[0], span)) if hidden.size > 0
+  end
+
+  ok()
+end
+
+## The structs and enums anywhere in the type, its fields, items and enum payloads, outermost first.
+def named_inside(cx: State.Cx, type: ResolvedType) -> List[String]
   pending = [type]
   seen: Set[String] = Set.new([])
+  found: List[String] = []
   at = 0
   while at < pending.size
     current = pending[at]
@@ -132,9 +143,7 @@ def no_private_inside(cx: State.Cx, st: State.St, type: ResolvedType, span: Sour
     next if seen.include?(name) or !(Types.is?(current, "Struct") or Types.is?(current, "Enum"))
 
     seen = seen.add(name)
-    hidden = State.private_fields(cx, name)
-    return error(State.private_field(cx, st, name, hidden[0], span)) if hidden.size > 0
-
+    found = found.push(name)
     if Types.is?(current, "Struct") and cx.structs.has_key?(name)
       pending = pending.concat(cx.structs[name].map do |field: Model.Named| field.type end)
     elsif cx.enums.has_key?(name)
@@ -144,7 +153,7 @@ def no_private_inside(cx: State.Cx, st: State.St, type: ResolvedType, span: Sour
     end
   end
 
-  ok()
+  found
 end
 
 ## True when a JSON.Field of an Optional sits anywhere in the type, walked as bytes_inside? walks: it picks the help of
@@ -206,11 +215,12 @@ def encode_needs(cx: State.Cx, type: ResolvedType) -> Optional[List[ResolvedType
   some(variable_needs(type, []))
 end
 
-## CHECK-NOT-ENCODABLE when the type arguments that a call or a reference of the generic function callee binds (found)
-## do not meet what callee needs (Cx.json_needs); the help names the need in the callee's type parameters and as
-## bound. The span is the one of the first argument whose parameter type (templates, beside spans) has a variable of
-## the failed need, else span. In a generic body the call is recorded (State.JsonUse.Pass), so the body's own needs
-## include the callee's.
+## CHECK-PRIVATE-FIELD when the type arguments that a call or a reference of the generic function callee binds (found)
+## hold a struct whose private fields this module may not name where callee needs fields (Cx.field_needs) or JSON;
+## CHECK-NOT-ENCODABLE when they do not meet what callee needs of JSON (Cx.json_needs); the help names the need in the
+## callee's type parameters and as bound. The span is the one of the first argument whose parameter type (templates,
+## beside spans) has a variable of the failed need, else span. In a generic body the call is recorded
+## (State.JsonUse.Pass), so the body's own needs include the callee's.
 def check_json_needs(
   cx: State.Cx,
   st: State.St,
@@ -223,6 +233,10 @@ def check_json_needs(
   current = st
   if cx.type_params.size > 0
     current = State.use_json(current, State.JsonUse.Pass(callee, found))
+  end
+
+  for need in cx.field_needs.get(callee).unwrap_or([])
+    try no_private_inside(cx, current, substitute(need, found), binding_span(need, templates, spans, span))
   end
 
   for need in cx.json_needs.get(callee).unwrap_or([])
@@ -498,6 +512,25 @@ def parts(type: ResolvedType) -> List[ResolvedType]
     Types.Type.Enum(_, args) -> args
     _ -> []
   end
+end
+
+## The span of the first argument whose parameter type (templates, beside spans) has a variable of the need, else
+## span.
+def binding_span(
+  need: ResolvedType,
+  templates: List[ResolvedType],
+  spans: List[Source.Span],
+  span: Source.Span,
+) -> Source.Span
+  names = Set.new(variable_names(need))
+  index = 0
+  while index < templates.size and index < spans.size
+    return spans[index] if variable_names(templates[index]).any? do |name: String| names.include?(name) end
+
+    index += 1
+  end
+
+  span
 end
 
 ## The fields of a struct type, with the type arguments of a generic one in place of its parameters.
@@ -826,6 +859,8 @@ end
 # struct.
 def resolve_plain(cx: State.Cx, st: State.St, ref: TypeRef, completion: Bool) -> Result[ResolvedType]
   name = ref.name
+  return ok(cx.bound_types[name]) if cx.bound_types.has_key?(name)
+
   if cx.type_params.any? do |parameter: String| parameter == name end
     return ok(Types.Type.Var(name))
   elsif name == "Void"
@@ -1619,24 +1654,6 @@ def unify_inside(
   end
 
   ok(found)
-end
-
-# The span of the first argument whose parameter type has a variable of the need, else span.
-def binding_span(
-  need: ResolvedType,
-  templates: List[ResolvedType],
-  spans: List[Source.Span],
-  span: Source.Span,
-) -> Source.Span
-  names = Set.new(variable_names(need))
-  index = 0
-  while index < templates.size and index < spans.size
-    return spans[index] if variable_names(templates[index]).any? do |name: String| names.include?(name) end
-
-    index += 1
-  end
-
-  span
 end
 
 # The needs of encode_needs, added to found once each.

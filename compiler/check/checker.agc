@@ -22,6 +22,7 @@ import State from "check_state"
 import Statements from "check_stmt"
 import CheckTypes from "check_types"
 import Reuse from "check_reuse"
+import Templates from "comptime_templates"
 import Prelude from "prelude_files"
 
 ## What checking learned: the type of each expression and block, in a list indexed by node id (Unknown for a node that
@@ -38,7 +39,9 @@ import Prelude from "prelude_files"
 ## constant_types is the type of each constant
 ## by linked name (a later check of the same program takes them with the entries of the modules it does not check
 ## again). unrolled is the statements of the checked copies of each `comptime for`, by its id (State.St.unrolled),
-## which the lowering puts in place of the loop (Comptime.expand).
+## which the lowering puts in place of the loop (Comptime.expand). templates are the linked names of the templates,
+## which the lowering leaves out, instances the checked instances in the modules of their templates, which it adds,
+## and instance_at the instance each call or reference of a template names, by its id (comptime_templates.agc).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -52,6 +55,9 @@ struct Checked
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[T.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
+  templates: List[String] = []
+  instances: List[Linker.LinkedModule] = []
+  instance_at: Map[Int, String] = {}
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
@@ -153,6 +159,12 @@ struct JsonPass
   caller: String
   callee: String
   found: Map[String, T.Type]
+end
+
+# What the generic functions need of their type arguments: Cx.json_needs and Cx.field_needs.
+struct Needs
+  json: Map[String, List[T.Type]]
+  fields: Map[String, List[T.Type]]
 end
 
 def recovered(result: Result[Recovered]) -> Recovering
@@ -419,7 +431,13 @@ def check_all(
 
   st = try Natives.check_all(cx, st, linked.modules, taken.clean)
   st = try Hosts.check_all(cx, st, linked.modules, taken.clean)
-  cx = cx.with(json_needs: json_needs(cx, st, linked.modules))
+  templates = Templates.find(linked.modules)
+  for name in templates.keys
+    cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
+  end
+
+  needs = json_needs(cx, st, linked.modules)
+  cx = cx.with(json_needs: needs.json, field_needs: needs.fields)
   problems: List[Failure.Problem] = []
   failed: List[String] = []
   for module in linked.modules
@@ -432,7 +450,7 @@ def check_all(
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
-          step = Statements.check_function(here, st, node)
+          step = Statements.check_function(here.with(template: cx.templates.has_key?(node.name)), st, node)
           if step.ok?
             st = step.unwrap!
           elsif recover
@@ -447,6 +465,10 @@ def check_all(
     end
   end
 
+  expanded = try Templates.expand_all(cx, st, templates, recover, failed, &Statements.check_function)
+  st = expanded.st
+  problems = problems.concat(expanded.problems)
+  failed = failed.concat(expanded.failed)
   # The prelude functions are attached in the order of the calls in `st.bodies`, and their ids start after the ids of
   # the program. With modules taken from an earlier check that order, and so those ids, can differ from a cold check;
   # no answer reads them, so nothing may rely on them.
@@ -464,6 +486,9 @@ def check_all(
     slots: attached.st.slots,
     type_args: attached.st.type_args,
     unrolled: attached.st.unrolled,
+    templates: templates.keys,
+    instances: expanded.modules,
+    instance_at: attached.st.instance_at,
   )
 
   ok(Recovered(checked: checked, problems: problems, failed: failed))
@@ -498,13 +523,15 @@ def parameter_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> 
   out
 end
 
-# Cx.json_needs: the body of each generic function of every module is checked once with no needs known, which gives
-# what its own JSON.encode and JSON.from calls need and the generic functions it calls; then a callee's needs, bound by
+# Cx.json_needs and Cx.field_needs: the body of each generic function of every module (a template with its comptime
+# forms left out) is checked once with no needs known, which gives what its own JSON.encode and JSON.from calls and
+# `comptime for` loops over a type parameter need and the generic functions it calls; then a callee's needs, bound by
 # each call, become the caller's until nothing changes. A body that fails is left out here: the check of the bodies
 # reports it. A need is a variable of the function or an Optional, JSON.Field or Map key of one, so a function has a
 # few at most and the loop ends.
-def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Map[String, List[T.Type]]
+def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Needs
   needs: Map[String, List[T.Type]] = {}
+  fields: Map[String, List[T.Type]] = {}
   passes: List[JsonPass] = []
   for module in modules
     # A body with a name nobody reads still has its needs; the check of the bodies reports the name.
@@ -512,11 +539,13 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
-          step = Statements.check_function(here, st.with(json_uses: []), node)
+          template = here.with(template: cx.templates.has_key?(node.name))
+          step = Statements.check_function(template, st.with(json_uses: []), node)
           if step.ok?
             for use in step.unwrap!.json_uses
               case use
                 State.JsonUse.Need(type) -> needs = add_json_need(needs, node.name, type)
+                State.JsonUse.Fields(type) -> fields = add_json_need(fields, node.name, type)
                 State.JsonUse.Pass(callee, found) ->
                   passes = passes.push(JsonPass(caller: node.name, callee: callee, found: found))
               end
@@ -542,10 +571,21 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
           end
         end
       end
+
+      # The caller's module checks the parts of a bound field need that it fixes; its variables pass on.
+      for need in fields.get(pass.callee).unwrap_or([])
+        for name in CheckTypes.variable_names(CheckTypes.substitute(need, pass.found))
+          grown = add_json_need(fields, pass.caller, T.Type.Var(name))
+          if grown[pass.caller].size != fields.get(pass.caller).unwrap_or([]).size
+            fields = grown
+            changed = true
+          end
+        end
+      end
     end
   end
 
-  needs
+  Needs(json: needs, fields: fields)
 end
 
 def add_json_need(needs: Map[String, List[T.Type]], name: String, need: T.Type) -> Map[String, List[T.Type]]

@@ -79,6 +79,7 @@ struct Cx
   layouts: Map[String, String]
   functions: Map[String, Int]
   bodies: Map[Int, String]
+  instance_at: Map[Int, String] = {}
   step_tries: Set[Int]
   flat_safe: Set[Int]
   slots: Map[Int, List[Int]]

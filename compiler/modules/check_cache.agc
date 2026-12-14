@@ -16,7 +16,8 @@
 ## the style rule (check_style.agc); a text that breaks the rule is never marked, and is lexed and reported as always.
 ##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
-## value of every long constant that is more than one literal (`kept_value?`), blanked. It has the same length, line
+## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
+## its body is checked again for each instance that an importer which changed asks for. It has the same length, line
 ## breaks and offsets, so every span of a declaration is the one the whole text gives, and it lexes and parses much
 ## faster than the text. A private function is left out because an importer cannot name it and the bodies of a clean
 ## module are not checked. The loader parses the stub of a file whose text digest an entry holds, in place of the text
@@ -114,11 +115,11 @@ end
 ## The stub of `text`, which `program` is the parse of, or `none` when there is none worth keeping: nothing to blank,
 ## a module block in the file, or the text does not have the shape the cut relies on, or the stub does not parse to the
 ## same declarations.
-def stub_of(text: String, program: Ast.Program) -> Optional[String]
+def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[String]
   # A module block of the file is checked with the file's private functions, which a stub leaves out.
   return none if Declarations.modules_of(program.declarations).size > 0
 
-  cuts = cuts_of(text, program.declarations)
+  cuts = cuts_of(text, program.declarations, kept)
   return none if !cuts.ok? or cuts.unwrap!.size == 0
 
   pieces: List[String] = []
@@ -254,12 +255,13 @@ def unescaped(text: String) -> String = text.replace("%0A", "\n").replace("%25",
 # The pieces of the text to blank: the statements of each function body, from the first statement up to the `end` that
 # closes the function (the last statement, a heredoc included, ends before it), and the value of each long constant
 # that is more than one literal. A declaration that the cut cannot be trusted for fails the stub.
-def cuts_of(text: String, declarations: List[Ast.Decl]) -> Result[List[Cut]]
+def cuts_of(text: String, declarations: List[Ast.Decl], kept: Set[String]) -> Result[List[Cut]]
   cuts: List[Cut] = []
   floor = 0
   for wrapped in declarations
     found: List[Cut] = []
     case Declarations.unwrap(wrapped)
+      Ast.Decl.Function(node) if kept.include?(node.name) -> next
       Ast.Decl.Function(node) -> found = try function_cut(text, node, droppable?(wrapped, node))
       Ast.Decl.Constant(node) -> found = value_cut(node)
       _ -> next

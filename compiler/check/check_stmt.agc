@@ -547,6 +547,17 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
     )
   end
 
+  if cx.template
+    bodies: List[Ast.Stmt] = []
+    conditions: List[Ast.Expr] = []
+    for branch in node.branches
+      bodies = bodies.concat(branch.body)
+      conditions = conditions.push(branch.condition)
+    end
+
+    return ok(Comptime.left_to_instances(cx, st, bodies.concat(node.else_body.unwrap_or([])), conditions))
+  end
+
   chosen = try Comptime.choose(cx, st, node)
   body: List[Ast.Stmt] = []
   if chosen >= 0 and chosen < node.branches.size
@@ -629,7 +640,10 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     )
   end
 
-  owner = try Comptime.owner(cx, st, node)
+  return ok(Comptime.left_to_instances(cx, st, [Ast.Stmt.For(node)], [])) if cx.template
+
+  iterated = try Comptime.owner(cx, st, node)
+  owner = T.name(iterated)
   head = try State.expr(cx, st, node.iterable, T.Type.Unknown)
   current = head.st
   try State.reserve_local(cx, current, node.variable, node.variable_span)
@@ -640,7 +654,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
   end
 
   statements: List[Ast.Stmt] = []
-  for field in cx.structs[owner]
+  for field in Types.instance_fields(cx, iterated, cx.structs[owner])
     first = current.types.size
     if first < cx.copies_from
       first = cx.copies_from
@@ -648,7 +662,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
 
     copy = AstCopy.copy_body(node.body, first)
     current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
-    bound = State.ComptimeField(owner: owner, name: field.name)
+    bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
     done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
     return error(Comptime.in_copy(done.message, node, owner, field.name)) if !done.ok?

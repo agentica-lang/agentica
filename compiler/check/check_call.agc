@@ -17,6 +17,7 @@ import Named from "check_named"
 import Rules from "check_rules"
 import State from "check_state"
 import Stmt from "check_stmt"
+import Templates from "comptime_templates"
 import Types from "check_types"
 import Defaults from "defaults"
 
@@ -466,6 +467,10 @@ def check_generic_call(
   current = try Types.check_json_needs(cx, current, node.name, found, templates, spans, node.span)
   solved = signature.type_parameters.map do |name: String| found[name] end
   current = State.record_type_args(current, node.id, solved)
+  if cx.templates.has_key?(node.name)
+    current = try Templates.request(cx, current, node.id, node.name, found, templates, spans, node.span)
+  end
+
   ok(State.Out(st: current, type: Types.substitute(signature.result, found)))
 end
 

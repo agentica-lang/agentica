@@ -11,6 +11,7 @@ import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
 import Checker from "../check/checker"
 import Comptime from "../check/comptime"
+import Templates from "../check/comptime_templates"
 import Defaults from "../check/defaults"
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -108,7 +109,8 @@ def run(
   structs: List[LocatedStruct] = []
   callbacks: List[Ast.ResourceDecl] = []
   decls: List[Ast.Decl] = []
-  modules = Comptime.expand(linked.modules, checked.unrolled).concat(checked.prelude)
+  programs = Templates.without(linked.modules, checked.templates).concat(checked.instances)
+  modules = Comptime.expand(programs, checked.unrolled).concat(checked.prelude)
   for module in modules
     for decl in module.declarations
       decls = decls.push(decl)
@@ -150,7 +152,7 @@ def run(
   function_decls = functions.map do |entry: Located| entry.function end
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
   watched = Set.new(BUILTIN_STRUCTS.concat(ENUMS.keys).push("Optional"))
-  scanned = scan_all(decls, function_decls, constant_decls, watched)
+  scanned = scan_all(decls, function_decls, constant_decls, watched, checked.instance_at)
   hoisted = hoisted_regexes(functions, scanned.function_scans)
   constants = constants.concat(hoisted)
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
@@ -235,6 +237,7 @@ def run(
     layouts: {},
     functions: by_name,
     bodies: checked.bodies,
+    instance_at: checked.instance_at,
     step_tries: checked.step_tries,
     flat_safe: checked.flat_safe,
     slots: checked.slots,
@@ -529,6 +532,7 @@ def scan_all(
   functions: List[Ast.FunctionDecl],
   constants: List[Ast.ConstDecl],
   watched: Set[String],
+  instances: Map[Int, String],
 ) -> Scanned
   function_scans: List[Scans.Scan] = []
   constant_scans: List[Scans.Scan] = []
@@ -538,6 +542,7 @@ def scan_all(
   type_ids: List[Int] = []
   for decl in functions
     scan = Scans.scan_body(decl.body, watched)
+    scan = scan.with(calls: Templates.called(scan.calls, instances))
     function_scans = function_scans.push(scan)
     written = written.concat(scan.written).concat(Scans.written_signature(decl, watched))
     covered = covered.concat(scan.covered)

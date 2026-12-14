@@ -225,6 +225,11 @@ def check_members(cx: State.Cx, st: State.St, node: Ast.FieldAccess, type_name: 
   end
 
   name = type_name.name
+  bound = cx.bound_types.get(name)
+  if bound.some? and T.tag(bound.unwrap!) == "Struct"
+    name = T.name(bound.unwrap!)
+  end
+
   display = T.display_name(name)
   fields = cx.structs.get(name)
   hidden = State.private_fields(cx, name)
