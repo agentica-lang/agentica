@@ -3,6 +3,7 @@
 ## copies and branches in place of each form for the lowering. check_stmt.agc copies and checks the body once per field
 ## (AstCopy.copy_body, with ids after the program's) and checks only the branch that `choose` picks.
 
+import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
@@ -13,6 +14,16 @@ import CheckTypes from "check_types"
 import State from "check_state"
 
 TYPE_TESTS = ["struct?", "optional?", "list?"]
+
+## How many nodes a function of the program may expand to: the nodes of its comptime copies (of a `comptime for` body
+## or a `T.build` block) and of every template instance it reaches, through other instances too, each counted once
+## with its own copies. Nested loops and templates that call templates multiply them. Each function has its own count,
+## so the answer for a module never depends on another or on the order of the checks.
+BUDGET = 250000
+
+## How many instances a function of the program may reach: a template that calls itself with other types
+## (spread(some(value)) and spread([value])) would ask for new ones without end.
+INSTANCES = 1000
 
 ## The struct type whose fields the loop iterates: the head is `S.members` with S a struct or a builtin record, or a
 ## type parameter of a template bound to one (Cx.bound_types, with its type arguments). Anything else is
@@ -62,12 +73,9 @@ def head_parameter(node: Ast.ForStmt, params: List[String]) -> Optional[String]
 end
 
 ## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
-## as read, so a local that only a comptime body uses is no unused variable. Each `comptime for` over a type parameter
-## is a field need of the template (State.JsonUse.Fields), and so is every type parameter when the form calls or names
-## a generic function or uses JSON.encode or JSON.from: its instances may hand a value of any of them on.
-def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
+## as read, so a local that only a comptime body uses is no unused variable.
+def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
   current = st
-  handed = false
   work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   work = work.concat(conditions.map do |expr: Ast.Expr| Walk.Node.Expr(expr) end)
   at = 0
@@ -79,16 +87,6 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
       _ -> none
     end
 
-    handed = handed or hands_on?(cx, node)
-    iterated = case node
-      Walk.Node.Stmt(Ast.Stmt.For(loop)) -> head_parameter(loop, cx.type_params)
-      _ -> none
-    end
-
-    if iterated.some?
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(iterated.unwrap!)))
-    end
-
     if binding.some?
       current = State.read(current, binding.unwrap!)
     end
@@ -96,35 +94,110 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
     work = work.concat(Walk.children(node))
   end
 
-  if handed
-    for name in cx.type_params
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
-    end
-  end
-
   current
 end
 
-# Whether the node calls or names a generic function, or is a JSON.encode or JSON.from.
-def hands_on?(cx: State.Cx, node: Walk.Node) -> Bool
-  name = case node
-    Walk.Node.Expr(Ast.Expr.Call(call)) -> some(call.name)
-    Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> some(ref.name)
-    _ -> none
+## The state after a comptime copy of `nodes` nodes, or CHECK-EXPANSION-LIMIT past BUDGET. In a function of the
+## program the copy counts at once; in an instance it waits until the instance is checked (`charge_copies`), and must
+## fit beside the most that a function reaching it has spent (St.most).
+def spend(cx: State.Cx, st: State.St, nodes: Int) -> Result[State.St]
+  # Code outside the functions and constants of the program (as a field default) is no root and makes no copies.
+  if cx.holder == ""
+    return ok(st) if !st.charges.has_key?(st.root)
+
+    charge = st.charges[st.root]
+    return over(cx, st, st.root) if charge.nodes + nodes > BUDGET
+
+    return ok(st.with(charges: st.charges.put(st.root, charge.with(nodes: charge.nodes + nodes))))
   end
 
-  return false if name.none?
+  return over(cx, st, most_spent(st, cx.holder)) if st.most + st.expansions + nodes > BUDGET
 
-  called = name.unwrap!
-  return true if called == "JSON.encode" or called == "JSON.from"
+  ok(st.with(expansions: st.expansions + nodes))
+end
 
-  found = cx.functions.get(called)
-  found.some? and found.unwrap!.type_parameters.size > 0
+## The state at the start of the check of the instance `name`: St.most is the most that a function reaching it spent.
+def start_instance(st: State.St, name: String) -> State.St
+  most = 0
+  for root in st.reaches[name].roots
+    if st.charges[root].nodes > most
+      most = st.charges[root].nodes
+    end
+  end
+
+  st.with(expansions: 0, most: most)
+end
+
+## The state after the code being checked asked for the instance `name`, new or known: each function that reaches the
+## code reaches the instance and, once each, every instance that one asks for.
+def ask(cx: State.Cx, st: State.St, name: String) -> Result[State.St]
+  return ok(st) if cx.holder == "" and !st.charges.has_key?(st.root)
+  return reach(cx, st, st.root, name) if cx.holder == ""
+
+  holder = st.reaches[cx.holder]
+  current = st
+  if !holder.asks.include?(name)
+    current = current.with(reaches: current.reaches.put(cx.holder, holder.with(asks: holder.asks.push(name))))
+  end
+
+  for root in holder.roots
+    current = try reach(cx, current, root, name)
+    if current.charges[root].nodes > current.most
+      current = current.with(most: current.charges[root].nodes)
+    end
+  end
+
+  ok(current)
+end
+
+## The state after the checked comptime copies of the instance `name` (st.expansions nodes) were added to its size and
+## to each function that reaches it.
+def charge_copies(cx: State.Cx, st: State.St, name: String) -> Result[State.St]
+  found = st.reaches[name]
+  current = st.with(reaches: st.reaches.put(name, found.with(size: found.size + st.expansions)))
+  for root in found.roots
+    charge = current.charges[root]
+    return over(cx, current, root) if charge.nodes + st.expansions > BUDGET
+
+    current = current.with(charges: current.charges.put(root, charge.with(nodes: charge.nodes + st.expansions)))
+  end
+
+  ok(current)
+end
+
+## The state after the function `root` reached the instance `name` and what it asks for, each instance once, or
+## CHECK-EXPANSION-LIMIT past BUDGET or INSTANCES.
+def reach(cx: State.Cx, st: State.St, root: String, name: String) -> Result[State.St]
+  current = st
+  charge = st.charges[root]
+  work = [name]
+  while !work.empty?
+    next_name = work[work.size - 1]
+    work = work.take(work.size - 1)
+    next if charge.reached.include?(next_name)
+
+    found = current.reaches[next_name]
+    charge = charge.with(nodes: charge.nodes + found.size, reached: charge.reached.add(next_name))
+    return over(cx, current, root) if charge.nodes > BUDGET or charge.reached.size > INSTANCES
+
+    current = current.with(reaches: current.reaches.put(next_name, found.with(roots: found.roots.push(root))))
+    work = work.concat(found.asks)
+  end
+
+  ok(current.with(charges: current.charges.put(root, charge)))
+end
+
+## Whether `problem` is a function past its budget, which is reported at the function itself, whichever copy or
+## instance went past it: no note of a copy or an instance is added to it.
+def at_root?(problem: Failure.Problem) -> Bool
+  problem.code == "CHECK-EXPANSION-LIMIT" and problem.message.end_with?(over_tail())
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.
 def in_copy(problem: String, head: Source.Span, owner: String, field: String) -> String
   found = Failure.unpack(problem)
+  return problem if at_root?(found)
+
   label = Failure.Label(span: head, text: "in the copy for field \"#{field}\" of #{T.display_name(owner)}")
 
   Failure.pack(found.with(labels: found.labels.push(label)))
@@ -506,4 +579,36 @@ end
 
 def expand_case(node: Ast.CaseStmt, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.CaseStmt
   node.with(arms: node.arms.map do |arm: Ast.CaseArm| arm.with(body: expand_stmts(arm.body, unrolled)) end)
+end
+
+# The function reaching the instance `holder` that has spent the most.
+def most_spent(st: State.St, holder: String) -> String
+  found = ""
+  for root in st.reaches[holder].roots
+    if found == "" or st.charges[root].nodes > st.charges[found].nodes
+      found = root
+    end
+  end
+
+  found
+end
+
+def over_tail() -> String = " nodes or #{INSTANCES} template instances"
+
+# CHECK-EXPANSION-LIMIT at the name of the function `root`, so that where it is reported depends only on that function.
+def over(cx: State.Cx, st: State.St, root: String) -> Result[State.St]
+  charge = st.charges[root]
+  message = "#{T.display_name(root)} expands to more than #{BUDGET}#{over_tail()}"
+  help = "its comptime copies count, and so does every template instance it reaches, with the instances those ask "
+  help += "for; nest fewer loops, call templates with fewer types, or split the function"
+  problem = Failure.problem(
+    charge.file,
+    charge.signature,
+    "CHECK-EXPANSION-LIMIT",
+    message,
+    charge.span,
+    Diag.Help.Hint(help),
+  )
+
+  error(Failure.pack(problem))
 end

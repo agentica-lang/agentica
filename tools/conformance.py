@@ -148,6 +148,7 @@ AREAS = {
             "tests/test_spec_comptime.py",
             "tests/test_spec_comptime_templates.py",
             "tests/test_spec_comptime_build.py",
+            "tests/test_spec_comptime_model.py",
             "tests/test_spec_bytecode.py",
             "tests/test_spec_checker_defaults.py", "tests/test_spec_named_arguments.py",
             "tests/test_spec_checker.py", "tests/test_spec_checker_rest.py", "tests/test_spec_diagnostic.py",

@@ -255,11 +255,13 @@ end
   type its calls bind. The body is checked once with `T` opaque, as any
   generic (`value.age` on a `T` is an error); only the comptime forms are
   checked per type (`field.type == T` compares with that type). `T` must be
-  bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the argument);
-  binding `T` to a struct with private fields, when the template loops over
-  `T` or JSON-encodes it, works only from the struct's module
-  (`CHECK-PRIVATE-FIELD` at the argument); nesting without end is
-  `CHECK-EXPANSION-LIMIT`.
+  bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the argument).
+  A template reads and builds its bound types, so binding any type parameter
+  to a struct with private fields works only from the struct's module
+  (`CHECK-PRIVATE-FIELD` at the argument). Outside its comptime forms an
+  instance reports no `CHECK-UNUSED-*` error. A function that expands to more
+  than 250,000 nodes or 1,000 instances (its copies and every instance it
+  reaches), or nesting without end, is `CHECK-EXPANSION-LIMIT`.
 - `T.build do |field| ... end` builds a struct (or a template's `T`): the
   block is checked once per field and ends with the field's value or a
   `Result` of it (a trailing `comptime if` picks it). It is always

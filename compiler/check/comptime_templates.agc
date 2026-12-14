@@ -16,12 +16,8 @@ import CheckTypes from "check_types"
 import Comptime from "comptime"
 import State from "check_state"
 
-## The most instances a program may ask for: polymorphic recursion (a template that calls itself with List[T]) would
-## ask for new ones without end.
-LIMIT = 1000
-
 ## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc), and how many
-## types one may hold: Box[Box[T]] asked for by Box[T] would otherwise reach LIMIT one slow instance at a time, and
+## types one may hold: Box[Box[T]] asked for by Box[T] would reach the budget one slow instance at a time, and
 ## Two[T, T] asked for by T doubles at each step.
 DEPTH = 32
 SIZE = 10000
@@ -91,6 +87,13 @@ def request(
   types = decl.type_parameters.map do |name: String| found.get(name).unwrap_or(T.Type.Unknown) end
   return ok(st) if types.any? do |type: T.Type| CheckTypes.has_variables?(type) or T.unknown?(type) end
 
+  # A known instance passed the checks below when it was first asked for.
+  known = existing(st, callee, types)
+  if known.some?
+    reached = try Comptime.ask(cx, st, known.unwrap!)
+    return ok(reached.with(instance_at: reached.instance_at.put(id, known.unwrap!)))
+  end
+
   if types.any? do |type: T.Type| too_big?(type) end
     message = "the types of an instance of #{T.display_name(callee)} nest deeper than #{DEPTH} levels or hold more "
     message += "than #{SIZE} types"
@@ -98,7 +101,11 @@ def request(
     return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
-  iterated = iterated_parameters(decl)
+  iterated = st.iterated.get(callee, Set.new([]))
+  if !st.iterated.has_key?(callee)
+    iterated = iterated_parameters(decl)
+  end
+
   for index in 0...types.size
     name = decl.type_parameters[index]
     type = types[index]
@@ -111,23 +118,27 @@ def request(
     end
   end
 
-  known = existing(st, callee, types)
-  return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
-
-  if st.instances.size >= LIMIT
-    message = "the program asks for more than #{LIMIT} instances of templates"
-    help = "a template that calls itself with bigger or other types asks for new instances without end"
-    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
-  end
-
   name = instance_name(st, callee, types)
   opened: List[String] = []
-  for need in cx.field_needs.get(callee).unwrap_or([]).concat(cx.json_needs.get(callee).unwrap_or([]))
-    opened = opened.concat(CheckTypes.named_inside(cx, CheckTypes.substitute(need, found)))
+  for type in types
+    opened = opened.concat(CheckTypes.named_inside(cx, type))
+  end
+
+  size = st.sizes.get(callee, -1)
+  if size < 0
+    size = AstCopy.copy_function(decl, 0).next_id
   end
 
   asked = State.Instance(name: name, template: callee, types: types, opened: opened, file: cx.file, span: span)
-  ok(st.with(instance_at: st.instance_at.put(id, name), instances: st.instances.push(asked)))
+  current = st.with(
+    instance_at: st.instance_at.put(id, name),
+    instances: st.instances.push(asked),
+    sizes: st.sizes.put(callee, size),
+    iterated: st.iterated.put(callee, iterated),
+    reaches: st.reaches.put(name, State.Reach(size: size, asks: [], roots: [])),
+  )
+
+  Comptime.ask(cx, current, name)
 end
 
 ## Checks every instance asked for, the ones that the checked instances ask for too, in order. Each is a copy of its
@@ -164,7 +175,7 @@ def expand_all(
     end
 
     copy = AstCopy.copy_function(template.decl, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = State.grow_types(current, copy.next_id)
     node = copy.node.with(name: asked.name, type_parameters: [])
     bound: Map[String, T.Type] = {}
     for index in 0...asked.types.size
@@ -180,13 +191,19 @@ def expand_all(
 
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
+      quiet: true,
+      holder: asked.name,
       bound_types: bound,
       opened: asked.opened,
       type_params: [],
       functions: cx.functions.put(asked.name, signature),
     )
 
-    step = check.call(here, current, node)
+    step = check.call(here, Comptime.start_instance(current, asked.name), node)
+    if step.ok?
+      step = Comptime.charge_copies(here, step.unwrap!, asked.name)
+    end
+
     if !step.ok?
       problem = asked_at(Failure.unpack(step.message), asked)
       return error(Failure.pack(problem)) if !recover
@@ -382,6 +399,8 @@ def taken?(st: State.St, name: String) -> Bool = st.instances.any? do |asked: St
 # The problem of an instance, with help that names the instance and the call that asked for it (by the file's name, so
 # the text is the same on every machine).
 def asked_at(problem: Failure.Problem, asked: State.Instance) -> Failure.Problem
+  return problem if Comptime.at_root?(problem)
+
   start = asked.span.start
   file = asked.file.split("/").last.split("\\").last
   name = T.display_name(asked.name)

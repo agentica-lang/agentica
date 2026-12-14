@@ -119,7 +119,8 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   `PARSE-COMPTIME-FORM`: `comptime for f in User.members` needs a struct's
   `members`; use `f` only as `f.name`, `value[f]` or, in a `comptime if`
   condition, `f.type`; no `break`/`next` straight in it, and not in a block; a
-  template's `T` must be a struct with fields, and may not nest without end
+  template's `T` must be a struct with fields, and may not nest without end;
+  a function expands to at most 250,000 nodes and 1,000 instances
   (`language-program-types.md`).
 - `CHECK-UNKNOWN-VARIANT`, `CHECK-ENUM-POSITIONAL-ARGS`,
   `CHECK-ENUM-TYPE-INFERENCE`: unknown enum variant; named arguments to a

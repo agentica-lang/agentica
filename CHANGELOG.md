@@ -10,9 +10,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `comptime for field in User.members` runs its body once per field of a struct, with `field.name` and `value[field]` typed as that field (#2256).
+- `comptime for field in User.members` runs its body once per field of a struct, with `field.name` and `value[field]` typed as that field; a function expands to at most 250,000 nodes and 1,000 template instances (`CHECK-EXPANSION-LIMIT`) (#2256, #2279).
 - `comptime if` inside a `comptime for` keeps the branch whose condition holds for each field: `field.type == Int`, `field.name == "id"`, `field.type.struct?`, `optional?`, `list?` (#2256).
-- A generic function with comptime forms is a template: its body is checked once, and `comptime for field in T.members` is checked and run once per type its calls bind (#2256).
+- A generic function with comptime forms is a template: its body is checked once, and `comptime for field in T.members` is checked and run once per type its calls bind; it reads and builds the structs it is called with, so binding another module's private struct is an error (#2256, #2279).
 - `T.build do |field| ... end` builds a struct from one value per field; it is a `Result[T]` that stops at the first error (#2256).
 
 ### Changed
