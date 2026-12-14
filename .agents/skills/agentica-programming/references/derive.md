@@ -18,7 +18,9 @@ Derive.key[T](value: T) -> String
   field; extra keys are ignored. Give the type:
   `found: Result[User] = Derive.from_map(map)`.
 - `key` is equal for two values only when every field is equal (each field
-  as `length:text`, `none` as `~`), so a struct can key a `Map` or `Set`.
+  as `length:text`, `none` as `~`), so a struct can key a `Map` or `Set`. A
+  NaN field gives the same key as any NaN. The key does not include the
+  type, so use one Map or Set per struct type.
 - A struct with private fields works only in its own module
   (`CHECK-PRIVATE-FIELD` at the argument elsewhere); a non-struct is
   `CHECK-COMPTIME-STRUCT`.

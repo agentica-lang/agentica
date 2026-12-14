@@ -16,7 +16,7 @@ A field may be a `String`, `Int`, `Float` or `Bool`, or an `Optional` of one of 
 
 - `to_map` gives each field by its name, as text: a `String` as it is, an `Int`, `Float` or `Bool` as `to_s` writes it. An `Optional` field that is `none` is left out.
 - `from_map` builds the struct back. It parses an `Int`, `Float` or `Bool` (`true` or `false`), and gives `none` for a missing `Optional` field. A missing field, or text that does not parse, is an `error` that names the field. Keys that are not fields are ignored. Give the struct as the expected type: `found: Result[User] = Derive.from_map(map)`.
-- `key` gives one `String` that two values share only when all their fields are equal, so a struct can stand as the key of a `Map` or an element of a `Set`. Each field is written as its length, a colon and its text; a `none` is `~`. Separators in the text cannot make two values collide.
+- `key` gives one `String` that two values share only when all their fields are equal, so a struct can stand as the key of a `Map` or an element of a `Set`. Each field is written as its length, a colon and its text; a `none` is `~`. Separators in the text cannot make two values collide. A NaN field gives the same key as any NaN. The key does not include the type, so use one Map or Set per struct type.
 
 ```agentica
 import Derive from "std/derive"

@@ -12,11 +12,15 @@ from tests.agentica_test import FIXTURES, PYTHON, cli, run, tool, vm_environment
 from tests.spec_support import Batch, assert_rule
 
 USER = ("struct User\n  name: String\n  age: Int\n  score: Float\n  admin: Bool\n  nick: Optional[String]\n"
-        "  rank: Optional[Int]\nend\n\n")
-MAKE = 'User(name: "a", age: 1, score: 0.5, admin: false, nick: none, rank: some(2))'
+        "  rank: Optional[Int]\n  ratio: Optional[Float]\n  flag: Optional[Bool]\nend\n\n")
+MAKE = 'User(name: "a", age: 1, score: 0.5, admin: false, nick: none, rank: some(2), ratio: none, flag: some(true))'
 CONN = ('struct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\n'
         'def open() -> Conn = Conn(id: 1, secret: "s")\n\n')
 POST = "struct Post\n  title: String\n  tags: List[String]\nend\n\n"
+PUBLIC = {"main.agc": 'import Derive from "std/derive"\nimport P from "pub"\n\ndef main() -> Void\n'
+                      '  puts(Derive.key(P.make()))\n  found: Result[P.Pub] = Derive.from_map({"id": "1", "name": "a"})\n'
+                      "  puts(found.ok?)\nend\n",
+          "pub.agc": 'struct Pub\n  id: Int\n  name: String\nend\n\ndef make() -> Pub = Pub(id: 1, name: "a")\n'}
 
 
 def main(*lines, head=""):
@@ -57,6 +61,7 @@ CASES = [
      stranger("found: Result[C.Conn] = Derive.from_map({})\n  puts(found.ok?)"), "CHECK-PRIVATE-FIELD",
      "Derive.from_map({})"),
     ("the owner's private struct", OWNER, None, None),
+    ("another module's public struct", PUBLIC, None, None),
     ("to_map of a field type it does not support", main('puts(Derive.to_map(Post(title: "t", tags: [])))', head=POST),
      "CHECK-TYPE-MISMATCH", None),
     ("key of a field type it does not support", main('puts(Derive.key(Post(title: "t", tags: [])))', head=POST),
@@ -103,18 +108,22 @@ ROUND_TRIP = 'import Derive from "std/derive"\n\n' + USER + """def main() -> Voi
 end
 """
 
-TEXT = st.text(alphabet=st.sampled_from("ab|:1~ñ "), max_size=6)
+TEXT = st.lists(st.sampled_from(["a", "b", "|", ":", "1", "~", " ", "\u00f1", "\u00e9", "\U0001f44d\U0001f3fd"]),
+                max_size=6).map("".join)
+FLOAT = st.floats(allow_nan=False, allow_infinity=False)
 USERS = st.lists(st.fixed_dictionaries({
     "name": TEXT,
-    "age": st.integers(-(2 ** 62), 2 ** 62),
-    "score": st.floats(allow_nan=False, allow_infinity=False),
+    "age": st.integers(-(2 ** 63), 2 ** 63 - 1),
+    "score": FLOAT,
     "admin": st.booleans(),
     "nick": st.none() | TEXT,
-    "rank": st.none() | st.integers(-5, 5),
+    "rank": st.none() | st.integers(-(2 ** 63), 2 ** 63 - 1),
+    "ratio": st.none() | FLOAT,
+    "flag": st.none() | st.booleans(),
 }), min_size=1, max_size=40)
 
 
-@settings(max_examples=10, deadline=None)
+@settings(max_examples=40, deadline=None)
 @given(USERS)
 def test_from_map_inverts_to_map_and_keys_tell_values_apart(tmp_path_factory, users):
     program = tmp_path_factory.mktemp("derive") / "round.agc"
@@ -125,7 +134,9 @@ def test_from_map_inverts_to_map_and_keys_tell_values_apart(tmp_path_factory, us
     assert [line.split(" ", 1)[0] for line in lines] == ["true"] * len(users)
     keys = [json.loads(line.split(" ", 1)[1]) for line in lines]
     # -0.0 == 0.0, as in Agentica.
-    values = [json.dumps({**user, "score": user["score"] + 0.0}, sort_keys=True) for user in users]
+    values = [json.dumps({**user, "score": user["score"] + 0.0,
+                          "ratio": None if user["ratio"] is None else user["ratio"] + 0.0}, sort_keys=True)
+              for user in users]
     for left in range(len(users)):
         for right in range(len(users)):
             assert (keys[left] == keys[right]) == (values[left] == values[right])

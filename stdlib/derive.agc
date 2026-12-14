@@ -58,8 +58,8 @@ end
 
 ## One String for `value` that two values share only when every field is equal, so a struct can stand as the key of
 ## a Map or the element of a Set. Each field is written as `to_map` writes it, after its length and a colon, in the
-## order the struct declares them; a `none` is `~`. A separator in a field cannot make two values collide. A Float
-## that is not a number (NaN) gives the same key as any other.
+## order the struct declares them; a `none` is `~`. A separator in a field cannot make two values collide. A NaN
+## field gives the same key as any NaN. The key does not include the type, so use one Map or Set per struct type.
 def key[T](value: T) -> String
   parts: List[String] = []
   comptime for field in T.members

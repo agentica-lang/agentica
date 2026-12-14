@@ -7,6 +7,8 @@ struct User
   admin: Bool
   nick: Optional[String]
   rank: Optional[Int]
+  ratio: Optional[Float]
+  flag: Optional[Bool]
 end
 
 struct Pair
@@ -24,8 +26,28 @@ def decoded(map: Map[String, String]) -> String
 end
 
 def main() -> Void
-  ann = User(name: "ann", age: 41, score: 1.5, admin: true, nick: some("an"), rank: none)
-  bo = User(name: "ñandú|x", age: -3, score: -0.0, admin: false, nick: none, rank: some(7))
+  ann = User(
+    name: "ann",
+    age: 41,
+    score: 1.5,
+    admin: true,
+    nick: some("an"),
+    rank: none,
+    ratio: some(1.0e16),
+    flag: none,
+  )
+
+  bo = User(
+    name: "ñandú|x",
+    age: -3,
+    score: -0.0,
+    admin: false,
+    nick: none,
+    rank: some(7),
+    ratio: none,
+    flag: some(false),
+  )
+
   puts(show(Derive.to_map(ann)))
   puts(show(Derive.to_map(bo)))
   puts(Derive.key(ann))
@@ -37,6 +59,13 @@ def main() -> Void
   puts(decoded({"name": "c", "age": "two", "score": "0.25", "admin": "false"}))
   puts(decoded({"name": "c", "age": "2", "score": "0.25", "admin": "yes"}))
   puts(decoded({"name": "c", "age": "2", "score": "0.25", "admin": "true", "rank": "x"}))
+  puts(decoded({"name": "c", "age": "2", "score": "x", "admin": "true"}))
+  puts(decoded({"name": "c", "age": "2", "score": "1e+16", "admin": "true", "ratio": "x"}))
+  puts(decoded({"name": "c", "age": "2", "score": "0.25", "admin": "true", "ratio": "-2.5e-7", "flag": "maybe"}))
+  puts(
+    decoded({"name": "c", "age": "+2", "score": "1E3", "admin": "true", "ratio": "123456789012345.0", "flag": "true"}),
+  )
+
   puts(Derive.key(Pair(left: "a|b", right: "c")))
   puts(Derive.key(Pair(left: "a", right: "b|c")))
   puts(Derive.key(Pair(left: "1:a", right: "")))
