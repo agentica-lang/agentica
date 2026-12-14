@@ -760,7 +760,8 @@ def test_a_run_removes_the_folder_of_an_ended_run_and_leaves_the_folder_of_a_liv
     assert (outside / "lock").read_text() == "keep"
 
 
-not_wine = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which starts no shell script, node or stand-in built for Linux")
+not_wine = skip_if(UNDER_WINE, SKIP_HARNESS,
+                   "Wine runs the Windows binary, which starts no shell script, node or stand-in built for Linux")
 
 
 def fake_binary(directory, script):

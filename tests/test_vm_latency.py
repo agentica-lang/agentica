@@ -16,7 +16,8 @@ import time
 
 import pytest
 
-from tests.agentica_test import FIXTURES, Child, compile_agc, scaled, vm_command, vm_environment, SKIP_BUILD, other_binary, skip
+from tests.agentica_test import (FIXTURES, Child, compile_agc, scaled, vm_command, vm_environment, SKIP_BUILD,
+                                 other_binary, skip)
 
 LIMIT_MS = 250
 WAIT_SECONDS = scaled(60)

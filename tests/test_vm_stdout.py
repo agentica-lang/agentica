@@ -30,7 +30,8 @@ WINDOWS = TARGET_OS == "windows"
 pty_stdout = host_only(WINDOWS, "needs a Unix pseudo terminal; test_windows_console_stop.py has the ConPTY cases")
 dev_stdout = host_only(WINDOWS, "/dev/stdout and /dev/stderr are Unix paths that Windows does not have")
 not_wine = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine does not show that two descriptors are one pipe")
-not_wine_child = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
+not_wine_child = skip_if(UNDER_WINE, SKIP_HARNESS,
+                         "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
 # The cases that read a socket only after the VM exited check how Windows closes the socket with the process; Wine's
 # sockets are another implementation, so they are not run there.
 not_wine_socket = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine: the close of a socket at exit is not Windows' own")

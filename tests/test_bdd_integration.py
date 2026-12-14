@@ -61,7 +61,8 @@ def main() -> Void
 end
 """
 HOLDER = WINDOWS_HOLDER_PROGRAM if os.name == "nt" else HOLDER_PROGRAM
-not_wine = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
+not_wine = skip_if(UNDER_WINE, SKIP_HARNESS,
+                   "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
 # On Windows the killed driver and its tree end in a few seconds, so the case runs in the fast tier, which the Windows
 # job runs; the slow tier runs on Linux only.
 slow_off_windows = pytest.mark.slow if os.name != "nt" else (lambda function: function)

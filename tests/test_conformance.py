@@ -11,7 +11,7 @@ import pytest
 
 from tests import agentica_test
 from tests.agentica_test import (ROOT, SKIP_BUILD, SKIP_HARNESS, SKIP_HOST_ONLY, SKIP_KNOWN_ISSUE, SKIP_TIER,
-                                 TIER_SKIP_REASON, known_issue_reason, coded_reason)
+                                 TIER_SKIP_REASON, coded_reason, host_only, known_issue_reason)
 
 
 def load_conformance():
@@ -79,7 +79,8 @@ def evidence(tmp_path, system, **options):
 
 
 def test_a_report_with_a_passed_case_in_every_module_and_reviewed_host_only_skips_is_evidence(tmp_path):
-    text, ok = evidence(tmp_path, "windows-x86_64", skip_message=coded_reason(SKIP_HOST_ONLY, "SIGALRM does not exist on Windows"))
+    text, ok = evidence(tmp_path, "windows-x86_64",
+                        skip_message=coded_reason(SKIP_HOST_ONLY, "SIGALRM does not exist on Windows"))
     assert ok, text
     assert "SIGALRM does not exist on Windows" in text
     assert "Test tier: fast in every area. Golden sweep: sampled." in text
@@ -95,9 +96,10 @@ def test_a_host_only_skip_that_is_not_on_the_reviewed_list_is_missing_evidence(t
     assert ok, text
 
 
-@pytest.mark.parametrize("message", ["node is required (not found on PATH)", "host-only: Linux only",
-                                     "SKIP-HOSTONLY: Linux only", "SKIP-HOST-ONLY Linux only", "Linux only SKIP-TIER: x",
-                                     "SKIP-HOST-ONLY: ", "SKIP-TIER #12: slow tier only", "SKIP-KNOWN-ISSUE: no number"])
+@pytest.mark.parametrize("message", [
+    "node is required (not found on PATH)", "host-only: Linux only", "SKIP-HOSTONLY: Linux only",
+    "SKIP-HOST-ONLY Linux only", "Linux only SKIP-TIER: x", "SKIP-HOST-ONLY: ", "SKIP-TIER #12: slow tier only",
+    "SKIP-KNOWN-ISSUE: no number"])
 def test_a_skip_without_a_known_code_at_its_start_is_missing_evidence(tmp_path, message):
     text, ok = evidence(tmp_path, "macos-arm64", skip_message=message)
     assert not ok
@@ -135,11 +137,13 @@ def test_the_tier_skips_of_a_test_case_are_tier_skips_in_the_report(tmp_path):
             pass
     if not agentica_test.SLOW:
         Other.test_other = agentica_test.slow(Other.test_other)
-    result = unittest.TestResult()
-    Other("test_other").run(result)
-    with pytest.raises(unittest.SkipTest) as raised:
-        Other.setUpClass()
-    for reason in (result.skipped[0][1], str(raised.value)):
+    # A case run alone skips in run(); in a suite, the class skips in setUpClass first.
+    alone, in_suite = unittest.TestResult(), unittest.TestResult()
+    Other("test_other").run(alone)
+    unittest.TestSuite([Other("test_other")]).run(in_suite)
+    reasons = [reason for _, reason in alone.skipped + in_suite.skipped]
+    assert reasons[1] == agentica_test.coded_reason(agentica_test.SKIP_TIER, "no cases in this tier"), reasons
+    for reason in reasons:
         assert outcome_of(tmp_path, reason) == "tier", reason
 
 
@@ -165,9 +169,28 @@ def test_other_binary_is_false_for_the_stock_product_and_true_for_another_one(mo
     assert agentica_test.other_binary()
 
 
-# The calls that skip a case; only tests/agentica_test.py makes them, so every reason starts with a code.
-RAW_SKIPS = {"pytest.skip", "pytest.mark.skip", "pytest.mark.skipif", "pytest.importorskip", "unittest.skip",
-             "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "SkipTest", "skipTest", "addSkip"}
+@host_only(os.name == "nt", "a symbolic link needs a privilege on Windows")
+def test_a_symbolic_link_to_the_product_is_not_another_binary(monkeypatch, tmp_path):
+    link = tmp_path / "agentica"
+    link.symlink_to(ROOT / "dist" / "agentica")
+    monkeypatch.delenv("AGENTICA_TEST_EXECUTABLE", raising=False)
+    monkeypatch.setenv("AGENTICA_VM_BINARY", str(link))
+    assert not agentica_test.other_binary()
+
+
+def test_a_tier_skip_is_told_by_the_code_at_its_start():
+    assert agentica_test.is_tier_skip("Skipped: SKIP-TIER: x")
+    assert agentica_test.is_tier_skip(TIER_SKIP_REASON)
+    assert not agentica_test.is_tier_skip("Linux only SKIP-TIER: x")
+
+
+# What skips or expects a failure: only tests/agentica_test.py uses it, so every skip reason starts with a code. A name
+# in ANY_ROOT is refused wherever it comes from; `skip` only from pytest or unittest (the helper of agentica_test is
+# `skip` too).
+ANY_ROOT = {"skipif", "skipIf", "skipUnless", "importorskip", "SkipTest", "skipTest", "addSkip", "xfail"}
+FROM_PYTEST = {"skip", "skipif", "skipIf", "skipUnless", "importorskip", "mark", "SkipTest", "xfail"}
+# The code of the tier skips, which only the tier selection writes and reads (this module tests the classifier).
+TIER_CODE_FILES = {"agentica_test.py", "conftest.py", "test_conformance.py"}
 
 
 def dotted(node):
@@ -180,17 +203,59 @@ def dotted(node):
     return ".".join(reversed(parts))
 
 
+def raw_skips(path):
+    """The lines of a source file that skip a case without the helpers, or use the tier code."""
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("pytest", "_pytest", "unittest"):
+            names = {alias.name for alias in node.names} & FROM_PYTEST
+            if names:
+                found.add((node.lineno, f"from {node.module} import {', '.join(sorted(names))}"))
+        elif isinstance(node, (ast.Attribute, ast.Name)):
+            name = dotted(node)
+            parts = name.split(".")
+            if parts[-1] in ANY_ROOT or (parts[-1] == "skip" and len(parts) > 1 and parts[0] in ("pytest", "unittest")):
+                found.add((node.lineno, name))
+            if parts[-1] == "SKIP_TIER" and path.name not in TIER_CODE_FILES:
+                found.add((node.lineno, name))
+    return sorted(found)
+
+
 def test_only_the_helpers_of_agentica_test_skip_a_case():
-    found = []
-    for path in sorted((ROOT / "tests").rglob("*.py")):
-        if path.name == "agentica_test.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call):
-                name = dotted(node.func)
-                if name in RAW_SKIPS or name.split(".")[-1] in {"skipTest", "addSkip", "SkipTest"}:
-                    found.append(f"{path.relative_to(ROOT)}:{node.lineno}: {name}")
+    found = [f"{path.relative_to(ROOT)}:{line}: {name}"
+             for path in sorted((ROOT / "tests").rglob("*.py")) if path.name != "agentica_test.py"
+             for line, name in raw_skips(path)]
     assert found == [], "skip through the helpers of tests/agentica_test.py:\n" + "\n".join(found)
+
+
+RAW = """\
+import pytest
+import unittest
+from pytest import mark
+from unittest import SkipTest
+from tests.agentica_test import SKIP_TIER, skip
+
+skip(SKIP_TIER, "x")
+pytestmark = pytest.mark.skip
+
+
+@pytest.mark.skip
+def test_bare():
+    pytest.xfail("x")
+
+
+class Case(unittest.TestCase):
+    def test_raise(self):
+        raise SkipTest
+"""
+
+
+def test_the_scan_finds_every_kind_of_raw_skip(tmp_path):
+    path = tmp_path / "test_raw.py"
+    path.write_text(RAW, encoding="utf-8")
+    found = {name for _, name in raw_skips(path)}
+    assert found == {"from pytest import mark", "from unittest import SkipTest", "SKIP_TIER", "pytest.mark.skip",
+                     "pytest.xfail", "SkipTest"}, found
 
 
 ROUND_TRIP = """\
@@ -253,7 +318,8 @@ def test_a_failed_case_and_a_module_that_did_not_finish_are_missing_evidence(tmp
 def test_a_module_that_is_host_only_on_this_system_needs_no_passed_case(tmp_path):
     fill(tmp_path)
     fill_destructive(tmp_path, "linux-x86_64")
-    junit(tmp_path, "processes", "test_process_windows", [("skip", coded_reason(SKIP_HOST_ONLY, "needs native Windows"))])
+    junit(tmp_path, "processes", "test_process_windows",
+          [("skip", coded_reason(SKIP_HOST_ONLY, "needs native Windows"))])
     text, ok = conformance.report(tmp_path, "linux-x86_64")
     assert ok, text
     assert "test_process_windows.py is host-only here" in text
@@ -271,7 +337,8 @@ def test_a_skip_for_an_open_issue_is_listed_as_an_open_gap_and_the_number_must_b
     text, ok = evidence(tmp_path, "windows-x86_64", skip_message=known_issue_reason(99998, "the channel has no test"))
     assert ok, text
     assert "Open gaps" in text and "#99998 the channel has no test" in text
-    assert not evidence(tmp_path, "windows-x86_64", skip_message=coded_reason(SKIP_KNOWN_ISSUE, "the channel has no test"))[1]
+    assert not evidence(tmp_path, "windows-x86_64",
+                        skip_message=coded_reason(SKIP_KNOWN_ISSUE, "the channel has no test"))[1]
     text, ok = evidence(tmp_path, "windows-x86_64", skip_message=known_issue_reason(99999, "not an issue of the list"))
     assert not ok and "not in KNOWN_ISSUES" in text
 

@@ -79,7 +79,8 @@ WINDOWS = os.environ.get("AGENTICA_TEST_TARGET_OS") == "windows"
 if os.environ.get("GITHUB_ACTIONS") == "true" and os.name == "nt" and not NATIVE_WINDOWS_SCRATCH:
     raise RuntimeError("the native Windows scratch is missing: run this module through make test-remove-actions")
 
-REQUIRES_NATIVE_WINDOWS = skip_if(not NATIVE_WINDOWS_SCRATCH, SKIP_HARNESS, "requires the native Windows VM and scratch")
+REQUIRES_NATIVE_WINDOWS = skip_if(not NATIVE_WINDOWS_SCRATCH, SKIP_HARNESS,
+                                  "requires the native Windows VM and scratch")
 REQUIRES_WINDOWS = host_only(not WINDOWS, "Windows path rules exist on Windows only")
 
 

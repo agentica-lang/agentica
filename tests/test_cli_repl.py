@@ -11,7 +11,8 @@ import time
 
 import pytest
 
-from tests.agentica_test import NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, host_only, run, scaled, vm_environment, SKIP_BUILD, skip
+from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, host_only, run, scaled, vm_environment,
+                                 SKIP_BUILD, skip)
 
 LIB = """\
 struct P

@@ -183,7 +183,8 @@ def main() -> Void
 end
 """
 
-REQUIRES_WINDOWS_VM = host_only(TARGET_OS != "windows", "Windows owner, ACL and exclusive-handle semantics exist on Windows only")
+REQUIRES_WINDOWS_VM = host_only(TARGET_OS != "windows",
+                                "Windows owner, ACL and exclusive-handle semantics exist on Windows only")
 
 
 def _metadata(bytecode, path, root) -> list[str]:
