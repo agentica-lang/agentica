@@ -48,7 +48,7 @@ make compile-commands                # compile_commands.json (gitignored) with t
   there, through ccache when it is there (`CCACHE=` turns it off when a ccache
   setup fails); the header of `mk/vm.mk` says how. A new `vm/*.c` file goes in
   `VM_SRC` only.
-- Golden tests (`docs/vm/README.md` §1, `docs/vm/12-testing-and-pr-plan.md`
+- Golden tests (`docs/vm/README.md` §1, `docs/vm/12-testing.md`
   §12.1): `tests/test_vm_diff_1.py` … `test_vm_diff_8.py` (unittest) run each
   fixture of `tests/fixtures/vm/` on the VM and compare exit code, stdout,
   program stderr and diagnostic code with its `<name>.expected`, plus a

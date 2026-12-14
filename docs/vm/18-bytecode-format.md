@@ -739,7 +739,7 @@ runs with `--json`, `--source-root` set to the folder `tests/fixtures/vm` (so
 stored names print under it), `--deny-run` for the `spawn-denied*` fixtures, and
 `--max-steps N` in the sweeps. `tests/vm_diff_support.py` is the reference
 runner (the `Fixture` class reads the sidecars) and
-[§12.1](12-testing-and-pr-plan.md) describes the checks:
+[§12.1](12-testing.md) describes the checks:
 
 - The exit code, stdout and the program's stderr are equal to the golden.
 - The diagnostic code is the `code` of the last stderr line, a JSON

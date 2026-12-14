@@ -37,8 +37,7 @@ leave it out and mention the gap in the PR body.
 ## 2. One home per topic
 
 Each fact lives in one file. Edit that file in place; other places hold only
-a pointer. Do not create files under `docs/` unless the user asks for one
-(AGENTS.md). The homes:
+a pointer. The homes (AGENTS.md has the rule on new files under `docs/`):
 
 - `docs/grammar/`: the language contract (the site renders it).
 - `site/content/library/`: the only home of the builtin and `std/` reference.

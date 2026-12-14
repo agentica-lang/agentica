@@ -86,7 +86,7 @@ out-of-memory exit. `--max-heap SIZE` bounds that memory (6.3).
 - **§§10.4–10.5:** [Processes and runtime limits](10-io-processes.md).
 - **§§10.6–10.7:** [HTTP](10-io-http.md)—parser and VM implementation.
 - **§11:** [Build, CI and supply chain](11-build-ci-supply-chain.md).
-- **§12:** [Tests](12-testing-and-pr-plan.md).
+- **§12:** [Tests](12-testing.md).
 - **§14:** [Core invariants](14-core-invariants.md).
 - **§15:** [VM layers](15-layers.md).
 - **§16:** [VM architecture](16-architecture.md).
