@@ -61,11 +61,12 @@ def head_parameter(node: Ast.ForStmt, params: List[String]) -> Optional[String]
 end
 
 ## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
-## as read, so a local that only a comptime body uses is no unused variable. Each `comptime for` over a type parameter,
-## and each type variable in the type of a name the form reads, is a field need of the template (State.JsonUse.Fields):
-## the instance may hand that value to field loops or JSON, so the callers must be allowed to read its fields.
+## as read, so a local that only a comptime body uses is no unused variable. Each `comptime for` over a type parameter
+## is a field need of the template (State.JsonUse.Fields), and so is every type parameter when the form calls or names
+## a generic function or uses JSON.encode or JSON.from: its instances may hand a value of any of them on.
 def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
   current = st
+  handed = false
   work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   work = work.concat(conditions.map do |expr: Ast.Expr| Walk.Node.Expr(expr) end)
   at = 0
@@ -77,6 +78,7 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
       _ -> none
     end
 
+    handed = handed or hands_on?(cx, node)
     iterated = case node
       Walk.Node.Stmt(Ast.Stmt.For(loop)) -> head_parameter(loop, cx.type_params)
       _ -> none
@@ -88,15 +90,35 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
 
     if binding.some?
       current = State.read(current, binding.unwrap!)
-      for name in CheckTypes.variable_names(binding.unwrap!.type)
-        current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
-      end
     end
 
     work = work.concat(Walk.children(node))
   end
 
+  if handed
+    for name in cx.type_params
+      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
+    end
+  end
+
   current
+end
+
+# Whether the node calls or names a generic function, or is a JSON.encode or JSON.from.
+def hands_on?(cx: State.Cx, node: Walk.Node) -> Bool
+  name = case node
+    Walk.Node.Expr(Ast.Expr.Call(call)) -> some(call.name)
+    Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> some(ref.name)
+    _ -> none
+  end
+
+  return false if name.none?
+
+  called = name.unwrap!
+  return true if called == "JSON.encode" or called == "JSON.from"
+
+  found = cx.functions.get(called)
+  found.some? and found.unwrap!.type_parameters.size > 0
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.

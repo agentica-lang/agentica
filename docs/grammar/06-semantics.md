@@ -763,16 +763,18 @@ a generic struct has its type argument (`value: Int` here). The rules:
   `CHECK-COMPTIME-STRUCT` at the first argument whose type holds `T`, or at the
   call when the expected result binds it.
 - The call that binds `T` decides privacy, as for JSON. A template that loops
-  over `T.members`, or whose comptime forms read a value whose type holds `T`,
-  directly or through the generic functions it calls, needs the fields of
-  `T`. The need checks every struct reachable through the bound type, its
-  fields included: a call that binds `T` to a type holding a struct with
-  private fields (`Box[Secret]` holds `Secret`) is `CHECK-PRIVATE-FIELD` at
-  that argument outside the struct's module, even when the template reads
-  only field names, and so is a struct that only holds another module's
-  handle. A template that never needs `T` takes it from anywhere. One
-  instance serves every call with the same types, and reads the fields that
-  those calls were allowed to read.
+  over `T.members`, directly or through the generic functions it calls, needs
+  the fields of `T`. A comptime form that calls or names (`&f`) a generic
+  function or uses `JSON.encode` or `JSON.from` needs the fields of every type
+  parameter of its template: simple to state, at the cost of refusing another
+  module's private struct a little more often. The need checks every struct
+  reachable through the bound type, its fields included: a call that binds `T`
+  to a type holding a struct with private fields (`Box[Secret]` holds `Secret`)
+  is `CHECK-PRIVATE-FIELD` at that argument outside the struct's module, even
+  when the template reads only field names, and so is a struct that only holds
+  another module's handle. A template that never needs `T` takes it from
+  anywhere. One instance serves every call with the same types, and reads the
+  fields that those calls were allowed to read.
 - A problem in an instance points at the template's line, with the field's
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.

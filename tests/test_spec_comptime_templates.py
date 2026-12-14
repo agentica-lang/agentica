@@ -138,6 +138,27 @@ def outside(call):
         "    puts(field.name)\n  end\n\n  out = %s.to_s\n  out\nend\n" % call
 
 
+FOUND = template("found[U]() -> Optional[U]", "puts(field.name)", last="none").replace("T.members", "U.members")
+
+
+def reached(body, head="hand[T](value: T) -> String", last="out"):
+    """A template `hand` whose comptime for over Tick reaches T through `body`, not through a name it reads."""
+    return TICK + FOUND + "def %s\n  out = \"\"\n  comptime for field in Tick.members\n%s  end\n\n  %s\nend\n" % (
+        head, "".join("    %s\n" % line for line in body), last)
+
+
+OWN = 'Mine(name: C.open().id.to_s, key: "k")'
+REACHED = [
+    ("a local assigned from a template", reached(["got: Optional[T] = found()", "out = got.none?.to_s"])),
+    ("a lambda of T", reached(["_f = ->(x: T) { JSON.encode(x) }", "out = field.name"])),
+    ("an annotated empty list", reached(["empty: List[T] = []", "out = JSON.encode(empty)"])),
+    ("a return", reached(["return found()"], "hand[T](value: T) -> Optional[T]", "none").replace(
+        '  out = ""\n', "")),
+    ("an outer local set from a template", reached(["out = found()"], last="out.none?.to_s").replace(
+        '  out = ""\n', "  out: Optional[T] = none\n")),
+]
+
+
 def handed(lib, call="C.open()", mine=""):
     """A main that passes `call` to the template `hand` of `lib`, which may call the templates of DEEP_LIB as D."""
     return {"main.agc": 'import L from "lib"\nimport C from "conn"\n\n%sdef main() -> Void\n  puts(L.hand(%s))\nend\n'
@@ -222,6 +243,10 @@ CASES = [
      handed(inside("JSON.encode(value)"), 'Mine(name: C.open().id.to_s, key: "k")', MINE), None, None),
     ("JSON.from inside a comptime body of the caller's private struct",
      handed(inside("JSON.from(value)"), 'Mine(name: C.open().id.to_s, key: "k")', MINE), None, None),
+    *[("T reached in a comptime body through " + name + ", the caller's own struct", handed(lib, OWN, MINE), None,
+       None) for name, lib in REACHED],
+    ("T reached in a comptime body through a local, another module's struct", handed(REACHED[0][1]),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
     ("private fields bound in their module",
      {"main.agc": 'import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n  puts(L.cells(open()))\nend\n",
       "lib.agc": LIB}, None, None),
