@@ -10,6 +10,7 @@
 import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
 import Checker from "../check/checker"
+import Comptime from "../check/comptime"
 import Defaults from "../check/defaults"
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -107,7 +108,7 @@ def run(
   structs: List[LocatedStruct] = []
   callbacks: List[Ast.ResourceDecl] = []
   decls: List[Ast.Decl] = []
-  modules = linked.modules.concat(checked.prelude)
+  modules = Comptime.expand(linked.modules, checked.unrolled).concat(checked.prelude)
   for module in modules
     for decl in module.declarations
       decls = decls.push(decl)

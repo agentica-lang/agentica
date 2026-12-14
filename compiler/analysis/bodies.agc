@@ -385,6 +385,8 @@ def expression(walk: Purity.Program, expr: Ast.Expr) -> Model.Node
             State.Resolved.VariantName -> method_node(walk, node.name, type, span, given)
             State.Resolved.Values(_, _) -> method_node(walk, node.name, type, span, given)
             State.Resolved.Parse(_, _) -> method_node(walk, node.name, type, span, given)
+            State.Resolved.FieldName(_) -> method_node(walk, node.name, type, span, given)
+            State.Resolved.Field(_) -> method_node(walk, node.name, type, span, given)
           end
 
         none -> method_node(walk, node.name, type, span, given)

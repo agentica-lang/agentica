@@ -1,0 +1,1 @@
+ERROR CHECK-COMPTIME-PLACE 109:8:7-114:8:12 "break cannot leave a copy of a comptime for body" "a comptime for runs its body once per field, with no loop at run time; use if around the statements" signature="main() -> Void" labels=[90:7:27-102:7:39 "in the copy for field \"name\" of User"] file="comptime-place.agc"

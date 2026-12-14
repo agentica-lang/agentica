@@ -70,7 +70,8 @@ end
 ## Type.codec: the linked name of the type and its fields (none for an enum). FieldCall is `receiver.name(args)` where
 ## name is an Fn field of the struct: the call of the function the field holds. VariantName is `value.name` on an enum
 ## value. Values is `E.values`: the linked name of the enum and its variants in declaration order. Parse is
-## `E.parse(text)`: the linked name of the enum and its first variant.
+## `E.parse(text)`: the linked name of the enum and its first variant. FieldName is `field.name` in a copy of a
+## `comptime for` body: the name of that field. Field is `value[field]` there: a read of the field of that name.
 enum Resolved
   Self(Types.Type)
   Text(Types.Type)
@@ -82,6 +83,15 @@ enum Resolved
   VariantName
   Values(String, List[String])
   Parse(String, String)
+  FieldName(String)
+  Field(String)
+end
+
+## The field that the name of a `comptime for` stands for in one copy of the body: the linked name of the struct and
+## the field's name.
+struct ComptimeField
+  owner: String
+  name: String
 end
 
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
@@ -134,7 +144,8 @@ end
 ## (checker.agc computes it before the bodies are checked): each is a type variable, or an Optional, JSON.Field or Map
 ## key of one, that must be encodable once the variables are bound. lenient is the files in which a name that nothing
 ## reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused import. std is the prefixes of the
-## modules of the standard library. modules are the linked modules (for Linker.std_written).
+## modules of the standard library. modules are the linked modules (for Linker.std_written). comptime_fields holds,
+## by the name of each `comptime for` around the code being checked, the field that its copy stands for.
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -162,6 +173,7 @@ struct Cx
   std: Set[String]
   modules: List[Linker.LinkedModule]
   host_resources: Map[String, Bool] = {}
+  comptime_fields: Map[String, ComptimeField] = {}
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
@@ -192,6 +204,7 @@ end
 ## itself is no use of it (check_variables.agc). slots holds, by the id of each call with named arguments, the
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
+## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc).
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -216,6 +229,7 @@ struct St
   assigning: Set[Int]
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[Types.Type]] = {}
+  unrolled: Map[Int, List[Ast.Stmt]] = {}
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many

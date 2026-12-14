@@ -649,6 +649,45 @@ loop. Any other type name is an error: an enum or a resource is
 itself), and a name that is no declared type, or a builtin type such as `Int`,
 is `CHECK-UNKNOWN-NAME`.
 
+### Compile-time field loops
+
+`comptime for field in Type.members ... end` runs its body once per field of a
+struct, in declaration order, with no loop at run time:
+
+```ruby
+def row(user: User) -> List[String]
+  cells: List[String] = []
+  comptime for field in User.members
+    cells = cells.push("#{field.name}=#{user[field]}")
+  end
+
+  cells
+end
+```
+
+`Type` is a struct or a builtin record, as for `Type.members`; any other head
+(an enum, an alias, a list value, a call on `members`) is
+`CHECK-COMPTIME-ITERABLE` at the head. The checker copies the body for each
+field and checks each copy in a scope of its own, with the loop name standing
+for that field:
+
+- `field.name` is the name of the field, a `String`.
+- `value[field]` reads that field of `value`, which must have the struct type
+  the loop iterates (`CHECK-TYPE-MISMATCH` at the value otherwise). Its type
+  is the field's type (with the type arguments of `value` for a generic
+  struct), and the rules of `value.name` apply, privacy included.
+- Any other use of the name (`puts(field)`, `f = field`, `field.type`, a method
+  call) is `CHECK-COMPTIME-FIELD`. The name cannot shadow a name in scope
+  (`CHECK-SHADOWED-NAME`).
+
+A problem in a copy points at the code as written, with a note at the head
+that names the field of that copy. `break` and `next` straight in the body are
+`CHECK-COMPTIME-PLACE` (in a loop inside the body they act on that loop), and
+so is a `comptime for` in a block or a lambda. A struct with private fields is
+`CHECK-PRIVATE-FIELD` at the struct name outside its module, as for
+`Type.members`. A struct with no fields gives no copy, so the body is not
+checked. `comptime` before anything but `for` is `PARSE-COMPTIME-FORM`.
+
 ### Private fields
 
 The fields after the `private` line of a struct body are private to the module

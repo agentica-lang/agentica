@@ -1896,6 +1896,8 @@ def parse_statement(e: Base.Env, pos: Int, ids: Int) -> Result[Base.StmtAt]
 
   return parse_for(inner, pos, ids) if kind == "for"
 
+  return parse_comptime(inner, pos, ids) if kind == "comptime"
+
   return parse_case(inner, pos, ids) if kind == "case"
 
   parse_simple_statement(inner, pos, ids)
@@ -2309,6 +2311,23 @@ def parse_for(e: Base.Env, pos: Int, ids: Int) -> Result[Base.StmtAt]
     stop,
     body.ids,
   )
+end
+
+# `comptime for`: the loop, flagged, with its span from `comptime`.
+def parse_comptime(e: Base.Env, pos: Int, ids: Int) -> Result[Base.StmtAt]
+  if Base.kind_at(e, pos + 1) != "for"
+    message = "expected for after comptime"
+    help = "comptime goes before a for over the fields of a struct: comptime for field in User.members"
+    return error(Base.bail(e, pos, "PARSE-COMPTIME-FORM", message, Base.hint(help)))
+  end
+
+  parsed = try parse_for(e, pos + 1, ids)
+  case parsed.node
+    Ast.Stmt.For(node) ->
+      flagged = node.with(compile_time: true, span: Base.span_from(e, pos, parsed.pos))
+      ok(parsed.with(node: Ast.Stmt.For(flagged)))
+    _ -> ok(parsed)
+  end
 end
 
 def unclosed_case(e: Base.Env, pos: Int) -> String

@@ -94,6 +94,7 @@ check/check_types.agc
 check/check_unused.agc
 check/check_variables.agc
 check/checker.agc
+check/comptime.agc
 check/defaults.agc
 check/format_spec.agc
 check/native_shape.agc
@@ -168,6 +169,7 @@ query/symbol_paths.agc
 query/type_at.agc
 query/type_at_json.agc
 syntax/ast.agc
+syntax/ast_copy.agc
 syntax/ast_walk.agc
 syntax/eag.agc
 syntax/lexer.agc

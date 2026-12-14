@@ -311,6 +311,8 @@ end
 # `step`. A Bytes has no list instructions: its length and its element are the builtins Bytes.length and Bytes.at.
 def lower_for(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.ForStmt, saved: Int) -> Result[Lowering.Fx]
   span = node.span
+  return error(Lowering.internal(cx, "a comptime for is lowered as its checked copies", span)) if node.compile_time
+
   type = Lowering.static_type(cx, node.iterable)
   if Types.is?(type, "Range")
     fx = try lower_range_for(cx, fx, node, span)

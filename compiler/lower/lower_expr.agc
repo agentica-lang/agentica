@@ -1052,6 +1052,20 @@ def lower_field(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FieldAccess, want: I
 end
 
 def lower_index(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IndexAccess, want: Int) -> Result[Lowering.Out]
+  case cx.resolved.get(node.id)
+    some(State.Resolved.Field(name)) ->
+      access = Ast.FieldAccess(
+        id: node.id,
+        target: node.target,
+        name: name,
+        name_span: Ast.expr_span(node.index),
+        span: node.span,
+      )
+
+      return lower_field(cx, fx, access, want)
+    _ -> fx = fx
+  end
+
   fx = Lowering.step(fx, node.span)
   saved = fx.next
   made = Lowering.target(fx, want)
@@ -1424,6 +1438,10 @@ def lower_resolved(
     State.Resolved.Members(fields) -> Data.lower_members(cx, fx, fields, span, want)
     State.Resolved.Codec(name, fields) -> Data.lower_codec(cx, fx, name, fields, span, want)
     State.Resolved.Values(name, variants) -> Data.lower_values(cx, fx, name, variants, span, want)
+    State.Resolved.FieldName(name) ->
+      made = Lowering.target(Lowering.step(fx, span), want)
+      ok(Lowering.Out(fx: Lowering.emit_const(made.fx, made.slot, Ir.Imm.Text(name), span), slot: made.slot))
+    State.Resolved.Field(_) -> error(Lowering.internal(cx, "a comptime field is lowered with its index access", span))
     State.Resolved.VariantName -> lower_variant_name(cx, fx, receiver, span, want)
     State.Resolved.Parse(name, first) -> lower_parse(cx, fx, name, first, args.concat(named_values(named)), span, want)
     State.Resolved.FieldCall -> error(Lowering.internal(cx, "a field call is lowered with its method call", span))

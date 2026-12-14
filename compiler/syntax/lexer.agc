@@ -59,7 +59,7 @@ OPERATOR_KINDS = {
 WORD_ACTIONS = {
   "import": 1, "export": 1, "def": 2, "struct": 2, "enum": 2, "case": 2, "do": 2, "end": 3, "if": 2, "elsif": 1,
   "else": 1, "while": 2, "for": 2, "in": 1, "return": 1, "try": 1, "true": 1, "false": 1, "nil": 1, "and": 1, "or": 1,
-  "not": 1,
+  "not": 1, "comptime": 1,
 }
 
 ## The characters of a name after its first one: letters, digits and `_`. Never the sentinel `""`: a name scan stops at

@@ -1,0 +1,15 @@
+struct User
+  name: String
+  age: Int
+end
+
+def row(user: User) -> List[String]
+  cells: List[String] = []
+  # one cell per field
+  comptime   for field in User.members do
+    cells = cells.push("#{field.name}=#{user[field]}")  # the cell
+    # after the cell
+  end
+
+  cells
+end
