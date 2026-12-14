@@ -70,7 +70,8 @@ end
 ## Type.codec: the linked name of the type and its fields (none for an enum). FieldCall is `receiver.name(args)` where
 ## name is an Fn field of the struct: the call of the function the field holds. VariantName is `value.name` on an enum
 ## value. Values is `E.values`: the linked name of the enum and its variants in declaration order. Parse is
-## `E.parse(text)`: the linked name of the enum and its first variant.
+## `E.parse(text)`: the linked name of the enum and its first variant. FieldName is `field.name` in a copy of a
+## `comptime for` body: the name of that field. Field is `value[field]` there: a read of the field of that name.
 enum Resolved
   Self(Types.Type)
   Text(Types.Type)
@@ -82,6 +83,15 @@ enum Resolved
   VariantName
   Values(String, List[String])
   Parse(String, String)
+  FieldName(String)
+  Field(String)
+end
+
+## The field that the name of a `comptime for` stands for in one copy of the body: the linked name of the struct and
+## the field's name.
+struct ComptimeField
+  owner: String
+  name: String
 end
 
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
@@ -134,7 +144,9 @@ end
 ## (checker.agc computes it before the bodies are checked): each is a type variable, or an Optional, JSON.Field or Map
 ## key of one, that must be encodable once the variables are bound. lenient is the files in which a name that nothing
 ## reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused import. std is the prefixes of the
-## modules of the standard library. modules are the linked modules (for Linker.std_written).
+## modules of the standard library. modules are the linked modules (for Linker.std_written). comptime_fields holds,
+## by the name of each `comptime for` around the code being checked, the field that its copy stands for, and
+## copies_from the first id a copy of its body may take (Checker.copies_from).
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -162,6 +174,8 @@ struct Cx
   std: Set[String]
   modules: List[Linker.LinkedModule]
   host_resources: Map[String, Bool] = {}
+  comptime_fields: Map[String, ComptimeField] = {}
+  copies_from: Int = 0
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
@@ -192,6 +206,7 @@ end
 ## itself is no use of it (check_variables.agc). slots holds, by the id of each call with named arguments, the
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
+## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc).
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -216,6 +231,7 @@ struct St
   assigning: Set[Int]
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[Types.Type]] = {}
+  unrolled: Map[Int, List[Ast.Stmt]] = {}
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many
@@ -252,6 +268,30 @@ def no_types(count: Int) -> List[Types.Type]
   end
 
   types
+end
+
+## The state with what the check of a copy learned about each node (its type, resolution and bound names) put on the
+## node of the original too, by `ids` (AstCopy.BodyCopy.ids): the queries read the tree as written, and a `comptime
+## for` body there answers as the copy for the first field. The lowering never reads the original.
+def mirror(st: St, ids: Map[Int, Int]) -> St
+  types = st.types
+  resolved = st.resolved
+  bound = st.bound
+  for original in ids.keys
+    copy = ids[original]
+    types = types.set(original, st.types[copy])
+    found = st.resolved.get(copy)
+    if found.some?
+      resolved = resolved.put(original, found.unwrap!)
+    end
+
+    names = st.bound.get(copy)
+    if names.some?
+      bound = bound.put(original, names.unwrap!)
+    end
+  end
+
+  st.with(types: types, resolved: resolved, bound: bound)
 end
 
 ## The state at the start of a function: no names, no types.
@@ -562,6 +602,19 @@ def introduce_slot(
   return ok(st) if name == "_"
 
   try reserve_local(cx, st, name, span)
+  if cx.comptime_fields.has_key?(name)
+    return error(
+      fail_help(
+        cx,
+        st,
+        "CHECK-SHADOWED-NAME",
+        "\"#{name}\" is the field of a comptime for here; Agentica does not allow shadowing",
+        span,
+        "choose another name",
+      ),
+    )
+  end
+
   existing = st.vars.get(name)
   if existing.some?
     if existing.unwrap!.immutable

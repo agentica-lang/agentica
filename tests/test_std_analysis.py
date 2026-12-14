@@ -526,6 +526,27 @@ def test_cached_answers_equal_uncached_answers_when_the_modules_move_in_the_id_s
     assert tops != sorted(tops)
 
 
+# A module with a `comptime for`, whose copies take ids after the program's, and a root that uses it.
+ROWS = ("struct Row\n  name: String\n  size: Int\nend\n\n"
+        "def cells(row: Row) -> List[String]\n  out: List[String] = []\n  comptime for field in Row.members\n"
+        "    out = out.push(\"#{field.name}=#{row[field]}\")\n  end\n\n  out\nend\n")
+ROWS_MAIN = 'import Rows from "rows"\n\ndef main() -> Void\n  puts(Rows.cells(Rows.Row(name: "a", size: 1)))\nend\n'
+
+
+def test_cached_answers_equal_uncached_answers_inside_a_comptime_loop_of_a_module_taken_from_the_cache(
+    driver, project,
+):
+    edited = ROWS_MAIN.replace('"a"', '"b"')
+    write_files(project, {"rows.agc": ROWS, "rows_main.agc": ROWS_MAIN, "rows_edited.agc": edited})
+    asked_at = positions(ROWS, ("field.name", 7), ("row[field]", 1), ("out.push", 5))
+    out, err = library(driver, project, "refresh", "rows_main.agc", "update", "rows_main.agc", "rows_edited.agc",
+                       "refresh", "rows_main.agc", "compare", "rows.agc", *asked_at)
+    assert (err, out.splitlines()[-1]) == ("", "same 3")
+    got = library(driver, project, "refresh", "rows_main.agc", "type-at", *position("rows.agc", ROWS, "field.name", 7))
+    assert got == asked(project, "type-at", *position("rows.agc", ROWS, "field.name", 7))
+    assert '"String"' in got[0], got
+
+
 # Three modules in a chain: REPORT imports SIZES, which imports SHAPES. SIZES has a constant read with a method, whose
 # receiver gets an id past the ids of the parser.
 SHAPES = "def scale(n: Int) -> Int\n  return n * 2\nend\n"

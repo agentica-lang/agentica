@@ -11,10 +11,12 @@ struct FunctionCopy
   next_id: Int
 end
 
-## A copied list of statements and the first id after the ids of the copy.
+## A copied list of statements, the first id after the ids of the copy, and the id in the copy of each id of the
+## original.
 struct BodyCopy
   body: List[Ast.Stmt]
   next_id: Int
+  ids: Map[Int, Int]
 end
 
 ## A copy of a function whose ids start at first_id.
@@ -26,7 +28,7 @@ end
 ## A copy of a list of statements whose ids start at first_id.
 def copy_body(body: List[Ast.Stmt], first_id: Int) -> BodyCopy
   ids = numbering(ids_stmts([], body), first_id)
-  BodyCopy(body: fresh_stmts(body, ids), next_id: first_id + ids.size)
+  BodyCopy(body: fresh_stmts(body, ids), next_id: first_id + ids.size, ids: ids)
 end
 
 ## A copy of a program whose ids start at first_id.

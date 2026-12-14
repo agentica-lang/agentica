@@ -379,7 +379,8 @@ struct WhileStmt
   span: Source.Span
 end
 
-## for variable in iterable ... end.
+## for variable in iterable ... end. compile_time is true for `comptime for field in Type.members`, whose body the
+## checker copies once per field of the struct (docs/grammar/06-semantics.md); its span starts at `comptime`.
 struct ForStmt
   id: Int
   variable: String
@@ -387,6 +388,7 @@ struct ForStmt
   iterable: Expr
   body: List[Stmt]
   span: Source.Span
+  compile_time: Bool = false
 end
 
 ## break or next; kind is that word.

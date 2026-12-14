@@ -172,6 +172,8 @@ def resolved(
         State.Resolved.VariantName -> direct
         State.Resolved.Values(_, _) -> direct
         State.Resolved.Parse(_, _) -> direct
+        State.Resolved.FieldName(_) -> direct
+        State.Resolved.Field(_) -> direct
       end
 
     none ->

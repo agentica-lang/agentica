@@ -89,6 +89,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | command | comando | A CLI command; `command` in code stays |
 | comment | comentario | Code comments only |
 | comparison | comparación |  |
+| compile time | tiempo de compilación | When the checker runs, before the program |
 | compiler | compilador | The program that turns source into bytecode |
 | composition root | raíz de composición | The place that builds the parts |
 | compute pool | grupo de hilos de cómputo | The threads of `compute def` calls |

@@ -1,0 +1,41 @@
+program #40 0:1:1-278:18:1
+  module "comptime.agc"
+    declaration: struct-decl #4 0:1:1-42:5:1 name="User"
+      field: field-decl #1 14:2:3-27:3:1 name="name"
+        type: type-ref #0 20:2:9-26:2:15 name="String"
+      field: field-decl #3 29:3:3-38:4:1 name="age"
+        type: type-ref #2 34:3:8-37:3:11 name="Int"
+    declaration: function-decl #26 43:6:1-217:14:1 name="row"
+      param: param #6 51:6:9-61:6:19 name="user"
+        type: type-ref #5 57:6:15-61:6:19 name="User"
+      result: type-ref #8 66:6:24-78:6:36 name="List"
+        arg: type-ref #7 71:6:29-77:6:35 name="String"
+      body: binding #12 81:7:3-106:8:1 name="cells"
+        type: type-ref #10 88:7:10-100:7:22 name="List"
+          arg: type-ref #9 93:7:15-99:7:21 name="String"
+        value: list-lit #11 103:7:25-105:7:27 type=List(String)
+      body: for-stmt #23 108:8:3-204:11:1 variable="field" comptime
+        iterable: field-access #13 130:8:25-142:8:37 name="members" type=List(Struct(StructMember)) resolved=members(name, age)
+          target: type-expression #54 130:8:25-134:8:29 name="User"
+        body: binding #22 147:9:5-198:10:1 name="cells"
+          value: method-call #21 155:9:13-197:9:55 name="push" type=List(String) resolved=call("List.append", List(String))
+            target: name-ref #14 155:9:13-160:9:18 name="cells" type=List(String)
+            arg: interpolation #20 166:9:24-196:9:54 type=String
+              part: field-access #16 169:9:27-179:9:37 name="name" type=String resolved=field-name("name")
+                target: name-ref #15 169:9:27-174:9:32 name="field"
+              part: text "="
+              part: index-access #19 183:9:41-194:9:52 type=String resolved=field("name")
+                target: name-ref #17 183:9:41-187:9:45 name="user" type=Struct(User)
+                index: name-ref #18 188:9:46-193:9:51 name="field"
+      body: return-stmt #25 207:12:3-212:12:8 implicit
+        value: name-ref #24 207:12:3-212:12:8 name="cells" type=List(String)
+    declaration: function-decl #36 218:15:1-278:18:1 name="main"
+      result: type-ref #27 232:15:15-236:15:19 name="Void"
+      body: expr-stmt #35 239:16:3-274:17:1
+        value: call #34 239:16:3-273:16:37 name="puts" piped=false type=Void
+          arg: call #33 244:16:8-272:16:36 name="row" piped=false type=List(String)
+            arg: construct #32 248:16:12-271:16:35 type="User" type=Struct(User)
+              arg: named-arg #29 253:16:17-262:16:26 name="name"
+                value: literal #28 259:16:23-262:16:26 value=string:"a" type=String
+              arg: named-arg #31 264:16:28-270:16:34 name="age"
+                value: literal #30 269:16:33-270:16:34 value=int:1 type=Int

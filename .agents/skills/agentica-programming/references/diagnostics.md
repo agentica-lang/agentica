@@ -114,6 +114,10 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
 - `CHECK-NOT-INDEXABLE`, `CHECK-NOT-A-LIST`: an index on a non-list/map (a
   String uses `s.at(i)` or `s.slice(start, length)`); `for` over something that
   is not a list, set or range.
+- `CHECK-COMPTIME-ITERABLE`, `CHECK-COMPTIME-FIELD`, `CHECK-COMPTIME-PLACE`,
+  `PARSE-COMPTIME-FORM`: `comptime for f in User.members` needs a struct's
+  `members`; use `f` only as `f.name` or `value[f]`; no `break`/`next`
+  straight in it, and not in a block (`language-program-types.md`).
 - `CHECK-UNKNOWN-VARIANT`, `CHECK-ENUM-POSITIONAL-ARGS`,
   `CHECK-ENUM-TYPE-INFERENCE`: unknown enum variant; named arguments to a
   variant; a generic enum or struct type not known from payloads, field values

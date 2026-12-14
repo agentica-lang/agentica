@@ -82,6 +82,14 @@ end
 
 ## Checks target.name: a struct field, or a method without arguments (to_s, size, ...).
 def check_field_access(cx: State.Cx, st: State.St, node: Ast.FieldAccess, expected: T.Type) -> Result[State.Out]
+  case node.target
+    Ast.Expr.Name(name) ->
+      field = cx.comptime_fields.get(name.name)
+      return comptime_member(cx, st, node, field.unwrap!) if field.some?
+
+    _ -> st = st
+  end
+
   try not_a_type(cx, st, node.target, node.safe)
   case node.target
     Ast.Expr.TypeName(type_name) ->
@@ -101,6 +109,44 @@ def check_field_access(cx: State.Cx, st: State.St, node: Ast.FieldAccess, expect
   return check_struct_field(cx, target.st, node, target.type) if field_target?(cx, target.type, node.name)
 
   method_on(cx, target, node.id, node.target, node.name, [], [], node.span, false, expected)
+end
+
+## `value[field]` in a copy of a `comptime for` body: the field of that copy, read from a value of the struct the loop
+## iterates (CHECK-TYPE-MISMATCH at the value otherwise), with the rules and the type of `value.name`.
+def check_comptime_index(
+  cx: State.Cx,
+  st: State.St,
+  node: Ast.IndexAccess,
+  field: State.ComptimeField,
+) -> Result[State.Out]
+  target = try State.expr(cx, st, node.target, T.Type.Unknown)
+  if !T.is?(target.type, "Struct") or T.name(target.type) != field.owner
+    message = "value[field] reads a field of #{T.display_name(field.owner)}, found #{T.to_text(target.type)}"
+    return error(State.fail(cx, target.st, "CHECK-TYPE-MISMATCH", message, Ast.expr_span(node.target)))
+  end
+
+  access = Ast.FieldAccess(
+    id: node.id,
+    target: node.target,
+    name: field.name,
+    name_span: Ast.expr_span(node.index),
+    span: node.span,
+  )
+
+  out = try check_struct_field(cx, target.st, access, target.type)
+  ok(State.Out(st: State.record_resolved(out.st, node.id, State.Resolved.Field(field.name)), type: out.type))
+end
+
+## The name of a `comptime for` used other than as `field.name` or the index of `value[field]`: CHECK-COMPTIME-FIELD.
+def comptime_field_use(cx: State.Cx, st: State.St, span: Source.Span) -> String
+  State.fail_help(
+    cx,
+    st,
+    "CHECK-COMPTIME-FIELD",
+    "a comptime field is not a value",
+    span,
+    "field.name is the name of the field, and value[field] its value in a struct",
+  )
 end
 
 ## target&.name(args): the method (or Fn field) of the value inside an Optional target, as `.` would take it on that
@@ -320,6 +366,14 @@ def field_target?(cx: State.Cx, target: T.Type, name: String) -> Bool
   end
 
   true
+end
+
+# `field.name` of a comptime field is its name; any other member is CHECK-COMPTIME-FIELD.
+def comptime_member(cx: State.Cx, st: State.St, node: Ast.FieldAccess, field: State.ComptimeField) -> Result[State.Out]
+  return error(comptime_field_use(cx, st, node.span)) if node.name != "name" or node.safe.some?
+
+  resolved = State.record_resolved(st, node.id, State.Resolved.FieldName(field.name))
+  ok(State.Out(st: resolved, type: T.Type.String))
 end
 
 # The type of the field, CHECK-UNKNOWN-FIELD when the struct has none of that name.

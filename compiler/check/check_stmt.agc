@@ -5,9 +5,11 @@ import Model from "../catalog/builtin_model"
 import Builtins from "../catalog/builtins"
 import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
+import AstCopy from "../syntax/ast_copy"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import DefaultChecks from "check_defaults"
+import Comptime from "comptime"
 import Flow from "check_flow"
 import Infer from "check_infer"
 import State from "check_state"
@@ -302,6 +304,12 @@ end
 def check_loop_control(cx: State.Cx, st: State.St, node: Ast.LoopControl) -> Result[State.St]
   return ok(st) if st.loops > 0
 
+  if st.capture.none? and !cx.comptime_fields.empty?
+    message = "#{node.kind} cannot leave a copy of a comptime for body"
+    help = "a comptime for runs its body once per field, with no loop at run time; use if around the statements"
+    return error(State.fail_help(cx, st, "CHECK-COMPTIME-PLACE", message, node.span, help))
+  end
+
   help = "use it inside while or for; a function cannot break its caller's loop, so return a value and test it there"
   case st.capture
     some(_) -> help = "inside a block, return leaves the block (Ruby's next); a block cannot break its caller's loop"
@@ -535,6 +543,8 @@ def for_help(type: T.Type) -> String
 end
 
 def check_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[State.St]
+  return check_comptime_for(cx, st, node) if node.compile_time
+
   iterable = try State.expr(cx, st, node.iterable, T.Type.Unknown)
   type = iterable.type
   if !T.is?(type, "List") and !T.is?(type, "Set") and !T.is?(type, "Range") and !T.is?(type, "Bytes")
@@ -570,6 +580,58 @@ def check_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[State.St]
   inner = State.record_bound(inner, node.id, [element])
   inner = try in_loop(cx, inner, node.body)
   ok(State.leave(inner, iterable.st))
+end
+
+# A copy of the body for each field of the struct, with fresh ids after the program's, checked in a scope of its own
+# with the loop name standing for that field (State.Cx.comptime). There is no loop at run time, so `break` and `next`
+# cannot leave a copy (check_loop_control); the copies are recorded for the lowering (Comptime.expand).
+def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[State.St]
+  if st.capture.some?
+    return error(
+      State.fail_help(
+        cx,
+        st,
+        "CHECK-COMPTIME-PLACE",
+        "comptime for cannot be inside a block or a lambda",
+        node.span,
+        "put the comptime for in the body of the function",
+      ),
+    )
+  end
+
+  owner = try Comptime.owner(cx, st, node)
+  head = try State.expr(cx, st, node.iterable, T.Type.Unknown)
+  current = head.st
+  try State.reserve_local(cx, current, node.variable, node.variable_span)
+  if cx.comptime_fields.has_key?(node.variable) or State.lookup(current, node.variable).some?
+    message = "\"#{node.variable}\" is already visible; Agentica does not allow shadowing"
+    help = "choose another name for the field of the loop"
+    return error(State.fail_help(cx, current, "CHECK-SHADOWED-NAME", message, node.variable_span, help))
+  end
+
+  statements: List[Ast.Stmt] = []
+  for field in cx.structs[owner]
+    first = current.types.size
+    if first < cx.copies_from
+      first = cx.copies_from
+    end
+
+    copy = AstCopy.copy_body(node.body, first)
+    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    bound = State.ComptimeField(owner: owner, name: field.name)
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
+    done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
+    return error(Comptime.in_copy(done.message, node, owner, field.name)) if !done.ok?
+
+    current = State.leave(done.unwrap!, current).with(loops: current.loops)
+    if statements.empty?
+      current = State.mirror(current, copy.ids)
+    end
+
+    statements = statements.concat(copy.body)
+  end
+
+  ok(current.with(unrolled: current.unrolled.put(node.id, statements)))
 end
 
 def in_loop(cx: State.Cx, st: State.St, body: List[Ast.Stmt]) -> Result[State.St]

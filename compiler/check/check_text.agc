@@ -108,6 +108,8 @@ def resolved_text(resolved: State.Resolved) -> String
     State.Resolved.VariantName -> "variant-name"
     State.Resolved.Values(name, variants) -> "values(#{Text.quote(name)}, #{variants.join(", ")})"
     State.Resolved.Parse(name, first) -> "parse(#{Text.quote(name)}, #{first})"
+    State.Resolved.FieldName(name) -> "field-name(#{Text.quote(name)})"
+    State.Resolved.Field(name) -> "field(#{Text.quote(name)})"
   end
 end
 

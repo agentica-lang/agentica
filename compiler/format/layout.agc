@@ -795,7 +795,12 @@ def statement_doc(c: Context, stmt: Ast.Stmt, forced: Bool) -> Docs.Doc
       key = Comments.key_of("ForStmt", node.span)
       items = statement_items(c, node.body).concat(dangling_items(c, key))
       iterable = head_doc(c, node.iterable, false)
-      head = Docs.Doc.Concat([text("for #{node.variable} in "), iterable, text(optional_do(c, node.iterable))])
+      word = "for"
+      if node.compile_time
+        word = "comptime for"
+      end
+
+      head = Docs.Doc.Concat([text("#{word} #{node.variable} in "), iterable, text(optional_do(c, node.iterable))])
       Docs.Doc.Concat([head, body(c, items), Docs.Doc.HardLine, text("end")])
     Ast.Stmt.Control(node) -> text(node.kind)
     Ast.Stmt.Case(node) -> case_doc(c, node)

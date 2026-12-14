@@ -243,6 +243,8 @@ def check_name(cx: State.Cx, st: State.St, node: Ast.NameRef) -> Result[State.Ou
     )
   end
 
+  return error(Methods.comptime_field_use(cx, st, node.span)) if cx.comptime_fields.has_key?(node.name)
+
   binding = State.lookup(st, node.name)
   return ok(State.Out(st: State.read(st, binding.unwrap!), type: binding.unwrap!.type)) if binding.some?
 
@@ -708,6 +710,14 @@ def check_map(cx: State.Cx, st: State.St, node: Ast.MapLit, expected: T.Type) ->
 end
 
 def check_index(cx: State.Cx, st: State.St, node: Ast.IndexAccess) -> Result[State.Out]
+  case node.index
+    Ast.Expr.Name(name) ->
+      field = cx.comptime_fields.get(name.name)
+      return Methods.check_comptime_index(cx, st, node, field.unwrap!) if field.some?
+
+    _ -> st = st
+  end
+
   target = try State.expr(cx, st, node.target, T.Type.Unknown)
   if T.is?(target.type, "Map")
     index = try State.expr(cx, target.st, node.index, T.key(target.type))

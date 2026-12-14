@@ -814,3 +814,29 @@ def test_a_duration_that_names_a_long_constant_of_a_stubbed_module_answers_alike
     failed = settled(ws, source=wrong, needle="Lim.NO_WAIT")
     assert failed[0][0] == 1
     assert json.loads(failed[0][2])["code"] == "CHECK-INVALID-DURATION"
+
+
+ROWS = ("struct Row\n  name: String\n  size: Int\nend\n\n"
+        "def cells(row: Row) -> List[String]\n  out: List[String] = []\n  comptime for field in Row.members\n"
+        "    out = out.push(\"#{field.name}=#{row[field]}\")\n  end\n\n  out\nend\n")
+
+
+def test_a_module_with_a_comptime_loop_answers_alike_cold_and_warm_across_edits(ws):
+    """The copies of a comptime loop take ids after the program's; an entry of the module must not change them."""
+    main = ws.project / "rows_main.agc"
+    steps = [
+        ('puts(Rows.cells(Rows.Row(name: "a", size: 1)))', ROWS),
+        ('puts(Rows.cells(Rows.Row(name: "b", size: 2)))', ROWS),
+        ('puts(Rows.cells(Rows.Row(name: "b", size: 2)))', ROWS.replace("#{row[field]}", "#{row[field] + 1}")),
+        ('puts(Rows.cells(Rows.Row(name: "c", size: 2)))', ROWS),
+    ]
+    codes = []
+    for line, rows in steps:
+        (ws.project / "rows.agc").write_text(rows, encoding="utf-8")
+        main.write_text('import Rows from "rows"\n\ndef main() -> Void\n  %s\nend\n' % line, encoding="utf-8")
+        cold, warm, again = (ask(ws, ["--json", *flags, "check", main]) for flags in (["--no-cache"], [], []))
+        assert (cold.code, cold.stdout, cold.stderr) == (warm.code, warm.stdout, warm.stderr), line
+        assert (warm.code, warm.stdout, warm.stderr) == (again.code, again.stdout, again.stderr), line
+        codes.append(cold.code)
+    assert codes == [0, 0, 1, 0]
+    assert entries(ws)

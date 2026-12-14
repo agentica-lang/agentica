@@ -270,7 +270,7 @@ def test_a_folder_and_no_path_lint_every_file(tmp_path):
     assert report(lint_json("src", cwd=tmp_path), 0)["checked"] == 1
 
 
-GROWN = "def f(text: String) -> String\n{body}\n  return text\nend\n"
+GROWN = "struct P\n  x: Int\n  y: Int\nend\n\ndef f(text: String) -> String\n{body}\n  return text\nend\n"
 
 
 GROWN_CASES = [
@@ -285,6 +285,12 @@ GROWN_CASES = [
         ("bound_after_the_loop", '  for i in 0...3\n    s = s + "x"\n  end\n  s = ""', None),
         ("a_parameter", '  for i in 0...3\n    text += "x"\n  end', 'text += "x"'),
         ("a_while_loop", '  s = ""\n  while s.size < 3\n    s = s + text\n  end', "s = s + text"),
+        ("a_comptime_loop_is_not_a_loop", '  s = ""\n  comptime for f in P.members\n    s += f.name\n  end', None),
+        (
+            "a_comptime_loop_in_a_loop",
+            '  s = ""\n  for i in 0...3\n    comptime for f in P.members\n      s += f.name\n    end\n  end',
+            "s += f.name",
+        ),
         ("a_block_starts_again", '  s = ""\n  for i in 0...3\n    text.each do |c: String|\n      s = s + c\n    end\n  end', None),
 ]
 

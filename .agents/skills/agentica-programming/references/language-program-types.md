@@ -234,6 +234,12 @@ end
 - `User.members` (on the type, not a value) is a `List[StructMember]` of the
   fields in declaration order (`name: String`, `type: String` as source with
   aliases expanded). A field called `members` is still read as `user.members`.
+- `comptime for field in User.members ... end` copies its body once per field
+  (no run-time loop): `field.name` is the `String` name and `user[field]` reads
+  that field with its own type. The name is no value (`CHECK-COMPTIME-FIELD`);
+  no `break`/`next` straight in the body and no `comptime for` in a block
+  (`CHECK-COMPTIME-PLACE`); the head is the `members` of a struct with fields
+  (`CHECK-COMPTIME-ITERABLE`). `comptime` is reserved.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that

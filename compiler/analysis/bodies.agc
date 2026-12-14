@@ -253,7 +253,12 @@ def statement(walk: Purity.Program, stmt: Ast.Stmt) -> Model.Node
       leaf("while", Types.Type.Unknown, node.span).with(children: [condition, block(walk, node.body, node.span)])
     Ast.Stmt.For(node) ->
       iterable = expression(walk, node.iterable)
-      leaf("for", Types.Type.Unknown, node.span).with(
+      kind = "for"
+      if node.compile_time
+        kind = "comptime-for"
+      end
+
+      leaf(kind, Types.Type.Unknown, node.span).with(
         type: bound(walk, node.id, 0),
         text: node.variable,
         children: [iterable, block(walk, node.body, node.span)],
@@ -385,6 +390,8 @@ def expression(walk: Purity.Program, expr: Ast.Expr) -> Model.Node
             State.Resolved.VariantName -> method_node(walk, node.name, type, span, given)
             State.Resolved.Values(_, _) -> method_node(walk, node.name, type, span, given)
             State.Resolved.Parse(_, _) -> method_node(walk, node.name, type, span, given)
+            State.Resolved.FieldName(_) -> method_node(walk, node.name, type, span, given)
+            State.Resolved.Field(_) -> method_node(walk, node.name, type, span, given)
           end
 
         none -> method_node(walk, node.name, type, span, given)

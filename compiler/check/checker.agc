@@ -37,7 +37,8 @@ import Prelude from "prelude_files"
 ## call of a generic function or builtin, by id of the call (State.record_type_args), for `Analysis.bodies`.
 ## constant_types is the type of each constant
 ## by linked name (a later check of the same program takes them with the entries of the modules it does not check
-## again).
+## again). unrolled is the statements of the checked copies of each `comptime for`, by its id (State.St.unrolled),
+## which the lowering puts in place of the loop (Comptime.expand).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -50,6 +51,7 @@ struct Checked
   bound: Map[Int, List[T.Type]]
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[T.Type]] = {}
+  unrolled: Map[Int, List[Ast.Stmt]] = {}
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
@@ -208,7 +210,17 @@ def start(linked: Linker.Linked) -> State.Cx
     lenient: Set.new([]),
     std: std_prefixes(linked.modules),
     modules: linked.modules,
+    copies_from: copies_from(linked),
   )
+end
+
+# Where the ids of the copies of `comptime for` bodies may start: past the parser's ids and the room for the
+# receivers that the linker gives the id of a call plus the parser's ids (Rewrite.type_receiver), which Linked.ids
+# counts only when a file declares a constant.
+def copies_from(linked: Linker.Linked) -> Int
+  return linked.ids if linked.receivers >= 0
+
+  linked.ids * 2
 end
 
 # The prefixes of the modules of the standard library, which CHECK-UNUSED-VARIABLE does not count as the program's own
@@ -451,6 +463,7 @@ def check_all(
     bound: attached.st.bound,
     slots: attached.st.slots,
     type_args: attached.st.type_args,
+    unrolled: attached.st.unrolled,
   )
 
   ok(Recovered(checked: checked, problems: problems, failed: failed))

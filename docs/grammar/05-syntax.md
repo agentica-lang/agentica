@@ -358,7 +358,7 @@ if_statement     = "if", expression, NL, block,
                    { "elsif", expression, NL, block },
                    [ "else", NL, block ], "end", NL ;
 while_statement  = "while", expression, [ "do" ], NL, block, "end", NL ;
-for_statement    = "for", NAME, "in", expression, [ "do" ], NL,
+for_statement    = [ "comptime" ], "for", NAME, "in", expression, [ "do" ], NL,
                    block, "end", NL ;
 case_statement   = case_expression, NL ;
 case_expression  = "case", expression, [ "do" ], NL,

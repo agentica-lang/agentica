@@ -1,0 +1,1 @@
+ERROR CHECK-COMPTIME-FIELD 97:7:10-102:7:15 "a comptime field is not a value" "field.name is the name of the field, and value[field] its value in a struct" signature="main() -> Void" labels=[75:6:25-87:6:37 "in the copy for field \"name\" of User"] file="comptime-field.agc"

@@ -8,6 +8,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `comptime for field in User.members` runs its body once per field of a struct, with `field.name` and `value[field]` typed as that field (#2256).
+
+### Changed
+
+- **Breaking:** `comptime` is a reserved word; rename a variable, field or function called `comptime` (#2256).
+
 ## [0.44.0] - 2026-12-14
 
 ### Fixed

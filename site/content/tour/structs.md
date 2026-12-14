@@ -246,6 +246,31 @@ def main() -> Void
 end
 ```
 
+## Loop over the fields at compile time
+
+`comptime for field in Type.members` runs its body once per field of the struct, in declaration order, with no loop at run time. In each copy `field.name` is the field name and `value[field]` reads that field of a value of the struct, with the field's own type.
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+def main() -> Void
+  user = User(name: "Ana", age: 30)
+  comptime for field in User.members
+    puts("#{field.name}=#{user[field]}")
+  end
+end
+```
+
+```output
+name=Ana
+age=30
+```
+
+Each copy is checked on its own, so `n: Int = user[field]` is `CHECK-TYPE-MISMATCH` in the copy for `name`, with a note that names the field. The loop name is no value: `puts(field)` is `CHECK-COMPTIME-FIELD`. `break` and `next` cannot leave a copy, and the loop cannot be inside a block (`CHECK-COMPTIME-PLACE`). The head must be a struct's `members` (`CHECK-COMPTIME-ITERABLE`).
+
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.
 
 ## Type parameters

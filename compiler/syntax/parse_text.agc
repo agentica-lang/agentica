@@ -637,7 +637,12 @@ def print_stmt(out: List[String], at: Margin, role: String, stmt: Ast.Stmt) -> L
       lines = print_expr(lines, child, "condition", node.condition)
       print_stmts(lines, child, "body", node.body)
     Ast.Stmt.For(node) ->
-      lines = out.push(head(at, role, "for-stmt", node.id, node.span, " variable=#{Text.quote(node.variable)}"))
+      attrs = " variable=#{Text.quote(node.variable)}"
+      if node.compile_time
+        attrs += " comptime"
+      end
+
+      lines = out.push(head(at, role, "for-stmt", node.id, node.span, attrs))
       lines = print_expr(lines, child, "iterable", node.iterable)
       print_stmts(lines, child, "body", node.body)
     Ast.Stmt.Control(node) -> out.push(head(at, role, "loop-control", node.id, node.span, " kind=#{node.kind}"))

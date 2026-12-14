@@ -68,7 +68,7 @@ Reserved words of the core, which cannot be used as identifiers:
 
 ```text
 def struct enum case do import export end if elsif else while for in return try
-true false nil and or not
+true false nil and or not comptime
 ```
 
 A reserved word where a name goes (a parameter, a function, a field, a local

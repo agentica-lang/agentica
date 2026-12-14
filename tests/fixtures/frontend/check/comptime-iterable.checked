@@ -1,0 +1,1 @@
+ERROR CHECK-COMPTIME-ITERABLE 65:6:25-78:6:38 "comptime for iterates over the fields of a struct" "write the struct's members: comptime for field in User.members" signature="main() -> Void" file="comptime-iterable.agc"
