@@ -1,0 +1,24 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 1908,
+  "stdout": [
+    "name=ann;age=41;score=1.5;admin=true;nick=an",
+    "name=ñandú|x;age=-3;score=-0.0;admin=false;rank=7",
+    "3:ann2:413:1.54:true2:an~",
+    "7:ñandú|x2:-33:0.05:false~1:7",
+    "ok: 3:ann2:413:1.54:true2:an~",
+    "ok: 7:ñandú|x2:-33:0.05:false~1:7",
+    "ok: 1:c1:24:0.255:false~~",
+    "error: the field name is missing",
+    "error: the field age: cannot convert \"two\" to Int",
+    "error: the field admin: cannot convert \"yes\" to Bool",
+    "error: the field rank: cannot convert \"x\" to Int",
+    "3:a|b1:c",
+    "1:a3:b|c",
+    "3:1:a0:",
+    "0:3:1:a",
+    ""
+  ],
+  "stderr": []
+}

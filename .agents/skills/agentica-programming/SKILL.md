@@ -86,7 +86,7 @@ Read only what the task needs.
 | `crypto.md` | `OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `RSA`, `Random`), `Base64`, hex |
 | `regex.md` | `std/regex` and `/re/` literals |
 | `logger.md` | `std/logger`: open it when writing a server, a worker, a package or any long-running program, which logs with it (levels, fields, no secrets) |
-| `<name>.md` | `std/<name>`: `archive` (TAR/ZIP by allowlist), `cache` (string cache tasks share), `cookie`, `html`, `mime`, `option_parser` (command-line options), `toml`, `uri` (percent-encoding, query strings) |
+| `<name>.md` | `std/<name>`: `archive` (TAR/ZIP by allowlist), `cache` (string cache tasks share), `cookie`, `derive` (struct to and from `Map[String, String]`, keys), `html`, `mime`, `option_parser` (command-line options), `toml`, `uri` (percent-encoding, query strings) |
 | `eag.md` | `<<~EAG` templates and `std/eag` |
 | `native.md` | C functions (`extern`, `compute def`, `C.Pointer`, memory reads, resources) |
 | `native-modules.md` | C code written for Agentica (`extern module`, the types that cross) |

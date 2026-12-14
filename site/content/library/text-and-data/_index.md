@@ -14,6 +14,7 @@ description: Work with text and numbers, search and replace text with regular ex
 - Use [HTML](/library/text-and-data/html/) (`std/html`) to escape and unescape HTML text.
 - Use [EAG templates](/library/text-and-data/eag/) (`<<~EAG` and `std/eag`) to build text from a template with ERB tags.
 - Use [Cookie](/library/text-and-data/cookie/) (`std/cookie`) to read a `Cookie` header and to write a `Set-Cookie` header.
+- Use [Derive](/library/text-and-data/derive/) (`std/derive`) to turn any struct into a map of text and back, and into a key for a `Map` or a `Set`.
 - Use [MIME](/library/text-and-data/mime/) (`std/mime`) to find the media type of a file from its name, and to tell which types are text.
 - Use [URI](/library/text-and-data/uri/) (`std/uri`) to percent-encode and decode URL components and to read and write query strings.
 - Use the [OpenSSL builtins](/library/text-and-data/crypto/) to hash a list of bytes with MD5, SHA-1, SHA-256 or SHA-512, to sign it with HMAC-SHA256 or HMAC-SHA512, to compare MACs in constant time, to encrypt with AES-256-GCM, to hash passwords with PBKDF2 and scrypt, to encrypt and MAC payment data with Triple DES and CMAC, to encrypt with an RSA public key, and to draw secure random bytes, hex and UUIDs.
