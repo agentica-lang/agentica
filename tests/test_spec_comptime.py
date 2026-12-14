@@ -4,12 +4,11 @@ Each case is checked with `--json check`: a refused program gives its code and t
 help text are not asserted (AGENTS.md). The body is copied and checked once per field of the struct, with the loop
 name standing for that field: `field.name` is its name and `value[field]` its value.
 """
-import json
 
 import pytest
 
 from tests.agentica_test import cli, run
-from tests.spec_support import Batch, assert_rule
+from tests.spec_support import Batch, analysis_bodies, assert_rule
 
 TYPES = """struct User
   name: String
@@ -146,12 +145,12 @@ CASES += [
         "field.type == Int", "puts(n)")), "end")), "CHECK-COMPTIME-PLACE",
      "\n".join(["comptime if field.type == Int", "        puts(n)", "      end", ""])),
     ("break in a comptime if", program(*loop(*when("field.type == Int", "break"))), "CHECK-COMPTIME-PLACE", "break"),
-    ("a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+    ("a type parameter of the function, bound per instance", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
         "  %s\n" % line for line in loop(*when("field.type == T", "puts(1)"))) + "end\n\ndef main() -> Void\n"
-     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type == T"),
-    ("a list of a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", None, None),
+    ("a list of a type parameter of the function, bound per instance", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
         "  %s\n" % line for line in loop(*when("field.type != List[T]", "puts(1)"))) + "end\n\ndef main() -> Void\n"
-     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type != List[T]"),
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", None, None),
     ("a name that no field has", program(*loop(*when("field.name == \"agee\"", "puts(1)"))),
      "CHECK-COMPTIME-CONDITION", "field.name == \"agee\""),
     ("a type test on a list of a type parameter", program('bag = Bag(items: [1])', *loop(
@@ -256,18 +255,6 @@ def test_a_comptime_if_in_a_case_value_runs(tmp_path):
     assert (result.code, result.stdout) == (0, "name\n4\n4\n3\n"), result.stdout + result.stderr
 
 
-BODIES = """import Analysis from "std/analysis"
-
-def main() -> Void
-  session = Analysis.open(Analysis.workspace())
-  case Analysis.bodies(session, %s)
-    ok(found) -> puts(Analysis.bodies_json(found).to_s)
-    error(e) -> puts("error #{e}")
-  end
-end
-"""
-
-
 def type_nodes(node):
     found = [node] if node["kind"] == "type" else []
     for child in node["children"]:
@@ -277,14 +264,9 @@ def type_nodes(node):
 
 def main_body(tmp_path, loop_body):
     """The Analysis.bodies nodes of main, which loops over the fields of P with `loop_body`."""
-    target = tmp_path / "p.agc"
-    target.write_text("struct P\n  x: Int\n  y: String\nend\n\ndef main() -> Void\n  p = P(x: 1, y: \"a\")\n"
-                      "  comptime for f in P.members\n" + loop_body + "  end\nend\n", encoding="utf-8")
-    driver = tmp_path / "bodies.agc"
-    driver.write_text(BODIES % json.dumps(str(target)), encoding="utf-8")
-    result = run(cli() + [str(driver)])
-    assert result.code == 0, result.stderr
-    return json.loads(result.stdout)["functions"][0]["body"]
+    source = ("struct P\n  x: Int\n  y: String\nend\n\ndef main() -> Void\n  p = P(x: 1, y: \"a\")\n"
+              "  comptime for f in P.members\n" + loop_body + "  end\nend\n")
+    return analysis_bodies(tmp_path, source)[0]["body"]
 
 
 def test_the_copies_take_ids_past_the_receiver_of_the_head_in_a_program_without_constants(tmp_path):

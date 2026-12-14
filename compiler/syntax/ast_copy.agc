@@ -5,10 +5,11 @@
 
 import Ast from "ast"
 
-## A copied function and the first id after the ids of the copy.
+## A copied function, the first id after the ids of the copy, and the id in the copy of each id of the original.
 struct FunctionCopy
   node: Ast.FunctionDecl
   next_id: Int
+  ids: Map[Int, Int]
 end
 
 ## A copied list of statements, the first id after the ids of the copy, and the id in the copy of each id of the
@@ -22,7 +23,7 @@ end
 ## A copy of a function whose ids start at first_id.
 def copy_function(node: Ast.FunctionDecl, first_id: Int) -> FunctionCopy
   ids = numbering(ids_function([], node), first_id)
-  FunctionCopy(node: fresh_function(node, ids), next_id: first_id + ids.size)
+  FunctionCopy(node: fresh_function(node, ids), next_id: first_id + ids.size, ids: ids)
 end
 
 ## A copy of a list of statements whose ids start at first_id.

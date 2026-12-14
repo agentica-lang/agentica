@@ -726,11 +726,50 @@ known (`items: List[T]` is `list?`, and `Optional[T]` and `Box[T]` answer
 too); a field typed by the bare parameter (`value: T` of `Box[T]`) is refused,
 since `T` may itself be an `Optional`. `field.name` still works. A type
 parameter of the function on the type side (`field.type == T`, `List[T]`) is
-`CHECK-COMPTIME-CONDITION` too, and so is `field.name == "text"` when the
-struct has no field of that name. A variable read only in branches that no
-field takes counts as unused. A `comptime if` in a block or a lambda is
-`CHECK-COMPTIME-PLACE`. `comptime elsif` is not a form: the `elsif` and `else`
-of a `comptime if` are compile-time too.
+bound in each instance of the template (below), and `field.name == "text"` is
+`CHECK-COMPTIME-CONDITION` when the struct has no field of that name. A
+variable read only in branches that no field takes counts as unused. A
+`comptime if` in a block or a lambda is `CHECK-COMPTIME-PLACE`. `comptime
+elsif` is not a form: the `elsif` and `else` of a `comptime if` are
+compile-time too.
+
+A generic function whose body holds a `comptime for` or a `comptime if`, or
+that calls or names (`&f`) such a function, is a *template*. Its body is not
+checked once for any type: each call or reference that binds its type
+parameters asks for an *instance*, a copy of the body checked with those types
+in place of the parameters, and the program runs that copy. A `comptime for`
+in a template may iterate a type parameter, `T.members`:
+
+```ruby
+def row[T](value: T) -> List[String]
+  cells: List[String] = []
+  comptime for field in T.members
+    cells = cells.push("#{field.name}=#{value[field]}")
+  end
+
+  cells
+end
+```
+
+`row(user)` and `row(Box(label: "a", value: 1))` are two instances; a field of
+a generic struct has its type argument (`value: Int` here). The rules:
+
+- A call that binds an iterated `T` to anything but a struct with fields is
+  `CHECK-COMPTIME-STRUCT` at the first argument whose type holds `T`, or at the
+  call when the expected result binds it.
+- The call that binds `T` decides privacy, as for JSON: a struct with private
+  fields is `CHECK-PRIVATE-FIELD` at that argument outside its module, and
+  works in an instance asked for from its module, wherever the template is.
+- A problem in an instance points at the template's line, with the field's
+  note at the `comptime for` and a help that names the instance
+  (`row[User]`) and the line and column of the call that asked for it.
+- A template that no call asks for is never checked: its body may hold any
+  mistake until a call uses it, and only the instances asked for are checked.
+- More than 1,000 instances in a program, or types of an instance nested
+  deeper than 32 levels (a template that calls itself with `Box[T]`), is
+  `CHECK-EXPANSION-LIMIT` at the call that asks for one more.
+- `type-at`, `refs` and `Analysis.bodies` read a template with the types of
+  its first instance in the checked files; with none, it has no types.
 
 ### Private fields
 
@@ -888,7 +927,9 @@ of the caller do not mix:
 A type parameter still open after step 4 is `CHECK-ENUM-TYPE-INFERENCE` at the
 call. The call has the result type with the arguments put in. Recursion, mutual
 recursion and a generic function that calls another work; a recursive call may
-use other type arguments, because the checker builds no copy per type. A type
+use other type arguments, because the checker builds no copy per type (a
+template, which has comptime forms, is the exception: one copy per instance,
+see compile-time field loops). A type
 argument may be `Void` where `Void` is valid after substitution (a result, the
 last type of an `Fn`, the completion of a `Result` or a `Task`: `ok()` binds `R`
 to `Void` in `Result[R]`); a parameter or a list item that becomes `Void` is
@@ -896,11 +937,11 @@ to `Void` in `Result[R]`); a parameter or a list item that becomes `Void` is
 `T`. A call is no constant expression (`CHECK-CONSTANT-EXPRESSION`).
 
 **Inside the body.** A type parameter stands only for itself, and the body is
-checked once, whatever the types of the calls. A `T` value can be stored,
-returned, put in a `List`, a `Result`, a `Map` value, a struct or an enum
-payload, captured by a block, and passed to anything that takes that type. A
-`T` annotation is valid in the body (`x: T`, `do |y: T|`). These are errors, as
-they are for an `Fn`:
+checked once, whatever the types of the calls (but for a template). A `T` value
+can be stored, returned, put in a `List`, a `Result`, a `Map` value, a struct or
+an enum payload, captured by a block, and passed to anything that takes that
+type. A `T` annotation is valid in the body (`x: T`, `do |y: T|`). These are
+errors, as they are for an `Fn`:
 
 - `==`, `!=`, arithmetic and ordering: `CHECK-TYPE-MISMATCH`.
 - `puts`, interpolation and the other printing forms: `CHECK-TYPE-MISMATCH`;
@@ -939,8 +980,8 @@ the enclosing function counts as fixed.
 (`M.first_or(xs, 0)`, or `first_or(xs, 0)` after `import {first_or} from "m"`).
 Linking keeps the type parameters local, in the signature and the body: a bare
 `T` does not get the module prefix. Type parameters exist only in the checker:
-the VM sees one body for any type argument, and structs by field names and
-order. Not in the language:
+the VM sees one body for any type argument (one per instance of a template),
+and structs by field names and order. Not in the language:
 constraints on type parameters, type arguments written at a call, generic
 `extern` functions and generic `Map` keys.
 

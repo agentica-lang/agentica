@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "e5799d294c5c"
+source_hash: "c8f2ae535ce9"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -302,6 +302,41 @@ email given: false
 ```
 
 `user[field] + 1` no se comprobaría para `name`, pero la rama que lo contiene solo se conserva para `age`. Una condición que no trata del campo, como `user.age > 1`, es `CHECK-COMPTIME-CONDITION`.
+
+Una función genérica con estas formas es una plantilla: su parámetro de tipo puede ser la estructura, `T.members`, y cada llamada comprueba y ejecuta una copia del cuerpo para el tipo que fija.
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+struct Box[T]
+  label: String
+  value: T
+end
+
+def row[T](value: T) -> String
+  cells: List[String] = []
+  comptime for field in T.members
+    cells = cells.push("#{field.name}=#{value[field]}")
+  end
+
+  cells.join(" ")
+end
+
+def main() -> Void
+  puts(row(User(name: "Ana", age: 30)))
+  puts(row(Box(label: "n", value: 7)))
+end
+```
+
+```output
+name=Ana age=30
+label=n value=7
+```
+
+Una llamada que fija `T` a algo que no es una estructura con campos, como `row(5)`, es `CHECK-COMPTIME-STRUCT` en el argumento. Una estructura con campos privados solo funciona desde su propio módulo (`CHECK-PRIVATE-FIELD`), y una plantilla que ninguna llamada usa no se comprueba.
 
 `Type.codec` está junto a él: el [códec](/library/text-and-data/json/#tcodec) de una estructura o enum que JSON puede leer, un `Codec[T]` con los mismos `members` más `decode`, `encode` y `from`. Así el código genérico obtiene los campos y el JSON de un tipo que no puede nombrar.
 

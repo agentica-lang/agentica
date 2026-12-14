@@ -200,3 +200,26 @@ def covered(text, span):
         return sum(len(line) + 1 for line in lines[:point["line"] - 1]) + point["column"] - 1
 
     return text[offset(span["start"]):offset(span["end"])]
+
+
+BODIES = """import Analysis from "std/analysis"
+
+def main() -> Void
+  session = Analysis.open(Analysis.workspace())
+  case Analysis.bodies(session, %s)
+    ok(found) -> puts(Analysis.bodies_json(found).to_s)
+    error(e) -> puts("error #{e}")
+  end
+end
+"""
+
+
+def analysis_bodies(directory: Path, source: str) -> list[dict[str, object]]:
+    """The functions that Analysis.bodies gives for SOURCE, written to DIRECTORY."""
+    target = directory / "p.agc"
+    target.write_text(source, encoding="utf-8")
+    driver = directory / "bodies.agc"
+    driver.write_text(BODIES % json.dumps(str(target)), encoding="utf-8")
+    result = run(cli() + [str(driver)])
+    assert result.code == 0, result.stderr
+    return json.loads(result.stdout)["functions"]

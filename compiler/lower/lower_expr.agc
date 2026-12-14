@@ -138,7 +138,7 @@ def lower_call(
   count = node.args.size
   form = Builtins.call_ref(node.name, count, Ast.block_call?(node))
   key = ""
-  target = node.name
+  target = cx.instance_at.get(node.id, node.name)
   prelude = form.ok? and Builtins.prelude_form?(form.unwrap!)
   if prelude
     # A builtin written in the prelude is an ordinary call of its function (the checker chose which), and never a tail
@@ -192,7 +192,7 @@ def lower_call(
   made = Lowering.window(fx, want)
   fx = made.fx
   base = made.slot
-  fill = cx.fills.get(node.name)
+  fill = cx.fills.get(cx.instance_at.get(node.id, node.name))
   shape = Defaults.Shape(required: count, total: count, fn_last: false)
   # A builtin or prelude form with defaults; `builtin` and `prelude` are true only when the form exists.
   defaulted = form.ok? and (builtin or prelude) and Builtins.defaulted?(form.unwrap!)
@@ -1150,7 +1150,7 @@ end
 # reference.
 def lower_function_ref(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FunctionRef, want: Int) -> Result[Lowering.Out]
   fx = Lowering.step(fx, node.span)
-  name = node.name
+  name = cx.instance_at.get(node.id, node.name)
   if cx.bodies.has_key?(node.id)
     name = Names.prelude_name(cx.bodies[node.id])
   end

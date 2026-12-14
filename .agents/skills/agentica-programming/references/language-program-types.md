@@ -244,12 +244,19 @@ end
   condition holds; the other branches are not checked for that field.
   Conditions: `field.type == Int` (or `!=`), `field.name == "id"` (or `!=`),
   `field.type.struct?`, `optional?`, `list?`, with `!`, `and`, `or`
-  (`CHECK-COMPTIME-CONDITION` otherwise, also for a name no field has and for
-  a type parameter such as `T`). Comparing `field.type` of a field typed by a
+  (`CHECK-COMPTIME-CONDITION` otherwise, also for a name no field has).
+  Comparing `field.type` of a field typed by a
   struct's type parameter is refused; a type test answers only when the outer
   type is known (`List[T]`, `Optional[T]`), not for a bare `T`. Every
   condition is checked, so a later `elsif` that cannot be decided fails even
   when an earlier branch holds; test `field.name` there.
+- A generic function with comptime forms (or that calls one) is a template:
+  `def row[T](value: T)` with `comptime for field in T.members` is checked and
+  run once per type its calls bind (`field.type == T` compares with that type).
+  `T` must be bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the
+  argument); private fields only from the struct's module
+  (`CHECK-PRIVATE-FIELD`); a template nobody calls is not checked; nesting
+  without end is `CHECK-EXPANSION-LIMIT`.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that

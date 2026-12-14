@@ -280,7 +280,7 @@ def enter_checked(
     next if module.digest == "" or module.clean
 
     stub = ""
-    case CheckCache.stub_of(module.text, module.program)
+    case CheckCache.stub_of(module.text, module.program, templates_of(checked, module.prefix))
       some(found) -> stub = found
       none -> stub = stub
     end
@@ -301,6 +301,12 @@ def enter_checked(
       )
     end
   end
+end
+
+# The names that the module with `prefix` declares its templates with, which its stub keeps whole.
+def templates_of(checked: Checker.Checked, prefix: String) -> Set[String]
+  names = checked.templates.filter do |name: String| name.start_with?(prefix) end
+  Set.new(names.map do |name: String| name.slice(prefix.length, name.length - prefix.length) end)
 end
 
 # The type of each constant of `module` that `checked` recorded, as type_code.agc writes it, by the name the module

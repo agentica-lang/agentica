@@ -22,6 +22,7 @@ import State from "check_state"
 import Statements from "check_stmt"
 import CheckTypes from "check_types"
 import Reuse from "check_reuse"
+import Templates from "comptime_templates"
 import Prelude from "prelude_files"
 
 ## What checking learned: the type of each expression and block, in a list indexed by node id (Unknown for a node that
@@ -38,7 +39,9 @@ import Prelude from "prelude_files"
 ## constant_types is the type of each constant
 ## by linked name (a later check of the same program takes them with the entries of the modules it does not check
 ## again). unrolled is the statements of the checked copies of each `comptime for`, by its id (State.St.unrolled),
-## which the lowering puts in place of the loop (Comptime.expand).
+## which the lowering puts in place of the loop (Comptime.expand). templates are the linked names of the templates,
+## which the lowering leaves out, instances the checked instances in the modules of their templates, which it adds,
+## and instance_at the instance each call or reference of a template names, by its id (comptime_templates.agc).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -52,6 +55,9 @@ struct Checked
   slots: Map[Int, List[Int]] = {}
   type_args: Map[Int, List[T.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
+  templates: List[String] = []
+  instances: List[Linker.LinkedModule] = []
+  instance_at: Map[Int, String] = {}
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
@@ -419,6 +425,11 @@ def check_all(
 
   st = try Natives.check_all(cx, st, linked.modules, taken.clean)
   st = try Hosts.check_all(cx, st, linked.modules, taken.clean)
+  templates = Templates.find(linked.modules)
+  for name in templates.keys
+    cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
+  end
+
   cx = cx.with(json_needs: json_needs(cx, st, linked.modules))
   problems: List[Failure.Problem] = []
   failed: List[String] = []
@@ -432,6 +443,8 @@ def check_all(
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
+          next if cx.templates.has_key?(node.name)
+
           step = Statements.check_function(here, st, node)
           if step.ok?
             st = step.unwrap!
@@ -447,6 +460,10 @@ def check_all(
     end
   end
 
+  expanded = try Templates.expand_all(cx, st, templates, recover, &Statements.check_function)
+  st = expanded.st
+  problems = problems.concat(expanded.problems)
+  failed = failed.concat(expanded.failed)
   # The prelude functions are attached in the order of the calls in `st.bodies`, and their ids start after the ids of
   # the program. With modules taken from an earlier check that order, and so those ids, can differ from a cold check;
   # no answer reads them, so nothing may rely on them.
@@ -464,6 +481,9 @@ def check_all(
     slots: attached.st.slots,
     type_args: attached.st.type_args,
     unrolled: attached.st.unrolled,
+    templates: templates.keys,
+    instances: expanded.modules,
+    instance_at: attached.st.instance_at,
   )
 
   ok(Recovered(checked: checked, problems: problems, failed: failed))
@@ -511,7 +531,7 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
     here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]))
     for decl in module.declarations
       case decl
-        Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
+        Ast.Decl.Function(node) if node.type_parameters.size > 0 and !cx.templates.has_key?(node.name) ->
           step = Statements.check_function(here, st.with(json_uses: []), node)
           if step.ok?
             for use in step.unwrap!.json_uses

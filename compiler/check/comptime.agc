@@ -12,11 +12,12 @@ import State from "check_state"
 
 TYPE_TESTS = ["struct?", "optional?", "list?"]
 
-## The linked name of the struct whose fields the loop iterates: the head is `S.members` with S a struct or a builtin
-## record. Anything else is CHECK-COMPTIME-ITERABLE at the head.
-def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[String]
+## The struct type whose fields the loop iterates: the head is `S.members` with S a struct or a builtin record, or a
+## type parameter of a template bound to one (Cx.bound_types, with its type arguments). Anything else is
+## CHECK-COMPTIME-ITERABLE at the head.
+def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[T.Type]
   found = members_of(cx, node.iterable)
-  return ok(found.unwrap!) if found.some? and !cx.structs[found.unwrap!].empty?
+  return ok(found.unwrap!) if found.some? and !cx.structs[T.name(found.unwrap!)].empty?
 
   if found.some?
     return error(
@@ -24,7 +25,7 @@ def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[String]
         cx,
         st,
         "CHECK-COMPTIME-ITERABLE",
-        "#{T.display_name(found.unwrap!)} has no fields, so the body would never be checked",
+        "#{T.display_name(T.name(found.unwrap!))} has no fields, so the body would never be checked",
         Ast.expr_span(node.iterable),
         "loop over a struct with fields, or remove the loop",
       ),
@@ -163,8 +164,7 @@ end
 # type known before a value binds it; a type test (`exact` false) still reads the outer type, `List[T]` being a list.
 def field_type(cx: State.Cx, st: State.St, expr: Ast.Expr, whole: Ast.Expr, exact: Bool) -> Result[T.Type]
   field = try field_of(cx, st, expr, "type", whole)
-  declared = cx.structs[field.owner].find do |member| member.name == field.name end
-  type = declared.unwrap!.type
+  type = field.type
   return ok(type) if !CheckTypes.has_variables?(type) or (!exact and T.tag(type) != "Var")
 
   message = "the type of field \"#{field.name}\" of #{T.display_name(field.owner)} is #{T.to_text(type)}, "
@@ -207,15 +207,23 @@ def not_a_fact(cx: State.Cx, st: State.St, whole: Ast.Expr) -> String
   )
 end
 
-def members_of(cx: State.Cx, head: Ast.Expr) -> Optional[String]
+def members_of(cx: State.Cx, head: Ast.Expr) -> Optional[T.Type]
   case head
     Ast.Expr.FieldAccess(access) ->
       case access.target
         Ast.Expr.TypeName(name) ->
           return none if access.name != "members" or access.safe.some? or !name.args.empty?
+
+          bound = cx.bound_types.get(name.name)
+          if bound.some?
+            return none if T.tag(bound.unwrap!) != "Struct" or !cx.structs.has_key?(T.name(bound.unwrap!))
+
+            return bound
+          end
+
           return none if !cx.structs.has_key?(name.name) or cx.aliases.has_key?(name.name)
 
-          some(name.name)
+          some(T.Type.Struct(name.name, []))
         _ -> none
       end
 

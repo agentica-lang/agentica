@@ -217,7 +217,12 @@ def rewrite_stmt(cx: Resolve.Context, stmt: Ast.Stmt) -> Result[Ast.Stmt]
       body = try rewrite_stmts(cx, node.body)
       ok(Ast.Stmt.While(node.with(condition: condition, body: body)))
     Ast.Stmt.For(node) ->
-      iterable = try rewrite_expr(cx, node.iterable)
+      found = parameter_members(cx, node)
+      iterable = found.unwrap_or(node.iterable)
+      if found.none?
+        iterable = try rewrite_expr(cx, node.iterable)
+      end
+
       body = try rewrite_stmts(cx, node.body)
       ok(Ast.Stmt.For(node.with(iterable: iterable, body: body)))
     Ast.Stmt.Control(_) -> ok(stmt)
@@ -500,6 +505,44 @@ def rewrite_members(cx: Resolve.Context, node: Ast.Call, written: String, member
       Ast.FieldAccess(id: node.id, target: receiver, name: member, name_span: name_span, span: node.span),
     ),
   )
+end
+
+# The head `T.members` of a `comptime for`, T a type parameter of the function: a field access on the type name T, as
+# for a declared type, which the checker binds in each instance of the template (check/comptime_templates.agc).
+def parameter_members(cx: Resolve.Context, node: Ast.ForStmt) -> Optional[Ast.Expr]
+  return none if !node.compile_time
+
+  case node.iterable
+    Ast.Expr.Call(call) ->
+      parts = call.name.split(".")
+      plain = call.args.size == 0 and !call.parenthesized and !call.piped
+      return none if !plain or parts.size != 2 or parts[1] != "members"
+      return none if !cx.type_parameters.include?(parts[0])
+
+      start = call.span.start
+      size = parts[0].length
+      stop = Source.Position(offset: start.offset + size, line: start.line, column: start.column + size)
+      receiver = Ast.TypeName(
+        id: cx.ids + call.id,
+        name: parts[0],
+        args: [],
+        span: Source.Span(start: start, stop: stop),
+      )
+
+      name_span = member_span(cx, call, size, "members")
+      some(
+        Ast.Expr.FieldAccess(
+          Ast.FieldAccess(
+            id: call.id,
+            target: Ast.Expr.TypeName(receiver),
+            name: "members",
+            name_span: name_span,
+            span: call.span,
+          ),
+        ),
+      )
+    _ -> none
+  end
 end
 
 # Type.parse(text), not piped, on a type of this file or one it imports by name is a method call on the type name, as

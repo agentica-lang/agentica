@@ -1,0 +1,170 @@
+"""Templates (docs/grammar/06-semantics.md): a generic function with comptime forms is checked once per list of types
+its calls bind, through the CLI.
+
+Each case is checked with `--json check`: a refused program gives its code and the text its span covers; message and
+help text are not asserted (AGENTS.md).
+"""
+
+from tests.agentica_test import cli, run
+from tests.spec_support import Batch, analysis_bodies, assert_rule
+
+TYPES = """struct User
+  name: String
+  age: Int
+end
+
+struct Box[T]
+  label: String
+  value: T
+end
+
+struct Empty
+end
+
+"""
+
+CELLS = """def cells[T](value: T) -> List[String]
+  out: List[String] = []
+  comptime for field in T.members
+    out = out.push("#{field.name}=#{value[field]}")
+  end
+
+  out
+end
+
+"""
+
+
+def program(*lines, templates=CELLS):
+    return TYPES + templates + "def main() -> Void\n  user = User(name: \"Ana\", age: 3)\n" + "".join(
+        "  %s\n" % line for line in lines) + "  puts(user.age)\nend\n"
+
+
+def template(head, *body, last="1"):
+    return "def %s\n  comptime for field in T.members\n%s  end\n\n  %s\nend\n\n" % (
+        head, "".join("    %s\n" % line for line in body), last)
+
+
+PICK = template("pick[T, U](value: T, probe: U) -> Int", "comptime if field.type == U", '  puts(field.name)', "end")
+LISTED = template("pick[T, U](value: T, probe: U) -> Int", "comptime if field.type == List[U]", "  puts(1)", "end")
+OPTIONAL = template("pick[T, U](value: T, probe: U) -> Int", "comptime if field.type != Optional[U]", "  puts(1)", "end")
+BROKEN = template("broken[T](value: T) -> Int", "n: Int = value[field]")
+NAMES = template("names[T]() -> Optional[T]", "puts(field.name)", last="none")
+COUNT = template("count[T](values: List[T]) -> Int", "puts(field.name)", last="values.size")
+DEEP = template("deep[T](value: T, n: Int) -> Int", "puts(field.name)",
+                last="return 0 if n == 0\n\n  deep(Box(label: \"x\", value: value), n - 1)")
+LIB = CELLS
+CONN = "struct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\ndef open() -> Conn = Conn(id: 1, secret: \"s\")\n"
+
+# (name, program, code or None, the text the span covers or None)
+CASES = [
+    ("a template per struct", program("puts(cells(user))", 'puts(cells(Box(label: "b", value: 1)))'), None, None),
+    ("a value that is no struct", program("puts(cells(5))"), "CHECK-COMPTIME-STRUCT", "5"),
+    ("a list of structs", program("puts(cells([user]))"), "CHECK-COMPTIME-STRUCT", "[user]"),
+    ("a struct with no fields", program("puts(cells(Empty()))"), "CHECK-COMPTIME-STRUCT", "Empty()"),
+    ("bound inside an argument", program("puts(count([1]))", templates=COUNT), "CHECK-COMPTIME-STRUCT", "[1]"),
+    ("bound by the expected result", program("found: Optional[User] = names()", "puts(found.none?)",
+                                             templates=NAMES), None, None),
+    ("bound to no struct by the expected result", program("found: Optional[Int] = names()", "puts(found.none?)",
+                                                          templates=NAMES), "CHECK-COMPTIME-STRUCT", "names()"),
+    ("a bound type parameter on the type side", program("puts(pick(user, 1))", templates=PICK), None, None),
+    ("a list of a bound type parameter", program("puts(pick(user, 1))", templates=LISTED), None, None),
+    ("an Optional of a bound type parameter", program("puts(pick(user, 1))", templates=OPTIONAL), None, None),
+    ("a struct parameter bound with the template's", program('puts(pick(Box(label: "b", value: 1), 1))',
+                                                             templates=PICK), None, None),
+    ("a head that names no type parameter", program("puts(cells(user))", templates=CELLS.replace("T.members",
+                                                                                                    "Q.members")),
+     "CHECK-COMPTIME-ITERABLE", "Q.members"),
+    ("a problem in an instance", program("puts(broken(user))", templates=BROKEN), "CHECK-TYPE-MISMATCH",
+     "value[field]"),
+    ("a template nobody calls is not checked", program(templates=BROKEN), None, None),
+    ("types that nest without end", program("puts(deep(user, 2))", templates=DEEP), "CHECK-EXPANSION-LIMIT",
+     'deep(Box(label: "x", value: value), n - 1)'),
+    ("a reference to a template", program("f: Fn[User, List[String]] = &cells", "puts(f.call(user))"), None, None),
+    ("a template that calls a template", program("puts(both(user))", templates=CELLS + "def both[T](value: T) -> "
+                                                 "List[String] = cells(value).concat(cells(value))\n\n"), None, None),
+    ("private fields of another module",
+     {"main.agc": 'import L from "lib"\nimport C from "conn"\n\ndef main() -> Void\n  puts(L.cells(C.open()))\nend\n',
+      "lib.agc": LIB, "conn.agc": CONN}, "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("private fields bound in their module",
+     {"main.agc": 'import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n  puts(L.cells(open()))\nend\n",
+      "lib.agc": LIB}, None, None),
+    ("a template in a module block", TYPES + "module Rows\n" + "".join("  %s\n" % line if line else "\n" for line in
+                                                                        CELLS.rstrip("\n").split("\n")) + "end\n\n"
+     "def main() -> Void\n  puts(Rows.cells(User(name: \"a\", age: 1)))\nend\n", None, None),
+]
+
+batch = Batch()
+checked = batch.fixture()
+
+
+@batch.table("name, source, code, text", CASES, program=lambda name, source, *_: source)
+def test_template_rule(checked, name, source, code, text):
+    found = checked(source)
+    assert_rule(found, source if isinstance(source, str) else source["main.agc"], code, text)
+
+
+def test_a_problem_in_an_instance_names_the_field_and_the_call_that_asked_for_it(checked):
+    source = program("puts(broken(user))", templates=BROKEN)
+    found = checked(source)
+    lines = source.split("\n")
+    call = next(index for index, line in enumerate(lines) if "broken(user)" in line)
+    assert '"name"' in found["labels"][0]["text"]
+    assert ":%d:%d" % (call + 1, lines[call].index("broken(user)") + 1) in found["help"]
+
+
+RUN = TYPES + CELLS + PICK + """def both[T](value: T) -> String = cells(value).join(" ")
+
+def main() -> Void
+  user = User(name: "Ana", age: 3)
+  puts(both(user))
+  puts(both(Box(label: "b", value: 7)))
+  f: Fn[Box[String], List[String]] = &cells
+  puts(f.call(Box(label: "c", value: "s")).join(" "))
+  puts(pick(user, 1))
+  puts(pick(Box(label: "d", value: 2), "t"))
+end
+"""
+
+
+def test_each_instance_runs_with_its_own_types(tmp_path):
+    path = tmp_path / "main.agc"
+    path.write_text(RUN, encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, "name=Ana age=3\nlabel=b value=7\nlabel=c value=s\nage\n1\nlabel\n1\n"
+                                            ), result.stderr
+
+
+def test_a_template_of_another_module_runs_for_a_struct_of_the_caller(tmp_path):
+    (tmp_path / "lib.agc").write_text(LIB, encoding="utf-8")
+    (tmp_path / "main.agc").write_text('import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n"
+                                       "  puts(L.cells(open()))\nend\n", encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "main.agc")])
+    assert (result.code, result.stdout) == (0, '["id=1", "secret=s"]\n'), result.stderr
+
+
+def test_a_template_of_one_entry_runs_in_the_next_in_the_repl(tmp_path):
+    entries = TYPES + CELLS.replace("\n\n  out\n", "\n  out\n") + 'cells(User(name: "a", age: 1))\n' \
+        'cells(Box(label: "b", value: 2))\n'
+    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines()[-2:] == ['=> ["name=a", "age=1"] : List[String]',
+                                               '=> ["label=b", "value=2"] : List[String]']
+
+
+def test_analysis_types_a_template_as_its_first_instance(tmp_path):
+    source = TYPES + CELLS + "def main() -> Void\n  puts(cells(User(name: \"a\", age: 1)))\nend\n"
+    template = next(function for function in analysis_bodies(tmp_path, source) if function["name"] == "cells")
+    lets = [node for node in template["body"] if node["kind"] == "let"]
+    assert [(node["text"], node["type"]["kind"]) for node in lets] == [("out", "builtin")]
+
+
+def test_type_at_inside_a_template_answers_with_its_first_instance(tmp_path):
+    path = tmp_path / "main.agc"
+    path.write_text(RUN, encoding="utf-8")
+    lines = RUN.split("\n")
+    row = next(index for index, line in enumerate(lines) if "value[field]" in line)
+    column = lines[row].index("value[field]") + 1
+    result = run(cli() + ["type-at", "%s:%d:%d" % (path, row + 1, column)])
+    assert result.code == 0, result.stderr
+    assert result.stdout.split("\n")[0].endswith("value: Box[String]")

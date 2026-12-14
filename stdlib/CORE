@@ -95,6 +95,7 @@ check/check_unused.agc
 check/check_variables.agc
 check/checker.agc
 check/comptime.agc
+check/comptime_templates.agc
 check/defaults.agc
 check/format_spec.agc
 check/native_shape.agc

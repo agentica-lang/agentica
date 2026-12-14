@@ -500,6 +500,17 @@ def parts(type: ResolvedType) -> List[ResolvedType]
   end
 end
 
+## The span of the first argument whose parameter type (templates, beside spans) has a variable of the need, else
+## span.
+def binding_span_of(
+  need: ResolvedType,
+  templates: List[ResolvedType],
+  spans: List[Source.Span],
+  span: Source.Span,
+) -> Source.Span
+  binding_span(need, templates, spans, span)
+end
+
 ## The fields of a struct type, with the type arguments of a generic one in place of its parameters.
 def instance_fields(cx: State.Cx, type: Types.Type, fields: List[Model.Named]) -> List[Model.Named]
   parameters = cx.struct_params.get(Types.name(type), [])
@@ -826,6 +837,8 @@ end
 # struct.
 def resolve_plain(cx: State.Cx, st: State.St, ref: TypeRef, completion: Bool) -> Result[ResolvedType]
   name = ref.name
+  return ok(cx.bound_types[name]) if cx.bound_types.has_key?(name)
+
   if cx.type_params.any? do |parameter: String| parameter == name end
     return ok(Types.Type.Var(name))
   elsif name == "Void"
