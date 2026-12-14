@@ -734,11 +734,16 @@ elsif` is not a form: the `elsif` and `else` of a `comptime if` are
 compile-time too.
 
 A generic function whose body holds a `comptime for` or a `comptime if`, or
-that calls or names (`&f`) such a function, is a *template*. Its body is not
-checked once for any type: each call or reference that binds its type
-parameters asks for an *instance*, a copy of the body checked with those types
-in place of the parameters, and the program runs that copy. A `comptime for`
-in a template may iterate a type parameter, `T.members`:
+that calls or names (`&f`) such a function, is a *template*. Its body is
+checked once for any type, as for any generic function: outside the comptime
+forms `T` stays opaque, so `value.age` on a `T` is an error even when every
+caller's type has `age`, and a template nobody calls is still checked. Each
+call or reference that binds its type parameters asks for an *instance*, a
+copy of the body with those types in place of the parameters, where the
+comptime forms (the bodies and conditions of `comptime for` and `comptime if`,
+`value[field]`, `field.name`, `field.type`) are checked; the program runs that
+copy. A `comptime for` in a template may iterate a type parameter,
+`T.members`:
 
 ```ruby
 def row[T](value: T) -> List[String]
@@ -757,17 +762,20 @@ a generic struct has its type argument (`value: Int` here). The rules:
 - A call that binds an iterated `T` to anything but a struct with fields is
   `CHECK-COMPTIME-STRUCT` at the first argument whose type holds `T`, or at the
   call when the expected result binds it.
-- The call that binds `T` decides privacy, as for JSON: a struct with private
-  fields is `CHECK-PRIVATE-FIELD` at that argument outside its module, and
-  works in an instance asked for from its module, wherever the template is.
+- The call that binds `T` decides privacy, as for JSON: an instance reads
+  fields as the module of that call would (a call inside an instance passes
+  on the module that asked for it). A loop over a struct with private fields
+  is `CHECK-PRIVATE-FIELD` at the head of the loop in an instance asked for
+  outside the struct's module; a template that never loops over that struct
+  takes it from anywhere.
 - A problem in an instance points at the template's line, with the field's
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.
-- A template that no call asks for is never checked: its body may hold any
-  mistake until a call uses it, and only the instances asked for are checked.
-- More than 1,000 instances in a program, or types of an instance nested
-  deeper than 32 levels (a template that calls itself with `Box[T]`), is
-  `CHECK-EXPANSION-LIMIT` at the call that asks for one more.
+- The comptime forms of a template that no call asks for are never checked.
+- More than 1,000 instances in a program, or a type of an instance nested
+  deeper than 32 levels or holding more than 10,000 types (a template that
+  calls itself with `Box[T]` or `Two[T, T]`), is `CHECK-EXPANSION-LIMIT` at the
+  call that asks for one more.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 
@@ -927,9 +935,9 @@ of the caller do not mix:
 A type parameter still open after step 4 is `CHECK-ENUM-TYPE-INFERENCE` at the
 call. The call has the result type with the arguments put in. Recursion, mutual
 recursion and a generic function that calls another work; a recursive call may
-use other type arguments, because the checker builds no copy per type (a
-template, which has comptime forms, is the exception: one copy per instance,
-see compile-time field loops). A type
+use other type arguments, because the checker builds no copy per type (the
+comptime forms of a template are the exception: one copy per instance, see
+compile-time field loops). A type
 argument may be `Void` where `Void` is valid after substitution (a result, the
 last type of an `Fn`, the completion of a `Result` or a `Task`: `ok()` binds `R`
 to `Void` in `Result[R]`); a parameter or a list item that becomes `Void` is
@@ -937,7 +945,8 @@ to `Void` in `Result[R]`); a parameter or a list item that becomes `Void` is
 `T`. A call is no constant expression (`CHECK-CONSTANT-EXPRESSION`).
 
 **Inside the body.** A type parameter stands only for itself, and the body is
-checked once, whatever the types of the calls (but for a template). A `T` value
+checked once, whatever the types of the calls (but for the comptime forms of a
+template). A `T` value
 can be stored, returned, put in a `List`, a `Result`, a `Map` value, a struct or
 an enum payload, captured by a block, and passed to anything that takes that
 type. A `T` annotation is valid in the body (`x: T`, `do |y: T|`). These are

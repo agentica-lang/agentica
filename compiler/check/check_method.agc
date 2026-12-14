@@ -133,7 +133,13 @@ def check_comptime_index(
     span: node.span,
   )
 
-  out = try check_struct_field(cx, target.st, access, target.type)
+  # In an instance, a type parameter's fields are read as the module that asked for the instance would read them.
+  judge = cx
+  if field.reader.some?
+    judge = cx.with(prefix: field.reader.unwrap!)
+  end
+
+  out = try check_struct_field(judge, target.st, access, target.type)
   ok(State.Out(st: State.record_resolved(out.st, node.id, State.Resolved.Field(field.name)), type: out.type))
 end
 

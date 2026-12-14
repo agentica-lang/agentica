@@ -1,12 +1,12 @@
-"""Templates (docs/grammar/06-semantics.md): a generic function with comptime forms is checked once per list of types
-its calls bind, through the CLI.
+"""Templates (docs/grammar/06-semantics.md): a generic function with comptime forms is checked once for any type, and
+its comptime forms once per list of types its calls bind, through the CLI.
 
 Each case is checked with `--json check`: a refused program gives its code and the text its span covers; message and
 help text are not asserted (AGENTS.md).
 """
 
 from tests.agentica_test import cli, run
-from tests.spec_support import Batch, analysis_bodies, assert_rule
+from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered
 
 TYPES = """struct User
   name: String
@@ -53,7 +53,15 @@ NAMES = template("names[T]() -> Optional[T]", "puts(field.name)", last="none")
 COUNT = template("count[T](values: List[T]) -> Int", "puts(field.name)", last="values.size")
 DEEP = template("deep[T](value: T, n: Int) -> Int", "puts(field.name)",
                 last="return 0 if n == 0\n\n  deep(Box(label: \"x\", value: value), n - 1)")
-LIB = CELLS
+WIDE = "struct Two[A, B]\n  a: A\n  b: B\nend\n\n" + template(
+    "wide[T](value: T, n: Int) -> Int", "puts(field.name)",
+    last="return 0 if n == 0\n\n  wide(Two(a: value, b: value), n - 1)").replace("T.members", "User.members")
+SPREAD = template("spread[T](value: T, n: Int) -> Int", "puts(field.name)",
+                  last="return 0 if n == 0\n\n  spread(some(value), n - 1) + spread([value], n - 1)").replace(
+                      "T.members", "User.members")
+AGE = template("older[T](value: T) -> Int", "puts(value[field])", last="value.age + 1")
+LIB = CELLS + template("tag[T, U](handle: T, value: U) -> Int", "puts(value[field])", last="0").replace(
+    "T.members", "U.members")
 CONN = "struct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\ndef open() -> Conn = Conn(id: 1, secret: \"s\")\n"
 
 # (name, program, code or None, the text the span covers or None)
@@ -77,15 +85,23 @@ CASES = [
      "CHECK-COMPTIME-ITERABLE", "Q.members"),
     ("a problem in an instance", program("puts(broken(user))", templates=BROKEN), "CHECK-TYPE-MISMATCH",
      "value[field]"),
-    ("a template nobody calls is not checked", program(templates=BROKEN), None, None),
+    ("comptime forms of a template nobody calls", program(templates=BROKEN), None, None),
+    ("an operation on T outside the comptime forms", program("puts(older(user))", templates=AGE),
+     "CHECK-UNKNOWN-METHOD", "value.age"),
+    ("a problem outside the comptime forms of a template nobody calls",
+     program(templates=BROKEN.replace("\n  1\n", '\n  1 + ""\n')), "CHECK-TYPE-MISMATCH", "+"),
     ("types that nest without end", program("puts(deep(user, 2))", templates=DEEP), "CHECK-EXPANSION-LIMIT",
      'deep(Box(label: "x", value: value), n - 1)'),
+    ("types that grow wider without end", program("puts(wide(1, 40))", templates=WIDE), "CHECK-EXPANSION-LIMIT",
+     "wide(Two(a: value, b: value), n - 1)"),
+    ("more than a thousand instances", program("puts(spread(1, 20))", templates=SPREAD), "CHECK-EXPANSION-LIMIT",
+     "spread([value], n - 1)"),
     ("a reference to a template", program("f: Fn[User, List[String]] = &cells", "puts(f.call(user))"), None, None),
     ("a template that calls a template", program("puts(both(user))", templates=CELLS + "def both[T](value: T) -> "
                                                  "List[String] = cells(value).concat(cells(value))\n\n"), None, None),
-    ("private fields of another module",
-     {"main.agc": 'import L from "lib"\nimport C from "conn"\n\ndef main() -> Void\n  puts(L.cells(C.open()))\nend\n',
-      "lib.agc": LIB, "conn.agc": CONN}, "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("private fields of a struct that the template never reads",
+     {"main.agc": 'import L from "lib"\nimport C from "conn"\n\nstruct Row\n  id: Int\nend\n\ndef main() -> Void\n'
+                  '  puts(L.tag(C.open(), Row(id: 1)))\nend\n', "lib.agc": LIB, "conn.agc": CONN}, None, None),
     ("private fields bound in their module",
      {"main.agc": 'import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n  puts(L.cells(open()))\nend\n",
       "lib.agc": LIB}, None, None),
@@ -102,6 +118,32 @@ checked = batch.fixture()
 def test_template_rule(checked, name, source, code, text):
     found = checked(source)
     assert_rule(found, source if isinstance(source, str) else source["main.agc"], code, text)
+
+
+SECRET = CONN + "\ndef own() -> List[String] = L.cells(open())\n"
+
+
+def test_private_fields_are_read_as_the_module_that_asked_for_the_instance(tmp_path):
+    (tmp_path / "lib.agc").write_text(LIB, encoding="utf-8")
+    (tmp_path / "conn.agc").write_text('import L from "lib"\n\n' + SECRET, encoding="utf-8")
+    owner = "puts(S.own())"
+    stranger = "puts(L.cells(S.open()))"
+    for lines in ([owner, stranger], [stranger, owner], [stranger]):
+        main = tmp_path / "main.agc"
+        main.write_text('import L from "lib"\nimport S from "conn"\n\ndef main() -> Void\n%s\nend\n' % "\n".join(
+            "  " + line for line in lines), encoding="utf-8")
+        found = check_paths([str(main)])[str(main)]
+        assert (found["code"], found["file"].split("/")[-1], covered(LIB, found["range"])) == (
+            "CHECK-PRIVATE-FIELD", "lib.agc", "T"), lines
+
+
+def test_the_module_of_the_private_fields_reads_them_through_a_template(tmp_path):
+    (tmp_path / "lib.agc").write_text(LIB, encoding="utf-8")
+    (tmp_path / "conn.agc").write_text('import L from "lib"\n\n' + SECRET, encoding="utf-8")
+    (tmp_path / "main.agc").write_text('import S from "conn"\n\ndef main() -> Void\n  puts(S.own())\nend\n',
+                                       encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "main.agc")])
+    assert (result.code, result.stdout) == (0, '["id=1", "secret=s"]\n'), result.stderr
 
 
 def test_a_problem_in_an_instance_names_the_field_and_the_call_that_asked_for_it(checked):

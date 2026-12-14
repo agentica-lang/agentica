@@ -443,9 +443,7 @@ def check_all(
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
-          next if cx.templates.has_key?(node.name)
-
-          step = Statements.check_function(here, st, node)
+          step = Statements.check_function(here.with(template: cx.templates.has_key?(node.name)), st, node)
           if step.ok?
             st = step.unwrap!
           elsif recover

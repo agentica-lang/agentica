@@ -502,13 +502,21 @@ end
 
 ## The span of the first argument whose parameter type (templates, beside spans) has a variable of the need, else
 ## span.
-def binding_span_of(
+def binding_span(
   need: ResolvedType,
   templates: List[ResolvedType],
   spans: List[Source.Span],
   span: Source.Span,
 ) -> Source.Span
-  binding_span(need, templates, spans, span)
+  names = Set.new(variable_names(need))
+  index = 0
+  while index < templates.size and index < spans.size
+    return spans[index] if variable_names(templates[index]).any? do |name: String| names.include?(name) end
+
+    index += 1
+  end
+
+  span
 end
 
 ## The fields of a struct type, with the type arguments of a generic one in place of its parameters.
@@ -1632,24 +1640,6 @@ def unify_inside(
   end
 
   ok(found)
-end
-
-# The span of the first argument whose parameter type has a variable of the need, else span.
-def binding_span(
-  need: ResolvedType,
-  templates: List[ResolvedType],
-  spans: List[Source.Span],
-  span: Source.Span,
-) -> Source.Span
-  names = Set.new(variable_names(need))
-  index = 0
-  while index < templates.size and index < spans.size
-    return spans[index] if variable_names(templates[index]).any? do |name: String| names.include?(name) end
-
-    index += 1
-  end
-
-  span
 end
 
 # The needs of encode_needs, added to found once each.

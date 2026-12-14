@@ -1,7 +1,8 @@
 ## Templates (docs/grammar/06-semantics.md): a generic function whose body holds a `comptime for` or `comptime if`, or
-## calls a template, is not checked once for any type. A call that binds its type parameters asks for an instance, the
-## template checked again with those types (Cx.bound_types) in a copy of its own with fresh ids; the lowering calls the
-## instance (State.St.instance_at) and never sees the template.
+## calls a template, is checked once for any type with its comptime forms left out (Cx.template). A call that binds its
+## type parameters asks for an instance, the template checked again with those types (Cx.bound_types) in a copy of its
+## own with fresh ids, comptime forms included; the lowering calls the instance (State.St.instance_at) and never sees
+## the template.
 
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -18,9 +19,11 @@ import State from "check_state"
 ## ask for new ones without end.
 LIMIT = 1000
 
-## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc): Box[Box[T]]
-## asked for by Box[T] would otherwise reach LIMIT one slow instance at a time.
+## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc), and how many
+## types one may hold: Box[Box[T]] asked for by Box[T] would otherwise reach LIMIT one slow instance at a time, and
+## Two[T, T] asked for by T doubles at each step.
 DEPTH = 32
+SIZE = 10000
 
 ## A template and the module it is declared in.
 struct Template
@@ -67,10 +70,11 @@ def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
 end
 
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
-## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, and
-## CHECK-PRIVATE-FIELD when a bound struct has private fields that this module may not read, both at the first argument
-## that binds it (`params` and `spans`, else `span`). A binding that still holds a type variable asks for nothing: only
-## the check of a generic body that is no template sees one.
+## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the
+## first argument that binds it (`params` and `spans`, else `span`), and CHECK-EXPANSION-LIMIT when the bound types are
+## too big or there are too many instances. The instance reads private fields as the module of the call would
+## (`reader`; the reader of the instance being checked, inside one), so an instance is kept for each reader. A binding
+## that still holds a type variable asks for nothing: only the check of a template's own body sees one.
 def request(
   cx: State.Cx,
   st: State.St,
@@ -85,52 +89,38 @@ def request(
   types = decl.type_parameters.map do |name: String| found.get(name).unwrap_or(T.Type.Unknown) end
   return ok(st) if types.any? do |type: T.Type| CheckTypes.has_variables?(type) or T.unknown?(type) end
 
-  iterated = iterated_parameters(decl)
-  opened: List[String] = []
-  for index in 0...types.size
-    name = decl.type_parameters[index]
-    type = types[index]
-    at = CheckTypes.binding_span_of(T.Type.Var(name), params, spans, span)
-    if iterated.include?(name) and !fields?(cx, type)
-      message = "#{T.display_name(callee)} loops over the fields of #{name}, and #{T.to_text(type)} is not a struct "
-      message += "with fields"
-      help = "pass a value of a struct with fields for #{name}"
-      return error(State.fail_help(cx, st, "CHECK-COMPTIME-STRUCT", message, at, help))
-    end
-
-    if T.tag(type) == "Struct"
-      hidden = State.private_fields(cx, T.name(type))
-      return error(State.private_field(cx, st, T.name(type), hidden[0], at)) if hidden.size > 0
-
-      opened = opened.push(T.name(type))
-    end
-  end
-
-  known = existing(st, callee, types)
-  return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
-
-  if types.any? do |type: T.Type| nesting(T.to_text(type)) > DEPTH end
-    message = "the types of an instance of #{T.display_name(callee)} nest deeper than #{DEPTH} levels"
+  if types.any? do |type: T.Type| too_big?(type) end
+    message = "the types of an instance of #{T.display_name(callee)} nest deeper than #{DEPTH} levels or hold more "
+    message += "than #{SIZE} types"
     help = "a template that calls itself with a bigger type, such as Box[T], asks for new instances without end"
     return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
+  iterated = iterated_parameters(decl)
+  for index in 0...types.size
+    name = decl.type_parameters[index]
+    type = types[index]
+    if iterated.include?(name) and !fields?(cx, type)
+      message = "#{T.display_name(callee)} loops over the fields of #{name}, and #{T.to_text(type)} is not a struct "
+      message += "with fields"
+      help = "pass a value of a struct with fields for #{name}"
+      at = CheckTypes.binding_span(T.Type.Var(name), params, spans, span)
+      return error(State.fail_help(cx, st, "CHECK-COMPTIME-STRUCT", message, at, help))
+    end
+  end
+
+  reader = cx.reader.unwrap_or(cx.prefix)
+  known = existing(st, callee, types, reader)
+  return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
+
   if st.instances.size >= LIMIT
     message = "the program asks for more than #{LIMIT} instances of templates"
-    help = "a template that calls itself with a bigger type, such as List[T], asks for new instances without end"
+    help = "a template that calls itself with bigger or other types asks for new instances without end"
     return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
   name = instance_name(st, callee, types)
-  asked = State.Instance(
-    name: name,
-    template: callee,
-    types: types,
-    opened: opened.concat(cx.opened),
-    file: cx.file,
-    span: span,
-  )
-
+  asked = State.Instance(name: name, template: callee, types: types, reader: reader, file: cx.file, span: span)
   ok(st.with(instance_at: st.instance_at.put(id, name), instances: st.instances.push(asked)))
 end
 
@@ -179,7 +169,7 @@ def expand_all(
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
       bound_types: bound,
-      opened: asked.opened,
+      reader: some(asked.reader),
       type_params: [],
       functions: cx.functions.put(asked.name, signature),
     )
@@ -312,9 +302,12 @@ def fields?(cx: State.Cx, type: T.Type) -> Bool
   T.tag(type) == "Struct" and cx.structs.has_key?(T.name(type)) and !cx.structs[T.name(type)].empty?
 end
 
-# The name of the instance of `callee` for `types` asked for already.
-def existing(st: State.St, callee: String, types: List[T.Type]) -> Optional[String]
-  found = st.instances.find do |asked: State.Instance| asked.template == callee and same?(asked.types, types) end
+# The name of the instance of `callee` for `types` and `reader` asked for already.
+def existing(st: State.St, callee: String, types: List[T.Type], reader: String) -> Optional[String]
+  found = st.instances.find do |asked: State.Instance|
+    asked.template == callee and asked.reader == reader and same?(asked.types, types)
+  end
+
   return none if !found.ok?
 
   some(found.unwrap!.name)
@@ -345,22 +338,45 @@ def instance_name(st: State.St, callee: String, types: List[T.Type]) -> String
   name
 end
 
-# How deeply the brackets of a type's text nest.
-def nesting(text: String) -> Int
-  deepest = 0
-  open = 0
-  for char in text.chars
-    if char == "["
-      open += 1
-      if open > deepest
-        deepest = open
-      end
-    elsif char == "]"
-      open -= 1
+# Whether the type nests deeper than DEPTH or holds more than SIZE types, counted with an early stop, before any
+# text of it is made: a template that calls itself with Two(a: value, b: value) doubles its type at each step.
+def too_big?(type: T.Type) -> Bool
+  work: List[T.Type] = [type]
+  depths: List[Int] = [1]
+  at = 0
+  while at < work.size
+    return true if at >= SIZE or depths[at] > DEPTH
+
+    for child in parts(work[at])
+      work = work.push(child)
+      depths = depths.push(depths[at] + 1)
     end
+
+    at += 1
   end
 
-  deepest
+  false
+end
+
+# The types directly inside a type.
+def parts(type: T.Type) -> List[T.Type]
+  case type
+    T.Type.Result(item) -> [item]
+    T.Type.Optional(item) -> [item]
+    T.Type.Task(item) -> [item]
+    T.Type.Channel(item) -> [item]
+    T.Type.Address(item) -> [item]
+    T.Type.Lazy(item) -> [item]
+    T.Type.Codec(item) -> [item]
+    T.Type.List(item) -> [item]
+    T.Type.Set(item) -> [item]
+    T.Type.Map(key, value) -> [key, value]
+    T.Type.ATS(key, value) -> [key, value]
+    T.Type.Fn(params, result) -> params.push(result)
+    T.Type.Struct(_, args) -> args
+    T.Type.Enum(_, args) -> args
+    _ -> []
+  end
 end
 
 def taken?(st: State.St, name: String) -> Bool = st.instances.any? do |asked: State.Instance| asked.name == name end
@@ -370,7 +386,12 @@ def taken?(st: State.St, name: String) -> Bool = st.instances.any? do |asked: St
 def asked_at(problem: Failure.Problem, asked: State.Instance) -> Failure.Problem
   start = asked.span.start
   file = asked.file.split("/").last.split("\\").last
-  place = "in #{T.display_name(asked.name)}, asked for at #{file}:#{start.line}:#{start.column}"
+  name = T.display_name(asked.name)
+  if name.length > 80
+    name = name.slice(0, 77) + "..."
+  end
+
+  place = "in #{name}, asked for at #{file}:#{start.line}:#{start.column}"
   case problem.help
     Diag.Help.Hint(text) -> problem.with(help: Diag.Help.Hint("#{text}; #{place}"))
     Diag.Help.NoHelp -> problem.with(help: Diag.Help.Hint(place))

@@ -6,6 +6,7 @@
 import Failure from "../diagnostics/problem"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import Walk from "../syntax/ast_walk"
 import T from "../syntax/types"
 import CheckTypes from "check_types"
 import State from "check_state"
@@ -42,6 +43,45 @@ def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[T.Type]
       "write the struct's members: comptime for field in User.members",
     ),
   )
+end
+
+## The prefix whose view of private fields a loop over a bound type parameter takes (Cx.reader), `none` for any other
+## head.
+def reader_of(cx: State.Cx, node: Ast.ForStmt) -> Optional[String]
+  case node.iterable
+    Ast.Expr.FieldAccess(access) ->
+      case access.target
+        Ast.Expr.TypeName(name) if cx.bound_types.has_key?(name.name) -> cx.reader
+        _ -> none
+      end
+
+    _ -> none
+  end
+end
+
+## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
+## as read, so a local that only a comptime body uses is no unused variable.
+def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
+  current = st
+  work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
+  work = work.concat(conditions.map do |expr: Ast.Expr| Walk.Node.Expr(expr) end)
+  at = 0
+  while at < work.size
+    node = work[at]
+    at += 1
+    binding = case node
+      Walk.Node.Expr(Ast.Expr.Name(name)) -> State.lookup(current, name.name)
+      _ -> none
+    end
+
+    if binding.some?
+      current = State.read(current, binding.unwrap!)
+    end
+
+    work = work.concat(Walk.children(node))
+  end
+
+  current
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.

@@ -251,12 +251,13 @@ end
   condition is checked, so a later `elsif` that cannot be decided fails even
   when an earlier branch holds; test `field.name` there.
 - A generic function with comptime forms (or that calls one) is a template:
-  `def row[T](value: T)` with `comptime for field in T.members` is checked and
-  run once per type its calls bind (`field.type == T` compares with that type).
-  `T` must be bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the
-  argument); private fields only from the struct's module
-  (`CHECK-PRIVATE-FIELD`); a template nobody calls is not checked; nesting
-  without end is `CHECK-EXPANSION-LIMIT`.
+  `def row[T](value: T)` with `comptime for field in T.members` runs once per
+  type its calls bind. The body is checked once with `T` opaque, as any
+  generic (`value.age` on a `T` is an error); only the comptime forms are
+  checked per type (`field.type == T` compares with that type). `T` must be
+  bound to a struct with fields (`CHECK-COMPTIME-STRUCT` at the argument); a
+  loop over private fields works only when the call is in the struct's module
+  (`CHECK-PRIVATE-FIELD`); nesting without end is `CHECK-EXPANSION-LIMIT`.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that
