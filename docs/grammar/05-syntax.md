@@ -354,7 +354,7 @@ value            = expression | case_expression ;
 loop_control     = "break" | "next" ;
 guard            = ( return_statement | loop_control ), "if", expression ;
 
-if_statement     = "if", expression, NL, block,
+if_statement     = [ "comptime" ], "if", expression, NL, block,
                    { "elsif", expression, NL, block },
                    [ "else", NL, block ], "end", NL ;
 while_statement  = "while", expression, [ "do" ], NL, block, "end", NL ;

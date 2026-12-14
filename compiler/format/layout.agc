@@ -832,7 +832,7 @@ end
 # the line where its statement starts. An `if` that could be a guard (`guardable?`) takes the same choice, so the two
 # forms meet at the same width and formatting again changes nothing.
 def if_doc(c: Context, node: Ast.IfStmt) -> Docs.Doc
-  return spelled_if_doc(c, node) if not node.guard and not guard_shaped?(c, node)
+  return spelled_if_doc(c, node) if node.compile_time or (not node.guard and not guard_shaped?(c, node))
 
   guard = guard_doc(c, node)
   return spelled_if_doc(c, node) if not node.guard and not one_line?(guard)
@@ -860,6 +860,10 @@ def spelled_if_doc(c: Context, node: Ast.IfStmt) -> Docs.Doc
   while at < node.branches.size
     branch = node.branches[at]
     keyword = "if "
+    if node.compile_time
+      keyword = "comptime if "
+    end
+
     if at > 0
       keyword = "elsif "
       low = node.branches[at - 1].span.start.offset

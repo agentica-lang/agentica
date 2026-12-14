@@ -620,6 +620,10 @@ def print_stmt(out: List[String], at: Margin, role: String, stmt: Ast.Stmt) -> L
         extra = " guard"
       end
 
+      if node.compile_time
+        extra += " comptime"
+      end
+
       lines = out.push(head(at, role, "if-stmt", node.id, node.span, extra))
       for branch in node.branches
         lines = print_branch(lines, child, branch)

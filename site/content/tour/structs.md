@@ -271,6 +271,37 @@ age=30
 
 Each copy is checked on its own, so `n: Int = user[field]` is `CHECK-TYPE-MISMATCH` in the copy for `name`, with a note that names the field. The loop name is no value: `puts(field)` is `CHECK-COMPTIME-FIELD`. `break` and `next` cannot leave a copy, and the loop cannot be inside a block (`CHECK-COMPTIME-PLACE`). The head must be a struct's `members` (`CHECK-COMPTIME-ITERABLE`).
 
+`comptime if` inside the loop keeps, for each field, the branch whose condition holds, and only that branch is checked for that field. A condition tests the field: `field.type == Int`, `field.name == "id"`, or `field.type.struct?`, `field.type.optional?` and `field.type.list?`, joined with `!`, `and` and `or`.
+
+```agentica
+struct User
+  name: String
+  age: Int
+  email: Optional[String]
+end
+
+def main() -> Void
+  user = User(name: "Ana", age: 30, email: none)
+  comptime for field in User.members
+    comptime if field.type == Int
+      puts("#{field.name} next year: #{user[field] + 1}")
+    elsif field.type.optional?
+      puts("#{field.name} given: #{user[field].some?}")
+    else
+      puts("#{field.name}: #{user[field].upcase}")
+    end
+  end
+end
+```
+
+```output
+name: ANA
+age next year: 31
+email given: false
+```
+
+`user[field] + 1` would not check for `name`, but the branch with it is only kept for `age`. A condition that is not about the field, such as `user.age > 1`, is `CHECK-COMPTIME-CONDITION`.
+
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.
 
 ## Type parameters

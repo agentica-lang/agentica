@@ -362,13 +362,16 @@ end
 
 ## if with its elsif branches. else_body is `some` when the else keyword is written, even for an empty body. `guard` is
 ## true for a guard, `return x if c`, `break if c` or `next if c`: one branch whose body is that one statement, which
-## checks and lowers as the `if` written out, and which the formatter writes back as a guard.
+## checks and lowers as the `if` written out, and which the formatter writes back as a guard. compile_time is true for
+## `comptime if`, whose conditions are facts about the field of a `comptime for` and whose chosen branch alone is
+## checked (docs/grammar/06-semantics.md); its span starts at `comptime`.
 struct IfStmt
   id: Int
   branches: List[IfBranch]
   else_body: Optional[List[Stmt]]
   guard: Bool
   span: Source.Span
+  compile_time: Bool = false
 end
 
 ## while condition ... end.

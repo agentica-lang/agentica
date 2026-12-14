@@ -1,12 +1,12 @@
-program #29 0:1:1-217:14:1
-  declaration: export-decl #27 0:1:1-42:5:1
+program #55 0:1:1-385:20:1
+  declaration: export-decl #53 0:1:1-42:5:1
     declaration: struct-decl #4 0:1:1-42:5:1 name="User"
       field: field-decl #1 14:2:3-27:3:1 name="name"
         type: type-ref #0 20:2:9-26:2:15 name="String"
       field: field-decl #3 29:3:3-38:4:1 name="age"
         type: type-ref #2 34:3:8-37:3:11 name="Int"
-  declaration: export-decl #28 43:6:1-217:14:1
-    declaration: function-decl #26 43:6:1-217:14:1 name="row"
+  declaration: export-decl #54 43:6:1-385:20:1
+    declaration: function-decl #52 43:6:1-385:20:1 name="row"
       param: param #6 51:6:9-61:6:19 name="user"
         type: type-ref #5 57:6:15-61:6:19 name="User"
       result: type-ref #8 66:6:24-78:6:36 name="List"
@@ -15,17 +15,43 @@ program #29 0:1:1-217:14:1
         type: type-ref #10 88:7:10-100:7:22 name="List"
           arg: type-ref #9 93:7:15-99:7:21 name="String"
         value: list-lit #11 103:7:25-105:7:27
-      body: for-stmt #23 108:8:3-204:11:1 variable="field" comptime
+      body: for-stmt #49 108:8:3-372:17:1 variable="field" comptime
         iterable: call #13 130:8:25-142:8:37 name="User.members" piped=false
-        body: binding #22 147:9:5-198:10:1 name="cells"
-          value: method-call #21 155:9:13-197:9:55 name="push"
-            target: name-ref #14 155:9:13-160:9:18 name="cells"
-            arg: interpolation #20 166:9:24-196:9:54
-              part: field-access #16 169:9:27-179:9:37 name="name"
-                target: name-ref #15 169:9:27-174:9:32 name="field"
-              part: text "="
-              part: index-access #19 183:9:41-194:9:52
-                target: name-ref #17 183:9:41-187:9:45 name="user"
-                index: name-ref #18 188:9:46-193:9:51 name="field"
-      body: return-stmt #25 207:12:3-212:12:8 implicit
-        value: name-ref #24 207:12:3-212:12:8 name="cells"
+        body: if-stmt #48 147:9:5-366:16:1 comptime
+          branch: if-branch #32 156:9:14-250:11:1
+            condition: binary #22 159:9:17-200:9:58 op=and op-span=177:9:35-180:9:38
+              left: binary #17 159:9:17-176:9:34 op=equal op-span=170:9:28-172:9:30
+                left: field-access #15 159:9:17-169:9:27 name="type"
+                  target: name-ref #14 159:9:17-164:9:22 name="field"
+                right: type-expression #16 173:9:31-176:9:34 name="Int"
+              right: unary #21 181:9:39-200:9:58 op=not op-span=181:9:39-182:9:40
+                operand: field-access #20 182:9:40-200:9:58 name="struct?"
+                  target: field-access #19 182:9:40-192:9:50 name="type"
+                    target: name-ref #18 182:9:40-187:9:45 name="field"
+            body: binding #31 207:10:7-250:11:1 name="cells"
+              value: method-call #30 215:10:15-249:10:49 name="push"
+                target: name-ref #23 215:10:15-220:10:20 name="cells"
+                arg: field-access #29 226:10:26-248:10:48 name="to_s"
+                  target: binary #28 227:10:27-242:10:42 op=plus op-span=239:10:39-240:10:40
+                    left: index-access #26 227:10:27-238:10:38
+                      target: name-ref #24 227:10:27-231:10:31 name="user"
+                      index: name-ref #25 232:10:32-237:10:37 name="field"
+                    right: literal #27 241:10:41-242:10:42 value=int:1
+          branch: if-branch #43 254:11:5-319:13:1
+            condition: binary #36 260:11:11-280:11:31 op=equal op-span=271:11:22-273:11:24
+              left: field-access #34 260:11:11-270:11:21 name="name"
+                target: name-ref #33 260:11:11-265:11:16 name="field"
+              right: literal #35 274:11:25-280:11:31 value=string:"name"
+            body: binding #42 287:12:7-319:13:1 name="cells"
+              value: method-call #41 295:12:15-318:12:38 name="push"
+                target: name-ref #37 295:12:15-300:12:20 name="cells"
+                arg: index-access #40 306:12:26-317:12:37
+                  target: name-ref #38 306:12:26-310:12:30 name="user"
+                  index: name-ref #39 311:12:31-316:12:36 name="field"
+          else:
+            body: binding #47 334:14:7-358:15:1 name="cells"
+              value: method-call #46 342:14:15-357:14:30 name="push"
+                target: name-ref #44 342:14:15-347:14:20 name="cells"
+                arg: literal #45 353:14:26-356:14:29 value=string:"-"
+      body: return-stmt #51 375:18:3-380:18:8 implicit
+        value: name-ref #50 375:18:3-380:18:8 name="cells"

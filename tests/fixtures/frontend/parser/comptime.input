@@ -6,7 +6,13 @@ end
 def row(user: User) -> List[String]
   cells: List[String] = []
   comptime for field in User.members
-    cells = cells.push("#{field.name}=#{user[field]}")
+    comptime if field.type == Int and !field.type.struct?
+      cells = cells.push((user[field] + 1).to_s)
+    elsif field.name == "name"
+      cells = cells.push(user[field])
+    else
+      cells = cells.push("-")
+    end
   end
 
   cells

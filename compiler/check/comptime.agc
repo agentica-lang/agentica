@@ -1,12 +1,16 @@
-## `comptime for field in Type.members` (docs/grammar/06-semantics.md): the head it accepts, the note a problem in a
-## copy of its body gets, and the expansion that puts the checked copies in place of each loop for the lowering.
-## check_stmt.agc copies and checks the body once per field (AstCopy.copy_body, with ids after the program's).
+## `comptime for field in Type.members` and `comptime if` (docs/grammar/06-semantics.md): the head a loop accepts, the
+## note a problem in a copy of its body gets, the branch a `comptime if` takes, and the expansion that puts the checked
+## copies and branches in place of each form for the lowering. check_stmt.agc copies and checks the body once per field
+## (AstCopy.copy_body, with ids after the program's) and checks only the branch that `choose` picks.
 
 import Failure from "../diagnostics/problem"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import T from "../syntax/types"
+import CheckTypes from "check_types"
 import State from "check_state"
+
+TYPE_TESTS = ["struct?", "optional?", "list?"]
 
 ## The linked name of the struct whose fields the loop iterates: the head is `S.members` with S a struct or a builtin
 ## record. Anything else is CHECK-COMPTIME-ITERABLE at the head.
@@ -50,6 +54,26 @@ def in_copy(problem: String, node: Ast.ForStmt, owner: String, field: String) ->
   Failure.pack(found.with(labels: found.labels.push(label)))
 end
 
+## The index of the branch of a `comptime if` whose condition holds for the fields bound in `cx`: the first one, the
+## number of branches for the else, or -1 when none holds and there is no else. Every condition is a compile-time fact
+## (`facts`), or the `if` is CHECK-COMPTIME-CONDITION at that condition.
+def choose(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[Int]
+  chosen = -1
+  at = 0
+  for branch in node.branches
+    holds = try fact(cx, st, branch.condition, branch.condition)
+    if holds and chosen < 0
+      chosen = at
+    end
+
+    at += 1
+  end
+
+  return ok(chosen) if chosen >= 0 or node.else_body.none?
+
+  ok(node.branches.size)
+end
+
 ## The modules with each `comptime for` that was checked replaced by the statements of its copies (State.St.unrolled),
 ## so the lowering sees only plain code. A loop that is not in `unrolled` stays, and the lowering refuses it.
 def expand(modules: List[Linker.LinkedModule], unrolled: Map[Int, List[Ast.Stmt]]) -> List[Linker.LinkedModule]
@@ -61,6 +85,113 @@ def expand(modules: List[Linker.LinkedModule], unrolled: Map[Int, List[Ast.Stmt]
 end
 
 private
+
+# `field.type == Type`, `field.type != Type`, `field.name == "text"`, `field.name != "text"`, a type test
+# (`field.type.struct?`, `optional?`, `list?`), and `!`, `and` and `or` of those. Both sides of `and` and `or` are
+# checked, so a wrong condition is found whatever the field.
+def fact(cx: State.Cx, st: State.St, condition: Ast.Expr, whole: Ast.Expr) -> Result[Bool]
+  case condition
+    Ast.Expr.Unary(node) ->
+      if node.op == "not"
+        holds = try fact(cx, st, node.operand, whole)
+        return ok(!holds)
+      end
+
+    Ast.Expr.Binary(node) ->
+      if node.op == "and" or node.op == "or"
+        left = try fact(cx, st, node.left, whole)
+        right = try fact(cx, st, node.right, whole)
+        return ok(left and right) if node.op == "and"
+
+        return ok(left or right)
+      end
+
+      if node.op == "equal" or node.op == "not-equal"
+        same = try equal(cx, st, node, whole)
+        return ok(same == (node.op == "equal"))
+      end
+
+    Ast.Expr.FieldAccess(node) ->
+      if TYPE_TESTS.include?(node.name) and node.safe.none?
+        type = try field_type(cx, st, node.target, whole)
+        return ok(T.tag(type) == "Struct") if node.name == "struct?"
+
+        return ok(T.tag(type) == "Optional") if node.name == "optional?"
+
+        return ok(T.tag(type) == "List")
+      end
+
+    _ -> return error(not_a_fact(cx, st, whole))
+  end
+
+  error(not_a_fact(cx, st, whole))
+end
+
+def equal(cx: State.Cx, st: State.St, node: Ast.Binary, whole: Ast.Expr) -> Result[Bool]
+  case node.right
+    Ast.Expr.TypeName(name) ->
+      type = try field_type(cx, st, node.left, whole)
+      ref = Ast.TypeRef(id: name.id, name: name.name, args: name.args, span: name.span)
+      other = try CheckTypes.resolve_type(cx, st, ref, false)
+      ok(T.same?(type, other))
+    Ast.Expr.Literal(literal) ->
+      field = try field_of(cx, st, node.left, "name", whole)
+      case literal.value
+        Ast.LitValue.Text(text) -> ok(field.name == text)
+        _ -> error(not_a_fact(cx, st, whole))
+      end
+
+    _ -> error(not_a_fact(cx, st, whole))
+  end
+end
+
+# The type of the field that `field.type` names. A field whose type holds a type parameter of a generic struct has no
+# type known before a value binds it.
+def field_type(cx: State.Cx, st: State.St, expr: Ast.Expr, whole: Ast.Expr) -> Result[T.Type]
+  field = try field_of(cx, st, expr, "type", whole)
+  declared = cx.structs[field.owner].find do |member| member.name == field.name end
+  type = declared.unwrap!.type
+  return ok(type) if !CheckTypes.has_variables?(type)
+
+  message = "the type of field \"#{field.name}\" of #{T.display_name(field.owner)} is #{T.to_text(type)}, "
+  message += "which holds a type parameter of the struct"
+  help = "test field.name, or loop over a struct whose field types are known"
+  error(State.fail_help(cx, st, "CHECK-COMPTIME-CONDITION", message, Ast.expr_span(whole), help))
+end
+
+# The field of a `comptime for` that `field.member` reads.
+def field_of(
+  cx: State.Cx,
+  st: State.St,
+  expr: Ast.Expr,
+  member: String,
+  whole: Ast.Expr,
+) -> Result[State.ComptimeField]
+  case expr
+    Ast.Expr.FieldAccess(node) ->
+      if node.name == member and node.safe.none?
+        case node.target
+          Ast.Expr.Name(name) -> return ok(cx.comptime_fields[name.name]) if cx.comptime_fields.has_key?(name.name)
+          _ -> return error(not_a_fact(cx, st, whole))
+        end
+      end
+
+    _ -> return error(not_a_fact(cx, st, whole))
+  end
+
+  error(not_a_fact(cx, st, whole))
+end
+
+def not_a_fact(cx: State.Cx, st: State.St, whole: Ast.Expr) -> String
+  State.fail_help(
+    cx,
+    st,
+    "CHECK-COMPTIME-CONDITION",
+    "a comptime if tests the field of a comptime for around it",
+    Ast.expr_span(whole),
+    "test field.type == Int, field.name == \"id\" or field.type.struct?, joined with !, and, or",
+  )
+end
 
 def members_of(cx: State.Cx, head: Ast.Expr) -> Optional[String]
   case head
@@ -96,6 +227,14 @@ def expand_stmts(statements: List[Ast.Stmt], unrolled: Map[Int, List[Ast.Stmt]])
           out = out.concat(expand_stmts(copies.unwrap!, unrolled))
         else
           out = out.push(Ast.Stmt.For(node.with(body: expand_stmts(node.body, unrolled))))
+        end
+
+      Ast.Stmt.If(node) ->
+        chosen = unrolled.get(node.id)
+        if node.compile_time and chosen.some?
+          out = out.concat(expand_stmts(chosen.unwrap!, unrolled))
+        else
+          out = out.push(expand_stmt(statement, unrolled))
         end
 
       _ -> out = out.push(expand_stmt(statement, unrolled))

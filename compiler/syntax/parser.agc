@@ -2315,10 +2315,22 @@ end
 
 # `comptime for`: the loop, flagged, with its span from `comptime`.
 def parse_comptime(e: Base.Env, pos: Int, ids: Int) -> Result[Base.StmtAt]
-  if Base.kind_at(e, pos + 1) != "for"
-    message = "expected for after comptime"
-    help = "comptime goes before a for over the fields of a struct: comptime for field in User.members"
+  word = Base.kind_at(e, pos + 1)
+  if word != "for" and word != "if"
+    message = "expected for or if after comptime"
+    help = "comptime goes before a for over the fields of a struct (comptime for field in User.members) or an if on "
+    help += "that field (comptime if field.type == Int)"
     return error(Base.bail(e, pos, "PARSE-COMPTIME-FORM", message, Base.hint(help)))
+  end
+
+  if word == "if"
+    chosen = try parse_if(e, pos + 1, ids)
+    case chosen.node
+      Ast.Stmt.If(node) ->
+        flagged = node.with(compile_time: true, span: Base.span_from(e, pos, chosen.pos))
+        return ok(chosen.with(node: Ast.Stmt.If(flagged)))
+      _ -> return ok(chosen)
+    end
   end
 
   parsed = try parse_for(e, pos + 1, ids)

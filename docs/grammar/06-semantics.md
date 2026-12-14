@@ -676,10 +676,12 @@ for that field:
   the loop iterates (`CHECK-TYPE-MISMATCH` at the value otherwise). Its type
   is the field's type (with the type arguments of `value` for a generic
   struct), and the rules of `value.name` apply, privacy included.
-- Any other use of the name (`puts(field)`, `f = field`, `field.type`, a method
-  call) is `CHECK-COMPTIME-FIELD`. The name cannot shadow a name in scope, and
-  no binding, block parameter or pattern in the body can take it
-  (`CHECK-SHADOWED-NAME`).
+- `field.type` is the field's type, only in the condition of a `comptime if`
+  (below).
+- Any other use of the name (`puts(field)`, `f = field`, `field.type` outside
+  a condition, a method call) is `CHECK-COMPTIME-FIELD`. The name cannot
+  shadow a name in scope, and no binding, block parameter or pattern in the
+  body can take it (`CHECK-SHADOWED-NAME`).
 
 A problem in a copy points at the code as written, with a note at the head
 that names the field of that copy. `break` and `next` straight in the body are
@@ -687,10 +689,39 @@ that names the field of that copy. `break` and `next` straight in the body are
 so is a `comptime for` in a block or a lambda. A struct with private fields is
 `CHECK-PRIVATE-FIELD` at the struct name outside its module, as for
 `Type.members`. A struct with no fields is `CHECK-COMPTIME-ITERABLE` too, since
-no copy would check the body. `comptime` before anything but `for` is
+no copy would check the body. `comptime` before anything but `for` or `if` is
 `PARSE-COMPTIME-FORM`. The queries (`type-at`, `refs`) read the body as
 written, with the types of the copy for the first field; the loop name has no
 type, so they give no answer on it.
+
+`comptime if` picks a branch per copy, so each branch is written for the
+fields it is chosen for:
+
+```ruby
+comptime for field in User.members
+  comptime if field.type == Int
+    cells = cells.push((user[field] + 1).to_s)
+  elsif field.name == "name" or field.type.optional?
+    cells = cells.push("#{user[field]}")
+  end
+end
+```
+
+A condition is a fact about the field of a `comptime for` around it:
+`field.type == Type`, `field.type != Type`, `field.name == "text"`,
+`field.name != "text"`, or a type test, `field.type.struct?` (a struct or a
+builtin record), `field.type.optional?` or `field.type.list?`, joined with `!`,
+`and`, `or` and parentheses. Types compare as written types do, with aliases
+expanded. Anything else, a `comptime if` outside a `comptime for` included, is
+`CHECK-COMPTIME-CONDITION` at the condition; an unknown type name is
+`CHECK-UNKNOWN-TYPE`. Every condition is checked, but only the branch chosen
+for a field is checked and kept for that copy: a branch that no field takes is
+never checked, and with no branch chosen and no `else` the `if` gives nothing.
+The type of a field that holds a type parameter of a generic struct
+(`value: T` of `Box[T]`) is not known, so `field.type` on it is
+`CHECK-COMPTIME-CONDITION`; `field.name` still works. A `comptime if` in a
+block or a lambda is `CHECK-COMPTIME-PLACE`. `comptime elsif` is not a form:
+the `elsif` and `else` of a `comptime if` are compile-time too.
 
 ### Private fields
 
