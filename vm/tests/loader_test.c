@@ -157,7 +157,7 @@ static spec base(void) {
 static buffer build(spec s) {
   buffer b;
   b.data = malloc(4096 + (size_t)s.extra_voids + (s.tables ? s.tables->len : 0) + (s.updates ? s.updates->len : 0) +
-                  (s.second_source ? strlen(s.second_source) : 0));
+                  (s.second_source ? strlen(s.second_source) : 0) + (s.tail ? s.tail->len : 0));
   assert(b.data);
   b.len = 0;
   memcpy(b.data, s.magic, 4);
@@ -1783,6 +1783,71 @@ static void field_default_order_tests(void) {
   assert(!loads_default(1, 0, AGC_DEFAULT_MAP, 0, "field default does not fit its type"));
 }
 
+/* Each field default checks only the instances of its own struct (#2231). Big has `fields` fields, each with a default
+   of struct `of`, and its one instance Big[Int] comes after `many` instances of the empty struct Z: with 65535 fields,
+   a scan of every instance per default takes minutes. With `bad`, the last field of Big[Int] is a String and its Int
+   default does not fit. */
+#ifdef AGC_GC_STRESS
+#define MANY_INSTANCES 1024u
+#else
+#define MANY_INSTANCES (1u << 18)
+#endif
+static bool loads_many_instances(uint32_t many, uint32_t fields, uint32_t of, bool bad, const char *reason) {
+  buffer t = {malloc(64 + (size_t)fields * 4), 0, 0, 0};
+  assert(t.data);
+  u32(&t, 2);
+  str(&t, "Big");
+  u32(&t, fields);
+  for (uint32_t k = 0; k < fields; k++) str(&t, "");
+  str(&t, "Z");
+  u32(&t, 0);
+  u32(&t, 2);
+  u8(&t, AGC_TYPE_INT);
+  u8(&t, AGC_TYPE_STRING);
+  u32(&t, 0);
+  u32(&t, 0);
+  buffer tail = {malloc(64 + (size_t)many * 32 + (size_t)fields * 20), 0, 0, 0};
+  assert(tail.data);
+  u32(&tail, 0);
+  u32(&tail, many + 1);
+  for (uint32_t k = 0; k < many; k++) {
+    char name[24];
+    snprintf(name, sizeof name, "Z%013u", (unsigned)k);
+    u32(&tail, 1);
+    str(&tail, name);
+  }
+  u32(&tail, 0);
+  str(&tail, "Big[Int]");
+  for (uint32_t k = 0; k < fields; k++) u32(&tail, bad && k == fields - 1 ? 1 : 0);
+  u32(&tail, fields);
+  for (uint32_t k = 0; k < fields; k++) {
+    u32(&tail, of);
+    u32(&tail, k);
+    u32(&tail, AGC_DEFAULT_CONSTANT);
+    u32(&tail, 0);
+  }
+  spec s = base();
+  s.tables = &t;
+  s.tail = &tail;
+  uint64_t start = agc_clock_ms();
+  bool ok = loads(s, reason);
+#ifndef AGC_GC_STRESS
+  assert(agc_clock_ms() - start < 10000);
+#endif
+  (void)start;
+  free(t.data);
+  free(tail.data);
+  return ok;
+}
+
+static void field_default_scale_tests(void) {
+  assert(loads_many_instances(MANY_INSTANCES, 65535, 0, false, NULL));
+  assert(!loads_many_instances(MANY_INSTANCES, 65535, 0, true, "field default does not fit its type"));
+  assert(loads_many_instances(0, 1, 0, false, NULL));
+  assert(!loads_many_instances(3, 1, 1, false, "field out of range"));
+  assert(!loads_many_instances(3, 1, 2, false, "struct index out of range"));
+}
+
 /* A narrow integer kind is a scalar with no operand, and a field default of one must be an Int in its range. A UInt64
    is a scalar too, and its default is a constant of kind 8 (the 64 bits), which no other type takes. */
 static void narrow_default_tests(void) {
@@ -1840,10 +1905,26 @@ static void narrow_kind_tests(void) {
   }
 }
 
+/* The tail of a session file over session_json_names' base: the file's struct is 1, its Int type 2 and its instance
+   type 3. Of the file's four instances the first is of the session's struct 0 and the others of struct 1, the middle
+   one with the field type `middle`; then a default of struct 1. */
+static buffer session_tail(uint32_t middle) {
+  static const char *const one[] = {"Box[Int]"};
+  buffer t = instance_tail(1, 0, one, 0);
+  t.data[4] = 4;
+  for (int k = 0; k < 3; k++) {
+    u32(&t, 1);
+    str(&t, "Box[Int]");
+    u32(&t, k == 1 ? middle : 2);
+  }
+  static const uint32_t record[] = {1, 1, 0, AGC_DEFAULT_CONSTANT, 0};
+  for (size_t k = 0; k < sizeof record / sizeof record[0]; k++) u32(&t, record[k]);
+  return t;
+}
+
 /* A session may repeat a JSON name, which a type declared again keeps: a second Box[Int] loads over the first. A field
    default may be given only to a struct the file adds. */
 static void session_json_names(void) {
-  static const char *const one[] = {"Box[Int]"};
   buffer t = instance_tables(AGC_TYPE_INSTANCE, 0);
   buffer first = defaults_tail(1, 0, AGC_DEFAULT_CONSTANT, 0);
   spec s = base();
@@ -1852,17 +1933,18 @@ static void session_json_names(void) {
   agc_program *held = loaded(s);
   assert(!held->json_names_repeat);
   assert(!session_load(held, s, "a field default of a struct of the session"));
-  /* The file's struct is 1 and its Int type 2: the instance and the default are of that struct. */
-  buffer second = instance_tail(1, 1, one, 2);
-  static const uint32_t record[] = {1, 1, 0, AGC_DEFAULT_CONSTANT, 0};
-  for (size_t k = 0; k < sizeof record / sizeof record[0]; k++) u32(&second, record[k]);
+  buffer second = session_tail(2);
   s.tail = &second;
   agc_program *p = session_load(held, s, NULL);
-  assert(p && p->instance_count == 2 && p->struct_count == 2 && p->json_names_repeat);
+  assert(p && p->instance_count == 5 && p->struct_count == 2 && p->json_names_repeat);
   assert(p->field_defaults[0] == held->field_defaults[0] && p->field_defaults[1][0].kind == AGC_DEFAULT_CONSTANT);
+  buffer bad = session_tail(3);
+  s.tail = &bad;
+  assert(!session_load(held, s, "field default does not fit its type"));
   free(t.data);
   free(first.data);
   free(second.data);
+  free(bad.data);
 }
 
 /* The file of one row; t and u hold the tables and updates it may point to, and the caller frees them. */
@@ -2796,6 +2878,7 @@ int main(void) {
   json_instance_tests();
   field_default_tests();
   field_default_order_tests();
+  field_default_scale_tests();
   narrow_default_tests();
   narrow_kind_tests();
   session_json_names();
