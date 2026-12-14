@@ -10,11 +10,12 @@ import os
 
 import pytest
 
-from tests.agentica_test import FIXTURES, PYTHON, compile_agc, run, vm_binary
+from tests.agentica_test import FIXTURES, PYTHON, compile_agc, run, vm_binary, host_only
 
 PEER = FIXTURES / "child-channel-peer.py"
-pytestmark = pytest.mark.skipif(
-    os.name != "posix", reason="host-only: the one-socket marker 3 with descriptor 3 pinned to a file, a device or a FIFO (a POSIX form only), and a shell child; test_vm_child_channel.py refuses a file behind 3,4 on every system")
+pytestmark = host_only(os.name != "posix",
+                       "the one-socket marker 3 with descriptor 3 pinned to a file, a device or a FIFO (a POSIX form "
+                       "only), and a shell child; test_vm_child_channel.py refuses a file behind 3,4 on every system")
 
 
 def lines(*items):

@@ -11,7 +11,8 @@ import time
 
 import pytest
 
-from tests.agentica_test import NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, run, scaled, vm_environment
+from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, host_only, run, scaled, vm_environment,
+                                 SKIP_BUILD, skip)
 
 LIB = """\
 struct P
@@ -91,7 +92,7 @@ def test_a_name_keeps_its_value_and_type_across_entries(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(WINDOWS, reason=NO_CHECK_MODE)
+@host_only(WINDOWS, NO_CHECK_MODE)
 def test_a_long_session_keeps_its_answers_when_young_chunks_lose_their_pages(tmp_path):
     """Each print of 3 KB may park the session's task with the answer of the entry before in hand (vm/session.c),
     which no evacuation follows: the session child runs without young chunks whatever AGENTICA_GC_YOUNG says. With
@@ -551,7 +552,7 @@ def traced_session(tmp_path, entries):
 @pytest.mark.slow
 def test_the_cost_of_an_entry_does_not_grow_with_the_session(tmp_path):
     if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
-        pytest.skip("the CLI was built with TRACE=0")
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     # Each entry binds a name. The counts are the same on every run, whatever the load of the machine: the second 400
     # entries cost the front end 1.05 times the first 400, and each file the child loads stays near 480 bytes. An entry
     # that compiled and wrote the whole session again took 25 times longer at the end, and a child that loaded the

@@ -12,7 +12,8 @@ import time
 
 import pytest
 
-from tests.agentica_test import WINDOWS, compile_text, output_lines, run_vm, scaled, vm_environment
+from tests.agentica_test import (WINDOWS, compile_text, output_lines, run_vm, scaled, vm_environment,
+                                 SKIP_HOST_ONLY, skip)
 
 # The pauses of the peer and the limits of the client, in milliseconds. A limit is well below the pause it must cut
 # and well above the time a loaded machine needs to answer, and the windows that the programs print are wide.
@@ -563,7 +564,7 @@ def blackhole():
     """A listener whose accept queue is full, so the next connect is not answered. Windows and macOS answer or refuse
     instead of dropping the SYN; the portable case is the https one above."""
     if WINDOWS or sys.platform == "darwin":
-        pytest.skip("host-only: a full accept queue does not stall a connect here, it is refused or answered")
+        skip(SKIP_HOST_ONLY, "a full accept queue does not stall a connect here, it is refused or answered")
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(0)
@@ -581,7 +582,7 @@ def blackhole():
                 stalled = True
                 break
         if not stalled:
-            pytest.skip("host-only: this kernel does not stall a connect to a full accept queue")
+            skip(SKIP_HOST_ONLY, "this kernel does not stall a connect to a full accept queue")
         yield address[1]
     finally:
         for filler in fillers:

@@ -12,7 +12,8 @@ import struct
 
 import pytest
 
-from tests.agentica_test import FIXTURES, TARGET_OS, cli, compile_agc, run, run_vm, vm_command, vm_environment
+from tests.agentica_test import (FIXTURES, TARGET_OS, cli, compile_agc, run, run_vm, vm_command, vm_environment,
+                                 SKIP_HOST_ONLY, skip)
 
 MAIN = """import Util from "lib/util"
 import Shared from "../shared/x"
@@ -151,7 +152,7 @@ def test_absolute_paths_require_a_drive_and_separator() -> None:
 @pytest.mark.parametrize("folder", ("1:", "C:relative"))
 def test_a_relative_colon_path_keeps_a_relative_source_root(folder, project_factory):
     if TARGET_OS == "windows":
-        pytest.skip("host-only: Windows filenames cannot contain a colon")
+        skip(SKIP_HOST_ONLY, "Windows filenames cannot contain a colon")
     program = """\
 def main() -> Void
   xs = [1]

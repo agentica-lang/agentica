@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import ROOT
+from tests.agentica_test import ROOT, SKIP_HARNESS, host_only, skip_if
 
 
 def load_tool(name):
@@ -308,8 +308,8 @@ def test_the_std_modules_that_the_front_end_imports_are_not_portable():
 
 
 STEP_WATCH = [sys.executable, str(ROOT / "tools" / "step_watch.py")]
-PROC = pytest.mark.skipif(not Path("/proc").is_dir(), reason="the dump reads /proc")
-POSIX = pytest.mark.skipif(os.name != "posix", reason="signals")
+PROC = host_only(not Path("/proc").is_dir(), "the dump reads /proc")
+POSIX = host_only(os.name != "posix", "signals")
 
 
 def watch_env(path=None, sudo="0"):
@@ -418,7 +418,7 @@ def test_step_watch_forwards_a_signal_sent_to_the_wrapper_alone(tmp_path):
 
 @PROC
 @POSIX
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads the kernel stacks itself, so sudo is never asked")
+@skip_if(os.geteuid() == 0, SKIP_HARNESS, "root reads the kernel stacks itself, so sudo is never asked")
 def test_step_watch_reads_the_kernel_stacks_through_sudo(tmp_path):
     fake_tool(tmp_path, "sudo", 'echo "fake-sudo-stack $*"')
     with watching(tmp_path, "sleep", "30", path=tmp_path, sudo="1") as (wrapper, log):

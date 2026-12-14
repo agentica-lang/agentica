@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import cli, run, vm_environment
+from tests.agentica_test import cli, run, vm_environment, SKIP_HARNESS, skip_if
 from tests.package_support import (BANG, GREET, MAIN, assert_at_key, build, cached_files, dependency,  # noqa: F401
                                     environment, git, install, lock_entry, no_git_path, package_hash, problem_of, remotes,
                                     remove_tree, ws)
@@ -250,7 +250,7 @@ def test_update_removes_a_dropped_package_without_following_a_link_and_leaves_ot
     assert cached_files(outside) == ["keep.agc"]
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root writes into a read-only folder")
+@skip_if(ROOT_USER, SKIP_HARNESS, "root writes into a read-only folder")
 def test_a_write_that_fails_keeps_the_old_copy_and_leaves_no_hidden_folder(project, remotes):
     ws = project
     deps = ws.deps

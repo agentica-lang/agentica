@@ -5,7 +5,7 @@ socket, a pty or a merged pipe, reads them slowly (or never), and prints a
 JSON summary: the exit status and when the reader started, the VM exited, and
 the first error byte arrived. Programs that need no peer run with their
 streams on files. The cases run on Linux, macOS and Windows; the few that need
-a Unix descriptor kind (a pty, /dev/stdout) are marked "host-only:"
+a Unix descriptor kind (a pty, /dev/stdout) are host_only
 with the reason. On Windows the socket cases use a Winsock socket that is not in overlapped mode.
 """
 import contextlib
@@ -18,7 +18,7 @@ import time
 import pytest
 
 from tests.agentica_test import (FIXTURES, PYTHON, TARGET_OS, UNDER_WINE, agc_literal, compile_text, run, scaled,
-                                 vm_command, vm_environment)
+                                 vm_command, vm_environment, SKIP_HARNESS, host_only, skip_if)
 
 PEER = FIXTURES / "stdout-peer.py"
 PEER_LIMIT = scaled(90)
@@ -27,16 +27,14 @@ FILLER = "x" * 1024
 # full and the end of the run has to wait for a reader that does not come. More rows would keep the program printing.
 STUCK_ROWS = 58
 WINDOWS = TARGET_OS == "windows"
-pty_stdout = pytest.mark.skipif(
-    WINDOWS, reason="host-only: needs a Unix pseudo terminal; test_windows_console_stop.py has the ConPTY cases")
-dev_stdout = pytest.mark.skipif(
-    WINDOWS, reason="host-only: /dev/stdout and /dev/stderr are Unix paths that Windows does not have")
-not_wine = pytest.mark.skipif(UNDER_WINE, reason="Wine does not show that two descriptors are one pipe")
-not_wine_child = pytest.mark.skipif(
-    UNDER_WINE, reason="Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
+pty_stdout = host_only(WINDOWS, "needs a Unix pseudo terminal; test_windows_console_stop.py has the ConPTY cases")
+dev_stdout = host_only(WINDOWS, "/dev/stdout and /dev/stderr are Unix paths that Windows does not have")
+not_wine = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine does not show that two descriptors are one pipe")
+not_wine_child = skip_if(UNDER_WINE, SKIP_HARNESS,
+                         "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
 # The cases that read a socket only after the VM exited check how Windows closes the socket with the process; Wine's
 # sockets are another implementation, so they are not run there.
-not_wine_socket = pytest.mark.skipif(UNDER_WINE, reason="Wine: the close of a socket at exit is not Windows' own")
+not_wine_socket = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine: the close of a socket at exit is not Windows' own")
 # Rows that a socket holds whole once its buffers are SOCKET_BUFFER (Linux caps the size it gives, at 208 KiB by
 # default), so the run ends with every row sent and none read yet.
 SOCKET_ROWS = 100

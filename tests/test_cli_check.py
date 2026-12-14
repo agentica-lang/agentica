@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, run, unreadable, vm_environment
+from tests.agentica_test import cli, run, unreadable, vm_environment, SKIP_HARNESS, skip_if
 from tests.span_support import problem
 
 LIBRARY = "def one() -> Int\n  return 1\nend\n"
@@ -123,7 +123,7 @@ def test_json_may_follow_the_path(tmp_path):
     assert (result.code, result.stdout, result.stderr) == (0, '{"ok":true}\n', "")
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root can read any file")
+@skip_if(ROOT_USER, SKIP_HARNESS, "root can read any file")
 def test_an_unreadable_file_is_status_2_and_the_others_are_still_reported(tmp_path):
     lay_out(tmp_path, {"a.agc": PROGRAM, "bad.agc": BROKEN_TYPE, "locked.agc": LIBRARY})
     with unreadable(tmp_path / "locked.agc"):

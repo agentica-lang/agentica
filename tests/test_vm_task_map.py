@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tests.agentica_test import compile_agc, run_vm, scaled, start_vm
+from tests.agentica_test import compile_agc, run_vm, scaled, start_vm, SKIP_BUILD, other_binary, skip
 
 # A program writes a time as @250@ (milliseconds); timed() scales it like every other deadline, so a loaded runner
 # stretches the sleeps and the deadlines together and the order of events does not change.
@@ -327,8 +327,8 @@ TIMED_OUT = '[error("task: timed out", kind: "task.timeout")]'
 
 @pytest.fixture(scope="module", autouse=True)
 def _require_default_binary():
-    if os.environ.get("AGENTICA_VM_BINARY"):
-        pytest.skip("AGENTICA_VM_BINARY names another binary")
+    if other_binary():
+        skip(SKIP_BUILD, "AGENTICA_VM_BINARY or AGENTICA_TEST_EXECUTABLE names a binary other than dist/agentica")
 
 
 

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import WINDOWS
+from tests.agentica_test import WINDOWS, host_only
 from tests.vm_os_support import run_program, work  # noqa: F401 (work is a fixture)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,7 +146,7 @@ end
 """
 
 
-@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="host-only: a mode of 000 stops no read on Windows or as root")
+@host_only(WINDOWS or os.geteuid() == 0, "a mode of 000 stops no read on Windows or as root")
 def test_a_file_without_read_permission_is_io_permission(tmp_path, work):
     locked = tmp_path / "locked.txt"
     locked.write_text("secret", encoding="utf-8")
@@ -179,8 +179,7 @@ end
 """
 
 
-@pytest.mark.skipif(WINDOWS or os.geteuid() == 0,
-                    reason="host-only: a mode of 000, true, head and /dev/zero are POSIX; root ignores the mode")
+@host_only(WINDOWS or os.geteuid() == 0, "a mode of 000, true, head and /dev/zero are POSIX; root ignores the mode")
 def test_stat_process_and_long_lines_take_the_kind_of_the_failure(tmp_path, work):
     (tmp_path / "file.txt").write_text("x", encoding="utf-8")
     locked = tmp_path / "locked"

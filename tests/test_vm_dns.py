@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from tests.agentica_test import FIXTURES, TARGET_OS, compile_text, run_vm, tool, vm_environment
+from tests.agentica_test import FIXTURES, TARGET_OS, compile_text, run_vm, tool, vm_environment, host_only
 
 # The shim's "slow" lookups sleep DNS_SHIM_MS on a pool thread: the first one is still running when its deadline
 # passes, the second when its task is cancelled. The program then stays alive past the end of both, when libuv calls
@@ -56,7 +56,7 @@ def main() -> Void
 end
 """
 
-LINUX_ONLY = pytest.mark.skipif(TARGET_OS != "linux", reason="host-only: the stand-in resolver is an LD_PRELOAD library "
+LINUX_ONLY = host_only(TARGET_OS != "linux", "the stand-in resolver is an LD_PRELOAD library "
                                 "of glibc's getaddrinfo, which macOS and Windows do not load")
 
 

@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import ROOT
+from tests.agentica_test import ROOT, SKIP_HARNESS, skip
 
 try:
     import tomllib
@@ -52,7 +52,7 @@ def test_lines_fit_max_line_width(manifest):
         message = "tomllib needs Python 3.11 or later"
         if os.environ.get("CI"):
             pytest.fail(message)
-        pytest.skip(message)
+        skip(SKIP_HARNESS, message)
     limit = tomllib.loads(manifest.read_text(encoding="utf-8"))["style"]["max_line_width"]
     assert isinstance(limit, int)
     found = offenders(manifest.parent, limit)

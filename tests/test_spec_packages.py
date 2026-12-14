@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import WINDOWS, cli, host_only, run, unreadable, vm_environment
+from tests.agentica_test import WINDOWS, cli, host_only, run, unreadable, vm_environment, SKIP_HARNESS, skip_if
 from tests.package_support import COMMIT, Workspace, dependency, inline_table, package_hash
 
 # No AGENTICA_PATH roots and no user data folder, so only what a case builds resolves; deps/ is each case's own.
@@ -584,7 +584,7 @@ def test_the_agc_extension_and_agc_libs_are_compared_without_regard_to_case(ws):
 
 
 @host_only(WINDOWS, "a folder or file made unreadable with chmod 000 has no equivalent on Windows, which has no mode bits")
-@pytest.mark.skipif(ROOT_USER, reason="root can read any folder")
+@skip_if(ROOT_USER, SKIP_HARNESS, "root can read any folder")
 def test_a_package_folder_or_file_that_cannot_be_read_is_an_import_error_not_a_crash(ws, request):
     folder = add_alone(ws, {"one.agc": ONE, "inner/two.agc": ONE})
     # An unreadable subfolder: the walk of the hash cannot list it.
@@ -688,7 +688,7 @@ def test_a_manifest_or_lock_error_with_a_key_shows_the_key_in_the_plain_and_ai_f
     assert [line for line in ai if line.startswith("  at: ")] == ["  at: " + head]
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root can read any file")
+@skip_if(ROOT_USER, SKIP_HARNESS, "root can read any file")
 def test_a_manifest_or_lock_that_cannot_be_read_is_a_failure_of_the_whole_file(ws):
     for name, code in [("agentica.toml", "PKG-MANIFEST-INVALID"), ("agentica.lock", "PKG-LOCK-INVALID")]:
         path = ws.project / name

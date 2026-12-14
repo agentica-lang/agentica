@@ -339,24 +339,31 @@ the Docker and Wine groups, the slow tier, sanitizers, fuzz and gc-stress
 `tools/conformance.py` or in `EXCLUDED` with a reason
 (`tests/test_conformance.py`). Run one system by hand with `make conformance`.
 
-Skip rules, checked by the report:
+Skip rules, checked by the report. Every skip reason starts with a stable code,
+written by the helpers of `tests/agentica_test.py` (`host_only`, `known_issue`,
+`skip_if(condition, code, reason)`, `skip(code, reason)`), never by hand; the
+report reads only the code:
 
-- `host_only(condition, reason)` (`tests/agentica_test.py`): the system really
+- `SKIP-HOST-ONLY` (`host_only(condition, reason)`): the system really
   lacks a capability (POSIX signals, FIFOs, mode bits on Windows; non-UTF-8
-  names on macOS). The reason starts with `host-only:`, names the capability and
+  names on macOS). The reason names the capability and
   any counterpart test, and the (module, system) pair must be in
   `HOST_ONLY_ALLOWED`. A harness limit or a product gap is not host-only. A
   golden named `-posix` or `-windows` is host-only on the other family, and
   `make goldens` leaves it alone there (refresh it by running it on that family:
   `python3 -m tests.vm_diff_support` with `AGENTICA_FIXTURES=name`); a golden
   that differs by system is split into a shared part and those parts.
-- `known_issue(condition, number, reason)`: the promise holds but its test is
-  missing, or the product has a bug. The reason is `known-issue: #N ...`, the
-  number is in `KNOWN_ISSUES`, and the report lists it under "Open gaps". Remove
-  the skip, the entry and the issue together.
-- A tool the test needs is installed by the workflow; a skip for a missing tool
-  fails the report. A hosted-runner limit is said in the PR, not skipped
-  silently.
+- `SKIP-KNOWN-ISSUE #N` (`known_issue(condition, number, reason)`): the promise
+  holds but its test is missing, or the product has a bug. The number is in
+  `KNOWN_ISSUES`, and the report lists it under "Open gaps". Remove the skip,
+  the entry and the issue together.
+- `SKIP-TIER`: a case of the other test tier (`tests/conftest.py`, `TestCase`).
+- `SKIP-BUILD`: a case that needs a special build (GC stress, a sanitizer,
+  TSan, `TRACE=0`) or that one cannot run (`other_binary()`), and
+  `SKIP-HARNESS`: a limit of the test harness (a missing tool, Wine, a root
+  user). Both fail the report, as a skip with no known code does: the areas
+  run the stock build, the workflow installs every tool, and a hosted-runner
+  limit is said in the PR, not skipped silently.
 
 The Windows jobs set up MSYS2 with `.github/actions/msys2`, not
 `msys2/setup-msys2` directly: it runs that action up to three times (waiting

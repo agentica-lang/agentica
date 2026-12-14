@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import FIXTURES, compile_agc, require, run_vm
+from tests.agentica_test import FIXTURES, compile_agc, require, run_vm, SKIP_HARNESS, skip_if
 
 try:
     import tomllib
@@ -28,7 +28,7 @@ except ImportError:  # Python before 3.11
 TOML_DIR = FIXTURES / "toml"
 TOML_TEST = FIXTURES / "toml-test"
 POSITION = re.compile(r"^line \d+, column \d+: \S")
-NEEDS_TOMLLIB = pytest.mark.skipif(tomllib is None, reason="tomllib needs Python 3.11 or later")
+NEEDS_TOMLLIB = skip_if(tomllib is None, SKIP_HARNESS, "tomllib needs Python 3.11 or later")
 
 
 def float_bits(x):

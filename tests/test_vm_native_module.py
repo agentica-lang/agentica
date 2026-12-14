@@ -10,7 +10,7 @@ import struct
 
 import pytest
 
-from tests.agentica_test import TARGET_OS
+from tests.agentica_test import TARGET_OS, SKIP_BUILD, skip
 from tests.test_vm_native import NATIVE_CALLS, agentica, diagnostic, literal, program, shared_library
 
 TYPES = """struct Point
@@ -502,7 +502,7 @@ def test_an_arena_keeps_only_the_result_of_a_fresh_function(tmp_path, demo):
 @NATIVE_CALLS
 def test_the_profile_counts_the_calls_of_each_module_function(tmp_path, demo):
     if "trace off" in agentica("--version").stdout:
-        pytest.skip("the VM was built with TRACE=0")
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
     trace = tmp_path / "profile.trace"
     text = (TYPES + DIRTY).replace("LIBRARY", literal(demo))
     text += "def main() -> Void\n  puts(crunch(1, 2) + crunch(3, 4))\n  puts(bump(counter(1)))\nend\n"

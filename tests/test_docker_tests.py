@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.agentica_test import ROOT, wait_until
+from tests.agentica_test import ROOT, wait_until, host_only
 from tests.remove_sandbox_support import require_remove_sandbox
 from tools import run_remove_actions
 from tools.run_remove_actions import SENTINEL_MARKER, _actions_scratch
@@ -25,7 +25,7 @@ ACTIONS_RUNNER = ROOT / "tools" / "run_remove_actions.py"
 IMAGE = "preloaded-test-image"
 DIGEST = "0123456789abcdef"
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="the Docker launcher uses POSIX process groups")
+pytestmark = host_only(os.name != "posix", "the Docker launcher uses POSIX process groups")
 
 
 def run_filesystem_gate(

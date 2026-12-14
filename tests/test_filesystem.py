@@ -24,7 +24,8 @@ import time
 import pytest
 
 from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, ROOT, TARGET_OS, UNDER_WINE, WINDOWS, Child, cli,
-                                 compile_agc, host_only, output_lines, run, scaled, tool, vm_command, vm_environment)
+                                 compile_agc, host_only, output_lines, run, scaled, tool, vm_command, vm_environment,
+                                 SKIP_HARNESS, SKIP_HOST_ONLY, skip)
 from tests.test_vm_stdout import ROWS_PROGRAM, STUCK_ROWS
 from tests.vm_os_support import symlink
 from tests.windows_support import long_paths_enabled
@@ -230,7 +231,7 @@ def stuck_flush(request, new_dir, adopt):
 
         return start_on_fifo, "main done\n"
     if UNDER_WINE:
-        pytest.skip("Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
+        skip(SKIP_HARNESS, "Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
     source = new_dir() / "stuck.agc"
     source.write_text(ROWS_PROGRAM % STUCK_ROWS, encoding="utf-8")
 
@@ -1069,7 +1070,7 @@ end
            "do not load; files-handles.agc checks File.sync's results everywhere")
 def test_file_sync_writes_the_buffer_then_fdatasyncs_the_file_and_refuses_a_closed_or_read_handle(new_dir):
     if not dynamic_elf(cli()[0]):
-        pytest.skip("host-only: a static binary does not load an LD_PRELOAD library")
+        skip(SKIP_HOST_ONLY, "a static binary does not load an LD_PRELOAD library")
     root = new_dir()
     shim, log, path = root / "fsync_shim.so", root / "sync.log", root / "data.txt"
     built = run([tool("cc"), "-shared", "-fPIC", "-O1", "-o", str(shim), str(FIXTURES / "fsync_shim.c"), "-ldl"])
@@ -1592,7 +1593,7 @@ end
 def test_file_copy_fails_with_a_permission_error_when_the_source_or_the_folder_refuses_and_leaves_nothing(new_dir,
                                                                                                          run_program):
     if os.geteuid() == 0:
-        pytest.skip("host-only: a mode of 000 stops nothing for root")
+        skip(SKIP_HOST_ONLY, "a mode of 000 stops nothing for root")
     root = new_dir()
     (root / "source.txt").write_text("source")
     (root / "sealed.txt").write_text("sealed")

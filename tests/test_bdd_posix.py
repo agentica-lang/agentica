@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import ROOT, WINDOWS, host_only, run, vm_environment
+from tests.agentica_test import ROOT, WINDOWS, host_only, run, vm_environment, SKIP_HARNESS, skip, skip_if
 from tests.test_bdd import (  # noqa: F401  (bdd is the fixture of that module)
     ADDS_TEST, HANDLERS, BddCli, assert_unwritable_temporary_is_an_infrastructure_error, bdd)
 
@@ -70,7 +70,7 @@ def test_discovery_reports_unreadable_folders_broken_links_bad_names_and_large_f
 
 
 @host_only(WINDOWS, "a folder that cannot be written is made with chmod 0500; Windows has no mode bits (test_a_temporary_directory_that_cannot_be_written_is_an_infrastructure_error_that_names_it in test_windows_process_cleanup.py denies the user in its access list)")
-@pytest.mark.skipif(ROOT_USER, reason="root can make folders anywhere")
+@skip_if(ROOT_USER, SKIP_HARNESS, "root can make folders anywhere")
 def test_a_temporary_directory_that_cannot_be_written_is_an_infrastructure_error_that_names_it(bdd, request):
     scratch = bdd.make_suite({"nothing.txt": ""}, "agentica-bdd-readonly-")
     temporary = scratch / "tmp"
@@ -84,7 +84,7 @@ def test_the_first_binary_of_the_bootstrap_still_tests_with_the_driver_of_stage0
     checkout, writes the configuration it always wrote, and knows no embedded program. The current runner must
     read that configuration."""
     if not BOOTSTRAP.is_file():
-        pytest.skip("the first binary is not built (%s): run make" % BOOTSTRAP)
+        skip(SKIP_HARNESS, "the first binary is not built (%s): run make" % BOOTSTRAP)
     directory = bdd.suite({"c_test.agc": ADDS_TEST})
     result = run([BOOTSTRAP, "test", "--json", directory], env=vm_environment())
     assert (result.code, result.stderr) == (0, "")

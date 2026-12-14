@@ -18,13 +18,13 @@ import time
 import pytest
 
 from tests.agentica_test import (_ENDED, FIXTURES, PYTHON, Pid, kill_process, process_alive, run, run_vm, scaled,
-                                 start_vm, vm_binary, vm_command, vm_environment)
+                                 start_vm, vm_binary, vm_command, vm_environment, host_only)
 from tests.test_bdd import assert_unwritable_temporary_is_an_infrastructure_error, bdd  # noqa: F401  (a fixture)
 from tests.test_process_lifecycle import bytecode, gone
 from tests.windows_support import (COPY_PROGRAM, access_denied, icacls,
                                     without_backup_restore_privileges)
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="host-only: TerminateProcess, job objects and access lists exist on Windows only")
+pytestmark = host_only(os.name != "nt", "TerminateProcess, job objects and access lists exist on Windows only")
 
 PEER = FIXTURES / "process-peer.py"
 WAIT = scaled(20)

@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests.agentica_test import (ROOT, TESTS, UNDER_WINE, Result, binary, cli, front_end_command, report_cases, run,
-                                 tool, vm_environment, write_files)
+                                 tool, vm_environment, write_files, SKIP_HARNESS, skip_if)
 
 # Paths are written with "/" on every system, as the driver reports them (it joins and resolves with "/").
 HANDLERS = (TESTS / "bdd" / "handlers.agc").as_posix()
@@ -760,7 +760,8 @@ def test_a_run_removes_the_folder_of_an_ended_run_and_leaves_the_folder_of_a_liv
     assert (outside / "lock").read_text() == "keep"
 
 
-not_wine = pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary, which starts no shell script, node or stand-in built for Linux")
+not_wine = skip_if(UNDER_WINE, SKIP_HARNESS,
+                   "Wine runs the Windows binary, which starts no shell script, node or stand-in built for Linux")
 
 
 def fake_binary(directory, script):

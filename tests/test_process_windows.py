@@ -9,9 +9,9 @@ import re
 
 import pytest
 
-from tests.agentica_test import FIXTURES, compile_agc, scaled, start_vm, tool
+from tests.agentica_test import FIXTURES, compile_agc, scaled, start_vm, tool, host_only
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="host-only: libuv's Windows job object and handle codes exist on Windows only")
+pytestmark = host_only(os.name != "nt", "libuv's Windows job object and handle codes exist on Windows only")
 
 PEER = FIXTURES / "process-peer.js"
 

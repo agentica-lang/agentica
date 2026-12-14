@@ -20,7 +20,7 @@ import time
 import pytest
 
 from tests.agentica_test import (FIXTURES, SLOW, TARGET_OS, TEST_SCHEDULERS, WAIT_SECONDS, Child, compile_text, require,
-                                 run, run_vm, scaled, start_vm, vm_command, vm_environment)
+                                 run, run_vm, scaled, start_vm, vm_command, vm_environment, SKIP_HARNESS, skip)
 
 try:
     from hypothesis import given, settings, strategies as st
@@ -48,7 +48,7 @@ def require_ipv6():
         return
     if os.environ.get("CI"):
         pytest.fail("no IPv6 localhost on this CI runner")
-    pytest.skip("no IPv6 localhost")
+    skip(SKIP_HARNESS, "no IPv6 localhost")
 
 
 CLIENT_PROGRAM = """\

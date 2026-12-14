@@ -9,7 +9,8 @@ import stat
 
 import pytest
 
-from tests.agentica_test import TARGET_OS, binary, compile_agc, run_vm, start_vm, vm_environment
+from tests.agentica_test import (TARGET_OS, binary, compile_agc, run_vm, start_vm, vm_environment,
+                                 SKIP_HARNESS, host_only, skip_if)
 from tests.vm_os_support import compile_work_text, root, work
 from tests.windows_support import kernel32_file_api, long_paths_enabled
 
@@ -182,7 +183,8 @@ def main() -> Void
 end
 """
 
-REQUIRES_WINDOWS_VM = pytest.mark.skipif(TARGET_OS != "windows", reason="host-only: Windows owner, ACL and exclusive-handle semantics exist on Windows only")
+REQUIRES_WINDOWS_VM = host_only(TARGET_OS != "windows",
+                                "Windows owner, ACL and exclusive-handle semantics exist on Windows only")
 
 
 def _metadata(bytecode, path, root) -> list[str]:
@@ -228,7 +230,7 @@ def test_a_directory_reports_the_same_zero_owner(root, work):
 # Wine answers access denied for the restricted creators: it does not implement the owner and DACL the adapter sets
 # and then checks on the object it opened, so this case is evidence from the native runner only.
 @REQUIRES_WINDOWS_VM
-@pytest.mark.skipif(os.environ.get("AGENTICA_TEST_WINE") == "1", reason="Wine cannot make the restricted object")
+@skip_if(os.environ.get("AGENTICA_TEST_WINE") == "1", SKIP_HARNESS, "Wine cannot make the restricted object")
 def test_the_restricted_creators_make_entries_that_report_the_same_zero_owner(root, work):
     metadata_bytecode = compile_work_text(work, METADATA_PROGRAM, "windows-metadata")
     private_file = root / "private.txt"
@@ -365,7 +367,7 @@ def test_empty_crlf_lf_unterminated_and_invalid_utf8(tmp_path, work):
 
 
 @REQUIRES_WINDOWS_VM
-@pytest.mark.skipif(os.name != "nt", reason="host-only: the exclusive handle probe needs Win32")
+@host_only(os.name != "nt", "the exclusive handle probe needs Win32")
 def test_each_line_closes_its_file_on_eof_callback_error_and_decode_error(tmp_path, work, adopt):
     box = tmp_path
     bytecode = compile_work_text(work, EACH_LINE_PROGRAM, "windows-each-line")
@@ -431,7 +433,7 @@ end
 
 
 @REQUIRES_WINDOWS_VM
-@pytest.mark.skipif(os.environ.get("AGENTICA_TEST_WINE") == "1", reason="Wine has no LongPathsEnabled registry value")
+@skip_if(os.environ.get("AGENTICA_TEST_WINE") == "1", SKIP_HARNESS, "Wine has no LongPathsEnabled registry value")
 def test_a_path_longer_than_max_path_works_exactly_when_long_paths_are_enabled(root, work):
     """agentica.exe declares longPathAware, so Windows lifts the 260-character limit for it when LongPathsEnabled is 1.
     With 0 (or no value) the calls fail as before the manifest: Dir.mkdir already fails at about 248 characters."""
@@ -449,7 +451,7 @@ def test_a_path_longer_than_max_path_works_exactly_when_long_paths_are_enabled(r
         assert seen == ["false", "false", '"error"', "false"]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="host-only: reads the resources of the binary with the Windows loader")
+@host_only(os.name != "nt", "reads the resources of the binary with the Windows loader")
 def test_the_binary_carries_a_manifest_that_declares_long_path_awareness():
     """vm/agentica.rc embeds vm/agentica.manifest as the application manifest (RT_MANIFEST, resource 1). It replaces
     the default manifest of MinGW's gcc and keeps what that one asks for (asInvoker)."""

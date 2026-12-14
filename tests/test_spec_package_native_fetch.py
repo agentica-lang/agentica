@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tests.agentica_test import TARGET_OS, WINDOWS, cli, run
+from tests.agentica_test import TARGET_OS, WINDOWS, cli, run, host_only
 from tests.package_support import (assert_at_key, environment, git, inline_table, dependency,  # noqa: F401
                                     remotes, ws)
 
@@ -241,7 +241,7 @@ def plant(ws, state):
 PLANTED = ["linked folder", "linked entry", "linked library", "incomplete"]
 
 
-@pytest.mark.skipif(WINDOWS, reason="host-only: a symbolic link needs a privilege on Windows")
+@host_only(WINDOWS, "a symbolic link needs a privilege on Windows")
 def test_each_planted_cache_state_is_pkg_native_build(tmp_path, remotes, peer):
     from tests.package_support import Workspace
     checked = []
@@ -357,7 +357,7 @@ def test_a_cache_entry_that_changed_is_pkg_native_build(ws, remotes, peer):
     assert len(peer.requests) == 1
 
 
-@pytest.mark.skipif(WINDOWS, reason="host-only: Windows has no file modes")
+@host_only(WINDOWS, "Windows has no file modes")
 def test_a_cache_entry_others_can_write_is_pkg_native_build(ws, remotes, peer):
     manifest = project(ws, remotes, peer, "ok")
     assert agentica(ws, remotes, "--json", "install").code == 0

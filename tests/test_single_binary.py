@@ -18,7 +18,8 @@ import subprocess
 import pytest
 
 from tests.agentica_test import (FIXTURES, ROOT, STAGE2, TARGET_OS, UNDER_WINE, binary, compile_agc,
-                                 require, run, run_vm, scaled, vm_command, vm_environment, write_files)
+                                 require, run, run_vm, scaled, vm_command, vm_environment, write_files,
+                                 SKIP_BUILD, SKIP_HARNESS, host_only, skip, skip_if)
 
 STDLIB = ROOT / "stdlib"
 FRONT = FIXTURES / "single-binary" / "front.agc"
@@ -125,7 +126,7 @@ def test_the_exit_status_and_the_problems_of_a_source_file(tmp_path):
     assert "50001 | \ufffd\ufffd\n" in agentica("big_bad.agc", cwd=directory).stderr
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine does not show that two descriptors are one pipe")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine does not show that two descriptors are one pipe")
 def test_the_output_and_the_errors_of_a_program_keep_their_order_in_one_stream(tmp_path):
     """With 2>&1 the program writes both streams to one pipe; the binary leaves them as the program wrote them."""
     directory = make_suite(tmp_path, {"mixed.agc": INTERLEAVED})
@@ -549,7 +550,7 @@ def test_the_heap_starts_at_32_mib_and_the_environment_sets_it(tmp_path):
     largest before anything is allocated. On Windows libgc writes that log to a gc.log file or the debugger, not to
     stderr, so there only the runs are checked (vm/tests/gc_thread_test.c checks the default heap on every system)."""
     if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
-        pytest.skip("the VM was built without libgc (the sanitizer build)")
+        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
     program = compile_agc(HELLO, tmp_path / "hello.agcb")
     starts = {}
     for floor, initial in ((None, None), ("48M", None), ("0", None), ("48M", "8M")):
@@ -575,7 +576,7 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
     and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x. On Windows libgc writes its log
     to a gc.log file or the debugger, not to stderr, so there only the runs are checked."""
     if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
-        pytest.skip("the VM was built without libgc (the sanitizer build)")
+        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
     runs = {}
     for floor in ("1M", "0"):
@@ -639,7 +640,7 @@ def logical_cores():
 @pytest.fixture(scope="module")
 def sched_trace():
     if "trace off" in run([binary(), "run", "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
-        pytest.skip("the VM was built with TRACE=0")
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
     # AGENTICA_SCHEDULERS is unset even under AGENTICA_VM_TEST_MODULE_SCHEDULERS, so a run without the flag or a value
     # of its own gets the default count.
     return {"AGENTICA_VM_TRACE": "sched", "AGENTICA_SCHEDULERS": None}
@@ -699,10 +700,8 @@ def windows_one_cpu():
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-@pytest.mark.skipif(
-    not hasattr(os, "sched_setaffinity") and os.name != "nt",
-    reason="host-only: macOS cannot limit the CPUs of a process (Linux has sched_setaffinity, Windows "
-           "SetProcessAffinityMask)")
+@host_only(not hasattr(os, "sched_setaffinity") and os.name != "nt",
+           "macOS cannot limit the CPUs of a process (Linux has sched_setaffinity, Windows SetProcessAffinityMask)")
 def test_the_default_count_follows_the_cpus_the_process_may_use(tmp_path, sched_trace):
     """The default is the CPUs of the process (its affinity), not the CPUs of the machine."""
     program = compile_agc(HELLO, tmp_path / "hello.agcb")
@@ -744,7 +743,7 @@ def test_the_test_command_refuses_the_flag_and_points_at_the_variable(tmp_path):
         assert (refused.code, refused.stdout) == (2, "") and "AGENTICA_SCHEDULERS" in refused.stderr
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine cannot make the owner-only run folder of the test driver")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine cannot make the owner-only run folder of the test driver")
 def test_the_scheduler_variable_reaches_the_vms_that_the_test_driver_starts(tmp_path, sched_trace):
     """The driver cannot see the variable in a flag; the runner and the test files run at its count, the front ends at
     one."""

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, run, unreadable, vm_environment
+from tests.agentica_test import cli, run, unreadable, vm_environment, host_only
 from tests.span_support import end, problem, start, where
 
 # Every rule once. The file does not need to check: lint only parses, so `upcase_it` and `Db` need not exist.
@@ -438,7 +438,7 @@ def test_the_last_line_says_that_a_file_failed(tmp_path):
     assert ai.code == 1 and ai.stderr.startswith("broken.agc:") and "check failed: 1 error" not in ai.stderr
 
 
-@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="host-only: root reads any file")
+@host_only(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads any file")
 def test_an_unreadable_file_is_status_two(tmp_path):
     path = tmp_path / "locked.agc"
     path.write_text(GOOD, encoding="utf-8")

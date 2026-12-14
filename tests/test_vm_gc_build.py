@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from tests.agentica_test import tool, vm_binary
+from tests.agentica_test import tool, vm_binary, SKIP_BUILD, SKIP_HOST_ONLY, host_only, skip
 
 HINTS = {"x86_64": "pause", "aarch64": "isb"}
 
@@ -28,14 +28,14 @@ def lock_instructions(path):
     return [line.split("\t")[-1].split()[0] for block in blocks for line in block.splitlines() if "\t" in line]
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="reads the ELF binary with binutils; the release check is Linux")
+@host_only(sys.platform != "linux", "reads the ELF binary with binutils; the release check is Linux")
 def test_the_vendored_libgc_lock_spins_with_the_cpu_hint():
     hint = HINTS.get(platform.machine())
     if hint is None:
-        pytest.skip("no spin hint is defined for %s" % platform.machine())
+        skip(SKIP_HOST_ONLY, "no spin hint is defined for %s" % platform.machine())
     vm = vm_binary()
     if any(name.startswith("libgc.") for name in linked_libraries(vm)):
-        pytest.skip("this binary links the system libgc (AGENTICA_GC=system), which the wrapper does not build")
+        skip(SKIP_BUILD, "this binary links the system libgc (AGENTICA_GC=system), which the wrapper does not build")
     instructions = lock_instructions(vm)
     assert instructions, "GC_generic_lock is not in %s (stripped, or libgc renamed it)" % vm
     assert hint in instructions, (
