@@ -14,9 +14,14 @@ import State from "check_state"
 
 TYPE_TESTS = ["struct?", "optional?", "list?"]
 
-## How many comptime copies (of a `comptime for` body, a `comptime if` branch or a `T.build` block) and template
-## instances a program may make: nested loops multiply them.
-BUDGET = 10000
+## How many nodes the comptime copies (of a `comptime for` body or a `T.build` block) and the new template instances of
+## one function, or of one instance, may hold: nested loops multiply them. Each function has its own, so the answer
+## for a module never depends on another.
+BUDGET = 200000
+
+## How many instances the check of one function may ask for, through other instances too: a template that calls itself
+## with other types (spread(some(value)) and spread([value])) would ask for new ones without end.
+INSTANCES = 1000
 
 ## The struct type whose fields the loop iterates: the head is `S.members` with S a struct or a builtin record, or a
 ## type parameter of a template bound to one (Cx.bound_types, with its type arguments). Anything else is
@@ -90,15 +95,28 @@ def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List
   current
 end
 
-## The state after one more copy or instance, or CHECK-EXPANSION-LIMIT at `span` past BUDGET.
-def spend(cx: State.Cx, st: State.St, span: Source.Span) -> Result[State.St]
-  if st.expansions >= BUDGET
-    message = "the program makes more than #{BUDGET} comptime copies and template instances"
-    help = "nested comptime loops multiply their copies; loop over fewer fields or nest fewer loops"
+## The state after a copy or a new instance of `nodes` nodes, or CHECK-EXPANSION-LIMIT at `span` past BUDGET.
+def spend(cx: State.Cx, st: State.St, span: Source.Span, nodes: Int) -> Result[State.St]
+  if st.expansions + nodes > BUDGET
+    message = "the comptime copies and template instances of this function hold more than #{BUDGET} nodes"
+    help = "nested comptime loops multiply their copies; loop over fewer fields, nest fewer loops or move code out"
     return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
-  ok(st.with(expansions: st.expansions + 1))
+  ok(st.with(expansions: st.expansions + nodes))
+end
+
+## The state after one more instance asked for by the check of st.root, or CHECK-EXPANSION-LIMIT at `span` past
+## INSTANCES.
+def instance_limit(cx: State.Cx, st: State.St, span: Source.Span) -> Result[State.St]
+  count = st.rooted.get(st.root, 0)
+  if count >= INSTANCES
+    message = "the check of #{T.display_name(st.root)} asks for more than #{INSTANCES} instances of templates"
+    help = "a template that calls itself with bigger or other types asks for new instances without end"
+    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
+  end
+
+  ok(st.with(rooted: st.rooted.put(st.root, count + 1)))
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.

@@ -98,7 +98,8 @@ end
 ## An instance of a template (a generic function with comptime forms, comptime_templates.agc) that a call asks for:
 ## its name (`template[User]`), the template, the types bound to its type parameters in order, the structs and enums
 ## whose private fields it may read (the ones in the types its JSON and field needs bind, which every call that asked
-## for it was allowed to read), and where it was first asked for (the file and the span of the call).
+## for it was allowed to read), where it was first asked for (the file and the span of the call), and the function
+## whose check first asked for it, through other instances or not (Comptime.instance_limit).
 struct Instance
   name: String
   template: String
@@ -106,6 +107,7 @@ struct Instance
   opened: List[String]
   file: String
   span: Source.Span
+  root: String
 end
 
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
@@ -166,7 +168,9 @@ end
 ## templates holds each template by linked name; while an instance is checked, bound_types holds the type bound to each
 ## type parameter of its template and opened the structs whose private fields it may read (State.Instance.opened).
 ## template is true while the body of a template is checked once for any type, where its comptime forms are left to the
-## instances.
+## instances. quiet is true in the plain code of an instance, which that check already covered: a dropped value or a
+## name that nothing reads is no error there (State.introduce_local, check_unused.agc). root is the function whose
+## check asked for the instance being checked (State.Instance.root).
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -201,6 +205,8 @@ struct Cx
   opened: List[String] = []
   field_needs: Map[String, List[Types.Type]] = {}
   template: Bool = false
+  quiet: Bool = false
+  root: String = ""
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last
@@ -247,7 +253,8 @@ end
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
 ## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc), and
 ## built, by the id of each `T.build`, the checked copy of its block for each field (Built). expansions counts the
-## comptime copies and template instances so far (Comptime.BUDGET).
+## nodes of the comptime copies and new instances of the function being checked (Comptime.BUDGET), root is that
+## function or the one that asked for its instance, and rooted counts the instances by root.
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
@@ -277,6 +284,8 @@ struct St
   unrolled: Map[Int, List[Ast.Stmt]] = {}
   built: Map[Int, Built] = {}
   expansions: Int = 0
+  root: String = ""
+  rooted: Map[String, Int] = {}
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
 end
@@ -315,6 +324,17 @@ def no_types(count: Int) -> List[Types.Type]
   end
 
   types
+end
+
+## The state with a slot with no type for every id below `next_id`, for a copy whose ids end there. The slots are
+## pushed one by one: a concat would build the whole list again for each copy.
+def grow_types(st: St, next_id: Int) -> St
+  types = st.types
+  while types.size < next_id
+    types = types.push(Types.Type.Unknown)
+  end
+
+  st.with(types: types)
 end
 
 ## The state with what the check of a copy learned about each node (its type, resolution and bound names) put on the
@@ -512,12 +532,25 @@ def introduce_local(
   shown: Source.Span,
   value: Optional[Ast.Expr],
 ) -> Result[St]
-  return introduce_slot(cx, st, name, type, span, immutable, -1) if name.start_with?("_")
+  return introduce_slot(cx, st, name, type, span, immutable, -1) if name.start_with?("_") or cx.quiet
 
   key = shown.start.offset
   introduced = try introduce_slot(cx, st, name, type, span, immutable, key)
   local = Local(name: name, span: shown, origin: origin, type: type, value: value, tryable: try_allowed?(introduced))
   ok(introduced.with(locals: introduced.locals.put(key, local)))
+end
+
+## CHECK-NOT-CONSTRUCTIBLE for a construction, a .with or a T.build of a builtin record that only its builtins build,
+## so that each value is valid (a Time.Date is a real day).
+def not_constructible(cx: Cx, st: St, name: String, span: Source.Span) -> String
+  fail_help(
+    cx,
+    st,
+    "CHECK-NOT-CONSTRUCTIBLE",
+    "#{Types.display_name(name)} is built only by its builtins",
+    span,
+    "use #{Types.display_name(name)}.new(...), which checks the fields and returns a Result",
+  )
 end
 
 ## The state after the name of `binding` was read, unless it is the name that is being assigned.

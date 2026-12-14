@@ -742,10 +742,12 @@ call or reference that binds its type parameters asks for an *instance*, a
 copy of the body with those types in place of the parameters, where the
 comptime forms (the bodies and conditions of `comptime for` and `comptime if`,
 the blocks of `T.build`, `value[field]`, `field.name`, `field.type`) are
-checked; the program runs that copy. An instance reports no lints, such as
-`CHECK-UNUSED-VARIABLE` or `CHECK-UNUSED-RESULT`, since the caller cannot fix
-the template. A `comptime for` in a template may iterate a type parameter,
-`T.members`:
+checked; the program runs that copy. The code of an instance outside its
+comptime forms was checked with the template, so a dropped value there
+(`CHECK-UNUSED-RESULT`, `CHECK-UNUSED-VALUE`) or a name read only in branches
+that the bound type does not take (`CHECK-UNUSED-VARIABLE`) is no error; in
+the comptime forms they are errors, as anywhere. A `comptime for` in a
+template may iterate a type parameter, `T.members`:
 
 ```ruby
 def row[T](value: T) -> List[String]
@@ -774,18 +776,21 @@ a generic struct has its type argument (`value: Int` here). The rules:
   another module's handle. The need passes on to the generic functions that a
   template calls. One instance serves every call with the same types, and its
   comptime forms may read, update (`with`) and build (`T.build`) every field
-  of the structs of those types, wherever the template is declared.
+  of the structs of those types, wherever the template is declared. `T.build`
+  of a builtin record that only its builtins make, such as `Time.Date`, is
+  `CHECK-NOT-CONSTRUCTIBLE`.
 - A problem in an instance points at the template's line, with the field's
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.
 - The comptime forms of a template that no call asks for are never checked.
-- A program makes at most 10,000 comptime copies and instances together:
-  each copy of a `comptime for` body or a `T.build` block, each `comptime if`
-  that picks a branch, and each instance counts. One more is
-  `CHECK-EXPANSION-LIMIT` at the form or the call that asks for it, so nested
-  loops over wide structs stop early. A type of an instance nested deeper than
-  32 levels or holding more than 10,000 types (a template that calls itself
-  with `Box[T]` or `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call too.
+- Each function, and each instance, may expand to at most 200,000 nodes: the
+  nodes of each copy of a `comptime for` body or a `T.build` block, and of
+  each new instance it asks for, count. One more is `CHECK-EXPANSION-LIMIT`
+  at the form or the call that asks for it, so nested loops over wide structs
+  stop early. The check of one function may ask for at most 1,000 instances,
+  through other instances too. A type of an instance nested deeper than 32
+  levels or holding more than 10,000 types (a template that calls itself with
+  `Box[T]` or `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call too.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 

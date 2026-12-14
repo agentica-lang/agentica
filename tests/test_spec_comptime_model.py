@@ -99,6 +99,23 @@ def wide(fields, loops):
     return struct + "def main() -> Void\n" + made + body + "\n  puts(total)\nend\n"
 
 
+def store(line):
+    """A template whose comptime body, copied for each field of User, holds `line`."""
+    return ("struct User\n  name: String\n  age: Int\nend\n\n"
+            "def save(text: String) -> Result[Void]\n  return error(\"full\") if text.size > 0\n\n  ok()\nend\n\n"
+            "def store[T](value: T) -> Int\n  comptime for field in T.members\n    %s\n  end\n\n  1\nend\n\n"
+            "def main() -> Void\n  puts(store(User(name: \"a\", age: 1)))\nend\n" % line)
+
+
+MAKE = "def make[T]() -> Result[T]\n  T.build do |field|\n    13\n  end\nend\n\n"
+
+
+def heavy(fields, lines):
+    """Two nested comptime loops over a struct of `fields` Int fields, with a body of `lines` lines."""
+    body = "".join("      total += w[a] * %d + w[b]\n" % index for index in range(lines))
+    return wide(fields, 2).replace("      total += w[a] + w[b]\n", body)
+
+
 # (name, program, code or None, the text the span covers or None)
 CASES = [
     ("a stranger forges a private struct through JSON.decode", stranger('C.forge("{}")', True),
@@ -125,6 +142,18 @@ CASES = [
     ("two nested loops within the budget", wide(30, 2), None, None),
     ("three nested loops past the budget", wide(30, 3), "CHECK-EXPANSION-LIMIT", "Wide.members"),
     ("four nested loops past the budget", wide(20, 4), "CHECK-EXPANSION-LIMIT", "Wide.members"),
+    ("two nested loops over a long body past the budget", heavy(30, 50), "CHECK-EXPANSION-LIMIT", "Wide.members"),
+    ("a dropped Result in a comptime body of an instance", store('save("#{field.name}=#{value[field]}")'),
+     "CHECK-UNUSED-RESULT", 'save("#{field.name}=#{value[field]}")'),
+    ("a dropped value in a comptime body of an instance", store('"#{field.name}".upcase'), "CHECK-UNUSED-VALUE",
+     '"#{field.name}".upcase'),
+    ("a dropped lambda in a comptime body of an instance", store("->(x: Int) { x }"), "CHECK-UNUSED-VALUE",
+     "->(x: Int) { x }"),
+    ("an unused variable in a comptime body of an instance", store("unused = 5"), "CHECK-UNUSED-VARIABLE",
+     "unused = 5\n"),
+    ("T.build of a sealed builtin record in an instance",
+     MAKE + "def main() -> Void\n  d: Result[Time.Date] = make()\n  puts(d.ok?)\nend\n", "CHECK-NOT-CONSTRUCTIBLE",
+     "T.build"),
 ]
 
 batch = Batch()

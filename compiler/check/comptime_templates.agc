@@ -110,14 +110,24 @@ def request(
   known = existing(st, callee, types)
   return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
 
-  spent = try Comptime.spend(cx, st, span)
+  counted = try Comptime.instance_limit(cx, st, span)
+  spent = try Comptime.spend(cx, counted, span, AstCopy.copy_function(decl, 0).next_id)
   name = instance_name(spent, callee, types)
   opened: List[String] = []
   for type in types
     opened = opened.concat(CheckTypes.named_inside(cx, type))
   end
 
-  asked = State.Instance(name: name, template: callee, types: types, opened: opened, file: cx.file, span: span)
+  asked = State.Instance(
+    name: name,
+    template: callee,
+    types: types,
+    opened: opened,
+    file: cx.file,
+    span: span,
+    root: spent.root,
+  )
+
   ok(spent.with(instance_at: spent.instance_at.put(id, name), instances: spent.instances.push(asked)))
 end
 
@@ -155,7 +165,7 @@ def expand_all(
     end
 
     copy = AstCopy.copy_function(template.decl, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = State.grow_types(current, copy.next_id)
     node = copy.node.with(name: asked.name, type_parameters: [])
     bound: Map[String, T.Type] = {}
     for index in 0...asked.types.size
@@ -169,10 +179,10 @@ def expand_all(
       result: CheckTypes.substitute(generic.result, bound),
     )
 
-    # An instance reports no lints: its plain code was checked once for any type.
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
-      lenient: cx.lenient.add(template.module.file),
+      quiet: true,
+      root: asked.root,
       bound_types: bound,
       opened: asked.opened,
       type_params: [],

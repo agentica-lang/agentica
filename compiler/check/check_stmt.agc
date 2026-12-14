@@ -140,16 +140,16 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
   current = st
   fields: List[State.BuiltField] = []
   for field in Types.instance_fields(cx, owner, cx.structs[struct_name])
-    current = try Comptime.spend(cx, current, head)
     first = current.types.size
     if first < cx.copies_from
       first = cx.copies_from
     end
 
     copy = AstCopy.copy_body(block.body, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = try Comptime.spend(cx, current, head, copy.next_id - first)
+    current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: struct_name, name: field.name, type: field.type)
-    inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound))
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound), quiet: false)
     made = built_field(inside, State.enter(current.with(loops: 0)), copy.body, field, block.span)
     return error(Comptime.in_copy(made.message, head, struct_name, field.name)) if !made.ok?
 
@@ -233,8 +233,19 @@ def check_function_body(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> R
   return ok(st) if extern?(node)
 
   signature = cx.functions[node.name]
+  root = cx.root
+  if root == ""
+    root = node.name
+  end
+
   here = State.forget_locals(
-    st.with(loops: 0, result: State.Slot.Known(signature.result), signature: signature_text(node, signature)),
+    st.with(
+      loops: 0,
+      result: State.Slot.Known(signature.result),
+      signature: signature_text(node, signature),
+      expansions: 0,
+      root: root,
+    ),
   )
 
   # Analysis.bodies reads the result type at the id of its annotation; it is in `bound`, not `types`, which holds the
@@ -642,9 +653,8 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
     body = node.else_body.unwrap!
   end
 
-  spent = try Comptime.spend(cx, st, node.span)
-  inner = try check_block(cx, State.enter(spent), body)
-  done = State.leave(inner, spent)
+  inner = try check_block(cx, State.enter(st), body)
+  done = State.leave(inner, st)
   ok(done.with(unrolled: done.unrolled.put(node.id, body)))
 end
 
@@ -732,16 +742,16 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
 
   statements: List[Ast.Stmt] = []
   for field in Types.instance_fields(cx, iterated, cx.structs[owner])
-    current = try Comptime.spend(cx, current, Ast.expr_span(node.iterable))
     first = current.types.size
     if first < cx.copies_from
       first = cx.copies_from
     end
 
     copy = AstCopy.copy_body(node.body, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = try Comptime.spend(cx, current, Ast.expr_span(node.iterable), copy.next_id - first)
+    current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
-    inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound), quiet: false)
     done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
     return error(Comptime.in_copy(done.message, Ast.expr_span(node.iterable), owner, field.name)) if !done.ok?
 
@@ -750,7 +760,9 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
       current = State.mirror(current, copy.ids)
     end
 
-    statements = statements.concat(copy.body)
+    for statement in copy.body
+      statements = statements.push(statement)
+    end
   end
 
   ok(current.with(unrolled: current.unrolled.put(node.id, statements)))
@@ -1761,6 +1773,8 @@ end
 # CHECK-PRIVATE-FIELD at the head of a `T.build` of a struct with private fields that this module may not name, as for
 # a construction.
 def buildable(cx: State.Cx, st: State.St, owner: T.Type, head: Source.Span) -> Result[Void]
+  return error(State.not_constructible(cx, st, T.name(owner), head)) if Builtins.SEALED.include?(T.name(owner))
+
   hidden = State.private_fields(cx, T.name(owner))
   return error(State.private_field(cx, st, T.name(owner), hidden[0], head)) if hidden.size > 0
 

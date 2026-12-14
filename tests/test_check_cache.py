@@ -874,6 +874,28 @@ def test_a_template_keeps_the_private_functions_it_calls_in_the_stub(ws):
     assert b"return n + 1" not in stubs[0]
 
 
+def heavy_loops(name, prefix):
+    """A function `name` with two nested comptime loops over the 72 fields of `prefix`Wide."""
+    fields = ", ".join("f%d: 1" % index for index in range(72))
+    return ("def %s() -> Int\n  w = %sWide(%s)\n  total = 0\n  comptime for a in %sWide.members\n"
+            "    comptime for b in %sWide.members\n      total += w[a] + w[b]\n    end\n  end\n\n  total\nend\n"
+            % (name, prefix, fields, prefix, prefix))
+
+
+def test_the_expansion_budget_of_a_function_does_not_depend_on_a_clean_module(ws):
+    """Each function has its own budget, so a module that the cache skips cannot change the answer for another."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(72)) + "end\n\n"
+    (ws.project / "wide.agc").write_text(wide + heavy_loops("heavy", ""), encoding="utf-8")
+    main = ws.project / "wide_main.agc"
+    codes = []
+    for mine in ("", heavy_loops("mine", "L.") + "\n"):
+        call = "L.heavy() + mine()" if mine else "L.heavy()"
+        main.write_text('import L from "wide"\n\n%sdef main() -> Void\n  puts(%s)\nend\n' % (mine, call),
+                        encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0]
+
+
 def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):
     """The stub of a module keeps the body of its templates, which each new instance checks again."""
     main = ws.project / "tpl_main.agc"
