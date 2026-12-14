@@ -6,6 +6,7 @@ help text are not asserted (AGENTS.md).
 """
 
 import json
+from pathlib import PureWindowsPath
 
 from tests.agentica_test import cli, run
 from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered
@@ -278,7 +279,7 @@ def test_private_fields_are_read_as_the_module_that_asked_for_the_instance(tmp_p
         main.write_text('import L from "lib"\nimport S from "conn"\n\ndef main() -> Void\n%s\nend\n' % "\n".join(
             "  " + line for line in lines), encoding="utf-8")
         found = check_paths([str(main)])[str(main)]
-        assert (found["code"], found["file"].split("/")[-1], covered(main.read_text(), found["range"])) == (
+        assert (found["code"], PureWindowsPath(found["file"]).name, covered(main.read_text(), found["range"])) == (
             "CHECK-PRIVATE-FIELD", "main.agc", "S.open()"), lines
 
 
