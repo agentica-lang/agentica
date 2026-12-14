@@ -717,16 +717,20 @@ expanded. Anything else, a `comptime if` outside a `comptime for` included, is
 `CHECK-UNKNOWN-TYPE`. Every condition is checked, but only the branch chosen
 for a field is checked and kept for that copy: a branch that no field takes is
 never checked, and with no branch chosen and no `else` the `if` gives nothing.
-The type of a field that holds a type parameter of a generic struct
-(`value: T` of `Box[T]`) is not known, so comparing `field.type` on it is
-`CHECK-COMPTIME-CONDITION`; a type test reads the outer type (`items: List[T]`
-is `list?`), and `field.name` still works. A type parameter of the function on
-the type side (`field.type == T`, `List[T]`) is `CHECK-COMPTIME-CONDITION`
-too, and so is `field.name == "text"` when the struct has no field of that
-name. A variable read only in branches that no field takes counts as unused.
-A `comptime if` in a block or a lambda is `CHECK-COMPTIME-PLACE`. `comptime
-elsif` is not a form: the `elsif` and `else` of a `comptime if` are
-compile-time too.
+Because every condition is checked, a later `elsif` that cannot be decided for
+a field fails even when an earlier branch would be chosen; test `field.name`
+there instead. The type of a field that holds a type parameter of a generic
+struct is not known, so comparing `field.type` on it is
+`CHECK-COMPTIME-CONDITION`. A type test answers only when the outer type is
+known (`items: List[T]` is `list?`, and `Optional[T]` and `Box[T]` answer
+too); a field typed by the bare parameter (`value: T` of `Box[T]`) is refused,
+since `T` may itself be an `Optional`. `field.name` still works. A type
+parameter of the function on the type side (`field.type == T`, `List[T]`) is
+`CHECK-COMPTIME-CONDITION` too, and so is `field.name == "text"` when the
+struct has no field of that name. A variable read only in branches that no
+field takes counts as unused. A `comptime if` in a block or a lambda is
+`CHECK-COMPTIME-PLACE`. `comptime elsif` is not a form: the `elsif` and `else`
+of a `comptime if` are compile-time too.
 
 ### Private fields
 
