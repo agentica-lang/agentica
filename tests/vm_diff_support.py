@@ -28,10 +28,10 @@ import pytest
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 
-from tests.agentica_test import (FIXTURES, ROOT, RUN_TIMEOUT, SKIP_HARNESS, SKIP_HOST_ONLY, SWEEP_WORKERS, UNDER_WINE,
-                                 WINDOWS, TestCase, _kill_and_collect, channel_peer, compile_agc, env_number,
-                                 known_issue_reason, scaled, vm_binary, vm_command, vm_environment)
-from tests.agentica_test import skip_reason as coded
+from tests.agentica_test import (FIXTURES, ROOT, RUN_TIMEOUT, SKIP_HARNESS, SKIP_HOST_ONLY, SKIP_KNOWN_ISSUE,
+                                 SWEEP_WORKERS, UNDER_WINE, WINDOWS, TestCase, _kill_and_collect, channel_peer,
+                                 coded_reason, compile_agc, env_number, scaled, skip, vm_binary, vm_command,
+                                 vm_environment)
 
 FIXTURE_DIR = FIXTURES / "vm"
 RUNAWAY_DIR = FIXTURE_DIR / "step-limited"
@@ -586,19 +586,19 @@ KNOWN_ISSUE_FIXTURES = {}
 
 
 def skip_reason(name):
-    """Why this system does not run the golden of the fixture, or None: a SKIP-HOST-ONLY or SKIP-KNOWN-ISSUE reason
-    (under Wine, a SKIP-HARNESS one for the channel fixtures)."""
+    """Why this system does not run the golden of the fixture, as (code, text) for skip(), or None: SKIP-HOST-ONLY or
+    SKIP-KNOWN-ISSUE (under Wine, SKIP-HARNESS for the channel fixtures)."""
     family = VARIANT_FAMILY.search(name)
     if family and (family.group(1) == "windows") != WINDOWS:
-        return coded(SKIP_HOST_ONLY, "%s holds the answers of %s" % (
-            name, "Windows" if family.group(1) == "windows" else "Linux and macOS"))
+        return SKIP_HOST_ONLY, "%s holds the answers of %s" % (
+            name, "Windows" if family.group(1) == "windows" else "Linux and macOS")
     system = "windows" if WINDOWS else sys.platform
     gap = KNOWN_ISSUE_FIXTURES.get(name, {}).get(system)
     if gap:
-        return known_issue_reason(gap[0], "%s: %s" % (name, gap[1]))
+        return "%s #%d" % (SKIP_KNOWN_ISSUE, gap[0]), "%s: %s" % (name, gap[1])
     if UNDER_WINE and Path(FIXTURE_DIR / name).with_suffix(".channel").is_file():
-        return coded(SKIP_HARNESS, "%s: Wine runs the Windows binary, which a Linux peer cannot give the two pipes of its "
-                                   "channel" % name)
+        return SKIP_HARNESS, "%s: Wine runs the Windows binary, which a Linux peer cannot give the two pipes of its " \
+                             "channel" % name
     return None
 
 
@@ -607,7 +607,7 @@ def check_fixture(program, work):
     name = program.name
     reason = skip_reason(name)
     if reason:
-        pytest.skip(reason)
+        skip(*reason)
     fixture = Fixture.of(program)
     bytecode = compile_agc(program, work / (program.stem + ".agcb"))
     full = read_expected(program)
@@ -880,8 +880,8 @@ def write_goldens():
             # A -posix or -windows golden holds what its own family answers: another family would overwrite it with a
             # wrong one (the errno text, the drive letter, a missing executable), which only its CI job notices.
             reason = skip_reason(program.name)
-            if reason and reason.startswith(SKIP_HOST_ONLY + ":"):
-                sys.stderr.write("%s kept: %s\n" % (program.name, reason))
+            if reason and reason[0] == SKIP_HOST_ONLY:
+                sys.stderr.write("%s kept: %s\n" % (program.name, coded_reason(*reason)))
                 continue
             fixture = Fixture.of(program)
             bytecode = compile_agc(program, work / (program.stem + ".agcb"))

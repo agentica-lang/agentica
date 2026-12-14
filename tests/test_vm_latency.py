@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from tests.agentica_test import FIXTURES, Child, compile_agc, scaled, vm_command, vm_environment, SKIP_BUILD, skip
+from tests.agentica_test import FIXTURES, Child, compile_agc, scaled, vm_command, vm_environment, SKIP_BUILD, other_binary, skip
 
 LIMIT_MS = 250
 WAIT_SECONDS = scaled(60)
@@ -26,8 +26,8 @@ CLOSE_READER = FIXTURES / "latency" / "close-reader.agc"
 
 @pytest.fixture(scope="module")
 def vm_cmd():
-    if os.environ.get("AGENTICA_VM_BINARY"):
-        skip(SKIP_BUILD, "AGENTICA_VM_BINARY names another binary")
+    if other_binary():
+        skip(SKIP_BUILD, "AGENTICA_VM_BINARY or AGENTICA_TEST_EXECUTABLE names a binary other than dist/agentica")
     return vm_command()
 
 

@@ -35,7 +35,7 @@ except ImportError:
 from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, NO_CHECK_MODE, PYTHON, TARGET_OS, UNDER_WINE, WINDOWS,
                                  Pid, cli, compile_agc, compile_text, host_only, kill_process, process_alive, require,
                                  run, scaled, tool, vm_binary, vm_command, vm_environment, wait_readable, wait_until,
-                                 SKIP_BUILD, SKIP_HARNESS, skip, skip_if, skip_reason)
+                                 SKIP_BUILD, SKIP_HARNESS, SKIP_HOST_ONLY, other_binary, skip, skip_if)
 from tests import vm_diff_support as diff
 
 SCHEDULERS = os.environ.get("AGENTICA_VM_TEST_SCHEDULER_COUNT", "4")
@@ -112,7 +112,7 @@ def golden_outcome(path, tmp_path, flags, env=None):
     """The outcome of the fixture at PATH run as its golden is taken, with FLAGS added; a skip when it has a reason."""
     reason = diff.skip_reason(path.name)
     if reason:
-        pytest.skip(reason)
+        skip(*reason)
     fixture = diff.Fixture.of(path)
     bytecode = diff.compile_agc(path, tmp_path / (path.stem + ".agcb"))
     return diff.outcome(diff.run_fixture_vm(fixture, bytecode, 0, tmp_path, flags, env))
@@ -224,7 +224,9 @@ def expected_young():
 @pytest.mark.parametrize("mode", ["off", "all", "check"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
     if mode not in young_modes():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "an ASan build has no young chunks"))
+        if WINDOWS:
+            skip(SKIP_HOST_ONLY, NO_CHECK_MODE)
+        skip(SKIP_BUILD, "an ASan build has no young chunks")
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
@@ -1349,7 +1351,9 @@ def test_runnext_handed_to_queue_before_young_sweep(tmp_path, mode):
 
 def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):
     if "check" not in young_modes():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "an ASan build has no young chunks"))
+        if WINDOWS:
+            skip(SKIP_HOST_ONLY, NO_CHECK_MODE)
+        skip(SKIP_BUILD, "an ASan build has no young chunks")
     if without_collector():
         skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "mapped", MAPPED)
@@ -1515,7 +1519,9 @@ def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, las
     """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
     process."""
     if "check" not in young_modes() or without_collector():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "a sanitizer build has no collector"))
+        if WINDOWS:
+            skip(SKIP_HOST_ONLY, NO_CHECK_MODE)
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
     with started(bytecode, "check", stderr=subprocess.DEVNULL) as child:
         lines = child.stdout.read().decode().splitlines()
@@ -2657,11 +2663,10 @@ end
 # not get and exit status 70 (#1190: libuv's pool and the scheduler threads used to end with a bare SIGABRT).
 REFUSED = re.compile(r"agentica: (cannot start (a scheduler thread|the I/O thread pool)( \([^)]*\))?: .*"
                      r"|out of memory)\n")
-OTHER_BUILD = bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE"))
 
 
-@host_only(not TARGET_OS.startswith("linux") or OTHER_BUILD,
-           "ulimit -v of Linux; a sanitizer or GC stress build reserves more than the limits")
+@host_only(not TARGET_OS.startswith("linux"), "ulimit -v of Linux")
+@skip_if(other_binary(), SKIP_BUILD, "a sanitizer or GC stress build reserves more than the limits")
 def test_a_start_under_a_low_ulimit_v_ends_with_one_line_and_status_70(tmp_path):
     # Each scheduler thread costs its stack and a malloc arena of glibc (64 MiB of address space), and the first file
     # step of the front end starts libuv's pool of four threads: the low limits refuse one or the other, depending on
@@ -2719,8 +2724,8 @@ ssize_t read(int fd, void *buf, size_t size) {
 """
 
 
-@host_only(not TARGET_OS.startswith("linux") or OTHER_BUILD,
-           "LD_PRELOAD of a glibc malloc; a sanitizer or GC stress build has its own malloc")
+@host_only(not TARGET_OS.startswith("linux"), "LD_PRELOAD of a glibc malloc")
+@skip_if(other_binary(), SKIP_BUILD, "a sanitizer or GC stress build has its own malloc")
 def test_a_read_that_gets_no_memory_ends_with_the_out_of_memory_line(tmp_path):
     """A read whose buffer the VM cannot get is out of memory, status 70 and the usual line, as in the collector; not
     a `cannot read` error that the program, or the CLI reading a source, would report as unreadable. A read() that

@@ -52,7 +52,9 @@ UNDER_WINE = os.environ.get("AGENTICA_TEST_WINE") == "1"
 # the capability the other systems really lack (not a limit of the test harness, and not a product gap). A feature that
 # exists on the system but has no test there carries known_issue(condition, number, reason) with the number of its
 # issue, and the report lists it as an open gap. A case that needs a special build, or the default one, skips with
-# SKIP_BUILD; a limit of the harness (a missing tool, Wine, a root user) with SKIP_HARNESS, which fails the report.
+# SKIP_BUILD; a limit of the harness (a missing tool, Wine, a root user) with SKIP_HARNESS. The conformance matrix
+# runs the product on its own systems, so the report counts only the first three as evidence. Only the helpers below
+# write a code (tests/test_conformance.py scans for a raw skip).
 SKIP_HOST_ONLY = "SKIP-HOST-ONLY"
 SKIP_KNOWN_ISSUE = "SKIP-KNOWN-ISSUE"
 SKIP_TIER = "SKIP-TIER"
@@ -63,7 +65,7 @@ WINDOWS = TARGET_OS == "windows"
 POSIX_PYTHON = os.name == "posix"
 
 
-def skip_reason(code, reason):
+def coded_reason(code, reason):
     """The reason of a skip: its code, then the text."""
     return "%s: %s" % (code, reason)
 
@@ -71,17 +73,28 @@ def skip_reason(code, reason):
 def skip(code, reason):
     """Skip the running case with a coded reason."""
     import pytest
-    pytest.skip(skip_reason(code, reason))
+    pytest.skip(coded_reason(code, reason))
 
 
 def skip_if(condition, code, reason):
     """pytest.mark.skipif(condition, ...) with a coded reason."""
     import pytest
-    return pytest.mark.skipif(condition, reason=skip_reason(code, reason))
+    return pytest.mark.skipif(condition, reason=coded_reason(code, reason))
 
 
 # The skip of a plain pytest function of the other tier (tests/conftest.py).
-TIER_SKIP_REASON = skip_reason(SKIP_TIER, "not selected in this test tier")
+TIER_SKIP_REASON = coded_reason(SKIP_TIER, "not selected in this test tier")
+
+
+def tier_skip_mark():
+    """The mark that skips a plain pytest function of the other tier."""
+    import pytest
+    return pytest.mark.skip(reason=TIER_SKIP_REASON)
+
+
+def is_tier_skip(reason):
+    """Whether a pytest skip text (with or without its "Skipped: " prefix) is a skip of the other tier."""
+    return reason.removeprefix("Skipped: ").startswith(SKIP_TIER + ":")
 
 
 def host_only(condition, reason):
@@ -89,8 +102,8 @@ def host_only(condition, reason):
     return skip_if(condition, SKIP_HOST_ONLY, reason)
 
 
-NO_CHECK_MODE = skip_reason(SKIP_HOST_ONLY,
-                            "Windows has no check mode, whose chunks are mappings that lose their pages (mmap)")
+# The text of a SKIP-HOST-ONLY skip of a case that needs check mode.
+NO_CHECK_MODE = "Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
 
 
 def known_issue_reason(number, reason):
@@ -252,7 +265,7 @@ class TestCase(unittest.TestCase):
     def setUpClass(cls):
         names = [name for name in dir(cls) if name.startswith(unittest.TestLoader.testMethodPrefix)]
         if not any(_method_is_slow(cls, name) == SLOW for name in names):
-            raise unittest.SkipTest(skip_reason(SKIP_TIER, "no cases in this tier"))
+            raise unittest.SkipTest(coded_reason(SKIP_TIER, "no cases in this tier"))
 
     def _is_slow(self):
         return _method_is_slow(type(self), self._testMethodName)
@@ -288,7 +301,7 @@ class TestCase(unittest.TestCase):
         # Skipping before setUp keeps the other tier's fixtures from being built.
         if result is not None and self._is_slow() != SLOW:
             result.startTest(self)
-            result.addSkip(self, skip_reason(SKIP_TIER, "slow tier only" if self._is_slow() else "fast tier only"))
+            result.addSkip(self, coded_reason(SKIP_TIER, "slow tier only" if self._is_slow() else "fast tier only"))
             result.stopTest(self)
             return result
         disarm = self._arm_timeout()
@@ -349,6 +362,14 @@ def binary():
     return path
 
 
+def other_binary():
+    """Whether AGENTICA_VM_BINARY or AGENTICA_TEST_EXECUTABLE names a binary other than the product (dist/agentica): a
+    special build (GC stress, a sanitizer, the vendored link) or a wrapper."""
+    product = os.path.realpath(ROOT / "dist" / ("agentica.exe" if os.name == "nt" else "agentica"))
+    return any(os.path.realpath(ROOT / os.environ[name]) != product
+               for name in ("AGENTICA_VM_BINARY", "AGENTICA_TEST_EXECUTABLE") if os.environ.get(name))
+
+
 def vm_binary():
     """The binary whose `run` command runs the programs: dist/agentica, or AGENTICA_VM_BINARY for another build of it
     (the GC stress build, the vendored link, a sanitizer build). `make test` builds dist/agentica first."""
@@ -370,7 +391,7 @@ def _missing(message):
     """CI fails when a tool is missing; a local run skips (AGENTS.md). AGENTICA_REQUIRE_VM fails the same way."""
     if os.environ.get("CI") or os.environ.get("AGENTICA_REQUIRE_VM"):
         raise RuntimeError(message)
-    raise unittest.SkipTest(skip_reason(SKIP_HARNESS, message))
+    raise unittest.SkipTest(coded_reason(SKIP_HARNESS, message))
 
 
 def require(condition, message):

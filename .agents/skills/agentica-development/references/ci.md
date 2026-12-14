@@ -359,12 +359,11 @@ report reads only the code:
   the entry and the issue together.
 - `SKIP-TIER`: a case of the other test tier (`tests/conftest.py`, `TestCase`).
 - `SKIP-BUILD`: a case that needs a special build (GC stress, a sanitizer,
-  TSan, `TRACE=0`) or the default one; the areas run the default build, and
-  the report counts these apart.
-- `SKIP-HARNESS`: a limit of the test harness (a missing tool, Wine, a root
-  user). It fails the report, as a skip with no known code does: the workflow
-  installs every tool, and a hosted-runner limit is said in the PR, not
-  skipped silently.
+  TSan, `TRACE=0`) or that one cannot run (`other_binary()`), and
+  `SKIP-HARNESS`: a limit of the test harness (a missing tool, Wine, a root
+  user). Both fail the report, as a skip with no known code does: the areas
+  run the stock build, the workflow installs every tool, and a hosted-runner
+  limit is said in the PR, not skipped silently.
 
 The Windows jobs set up MSYS2 with `.github/actions/msys2`, not
 `msys2/setup-msys2` directly: it runs that action up to three times (waiting

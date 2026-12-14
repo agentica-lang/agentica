@@ -23,7 +23,7 @@ import time
 import pytest
 
 from tests.agentica_test import (FIXTURES, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, tool, vm_binary,
-                                 vm_environment, SKIP_BUILD, skip, skip_if)
+                                 vm_environment, SKIP_BUILD, other_binary, skip, skip_if)
 
 MACOS = TARGET_OS == "darwin"
 # The systems whose build has libffi; the others refuse native code at load, and the call cases skip there.
@@ -2916,7 +2916,7 @@ end
 # closed buffers and kept as a Task value, stay far below the heap limit. A build without the collector counts every
 # byte it hands out, so the case needs one.
 @NATIVE_CALLS
-@skip_if(bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
+@skip_if(other_binary() or any(
     mark in vm_binary().read_bytes() for mark in (b"__asan_init", b"__tsan_init")), SKIP_BUILD, "needs the collector")
 def test_an_ended_task_keeps_no_arena(tmp_path):
     main = """def work(ready: Channel[Int]) -> Int

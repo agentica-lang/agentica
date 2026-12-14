@@ -97,8 +97,10 @@ Recipes: `references/frontend.md` ("Common tasks"). Homes:
 - Test: `tests/test_<area>.py`; a language rule in
   `tests/test_spec_<area>.py` (`AGENTS.md`); VM behavior: a fixture in
   `tests/fixtures/vm/` with its `.expected`. A new module goes into an area of
-  `tools/conformance.py`, and a platform skip is `host_only`, not `skipif`
-  (`references/ci.md`, "Conformance matrix").
+  `tools/conformance.py`. A skip goes through the helpers of
+  `tests/agentica_test.py` (`host_only`, `known_issue`, `skip_if`, `skip`),
+  whose reason starts with a `SKIP-` code (`references/ci.md`, "Conformance
+  matrix").
 - `.agc` style: `agentica-code-guidelines`.
 
 ## VM rules in short

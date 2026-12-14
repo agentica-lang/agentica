@@ -8,10 +8,11 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment, SKIP_BUILD, skip_if
+from tests.agentica_test import (cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment, SKIP_BUILD,
+                                 other_binary, skip_if)
 
 # A sanitizer build has no collector, and a GC stress build collects at every allocation.
-OTHER_BUILD = bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
+OTHER_BUILD = other_binary() or any(
     mark in vm_binary().read_bytes() for mark in (b"__asan_init", b"__tsan_init"))
 
 # Keeps every string it makes.

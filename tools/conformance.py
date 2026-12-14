@@ -26,10 +26,9 @@ code only, and the text after it is for the reader:
 - SKIP-KNOWN-ISSUE #N: the promise holds on the system but its test is missing, or the product has a bug. The
   issue number must be in KNOWN_ISSUES; the report lists every such skip as an open gap.
 - SKIP-TIER: a case of the other test tier.
-- SKIP-BUILD: a case that runs only in a special build (GC stress, a sanitizer, TSan) or only in the default one; the
-  areas run the default build, and the report counts these apart.
-A skip with SKIP-HARNESS (a tool that was not found, Wine, a root user) or with no known code fails the report: CI must
-install the tool and run the areas natively. The merge step fails when a case ran on none of the systems.
+A skip with SKIP-BUILD (a case for a special build, or one that a special build cannot run), SKIP-HARNESS (a tool
+that was not found, Wine, a root user) or with no known code fails the report: the areas run the stock build natively,
+and CI installs every tool. The merge step fails when a case ran on none of the systems.
 """
 from __future__ import annotations
 
@@ -48,9 +47,9 @@ PLATFORMS = ("linux-x86_64", "linux-arm64", "windows-x86_64", "macos-x86_64", "m
 
 # The code at the start of a skip reason, the issue number of SKIP-KNOWN-ISSUE, and the text for the reader:
 # "SKIP-HOST-ONLY: Windows has no /proc", "SKIP-KNOWN-ISSUE #N: what has no test".
-SKIP_CODE = re.compile(r"(SKIP-[A-Z]+(?:-[A-Z]+)*)(?: #(\d+))?: *(.*)")
+SKIP_CODE = re.compile(r"(SKIP-[A-Z]+(?:-[A-Z]+)*)(?: #(\d+))?: *(\S.*)")
 
-# The class of each known code; "harness" is known but never evidence.
+# The class of each known code; "build" and "harness" are known but never evidence here.
 SKIP_CLASSES = {
     "SKIP-HOST-ONLY": "host-only",
     "SKIP-KNOWN-ISSUE": "known-issue",
@@ -345,12 +344,11 @@ def check_host(expected: str) -> None:
 
 class Count:
     """What one module did: passed cases, skips by kind, and the problems found. `cases` keeps the outcome of each case
-    ("pass", "host-only", "known-issue", "tier" or "build") for the merge of the systems."""
+    ("pass", "host-only", "known-issue" or "tier") for the merge of the systems."""
 
     def __init__(self) -> None:
         self.passed = 0
         self.tier = 0
-        self.build = 0
         self.host_only: dict[str, int] = {}
         self.gaps: dict[str, int] = {}
         self.problems: list[str] = []
@@ -400,7 +398,7 @@ def read_module(path: Path, module: str, platform_name: str | None = None) -> Co
         reason = reason.split("\n")[0]
         coded = SKIP_CODE.match(reason)
         kind = SKIP_CLASSES.get(coded.group(1)) if coded else None
-        if kind is None:
+        if kind is None or (coded.group(2) is not None) != (kind == "known-issue"):
             count.problems.append(f"skipped without a known SKIP- code: {name}: {reason}")
             continue
         text = coded.group(3).strip()
@@ -413,7 +411,7 @@ def read_module(path: Path, module: str, platform_name: str | None = None) -> Co
             count.host_only[reason] = count.host_only.get(reason, 0) + 1
             count.cases[name] = "host-only"
         elif kind == "known-issue":
-            if coded.group(2) is None or int(coded.group(2)) not in KNOWN_ISSUES:
+            if int(coded.group(2)) not in KNOWN_ISSUES:
                 count.problems.append(f"skipped for an issue that is not in KNOWN_ISSUES: {name}: {reason}")
                 continue
             reason = f"#{coded.group(2)} {text}"
@@ -423,13 +421,13 @@ def read_module(path: Path, module: str, platform_name: str | None = None) -> Co
             count.tier += 1
             count.cases[name] = "tier"
         elif kind == "build":
-            count.build += 1
-            count.cases[name] = "build"
+            count.problems.append(f"special-build skip in a conformance run, which runs the stock build: {name}: "
+                                  f"{reason}")
         else:
             count.problems.append(f"skipped for the test harness, which a conformance run must not need: {name}: "
                                   f"{reason}")
     if count.passed == 0 and not count.problems and count.skipped_host_only == 0 and count.tier == 0 \
-            and count.build == 0 and not count.gaps:
+            and not count.gaps:
         count.problems.append("no case ran")
     return count
 
@@ -486,8 +484,8 @@ def destructive_modules(platform_name: str) -> list[str]:
 
 def report(directory: Path, name: str) -> tuple[str, bool]:
     """The markdown report of one system and whether every area has its evidence. It also writes summary.json."""
-    lines = [f"## Conformance on {name}", "", "| area | modules | passed | host-only skips | open gaps | other tier | special build | problems |",
-             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    lines = [f"## Conformance on {name}", "", "| area | modules | passed | host-only skips | open gaps | other tier | problems |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     detail: list[str] = []
     reasons: dict[str, int] = {}
     gaps: dict[str, int] = {}
@@ -518,7 +516,7 @@ def report(directory: Path, name: str) -> tuple[str, bool]:
         lines.append(
             f"| {area} | {ran}/{len(mods)} | {passed} | {sum(c.skipped_host_only for _, c, _ in counts)} | "
             f"{sum(sum(c.gaps.values()) for _, c, _ in counts)} | {sum(c.tier for _, c, _ in counts)} | "
-            f"{sum(c.build for _, c, _ in counts)} | {len(problems)} |")
+            f"{len(problems)} |")
         for module, c, host in counts:
             if host:
                 detail.append(f"- {area}: {module} is host-only here ({'; '.join(c.host_only)})")
@@ -537,7 +535,7 @@ def report(directory: Path, name: str) -> tuple[str, bool]:
                 destructive.problems.append(f"{module} has no passed case in the destructive group")
     lines.append(f"| destructive | {len(destructive_modules(name))} | {destructive.passed} | "
                  f"{destructive.skipped_host_only} | {sum(destructive.gaps.values())} | {destructive.tier} | "
-                 f"{destructive.build} | {len(destructive.problems)} |")
+                 f"{len(destructive.problems)} |")
     detail.extend(f"- **destructive**: {p}" for p in destructive.problems)
     summary.update({f"destructive::{case}": outcome for case, outcome in destructive.cases.items()})
     if destructive.problems:
@@ -582,10 +580,8 @@ def merge(directory: Path, missing_ok: tuple[str, ...] = ()) -> tuple[str, bool]
     for platform_name, found in summaries.items():
         for case, outcome in found.items():
             cases.setdefault(case, {})[platform_name] = outcome
-    # A slow-tier case is not selected anywhere in the fast tier (the other tier runs it), and a case of a special build
-    # runs in that build's job, whatever else a system says.
-    never = sorted(case for case, by in cases.items()
-                   if "pass" not in by.values() and "tier" not in by.values() and "build" not in by.values())
+    # A slow-tier case is not selected anywhere in the fast tier (the other tier runs it), whatever else a system says.
+    never = sorted(case for case, by in cases.items() if "pass" not in by.values() and "tier" not in by.values())
     problems.extend(f"ran on no system: {case} ({', '.join(f'{p}: {o}' for p, o in sorted(cases[case].items()))})"
                     for case in never)
     ran = [name for name in PLATFORMS if name in summaries or name not in missing_ok]

@@ -260,7 +260,7 @@ jobs:
       - name: The TCP, TLS, HTTP, process and BDD modules with every VM on four schedulers
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform != 'linux-x86_64' }}
         run: ${{ matrix.make }} test-multicore-modules-if-needed PYTHON=${{ matrix.python }}
-      - name: Evidence report (fails when an area has no passed case or a skip has no host-only reason)
+      - name: Evidence report (fails when an area has no passed case or a skip has no accepted SKIP- code)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ${{ matrix.make }} conformance-report PYTHON=${{ matrix.python }} CONFORMANCE_PLATFORM=${{ matrix.platform }}
       - uses: actions/upload-artifact@v7
@@ -326,7 +326,7 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  # The summaries side by side: a case that no system ran (host-only or open gap on all of them) proves nothing, and one job
+  # The summaries side by side: a case that no system ran (SKIP-HOST-ONLY or SKIP-KNOWN-ISSUE on all of them) proves nothing, and one job
   # cannot see that. It runs when all five systems were picked, and on a pull request, which has no macOS Intel summary
   # (--missing-ok). A push that skipped a system does not run it: the pull request did.
   summary:

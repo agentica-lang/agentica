@@ -18,14 +18,15 @@ from tests.agentica_test import (
     SLOW,
     SLOW_TEST_TIMEOUT,
     TEST_TIMEOUT,
-    TIER_SKIP_REASON,
     TIMEOUT_SCALE,
     TestCase,
     TestTimeout,
     cli,
     forget_processes,
+    is_tier_skip,
     run,
     scaled,
+    tier_skip_mark,
     tool,
 )
 from tests.temp_roots import assign_root
@@ -112,7 +113,7 @@ def _record_skip(report) -> None:
         return
     longrepr = report.longrepr
     reason = str(longrepr[2]) if isinstance(longrepr, tuple) and len(longrepr) == 3 else str(longrepr)
-    if TIER_SKIP_REASON not in reason:
+    if not is_tier_skip(reason):
         _unexpected_skips.append(f"{getattr(report, 'nodeid', '?')}: {reason}")
 
 
@@ -150,7 +151,7 @@ def pytest_collection_modifyitems(items):
             continue
         is_slow = item.get_closest_marker("slow") is not None
         if is_slow != SLOW:
-            item.add_marker(pytest.mark.skip(reason=TIER_SKIP_REASON))
+            item.add_marker(tier_skip_mark())
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)

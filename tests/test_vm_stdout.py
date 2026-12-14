@@ -5,7 +5,7 @@ socket, a pty or a merged pipe, reads them slowly (or never), and prints a
 JSON summary: the exit status and when the reader started, the VM exited, and
 the first error byte arrived. Programs that need no peer run with their
 streams on files. The cases run on Linux, macOS and Windows; the few that need
-a Unix descriptor kind (a pty, /dev/stdout) are marked "host-only:"
+a Unix descriptor kind (a pty, /dev/stdout) are host_only
 with the reason. On Windows the socket cases use a Winsock socket that is not in overlapped mode.
 """
 import contextlib
