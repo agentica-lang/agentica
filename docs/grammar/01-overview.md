@@ -29,9 +29,9 @@ whose help shows the canonical form.
 This holds for language features as for methods (the method test below). A
 higher-level feature is accepted when it removes repeated implementation work,
 adds a capability the language lacks, or clearly cuts the code an agent
-writes and maintains. Saving a few tokens with
-an alias still fails. Compiler transformations, inference and library code
-come before new run-time mechanisms. When two equivalent forms are accepted,
+writes and maintains. Saving a few tokens with an alias still fails. Compiler
+transformations, inference and library code come before new run-time
+mechanisms. When two equivalent forms are accepted,
 the formatter should print one of them where it can.
 
 A language proposal is measured on four costs, in tokens:
