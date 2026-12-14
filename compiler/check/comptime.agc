@@ -182,8 +182,8 @@ def build_owner(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[T.Ty
 end
 
 ## The statements of a copy of a `T.build` block with each `comptime if` at its end replaced by the branch the field
-## takes, so that the last statement is the field's value. A `comptime if` that no branch of takes the field stays at
-## the end, where it gives no value.
+## takes, so that the last statement is the field's value. A `comptime if` with no branch for the field, or whose
+## branch is empty, stays at the end, where it gives no value.
 def tail_value(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> Result[List[Ast.Stmt]]
   body = statements
   while !body.empty?
@@ -199,6 +199,8 @@ def tail_value(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> Result
         else
           branch = node.else_body.unwrap!
         end
+
+        return ok(body) if branch.empty?
 
         body = body.take(body.size - 1).concat(branch)
       _ -> return ok(body)

@@ -1744,8 +1744,16 @@ def built_field(
     return ok(BuiltCopy(st: plain.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: false)))
   end
 
+  return error(plain.message) if T.is?(field.type, "Result")
+
   wrapped = State.expr(cx, done, value.unwrap!, T.Type.Result(field.type))
-  return error(plain.message) if !wrapped.ok? or T.is?(field.type, "Result")
+  if !wrapped.ok?
+    # A value that is a Result is reported against Result[F], so the problem inside it shows.
+    alone = State.expr(cx, done, value.unwrap!, T.Type.Unknown)
+    return error(wrapped.message) if alone.ok? and T.is?(alone.unwrap!.type, "Result")
+
+    return error(plain.message)
+  end
 
   ok(BuiltCopy(st: wrapped.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: true)))
 end

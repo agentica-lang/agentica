@@ -655,7 +655,7 @@ def introduce_slot(
         cx,
         st,
         "CHECK-SHADOWED-NAME",
-        "\"#{name}\" is the field of a comptime for here; Agentica does not allow shadowing",
+        "\"#{name}\" is the field of a comptime for or T.build here; Agentica does not allow shadowing",
         span,
         "choose another name",
       ),

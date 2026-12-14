@@ -36,6 +36,10 @@ struct Outer
   inner: Tagged
 end
 
+struct Small
+  n: Int8
+end
+
 enum Color
   Red
 end
@@ -86,6 +90,11 @@ NESTED = """def nested[T](n: Int) -> Result[T]
 end
 
 """
+FIRST = ["comptime if field.type == Int", "  7", "else", '  "x"', "end"]
+EMPTY = build("User.build", *FIRST, "comptime if field.type == Int", "else", "end")
+COMMENT = build("User.build", *FIRST, "comptime if field.type == Int", "  # nothing", "else", "  # nothing", "end")
+NESTED_EMPTY = build("User.build", *FIRST, "comptime if field.type == Int", "  comptime if field.name == \"age\"",
+                     "  end", "else", "  comptime if field.name == \"name\"", "  end", "end")
 UNTAKEN = build("User.build", "puts(field.name)", "comptime if field.type == Int", "  3", "end")
 
 # (name, program, code or None, the text the span covers or None)
@@ -104,6 +113,14 @@ CASES = [
     ("a trailing comptime if that no branch of takes the field",
      program("made = " + UNTAKEN, "puts(made.ok?)"), "CHECK-TYPE-MISMATCH",
      "comptime if field.type == Int\n      3\n    end\n"),
+    ("an empty branch of a trailing comptime if", program("made = " + EMPTY, "puts(made.ok?)"),
+     "CHECK-TYPE-MISMATCH", "comptime if field.type == Int\n    else\n    end\n"),
+    ("a branch with only a comment", program("made = " + COMMENT, "puts(made.ok?)"), "CHECK-TYPE-MISMATCH",
+     "comptime if field.type == Int\n      # nothing\n    else\n      # nothing\n    end\n"),
+    ("a branch with only an empty comptime if", program("made = " + NESTED_EMPTY, "puts(made.ok?)"),
+     "CHECK-TYPE-MISMATCH", "comptime if field.name == \"name\"\n      end\n"),
+    ("a Result value whose item is out of range", program("made = " + build("Small.build", "ok(300)"),
+                                                          "puts(made.ok?)"), "CHECK-INT-RANGE", "300"),
     ("none for an Optional field", program("made = " + build("Tagged.build", "comptime if field.name == \"nick\"",
                                                              "  none", "else", '  "a"', "end"), "puts(made.ok?)"),
      None, None),
