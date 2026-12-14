@@ -22,6 +22,20 @@ end
 struct Empty
 end
 
+struct Box[T]
+  value: T
+end
+
+struct Tagged
+  name: String
+  nick: Optional[String]
+end
+
+struct Outer
+  name: String
+  inner: Tagged
+end
+
 enum Color
   Red
 end
@@ -59,6 +73,21 @@ def modules(main, lib=LIB):
     return {"main.agc": 'import L from "lib"\nimport C from "conn"\n\n' + main, "lib.agc": lib, "conn.agc": CONN}
 
 
+NESTED = """def nested[T](n: Int) -> Result[T]
+  T.build do |field|
+    comptime if field.type == String
+      n.to_s
+    elsif field.type == Optional[String]
+      none
+    else
+      nested(n + 1)
+    end
+  end
+end
+
+"""
+UNTAKEN = build("User.build", "puts(field.name)", "comptime if field.type == Int", "  3", "end")
+
 # (name, program, code or None, the text the span covers or None)
 CASES = [
     ("a concrete struct", program("made = " + FILLED, "puts(made.unwrap!.age)"), None, None),
@@ -72,6 +101,29 @@ CASES = [
      "CHECK-TYPE-MISMATCH", '"a".to_i'),
     ("a block that ends with no value", program("made = " + build("User.build", "n = 1"), "puts(made.ok?)"),
      "CHECK-TYPE-MISMATCH", "n = 1\n"),
+    ("a trailing comptime if that no branch of takes the field",
+     program("made = " + UNTAKEN, "puts(made.ok?)"), "CHECK-TYPE-MISMATCH",
+     "comptime if field.type == Int\n      3\n    end\n"),
+    ("none for an Optional field", program("made = " + build("Tagged.build", "comptime if field.name == \"nick\"",
+                                                             "  none", "else", '  "a"', "end"), "puts(made.ok?)"),
+     None, None),
+    ("an error for a field", program("made = " + build("User.build", "comptime if field.type == Int",
+                                                       '  error("no ints")', "else", '  "a"', "end"),
+                                     "puts(made.ok?)"), None, None),
+    ("a template that builds a nested struct by calling itself",
+     program("found: Result[Outer] = nested(1)", "puts(found.ok?)", templates=NESTED), None, None),
+    ("a field name that is already a local", program("field = 5", "made = " + build("User.build", "3"),
+                                                     "puts(made.ok?)", "puts(field)"), "CHECK-SHADOWED-NAME", "field"),
+    ("a build inside a comptime for with the same name",
+     program("comptime for field in User.members", "  made = " + build("User.build", "3").replace("\n", "\n  "),
+             "  puts(made.ok?)", "end"), "CHECK-SHADOWED-NAME", "field"),
+    ("a generic struct named alone", program("made = " + build("Box.build", "3"), "puts(made.ok?)"),
+     "CHECK-COMPTIME-STRUCT", "Box"),
+    ("a template that builds another module's private struct by name",
+     modules("def make[T](value: T) -> Result[C.Conn]\n  " + build("C.Conn.build", "comptime if field.type == Int",
+                                                                    "  1", "else", '  "s"', "end").replace(
+         "\n", "\n  ") + "\nend\n\ndef main() -> Void\n  puts(C.open().id)\n  puts(L.unused())\nend\n",
+         lib="def unused() -> Int = 1\n"), "CHECK-PRIVATE-FIELD", "C.Conn.build"),
     ("a block with two parameters", program("made = User.build do |field, other|\n    3\n  end", "puts(made.ok?)"),
      "CHECK-ARITY", "User.build do |field, other|\n    3\n  end"),
     ("a struct with no fields", program("made = " + build("Empty.build", "3"), "puts(made.ok?)"),

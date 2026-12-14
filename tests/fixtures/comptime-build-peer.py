@@ -33,8 +33,21 @@ def show_point(row):
     return "error" if point is None else "point %d" % (point["x"] + point["y"])
 
 
+def traced(row):
+    total = 0
+    for name in ("a", "b", "c"):
+        print("read %s" % name)
+        try:
+            total += int(row.get(name, ""))
+        except ValueError:
+            return "error"
+    return "triple %d" % total
+
+
 print(show_user({"name": "Ana", "age": "41", "admin": "true"}))
 print(show_user({"name": "Bo", "age": "7"}))
 print(show_point({"x": "2", "y": "40"}))
 print(show_point({"x": "2", "y": "z"}))
 print(show_point({"x": "q", "y": "z"}))
+print(traced({"a": "1", "b": "2", "c": "3"}))
+print(traced({"a": "1", "b": "x", "c": "3"}))

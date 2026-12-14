@@ -791,8 +791,11 @@ a struct with fields, or a type parameter of a template bound to one
 (`CHECK-COMPTIME-STRUCT` at the type name otherwise). The block is copied and
 checked once per field, as a `comptime for` body is, with `field` standing for
 that field; a `comptime if` at its end keeps the field's branch. The last
-statement of each copy gives the field's type or a `Result` of it
-(`CHECK-TYPE-MISMATCH` otherwise). The build is always a `Result` of the
+statement of each copy gives the field's type, checked as a construction's
+value is (so `none`, `[]` and a generic call take it), or else a `Result` of
+it (`error(...)` included); anything else, or a copy with no value at its end
+(such as a `comptime if` with no branch for the field), is
+`CHECK-TYPE-MISMATCH`. The build is always a `Result` of the
 struct: it stops at the first copy that gives an error, and a build that
 cannot fail needs `.unwrap!` or `try`.
 
@@ -809,8 +812,9 @@ def decode[T](row: Map[String, String]) -> Result[T]
 end
 ```
 
-The block takes one parameter with no type (`CHECK-ARITY`), and `T.build` is
-not allowed in a block or a lambda (`CHECK-COMPTIME-PLACE`). Building sets
+The block takes one parameter with no type (`CHECK-ARITY`) whose name is not
+already visible (`CHECK-SHADOWED-NAME`), and `T.build` is not allowed in a
+block or a lambda (`CHECK-COMPTIME-PLACE`). Building sets
 every field, so private fields follow construction: `CHECK-PRIVATE-FIELD`
 outside the struct's module. In a template, `T.build` needs the fields of `T`,
 as a loop over `T.members` does.

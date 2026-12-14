@@ -114,7 +114,16 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
     return error(State.fail_help(cx, st, "CHECK-ARITY", message, node.span, "write T.build do |field| ... end"))
   end
 
+  variable = block.params[0]
+  try State.reserve_local(cx, st, variable.name, variable.name_span)
+  if cx.comptime_fields.has_key?(variable.name) or State.lookup(st, variable.name).some?
+    message = "\"#{variable.name}\" is already visible; Agentica does not allow shadowing"
+    help = "choose another name for the field of the block"
+    return error(State.fail_help(cx, st, "CHECK-SHADOWED-NAME", message, variable.name_span, help))
+  end
+
   name = Comptime.build_name(node)
+  head = Source.Span(start: Ast.expr_span(node.target).start, stop: node.name_span.stop)
   if cx.template
     current = Comptime.left_to_instances(cx, st, block.body, [])
     if cx.type_params.include?(name)
@@ -122,15 +131,14 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
       return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name))))
     end
 
-    owner = try Comptime.build_owner(cx, current, node)
-    return ok(State.Out(st: current, type: T.Type.Result(owner)))
+    built = try Comptime.build_owner(cx, current, node)
+    try buildable(cx, current, built, head)
+    return ok(State.Out(st: current, type: T.Type.Result(built)))
   end
 
   owner = try Comptime.build_owner(cx, st, node)
   struct_name = T.name(owner)
-  hidden = State.private_fields(cx, struct_name)
-  head = Source.Span(start: Ast.expr_span(node.target).start, stop: node.name_span.stop)
-  return error(State.private_field(cx, st, struct_name, hidden[0], head)) if hidden.size > 0
+  try buildable(cx, st, owner, head)
 
   current = st
   fields: List[State.BuiltField] = []
@@ -1729,18 +1737,24 @@ def built_field(
   end
 
   done = try check_block(cx, st, body.take(body.size - 1))
-  wanted = T.Type.Unknown
-  case value.unwrap!
-    Ast.Expr.ListLit(_) -> wanted = field.type
-    Ast.Expr.MapLit(_) -> wanted = field.type
-    _ -> wanted = wanted
+  # The value is the field's type, as in a construction, or else a Result of it; the checker keeps nothing of a
+  # failed try, so the second one starts from the same state.
+  plain = State.expr(cx, done, value.unwrap!, field.type)
+  if plain.ok?
+    return ok(BuiltCopy(st: plain.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: false)))
   end
 
-  out = try State.expr(cx, done, value.unwrap!, wanted)
-  result = T.is?(out.type, "Result") and !T.is?(field.type, "Result") and T.same?(T.item(out.type), field.type)
-  if !result
-    try State.ensure(cx, out.st, out.type, field.type, Ast.expr_span(value.unwrap!))
-  end
+  wrapped = State.expr(cx, done, value.unwrap!, T.Type.Result(field.type))
+  return error(plain.message) if !wrapped.ok? or T.is?(field.type, "Result")
 
-  ok(BuiltCopy(st: out.st, field: State.BuiltField(name: field.name, body: body, result: result)))
+  ok(BuiltCopy(st: wrapped.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: true)))
+end
+
+# CHECK-PRIVATE-FIELD at the head of a `T.build` of a struct with private fields that this module may not name, as for
+# a construction.
+def buildable(cx: State.Cx, st: State.St, owner: T.Type, head: Source.Span) -> Result[Void]
+  hidden = State.private_fields(cx, T.name(owner))
+  return error(State.private_field(cx, st, T.name(owner), hidden[0], head)) if hidden.size > 0
+
+  ok()
 end

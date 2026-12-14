@@ -170,11 +170,20 @@ def build_owner(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[T.Ty
 
   message = "T.build makes a struct with fields, and #{T.display_name(name)} is not one"
   help = "call build on a struct with fields, such as User.build do |field| ... end"
+  if cx.aliases.has_key?(name)
+    message = "T.build is called on the struct itself, and #{T.display_name(name)} is a type alias"
+    help = "call build on the struct that the alias names"
+  elsif !cx.struct_params.get(name, []).empty?
+    message = "T.build makes a struct with no type parameters, and #{T.display_name(name)} has some"
+    help = "build it in a template, T.build with T bound to the struct with its type arguments"
+  end
+
   error(State.fail_help(cx, st, "CHECK-COMPTIME-STRUCT", message, Ast.expr_span(node.target), help))
 end
 
 ## The statements of a copy of a `T.build` block with each `comptime if` at its end replaced by the branch the field
-## takes, so that the last statement is the field's value.
+## takes, so that the last statement is the field's value. A `comptime if` that no branch of takes the field stays at
+## the end, where it gives no value.
 def tail_value(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> Result[List[Ast.Stmt]]
   body = statements
   while !body.empty?
@@ -182,10 +191,12 @@ def tail_value(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> Result
     case last
       Ast.Stmt.If(node) if node.compile_time ->
         chosen = try choose(cx, st, node)
+        return ok(body) if chosen < 0
+
         branch: List[Ast.Stmt] = []
-        if chosen >= 0 and chosen < node.branches.size
+        if chosen < node.branches.size
           branch = node.branches[chosen].body
-        elsif chosen >= 0
+        else
           branch = node.else_body.unwrap!
         end
 
