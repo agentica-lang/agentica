@@ -362,6 +362,10 @@ def main() -> Void
 end
 ```
 
+```output
+41
+```
+
 A build that cannot fail still gives a `Result`, so it ends with `.unwrap!` or `try`. Like a construction, it sets private fields only in the struct's own module (`CHECK-PRIVATE-FIELD`).
 
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.

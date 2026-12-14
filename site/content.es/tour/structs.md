@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "c5dedaacd6a7"
+source_hash: "178b318da1f0"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -361,6 +361,10 @@ def main() -> Void
   found: Result[User] = decode({"name": "Ana", "age": "41"})
   puts(found.unwrap!.age)
 end
+```
+
+```output
+41
 ```
 
 Una construcción que no puede fallar también da un `Result`, así que termina con `.unwrap!` o `try`. Como una construcción con nombres, solo da valor a campos privados en el propio módulo de la estructura (`CHECK-PRIVATE-FIELD`).
