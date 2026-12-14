@@ -31,6 +31,9 @@ This file says how to work and which reference to read; the tree is in
   them. Exception: Ruby's own synonyms are all accepted (`length`/`size`,
   `collect`, `inject`, `detect`, `member?`; `ruby_synonyms`), and texts show
   only the most common one.
+- A language proposal (an issue or a PR that adds syntax or a rule) states
+  its four token costs: generation, reading, repair and specification
+  (`docs/grammar/01-overview.md` §2).
 
 ## Finding code
 

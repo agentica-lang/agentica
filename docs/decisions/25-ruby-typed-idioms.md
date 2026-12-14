@@ -17,11 +17,12 @@ one exists.
 - **`respond_to?`, reflection and structural interfaces** (Go-style: a type fits
   because it has the right methods): user types have no methods, and the checker
   knows every field and method of a value, so the answer is constant; a run-time
-  check would only hide a type error. Reflection (`instance_variable_get`,
-  building a value from a type name, calling a function by a name in a string)
-  breaks static checking and makes the VM keep names and types at run time; use
-  `JSON.from` to see a value's fields. Listing the fields of a struct type is
-  `Type.members` (`docs/grammar/06-semantics.md`).
+  check would only hide a type error. Run-time reflection
+  (`instance_variable_get`, building a value from a type name, calling a
+  function by a name in a string) breaks static checking and makes the VM keep
+  names and types at run time; use `JSON.from` to see a value's fields.
+  Listing the fields of a struct type is `Type.members`
+  (`docs/grammar/06-semantics.md`).
 - **`eval` and `binding`:** no code from strings at run time.
 - **Monkey patching and refinements:** builtin types and modules are fixed;
   write a function.
@@ -58,7 +59,10 @@ one exists.
 - **Structural unions** (`Int | String`): they need flow-sensitive narrowing and
   duplicate the exhaustiveness work of enums; sum types come from enums.
 - **General and procedural macros:** agents write worse code in custom DSLs,
-  diagnostics land in expanded code, and they need a new stage.
+  diagnostics land in expanded code, and they need a new stage. By the four
+  token measures (`01-overview.md` §2), they cost reading, repair and
+  specification tokens. A closed set of typed compile-time forms that the
+  checker expands and checks per copy is judged by the same measures (#2256).
 - **Checks that are not diagnostics:** dead stores (they need a flow analysis),
   unused function parameters (signatures are fixed by callers and adapters),
   unused private functions, types, fields and variants (a whole-file analysis; a
