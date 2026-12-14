@@ -207,10 +207,14 @@ def template?(node: Walk.Node) -> Bool
   end
 end
 
-# The loops that the children of the item sit in: a `for` or `while` adds its id, a block starts again.
+# The loops that the children of the item sit in: a `for` or `while` adds its id, a block starts again. A
+# `comptime for` is no loop at run time.
 def path_below(item: Item) -> List[Int]
   case item.node
-    Walk.Node.Stmt(Ast.Stmt.For(loop)) -> item.path.push(loop.id)
+    Walk.Node.Stmt(Ast.Stmt.For(loop)) ->
+      return item.path if loop.compile_time
+
+      item.path.push(loop.id)
     Walk.Node.Stmt(Ast.Stmt.While(loop)) -> item.path.push(loop.id)
     Walk.Node.Expr(Ast.Expr.BlockLit(_)) -> []
     _ -> item.path
