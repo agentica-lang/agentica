@@ -214,9 +214,9 @@ if syntax changes.
 Add a struct to `ast.agc` with `id` first and `span` last, plus a variant in
 `Expr`, `Stmt` or `Decl`. Construct it in `parser.agc` with the span from the
 first to the last consumed token (`Base.span_from`) and the next free id. Update
-every walker: `rewrite.agc`, `ast_walk.agc`, `modules/import_use.agc`, the
-checker, lowering, `parse_text.agc`. Parser golden:
-`tests/fixtures/frontend/parser/NAME.input`.
+every walker: `rewrite.agc`, `ast_walk.agc`, `ast_copy.agc` (both `ids_*`
+and `fresh_*`), `modules/import_use.agc`, the checker, lowering,
+`parse_text.agc`. Parser golden: `tests/fixtures/frontend/parser/NAME.input`.
 
 ### A new AST field, or a rewrite into an existing node kind
 
@@ -224,7 +224,8 @@ The program still checks and runs, so only this list finds the bug:
 
 - A new field: `rg` the node's struct and list every place that builds,
   rebuilds, rewrites or reads it: the parser (`piped_call`, `pipe_node`,
-  block attach), `rewrite.agc`, `ast_walk.agc`, `fmt` and its comment
+  block attach), `rewrite.agc`, `ast_walk.agc`, `ast_copy.agc` (a field
+  that holds nodes, in both `ids_*` and `fresh_*`), `fmt` and its comment
   placement, inference, `check_pipe_method`, the bodies of calls, `lint/`, the
   queries. Carry the field through each, or say in the PR why it cannot
   matter. A rebuild that drops it loses source silently.

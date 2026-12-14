@@ -2,6 +2,9 @@ program #22 0:1:1-123:9:1
   declaration: import-decl #0 0:1:1-30:2:1 path="std/regex" alias="Regex"
   declaration: const-decl #5 31:3:1-48:4:1 name="WORD" exported=true
     value: regex-lit #4 38:3:8-47:3:17 body="[a-z]+" flags="i"
+      call: method-call #3 38:3:8-47:3:17 name="unwrap!"
+        target: call #2 38:3:8-47:3:17 name="" piped=false
+          arg: literal #1 38:3:8-47:3:17 value=string:"(?i)[a-z]+"
   declaration: export-decl #21 49:5:1-123:9:1
     declaration: function-decl #20 49:5:1-123:9:1 name="main"
       result: type-ref #6 63:5:15-67:5:19 name="Void"
@@ -10,6 +13,9 @@ program #22 0:1:1-123:9:1
           arg: call #12 75:6:8-103:6:36 name="Regex.match?" piped=false
             arg: literal #7 88:6:21-94:6:27 value=string:"a\nb"
             arg: regex-lit #11 96:6:29-102:6:35 body="a.b" flags="m"
+              call: method-call #10 96:6:29-102:6:35 name="unwrap!"
+                target: call #9 96:6:29-102:6:35 name="" piped=false
+                  arg: literal #8 96:6:29-102:6:35 value=string:"(?s)a.b"
       body: expr-stmt #19 107:7:3-119:8:1
         value: call #18 107:7:3-118:7:14 name="puts" piped=false
           arg: binary #17 112:7:8-117:7:13 op=divide op-span=114:7:10-115:7:11

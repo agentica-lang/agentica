@@ -6,6 +6,7 @@ tests/fixtures/frontend/frozen/; tools/refreeze.py rewrites them from the Agenti
 files, the numbering of node ids and a file with invalid UTF-8. Inputs that are a formula are rebuilt here; the
 manifests hold their hashes.
 """
+import re
 import time
 
 import pytest
@@ -133,6 +134,43 @@ def test_a_second_file_continues_the_numbering_from_the_next_free_id_of_the_firs
     continued = stage.run_sections([first, second], "--continue")
     assert_golden(continued[first], PARSER_FIXTURES / "hello.ast")
     assert_golden(continued[second], FROZEN / "parser" / "continue-synthetic.expected")
+
+
+def printed_ids(text):
+    return sorted({int(found) for found in re.findall(r" #(\d+) ", text)})
+
+
+def numbered_in_order(text):
+    """The text form of a tree with its printed ids replaced by 0, 1, ... in their order."""
+    fresh = {old: rank for rank, old in enumerate(printed_ids(text))}
+    return re.sub(r" #(\d+) ", lambda match: " #%d " % fresh[int(match.group(1))], text)
+
+
+def without_next_id(text):
+    """The text form of a copy without its `next-id=` line, and that id (None after an error)."""
+    found = re.search(r"^next-id=(\d+)\n?", text, re.M)
+    if found is None:
+        return text, None
+    return text[:found.start()] + text[found.end():], int(found.group(1))
+
+
+def test_a_copy_of_the_tree_has_the_same_nodes_and_spans_with_fresh_ids_in_the_same_order(stage):
+    paths = ["tests/fixtures/frontend/parser/" + name for name in fixture_pairs(PARSER_FIXTURES, ".input", ".ast")]
+    copies = {path: without_next_id(text) for path, text in stage.run_sections(paths, "--copy=1000", cwd=ROOT).items()}
+    copied = {path: text for path, (text, _) in copies.items()}
+    shifted = stage.run_sections(paths, "--first-id=1000", cwd=ROOT)
+    assert {path: numbered_in_order(text) for path, text in copied.items()} == {
+        path: numbered_in_order(text) for path, text in shifted.items()}
+    # A copy numbers without gaps, and its Program has the last id; the parser leaves a gap in an extern record. A
+    # file whose parse has no gap prints that parse from the first id of the copy.
+    for path, (text, next_id) in copies.items():
+        ids = printed_ids(text)
+        assert (next_id is None) == (not ids), path
+        assert not ids or (ids[0] >= 1000 and next_id == ids[-1] + 1), path
+    whole = [path for path, text in shifted.items()
+             if (ids := printed_ids(text)) and ids == list(range(1000, 1000 + len(ids)))]
+    assert len(whole) > 20
+    assert {path: copied[path] for path in whole} == {path: shifted[path] for path in whole}
 
 
 @pytest.mark.slow
