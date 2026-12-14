@@ -64,6 +64,7 @@ def lower_expression(
     Ast.Expr.EagLit(node) -> lower_expression(cx, fx, node.call, want, false, known)
     Ast.Expr.Unary(node) -> lower_unary_checked(cx, fx, expr, node, want, known)
     Ast.Expr.FieldAccess(node) -> lower_field_checked(cx, fx, expr, node, want, void, known)
+    Ast.Expr.MethodCall(node) if cx.built.has_key?(node.id) -> cx.build_value.call(cx, fx, node, want)
     Ast.Expr.MethodCall(node) -> lower_method_checked(cx, fx, expr, node, want, void, known)
     Ast.Expr.Typed(node) ->
       try Lowering.require_type(cx, node.target, false, node.type)

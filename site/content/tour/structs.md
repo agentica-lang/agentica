@@ -337,6 +337,37 @@ label=n value=7
 
 A call that binds `T` to something other than a struct with fields, such as `row(5)`, is `CHECK-COMPTIME-STRUCT` at the argument. A call that binds `T` to a struct with private fields works only in the struct's own module when the template loops over `T`, as for JSON (`CHECK-PRIVATE-FIELD` at the argument). Outside the comptime forms, `value.age` on a `T` is an error, even when every caller passes a struct with `age`.
 
+`T.build do |field| ... end` goes the other way: it builds a struct from one value per field. The block is checked once per field and ends with the field's value, or a `Result` of it; the build is always a `Result` of the struct and stops at the first error:
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+def decode[T](row: Map[String, String]) -> Result[T]
+  T.build do |field|
+    text = row.get(field.name, "")
+    comptime if field.type == Int
+      text.to_i
+    else
+      text
+    end
+  end
+end
+
+def main() -> Void
+  found: Result[User] = decode({"name": "Ana", "age": "41"})
+  puts(found.unwrap!.age)
+end
+```
+
+```output
+41
+```
+
+A build that cannot fail still gives a `Result`, so it ends with `.unwrap!` or `try`. Like a construction, it sets private fields only in the struct's own module (`CHECK-PRIVATE-FIELD`).
+
 `Type.codec` is next to it: the [codec](/library/text-and-data/json/#tcodec) of a struct or enum that JSON can read, a `Codec[T]` with the same `members` plus `decode`, `encode` and `from`. It is how generic code gets the fields and the JSON of a type it cannot name.
 
 ## Type parameters

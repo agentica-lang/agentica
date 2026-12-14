@@ -20,6 +20,7 @@ import Rules from "check_rules"
 import State from "check_state"
 import Statements from "check_stmt"
 import CheckTypes from "check_types"
+import Comptime from "comptime"
 import Templates from "comptime_templates"
 
 ## Checks an expression against the type the context expects (Unknown when none). completion says a Void value is
@@ -143,6 +144,7 @@ def expression_inside(cx: State.Cx, st: State.St, node: Ast.Expr, expected: T.Ty
     Ast.Expr.ListLit(found) -> check_list(cx, st, found, expected)
     Ast.Expr.MapLit(found) -> check_map(cx, st, found, expected)
     Ast.Expr.FieldAccess(found) -> Methods.check_field_access(cx, st, found, expected)
+    Ast.Expr.MethodCall(found) if Comptime.build?(found) -> Statements.check_build(cx, st, found)
     Ast.Expr.MethodCall(found) -> Methods.check_method(cx, st, found, expected)
     Ast.Expr.Typed(found) -> ok(State.Out(st: st, type: found.type))
     Ast.Expr.BlockLit(found) -> check_block_lit(cx, st, found, expected)
