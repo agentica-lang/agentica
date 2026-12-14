@@ -93,7 +93,8 @@ def check_one(done: Done, entry: Entry) -> Result[Done]
     none -> declared = declared
   end
 
-  start = State.forget_locals(done.st).with(root: entry.prefix + entry.decl.name)
+  root = entry.prefix + entry.decl.name
+  start = State.start_root(State.forget_locals(done.st), root, entry.file, entry.decl.name_span, "")
   out = try State.expr(here, start, entry.decl.value, declared)
   if !table?(here, out.st, entry.decl.value)
     try validate(here, out.st, entry.decl.value)

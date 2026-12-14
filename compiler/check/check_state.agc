@@ -117,10 +117,14 @@ struct Reach
 end
 
 ## What one function reaches: the nodes of its comptime copies and of every instance it reaches, through other
-## instances too, and those instances, each counted once.
+## instances too, and those instances, each counted once; and where it is reported when it goes past the budget (its
+## file, the span of its name and its signature).
 struct Charge
   nodes: Int
   reached: Set[String]
+  file: String
+  span: Source.Span
+  signature: String
 end
 
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
@@ -267,8 +271,9 @@ end
 ## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc), and
 ## built, by the id of each `T.build`, the checked copy of its block for each field (Built). expansions counts the
 ## nodes of the comptime copies of the instance being checked; root is the function (or constant) of the program being
-## checked, reaches holds each instance by name and charges each function by name (Comptime.reach), and sizes the
-## nodes of each template.
+## checked, reaches holds each instance by name and charges each function by name (Comptime.reach), most is the most
+## that a function reaching the instance being checked has spent, sizes the nodes of each template and iterated its
+## iterated type parameters (Templates.iterated_parameters), both by template.
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
@@ -301,7 +306,9 @@ struct St
   root: String = ""
   reaches: Map[String, Reach] = {}
   charges: Map[String, Charge] = {}
+  most: Int = 0
   sizes: Map[String, Int] = {}
+  iterated: Map[String, Set[String]] = {}
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
 end
@@ -567,6 +574,12 @@ def not_constructible(cx: Cx, st: St, name: String, span: Source.Span) -> String
     span,
     "use #{Types.display_name(name)}.new(...), which checks the fields and returns a Result",
   )
+end
+
+## The state at the start of the check of `root`, a function or constant of the program in `file`, named at `span`.
+def start_root(st: St, root: String, file: String, span: Source.Span, signature: String) -> St
+  charge = Charge(nodes: 0, reached: Set.new([]), file: file, span: span, signature: signature)
+  st.with(root: root, charges: st.charges.put(root, charge))
 end
 
 ## The state after the name of `binding` was read, unless it is the name that is being assigned.

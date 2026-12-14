@@ -87,6 +87,13 @@ def request(
   types = decl.type_parameters.map do |name: String| found.get(name).unwrap_or(T.Type.Unknown) end
   return ok(st) if types.any? do |type: T.Type| CheckTypes.has_variables?(type) or T.unknown?(type) end
 
+  # A known instance passed the checks below when it was first asked for.
+  known = existing(st, callee, types)
+  if known.some?
+    reached = try Comptime.ask(cx, st, known.unwrap!)
+    return ok(reached.with(instance_at: reached.instance_at.put(id, known.unwrap!)))
+  end
+
   if types.any? do |type: T.Type| too_big?(type) end
     message = "the types of an instance of #{T.display_name(callee)} nest deeper than #{DEPTH} levels or hold more "
     message += "than #{SIZE} types"
@@ -94,7 +101,11 @@ def request(
     return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
-  iterated = iterated_parameters(decl)
+  iterated = st.iterated.get(callee, Set.new([]))
+  if !st.iterated.has_key?(callee)
+    iterated = iterated_parameters(decl)
+  end
+
   for index in 0...types.size
     name = decl.type_parameters[index]
     type = types[index]
@@ -105,12 +116,6 @@ def request(
       at = CheckTypes.binding_span(T.Type.Var(name), params, spans, span)
       return error(State.fail_help(cx, st, "CHECK-COMPTIME-STRUCT", message, at, help))
     end
-  end
-
-  known = existing(st, callee, types)
-  if known.some?
-    reached = try Comptime.ask(cx, st, known.unwrap!, span)
-    return ok(reached.with(instance_at: reached.instance_at.put(id, known.unwrap!)))
   end
 
   name = instance_name(st, callee, types)
@@ -129,10 +134,11 @@ def request(
     instance_at: st.instance_at.put(id, name),
     instances: st.instances.push(asked),
     sizes: st.sizes.put(callee, size),
+    iterated: st.iterated.put(callee, iterated),
     reaches: st.reaches.put(name, State.Reach(size: size, asks: [], roots: [])),
   )
 
-  Comptime.ask(cx, current, name, span)
+  Comptime.ask(cx, current, name)
 end
 
 ## Checks every instance asked for, the ones that the checked instances ask for too, in order. Each is a copy of its
@@ -193,9 +199,9 @@ def expand_all(
       functions: cx.functions.put(asked.name, signature),
     )
 
-    step = check.call(here, current, node)
+    step = check.call(here, Comptime.start_instance(current, asked.name), node)
     if step.ok?
-      step = Comptime.charge_copies(here, step.unwrap!, asked.name, template.decl.name_span)
+      step = Comptime.charge_copies(here, step.unwrap!, asked.name)
     end
 
     if !step.ok?
@@ -393,6 +399,8 @@ def taken?(st: State.St, name: String) -> Bool = st.instances.any? do |asked: St
 # The problem of an instance, with help that names the instance and the call that asked for it (by the file's name, so
 # the text is the same on every machine).
 def asked_at(problem: Failure.Problem, asked: State.Instance) -> Failure.Problem
+  return problem if Comptime.at_root?(problem)
+
   start = asked.span.start
   file = asked.file.split("/").last.split("\\").last
   name = T.display_name(asked.name)

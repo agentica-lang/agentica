@@ -210,7 +210,7 @@ CASES = [
     ("types that grow wider without end", program("puts(wide(1, 40))", templates=WIDE), "CHECK-EXPANSION-LIMIT",
      "wide(Two(a: value, b: value), n - 1)"),
     ("more instances than the budget", program("puts(spread(1, 20))", templates=SPREAD), "CHECK-EXPANSION-LIMIT",
-     "spread([value], n - 1)"),
+     "main"),
     ("a reference to a template", program("f: Fn[User, List[String]] = &cells", "puts(f.call(user))"), None, None),
     ("a template that calls a template", program("puts(both(user))", templates=CELLS + "def both[T](value: T) -> "
                                                  "List[String] = cells(value).concat(cells(value))\n\n"), None, None),

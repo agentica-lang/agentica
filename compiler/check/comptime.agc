@@ -3,6 +3,7 @@
 ## copies and branches in place of each form for the lowering. check_stmt.agc copies and checks the body once per field
 ## (AstCopy.copy_body, with ids after the program's) and checks only the branch that `choose` picks.
 
+import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
@@ -96,39 +97,54 @@ def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List
   current
 end
 
-## The state after a comptime copy of `nodes` nodes, or CHECK-EXPANSION-LIMIT at `span` past BUDGET. In a function of
-## the program the copy counts at once; in an instance it waits until the instance is checked (`charge_copies`), and
-## must fit beside the most that a function reaching it has spent.
-def spend(cx: State.Cx, st: State.St, span: Source.Span, nodes: Int) -> Result[State.St]
+## The state after a comptime copy of `nodes` nodes, or CHECK-EXPANSION-LIMIT past BUDGET. In a function of the
+## program the copy counts at once; in an instance it waits until the instance is checked (`charge_copies`), and must
+## fit beside the most that a function reaching it has spent (St.most).
+def spend(cx: State.Cx, st: State.St, nodes: Int) -> Result[State.St]
+  # Code outside the functions and constants of the program (as a field default) is no root and makes no copies.
   if cx.holder == ""
-    charge = charge_of(st, st.root)
-    return over(cx, st, span, st.root) if charge.nodes + nodes > BUDGET
+    return ok(st) if !st.charges.has_key?(st.root)
+
+    charge = st.charges[st.root]
+    return over(cx, st, st.root) if charge.nodes + nodes > BUDGET
 
     return ok(st.with(charges: st.charges.put(st.root, charge.with(nodes: charge.nodes + nodes))))
   end
 
-  for root in st.reaches[cx.holder].roots
-    return over(cx, st, span, root) if charge_of(st, root).nodes + st.expansions + nodes > BUDGET
-  end
+  return over(cx, st, most_spent(st, cx.holder)) if st.most + st.expansions + nodes > BUDGET
 
   ok(st.with(expansions: st.expansions + nodes))
 end
 
-## The state after the code being checked asked for the instance `name`, new or known: each function that reaches the
-## code reaches the instance and, once each, every instance that one asks for.
-def ask(cx: State.Cx, st: State.St, name: String, span: Source.Span) -> Result[State.St]
-  roots = [st.root]
-  current = st
-  if cx.holder != ""
-    holder = st.reaches[cx.holder]
-    roots = holder.roots
-    if !holder.asks.include?(name)
-      current = current.with(reaches: current.reaches.put(cx.holder, holder.with(asks: holder.asks.push(name))))
+## The state at the start of the check of the instance `name`: St.most is the most that a function reaching it spent.
+def start_instance(st: State.St, name: String) -> State.St
+  most = 0
+  for root in st.reaches[name].roots
+    if st.charges[root].nodes > most
+      most = st.charges[root].nodes
     end
   end
 
-  for root in roots
-    current = try reach(cx, current, root, name, span)
+  st.with(expansions: 0, most: most)
+end
+
+## The state after the code being checked asked for the instance `name`, new or known: each function that reaches the
+## code reaches the instance and, once each, every instance that one asks for.
+def ask(cx: State.Cx, st: State.St, name: String) -> Result[State.St]
+  return ok(st) if cx.holder == "" and !st.charges.has_key?(st.root)
+  return reach(cx, st, st.root, name) if cx.holder == ""
+
+  holder = st.reaches[cx.holder]
+  current = st
+  if !holder.asks.include?(name)
+    current = current.with(reaches: current.reaches.put(cx.holder, holder.with(asks: holder.asks.push(name))))
+  end
+
+  for root in holder.roots
+    current = try reach(cx, current, root, name)
+    if current.charges[root].nodes > current.most
+      current = current.with(most: current.charges[root].nodes)
+    end
   end
 
   ok(current)
@@ -136,24 +152,24 @@ end
 
 ## The state after the checked comptime copies of the instance `name` (st.expansions nodes) were added to its size and
 ## to each function that reaches it.
-def charge_copies(cx: State.Cx, st: State.St, name: String, span: Source.Span) -> Result[State.St]
+def charge_copies(cx: State.Cx, st: State.St, name: String) -> Result[State.St]
   found = st.reaches[name]
   current = st.with(reaches: st.reaches.put(name, found.with(size: found.size + st.expansions)))
   for root in found.roots
-    charge = charge_of(current, root).with(nodes: charge_of(current, root).nodes + st.expansions)
-    return over(cx, current, span, root) if charge.nodes > BUDGET
+    charge = current.charges[root]
+    return over(cx, current, root) if charge.nodes + st.expansions > BUDGET
 
-    current = current.with(charges: current.charges.put(root, charge))
+    current = current.with(charges: current.charges.put(root, charge.with(nodes: charge.nodes + st.expansions)))
   end
 
   ok(current)
 end
 
 ## The state after the function `root` reached the instance `name` and what it asks for, each instance once, or
-## CHECK-EXPANSION-LIMIT at `span` past BUDGET or INSTANCES.
-def reach(cx: State.Cx, st: State.St, root: String, name: String, span: Source.Span) -> Result[State.St]
+## CHECK-EXPANSION-LIMIT past BUDGET or INSTANCES.
+def reach(cx: State.Cx, st: State.St, root: String, name: String) -> Result[State.St]
   current = st
-  charge = charge_of(st, root)
+  charge = st.charges[root]
   work = [name]
   while !work.empty?
     next_name = work[work.size - 1]
@@ -161,8 +177,8 @@ def reach(cx: State.Cx, st: State.St, root: String, name: String, span: Source.S
     next if charge.reached.include?(next_name)
 
     found = current.reaches[next_name]
-    charge = State.Charge(nodes: charge.nodes + found.size, reached: charge.reached.add(next_name))
-    return over(cx, current, span, root) if charge.nodes > BUDGET or charge.reached.size > INSTANCES
+    charge = charge.with(nodes: charge.nodes + found.size, reached: charge.reached.add(next_name))
+    return over(cx, current, root) if charge.nodes > BUDGET or charge.reached.size > INSTANCES
 
     current = current.with(reaches: current.reaches.put(next_name, found.with(roots: found.roots.push(root))))
     work = work.concat(found.asks)
@@ -171,9 +187,17 @@ def reach(cx: State.Cx, st: State.St, root: String, name: String, span: Source.S
   ok(current.with(charges: current.charges.put(root, charge)))
 end
 
+## Whether `problem` is a function past its budget, which is reported at the function itself, whichever copy or
+## instance went past it: no note of a copy or an instance is added to it.
+def at_root?(problem: Failure.Problem) -> Bool
+  problem.code == "CHECK-EXPANSION-LIMIT" and problem.message.end_with?(over_tail())
+end
+
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.
 def in_copy(problem: String, head: Source.Span, owner: String, field: String) -> String
   found = Failure.unpack(problem)
+  return problem if at_root?(found)
+
   label = Failure.Label(span: head, text: "in the copy for field \"#{field}\" of #{T.display_name(owner)}")
 
   Failure.pack(found.with(labels: found.labels.push(label)))
@@ -557,13 +581,34 @@ def expand_case(node: Ast.CaseStmt, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.C
   node.with(arms: node.arms.map do |arm: Ast.CaseArm| arm.with(body: expand_stmts(arm.body, unrolled)) end)
 end
 
-def charge_of(st: State.St, root: String) -> State.Charge
-  st.charges.get(root, State.Charge(nodes: 0, reached: Set.new([])))
+# The function reaching the instance `holder` that has spent the most.
+def most_spent(st: State.St, holder: String) -> String
+  found = ""
+  for root in st.reaches[holder].roots
+    if found == "" or st.charges[root].nodes > st.charges[found].nodes
+      found = root
+    end
+  end
+
+  found
 end
 
-def over(cx: State.Cx, st: State.St, span: Source.Span, root: String) -> Result[State.St]
-  message = "#{T.display_name(root)} expands to more than #{BUDGET} nodes or #{INSTANCES} template instances"
+def over_tail() -> String = " nodes or #{INSTANCES} template instances"
+
+# CHECK-EXPANSION-LIMIT at the name of the function `root`, so that where it is reported depends only on that function.
+def over(cx: State.Cx, st: State.St, root: String) -> Result[State.St]
+  charge = st.charges[root]
+  message = "#{T.display_name(root)} expands to more than #{BUDGET}#{over_tail()}"
   help = "its comptime copies count, and so does every template instance it reaches, with the instances those ask "
   help += "for; nest fewer loops, call templates with fewer types, or split the function"
-  error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
+  problem = Failure.problem(
+    charge.file,
+    charge.signature,
+    "CHECK-EXPANSION-LIMIT",
+    message,
+    charge.span,
+    Diag.Help.Hint(help),
+  )
+
+  error(Failure.pack(problem))
 end

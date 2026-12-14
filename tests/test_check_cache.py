@@ -917,14 +917,15 @@ def test_a_function_is_charged_for_an_instance_that_another_module_asked_for_fir
     lib = ("struct One\n  a: Int\nend\n\n" + wide + "def tpl[T](v: T) -> Int\n  x = 0\n"
            "  comptime for f in One.members\n    x += 1\n  end\n\n"
            + "".join("  x += %d\n" % k for k in range(200)) + "  x\nend\n")
-    body = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(17))
-    singles = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(2344))
+    # g alone is under the budget by fewer nodes than tpl holds, so it is over only when tpl counts.
+    body = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(22))
+    singles = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(1000))
     heavy = ("def g() -> Int\n  w = L.Wide(%s)\n  total = 0\n" % ", ".join("f%d: 1" % k for k in range(30))
              + "  comptime for a in L.Wide.members\n    comptime for b in L.Wide.members\n" + body
              + "    end\n  end\n\n" + singles + "  total + L.tpl(1)\nend\n")
     edited = heavy.replace("total + L.tpl", "total - L.tpl")
     codes = shared_instance(ws, lib, "def early() -> Int = L.tpl(1)\n", heavy, edited)
-    assert codes[0] == codes[1]
+    assert codes == [1, 1]
 
 
 def test_a_function_counts_an_instance_that_another_module_asked_for_first(ws):
@@ -938,6 +939,29 @@ def test_a_function_counts_an_instance_that_another_module_asked_for_first(ws):
     codes = shared_instance(ws, lib, "def early() -> String = L.describe(L.S0(id: 0))\n", heavy,
                             heavy.replace('out = ""', 'out = "-"'))
     assert codes == [1, 1]
+
+
+def wide_template(name, tail):
+    """A template `name` with a 30x30 comptime loop of four lines over Wide, whose result adds `tail`."""
+    fields = ", ".join("f%d: 1" % index for index in range(30))
+    lines = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(4))
+    return ("def %s[T](v: T) -> Int\n  w = Wide(%s)\n  total = 0\n  comptime for a in Wide.members\n"
+            "    comptime for b in Wide.members\n%s    end\n  end\n\n  %s\nend\n\n" % (name, fields, lines, tail))
+
+
+def test_the_expansion_limit_is_reported_at_the_function_alike_cold_and_warm(ws):
+    """A function past its budget is reported at its name, whichever instance or module was checked first."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(30)) + "end\n\n"
+    lib = ("struct One\n  a: Int\nend\n\n" + wide + wide_template("leaf", "total")
+           + wide_template("left", "total + leaf(v)") + wide_template("right", "total + leaf(v)"))
+    singles = "".join("  comptime for a in L.Wide.members\n    total += %d\n  end\n\n" % k for k in range(961))
+
+    def heavy(ones):
+        more = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(ones))
+        return "def g() -> Int\n  total = 0\n" + singles + more + "  total + L.left(1) + L.right(1)\nend\n"
+
+    codes = shared_instance(ws, lib, "def early() -> Int = L.leaf(1)\n", heavy(28), heavy(29))
+    assert codes == [0, 1]
 
 
 def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):

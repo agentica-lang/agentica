@@ -146,7 +146,7 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
     end
 
     copy = AstCopy.copy_body(block.body, first)
-    current = try Comptime.spend(cx, current, head, copy.next_id - first)
+    current = try Comptime.spend(cx, current, copy.next_id - first)
     current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: struct_name, name: field.name, type: field.type)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound), quiet: false)
@@ -233,20 +233,13 @@ def check_function_body(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> R
   return ok(st) if extern?(node)
 
   signature = cx.functions[node.name]
-  root = st.root
+  shown = signature_text(node, signature)
+  start = st
   if cx.holder == ""
-    root = node.name
+    start = State.start_root(st, node.name, cx.file, node.name_span, shown)
   end
 
-  here = State.forget_locals(
-    st.with(
-      loops: 0,
-      result: State.Slot.Known(signature.result),
-      signature: signature_text(node, signature),
-      expansions: 0,
-      root: root,
-    ),
-  )
+  here = State.forget_locals(start.with(loops: 0, result: State.Slot.Known(signature.result), signature: shown))
 
   # Analysis.bodies reads the result type at the id of its annotation; it is in `bound`, not `types`, which holds the
   # types of expressions.
@@ -748,7 +741,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     end
 
     copy = AstCopy.copy_body(node.body, first)
-    current = try Comptime.spend(cx, current, Ast.expr_span(node.iterable), copy.next_id - first)
+    current = try Comptime.spend(cx, current, copy.next_id - first)
     current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound), quiet: false)
