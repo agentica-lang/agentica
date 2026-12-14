@@ -26,6 +26,23 @@ form is added only when it does not create a second way to write something the
 language already has; otherwise the parser or the checker gives a diagnostic
 whose help shows the canonical form.
 
+This holds for language features as for methods (the method test below). A
+higher-level feature is accepted when it removes repeated implementation work,
+adds a capability the language lacks, or clearly cuts the code an agent
+writes and maintains. Saving a few tokens with an alias still fails. Compiler
+transformations, inference and library code come before new run-time
+mechanisms. When two equivalent forms are accepted,
+the formatter should print one of them where it can.
+
+A language proposal is measured on four costs, in tokens:
+
+- **Generation:** the code an agent writes.
+- **Reading:** the context an agent needs to understand that code.
+- **Repair:** the work to fix its diagnostics.
+- **Specification:** the documentation an agent reads to learn the feature.
+  Saving 100 tokens in a program while adding 2,000 tokens of instructions
+  can be a poor trade.
+
 **No warnings.** A diagnostic is an error or it does not exist (§7): a warning
 means "wrong, but allowed", a second accepted way, and agents ignore warnings.
 A new check is an error with a stable code, and only when the case is almost
