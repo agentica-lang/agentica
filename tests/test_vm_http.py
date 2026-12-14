@@ -2568,3 +2568,142 @@ def test_a_cancel_closes_the_connection_of_a_request_waiting_for_its_answer(tmp_
             assert closed(conn), "the cancel closed the connection before any answer"
         vm.close_stdin()
         assert vm.wait() == 0, vm.stderr_text()
+
+
+CLIENT_LEFT_PROGRAM = """\
+import HTTP from "std/http"
+
+def pieces(body: Channel[Bytes]) -> Void
+  _ = body.send("ab".bytes, 5000)
+  Task.sleep(50)
+  _ = body.send("cd".bytes, 5000)
+  body.close
+end
+
+# Asks HTTP.left? every few milliseconds for at most `ms`.
+def watched(body: HTTP.RequestBody, ms: Int) -> String
+  until = Time.monotonic_ms() + ms
+  while Time.monotonic_ms() < until
+    return "left" if HTTP.left?(body)
+    Task.sleep(5)
+  end
+  "stayed"
+end
+
+def handle(request: HTTP.Request, body: HTTP.RequestBody) -> Result[HTTP.Answer]
+  said = "plain"
+  if request.path != "/plain"
+    data = HTTP.read_all(body, 1024).unwrap!
+    ms = @stay_ms
+    if request.path == "/leave"
+      ms = @leave_ms
+    end
+    said = "#{watched(body, ms)} #{data.size}"
+    puts("#{request.path} #{said}")
+    IO.flush()
+  end
+  if request.path == "/stream"
+    streamed: Channel[Bytes] = Channel.new(4)
+    Task.spawn(&pieces, streamed)
+    return ok(HTTP.Answer.Stream(HTTP.StreamResponse(status: 200, headers: [], body: streamed)))
+  end
+  ok(HTTP.Answer.Whole(HTTP.Response(status: 200, headers: [], body: said.bytes)))
+end
+
+def main() -> Void
+  certs = System.args()[0]
+  tls = TLS.server_context(TLS.ServerOptions(cert_file: certs + "/server.pem", key_file: certs + "/server-key.pem")).unwrap!
+  plain = HTTP.serve("127.0.0.1", 0, &handle).unwrap!
+  secure = HTTP.serve_tls("127.0.0.1", 0, tls, &handle).unwrap!
+  puts("#{HTTP.local_port(plain)} #{HTTP.local_port(secure)}")
+  IO.flush()
+  IO.read()
+  HTTP.close_server(plain)
+  HTTP.close_server(secure)
+end
+"""
+
+
+def read_answer(conn, got=b""):
+    """One answer with a Content-Length from a raw socket: its status, its body and the bytes read past it."""
+    while b"\r\n\r\n" not in got:
+        more = conn.recv(65536)
+        assert more, got
+        got += more
+    head, _, rest = got.partition(b"\r\n\r\n")
+    length = int(head.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
+    while len(rest) < length:
+        more = conn.recv(65536)
+        assert more, got
+        rest += more
+    return head.split(b" ")[1], rest[:length], rest[length:]
+
+
+def read_streamed(conn):
+    """The body of a streamed answer, chunked or (when it was whole before its head went out) with a Content-Length."""
+    got = b""
+    while b"\r\n\r\n" not in got:
+        got += conn.recv(65536)
+    if b"\r\ncontent-length: " in got.partition(b"\r\n\r\n")[0].lower():
+        return read_answer(conn, got)[1]
+    while not got.endswith(b"\r\n0\r\n\r\n"):
+        got += conn.recv(65536)
+    body, rest = b"", got.partition(b"\r\n\r\n")[2]
+    while not rest.startswith(b"0\r\n"):
+        size, _, rest = rest.partition(b"\r\n")
+        body, rest = body + rest[:int(size, 16)], rest[int(size, 16) + 2:]
+    return body
+
+
+def test_left_tells_a_handler_that_its_client_left_before_the_answer(tmp_path, adopt):
+    """A handler polls HTTP.left? on the RequestBody: true once the client closed after a whole request (no body, a
+    body, over TLS, or only its write side, which still gets the answer), false while the client waits. Bytes sent
+    while a handler runs are the next request, served intact on the same connection, and a handler that never asks
+    answers as before (#2281)."""
+    program = (CLIENT_LEFT_PROGRAM.replace("@leave_ms", str(scaled(10000)))
+               .replace("@stay_ms", str(scaled(300))))
+    vm = adopt(start_vm(compile_text(program, "client-left", tmp_path), CERTS, stdin=True))
+    plain, secure = (int(port) for port in vm.next_line().split())
+
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        conn.sendall(b"GET /leave HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert vm.next_line() == "/leave left 0"
+
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        conn.sendall(b"POST /leave HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello")
+    assert vm.next_line() == "/leave left 5"
+
+    context = ssl.create_default_context(cafile=str(CERTS / "ca.pem"))
+    context.check_hostname = False  # the certificate names localhost, and the client dials an address
+    with context.wrap_socket(socket.create_connection(("127.0.0.1", secure), timeout=scaled(20))) as conn:
+        conn.sendall(b"GET /leave HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert vm.next_line() == "/leave left 0"
+
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        conn.sendall(b"GET /leave HTTP/1.1\r\nHost: x\r\n\r\n")
+        conn.shutdown(socket.SHUT_WR)
+        assert vm.next_line() == "/leave left 0"
+        assert read_answer(conn)[:2] == (b"200", b"left 0")
+
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        conn.sendall(b"GET /stay HTTP/1.1\r\nHost: x\r\n\r\n")
+        time.sleep(scaled(0.1))
+        conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\nPOST /stay HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nab")
+        status, body, rest = read_answer(conn)
+        assert (status, body) == (b"200", b"stayed 0")
+        status, body, rest = read_answer(conn, rest)
+        assert (status, body) == (b"200", b"plain")
+        status, body, rest = read_answer(conn, rest)
+        assert (status, body, rest) == (b"200", b"stayed 2", b"")
+        for _ in range(3):
+            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert read_answer(conn) == (b"200", b"plain", b"")
+        conn.sendall(b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_streamed(conn) == b"abcd"
+        conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_answer(conn) == (b"200", b"plain", b"")
+    assert [vm.next_line(), vm.next_line(), vm.next_line()] == ["/stay stayed 0", "/stay stayed 2", "/stream stayed 0"]
+
+    vm.close_stdin()
+    assert vm.wait() == 0
+    assert vm.stderr_text() == ""

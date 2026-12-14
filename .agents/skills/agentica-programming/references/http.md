@@ -139,8 +139,9 @@ HTTP.close_server(server: HTTP.Server) -> Void
 HTTP.shutdown(server: HTTP.Server, timeout_ms: Int = 30000) -> Void
 HTTP.Answer: Whole(HTTP.Response), Stream(HTTP.StreamResponse), Upgrade(HTTP.Upgrade)
 
-HTTP.RequestBody(pieces: Channel[Bytes], done: Task[Result[Void]])
+HTTP.RequestBody(pieces: Channel[Bytes], done: Task[Result[Void]], watch: Optional[Fn[Bool]] = none)
 HTTP.read_all(body: HTTP.RequestBody, max_bytes: Int) -> Result[Bytes]
+HTTP.left?(body: HTTP.RequestBody) -> Bool
 HTTP.body_refusal(message: String) -> HTTP.Answer
 HTTP.whole(data: Bytes) -> Channel[Bytes]
 HTTP.accept_websocket(request: HTTP.Request, session: HTTP.WebSocketSession, options: HTTP.WebSocketOptions = HTTP.WebSocketOptions()) -> Result[HTTP.Upgrade]
@@ -267,6 +268,13 @@ end
   gives it (413, 431 or 400, closing): a route that reads the body itself, a
   stream route say, returns `ok(HTTP.body_refusal(message))`. `HTTP.upload` is
   the client that streams to it.
+- `HTTP.left?(body)` is true once the client left (end of input or a read
+  error) while the app runs, so a long job can stop; it never waits. It only
+  watches after the whole body arrived (call `read_all` first) and until the
+  app returns: false while the body arrives, after the client sent its next
+  request, and for a WebSocket handshake. A `Handler` under `HTTP.app` cannot
+  call it: use an `App`. `watch` is the server's: keep it with
+  `body.with(pieces: ...)` in a middleware.
 
 ### Streaming a response (SSE, tokens, big bodies)
 
