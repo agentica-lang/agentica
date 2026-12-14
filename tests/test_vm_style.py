@@ -278,6 +278,8 @@ def test_no_union_is_zeroed_with_a_brace_initializer():
 # system refused memory, which on_gc_abort (vm/value.c) ends with the out-of-memory line, False for a fault, which
 # stays "internal GC error". An update of bdwgc that adds or rewords one fails here until this table is reviewed.
 # The regex sees only a literal first argument, not the aborts built by ABORT_ON_REMAP_FAIL (os_dep.c), "... failed".
+# Reviewed outside the regex, and internal: "Too many retries to collect/expand" (alloc.c), which GC_set_max_retries at
+# 2 or below in vm/value.c never reaches.
 GC_MEMORY_ABORTS = {
     "Failed to allocate free list for new kind": True,
     "Failed to allocate memory for thread registering": True,

@@ -1,8 +1,9 @@
 """The vendored libgc spins with a CPU hint before it sleeps on a contended lock (#2175).
 
 Up to 8.2.12, libgc's spin loop held only a compiler barrier, which clang drops, so `GC_generic_lock` held no hint and
-allocating tasks woke each other through futexes; the pinned bdwgc (27835746) spins with `SPIN_HINT`. The case reads
-the built binary; `make vendored-test` runs it on the vendored link.
+allocating tasks woke each other through futexes. The vendored build compiles the pinned bdwgc's extra/gc.c as is, and
+from 27835746 it spins with `SPIN_HINT`. The case reads the built binary; `make vendored-test` runs it on the vendored
+link.
 """
 import platform
 import re

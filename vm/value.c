@@ -294,7 +294,8 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 #ifndef AGC_NO_GC
   GC_set_max_heap_size(bytes);
   /* libgc gives up at the first growth the limit refuses, even when most of the heap is garbage it has not
-     collected yet; with retries it collects first. */
+     collected yet; with retries it collects first. At most 2: from 8.3, libgc aborts ("Too many retries to
+     collect/expand") after 3 retries without progress, an internal GC error instead of the heap-limit message. */
   GC_set_max_retries(bytes ? 2 : 0);
 #endif
 }
