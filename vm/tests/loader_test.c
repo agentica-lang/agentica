@@ -1905,10 +1905,26 @@ static void narrow_kind_tests(void) {
   }
 }
 
+/* The tail of a session file over session_json_names' base: the file's struct is 1, its Int type 2 and its instance
+   type 3. Of the file's four instances the first is of the session's struct 0 and the others of struct 1, the middle
+   one with the field type `middle`; then a default of struct 1. */
+static buffer session_tail(uint32_t middle) {
+  static const char *const one[] = {"Box[Int]"};
+  buffer t = instance_tail(1, 0, one, 0);
+  t.data[4] = 4;
+  for (int k = 0; k < 3; k++) {
+    u32(&t, 1);
+    str(&t, "Box[Int]");
+    u32(&t, k == 1 ? middle : 2);
+  }
+  static const uint32_t record[] = {1, 1, 0, AGC_DEFAULT_CONSTANT, 0};
+  for (size_t k = 0; k < sizeof record / sizeof record[0]; k++) u32(&t, record[k]);
+  return t;
+}
+
 /* A session may repeat a JSON name, which a type declared again keeps: a second Box[Int] loads over the first. A field
    default may be given only to a struct the file adds. */
 static void session_json_names(void) {
-  static const char *const one[] = {"Box[Int]"};
   buffer t = instance_tables(AGC_TYPE_INSTANCE, 0);
   buffer first = defaults_tail(1, 0, AGC_DEFAULT_CONSTANT, 0);
   spec s = base();
@@ -1917,22 +1933,18 @@ static void session_json_names(void) {
   agc_program *held = loaded(s);
   assert(!held->json_names_repeat);
   assert(!session_load(held, s, "a field default of a struct of the session"));
-  /* The file's struct is 1 and its Int type 2: the default is of that struct, and of the file's two instances, the
-     first is of the session's struct 0. */
-  buffer second = instance_tail(1, 0, one, 0);
-  second.data[4] = 2;
-  u32(&second, 1);
-  str(&second, "Box[Int]");
-  u32(&second, 2);
-  static const uint32_t record[] = {1, 1, 0, AGC_DEFAULT_CONSTANT, 0};
-  for (size_t k = 0; k < sizeof record / sizeof record[0]; k++) u32(&second, record[k]);
+  buffer second = session_tail(2);
   s.tail = &second;
   agc_program *p = session_load(held, s, NULL);
-  assert(p && p->instance_count == 3 && p->struct_count == 2 && p->json_names_repeat);
+  assert(p && p->instance_count == 5 && p->struct_count == 2 && p->json_names_repeat);
   assert(p->field_defaults[0] == held->field_defaults[0] && p->field_defaults[1][0].kind == AGC_DEFAULT_CONSTANT);
+  buffer bad = session_tail(3);
+  s.tail = &bad;
+  assert(!session_load(held, s, "field default does not fit its type"));
   free(t.data);
   free(first.data);
   free(second.data);
+  free(bad.data);
 }
 
 /* The file of one row; t and u hold the tables and updates it may point to, and the caller frees them. */

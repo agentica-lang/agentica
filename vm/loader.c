@@ -786,12 +786,13 @@ static bool default_fits(const agc_program *p, uint32_t t, const agc_field_defau
 static void load_field_defaults(reader *r, agc_program *p) {
   uint32_t count = read_count(r, 16, "field default");
   if (count == 0) reject(r, "empty field defaults section");
-  /* The file's instances chained by struct, so that each default reads only those of its struct (a scan of all of them
-     per default is quadratic): first[s - held] and next[k - held_instances], UINT32_MAX at the end. A default is of a
-     struct the file adds, and no instance of the session is. */
+  /* The file's instances chained by struct (UINT32_MAX ends a chain), so each default reads only its struct's; the
+     session's instances are of the session's structs, which take no default. Scratch: its bytes go back at the end. */
   uint32_t held = HELD(r, struct_count), held_instances = HELD(r, instance_count);
-  uint32_t *first = load_alloc(r, agc_size_mul(p->struct_count - held, sizeof(uint32_t)), true);
-  uint32_t *next = load_alloc(r, agc_size_mul(p->instance_count - held_instances, sizeof(uint32_t)), true);
+  size_t first_size = agc_size_mul(p->struct_count - held, sizeof(uint32_t));
+  size_t next_size = agc_size_mul(p->instance_count - held_instances, sizeof(uint32_t));
+  uint32_t *first = load_alloc(r, first_size, true);
+  uint32_t *next = load_alloc(r, next_size, true);
   for (uint32_t i = held; i < p->struct_count; i++) first[i - held] = UINT32_MAX;
   for (uint32_t k = p->instance_count; k-- > held_instances;) {
     uint32_t s = p->instances[k].struct_index;
@@ -838,6 +839,7 @@ static void load_field_defaults(reader *r, agc_program *p) {
     }
     p->field_defaults[s][field] = d;
   }
+  r->budget += first_size + next_size;
 }
 
 static void load_updates(reader *r, agc_program *p) {
