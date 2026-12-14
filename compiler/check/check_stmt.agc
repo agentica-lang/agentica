@@ -611,7 +611,12 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
 
   statements: List[Ast.Stmt] = []
   for field in cx.structs[owner]
-    copy = AstCopy.copy_body(node.body, current.types.size)
+    first = current.types.size
+    if first < cx.copies_from
+      first = cx.copies_from
+    end
+
+    copy = AstCopy.copy_body(node.body, first)
     current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
     bound = State.ComptimeField(owner: owner, name: field.name)
     inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))

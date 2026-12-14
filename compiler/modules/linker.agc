@@ -54,12 +54,11 @@ end
 
 ## A linked program: the root file as parsed (its id, span and module doc), the folder of the root file, the files with
 ## the root first, each file before the files its imports read, and ids, the number of node ids the checker must make
-## room for: the ids of the parser, and as many again when a file declares a constant or may write a type member,
-## because the linker gives the receiver of a rewritten NAME.method(...) or Type.members the id of the call plus the
-## number of ids of the program (Rewrite.rewrite_constant_member, Rewrite.type_receiver). receivers is the first of
-## those extra ids (the highest id of the parser), or -1 when there is no such room. roots are the keys of the modules
-## that are roots: the first file for `link_file`, each root that linked for `link_programs`. The checker checks the
-## `main` of those and no other.
+## room for: the ids of the parser, and as many again when a file declares a constant, because the linker gives the
+## receiver of a rewritten NAME.method(...) the id of the call plus the number of ids of the program
+## (Rewrite.rewrite_constant_member). receivers is the first of those extra ids (the highest id of the parser), or -1
+## when no file declares a constant. roots are the keys of the modules that are roots: the first file for `link_file`,
+## each root that linked for `link_programs`. The checker checks the `main` of those and no other.
 struct Linked
   root: Ast.Program
   root_dir: String
@@ -461,18 +460,10 @@ end
 
 def id_count(loaded: Modules.Loaded) -> Int
   for key in loaded.order
-    module = loaded.modules[key]
-    return parser_ids(loaded) * 2 if module.names.values.any? do |kind| Declarations.constant?(kind) end
-    return parser_ids(loaded) * 2 if type_receivers?(module.text)
+    return parser_ids(loaded) * 2 if loaded.modules[key].names.values.any? do |kind| Declarations.constant?(kind) end
   end
 
   parser_ids(loaded)
-end
-
-# Whether a file may write a type member that the rewrite gives a receiver past the parser's ids (Type.members,
-# Type.codec, Type.values, Type.parse(...), Rewrite.type_receiver): the name of the member is a word of its text.
-def type_receivers?(text: String) -> Bool
-  Rewrite.TYPE_MEMBERS.push("parse").any? do |word: String| text.include?(word) end
 end
 
 # Where the receivers of rewritten constant members start (the room id_count made), or -1 when there is none.

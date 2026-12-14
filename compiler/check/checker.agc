@@ -210,7 +210,17 @@ def start(linked: Linker.Linked) -> State.Cx
     lenient: Set.new([]),
     std: std_prefixes(linked.modules),
     modules: linked.modules,
+    copies_from: copies_from(linked),
   )
+end
+
+# Where the ids of the copies of `comptime for` bodies may start: past the parser's ids and the room for the
+# receivers that the linker gives the id of a call plus the parser's ids (Rewrite.type_receiver), which Linked.ids
+# counts only when a file declares a constant.
+def copies_from(linked: Linker.Linked) -> Int
+  return linked.ids if linked.receivers >= 0
+
+  linked.ids * 2
 end
 
 # The prefixes of the modules of the standard library, which CHECK-UNUSED-VARIABLE does not count as the program's own

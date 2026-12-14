@@ -145,7 +145,8 @@ end
 ## key of one, that must be encodable once the variables are bound. lenient is the files in which a name that nothing
 ## reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused import. std is the prefixes of the
 ## modules of the standard library. modules are the linked modules (for Linker.std_written). comptime_fields holds,
-## by the name of each `comptime for` around the code being checked, the field that its copy stands for.
+## by the name of each `comptime for` around the code being checked, the field that its copy stands for, and
+## copies_from the first id a copy of its body may take (Checker.copies_from).
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -174,6 +175,7 @@ struct Cx
   modules: List[Linker.LinkedModule]
   host_resources: Map[String, Bool] = {}
   comptime_fields: Map[String, ComptimeField] = {}
+  copies_from: Int = 0
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from

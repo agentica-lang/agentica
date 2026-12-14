@@ -114,19 +114,67 @@ def expand_stmt(statement: Ast.Stmt, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.
     Ast.Stmt.While(node) -> Ast.Stmt.While(node.with(body: expand_stmts(node.body, unrolled)))
     Ast.Stmt.Case(node) -> Ast.Stmt.Case(expand_case(node, unrolled))
     Ast.Stmt.Binding(node) -> Ast.Stmt.Binding(node.with(value: expand_value(node.value, unrolled)))
+    Ast.Stmt.Expression(node) -> Ast.Stmt.Expression(node.with(value: expand_value(node.value, unrolled)))
     Ast.Stmt.Return(node) ->
       Ast.Stmt.Return(node.with(value: node.value.map do |value: Ast.Expr| expand_value(value, unrolled) end))
     _ -> statement
   end
 end
 
-# A case that gives a value holds statements too; no other expression holds a comptime loop (check_stmt.agc refuses
-# one in a block or a lambda).
+# A case that gives a value holds statements, and the parser puts one as a whole value or as the right side of a
+# compound assignment; every expression position is walked so any other place is expanded too. A block or a lambda
+# never holds a copy (check_stmt.agc refuses a comptime loop there).
 def expand_value(value: Ast.Expr, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.Expr
   case value
     Ast.Expr.Case(node) -> Ast.Expr.Case(expand_case(node, unrolled))
+    Ast.Expr.Call(node) ->
+      Ast.Expr.Call(node.with(args: values(node.args, unrolled), named: named(node.named, unrolled)))
+    Ast.Expr.EnumConstructor(node) ->
+      Ast.Expr.EnumConstructor(node.with(args: values(node.args, unrolled), named: named(node.named, unrolled)))
+    Ast.Expr.Invoke(node) ->
+      Ast.Expr.Invoke(node.with(target: expand_value(node.target, unrolled), args: values(node.args, unrolled)))
+    Ast.Expr.Construct(node) -> Ast.Expr.Construct(node.with(args: named(node.args, unrolled)))
+    Ast.Expr.Update(node) ->
+      Ast.Expr.Update(node.with(target: expand_value(node.target, unrolled), args: named(node.args, unrolled)))
+    Ast.Expr.ListLit(node) -> Ast.Expr.ListLit(node.with(elements: values(node.elements, unrolled)))
+    Ast.Expr.MapLit(node) ->
+      entries = node.entries.map do |entry: Ast.MapEntry|
+        entry.with(key: expand_value(entry.key, unrolled), value: expand_value(entry.value, unrolled))
+      end
+
+      Ast.Expr.MapLit(node.with(entries: entries))
+    Ast.Expr.FieldAccess(node) -> Ast.Expr.FieldAccess(node.with(target: expand_value(node.target, unrolled)))
+    Ast.Expr.MethodCall(node) ->
+      target = expand_value(node.target, unrolled)
+      Ast.Expr.MethodCall(
+        node.with(target: target, args: values(node.args, unrolled), named: named(node.named, unrolled)),
+      )
+    Ast.Expr.Interpolation(node) ->
+      parts = node.parts.map do |part: Ast.Part|
+        case part
+          Ast.Part.Code(code) -> Ast.Part.Code(expand_value(code, unrolled))
+          Ast.Part.Text(_) -> part
+        end
+      end
+
+      Ast.Expr.Interpolation(node.with(parts: parts))
+    Ast.Expr.Index(node) ->
+      Ast.Expr.Index(node.with(target: expand_value(node.target, unrolled), index: expand_value(node.index, unrolled)))
+    Ast.Expr.Try(node) -> Ast.Expr.Try(node.with(operand: expand_value(node.operand, unrolled)))
+    Ast.Expr.Unary(node) -> Ast.Expr.Unary(node.with(operand: expand_value(node.operand, unrolled)))
+    Ast.Expr.Binary(node) ->
+      Ast.Expr.Binary(node.with(left: expand_value(node.left, unrolled), right: expand_value(node.right, unrolled)))
+    Ast.Expr.Typed(node) -> Ast.Expr.Typed(node.with(target: expand_value(node.target, unrolled)))
     _ -> value
   end
+end
+
+def values(nodes: List[Ast.Expr], unrolled: Map[Int, List[Ast.Stmt]]) -> List[Ast.Expr]
+  nodes.map do |node: Ast.Expr| expand_value(node, unrolled) end
+end
+
+def named(nodes: List[Ast.NamedArg], unrolled: Map[Int, List[Ast.Stmt]]) -> List[Ast.NamedArg]
+  nodes.map do |node: Ast.NamedArg| node.with(value: expand_value(node.value, unrolled)) end
 end
 
 def expand_case(node: Ast.CaseStmt, unrolled: Map[Int, List[Ast.Stmt]]) -> Ast.CaseStmt

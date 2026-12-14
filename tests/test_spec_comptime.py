@@ -129,6 +129,44 @@ def test_the_copies_run_once_per_field_in_declaration_order(tmp_path):
     assert (result.code, result.stdout) == (0, "name=Ana\nage=3\n3\n")
 
 
+def arm(*body):
+    return ["case user.age", "  3 ->", *("    " + line for line in body), "  _ -> 0", "end"]
+
+
+def in_case(start, *body):
+    rows = arm(*body)
+    return [start + rows[0], *rows[1:]]
+
+
+# A case that gives a value holds statements, so a copy can sit inside an expression: each place the parser puts one.
+PLACES = [
+    ("a compound assignment", ["n = 0", *in_case("n += ", *loop("puts(field.name)"), "1"), "puts(n)"], "name\nage\n1\n"),
+    ("a binding", in_case("n = ", *loop("puts(field.name)"), "2") + ["puts(n)"], "name\nage\n2\n"),
+    ("a typed binding", in_case("n: Int = ", *loop("puts(user[field].to_s)"), "4") + ["puts(n)"], "Ana\n3\n4\n"),
+    ("a case statement", ["case user.age", "  3 ->", *("    " + line for line in loop("puts(field.name)")),
+                          "  _ -> puts(0)", "end"], "name\nage\n"),
+    ("a case in an arm of a case", in_case("n = ", *in_case("m = ", *loop("puts(field.name)"), "5"), "m") + ["puts(n)"],
+     "name\nage\n5\n"),
+]
+
+
+@pytest.mark.parametrize("name,lines,stdout", PLACES, ids=[place[0] for place in PLACES])
+def test_a_copy_inside_a_case_value_runs(tmp_path, name, lines, stdout):
+    path = tmp_path / "main.agc"
+    path.write_text(program(*lines), encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, stdout + "3\n"), result.stdout + result.stderr
+
+
+def test_a_copy_inside_a_case_value_returned_runs(tmp_path):
+    source = TYPES + "def count(user: User) -> Int\n" + "".join("  %s\n" % line for line in in_case(
+        "return ", *loop("puts(field.name)"), "7")) + "end\n\ndef main() -> Void\n  puts(count(User(name: \"a\", age: 3)).to_s)\nend\n"
+    path = tmp_path / "main.agc"
+    path.write_text(source, encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, "name\nage\n7\n"), result.stdout + result.stderr
+
+
 BODIES = """import Analysis from "std/analysis"
 
 def main() -> Void
@@ -175,3 +213,12 @@ def test_a_comptime_loop_runs_in_the_repl(tmp_path):
     result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
     assert result.code == 0, result.stderr
     assert result.stdout.splitlines()[-4:] == ["name=a", "age=1", "name=b", "age=2"]
+
+
+def test_a_copy_inside_a_compound_assignment_runs_in_the_repl(tmp_path):
+    entries = TYPES + "def count(user: User) -> Int\n  n = 0\n  n += case user.age\n    1 ->\n" \
+        "      comptime for f in User.members\n        puts(f.name)\n      end\n      1\n    _ -> 2\n  end\n  n\nend\n\n" \
+        "count(User(name: \"a\", age: 1))\n"
+    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines()[-3:] == ["name", "age", "=> 1 : Int"]

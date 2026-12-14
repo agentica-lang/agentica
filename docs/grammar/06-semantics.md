@@ -689,7 +689,8 @@ so is a `comptime for` in a block or a lambda. A struct with private fields is
 `Type.members`. A struct with no fields is `CHECK-COMPTIME-ITERABLE` too, since
 no copy would check the body. `comptime` before anything but `for` is
 `PARSE-COMPTIME-FORM`. The queries (`type-at`, `refs`) read the body as
-written, with the types of the copy for the first field.
+written, with the types of the copy for the first field; the loop name has no
+type, so they give no answer on it.
 
 ### Private fields
 
