@@ -157,8 +157,8 @@ end
 ## type arguments for the JSON.encode and JSON.from calls of its body and of the generic functions it calls
 ## (checker.agc computes it before the bodies are checked): each is a type variable, or an Optional, JSON.Field or Map
 ## key of one, that must be encodable once the variables are bound. field_needs holds, the same way, the types whose
-## fields a template loops over (`comptime for field in T.members`), directly or through the generic functions it
-## calls: the private fields of every struct in them must be visible where the variables are bound. lenient is the
+## fields a template reads and builds (every type parameter of a template), directly or through the generic functions
+## it calls: the private fields of every struct in them must be visible where the variables are bound. lenient is the
 ## files in which a name that nothing reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused
 ## import. std is the prefixes of the modules of the standard library. modules are the linked modules (for
 ## Linker.std_written). comptime_fields holds, by the name of each `comptime for` around the code being checked, the
@@ -218,12 +218,10 @@ struct Built
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
-## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Fields is a `comptime for`
-## over the fields of a type parameter (Cx.field_needs); Pass is a call or a reference of a generic function, with the
-## type arguments it binds, which may hold the variables of the body.
+## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Pass is a call or a
+## reference of a generic function, with the type arguments it binds, which may hold the variables of the body.
 enum JsonUse
   Need(Types.Type)
-  Fields(Types.Type)
   Pass(String, Map[String, Types.Type])
 end
 
@@ -248,7 +246,8 @@ end
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
 ## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc), and
-## built, by the id of each `T.build`, the checked copy of its block for each field (Built).
+## built, by the id of each `T.build`, the checked copy of its block for each field (Built). expansions counts the
+## comptime copies and template instances so far (Comptime.BUDGET).
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
@@ -277,6 +276,7 @@ struct St
   type_args: Map[Int, List[Types.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
   built: Map[Int, Built] = {}
+  expansions: Int = 0
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
 end

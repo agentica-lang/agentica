@@ -530,11 +530,11 @@ def parameter_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> 
 end
 
 # Cx.json_needs and Cx.field_needs: the body of each generic function of every module (a template with its comptime
-# forms left out) is checked once with no needs known, which gives what its own JSON.encode and JSON.from calls and
-# `comptime for` loops over a type parameter need and the generic functions it calls; then a callee's needs, bound by
-# each call, become the caller's until nothing changes. A body that fails is left out here: the check of the bodies
-# reports it. A need is a variable of the function or an Optional, JSON.Field or Map key of one, so a function has a
-# few at most and the loop ends.
+# forms left out) is checked once with no needs known, which gives what its own JSON.encode and JSON.from calls need
+# and the generic functions it calls (a template needs the fields of every type parameter); then a callee's needs,
+# bound by each call, become the caller's until nothing changes. A body that fails is left out here: the check of the
+# bodies reports it. A need is a variable of the function or an Optional, JSON.Field or Map key of one, so a function
+# has a few at most and the loop ends.
 def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Needs
   needs: Map[String, List[T.Type]] = {}
   fields: Map[String, List[T.Type]] = {}
@@ -545,13 +545,19 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
+          # A template needs the fields of every type parameter: its instances read and build them.
+          if cx.templates.has_key?(node.name)
+            for name in node.type_parameters
+              fields = add_json_need(fields, node.name, T.Type.Var(name))
+            end
+          end
+
           template = here.with(template: cx.templates.has_key?(node.name))
           step = Statements.check_function(template, st.with(json_uses: []), node)
           if step.ok?
             for use in step.unwrap!.json_uses
               case use
                 State.JsonUse.Need(type) -> needs = add_json_need(needs, node.name, type)
-                State.JsonUse.Fields(type) -> fields = add_json_need(fields, node.name, type)
                 State.JsonUse.Pass(callee, found) ->
                   passes = passes.push(JsonPass(caller: node.name, callee: callee, found: found))
               end

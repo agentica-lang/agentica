@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `comptime if` inside a `comptime for` keeps the branch whose condition holds for each field: `field.type == Int`, `field.name == "id"`, `field.type.struct?`, `optional?`, `list?` (#2256).
 - A generic function with comptime forms is a template: its body is checked once, and `comptime for field in T.members` is checked and run once per type its calls bind (#2256).
 - `T.build do |field| ... end` builds a struct from one value per field; it is a `Result[T]` that stops at the first error (#2256).
+- A template needs the fields of every type it is called with, reports no lints in its instances, and may update the caller's structs with `with`; a program makes at most 10,000 comptime copies and instances (#2279).
 
 ### Changed
 

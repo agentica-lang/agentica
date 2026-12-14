@@ -16,12 +16,8 @@ import CheckTypes from "check_types"
 import Comptime from "comptime"
 import State from "check_state"
 
-## The most instances a program may ask for: polymorphic recursion (a template that calls itself with List[T]) would
-## ask for new ones without end.
-LIMIT = 1000
-
 ## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc), and how many
-## types one may hold: Box[Box[T]] asked for by Box[T] would otherwise reach LIMIT one slow instance at a time, and
+## types one may hold: Box[Box[T]] asked for by Box[T] would reach the budget one slow instance at a time, and
 ## Two[T, T] asked for by T doubles at each step.
 DEPTH = 32
 SIZE = 10000
@@ -114,20 +110,15 @@ def request(
   known = existing(st, callee, types)
   return ok(st.with(instance_at: st.instance_at.put(id, known.unwrap!))) if known.some?
 
-  if st.instances.size >= LIMIT
-    message = "the program asks for more than #{LIMIT} instances of templates"
-    help = "a template that calls itself with bigger or other types asks for new instances without end"
-    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
-  end
-
-  name = instance_name(st, callee, types)
+  spent = try Comptime.spend(cx, st, span)
+  name = instance_name(spent, callee, types)
   opened: List[String] = []
-  for need in cx.field_needs.get(callee).unwrap_or([]).concat(cx.json_needs.get(callee).unwrap_or([]))
-    opened = opened.concat(CheckTypes.named_inside(cx, CheckTypes.substitute(need, found)))
+  for type in types
+    opened = opened.concat(CheckTypes.named_inside(cx, type))
   end
 
   asked = State.Instance(name: name, template: callee, types: types, opened: opened, file: cx.file, span: span)
-  ok(st.with(instance_at: st.instance_at.put(id, name), instances: st.instances.push(asked)))
+  ok(spent.with(instance_at: spent.instance_at.put(id, name), instances: spent.instances.push(asked)))
 end
 
 ## Checks every instance asked for, the ones that the checked instances ask for too, in order. Each is a copy of its
@@ -178,8 +169,10 @@ def expand_all(
       result: CheckTypes.substitute(generic.result, bound),
     )
 
+    # An instance reports no lints: its plain code was checked once for any type.
     here = State.within(cx, template.module.file, template.module.prefix)
     here = here.with(
+      lenient: cx.lenient.add(template.module.file),
       bound_types: bound,
       opened: asked.opened,
       type_params: [],

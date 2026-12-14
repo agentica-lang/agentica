@@ -969,6 +969,9 @@ end
 # A builtin record can always be updated; a struct of the program only when the file may build it. `none`: the program
 # is not linked, every struct is visible.
 def updatable?(cx: State.Cx, visible: Optional[List[String]], name: String) -> Bool
+  # An instance of a template names the structs of its bound types.
+  return true if cx.opened.include?(name)
+
   case visible
     some(names) -> RECORDS.has_key?(name) or names.any? do |item: String| item == name end
     none -> true

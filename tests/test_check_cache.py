@@ -852,6 +852,28 @@ TEMPLATE = ("def cells[T](value: T) -> List[String]\n  out: List[String] = []\n 
             "def plain(n: Int) -> Int\n  return n + 1\nend\n")
 
 
+HELPED = ("def cells[T](value: T) -> List[String]\n  out: List[String] = []\n  comptime for field in T.members\n"
+          "    out = out.push(fmt(\"#{field.name}=#{value[field]}\"))\n  end\n\n  out\nend\n\n"
+          "def plain(n: Int) -> Int\n  return n + 1\nend\n\nprivate\n\n"
+          "def fmt(text: String) -> String = \"<\" + inner(text) + \">\"\n\n"
+          "def inner(text: String) -> String = text\n")
+
+
+def test_a_template_keeps_the_private_functions_it_calls_in_the_stub(ws):
+    """The stub of a module keeps a template and the private functions it names, so a warm check stays warm."""
+    main = ws.project / "helped_main.agc"
+    (ws.project / "helped.agc").write_text(HELPED, encoding="utf-8")
+    codes = []
+    for name in ("a", "b"):
+        main.write_text('import H from "helped"\n\nstruct Mine\n  %s: Int\nend\n\n'
+                        "def main() -> Void\n  puts(H.cells(Mine(%s: 2)))\nend\n" % (name, name), encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0]
+    stubs = [path.read_bytes() for path in entries(ws) if b"def cells" in path.read_bytes()]
+    assert len(stubs) == 1 and b"def fmt" in stubs[0] and b"def inner" in stubs[0]
+    assert b"return n + 1" not in stubs[0]
+
+
 def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):
     """The stub of a module keeps the body of its templates, which each new instance checks again."""
     main = ws.project / "tpl_main.agc"

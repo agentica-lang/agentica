@@ -125,11 +125,8 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
   name = Comptime.build_name(node)
   head = Source.Span(start: Ast.expr_span(node.target).start, stop: node.name_span.stop)
   if cx.template
-    current = Comptime.left_to_instances(cx, st, block.body, [])
-    if cx.type_params.include?(name)
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
-      return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name))))
-    end
+    current = Comptime.left_to_instances(st, block.body, [])
+    return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name)))) if cx.type_params.include?(name)
 
     built = try Comptime.build_owner(cx, current, node)
     try buildable(cx, current, built, head)
@@ -143,6 +140,7 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
   current = st
   fields: List[State.BuiltField] = []
   for field in Types.instance_fields(cx, owner, cx.structs[struct_name])
+    current = try Comptime.spend(cx, current, head)
     first = current.types.size
     if first < cx.copies_from
       first = cx.copies_from
@@ -633,7 +631,7 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
       conditions = conditions.push(branch.condition)
     end
 
-    return ok(Comptime.left_to_instances(cx, st, bodies.concat(node.else_body.unwrap_or([])), conditions))
+    return ok(Comptime.left_to_instances(st, bodies.concat(node.else_body.unwrap_or([])), conditions))
   end
 
   chosen = try Comptime.choose(cx, st, node)
@@ -644,8 +642,9 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
     body = node.else_body.unwrap!
   end
 
-  inner = try check_block(cx, State.enter(st), body)
-  done = State.leave(inner, st)
+  spent = try Comptime.spend(cx, st, node.span)
+  inner = try check_block(cx, State.enter(spent), body)
+  done = State.leave(inner, spent)
   ok(done.with(unrolled: done.unrolled.put(node.id, body)))
 end
 
@@ -718,7 +717,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     )
   end
 
-  return ok(Comptime.left_to_instances(cx, st, [Ast.Stmt.For(node)], [])) if cx.template
+  return ok(Comptime.left_to_instances(st, [Ast.Stmt.For(node)], [])) if cx.template
 
   iterated = try Comptime.owner(cx, st, node)
   owner = T.name(iterated)
@@ -733,6 +732,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
 
   statements: List[Ast.Stmt] = []
   for field in Types.instance_fields(cx, iterated, cx.structs[owner])
+    current = try Comptime.spend(cx, current, Ast.expr_span(node.iterable))
     first = current.types.size
     if first < cx.copies_from
       first = cx.copies_from

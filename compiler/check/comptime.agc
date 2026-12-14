@@ -14,6 +14,10 @@ import State from "check_state"
 
 TYPE_TESTS = ["struct?", "optional?", "list?"]
 
+## How many comptime copies (of a `comptime for` body, a `comptime if` branch or a `T.build` block) and template
+## instances a program may make: nested loops multiply them.
+BUDGET = 10000
+
 ## The struct type whose fields the loop iterates: the head is `S.members` with S a struct or a builtin record, or a
 ## type parameter of a template bound to one (Cx.bound_types, with its type arguments). Anything else is
 ## CHECK-COMPTIME-ITERABLE at the head.
@@ -62,12 +66,9 @@ def head_parameter(node: Ast.ForStmt, params: List[String]) -> Optional[String]
 end
 
 ## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
-## as read, so a local that only a comptime body uses is no unused variable. Each `comptime for` over a type parameter
-## is a field need of the template (State.JsonUse.Fields), and so is every type parameter when the form calls or names
-## a generic function or uses JSON.encode or JSON.from: its instances may hand a value of any of them on.
-def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
+## as read, so a local that only a comptime body uses is no unused variable.
+def left_to_instances(st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
   current = st
-  handed = false
   work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   work = work.concat(conditions.map do |expr: Ast.Expr| Walk.Node.Expr(expr) end)
   at = 0
@@ -79,16 +80,6 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
       _ -> none
     end
 
-    handed = handed or hands_on?(cx, node)
-    iterated = case node
-      Walk.Node.Stmt(Ast.Stmt.For(loop)) -> head_parameter(loop, cx.type_params)
-      _ -> none
-    end
-
-    if iterated.some?
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(iterated.unwrap!)))
-    end
-
     if binding.some?
       current = State.read(current, binding.unwrap!)
     end
@@ -96,30 +87,18 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
     work = work.concat(Walk.children(node))
   end
 
-  if handed
-    for name in cx.type_params
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
-    end
-  end
-
   current
 end
 
-# Whether the node calls or names a generic function, or is a JSON.encode or JSON.from.
-def hands_on?(cx: State.Cx, node: Walk.Node) -> Bool
-  name = case node
-    Walk.Node.Expr(Ast.Expr.Call(call)) -> some(call.name)
-    Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> some(ref.name)
-    _ -> none
+## The state after one more copy or instance, or CHECK-EXPANSION-LIMIT at `span` past BUDGET.
+def spend(cx: State.Cx, st: State.St, span: Source.Span) -> Result[State.St]
+  if st.expansions >= BUDGET
+    message = "the program makes more than #{BUDGET} comptime copies and template instances"
+    help = "nested comptime loops multiply their copies; loop over fewer fields or nest fewer loops"
+    return error(State.fail_help(cx, st, "CHECK-EXPANSION-LIMIT", message, span, help))
   end
 
-  return false if name.none?
-
-  called = name.unwrap!
-  return true if called == "JSON.encode" or called == "JSON.from"
-
-  found = cx.functions.get(called)
-  found.some? and found.unwrap!.type_parameters.size > 0
+  ok(st.with(expansions: st.expansions + 1))
 end
 
 ## A problem in a copy of the body of `node`, with a note at the head that names the field of that copy.

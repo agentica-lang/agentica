@@ -209,14 +209,15 @@ CASES = [
      'deep(Box(label: "x", value: value), n - 1)'),
     ("types that grow wider without end", program("puts(wide(1, 40))", templates=WIDE), "CHECK-EXPANSION-LIMIT",
      "wide(Two(a: value, b: value), n - 1)"),
-    ("more than a thousand instances", program("puts(spread(1, 20))", templates=SPREAD), "CHECK-EXPANSION-LIMIT",
+    ("more instances than the budget", program("puts(spread(1, 20))", templates=SPREAD), "CHECK-EXPANSION-LIMIT",
      "spread([value], n - 1)"),
     ("a reference to a template", program("f: Fn[User, List[String]] = &cells", "puts(f.call(user))"), None, None),
     ("a template that calls a template", program("puts(both(user))", templates=CELLS + "def both[T](value: T) -> "
                                                  "List[String] = cells(value).concat(cells(value))\n\n"), None, None),
-    ("private fields of a struct that the template never reads",
+    ("private fields of a struct bound to a parameter the template never loops over",
      {"main.agc": 'import L from "lib"\nimport C from "conn"\n\nstruct Row\n  id: Int\nend\n\ndef main() -> Void\n'
-                  '  puts(L.tag(C.open(), Row(id: 1)))\nend\n', "lib.agc": LIB, "conn.agc": CONN}, None, None),
+                  '  puts(L.tag(C.open(), Row(id: 1)))\nend\n', "lib.agc": LIB, "conn.agc": CONN},
+     "CHECK-PRIVATE-FIELD", "C.open()"),
     ("private fields reached through generic functions and a generic struct",
      uses(DEEP_LIB, "L.via2(L.Box(value: C.open()))"), "CHECK-PRIVATE-FIELD", "L.Box(value: C.open())"),
     ("JSON.encode in a template of another module's private struct", uses(JSON_LIB, "L.enc(C.open())"),
