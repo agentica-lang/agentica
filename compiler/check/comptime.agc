@@ -61,8 +61,9 @@ def head_parameter(node: Ast.ForStmt, params: List[String]) -> Optional[String]
 end
 
 ## The state after a comptime form of a template's own body, which is left to the instances: the names it reads count
-## as read, so a local that only a comptime body uses is no unused variable, and each `comptime for` over a type
-## parameter is a field need of the template (State.JsonUse.Fields).
+## as read, so a local that only a comptime body uses is no unused variable. Each `comptime for` over a type parameter,
+## and each type variable in the type of a name the form reads, is a field need of the template (State.JsonUse.Fields):
+## the instance may hand that value to field loops or JSON, so the callers must be allowed to read its fields.
 def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], conditions: List[Ast.Expr]) -> State.St
   current = st
   work = statements.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
@@ -87,6 +88,9 @@ def left_to_instances(cx: State.Cx, st: State.St, statements: List[Ast.Stmt], co
 
     if binding.some?
       current = State.read(current, binding.unwrap!)
+      for name in CheckTypes.variable_names(binding.unwrap!.type)
+        current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
+      end
     end
 
     work = work.concat(Walk.children(node))

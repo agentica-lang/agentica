@@ -123,6 +123,28 @@ end
   cells(Secret(id: 1, pin: "p"))
 end
 """
+TICK = "struct Tick\n  n: Int\nend\n\n"
+
+
+def inside(call):
+    """A template `hand[T](value: T)` that makes `call` of `value` in the body of a comptime for over Tick."""
+    return TICK + "def hand[T](value: T) -> String\n  out = \"\"\n  comptime for field in Tick.members\n" \
+        "    out = %s.to_s\n  end\n\n  out\nend\n" % call
+
+
+def outside(call):
+    """The template of inside(call) with the call after the comptime for."""
+    return TICK + "def hand[T](value: T) -> String\n  out = \"\"\n  comptime for field in Tick.members\n" \
+        "    puts(field.name)\n  end\n\n  out = %s.to_s\n  out\nend\n" % call
+
+
+def handed(lib, call="C.open()", mine=""):
+    """A main that passes `call` to the template `hand` of `lib`, which may call the templates of DEEP_LIB as D."""
+    return {"main.agc": 'import L from "lib"\nimport C from "conn"\n\n%sdef main() -> Void\n  puts(L.hand(%s))\nend\n'
+            % (mine, call), "lib.agc": 'import D from "deep"\n\n' + lib if "D." in lib else lib,
+            "deep.agc": DEEP_LIB, "conn.agc": CONN}
+
+
 CONN = "struct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\ndef open() -> Conn = Conn(id: 1, secret: \"s\")\n"
 
 
@@ -186,6 +208,20 @@ CASES = [
     ("a template that loops over its own module's private struct for another module",
      uses(OWN_LIB, "L.tagged(Row(a: C.open().id))", "struct Row\n  a: Int\nend\n\n"),
      None, None),
+    ("a template called inside a comptime body", handed(inside("D.deep(value)")), "CHECK-PRIVATE-FIELD",
+     "C.open()"),
+    ("a template called after a comptime body", handed(outside("D.deep(value)")), "CHECK-PRIVATE-FIELD",
+     "C.open()"),
+    ("generic functions called inside a comptime body", handed(inside("D.via2(value)")), "CHECK-PRIVATE-FIELD",
+     "C.open()"),
+    ("JSON.encode inside a comptime body of another module's private struct", handed(inside("JSON.encode(value)")),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("JSON.encode after a comptime body of another module's private struct", handed(outside("JSON.encode(value)")),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("JSON.encode inside a comptime body of the caller's private struct",
+     handed(inside("JSON.encode(value)"), 'Mine(name: C.open().id.to_s, key: "k")', MINE), None, None),
+    ("JSON.from inside a comptime body of the caller's private struct",
+     handed(inside("JSON.from(value)"), 'Mine(name: C.open().id.to_s, key: "k")', MINE), None, None),
     ("private fields bound in their module",
      {"main.agc": 'import L from "lib"\n\n' + CONN + "\ndef main() -> Void\n  puts(L.cells(open()))\nend\n",
       "lib.agc": LIB}, None, None),
