@@ -9,7 +9,7 @@ import stat
 
 import pytest
 
-from tests.agentica_test import WINDOWS, cli, host_only, run, vm_command, vm_environment
+from tests.agentica_test import WINDOWS, cli, host_only, run, vm_command, vm_environment, SKIP_BUILD, skip
 
 FORMATTED = 'def main() -> Void\n  puts("ok")\nend\n'
 UNFORMATTED = 'def main() -> Void\n    puts( "ok" )\nend\n'
@@ -165,7 +165,7 @@ def test_the_tree_has_no_node_ids_or_spans(tmp_path):
 def fmt_steps(tmp_path, units):
     """The bytes of a file of `units` copies of UNIT and the VM steps that `fmt -` takes on it."""
     if "trace off" in run(vm_command() + ["--version"], env=vm_environment()).stdout:
-        pytest.skip("the VM was built with TRACE=0")
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
     text = "".join(UNIT.format(i=i) for i in range(units))
     env = vm_environment({"AGENTICA_VM_TRACE": "profile"})
     result = run(cli() + ["fmt", "-"], env=env, cwd=tmp_path, stdin=text)

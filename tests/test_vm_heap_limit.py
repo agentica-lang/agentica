@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment
+from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment, SKIP_BUILD, skip_if
 
 # A sanitizer build has no collector, and a GC stress build collects at every allocation.
 OTHER_BUILD = bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
@@ -123,7 +123,7 @@ def test_a_program_that_keeps_growing_ends_with_the_heap_limit(tmp_path):
     assert json.loads(result.stderr)["code"] == CODE, result
 
 
-@pytest.mark.skipif(OTHER_BUILD, reason="needs the collector of the default build")
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
 def test_schedulers_that_reach_the_limit_together_write_one_line(tmp_path):
     bytecode = compile_text(MANY_GROW, "many", tmp_path)
     env = vm_environment({"AGENTICA_SCHEDULERS": "4"})
@@ -139,7 +139,7 @@ def test_the_flag_reaches_a_program_run_from_its_source(tmp_path):
     assert result.code == 70 and CODE in result.stderr, result
 
 
-@pytest.mark.skipif(OTHER_BUILD, reason="needs the collector of the default build")
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
 def test_garbage_does_not_count(tmp_path):
     result = run_vm(compile_text(CHURNS, "churns", tmp_path), "--max-heap", "48M", timeout=scaled(120))
     assert (result.code, result.stdout, result.stderr) == (0, "142888890\n", ""), result
@@ -152,7 +152,7 @@ def test_a_limit_under_the_starting_heap_only_stops_its_growth(tmp_path):
     assert (result.code, result.stdout, result.stderr) == (0, "true\n", ""), result
 
 
-@pytest.mark.skipif(OTHER_BUILD, reason="needs the collector of the default build")
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
 @pytest.mark.parametrize("size", ["8M", "32M"])
 def test_garbage_does_not_count_against_a_json_parse(tmp_path, size):
     result = run_vm(compile_text(ROUNDS, "rounds", tmp_path), "--max-heap", size, timeout=scaled(120))

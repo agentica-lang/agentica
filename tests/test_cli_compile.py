@@ -76,9 +76,7 @@ def test_the_errors_of_compile_are_json_under_json(tmp_path):
     assert failure(empty) == (2, "", "QUERY-USAGE", "<arguments>")
 
 
-@pytest.mark.skipif(
-    WINDOWS or os.geteuid() == 0, reason="host-only: a folder is unreadable by its permission bits, which root ignores"
-)
+@host_only(WINDOWS or os.geteuid() == 0, "a folder is unreadable by its permission bits, which root ignores")
 def test_an_unreadable_folder_is_reported_and_the_other_mains_still_compile(tmp_path):
     write(tmp_path, {"a/main.agc": OK, "locked/main.agc": OK, "tests/locked/main.agc": OK})
     for locked in (tmp_path / "locked", tmp_path / "tests" / "locked"):

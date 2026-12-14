@@ -92,8 +92,9 @@ def run_tier(stage, slow):
     return code, output, records, counts
 
 
-# These are expected skips when pytest keeps cases from the other tier collected but does not run them.
-TIER_SKIPS = ("slow tier only", "fast tier only", "no cases in this tier", "not selected in this test tier")
+# The code of the expected skips when pytest keeps cases from the other tier collected but does not run them
+# (SKIP_TIER of tests/agentica_test.py).
+TIER_SKIP = "SKIP-TIER:"
 
 
 def count_skips(report):
@@ -107,7 +108,7 @@ def count_skips(report):
         for case in cases
         for skipped in case.findall("skipped")
     ]
-    unexpected = sum(1 for reason in reasons if reason not in TIER_SKIPS)
+    unexpected = sum(1 for reason in reasons if not reason.startswith(TIER_SKIP))
     return len(cases), len(reasons), unexpected
 
 

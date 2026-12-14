@@ -34,7 +34,8 @@ except ImportError:
 
 from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, NO_CHECK_MODE, PYTHON, TARGET_OS, UNDER_WINE, WINDOWS,
                                  Pid, cli, compile_agc, compile_text, host_only, kill_process, process_alive, require,
-                                 run, scaled, tool, vm_binary, vm_command, vm_environment, wait_readable, wait_until)
+                                 run, scaled, tool, vm_binary, vm_command, vm_environment, wait_readable, wait_until,
+                                 SKIP_BUILD, SKIP_HARNESS, skip, skip_if, skip_reason)
 from tests import vm_diff_support as diff
 
 SCHEDULERS = os.environ.get("AGENTICA_VM_TEST_SCHEDULER_COUNT", "4")
@@ -153,7 +154,8 @@ def young_modes():
 @pytest.mark.parametrize("path", fixture_cases())
 def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
     if asan_build() and not os.environ.get("AGENTICA_ASAN_REPLAY"):
-        pytest.skip("the golden replay of an ASan build repeats the one-scheduler goldens; TSan and release run it")
+        skip(SKIP_BUILD,
+             "the golden replay of an ASan build repeats the one-scheduler goldens; TSan and release run it")
     assert golden_outcome(path, tmp_path, FLAGS) == diff.read_expected(path)
 
 
@@ -163,7 +165,7 @@ def test_a_fixture_keeps_its_golden_on_four_schedulers(path, tmp_path):
 @pytest.mark.parametrize("path", fixture_cases())
 def test_a_fixture_keeps_its_golden_on_four_schedulers_with_young_chunks(path, tmp_path):
     if asan_build():
-        pytest.skip("an ASan build has no young chunks")
+        skip(SKIP_BUILD, "an ASan build has no young chunks")
     young = {"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0"}
     assert golden_outcome(path, tmp_path, FLAGS, young) == diff.read_expected(path)
 
@@ -222,7 +224,7 @@ def expected_young():
 @pytest.mark.parametrize("mode", ["off", "all", "check"])
 def test_values_in_young_chunks_outlive_their_task_and_its_cancel(tmp_path, mode):
     if mode not in young_modes():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
+        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "an ASan build has no young chunks"))
     bytecode = program(tmp_path, "young", YOUNG)
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": mode, "AGENTICA_GC_HEAP": "0"})
     assert (result.code, result.stdout, result.stderr) == (0, expected_young(), "")
@@ -266,7 +268,7 @@ def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
     """A task gives its chunks back when it parks, and all tasks share a budget of 32 MiB while they run; finish_task
     drops what a task that ends still has, a cancelled one too, though the handles keep the tasks."""
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "cancelled", CANCELLED_YOUNG)
     path = tmp_path / "cancelled.trace"
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
@@ -274,7 +276,7 @@ def test_a_parked_task_holds_no_young_chunks_before_or_after_a_cancel(tmp_path):
     assert (result.code, result.stdout) == (0, "64 true\n"), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     # At the end: about 1 MB of data and the pool of the scheduler that runs main, 4 MiB that it never clears since it
     # never sleeps. A second scheduler that ran main may still have its pool when the last collection runs, so the
     # bound has room for two; 64 tasks that kept their chunks would hold far more.
@@ -326,7 +328,7 @@ def test_a_task_parked_on_a_job_lets_its_young_chunks_go(tmp_path, cancelled):
     the heap in use is what the waiting tasks keep alive (4.5 MB on Linux x86-64; 38 MB when a task parked on a job
     kept its window)."""
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     text = CANCELLED_ON_A_JOB if cancelled else CANCELLED_ON_A_JOB.replace("  tasks.each { |t| Task.cancel(t) }\n", "")
     assert cancelled or text != CANCELLED_ON_A_JOB
     bytecode = program(tmp_path, "parked-job", text)
@@ -336,7 +338,7 @@ def test_a_task_parked_on_a_job_lets_its_young_chunks_go(tmp_path, cancelled):
     assert (result.code, result.stdout) == (0, "32 true\n"), result.stderr
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     if cancelled:
         assert max(used) > 24 << 20 and used[-1] < 8 << 20, (max(used), used[-1])
     else:
@@ -545,7 +547,7 @@ end
 def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output):
     """The heap in use after each collection stays at a few MB from the first collections to the last."""
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, name, GROWING_LOOPS[name])
     path = tmp_path / (name + ".trace")
     # A loop that gets its own chunks back asks the collector for little, so the collections are few (4 for `state`
@@ -558,7 +560,7 @@ def test_a_long_loop_with_young_chunks_keeps_a_flat_heap(tmp_path, name, output)
     assert (result.code, result.stdout) == (0, output), result.stderr
     lines = re.findall(r" gc collect at=\w+ .* heap=([0-9]+) .* used=([0-9]+)", path.read_text(encoding="utf-8"))
     if not lines:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     assert int(lines[-1][0]) < 48 << 20, lines[-1]
     used = [int(n) for _, n in lines if int(n)]
     half = len(used) // 2
@@ -611,7 +613,7 @@ end
 
 def test_a_parked_task_gives_back_the_chunk_whose_rest_was_its_window(tmp_path):
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "rest", REST_KEPT)
     result = vm(bytecode, "--max-heap", "128m", env={"AGENTICA_GC_YOUNG": "all"})
     assert (result.code, result.stdout) == (0, "13625200 true\n"), result.stderr
@@ -648,7 +650,7 @@ def test_young_chunks_are_on_by_default_and_can_be_disabled(tmp_path):
         result, _, evacuations = collections(tmp_path, bytecode, mode)
         assert (result.code, result.stdout, result.stderr) == (0, "73888890\n", "")
         if evacuations is None:
-            pytest.skip("a build without the gc allocation trace")
+            skip(SKIP_BUILD, "a build without the gc allocation trace")
         assert bool(evacuations) == expected, mode
 
 
@@ -656,14 +658,14 @@ def test_a_task_takes_again_the_chunks_it_let_go(tmp_path):
     """The chunks of a window go to the scheduler's pool and are the next ones taken, so the collector is asked for a
     few chunks, not for one per window: it collects far less often than without young chunks."""
     if "all" not in young_modes() or without_collector() or stress_build():
-        pytest.skip("needs young chunks and a collector that collects when the heap asks")
+        skip(SKIP_BUILD, "needs young chunks and a collector that collects when the heap asks")
     bytecode = program(tmp_path, "churns", CHURNS_YOUNG)
     counts = {}
     for mode in ("off", "all"):
         result, counts[mode], _ = collections(tmp_path, bytecode, mode)
         assert (result.code, result.stdout, result.stderr) == (0, "73888890\n", "")
     if counts["off"] is None:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     assert counts["off"] and counts["all"] * 3 <= counts["off"], counts
 
 
@@ -684,12 +686,12 @@ end
 def test_main_takes_chunks_in_a_program_with_module_constants(tmp_path):
     """Only the entry that sets the Globals table runs without chunks (run_task in vm/task.c), not main after it."""
     if "all" not in young_modes():
-        pytest.skip("an ASan build has no young chunks")
+        skip(SKIP_BUILD, "an ASan build has no young chunks")
     bytecode = program(tmp_path, "constants", CONSTANTS_YOUNG)
     result, collected, evacuated = collections(tmp_path, bytecode, "all")
     assert (result.code, result.stdout, result.stderr) == (0, "2488890\n", "")
     if evacuated is None:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     assert evacuated >= 5, (collected, evacuated)
 
 
@@ -730,9 +732,9 @@ end
 
 def test_the_pools_of_young_chunks_go_when_the_heap_is_near_its_limit(tmp_path):
     if "all" not in young_modes() or without_collector():
-        pytest.skip("needs young chunks and the collector")
+        skip(SKIP_BUILD, "needs young chunks and the collector")
     if stress_build():
-        pytest.skip("the GC stress build evacuates at every turn and needs another limit")
+        skip(SKIP_BUILD, "the GC stress build evacuates at every turn and needs another limit")
     # Measured at four schedulers on Linux x86-64: 64 MB is 8 MB over what the run needs there, and under the 80 MB
     # that pools which kept their chunks needed. How libgc grows its heap differs elsewhere, so the other systems get
     # more room and only show that the run ends.
@@ -1062,7 +1064,7 @@ true
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_a_job_reads_no_young_chunk_of_its_parked_task(tmp_path, schedulers):
     if "check" not in young_modes():
-        pytest.skip("an ASan build has no young chunks")
+        skip(SKIP_BUILD, "an ASan build has no young chunks")
     bytecode = program(tmp_path, "io-jobs", IO_JOBS)
     files = tmp_path / "files"
     files.mkdir()
@@ -1127,7 +1129,7 @@ def test_a_collection_takes_the_chunks_of_the_tasks_that_are_parked(tmp_path):
     """The scheduler that first sees that a collection ran evacuates every task parked with chunks (young_sweep in
     vm/task.c), so the heap in use falls back to the live data while the tasks still wait."""
     if "all" not in young_modes() or without_collector() or stress_build():
-        pytest.skip("needs young chunks and the collector; in the GC stress build every park evacuates")
+        skip(SKIP_BUILD, "needs young chunks and the collector; in the GC stress build every park evacuates")
     bytecode = program(tmp_path, "parked-collection", PARKED_AT_A_COLLECTION)
     path = tmp_path / "parked-collection.trace"
     result = vm(bytecode, env={"AGENTICA_GC_YOUNG": "all", "AGENTICA_GC_HEAP": "0", "AGENTICA_VM_TRACE": "gc",
@@ -1138,7 +1140,7 @@ def test_a_collection_takes_the_chunks_of_the_tasks_that_are_parked(tmp_path):
         assert (checked.code, checked.stdout, checked.stderr) == (0, "48939005\n", "")
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     # 9 MB at the end here, 115 MB before the sweep existed.
     assert used[-1] < 32 << 20, (max(used), used[-1])
     # With the growth from the live data on, the chunks in use do not count as live: a heap of 88 MB at the end, 224 MB
@@ -1274,7 +1276,7 @@ def test_tasks_that_a_sweep_holds_keep_their_timeouts_and_their_cancels(tmp_path
     """A timeout or a cancel that meets a task while the sweep after a collection holds it (young_sweep in vm/task.c)
     is not lost: the run ends, on four and on eight schedulers."""
     if "all" not in young_modes() or without_collector():
-        pytest.skip("needs young chunks and the collector")
+        skip(SKIP_BUILD, "needs young chunks and the collector")
     source, rounds, churn = SWEPT[name]
     text = source.replace("ROUNDS", str(rounds)).replace("CHURN", str(churn))
     bytecode = program(tmp_path, f"swept-{name}", text)
@@ -1347,9 +1349,9 @@ def test_runnext_handed_to_queue_before_young_sweep(tmp_path, mode):
 
 def test_the_mappings_of_the_check_mode_count_against_the_heap_limit(tmp_path):
     if "check" not in young_modes():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else "an ASan build has no young chunks")
+        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "an ASan build has no young chunks"))
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "mapped", MAPPED)
     roomy = vm(bytecode, "--max-heap", "1g", env={"AGENTICA_GC_YOUNG": "check"})
     assert (roomy.code, roomy.stdout, roomy.stderr) == (0, "48939000\n", "")
@@ -1396,7 +1398,7 @@ end
 @pytest.mark.parametrize("count, total", [(300, "67278850"), pytest.param(3000, "706738500", marks=pytest.mark.slow)])
 def test_many_tasks_with_young_chunks_hold_a_budget_and_not_a_window_each(tmp_path, count, total):
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "waiting", WAITING_TASKS)
     path = tmp_path / "waiting.trace"
     result = vm(bytecode, "--max-heap", "128m", args=[str(count)], timeout=scaled(300),
@@ -1407,7 +1409,7 @@ def test_many_tasks_with_young_chunks_hold_a_budget_and_not_a_window_each(tmp_pa
         assert (checked.code, checked.stdout, checked.stderr) == (0, total + "\n", "")
     used = [int(n) for n in re.findall(r" gc collect at=\w+ .* used=([0-9]+)", path.read_text(encoding="utf-8"))]
     if not used:
-        pytest.skip("a build without the gc trace (TRACE=0)")
+        skip(SKIP_BUILD, "a build without the gc trace (TRACE=0)")
     # 34 MB with 300 tasks and 41 MB with 3000, against 20 MB without chunks; a window per task is 560 MB and 3.9 GB.
     assert max(used) < 96 << 20, max(used)
 
@@ -1513,7 +1515,7 @@ def test_a_long_loop_in_the_check_mode_gives_its_chunks_back(tmp_path, name, las
     """The chunks of the check mode are outside the collector's heap, so the measure is the peak memory of the
     process."""
     if "check" not in young_modes() or without_collector():
-        pytest.skip(NO_CHECK_MODE if WINDOWS else "a sanitizer build has no collector")
+        pytest.skip(NO_CHECK_MODE if WINDOWS else skip_reason(SKIP_BUILD, "a sanitizer build has no collector"))
     bytecode = program(tmp_path, name, CHECKED_LOOPS.get(name) or GROWING_LOOPS[name])
     with started(bytecode, "check", stderr=subprocess.DEVNULL) as child:
         lines = child.stdout.read().decode().splitlines()
@@ -1948,7 +1950,7 @@ def test_young_chunks_take_most_values_off_the_collector(tmp_path):
     """The point of the chunks (#2175): one collector allocation per chunk, not one per value, when most values die
     young (the values that live through an evacuation are copied into the collector one by one)."""
     if without_collector():
-        pytest.skip("a sanitizer build has no collector")
+        skip(SKIP_BUILD, "a sanitizer build has no collector")
     bytecode = program(tmp_path, "state", GROWING_LOOPS["state"])
     off = boehm_objects(bytecode, tmp_path, "off")
     full = boehm_objects(bytecode, tmp_path, "all")
@@ -2658,8 +2660,8 @@ REFUSED = re.compile(r"agentica: (cannot start (a scheduler thread|the I/O threa
 OTHER_BUILD = bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE"))
 
 
-@pytest.mark.skipif(not TARGET_OS.startswith("linux") or OTHER_BUILD,
-                    reason="host-only: ulimit -v of Linux; a sanitizer or GC stress build reserves more than the limits")
+@host_only(not TARGET_OS.startswith("linux") or OTHER_BUILD,
+           "ulimit -v of Linux; a sanitizer or GC stress build reserves more than the limits")
 def test_a_start_under_a_low_ulimit_v_ends_with_one_line_and_status_70(tmp_path):
     # Each scheduler thread costs its stack and a malloc arena of glibc (64 MiB of address space), and the first file
     # step of the front end starts libuv's pool of four threads: the low limits refuse one or the other, depending on
@@ -2674,7 +2676,7 @@ def test_a_start_under_a_low_ulimit_v_ends_with_one_line_and_status_70(tmp_path)
 
     # A sanitizer build (ASan reserves terabytes of shadow memory) cannot start under any of these limits.
     if "Sanitizer" in under(4096, [*vm_command(), "--", bytecode]).stderr:
-        pytest.skip("a sanitizer build reserves more address space than the limits")
+        skip(SKIP_BUILD, "a sanitizer build reserves more address space than the limits")
     refused = []
     for mb in (90, 150, 250, 400, 4096):
         for words in ([*cli(), str(source)], [*vm_command(), "--", bytecode]):
@@ -2717,15 +2719,15 @@ ssize_t read(int fd, void *buf, size_t size) {
 """
 
 
-@pytest.mark.skipif(not TARGET_OS.startswith("linux") or OTHER_BUILD,
-                    reason="host-only: LD_PRELOAD of a glibc malloc; a sanitizer or GC stress build has its own malloc")
+@host_only(not TARGET_OS.startswith("linux") or OTHER_BUILD,
+           "LD_PRELOAD of a glibc malloc; a sanitizer or GC stress build has its own malloc")
 def test_a_read_that_gets_no_memory_ends_with_the_out_of_memory_line(tmp_path):
     """A read whose buffer the VM cannot get is out of memory, status 70 and the usual line, as in the collector; not
     a `cannot read` error that the program, or the CLI reading a source, would report as unreadable. A read() that
     fails with ENOMEM is an OS error like any other: the builtin's error value."""
     # make vm-sanitize-test builds dist/agentica with ASan, whose own malloc LD_PRELOAD does not replace.
     if b"__asan_init" in vm_binary().read_bytes():
-        pytest.skip("an ASan build has its own malloc, which LD_PRELOAD does not replace")
+        skip(SKIP_BUILD, "an ASan build has its own malloc, which LD_PRELOAD does not replace")
     shim = tmp_path / "refuse.so"
     source = tmp_path / "refuse.c"
     source.write_text(REFUSING_SHIM, encoding="utf-8")
@@ -3368,7 +3370,7 @@ CHILD_ARGS = (getattr(sys, "_base_executable", PYTHON), "-IS", CHILD)
 STOP_SIGNAL = signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM
 STOP_STATUS = 128 + 21 if WINDOWS else -signal.SIGTERM
 NEW_GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
-STOP_MODE = pytest.param("signal", marks=pytest.mark.skipif(UNDER_WINE, reason="Wine has no console to break"))
+STOP_MODE = pytest.param("signal", marks=skip_if(UNDER_WINE, SKIP_HARNESS, "Wine has no console to break"))
 MULTICORE_CHILDREN = {"AGENTICA_SCHEDULERS": SCHEDULERS}
 
 PROC_FAN = r"""def echo(n: Int) -> String
@@ -5329,7 +5331,7 @@ def stop_a_run_with_spinners(tmp_path, *args):
     return process.returncode, out
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine has no console to break")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine has no console to break")
 def test_a_stop_signal_ends_a_run_with_spinners_and_a_sleeper(tmp_path):
     # The I/O thread handles the signal (the schedulers keep it blocked) and ends the run at once, with spinning tasks
     # and a task asleep. The VM dies by the signal after its exit path (128 + 15 seen by a shell; 128 + 21 on Windows).

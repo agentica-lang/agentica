@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from tests.agentica_test import FIXTURES, UNDER_WINE, channel_peer, compile_agc, run, vm_binary
+from tests.agentica_test import FIXTURES, UNDER_WINE, channel_peer, compile_agc, run, vm_binary, SKIP_HARNESS, skip_if
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary, which a Linux peer cannot give two pipes")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which a Linux peer cannot give two pipes")
 def test_peer_drives_a_test_file_over_the_child_channel(tmp_path):
     """Check indexes, records, free stdin and stdout.
 

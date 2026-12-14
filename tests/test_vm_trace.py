@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import FIXTURES, cli, compile_agc, scaled, vm_command, vm_environment
+from tests.agentica_test import (FIXTURES, cli, compile_agc, scaled, vm_command, vm_environment,
+                                 SKIP_BUILD, host_only, skip)
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="VM trace tests: Linux only")
+pytestmark = host_only(not sys.platform.startswith("linux"), "VM trace tests: Linux only")
 
 VM_FIXTURES = FIXTURES / "vm"
 WAIT_SECONDS = scaled(60)
@@ -58,7 +59,7 @@ def traced_vm():
     vm = vm_command()
     version = subprocess.run([*vm, "--version"], stdout=subprocess.PIPE, timeout=WAIT_SECONDS).stdout
     if b"trace off" in version:
-        pytest.skip("the VM was built with TRACE=0")
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
     return vm, version
 
 
@@ -228,7 +229,7 @@ def test_the_pid_of_a_trace_file_name_is_the_process_id_so_each_process_writes_i
 def test_agentica_test_with_a_pid_pattern_writes_a_trace_file_for_each_process_of_the_run(tmp_path, traced_vm):
     version = subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=WAIT_SECONDS).stdout
     if b"trace off" in version:
-        pytest.skip("the CLI was built with TRACE=0")
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     suite = tmp_path / "suite"
     suite.mkdir()
     (suite / "one_test.agc").write_text('def test_one() -> Result[Void]\n  return Test.assert(true, "x")\nend\n')
@@ -260,7 +261,7 @@ def gc_summary(lines):
 def test_an_allocation_heavy_run_writes_gc_lines(tmp_path, traced_vm, schedulers):
     vm, version = traced_vm
     if b"sanitizer build" in version:
-        pytest.skip("gc trace test: sanitizer build, no libgc")
+        skip(SKIP_BUILD, "gc trace test: sanitizer build, no libgc")
     bytecode = compile_fixture(VM_FIXTURES / "map-large.agc", tmp_path)
     path = tmp_path / "map-large.trace"
     # Without the heap floor, the run collects.
@@ -286,7 +287,7 @@ def test_an_allocation_heavy_run_writes_gc_lines(tmp_path, traced_vm, schedulers
 def test_the_gc_trace_counts_large_objects_and_the_freed_state_of_block_calls(tmp_path, traced_vm):
     vm, version = traced_vm
     if b"sanitizer build" in version:
-        pytest.skip("gc trace test: sanitizer build, no libgc")
+        skip(SKIP_BUILD, "gc trace test: sanitizer build, no libgc")
     source = tmp_path / "blocks.agc"
     source.write_text("def main() -> Void\n  items = (0...20000).to_a\n  total = 0\n  for k in 0...50\n"
                       "    total += items.filter { |n| n % 50 == k }.map { |n| n * 2 }.size\n  end\n  puts(total)\nend\n")
@@ -329,7 +330,7 @@ def test_a_monitor_that_fires_allocates_under_2400_bytes(tmp_path, traced_vm):
     # The monitors of a task fire together, each in a task of its own whose stack is alive until it runs (#2142).
     vm, version = traced_vm
     if b"sanitizer build" in version:
-        pytest.skip("gc trace test: sanitizer build, no libgc")
+        skip(SKIP_BUILD, "gc trace test: sanitizer build, no libgc")
     source = tmp_path / "monitors.agc"
     source.write_text(MONITORS_SOURCE)
     bytecode = compile_fixture(source, tmp_path)
@@ -415,7 +416,7 @@ def test_gc_survival_reports_the_share_of_small_objects_live_at_each_window_end(
     """A map kept to the end keeps its entries through every window; strings dropped at once leave almost nothing."""
     vm, version = traced_vm
     if b"sanitizer build" in version:
-        pytest.skip("gc_survival test: sanitizer build, no libgc")
+        skip(SKIP_BUILD, "gc_survival test: sanitizer build, no libgc")
     source = tmp_path / "survival.agc"
     source.write_text(program)
     bytecode = compile_fixture(source, tmp_path)
@@ -460,7 +461,7 @@ def survival_run(vm, tmp_path, settings):
 def test_gc_survival_settings_keep_their_default_when_not_understood(tmp_path, traced_vm, settings, warning, window,
                                                                     sample):
     if b"sanitizer build" in traced_vm[1]:
-        pytest.skip("gc_survival test: sanitizer build, no libgc")
+        skip(SKIP_BUILD, "gc_survival test: sanitizer build, no libgc")
     lines = survival_run(traced_vm[0], tmp_path, {"AGENTICA_SCHEDULERS": "1", "AGENTICA_VM_TRACE": "gc_survival",
                                                   **settings})
     assert (lines[0] == warning) if warning else lines[0].startswith(b"agc-trace +")

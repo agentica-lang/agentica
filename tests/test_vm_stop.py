@@ -15,7 +15,8 @@ import pytest
 
 from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, UNDER_WINE, WINDOWS, Child, Pid, cli, compile_agc,
                                  host_only, kill_process, process_alive, run_vm, scaled, start_vm,
-                                 stop_a_vm_that_fills_its_stdout, vm_command, vm_environment, wait_until)
+                                 stop_a_vm_that_fills_its_stdout, vm_command, vm_environment, wait_until,
+                                 SKIP_HARNESS, skip, skip_if)
 from tests.windows_console_support import CHILD as WINDOWS_CHILD, run_on_console
 from tests.windows_support import COPY_PROGRAM
 
@@ -143,7 +144,7 @@ def check_a_driven_vm_with_stuck_standard_output(tmp_path, adopt):
     driver dies). The driver is a Python process that starts the VM with --driver-pid, which Windows takes only for a
     private input: the copy that a VM makes with create_private (an access list that names only its owner)."""
     if UNDER_WINE:
-        pytest.skip("Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
+        skip(SKIP_HARNESS, "Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
     public = bytecode(STUCK_STDOUT, tmp_path)
     code = tmp_path / "driven.agcb"
     made = run_vm(bytecode(COPY_PROGRAM, tmp_path, "copy-private"), args=[public, code], env=vm_environment(),
@@ -341,7 +342,7 @@ def ctrl_c_through_the_cli(request, adopt, source, path):
     return child_pid()
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary: no /bin/sh child, no console to press Ctrl+C in")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary: no /bin/sh child, no console to press Ctrl+C in")
 def test_ctrl_c_through_the_cli_stops_a_child_that_ignores_the_signals_and_writes_the_file(tmp_path, adopt, request):
     path = tmp_path / "out.txt"
     source = tmp_path / "program.agc"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import compile_agc, host_only, run, run_vm, vm_command, vm_environment
+from tests.agentica_test import compile_agc, host_only, run, run_vm, vm_command, vm_environment, SKIP_BUILD, skip
 
 LINUX = sys.platform.startswith("linux")
 ITEMS = 10000000
@@ -66,7 +66,7 @@ def collected():
 @host_only(not LINUX, "the peak memory is read from /proc/self/status, which only Linux has")
 def test_ten_million_float32_items_take_about_40_mb_of_data_and_half_of_a_float_list(tmp_path):
     if not collected():
-        pytest.skip("a VM without libgc keeps every list it makes")
+        skip(SKIP_BUILD, "a VM without libgc keeps every list it makes")
     base, _ = peak(tmp_path, "baseline", BASELINE_PROGRAM)
     narrow, text = peak(tmp_path, "float32", LIST_PROGRAM.replace("ITEM", "Float32").replace("CONVERT", "to_float32"))
     assert text.startswith("10000000\n999999.0\n")

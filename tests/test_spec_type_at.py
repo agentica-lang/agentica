@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import ROOT, cli, run, vm_environment
+from tests.agentica_test import ROOT, cli, run, vm_environment, host_only
 from tests.package_support import BANG, Workspace, dependency
 from tests.span_support import end, problem, start, where
 
@@ -209,7 +209,7 @@ def test_an_absolute_path_with_a_drive_colon_is_the_file_and_is_answered_back(pr
     assert (report["definition"]["name"], report["definition"]["file"].endswith("models.agc")) == ("age", True)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="host-only: Windows forbids a colon in a file name")
+@host_only(os.name == "nt", "Windows forbids a colon in a file name")
 def test_a_file_name_with_a_colon_is_the_file_since_the_last_two_colons_end_it(tmp_path):
     (tmp_path / "a:b.agc").write_text("def f() -> Int\n  return 12\nend\n", encoding="utf-8")
     report = answer(("a:b.agc", (2, 10)), cwd=tmp_path)

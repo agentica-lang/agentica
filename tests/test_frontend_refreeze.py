@@ -110,15 +110,15 @@ def test_the_stages_of_the_tool_are_the_test_modules():
 def test_a_stage_whose_tests_were_all_skipped_is_counted():
     all_skipped = (
         '<testsuite tests="3" skipped="3">'
-        '<testcase><skipped message="not selected in this test tier"/></testcase>'
-        '<testcase><skipped message="not selected in this test tier"/></testcase>'
-        '<testcase><skipped message="not selected in this test tier"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: not selected in this test tier"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: not selected in this test tier"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: not selected in this test tier"/></testcase>'
         '</testsuite>'
     )
     some_skipped = (
         '<testsuite tests="3" skipped="2">'
-        '<testcase><skipped message="not selected in this test tier"/></testcase>'
-        '<testcase><skipped message="node is required (not found on PATH)"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: not selected in this test tier"/></testcase>'
+        '<testcase><skipped message="SKIP-HARNESS: node is required (not found on PATH)"/></testcase>'
         '<testcase/>'
         '</testsuite>'
     )
@@ -129,8 +129,8 @@ def test_a_stage_whose_tests_were_all_skipped_is_counted():
 def test_only_a_skip_for_another_reason_than_the_tier_is_a_missing_tool():
     report = (
         '<testsuite tests="4" skipped="2">'
-        '<testcase><skipped message="slow tier only"/></testcase>'
-        '<testcase><skipped message="fast tier only"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: slow tier only"/></testcase>'
+        '<testcase><skipped message="SKIP-TIER: fast tier only"/></testcase>'
         '<testcase/>'
         '<testcase/>'
         '</testsuite>'

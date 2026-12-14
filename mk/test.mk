@@ -116,7 +116,7 @@ test-cli: $(PRODUCT)
 
 # The conformance matrix (platforms.yml; tools/conformance.py has the areas and the modules of each): every area runs on
 # Linux, Windows, macOS Intel and macOS ARM, and the report fails when an area has no passed case, a module did not
-# finish, or a case was skipped without a "host-only:" reason. conformance-area/NAME runs one area into
+# finish, or a skip reason has no accepted SKIP- code (tests/agentica_test.py). conformance-area/NAME runs one area into
 # $(CONFORMANCE_DIR)/NAME; conformance runs all of them (a failed area does not stop the next) and then the report. The
 # tasks area runs its modules one at a time, because its timing cases need the CPU (make vm-task-map).
 CONFORMANCE_DIR ?= build/conformance

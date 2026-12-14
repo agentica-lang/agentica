@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.agentica_test import ROOT, tool
+from tests.agentica_test import ROOT, tool, host_only
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="the build of the host runs make with a POSIX shell")
+pytestmark = host_only(os.name != "posix", "the build of the host runs make with a POSIX shell")
 
 
 def syntax_check(clang, entry):

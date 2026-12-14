@@ -19,11 +19,11 @@ import time
 import pytest
 
 from tests.agentica_test import (PYTHON, binary, compile_agc, scaled, start_vm, stop_a_vm_that_fills_its_stdout,
-                                 vm_command, vm_environment, wait_until)
+                                 vm_command, vm_environment, wait_until, host_only)
 from tests.test_vm_stop import FULL_STDOUT  # the same program that fills the pipe on the POSIX systems
 from tests.windows_console_support import CHILD, ESCAPES, WAIT_SECONDS, kernel32, run_on_console
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="host-only: CTRL_BREAK_EVENT and ConPTY exist on Windows only")
+pytestmark = host_only(os.name != "nt", "CTRL_BREAK_EVENT and ConPTY exist on Windows only")
 
 SIGBREAK = 21
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)

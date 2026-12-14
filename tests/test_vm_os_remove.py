@@ -5,7 +5,7 @@ import stat
 
 import pytest
 
-from tests.agentica_test import run_vm, start_vm, vm_environment
+from tests.agentica_test import run_vm, start_vm, vm_environment, SKIP_HARNESS, skip_if
 # sandbox_root as root: these isolated tests require the Docker or Actions sandbox,
 # unlike the plain root fixture shared by the non-destructive suites.
 from tests.vm_os_support import (CONTENTION_PROGRAM, PROTOCOL_PROGRAM, RACE_PROGRAM, _RaceCase, compile_work_text,
@@ -111,7 +111,7 @@ def test_remove_deletes_links_as_links_never_follows_them_and_refuses_unsafe_roo
     assert (root / "deep").is_dir()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the permission bits")
+@skip_if(os.geteuid() == 0, SKIP_HARNESS, "root ignores the permission bits")
 def test_remove_names_the_entry_that_failed_and_leaves_the_rest(root, work):
     tree = root / "tree"
     (tree / "a" / "locked").mkdir(parents=True)

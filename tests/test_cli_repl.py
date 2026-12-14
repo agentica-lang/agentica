@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from tests.agentica_test import NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, run, scaled, vm_environment
+from tests.agentica_test import NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, run, scaled, vm_environment, SKIP_BUILD, skip
 
 LIB = """\
 struct P
@@ -551,7 +551,7 @@ def traced_session(tmp_path, entries):
 @pytest.mark.slow
 def test_the_cost_of_an_entry_does_not_grow_with_the_session(tmp_path):
     if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
-        pytest.skip("the CLI was built with TRACE=0")
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     # Each entry binds a name. The counts are the same on every run, whatever the load of the machine: the second 400
     # entries cost the front end 1.05 times the first 400, and each file the child loads stays near 480 bytes. An entry
     # that compiled and wrote the whole session again took 25 times longer at the end, and a child that loaded the

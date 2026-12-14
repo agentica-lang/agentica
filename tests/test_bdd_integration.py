@@ -16,7 +16,7 @@ import pytest
 
 from tests.agentica_test import (FIXTURES, PYTHON, TESTS, UNDER_WINE, WINDOWS, Child, agc_literal, cli, host_only, kill_process,
                                  process_alive, report_cases, run, scaled,
-                                 vm_environment, wait_until, write_files)
+                                 vm_environment, wait_until, write_files, SKIP_HARNESS, skip_if)
 
 try:
     import fcntl
@@ -61,7 +61,7 @@ def main() -> Void
 end
 """
 HOLDER = WINDOWS_HOLDER_PROGRAM if os.name == "nt" else HOLDER_PROGRAM
-not_wine = pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
+not_wine = skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
 # On Windows the killed driver and its tree end in a few seconds, so the case runs in the fast tier, which the Windows
 # job runs; the slow tier runs on Linux only.
 slow_off_windows = pytest.mark.slow if os.name != "nt" else (lambda function: function)

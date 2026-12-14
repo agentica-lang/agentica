@@ -1,10 +1,13 @@
 """tools/conformance.py: every test module is in an area or excluded with a reason, and the report judges evidence."""
 import importlib.util
 import json
+import unittest
 
 import pytest
 
-from tests.agentica_test import ROOT
+from tests import agentica_test
+from tests.agentica_test import (ROOT, SKIP_BUILD, SKIP_HARNESS, SKIP_HOST_ONLY, SKIP_KNOWN_ISSUE, SKIP_TIER,
+                                 TIER_SKIP_REASON, known_issue_reason, skip_reason)
 
 
 def load_conformance():
@@ -72,27 +75,79 @@ def evidence(tmp_path, system, **options):
 
 
 def test_a_report_with_a_passed_case_in_every_module_and_reviewed_host_only_skips_is_evidence(tmp_path):
-    text, ok = evidence(tmp_path, "windows-x86_64", skip_message="host-only: SIGALRM does not exist on Windows")
+    text, ok = evidence(tmp_path, "windows-x86_64", skip_message=skip_reason(SKIP_HOST_ONLY, "SIGALRM does not exist on Windows"))
     assert ok, text
     assert "SIGALRM does not exist on Windows" in text
     assert "Test tier: fast in every area. Golden sweep: sampled." in text
 
 
 def test_a_host_only_skip_that_is_not_on_the_reviewed_list_is_missing_evidence(tmp_path):
-    text, ok = evidence(tmp_path, "linux-x86_64", skip_message="host-only: Linux has no such thing")
+    text, ok = evidence(tmp_path, "linux-x86_64", skip_message=skip_reason(SKIP_HOST_ONLY, "Linux has no such thing"))
     assert not ok
     assert "not on the reviewed list of linux-x86_64" in text
     # The same skip in a Windows-only module is reviewed on the other systems.
-    text, ok = evidence(tmp_path, "linux-x86_64", skip_message="host-only: Windows handles",
+    text, ok = evidence(tmp_path, "linux-x86_64", skip_message=skip_reason(SKIP_HOST_ONLY, "Windows handles"),
                         skip_module="tests/test_process_windows.py")
     assert ok, text
 
 
-@pytest.mark.parametrize("message", ["node is required (not found on PATH)", "Linux only"])
-def test_a_skip_without_a_host_only_reason_is_missing_evidence(tmp_path, message):
+@pytest.mark.parametrize("message", ["node is required (not found on PATH)", "host-only: Linux only",
+                                     "SKIP-HOSTONLY: Linux only", "SKIP-HOST-ONLY Linux only", "Linux only SKIP-TIER: x"])
+def test_a_skip_without_a_known_code_at_its_start_is_missing_evidence(tmp_path, message):
     text, ok = evidence(tmp_path, "macos-arm64", skip_message=message)
     assert not ok
-    assert "skipped without a host-only reason" in text
+    assert "skipped without a known SKIP- code" in text
+
+
+def test_a_skip_for_the_test_harness_is_missing_evidence(tmp_path):
+    text, ok = evidence(tmp_path, "macos-arm64", skip_message=skip_reason(SKIP_HARNESS, "node is required"))
+    assert not ok
+    assert "skipped for the test harness" in text
+
+
+def outcome_of(tmp_path, reason):
+    """What the report makes of one skipped case with this reason in a module of no reviewed host-only list."""
+    junit(tmp_path, "one", "test_one", [("skip", reason)])
+    count = conformance.read_module(tmp_path / "one" / "test_one.xml", "tests/test_one.py")
+    return count.problems or count.cases["tests.test_one::case0"]
+
+
+@pytest.mark.parametrize("text", ["a capability", "the same capability, said in other words"])
+def test_the_report_reads_the_code_that_the_test_helpers_write_and_not_the_text_after_it(tmp_path, monkeypatch, text):
+    monkeypatch.setitem(conformance.KNOWN_ISSUES, 99998, "synthetic open issue")
+    assert set(conformance.SKIP_CLASSES) == {SKIP_HOST_ONLY, SKIP_KNOWN_ISSUE, SKIP_TIER, SKIP_BUILD, SKIP_HARNESS}
+    assert outcome_of(tmp_path, skip_reason(SKIP_HOST_ONLY, text)) == "host-only"
+    assert outcome_of(tmp_path, known_issue_reason(99998, text)) == "known-issue"
+    assert outcome_of(tmp_path, skip_reason(SKIP_TIER, text)) == "tier"
+    assert outcome_of(tmp_path, skip_reason(SKIP_BUILD, text)) == "build"
+    assert "skipped for the test harness" in outcome_of(tmp_path, skip_reason(SKIP_HARNESS, text))[0]
+    assert outcome_of(tmp_path, TIER_SKIP_REASON) == "tier"
+
+
+def test_the_tier_skips_of_a_test_case_are_tier_skips_in_the_report(tmp_path):
+    class Other(agentica_test.TestCase):
+        def test_other(self):
+            pass
+    if not agentica_test.SLOW:
+        Other.test_other = agentica_test.slow(Other.test_other)
+    result = unittest.TestResult()
+    Other("test_other").run(result)
+    with pytest.raises(unittest.SkipTest) as raised:
+        Other.setUpClass()
+    for reason in (result.skipped[0][1], str(raised.value)):
+        assert outcome_of(tmp_path, reason) == "tier", reason
+
+
+def test_a_case_of_a_special_build_is_counted_apart_and_needs_no_system_to_run_it(tmp_path):
+    text, ok = evidence(tmp_path, "linux-x86_64", skip_message=skip_reason(SKIP_BUILD, "needs the GC stress build"))
+    assert ok, text
+    assert "| special build |" in text and "| processes | 15/15 | 15 | 0 | 0 | 0 | 1 | 0 |" in text
+    for platform_name in conformance.PLATFORMS:
+        (tmp_path / platform_name).mkdir()
+        found = {"tests/a.py::t::ok": "pass", "tests/a.py::t::gcstress": "build"}
+        (tmp_path / platform_name / "summary.json").write_text(json.dumps({"platform": platform_name, "cases": found}))
+    text, ok = conformance.merge(tmp_path)
+    assert ok, text
 
 
 def test_a_failed_case_and_a_module_that_did_not_finish_are_missing_evidence(tmp_path):
@@ -106,7 +161,7 @@ def test_a_failed_case_and_a_module_that_did_not_finish_are_missing_evidence(tmp
 def test_a_module_that_is_host_only_on_this_system_needs_no_passed_case(tmp_path):
     fill(tmp_path)
     fill_destructive(tmp_path, "linux-x86_64")
-    junit(tmp_path, "processes", "test_process_windows", [("skip", "host-only: needs native Windows")])
+    junit(tmp_path, "processes", "test_process_windows", [("skip", skip_reason(SKIP_HOST_ONLY, "needs native Windows"))])
     text, ok = conformance.report(tmp_path, "linux-x86_64")
     assert ok, text
     assert "test_process_windows.py is host-only here" in text
@@ -121,11 +176,11 @@ def test_a_golden_variant_is_host_only_on_the_other_family_of_systems_only(tmp_p
 def test_a_skip_for_an_open_issue_is_listed_as_an_open_gap_and_the_number_must_be_known(tmp_path, monkeypatch):
     # A made-up open issue: the real list shrinks as the issues close, and may be empty.
     monkeypatch.setitem(conformance.KNOWN_ISSUES, 99998, "synthetic open issue")
-    text, ok = evidence(tmp_path, "windows-x86_64", skip_message="known-issue: #99998 the channel has no test")
+    text, ok = evidence(tmp_path, "windows-x86_64", skip_message=known_issue_reason(99998, "the channel has no test"))
     assert ok, text
-    assert "Open gaps" in text and "#99998" in text
-    assert not evidence(tmp_path, "windows-x86_64", skip_message="known-issue: the channel has no test")[1]
-    text, ok = evidence(tmp_path, "windows-x86_64", skip_message="known-issue: #99999 not an issue of the list")
+    assert "Open gaps" in text and "#99998 the channel has no test" in text
+    assert not evidence(tmp_path, "windows-x86_64", skip_message=skip_reason(SKIP_KNOWN_ISSUE, "the channel has no test"))[1]
+    text, ok = evidence(tmp_path, "windows-x86_64", skip_message=known_issue_reason(99999, "not an issue of the list"))
     assert not ok and "not in KNOWN_ISSUES" in text
 
 

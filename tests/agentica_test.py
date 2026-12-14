@@ -47,30 +47,62 @@ TARGET_OS = os.environ.get("AGENTICA_TEST_TARGET_OS") or ("windows" if os.name =
 # that stdout and stderr are one pipe (`2>&1`) waits for the native Windows job.
 UNDER_WINE = os.environ.get("AGENTICA_TEST_WINE") == "1"
 
-# A case that only some systems can run carries host_only(condition, reason): the skip text always starts with
-# "host-only:" and names the capability the other systems really lack (not a limit of the test harness, and not a
-# product gap). A feature that exists on the system but has no test there carries known_issue(condition, number,
-# reason) with the number of its issue, and the report lists it as an open gap. tools/conformance.py accepts only these
-# skips (and the other test tier), so a skip for any other reason, such as a missing tool, fails the report.
+# Every skip reason starts with a stable code, and tools/conformance.py classifies a skip by that code alone; the text
+# after it is for the reader. A case that only some systems can run carries host_only(condition, reason), which names
+# the capability the other systems really lack (not a limit of the test harness, and not a product gap). A feature that
+# exists on the system but has no test there carries known_issue(condition, number, reason) with the number of its
+# issue, and the report lists it as an open gap. A case that needs a special build, or the default one, skips with
+# SKIP_BUILD; a limit of the harness (a missing tool, Wine, a root user) with SKIP_HARNESS, which fails the report.
+SKIP_HOST_ONLY = "SKIP-HOST-ONLY"
+SKIP_KNOWN_ISSUE = "SKIP-KNOWN-ISSUE"
+SKIP_TIER = "SKIP-TIER"
+SKIP_BUILD = "SKIP-BUILD"
+SKIP_HARNESS = "SKIP-HARNESS"
 WINDOWS = TARGET_OS == "windows"
 # The Python that runs the tests has os.mkfifo, os.killpg, fcntl and SIGHUP (it is not Windows' Python).
 POSIX_PYTHON = os.name == "posix"
 
 
-def host_only(condition, reason):
-    """pytest.mark.skipif(condition, ...) with a "host-only:" reason."""
+def skip_reason(code, reason):
+    """The reason of a skip: its code, then the text."""
+    return "%s: %s" % (code, reason)
+
+
+def skip(code, reason):
+    """Skip the running case with a coded reason."""
     import pytest
-    return pytest.mark.skipif(condition, reason="host-only: " + reason)
+    pytest.skip(skip_reason(code, reason))
 
 
-NO_CHECK_MODE = "host-only: Windows has no check mode, whose chunks are mappings that lose their pages (mmap)"
+def skip_if(condition, code, reason):
+    """pytest.mark.skipif(condition, ...) with a coded reason."""
+    import pytest
+    return pytest.mark.skipif(condition, reason=skip_reason(code, reason))
+
+
+# The skip of a plain pytest function of the other tier (tests/conftest.py).
+TIER_SKIP_REASON = skip_reason(SKIP_TIER, "not selected in this test tier")
+
+
+def host_only(condition, reason):
+    """pytest.mark.skipif(condition, ...) with a SKIP-HOST-ONLY reason."""
+    return skip_if(condition, SKIP_HOST_ONLY, reason)
+
+
+NO_CHECK_MODE = skip_reason(SKIP_HOST_ONLY,
+                            "Windows has no check mode, whose chunks are mappings that lose their pages (mmap)")
+
+
+def known_issue_reason(number, reason):
+    """The reason of a known-issue skip: "SKIP-KNOWN-ISSUE #N: text"."""
+    return "%s #%d: %s" % (SKIP_KNOWN_ISSUE, number, reason)
 
 
 def known_issue(condition, number, reason):
-    """pytest.mark.skipif(condition, ...) with a "known-issue: #N" reason: the promise holds on this system but its
+    """pytest.mark.skipif(condition, ...) with a SKIP-KNOWN-ISSUE reason: the promise holds on this system but its
     test does not exist yet (or the product has a bug), and issue N says so."""
     import pytest
-    return pytest.mark.skipif(condition, reason="known-issue: #%d %s" % (number, reason))
+    return pytest.mark.skipif(condition, reason=known_issue_reason(number, reason))
 
 
 # The end of every reason of a case that needs a FIFO as a file on a system without FIFO files.
@@ -220,7 +252,7 @@ class TestCase(unittest.TestCase):
     def setUpClass(cls):
         names = [name for name in dir(cls) if name.startswith(unittest.TestLoader.testMethodPrefix)]
         if not any(_method_is_slow(cls, name) == SLOW for name in names):
-            raise unittest.SkipTest("no cases in this tier")
+            raise unittest.SkipTest(skip_reason(SKIP_TIER, "no cases in this tier"))
 
     def _is_slow(self):
         return _method_is_slow(type(self), self._testMethodName)
@@ -256,7 +288,7 @@ class TestCase(unittest.TestCase):
         # Skipping before setUp keeps the other tier's fixtures from being built.
         if result is not None and self._is_slow() != SLOW:
             result.startTest(self)
-            result.addSkip(self, "slow tier only" if self._is_slow() else "fast tier only")
+            result.addSkip(self, skip_reason(SKIP_TIER, "slow tier only" if self._is_slow() else "fast tier only"))
             result.stopTest(self)
             return result
         disarm = self._arm_timeout()
@@ -338,7 +370,7 @@ def _missing(message):
     """CI fails when a tool is missing; a local run skips (AGENTS.md). AGENTICA_REQUIRE_VM fails the same way."""
     if os.environ.get("CI") or os.environ.get("AGENTICA_REQUIRE_VM"):
         raise RuntimeError(message)
-    raise unittest.SkipTest(message)
+    raise unittest.SkipTest(skip_reason(SKIP_HARNESS, message))
 
 
 def require(condition, message):

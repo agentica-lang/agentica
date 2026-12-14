@@ -4,7 +4,7 @@ import signal
 
 import pytest
 
-from tests.agentica_test import PYTHON, ROOT, run, timeout, write_files
+from tests.agentica_test import PYTHON, ROOT, run, timeout, write_files, SKIP_HOST_ONLY, skip
 
 HANGING_MODULE = """\
 import time
@@ -50,7 +50,7 @@ def test_a_hanging_test_fails_by_name_with_the_scaled_limit_and_the_next_test_ru
 @timeout(60)
 def test_native_pytest_tests_keep_the_per_test_timeout(tmp_path):
     if not hasattr(signal, "setitimer"):
-        pytest.skip("per-test alarms are only available on POSIX")
+        skip(SKIP_HOST_ONLY, "per-test alarms are only available on POSIX")
     write_files(tmp_path, {"test_timeout_probe.py": PYTEST_HANGING_MODULE})
     directory = tmp_path
     result = run(

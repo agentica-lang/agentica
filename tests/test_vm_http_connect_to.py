@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from tests.agentica_test import FIXTURES, compile_text, output_lines, run_vm, vm_environment
+from tests.agentica_test import FIXTURES, compile_text, output_lines, run_vm, vm_environment, SKIP_HOST_ONLY, skip
 
 TLS_DIR = FIXTURES / "tls"
 
@@ -219,7 +219,7 @@ def test_connect_to_reaches_an_ipv6_address(tmp_path):
     try:
         Peer.listen("::1").close()
     except OSError:
-        pytest.skip("host-only: this system has no IPv6 loopback")
+        skip(SKIP_HOST_ONLY, "this system has no IPv6 loopback")
     server = Peer(v6=True)
     try:
         port = server.plain.getsockname()[1]

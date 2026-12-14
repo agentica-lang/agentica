@@ -22,11 +22,10 @@ from contextlib import ExitStack
 
 import pytest
 
-from tests.agentica_test import PYTHON, compile_agc, output_lines, scaled, start_vm
+from tests.agentica_test import PYTHON, compile_agc, output_lines, scaled, start_vm, host_only
 from tests.windows_support import NamedPipeServer, process_handle_count
 
-pytestmark = pytest.mark.skipif(os.name != "nt",
-                                reason="host-only: named pipes and handle counts exist on Windows only")
+pytestmark = host_only(os.name != "nt", "named pipes and handle counts exist on Windows only")
 
 WAIT = scaled(20)
 PIPE_FOLDER = "\\\\.\\pipe"

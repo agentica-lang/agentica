@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from tests.agentica_test import ROOT, cli, run, vm_environment
+from tests.agentica_test import ROOT, cli, run, vm_environment, host_only
 from tests.package_support import (dependency, environment, git, inline_table, install, lock_entry,  # noqa: F401
                                     remotes, ws)
 
@@ -272,8 +272,7 @@ def test_a_green_run_whose_report_cannot_be_written_fails(tmp_path):
     assert (cwd / "coverage").read_text() == "not a folder\n"
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
-                    reason="host-only: the folder is made read-only with its mode bits, which root ignores")
+@host_only(os.name == "nt" or os.geteuid() == 0, "the folder is made read-only with its mode bits, which root ignores")
 def test_a_report_that_cannot_be_written_in_its_folder_leaves_nothing_there(tmp_path):
     cwd = project(tmp_path)
     folder = cwd / "coverage"

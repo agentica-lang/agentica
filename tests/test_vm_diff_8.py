@@ -21,7 +21,7 @@ import pytest
 from tests import vm_diff_support
 from tests.agentica_test import (FIFO_FILE_REASON, RUN_TIMEOUT, TESTS, UNDER_WINE, WINDOWS, Child, Pid, cli,
                                  compile_agc, host_only, kill_process, process_alive, scaled, vm_binary, vm_command,
-                                 vm_environment, wait_until)
+                                 vm_environment, wait_until, SKIP_HARNESS, skip_if)
 from tests.vm_diff_support import (
     EXTRAS_SHARD, FIXTURE_DIR, HEAVY_FIXTURES, LIGHT_SHARD_ROTATION, RUNAWAY_DIR, SHARD_COUNT, STACK_FIXTURES,
     STACK_RUNAWAYS, Fixture, check_limited, check_runaway, check_step_allowance, check_sweep, check_text_format, decode,
@@ -33,7 +33,7 @@ from tests.vm_diff_support import (
 def posix_only(why):
     """A case about a capability that Windows lacks (POSIX signals, descriptor numbers, shell scripts); the reason names
     what the Windows counterpart checks."""
-    return pytest.mark.skipif(os.name != "posix", reason="host-only: " + why)
+    return host_only(os.name != "posix", why)
 
 
 PLAIN = Fixture()
@@ -179,7 +179,7 @@ def test_the_vm_command_line_checks_the_seed(tmp_path, seed, status):
     assert (checked[0], checked[2]) == (status, message)
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary, which a Linux peer cannot give two pipes")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which a Linux peer cannot give two pipes")
 def test_tests_draw_the_same_values_alone_or_with_others(tmp_path):
     tests = compile_program(
         tmp_path, "seeded-tests",
@@ -336,7 +336,7 @@ PYTHON_OUTPUT_CHILD = [sys.executable, "-c", "import sys,time;sys.stderr.buffer.
                        "time.sleep(1);sys.stdout.buffer.write(b'hi\\n');sys.stdout.flush()"]
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary, which starts neither /bin/sh nor a Linux Python")
 def test_an_output_timeout_keeps_the_captured_child_and_output_decodes_invalid_utf8_as_ufffd(tmp_path):
     bytecode = compile_program(
         tmp_path, "captured-output",
@@ -350,7 +350,7 @@ def test_an_output_timeout_keeps_the_captured_child_and_output_decodes_invalid_u
         (0, "error(\"process: operation timed out\", kind: \"process.timeout\")\n\"hi\\n\" 1 65533 false\n", "")
 
 
-@pytest.mark.skipif(UNDER_WINE, reason="Wine runs the Windows binary: no /bin/sh child, no console to break")
+@skip_if(UNDER_WINE, SKIP_HARNESS, "Wine runs the Windows binary: no /bin/sh child, no console to break")
 def test_a_signal_caught_while_the_vm_is_blocked_is_not_lost_when_the_last_child_exits_first(adopt, request, tmp_path):
     # The child prints its pid and sleeps. Windows has no /bin/sh, so a Python child (an argument of the program) does
     # the same, and the stop is the Ctrl+Break of the stop tests of Windows, which only a new process group can take.
@@ -394,9 +394,8 @@ def test_a_child_does_not_inherit_descriptors_the_vm_inherited(tmp_path):
     assert result == (0, "private\n", "")
 
 
-@pytest.mark.skipif(
-    not sys.platform.startswith("linux"),
-    reason="host-only: needs a file system that accepts a folder name that is not valid UTF-8 (APFS and NTFS refuse it)")
+@host_only(not sys.platform.startswith("linux"),
+           "needs a file system that accepts a folder name that is not valid UTF-8 (APFS and NTFS refuse it)")
 def test_relative_file_paths_use_the_raw_bytes_of_a_non_utf8_working_directory(tmp_path):
     bytecode = compile_program(
         tmp_path, "raw-cwd",

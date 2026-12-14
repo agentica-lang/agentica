@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from tests.agentica_test import cli, compile_agc, run, run_vm
+from tests.agentica_test import cli, compile_agc, run, run_vm, host_only
 
 PEER = """def main() -> Void
   args = System.args()
@@ -123,7 +123,7 @@ def test_a_write_handle_cannot_seek(tmp_path):
     assert result.stdout == "filesystem: file handle is not open for reading\n"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="host-only: Windows has no FIFO files")
+@host_only(sys.platform == "win32", "Windows has no FIFO files")
 def test_a_fifo_cannot_seek(tmp_path):
     fifo = tmp_path / "pipe"
     os.mkfifo(fifo)

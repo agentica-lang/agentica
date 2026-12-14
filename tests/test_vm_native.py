@@ -23,7 +23,7 @@ import time
 import pytest
 
 from tests.agentica_test import (FIXTURES, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, tool, vm_binary,
-                                 vm_environment)
+                                 vm_environment, SKIP_BUILD, skip, skip_if)
 
 MACOS = TARGET_OS == "darwin"
 # The systems whose build has libffi; the others refuse native code at load, and the call cases skip there.
@@ -973,8 +973,8 @@ end
 # so the next task gets the mutex. Before, the lease stayed and the waiter parked until the stall check. One scheduler,
 # with the shared state's locks on or off: more schedulers would need threads of their own after the limit.
 @NATIVE_CALLS
-@pytest.mark.skipif(not TARGET_OS.startswith("linux") or os.geteuid() == 0,
-                    reason="host-only: RLIMIT_NPROC limits the threads of a process on Linux only, and not for root")
+@host_only(not TARGET_OS.startswith("linux") or os.geteuid() == 0,
+           "RLIMIT_NPROC limits the threads of a process on Linux only, and not for root")
 @pytest.mark.parametrize("shared", ["0", "1"])
 def test_a_cancelled_compute_call_that_never_started_gives_its_mutex_back(tmp_path, peer, shared):
     text = """extern "%s"
@@ -2916,8 +2916,8 @@ end
 # closed buffers and kept as a Task value, stay far below the heap limit. A build without the collector counts every
 # byte it hands out, so the case needs one.
 @NATIVE_CALLS
-@pytest.mark.skipif(bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
-    mark in vm_binary().read_bytes() for mark in (b"__asan_init", b"__tsan_init")), reason="needs the collector")
+@skip_if(bool(os.environ.get("AGENTICA_VM_BINARY") or os.environ.get("AGENTICA_TEST_EXECUTABLE")) or any(
+    mark in vm_binary().read_bytes() for mark in (b"__asan_init", b"__tsan_init")), SKIP_BUILD, "needs the collector")
 def test_an_ended_task_keeps_no_arena(tmp_path):
     main = """def work(ready: Channel[Int]) -> Int
   Native.arena do
@@ -4738,7 +4738,7 @@ end
 @NATIVE_CALLS
 def test_the_folded_profile_of_a_callback_holds_the_frames_below(tmp_path, peer):
     if "trace off" in agentica("--version").stdout:
-        pytest.skip("the VM was built with TRACE=0")
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
     trace = tmp_path / "folded.trace"
     # The profile trace needs one scheduler; the multicore runs of this module set more by default.
     result = agentica("--schedulers", "1", program(tmp_path, CALLBACK_PROFILE % literal(peer)),

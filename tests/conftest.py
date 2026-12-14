@@ -18,6 +18,7 @@ from tests.agentica_test import (
     SLOW,
     SLOW_TEST_TIMEOUT,
     TEST_TIMEOUT,
+    TIER_SKIP_REASON,
     TIMEOUT_SCALE,
     TestCase,
     TestTimeout,
@@ -101,7 +102,6 @@ def node():
     return tool("node")
 
 
-TIER_SKIP_REASON = "not selected in this test tier"
 FAIL_ON_SKIP_ENV = "AGENTICA_FAIL_ON_SKIP"
 _unexpected_skips: list[str] = []
 

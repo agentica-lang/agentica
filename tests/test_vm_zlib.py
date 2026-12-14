@@ -33,7 +33,7 @@ import zlib
 
 import pytest
 
-from tests.agentica_test import WINDOWS, cli, compile_agc, run, run_vm, vm_environment
+from tests.agentica_test import WINDOWS, cli, compile_agc, run, run_vm, vm_environment, host_only
 
 CAP_1MIB = 1048576
 
@@ -611,7 +611,7 @@ def test_file_chunks_reads_a_file_and_refuses_what_is_not_regular(tmp_path):
     ], result.stdout
 
 
-@pytest.mark.skipif(WINDOWS, reason="host-only: Windows has no FIFO files")
+@host_only(WINDOWS, "Windows has no FIFO files")
 def test_file_chunks_refuses_a_fifo_without_waiting(tmp_path):
     fifo = tmp_path / "fifo"
     os.mkfifo(fifo)

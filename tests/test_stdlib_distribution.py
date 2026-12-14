@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import cli, run, vm_environment
+from tests.agentica_test import cli, run, vm_environment, SKIP_HARNESS, skip
 
 PROGRAM = (
     'import Queue from "std/queue"\ndef main() -> Void\n  q = Queue.push(Queue.new(), "embedded")\n'
@@ -24,7 +24,7 @@ def test_the_relocated_binary_imports_stdlib_without_its_build_checkout(tmp_path
     source = Path(cli()[0]).resolve()
     with source.open("rb") as binary:
         if binary.read(2) == b"#!":
-            pytest.skip(f"{source} is a script, which cannot be relocated")
+            skip(SKIP_HARNESS, f"{source} is a script, which cannot be relocated")
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir()
     relocated = bin_directory / source.name
