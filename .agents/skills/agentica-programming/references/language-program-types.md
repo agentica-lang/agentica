@@ -238,7 +238,7 @@ end
   (no run-time loop): `field.name` is the `String` name and `user[field]` reads
   that field with its own type. The name is no value (`CHECK-COMPTIME-FIELD`);
   no `break`/`next` straight in the body and no `comptime for` in a block
-  (`CHECK-COMPTIME-PLACE`); the head is a struct's `members`
+  (`CHECK-COMPTIME-PLACE`); the head is the `members` of a struct with fields
   (`CHECK-COMPTIME-ITERABLE`). `comptime` is reserved.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and

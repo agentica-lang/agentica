@@ -20,10 +20,10 @@ import T from "../syntax/types"
 import At from "at"
 
 ## A name bound in a function. `kind` is `parameter` (of a function or a block), `local` (an assignment that introduces
-## the name), `loop` (a `for` variable) or `pattern` (a name in a `case` pattern); `discard` is the name `_` of a
-## parameter, which `find` answers so that the caller knows the position is on no expression. `span` is the whole
-## parameter or binding, and the name alone for a `for` variable and a pattern name, which have no node of their own;
-## `name_span` is the name as the binding writes it.
+## the name), `loop` (a `for` variable), `comptime` (the field of a `comptime for`, which has no type) or `pattern` (a
+## name in a `case` pattern); `discard` is the name `_` of a parameter, which `find` answers so that the caller knows
+## the position is on no expression. `span` is the whole parameter or binding, and the name alone for a `for` variable
+## and a pattern name, which have no node of their own; `name_span` is the name as the binding writes it.
 struct Local
   kind: String
   name: String
@@ -329,8 +329,13 @@ def into_for(ask: Query, node: Ast.ForStmt, scope: Map[String, Local]) -> Move
 end
 
 def loop_variable(ask: Query, node: Ast.ForStmt) -> Local
+  kind = "loop"
+  if node.compile_time
+    kind = "comptime"
+  end
+
   Local(
-    kind: "loop",
+    kind: kind,
     name: node.variable,
     span: node.variable_span,
     name_span: node.variable_span,

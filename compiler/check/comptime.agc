@@ -12,7 +12,20 @@ import State from "check_state"
 ## record. Anything else is CHECK-COMPTIME-ITERABLE at the head.
 def owner(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[String]
   found = members_of(cx, node.iterable)
-  return ok(found.unwrap!) if found.some?
+  return ok(found.unwrap!) if found.some? and !cx.structs[found.unwrap!].empty?
+
+  if found.some?
+    return error(
+      State.fail_help(
+        cx,
+        st,
+        "CHECK-COMPTIME-ITERABLE",
+        "#{T.display_name(found.unwrap!)} has no fields, so the body would never be checked",
+        Ast.expr_span(node.iterable),
+        "loop over a struct with fields, or remove the loop",
+      ),
+    )
+  end
 
   error(
     State.fail_help(

@@ -268,6 +268,30 @@ def no_types(count: Int) -> List[Types.Type]
   types
 end
 
+## The state with what the check of a copy learned about each node (its type, resolution and bound names) put on the
+## node of the original too, by `ids` (AstCopy.BodyCopy.ids): the queries read the tree as written, and a `comptime
+## for` body there answers as the copy for the first field. The lowering never reads the original.
+def mirror(st: St, ids: Map[Int, Int]) -> St
+  types = st.types
+  resolved = st.resolved
+  bound = st.bound
+  for original in ids.keys
+    copy = ids[original]
+    types = types.set(original, st.types[copy])
+    found = st.resolved.get(copy)
+    if found.some?
+      resolved = resolved.put(original, found.unwrap!)
+    end
+
+    names = st.bound.get(copy)
+    if names.some?
+      bound = bound.put(original, names.unwrap!)
+    end
+  end
+
+  st.with(types: types, resolved: resolved, bound: bound)
+end
+
 ## The state at the start of a function: no names, no types.
 def fresh() -> St
   no_tries: Set[Int] = Set.new([])
@@ -576,6 +600,19 @@ def introduce_slot(
   return ok(st) if name == "_"
 
   try reserve_local(cx, st, name, span)
+  if cx.comptime_fields.has_key?(name)
+    return error(
+      fail_help(
+        cx,
+        st,
+        "CHECK-SHADOWED-NAME",
+        "\"#{name}\" is the field of a comptime for here; Agentica does not allow shadowing",
+        span,
+        "choose another name",
+      ),
+    )
+  end
+
   existing = st.vars.get(name)
   if existing.some?
     if existing.unwrap!.immutable

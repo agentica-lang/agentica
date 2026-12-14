@@ -677,7 +677,8 @@ for that field:
   is the field's type (with the type arguments of `value` for a generic
   struct), and the rules of `value.name` apply, privacy included.
 - Any other use of the name (`puts(field)`, `f = field`, `field.type`, a method
-  call) is `CHECK-COMPTIME-FIELD`. The name cannot shadow a name in scope
+  call) is `CHECK-COMPTIME-FIELD`. The name cannot shadow a name in scope, and
+  no binding, block parameter or pattern in the body can take it
   (`CHECK-SHADOWED-NAME`).
 
 A problem in a copy points at the code as written, with a note at the head
@@ -685,8 +686,10 @@ that names the field of that copy. `break` and `next` straight in the body are
 `CHECK-COMPTIME-PLACE` (in a loop inside the body they act on that loop), and
 so is a `comptime for` in a block or a lambda. A struct with private fields is
 `CHECK-PRIVATE-FIELD` at the struct name outside its module, as for
-`Type.members`. A struct with no fields gives no copy, so the body is not
-checked. `comptime` before anything but `for` is `PARSE-COMPTIME-FORM`.
+`Type.members`. A struct with no fields is `CHECK-COMPTIME-ITERABLE` too, since
+no copy would check the body. `comptime` before anything but `for` is
+`PARSE-COMPTIME-FORM`. The queries (`type-at`, `refs`) read the body as
+written, with the types of the copy for the first field.
 
 ### Private fields
 

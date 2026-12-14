@@ -18,14 +18,14 @@ program #40 0:1:1-278:18:1
         iterable: field-access #13 130:8:25-142:8:37 name="members" type=List(Struct(StructMember)) resolved=members(name, age)
           target: type-expression #54 130:8:25-134:8:29 name="User"
         body: binding #22 147:9:5-198:10:1 name="cells"
-          value: method-call #21 155:9:13-197:9:55 name="push"
-            target: name-ref #14 155:9:13-160:9:18 name="cells"
-            arg: interpolation #20 166:9:24-196:9:54
-              part: field-access #16 169:9:27-179:9:37 name="name"
+          value: method-call #21 155:9:13-197:9:55 name="push" type=List(String) resolved=call("List.append", List(String))
+            target: name-ref #14 155:9:13-160:9:18 name="cells" type=List(String)
+            arg: interpolation #20 166:9:24-196:9:54 type=String
+              part: field-access #16 169:9:27-179:9:37 name="name" type=String resolved=field-name("name")
                 target: name-ref #15 169:9:27-174:9:32 name="field"
               part: text "="
-              part: index-access #19 183:9:41-194:9:52
-                target: name-ref #17 183:9:41-187:9:45 name="user"
+              part: index-access #19 183:9:41-194:9:52 type=String resolved=field("name")
+                target: name-ref #17 183:9:41-187:9:45 name="user" type=Struct(User)
                 index: name-ref #18 188:9:46-193:9:51 name="field"
       body: return-stmt #25 207:12:3-212:12:8 implicit
         value: name-ref #24 207:12:3-212:12:8 name="cells" type=List(String)

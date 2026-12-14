@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "07f78c1b7abf"
+source_hash: "3c5e35870e3c"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -246,6 +246,31 @@ def main() -> Void
   puts(Color.members.size)
 end
 ```
+
+## Recorrer los campos en tiempo de compilación {#loop-over-the-fields-at-compile-time}
+
+`comptime for field in Type.members` ejecuta su cuerpo una vez por cada campo de la estructura, en el orden de declaración, sin bucle en tiempo de ejecución. En cada copia, `field.name` es el nombre del campo y `value[field]` lee ese campo de un valor de la estructura, con el tipo propio del campo.
+
+```agentica
+struct User
+  name: String
+  age: Int
+end
+
+def main() -> Void
+  user = User(name: "Ana", age: 30)
+  comptime for field in User.members
+    puts("#{field.name}=#{user[field]}")
+  end
+end
+```
+
+```output
+name=Ana
+age=30
+```
+
+Cada copia se comprueba por separado, así que `n: Int = user[field]` es `CHECK-TYPE-MISMATCH` en la copia para `name`, con una nota que nombra el campo. El nombre del bucle no es un valor: `puts(field)` es `CHECK-COMPTIME-FIELD`. `break` y `next` no pueden salir de una copia, y el bucle no puede estar dentro de un bloque (`CHECK-COMPTIME-PLACE`). La cabecera debe ser los `members` de una estructura (`CHECK-COMPTIME-ITERABLE`).
 
 `Type.codec` está junto a él: el [códec](/library/text-and-data/json/#tcodec) de una estructura o enum que JSON puede leer, un `Codec[T]` con los mismos `members` más `decode`, `encode` y `from`. Así el código genérico obtiene los campos y el JSON de un tipo que no puede nombrar.
 

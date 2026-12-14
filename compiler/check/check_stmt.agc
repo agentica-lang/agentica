@@ -602,12 +602,13 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
   owner = try Comptime.owner(cx, st, node)
   head = try State.expr(cx, st, node.iterable, T.Type.Unknown)
   current = head.st
-  if cx.comptime_fields.has_key?(node.variable)
+  try State.reserve_local(cx, current, node.variable, node.variable_span)
+  if cx.comptime_fields.has_key?(node.variable) or State.lookup(current, node.variable).some?
     message = "\"#{node.variable}\" is already visible; Agentica does not allow shadowing"
-    return error(State.fail_help(cx, current, "CHECK-SHADOWED-NAME", message, node.span, "choose another name"))
+    help = "choose another name for the field of the loop"
+    return error(State.fail_help(cx, current, "CHECK-SHADOWED-NAME", message, node.variable_span, help))
   end
 
-  try State.introduce(cx, State.enter(current), node.variable, T.Type.Unknown, node.span, true)
   statements: List[Ast.Stmt] = []
   for field in cx.structs[owner]
     copy = AstCopy.copy_body(node.body, current.types.size)
@@ -618,6 +619,10 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     return error(Comptime.in_copy(done.message, node, owner, field.name)) if !done.ok?
 
     current = State.leave(done.unwrap!, current).with(loops: current.loops)
+    if statements.empty?
+      current = State.mirror(current, copy.ids)
+    end
+
     statements = statements.concat(copy.body)
   end
 

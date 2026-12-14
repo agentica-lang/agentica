@@ -4,6 +4,8 @@ Each case is checked with `--json check`: a refused program gives its code and t
 help text are not asserted (AGENTS.md). The body is copied and checked once per field of the struct, with the loop
 name standing for that field: `field.name` is its name and `value[field]` its value.
 """
+import json
+
 import pytest
 
 from tests.agentica_test import cli, run
@@ -28,6 +30,9 @@ enum Color
 end
 
 type Alias = User
+
+struct Empty
+end
 
 """
 
@@ -73,15 +78,25 @@ CASES = [
     ("in a block", program("[1].each do |n|", *("  " + line for line in loop("puts(n)")), "end"),
      "CHECK-COMPTIME-PLACE", "\n".join(["comptime for field in User.members", "      puts(n)", "    end", ""])),
     ("the loop name is visible", program("field = 1", *loop("puts(1)"), "puts(field)"), "CHECK-SHADOWED-NAME",
-     None),
-    ("the same name nested", program(*loop(*loop("puts(1)"))), "CHECK-SHADOWED-NAME", None),
+     "field"),
+    ("the same name nested", program(*loop(*loop("puts(1)"))), "CHECK-SHADOWED-NAME", "field"),
+    ("a binding takes the loop name", program(*loop("field = 2", "puts(field)")), "CHECK-SHADOWED-NAME",
+     "field = 2\n"),
+    ("a block parameter takes the loop name", program(*loop("[1].each do |field| puts(field) end")),
+     "CHECK-SHADOWED-NAME", "field"),
+    ("a pattern takes the loop name", program(*loop("case some(1)", "  some(field) -> puts(field)", "  none -> puts(0)",
+                                                    "end")), "CHECK-SHADOWED-NAME", "some(field)"),
+    ("a struct with no fields", program(*loop("puts(1)", head="Empty.members")), "CHECK-COMPTIME-ITERABLE",
+     "Empty.members"),
+    ("a nested copy", program(*loop(*loop("n: Int = field.name", head="Point.members", name="other"))),
+     "CHECK-TYPE-MISMATCH", "field.name"),
     ("comptime is a reserved word", program("comptime = 1"), "PARSE-RESERVED-WORD", "comptime"),
     ("comptime before while", program("comptime while true", "end"), "PARSE-COMPTIME-FORM", "comptime"),
     ("comptime at the top level", TYPES + "comptime for field in User.members\nend\n", "PARSE-TOP-LEVEL-STATEMENT",
      "comptime"),
     ("private fields of another module",
      {"main.agc": 'import L from "lib"\n\ndef main() -> Void\n  c = L.open()\n  comptime for f in L.Conn.members\n'
-      "    puts(c[f])\n  end\nend\n", "lib.agc": PRIVATE_LIB}, "CHECK-PRIVATE-FIELD", None),
+      "    puts(c[f])\n  end\nend\n", "lib.agc": PRIVATE_LIB}, "CHECK-PRIVATE-FIELD", "L.Conn"),
     ("private fields in their module",
      PRIVATE_LIB + "\ndef main() -> Void\n  c = open()\n  comptime for f in Conn.members\n    puts(c[f])\n  end\nend\n",
      None, None),
@@ -112,3 +127,51 @@ def test_the_copies_run_once_per_field_in_declaration_order(tmp_path):
     path.write_text(program(*loop('puts("#{field.name}=#{user[field]}")')), encoding="utf-8")
     result = run(cli() + [str(path)])
     assert (result.code, result.stdout) == (0, "name=Ana\nage=3\n3\n")
+
+
+BODIES = """import Analysis from "std/analysis"
+
+def main() -> Void
+  session = Analysis.open(Analysis.workspace())
+  case Analysis.bodies(session, %s)
+    ok(found) -> puts(Analysis.bodies_json(found).to_s)
+    error(e) -> puts("error #{e}")
+  end
+end
+"""
+
+
+def type_nodes(node):
+    found = [node] if node["kind"] == "type" else []
+    for child in node["children"]:
+        found += type_nodes(child)
+    return found
+
+
+def test_the_copies_take_ids_past_the_receiver_of_the_head_in_a_program_without_constants(tmp_path):
+    # The linker gives the type name of `P.members` an id past the parser's ids; the copies must not reuse it.
+    target = tmp_path / "p.agc"
+    target.write_text("struct P\n  x: Int\n  y: String\nend\n\ndef main() -> Void\n  p = P(x: 1, y: \"a\")\n"
+                      "  comptime for f in P.members\n    v = p[f]\n    puts(v.to_s)\n  end\nend\n", encoding="utf-8")
+    driver = tmp_path / "bodies.agc"
+    driver.write_text(BODIES % json.dumps(str(target)), encoding="utf-8")
+    result = run(cli() + [str(driver)])
+    assert result.code == 0, result.stderr
+    body = json.loads(result.stdout)["functions"][0]["body"]
+    heads = [found for node in body for found in type_nodes(node)]
+    assert [(head["text"], head["type"]["kind"]) for head in heads] == [("P", "none")]
+
+
+def test_a_problem_in_a_nested_copy_names_the_field_of_each_loop(checked):
+    source = program(*loop(*loop("n: Int = field.name", head="Point.members", name="other")))
+    found = checked(source)
+    assert found["code"] == "CHECK-TYPE-MISMATCH"
+    assert [label["text"].split('"')[1] for label in found["labels"]] == ["x", "name"]
+
+
+def test_a_comptime_loop_runs_in_the_repl(tmp_path):
+    entries = TYPES + 'def show(user: User) -> Void\n  comptime for f in User.members\n    puts("#{f.name}=#{user[f]}")\n' \
+        '  end\nend\n\nshow(User(name: "a", age: 1))\nshow(User(name: "b", age: 2))\n'
+    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines()[-4:] == ["name=a", "age=1", "name=b", "age=2"]
