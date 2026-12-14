@@ -113,7 +113,7 @@ def fact(cx: State.Cx, st: State.St, condition: Ast.Expr, whole: Ast.Expr) -> Re
 
     Ast.Expr.FieldAccess(node) ->
       if TYPE_TESTS.include?(node.name) and node.safe.none?
-        type = try field_type(cx, st, node.target, whole)
+        type = try field_type(cx, st, node.target, whole, false)
         return ok(T.tag(type) == "Struct") if node.name == "struct?"
 
         return ok(T.tag(type) == "Optional") if node.name == "optional?"
@@ -130,14 +130,18 @@ end
 def equal(cx: State.Cx, st: State.St, node: Ast.Binary, whole: Ast.Expr) -> Result[Bool]
   case node.right
     Ast.Expr.TypeName(name) ->
-      type = try field_type(cx, st, node.left, whole)
+      type = try field_type(cx, st, node.left, whole, true)
       ref = Ast.TypeRef(id: name.id, name: name.name, args: name.args, span: name.span)
       other = try CheckTypes.resolve_type(cx, st, ref, false)
-      ok(T.same?(type, other))
+      return ok(T.same?(type, other)) if !CheckTypes.has_variables?(other)
+
+      message = "#{T.to_text(other)} holds a type parameter of the function"
+      help = "a type parameter is not known when the comptime if is checked"
+      error(State.fail_help(cx, st, "CHECK-COMPTIME-CONDITION", message, Ast.expr_span(whole), help))
     Ast.Expr.Literal(literal) ->
       field = try field_of(cx, st, node.left, "name", whole)
       case literal.value
-        Ast.LitValue.Text(text) -> ok(field.name == text)
+        Ast.LitValue.Text(text) -> name_is(cx, st, field, text, whole)
         _ -> error(not_a_fact(cx, st, whole))
       end
 
@@ -145,13 +149,23 @@ def equal(cx: State.Cx, st: State.St, node: Ast.Binary, whole: Ast.Expr) -> Resu
   end
 end
 
+# Whether the field is the one named `text`; a name that no field of the struct has would drop the branch for every
+# field, so it is refused.
+def name_is(cx: State.Cx, st: State.St, field: State.ComptimeField, text: String, whole: Ast.Expr) -> Result[Bool]
+  return ok(field.name == text) if cx.structs[field.owner].any? do |member| member.name == text end
+
+  message = "#{T.display_name(field.owner)} has no field \"#{text}\""
+  help = "compare field.name with the name of a field of #{T.display_name(field.owner)}"
+  error(State.fail_help(cx, st, "CHECK-COMPTIME-CONDITION", message, Ast.expr_span(whole), help))
+end
+
 # The type of the field that `field.type` names. A field whose type holds a type parameter of a generic struct has no
-# type known before a value binds it.
-def field_type(cx: State.Cx, st: State.St, expr: Ast.Expr, whole: Ast.Expr) -> Result[T.Type]
+# type known before a value binds it; a type test (`exact` false) still reads the outer type, `List[T]` being a list.
+def field_type(cx: State.Cx, st: State.St, expr: Ast.Expr, whole: Ast.Expr, exact: Bool) -> Result[T.Type]
   field = try field_of(cx, st, expr, "type", whole)
   declared = cx.structs[field.owner].find do |member| member.name == field.name end
   type = declared.unwrap!.type
-  return ok(type) if !CheckTypes.has_variables?(type)
+  return ok(type) if !CheckTypes.has_variables?(type) or (!exact and T.tag(type) != "Var")
 
   message = "the type of field \"#{field.name}\" of #{T.display_name(field.owner)} is #{T.to_text(type)}, "
   message += "which holds a type parameter of the struct"

@@ -34,6 +34,10 @@ type Alias = User
 struct Empty
 end
 
+struct Bag[T]
+  items: List[T]
+end
+
 """
 
 
@@ -103,7 +107,6 @@ CASES = [
 ]
 
 
-
 def when(condition, *body, otherwise=()):
     rows = ["comptime if " + condition, *("  " + line for line in body)]
     if otherwise:
@@ -115,11 +118,11 @@ TYPED = 'puts("#{field.name} #{user[field] + 1}")'
 CASES += [
     ("a comptime if picks a branch per field", program(*loop(*when("field.type == Int", TYPED, otherwise=[
         'puts(user[field] + "!")']))), None, None),
-    ("the branch not taken is not checked", program(*loop(*when("field.name == \"zzz\"", "n: Int = true"))), None,
+    ("the branch not taken is not checked", program(*loop(*when("field.type == Bool", "n: Int = true"))), None,
      None),
     ("the branch taken is checked", program(*loop(*when("field.name != \"name\"", "s: String = user[field]",
                                                          "puts(s)"))), "CHECK-TYPE-MISMATCH", "user[field]"),
-    ("elsif, not, and, or", program(*loop("comptime if field.type == String and field.name == \"x\"", "  puts(1)",
+    ("elsif, not, and, or", program(*loop("comptime if field.type == String and field.name == \"age\"", "  puts(1)",
                                           "elsif !(field.type != Int) or field.type.list?", "  puts(user[field] + 1)",
                                           "else", '  puts(user[field] + "!")', "end")), None, None),
     ("a run-time condition", program(*loop(*when("user.age > 1", "puts(1)"))), "CHECK-COMPTIME-CONDITION",
@@ -143,6 +146,18 @@ CASES += [
         "field.type == Int", "puts(n)")), "end")), "CHECK-COMPTIME-PLACE",
      "\n".join(["comptime if field.type == Int", "        puts(n)", "      end", ""])),
     ("break in a comptime if", program(*loop(*when("field.type == Int", "break"))), "CHECK-COMPTIME-PLACE", "break"),
+    ("a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+        "  %s\n" % line for line in loop(*when("field.type == T", "puts(1)"))) + "end\n\ndef main() -> Void\n"
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type == T"),
+    ("a list of a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+        "  %s\n" % line for line in loop(*when("field.type != List[T]", "puts(1)"))) + "end\n\ndef main() -> Void\n"
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type != List[T]"),
+    ("a name that no field has", program(*loop(*when("field.name == \"agee\"", "puts(1)"))),
+     "CHECK-COMPTIME-CONDITION", "field.name == \"agee\""),
+    ("a type test on a list of a type parameter", program('bag = Bag(items: [1])', *loop(
+        *when("field.type.list?", "puts(bag[field].size)"), head="Bag.members")), None, None),
+    ("a plain if on the field's type", program(*loop("if field.type == Int", "  puts(1)", "end")),
+     "CHECK-COMPTIME-FIELD", "field.type"),
     ("comptime before elsif", program(*loop("if true", "  puts(1)", "comptime elsif true", "  puts(2)", "end")),
      "PARSE-COMPTIME-FORM", "comptime"),
 ]

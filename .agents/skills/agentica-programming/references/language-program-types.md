@@ -244,8 +244,9 @@ end
   condition holds; the other branches are not checked for that field.
   Conditions: `field.type == Int` (or `!=`), `field.name == "id"` (or `!=`),
   `field.type.struct?`, `optional?`, `list?`, with `!`, `and`, `or`
-  (`CHECK-COMPTIME-CONDITION` otherwise). `field.type` of a field typed by a
-  struct's type parameter is not known.
+  (`CHECK-COMPTIME-CONDITION` otherwise, also for a name no field has and for
+  a type parameter such as `T`). Comparing `field.type` of a field typed by a
+  struct's type parameter is refused; `list?` and the others still answer.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that
