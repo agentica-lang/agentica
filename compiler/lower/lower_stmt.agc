@@ -239,6 +239,8 @@ def tail_call(cx: Lowering.Cx, value: Ast.Expr) -> Optional[Ast.Call]
 end
 
 def lower_if(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IfStmt, saved: Int) -> Result[Lowering.Fx]
+  return error(Lowering.internal(cx, "a comptime if is lowered as its checked branch", node.span)) if node.compile_time
+
   fx = Lowering.new_label(fx)
   end_label = fx.labels - 1
   has_else = false

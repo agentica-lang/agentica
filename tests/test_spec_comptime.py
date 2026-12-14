@@ -34,6 +34,10 @@ type Alias = User
 struct Empty
 end
 
+struct Bag[T]
+  items: List[T]
+end
+
 """
 
 
@@ -102,6 +106,62 @@ CASES = [
      None, None),
 ]
 
+
+def when(condition, *body, otherwise=()):
+    rows = ["comptime if " + condition, *("  " + line for line in body)]
+    if otherwise:
+        rows += ["else", *("  " + line for line in otherwise)]
+    return rows + ["end"]
+
+
+TYPED = 'puts("#{field.name} #{user[field] + 1}")'
+CASES += [
+    ("a comptime if picks a branch per field", program(*loop(*when("field.type == Int", TYPED, otherwise=[
+        'puts(user[field] + "!")']))), None, None),
+    ("the branch not taken is not checked", program(*loop(*when("field.type == Bool", "n: Int = true"))), None,
+     None),
+    ("the branch taken is checked", program(*loop(*when("field.name != \"name\"", "s: String = user[field]",
+                                                         "puts(s)"))), "CHECK-TYPE-MISMATCH", "user[field]"),
+    ("elsif, not, and, or", program(*loop("comptime if field.type == String and field.name == \"age\"", "  puts(1)",
+                                          "elsif !(field.type != Int) or field.type.list?", "  puts(user[field] + 1)",
+                                          "else", '  puts(user[field] + "!")', "end")), None, None),
+    ("a run-time condition", program(*loop(*when("user.age > 1", "puts(1)"))), "CHECK-COMPTIME-CONDITION",
+     "user.age > 1"),
+    ("a comptime if outside a comptime for", program(*when("user.age == 3", "puts(1)")), "CHECK-COMPTIME-CONDITION",
+     "user.age == 3"),
+    ("a type compared with a text", program(*loop(*when("field.type == \"Int\"", "puts(1)"))),
+     "CHECK-COMPTIME-CONDITION", "field.type == \"Int\""),
+    ("a name compared with a type", program(*loop(*when("field.name == Int", "puts(1)"))), "CHECK-COMPTIME-CONDITION",
+     "field.name == Int"),
+    ("one wrong side of an or", program(*loop(*when("field.type == Int or user.age > 1", "puts(1)"))),
+     "CHECK-COMPTIME-CONDITION", "field.type == Int or user.age > 1"),
+    ("another type test", program(*loop(*when("field.type.map?", "puts(1)"))), "CHECK-COMPTIME-CONDITION",
+     "field.type.map?"),
+    ("an unknown type", program(*loop(*when("field.type == Intt", "puts(1)"))), "CHECK-UNKNOWN-TYPE", "Intt"),
+    ("a field typed by a type parameter", program('box = Box(label: "b", value: 1)', *loop(
+        *when("field.type == Int", "puts(1)"), head="Box.members")), "CHECK-COMPTIME-CONDITION", "field.type == Int"),
+    ("the name of a field typed by a type parameter", program('box = Box(label: "b", value: 1)', *loop(
+        *when("field.name == \"value\"", "puts(box[field] + 1)"), head="Box.members")), None, None),
+    ("a comptime if in a block", program(*loop("[1].each do |n|", *("  " + line for line in when(
+        "field.type == Int", "puts(n)")), "end")), "CHECK-COMPTIME-PLACE",
+     "\n".join(["comptime if field.type == Int", "        puts(n)", "      end", ""])),
+    ("break in a comptime if", program(*loop(*when("field.type == Int", "break"))), "CHECK-COMPTIME-PLACE", "break"),
+    ("a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+        "  %s\n" % line for line in loop(*when("field.type == T", "puts(1)"))) + "end\n\ndef main() -> Void\n"
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type == T"),
+    ("a list of a type parameter of the function", TYPES + "def pick[T](user: User, probe: T) -> Void\n" + "".join(
+        "  %s\n" % line for line in loop(*when("field.type != List[T]", "puts(1)"))) + "end\n\ndef main() -> Void\n"
+     "  pick(User(name: \"a\", age: 1), 5)\nend\n", "CHECK-COMPTIME-CONDITION", "field.type != List[T]"),
+    ("a name that no field has", program(*loop(*when("field.name == \"agee\"", "puts(1)"))),
+     "CHECK-COMPTIME-CONDITION", "field.name == \"agee\""),
+    ("a type test on a list of a type parameter", program('bag = Bag(items: [1])', *loop(
+        *when("field.type.list?", "puts(bag[field].size)"), head="Bag.members")), None, None),
+    ("a plain if on the field's type", program(*loop("if field.type == Int", "  puts(1)", "end")),
+     "CHECK-COMPTIME-FIELD", "field.type"),
+    ("comptime before elsif", program(*loop("if true", "  puts(1)", "comptime elsif true", "  puts(2)", "end")),
+     "PARSE-COMPTIME-FORM", "comptime"),
+]
+
 batch = Batch()
 checked = batch.fixture()
 
@@ -167,6 +227,35 @@ def test_a_copy_inside_a_case_value_returned_runs(tmp_path):
     assert (result.code, result.stdout) == (0, "name\nage\n7\n"), result.stdout + result.stderr
 
 
+ROW = """struct Row
+  id: Int
+  user: User
+  tags: List[String]
+  note: Optional[String]
+end
+
+"""
+
+
+def test_a_comptime_if_runs_the_branch_of_each_field(tmp_path):
+    shown = ["comptime if field.type.struct?", '  puts("#{field.name} struct")',
+             "elsif field.type.list? or field.type.optional?", '  puts("#{field.name} many")',
+             "elsif field.name == \"id\"", '  puts("#{field.name} #{row[field] + 1}")', "end"]
+    source = ROW + program('row = Row(id: 1, user: user, tags: [], note: none)', *loop(*shown, head="Row.members"))
+    path = tmp_path / "main.agc"
+    path.write_text(source, encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, "id 2\nuser struct\ntags many\nnote many\n3\n"), result.stderr
+
+
+def test_a_comptime_if_in_a_case_value_runs(tmp_path):
+    body = loop(*when("field.type == Int", "puts(user[field] + 1)", otherwise=["puts(field.name)"]))
+    path = tmp_path / "main.agc"
+    path.write_text(program(*in_case("n = ", *body, "4"), "puts(n)"), encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, "name\n4\n4\n3\n"), result.stdout + result.stderr
+
+
 BODIES = """import Analysis from "std/analysis"
 
 def main() -> Void
@@ -186,18 +275,37 @@ def type_nodes(node):
     return found
 
 
-def test_the_copies_take_ids_past_the_receiver_of_the_head_in_a_program_without_constants(tmp_path):
-    # The linker gives the type name of `P.members` an id past the parser's ids; the copies must not reuse it.
+def main_body(tmp_path, loop_body):
+    """The Analysis.bodies nodes of main, which loops over the fields of P with `loop_body`."""
     target = tmp_path / "p.agc"
     target.write_text("struct P\n  x: Int\n  y: String\nend\n\ndef main() -> Void\n  p = P(x: 1, y: \"a\")\n"
-                      "  comptime for f in P.members\n    v = p[f]\n    puts(v.to_s)\n  end\nend\n", encoding="utf-8")
+                      "  comptime for f in P.members\n" + loop_body + "  end\nend\n", encoding="utf-8")
     driver = tmp_path / "bodies.agc"
     driver.write_text(BODIES % json.dumps(str(target)), encoding="utf-8")
     result = run(cli() + [str(driver)])
     assert result.code == 0, result.stderr
-    body = json.loads(result.stdout)["functions"][0]["body"]
+    return json.loads(result.stdout)["functions"][0]["body"]
+
+
+def test_the_copies_take_ids_past_the_receiver_of_the_head_in_a_program_without_constants(tmp_path):
+    # The linker gives the type name of `P.members` an id past the parser's ids; the copies must not reuse it.
+    body = main_body(tmp_path, "    v = p[f]\n    puts(v.to_s)\n")
     heads = [found for node in body for found in type_nodes(node)]
     assert [(head["text"], head["type"]["kind"]) for head in heads] == [("P", "none")]
+
+
+def kinds(node):
+    return [(node["kind"], node["text"], node["type"]["kind"])] + [found for child in node["children"]
+                                                                   for found in kinds(child)]
+
+
+def test_analysis_marks_a_comptime_if_and_types_only_the_branch_of_the_first_field(tmp_path):
+    body = main_body(tmp_path, "    comptime if f.type == Int\n      a = p[f] + 1\n      puts(a.to_s)\n    else\n"
+                     "      b = p[f]\n      puts(b)\n    end\n")
+    found = [row for node in body for row in kinds(node)]
+    assert ("comptime-if", "", "none") in found
+    assert [(kind, text, type) for kind, text, type in found if kind == "let"] == [
+        ("let", "p", "struct"), ("let", "a", "builtin"), ("let", "b", "none")]
 
 
 def test_a_problem_in_a_nested_copy_names_the_field_of_each_loop(checked):

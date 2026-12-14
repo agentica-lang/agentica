@@ -286,7 +286,12 @@ def if_node(walk: Purity.Program, node: Ast.IfStmt) -> Model.Node
     none -> children = children
   end
 
-  leaf("if", Types.Type.Unknown, node.span).with(children: children)
+  kind = "if"
+  if node.compile_time
+    kind = "comptime-if"
+  end
+
+  leaf(kind, Types.Type.Unknown, node.span).with(children: children)
 end
 
 # A case statement, or a case that gives a value (its type is then the case's own).

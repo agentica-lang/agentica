@@ -1,0 +1,1 @@
+ERROR CHECK-COMPTIME-CONDITION 129:8:17-145:8:33 "a comptime if tests the field of a comptime for around it" "test field.type == Int, field.name == \"id\" or field.type.struct?, joined with !, and, or" signature="main() -> Void" labels=[100:7:25-112:7:37 "in the copy for field \"name\" of User"] file="comptime-condition.agc"

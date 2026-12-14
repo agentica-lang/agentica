@@ -1,3 +1,4 @@
 8:3 leading ForStmt 9:3 "# one cell per field"
 10:57 trailing Binding 10:5 "# the cell"
-11:5 trailing Binding 10:5 "# after the cell"
+11:5 leading IfStmt 12:5 "# after the cell"
+12:37 trailing Binary 12:18 "# an Int"

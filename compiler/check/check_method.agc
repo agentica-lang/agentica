@@ -370,6 +370,12 @@ end
 
 # `field.name` of a comptime field is its name; any other member is CHECK-COMPTIME-FIELD.
 def comptime_member(cx: State.Cx, st: State.St, node: Ast.FieldAccess, field: State.ComptimeField) -> Result[State.Out]
+  if node.name == "type" and node.safe.none?
+    message = "field.type is known only in the condition of a comptime if"
+    help = "test it in a comptime if: comptime if field.type == Int"
+    return error(State.fail_help(cx, st, "CHECK-COMPTIME-FIELD", message, node.span, help))
+  end
+
   return error(comptime_field_use(cx, st, node.span)) if node.name != "name" or node.safe.some?
 
   resolved = State.record_resolved(st, node.id, State.Resolved.FieldName(field.name))

@@ -240,6 +240,16 @@ end
   no `break`/`next` straight in the body and no `comptime for` in a block
   (`CHECK-COMPTIME-PLACE`); the head is the `members` of a struct with fields
   (`CHECK-COMPTIME-ITERABLE`). `comptime` is reserved.
+- `comptime if` in such a body keeps, per field, the first branch whose
+  condition holds; the other branches are not checked for that field.
+  Conditions: `field.type == Int` (or `!=`), `field.name == "id"` (or `!=`),
+  `field.type.struct?`, `optional?`, `list?`, with `!`, `and`, `or`
+  (`CHECK-COMPTIME-CONDITION` otherwise, also for a name no field has and for
+  a type parameter such as `T`). Comparing `field.type` of a field typed by a
+  struct's type parameter is refused; a type test answers only when the outer
+  type is known (`List[T]`, `Optional[T]`), not for a bare `T`. Every
+  condition is checked, so a later `elsif` that cannot be decided fails even
+  when an earlier branch holds; test `field.name` there.
 - `User.codec` is the `Codec[T]` of a struct or enum JSON can read (`json.md`).
 - `Color.values` is the `List[Color]` of the variants in declaration order, and
   `Color.parse(text)` is a `Result[Color]` (an unknown name is an error that

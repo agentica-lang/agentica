@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "3c5e35870e3c"
+source_hash: "e5799d294c5c"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -271,6 +271,37 @@ age=30
 ```
 
 Cada copia se comprueba por separado, así que `n: Int = user[field]` es `CHECK-TYPE-MISMATCH` en la copia para `name`, con una nota que nombra el campo. El nombre del bucle no es un valor: `puts(field)` es `CHECK-COMPTIME-FIELD`. `break` y `next` no pueden salir de una copia, y el bucle no puede estar dentro de un bloque (`CHECK-COMPTIME-PLACE`). La cabecera debe ser los `members` de una estructura (`CHECK-COMPTIME-ITERABLE`).
+
+`comptime if` dentro del bucle conserva, para cada campo, la rama cuya condición se cumple, y solo esa rama se comprueba para ese campo. Una condición prueba el campo: `field.type == Int`, `field.name == "id"`, o `field.type.struct?`, `field.type.optional?` y `field.type.list?`, unidas con `!`, `and` y `or`.
+
+```agentica
+struct User
+  name: String
+  age: Int
+  email: Optional[String]
+end
+
+def main() -> Void
+  user = User(name: "Ana", age: 30, email: none)
+  comptime for field in User.members
+    comptime if field.type == Int
+      puts("#{field.name} next year: #{user[field] + 1}")
+    elsif field.type.optional?
+      puts("#{field.name} given: #{user[field].some?}")
+    else
+      puts("#{field.name}: #{user[field].upcase}")
+    end
+  end
+end
+```
+
+```output
+name: ANA
+age next year: 31
+email given: false
+```
+
+`user[field] + 1` no se comprobaría para `name`, pero la rama que lo contiene solo se conserva para `age`. Una condición que no trata del campo, como `user.age > 1`, es `CHECK-COMPTIME-CONDITION`.
 
 `Type.codec` está junto a él: el [códec](/library/text-and-data/json/#tcodec) de una estructura o enum que JSON puede leer, un `Codec[T]` con los mismos `members` más `decode`, `encode` y `from`. Así el código genérico obtiene los campos y el JSON de un tipo que no puede nombrar.
 

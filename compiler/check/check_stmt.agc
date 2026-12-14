@@ -513,6 +513,8 @@ def implicit_return(
 end
 
 def check_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[State.St]
+  return check_comptime_if(cx, st, node) if node.compile_time
+
   current = st
   for branch in node.branches
     condition = try State.expr(cx, current, branch.condition, T.Type.Bool)
@@ -528,6 +530,34 @@ def check_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[State.St]
   end
 
   ok(current)
+end
+
+# Only the branch that the conditions pick for the field of this copy is checked; the others are never lowered.
+def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[State.St]
+  if st.capture.some?
+    return error(
+      State.fail_help(
+        cx,
+        st,
+        "CHECK-COMPTIME-PLACE",
+        "comptime if cannot be inside a block or a lambda",
+        node.span,
+        "put the comptime if in the body of a comptime for",
+      ),
+    )
+  end
+
+  chosen = try Comptime.choose(cx, st, node)
+  body: List[Ast.Stmt] = []
+  if chosen >= 0 and chosen < node.branches.size
+    body = node.branches[chosen].body
+  elsif chosen >= 0
+    body = node.else_body.unwrap!
+  end
+
+  inner = try check_block(cx, State.enter(st), body)
+  done = State.leave(inner, st)
+  ok(done.with(unrolled: done.unrolled.put(node.id, body)))
 end
 
 def check_while(cx: State.Cx, st: State.St, node: Ast.WhileStmt) -> Result[State.St]
