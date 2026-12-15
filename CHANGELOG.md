@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `comptime if` inside a `comptime for` keeps the branch whose condition holds for each field: `field.type == Int`, `field.name == "id"`, `field.type.struct?`, `optional?`, `list?` (#2256).
 - A generic function with comptime forms is a template: its body is checked once, and `comptime for field in T.members` is checked and run once per type its calls bind; it reads and builds the structs it is called with, so binding another module's private struct is an error (#2256, #2279).
 - `T.build do |field| ... end` builds a struct from one value per field; it is a `Result[T]` that stops at the first error (#2256).
+- `HTTP.left?(body)` tells an HTTP app that its client left before the answer went out, so a long job can stop (#2281).
 - `std/derive`: `Derive.to_map`, `Derive.from_map` and `Derive.key` turn any struct into a `Map[String, String]` and back, and into a key for a `Map` or `Set` (#2256).
 
 ### Changed
