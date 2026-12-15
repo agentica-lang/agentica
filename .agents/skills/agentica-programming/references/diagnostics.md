@@ -127,9 +127,10 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   `@Derive(to_map, key, from_map)` goes directly above `struct`, once, with
   known names and no field named `to_map` or `key`; it needs no import, and
   `Derive` is a reserved name (`derive.md`).
-- `CHECK-DERIVATION-SHAPE`: `@Derivation(name)` goes above
-  `def name[T](value: T)`, one type parameter and the value as the only
-  parameter, with one name; `Derivation` is reserved (`derive.md`).
+- `CHECK-DERIVATION-SHAPE`: `@Derivation(group)` takes one name and goes
+  above `def f[T](value: T)`, one type parameter and the value as the only
+  parameter; each function of the group gives a method by its own name, and
+  `Derivation` is reserved (`derive.md`).
 - `CHECK-UNKNOWN-VARIANT`, `CHECK-ENUM-POSITIONAL-ARGS`,
   `CHECK-ENUM-TYPE-INFERENCE`: unknown enum variant; named arguments to a
   variant; a generic enum or struct type not known from payloads, field values

@@ -23,12 +23,13 @@ the attribute links `std/derive` (an import used only by it is
 `CHECK-UNUSED-IMPORT`), and `Derive` is reserved (`CHECK-REDEFINED-NAME` for
 `struct Derive` or another module imported as `Derive`). `Derive.key(u)` still
 needs `import Derive from "std/derive"`.
-Your own derivation, in the file of the struct: `@Derivation(name)` above
-`def name[T](value: T)` (one type parameter, the value as its only
-parameter, else `CHECK-DERIVATION-SHAPE`); `@Derive(name)` then gives
-`value.name`. Several functions may share one `@Derivation` name; each gives
-its method. Not named `to_map`/`key`/`from_map`, and no method `to_s`,
-`inspect`, `with`, `call` (`CHECK-REDEFINED-NAME`). `Derivation` is reserved.
+Your own derivation, in the file of the struct: `@Derivation(group)` above
+`def f[T](value: T)` (one type parameter, the value as its only parameter,
+else `CHECK-DERIVATION-SHAPE`). Several functions may share one group;
+`@Derive(group)` gives the struct a method for each, named as its function
+(`value.f`). The group is not named `to_map`/`key`/`from_map`, and no
+function is named `to_s`, `inspect`, `with`, `call` or `from_map`
+(`CHECK-REDEFINED-NAME`). `Derivation` is reserved.
 
 ```agentica
 @Derive(to_yaml)

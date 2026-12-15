@@ -10,11 +10,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `@Derivation(name)` above a generic function `def name[T](value: T)` makes it a derivation, and `@Derive(name)` above a struct of the same file gives it `value.name` (#2291).
+- `@Derivation(group)` above a generic function `def f[T](value: T)` puts it in a derivation group; `@Derive(group)` above a struct of the same file gives the struct one method for each function of the group, named as the function (`value.f`) (#2291).
 
 ### Changed
 
 - **Breaking:** `Derivation` is a reserved name, as `Derive` is: a declaration, an import alias or an imported name `Derivation` is `CHECK-REDEFINED-NAME` (#2291).
+- `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
 
 ### Fixed
 

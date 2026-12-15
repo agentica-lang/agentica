@@ -84,7 +84,7 @@ The derivations of `std/derive` are `to_map`, `key` and `from_map`. Another name
 
 ## Your own derivations
 
-`@Derivation(name)` above a generic function makes it a derivation, and `@Derive(name)` above a struct of the same file gives the struct a method of the function's name, called with the value: `user.to_yaml` is `to_yaml(user)`.
+`@Derivation(group)` above a generic function puts it in a derivation group, and `@Derive(group)` above a struct of the same file gives the struct one method for each function of the group, named as the function and called with the value: `user.to_yaml` is `to_yaml(user)`.
 
 ```agentica
 @Derive(to_yaml, key)
@@ -114,7 +114,7 @@ name: ann
 age: 41
 ```
 
-The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`; another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one name in `@Derivation`, and `@Derive` with that name gives all their methods. A derivation may not be named `to_map`, `key` or `from_map`, and a method may not be named `to_s`, `inspect`, `with` or `call` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
+The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`; another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one group, and `@Derive` with the group gives all their methods. A group may not be named `to_map`, `key` or `from_map`, and a function may not be named `to_s`, `inspect`, `with`, `call` or `from_map` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
 
 ## Errors
 

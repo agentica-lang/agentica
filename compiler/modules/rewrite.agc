@@ -27,9 +27,6 @@ EAG_MODULE = "std/eag.agc"
 ## The code of the error for a template without that import.
 EAG_IMPORT_CODE = "CHECK-EAG-IMPORT"
 
-## The module key of std/derive, whose functions a `@Derive(...)` above a struct names.
-DERIVE_MODULE = "std/derive.agc"
-
 ## The names of a type that are written without parentheses (`User.members`) and read as a field access on the type.
 TYPE_MEMBERS = ["members", "codec", "values"]
 
@@ -160,7 +157,7 @@ end
 def derive_linked(cx: Resolve.Context, own: Set[String], attribute: Ast.Attribute) -> Ast.Attribute
   return attribute if attribute.name != "Derive"
 
-  module = cx.modules[DERIVE_MODULE]
+  module = cx.modules[Declarations.DERIVE_KEY]
   attribute.with(
     args: attribute.args.map do |arg: Ast.AttributeArg|
       linked = Modules.linked_name(cx.modules, module, arg.name)

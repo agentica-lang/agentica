@@ -6,6 +6,9 @@ import Base from "../syntax/parse_base"
 import Source from "../syntax/source"
 import Failure from "link_failure"
 
+## The module key of std/derive, whose derivations `@Derive(...)` names without an import.
+DERIVE_KEY = "std/derive.agc"
+
 ## What a top-level declaration is.
 enum Kind
   Struct
@@ -211,7 +214,7 @@ end
 ## against those of std/derive.
 def derive_import(key: String, program: Ast.Program) -> List[Ast.ImportDecl]
   written = imports_of(program.declarations).any? do |decl: Ast.ImportDecl| decl.path == "std/derive" end
-  return [] if written or key == "std/derive.agc"
+  return [] if written or key == DERIVE_KEY
 
   case derive_span(program.declarations)
     some(span) -> [Ast.ImportDecl(id: program.id, path: "std/derive", alias: none, names: [], span: span)]

@@ -39,31 +39,30 @@ struct Expanded
 end
 
 ## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of a
-## generic struct (which calls the function of its derivation with the function's type variables), then, to a fixed
-## point, the generic functions that call or name one. `groups` are the derivation groups of the program
-## (State.Cx.groups), which tell what each derived method is called on.
+## generic struct that their module can reach (which calls the function of its derivation with the function's type
+## variables), then, to a fixed point, the generic functions that call or name one. `groups` are the derivation groups
+## of the program (State.Cx.groups), which tell what each derived method is called on.
 def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, State.Derived]]) -> Map[String, Template]
   generic: Map[String, Template] = {}
-  structs: List[Ast.StructDecl] = []
   for module in modules
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 and node.body.size > 0 ->
           generic = generic.put(node.name, Template(module: module, decl: node))
-        Ast.Decl.Struct(node) if node.type_parameters.size > 0 -> structs = structs.push(node)
         _ -> next
       end
     end
   end
 
-  derived = Derivations.derived_by(groups, structs)
+  derived = Derivations.derived_by(groups, modules)
 
   found: Map[String, Template] = {}
   changed = true
   while changed
     changed = false
     for name in generic.keys
-      next if found.has_key?(name) or !uses?(generic[name].decl, found, derived)
+      template = generic[name]
+      next if found.has_key?(name) or !uses?(template.decl, found, derived.get(template.module.prefix, {}))
 
       found = found.put(name, generic[name])
       changed = true
@@ -272,9 +271,9 @@ end
 private
 
 # Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method of a generic
-# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that some
-# generic struct of the program has (`b.key`). Types are not known yet, so the name decides. The method of a struct
-# with no type parameters needs nothing: its call binds closed types.
+# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that a
+# generic struct the module reaches has (`b.key`, `derived`). Types are not known yet, so the name decides. The method
+# of a struct with no type parameters needs nothing: its call binds closed types.
 def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Map[String, State.DerivedOn]) -> Bool
   work = decl.body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0

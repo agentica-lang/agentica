@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "42a872c4e0c6"
+source_hash: "472af8283e11"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -85,7 +85,7 @@ Las derivaciones de `std/derive` son `to_map`, `key` y `from_map`. Otro nombre q
 
 ## Tus propias derivaciones {#your-own-derivations}
 
-`@Derivation(name)` encima de una función genérica la convierte en una derivación, y `@Derive(name)` encima de una estructura del mismo archivo le da a la estructura un método con el nombre de la función, llamado con el valor: `user.to_yaml` es `to_yaml(user)`.
+`@Derivation(group)` encima de una función genérica la pone en un grupo de derivación, y `@Derive(group)` encima de una estructura del mismo archivo le da a la estructura un método por cada función del grupo, con el nombre de la función y llamado con el valor: `user.to_yaml` es `to_yaml(user)`.
 
 ```agentica
 @Derive(to_yaml, key)
@@ -115,7 +115,7 @@ name: ann
 age: 41
 ```
 
-La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`; otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un nombre en `@Derivation`, y `@Derive` con ese nombre da todos sus métodos. Una derivación no puede llamarse `to_map`, `key` ni `from_map`, y un método no puede llamarse `to_s`, `inspect`, `with` ni `call` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
+La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`; otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`, y una función no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
 
 ## Errores {#errors}
 

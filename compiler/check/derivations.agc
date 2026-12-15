@@ -3,15 +3,13 @@
 ## attributes of one struct give it (State.Cx.derived), and the lookups and helps of a derived method.
 
 import {ATTRIBUTE_NAMES} from "../catalog/builtins"
+import Declarations from "../modules/declarations"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import Help from "check_help"
 import State from "check_state"
-
-## The module of the derivations that need no import, whose group names no other module may take.
-DERIVE_KEY = "std/derive.agc"
 
 ## The names that a method of a value may not have: the builtins of every struct value (`to_s`, `inspect`), the struct
 ## update (`with`) and the call of a function value (`.call`).
@@ -24,11 +22,18 @@ TYPE_RESERVED = ["members", "codec", "values", "parse", "build"]
 ## the methods of its functions by name. The attribute of a function is one `@Derivation` (CHECK-UNKNOWN-ATTRIBUTE,
 ## CHECK-DUPLICATE-ATTRIBUTE) with one name; the function has one type parameter `T` and `value: T` as its only
 ## parameter (CHECK-DERIVATION-SHAPE), or, in a module of std/, `T` in no parameter: a derivation of the type. The
-## method may not have a reserved name, and no module but std/derive may declare a group of std/derive
-## (CHECK-REDEFINED-NAME).
+## method may not have a reserved name, nor the name of a method of std/derive that is called on the other receiver,
+## and no module but std/derive may declare a group of std/derive (CHECK-REDEFINED-NAME). So each method name is called
+## on one receiver in the whole program.
 def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.Cx]
   st = State.fresh()
-  builtin = builtin_groups(modules)
+  builtin = derive_functions(modules)
+  builtin_names = Set.new(builtin.map do |node: Ast.FunctionDecl| node.attributes[0].args[0].name end)
+  kinds: Map[String, State.DerivedOn] = {}
+  for node in builtin
+    kinds = kinds.put(T.display_name(node.name), shape_of(node))
+  end
+
   groups = cx.groups
   for module in modules
     here = State.within(cx, module.file, module.prefix)
@@ -38,15 +43,23 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
           found = try of_function(here, st, module, node)
           if found.some?
             arg = found.unwrap!
-            if module.key != DERIVE_KEY and builtin.include?(arg.name)
-              message = "#{arg.name} is a derivation of std/derive"
-              help = "choose another name for the derivation"
-              return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, arg.span, help))
+            method = T.display_name(node.name)
+            on = shape_of(node)
+            if module.key != Declarations.DERIVE_KEY
+              if builtin_names.include?(arg.name)
+                message = "#{arg.name} is a derivation of std/derive"
+                help = "choose another name for the derivation"
+                return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, arg.span, help))
+              elsif kinds.get(method, on) != on
+                message = "Derive.#{method} is called on #{receiver(kinds[method])}, so a derivation called on "
+                message += "#{receiver(on)} cannot be named #{method}"
+                return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, node.name_span, RENAME))
+              end
             end
 
             key = module.prefix + arg.name
-            derived = State.Derived(template: node.name, on: shape_of(node))
-            groups = groups.put(key, groups.get(key, {}).put(T.display_name(node.name), derived))
+            derived = State.Derived(template: node.name, on: on)
+            groups = groups.put(key, groups.get(key, {}).put(method, derived))
           end
 
         _ -> next
@@ -124,32 +137,40 @@ def type_method(cx: State.Cx, type: String, name: String) -> Optional[String]
   end
 end
 
-## True when a group of the program gives a method `name` that is called on the struct's name.
+## True when a group of the program gives a method `name` that is called on the struct's name, or std/derive does in a
+## program that does not link it.
 def type_level?(cx: State.Cx, name: String) -> Bool
   case methods(cx.groups).get(name)
     some(State.DerivedOn.Type) -> true
-    _ -> false
+    _ -> cx.groups.empty? and UNLINKED_TYPE_CALLS.include?(name)
   end
 end
 
-## What each method that a struct of `nodes` derives is called on. The templates are found (comptime_templates.agc)
-## from the attributes, before the structs are registered. A name that two groups give keeps the first kind.
+## What each method that a generic struct derives is called on, by the prefix of each module whose generic functions
+## may call it: the module of the struct and the modules that import it, directly or through others, as only those can
+## name the struct or get one from a function. So a derivation of the program makes no function of std/ a template.
+## The templates are found (comptime_templates.agc) from the attributes, before the structs are registered.
 def derived_by(
   groups: Map[String, Map[String, State.Derived]],
-  nodes: List[Ast.StructDecl],
-) -> Map[String, State.DerivedOn]
-  named: Map[String, Map[String, State.Derived]] = {}
-  for node in nodes
-    for attribute in node.attributes
-      for arg in attribute.args
-        if groups.has_key?(arg.linked)
-          named = named.put(arg.linked, groups[arg.linked])
-        end
+  modules: List[Linker.LinkedModule],
+) -> Map[String, Map[String, State.DerivedOn]]
+  importers = importers_of(modules)
+  out: Map[String, Map[String, State.DerivedOn]] = {}
+  for module in modules
+    kinds = methods(generic_groups(groups, module))
+    next if kinds.empty?
+
+    for prefix in reaching(importers, module.prefix)
+      seen = out.get(prefix, {})
+      for method in kinds.keys
+        seen = seen.put(method, kinds[method])
       end
+
+      out = out.put(prefix, seen)
     end
   end
 
-  methods(named)
+  out
 end
 
 ## The call of a derivation of the type as written, with the parameter names of its function: `User.from_map(map)`.
@@ -181,8 +202,11 @@ end
 private
 
 ## The derivations of std/derive, which the help names in a program that does not link std/derive, so has no group of
-## it.
+## it, and those of them called on the struct's name.
 UNLINKED_HELP = ["to_map", "key", "from_map"]
+UNLINKED_TYPE_CALLS = ["from_map"]
+
+RENAME = "rename the function"
 
 # The `@Derivation` argument of a function, or none for a function without attributes.
 def of_function(
@@ -277,7 +301,7 @@ def check_reserved(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result
   return ok(true) if !reserved.include?(name)
 
   message = "#{receiver}.#{name} is a builtin, so a derivation cannot be named #{name}"
-  error(State.fail_help(cx, st, "CHECK-REDEFINED-NAME", message, node.name_span, "rename the function"))
+  error(State.fail_help(cx, st, "CHECK-REDEFINED-NAME", message, node.name_span, RENAME))
 end
 
 def shape_failure(cx: State.Cx, st: State.St, message: String, span: Source.Span, help: String) -> String
@@ -305,25 +329,99 @@ def mentions?(type: Ast.TypeRef, parameter: String) -> Bool
   type.name == parameter or type.args.any? do |arg: Ast.TypeRef| mentions?(arg, parameter) end
 end
 
-# The names of the groups of std/derive.
-def builtin_groups(modules: List[Linker.LinkedModule]) -> Set[String]
-  names: List[String] = []
+# The functions of std/derive that declare a derivation.
+def derive_functions(modules: List[Linker.LinkedModule]) -> List[Ast.FunctionDecl]
+  found: List[Ast.FunctionDecl] = []
   for module in modules
-    next if module.key != DERIVE_KEY
+    next if module.key != Declarations.DERIVE_KEY
 
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if !node.attributes.empty? and !node.attributes[0].args.empty? ->
-          names = names.push(node.attributes[0].args[0].name)
+          found = found.push(node)
         _ -> next
       end
     end
   end
 
-  Set.new(names)
+  found
 end
 
-# What each method of the groups is called on; a name that two groups give keeps the first kind.
+def receiver(on: State.DerivedOn) -> String
+  case on
+    State.DerivedOn.Value -> "a value"
+    State.DerivedOn.Type -> "the struct's name"
+  end
+end
+
+# The groups that the generic structs of a module derive.
+def generic_groups(
+  groups: Map[String, Map[String, State.Derived]],
+  module: Linker.LinkedModule,
+) -> Map[String, Map[String, State.Derived]]
+  named: Map[String, Map[String, State.Derived]] = {}
+  for decl in module.declarations
+    case decl
+      Ast.Decl.Struct(node) if node.type_parameters.size > 0 ->
+        for attribute in node.attributes
+          for arg in attribute.args
+            if groups.has_key?(arg.linked)
+              named = named.put(arg.linked, groups[arg.linked])
+            end
+          end
+        end
+
+      _ -> next
+    end
+  end
+
+  named
+end
+
+# The prefixes of the modules that import each module, by its prefix: through an alias or by name.
+def importers_of(modules: List[Linker.LinkedModule]) -> Map[String, List[String]]
+  prefixes: Map[String, String] = {}
+  for module in modules
+    prefixes = prefixes.put(module.key, module.prefix)
+  end
+
+  out: Map[String, List[String]] = {}
+  for module in modules
+    imported = module.named.values.map do |name: String| Linker.prefix_of(name) end
+    for key in module.aliases.values
+      if prefixes.has_key?(key)
+        imported = imported.push(prefixes[key])
+      end
+    end
+
+    for prefix in Set.new(imported).to_a
+      out = out.put(prefix, out.get(prefix, []).push(module.prefix))
+    end
+  end
+
+  out
+end
+
+# The module `prefix` and every module that imports it, directly or through others.
+def reaching(importers: Map[String, List[String]], prefix: String) -> List[String]
+  found = [prefix]
+  seen = Set.new([prefix])
+  at = 0
+  while at < found.size
+    for importer in importers.get(found[at], [])
+      if !seen.include?(importer)
+        seen = seen.add(importer)
+        found = found.push(importer)
+      end
+    end
+
+    at += 1
+  end
+
+  found
+end
+
+# What each method of the groups is called on (one receiver for each name, as `register` checks).
 def methods(groups: Map[String, Map[String, State.Derived]]) -> Map[String, State.DerivedOn]
   out: Map[String, State.DerivedOn] = {}
   for key in groups.keys

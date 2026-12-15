@@ -44,6 +44,7 @@ YAML = ('@Derivation(to_yaml)\ndef to_yaml[T](value: T) -> String\n  lines: List
         '  comptime for field in T.members\n    lines = lines.push("#{field.name}: #{value[field]}")\n  end\n\n'
         '  lines.join("\\n")\nend\n\n')
 YAML_DOT = "@Derive(to_yaml)\nstruct Dot\n  x: Int\nend\n\n"
+BOX_YAML = "@Derive(to_yaml)\nstruct Box[T]\n  value: T\nend\n\nprivate\n\n" + YAML
 
 
 def with_yaml(*lines, head=YAML_DOT, functions=YAML):
@@ -217,6 +218,10 @@ CASES = [
      "Dot.from_map({})", None),
     ("from_map of an enum", main("puts(Color.from_map({}).ok?)", head="enum Color\n  Red\nend\n\n"),
      "CHECK-UNKNOWN-METHOD", "Color.from_map({})", None),
+    ("values of an enum called with parentheses", main("puts(Color.values())", head="enum Color\n  Red\nend\n\n"),
+     "CHECK-UNKNOWN-NAME", "Color.values()", None),
+    ("to_map in a program with no attribute", main("puts(Dot(x: 1).to_map)", head="struct Dot\n  x: Int\nend\n\n"),
+     "CHECK-UNKNOWN-FIELD", "Dot(x: 1).to_map", None),
     ("from_map of a public struct of another module", other(['puts(P.Pub.from_map({"id": "1"}).ok?)'], PUB),
      None, None, None),
     ("from_map in the owner of a struct with private fields", other(["puts(P.shown())"], CONN), None, None, None),
@@ -236,6 +241,21 @@ CASES = [
     ("a derived method of a generic struct in a generic function",
      with_yaml("puts(shown(Box(value: 1)))", head="@Derive(to_yaml)\nstruct Box[T]\n  value: T\nend\n\n",
           functions=YAML + "def shown[T](box: Box[T]) -> String = box.to_yaml\n\n"), None, None, None),
+    ("a private derivation of another module", other(["puts(P.Dot(x: 1).to_yaml)"], YAML_DOT + "private\n\n" + YAML),
+     None, None, None),
+    ("a derived method of a generic struct of another module in a generic function",
+     other(["puts(shown(P.Box(value: 1)))"], BOX_YAML,
+           head="def shown[T](box: P.Box[T]) -> String = box.to_yaml\n\n"), None, None, None),
+    ("a derived method of a generic struct that a generic function gets through another module",
+     {"main.agc": 'import M from "mid"\n\ndef shown[T](value: T) -> String = M.boxed(value).to_yaml\n\n'
+                  "def main() -> Void\n  puts(shown(1))\nend\n",
+      "mid.agc": 'import P from "pub"\n\ndef boxed[T](value: T) -> P.Box[T] = P.Box(value: value)\n',
+      "pub.agc": BOX_YAML}, None, None, None),
+    ("a derived method named like a builtin method",
+     main("puts([1, 2].size)", "puts(Box(value: 1).size)", "puts(sized(Box(value: 1)))",
+          head="@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n@Derivation(measure)\n"
+               "def size[T](value: T) -> Int = 1\n\ndef sized[T](box: Box[T]) -> Int = box.size\n\n"),
+     None, None, None),
     ("a derivation inside a module block",
      with_yaml("puts(Shapes.Dot(x: 1).to_yaml)", head="",
           functions="module Shapes\n  @Derive(to_yaml)\n  struct Dot\n    x: Int\n  end\n\n"
@@ -271,6 +291,8 @@ CASES = [
      None),
     ("a method named with", derivation("def with[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "with", None),
     ("a method named call", derivation("def call[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "call", None),
+    ("a method of a value named like from_map", derivation("def from_map[T](value: T) -> String"),
+     "CHECK-REDEFINED-NAME", "from_map", None),
     ("a derivation named like one of std/derive", derivation("def f[T](value: T) -> String", name="to_map"),
      "CHECK-REDEFINED-NAME", "to_map", None),
     ("a field named like a method of the derivation",
@@ -320,6 +342,8 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "Box[" in found["help"]
     if name == "a method of a derivation of the file, not derived":
         assert "@Derive(to_yaml)" in found["help"]
+    if name == "to_map in a program with no attribute":
+        assert "@Derive(to_map)" in found["help"]
     if code == "CHECK-TYPE-MISMATCH" and text is None:
         assert found["file"].endswith("derive.agc")
 
@@ -371,3 +395,20 @@ def test_from_map_is_defined_and_referenced_as_its_std_derive_function(tmp_path)
     report = refs_answer(("main.agc", where(FROM, "from_map(")), cwd=tmp_path)
     assert places(report) == [("main.agc", *where(FROM, "from_map("), "call", "main"),
                               ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main")]
+
+
+SIZED = ('import Heap from "std/heap"\n\n@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n'
+         "@Derivation(measure)\ndef size[T](value: T) -> Int = 1\n\n"
+         "def sized[T](box: Box[T]) -> Int = box.size\n\ndef main() -> Void\n"
+         "  heap = Heap.push(Heap.new do |a: Int, b: Int| a < b end, 3)\n"
+         "  puts(Heap.size(heap) + sized(Box(value: 2)))\nend\n")
+
+
+def test_a_derived_method_makes_templates_only_of_the_modules_that_reach_the_struct(tmp_path):
+    """Heap.push reads heap.size but cannot name Box, so it stays one function; sized gets an instance."""
+    (tmp_path / "main.agc").write_text(SIZED, encoding="utf-8")
+    result = run(cli() + ["compile", "main.agc", "-o", "main.agcb"], cwd=tmp_path)
+    assert result.code == 0, result.stderr
+    compiled = (tmp_path / "main.agcb").read_bytes()
+    assert b"sized[Int]" in compiled
+    assert b"push[Int]" not in compiled

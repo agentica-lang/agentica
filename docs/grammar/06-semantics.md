@@ -857,12 +857,12 @@ errors. The rules:
   name. Two derivations that give one method name are `CHECK-DERIVE-CLASH` at
   the second.
 - The attribute needs no import: it links `std/derive` into the program by
-  itself (so does `@Derivation`), and binds no name, so `Derive.key(u)` still needs
-  `import Derive from "std/derive"`. An import of `std/derive` that only the
-  attribute would use is `CHECK-UNUSED-IMPORT`. `Derive` and
-  `Derivation` are reserved: a declaration, an import alias or an imported
-  name `Derive` or `Derivation` is `CHECK-REDEFINED-NAME`, except the alias
-  `Derive` of `std/derive` itself.
+  itself (so does `@Derivation`), and binds no name, so `Derive.key(u)` still
+  needs `import Derive from "std/derive"`. An import of `std/derive` that only
+  the attribute would use is `CHECK-UNUSED-IMPORT`. `Derive` and `Derivation`
+  are reserved: a declaration, an import alias or an imported name `Derive` or
+  `Derivation` is `CHECK-REDEFINED-NAME`, except the alias `Derive` of
+  `std/derive` itself.
 - A derived method is called as a builtin method without arguments: `u.key`,
   `u.key()`, `maybe&.key`, `u |> key()` (a function of the program named `key`
   wins in a pipe, as for any method); an argument is `CHECK-ARITY`. It is no
@@ -880,8 +880,10 @@ errors. The rules:
   `CHECK-UNKNOWN-METHOD`, both with the call form as help; `User |>
   from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as for `parse`.
 - A generic function is a template (see above) when it reads or calls a member
-  named like a derivation that some generic struct derives (`b.key`,
-  `Box.from_map(map)`); such a function has the limits of a template.
+  named like a method that a generic struct derives (`b.key`,
+  `Box.from_map(map)`), and the struct is declared in its module or in a module
+  that its module imports, directly or through others; such a function has the
+  limits of a template.
 - A field of a type that the template does not support is reported when a call
   asks for the instance, as for `Derive.key(u)`. A generic struct derives for
   each type it is used with.
@@ -895,10 +897,10 @@ errors. The rules:
 
 ### Derivations
 
-`@Derivation(name)` above a generic function makes it a method of the
-derivation `name`, and `@Derive(name)` above a struct of the same module gives
-the struct that method: `user.to_yaml` is `to_yaml(user)`, with the same
-instance and errors.
+`@Derivation(group)` above a generic function puts it in the derivation
+`group`, and `@Derive(group)` above a struct of the same module gives the
+struct one method for each function of the group, named as the function:
+`user.to_yaml` is `to_yaml(user)`, with the same instance and errors.
 
 ```ruby
 @Derive(to_yaml)
@@ -932,9 +934,10 @@ end
   (`CHECK-DERIVATION-SHAPE` at the second), once (`CHECK-DUPLICATE-ATTRIBUTE`);
   `@Derive` above a `def` is `CHECK-UNKNOWN-ATTRIBUTE`.
 - A method of a value may not be named `to_s`, `inspect`, `with` or `call`,
-  and a method of the type `members`, `codec`, `values`, `parse` or `build`:
-  `CHECK-REDEFINED-NAME` at the function name. A derived method never replaces
-  a builtin one.
+  and a method of the type `members`, `codec`, `values`, `parse` or `build`;
+  nor may a method be named like one of `std/derive` called on the other
+  receiver (`from_map` for a method of a value): `CHECK-REDEFINED-NAME` at the
+  function name. A derived method never replaces a builtin one.
 - The function stays a function: `to_yaml(user)` calls it too.
 
 ### Private fields
