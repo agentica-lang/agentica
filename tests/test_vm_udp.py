@@ -227,11 +227,12 @@ def test_tasks_sharing_a_socket_read_every_datagram_once_through_cancelled_reads
 # Reads cancelled by a 1 ms Task.map deadline while datagrams arrive. A read served on the I/O thread just before its
 # cancel gives the datagram back, so none is taken twice. At one scheduler a cancel always lands before the reader's
 # turn, so none is lost either; at four, one that lands after the read returned loses its datagram with the task
-# (site/content/library/concurrency/task.md). The loop ends when all came or after 300 empty rounds.
+# (site/content/library/concurrency/task.md). The loop ends at the "end" datagram, or 3 s after the last arrival when a
+# cancel lost that one.
 CANCEL_RACE_PROGRAM = """\
 def take(seen: List[Int], item: Result[UDP.Datagram]) -> List[Int]
   case item
-    ok(got) -> seen.push(got.data.decode("UTF-8").unwrap!.to_i!)
+    ok(got) -> seen.push(got.data.decode("UTF-8").unwrap!.to_i.unwrap_or(-1))
     error(_) -> seen
   end
 
@@ -239,12 +240,11 @@ end
 
 def main() -> Void
   socket = UDP.bind("127.0.0.1", 0).unwrap!
-  total = System.args()[0].to_i!
   puts(UDP.local_port(socket))
   IO.flush()
   seen: List[Int] = []
-  quiet = 0
-  while seen.size < total and quiet < 300
+  last = Time.monotonic_ms
+  while not seen.include?(-1) and Time.monotonic_ms - last < 3000
     before = seen.size
     round = Task.map([socket, socket], 2, 1) do |s: UDP.Socket| UDP.recvfrom(s, 100, 60000) end
     for item in round
@@ -252,15 +252,14 @@ def main() -> Void
     end
 
     seen = take(seen, UDP.recvfrom(socket, 100, 1))
-    if seen.size == before
-      quiet += 1
-    else
-      quiet = 0
+    if seen.size > before
+      last = Time.monotonic_ms
     end
 
   end
 
-  texts = seen.sort.map do |n: Int| n.to_s end
+  numbers = seen.select do |n: Int| n >= 0 end
+  texts = numbers.sort.map do |n: Int| n.to_s end
   puts(texts.join(","))
 end
 """
@@ -269,15 +268,18 @@ end
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_reads_cancelled_while_datagrams_arrive_take_none_twice(tmp_path, adopt, schedulers):
     sent = 300
-    vm = adopt(start_vm(compile_text(CANCEL_RACE_PROGRAM, "udp_cancel_race", tmp_path), str(sent),
+    vm = adopt(start_vm(compile_text(CANCEL_RACE_PROGRAM, "udp_cancel_race", tmp_path),
                         env={"AGENTICA_SCHEDULERS": schedulers}))
     port = int(vm.next_line())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
         for seq in range(sent):
             peer.sendto(b"%d" % seq, ("127.0.0.1", port))
             time.sleep(0.001)
+        peer.sendto(b"end", ("127.0.0.1", port))
     seen = [int(text) for text in vm.next_line().split(",") if text]
     assert vm.wait() == 0, vm.stderr_text()
     assert len(seen) == len(set(seen)) and set(seen) <= set(range(sent)), seen
     if schedulers == "1":
         assert seen == list(range(sent))
+    # 25 runs, 8 at once, lost at most 18 of 300; the floor allows four times that, and fails a run that reads nothing.
+    assert len(seen) >= sent * 3 // 4, len(seen)

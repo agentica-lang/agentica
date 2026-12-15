@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "652e7dd95dc6"
+source_hash: "52be7fba54c7"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -221,7 +221,7 @@ UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: 
 UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
 ```
 
-`send` envía `bytes` (como mucho 65535; un datagrama IPv4 lleva como mucho 65507) como un datagrama a `host` y `port`; el tiempo de espera cubre la búsqueda de un nombre de host. Un datagrama que el sistema no puede tomar en el momento espera en una cola: si el tiempo de espera vence ahí, `send` devuelve `net.timeout`, pero el datagrama aún puede salir más tarde. `recvfrom` espera el siguiente datagrama y devuelve un `UDP.Datagram` con `data`, y el `host` numérico (`"127.0.0.1"`, `"::1"`, y una dirección de enlace local con su zona, `"fe80::1%eth0"`) y el `port` del emisor, listos para responder con `send`. `max_bytes` va de 1 a 65535. Un datagrama más largo que `max_bytes` devuelve `network: datagram exceeds max_bytes` (clase `net.too_large`) y se pierde, nunca se corta; la llamada siguiente toma el datagrama siguiente. Solo un `recvfrom` de un socket espera a la vez; los demás hacen cola en orden.
+`send` envía `bytes` (como mucho 65535; un datagrama IPv4 lleva como mucho 65507) como un datagrama a `host` y `port`; el tiempo de espera cubre la búsqueda de un nombre de host. Un datagrama que el sistema no puede tomar en el momento espera en una cola: si el tiempo de espera vence ahí, `send` devuelve `net.timeout`, pero el datagrama aún puede salir más tarde. `recvfrom` espera el siguiente datagrama y devuelve un `UDP.Datagram` con `data`, y el `host` numérico (`"127.0.0.1"`, `"::1"`, y una dirección de enlace local con su zona, `"fe80::1%eth0"`, en Windows `"fe80::1%12"`) y el `port` del emisor, listos para responder con `send`. `max_bytes` va de 1 a 65535. Un datagrama más largo que `max_bytes` devuelve `network: datagram exceeds max_bytes` (clase `net.too_large`) y se pierde, nunca se corta; la llamada siguiente toma el datagrama siguiente. Solo un `recvfrom` de un socket espera a la vez; los demás hacen cola en orden.
 
 El socket lee solo mientras espera un `recvfrom`, así que los datagramas esperan en el búfer de recepción del sistema, y el sistema descarta lo que no cabe ahí. Un tiempo de espera no cierra el socket: un datagrama está entero o no está. Una tarea cancelada mientras espera no toma ningún datagrama.
 

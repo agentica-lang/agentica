@@ -141,7 +141,8 @@ static void finish(request *q) {
 }
 
 /* The text and port of a sender's address; false for a family other than IPv4 and IPv6. A scoped IPv6 address (a
-   link-local one) keeps its zone, "%" and the interface's name or else its index, so a send back reaches it. */
+   link-local one) keeps its zone as uv_ip6_addr reads it back (the interface's name, on Windows its index), so a send
+   back reaches it. */
 static bool address_of(const struct sockaddr *a, char *text, int64_t *port) {
   if (a->sa_family == AF_INET) {
     const struct sockaddr_in *v4 = (const struct sockaddr_in *)(const void *)a;
@@ -156,7 +157,7 @@ static bool address_of(const struct sockaddr *a, char *text, int64_t *port) {
   char zone[UV_IF_NAMESIZE];
   size_t size = sizeof zone;
   size_t used = strlen(text);
-  if (uv_if_indextoname(v6->sin6_scope_id, zone, &size) == 0)
+  if (uv_if_indextoiid(v6->sin6_scope_id, zone, &size) == 0)
     snprintf(text + used, PEER_TEXT - used, "%%%s", zone);
   else
     snprintf(text + used, PEER_TEXT - used, "%%%u", (unsigned)v6->sin6_scope_id);

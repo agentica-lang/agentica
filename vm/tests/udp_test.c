@@ -2,9 +2,18 @@
  * vm/udp.c from inside: the text of a scoped IPv6 sender, and the datagram that a read served just before its cancel
  * gives back to the front of the socket.
  */
+/* finish() readies the job; here there is none, so the test counts the calls. */
+#define agc_io_ready test_io_ready
 #include "../udp.c"
 
 #include <assert.h>
+
+static int readied;
+
+void test_io_ready(agc_io_job *j) {
+  (void)j;
+  readied++;
+}
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 static void text_is(const struct sockaddr_in6 *a, const char *expected) {
@@ -18,19 +27,28 @@ static void text_is(const struct sockaddr_in6 *a, const char *expected) {
   assert(port == 4000);
 }
 
+/* The text of a scoped sender reads back, through uv_ip6_addr as UDP.send reads its host, to the same scope. */
 static void scoped_addresses_keep_their_zone(void) {
   struct sockaddr_in6 a;
   assert(uv_ip6_addr("fe80::1", 4000, &a) == 0);
   text_is(&a, "fe80::1");
-  char name[UV_IF_NAMESIZE], expected[PEER_TEXT];
-  size_t size = sizeof name;
-  a.sin6_scope_id = 1;
-  if (uv_if_indextoname(1, name, &size) == 0) {
-    snprintf(expected, sizeof expected, "fe80::1%%%s", name);
+  int named = 0;
+  for (unsigned scope = 1; scope <= 16; scope++) {
+    char iid[UV_IF_NAMESIZE], expected[PEER_TEXT];
+    size_t size = sizeof iid;
+    if (uv_if_indextoiid(scope, iid, &size)) continue;
+    a.sin6_scope_id = scope;
+    snprintf(expected, sizeof expected, "fe80::1%%%s", iid);
     text_is(&a, expected);
+    struct sockaddr_in6 back;
+    assert(uv_ip6_addr(expected, 4000, &back) == 0 && back.sin6_scope_id == scope);
+    named++;
   }
+  assert(named > 0);
+#ifndef _WIN32
   a.sin6_scope_id = 999999;
   text_is(&a, "fe80::1%999999");
+#endif
 }
 
 static request *served_read(udp *n, const char *data, bool too_large) {
@@ -76,8 +94,34 @@ static void a_cancelled_read_gives_its_datagram_back_first(void) {
   settle(n);
 }
 
+/* A send that libuv completed before a close of the socket is sent, not closed. */
+static void a_send_done_before_a_close_is_sent(void) {
+  udp *n = calloc(1, sizeof *n);
+  assert(n);
+  n->closed = true;
+  request *q = calloc(1, sizeof *q);
+  assert(q);
+  q->kind = REQ_SEND;
+  q->n = n;
+  q->sending = true;
+  readied = 0;
+  sent(&q->send, 0);
+  assert(readied == 1 && q->finished && !q->closed && q->status == 0);
+  request *late = calloc(1, sizeof *late);
+  assert(late);
+  late->kind = REQ_SEND;
+  late->n = n;
+  late->sending = true;
+  sent(&late->send, UV_ECANCELED);
+  assert(readied == 2 && late->closed);
+  free_request(q);
+  free_request(late);
+  settle(n);
+}
+
 int main(void) {
   scoped_addresses_keep_their_zone();
+  a_send_done_before_a_close_is_sent();
   a_cancelled_read_gives_its_datagram_back_first();
   return 0;
 }

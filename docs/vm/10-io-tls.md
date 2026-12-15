@@ -328,9 +328,9 @@ the request.
 - **Bind.** The host resolves (`AF_UNSPEC`, `SOCK_DGRAM`, `AI_PASSIVE`; a
   literal address needs no lookup). Each address gets a fresh handle, since
   libuv keeps the fd of a failed bind; the first that binds is kept, else the
-  first failure other than `EADDRNOTAVAIL` or `EAFNOSUPPORT`.
-  An IPv6 socket is bound with `UV_UDP_IPV6ONLY`, so a socket has one family on
-  every system. A send resolves within that family.
+  first failure other than `EADDRNOTAVAIL` or `EAFNOSUPPORT`, or else the
+  first failure. An IPv6 socket is bound with `UV_UDP_IPV6ONLY`, so a socket
+  has one family on every system. A send resolves within that family.
 - **Receive.** The socket reads only while a `recvfrom` waits, into a 64 KiB
   buffer, and stops with the first datagram, so the receive queue is the
   system's socket buffer, and the system drops what does not fit (the VM keeps
@@ -342,6 +342,6 @@ the request.
   queued (the system said `EAGAIN`) stays queued after its timeout, so the
   datagram may still go out.
 - **Sender.** A scoped IPv6 sender keeps its zone (`%` and the interface name,
-  or its index), so `send` can answer it.
+  on Windows its index: what `uv_ip6_addr` reads back), so `send` can answer it.
 - **Fuzzing.** Under `no_files`, `UDP.bind` and `UDP.send` end the run with
   `RUNTIME-INTERNAL`.
