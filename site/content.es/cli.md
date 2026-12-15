@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "1e4b04c74e77"
+source_hash: "6064dad12506"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -148,7 +148,7 @@ src/orders.agc:8:1 def total(order: Order) -> Int
 src/orders.agc:14:1 private def round_cents(value: Float) -> Int
 ```
 
-`outline` analiza su archivo, así que las importaciones no tienen que existir. Un archivo que vuelve a exportar un nombre (`export Url.parse`) también se enlaza, así que se lista la declaración original con su documentación. Cada línea empieza con `file:line:column`, como `rg`; las declaraciones privadas también se listan, con `private` delante, y una reexportación se escribe `export Alias.name`. `--json` añade la documentación `##`, la firma, `exported`, los tramos y los campos o variantes; un bloque de módulo (clase `module`) lista sus declaraciones bajo `items`.
+`outline` analiza su archivo, así que las importaciones no tienen que existir. Un archivo que vuelve a exportar un nombre (`export Url.parse`) también se enlaza, así que se lista la declaración original con su documentación, y también un archivo con `@Derive(...)` encima de una estructura, así que la estructura lista sus métodos derivados (`derived value Dot.to_row from Orm.row`; `derived` en `--json`, cada uno con su `name`, `kind` `value` o `type`, `group` y `signature`); un archivo que no se enlaza no lista ninguno de los dos. Cada línea empieza con `file:line:column`, como `rg`; las declaraciones privadas también se listan, con `private` delante, y una reexportación se escribe `export Alias.name`. `--json` añade la documentación `##`, la firma, `exported`, los tramos y los campos o variantes; un bloque de módulo (clase `module`) lista sus declaraciones bajo `items`.
 
 ## Tipo en una posición {#type-at-a-position}
 
@@ -187,7 +187,7 @@ src/orders.agc:22:14 read in total
 src/report.agc:31:5 construct in sample
 ```
 
-La primera línea es la declaración. Cada una de las demás líneas es un uso, con su clase (`call`, `value`, `type`, `construct`, `read`, `pattern`, `binding`, `import` para su nombre en una lista de importación, `export` para su nombre en una reexportación (`export Models.make`), `argument` para el nombre de un argumento con nombre en una llamada, `verbose` de `check(gen, verbose: true)`, o `qualifier` para el nombre de un bloque de módulo escrito antes de uno de sus nombres, `Counter` de `Counter.start(1)`) y la función en la que está. Los usos de un alias (`create(` tras `import {make as create}`) son llamadas de `make`; el nombre de la lista de importación es el `make` y no el alias, así que un renombrado compara el texto del span con el nombre antiguo y deja en paz los usos del alias. La posición puede estar en un uso o en la declaración. Dos campos con un mismo nombre en dos estructuras nunca se mezclan. Un nombre al que responden varias declaraciones es `QUERY-AMBIGUOUS-NAME`; su ayuda lista cada una como `FILE:LINE:COL` para la forma con posición. Con `--json` la respuesta es un objeto, `{version, command, query, definition, builtin, references, skipped}`.
+La primera línea es la declaración. Cada una de las demás líneas es un uso, con su clase (`call`, `value`, `type`, `construct`, `read`, `pattern`, `binding`, `import` para su nombre en una lista de importación, `export` para su nombre en una reexportación (`export Models.make`), `argument` para el nombre de un argumento con nombre en una llamada, `verbose` de `check(gen, verbose: true)`, `attribute` para un grupo de derivación en `@Derive(...)` o `@Derivation(...)`, que es un uso de cada función del grupo y cuya definición es la primera, o `qualifier` para el nombre de un bloque de módulo escrito antes de uno de sus nombres, `Counter` de `Counter.start(1)`) y la función en la que está. Los usos de un alias (`create(` tras `import {make as create}`) son llamadas de `make`; el nombre de la lista de importación es el `make` y no el alias, así que un renombrado compara el texto del span con el nombre antiguo y deja en paz los usos del alias. La posición puede estar en un uso o en la declaración. Dos campos con un mismo nombre en dos estructuras nunca se mezclan. Un nombre al que responden varias declaraciones es `QUERY-AMBIGUOUS-NAME`; su ayuda lista cada una como `FILE:LINE:COL` para la forma con posición. Con `--json` la respuesta es un objeto, `{version, command, query, definition, builtin, references, skipped}`.
 
 ## Opciones {#options}
 

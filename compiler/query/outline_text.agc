@@ -90,7 +90,11 @@ def member_lines(file: String, item: Model.Item) -> List[String]
     "#{place(file, range)} private fields of #{item.name}"
   end
 
-  fields.concat(variants).concat(hidden)
+  derived = item.derived.map do |found: Model.Derived|
+    "#{place(file, item.name_range)} derived #{found.kind} #{item.name}.#{found.name} from #{found.group}"
+  end
+
+  fields.concat(variants).concat(hidden).concat(derived)
 end
 
 def variant_line(file: String, enum_name: String, variant: Model.Variant) -> String

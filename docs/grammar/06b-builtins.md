@@ -250,7 +250,9 @@ None of them runs the program. The contract that page leaves out:
 - `agentica doc PATH` and `outline FILE` take a source file or a `std/` module
   name and only lex and parse it, so its imports need not exist; a file that
   re-exports a name (`export Url.parse`) is also linked, and a re-export whose
-  module does not link is left out of `outline`. A lex or parse error exits 1;
+  module does not link is left out of `outline`. `outline` also links a file
+  with `@Derive(...)` above a struct, for the derived methods it lists; a file
+  that does not link lists none. A lex or parse error exits 1;
   an unreadable path exits 2 (`QUERY-USAGE` in `outline`).
 - `agentica help std/MODULE[.NAME] --json`: a module is `{module, doc, items:
   [{kind, name, summary}]}`, and a name has the `help NAME --json` fields that
