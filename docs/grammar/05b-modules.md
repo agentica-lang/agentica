@@ -68,7 +68,8 @@ the alias, with the help `remove import Alias from "path"`. A use is any place
 that writes a name with the alias first: a call, a `&function` value, a type
 (in an annotation, a signature, a field or a block parameter), a construction,
 an enum constructor or a pattern, an enum type and a constant (`Alias.NAME`),
-and the alias of a re-export (`export Alias.name`). A regex literal counts as a
+a derivation in an attribute (`@Derive(Alias.group)`) and the alias of a
+re-export (`export Alias.name`). A regex literal counts as a
 use of the `std/regex` import and a `<<~EAG` template as a use of the `std/eag`
 import, since each needs it in some form. A use inside a function that nothing
 calls counts: the rule is about the text of the file. An import

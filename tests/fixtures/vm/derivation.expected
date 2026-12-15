@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 530,
+  "steps": 703,
   "stdout": [
     "name: ann",
     "age: 41",
@@ -23,6 +23,13 @@
     "6",
     "value",
     "tag name=t",
+    "color=red size=2",
+    "2",
+    "color,size",
+    "red,2",
+    "true",
+    "value",
+    "left,right 1,2",
     ""
   ],
   "stderr": []

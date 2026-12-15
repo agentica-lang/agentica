@@ -1,22 +1,22 @@
-program #17 0:1:1-208:18:1
-  declaration: export-decl #14 33:3:1-64:6:1 doc="A user."
-    declaration: struct-decl #2 33:3:1-64:6:1 name="User" doc="A user."
-      attribute: attribute 11:2:1-32:2:22 name-span=12:2:2-18:2:8 spans=[19:2:9-25:2:15,27:2:17-30:2:20] name="Derive" args=["to_map","key"]
-      field: field-decl #1 47:4:3-60:5:1 name="name"
-        type: type-ref #0 53:4:9-59:4:15 name="String"
-  declaration: export-decl #15 65:7:1-141:14:1
-    declaration: module-decl #7 65:7:1-141:14:1 name="Shapes"
-      declaration: export-decl #6 108:10:3-137:13:1
-        declaration: struct-decl #5 108:10:3-137:13:1 name="Dot" type-parameters=["T"]
-          attribute: attribute 81:8:3-93:8:15 name-span=82:8:4-88:8:10 spans=[89:8:11-92:8:14] name="Derive" args=["key"]
-          attribute: attribute 96:9:3-105:9:12 name-span=97:9:4-102:9:9 spans=[103:9:10-104:9:11] name="Other" args=["a"]
-          field: field-decl #4 126:11:5-131:12:1 name="x"
-            type: type-ref #3 129:11:8-130:11:9 name="T"
-  declaration: export-decl #16 173:17:1-208:18:1 doc="Fields."
-    declaration: function-decl #13 173:17:1-208:18:1 name="fields" type-parameters=["T"] doc="Fields." expression
-      attribute: attribute 153:16:1-172:16:20 name-span=154:16:2-164:16:12 spans=[165:16:13-171:16:19] name="Derivation" args=["fields"]
-      param: param #9 187:17:15-195:17:23 name="value"
-        type: type-ref #8 194:17:22-195:17:23 name="T"
-      result: type-ref #10 200:17:28-203:17:31 name="Int"
-      body: return-stmt #12 206:17:34-207:17:35 implicit
-        value: literal #11 206:17:34-207:17:35 value=int:1
+program #17 0:1:1-217:18:1
+  declaration: export-decl #14 42:3:1-73:6:1 doc="A user."
+    declaration: struct-decl #2 42:3:1-73:6:1 name="User" doc="A user."
+      attribute: attribute 11:2:1-41:2:31 name-span=12:2:2-18:2:8 spans=[19:2:9-25:2:15,27:2:17-34:2:24,36:2:26-39:2:29] name="Derive" args=["to_map","Orm.row","key"]
+      field: field-decl #1 56:4:3-69:5:1 name="name"
+        type: type-ref #0 62:4:9-68:4:15 name="String"
+  declaration: export-decl #15 74:7:1-150:14:1
+    declaration: module-decl #7 74:7:1-150:14:1 name="Shapes"
+      declaration: export-decl #6 117:10:3-146:13:1
+        declaration: struct-decl #5 117:10:3-146:13:1 name="Dot" type-parameters=["T"]
+          attribute: attribute 90:8:3-102:8:15 name-span=91:8:4-97:8:10 spans=[98:8:11-101:8:14] name="Derive" args=["key"]
+          attribute: attribute 105:9:3-114:9:12 name-span=106:9:4-111:9:9 spans=[112:9:10-113:9:11] name="Other" args=["a"]
+          field: field-decl #4 135:11:5-140:12:1 name="x"
+            type: type-ref #3 138:11:8-139:11:9 name="T"
+  declaration: export-decl #16 182:17:1-217:18:1 doc="Fields."
+    declaration: function-decl #13 182:17:1-217:18:1 name="fields" type-parameters=["T"] doc="Fields." expression
+      attribute: attribute 162:16:1-181:16:20 name-span=163:16:2-173:16:12 spans=[174:16:13-180:16:19] name="Derivation" args=["fields"]
+      param: param #9 196:17:15-204:17:23 name="value"
+        type: type-ref #8 203:17:22-204:17:23 name="T"
+      result: type-ref #10 209:17:28-212:17:31 name="Int"
+      body: return-stmt #12 215:17:34-216:17:35 implicit
+        value: literal #11 215:17:34-216:17:35 value=int:1

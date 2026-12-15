@@ -13,6 +13,7 @@ import NativeLibrary from "../packages/native_library"
 import Ast from "../syntax/ast"
 import Parser from "../syntax/parser"
 import Source from "../syntax/source"
+import Suggest from "../syntax/suggest"
 import Declarations from "declarations"
 import Failure from "link_failure"
 import Modules from "modules"
@@ -141,33 +142,105 @@ def rewrite_struct(cx: Resolve.Context, node: Ast.StructDecl) -> Result[Ast.Decl
     fields = fields.push(field.with(type: type, default: default))
   end
 
-  attributes = rewrite_attributes(cx, node.attributes)
+  attributes = try rewrite_attributes(cx, node.attributes)
   ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields, attributes: attributes)))
 end
 
-# Each name of a `@Derive(...)` gets the linked name of its derivation: a group that a function of this module
-# declares with `@Derivation(name)`, else the one of std/derive, which the file imports in writing or through the
-# attribute (Declarations.derive_import). The checker tells which names are derivations. Other attributes stay as
-# written.
-def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> List[Ast.Attribute]
+# Each name of a `@Derive(...)` gets the linked name of its derivation: `Alias.group`, a public group of the module of
+# the import alias; a bare name, a group that a function of this module declares with `@Derivation(name)`, else the
+# one of std/derive, which the file imports in writing or through the attribute (Declarations.derive_import). The
+# checker tells which bare names are derivations. Other attributes stay as written.
+def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> Result[List[Ast.Attribute]]
   own = Declarations.derivation_groups(cx.me.program.declarations)
-  attributes.map do |attribute: Ast.Attribute| derive_linked(cx, own, attribute) end
+  out: List[Ast.Attribute] = []
+  for attribute in attributes
+    out = out.push(try derive_linked(cx, own, attribute))
+  end
+
+  ok(out)
 end
 
-def derive_linked(cx: Resolve.Context, own: Set[String], attribute: Ast.Attribute) -> Ast.Attribute
-  return attribute if attribute.name != "Derive"
+def derive_linked(cx: Resolve.Context, own: Set[String], attribute: Ast.Attribute) -> Result[Ast.Attribute]
+  return ok(attribute) if attribute.name != "Derive"
 
   module = cx.modules[Declarations.DERIVE_KEY]
-  attribute.with(
-    args: attribute.args.map do |arg: Ast.AttributeArg|
-      linked = Modules.linked_name(cx.modules, module, arg.name)
-      if own.include?(arg.name)
-        linked = Resolve.identity(cx, arg.name)
-      end
+  args: List[Ast.AttributeArg] = []
+  for arg in attribute.args
+    linked = Modules.linked_name(cx.modules, module, arg.name)
+    if arg.name.include?(".")
+      linked = try qualified_group(cx, arg)
+    elsif own.include?(arg.name)
+      linked = Resolve.identity(cx, arg.name)
+    end
 
-      arg.with(linked: linked)
-    end,
-  )
+    args = args.push(arg.with(linked: linked))
+  end
+
+  ok(attribute.with(args: args))
+end
+
+# The linked name of the group of `@Derive(Alias.group)`: the alias is an import alias or a module block of the file
+# (CHECK-UNKNOWN-NAME at it), not the one of std/derive, whose groups are written bare, and the group is a public one
+# of that module (CHECK-UNKNOWN-DERIVATION, or CHECK-IMPORT-NAME for a private one, at the group).
+def qualified_group(cx: Resolve.Context, arg: Ast.AttributeArg) -> Result[String]
+  parts = arg.name.split(".")
+  alias = parts[0]
+  group = parts[1]
+  key = cx.me.aliases.get(alias, "")
+  if key == ""
+    import_line = "import a module with import #{alias} from \"path\""
+    help = Suggest.did_you_mean(alias, cx.me.aliases.keys).unwrap_or(import_line)
+    return error(arg_failure(cx, part_span(arg.span, alias, true), "CHECK-UNKNOWN-NAME", "unknown module alias", help))
+  end
+
+  target = cx.modules[key]
+  at = part_span(arg.span, group, false)
+  if key == Declarations.DERIVE_KEY
+    help = "write @Derive(#{group})"
+    message = "a derivation of std/derive takes no alias"
+    return error(arg_failure(cx, at, "CHECK-UNKNOWN-DERIVATION", message, help))
+  end
+
+  public = Declarations.public_derivation_groups(target.program.declarations)
+  return ok(target.prefix + group) if public.include?(group)
+
+  if Declarations.derivation_groups(target.program.declarations).include?(group)
+    place = "\"#{target.name}\""
+    if target.block != ""
+      place = "module #{target.block} of #{place}"
+    end
+
+    help = "the functions of #{group} are private in #{place}"
+    if !target.origin.library and target.origin.package == ""
+      help += ": move them above private there"
+    end
+
+    return error(arg_failure(cx, at, "CHECK-IMPORT-NAME", "the derivation #{group} is private", help))
+  end
+
+  known = public.to_a.sort.map do |name: String| "#{alias}.#{name}" end
+  listed = "#{alias} declares no derivation"
+  if !known.empty?
+    listed = "the derivations of #{alias} are #{known.join(", ")}"
+  end
+
+  help = Suggest.did_you_mean(arg.name, known).unwrap_or(listed)
+  error(arg_failure(cx, at, "CHECK-UNKNOWN-DERIVATION", "unknown derivation \"#{arg.name}\"", help))
+end
+
+def arg_failure(cx: Resolve.Context, span: Source.Span, code: String, message: String, help: String) -> String
+  Failure.fail_at(Failure.Site(file: cx.me.file, span: span), code, message, Failure.hint(help))
+end
+
+# The span of the alias (`first`) or of the group in the span of `Alias.group`: each is one token at an end of it.
+def part_span(span: Source.Span, part: String, first: Bool) -> Source.Span
+  size = part.length
+  if first
+    stop = span.start.with(offset: span.start.offset + size, column: span.start.column + size)
+    return span.with(stop: stop)
+  end
+
+  span.with(start: span.stop.with(offset: span.stop.offset - size, column: span.stop.column - size))
 end
 
 def rewrite_enum(cx: Resolve.Context, node: Ast.EnumDecl) -> Result[Ast.Decl]

@@ -7,7 +7,7 @@ struct Dot
   x: Int # the only field
 end
 
-@Derive(key)
+@Derive(key, Orm.row)
 struct Point
   # a point
   x: Int

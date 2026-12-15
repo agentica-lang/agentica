@@ -4,7 +4,8 @@
 ##
 ## A use is any written name whose first part is the alias: a call, a `&function` value, a type in an annotation, a
 ## signature, a field or a block parameter, a construction, an enum constructor or a pattern, an enum type, a constant
-## (`Alias.NAME`), and the alias of a re-export. A function that nothing calls counts: the rule is about the text.
+## (`Alias.NAME`), a derivation of a struct (`@Derive(Alias.group)`), and the alias of a re-export. A function that
+## nothing calls counts: the rule is about the text.
 ##
 ## Two mistakes look like an unused alias and are reported as what they are. An alias written without its member
 ## (`u: User`, `Domain.Some(1)` with `Domain` an alias) is CHECK-IMPORT-NAME, and a file with a call `Alias.name`
@@ -252,6 +253,14 @@ def of_declaration(found: List[Written], decl: Ast.Decl) -> List[Written]
       for field in node.fields
         out = of_type(out, field.type, node.type_parameters)
         out = of_optional(out, field.default, node.type_parameters)
+      end
+
+      for attribute in node.attributes
+        for arg in attribute.args
+          if arg.name.include?(".")
+            out = out.push(Written(name: arg.name, role: Role.Call, span: arg.span, member: ""))
+          end
+        end
       end
 
       out

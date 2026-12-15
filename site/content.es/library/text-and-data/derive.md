@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "cb9a23ebf4ae"
+source_hash: "9d7d2982e1fb"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -85,7 +85,7 @@ Las derivaciones de `std/derive` son `to_map`, `key` y `from_map`. Otro nombre q
 
 ## Tus propias derivaciones {#your-own-derivations}
 
-`@Derivation(group)` encima de una función genérica la pone en un grupo de derivación, y `@Derive(group)` encima de una estructura del mismo archivo le da a la estructura un método por cada función del grupo, con el nombre de la función y llamado con el valor: `user.to_yaml` es `to_yaml(user)`.
+`@Derivation(group)` encima de una función genérica la pone en un grupo de derivación, y `@Derive(group)` encima de una estructura del mismo archivo (o `@Derive(Alias.group)` en otro archivo, más abajo) le da a la estructura un método por cada función del grupo, con el nombre de la función y llamado con el valor: `user.to_yaml` es `to_yaml(user)`.
 
 ```agentica
 @Derive(to_yaml, key)
@@ -147,6 +147,8 @@ x,y
 ```
 
 Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].row_schema`, o del tipo esperado cuando el resultado de la función muestra el parámetro de tipo; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Llamada por su nombre, `row_schema()` tampoco puede inferir el parámetro de tipo. Cualquier otro miembro del nombre de una estructura, como `Point.foo(1)`, es `CHECK-UNKNOWN-METHOD`.
+
+Una estructura deriva un grupo de otro módulo a través de su alias de importación: `@Derive(Orm.row)` después de `import Orm from "orm"`, un módulo de paquete como `"pkg/db/orm"`, un bloque `module` del archivo o un bloque de módulo importado por nombre (`import {Rows} from "blocks"`, y luego `@Derive(Rows.row)`); `@Derive(Alias.Block.group)` es `PARSE-UNEXPECTED-TOKEN`. La importación cuenta como usada. Solo un grupo público se puede nombrar así, uno cuyas funciones están todas encima de `private`; uno privado es `CHECK-IMPORT-NAME`, y un grupo con funciones públicas y privadas es `CHECK-DERIVATION-SHAPE`. Un alias desconocido es `CHECK-UNKNOWN-NAME`, y un nombre que el módulo no declara como grupo es `CHECK-UNKNOWN-DERIVATION`, como lo es un grupo de `std/derive` con un alias: escribe `@Derive(key)`. Una reexportación pasa una función, no su grupo, así que el atributo nombra el módulo que declara el grupo.
 
 ## Errores {#errors}
 

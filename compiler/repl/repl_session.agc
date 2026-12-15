@@ -227,7 +227,7 @@ SERVE = "def main() -> Void\n  FrontEnd.serve_session()\nend\n"
 # The problems of the lexer that the next lines may close: a delimiter or a heredoc still open at the end.
 OPEN_CODES = ["LEX-UNCLOSED-DELIMITER", "LEX-UNTERMINATED-HEREDOC"]
 # The tokens of an attribute after its `@` on its line, so an entry that ends in one waits for its struct or def.
-ATTRIBUTE_KINDS = Set.new(["type-name", "left-paren", "name", "comma", "right-paren"])
+ATTRIBUTE_KINDS = Set.new(["type-name", "left-paren", "name", "dot", "comma", "right-paren"])
 # The field of the value the entry shows, and the start of the names of the function and the struct of an entry.
 SHOWN = "repl_shown_"
 ENTRY = "repl_entry_"
@@ -336,7 +336,8 @@ def items_of(session: Session, text: String) -> Items
 end
 
 # True when the entry ends in an attribute, which the struct or def on a later line completes: its last line is an `@`
-# at the start of the line, a type name and a closed `(...)` of names. `puts(@name)` or `@count` is a problem at once.
+# at the start of the line, a type name and a closed `(...)` of names (`Alias.name` too). `puts(@name)` or `@count` is
+# a problem at once.
 def attribute_last?(tokens: List[Tokens.Token]) -> Bool
   kinds = tokens.map { |token: Tokens.Token| token.kind }
   last = kinds.size - 1
