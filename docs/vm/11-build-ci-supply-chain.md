@@ -23,12 +23,10 @@ behind them.
   every make command. `make vm-gc-stress` always uses the vendored GC (it needs
   `GC_DEBUG`), and `SANITIZE=1` links no libgc.
 - The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`. On Linux and
-  macOS it compiles `extra/gc.c` of `bdwgc` unchanged. That pin is a bdwgc
-  master commit, not a release (§10): 8.2.12 spins on a contended lock with a
-  bare compiler barrier, which clang drops, and master's `SPIN_HINT` (`pause`,
-  `isb`) replaced the patch we kept for it (#2175). Windows compiles
-  `extra/gc.c` of `bdwgc-windows` (release-8_2) unchanged (§10 says why): its
-  locks there are critical sections, which never had that spin.
+  macOS it compiles `extra/gc.c` of `bdwgc` unchanged, at the master pin of
+  §10. Windows compiles `extra/gc.c` of `bdwgc-windows` (release-8_2) unchanged
+  (§10 says why): its locks there are critical sections, which never had that
+  spin.
   `NO_EXECUTE_PERMISSION` keeps the heap without execute
   permission, since macOS on arm64 refuses writable and executable pages;
   `GC_BUILTIN_ATOMIC` avoids the `libatomic_ops` header.
