@@ -337,7 +337,7 @@ label=n value=7
 
 A call that binds `T` to something other than a struct with fields, such as `row(5)`, is `CHECK-COMPTIME-STRUCT` at the argument. A template reads and builds the structs it is called with, so a call that binds a type parameter to a struct with private fields works only in the struct's own module, as for JSON (`CHECK-PRIVATE-FIELD` at the argument). Outside the comptime forms, `value.age` on a `T` is an error, even when every caller passes a struct with `age`.
 
-`T.build do |field| ... end` goes the other way: it builds a struct from one value per field. The block is checked once per field and ends with the field's value, or a `Result` of it; the build is always a `Result` of the struct and stops at the first error:
+`T.build do |field| ... end` goes the other way: it builds a struct from one value per field. The block is checked once per field and ends with the field's value, or a `Result` of it, which may come from each branch of a last `case` or `if` with `else`; the build is always a `Result` of the struct and stops at the first error:
 
 ```agentica
 struct User
