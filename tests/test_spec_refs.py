@@ -9,7 +9,7 @@ import pytest
 
 from tests.agentica_test import SLOW, cli, run, vm_environment
 from tests.span_support import end, problem, start, where
-from tests.test_spec_type_at import (AGENTS, AGENTS_FACADE, AGENTS_NAMED, AGENTS_THROUGH, AGENTS_USER, LIMITS,
+from tests.test_spec_type_at import (AGENTS, AGENTS_FACADE, AGENTS_NAMED, AGENTS_THROUGH, AGENTS_USER, BLOCKS, LIMITS,
                                      NAMED_LIB, NAMED_USE, TWINS, write_agents)
 
 MODELS = """LIMIT = 10
@@ -1037,30 +1037,6 @@ def test_a_group_of_std_derive_in_an_attribute_is_a_use_of_its_function(deriving
     found = answer(("main.agc", where(DERIVING, "key")), cwd=deriving)
     assert (found["definition"]["name"], found["definition"]["module"]) == ("key", "std/derive.agc")
     assert ("main.agc", *where(DERIVING, "key"), "attribute", None) in places(found)
-
-
-BLOCKS = """module Shapes
-  @Derive(lines)
-  struct Box
-    w: Int
-  end
-
-  @Derivation(lines)
-  def to_lines[T](value: T) -> String = "l"
-end
-
-@Derive(Shapes.lines)
-struct Dot
-  x: Int
-end
-
-@Derivation(row)
-def to_row[T](value: T) -> String = "r"
-
-def main() -> Void
-  puts(Shapes.Box(w: 1).to_lines + Dot(x: 1).to_lines + to_row(1))
-end
-"""
 
 
 def test_a_group_of_a_module_block_and_a_derivation_argument_are_uses_of_their_functions(tmp_path):
