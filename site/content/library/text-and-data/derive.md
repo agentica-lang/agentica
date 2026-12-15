@@ -50,7 +50,7 @@ true
 
 ## The `@Derive` attribute
 
-`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)`, `user.key` is `Derive.key(user)`, and `User.from_map(map)` is `Derive.from_map(map)` with `Result[User]` as its type. It needs no import: the attribute brings in `std/derive` by itself, and `Derive` is a reserved name, so no declaration or other import may take it (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
+`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)`, `user.key` is `Derive.key(user)`, and `User.from_map(map)` is `Derive.from_map(map)` with `Result[User]` as its type. It needs no import: the attribute brings in `std/derive` by itself. `Derive` is a reserved name, so no declaration or other import may take it. `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
 
 ```agentica
 @Derive(to_map, key, from_map)
@@ -78,9 +78,9 @@ ok(User(name: "ann", age: 41))
 error("the field age is missing", kind: "argument")
 ```
 
-`from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. A type alias of the struct has no `from_map` (`CHECK-UNKNOWN-METHOD`): call it on the struct.
+`from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is an error. A type alias of the struct has no `from_map`: call it on the struct.
 
-The derivations of `std/derive` are `to_map`, `key` and `from_map`. Another name that the struct's module does not declare (below) is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named `to_map` or `key` is `CHECK-DERIVE-CLASH`. A method the attribute does not list is `CHECK-UNKNOWN-FIELD` or `CHECK-UNKNOWN-METHOD`, with the attribute as help. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere). `Derive` and `Derivation` are reserved names.
+The derivations of `std/derive` are `to_map`, `key` and `from_map`. A name that the struct's module does not declare, a name listed twice, a second `@Derive`, and a field named `to_map` or `key` are errors, and so is a method the attribute does not list. The attribute goes on the line directly above `struct`, after its doc. `Derive` and `Derivation` are reserved names.
 
 ## Your own derivations
 
@@ -114,7 +114,7 @@ name: ann
 age: 41
 ```
 
-The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`, or has the type parameter in no parameter (below); another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one group, and `@Derive` with the group gives all their methods. A group may not be named `to_map`, `key` or `from_map`. A method of a value may not be named `to_s`, `inspect`, `with`, `call` or `from_map`, and a method of the type `members`, `codec`, `values`, `parse`, `build`, `to_map` or `key` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
+The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`, or has the type parameter in no parameter (below); another shape is an error. Several functions may share one group, and `@Derive` with the group gives all their methods. A group may not be named `to_map`, `key` or `from_map`. A method of a value may not be named `to_s`, `inspect`, `with`, `call` or `from_map`, and a method of the type may not be named `members`, `codec`, `values`, `parse`, `build`, `to_map` or `key`. Two derivations of one struct that give the same method, or a field of that name, clash.
 
 A function with the type parameter in no parameter gives a derivation of the type, called on the struct's name, as `from_map` is. The struct binds the type parameter, so the result need not show it, and a function without parameters is called with or without parentheses.
 
@@ -145,10 +145,10 @@ end
 x,y
 ```
 
-A generic struct takes its type arguments from the name, `Box[Int].row_schema`, or from the expected type when the result of the function shows the type parameter; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. Called by name, `row_schema()` cannot infer the type parameter either. Any other member of a struct's name, such as `Point.foo(1)`, is `CHECK-UNKNOWN-METHOD`.
+A generic struct takes its type arguments from the name, `Box[Int].row_schema`, or from the expected type when the result of the function shows the type parameter; with neither it is an error. Called by name, `row_schema()` cannot infer the type parameter either. Any other member of a struct's name, such as `Point.foo(1)`, is an error.
 
-A struct derives a group of another module through its import alias: `@Derive(Orm.row)` after `import Orm from "orm"`, a package module such as `"pkg/db/orm"`, a `module` block of the file, or a module block imported by name (`import {Rows} from "blocks"`, then `@Derive(Rows.row)`); `@Derive(Alias.Block.group)` is `PARSE-UNEXPECTED-TOKEN`. The import counts as used. Only a public group can be named this way, one whose functions are all above `private`; a private one is `CHECK-IMPORT-NAME`, and a group with both public and private functions is `CHECK-DERIVATION-SHAPE`. An unknown alias is `CHECK-UNKNOWN-NAME`, and a name that the module does not declare as a group is `CHECK-UNKNOWN-DERIVATION`, as is a group of `std/derive` with an alias: write `@Derive(key)`. A re-export passes a function, not its group, so the attribute names the module that declares the group.
+A struct derives a group of another module through its import alias: `@Derive(Orm.row)` after `import Orm from "orm"`, a package module such as `"pkg/db/orm"`, a `module` block of the file, or a module block imported by name (`import {Rows} from "blocks"`, then `@Derive(Rows.row)`). The import counts as used. Only a public group can be named this way, one whose functions are all above `private`. A private group, an unknown alias, a name that is no group of the module, and a group of `std/derive` written with an alias are errors. A re-export passes a function, not its group, so the attribute names the module that declares the group.
 
 ## Errors
 
-A field of any other type is an error when the program is checked, at the line of `std/derive` that the field reached. A note names the field, the message names its type, and the help says which call asked for it. A call with something that is not a struct is `CHECK-COMPTIME-STRUCT` at the argument. As for JSON, a struct with private fields works only in the module that declares it: elsewhere the call is `CHECK-PRIVATE-FIELD` at the argument.
+A field of any other type is an error when the program is checked, at the line of `std/derive` that the field reached. A note names the field, the message names its type, and the help says which call asked for it. A call with something that is not a struct is an error at the argument. As for JSON, a struct with private fields works only in the module that declares it. The codes of these errors are in the [diagnostics reference](/reference/diagnostics/), and their rules in [Derived methods](/reference/semantics/#derived-methods).
