@@ -229,7 +229,8 @@ def check(session: Session, path: String) -> Checked
   Core.checked(session.internal.cache, Sessions.asking(session.internal), path)
 end
 
-## Returns the declarations of the file `path`, as `agentica outline` lists them. The file is only parsed, so its
+## Returns the declarations of the file `path`, as `agentica outline` lists them. The file is parsed, and linked only
+## for its re-exports and the derived methods of its structs, where an import it does not use is no failure; its
 ## imports need not exist.
 def outline(session: Session, path: String) -> Result[Outline]
   settings = Sessions.asking(session.internal)

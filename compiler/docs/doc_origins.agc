@@ -1,8 +1,9 @@
 ## The original declarations behind the re-exports of a file (`export Url.parse`), for `agentica doc` and `agentica
 ## outline`. Both only parse the file, but a re-export names a declaration of another file, so the file is linked when
-## it re-exports something. A file that does not link lists no re-export: its imports may be missing, and the two
-## commands never fail for that. A std/ module may re-export a builtin record or enum of a std-only family
-## (`export LogRegistry.Event`), which no file declares: its item comes from the catalog.
+## it re-exports something, as a query links it: an import of the file that nothing uses is no failure. A file that
+## does not link lists no re-export: its imports may be missing, and the two commands never fail for that. A std/
+## module may re-export a builtin record or enum of a std-only family (`export LogRegistry.Event`), which no file
+## declares: its item comes from the catalog.
 
 import Builtins from "../catalog/builtins"
 import {ENUMS, RECORDS, STD_ONLY} from "../catalog/builtins"

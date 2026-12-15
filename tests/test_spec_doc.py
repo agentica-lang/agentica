@@ -262,3 +262,14 @@ def test_a_facade_lists_its_reexports_with_the_docs_of_the_originals(tmp_path):
     (tmp_path / "models.agc").unlink()
     missing = doc("facade.agc", "--json", cwd=tmp_path)
     assert (missing.code, json.loads(missing.stdout)["items"]) == (0, [])
+
+
+def test_a_facade_with_an_unused_import_lists_its_reexports(tmp_path):
+    """`doc` links a facade as a query does: an import that the facade does not use is no failure."""
+    (tmp_path / "models.agc").write_text("## Makes a user.\ndef make() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "util.agc").write_text("def f() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "facade.agc").write_text('import Models from "models"\nimport Util from "util"\n\nexport Models.make\n',
+                                         encoding="utf-8")
+    result = doc("facade.agc", "--json", cwd=tmp_path)
+    assert (result.code, result.stderr) == (0, "")
+    assert items_by_name(json.loads(result.stdout))["make"]["doc"] == "Makes a user."

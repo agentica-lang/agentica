@@ -252,7 +252,9 @@ None of them runs the program. The contract that page leaves out:
   re-exports a name (`export Url.parse`) is also linked, and a re-export whose
   module does not link is left out of `outline`. `outline` also links a file
   with `@Derive(...)` above a struct, for the derived methods it lists; a file
-  that does not link lists none. New keys and new kinds of text lines may
+  that does not link lists none, nor does one whose imported module does not
+  link (such as one with its own unused import). Either link ignores an
+  unused import of the file itself. New keys and new kinds of text lines may
   appear within one outline version, so a client ignores those it does not
   know. A lex or parse error exits 1;
   an unreadable path exits 2 (`QUERY-USAGE` in `outline`).
