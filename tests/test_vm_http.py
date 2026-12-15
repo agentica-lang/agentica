@@ -2725,6 +2725,9 @@ def test_left_tells_a_handler_that_its_client_left_before_the_answer(tmp_path, a
 
     context = ssl.create_default_context(cafile=str(CERTS / "ca.pem"))
     context.check_hostname = False  # the certificate names localhost, and the client dials an address
+    # Under TLS 1.3 the session tickets sent after the handshake are still unread at close, so the close is a reset,
+    # and Windows drops the request the server has not read yet when the reset comes. TLS 1.2 has no such bytes.
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
     with context.wrap_socket(socket.create_connection(("127.0.0.1", secure), timeout=scaled(20))) as conn:
         conn.sendall(b"GET /leave HTTP/1.1\r\nHost: x\r\n\r\n")
     assert vm.next_line() == "/leave left 0"
