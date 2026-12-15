@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Several tasks that allocate at once (4 to 8) run as fast as on 0.44.0 again: libgc is back to release-8_2 with the lock spin hint on every platform; 0.45.0 had moved Linux and macOS to libgc's development line, which collects more often while the heap grows (#2305).
+
 ## [0.45.1] - 2026-12-15
 
 ### Fixed

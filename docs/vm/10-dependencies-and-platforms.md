@@ -14,21 +14,15 @@ The release links every third-party library statically; the build modes and
 the release are in §11.
 
 Each submodule under `vm/third_party/` is pinned to a release commit and
-upgraded only by a reviewed PR; `git submodule status` shows the pin. The
-exception is `bdwgc`, pinned to master commit 27835746 (8.3.0-dev): 8.2.12
-spins on a contended lock with a bare compiler barrier, which clang drops, and
-master's lock loop has a spin hint (`pause`, `isb`) (#2175). It moves to the
-first release that has the fix (#2284). Windows builds `bdwgc-windows`, a
-second checkout of bdwgc at release-8_2 (9656201303c4): with master, a
-collection there hangs when it has suspended a thread that holds the process
-heap's lock (#528).
+upgraded only by a reviewed PR; `git submodule status` shows the pin.
 
 - **C compiler:** C11, gcc or clang. Windows: MSYS2 UCRT64 gcc. No MSVC: it
   lacks `__builtin_*_overflow`, and one compiler family keeps one Makefile.
 - **libc:** dynamic. A static glibc breaks NSS, and macOS forbids a static libc.
-- **Boehm GC** (`bdwgc`): the vendored mode compiles the single-file
-  amalgamation (`extra/gc.c`) unchanged, of `bdwgc-windows` on Windows; the
-  system mode needs libgc 8.2.0 or newer (§11).
+- **Boehm GC** (`bdwgc`): the vendored mode compiles
+  `vm/third_party/gc_build.c`, which includes the single-file amalgamation
+  (`extra/gc.c`) with `AO_compiler_barrier` redefined as a CPU spin hint
+  (#2175); the system mode needs libgc 8.2.0 or newer (§11).
 - **yyjson:** only the reader is built, with the writer, file API, JSON Pointer
   and extensions disabled. The reader does not recurse and is fuzzed on
   OSS-Fuzz. It allocates with `malloc` and holds no GC pointers. In the
@@ -66,8 +60,8 @@ heap's lock (#528).
 **License rule.** Vendored or statically linked third-party code must be MIT,
 BSD, ISC, zlib, Apache-2.0 or similarly permissive. No copyleft. Its license
 file stays in the submodule and ships with releases. Where there is no license
-file, releases ship the notice extracted to one (picohttpparser's from its
-header). The VM also ships the Unicode License v3
+file, releases ship the notice extracted to one (bdwgc's from `README.QUICK`,
+picohttpparser's from its header). The VM also ships the Unicode License v3
 notice for `vm/unicode_data.c`. Releases ship OpenSSL's `LICENSE.txt` in
 `licenses/openssl/`, since OpenSSL is Apache-2.0 and the VM links it statically.
 Agentica is `Apache-2.0 WITH LLVM-exception`, and releases ship its `LICENSE`
