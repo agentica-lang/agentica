@@ -63,7 +63,7 @@ one exists.
   diagnostics land in expanded code, and they need a new stage. By the four
   token measures (`01-overview.md` §2), they cost reading, repair and
   specification tokens. A closed set of typed compile-time forms that the
-  checker expands and checks per copy is judged by the same measures (#2256).
+  checker expands and checks per copy is judged by the same measures.
 - **Checks that are not diagnostics:** dead stores (they need a flow analysis),
   unused function parameters (signatures are fixed by callers and adapters),
   unused private functions, types, fields and variants (a whole-file analysis; a
