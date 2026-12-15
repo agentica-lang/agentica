@@ -2,7 +2,7 @@
 # conformance, goldens, fmt-check, check-compiler, benchmarks, jscpd (dup-check) and the Ubuntu test container. The C tests are in mk/vm-test.mk.
 
 .PHONY: test test-slow test-py tests tests-host tests-files tests-docker tests-wine test-cli conformance conformance-report \
-  fmt-check check-compiler goldens bench bench-native gc-survival vm-latency vm-task-map test-distribution vm-golden-check dup-check dup-baseline \
+  fmt-check check-compiler goldens bench bench-native gc-survival gc-compare vm-latency vm-task-map test-distribution vm-golden-check dup-check dup-baseline \
   docker-test-image windows-docker-remove-check windows-docker-remove-wine-check test-remove-actions test-jit-off probe
 
 # Tests live in tests/test_<area>.py and run through pytest; unittest.TestCase modules remain supported.
@@ -184,6 +184,12 @@ bench: $(PRODUCT)
 # The gc_survival trace over the benchmarks, the front end and an HTTP server (#1695 F0): GC_SURVIVAL_ARGS="--sites 10"
 gc-survival: $(PRODUCT)
 	python3 benchmarks/gc_survival.py $(GC_SURVIVAL_ARGS)
+
+# The collector of two builds on benchmarks/gc/parallel-records.agc (#2305), for a GC pin change:
+# make gc-compare OLD=<agentica of the old pin> [NEW=dist/agentica] GC_COMPARE_ARGS="--runs 7"
+gc-compare:
+	@test -n "$(OLD)" || { echo "usage: make gc-compare OLD=<agentica> [NEW=<agentica>] [GC_COMPARE_ARGS=...]" >&2; exit 2; }
+	python3 benchmarks/gc_compare.py --old "$(OLD)" --new "$(or $(NEW),$(PRODUCT))" $(GC_COMPARE_ARGS)
 
 # The cost of one native call, module, extern def and compute def (benchmarks/native/run.py): BENCH_ARGS="--runs 9"
 bench-native: $(PRODUCT)

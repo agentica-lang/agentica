@@ -597,6 +597,22 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
     assert runs["0"][0] > 1.3 * count and runs["0"][1] < heap_kib
 
 
+@pytest.mark.slow
+@host_only(TARGET_OS == "windows", "libgc writes its log to a gc.log file or the debugger on Windows, not to stderr")
+def test_parallel_readers_with_young_memory_do_not_collect_at_every_heap_growth(tmp_path):
+    """Four readers parse 600k lines into records and send them to main while the heap grows (#2305). libgc 8.2
+    collects 12 times here; bdwgc master, which collects after every heap growth (60e4b3f8), collected 38 to 45
+    times, at 0.64x the records per second. `make gc-compare` measures a GC pin change in full."""
+    if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
+        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
+    program = compile_agc(ROOT / "benchmarks" / "gc" / "parallel-records.agc", tmp_path / "records.agcb")
+    got = run_vm(program, args=("4", "600000"), timeout=scaled(120),
+                 env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_SCHEDULERS": "4", "AGENTICA_GC_YOUNG": None}))
+    assert got.code == 0, got.stderr[-2000:]
+    assert got.stdout.startswith("records=600000 ")
+    assert len(COLLECTION.findall(got.stderr)) < 24
+
+
 def test_a_bad_heap_size_is_a_start_error(tmp_path):
     """AGENTICA_GC_HEAP takes bytes or a number with K, M or G, up to 1024G; anything else is a start error (status 2)
     with nothing on stdout, and a good size runs."""

@@ -167,6 +167,13 @@ rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
 
+A bdwgc pin change also builds the old pin and the new one with
+`AGENTICA_GC=vendored`, runs `make gc-compare OLD=<old agentica>
+NEW=<new agentica>` (`benchmarks/gc_compare.py`), and pastes its table in the
+PR. Any rise in collections must be explained before the pin moves, since
+#2305 was a pin that collected three times as often and slowed 4 to 8
+allocating tasks by a fifth.
+
 ## Gotchas
 
 - Checking out a branch without the submodule warns `unable to rmdir
