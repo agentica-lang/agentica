@@ -252,7 +252,8 @@ struct Attribute
   span: Source.Span
 end
 
-## One name in the parentheses of an attribute.
+## One name in the parentheses of an attribute, as written: bare (`key`) or after an import alias (`Orm.row`), whose
+## span covers both. linked is the linked name of the group that the linker found for it.
 struct AttributeArg
   name: String
   span: Source.Span

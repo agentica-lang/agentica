@@ -3,7 +3,9 @@
 # @Derivation(row) gives derivations of the type, called on the struct's name, which binds their type parameter.
 # Both read constants that are not literals, which only the derived calls reach, as does the derivation of
 # lib/derivations.agc.
+# @Derive(Tags.labeled) and @Derive(Cells.csv) name the derivations of an imported file and of a package module.
 
+import Cells from "pkg/rows/csv/cells"
 import Tags from "lib/derivations"
 
 LINE_BREAK = ["\n"].first
@@ -16,7 +18,7 @@ struct User
   nick: Optional[String]
 end
 
-@Derive(yaml, row)
+@Derive(yaml, row, Cells.csv)
 struct Box[T]
   value: T
 end
@@ -25,6 +27,12 @@ end
 struct Point
   x: Int
   y: Int
+end
+
+@Derive(Tags.labeled, Cells.csv)
+struct Pen
+  color: String
+  size: Int
 end
 
 ## The fields as YAML lines; a `none` field is `~`.
@@ -105,4 +113,11 @@ def main() -> Void
   puts(boxed.unwrap!.value)
   puts(schema_of(Box(value: "s")))
   puts(Tags.Tag(name: "t").tagged)
+  pen = Pen(color: "red", size: 2)
+  puts(pen.label)
+  puts(Pen.label_size)
+  puts(Pen.csv_header)
+  puts(pen.to_csv)
+  puts(Box(value: 7).to_csv == Cells.to_csv(Box(value: 7)))
+  puts(Box[Int].csv_header)
 end

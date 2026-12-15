@@ -848,7 +848,8 @@ errors. The rules:
 - `@Derive` is the attribute of a struct; another name, or `@Derivation`, is
   `CHECK-UNKNOWN-ATTRIBUTE` at the name. A name in it is a derivation of the
   module that declares the struct, else of `std/derive` (`to_map`, `key` and
-  `from_map`); another name is `CHECK-UNKNOWN-DERIVATION` at that name. A
+  `from_map`); another name is `CHECK-UNKNOWN-DERIVATION` at that name.
+  `Alias.group` names a derivation of another module (below, "Derivations"). A
   second `@Derive` on one struct, or a name listed twice, is
   `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field of the struct (any
   field, private ones too) named like a method of a value that it derives
@@ -904,8 +905,9 @@ errors. The rules:
 ### Derivations
 
 `@Derivation(group)` above a generic function puts it in the derivation
-`group`, and `@Derive(group)` above a struct of the same module gives the
-struct one method for each function of the group, named as the function:
+`group`, and `@Derive(group)` above a struct of the same module, or
+`@Derive(Alias.group)` in a module that imports it, gives the struct one
+method for each function of the group, named as the function:
 `user.to_yaml` is `to_yaml(user)`, with the same instance and errors.
 
 ```ruby
@@ -947,6 +949,21 @@ end
   the other receiver (`from_map` for a method of a value, `key` for one of the
   type): `CHECK-REDEFINED-NAME` at the function name. A derived method never
   replaces a builtin one.
+- A struct derives a derivation of another module through an import alias or
+  a module block of its file: `@Derive(Orm.row)`, with `import Orm from
+  "orm"` (a package module too: `import Orm from "pkg/db/orm"`). An alias that
+  the file does not have is `CHECK-UNKNOWN-NAME` at the alias, a name that is
+  no derivation of that module `CHECK-UNKNOWN-DERIVATION` at the name, with
+  the derivations of the module as help. A derivation of `std/derive` takes
+  no alias: `@Derive(D.key)` is `CHECK-UNKNOWN-DERIVATION`, with
+  `@Derive(key)` as help. `@Derivation` takes a name without an alias
+  (`CHECK-DERIVATION-SHAPE`).
+- A derivation is public when its functions are (above `private`), and only a
+  public one may be named through an alias; a private one is
+  `CHECK-IMPORT-NAME` at the name, as for a private function. The functions of
+  one derivation are all public or all private (`CHECK-DERIVATION-SHAPE` at
+  the first one that differs). A re-export passes a function, not its
+  derivation: `@Derive(Alias.group)` names the module that declares it.
 - The function stays a function: `to_yaml(user)` calls it too. A derivation of
   the type called by name cannot infer `T` unless the expected type shows it
   (`p: Result[Point] = from_row(row)` checks); otherwise it is

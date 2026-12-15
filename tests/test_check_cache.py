@@ -908,6 +908,46 @@ def test_a_private_derivation_stays_in_the_stub(ws):
     assert b"return shape" not in stubs[0]
 
 
+# A module that declares a public derivation, with a value method and a method of the type, and a private one.
+LABELS = """@Derivation(labeled)
+def label[T](value: T) -> String
+  parts: List[String] = []
+  comptime for field in T.members
+    parts = parts.push("#{field.name}=#{value[field]}")
+  end
+
+  parts.join(" ")
+end
+
+@Derivation(labeled)
+def label_size[T]() -> Int
+  return 1
+end
+
+private
+
+@Derivation(hidden)
+def hide[T](value: T) -> String
+  return "h"
+end
+"""
+
+
+def test_a_derivation_of_a_stubbed_module_serves_the_struct_of_its_importer(ws):
+    """`@Derive(L.labeled)` reads the group from the stub of labels.agc, and the private group stays refused."""
+    main = ws.project / "labeled_main.agc"
+    (ws.project / "labels.agc").write_text(LABELS, encoding="utf-8")
+    codes = []
+    for group, value in (("labeled", 1), ("labeled", 2), ("hidden", 3), ("labels", 4)):
+        main.write_text('import L from "labels"\n\n@Derive(L.%s)\nstruct Pen\n  size: Int\nend\n\n'
+                        "def main() -> Void\n  puts(Pen(size: %d).label + Pen.label_size.to_s)\nend\n"
+                        % (group, value), encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0, 1, 1]
+    stubs = [path.read_bytes() for path in entries(ws) if b"def label_size" in path.read_bytes()]
+    assert len(stubs) == 1 and b"@Derivation(hidden)\ndef hide" in stubs[0]
+
+
 def heavy_loops(name, prefix):
     """A function `name` with two nested comptime loops over the 72 fields of `prefix`Wide."""
     fields = ", ".join("f%d: 1" % index for index in range(72))

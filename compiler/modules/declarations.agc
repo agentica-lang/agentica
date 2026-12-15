@@ -190,9 +190,17 @@ def constant_name?(name: String) -> Bool = Base.constant_name?(name)
 
 ## The names of the derivation groups that the functions of `declarations` declare with `@Derivation(name)`, module
 ## blocks left out (a block is a module of its own).
-def derivation_groups(declarations: List[Ast.Decl]) -> Set[String]
+def derivation_groups(declarations: List[Ast.Decl]) -> Set[String] = groups_of(declarations, false)
+
+## The derivation groups of the declarations that a public function declares: the ones another file may name as
+## `@Derive(Alias.group)`.
+def public_derivation_groups(declarations: List[Ast.Decl]) -> Set[String] = groups_of(declarations, true)
+
+def groups_of(declarations: List[Ast.Decl], public: Bool) -> Set[String]
   names: List[String] = []
   for decl in declarations
+    next if public and !exported?(decl)
+
     case unwrap(decl)
       Ast.Decl.Function(node) ->
         for attribute in node.attributes

@@ -59,6 +59,14 @@ shows `T`. Called by name (`row_schema()`) it is
 `build`, `to_map` or `key`. Any other `User.foo(...)` is
 `CHECK-UNKNOWN-METHOD`.
 
+A group of another module goes through its import alias:
+`import Orm from "orm"` (or `"pkg/db/orm"`), then `@Derive(Orm.row)`; the
+import counts as used. Only a public group (its functions above `private`,
+all of them, else `CHECK-DERIVATION-SHAPE`); a private one is
+`CHECK-IMPORT-NAME`, an unknown alias `CHECK-UNKNOWN-NAME`, an unknown group
+`CHECK-UNKNOWN-DERIVATION`. std/derive's groups take no alias
+(`@Derive(key)`), and a re-export does not pass a group.
+
 Errors:
 `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
 a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),

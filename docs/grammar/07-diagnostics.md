@@ -166,14 +166,17 @@ code that is not obvious from its section:
 - `/a+/` in a file that does not import `std/regex` (`CHECK-REGEX-IMPORT`)
 - `@Derive(key)` above an `enum` or a blank line (`PARSE-ATTRIBUTE-PLACE`),
   `@Derives(key)` or `@Derive(key)` above a `def`
-  (`CHECK-UNKNOWN-ATTRIBUTE`), `@Derive(to_json)` with no such derivation
-  (`CHECK-UNKNOWN-DERIVATION`), `@Derive(key, key)`
+  (`CHECK-UNKNOWN-ATTRIBUTE`), `@Derive(to_json)` or `@Derive(Orm.rows)` with
+  no such derivation (`CHECK-UNKNOWN-DERIVATION`), `@Derive(Ormm.row)` with no
+  such alias (`CHECK-UNKNOWN-NAME`), `@Derive(Orm.row)` naming a private
+  derivation (`CHECK-IMPORT-NAME`), `@Derive(key, key)`
   (`CHECK-DUPLICATE-ATTRIBUTE`), `@Derive(key)` on a struct with a field `key`
   (`CHECK-DERIVE-CLASH`), `User.from_map(map)` on a struct without
   `@Derive(from_map)` (`CHECK-UNKNOWN-METHOD`), and `struct Derive`,
   `struct Derivation` or `import Derive from "other"` (`CHECK-REDEFINED-NAME`)
 - `@Derivation(yaml)` above `def to_yaml(value: Int)`, `def to_yaml[T](value:
-  T, indent: Int)` or `def f[T, U](value: T)` (`CHECK-DERIVATION-SHAPE`),
+  T, indent: Int)` or `def f[T, U](value: T)`, and a derivation with both
+  public and private functions (`CHECK-DERIVATION-SHAPE`),
   `@Derivation(text)` above `def to_s[T](value: T)` and `@Derivation(key)`
   outside std/derive (`CHECK-REDEFINED-NAME`)
 - `/ab)/`, `/a{2,1}/` (`CHECK-INVALID-REGEX`)

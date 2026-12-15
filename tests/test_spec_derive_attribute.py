@@ -59,6 +59,20 @@ SECRET_ROWS = ("@Derive(row)\nstruct Secret\n  id: Int\n\n  private\n\n  token: 
                "@Derive(row)\nstruct Open\n  id: Int\nend\n\nprivate\n\n" + ROWS)
 
 
+ORM = ('@Derivation(row)\ndef to_row[T](value: T) -> String\n  names: List[String] = []\n'
+       '  comptime for field in T.members\n    names = names.push("#{field.name}=#{value[field]}")\n  end\n\n'
+       '  names.join(",")\nend\n\n@Derivation(row)\ndef row_schema[T]() -> String = "schema"\n\n'
+       "def helper() -> Int = 1\n\nprivate\n\n"
+       '@Derivation(secret)\ndef to_secret[T](value: T) -> String = "s"\n')
+ORM_DOT = "@Derive(Orm.row, key)\nstruct Dot\n  x: Int\nend\n\n"
+
+
+def orm(*lines, head=ORM_DOT, lib=ORM, imports='import Orm from "orm"\n\n'):
+    """A main that imports the derivations of orm.agc as Orm, with `head` above main."""
+    return {"main.agc": imports + head + "def main() -> Void\n" + "".join("  %s\n" % line for line in lines)
+            + "end\n", "orm.agc": lib}
+
+
 def with_yaml(*lines, head=YAML_DOT, functions=YAML):
     """A main after `head` and the derivations of the file, `functions`."""
     return main(*lines, head=head + functions)
@@ -405,6 +419,67 @@ CASES = [
      main(head="@Derive(from_map, rows)\nstruct Dot\n  x: Int\nend\n\n"
                '@Derivation(rows)\ndef from_map[T]() -> String = "x"\n\n'),
      "CHECK-DERIVE-CLASH", "rows", None),
+    # Derivations of another module (06-semantics.md, "Derivations").
+    ("a derivation of another module", orm("puts(Dot(x: 1).to_row)", "puts(Dot.row_schema)", "puts(Dot(x: 1).key)"),
+     None, None, None),
+    ("a derivation of another module with spaces around the dot",
+     orm("puts(Dot(x: 1).to_row)", head=ORM_DOT.replace("Orm.row", "Orm . row")), None, None, None),
+    ("a derivation of another module, its function called by name",
+     orm("puts(Orm.to_row(Dot(x: 1)) == Dot(x: 1).to_row)"), None, None, None),
+    ("a derivation of another module on a generic struct in a generic function",
+     orm("puts(shown(Box(value: 1)))",
+         head="@Derive(Orm.row)\nstruct Box[T]\n  value: T\nend\n\n"
+              "def shown[T](box: Box[T]) -> String = box.to_row + Box[T].row_schema\n\n"), None, None, None),
+    ("a struct that derives a derivation of a third module",
+     {"main.agc": 'import P from "pub"\n\ndef main() -> Void\n  puts(P.Dot(x: 1).to_row + P.Dot.row_schema)\nend\n',
+      "pub.agc": 'import Orm from "orm"\n\n' + ORM_DOT, "orm.agc": ORM}, None, None, None),
+    ("a derivation of a module block", main("puts(Dot(x: 1).to_row)", head=ORM_DOT.replace(", key", "")
+                                            + 'module Orm\n  @Derivation(row)\n  def to_row[T](value: T) -> String = "r"\nend\n\n'),
+     None, None, None),
+    ("a private derivation of a module block",
+     main("puts(Dot(x: 1).to_row)", head=ORM_DOT.replace(", key", "")
+          + 'module Orm\n  def f() -> Int = 1\n\n  private\n\n'
+          + '  @Derivation(row)\n  def to_row[T](value: T) -> String = "r"\nend\n\n'),
+     "CHECK-IMPORT-NAME", "row", None),
+    ("a derivation through a module that re-exports its function",
+     {"main.agc": 'import Mid from "mid"\n\n@Derive(Mid.row)\nstruct Dot\n  x: Int\nend\n\n'
+                  "def main() -> Void\nend\n",
+      "mid.agc": 'import Orm from "orm"\n\nexport Orm.to_row\n', "orm.agc": ORM}, "CHECK-UNKNOWN-DERIVATION", "row",
+     None),
+    ("an unknown module alias in the attribute", orm(head=ORM_DOT.replace("Orm.row", "Ormm.row")),
+     "CHECK-UNKNOWN-NAME", "Ormm", None),
+    ("an unknown derivation of another module", orm(head=ORM_DOT.replace("Orm.row", "Orm.rows")),
+     "CHECK-UNKNOWN-DERIVATION", "rows", None),
+    ("a function of another module named as a derivation", orm(head=ORM_DOT.replace("Orm.row", "Orm.helper")),
+     "CHECK-UNKNOWN-DERIVATION", "helper", None),
+    ("a private derivation of another module in the attribute", orm(head=ORM_DOT.replace("Orm.row", "Orm.secret")),
+     "CHECK-IMPORT-NAME", "secret", None),
+    ("a derivation of std/derive through its alias",
+     orm("puts(D.key(Dot(x: 1)))", head="@Derive(D.key)\nstruct Dot\n  x: Int\nend\n\n",
+         imports='import D from "std/derive"\n\n'), "CHECK-UNKNOWN-DERIVATION", "key", None),
+    ("a derivation of another module named twice", orm(head=ORM_DOT.replace("key", "Orm.row")),
+     "CHECK-DUPLICATE-ATTRIBUTE", "Orm.row", (3, 18)),
+    ("a derivation of another module and one of the file that give one method",
+     orm(head=ORM_DOT.replace("key", "row") + '@Derivation(row)\ndef to_row[T](value: T) -> String = "r"\n\n'),
+     "CHECK-DERIVE-CLASH", "row", (3, 18)),
+    ("a field named like a method of a derivation of another module",
+     orm(head=ORM_DOT.replace("x: Int", "to_row: Int")), "CHECK-DERIVE-CLASH", "Orm.row", None),
+    ("a qualified name in @Derivation",
+     orm(head='@Derivation(Orm.row)\ndef to_line[T](value: T) -> String = "l"\n\n', imports=""),
+     "CHECK-DERIVATION-SHAPE",
+     "Orm.row", None),
+    ("a derivation with public and private functions",
+     orm(lib=ORM.replace("@Derivation(secret)", "@Derivation(row)")), "CHECK-DERIVATION-SHAPE", "to_secret", None),
+    ("an alias with no member in the attribute", orm(head=ORM_DOT.replace("Orm.row, key", "Orm.")),
+     "PARSE-UNEXPECTED-TOKEN", ")", None),
+    ("a type after the alias in the attribute", orm(head=ORM_DOT.replace("Orm.row", "Orm.Row")),
+     "PARSE-UNEXPECTED-TOKEN", "Row", None),
+    ("two dots in the attribute", orm(head=ORM_DOT.replace("Orm.row", "Orm.Block.row")),
+     "PARSE-UNEXPECTED-TOKEN", "Block", None),
+    ("a lowercase name before a dot in the attribute", orm(head=ORM_DOT.replace("Orm.row", "orm.row")),
+     "PARSE-UNEXPECTED-TOKEN", ".", None),
+    ("an alias split over two lines in the attribute", orm(head=ORM_DOT.replace("Orm.row", "Orm.\nrow")),
+     "PARSE-UNEXPECTED-TOKEN", "row", None),
 ]
 
 batch = Batch()
@@ -416,7 +491,8 @@ checked = batch.fixture()
 )
 def test_derive_attribute_rule(checked, name, source, code, text, start):
     found = checked(source)
-    assert_rule(found, source if isinstance(source, str) else source["main.agc"], code, text)
+    file = "main.agc" if found is None or isinstance(source, str) else found["file"].replace("\\", "/").split("/")[-1]
+    assert_rule(found, source if isinstance(source, str) else source[file], code, text)
     if start is not None:
         assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == start
     if "does not derive" in name:
@@ -443,6 +519,18 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "value.to_yaml" in found["help"]
     if name == "a derivation of the type on a value":
         assert "Dot.row_schema" in found["help"]
+    if name == "an unknown module alias in the attribute":
+        assert "Orm" in found["help"]
+    if name == "an unknown derivation of another module":
+        assert "Orm.row" in found["help"]
+    if name == "a private derivation of another module in the attribute":
+        assert "private" in found["help"]
+    if name == "a private derivation of a module block":
+        assert "module Orm of" in found["help"]
+    if name == "a derivation of std/derive through its alias":
+        assert "@Derive(key)" in found["help"]
+    if name == "a field named like a method of a derivation of another module":
+        assert "Orm.to_row(value)" in found["help"]
     if name == "to_map in a program with no attribute":
         assert "@Derive(to_map)" in found["help"]
     if code == "CHECK-TYPE-MISMATCH" and text is None:
@@ -469,7 +557,12 @@ def test_the_golden_prints_each_method_as_its_std_derive_call():
 def test_the_golden_prints_the_methods_of_a_derivation_of_the_file():
     lines = golden_lines("derivation")
     assert lines[:4] == ["name: ann", "age: 41", "nick: ~", "true"]
-    assert lines[-8:] == ["x,y", "true", "3", "false", "5", "6", "value", "tag name=t"]
+    assert lines[-14:-6] == ["x,y", "true", "3", "false", "5", "6", "value", "tag name=t"]
+
+
+def test_the_golden_prints_the_methods_of_derivations_of_an_imported_file_and_a_package():
+    lines = golden_lines("derivation")
+    assert lines[-6:] == ["color=red size=2", "2", "color,size", "red,2", "true", "value"]
 
 
 QUERIED = IMPORT + USER + "def main() -> Void\n  u = " + MAKE + "\n  puts(u.key)\n  puts(Derive.key(u))\nend\n"

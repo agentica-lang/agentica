@@ -20,8 +20,9 @@ TYPE_RESERVED = ["members", "codec", "values", "parse", "build"]
 
 ## The groups of the program by linked name (the prefix of the module and the name in `@Derivation(name)`), each with
 ## the methods of its functions by name. The attribute of a function is one `@Derivation` (CHECK-UNKNOWN-ATTRIBUTE,
-## CHECK-DUPLICATE-ATTRIBUTE) with one name; the function has one type parameter `T` and `value: T` as its only
-## parameter, or `T` in no parameter: a derivation of the type (CHECK-DERIVATION-SHAPE). The method may not have a
+## CHECK-DUPLICATE-ATTRIBUTE) with one name, written without an alias; the function has one type parameter `T` and
+## `value: T` as its only parameter, or `T` in no parameter: a derivation of the type; the functions of one group are
+## all public or all private (CHECK-DERIVATION-SHAPE). The method may not have a
 ## reserved name, nor the name of a method of another group that is called on the other receiver, and no module but
 ## std/derive may declare a group of std/derive (CHECK-REDEFINED-NAME). So each method name is called on one receiver
 ## in the whole program; the methods of std/derive come first, so a clash with one is reported at the other.
@@ -39,6 +40,8 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
   groups = cx.groups
   for module in modules
     here = State.within(cx, module.file, module.prefix)
+    public = public_functions(module.parsed.declarations)
+    visible: Map[String, Bool] = {}
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
@@ -47,6 +50,13 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
             arg = found.unwrap!
             method = T.display_name(node.name)
             on = shape_of(node)
+            if visible.get(arg.name, public.include?(method)) != public.include?(method)
+              message = "the functions of the derivation #{arg.name} are public and private"
+              help = "move every function of #{arg.name} above private, or every one below it"
+              return error(shape_failure(here, st, message, node.name_span, help))
+            end
+
+            visible = visible.put(arg.name, public.include?(method))
             if module.key != Declarations.DERIVE_KEY
               if builtin_names.include?(arg.name)
                 message = "#{arg.name} is a derivation of std/derive"
@@ -242,6 +252,9 @@ def of_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Op
   if args.size > 1
     help = "a function belongs to one derivation; remove this name"
     return error(shape_failure(cx, st, "@Derivation takes one name, the derivation", args[1].span, help))
+  elsif args[0].name.include?(".")
+    help = "a derivation is declared in its own module: write @Derivation(#{args[0].name.split(".")[1]})"
+    return error(shape_failure(cx, st, "@Derivation takes a name without an alias", args[0].span, help))
   end
 
   try check_shape(cx, st, node)
@@ -344,6 +357,19 @@ end
 
 def mentions?(type: Ast.TypeRef, parameter: String) -> Bool
   type.name == parameter or type.args.any? do |arg: Ast.TypeRef| mentions?(arg, parameter) end
+end
+
+# The names of the public functions of the declarations of a module.
+def public_functions(declarations: List[Ast.Decl]) -> Set[String]
+  names: List[String] = []
+  for decl in declarations
+    case decl
+      Ast.Decl.Export(node) -> names = names.push(Declarations.name_of(node.declaration))
+      _ -> next
+    end
+  end
+
+  Set.new(names)
 end
 
 # The functions of std/derive that declare a derivation.
@@ -484,10 +510,11 @@ def unknown_derivation(cx: State.Cx, st: State.St, arg: Ast.AttributeArg) -> Str
   State.fail_help(cx, st, "CHECK-UNKNOWN-DERIVATION", "unknown derivation \"#{arg.name}\"", arg.span, help)
 end
 
-# How the function of a derivation is called by name: bare in the module that declares it, through `Derive.` for one
-# of std/derive.
+# How the function of a derivation is called by name: bare in the module that declares it, through the alias of
+# `@Derive(Alias.group)` for one of another module, through `Derive.` for one of std/derive.
 def call_form(cx: State.Cx, arg: Ast.AttributeArg) -> String
   return "" if arg.linked == cx.prefix + arg.name
+  return arg.name.split(".")[0] + "." if arg.name.include?(".")
 
   "Derive."
 end

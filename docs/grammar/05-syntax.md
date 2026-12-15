@@ -14,8 +14,9 @@ module_doc       = DOC, NL, NL ;
 declaration      = import_decl | reexport_decl | extern_decl | host_module_decl
                  | [ DOC, NL ], ( constant_decl | function_decl
                  | { attribute }, struct_decl | enum_decl | alias_decl ) ;
-attribute        = "@", TYPE_NAME, "(", NAME, { ",", NAME }, [ "," ], ")",
-                   NL ;
+attribute        = "@", TYPE_NAME, "(", attribute_arg, { ",", attribute_arg },
+                   [ "," ], ")", NL ;
+attribute_arg    = [ TYPE_NAME, "." ], NAME ;
 constant_decl    = CONST_NAME, [ ":", type ], "=", expression, NL ;
 import_decl      = "import", ( TYPE_NAME | name_list ), "from", STRING, NL ;
 name_list        = "{", import_name, { ",", import_name }, [ "," ], "}" ;
@@ -105,8 +106,9 @@ a file or of a module block. It is the one use of `@`. Anything other than
 comment, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the first attribute. An `@`
 anywhere else (a struct body, an extern block, a function body) is
 `PARSE-UNEXPECTED-TOKEN`, and so is an attribute with no parentheses, no
-names, anything but lowercase names in them, or a name or `)` on a later line
-than its `@`: an attribute is one line. The names that an attribute may have
+names, anything but lowercase names in them (each may follow an import alias
+and a dot, `@Derive(Orm.row)`), or a name or `)` on a later line than its
+`@`: an attribute is one line. The names that an attribute may have
 and what it means are in section 6 ("Derived methods" and "Derivations");
 `agentica fmt` writes it without a trailing comma.
 

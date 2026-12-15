@@ -4497,7 +4497,8 @@ def parse_attributes(e: Base.Env, pos: Int) -> Result[AttributesAt]
   ok(AttributesAt(nodes: nodes, pos: cursor))
 end
 
-# `@Name(name, name)` and its newline at pos: at least one name, and a trailing comma may follow the last.
+# `@Name(name, Alias.name)` and its newline at pos: at least one name, each bare or after an import alias and a dot,
+# and a trailing comma may follow the last.
 def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
   help = "an attribute is @Name(name, ...), such as @Derive(to_map, key)"
   return error(attribute_shape(e, pos + 1, help)) if e.tokens[pos + 1].kind != "type-name"
@@ -4508,9 +4509,21 @@ def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
   looping = true
   while looping
     return error(attribute_line(e, pos, cursor)) if e.tokens[cursor].span.start.line != e.tokens[pos].span.start.line
+
+    start = cursor
+    if e.tokens[cursor].kind == "type-name" and e.tokens[cursor + 1].kind == "dot"
+      cursor += 2
+      return error(attribute_line(e, pos, cursor)) if e.tokens[cursor].span.start.line != e.tokens[pos].span.start.line
+    end
+
     return error(attribute_shape(e, cursor, help)) if e.tokens[cursor].kind != "name"
 
-    args = args.push(Ast.AttributeArg(name: e.tokens[cursor].lexeme, span: e.tokens[cursor].span))
+    name = e.tokens[cursor].lexeme
+    if cursor > start
+      name = "#{e.tokens[start].lexeme}.#{name}"
+    end
+
+    args = args.push(Ast.AttributeArg(name: name, span: Base.span_from(e, start, cursor + 1)))
     cursor += 1
     if e.tokens[cursor].kind == "comma"
       cursor += 1

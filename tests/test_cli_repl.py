@@ -161,6 +161,16 @@ def test_a_derivation_of_the_session_gives_its_method(tmp_path):
     assert found[2]["value"] == '"f"'
 
 
+def test_a_derivation_of_an_imported_file_gives_its_method(tmp_path):
+    # `@Derive(L.row)` waits for its struct as a bare name does.
+    (tmp_path / "lib.agc").write_text('@Derivation(row)\ndef to_row[T](value: T) -> String = "r"\n',
+                                      encoding="utf-8")
+    found = answers(repl(tmp_path, 'import L from "lib"', "@Derive(L.row)", "struct Dot\n  x: Int\nend",
+                         "Dot(x: 1).to_row"))
+    assert [answer["ok"] for answer in found] == [True] * 3, found
+    assert found[2]["value"] == '"r"'
+
+
 def test_an_at_sign_that_starts_no_attribute_is_a_problem_at_once(tmp_path):
     found = answers(repl(tmp_path, "puts(@name)", "@count = 1", "1 + 1"))
     assert [code(answer) for answer in found[:2]] == ["PARSE-UNEXPECTED-TOKEN"] * 2
