@@ -23,3 +23,7 @@
 [submodule "site/themes/docs-theme"]
 	path = site/themes/docs-theme
 	url = https://github.com/agentica-lang/docs-theme.git
+[submodule "vm/third_party/bdwgc-windows"]
+	path = vm/third_party/bdwgc-windows
+	url = https://github.com/ivmai/bdwgc.git
+	shallow = true

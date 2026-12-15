@@ -17,14 +17,16 @@ Each submodule under `vm/third_party/` is pinned to a release commit and
 upgraded only by a reviewed PR; `git submodule status` shows the pin. The
 exception is `bdwgc`, pinned to master commit 27835746 (8.3.0-dev), the first
 with a spin hint in its lock loop; it moves to the first release that has the
-fix (#2284).
+fix (#2284). Windows builds `bdwgc-windows`, a second checkout of bdwgc at
+release-8_2 (9656201303c4): with master, a collection there hangs when it has
+suspended a thread that holds the process heap's lock (#528).
 
 - **C compiler:** C11, gcc or clang. Windows: MSYS2 UCRT64 gcc. No MSVC: it
   lacks `__builtin_*_overflow`, and one compiler family keeps one Makefile.
 - **libc:** dynamic. A static glibc breaks NSS, and macOS forbids a static libc.
 - **Boehm GC** (`bdwgc`): the vendored mode compiles the single-file
-  amalgamation (`extra/gc.c`) unchanged; the system mode needs libgc 8.2.0 or
-  newer (§11).
+  amalgamation (`extra/gc.c`) unchanged, of `bdwgc-windows` on Windows; the
+  system mode needs libgc 8.2.0 or newer (§11).
 - **yyjson:** only the reader is built, with the writer, file API, JSON Pointer
   and extensions disabled. The reader does not recurse and is fuzzed on
   OSS-Fuzz. It allocates with `malloc` and holds no GC pointers. In the

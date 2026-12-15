@@ -348,9 +348,9 @@ static void on_gc_abort(const char *message) {
    UCRT's signal() mallocs the calling thread's own copy of the signal table the first time that thread calls it. A
    thread's first collection then waited for ever on the heap lock that a stopped thread held (#528). So each thread
    that may collect calls signal() once before it is registered, while no collection can stop it, and keeps its
-   handler.
-   From 8.3 libgc guards the mark with a vectored exception handler that it adds before it stops the world (bdwgc
-   e578ea9a, 4caa187c), so the vendored build no longer needs this; it stays as a guard for a libgc 8.2. */
+   handler. Windows builds libgc release-8_2 (vm/third_party/bdwgc-windows), which needs this: bdwgc master guards
+   the mark with a vectored exception handler instead (e578ea9a, 4caa187c), but its collection still hangs when it
+   has suspended a thread that holds the heap's lock (vm/tests/gc_thread_test.c). */
 static void own_signal_table(void) {
 #ifdef _WIN32
   void (*kept)(int) = signal(SIGSEGV, SIG_DFL);
@@ -580,8 +580,9 @@ static void *run_blocking(void *data) {
    collected (#1328). This frame is above GC_do_blocking's, so the scan covers its saves; the asm after the call keeps
    it from becoming a tail call, which would drop the frame. GC_do_blocking must stay an out-of-line call into libgc:
    with libgc in the same LTO unit it would be inlined here and the bug would come back. bdwgc commit 68622845ad fixes
-   this by marking GC_with_callee_saves_pushed noinline; the vendored bdwgc has it, no release does yet (8.2.12 is the
-   newest): drop this function once the minimum system libgc (GC_MIN in mk/vm.mk) includes it. */
+   this by marking GC_with_callee_saves_pushed noinline; the vendored bdwgc of Linux and macOS has it, the Windows one
+   (release-8_2) and the releases (8.2.12 is the newest) do not: drop this function once the Windows pin and the
+   minimum system libgc (GC_MIN in mk/vm.mk) include it. */
 __attribute__((noinline)) static void *blocking_with_registers_saved(blocking_call *call) {
   __builtin_unwind_init();
   void *result = GC_do_blocking(run_blocking, call);

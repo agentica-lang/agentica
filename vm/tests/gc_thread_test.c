@@ -83,8 +83,9 @@ static void work(void *arg) {
    process heap's lock, and the collecting thread must not malloc until the world starts again. libgc 8.2's mark phase
    (GC_mark_some, built with GCC) sets a SIGSEGV handler with signal(), and the UCRT's signal() mallocs the thread's
    own action table the first time a thread calls it, so a thread's first collection waited for ever on that lock
-   (vm/value.c keeps own_signal_table for it; from 8.3 libgc guards the mark with a vectored exception handler, which
-   it adds before it stops the world, bdwgc e578ea9a and 4caa187c). Here a new registered thread, which has never
+   (vm/value.c keeps own_signal_table for it). With bdwgc master (8.3.0-dev, 27835746) this test hangs after the
+   holder is suspended holding the lock, so Windows builds release-8_2 (vm/third_party/bdwgc-windows). Here a new
+   registered thread, which has never
    collected, collects; when the collection has suspended the main thread (GC_EVENT_THREAD_SUSPENDED), which only
    waits on an event, a registered holder thread that is still running takes the heap lock (HeapLock), so
    the collection then suspends it holding the lock: the collection must finish. The threads are suspended in the
