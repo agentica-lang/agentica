@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.45.2] - 2026-12-15
+
 ### Fixed
 
 - Several tasks that allocate at once (4 to 8) run as fast as on 0.44.0 again: libgc is back to release-8_2 with the lock spin hint on every platform; 0.45.0 had moved Linux and macOS to libgc's development line, which collects more often while the heap grows (#2305).
@@ -2056,7 +2058,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.2...HEAD
+[0.45.2]: https://github.com/agentica-lang/agentica/compare/0.45.1...0.45.2
 [0.45.1]: https://github.com/agentica-lang/agentica/compare/0.45.0...0.45.1
 [0.45.0]: https://github.com/agentica-lang/agentica/compare/0.44.0...0.45.0
 [0.44.0]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...0.44.0
