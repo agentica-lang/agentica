@@ -104,7 +104,8 @@ use of `@`. Anything other than `struct` after the attribute lines (a blank
 line, a doc block, a comment, `def`, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the
 first attribute. An `@` anywhere else (a struct body, an extern block, a
 function body) is `PARSE-UNEXPECTED-TOKEN`, and so is an attribute with no
-parentheses, no names, or anything but lowercase names in them. The names that
+parentheses, no names, anything but lowercase names in them, or a name or `)`
+on a later line than its `@`: an attribute is one line. The names that
 an attribute may have and what it means are in section 6 ("Derived methods");
 `agentica fmt` writes it without a trailing comma.
 

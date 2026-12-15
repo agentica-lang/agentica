@@ -4507,6 +4507,7 @@ def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
   cursor = pos + 3
   looping = true
   while looping
+    return error(attribute_line(e, pos, cursor)) if e.tokens[cursor].span.start.line != e.tokens[pos].span.start.line
     return error(attribute_shape(e, cursor, help)) if e.tokens[cursor].kind != "name"
 
     args = args.push(Ast.AttributeArg(name: e.tokens[cursor].lexeme, span: e.tokens[cursor].span))
@@ -4514,6 +4515,8 @@ def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
     if e.tokens[cursor].kind == "comma"
       cursor += 1
     end
+
+    return error(attribute_line(e, pos, cursor)) if e.tokens[cursor].span.start.line != e.tokens[pos].span.start.line
 
     looping = e.tokens[cursor].kind != "right-paren"
     return error(attribute_shape(e, cursor, help)) if looping and e.tokens[cursor - 1].kind != "comma"
@@ -4528,6 +4531,16 @@ def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
   )
 
   ok(AttributeAt(node: node, pos: stop))
+end
+
+# A token of the attribute that starts at `pos` on a later line than its `@`.
+def attribute_line(e: Base.Env, pos: Int, at: Int) -> String
+  Base.unexpected_help(
+    e,
+    at,
+    "an attribute is written on one line, found #{Base.describe(e.tokens[at])} on the next",
+    "write @#{e.tokens[pos + 1].lexeme}(...) with all its names on one line",
+  )
 end
 
 def attribute_shape(e: Base.Env, at: Int, help: String) -> String

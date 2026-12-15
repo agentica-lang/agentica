@@ -153,6 +153,12 @@ def test_a_struct_with_an_attribute_has_its_derived_methods(tmp_path):
     assert (found[1]["value"], found[3]["value"]) == ('"2:12"', '"1:1"')
 
 
+def test_an_at_sign_that_starts_no_attribute_is_a_problem_at_once(tmp_path):
+    found = answers(repl(tmp_path, "puts(@name)", "@count = 1", "1 + 1"))
+    assert [code(answer) for answer in found[:2]] == ["PARSE-UNEXPECTED-TOKEN"] * 2
+    assert found[2]["value"] == "2"
+
+
 def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     got = repl(tmp_path, "struct P\n  a: Int\nend", "p = P(a: 1)", "n = 2",
                "struct P\n  a: Int\n  b: Int\nend", "p", "P(a: n, b: 3)")

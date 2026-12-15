@@ -7,6 +7,11 @@ struct Dot
   x: Int # the only field
 end
 
+@Derive(key)
+struct Point # a point
+  x: Int
+end
+
 module Shapes
   @Derive(  key )
   struct Box[T]

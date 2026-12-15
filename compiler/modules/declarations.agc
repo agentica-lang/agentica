@@ -185,7 +185,6 @@ def type_name?(name: String) -> Bool = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".include?(nam
 ## True for the name of a constant: capitals, digits and `_`, starting with a capital, at least two characters.
 def constant_name?(name: String) -> Bool = Base.constant_name?(name)
 
-## The imports of a file, in order.
 ## The import of std/derive that a file with `@Derive` above a struct has without writing it: none when the file
 ## imports std/derive itself. It binds no name, so `Derive.key(u)` still needs a written import.
 def derive_import(program: Ast.Program) -> List[Ast.ImportDecl]
@@ -217,6 +216,7 @@ def derive_span(declarations: List[Ast.Decl]) -> Optional[Source.Span]
   none
 end
 
+## The imports of a file, in order.
 def imports_of(declarations: List[Ast.Decl]) -> List[Ast.ImportDecl]
   found: List[Ast.ImportDecl] = []
   for decl in declarations

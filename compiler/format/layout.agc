@@ -585,7 +585,8 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
 end
 
 # `@Name(a, b)` on one line, without a trailing comma, and the comment after it on that line. No other comment can
-# touch an attribute: a comment line between it and the struct is PARSE-ATTRIBUTE-PLACE.
+# touch an attribute: it is one line (PARSE-UNEXPECTED-TOKEN otherwise), and a comment line between it and the struct
+# is PARSE-ATTRIBUTE-PLACE.
 def attribute_doc(c: Context, attribute: Ast.Attribute) -> Docs.Doc
   names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
   comments = c.trailing.get(Comments.key_of("Attribute", attribute.span), [])

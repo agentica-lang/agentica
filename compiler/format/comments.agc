@@ -361,6 +361,13 @@ def place(outline: Outline, marks: Marks, comment: Tokens.Comment) -> Attached
   upcoming = token_kind(marks, after)
   enclosing = enclosing_of(outline, start)
   preceding = preceding_of(outline, enclosing, start)
+  # An attribute holds only the comment on its own line; one on the `struct` line goes where it would go without it.
+  if preceding >= 0 and outline.nodes[preceding].kind == "Attribute"
+    if outline.nodes[preceding].span.stop.line != comment.span.start.line
+      preceding = -1
+    end
+  end
+
   following = following_of(outline, enclosing, comment.span.stop.offset)
   is_if = outline.nodes[enclosing].kind == "IfStmt"
   # After `else`: on the same line, or alone with an empty `else` body; the comment goes after the keyword.
