@@ -22,7 +22,7 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
     Ast.Expr.TypeName(type_name) ->
       piped = Calls.piped_method?(node)
       return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
-      return check_type_derivation(cx, st, node, type_name, expected) if Derivations.type_level?(node.name) and !piped
+      return check_type_derivation(cx, st, node, type_name, expected) if node.name != "build" and !piped
 
     _ -> st = st
   end
@@ -483,7 +483,7 @@ def check_struct_field(cx: State.Cx, st: State.St, node: Ast.FieldAccess, target
       help = "an Error is not a String: call #{node.name} on its text, e.message.#{node.name}"
     elsif RubyForm.method_record?(target)
       help = "#{help}; methods: #{method_names(cx, target, T.name(target)).sort.join(", ")}"
-    elsif Derivations.names().include?(node.name)
+    elsif Derivations.derivable?(cx, node.name)
       help = Derivations.missing_help(cx, target, node.name)
     end
 
@@ -739,7 +739,7 @@ def struct_help(cx: State.Cx, target: T.Type, name: String) -> String
     return hint
   elsif cx.functions.has_key?(name)
     return "structs have no methods; call #{name}(...) with the struct as an argument"
-  elsif Derivations.names().include?(name)
+  elsif Derivations.derivable?(cx, name)
     return Derivations.missing_help(cx, target, name)
   elsif name == "with"
     # No did-you-mean here: a field close to "with" is not a typo of it.

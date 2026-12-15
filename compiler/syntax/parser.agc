@@ -4477,8 +4477,8 @@ def parse_declaration(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) ->
   parse_enum_decl(e, pos, ids, doc)
 end
 
-# The `@Name(name, ...)` lines at pos, each on its own line; after them comes `struct` (PARSE-ATTRIBUTE-PLACE at the
-# first one otherwise).
+# The `@Name(name, ...)` lines at pos, each on its own line; after them comes `struct` or `def` (PARSE-ATTRIBUTE-PLACE
+# at the first one otherwise).
 def parse_attributes(e: Base.Env, pos: Int) -> Result[AttributesAt]
   nodes: List[Ast.Attribute] = []
   cursor = pos
@@ -4488,9 +4488,9 @@ def parse_attributes(e: Base.Env, pos: Int) -> Result[AttributesAt]
     cursor = parsed.pos
   end
 
-  if nodes.size > 0 and e.tokens[cursor].kind != "struct"
-    message = "an attribute goes directly above a struct"
-    help = Base.hint("write @#{nodes[0].name}(...) on the line above struct, after its doc block")
+  if nodes.size > 0 and e.tokens[cursor].kind != "struct" and e.tokens[cursor].kind != "def"
+    message = "an attribute goes directly above a struct or a def"
+    help = Base.hint("write @#{nodes[0].name}(...) on the line above struct or def, after its doc block")
     return error(Base.bail_span("PARSE-ATTRIBUTE-PLACE", message, nodes[0].span, help))
   end
 
@@ -4558,7 +4558,8 @@ def attribute_part(e: Base.Env, at: Int) -> String
   "a name"
 end
 
-# A declaration after its doc, with the attributes above it (parse_attributes allows them only before a struct).
+# A declaration after its doc, with the attributes above it (parse_attributes allows them only before a struct or a
+# def).
 def parse_attributed(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) -> Result[DeclAt]
   attributes = try parse_attributes(e, pos)
   parsed = try parse_declaration(e, attributes.pos, ids, doc)
@@ -4566,6 +4567,7 @@ def parse_attributed(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) -> 
 
   case parsed.node
     Ast.Decl.Struct(node) -> ok(parsed.with(node: Ast.Decl.Struct(node.with(attributes: attributes.nodes))))
+    Ast.Decl.Function(node) -> ok(parsed.with(node: Ast.Decl.Function(node.with(attributes: attributes.nodes))))
     _ -> ok(parsed)
   end
 end

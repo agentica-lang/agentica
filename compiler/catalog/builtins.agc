@@ -48,9 +48,9 @@ FAMILY_TYPES = Set.new(FAMILY_TYPE_NAMES)
 HANDLES = Set.new(HANDLE_TYPES)
 RESERVED = Set.new(RESERVED_TYPE_NAMES)
 
-## The names of the attributes (`@Derive`): no declaration, import alias or imported name may take one, except the
-## alias of std/derive itself, `import Derive from "std/derive"`.
-ATTRIBUTE_NAMES = Set.new(["Derive"])
+## The names of the attributes: `@Derive` above a struct and `@Derivation` above a def. No declaration, import alias or
+## imported name may take one, except the alias of std/derive itself, `import Derive from "std/derive"`.
+ATTRIBUTE_NAMES = Set.new(["Derive", "Derivation"])
 
 ## Every builtin module or type prefix (reserved types, std-only modules, builtin types, catalog rows, and internal
 ## VM-only prefixes) that a `host module` cannot take.

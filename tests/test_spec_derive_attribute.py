@@ -1,8 +1,10 @@
-"""The `@Derive(...)` attribute above a struct (docs/grammar/05-syntax.md, 06-semantics.md), through the CLI.
+"""The `@Derive(...)` attribute above a struct and `@Derivation(...)` above a def (docs/grammar/05-syntax.md,
+06-semantics.md), through the CLI.
 
 The rows check programs with `--json check` and assert the code and the source text the range covers (and its start
-when that text is not unique), never the message. What runs is the VM golden tests/fixtures/vm/derive-attribute.agc,
-which prints each method next to the std/derive call it stands for; std/derive itself has its peers.
+when that text is not unique), never the message. What runs is the VM goldens tests/fixtures/vm/derive-attribute.agc,
+which prints each method next to the std/derive call it stands for (std/derive itself has its peers), and
+derivation.agc.
 """
 
 import json
@@ -37,6 +39,22 @@ CONN = ("@Derive(key, from_map)\nstruct Conn\n  id: Int\n\n  private\n\n  secret
 DOT = "@Derive(to_map, from_map)\nstruct Dot\n  x: Int\nend\n\n"
 DOT_KEY = "@Derive(key)\nstruct Dot\n  x: Int\nend\n\n"
 BOX = "@Derive(from_map)\nstruct Box[T]\n  value: T\nend\n\n"
+
+YAML = ('@Derivation(to_yaml)\ndef to_yaml[T](value: T) -> String\n  lines: List[String] = []\n'
+        '  comptime for field in T.members\n    lines = lines.push("#{field.name}: #{value[field]}")\n  end\n\n'
+        '  lines.join("\\n")\nend\n\n')
+YAML_DOT = "@Derive(to_yaml)\nstruct Dot\n  x: Int\nend\n\n"
+
+
+def with_yaml(*lines, head=YAML_DOT, functions=YAML):
+    """A main after `head` and the derivations of the file, `functions`."""
+    return main(*lines, head=head + functions)
+
+
+def derivation(signature, name="text"):
+    """A program whose one derivation, `name`, is the function `signature` with a body of one string."""
+    return main(head='@Derivation(%s)\n%s = "x"\n\n' % (name, signature))
+
 
 # (name, program, code or None, the text the span covers or None, its start (line, column) or None)
 CASES = [
@@ -86,7 +104,7 @@ CASES = [
     ("an attribute above an enum", main(head="@Derive(key)\nenum Dot\n  A\nend\n\n"),
      "PARSE-ATTRIBUTE-PLACE", "@Derive(key)", None),
     ("an attribute above a function", main(head="@Derive(key)\ndef f() -> Int = 1\n\n"),
-     "PARSE-ATTRIBUTE-PLACE", "@Derive(key)", None),
+     "CHECK-UNKNOWN-ATTRIBUTE", "Derive", None),
     ("a doc block between the attribute and the struct",
      main(head="@Derive(key)\n## A dot.\nstruct Dot\n  x: Int\nend\n\n"), "PARSE-ATTRIBUTE-PLACE", "@Derive(key)",
      None),
@@ -204,6 +222,70 @@ CASES = [
     ("from_map in the owner of a struct with private fields", other(["puts(P.shown())"], CONN), None, None, None),
     ("from_map of a struct with private fields in another module", other(["puts(P.Conn.from_map({}).ok?)"], CONN),
      "CHECK-PRIVATE-FIELD", "P.Conn.from_map({})", None),
+    # Derivations of the file (06-semantics.md, "Derivations").
+    ("a derivation of the file", with_yaml("puts(Dot(x: 1).to_yaml)", "puts(Dot(x: 1).to_yaml())"), None, None, None),
+    ("the function of a derivation called by name", with_yaml("puts(to_yaml(Dot(x: 1)))"), None, None, None),
+    ("a derivation and std/derive", with_yaml("puts(Dot(x: 1).to_yaml + Dot(x: 1).key)",
+                                         head="@Derive(to_yaml, key)\nstruct Dot\n  x: Int\nend\n\n"),
+     None, None, None),
+    ("two functions of one derivation",
+     with_yaml("puts(Dot(x: 1).to_yaml)", "puts(Dot(x: 1).yaml_size)",
+          functions=YAML + "@Derivation(to_yaml)\ndef yaml_size[T](value: T) -> Int = 1\n\n"), None, None, None),
+    ("a doc block above the attribute", with_yaml("puts(Dot(x: 1).to_yaml)", functions="## YAML.\n" + YAML),
+     None, None, None),
+    ("a derived method of a generic struct in a generic function",
+     with_yaml("puts(shown(Box(value: 1)))", head="@Derive(to_yaml)\nstruct Box[T]\n  value: T\nend\n\n",
+          functions=YAML + "def shown[T](box: Box[T]) -> String = box.to_yaml\n\n"), None, None, None),
+    ("a derivation inside a module block",
+     with_yaml("puts(Shapes.Dot(x: 1).to_yaml)", head="",
+          functions="module Shapes\n  @Derive(to_yaml)\n  struct Dot\n    x: Int\n  end\n\n"
+          '  @Derivation(to_yaml)\n  def to_yaml[T](value: T) -> String = "y"\nend\n\n'), None, None, None),
+    ("a derived method with an argument", with_yaml("puts(Dot(x: 1).to_yaml(1))"), "CHECK-ARITY",
+     "Dot(x: 1).to_yaml(1)", None),
+    ("a method of a derivation of the file, not derived",
+     with_yaml("puts(Plain(x: 1).to_yaml)", head=YAML_DOT + "struct Plain\n  x: Int\nend\n\n"), "CHECK-UNKNOWN-FIELD",
+     "Plain(x: 1).to_yaml", None),
+    ("@Derive above a def", derivation("def f[T](value: T) -> String").replace("@Derivation(text)", "@Derive(key)"),
+     "CHECK-UNKNOWN-ATTRIBUTE", "Derive", None),
+    ("@Derivation above a struct", with_yaml(head="@Derivation(to_yaml)\nstruct Dot\n  x: Int\nend\n\n", functions=""),
+     "CHECK-UNKNOWN-ATTRIBUTE", "Derivation", None),
+    ("an unknown attribute above a def",
+     derivation("def f[T](value: T) -> String").replace("@Derivation(text)", "@Derivations(text)"),
+     "CHECK-UNKNOWN-ATTRIBUTE", "Derivations", None),
+    ("two @Derivation on a def",
+     with_yaml(head="", functions='@Derivation(a)\n@Derivation(b)\ndef f[T](value: T) -> String = "x"\n\n'),
+     "CHECK-DUPLICATE-ATTRIBUTE", "Derivation", (2, 2)),
+    ("two names in @Derivation",
+     with_yaml(head="", functions='@Derivation(a, b)\ndef f[T](value: T) -> String = "x"\n\n'),
+     "CHECK-DERIVATION-SHAPE", "b", None),
+    ("no type parameter", derivation("def f(value: Int) -> String"), "CHECK-DERIVATION-SHAPE", "f", None),
+    ("two type parameters", derivation("def f[T, U](value: T) -> String"), "CHECK-DERIVATION-SHAPE", "U", None),
+    ("a second parameter", derivation("def f[T](value: T, indent: Int) -> String"), "CHECK-DERIVATION-SHAPE",
+     "indent: Int", None),
+    ("the value inside another type", derivation("def f[T](values: List[T]) -> String"), "CHECK-DERIVATION-SHAPE",
+     "values: List[T]", None),
+    ("no parameter of the type outside std/", derivation("def f[T](text: String) -> Result[T]"),
+     "CHECK-DERIVATION-SHAPE", "f", None),
+    ("a method named to_s", derivation("def to_s[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "to_s", None),
+    ("a method named inspect", derivation("def inspect[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "inspect",
+     None),
+    ("a method named with", derivation("def with[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "with", None),
+    ("a method named call", derivation("def call[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "call", None),
+    ("a derivation named like one of std/derive", derivation("def f[T](value: T) -> String", name="to_map"),
+     "CHECK-REDEFINED-NAME", "to_map", None),
+    ("a field named like a method of the derivation",
+     with_yaml(head="@Derive(to_yaml)\nstruct Dot\n  to_yaml: Int\nend\n\n"), "CHECK-DERIVE-CLASH", "to_yaml", (1, 9)),
+    ("two derivations that give one method",
+     with_yaml(head="@Derive(key, yaml)\nstruct Dot\n  x: Int\nend\n\n",
+          functions='@Derivation(yaml)\ndef key[T](value: T) -> String = "k"\n\n'),
+     "CHECK-DERIVE-CLASH", "yaml", None),
+    ("an unknown derivation", with_yaml(head="@Derive(to_yml)\nstruct Dot\n  x: Int\nend\n\n"),
+     "CHECK-UNKNOWN-DERIVATION", "to_yml", None),
+    ("a struct named Derivation", with_yaml(head="struct Derivation\n  x: Int\nend\n\n", functions=""),
+     "CHECK-REDEFINED-NAME", "struct Derivation\n  x: Int\nend\n", None),
+    ("an import alias Derivation",
+     {"main.agc": 'import Derivation from "other"\n\n' + main(),
+      "other.agc": "def f() -> Int = 1\n"}, "CHECK-REDEFINED-NAME", None, None),
 ]
 
 batch = Batch()
@@ -236,20 +318,31 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "Dot.from_map(map)" in found["help"]
     if name == "from_map of a generic struct with no type":
         assert "Box[" in found["help"]
+    if name == "a method of a derivation of the file, not derived":
+        assert "@Derive(to_yaml)" in found["help"]
     if code == "CHECK-TYPE-MISMATCH" and text is None:
         assert found["file"].endswith("derive.agc")
 
 
-def test_the_golden_prints_each_method_as_its_std_derive_call():
-    result = run(cli() + [str(FIXTURES / "vm" / "derive-attribute.agc")], env=vm_environment())
+def golden_lines(name):
+    """The lines that the VM fixture `name` prints, after asserting that they are its golden's."""
+    result = run(cli() + [str(FIXTURES / "vm" / (name + ".agc"))], env=vm_environment())
     assert result.code == 0, result.stderr
-    lines = result.stdout.splitlines()
+    golden = json.loads((FIXTURES / "vm" / (name + ".expected")).read_text(encoding="utf-8"))
+    assert result.stdout.split("\n") == golden["stdout"]
+    return result.stdout.splitlines()
+
+
+def test_the_golden_prints_each_method_as_its_std_derive_call():
+    lines = golden_lines("derive-attribute")
     assert len(lines) == 15
     assert [line.split(" ", 1)[0] for line in lines] == ["true"] * 15
     assert [line.split(": ", 1)[1] for line in lines[10:12]] == ["the field age is missing",
                                                                  'the field age: cannot convert "old" to Int']
-    golden = json.loads((FIXTURES / "vm" / "derive-attribute.expected").read_text(encoding="utf-8"))
-    assert result.stdout.split("\n") == golden["stdout"]
+
+
+def test_the_golden_prints_the_methods_of_a_derivation_of_the_file():
+    assert golden_lines("derivation")[:4] == ["name: ann", "age: 41", "nick: ~", "true"]
 
 
 QUERIED = IMPORT + USER + "def main() -> Void\n  u = " + MAKE + "\n  puts(u.key)\n  puts(Derive.key(u))\nend\n"

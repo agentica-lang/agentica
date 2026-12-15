@@ -435,7 +435,7 @@ def check_all(
 
   st = try Natives.check_all(cx, st, linked.modules, taken.clean)
   st = try Hosts.check_all(cx, st, linked.modules, taken.clean)
-  templates = Templates.find(linked.modules)
+  templates = Templates.find(linked.modules, cx.groups)
   for name in templates.keys
     cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
   end

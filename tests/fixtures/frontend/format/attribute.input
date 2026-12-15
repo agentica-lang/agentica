@@ -18,3 +18,12 @@ module Shapes
     value: T
   end
 end
+
+@Derivation( fields ) # the field count
+def fields[T](value: T) -> Int = 1
+
+## A derivation whose body fits one line.
+@Derivation(fields)
+def first_field[T](value: T) -> String
+  return "x"
+end

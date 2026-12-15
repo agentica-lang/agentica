@@ -139,6 +139,10 @@ def print_decl(out: List[String], at: Margin, role: String, decl: Ast.Decl) -> L
       end
 
       lines = out.push(head(at, role, "function-decl", node.id, node.span, attrs))
+      for attribute in node.attributes
+        lines = lines.push(attribute_line(child, attribute))
+      end
+
       for param in node.params
         lines = print_param(lines, child, param)
       end

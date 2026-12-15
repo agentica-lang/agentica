@@ -426,8 +426,8 @@ def decl_doc(c: Context, decl: Ast.Decl, form: Optional[Docs.Doc]) -> Docs.Doc
     Ast.Decl.Export(node) -> decl_doc(c, node.declaration, form)
     Ast.Decl.Function(node) ->
       case form
-        some(line) -> line
-        none -> function_doc(c, node)
+        some(line) -> attributed(c, node.attributes, line)
+        none -> attributed(c, node.attributes, function_doc(c, node))
       end
 
     Ast.Decl.Struct(node) -> struct_doc(c, node)
@@ -577,16 +577,18 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
 
   items = items.concat(dangling_items(c, key))
   head = text("struct #{node.name}#{type_parameters(node.type_parameters)}")
-  attributes = node.attributes.flat_map do |attribute: Ast.Attribute|
-    [attribute_doc(c, attribute), Docs.Doc.HardLine]
-  end
+  attributed(c, node.attributes, Docs.Doc.Concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
+end
 
-  Docs.Doc.Concat(attributes.concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
+# The attribute lines above a struct or a def, then the declaration.
+def attributed(c: Context, attributes: List[Ast.Attribute], decl: Docs.Doc) -> Docs.Doc
+  lines = attributes.flat_map do |attribute: Ast.Attribute| [attribute_doc(c, attribute), Docs.Doc.HardLine] end
+  Docs.Doc.Concat(lines.push(decl))
 end
 
 # `@Name(a, b)` on one line, without a trailing comma, and the comment after it on that line. No other comment can
 # touch an attribute: it is one line (PARSE-UNEXPECTED-TOKEN otherwise), and a comment line between it and the struct
-# is PARSE-ATTRIBUTE-PLACE.
+# or def is PARSE-ATTRIBUTE-PLACE.
 def attribute_doc(c: Context, attribute: Ast.Attribute) -> Docs.Doc
   names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
   comments = c.trailing.get(Comments.key_of("Attribute", attribute.span), [])

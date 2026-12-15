@@ -43,10 +43,14 @@ def export_docs(lines):
         if line == "private":
             break
         if PUBLIC.match(line):
-            start = number
+            # The doc goes above the attribute lines (`@Derivation(...)`) of a declaration.
+            top = number
+            while top > 0 and lines[top - 1].lstrip().startswith("@"):
+                top -= 1
+            start = top
             while start > 0 and lines[start - 1].lstrip().startswith("##"):
                 start -= 1
-            found.append((number + 1, doc_text(lines[start:number]) if start < number else None))
+            found.append((number + 1, doc_text(lines[start:top]) if start < top else None))
     return found
 
 

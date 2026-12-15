@@ -20,6 +20,7 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
   found = try register_resources(cx, modules)
   found = try register_aliases(found, modules)
   found = try register_enum_names(found, modules)
+  found = try Derivations.register(found, modules)
   found = try register_structs(found, modules)
   try check_alias_targets(found, modules)
   found = try register_enum_variants(found, modules)

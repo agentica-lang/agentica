@@ -23,12 +23,37 @@ the attribute links `std/derive` (an import used only by it is
 `CHECK-UNUSED-IMPORT`), and `Derive` is reserved (`CHECK-REDEFINED-NAME` for
 `struct Derive` or another module imported as `Derive`). `Derive.key(u)` still
 needs `import Derive from "std/derive"`.
+Your own derivation, in the file of the struct: `@Derivation(name)` above
+`def name[T](value: T)` (one type parameter, the value as its only
+parameter, else `CHECK-DERIVATION-SHAPE`); `@Derive(name)` then gives
+`value.name`. Several functions may share one `@Derivation` name; each gives
+its method. Not named `to_map`/`key`/`from_map`, and no method `to_s`,
+`inspect`, `with`, `call` (`CHECK-REDEFINED-NAME`). `Derivation` is reserved.
+
+```agentica
+@Derive(to_yaml)
+struct User
+  name: String
+end
+
+@Derivation(to_yaml)
+def to_yaml[T](value: T) -> String
+  lines: List[String] = []
+  comptime for field in T.members
+    lines = lines.push("#{field.name}: #{value[field]}")
+  end
+
+  lines.join("\n")
+end
+```
+
 Errors:
 `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
 a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),
-`CHECK-UNKNOWN-ATTRIBUTE`, `PARSE-ATTRIBUTE-PLACE` (not directly above
-`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`,
-`User.from_map(map)` `CHECK-UNKNOWN-METHOD`, `u.key(1)` `CHECK-ARITY`.
+`CHECK-UNKNOWN-ATTRIBUTE` (also `@Derive` above a def), `PARSE-ATTRIBUTE-PLACE`
+(not directly above `struct` or `def`). `u.key` without the attribute is
+`CHECK-UNKNOWN-FIELD`, `User.from_map(map)` `CHECK-UNKNOWN-METHOD`, `u.key(1)`
+`CHECK-ARITY`.
 
 ```text
 Derive.to_map[T](value: T) -> Map[String, String]

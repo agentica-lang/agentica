@@ -80,7 +80,41 @@ error("the field age is missing", kind: "argument")
 
 `from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. A type alias of the struct has no `from_map` (`CHECK-UNKNOWN-METHOD`): call it on the struct.
 
-The derivations are `to_map`, `key` and `from_map`. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named `to_map` or `key` is `CHECK-DERIVE-CLASH`. A method the attribute does not list is `CHECK-UNKNOWN-FIELD` or `CHECK-UNKNOWN-METHOD`, with the attribute as help. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
+The derivations of `std/derive` are `to_map`, `key` and `from_map`. Another name that the struct's module does not declare (below) is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named `to_map` or `key` is `CHECK-DERIVE-CLASH`. A method the attribute does not list is `CHECK-UNKNOWN-FIELD` or `CHECK-UNKNOWN-METHOD`, with the attribute as help. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere). `Derive` and `Derivation` are reserved names.
+
+## Your own derivations
+
+`@Derivation(name)` above a generic function makes it a derivation, and `@Derive(name)` above a struct of the same file gives the struct a method of the function's name, called with the value: `user.to_yaml` is `to_yaml(user)`.
+
+```agentica
+@Derive(to_yaml, key)
+struct User
+  name: String
+  age: Int
+end
+
+## The fields as YAML lines.
+@Derivation(to_yaml)
+def to_yaml[T](value: T) -> String
+  lines: List[String] = []
+  comptime for field in T.members
+    lines = lines.push("#{field.name}: #{value[field]}")
+  end
+
+  lines.join("\n")
+end
+
+def main() -> Void
+  puts(User(name: "ann", age: 41).to_yaml)
+end
+```
+
+```output
+name: ann
+age: 41
+```
+
+The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`; another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one name in `@Derivation`, and `@Derive` with that name gives all their methods. A derivation may not be named `to_map`, `key` or `from_map`, and a method may not be named `to_s`, `inspect`, `with` or `call` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
 
 ## Errors
 

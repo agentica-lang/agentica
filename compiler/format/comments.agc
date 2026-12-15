@@ -361,7 +361,8 @@ def place(outline: Outline, marks: Marks, comment: Tokens.Comment) -> Attached
   upcoming = token_kind(marks, after)
   enclosing = enclosing_of(outline, start)
   preceding = preceding_of(outline, enclosing, start)
-  # An attribute holds only the comment on its own line; one on the `struct` line goes where it would go without it.
+  # An attribute holds only the comment on its own line; one on the `struct` or `def` line goes where it would go
+  # without it.
   if preceding >= 0 and outline.nodes[preceding].kind == "Attribute"
     if outline.nodes[preceding].span.stop.line != comment.span.start.line
       preceding = -1
@@ -602,7 +603,9 @@ def decl_children(decl: Ast.Decl) -> List[Part]
   case decl
     Ast.Decl.Import(node) -> node.names.map do |name: Ast.ImportName| Part.ImportName(name) end
     Ast.Decl.Export(node) -> [Part.Decl(node.declaration)]
-    Ast.Decl.Function(node) -> params(node.params).concat([Part.Type(node.result)]).concat(stmts(node.body))
+    Ast.Decl.Function(node) ->
+      attributes = node.attributes.map do |attribute: Ast.Attribute| Part.Attribute(attribute) end
+      attributes.concat(params(node.params)).concat([Part.Type(node.result)]).concat(stmts(node.body))
     Ast.Decl.Struct(node) -> struct_children(node)
     Ast.Decl.Enum(node) -> node.variants.map do |variant: Ast.EnumVariant| Part.Variant(variant) end
     Ast.Decl.TypeAlias(node) -> [Part.Type(node.target)]

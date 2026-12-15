@@ -164,13 +164,18 @@ code that is not obvious from its section:
 - `/#{name}/` (`LEX-REGEX-INTERPOLATION`)
 - `/a/x`, `/a/ii` (`LEX-REGEX-FLAG`)
 - `/a+/` in a file that does not import `std/regex` (`CHECK-REGEX-IMPORT`)
-- `@Derive(key)` above a `def`, an `enum` or a blank line
-  (`PARSE-ATTRIBUTE-PLACE`), `@Derives(key)` (`CHECK-UNKNOWN-ATTRIBUTE`),
-  `@Derive(to_json)` (`CHECK-UNKNOWN-DERIVATION`), `@Derive(key, key)`
+- `@Derive(key)` above an `enum` or a blank line (`PARSE-ATTRIBUTE-PLACE`),
+  `@Derives(key)` or `@Derive(key)` above a `def`
+  (`CHECK-UNKNOWN-ATTRIBUTE`), `@Derive(to_json)` with no such derivation
+  (`CHECK-UNKNOWN-DERIVATION`), `@Derive(key, key)`
   (`CHECK-DUPLICATE-ATTRIBUTE`), `@Derive(key)` on a struct with a field `key`
   (`CHECK-DERIVE-CLASH`), `User.from_map(map)` on a struct without
-  `@Derive(from_map)` (`CHECK-UNKNOWN-METHOD`), and `struct Derive` or
-  `import Derive from "other"` (`CHECK-REDEFINED-NAME`)
+  `@Derive(from_map)` (`CHECK-UNKNOWN-METHOD`), and `struct Derive`,
+  `struct Derivation` or `import Derive from "other"` (`CHECK-REDEFINED-NAME`)
+- `@Derivation(yaml)` above `def to_yaml(value: Int)`, `def to_yaml[T](value:
+  T, indent: Int)` or `def f[T, U](value: T)` (`CHECK-DERIVATION-SHAPE`),
+  `@Derivation(text)` above `def to_s[T](value: T)` and `@Derivation(key)`
+  outside std/derive (`CHECK-REDEFINED-NAME`)
 - `/ab)/`, `/a{2,1}/` (`CHECK-INVALID-REGEX`)
 - `puts /x/` (`PARSE-UNEXPECTED-TOKEN`)
 - `Task.await(t, 0)`, `Task.map(xs, 2, 0)`, `Task.sleep(-1)`, `ch.recv(-1)`,

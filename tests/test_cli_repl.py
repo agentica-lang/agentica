@@ -153,6 +153,14 @@ def test_a_struct_with_an_attribute_has_its_derived_methods(tmp_path):
     assert (found[1]["value"], found[3]["value"], found[4]["value"]) == ('"2:12"', '"1:1"', "7")
 
 
+def test_a_derivation_of_the_session_gives_its_method(tmp_path):
+    # `@Derivation` waits for its def on the next line, as `@Derive` waits for its struct.
+    found = answers(repl(tmp_path, "@Derivation(fields)", 'def fields[T](value: T) -> String = "f"',
+                         "@Derive(fields)", "struct Dot\n  x: Int\nend", "Dot(x: 1).fields"))
+    assert [answer["ok"] for answer in found] == [True] * 3, found
+    assert found[2]["value"] == '"f"'
+
+
 def test_an_at_sign_that_starts_no_attribute_is_a_problem_at_once(tmp_path):
     found = answers(repl(tmp_path, "puts(@name)", "@count = 1", "1 + 1"))
     assert [code(answer) for answer in found[:2]] == ["PARSE-UNEXPECTED-TOKEN"] * 2

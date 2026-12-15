@@ -24,7 +24,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | assignment | asignación |  |
 | attach | añadir | detach: quitar |
 | attempt | intento | A try of a retry |
-| attribute | atributo | `@Derive(...)` above a struct |
+| attribute | atributo | `@Derive(...)` above a struct, `@Derivation(...)` above a def |
 | await | esperar | Noun: espera; `Task.await` stays |
 | background | segundo plano |  |
 | backoff | espera creciente | A retry waits longer each time |

@@ -814,7 +814,7 @@ def read_import(settings: Env.Settings, walk: Walk, frame: Frame, decl: Ast.Impo
     return error(Failure.fail_at(site, "CHECK-REDEFINED-NAME", "duplicate or reserved import alias", help))
   end
 
-  if ATTRIBUTE_NAMES.include?(alias) and decl.path != "std/derive"
+  if ATTRIBUTE_NAMES.include?(alias) and !(alias == "Derive" and decl.path == "std/derive")
     return error(Failure.fail_at(site, "CHECK-REDEFINED-NAME", "reserved import alias", attribute_help(alias)))
   end
 
@@ -1044,7 +1044,7 @@ def enter(settings: Env.Settings, walk: Walk, parsed: Parsed, fresh: Bool) -> Re
     module: module,
     aliases: {},
     named: {},
-    imports: Declarations.imports_of(program.declarations).concat(Declarations.derive_import(program)),
+    imports: Declarations.imports_of(program.declarations).concat(Declarations.derive_import(key, program)),
     imported: [],
     next: 0,
     pending: "",
@@ -1152,7 +1152,12 @@ def taken_help(name: String, declared: Bool, builtin: Bool) -> Diag.Help
 end
 
 def attribute_help(name: String) -> Diag.Help
-  Failure.hint("#{name} is reserved for the @#{name} attribute and std/derive; choose another name")
+  owner = ""
+  if name == "Derive"
+    owner = " and std/derive"
+  end
+
+  Failure.hint("#{name} is reserved for the @#{name} attribute#{owner}; choose another name")
 end
 
 # The public module block of `file` that has `member` among its public names, or "".

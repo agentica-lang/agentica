@@ -1,77 +1,111 @@
-## The derivations of `@Derive(...)` (docs/grammar/06-semantics.md, "Derived methods"): the names a struct may derive
-## and what each is called on, the methods that the attributes of one struct give it (State.Cx.derived), and the
-## lookups and helps of a derived method.
+## The derivations of `@Derive(...)` (docs/grammar/06-semantics.md, "Derived methods" and "Derivations"): the groups
+## that `@Derivation(name)` above the functions of a module declares (State.Cx.groups), the methods that the
+## attributes of one struct give it (State.Cx.derived), and the lookups and helps of a derived method.
 
+import {ATTRIBUTE_NAMES} from "../catalog/builtins"
+import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import T from "../syntax/types"
 import Help from "check_help"
 import State from "check_state"
 
-## The attributes that may stand above a struct (docs/grammar/05-syntax.md).
-ATTRIBUTES = ["Derive"]
+## The module of the derivations that need no import, whose group names no other module may take.
+DERIVE_KEY = "std/derive.agc"
 
-## The derivations of std/derive, in the order the help lists them, each with what it is called on: a value, as a
-## method without arguments (`user.key`), or the struct's name, with the std/derive function's arguments
-## (`User.from_map(map)`).
-KNOWN = {"to_map": State.DerivedOn.Value, "key": State.DerivedOn.Value, "from_map": State.DerivedOn.Type}
+## The names that a method of a value may not have: the builtins of every struct value (`to_s`, `inspect`), the struct
+## update (`with`) and the call of a function value (`.call`).
+VALUE_RESERVED = ["to_s", "inspect", "with", "call"]
 
-## The names that `@Derive(...)` takes.
-def names() -> List[String] = KNOWN.keys
+## The names that a method called on the struct's name may not have: the members and calls of every type.
+TYPE_RESERVED = ["members", "codec", "values", "parse", "build"]
 
-## True for a derivation called on the struct's name.
-def type_level?(name: String) -> Bool
-  case KNOWN.get(name)
-    some(State.DerivedOn.Type) -> true
-    _ -> false
+## The groups of the program by linked name (the prefix of the module and the name in `@Derivation(name)`), each with
+## the methods of its functions by name. The attribute of a function is one `@Derivation` (CHECK-UNKNOWN-ATTRIBUTE,
+## CHECK-DUPLICATE-ATTRIBUTE) with one name; the function has one type parameter `T` and `value: T` as its only
+## parameter (CHECK-DERIVATION-SHAPE), or, in a module of std/, `T` in no parameter: a derivation of the type. The
+## method may not have a reserved name, and no module but std/derive may declare a group of std/derive
+## (CHECK-REDEFINED-NAME).
+def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.Cx]
+  st = State.fresh()
+  builtin = builtin_groups(modules)
+  groups = cx.groups
+  for module in modules
+    here = State.within(cx, module.file, module.prefix)
+    for decl in module.declarations
+      case decl
+        Ast.Decl.Function(node) ->
+          found = try of_function(here, st, module, node)
+          if found.some?
+            arg = found.unwrap!
+            if module.key != DERIVE_KEY and builtin.include?(arg.name)
+              message = "#{arg.name} is a derivation of std/derive"
+              help = "choose another name for the derivation"
+              return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, arg.span, help))
+            end
+
+            key = module.prefix + arg.name
+            derived = State.Derived(template: node.name, on: shape_of(node))
+            groups = groups.put(key, groups.get(key, {}).put(T.display_name(node.name), derived))
+          end
+
+        _ -> next
+      end
+    end
   end
+
+  ok(cx.with(groups: groups))
 end
 
-## The methods that the attributes of a struct derive, by name: a known attribute (CHECK-UNKNOWN-ATTRIBUTE), once
-## (CHECK-DUPLICATE-ATTRIBUTE, as for a derivation named twice), a known derivation (CHECK-UNKNOWN-DERIVATION), and no
-## field of the same name (CHECK-DERIVE-CLASH) for a method of a value.
+## The methods that the attributes of a struct derive, by name, from the groups that its `@Derive(...)` names: a known
+## attribute (CHECK-UNKNOWN-ATTRIBUTE), once (CHECK-DUPLICATE-ATTRIBUTE, as for a derivation named twice), a known
+## group (CHECK-UNKNOWN-DERIVATION), and no method that a field (for a method of a value) or another derivation of the
+## struct already gives (CHECK-DERIVE-CLASH).
 def of_struct(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[String, State.Derived]]
   found: Map[String, State.Derived] = {}
+  given_by: Map[String, String] = {}
   seen: Set[String] = Set.new([])
   for attribute in node.attributes
-    if !ATTRIBUTES.include?(attribute.name)
-      help = Help.near(attribute.name, ATTRIBUTES, [])
-      message = "unknown attribute \"#{attribute.name}\""
-      return error(State.fail_help(cx, st, "CHECK-UNKNOWN-ATTRIBUTE", message, attribute.name_span, help))
-    elsif seen.include?(attribute.name)
+    try known_attribute(cx, st, attribute, "Derive", "a struct")
+    if seen.include?(attribute.name)
       message = "a second @#{attribute.name} on struct #{T.display_name(node.name)}"
       help = "list every derivation in one @#{attribute.name}(...)"
       return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, attribute.name_span, help))
     end
 
     seen = seen.add(attribute.name)
+    named: Set[String] = Set.new([])
     for arg in attribute.args
-      if !KNOWN.has_key?(arg.name)
-        guess = Help.near(arg.name, KNOWN.keys, [])
-        help = "the derivations are #{KNOWN.keys.join(", ")}"
-        if guess != ""
-          help = guess
-        end
-
-        message = "unknown derivation \"#{arg.name}\""
-        return error(State.fail_help(cx, st, "CHECK-UNKNOWN-DERIVATION", message, arg.span, help))
-      elsif found.has_key?(arg.name)
+      if !cx.groups.has_key?(arg.linked)
+        return error(unknown_derivation(cx, st, arg))
+      elsif named.include?(arg.name)
         message = "#{arg.name} is derived twice"
         return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, arg.span, "remove this one"))
-      elsif clash?(node, arg.name)
-        message = "struct #{T.display_name(node.name)} has a field \"#{arg.name}\", so it cannot derive #{arg.name}"
-        help = "rename the field, or call Derive.#{arg.name}(value) instead"
-        return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, help))
       end
 
-      found = found.put(arg.name, State.Derived(template: arg.linked, on: KNOWN[arg.name]))
+      named = named.add(arg.name)
+      group = cx.groups[arg.linked]
+      for method in group.keys
+        if given_by.has_key?(method)
+          message = "#{method} is derived by both #{given_by[method]} and #{arg.name}"
+          return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, "derive only one of them"))
+        elsif group[method].on == State.DerivedOn.Value and field?(node, method)
+          message = "struct #{T.display_name(node.name)} has a field \"#{method}\", so it cannot derive #{method}"
+          help = "rename the field, or call #{call_form(cx, arg)}#{method}(value) instead"
+          return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, help))
+        end
+
+        given_by = given_by.put(method, arg.name)
+        found = found.put(method, group[method])
+      end
     end
   end
 
   ok(found)
 end
 
-## The std/derive function of the method `name` that the struct `target` derives for a value; none for any other
-## type, name or derivation of the type (from_map, called on the struct's name).
+## The function of the method `name` that the struct `target` derives for a value; none for any other type, name or
+## derivation of the type (from_map, called on the struct's name).
 def value_method(cx: State.Cx, target: T.Type, name: String) -> Optional[String]
   return none if !T.is?(target, "Struct")
 
@@ -81,8 +115,8 @@ def value_method(cx: State.Cx, target: T.Type, name: String) -> Optional[String]
   end
 end
 
-## The std/derive function of the derivation `name` that the struct with the linked name `type` derives and that is
-## called on its name; none for any other.
+## The function of the derivation `name` that the struct with the linked name `type` derives and that is called on its
+## name; none for any other.
 def type_method(cx: State.Cx, type: String, name: String) -> Optional[String]
   case cx.derived.get(type, {}).get(name)
     some(found) if found.on == State.DerivedOn.Type -> some(found.template)
@@ -90,16 +124,45 @@ def type_method(cx: State.Cx, type: String, name: String) -> Optional[String]
   end
 end
 
-## The call of a derivation of the type as written, with the parameter names of its std/derive function:
-## `User.from_map(map)`.
+## True when a group of the program gives a method `name` that is called on the struct's name.
+def type_level?(cx: State.Cx, name: String) -> Bool
+  case methods(cx.groups).get(name)
+    some(State.DerivedOn.Type) -> true
+    _ -> false
+  end
+end
+
+## What each method that a struct of `nodes` derives is called on. The templates are found (comptime_templates.agc)
+## from the attributes, before the structs are registered. A name that two groups give keeps the first kind.
+def derived_by(
+  groups: Map[String, Map[String, State.Derived]],
+  nodes: List[Ast.StructDecl],
+) -> Map[String, State.DerivedOn]
+  named: Map[String, Map[String, State.Derived]] = {}
+  for node in nodes
+    for attribute in node.attributes
+      for arg in attribute.args
+        if groups.has_key?(arg.linked)
+          named = named.put(arg.linked, groups[arg.linked])
+        end
+      end
+    end
+  end
+
+  methods(named)
+end
+
+## The call of a derivation of the type as written, with the parameter names of its function: `User.from_map(map)`.
 def type_call_text(cx: State.Cx, shown: String, name: String, template: String) -> String
-  # The template of a derivation is a function of the program: of_struct takes only the names of std/derive, which
-  # the attribute links in. A missing one is a bug, so the index halts.
+  # The template of a derivation is a function of the program (Cx.groups): a missing one is a bug, so the index halts.
   "#{shown}.#{name}(#{cx.functions[template].names.join(", ")})"
 end
 
-## A derivation that the struct does not have: the attribute that gives it, or the name to add to the one it has. A
-## derivation of the type (from_map) on a value is called on the struct's name instead.
+## True when a group of the program gives the method `name`, or std/derive does in a program that does not link it.
+def derivable?(cx: State.Cx, name: String) -> Bool = group_giving(cx, name) != ""
+
+## A derivation that the struct does not have: the attribute that gives it, or the group to add to the one it has, ""
+## when no group gives `name`. A derivation of the type (from_map) on a value is called on the struct's name instead.
 def missing_help(cx: State.Cx, target: T.Type, name: String) -> String
   shown = T.display_name(T.name(target))
   template = type_method(cx, T.name(target), name)
@@ -107,14 +170,212 @@ def missing_help(cx: State.Cx, target: T.Type, name: String) -> String
     return "#{name} is called on the struct, as in #{type_call_text(cx, shown, name, template.unwrap!)}"
   end
 
-  return "add #{name} to the @Derive(...) of struct #{shown}" if cx.derived.has_key?(T.name(target))
+  group = group_giving(cx, name)
+  return "" if group == ""
 
-  "add @Derive(#{name}) above struct #{shown}"
+  return "add #{group} to the @Derive(...) of struct #{shown}" if cx.derived.has_key?(T.name(target))
+
+  "add @Derive(#{group}) above struct #{shown}"
 end
 
 private
 
-# A field with the name of a derivation of a value, which `value.name` could not tell apart.
-def clash?(node: Ast.StructDecl, name: String) -> Bool
-  !type_level?(name) and node.fields.any? do |field: Ast.FieldDecl| field.name == name end
+## The derivations of std/derive, which the help names in a program that does not link std/derive, so has no group of
+## it.
+UNLINKED_HELP = ["to_map", "key", "from_map"]
+
+# The `@Derivation` argument of a function, or none for a function without attributes.
+def of_function(
+  cx: State.Cx,
+  st: State.St,
+  module: Linker.LinkedModule,
+  node: Ast.FunctionDecl,
+) -> Result[Optional[Ast.AttributeArg]]
+  return ok(none) if node.attributes.empty?
+
+  for attribute in node.attributes
+    try known_attribute(cx, st, attribute, "Derivation", "a def")
+  end
+
+  if node.attributes.size > 1
+    message = "a second @Derivation on #{T.display_name(node.name)}"
+    help = "a function belongs to one derivation"
+    return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, node.attributes[1].name_span, help))
+  end
+
+  args = node.attributes[0].args
+  if args.size > 1
+    help = "a function belongs to one derivation; remove this name"
+    return error(shape_failure(cx, st, "@Derivation takes one name, the derivation", args[1].span, help))
+  end
+
+  try check_shape(cx, st, module, node)
+  try check_reserved(cx, st, node)
+  ok(some(args[0]))
+end
+
+# CHECK-UNKNOWN-ATTRIBUTE for an attribute other than `expected`, the one attribute above `place`.
+def known_attribute(
+  cx: State.Cx,
+  st: State.St,
+  attribute: Ast.Attribute,
+  expected: String,
+  place: String,
+) -> Result[Bool]
+  return ok(true) if attribute.name == expected
+
+  message = "unknown attribute \"#{attribute.name}\""
+  help = Help.near(attribute.name, [expected], [])
+  if ATTRIBUTE_NAMES.include?(attribute.name)
+    message = "@#{attribute.name} does not go above #{place}"
+    help = "above #{place}, the attribute is @#{expected}(...)"
+  end
+
+  error(State.fail_help(cx, st, "CHECK-UNKNOWN-ATTRIBUTE", message, attribute.name_span, help))
+end
+
+# One type parameter, and a value of it as the only parameter; or, in a module of std/, the type parameter in no
+# parameter.
+def check_shape(cx: State.Cx, st: State.St, module: Linker.LinkedModule, node: Ast.FunctionDecl) -> Result[Bool]
+  name = T.display_name(node.name)
+  if node.type_parameters.size != 1
+    at = node.name_span
+    if node.type_parameters.size > 1
+      at = node.type_parameter_spans[1]
+    end
+
+    help = "write def #{name}[T](value: T)"
+    return error(shape_failure(cx, st, "a derivation has one type parameter, the struct", at, help))
+  end
+
+  parameter = node.type_parameters[0]
+  return ok(true) if value_shape?(node)
+  return ok(true) if module.key.start_with?("std/") and shape_of(node) == State.DerivedOn.Type
+
+  at = node.name_span
+  holding = node.params.find do |param: Ast.Param| mentions?(param.type, parameter) end
+  if node.params.size > 1 and value_parameter?(node.params[0], parameter)
+    at = node.params[1].span
+  elsif holding.ok?
+    at = holding.unwrap!.span
+  end
+
+  message = "a derivation takes the value it is derived for as its only parameter"
+  error(shape_failure(cx, st, message, at, "write def #{name}[#{parameter}](value: #{parameter})"))
+end
+
+# CHECK-REDEFINED-NAME for a method name that every struct value, or every type, already has.
+def check_reserved(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Bool]
+  name = T.display_name(node.name)
+  reserved = VALUE_RESERVED
+  receiver = "value"
+  if shape_of(node) == State.DerivedOn.Type
+    reserved = TYPE_RESERVED
+    receiver = "Type"
+  end
+
+  return ok(true) if !reserved.include?(name)
+
+  message = "#{receiver}.#{name} is a builtin, so a derivation cannot be named #{name}"
+  error(State.fail_help(cx, st, "CHECK-REDEFINED-NAME", message, node.name_span, "rename the function"))
+end
+
+def shape_failure(cx: State.Cx, st: State.St, message: String, span: Source.Span, help: String) -> String
+  State.fail_help(cx, st, "CHECK-DERIVATION-SHAPE", message, span, help)
+end
+
+# A derivation of a value takes the value as its only parameter; any other is called on the struct's name.
+def shape_of(node: Ast.FunctionDecl) -> State.DerivedOn
+  return State.DerivedOn.Value if value_shape?(node)
+
+  State.DerivedOn.Type
+end
+
+def value_shape?(node: Ast.FunctionDecl) -> Bool
+  return false if node.params.size != 1 or node.type_parameters.size != 1
+
+  value_parameter?(node.params[0], node.type_parameters[0])
+end
+
+def value_parameter?(param: Ast.Param, parameter: String) -> Bool
+  param.type.name == parameter and param.type.args.empty?
+end
+
+def mentions?(type: Ast.TypeRef, parameter: String) -> Bool
+  type.name == parameter or type.args.any? do |arg: Ast.TypeRef| mentions?(arg, parameter) end
+end
+
+# The names of the groups of std/derive.
+def builtin_groups(modules: List[Linker.LinkedModule]) -> Set[String]
+  names: List[String] = []
+  for module in modules
+    next if module.key != DERIVE_KEY
+
+    for decl in module.declarations
+      case decl
+        Ast.Decl.Function(node) if !node.attributes.empty? and !node.attributes[0].args.empty? ->
+          names = names.push(node.attributes[0].args[0].name)
+        _ -> next
+      end
+    end
+  end
+
+  Set.new(names)
+end
+
+# What each method of the groups is called on; a name that two groups give keeps the first kind.
+def methods(groups: Map[String, Map[String, State.Derived]]) -> Map[String, State.DerivedOn]
+  out: Map[String, State.DerivedOn] = {}
+  for key in groups.keys
+    for method in groups[key].keys
+      if !out.has_key?(method)
+        out = out.put(method, groups[key][method].on)
+      end
+    end
+  end
+
+  out
+end
+
+# The written name of the group that gives the method `name`: from the groups of the program, else the derivations of
+# std/derive for a program with no group (UNLINKED_HELP); "" when none does.
+def group_giving(cx: State.Cx, name: String) -> String
+  for key in cx.groups.keys
+    return T.display_name(key) if cx.groups[key].has_key?(name)
+  end
+
+  return name if cx.groups.empty? and UNLINKED_HELP.include?(name)
+
+  ""
+end
+
+# CHECK-UNKNOWN-DERIVATION, with the groups of the struct's module and of std/derive as help.
+def unknown_derivation(cx: State.Cx, st: State.St, arg: Ast.AttributeArg) -> String
+  prefixes = [cx.prefix, Linker.prefix_of(arg.linked)]
+  known: List[String] = []
+  for key in cx.groups.keys
+    if prefixes.include?(Linker.prefix_of(key))
+      known = known.push(T.display_name(key))
+    end
+  end
+
+  guess = Help.near(arg.name, known, [])
+  help = "the derivations are #{known.join(", ")}"
+  if guess != ""
+    help = guess
+  end
+
+  State.fail_help(cx, st, "CHECK-UNKNOWN-DERIVATION", "unknown derivation \"#{arg.name}\"", arg.span, help)
+end
+
+# How the function of a derivation is called by name: bare in the module that declares it, through `Derive.` for one
+# of std/derive.
+def call_form(cx: State.Cx, arg: Ast.AttributeArg) -> String
+  return "" if arg.linked == cx.prefix + arg.name
+
+  "Derive."
+end
+
+def field?(node: Ast.StructDecl, name: String) -> Bool
+  node.fields.any? do |field: Ast.FieldDecl| field.name == name end
 end

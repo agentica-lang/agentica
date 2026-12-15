@@ -838,30 +838,36 @@ as a loop over `T.members` does.
 ### Derived methods
 
 `@Derive(to_map, key, from_map)` above a struct (the syntax is in section 5)
-gives the struct a method for each name, which is the `std/derive` function of
-that name: `user.to_map` is `Derive.to_map(user)`, `user.key` is
+gives the struct the methods of each derivation it names (below,
+"Derivations"). The derivations of `std/derive` give one method each, the
+function of that name: `user.to_map` is `Derive.to_map(user)`, `user.key` is
 `Derive.key(user)`, and `User.from_map(map)` is `Derive.from_map(map)` with
 `Result[User]` as its type, the same instance of the template, with the same
 errors. The rules:
 
-- `Derive` is the only attribute; another name is `CHECK-UNKNOWN-ATTRIBUTE` at
-  the name. The derivations are `to_map`, `key` and `from_map`; another name is
-  `CHECK-UNKNOWN-DERIVATION` at that name. A second `@Derive` on one struct, or
-  a name listed twice, is `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field
-  of the struct (any field, private ones too) named `to_map` or `key` is
-  `CHECK-DERIVE-CLASH` at the name in the attribute; a field `from_map` is
-  allowed, since `from_map` is called on the struct's name.
+- `@Derive` is the attribute of a struct; another name, or `@Derivation`, is
+  `CHECK-UNKNOWN-ATTRIBUTE` at the name. A name in it is a derivation of the
+  module that declares the struct, else of `std/derive` (`to_map`, `key` and
+  `from_map`); another name is `CHECK-UNKNOWN-DERIVATION` at that name. A
+  second `@Derive` on one struct, or a name listed twice, is
+  `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field of the struct (any
+  field, private ones too) named like a method of a value that it derives
+  (`to_map`, `key`) is `CHECK-DERIVE-CLASH` at the name in the attribute; a
+  field `from_map` is allowed, since `from_map` is called on the struct's
+  name. Two derivations that give one method name are `CHECK-DERIVE-CLASH` at
+  the second.
 - The attribute needs no import: it links `std/derive` into the program by
-  itself, and binds no name, so `Derive.key(u)` still needs
+  itself (so does `@Derivation`), and binds no name, so `Derive.key(u)` still needs
   `import Derive from "std/derive"`. An import of `std/derive` that only the
-  attribute would use is `CHECK-UNUSED-IMPORT`. `Derive` is reserved: a
-  declaration, an import alias or an imported name `Derive` is
-  `CHECK-REDEFINED-NAME`, except the alias of `std/derive` itself.
+  attribute would use is `CHECK-UNUSED-IMPORT`. `Derive` and
+  `Derivation` are reserved: a declaration, an import alias or an imported
+  name `Derive` or `Derivation` is `CHECK-REDEFINED-NAME`, except the alias
+  `Derive` of `std/derive` itself.
 - A derived method is called as a builtin method without arguments: `u.key`,
   `u.key()`, `maybe&.key`, `u |> key()` (a function of the program named `key`
   wins in a pipe, as for any method); an argument is `CHECK-ARITY`. It is no
   function value: `&User.key` is not a form. `type-at` and `refs` take it for
-  the `std/derive` function.
+  the function of its derivation.
 - `from_map` is called on the struct's name with the arguments of
   `Derive.from_map`, with parentheses and not piped: `User.from_map(map)`,
   `P.User.from_map(map)` for a struct of an imported module. A generic struct
@@ -886,6 +892,50 @@ errors. The rules:
 - `value.key` on a struct without the derivation is `CHECK-UNKNOWN-FIELD`
   (`CHECK-UNKNOWN-METHOD` with parentheses), and `User.from_map(map)`
   `CHECK-UNKNOWN-METHOD`, with the attribute as help.
+
+### Derivations
+
+`@Derivation(name)` above a generic function makes it a method of the
+derivation `name`, and `@Derive(name)` above a struct of the same module gives
+the struct that method: `user.to_yaml` is `to_yaml(user)`, with the same
+instance and errors.
+
+```ruby
+@Derive(to_yaml)
+struct User
+  name: String
+  age: Int
+end
+
+@Derivation(to_yaml)
+def to_yaml[T](value: T) -> String
+  lines: List[String] = []
+  comptime for field in T.members
+    lines = lines.push("#{field.name}: #{value[field]}")
+  end
+
+  lines.join("\n")
+end
+```
+
+- A derivation is the group of the functions of one module (a file or a
+  module block) with the same name in `@Derivation`; each gives the method of
+  its own name, so one derivation may give several. `std/derive` declares
+  `to_map`, `key` and `from_map` this way, and another module may not declare
+  a derivation of those names (`CHECK-REDEFINED-NAME` at the name).
+- The function has one type parameter and takes a value of it as its only
+  parameter, `def to_yaml[T](value: T)`; anything else is
+  `CHECK-DERIVATION-SHAPE` at the second type parameter, at the parameter that
+  does not fit, or at the function name. A function with no parameter of `T`
+  is a derivation of the type, called on the struct's name; only a module of
+  `std/` declares one (`from_map`). `@Derivation` takes one name
+  (`CHECK-DERIVATION-SHAPE` at the second), once (`CHECK-DUPLICATE-ATTRIBUTE`);
+  `@Derive` above a `def` is `CHECK-UNKNOWN-ATTRIBUTE`.
+- A method of a value may not be named `to_s`, `inspect`, `with` or `call`,
+  and a method of the type `members`, `codec`, `values`, `parse` or `build`:
+  `CHECK-REDEFINED-NAME` at the function name. A derived method never replaces
+  a builtin one.
+- The function stays a function: `to_yaml(user)` calls it too.
 
 ### Private fields
 
