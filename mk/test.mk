@@ -189,6 +189,7 @@ gc-survival: $(PRODUCT)
 # make gc-compare OLD=<agentica of the old pin> [NEW=dist/agentica] GC_COMPARE_ARGS="--runs 7"
 gc-compare:
 	@test -n "$(OLD)" || { echo "usage: make gc-compare OLD=<agentica> [NEW=<agentica>] [GC_COMPARE_ARGS=...]" >&2; exit 2; }
+	@test -n "$(NEW)" -o -x "$(PRODUCT)" || { echo "gc-compare: no NEW= and no $(PRODUCT): run make first" >&2; exit 2; }
 	python3 benchmarks/gc_compare.py --old "$(OLD)" --new "$(or $(NEW),$(PRODUCT))" $(GC_COMPARE_ARGS)
 
 # The cost of one native call, module, extern def and compute def (benchmarks/native/run.py): BENCH_ARGS="--runs 9"

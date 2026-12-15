@@ -1,10 +1,12 @@
 """Compares the collector of two agentica binaries on benchmarks/gc/parallel-records.agc (#2305).
 
 Each binary compiles the program, then the two run in turns (the order flips every round) at each task count, with
-young memory on and off. GC_PRINT_STATS gives the collections and their time; the program prints its records per
-second; user+sys is the child's. The table shows the medians. Run it on both builds of a GC pin change (the old pin
-and the new one) and paste the table in the PR: a rise in collections is the signal, rates are noisy. It never fails
-on the numbers, only when a run fails. POSIX only (libgc writes its log elsewhere on Windows).
+young memory on and off, on max(tasks, 4) schedulers and without the caller's AGENTICA_GC_* settings. GC_PRINT_STATS
+gives the collections and their time; the program prints its records per second; user+sys is the child's. The table
+shows the medians and flags a row whose collections rose above 1.25x the old ones + 1. Run it on both builds of a GC
+pin change (the old pin and the new one) and paste the table in the PR: collections are the signal, rates are noisy.
+It never fails on the numbers, only when a run fails or logs no collection. POSIX only (libgc writes its log
+elsewhere on Windows).
 """
 import argparse
 import os
@@ -34,8 +36,10 @@ def compile_program(binary, folder, label):
 
 
 def run_once(binary, bytecode, tasks, lines, young):
-    env = {**os.environ, "GC_PRINT_STATS": "1"}
-    env.pop("AGENTICA_GC_YOUNG", None)
+    """One run on its own scheduler count (at least 4, as many as the tasks) and the GC settings of a default run, but
+    young memory as asked."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("AGENTICA_GC_")}
+    env.update(GC_PRINT_STATS="1", AGENTICA_SCHEDULERS=str(max(tasks, 4)))
     if young == "off":
         env["AGENTICA_GC_YOUNG"] = "off"
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -46,9 +50,13 @@ def run_once(binary, bytecode, tasks, lines, young):
     if done.returncode != 0 or not result or int(result.group(1)) != lines:
         sys.exit(f"{binary} failed at {tasks} tasks, young {young} (exit {done.returncode}):\n"
                  f"{done.stdout}{done.stderr[-2000:]}")
+    collections = len(COLLECTION.findall(done.stderr))
+    if collections == 0:
+        sys.exit(f"{binary} logged no collection at {tasks} tasks, young {young}: a build without libgc (the sanitizer "
+                 "build), or a libgc whose GC_PRINT_STATS log this script does not read")
     gc_ms = sum(int(ms) + int(ns) / 1e6 for ms, ns in COLLECTION_TIME.findall(done.stderr))
     return {
-        "collections": len(COLLECTION.findall(done.stderr)),
+        "collections": collections,
         "gc_ms": gc_ms,
         "rate": int(result.group(2)),
         "cpu": (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime),
@@ -68,6 +76,12 @@ def main():
     parser.add_argument("--tasks", default="1,4,8")
     parser.add_argument("--young", default="on,off")
     args = parser.parse_args()
+    for young in args.young.split(","):
+        if young not in ("on", "off"):
+            parser.error(f"--young takes on, off or both (on,off), not {young!r}")
+    for path in (args.old, args.new):
+        if not os.access(path, os.X_OK):
+            parser.error(f"{path} is not an executable agentica binary")
     if os.name != "posix":
         sys.exit("gc_compare.py reads libgc's log on stderr, which is POSIX only")
     binaries = {"old": os.path.abspath(args.old), "new": os.path.abspath(args.new)}
