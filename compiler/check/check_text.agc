@@ -102,6 +102,7 @@ def resolved_text(resolved: State.Resolved) -> String
     State.Resolved.Text(type) -> "text(#{T.debug_text(type)})"
     State.Resolved.Inspect(type) -> "inspect(#{T.debug_text(type)})"
     State.Resolved.Call(name, type) -> "call(#{Text.quote(name)}, #{T.debug_text(type)})"
+    State.Resolved.TypeCall(name, type) -> "type-call(#{Text.quote(name)}, #{T.debug_text(type)})"
     State.Resolved.Members(fields) -> members_text(fields)
     State.Resolved.Codec(name, fields) -> "codec(#{Text.quote(name)}, #{members_text(fields)})"
     State.Resolved.FieldCall -> "field-call"

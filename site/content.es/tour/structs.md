@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "555b57270f9d"
+source_hash: "8dae905dd940"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -457,7 +457,7 @@ end
 12
 ```
 
-La única excepción es un método que el compilador escribe por ti: `@Derive(to_map, key)` en la línea sobre una estructura le da `user.to_map` y `user.key`, de [std/derive](/library/text-and-data/derive/).
+La única excepción es un método que el compilador escribe por ti: `@Derive(to_map, key, from_map)` en la línea sobre una estructura le da `user.to_map`, `user.key` y `User.from_map(map)`, de [std/derive](/library/text-and-data/derive/).
 
 ## Igualdad {#equality}
 

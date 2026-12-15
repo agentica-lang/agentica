@@ -387,7 +387,7 @@ end
 
 # The methods that the attributes of a struct derive, by name, each with its std/derive function: a known attribute
 # (CHECK-UNKNOWN-ATTRIBUTE), once (CHECK-DUPLICATE-ATTRIBUTE, as for a derivation named twice), a known derivation
-# (CHECK-UNKNOWN-DERIVATION), and no field of the same name (CHECK-DERIVE-CLASH).
+# (CHECK-UNKNOWN-DERIVATION), and no field of the same name (CHECK-DERIVE-CLASH) for a method of a value.
 def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[String, String]]
   found: Map[String, String] = {}
   known = Tables.derivations()
@@ -408,9 +408,7 @@ def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[
       if !known.include?(arg.name)
         guess = Help.near(arg.name, known, [])
         help = "the derivations are #{known.join(", ")}"
-        if arg.name == "from_map"
-          help = "from_map is not a derivation yet; call Derive.from_map(map) with the struct as the expected type"
-        elsif guess != ""
+        if guess != ""
           help = guess
         end
 
@@ -419,7 +417,7 @@ def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[
       elsif found.has_key?(arg.name)
         message = "#{arg.name} is derived twice"
         return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, arg.span, "remove this one"))
-      elsif node.fields.any? do |field: Ast.FieldDecl| field.name == arg.name end
+      elsif clash?(node, arg.name)
         message = "struct #{T.display_name(node.name)} has a field \"#{arg.name}\", so it cannot derive #{arg.name}"
         help = "rename the field, or call Derive.#{arg.name}(value) instead"
         return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, help))
@@ -430,6 +428,11 @@ def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[
   end
 
   ok(found)
+end
+
+# A field with the name of a derivation of a value, which `value.name` could not tell apart.
+def clash?(node: Ast.StructDecl, name: String) -> Bool
+  !Tables.type_derivations().include?(name) and node.fields.any? do |field: Ast.FieldDecl| field.name == name end
 end
 
 def with_field_failure(cx: State.Cx, st: State.St, type: T.Type, span: Source.Span) -> String

@@ -163,6 +163,7 @@ def resolved(
     some(found) ->
       case found
         State.Resolved.Call(name, _) -> named(program, direct, name, span, args)
+        State.Resolved.TypeCall(name, _) -> named(program, direct, name, span, args)
         State.Resolved.FieldCall -> with_reason(direct, FUNCTION_VALUE, "call", span)
         State.Resolved.Self(_) -> direct
         State.Resolved.Text(_) -> direct

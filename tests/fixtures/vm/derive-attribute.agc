@@ -1,6 +1,6 @@
 import Derive from "std/derive"
 
-@Derive(to_map, key)
+@Derive(to_map, key, from_map)
 struct User
   name: String
   age: Int
@@ -8,7 +8,7 @@ struct User
 end
 
 ## A box of any value std/derive supports.
-@Derive(key, to_map)
+@Derive(key, to_map, from_map)
 struct Box[T]
   value: T
 end
@@ -18,6 +18,12 @@ module Shapes
   struct Dot
     x: Float
   end
+end
+
+def shown(found: Result[User]) -> String
+  return "error: #{found.message}" if !found.ok?
+
+  "ok: #{found.unwrap!.key}"
 end
 
 def show(map: Map[String, String]) -> String = map.keys.map { |name| "#{name}=#{map[name]}" }.join(";")
@@ -34,4 +40,10 @@ def main() -> Void
   puts("#{Box(value: 3).key == Derive.key(Box(value: 3))} #{Box(value: 3).key}")
   puts("#{Box(value: "x").to_map == Derive.to_map(Box(value: "x"))} #{show(Box(value: "x").to_map)}")
   puts("#{Shapes.Dot(x: -0.0).key == Shapes.Dot(x: 0.0).key} #{Shapes.Dot(x: 1.5).key}")
+  puts("#{shown(User.from_map(bo.to_map)) == shown(Derive.from_map(bo.to_map))} #{shown(User.from_map(bo.to_map))}")
+  puts("#{User.from_map(ann.to_map).unwrap! == ann} #{shown(User.from_map({"name": "x", "age": "2", "extra": "y"}))}")
+  puts("#{!User.from_map({"name": "x"}).ok?} #{shown(User.from_map({"name": "x"}))}")
+  puts("#{!User.from_map({"name": "x", "age": "old"}).ok?} #{shown(User.from_map({"name": "x", "age": "old"}))}")
+  boxed: Result[Box[Int]] = Box.from_map({"value": "3"})
+  puts("#{boxed.unwrap!.key == Box(value: 3).key} #{Box[Float].from_map({"value": "2.5"}).unwrap!.value}")
 end

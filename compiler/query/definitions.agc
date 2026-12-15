@@ -80,6 +80,7 @@ def derived_method(
 ) -> Optional[Definition]
   case resolved.get(id)
     some(State.Resolved.Call(name, _)) -> top_level(modules, name)
+    some(State.Resolved.TypeCall(name, _)) -> top_level(modules, name)
     _ -> none
   end
 end

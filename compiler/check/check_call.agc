@@ -637,7 +637,7 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
     return "import HTTP from \"std/http\""
   end
 
-  derived = enum_derivation_help(cx, name)
+  derived = type_method_help(cx, name)
   return derived if derived != ""
 
   # A method of another language called as a function (String.trim(s)) gets the help of the method.
@@ -647,14 +647,18 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
   Help.near(name, cx.functions.keys, CALLABLE_NAMES)
 end
 
-# The help of Color.parse or Color.values written as another form than `Color.parse(text)` and `Color.values`: a pipe,
-# a reference or parentheses.
-def enum_derivation_help(cx: State.Cx, name: String) -> String
+# The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
+# `Color.values` and `User.from_map(map)`: a pipe, a reference or parentheses.
+def type_method_help(cx: State.Cx, name: String) -> String
   parts = name.split(".")
   return "" if parts.size < 2
 
   member = parts[parts.size - 1]
   type = parts.take(parts.size - 1).join(".")
+  if member == "from_map" and cx.derived.get(type, {}).has_key?(member)
+    return "write #{T.display_name(type)}.from_map(map), called with parentheses and not piped"
+  end
+
   return "" if !cx.enums.has_key?(type)
 
   shape = cx.enums[type]

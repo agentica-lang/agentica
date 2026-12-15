@@ -70,9 +70,10 @@ Change style only in code you touch. Restyle untouched code separately.
 - A struct whose fields other modules must not touch (a socket, a counter
   that must stay in step) puts them after a `private` line in its body, with a
   blank line before and after, and gives functions that read or change them.
-- A struct you declare that needs `to_map` or `key` gets `@Derive(to_map,
-  key)` above it, and callers write `u.key`. `Derive.key(u)` is for a type you
-  do not declare (another package's struct) and for generic code over `T`.
+- A struct you declare that needs `to_map`, `key` or `from_map` gets
+  `@Derive(...)` above it, and callers write `u.key` and `User.from_map(map)`.
+  `Derive.key(u)` is for a type you do not declare (another package's struct)
+  and for generic code over `T`.
 - Use `import Alias from "path"` for many names or possible collisions;
   `import {a, B} from "path"` for one or two frequent names. Constants read
   through the alias too (`Mod.LIMIT`); import one by name only when used

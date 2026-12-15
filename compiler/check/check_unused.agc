@@ -109,6 +109,7 @@ end
 def resolved_call_name(found: State.Resolved) -> String
   case found
     State.Resolved.Call(name, _) -> name
+    State.Resolved.TypeCall(name, _) -> name
     _ -> ""
   end
 end
@@ -148,6 +149,7 @@ end
 def resolved_is_call?(found: State.Resolved) -> Bool
   case found
     State.Resolved.Call(_, _) -> true
+    State.Resolved.TypeCall(_, _) -> true
     State.Resolved.FieldCall -> true
     _ -> false
   end

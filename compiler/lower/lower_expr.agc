@@ -1475,6 +1475,9 @@ def lower_resolved(
       )
 
       lower_call(cx, fx, call, want, void, true, false)
+    State.Resolved.TypeCall(name, _) ->
+      call = Ast.Call(id: id, name: name, args: args, piped: false, parenthesized: false, span: span, named: named)
+      lower_call(cx, fx, call, want, void, true, false)
   end
 end
 

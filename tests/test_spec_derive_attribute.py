@@ -29,10 +29,14 @@ def other(main_lines, pub, head=""):
             "pub.agc": pub}
 
 
-PUB = ("@Derive(to_map, key)\nstruct Pub\n  id: Int\nend\n\n"
+PUB = ("@Derive(to_map, key, from_map)\nstruct Pub\n  id: Int\nend\n\n"
        "def make() -> Pub = Pub(id: 1)\n")
-CONN = ("@Derive(key)\nstruct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\n"
-        'def open() -> Conn = Conn(id: 1, secret: "s")\n\ndef shown() -> String = open().key\n')
+CONN = ("@Derive(key, from_map)\nstruct Conn\n  id: Int\n\n  private\n\n  secret: String\nend\n\n"
+        'def open() -> Conn = Conn(id: 1, secret: "s")\n\n'
+        'def shown() -> String = open().key + Conn.from_map({}).ok?.to_s\n')
+DOT = "@Derive(to_map, from_map)\nstruct Dot\n  x: Int\nend\n\n"
+DOT_KEY = "@Derive(key)\nstruct Dot\n  x: Int\nend\n\n"
+BOX = "@Derive(from_map)\nstruct Box[T]\n  value: T\nend\n\n"
 
 # (name, program, code or None, the text the span covers or None, its start (line, column) or None)
 CASES = [
@@ -57,8 +61,6 @@ CASES = [
      "CHECK-DUPLICATE-ATTRIBUTE", "key", (1, 14)),
     ("an unknown derivation", main(head="@Derive(key, to_json)\nstruct Dot\n  x: Int\nend\n\n"),
      "CHECK-UNKNOWN-DERIVATION", "to_json", None),
-    ("from_map is not a derivation yet", main(head="@Derive(from_map)\nstruct Dot\n  x: Int\nend\n\n"),
-     "CHECK-UNKNOWN-DERIVATION", "from_map", None),
     ("an unknown attribute", main(head="@Derives(key)\nstruct Dot\n  x: Int\nend\n\n"),
      "CHECK-UNKNOWN-ATTRIBUTE", "Derives", None),
     ("a field named like a derivation", main(head="@Derive(to_map, key)\nstruct Dot\n  key: String\nend\n\n"),
@@ -127,6 +129,56 @@ CASES = [
     ("the owner of a struct with private fields", other(["puts(P.shown())"], CONN), None, None, None),
     ("a struct with private fields in another module", other(["puts(P.open().key)"], CONN),
      "CHECK-PRIVATE-FIELD", "P.open()", None),
+    ("from_map of a struct", main("back = Dot.from_map(Dot(x: 1).to_map)", "puts(back.unwrap!.x)", head=DOT),
+     None, None, None),
+    ("from_map under try",
+     main("puts(read({}).ok?)", head=DOT + "def read(map: Map[String, String]) -> Result[Int]\n"
+          "  dot = try Dot.from_map(map)\n  ok(dot.x)\nend\n\n"), None, None, None),
+    ("from_map with the named argument", main('puts(Dot.from_map(map: {"x": "1"}).ok?)', head=DOT),
+     None, None, None),
+    ("from_map with no argument", main("puts(Dot.from_map().ok?)", head=DOT), "CHECK-ARITY", "Dot.from_map()",
+     None),
+    ("from_map of a value that is no map", main("puts(Dot.from_map(1).ok?)", head=DOT), "CHECK-TYPE-MISMATCH",
+     "1", None),
+    ("from_map with an expected type of another struct",
+     main('found: Result[User] = Dot.from_map({"x": "1"})', head=USER + DOT), "CHECK-TYPE-MISMATCH",
+     'Dot.from_map({"x": "1"})', None),
+    ("from_map of a generic struct with type arguments", main('puts(Box[Int].from_map({"value": "1"}).ok?)',
+                                                             head=BOX), None, None, None),
+    ("from_map of a generic struct with an expected type",
+     main('found: Result[Box[Int]] = Box.from_map({"value": "1"})', "puts(found.ok?)", head=BOX), None, None, None),
+    ("from_map of a generic struct under try",
+     main('puts(read({"value": "1"}).ok?)', head=BOX + "def read(map: Map[String, String]) -> Result[Int]\n"
+          "  box: Box[Int] = try Box.from_map(map)\n  ok(box.value)\nend\n\n"), None, None, None),
+    ("from_map of a generic struct with no type", main('found = Box.from_map({"value": "1"})', head=BOX),
+     "CHECK-ENUM-TYPE-INFERENCE", 'Box.from_map({"value": "1"})', None),
+    ("from_map of a struct inside a module block",
+     main('puts(Shapes.Dot.from_map({"x": "1"}).ok?)',
+          head="module Shapes\n  @Derive(from_map)\n  struct Dot\n    x: Int\n  end\nend\n\n"), None, None, None),
+    ("from_map of a field type std/derive does not support",
+     main("puts(Post.from_map({}).ok?)", head="@Derive(from_map)\nstruct Post\n  tags: List[String]\nend\n\n"),
+     "CHECK-TYPE-MISMATCH", None, None),
+    ("a field named from_map", main('puts(Dot.from_map({"from_map": "a"}).unwrap!.from_map)',
+                                    head="@Derive(from_map)\nstruct Dot\n  from_map: String\nend\n\n"),
+     None, None, None),
+    ("from_map piped", main('puts(({"x": "1"} |> Dot.from_map()).ok?)', head=DOT), "CHECK-UNKNOWN-NAME",
+     "Dot.from_map()", None),
+    ("from_map without parentheses", main("puts(Dot.from_map.ok?)", head=DOT), "CHECK-UNKNOWN-NAME", "Dot.from_map",
+     None),
+    ("from_map on a value", main("puts(Dot(x: 1).from_map({}).ok?)", head=DOT), "CHECK-UNKNOWN-METHOD",
+     "Dot(x: 1).from_map({})", None),
+    ("an attribute without from_map", main("puts(Dot.from_map({}).ok?)", head=DOT_KEY),
+     "CHECK-UNKNOWN-METHOD", "Dot.from_map({})", None),
+    ("from_map of a struct that derives nothing",
+     main("puts(Dot.from_map({}).ok?)", head="struct Dot\n  x: Int\nend\n\n"), "CHECK-UNKNOWN-METHOD",
+     "Dot.from_map({})", None),
+    ("from_map of an enum", main("puts(Color.from_map({}).ok?)", head="enum Color\n  Red\nend\n\n"),
+     "CHECK-UNKNOWN-METHOD", "Color.from_map({})", None),
+    ("from_map of a public struct of another module", other(['puts(P.Pub.from_map({"id": "1"}).ok?)'], PUB),
+     None, None, None),
+    ("from_map in the owner of a struct with private fields", other(["puts(P.shown())"], CONN), None, None, None),
+    ("from_map of a struct with private fields in another module", other(["puts(P.Conn.from_map({}).ok?)"], CONN),
+     "CHECK-PRIVATE-FIELD", "P.Conn.from_map({})", None),
 ]
 
 batch = Batch()
@@ -147,9 +199,17 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "add key to the @Derive(...)" in found["help"]
     if name == "an instance variable":
         assert "no instance variables" in found["help"]
-    if name == "from_map is not a derivation yet":
-        assert "Derive.from_map" in found["help"]
-    if code == "CHECK-TYPE-MISMATCH":
+    if name == "an attribute without from_map":
+        assert "add from_map to the @Derive(...)" in found["help"]
+    if name == "from_map of a struct that derives nothing":
+        assert "@Derive(from_map)" in found["help"]
+    if name in ("from_map piped", "from_map without parentheses"):
+        assert "Dot.from_map(map), called with parentheses" in found["help"]
+    if name == "from_map on a value":
+        assert "Dot.from_map(map)" in found["help"]
+    if name == "from_map of a generic struct with no type":
+        assert "Box[" in found["help"]
+    if code == "CHECK-TYPE-MISMATCH" and text is None:
         assert found["file"].endswith("derive.agc")
 
 
@@ -157,8 +217,10 @@ def test_the_golden_prints_each_method_as_its_std_derive_call():
     result = run(cli() + [str(FIXTURES / "vm" / "derive-attribute.agc")], env=vm_environment())
     assert result.code == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 8
-    assert [line.split(" ", 1)[0] for line in lines] == ["true"] * 8
+    assert len(lines) == 13
+    assert [line.split(" ", 1)[0] for line in lines] == ["true"] * 13
+    assert [line.split(": ", 1)[1] for line in lines[10:12]] == ["the field age is missing",
+                                                                 'the field age: cannot convert "old" to Int']
     golden = json.loads((FIXTURES / "vm" / "derive-attribute.expected").read_text(encoding="utf-8"))
     assert result.stdout.split("\n") == golden["stdout"]
 
@@ -174,3 +236,18 @@ def test_a_derived_method_is_defined_and_referenced_as_its_std_derive_function(t
     report = refs_answer(("main.agc", where(QUERIED, "u.key", 2)), cwd=tmp_path)
     assert places(report) == [("main.agc", *where(QUERIED, "u.key", 2), "call", "main"),
                               ("main.agc", *where(QUERIED, "key(u)"), "call", "main")]
+
+
+FROM = (IMPORT + "@Derive(from_map)\nstruct User\n  name: String\nend\n\ndef main() -> Void\n"
+        '  found = User.from_map({"name": "a"})\n  again: Result[User] = Derive.from_map({"name": "b"})\n'
+        "  puts(found.ok? and again.ok?)\nend\n")
+
+
+def test_from_map_is_defined_and_referenced_as_its_std_derive_function(tmp_path):
+    (tmp_path / "main.agc").write_text(FROM, encoding="utf-8")
+    found = type_at_answer(("main.agc", where(FROM, "from_map(")), cwd=tmp_path)
+    assert (found["type"], found["definition"]["file"], found["definition"]["name"]) == ("Result[User]",
+                                                                                         "std/derive.agc", "from_map")
+    report = refs_answer(("main.agc", where(FROM, "from_map(")), cwd=tmp_path)
+    assert places(report) == [("main.agc", *where(FROM, "from_map("), "call", "main"),
+                              ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main")]

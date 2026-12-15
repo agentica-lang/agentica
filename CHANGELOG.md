@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `HTTP.left?(body)` tells an HTTP app that its client left before the answer went out, so a long job can stop (#2281).
 - `std/derive`: `Derive.to_map`, `Derive.from_map` and `Derive.key` turn any struct into a `Map[String, String]` and back, and into a key for a `Map` or `Set` (#2256).
 - `@Derive(to_map, key)` above a struct gives it the methods `value.to_map` and `value.key` from `std/derive`, with no import; `Derive` is a reserved name (#2287).
+- `@Derive(from_map)` gives a struct `User.from_map(map)`, a `Result[User]` built by `std/derive` (#2287).
 
 ### Changed
 
