@@ -951,10 +951,13 @@ end
   replaces a builtin one.
 - A struct derives a derivation of another module through an import alias or
   a module block of its file: `@Derive(Orm.row)`, with `import Orm from
-  "orm"` (a package module too: `import Orm from "pkg/db/orm"`). An alias that
-  the file does not have is `CHECK-UNKNOWN-NAME` at the alias, a name that is
-  no derivation of that module `CHECK-UNKNOWN-DERIVATION` at the name, with
-  the derivations of the module as help. A derivation of `std/derive` takes
+  "orm"` (a package module too: `import Orm from "pkg/db/orm"`), or a module
+  block imported by name (`import {Rows} from "blocks"`, then
+  `@Derive(Rows.row)`); `@Derive(Alias.Block.group)` is
+  `PARSE-UNEXPECTED-TOKEN`. An alias that the file does not have is
+  `CHECK-UNKNOWN-NAME` at the alias, a name that is no derivation of that
+  module `CHECK-UNKNOWN-DERIVATION` at the name, with the derivations of the
+  module as help. A derivation of `std/derive` takes
   no alias: `@Derive(D.key)` is `CHECK-UNKNOWN-DERIVATION`, with
   `@Derive(key)` as help. `@Derivation` takes a name without an alias
   (`CHECK-DERIVATION-SHAPE`).

@@ -106,12 +106,12 @@ def of_struct(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[St
     for arg in attribute.args
       if !cx.groups.has_key?(arg.linked)
         return error(unknown_derivation(cx, st, arg))
-      elsif named.include?(arg.name)
+      elsif named.include?(arg.linked)
         message = "#{arg.name} is derived twice"
         return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, arg.span, "remove this one"))
       end
 
-      named = named.add(arg.name)
+      named = named.add(arg.linked)
       group = cx.groups[arg.linked]
       for method in group.keys
         if given_by.has_key?(method)
@@ -205,8 +205,9 @@ def type_template?(cx: State.Cx, template: String) -> Bool
   end
 end
 
-## True when a group of the program gives the method `name`, or std/derive does in a program that does not link it.
-def derivable?(cx: State.Cx, name: String) -> Bool = group_giving(cx, name) != ""
+## True when a group that the module of the call can name gives the method `name`, or std/derive does in a program
+## that does not link it.
+def derivable?(cx: State.Cx, name: String) -> Bool = group_giving(cx, cx.prefix, name) != ""
 
 ## A derivation that the struct does not have: the attribute that gives it, or the group to add to the one it has, ""
 ## when no group gives `name`. A derivation of the type (from_map) on a value is called on the struct's name instead.
@@ -217,7 +218,7 @@ def missing_help(cx: State.Cx, target: T.Type, name: String) -> String
     return "#{name} is called on the struct, as in #{type_call_text(cx, shown, name, template.unwrap!)}"
   end
 
-  group = group_giving(cx, name)
+  group = group_giving(cx, home_of(cx, T.name(target)), name)
   return "" if group == ""
 
   return "add #{group} to the @Derive(...) of struct #{shown}" if cx.derived.has_key?(T.name(target))
@@ -479,11 +480,12 @@ def methods(groups: Map[String, Map[String, State.Derived]]) -> Map[String, Stat
   out
 end
 
-# The written name of the group that gives the method `name`: from the groups of the program, else the derivations of
-# std/derive for a program with no group (UNLINKED_HELP); "" when none does.
-def group_giving(cx: State.Cx, name: String) -> String
-  for key in cx.groups.keys
-    return T.display_name(key) if cx.groups[key].has_key?(name)
+# The group that gives the method `name`, as the module with `prefix` writes it in `@Derive(...)` (nameable), else
+# the derivations of std/derive for a program with no group (UNLINKED_HELP); "" when none does.
+def group_giving(cx: State.Cx, prefix: String, name: String) -> String
+  groups = nameable(cx, prefix)
+  for written in groups.keys.sort
+    return written if cx.groups[groups[written]].has_key?(name)
   end
 
   return name if cx.groups.empty? and UNLINKED_HELP.include?(name)
@@ -491,17 +493,63 @@ def group_giving(cx: State.Cx, name: String) -> String
   ""
 end
 
-# CHECK-UNKNOWN-DERIVATION, with the groups of the struct's module and of std/derive as help.
-def unknown_derivation(cx: State.Cx, st: State.St, arg: Ast.AttributeArg) -> String
-  prefixes = [cx.prefix, Linker.prefix_of(arg.linked)]
-  known: List[String] = []
-  for key in cx.groups.keys
-    if prefixes.include?(Linker.prefix_of(key))
-      known = known.push(T.display_name(key))
+# The groups that the module with `prefix` may name in `@Derive(...)`, by the name it writes for each: its own and
+# those of std/derive bare, and the public groups of each module it imports through an alias as `Alias.group`.
+def nameable(cx: State.Cx, prefix: String) -> Map[String, String]
+  by_key: Map[String, Linker.LinkedModule] = {}
+  derive_prefix = ""
+  for module in cx.modules
+    by_key = by_key.put(module.key, module)
+    if module.key == Declarations.DERIVE_KEY
+      derive_prefix = module.prefix
     end
   end
 
+  out: Map[String, String] = {}
+  for key in cx.groups.keys
+    owner = Linker.prefix_of(key)
+    if owner == prefix or owner == derive_prefix
+      out = out.put(T.display_name(key), key)
+    end
+  end
+
+  for module in cx.modules
+    next if module.prefix != prefix
+
+    for alias in module.aliases.keys
+      if by_key.has_key?(module.aliases[alias]) and module.aliases[alias] != Declarations.DERIVE_KEY
+        target = by_key[module.aliases[alias]]
+        for group in Declarations.public_derivation_groups(target.parsed.declarations).to_a
+          if cx.groups.has_key?(target.prefix + group)
+            out = out.put("#{alias}.#{group}", target.prefix + group)
+          end
+        end
+      end
+    end
+  end
+
+  out
+end
+
+# The prefix of the module that declares the struct with the linked name `type`, or the module of the call when no
+# module has that prefix.
+def home_of(cx: State.Cx, type: String) -> String
+  prefix = Linker.prefix_of(type)
+  return prefix if cx.modules.any? do |module: Linker.LinkedModule| module.prefix == prefix end
+
+  cx.prefix
+end
+
+# CHECK-UNKNOWN-DERIVATION, with the groups that the struct's module may name as help: a group of an imported module
+# of that name in its alias form, else the closest name, else the list.
+def unknown_derivation(cx: State.Cx, st: State.St, arg: Ast.AttributeArg) -> String
+  known = nameable(cx, cx.prefix).keys.sort
   guess = Help.near(arg.name, known, [])
+  qualified = known.find do |written: String| written.end_with?(".#{arg.name}") end
+  if qualified.ok?
+    guess = "did you mean \"#{qualified.unwrap!}\"?"
+  end
+
   help = "the derivations are #{known.join(", ")}"
   if guess != ""
     help = guess

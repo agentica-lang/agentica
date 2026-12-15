@@ -91,6 +91,8 @@ def shown[T](box: Box[T]) -> String = box.to_yaml
 
 def schema_of[T](box: Box[T]) -> String = Box[T].row_schema
 
+def pair_csv[T](pair: Tags.Pair[T]) -> String = Tags.Pair[T].csv_header + " " + pair.to_csv
+
 def main() -> Void
   ann = User(name: "ann", age: 41, nick: none)
   puts(ann.to_yaml)
@@ -120,4 +122,5 @@ def main() -> Void
   puts(pen.to_csv)
   puts(Box(value: 7).to_csv == Cells.to_csv(Box(value: 7)))
   puts(Box[Int].csv_header)
+  puts(pair_csv(Tags.Pair(left: 1, right: 2)))
 end
