@@ -49,6 +49,7 @@ import {ROWS as TERMINAL_ROWS} from "builtins_terminal"
 import {ROWS as TEST_ROWS} from "builtins_test"
 import {ROWS as TIME_ROWS} from "builtins_time"
 import {ROWS as TLS_ROWS} from "builtins_tls"
+import {ROWS as UDP_ROWS} from "builtins_udp"
 import {ROWS as ZLIB_ROWS} from "builtins_zlib"
 
 BUILTIN_ROWS: List[Model.Builtin] = (
@@ -98,5 +99,6 @@ BUILTIN_ROWS: List[Model.Builtin] = (
     .concat(TEST_ROWS)
     .concat(TIME_ROWS)
     .concat(TLS_ROWS)
+    .concat(UDP_ROWS)
     .concat(ZLIB_ROWS)
 )

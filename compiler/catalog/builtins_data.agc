@@ -221,6 +221,15 @@ RECORDS: List[Model.Record] = [
       Model.Named(name: "alpn", type: Types.Type.List(Types.Type.String), default: Model.Default.EmptyList),
     ],
   ),
+  # vm/udp.c builds it with these fields in this order (UDP.recvfrom): keep them in step.
+  Model.Record(
+    name: "UDP.Datagram",
+    fields: [
+      Model.Named(name: "data", type: Types.Type.Bytes),
+      Model.Named(name: "host", type: Types.Type.String),
+      Model.Named(name: "port", type: Types.Type.Int),
+    ],
+  ),
   # vm/terminal.c builds it with these fields in this order (Terminal.size): keep them in step.
   Model.Record(
     name: "Terminal.Size",
@@ -350,13 +359,13 @@ ENUMS: List[Model.EnumDef] = [
 ]
 
 ## The handle types a task can be given with Task.spawn_owning.
-HANDLE_TYPES: List[String] = ["TCP.Socket", "TCP.Listener", "HttpWire.Server", "File.Handle", "Process"]
+HANDLE_TYPES: List[String] = ["TCP.Socket", "TCP.Listener", "UDP.Socket", "HttpWire.Server", "File.Handle", "Process"]
 
 ## The builtin types with no structure: handles, Test.Case, TLS.Context, C.Pointer (a C pointer of native code),
 ## TaskRef (the running task, from Task.current), Native.Mutex (the lock of a native library) and Ref (Ref.new).
 OPAQUE_TYPES: List[String] = [
-  "TCP.Socket", "TCP.Listener", "HttpWire.Server", "File.Handle", "Process", "Test.Case", "TLS.Context", "C.Pointer",
-  "TaskRef", "Native.Mutex", "Bytes.Builder", "Ref", "OpenSSL.PKey",
+  "TCP.Socket", "TCP.Listener", "UDP.Socket", "HttpWire.Server", "File.Handle", "Process", "Test.Case", "TLS.Context",
+  "C.Pointer", "TaskRef", "Native.Mutex", "Bytes.Builder", "Ref", "OpenSSL.PKey",
 ]
 
 TYPE_DESCRIPTIONS: Map[String, String] = {
@@ -393,6 +402,8 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "Time.DateTime": "A date and time of day at a fixed offset from UTC, an instant, from Time.DateTime.new.",
   "Time.NaiveDateTime": "A date and time of day with no offset, so no instant, from Time.NaiveDateTime.new.",
   "Time.TimeOfDay": "A time of day with no date and no offset, from Time.TimeOfDay.new.",
+  "UDP.Datagram": "What UDP.recvfrom returns: the bytes of one datagram and the sender's numeric address and port.",
+  "UDP.Socket": "A UDP socket, from UDP.bind; UDP.send and UDP.recvfrom move datagrams on it.",
 }
 
 ## The type names no declaration or import alias may take.
@@ -444,6 +455,7 @@ RESERVED_TYPE_NAMES: List[String] = [
   "Terminal",
   "Test",
   "Time",
+  "UDP",
   "UInt16",
   "UInt32",
   "UInt64",
@@ -456,7 +468,9 @@ RESERVED_TYPE_NAMES: List[String] = [
 ## Family.Member: a group of functions (the rows named Family.Member.fn) or a builtin type named Family.Member (a
 ## record, an enum or an opaque type). A new member, or a new function of a member, only adds its rows or its type and
 ## reserves no name.
-FAMILIES: List[String] = ["File", "JSON", "OpenSSL", "Process", "System", "TCP", "TLS", "Terminal", "Test", "Time"]
+FAMILIES: List[String] = [
+  "File", "JSON", "OpenSSL", "Process", "System", "TCP", "TLS", "Terminal", "Test", "Time", "UDP",
+]
 
 ## The builtin records that only their builtins build, because a value must be valid (a Time.Date is a real day): a
 ## construction or a .with of one is CHECK-NOT-CONSTRUCTIBLE, and JSON neither encodes nor decodes one.

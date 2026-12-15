@@ -82,7 +82,7 @@ out-of-memory exit. `--max-heap SIZE` bounds that memory (6.3).
   [Dependencies/platforms](10-dependencies-and-platforms.md).
 - **§10.2–10.2.2:** [Scheduler and event loop](10-io-scheduler.md).
 - **§10.2.3:** [Multicore rules](10-io-multicore.md); model in §16.
-- **§§10.3–10.3.1:** [TLS and TCP](10-io-tls.md).
+- **§§10.3–10.3.2:** [TLS, TCP and UDP](10-io-tls.md).
 - **§§10.4–10.5:** [Processes and runtime limits](10-io-processes.md).
 - **§§10.6–10.7:** [HTTP](10-io-http.md)—parser and VM implementation.
 - **§11:** [Build, CI and supply chain](11-build-ci-supply-chain.md).

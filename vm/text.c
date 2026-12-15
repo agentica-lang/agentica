@@ -212,6 +212,7 @@ size_t agc_scalar_text(agc_vm *vm, agc_value v, char text[AGC_SCALAR_TEXT]) {
   if (agc_is(v, AGC_T_PROCESS)) return (size_t)snprintf(text, AGC_SCALAR_TEXT, "<Process>");
   if (agc_is(v, AGC_T_SOCKET)) return (size_t)snprintf(text, AGC_SCALAR_TEXT, "<TCP.Socket>");
   if (agc_is(v, AGC_T_LISTENER)) return (size_t)snprintf(text, AGC_SCALAR_TEXT, "<TCP.Listener>");
+  if (agc_is(v, AGC_T_UDP)) return (size_t)snprintf(text, AGC_SCALAR_TEXT, "<UDP.Socket>");
   if (agc_is(v, AGC_T_TLS_CONTEXT)) return (size_t)snprintf(text, AGC_SCALAR_TEXT, "<TLS.Context>");
   if (agc_is(v, AGC_T_PKEY)) {
     const agc_pkey *k = agc_as_pkey(vm, v);

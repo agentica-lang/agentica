@@ -1022,6 +1022,13 @@ agc_value agc_listener_value(agc_listener *l) {
   return v;
 }
 
+agc_value agc_udp_value(agc_udp_socket *u) {
+  agc_value v;
+  v.tag = AGC_T_UDP;
+  v.as.p = u;
+  return v;
+}
+
 #ifndef AGC_NO_GC
 static void finalize_tls_context(void *object, void *data) {
   (void)data;
@@ -1341,6 +1348,11 @@ agc_socket *agc_as_socket(agc_vm *vm, agc_value v) {
 
 agc_listener *agc_as_listener(agc_vm *vm, agc_value v) {
   if (v.tag != AGC_T_LISTENER) agc_wrong_tag(vm);
+  return v.as.p;
+}
+
+agc_udp_socket *agc_as_udp(agc_vm *vm, agc_value v) {
+  if (v.tag != AGC_T_UDP) agc_wrong_tag(vm);
   return v.as.p;
 }
 

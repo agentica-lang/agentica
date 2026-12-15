@@ -542,6 +542,11 @@ Time.monotonic_ms
 Time.monotonic_ns
 Time.now
 Time.now_ms
+UDP.bind
+UDP.close
+UDP.local_port
+UDP.recvfrom
+UDP.send
 UInt16.bit_not
 UInt16.shift_left
 UInt16.wrapping_add

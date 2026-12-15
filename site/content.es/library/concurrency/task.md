@@ -2,7 +2,7 @@
 title: Tarea
 weight: 1
 description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; pregunta si una ha terminado; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
-source_hash: "bf46e1a17bbd"
+source_hash: "7693340165f6"
 ---
 
 Las tareas ejecutan funciones al mismo tiempo. Consulta la página del tour [Tareas](/tour/tasks/).
@@ -46,7 +46,7 @@ Task.spawn_owning(function: Fn[A, R], handle: A) -> Task[R]
 
 Inicia `function(handle)` como `Task.spawn` y entrega `handle` a la tarea nueva en la misma llamada.
 
-- El argumento debe ser un `File.Handle`, `TCP.Socket`, `TCP.Listener`, `Process`, `HTTP.Server`, `Channel[T]`, un `C.Pointer` o un [recurso nativo o un búfer propio](/library/io-and-system/native/types/), o una estructura, enum, `List`, `Map` o `Result` cuyo tipo contenga uno (a través de campos, payloads de variantes y argumentos de tipo). Cualquier otra cosa (un `Int`, una estructura sin handle) es `CHECK-NOT-A-HANDLE`.
+- El argumento debe ser un `File.Handle`, `TCP.Socket`, `TCP.Listener`, `UDP.Socket`, `Process`, `HTTP.Server`, `Channel[T]`, un `C.Pointer` o un [recurso nativo o un búfer propio](/library/io-and-system/native/types/), o una estructura, enum, `List`, `Map` o `Result` cuyo tipo contenga uno (a través de campos, payloads de variantes y argumentos de tipo). Cualquier otra cosa (un `Int`, una estructura sin handle) es `CHECK-NOT-A-HANDLE`.
 - Un valor que guarda handles transfiere todos: la tarea nueva recibe el valor y los cierra todos cuando termina. Una variante de enum sin handle no transfiere nada. La [`Address`](/library/concurrency/channel/#channeladdress) de un canal es un dato, no un handle: pon en el valor la dirección de un canal que otras tareas siguen usando, y el canal sigue abierto ([un handle con propietario, un canal compartido](/library/concurrency/channel/#one-handle-owned-one-channel-shared)).
 - El llamador debe ser propietario de cada handle, y puede seguir usándolo mientras corre la tarea nueva. Si no (no es suyo, ya se transfirió o está cerrado), el llamador se detiene con `RUNTIME-HANDLE-NOT-OWNED`: no se crea ninguna tarea y ningún handle se mueve: todos o ninguno. De los valores `C.Pointer`, solo un búfer propio (`Native.memory_pointer`) se puede transferir; un puntero que dio C, o una vista de un búfer (`Native.offset`), es `RUNTIME-HANDLE-NOT-OWNED`.
 - Un bucle de servidor puede dar cada conexión aceptada a su propia tarea, así que un fallo cierra solo esa conexión. Un servidor transferido se lleva su listener y sigue atendiendo cuando termina quien lo creó.

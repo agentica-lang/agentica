@@ -311,3 +311,31 @@ texts.
     longer there; the connect timeout covers it.
 - **Fuzzing.** Under `no_files`, `TCP.connect` and `TCP.listen` end the run with
   `RUNTIME-INTERNAL`, and the other TCP builtins need a handle from these two.
+
+### 10.3.2 UDP
+
+`vm/udp.c` holds the `UDP` builtins (#2316), on Linux, macOS and Windows, on a
+libuv `uv_udp_t`. It follows 10.3.1 without its direct paths: every step runs
+on the I/O thread, and a `done` half reads only what that thread copied into
+the request.
+
+- **Values.** A `UDP.Socket` is a GC value with a registered state, one lock
+  record, `reader`, and its bound port. `recvfrom` takes the reader lock, so one
+  read waits at a time; sends take no lock, each is one `uv_udp_send`.
+- **Ownership.** As TCP: the native state is freed when its users (the
+  resource and each request) and its handle's close callback are done. A
+  request that libuv still holds (a lookup, a send) is freed by its callback.
+- **Bind.** The host resolves (`AF_UNSPEC`, `SOCK_DGRAM`, `AI_PASSIVE`; a
+  literal address needs no lookup), and the first address that binds is kept.
+  An IPv6 socket is bound with `UV_UDP_IPV6ONLY`, so a socket has one family on
+  every system. A send resolves within that family.
+- **Receive.** The socket reads only while a `recvfrom` waits, into a 64 KiB
+  buffer, and stops with the first datagram, so the receive queue is the
+  system's socket buffer, and the system drops what does not fit (the VM keeps
+  no count). A datagram over `max_bytes` fails the read with `net.too_large`
+  and is gone. A read that its task gave up after it took a datagram gives the
+  datagram back to the front of the socket for the next read (14.3).
+- **Timeouts.** A timeout leaves the socket open: a datagram is whole or not
+  there. A send's timeout covers the lookup of its host.
+- **Fuzzing.** Under `no_files`, `UDP.bind` and `UDP.send` end the run with
+  `RUNTIME-INTERNAL`.

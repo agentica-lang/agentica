@@ -1,13 +1,13 @@
 ---
-title: TCP, TLS y HTTP
+title: TCP, UDP, TLS y HTTP
 weight: 4
-description: Búsquedas DNS, sockets TCP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "e43079efd5b0"
+description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
+source_hash: "c18d295d6059"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
 
-- Con `--deny-net` (o `--sandbox`), cada búsqueda DNS, cada conexión y cada escucha devuelve un error que empieza con `denied: --deny-net`, antes de cualquier consulta DNS. Con `--deny-fs`, una llamada TLS que nombra un archivo (un archivo de CA, un certificado o una clave) devuelve `denied: --deny-fs`.
+- Con `--deny-net` (o `--sandbox`), cada búsqueda DNS, cada conexión, cada escucha, cada bind de UDP y cada envío de UDP devuelve un error que empieza con `denied: --deny-net`, antes de cualquier consulta DNS. Con `--deny-fs`, una llamada TLS que nombra un archivo (un archivo de CA, un certificado o una clave) devuelve `denied: --deny-fs`.
 - Los sockets, los listeners, los clientes y los servidores son handles: `IO.inspect` imprime `<TCP.Socket>`, no se pueden comparar, y se cierran cuando termina el programa.
 - Un handle pertenece a la tarea que lo abrió y se cierra cuando esa tarea termina, así que ábrelo en la tarea que lo conserva. [Task.spawn_owning](/library/concurrency/task/#taskspawn_owning) se lo da a una tarea nueva.
 - Los tiempos de espera son milisegundos positivos, hasta el `Int` más grande, y se toman tal como se dan: `0` o un valor negativo devuelve `network: timeout must be positive milliseconds`. Un tiempo de espera cubre la llamada completa, incluida la espera a otra tarea que usa el mismo socket. Tras un tiempo de espera durante E/S activa, el socket se cierra, y las llamadas posteriores fallan de inmediato con `network: socket is closed`; un tiempo de espera mientras solo se espera un bloqueo lo deja abierto.
@@ -200,6 +200,57 @@ TCP.close_listener(listener: TCP.Listener) -> Void
 ```
 
 Cerrar dos veces no es un error. Cierra antes solo cuando no debe esperar a que la tarea termine. `TCP.close` devuelve de inmediato; los bytes del búfer de escritura siguen saliendo ([TCP.write](#tcpwrite-and-tcpflush)).
+
+## UDP {#udp}
+
+UDP envía y recibe datagramas: cada `UDP.send` es un datagrama, y cada `UDP.recvfrom` toma un datagrama entero o nada. No hay conexión, y el sistema puede descartar, repetir o reordenar datagramas. No se admiten broadcast, multicast ni opciones de socket.
+
+### UDP.bind y UDP.local_port {#udpbind-and-udplocal_port}
+
+```signature
+UDP.bind(host: String, port: Int) -> Result[UDP.Socket]
+UDP.local_port(socket: UDP.Socket) -> Int
+```
+
+`bind` abre un socket en una dirección del host: la primera que se puede enlazar, así que da una dirección literal (`"127.0.0.1"`, `"::1"`, `"0.0.0.0"`) para elegir su familia. Un socket IPv4 envía a direcciones IPv4 y recibe de ellas solamente, y un socket IPv6, de direcciones IPv6. El puerto `0` elige un puerto libre, y `local_port` dice cuál (aquí los puertos van de 0 a 65535, y de 1 a 65535 en `send`).
+
+### UDP.send y UDP.recvfrom {#udpsend-and-udprecvfrom}
+
+```signature
+UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
+```
+
+`send` envía `bytes` (como mucho 65535; un datagrama IPv4 lleva como mucho 65507) como un datagrama a `host` y `port`; el tiempo de espera cubre la búsqueda de un nombre de host. `recvfrom` espera el siguiente datagrama y devuelve un `UDP.Datagram` con `data`, y el `host` numérico (`"127.0.0.1"`, `"::1"`) y el `port` del emisor, listos para responder con `send`. `max_bytes` va de 1 a 65535. Un datagrama más largo que `max_bytes` devuelve `network: datagram exceeds max_bytes` (clase `net.too_large`) y se pierde, nunca se corta; la llamada siguiente toma el datagrama siguiente. Solo un `recvfrom` de un socket espera a la vez; los demás hacen cola en orden.
+
+El socket lee solo mientras espera un `recvfrom`, así que los datagramas esperan en el búfer de recepción del sistema, y el sistema descarta lo que no cabe ahí. Un tiempo de espera no cierra el socket: un datagrama está entero o no está. Una tarea cancelada mientras espera no toma ningún datagrama.
+
+```agentica
+def main() -> Void
+  server = UDP.bind("127.0.0.1", 0).unwrap!
+  client = UDP.bind("127.0.0.1", 0).unwrap!
+  UDP.send(client, "ping".bytes, "127.0.0.1", UDP.local_port(server), 2000).unwrap!
+  got = UDP.recvfrom(server, 1024, 2000).unwrap!
+  UDP.send(server, "pong".bytes, got.host, got.port, 2000).unwrap!
+  IO.inspect(UDP.recvfrom(client, 1024, 2000).unwrap!.data.decode("UTF-8"))
+  IO.inspect(UDP.recvfrom(client, 1024, 50))
+  UDP.close(server)
+  UDP.close(client)
+end
+```
+
+```output
+ok("pong")
+error("network: operation timed out", kind: "net.timeout")
+```
+
+### UDP.close {#udpclose}
+
+```signature
+UDP.close(socket: UDP.Socket) -> Void
+```
+
+Cerrar dos veces no es un error. Una llamada que espera en el socket devuelve `network: socket is closed`.
 
 ## TLS {#tls}
 
