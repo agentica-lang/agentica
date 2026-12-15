@@ -28,6 +28,7 @@ STD_PAGES = {
   "std/binary": "text-and-data/binary",
   "std/cache": "concurrency/cache",
   "std/cookie": "text-and-data/cookie",
+  "std/derive": "text-and-data/derive",
   "std/eag": "text-and-data/eag",
   "std/heap": "data-structures/heap",
   "std/html": "text-and-data/html",

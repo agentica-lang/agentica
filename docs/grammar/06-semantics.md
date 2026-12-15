@@ -797,6 +797,9 @@ a generic struct has its type argument (`value: Int` here). The rules:
   `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
+- `std/derive` is a module of such templates (`to_map`, `from_map`, `key`);
+  a derivation is a template, called as any function, with no syntax of its
+  own.
 
 `T.build do |field| ... end` builds a struct from one value per field. `T` is
 a struct with fields, or a type parameter of a template bound to one
