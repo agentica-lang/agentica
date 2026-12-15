@@ -516,12 +516,13 @@ def read_all(body: RequestBody, max_bytes: Int) -> Result[Bytes]
   ok(Bytes.concat(pieces))
 end
 
-## Whether the client of the request has left, so that its answer has no reader. It never waits. The first call once
-## the whole body has arrived (at once for a request with no body) makes the server read the connection until the app
-## returns, and the end of the client's input or a read error means it left (a client that closed only its write side
-## still gets the answer). It is false while the body still arrives (a client that leaves then makes `done` an error),
-## when the client had sent the start of its next request with the body, after it sends one (kept for that request),
-## after the app returned, and for a WebSocket handshake. An app that never calls it costs no read.
+## Whether the client of the request has left, so that its answer has no reader. It never waits, and any task may call
+## it. The first call once the whole body has arrived (at once for a request with no body) makes the server read the
+## connection, and the end of the client's input or a read error means it left: it is true for a client that closed
+## only its write side too, which still gets the answer. It is false while the body still arrives (a client that
+## leaves then makes `done` an error), when the client had sent the start of its next request with the body, after it
+## sends one (kept for that request), and for a WebSocket handshake. After the app returned it starts no watching, and
+## a call keeps telling what a watcher started before saw. An app that never calls it costs no read.
 def left?(body: RequestBody) -> Bool
   case body.watch
     some(watch) -> client_left?(watch)
@@ -864,23 +865,29 @@ struct Watched
   gone: Channel[Bool]
 end
 
-# The watching of the clients of a connection: its socket, two `ATS` tables, and a channel on which a `left?` that
-# claimed a request hands its watcher to the server. For request `n`, `table` holds key n once the request is claimed:
-# 1 by a `left?` that starts the watcher, 0 by the server when the app returned first; key -2n when the body is whole
-# with nothing past it, and key -2n-1 when the client left. Both claim with `put_new`, so only one wins: an app that
-# never calls `left?` costs the server that one step. `table` is cleared every FORGET_EVERY requests; `floor` keeps the
-# last request before the clear, so a late `left?` of an older request starts nothing.
+# The watching of the clients of a connection: its socket, two `ATS` tables, a channel on which a `left?` that claimed
+# a request hands its watcher to the server, and the spare watcher. The spare is a task of the connection's own that
+# waits on `go` for the client to watch: a `left?` takes it from `spare` and sends it the client, so the watcher is not
+# a task of the caller, and cancelling a task that called `left?` leaves it running. `go` closes with the connection.
+# For request `n`, `table` holds key n once the request is claimed: 1 by a `left?` that starts the watcher, 0 by the
+# server when the app returned first; key -2n when the body is whole with nothing past it, and key -2n-1 when the
+# client left. Both claim with `put_new`, so only one wins: an app that never calls `left?` costs the server that one
+# step. `table` is cleared every FORGET_EVERY requests; `floor` keeps the last request before the clear, so a late
+# `left?` of an older request starts nothing.
 struct Watcher
   socket: TCP.Socket
   table: ATS[Int, Int]
   floor: ATS[Int, Int]
   handed: Channel[Handed]
+  spare: Channel[Task[Result[Bytes]]]
+  go: Channel[Client]
 end
 
-# What a `left?` that claimed request `count` hands to the server: the watcher it started.
+# What a `left?` that claimed request `count` hands to the server: the watcher it started (none when there was no
+# spare).
 struct Handed
   count: Int
-  watched: Watched
+  watched: Optional[Watched]
 end
 
 struct Reading
@@ -2373,16 +2380,17 @@ def serve_tracked(socket: TCP.Socket, service: Service, idle: Channel[TaskRef]) 
     me
   end
 
-  serve_connection(socket, service, Waiting(idle: idle, me: me))
+  watcher = new_watcher(socket)
+  serve_connection(socket, service, Waiting(idle: idle, me: me), watcher)
+  watcher.go.close
 end
 
 # One task per connection: each request's head is read first, then `answer_app` feeds its body to the app and sends
 # the answer. The first request may take `request_timeout_ms` to start, the next ones `idle_timeout_ms`.
-def serve_connection(socket: TCP.Socket, service: Service, idle: Waiting) -> Void
+def serve_connection(socket: TCP.Socket, service: Service, idle: Waiting, watcher: Watcher) -> Void
   options = service.options
   wait_ms = options.request_timeout_ms
   sent = Sent(keep: true, rest: NO_BYTES)
-  watcher = new_watcher(socket)
   count = 0
   while true
     case start_request(socket, sent, wait_ms, service, idle)
@@ -2491,8 +2499,9 @@ def answer_app(reading: Reading, service: Service, watcher: Watcher, count: Int)
       incoming = Incoming(request: request, rest: NO_BYTES, watched: none)
       return send_answer(socket, incoming, answer, true, stopping?(service), options)
     end
-    incoming = Incoming(request: request, rest: NO_BYTES, watched: handed(watcher, count))
-    return let_go(send_answer(socket, incoming, answer, true, stopping?(service), options), incoming)
+    given = handed(watcher, count)
+    incoming = Incoming(request: request, rest: NO_BYTES, watched: Result.unwrap_or(given, none))
+    return let_go(send_answer(socket, incoming, answer, given.ok?, stopping?(service), options), incoming)
   end
   pieces: Channel[Bytes] = Channel.new(UPLOAD_PIECES)
   left: Channel[Bytes] = Channel.new(1)
@@ -2517,12 +2526,12 @@ def answer_app(reading: Reading, service: Service, watcher: Watcher, count: Int)
     return Sent(keep: false, rest: NO_BYTES)
   end
   whole = Result.ok?(past)
-  watched: Optional[Watched] = none
+  given: Result[Optional[Watched]] = ok(none)
   if not watcher.table.put_new(count, 0)
-    watched = handed(watcher, count)
+    given = handed(watcher, count)
   end
-  incoming = Incoming(request: request, rest: Result.unwrap_or(past, NO_BYTES), watched: watched)
-  sent = let_go(send_answer(socket, incoming, result, whole, stopping?(service), options), incoming)
+  incoming = Incoming(request: request, rest: Result.unwrap_or(past, NO_BYTES), watched: Result.unwrap_or(given, none))
+  sent = let_go(send_answer(socket, incoming, result, whole and given.ok?, stopping?(service), options), incoming)
   if whole
     _ = Task.await(feeder)
     return sent
@@ -2539,7 +2548,33 @@ def stopping?(service: Service) -> Bool = HttpWire.stopping(service.server) >= 0
 def new_watcher(socket: TCP.Socket) -> Watcher
   table: ATS[Int, Int] = ATS.new()
   floor: ATS[Int, Int] = ATS.new()
-  Watcher(socket: socket, table: table, floor: floor, handed: Channel.new())
+  watcher = Watcher(
+    socket: socket,
+    table: table,
+    floor: floor,
+    handed: Channel.new(),
+    spare: Channel.new(1),
+    go: Channel.new(1),
+  )
+
+  add_spare(watcher)
+  watcher
+end
+
+# Starts the spare watcher, in the connection's task.
+def add_spare(watcher: Watcher) -> Void
+  _ = watcher.spare.send(Task.spawn(&stand_by, watcher.go), 0)
+end
+
+# The spare watcher: it waits for the client to watch and reads it, or ends when the connection closes `go`.
+def stand_by(go: Channel[Client]) -> Result[Bytes]
+  while true
+    case go.recv(OWNER_WAIT_MS)
+      ok(client) -> return read_client(client)
+      error(message) -> return error(message) if go.closed?
+    end
+  end
+  ok(NO_BYTES)
 end
 
 # `left?` of a request. The first call once the body is whole claims the request and, while the app runs, starts the
@@ -2558,21 +2593,40 @@ def client_left?(watch: Watch) -> Bool
   return client_left?(watch) if not table.put_new(count, 1)
   return false if Result.unwrap_or(watch.watcher.floor.get(0), 0) >= count
 
-  client = Client(socket: watch.watcher.socket, gone: Channel.new(1), table: some(table), key: -2 * count - 1)
-  watched = Watched(task: Task.spawn(&read_client, client), gone: client.gone)
+  watched: Optional[Watched] = none
+  case watch.watcher.spare.recv(0)
+    ok(task) ->
+      client = Client(socket: watch.watcher.socket, gone: Channel.new(1), table: some(table), key: -2 * count - 1)
+      _ = watch.watcher.go.send(client, 0)
+      watched = some(Watched(task: task, gone: client.gone))
+    error(_) -> nil
+  end
   _ = watch.watcher.handed.send(Handed(count: count, watched: watched), 0)
   false
 end
 
-# The watcher that the `left?` that claimed request `count` started.
-def handed(watcher: Watcher, count: Int) -> Optional[Watched]
+# The watcher that the `left?` that claimed request `count` started, and a new spare in its place. The `left?` hands
+# it at once; an error when it did not within ANSWER_MS (its task was cancelled in between), and the connection then
+# closes after its answer. A watcher handed for another request is late, and is cancelled.
+def handed(watcher: Watcher, count: Int) -> Result[Optional[Watched]]
+  deadline = Time.monotonic_ms() + ANSWER_MS
   while true
-    case watcher.handed.recv(OWNER_WAIT_MS)
-      ok(handed) -> return some(handed.watched) if handed.count == count
-      error(_) -> return none
+    case watcher.handed.recv(larger(0, deadline - Time.monotonic_ms()))
+      ok(handed) ->
+        if handed.count == count
+          if handed.watched.some?
+            add_spare(watcher)
+          end
+          return ok(handed.watched)
+        end
+        case handed.watched
+          some(late) -> Task.cancel(late.task)
+          none -> nil
+        end
+      error(_) -> return error("http: the watcher of the client was not handed over", kind: "http.closed")
     end
   end
-  none
+  ok(none)
 end
 
 # Clears the table after request `count`, its floor set first: a `left?` of an older request that claims it again then
@@ -2785,6 +2839,12 @@ def answer_upgrade(socket: TCP.Socket, incoming: Incoming, upgrade: Upgrade, opt
       keep = reply_whole(socket, incoming.request, response, options.request_timeout_ms)
       Sent(keep: keep, rest: incoming.rest, next: incoming.watched)
     Upgrade.Accept(session, limits, key, protocol) ->
+      if incoming.watched.some?
+        # A watcher reads the connection, and it would take the first frames.
+        IO.warn("http: invalid response: an upgrade after left? watched the client")
+        failed(socket, incoming.request, options.request_timeout_ms)
+        return Sent(keep: false, rest: NO_BYTES)
+      end
       case check_accept(limits, key, protocol)
         ok(_) -> run_websocket(socket, incoming.rest, session, limits, key, protocol, options)
         error(message) ->
@@ -3877,6 +3937,8 @@ def watch(watching: StreamWatch) -> Result[Bytes]
         _ = watching.sent.send(true, 0)
         return ok(data) if watching.body.closed?
       error(message) ->
+        # A watcher of the client that ended cancelled did not close `gone`: the stream is cut all the same.
+        watching.gone.close
         watching.body.close
         return error(message)
     end

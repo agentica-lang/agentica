@@ -269,10 +269,12 @@ end
   stream route say, returns `ok(HTTP.body_refusal(message))`. `HTTP.upload` is
   the client that streams to it.
 - `HTTP.left?(body)` is true once the client left (end of input or a read
-  error) while the app runs, so a long job can stop; it never waits. It only
-  watches after the whole body arrived (call `read_all` first) and until the
-  app returns: false while the body arrives, after the client sent its next
-  request, and for a WebSocket handshake. A `Handler` under `HTTP.app` cannot
+  error, so also a client that closed only its write side, which still gets
+  the answer), so a long job can stop; it never waits, and a poller task that
+  calls it may be cancelled. It starts watching only after the whole body
+  arrived (call `read_all` first) and before the app returns: false while the
+  body arrives, after the client sent its next request, and for a WebSocket
+  handshake. A `Handler` under `HTTP.app` cannot
   call it: use an `App`. `HTTP.Watch` is opaque: set by the server; leave
   `watch` out, and keep it with `body.with(pieces: ...)` in a middleware.
   The server reads the connection only for an app that calls `left?`.

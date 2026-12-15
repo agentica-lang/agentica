@@ -2581,6 +2581,25 @@ def pieces(body: Channel[Bytes]) -> Void
   body.close
 end
 
+def poll(body: HTTP.RequestBody) -> Void
+  while not HTTP.left?(body)
+    Task.sleep(5)
+  end
+end
+
+# Asks HTTP.left? after the app returned.
+def late(body: HTTP.RequestBody) -> Void
+  Task.sleep(@late_ms)
+  puts("late #{HTTP.left?(body)}")
+  IO.flush()
+end
+
+def stream() -> Result[HTTP.Answer]
+  streamed: Channel[Bytes] = Channel.new(4)
+  Task.spawn(&pieces, streamed)
+  ok(HTTP.Answer.Stream(HTTP.StreamResponse(status: 200, headers: [], body: streamed)))
+end
+
 # Asks HTTP.left? every few milliseconds for at most `ms`.
 def watched(body: HTTP.RequestBody, ms: Int) -> String
   until = Time.monotonic_ms() + ms
@@ -2592,6 +2611,17 @@ def watched(body: HTTP.RequestBody, ms: Int) -> String
 end
 
 def handle(request: HTTP.Request, body: HTTP.RequestBody) -> Result[HTTP.Answer]
+  if request.path == "/poll"
+    # A task polls left? and the app cancels it: the watcher it started is the connection's, and lives on.
+    poller = Task.spawn do poll(body) end
+    Task.sleep(50)
+    Task.cancel(poller)
+    return stream()
+  end
+  if request.path == "/late"
+    Task.spawn do late(body) end
+    return ok(HTTP.Answer.Whole(HTTP.Response(status: 200, headers: [], body: "late".bytes)))
+  end
   said = "plain"
   if request.path != "/plain"
     data = HTTP.read_all(body, 1024).unwrap!
@@ -2603,11 +2633,7 @@ def handle(request: HTTP.Request, body: HTTP.RequestBody) -> Result[HTTP.Answer]
     puts("#{request.path} #{said}")
     IO.flush()
   end
-  if request.path == "/stream"
-    streamed: Channel[Bytes] = Channel.new(4)
-    Task.spawn(&pieces, streamed)
-    return ok(HTTP.Answer.Stream(HTTP.StreamResponse(status: 200, headers: [], body: streamed)))
-  end
+  return stream() if request.path == "/stream"
   ok(HTTP.Answer.Whole(HTTP.Response(status: 200, headers: [], body: said.bytes)))
 end
 
@@ -2656,13 +2682,17 @@ def read_streamed(conn):
     return body
 
 
+def client_left_program():
+    return (CLIENT_LEFT_PROGRAM.replace("@leave_ms", str(scaled(10000))).replace("@stay_ms", str(scaled(300)))
+            .replace("@late_ms", str(scaled(100))))
+
+
 def test_left_tells_a_handler_that_its_client_left_before_the_answer(tmp_path, adopt):
     """A handler polls HTTP.left? on the RequestBody: true once the client closed after a whole request (no body, a
     body, over TLS, or only its write side, which still gets the answer), false while the client waits. Bytes sent
     while a handler runs are the next request, served intact on the same connection, and a handler that never asks
     answers as before (#2281)."""
-    program = (CLIENT_LEFT_PROGRAM.replace("@leave_ms", str(scaled(10000)))
-               .replace("@stay_ms", str(scaled(300))))
+    program = client_left_program()
     vm = adopt(start_vm(compile_text(program, "client-left", tmp_path), CERTS, stdin=True))
     plain, secure = (int(port) for port in vm.next_line().split())
 
@@ -2740,3 +2770,49 @@ def test_a_request_body_built_outside_std_http_never_says_left_and_cannot_forge_
     assert (problem["range"]["start"]["line"], problem["range"]["start"]["column"]) == (4, 11)
     result = run_vm(compile_text(BUILT_BODY_PROGRAM, "built-body", tmp_path), env=vm_environment())
     assert (result.code, result.stdout) == (0, "false\n"), result.stderr
+
+
+def start_client_left(tmp_path, adopt):
+    """The CLIENT_LEFT_PROGRAM server and its plain port."""
+    vm = adopt(start_vm(compile_text(client_left_program(), "client-left", tmp_path), CERTS, stdin=True))
+    return vm, int(vm.next_line().split()[0])
+
+
+def stop_client_left(vm):
+    vm.close_stdin()
+    assert vm.wait() == 0
+    assert vm.stderr_text() == ""
+
+
+def test_a_cancelled_task_that_called_left_does_not_take_the_watcher_along(tmp_path, adopt):
+    """A task that polls `left?` and is cancelled by the app leaves the watcher running: the streamed answer arrives
+    whole, and the next request on the connection is answered (#2281)."""
+    vm, plain = start_client_left(tmp_path, adopt)
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        for _ in range(2):
+            conn.sendall(b"GET /poll HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert read_streamed(conn) == b"abcd"
+            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert read_answer(conn) == (b"200", b"plain", b"")
+    stop_client_left(vm)
+
+
+def test_a_late_left_after_the_watching_table_is_cleared_starts_no_watcher(tmp_path, adopt):
+    """The watching table of a connection is cleared every 4096 requests. Request 4096 leaves a task that asks
+    `left?` after its app returned, once the table is clear: it is false and starts no watcher, so the requests
+    pipelined after it are answered intact (#2281)."""
+    vm, plain = start_client_left(tmp_path, adopt)
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        rest = b""
+        for _ in range(4095):
+            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+            status, body, rest = read_answer(conn, rest)
+            assert (status, body) == (b"200", b"plain")
+        conn.sendall(b"GET /late HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_answer(conn, rest) == (b"200", b"late", b"")
+        assert vm.next_line() == "late false"
+        conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n" * 2)
+        status, body, rest = read_answer(conn)
+        assert (status, body) == (b"200", b"plain")
+        assert read_answer(conn, rest) == (b"200", b"plain", b"")
+    stop_client_left(vm)
