@@ -80,30 +80,48 @@ static void work(void *arg) {
 
 #if defined(_WIN32) && !defined(AGC_NO_GC)
 /* #528: on Windows a collection stops the other threads with SuspendThread, wherever they are, so one may hold the
-   process heap's lock. Boehm's mark phase (GC_mark_some, built with GCC) sets a SIGSEGV handler with signal(), and the
-   UCRT's signal() mallocs the thread's own action table the first time a thread calls it, so a thread's first
-   collection waited for ever on that lock. Here a new registered thread, which has never collected, collects, and
-   right before the world stops (GC_EVENT_PRE_STOP_WORLD) another registered thread takes the heap lock (HeapLock),
-   so the collection stops it holding the lock: the collection must finish. Nothing here mallocs while the lock is
-   held, and a hang fails the test from a watchdog thread with Win32 calls only. */
-static HANDLE holder_in, collector_in, dog_in, take_heap, heap_held, heap_free, collect_go, collect_done;
-static _Atomic bool armed;
+   process heap's lock, and the collecting thread must not malloc until the world starts again. libgc 8.2's mark phase
+   (GC_mark_some, built with GCC) sets a SIGSEGV handler with signal(), and the UCRT's signal() mallocs the thread's
+   own action table the first time a thread calls it, so a thread's first collection waited for ever on that lock
+   (vm/value.c keeps own_signal_table for it; from 8.3 libgc guards the mark with a vectored exception handler, which
+   it adds before it stops the world, bdwgc e578ea9a and 4caa187c). Here a new registered thread, which has never
+   collected, collects; when the collection has suspended another thread (GC_EVENT_THREAD_SUSPENDED), a registered
+   holder thread that is still running takes the heap lock (HeapLock), so the collection then suspends it holding the
+   lock: the collection must finish. The threads are suspended in the order of libgc's thread table, so when the
+   holder comes first the round misses and another starts with a new holder; the test fails unless a round suspended
+   the holder with the lock held. With libgc 8.2 and without own_signal_table this hangs. Nothing here mallocs while
+   the lock is held, and a hang fails the test from a watchdog thread with Win32 calls only. */
+#define HEAP_ROUNDS 64
+static HANDLE holder_in, collector_in, take_heap, heap_held, heap_free, collect_go, collect_done, dog_in, all_done;
+static _Atomic DWORD holder_id;
+static _Atomic bool armed, took, holding;
+static _Atomic int suspended_holding;
 
-static void before_stop(GC_EventType event) {
-  if (event != GC_EVENT_PRE_STOP_WORLD || !atomic_exchange(&armed, false)) return;
-  SetEvent(take_heap);
-  WaitForSingleObject(heap_held, INFINITE);
+static void on_suspended(GC_EventType event, void *thread) {
+  if (event != GC_EVENT_THREAD_SUSPENDED || !atomic_load(&armed)) return;
+  if (GetThreadId((HANDLE)thread) == atomic_load(&holder_id)) {
+    if (atomic_load(&holding)) atomic_fetch_add(&suspended_holding, 1);
+    atomic_store(&armed, false);
+  } else if (!atomic_exchange(&took, true)) {
+    SetEvent(take_heap);
+    WaitForSingleObject(heap_held, INFINITE);
+  }
 }
 
 static void hold_heap(void *arg) {
   (void)arg;
   if (!agc_gc_thread_enter()) atomic_store(&failed, true);
+  atomic_store(&holder_id, GetCurrentThreadId());
   SetEvent(holder_in);
   WaitForSingleObject(take_heap, INFINITE);
-  HeapLock(GetProcessHeap());
-  SetEvent(heap_held);
-  WaitForSingleObject(heap_free, INFINITE);
-  HeapUnlock(GetProcessHeap());
+  if (atomic_load(&took)) {
+    HeapLock(GetProcessHeap());
+    atomic_store(&holding, true);
+    SetEvent(heap_held);
+    WaitForSingleObject(heap_free, INFINITE);
+    atomic_store(&holding, false);
+    HeapUnlock(GetProcessHeap());
+  }
   agc_gc_thread_leave();
 }
 
@@ -122,7 +140,7 @@ static void collect_once(void *arg) {
 static DWORD WINAPI watchdog(LPVOID arg) {
   (void)arg;
   SetEvent(dog_in);
-  if (WaitForSingleObject(collect_done, 20000) == WAIT_OBJECT_0) return 0;
+  if (WaitForSingleObject(all_done, 20000) == WAIT_OBJECT_0) return 0;
   static const char text[] = "gc_thread_test: a collection hung while a stopped thread held the heap lock\n";
   DWORD written;
   WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, sizeof text - 1, &written, NULL);
@@ -130,37 +148,49 @@ static DWORD WINAPI watchdog(LPVOID arg) {
   return 1;
 }
 
-static void collect_beside_a_held_heap(void) {
-  HANDLE *events[] = {&holder_in, &collector_in, &dog_in, &take_heap,
-                      &heap_held, &heap_free, &collect_go, &collect_done};
+/* One round: a new holder and a new collector; the holder is let go either way, so a failure never hangs the join. */
+static void heap_round(void) {
+  HANDLE *events[] = {&holder_in, &collector_in, &take_heap, &heap_held, &heap_free, &collect_go, &collect_done};
   for (size_t k = 0; k < sizeof events / sizeof events[0]; k++) {
     *events[k] = CreateEventW(NULL, TRUE, FALSE, NULL);
     assert(*events[k]);
   }
+  atomic_store(&took, false);
   uv_thread_t collector, holder;
   assert(uv_thread_create(&collector, collect_once, NULL) == 0);
   assert(uv_thread_create(&holder, hold_heap, NULL) == 0);
   /* Both are registered first: a registration waits for the collector's lock, which the collection holds. */
   WaitForSingleObject(holder_in, INFINITE);
   WaitForSingleObject(collector_in, INFINITE);
-  HANDLE dog = CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
-  assert(dog);
-  /* A starting thread may take the heap lock (thread attach), so it runs before the lock is held. */
-  WaitForSingleObject(dog_in, INFINITE);
-  GC_set_on_collection_event(before_stop);
   atomic_store(&armed, true);
   SetEvent(collect_go);
   WaitForSingleObject(collect_done, INFINITE);
-  /* The hook ran (the world was stopped); the holder is let go either way, so a failure never hangs the join. */
-  assert(!atomic_load(&armed));
+  atomic_store(&armed, false);
   SetEvent(take_heap);
   SetEvent(heap_free);
   assert(uv_thread_join(&holder) == 0);
   assert(uv_thread_join(&collector) == 0);
-  GC_set_on_collection_event(NULL);
+  for (size_t k = 0; k < sizeof events / sizeof events[0]; k++) CloseHandle(*events[k]);
+}
+
+static void collect_beside_a_held_heap(void) {
+  dog_in = CreateEventW(NULL, TRUE, FALSE, NULL);
+  all_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+  assert(dog_in && all_done);
+  HANDLE dog = CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
+  assert(dog);
+  /* A starting thread may take the heap lock (thread attach), so it runs before the lock is held. */
+  WaitForSingleObject(dog_in, INFINITE);
+  GC_set_on_thread_event(on_suspended);
+  for (int round = 0; round < HEAP_ROUNDS && atomic_load(&suspended_holding) == 0; round++) heap_round();
+  GC_set_on_thread_event(NULL);
+  SetEvent(all_done);
   WaitForSingleObject(dog, INFINITE);
   CloseHandle(dog);
-  for (size_t k = 0; k < sizeof events / sizeof events[0]; k++) CloseHandle(*events[k]);
+  CloseHandle(dog_in);
+  CloseHandle(all_done);
+  /* A round suspended the holder while it held the heap lock, so the case ran. */
+  assert(atomic_load(&suspended_holding) > 0);
 }
 #endif
 

@@ -344,10 +344,13 @@ static void on_gc_abort(const char *message) {
 #ifndef AGC_NO_GC
 /* A collection stops the other registered threads wherever they are; on Windows (SuspendThread) one may be inside
    malloc and hold the process heap's lock. The collecting thread must not malloc until the world starts again, but
-   Boehm's mark phase, built with GCC for Windows, sets a SIGSEGV handler with signal() (GC_mark_some), and the UCRT's
-   signal() mallocs the calling thread's own copy of the signal table the first time that thread calls it. A thread's
-   first collection then waited for ever on the heap lock that a stopped thread held (#528). So each thread that may
-   collect calls signal() once before it is registered, while no collection can stop it, and keeps its handler. */
+   libgc 8.2's mark phase, built with GCC for Windows, sets a SIGSEGV handler with signal() (GC_mark_some), and the
+   UCRT's signal() mallocs the calling thread's own copy of the signal table the first time that thread calls it. A
+   thread's first collection then waited for ever on the heap lock that a stopped thread held (#528). So each thread
+   that may collect calls signal() once before it is registered, while no collection can stop it, and keeps its
+   handler.
+   From 8.3 libgc guards the mark with a vectored exception handler that it adds before it stops the world (bdwgc
+   e578ea9a, 4caa187c), so the vendored build no longer needs this; it stays as a guard for a libgc 8.2. */
 static void own_signal_table(void) {
 #ifdef _WIN32
   void (*kept)(int) = signal(SIGSEGV, SIG_DFL);
