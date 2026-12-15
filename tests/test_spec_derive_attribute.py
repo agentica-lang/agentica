@@ -52,6 +52,9 @@ ROWS = ('@Derivation(row)\ndef row_schema[T]() -> String\n  names: List[String] 
         '@Derivation(row)\ndef from_row[T](row: Map[String, Int]) -> Result[T] = error("no row")\n\n')
 ROW_DOT = "@Derive(row)\nstruct Dot\n  x: Int\nend\n\n"
 ROW_BOX = "@Derive(row)\nstruct Box[T]\n  value: T\nend\n\n"
+ROW_ALIAS = ROW_DOT + "type DotAlias = Dot\n\ntype Names = List[String]\n\n"
+BLANK_BOX = ('@Derive(blank)\nstruct Box[T]\n  value: T\nend\n\n@Derivation(blank)\ndef blank[T]() -> Result[T] = error("x")\n\n'
+             "def keep[U](b: Result[Box[U]], other: U) -> Int = 1\n\n")
 SECRET_ROWS = ("@Derive(row)\nstruct Secret\n  id: Int\n\n  private\n\n  token: String\nend\n\n"
                "@Derive(row)\nstruct Open\n  id: Int\nend\n\nprivate\n\n" + ROWS)
 
@@ -340,6 +343,26 @@ CASES = [
     ("a field named like a derivation of the type",
      with_yaml("puts(Dot.row_schema)", head="@Derive(row)\nstruct Dot\n  row_schema: Int\nend\n\n", functions=ROWS),
      None, None, None),
+    ("a derivation of the type of a generic struct, without parentheses, as an argument",
+     main("puts(keep(Box.blank, 1))", "puts(keep(Box.blank(), 1))", head=BLANK_BOX), None, None, None),
+    ("the function of a derivation of the type called by name with an expected type",
+     with_yaml("found: Result[Dot] = from_row({})", "puts(found.ok?)", head=ROW_DOT, functions=ROWS), None, None,
+     None),
+    ("a derivation of the type on a type alias of the struct",
+     with_yaml("puts(DotAlias.row_schema)", head=ROW_ALIAS, functions=ROWS), "CHECK-UNKNOWN-METHOD",
+     "DotAlias.row_schema", None),
+    ("a derivation of the type with an argument on a type alias of the struct",
+     with_yaml("puts(DotAlias.from_row({}).ok?)", head=ROW_ALIAS, functions=ROWS), "CHECK-UNKNOWN-METHOD",
+     "DotAlias.from_row({})", None),
+    ("a derivation of the type on a type alias of another module",
+     other(["puts(P.DotAlias.row_schema)"], ROW_ALIAS + ROWS), "CHECK-UNKNOWN-METHOD", "P.DotAlias.row_schema", None),
+    ("a derivation of the type with an argument on a type alias of another module",
+     other(["puts(P.DotAlias.from_row({}).ok?)"], ROW_ALIAS + ROWS), "CHECK-UNKNOWN-METHOD",
+     "P.DotAlias.from_row({})", None),
+    ("a call on a type alias of a list", with_yaml("puts(Names.foo(1))", head=ROW_ALIAS, functions=ROWS),
+     "CHECK-UNKNOWN-NAME", "Names.foo(1)", None),
+    ("a method of a value called on the struct's name",
+     with_yaml("puts(Dot.to_yaml)"), "CHECK-UNKNOWN-METHOD", "Dot.to_yaml", None),
     ("a derivation of the type of a generic struct with no type",
      with_yaml("puts(Box.row_schema)", head=ROW_BOX, functions=ROWS), "CHECK-ENUM-TYPE-INFERENCE", "Box.row_schema",
      None),
@@ -408,6 +431,8 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "Box[" in found["help"]
     if name == "a method of a derivation of the file, not derived":
         assert "@Derive(to_yaml)" in found["help"]
+    if name == "a method of a value called on the struct's name":
+        assert "value.to_yaml" in found["help"]
     if name == "a derivation of the type on a value":
         assert "Dot.row_schema" in found["help"]
     if name == "to_map in a program with no attribute":

@@ -409,6 +409,9 @@ def expression(walk: Purity.Program, expr: Ast.Expr) -> Model.Node
       case walk.checked.resolved.get(id)
         some(State.Resolved.Call(name, _)) ->
           call_leaf(walk, id, type, span, name).with(children: [expression(walk, node.target)])
+        some(State.Resolved.TypeCall(name, _)) ->
+          # `User.row_schema` is the call `User.row_schema()` without parentheses.
+          call_leaf(walk, id, type, span, name).with(children: call_arguments(walk, id, name, [], [], []))
         some(_) -> leaf("method", type, span).with(text: node.name, children: [expression(walk, node.target)])
         none -> leaf("field", type, span).with(text: node.name, children: [expression(walk, node.target)])
       end

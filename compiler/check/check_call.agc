@@ -342,7 +342,7 @@ def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.
   check_function_call(cx, st, written, expected, {})
 end
 
-# A function of the program with the type arguments `bound` known before its arguments.
+# A function of the program with the type arguments `given` known before its arguments.
 def check_function_call(
   cx: State.Cx,
   st: State.St,
@@ -516,7 +516,8 @@ end
 
 # An argument that has no type of its own, so it waits for the others: an empty list or map, error(...), none, Set.new
 # of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, the
-# reference of a generic function, and `Box.from_map(map)` on a generic struct written without type arguments.
+# reference of a generic function, and `Box.from_map(map)` or `Box.blank` on a generic struct written without type
+# arguments.
 def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
   case node
     Ast.Expr.ListLit(list) ->
@@ -532,13 +533,8 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.FunctionRef(ref) ->
       signature = cx.functions.get(ref.name)
       signature.some? and signature.unwrap!.type_parameters.size > 0
-    Ast.Expr.MethodCall(call) ->
-      case call.target
-        Ast.Expr.TypeName(name) ->
-          bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
-          bare_generic and Derivations.type_level?(cx, call.name)
-        _ -> false
-      end
+    Ast.Expr.MethodCall(call) -> bare_type_call?(cx, call.target, call.name)
+    Ast.Expr.FieldAccess(access) -> bare_type_call?(cx, access.target, access.name)
 
     _ -> false
   end
@@ -684,6 +680,17 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
 end
 
 # The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
+# A derivation of the type on a generic struct written without type arguments (`Box.from_map(map)`, `Box.blank`),
+# which takes them from the expected type.
+def bare_type_call?(cx: State.Cx, target: Ast.Expr, member: String) -> Bool
+  case target
+    Ast.Expr.TypeName(name) ->
+      bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+      bare_generic and Derivations.type_level?(cx, member)
+    _ -> false
+  end
+end
+
 # `Color.values` and `User.from_map(map)`: a pipe, a reference or parentheses.
 def type_method_help(cx: State.Cx, name: String) -> String
   parts = name.split(".")
@@ -694,6 +701,8 @@ def type_method_help(cx: State.Cx, name: String) -> String
   derived = Derivations.type_method(cx, type, member)
   if derived.some?
     shown = Derivations.type_call_text(cx, T.display_name(type), member, derived.unwrap!)
+    return "write #{shown}, not piped" if cx.functions[derived.unwrap!].names.empty?
+
     return "write #{shown}, called with parentheses and not piped"
   end
 

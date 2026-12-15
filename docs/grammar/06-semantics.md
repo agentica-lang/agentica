@@ -948,8 +948,9 @@ end
   type): `CHECK-REDEFINED-NAME` at the function name. A derived method never
   replaces a builtin one.
 - The function stays a function: `to_yaml(user)` calls it too. A derivation of
-  the type called by name cannot infer `T` (`CHECK-ENUM-TYPE-INFERENCE`, with
-  `User.row_schema` as help).
+  the type called by name cannot infer `T` unless the expected type shows it
+  (`p: Result[Point] = from_row(row)` checks); otherwise it is
+  `CHECK-ENUM-TYPE-INFERENCE`, with `User.row_schema` as help.
 
 ### Private fields
 

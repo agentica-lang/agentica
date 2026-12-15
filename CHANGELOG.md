@@ -17,7 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `Derivation` is a reserved name, as `Derive` is: a declaration, an import alias or an imported name `Derivation` is `CHECK-REDEFINED-NAME` (#2291).
 - **Breaking:** `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
-- **Breaking:** a call or member on a struct's name that no derivation gives, such as `User.foo(1)`, is `CHECK-UNKNOWN-METHOD` (it was `CHECK-UNKNOWN-NAME`) (#2291).
+- **Breaking:** a call or member on a struct's name that no derivation gives, such as `User.foo(1)`, is `CHECK-UNKNOWN-METHOD` (it was `CHECK-UNKNOWN-NAME`, or `CHECK-TYPE-MISMATCH` through a module alias as in `P.User.foo`) (#2291).
 
 ### Fixed
 

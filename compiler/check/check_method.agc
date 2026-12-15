@@ -33,7 +33,7 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
     Ast.Expr.TypeName(type_name) ->
       piped = Calls.piped_method?(node)
       return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
-      on_struct = cx.structs.has_key?(type_name.name) and !Derivations.TYPE_RESERVED.include?(node.name)
+      on_struct = struct_name?(cx, st, type_name.name) and !Derivations.TYPE_RESERVED.include?(node.name)
       type_call = (Derivations.type_level?(cx, node.name) or on_struct) and !piped
       if type_call
         call = TypeCall(
@@ -126,7 +126,7 @@ def check_field_access(cx: State.Cx, st: State.St, node: Ast.FieldAccess, expect
         return check_codec(cx, st, node, type_name)
       elsif node.name == "values"
         return check_values(cx, st, node, type_name)
-      elsif cx.structs.has_key?(type_name.name)
+      elsif struct_name?(cx, st, type_name.name)
         call = TypeCall(id: node.id, member: node.name, args: [], named: [], span: node.span, plain: true)
         return check_type_derivation(cx, st, call, type_name, expected)
       end
@@ -356,7 +356,9 @@ def check_type_derivation(
   if template.none?
     message = "#{display} has no method \"#{member}\""
     help = Derivations.missing_help(cx, T.Type.Struct(name, []), member)
-    if help == ""
+    if Derivations.value_method(cx, T.Type.Struct(name, []), member).some?
+      help = "#{member} is a method of a value of #{display}: call it on one, as in value.#{member}"
+    elsif help == ""
       help = "a struct has the methods that its @Derive(...) gives and no others"
     end
 
@@ -384,6 +386,16 @@ def check_type_derivation(
 
   resolved = State.record_resolved(st, node.id, State.Resolved.TypeCall(template.unwrap!, type))
   Calls.check_type_call(cx, resolved, call, expected, {signature.type_parameters[0]: type})
+end
+
+# True when the type name is a struct or a type alias of one, on which a member names a derivation of the type.
+def struct_name?(cx: State.Cx, st: State.St, name: String) -> Bool
+  return true if cx.structs.has_key?(name)
+  return false if !cx.aliases.has_key?(name)
+
+  decl = cx.aliases[name]
+  target = CheckTypes.resolve_type(CheckTypes.alias_scope(cx, decl), st, decl.target, true)
+  target.ok? and T.is?(target.unwrap!, "Struct")
 end
 
 # The struct that `Name.member` binds, with `template` the function of the derivation: the written type, or for a

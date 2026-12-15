@@ -1,6 +1,10 @@
 # A derivation of the file: @Derivation(yaml) above two functions gives a struct with @Derive(yaml) both methods,
 # next to the derivations of std/derive. Each line prints whether the method equals the call of its function.
 # @Derivation(row) gives derivations of the type, called on the struct's name, which binds their type parameter.
+# Both read constants that are not literals, which only the derived calls reach.
+
+LINE_BREAK = ["\n"].first
+FIELD_SEPARATOR = [","].first
 
 @Derive(yaml, key)
 struct User
@@ -32,7 +36,7 @@ def to_yaml[T](value: T) -> String
     end
   end
 
-  lines.join("\n")
+  lines.join(LINE_BREAK)
 end
 
 ## The number of fields.
@@ -54,7 +58,7 @@ def row_schema[T]() -> String
     names = names.push(field.name)
   end
 
-  names.join(",")
+  names.join(FIELD_SEPARATOR)
 end
 
 ## A value from the cells of a row, by field name; every field is an Int.

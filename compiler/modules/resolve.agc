@@ -18,6 +18,7 @@ import {
   STD_ONLY,
 } from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
+import Ast from "../syntax/ast"
 import Base from "../syntax/parse_base"
 import Source from "../syntax/source"
 import Suggest from "../syntax/suggest"
@@ -154,12 +155,8 @@ def declared_type?(cx: Context, name: String) -> Bool
   RECORDS.has_key?(name)
 end
 
-## True when the name is a struct that the file declares or imports by name.
-def declared_struct?(cx: Context, name: String) -> Bool
-  return Declarations.struct?(cx.me.names[name]) if cx.me.names.has_key?(name)
-
-  cx.me.named.has_key?(name) and Declarations.struct?(named_kind(cx, cx.me.named[name]))
-end
+## True when the name is a struct that the file declares or imports by name, or a type alias of one.
+def declared_struct?(cx: Context, name: String) -> Bool = struct_in?(cx, cx.me, name, true)
 
 ## A name in capitals that no declaration, import, alias or reserved type of the file owns: a constant that does not
 ## exist.
@@ -463,4 +460,36 @@ def right_kind?(kind: Declarations.Kind, want: Want) -> Bool
     Want.Enum -> Declarations.enum?(kind)
     Want.Function -> Declarations.function?(kind)
   end
+end
+
+# True when `name`, as `module` writes it, is a struct: its own, one it imports by name or through an alias
+# (`Models.User`), or with `through_alias` a type alias of such a struct.
+def struct_in?(cx: Context, module: Modules.Module, name: String, through_alias: Bool) -> Bool
+  parts = name.split(".")
+  if parts.size == 2 and module.aliases.has_key?(parts[0])
+    target = cx.modules[module.aliases[parts[0]]]
+    return target.public.has_key?(parts[1]) and Declarations.struct?(target.public[parts[1]])
+  end
+
+  home = module
+  local = name
+  if module.named.has_key?(name)
+    home = cx.modules[module.named[name].target]
+    local = module.named[name].name
+  elsif !module.names.has_key?(name)
+    return false
+  end
+
+  kind = Modules.kind_in(home, local)
+  return true if Declarations.struct?(kind)
+  return false if !through_alias or !Declarations.type_alias?(kind)
+
+  for decl in home.program.declarations
+    case Declarations.unwrap(decl)
+      Ast.Decl.TypeAlias(node) if node.name == local -> return struct_in?(cx, home, node.target.name, false)
+      _ -> next
+    end
+  end
+
+  false
 end
