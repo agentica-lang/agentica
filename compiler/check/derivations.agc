@@ -21,17 +21,19 @@ TYPE_RESERVED = ["members", "codec", "values", "parse", "build"]
 ## The groups of the program by linked name (the prefix of the module and the name in `@Derivation(name)`), each with
 ## the methods of its functions by name. The attribute of a function is one `@Derivation` (CHECK-UNKNOWN-ATTRIBUTE,
 ## CHECK-DUPLICATE-ATTRIBUTE) with one name; the function has one type parameter `T` and `value: T` as its only
-## parameter (CHECK-DERIVATION-SHAPE), or, in a module of std/, `T` in no parameter: a derivation of the type. The
-## method may not have a reserved name, nor the name of a method of std/derive that is called on the other receiver,
-## and no module but std/derive may declare a group of std/derive (CHECK-REDEFINED-NAME). So each method name is called
-## on one receiver in the whole program.
+## parameter, or `T` in no parameter: a derivation of the type (CHECK-DERIVATION-SHAPE). The method may not have a
+## reserved name, nor the name of a method of another group that is called on the other receiver, and no module but
+## std/derive may declare a group of std/derive (CHECK-REDEFINED-NAME). So each method name is called on one receiver
+## in the whole program; the methods of std/derive come first, so a clash with one is reported at the other.
 def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.Cx]
   st = State.fresh()
   builtin = derive_functions(modules)
   builtin_names = Set.new(builtin.map do |node: Ast.FunctionDecl| node.attributes[0].args[0].name end)
   kinds: Map[String, State.DerivedOn] = {}
+  owners: Map[String, String] = {}
   for node in builtin
     kinds = kinds.put(T.display_name(node.name), shape_of(node))
+    owners = owners.put(T.display_name(node.name), node.attributes[0].args[0].name)
   end
 
   groups = cx.groups
@@ -40,7 +42,7 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
-          found = try of_function(here, st, module, node)
+          found = try of_function(here, st, node)
           if found.some?
             arg = found.unwrap!
             method = T.display_name(node.name)
@@ -51,10 +53,13 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
                 help = "choose another name for the derivation"
                 return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, arg.span, help))
               elsif kinds.get(method, on) != on
-                message = "Derive.#{method} is called on #{receiver(kinds[method])}, so a derivation called on "
-                message += "#{receiver(on)} cannot be named #{method}"
+                message = "#{method} of the derivation #{owners[method]} is called on #{receiver(kinds[method])}, "
+                message += "so a method called on #{receiver(on)} cannot be named #{method}"
                 return error(State.fail_help(here, st, "CHECK-REDEFINED-NAME", message, node.name_span, RENAME))
               end
+
+              kinds = kinds.put(method, on)
+              owners = owners.put(method, T.display_name(arg.name))
             end
 
             key = module.prefix + arg.name
@@ -173,10 +178,21 @@ def derived_by(
   out
 end
 
-## The call of a derivation of the type as written, with the parameter names of its function: `User.from_map(map)`.
+## The call of a derivation of the type as written, with the parameter names of its function: `User.from_map(map)`,
+## or `User.row_schema` for a function without parameters.
 def type_call_text(cx: State.Cx, shown: String, name: String, template: String) -> String
   # The template of a derivation is a function of the program (Cx.groups): a missing one is a bug, so the index halts.
-  "#{shown}.#{name}(#{cx.functions[template].names.join(", ")})"
+  names = cx.functions[template].names
+  return "#{shown}.#{name}" if names.empty?
+
+  "#{shown}.#{name}(#{names.join(", ")})"
+end
+
+## True when the function `template` is a derivation of the type, whose `T` only the struct's name binds.
+def type_template?(cx: State.Cx, template: String) -> Bool
+  cx.groups.values.any? do |group: Map[String, State.Derived]|
+    group.values.any? do |found: State.Derived| found.template == template and found.on == State.DerivedOn.Type end
+  end
 end
 
 ## True when a group of the program gives the method `name`, or std/derive does in a program that does not link it.
@@ -209,12 +225,7 @@ UNLINKED_TYPE_CALLS = ["from_map"]
 RENAME = "rename the function"
 
 # The `@Derivation` argument of a function, or none for a function without attributes.
-def of_function(
-  cx: State.Cx,
-  st: State.St,
-  module: Linker.LinkedModule,
-  node: Ast.FunctionDecl,
-) -> Result[Optional[Ast.AttributeArg]]
+def of_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Optional[Ast.AttributeArg]]
   return ok(none) if node.attributes.empty?
 
   for attribute in node.attributes
@@ -233,7 +244,7 @@ def of_function(
     return error(shape_failure(cx, st, "@Derivation takes one name, the derivation", args[1].span, help))
   end
 
-  try check_shape(cx, st, module, node)
+  try check_shape(cx, st, node)
   try check_reserved(cx, st, node)
   ok(some(args[0]))
 end
@@ -258,9 +269,8 @@ def known_attribute(
   error(State.fail_help(cx, st, "CHECK-UNKNOWN-ATTRIBUTE", message, attribute.name_span, help))
 end
 
-# One type parameter, and a value of it as the only parameter; or, in a module of std/, the type parameter in no
-# parameter.
-def check_shape(cx: State.Cx, st: State.St, module: Linker.LinkedModule, node: Ast.FunctionDecl) -> Result[Bool]
+# One type parameter, and a value of it as the only parameter or the type parameter in no parameter.
+def check_shape(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Bool]
   name = T.display_name(node.name)
   if node.type_parameters.size != 1
     at = node.name_span
@@ -273,8 +283,7 @@ def check_shape(cx: State.Cx, st: State.St, module: Linker.LinkedModule, node: A
   end
 
   parameter = node.type_parameters[0]
-  return ok(true) if value_shape?(node)
-  return ok(true) if module.key.start_with?("std/") and shape_of(node) == State.DerivedOn.Type
+  return ok(true) if value_shape?(node) or type_shape?(node)
 
   at = node.name_span
   holding = node.params.find do |param: Ast.Param| mentions?(param.type, parameter) end
@@ -284,8 +293,9 @@ def check_shape(cx: State.Cx, st: State.St, module: Linker.LinkedModule, node: A
     at = holding.unwrap!.span
   end
 
-  message = "a derivation takes the value it is derived for as its only parameter"
-  error(shape_failure(cx, st, message, at, "write def #{name}[#{parameter}](value: #{parameter})"))
+  message = "a derivation takes the value it is derived for as its only parameter, or no value of #{parameter}"
+  help = "write def #{name}[#{parameter}](value: #{parameter}), or leave #{parameter} out of the parameters"
+  error(shape_failure(cx, st, message, at, help))
 end
 
 # CHECK-REDEFINED-NAME for a method name that every struct value, or every type, already has.
@@ -308,11 +318,18 @@ def shape_failure(cx: State.Cx, st: State.St, message: String, span: Source.Span
   State.fail_help(cx, st, "CHECK-DERIVATION-SHAPE", message, span, help)
 end
 
-# A derivation of a value takes the value as its only parameter; any other is called on the struct's name.
+# A derivation of a value takes the value as its only parameter; one of the type (check_shape) is called on the
+# struct's name.
 def shape_of(node: Ast.FunctionDecl) -> State.DerivedOn
   return State.DerivedOn.Value if value_shape?(node)
 
   State.DerivedOn.Type
+end
+
+# A derivation of the type has `T` in no parameter: the struct's name binds it.
+def type_shape?(node: Ast.FunctionDecl) -> Bool
+  parameter = node.type_parameters[0]
+  !node.params.any? do |param: Ast.Param| mentions?(param.type, parameter) end
 end
 
 def value_shape?(node: Ast.FunctionDecl) -> Bool

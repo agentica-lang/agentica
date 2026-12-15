@@ -8,7 +8,7 @@
 ## see ast.agc).
 
 import Builtins from "../catalog/builtins"
-import {BARE_NAMES, ENUMS} from "../catalog/builtins"
+import {BARE_NAMES, ENTRIES, ENUMS} from "../catalog/builtins"
 import NativeLibrary from "../packages/native_library"
 import Ast from "../syntax/ast"
 import Parser from "../syntax/parser"
@@ -453,6 +453,11 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
     return rewrite_type_call(cx, node, parts[0], parts[1]) if Resolve.declared_type?(cx, parts[0])
   end
 
+  if parts.size == 2 and !node.piped and struct_member?(cx, parts[0], parts[1])
+    return rewrite_type_call(cx, node, parts[0], parts[1]) if node.parenthesized
+    return rewrite_members(cx, node, parts[0], parts[1]) if plain
+  end
+
   name = try Resolve.resolve(cx, node.name, Resolve.Want.Function, node.span, false)
   args = try rewrite_exprs(cx, node.args)
   entry = false
@@ -529,8 +534,9 @@ end
 
 # Type.members, Type.codec and Type.values, written without parentheses and not piped, on a type of this file or one
 # it imports by name is a field access on the type name, as for a type behind an alias (`Alias.Type.members`), which
-# has no parenthesized form either. The checker decides whether the type is a struct (or, for codec, can be decoded;
-# for values, an enum). The type name takes an id past the ids of the program, like the receiver of a constant.
+# has no parenthesized form either; so is any other member of a struct (`User.row_schema`, a derivation of the type).
+# The checker decides whether the type is a struct (or, for codec, can be decoded; for values, an enum). The type name
+# takes an id past the ids of the program, like the receiver of a constant.
 def rewrite_members(cx: Resolve.Context, node: Ast.Call, written: String, member: String) -> Result[Ast.Expr]
   receiver = try type_receiver(cx, node, written)
   name_span = member_span(cx, node, written.length, member)
@@ -606,9 +612,17 @@ def rewrite_build(cx: Resolve.Context, node: Ast.Call, written: String, declared
   )
 end
 
+# A member of a struct's name other than its builtins (Type.members, Type.build ...): a derivation of the type may give
+# it. A builtin function of the same name wins (`Ref.new` beside a program's own `struct Ref`).
+def struct_member?(cx: Resolve.Context, type: String, member: String) -> Bool
+  return false if TYPE_MEMBERS.include?(member) or member == "build" or ENTRIES.has_key?("#{type}.#{member}")
+
+  Resolve.declared_struct?(cx, type)
+end
+
 # Type.parse(text) and Type.from_map(map), not piped, on a type of this file or one it imports by name are a method
-# call on the type name, as `Alias.Type.parse(text)` is. The checker decides whether the type is an enum that has
-# values, or a struct that derives from_map.
+# call on the type name, as `Alias.Type.parse(text)` is, and so is any other call on a struct (`User.from_row(row)`).
+# The checker decides whether the type is an enum that has values, or a struct that derives the method.
 def rewrite_type_call(cx: Resolve.Context, node: Ast.Call, written: String, method: String) -> Result[Ast.Expr]
   receiver = try type_receiver(cx, node, written)
   args = try rewrite_exprs(cx, node.args)

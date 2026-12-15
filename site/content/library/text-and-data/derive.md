@@ -114,7 +114,38 @@ name: ann
 age: 41
 ```
 
-The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`; another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one group, and `@Derive` with the group gives all their methods. A group may not be named `to_map`, `key` or `from_map`, and a function may not be named `to_s`, `inspect`, `with`, `call` or `from_map` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
+The function has one type parameter and takes a value of it as its only parameter, `def to_yaml[T](value: T)`, or has the type parameter in no parameter (below); another shape is `CHECK-DERIVATION-SHAPE`. Several functions may share one group, and `@Derive` with the group gives all their methods. A group may not be named `to_map`, `key` or `from_map`. A method of a value may not be named `to_s`, `inspect`, `with`, `call` or `from_map`, and a method of the type `members`, `codec`, `values`, `parse`, `build`, `to_map` or `key` (`CHECK-REDEFINED-NAME`). Two derivations of one struct that give the same method, or a field of that name, are `CHECK-DERIVE-CLASH`.
+
+A function with the type parameter in no parameter gives a derivation of the type, called on the struct's name, as `from_map` is. The struct binds the type parameter, so the result need not show it, and a function without parameters is called with or without parentheses.
+
+```agentica
+@Derive(row)
+struct Point
+  x: Int
+  y: Int
+end
+
+## The field names, comma separated.
+@Derivation(row)
+def row_schema[T]() -> String
+  names: List[String] = []
+  comptime for field in T.members
+    names = names.push(field.name)
+  end
+
+  names.join(",")
+end
+
+def main() -> Void
+  puts(Point.row_schema)
+end
+```
+
+```output
+x,y
+```
+
+A generic struct takes its type arguments from the name, `Box[Int].row_schema`, or from the expected type when the result of the function shows the type parameter; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. Called by name, `row_schema()` cannot infer the type parameter either. Any other member of a struct's name, such as `Point.foo(1)`, is `CHECK-UNKNOWN-METHOD`.
 
 ## Errors
 

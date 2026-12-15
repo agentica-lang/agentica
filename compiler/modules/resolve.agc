@@ -154,6 +154,13 @@ def declared_type?(cx: Context, name: String) -> Bool
   RECORDS.has_key?(name)
 end
 
+## True when the name is a struct that the file declares or imports by name.
+def declared_struct?(cx: Context, name: String) -> Bool
+  return Declarations.struct?(cx.me.names[name]) if cx.me.names.has_key?(name)
+
+  cx.me.named.has_key?(name) and Declarations.struct?(named_kind(cx, cx.me.named[name]))
+end
+
 ## A name in capitals that no declaration, import, alias or reserved type of the file owns: a constant that does not
 ## exist.
 def unknown_constant?(cx: Context, name: String) -> Bool

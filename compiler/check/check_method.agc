@@ -15,6 +15,17 @@ import Derivations from "derivations"
 import RubyForm from "ruby_form"
 import CheckTypes from "check_types"
 
+## A member written on a struct's name, `User.from_map(map)` or `User.row_schema` (`plain`: without parentheses), which
+## names a derivation of the type.
+struct TypeCall
+  id: Int
+  member: String
+  args: List[Ast.Expr]
+  named: List[Ast.NamedArg]
+  span: Source.Span
+  plain: Bool
+end
+
 ## Checks target.name(args).
 def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.Type) -> Result[State.Out]
   try not_a_type(cx, st, node.target, node.safe)
@@ -22,8 +33,20 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
     Ast.Expr.TypeName(type_name) ->
       piped = Calls.piped_method?(node)
       return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
-      type_call = Derivations.type_level?(cx, node.name) and !piped
-      return check_type_derivation(cx, st, node, type_name, expected) if type_call
+      on_struct = cx.structs.has_key?(type_name.name) and !Derivations.TYPE_RESERVED.include?(node.name)
+      type_call = (Derivations.type_level?(cx, node.name) or on_struct) and !piped
+      if type_call
+        call = TypeCall(
+          id: node.id,
+          member: node.name,
+          args: node.args,
+          named: node.named,
+          span: node.span,
+          plain: false,
+        )
+
+        return check_type_derivation(cx, st, call, type_name, expected)
+      end
 
     _ -> st = st
   end
@@ -103,6 +126,9 @@ def check_field_access(cx: State.Cx, st: State.St, node: Ast.FieldAccess, expect
         return check_codec(cx, st, node, type_name)
       elsif node.name == "values"
         return check_values(cx, st, node, type_name)
+      elsif cx.structs.has_key?(type_name.name)
+        call = TypeCall(id: node.id, member: node.name, args: [], named: [], span: node.span, plain: true)
+        return check_type_derivation(cx, st, call, type_name, expected)
       end
 
     _ -> st = st
@@ -302,18 +328,19 @@ def check_parse(cx: State.Cx, st: State.St, node: Ast.MethodCall, type_name: Ast
   ok(State.Out(st: resolved, type: T.Type.Result(T.Type.Enum(name, []))))
 end
 
-# `User.from_map(map)` on a struct that derives from_map, a derivation of the type: the call of the function of its
-# derivation with Result[User] as the expected type. A generic struct takes its type arguments from the written name
-# (`Box[Int]`) or the expected type.
+# `User.from_map(map)` or `User.row_schema` on a struct that derives it, a derivation of the type: the call of the
+# function of its derivation, with its type parameter bound to the struct. A generic struct takes its type arguments
+# from the written name (`Box[Int]`) or the expected type. A member without parentheses (`plain`) is a call without
+# arguments, which the function must allow.
 def check_type_derivation(
   cx: State.Cx,
   st: State.St,
-  node: Ast.MethodCall,
+  node: TypeCall,
   type_name: Ast.TypeName,
   expected: T.Type,
 ) -> Result[State.Out]
   name = type_name.name
-  member = node.name
+  member = node.member
   display = T.display_name(name)
   if cx.aliases.has_key?(name)
     target = try CheckTypes.alias_target_text(cx, st, name)
@@ -329,7 +356,19 @@ def check_type_derivation(
   if template.none?
     message = "#{display} has no method \"#{member}\""
     help = Derivations.missing_help(cx, T.Type.Struct(name, []), member)
+    if help == ""
+      help = "a struct has the methods that its @Derive(...) gives and no others"
+    end
+
     return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", message, node.span, help))
+  end
+
+  signature = cx.functions[template.unwrap!]
+  if node.plain and signature.shape.required > 0
+    shown = Derivations.type_call_text(cx, display, member, template.unwrap!)
+    help = "write #{shown}, called with parentheses and not piped"
+    message = "unknown function \"#{display}.#{member}\""
+    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-NAME", message, node.span, help))
   end
 
   type = try derived_type(cx, st, node, type_name, expected, template.unwrap!)
@@ -344,16 +383,16 @@ def check_type_derivation(
   )
 
   resolved = State.record_resolved(st, node.id, State.Resolved.TypeCall(template.unwrap!, type))
-  Calls.check_call(cx, resolved, call, T.Type.Result(type))
+  Calls.check_type_call(cx, resolved, call, expected, {signature.type_parameters[0]: type})
 end
 
-# The struct that `Name.from_map` builds, with `template` the function of the derivation: the written type, or for a
-# generic struct written bare, the struct that the expected type names (a Result of it, or the struct under `try`).
-# Another expected type is CHECK-TYPE-MISMATCH, and none is CHECK-ENUM-TYPE-INFERENCE.
+# The struct that `Name.member` binds, with `template` the function of the derivation: the written type, or for a
+# generic struct written bare, the struct that the expected type gives through the result of the function (a Result of
+# it, or the struct under `try`). Another expected type is CHECK-TYPE-MISMATCH, and none is CHECK-ENUM-TYPE-INFERENCE.
 def derived_type(
   cx: State.Cx,
   st: State.St,
-  node: Ast.MethodCall,
+  node: TypeCall,
   type_name: Ast.TypeName,
   expected: T.Type,
   template: String,
@@ -364,23 +403,32 @@ def derived_type(
     return CheckTypes.resolve_type(cx, st, ref, false)
   end
 
-  wanted = expected
-  case expected
-    T.Type.Result(inner) -> wanted = inner
-    _ -> wanted = expected
+  signature = cx.functions[template]
+  parameter = signature.type_parameters[0]
+  learned = CheckTypes.learn(signature.result, expected, {})
+  case signature.result
+    T.Type.Result(inner) if !learned.has_key?(parameter) -> learned = CheckTypes.learn(inner, expected, {})
+    _ -> learned = learned
   end
 
+  wanted = learned.get(parameter).unwrap_or(T.Type.Unknown)
   return ok(wanted) if T.is?(wanted, "Struct") and T.name(wanted) == name
 
   display = T.display_name(name)
-  if !T.unknown?(expected)
-    message = "expected #{T.to_text(expected)}, found Result[#{display}[...]]"
+  mentioned = CheckTypes.variable_names(signature.result).include?(parameter)
+  if mentioned and !T.unknown?(expected)
+    found = CheckTypes.substitute(signature.result, {parameter: T.Type.Struct("#{display}[...]", [])})
+    message = "expected #{T.to_text(expected)}, found #{T.to_text(found)}"
     return error(State.fail(cx, st, "CHECK-TYPE-MISMATCH", message, node.span))
   end
 
-  message = "cannot infer the type arguments of #{display} for #{node.name}"
-  shown = Derivations.type_call_text(cx, "#{display}[Int]", node.name, template)
-  help = "write them, as in #{shown}, or give the call a type where it is used"
+  message = "cannot infer the type arguments of #{display} for #{node.member}"
+  shown = Derivations.type_call_text(cx, "#{display}[Int]", node.member, template)
+  help = "write them, as in #{shown}"
+  if mentioned
+    help += ", or give the call a type where it is used"
+  end
+
   error(State.fail_help(cx, st, "CHECK-ENUM-TYPE-INFERENCE", message, node.span, help))
 end
 

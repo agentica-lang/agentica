@@ -47,6 +47,13 @@ YAML_DOT = "@Derive(to_yaml)\nstruct Dot\n  x: Int\nend\n\n"
 BOX_YAML = "@Derive(to_yaml)\nstruct Box[T]\n  value: T\nend\n\nprivate\n\n" + YAML
 SECRET_BOX = ("@Derive(to_yaml)\nstruct Box[T]\n  value: T\n\n  private\n\n  token: String\nend\n\n"
               'def make() -> Box[Int] = Box(value: 1, token: "t")\n\nprivate\n\n' + YAML)
+ROWS = ('@Derivation(row)\ndef row_schema[T]() -> String\n  names: List[String] = []\n'
+        '  comptime for field in T.members\n    names = names.push(field.name)\n  end\n\n  names.join(",")\nend\n\n'
+        '@Derivation(row)\ndef from_row[T](row: Map[String, Int]) -> Result[T] = error("no row")\n\n')
+ROW_DOT = "@Derive(row)\nstruct Dot\n  x: Int\nend\n\n"
+ROW_BOX = "@Derive(row)\nstruct Box[T]\n  value: T\nend\n\n"
+SECRET_ROWS = ("@Derive(row)\nstruct Secret\n  id: Int\n\n  private\n\n  token: String\nend\n\n"
+               "@Derive(row)\nstruct Open\n  id: Int\nend\n\nprivate\n\n" + ROWS)
 
 
 def with_yaml(*lines, head=YAML_DOT, functions=YAML):
@@ -295,8 +302,7 @@ CASES = [
      "indent: Int", None),
     ("the value inside another type", derivation("def f[T](values: List[T]) -> String"), "CHECK-DERIVATION-SHAPE",
      "values: List[T]", None),
-    ("no parameter of the type outside std/", derivation("def f[T](text: String) -> Result[T]"),
-     "CHECK-DERIVATION-SHAPE", "f", None),
+    ("no parameter of the type", derivation("def f[T](text: String) -> String"), None, None, None),
     ("a method named to_s", derivation("def to_s[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "to_s", None),
     ("a method named inspect", derivation("def inspect[T](value: T) -> String"), "CHECK-REDEFINED-NAME", "inspect",
      None),
@@ -319,6 +325,55 @@ CASES = [
     ("an import alias Derivation",
      {"main.agc": 'import Derivation from "other"\n\n' + main(),
       "other.agc": "def f() -> Int = 1\n"}, "CHECK-REDEFINED-NAME", None, None),
+    # Derivations of the type (06-semantics.md, "Derivations").
+    ("a derivation of the type",
+     with_yaml("puts(Dot.row_schema)", "puts(Dot.row_schema())", "puts(Dot.from_row({}).ok?)", head=ROW_DOT,
+               functions=ROWS), None, None, None),
+    ("a derivation of the type of a generic struct",
+     with_yaml("puts(Box[Int].row_schema)", "found: Result[Box[Int]] = Box.from_row({})", "puts(found.ok?)",
+               head=ROW_BOX, functions=ROWS), None, None, None),
+    ("a derivation of the type in a generic function",
+     with_yaml("puts(schema(Box(value: 1)))", head=ROW_BOX,
+               functions=ROWS + "def schema[T](box: Box[T]) -> String = Box[T].row_schema\n\n"), None, None, None),
+    ("a derivation of the type of a struct of another module", other(["puts(P.Open.row_schema)"], SECRET_ROWS),
+     None, None, None),
+    ("a field named like a derivation of the type",
+     with_yaml("puts(Dot.row_schema)", head="@Derive(row)\nstruct Dot\n  row_schema: Int\nend\n\n", functions=ROWS),
+     None, None, None),
+    ("a derivation of the type of a generic struct with no type",
+     with_yaml("puts(Box.row_schema)", head=ROW_BOX, functions=ROWS), "CHECK-ENUM-TYPE-INFERENCE", "Box.row_schema",
+     None),
+    ("the function of a derivation of the type called by name",
+     with_yaml("puts(row_schema())", head=ROW_DOT, functions=ROWS), "CHECK-ENUM-TYPE-INFERENCE", "row_schema()", None),
+    ("a derivation of the type with an argument too many",
+     with_yaml("puts(Dot.row_schema(1))", head=ROW_DOT, functions=ROWS), "CHECK-ARITY", "Dot.row_schema(1)", None),
+    ("a derivation of the type with a parameter, without parentheses",
+     with_yaml("puts(Dot.from_row.ok?)", head=ROW_DOT, functions=ROWS), "CHECK-UNKNOWN-NAME", "Dot.from_row", None),
+    ("a derivation of the type on a value",
+     with_yaml("puts(Dot(x: 1).row_schema)", head=ROW_DOT, functions=ROWS), "CHECK-UNKNOWN-FIELD",
+     "Dot(x: 1).row_schema", None),
+    ("a call on a struct's name that no derivation gives",
+     with_yaml("puts(Dot.nope(1))", head=ROW_DOT, functions=ROWS), "CHECK-UNKNOWN-METHOD", "Dot.nope(1)", None),
+    ("a member of a struct's name that no derivation gives",
+     with_yaml("puts(Dot.nope)", head=ROW_DOT, functions=ROWS), "CHECK-UNKNOWN-METHOD", "Dot.nope", None),
+    ("a call on an enum's name", main("puts(Color.nope(1))", head="enum Color\n  Red\nend\n\n"),
+     "CHECK-UNKNOWN-NAME", "Color.nope(1)", None),
+    ("a derivation of the type of a struct with private fields in another module",
+     other(["puts(P.Secret.row_schema)"], SECRET_ROWS), "CHECK-PRIVATE-FIELD", "P.Secret.row_schema", None),
+    ("a derivation of the type named members", derivation("def members[T]() -> String"), "CHECK-REDEFINED-NAME",
+     "members", None),
+    ("a derivation of the type named parse", derivation("def parse[T](text: String) -> String"),
+     "CHECK-REDEFINED-NAME", "parse", None),
+    ("a derivation of the type named like a method of a value of std/derive", derivation("def key[T]() -> String"),
+     "CHECK-REDEFINED-NAME", "key", None),
+    ("two derivations that give one name on both receivers",
+     main(head='module A\n  @Derivation(a)\n  def to_row[T](value: T) -> String = "x"\nend\n\n'
+               'module B\n  @Derivation(b)\n  def to_row[T]() -> String = "x"\nend\n\n'),
+     "CHECK-REDEFINED-NAME", "to_row", (8, 7)),
+    ("two derivations that give one method of the type",
+     main(head="@Derive(from_map, rows)\nstruct Dot\n  x: Int\nend\n\n"
+               '@Derivation(rows)\ndef from_map[T]() -> String = "x"\n\n'),
+     "CHECK-DERIVE-CLASH", "rows", None),
 ]
 
 batch = Batch()
@@ -353,6 +408,8 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "Box[" in found["help"]
     if name == "a method of a derivation of the file, not derived":
         assert "@Derive(to_yaml)" in found["help"]
+    if name == "a derivation of the type on a value":
+        assert "Dot.row_schema" in found["help"]
     if name == "to_map in a program with no attribute":
         assert "@Derive(to_map)" in found["help"]
     if code == "CHECK-TYPE-MISMATCH" and text is None:
@@ -377,7 +434,9 @@ def test_the_golden_prints_each_method_as_its_std_derive_call():
 
 
 def test_the_golden_prints_the_methods_of_a_derivation_of_the_file():
-    assert golden_lines("derivation")[:4] == ["name: ann", "age: 41", "nick: ~", "true"]
+    lines = golden_lines("derivation")
+    assert lines[:4] == ["name: ann", "age: 41", "nick: ~", "true"]
+    assert lines[-7:] == ["x,y", "true", "3", "false", "5", "6", "value"]
 
 
 QUERIED = IMPORT + USER + "def main() -> Void\n  u = " + MAKE + "\n  puts(u.key)\n  puts(Derive.key(u))\nend\n"

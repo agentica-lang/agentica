@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "472af8283e11"
+source_hash: "cb9a23ebf4ae"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -115,7 +115,38 @@ name: ann
 age: 41
 ```
 
-La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`; otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`, y una función no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
+La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`, o no tiene el parámetro de tipo en ningún parámetro (abajo); otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`. Un método de un valor no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map`, y un método del tipo no puede llamarse `members`, `codec`, `values`, `parse`, `build`, `to_map` ni `key` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
+
+Una función que no tiene el parámetro de tipo en ningún parámetro da una derivación del tipo, que se llama sobre el nombre de la estructura, como `from_map`. La estructura fija el parámetro de tipo, así que el resultado no tiene que mostrarlo, y una función sin parámetros se llama con paréntesis o sin ellos.
+
+```agentica
+@Derive(row)
+struct Point
+  x: Int
+  y: Int
+end
+
+## The field names, comma separated.
+@Derivation(row)
+def row_schema[T]() -> String
+  names: List[String] = []
+  comptime for field in T.members
+    names = names.push(field.name)
+  end
+
+  names.join(",")
+end
+
+def main() -> Void
+  puts(Point.row_schema)
+end
+```
+
+```output
+x,y
+```
+
+Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].row_schema`, o del tipo esperado cuando el resultado de la función muestra el parámetro de tipo; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Llamada por su nombre, `row_schema()` tampoco puede inferir el parámetro de tipo. Cualquier otro miembro del nombre de una estructura, como `Point.foo(1)`, es `CHECK-UNKNOWN-METHOD`.
 
 ## Errores {#errors}
 
