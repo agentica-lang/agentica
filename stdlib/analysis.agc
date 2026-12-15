@@ -81,6 +81,9 @@ type Variant = Model.Variant
 ## One top-level declaration of a file.
 type Item = Model.Item
 
+## A method that a struct derives (`Item.derived`).
+type Derived = Model.Derived
+
 ## One name of an import list.
 type ImportName = Model.ImportName
 

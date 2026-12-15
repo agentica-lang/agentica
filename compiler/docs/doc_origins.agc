@@ -18,12 +18,36 @@ import Model from "doc_model"
 ## The item of the original declaration of each name that `program`, the parse of the file at `path`, re-exports. It is
 ## empty for a file that re-exports nothing, and holds only the builtin types for one that does not link.
 def of_file(settings: Env.Settings, path: String, program: Ast.Program) -> Map[String, Model.Item]
-  builtins = builtin_items(path, program)
-  return builtins if Declarations.reexports_of(program.declarations).size == builtins.size
+  linked: Optional[Linker.Linked] = none
+  if reexports?(path, program)
+    linked = link(settings, path)
+  end
 
-  case Linker.link_file(path, settings)
-    Linker.Linking.Done(linked) -> joined(of_linked(linked), builtins)
-    Linker.Linking.Failed(_) -> builtins
+  of_link(path, program, linked)
+end
+
+## Whether the file needs a link for its re-exports: one that is no builtin type of a std-only family.
+def reexports?(path: String, program: Ast.Program) -> Bool
+  Declarations.reexports_of(program.declarations).size != builtin_items(path, program).size
+end
+
+## The file at `path` linked as a query links it, where an import that nothing uses yet is no failure; none when it
+## does not link.
+def link(settings: Env.Settings, path: String) -> Optional[Linker.Linked]
+  case Linker.link_file(path, settings.with(unused: false))
+    Linker.Linking.Done(linked) -> some(linked)
+    Linker.Linking.Failed(_) -> none
+  end
+end
+
+## The items of of_file from the link of the file, or from none when it was not linked or did not link.
+def of_link(path: String, program: Ast.Program, linked: Optional[Linker.Linked]) -> Map[String, Model.Item]
+  builtins = builtin_items(path, program)
+  return builtins if !reexports?(path, program)
+
+  case linked
+    some(found) -> joined(of_linked(found), builtins)
+    none -> builtins
   end
 end
 

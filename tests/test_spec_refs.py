@@ -1037,3 +1037,42 @@ def test_a_group_of_std_derive_in_an_attribute_is_a_use_of_its_function(deriving
     found = answer(("main.agc", where(DERIVING, "key")), cwd=deriving)
     assert (found["definition"]["name"], found["definition"]["module"]) == ("key", "std/derive.agc")
     assert ("main.agc", *where(DERIVING, "key"), "attribute", None) in places(found)
+
+
+BLOCKS = """module Shapes
+  @Derive(lines)
+  struct Box
+    w: Int
+  end
+
+  @Derivation(lines)
+  def to_lines[T](value: T) -> String = "l"
+end
+
+@Derive(Shapes.lines)
+struct Dot
+  x: Int
+end
+
+@Derivation(row)
+def to_row[T](value: T) -> String = "r"
+
+def main() -> Void
+  puts(Shapes.Box(w: 1).to_lines + Dot(x: 1).to_lines + to_row(1))
+end
+"""
+
+
+def test_a_group_of_a_module_block_and_a_derivation_argument_are_uses_of_their_functions(tmp_path):
+    """The same answer from the group in the block, from its `@Derivation` and from `Shapes.lines` at the top."""
+    (tmp_path / "main.agc").write_text(BLOCKS, encoding="utf-8")
+    lines = [("main.agc", 2, 11, "attribute", None), ("main.agc", 7, 15, "attribute", None),
+             ("main.agc", 11, 16, "attribute", None), ("main.agc", *where(BLOCKS, "to_lines +"), "call", "main"),
+             ("main.agc", *where(BLOCKS, "to_lines + to"), "call", "main")]
+    for needle, nth in [("(lines", 1), ("(lines", 2), (".lines", 1)]:
+        found = answer(("main.agc", where(BLOCKS, needle, 1, nth)), cwd=tmp_path)
+        assert (found["definition"]["name"], places(found)) == ("to_lines", lines), needle
+    row = answer(("main.agc", where(BLOCKS, "(row", 1)), cwd=tmp_path)
+    assert (row["definition"]["name"], places(row)) == ("to_row", [("main.agc", 16, 13, "attribute", None),
+                                                                     ("main.agc", *where(BLOCKS, "to_row(1"), "call",
+                                                                      "main")])

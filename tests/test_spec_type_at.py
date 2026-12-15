@@ -1250,3 +1250,12 @@ def test_a_group_in_an_attribute_is_defined_by_the_first_function_of_the_group(t
         assert start(found["span"]) == where(source, needle, inside, nth)
     alias = answer(("main.agc", where(source, "Store.row")), cwd=tmp_path)
     assert alias["kind"] == "module"
+
+
+def test_a_group_of_a_module_block_is_defined_by_its_first_function(tmp_path):
+    from tests.test_spec_refs import BLOCKS
+    (tmp_path / "main.agc").write_text(BLOCKS, encoding="utf-8")
+    for needle in ["(lines", ".lines"]:
+        found = answer(("main.agc", where(BLOCKS, needle, 1)), cwd=tmp_path)
+        assert (found["kind"], found["text"], found["definition"]["name"]) == ("name", "lines", "to_lines"), needle
+        assert start(found["span"]) == where(BLOCKS, needle, 1)

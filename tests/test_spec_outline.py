@@ -346,3 +346,20 @@ def test_a_struct_whose_file_does_not_link_lists_no_derived_method(tmp_path):
     (tmp_path / "main.agc").write_text(DERIVING, encoding="utf-8")
     items = items_by_name(answer("main.agc", cwd=tmp_path))
     assert (items["Dot"]["derived"], [field["name"] for field in items["Dot"]["fields"]]) == ([], ["x"])
+
+
+def test_an_unused_import_does_not_hide_the_derived_methods(tmp_path):
+    """The link of `outline` is a query's: an import that nothing uses yet is no failure."""
+    (tmp_path / "orm.agc").write_text(ORM, encoding="utf-8")
+    (tmp_path / "util.agc").write_text("def f() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "main.agc").write_text('import Util from "util"\n' + DERIVING, encoding="utf-8")
+    dot = items_by_name(answer("main.agc", cwd=tmp_path))["Dot"]
+    assert [found["name"] for found in dot["derived"]] == ["to_row", "row_schema", "key"]
+
+
+def test_a_facade_with_an_unused_import_lists_its_reexports(tmp_path):
+    (tmp_path / "models.agc").write_text("## Makes a user.\ndef make() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "util.agc").write_text("def f() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "facade.agc").write_text('import Models from "models"\nimport Util from "util"\n\nexport Models.make\n',
+                                         encoding="utf-8")
+    assert items_by_name(answer("facade.agc", cwd=tmp_path))["make"]["doc"] == "Makes a user."

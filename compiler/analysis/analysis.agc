@@ -112,7 +112,8 @@ def checked(cache: Cache.Cache, settings: Env.Settings, path: String) -> Model.C
   Convert.checked(QueryFiles.display(settings, path, true), diagnostics)
 end
 
-## The outline of `file`, which is lexed and parsed only: its imports need not exist. `buffered` is true when the
+## The outline of `file`, which is lexed and parsed, and linked only for its re-exports and derived methods: its
+## imports need not exist. `buffered` is true when the
 ## Workspace of the `settings` holds a buffer as `file` (a `std/` name is then a path of the disk).
 def outline(settings: Env.Settings, file: String, buffered: Bool) -> Outlined
   case QueryFiles.read(settings, file, buffered)

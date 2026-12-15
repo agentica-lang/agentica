@@ -24,21 +24,22 @@ struct Outline
 end
 
 ## The outline of the file at `path`, whose text is `text`, or the first lexer or parser diagnostic. Only a file that
-## re-exports something reads its imports (docs/doc_origins.agc).
+## re-exports something (docs/doc_origins.agc) or has `@Derive(...)` above a struct reads its imports, in one link.
 def of_file(settings: Env.Settings, path: String, text: String) -> Diag.Outcome[Outline]
   case Docs.parse(text)
     Diag.Outcome.Failed(problem) -> Diag.Outcome.Failed(problem)
     Diag.Outcome.Done(program) ->
+      linked: Optional[Linker.Linked] = none
+      if Origins.reexports?(path, program) or derives?(program.declarations)
+        linked = Origins.link(settings, path)
+      end
+
+      items = Model.declared_through(program, text, Origins.of_link(path, program, linked))
       Diag.Outcome.Done(
         Outline(
           doc: Model.cleaned(program.module_doc),
           imports: imports_of(program),
-          items: with_derived(
-            settings,
-            path,
-            program,
-            Model.declared_through(program, text, Origins.of_file(settings, path, program)),
-          ),
+          items: with_derived(linked, items),
         ),
       )
   end
@@ -67,21 +68,14 @@ def imports_of(program: Ast.Program) -> List[Ast.ImportDecl]
   imports
 end
 
-# The items with the derived methods of each struct, the structs of module blocks too. The file is linked only when a
-# struct has `@Derive(...)`.
-def with_derived(
-  settings: Env.Settings,
-  path: String,
-  program: Ast.Program,
-  items: List[Model.Item],
-) -> List[Model.Item]
-  return items if !derives?(program.declarations)
-
-  case Linker.link_file(path, settings)
-    Linker.Linking.Failed(_) -> items
-    Linker.Linking.Done(linked) ->
-      found = derived_of(linked)
-      items.map do |item: Model.Item| attached(item, "", found) end
+# The items with the derived methods of each struct, the structs of module blocks too, from the link of the file; none
+# when it was not linked or did not link.
+def with_derived(linked: Optional[Linker.Linked], items: List[Model.Item]) -> List[Model.Item]
+  case linked
+    some(found) ->
+      methods = derived_of(found)
+      items.map do |item: Model.Item| attached(item, "", methods) end
+    none -> items
   end
 end
 

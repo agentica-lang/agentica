@@ -1,7 +1,8 @@
 ## The text form of `agentica outline` (docs/grammar/06b-builtins.md): one line per declaration, so the
 ## output reads like `rg`: `file:line:column` first, then the declaration as it is written in the source. A struct's
-## fields and an enum's variants follow their declaration, each at the position of its name. Docs are in the JSON form
-## only.
+## fields and an enum's variants follow their declaration, each at the position of its name, and then the methods a
+## struct derives (`derived value Dot.to_row from Orm.row`), at the position of the struct's name. Docs are in the
+## JSON form only.
 
 import Model from "../analysis/model"
 import DiagnosticModel from "../diagnostics/diagnostic_model"
