@@ -544,13 +544,17 @@ HELLO = ROOT / "examples" / "hello.agc"
 START_HEAP = re.compile(r"^Grow heap to ([0-9]+) KiB after 0 bytes allocated$", re.M)
 
 
+def skip_without_libgc():
+    if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
+        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
+
+
 def test_the_heap_starts_at_32_mib_and_the_environment_sets_it(tmp_path):
     """The collector's heap starts at 32 MiB; AGENTICA_GC_HEAP sets another size (0 for libgc's own start), and libgc's
     GC_INITIAL_HEAP_SIZE wins over it. libgc's GC_PRINT_STATS log names each growth of the heap; the start is the
     largest before anything is allocated. On Windows libgc writes that log to a gc.log file or the debugger, not to
     stderr, so there only the runs are checked (vm/tests/gc_thread_test.c checks the default heap on every system)."""
-    if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
-        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
+    skip_without_libgc()
     program = compile_agc(HELLO, tmp_path / "hello.agcb")
     starts = {}
     for floor, initial in ((None, None), ("48M", None), ("0", None), ("48M", "8M")):
@@ -575,8 +579,7 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
     that, while libgc's own rule (AGENTICA_GC_HEAP=0, or master) collected 54-56 times for 2x on Linux (44 on macOS),
     and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x. On Windows libgc writes its log
     to a gc.log file or the debugger, not to stderr, so there only the runs are checked."""
-    if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
-        skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
+    skip_without_libgc()
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
     runs = {}
     for floor in ("1M", "0"):
@@ -595,6 +598,22 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
     assert count < 40
     assert heap_kib < 4.5 * live_kib
     assert runs["0"][0] > 1.3 * count and runs["0"][1] < heap_kib
+
+
+@pytest.mark.slow
+@host_only(TARGET_OS != "linux", "the bound was measured on Linux only; Windows writes libgc's log elsewhere")
+def test_parallel_readers_with_young_memory_do_not_collect_at_every_heap_growth(tmp_path):
+    """Four readers parse 600k lines into records and send them to main while the heap grows (#2305). libgc 8.2
+    collects 12 times here on Linux; bdwgc master, which collects after every heap growth (60e4b3f8), collected 35 to
+    45 times, at 0.6 to 0.7x the records per second. A 1-task run does not separate them (36 on master), so the bound is
+    absolute, and Linux only: the count of macOS is not measured. `make gc-compare` measures a pin change in full."""
+    skip_without_libgc()
+    program = compile_agc(ROOT / "benchmarks" / "gc" / "parallel-records.agc", tmp_path / "records.agcb")
+    got = run_vm(program, args=("4", "600000"), timeout=scaled(120),
+                 env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_SCHEDULERS": "4", "AGENTICA_GC_YOUNG": None}))
+    assert got.code == 0, got.stderr[-2000:]
+    assert got.stdout.startswith("records=600000 ")
+    assert len(COLLECTION.findall(got.stderr)) < 24
 
 
 def test_a_bad_heap_size_is_a_start_error(tmp_path):

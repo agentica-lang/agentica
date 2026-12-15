@@ -167,6 +167,22 @@ rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
 
+A bdwgc pin change also compares the collector of the old pin and the new
+one, both built with `AGENTICA_GC=vendored`: keep a copy of the old binary,
+move the pin, rebuild, and run the comparison.
+
+```sh
+make AGENTICA_GC=vendored && cp dist/agentica /path/to/old-agentica
+# move vm/third_party/bdwgc to the new pin and git add it
+make AGENTICA_GC=vendored
+make gc-compare OLD=/path/to/old-agentica    # NEW defaults to dist/agentica
+```
+
+Paste its table in the PR, and explain a rise the table flags (collections
+above 1.25 times the old ones + 1) before the pin moves: in #2305 a pin
+collected three times as often, and 4 to 8 allocating tasks ran at 0.6 to 0.7
+times the old speed.
+
 ## Gotchas
 
 - Checking out a branch without the submodule warns `unable to rmdir

@@ -33,6 +33,9 @@ layout before blaming list code):
   run them again with `AGENTICA_VM_TEST_SHARED=1` to see the cost with the locks
   on. `deadline-pingpong` and `sleepers` time the timed parks (`--size 8`).
 
+`benchmarks/gc/` holds GC reproducers outside `make bench`; `make gc-compare`
+(`references/vm-build.md`, Submodules) runs them on two builds.
+
 `make bench-native` (`benchmarks/native/run.py`) times one native call, a
 short call of a native module against an extern `def`, a `compute def` and a
 plain call, and 1000 structs from one module call against 1000 extern calls, in

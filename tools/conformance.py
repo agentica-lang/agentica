@@ -84,11 +84,12 @@ WINDOWS_ONLY_MODULES = frozenset({
 # accept queue, so that one case of tests/test_vm_http_timeouts.py skips there (its https case, a server that never
 # speaks, runs everywhere); a system with no IPv6 loopback skips the ::1 case of tests/test_vm_http_connect_to.py.
 # Windows has no check mode of the young chunks (AGENTICA_GC_YOUNG=check), which tests/test_vm_multicore.py and one
-# case of tests/test_cli_repl.py need.
+# case of tests/test_cli_repl.py need. Windows writes libgc's GC_PRINT_STATS log to gc.log or the debugger, not to the
+# stderr that the collection bound of tests/test_single_binary.py reads, and macOS has no measured bound for it.
 # Golden fixtures named -posix or -windows are allowed by name (host_only_fixture).
 _NEEDS_POSIX = frozenset({
     "tests/test_bdd_feature_hooks.py", "tests/test_bdd_integration.py", "tests/test_bdd_posix.py",
-    "tests/test_check_stdin.py", "tests/test_cli_fmt.py",
+    "tests/test_check_stdin.py", "tests/test_cli_fmt.py", "tests/test_single_binary.py",
     "tests/test_filesystem.py", "tests/test_process.py", "tests/test_process_pty.py", "tests/test_source_paths.py",
     "tests/test_spec_packages.py",
     "tests/test_spec_package_native.py", "tests/test_spec_package_native_build.py",
