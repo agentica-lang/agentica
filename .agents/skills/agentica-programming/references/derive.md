@@ -48,6 +48,17 @@ def to_yaml[T](value: T) -> String
 end
 ```
 
+A function with `T` in no parameter is a derivation of the type, called on
+the struct's name, which binds `T`. In group `row`,
+`def row_schema[T]() -> String` gives `User.row_schema` (or
+`User.row_schema()`), and `def from_row[T](row: Row) -> Result[T]` gives
+`User.from_row(row)`.
+A generic struct: `Box[Int].row_schema`, or an expected type when the result
+shows `T`. Called by name (`row_schema()`) it is
+`CHECK-ENUM-TYPE-INFERENCE`. Not named `members`, `codec`, `values`, `parse`,
+`build`, `to_map` or `key`. Any other `User.foo(...)` is
+`CHECK-UNKNOWN-METHOD`.
+
 Errors:
 `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
 a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),

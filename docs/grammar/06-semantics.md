@@ -868,17 +868,23 @@ errors. The rules:
   wins in a pipe, as for any method); an argument is `CHECK-ARITY`. It is no
   function value: `&User.key` is not a form. `type-at` and `refs` take it for
   the function of its derivation.
-- `from_map` is called on the struct's name with the arguments of
-  `Derive.from_map`, with parentheses and not piped: `User.from_map(map)`,
-  `P.User.from_map(map)` for a struct of an imported module. A generic struct
-  takes its type arguments from the name (`Box[Int].from_map(map)`) or from the
-  expected type (`found: Result[Box[Int]] = Box.from_map(map)`); with neither
-  it is `CHECK-ENUM-TYPE-INFERENCE` at the call, and an expected type of
-  another type `CHECK-TYPE-MISMATCH`. A type alias of the struct has no
-  `from_map` (`CHECK-UNKNOWN-METHOD`, as for `parse`). A reference or a form
-  without parentheses is `CHECK-UNKNOWN-NAME`, and `value.from_map(map)`
-  `CHECK-UNKNOWN-METHOD`, both with the call form as help; `User |>
-  from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as for `parse`.
+- A derivation of the type (`from_map`, below "Derivations") is called on the
+  struct's name with the arguments of its function, not piped:
+  `User.from_map(map)`, `P.User.from_map(map)` for a struct of an imported
+  module; one whose function takes no argument may leave out the parentheses
+  (`User.row_schema`). The struct binds the type parameter of the function. A
+  generic struct takes its type arguments from the name
+  (`Box[Int].from_map(map)`) or from the expected type, through the result of
+  the function (`found: Result[Box[Int]] = Box.from_map(map)`); with neither it
+  is `CHECK-ENUM-TYPE-INFERENCE` at the call, and an expected type of another
+  type `CHECK-TYPE-MISMATCH`. A type alias of the struct has no derivation
+  (`CHECK-UNKNOWN-METHOD`, as for `parse`). A reference, or a form without
+  parentheses when the function takes an argument, is `CHECK-UNKNOWN-NAME`,
+  and `value.from_map(map)` `CHECK-UNKNOWN-METHOD`, both with the call form as
+  help; `User |> from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as
+  for `parse`. Any other member of a struct's name (`User.foo(1)`, `User.foo`)
+  is `CHECK-UNKNOWN-METHOD`, unless a builtin function has that name
+  (`Ref.new`).
 - A generic function is a template (see above) when it reads or calls a member
   named like a method that a generic struct derives (`b.key`,
   `Box.from_map(map)`), and the struct is declared in its module or in a module
@@ -890,7 +896,7 @@ errors. The rules:
 - The methods go wherever the struct goes, to importers too. Privacy follows
   the template rule: on a struct with private fields, a derived method outside
   the struct's module is `CHECK-PRIVATE-FIELD` at the receiver (at the call for
-  `from_map`).
+  a derivation of the type).
 - `value.key` on a struct without the derivation is `CHECK-UNKNOWN-FIELD`
   (`CHECK-UNKNOWN-METHOD` with parentheses), and `User.from_map(map)`
   `CHECK-UNKNOWN-METHOD`, with the attribute as help.
@@ -925,20 +931,26 @@ end
   its own name, so one derivation may give several. `std/derive` declares
   `to_map`, `key` and `from_map` this way, and another module may not declare
   a derivation of those names (`CHECK-REDEFINED-NAME` at the name).
-- The function has one type parameter and takes a value of it as its only
-  parameter, `def to_yaml[T](value: T)`; anything else is
+- The function has one type parameter. A function that takes a value of it as
+  its only parameter, `def to_yaml[T](value: T)`, gives a method of the value.
+  A function with `T` in no parameter, `def row_schema[T]() -> String` or
+  `def from_row[T](row: Row) -> Result[T]`, gives a derivation of the type,
+  called on the struct's name (`User.row_schema`, `User.from_row(row)`): the
+  struct binds `T`, which the result need not show. Anything else is
   `CHECK-DERIVATION-SHAPE` at the second type parameter, at the parameter that
-  does not fit, or at the function name. A function with no parameter of `T`
-  is a derivation of the type, called on the struct's name; only a module of
-  `std/` declares one (`from_map`). `@Derivation` takes one name
+  does not fit, or at the function name. `@Derivation` takes one name
   (`CHECK-DERIVATION-SHAPE` at the second), once (`CHECK-DUPLICATE-ATTRIBUTE`);
   `@Derive` above a `def` is `CHECK-UNKNOWN-ATTRIBUTE`.
 - A method of a value may not be named `to_s`, `inspect`, `with` or `call`,
   and a method of the type `members`, `codec`, `values`, `parse` or `build`;
-  nor may a method be named like one of `std/derive` called on the other
-  receiver (`from_map` for a method of a value): `CHECK-REDEFINED-NAME` at the
-  function name. A derived method never replaces a builtin one.
-- The function stays a function: `to_yaml(user)` calls it too.
+  nor may a method have the name of a method of another derivation called on
+  the other receiver (`from_map` for a method of a value, `key` for one of the
+  type): `CHECK-REDEFINED-NAME` at the function name. A derived method never
+  replaces a builtin one.
+- The function stays a function: `to_yaml(user)` calls it too. A derivation of
+  the type called by name cannot infer `T` unless the expected type shows it
+  (`p: Result[Point] = from_row(row)` checks); otherwise it is
+  `CHECK-ENUM-TYPE-INFERENCE`, with `User.row_schema` as help.
 
 ### Private fields
 
@@ -1042,10 +1054,11 @@ imported by name) would hide that type, so it is `CHECK-REDEFINED-NAME` at the
 parameter, as are a repeated name and a reserved one (`Int`, `List`). `def f[]`
 is `PARSE-UNEXPECTED-TOKEN`. `main` with type parameters is `CHECK-MAIN`. A type
 parameter that no parameter type and no result type mentions cannot be inferred:
-`CHECK-ENUM-TYPE-INFERENCE` at its name. A parameter whose type mentions a type
-parameter takes a default as any other: `none`, `[]` and `{}` fit `Optional[T]`,
-`List[T]` and `Map[String, T]`, and `x: T = 1` is `CHECK-TYPE-MISMATCH` at the
-default. A call that leaves out every argument that shows a type parameter
+`CHECK-ENUM-TYPE-INFERENCE` at its name, except in a derivation of the type,
+whose struct binds it ("Derivations" above). A parameter whose type mentions a
+type parameter takes a default as any other: `none`, `[]` and `{}` fit
+`Optional[T]`, `List[T]` and `Map[String, T]`, and `x: T = 1` is
+`CHECK-TYPE-MISMATCH` at the default. A call that leaves out every argument that shows a type parameter
 cannot infer it (`CHECK-ENUM-TYPE-INFERENCE` at the call).
 
 ```ruby

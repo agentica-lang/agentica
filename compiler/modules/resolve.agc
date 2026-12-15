@@ -18,6 +18,7 @@ import {
   STD_ONLY,
 } from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
+import Ast from "../syntax/ast"
 import Base from "../syntax/parse_base"
 import Source from "../syntax/source"
 import Suggest from "../syntax/suggest"
@@ -154,6 +155,10 @@ def declared_type?(cx: Context, name: String) -> Bool
   RECORDS.has_key?(name)
 end
 
+## True when the name is a struct that the file declares or imports by name, or a type alias of one (an alias of an
+## alias, a re-exported one).
+def declared_struct?(cx: Context, name: String) -> Bool = struct_in?(cx, cx.me, name, ALIAS_HOPS)
+
 ## A name in capitals that no declaration, import, alias or reserved type of the file owns: a constant that does not
 ## exist.
 def unknown_constant?(cx: Context, name: String) -> Bool
@@ -205,6 +210,9 @@ private
 # (the extern blocks of native code), Native.Mutex, the lock of a native library, Process.Options, the options of the
 # spawns, and Bytes.Builder, the buffer of Bytes.build. The types of a family are family_member's.
 MODULE_TYPES = Set.new(["Bytes.Builder", "C.Pointer", "Native.Mutex", "Process.Options"])
+
+# How many aliases and re-exports `struct_in?` follows: a bound, though the linker refuses a cycle of either.
+ALIAS_HOPS = 32
 
 # A reserved type, a builtin enum (and Result and Optional), or a bare builtin function keeps its name.
 def builtin_name?(cx: Context, name: String, want: Want) -> Bool
@@ -456,4 +464,44 @@ def right_kind?(kind: Declarations.Kind, want: Want) -> Bool
     Want.Enum -> Declarations.enum?(kind)
     Want.Function -> Declarations.function?(kind)
   end
+end
+
+# True when `name`, as `module` writes it, is a struct: its own, one it imports by name or through an alias
+# (`Models.User`), one re-exported from where it is declared, or a type alias of such a struct, following at most
+# `hops` aliases and re-exports.
+def struct_in?(cx: Context, module: Modules.Module, name: String, hops: Int) -> Bool
+  parts = name.split(".")
+  home = module
+  local = name
+  if parts.size == 2 and module.aliases.has_key?(parts[0])
+    home = cx.modules[module.aliases[parts[0]]]
+    local = parts[1]
+    return false if !home.public.has_key?(local)
+  elsif module.named.has_key?(name)
+    home = cx.modules[module.named[name].target]
+    local = module.named[name].name
+  elsif !module.names.has_key?(name)
+    return false
+  end
+
+  left = hops
+  while home.reexports.has_key?(local) and left > 0
+    origin = home.reexports[local]
+    home = cx.modules[origin.target]
+    local = origin.name
+    left -= 1
+  end
+
+  kind = Modules.kind_in(home, local)
+  return true if Declarations.struct?(kind)
+  return false if left == 0 or !Declarations.type_alias?(kind)
+
+  for decl in home.program.declarations
+    case Declarations.unwrap(decl)
+      Ast.Decl.TypeAlias(node) if node.name == local -> return struct_in?(cx, home, node.target.name, left - 1)
+      _ -> next
+    end
+  end
+
+  false
 end

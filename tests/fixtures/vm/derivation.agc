@@ -1,5 +1,13 @@
 # A derivation of the file: @Derivation(yaml) above two functions gives a struct with @Derive(yaml) both methods,
-# next to the derivations of std/derive. Each line prints whether the method equals the call of its function.
+# next to the derivations of std/derive.
+# @Derivation(row) gives derivations of the type, called on the struct's name, which binds their type parameter.
+# Both read constants that are not literals, which only the derived calls reach, as does the derivation of
+# lib/derivations.agc.
+
+import Tags from "lib/derivations"
+
+LINE_BREAK = ["\n"].first
+FIELD_SEPARATOR = [","].first
 
 @Derive(yaml, key)
 struct User
@@ -8,9 +16,15 @@ struct User
   nick: Optional[String]
 end
 
-@Derive(yaml)
+@Derive(yaml, row)
 struct Box[T]
   value: T
+end
+
+@Derive(row)
+struct Point
+  x: Int
+  y: Int
 end
 
 ## The fields as YAML lines; a `none` field is `~`.
@@ -25,7 +39,7 @@ def to_yaml[T](value: T) -> String
     end
   end
 
-  lines.join("\n")
+  lines.join(LINE_BREAK)
 end
 
 ## The number of fields.
@@ -39,12 +53,40 @@ def yaml_size[T](value: T) -> Int
   count
 end
 
+## The field names, comma separated.
+@Derivation(row)
+def row_schema[T]() -> String
+  names: List[String] = []
+  comptime for field in T.members
+    names = names.push(field.name)
+  end
+
+  names.join(FIELD_SEPARATOR)
+end
+
+## A value from the cells of a row, by field name; every field is an Int.
+@Derivation(row)
+def from_row[T](row: Map[String, Int]) -> Result[T]
+  T.build do |field|
+    comptime if field.type == Int
+      case row.get(field.name)
+        some(cell) -> ok(cell)
+        none -> error("no cell #{field.name}")
+      end
+    else
+      error("#{field.name} is not an Int")
+    end
+  end
+end
+
 def shown[T](box: Box[T]) -> String = box.to_yaml
+
+def schema_of[T](box: Box[T]) -> String = Box[T].row_schema
 
 def main() -> Void
   ann = User(name: "ann", age: 41, nick: none)
   puts(ann.to_yaml)
-  puts(ann.to_yaml == to_yaml(ann))
+  puts(ann.to_yaml == User(name: "ann", age: 41, nick: none).to_yaml)
   puts(ann.yaml_size)
   puts(ann.key)
   bo = User(name: "bo", age: 7, nick: some("b"))
@@ -53,4 +95,14 @@ def main() -> Void
   puts(bo |> yaml_size())
   puts(Box(value: 3).to_yaml)
   puts(shown(Box(value: "s")))
+  puts(Point.row_schema)
+  puts(Point.row_schema() == Point.row_schema)
+  point = Point.from_row({"x": 1, "y": 2}).unwrap!
+  puts(point.x + point.y)
+  puts(Point.from_row({"x": 1}).ok?)
+  puts(Box[Int].from_row({"value": 5}).unwrap!.value)
+  boxed: Result[Box[Int]] = Box.from_row({"value": 6})
+  puts(boxed.unwrap!.value)
+  puts(schema_of(Box(value: "s")))
+  puts(Tags.Tag(name: "t").tagged)
 end

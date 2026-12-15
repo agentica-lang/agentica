@@ -523,7 +523,11 @@ def register_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, types:
 
   try DefaultChecks.check_parameters(cx, st, node, params)
   result = try Types.resolve_type(here, st, node.result, true)
-  try check_inferable(cx, st, node, params, result)
+  # The struct's name binds the type parameter of a derivation (Derivations.register checked its shape).
+  if node.attributes.empty?
+    try check_inferable(cx, st, node, params, result)
+  end
+
   signature = State.Signature(
     type_parameters: node.type_parameters,
     params: params,

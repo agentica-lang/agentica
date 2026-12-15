@@ -37,6 +37,18 @@ def check_call(cx: State.Cx, st: State.St, node: Ast.Call, expected: T.Type) -> 
   ok(out)
 end
 
+## Checks the call of the function of a derivation of the type, `User.row_schema`: the struct's name binds its type
+## parameter (`given`), which no argument and no expected type need to show.
+def check_type_call(
+  cx: State.Cx,
+  st: State.St,
+  node: Ast.Call,
+  expected: T.Type,
+  given: Map[String, T.Type],
+) -> Result[State.Out]
+  check_function_call(cx, st, node, expected, given)
+end
+
 ## Checks Enum.Variant(args): the arguments against the payload types, with the enum's type arguments taken from the
 ## expected type or from the arguments. named is the arguments written with names, which a variant does not take.
 def check_enum_constructor(
@@ -327,6 +339,17 @@ end
 # A function of the program: the arguments against the parameter types. A generic function infers its type arguments
 # first (check_generic_call).
 def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.Type) -> Result[State.Out]
+  check_function_call(cx, st, written, expected, {})
+end
+
+# A function of the program with the type arguments `given` known before its arguments.
+def check_function_call(
+  cx: State.Cx,
+  st: State.St,
+  written: Ast.Call,
+  expected: T.Type,
+  given: Map[String, T.Type],
+) -> Result[State.Out]
   node = written
   entry = cx.functions.get(node.name)
   if entry.none?
@@ -355,7 +378,7 @@ def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.
   return error(arity_failure(cx, current, node, signature)) if count < shape.required or count > shape.total
 
   if signature.type_parameters.size > 0
-    out = try check_generic_call(cx, current, node, signature, expected)
+    out = try check_generic_call(cx, current, node, signature, expected, given)
     try Durations.check_std_durations(cx, out.st, node, signature)
     return ok(out)
   end
@@ -373,8 +396,8 @@ def check_plain_call(cx: State.Cx, st: State.St, written: Ast.Call, expected: T.
 end
 
 # A call of a generic function. Each call has its own type variables: the signature is a template, and the arguments
-# bind its variables to types (which may hold the variables of the caller, and are never read again as template). The
-# order is:
+# bind its variables to types (which may hold the variables of the caller, and are never read again as template), after
+# those that `given` holds (the struct of a derivation of the type). The order is:
 #   1. the arguments that have a type of their own, from left to right, each against its parameter type as far as the
 #      variables are known; a number literal whose parameter type has an open variable waits for step 2;
 #   2. the expected type of the call, matched with the result type, for the variables still open; then those literals,
@@ -392,11 +415,12 @@ def check_generic_call(
   node: Ast.Call,
   signature: State.Signature,
   expected: T.Type,
+  given: Map[String, T.Type],
 ) -> Result[State.Out]
   count = node.args.size
   shape = signature.shape
   current = st
-  found: Map[String, T.Type] = {}
+  found = given
   waiting: List[Int] = []
   blocks: List[Int] = []
   literals: List[Int] = []
@@ -492,7 +516,8 @@ end
 
 # An argument that has no type of its own, so it waits for the others: an empty list or map, error(...), none, Set.new
 # of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, the
-# reference of a generic function, and `Box.from_map(map)` on a generic struct written without type arguments.
+# reference of a generic function, and `Box.from_map(map)` or `Box.blank` on a generic struct written without type
+# arguments.
 def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
   case node
     Ast.Expr.ListLit(list) ->
@@ -508,13 +533,8 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.FunctionRef(ref) ->
       signature = cx.functions.get(ref.name)
       signature.some? and signature.unwrap!.type_parameters.size > 0
-    Ast.Expr.MethodCall(call) ->
-      case call.target
-        Ast.Expr.TypeName(name) ->
-          bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
-          bare_generic and Derivations.type_level?(cx, call.name)
-        _ -> false
-      end
+    Ast.Expr.MethodCall(call) -> bare_type_call?(cx, call.target, call.name)
+    Ast.Expr.FieldAccess(access) -> bare_type_call?(cx, access.target, access.name)
 
     _ -> false
   end
@@ -574,14 +594,17 @@ def uninferred_failure(
     unset = signature.type_parameters
   end
 
-  State.fail_help(
-    cx,
-    st,
-    "CHECK-ENUM-TYPE-INFERENCE",
-    "cannot infer type parameter(s) #{unset.join(", ")} of #{T.display_name(node.name)}",
-    node.span,
-    "give the call a type where it is used, such as a variable with a type annotation, or an argument that shows it",
+  help = (
+    "give the call a type where it is used, such as a variable with a type annotation, or an argument that shows it"
   )
+
+  if Derivations.type_template?(cx, node.name)
+    name = T.display_name(node.name)
+    help = "#{name} is a derivation of the type: call it on a struct that derives it, as in User.#{name}"
+  end
+
+  message = "cannot infer type parameter(s) #{unset.join(", ")} of #{T.display_name(node.name)}"
+  State.fail_help(cx, st, "CHECK-ENUM-TYPE-INFERENCE", message, node.span, help)
 end
 
 # CHECK-VOID-TYPE at the call when a type argument is Void where a value is needed: in a parameter, a field or a list
@@ -656,6 +679,17 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
   Help.near(name, cx.functions.keys, CALLABLE_NAMES)
 end
 
+# A derivation of the type on a generic struct written without type arguments (`Box.from_map(map)`, `Box.blank`),
+# which takes them from the expected type.
+def bare_type_call?(cx: State.Cx, target: Ast.Expr, member: String) -> Bool
+  case target
+    Ast.Expr.TypeName(name) ->
+      bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+      bare_generic and Derivations.type_level?(cx, member)
+    _ -> false
+  end
+end
+
 # The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
 # `Color.values` and `User.from_map(map)`: a pipe, a reference or parentheses.
 def type_method_help(cx: State.Cx, name: String) -> String
@@ -667,6 +701,8 @@ def type_method_help(cx: State.Cx, name: String) -> String
   derived = Derivations.type_method(cx, type, member)
   if derived.some?
     shown = Derivations.type_call_text(cx, T.display_name(type), member, derived.unwrap!)
+    return "write #{shown}, not piped" if cx.functions[derived.unwrap!].names.empty?
+
     return "write #{shown}, called with parentheses and not piped"
   end
 

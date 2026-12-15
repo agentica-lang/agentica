@@ -10,6 +10,7 @@
 import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
 import Checker from "../check/checker"
+import State from "../check/check_state"
 import Defaults from "../check/defaults"
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -149,7 +150,8 @@ def run(
   function_decls = functions.map do |entry: Located| entry.function end
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
   watched = Set.new(BUILTIN_STRUCTS.concat(ENUMS.keys).push("Optional"))
-  scanned = scan_all(decls, function_decls, constant_decls, watched, checked.called)
+  derived = derived_calls(checked, function_decls)
+  scanned = scan_all(decls, function_decls, constant_decls, watched, checked.called, derived)
   hoisted = hoisted_regexes(functions, scanned.function_scans)
   constants = constants.concat(hoisted)
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
@@ -526,12 +528,32 @@ def add_function(
   ok(Table(functions: table.functions.push(done.function), blocks: done.fx.blocks, block_count: done.fx.block_count))
 end
 
+# The functions of the program that a method call or a field access calls, by its id: a derived method (`u.to_yaml`,
+# State.Resolved.Call) or a derivation of the type (`User.row_schema`, State.Resolved.TypeCall). No Call node names
+# them, so without these the constants that their bodies read would not be kept (lower_const.agc). The call of a
+# template names the instance it calls.
+def derived_calls(checked: Checker.Checked, functions: List[Ast.FunctionDecl]) -> Map[Int, String]
+  names = Set.new(functions.map do |decl: Ast.FunctionDecl| decl.name end)
+  out: Map[Int, String] = {}
+  for id in checked.resolved.keys
+    case checked.resolved[id]
+      State.Resolved.Call(name, _) if names.include?(name) or checked.called.has_key?(name) ->
+        out = out.put(id, checked.instance_at.get(id, name))
+      State.Resolved.TypeCall(name, _) -> out = out.put(id, checked.instance_at.get(id, name))
+      _ -> next
+    end
+  end
+
+  out
+end
+
 def scan_all(
   decls: List[Ast.Decl],
   functions: List[Ast.FunctionDecl],
   constants: List[Ast.ConstDecl],
   watched: Set[String],
   called: Map[String, List[String]],
+  derived: Map[Int, String],
 ) -> Scanned
   function_scans: List[Scans.Scan] = []
   constant_scans: List[Scans.Scan] = []
@@ -540,7 +562,7 @@ def scan_all(
   type_names: List[String] = []
   type_ids: List[Int] = []
   for decl in functions
-    scan = Scans.scan_body(decl.body, watched)
+    scan = Scans.scan_body(decl.body, watched, derived)
     scan = scan.with(calls: scan.calls.flat_map do |name: String| called.get(name, [name]) end)
     function_scans = function_scans.push(scan)
     written = written.concat(scan.written).concat(Scans.written_signature(decl, watched))

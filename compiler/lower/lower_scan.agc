@@ -23,16 +23,17 @@ struct Scan
   regexes: List[Ast.RegexLit]
 end
 
-## The scan of the statements of a function body, and of the types it writes.
-def scan_body(body: List[Ast.Stmt], watched: Set[String]) -> Scan
+## The scan of the statements of a function body, and of the types it writes. `derived` are the functions that a
+## method call or a field access calls by its id (a derived method, a derivation of the type): calls too.
+def scan_body(body: List[Ast.Stmt], watched: Set[String], derived: Map[Int, String]) -> Scan
   work: List[AstWalk.Node] = body.map do |stmt: Ast.Stmt| AstWalk.Node.Stmt(stmt) end
-  walk(work, watched, empty(), true)
+  walk(work, watched, empty(), true, derived)
 end
 
 ## The scan of the initializer of a constant. A regex literal there is built with the constant, so the scan goes into
 ## its call.
 def scan_value(value: Ast.Expr, watched: Set[String]) -> Scan
-  walk([AstWalk.Node.Expr(value)], watched, empty(), false)
+  walk([AstWalk.Node.Expr(value)], watched, empty(), false, {})
 end
 
 ## The linked name of the constant that holds a regex literal of a function body. `#` keeps it apart from every name a
@@ -67,7 +68,7 @@ private
 
 def empty() -> Scan = Scan(consts: [], calls: [], written: [], type_names: [], type_ids: [], covered: [], regexes: [])
 
-def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bool) -> Scan
+def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bool, derived: Map[Int, String]) -> Scan
   work = start
   found = first
   at = 0
@@ -88,6 +89,10 @@ def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bo
           work = work.push(AstWalk.Node.Expr(regex.call))
         end
 
+      AstWalk.Node.Expr(Ast.Expr.MethodCall(call)) if derived.has_key?(call.id) ->
+        found = found.with(calls: found.calls.push(derived[call.id]))
+      AstWalk.Node.Expr(Ast.Expr.FieldAccess(access)) if derived.has_key?(access.id) ->
+        found = found.with(calls: found.calls.push(derived[access.id]))
       _ -> found = found
     end
   end
@@ -118,10 +123,9 @@ def walked_children(node: AstWalk.Node) -> List[AstWalk.Node]
           end
 
         Ast.Expr.MethodCall(call) ->
-          # Type.parse(text) and Type.from_map(map): the type name is no type used as a value either; the argument is
-          # walked.
-          type_call = call.name == "parse" or call.name == "from_map"
-          return AstWalk.children(node).drop(1) if type_call and type_name?(call.target)
+          # Type.parse(text) and the derivations of the type (`User.from_map(map)`): the type name is no type used as
+          # a value either; the arguments are walked. Type.build keeps its type name.
+          return AstWalk.children(node).drop(1) if call.name != "build" and type_name?(call.target)
 
           AstWalk.children(node)
         _ -> AstWalk.children(node)
