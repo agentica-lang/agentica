@@ -50,10 +50,10 @@ true
 
 ## The `@Derive` attribute
 
-`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`. It needs no import: the attribute brings in `std/derive` by itself, and `Derive` is a reserved name, so no declaration or other import may take it (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
+`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)`, `user.key` is `Derive.key(user)`, and `User.from_map(map)` is `Derive.from_map(map)` with `Result[User]` as its type. It needs no import: the attribute brings in `std/derive` by itself, and `Derive` is a reserved name, so no declaration or other import may take it (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
 
 ```agentica
-@Derive(to_map, key)
+@Derive(to_map, key, from_map)
 struct User
   name: String
   age: Int
@@ -65,6 +65,8 @@ def main() -> Void
   puts(ann.key)
   seen: Set[String] = Set.new([ann.key])
   puts(seen.include?(User(name: "ann", age: 41).key))
+  puts(User.from_map(ann.to_map))
+  puts(User.from_map({"name": "bo"}))
 end
 ```
 
@@ -72,9 +74,13 @@ end
 {"name": "ann", "age": "41"}
 3:ann2:41
 true
+ok(User(name: "ann", age: 41))
+error("the field age is missing", kind: "argument")
 ```
 
-The derivations are `to_map` and `key`; `from_map` is still the call above. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named like a derivation is `CHECK-DERIVE-CLASH`. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
+`from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. A type alias of the struct has no `from_map` (`CHECK-UNKNOWN-METHOD`): call it on the struct.
+
+The derivations are `to_map`, `key` and `from_map`. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named `to_map` or `key` is `CHECK-DERIVE-CLASH`. A method the attribute does not list is `CHECK-UNKNOWN-FIELD` or `CHECK-UNKNOWN-METHOD`, with the attribute as help. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
 
 ## Errors
 

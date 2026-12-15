@@ -287,5 +287,8 @@ end
 def attributes() -> List[String] = ["Derive"]
 
 ## The derivations of `@Derive(...)`: each is a method without arguments of the struct, the std/derive function of that
-## name called with the struct.
-def derivations() -> List[String] = ["to_map", "key"]
+## name called with the struct, except the derivations of the type.
+def derivations() -> List[String] = ["to_map", "key", "from_map"]
+
+## The derivations called on the struct's name with the std/derive function's arguments (`User.from_map(map)`).
+def type_derivations() -> List[String] = ["from_map"]

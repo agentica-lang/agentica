@@ -118,8 +118,10 @@ def walked_children(node: AstWalk.Node) -> List[AstWalk.Node]
           end
 
         Ast.Expr.MethodCall(call) ->
-          # Type.parse(text): the type name is no type used as a value either; the text is walked.
-          return AstWalk.children(node).drop(1) if call.name == "parse" and type_name?(call.target)
+          # Type.parse(text) and Type.from_map(map): the type name is no type used as a value either; the argument is
+          # walked.
+          type_call = call.name == "parse" or call.name == "from_map"
+          return AstWalk.children(node).drop(1) if type_call and type_name?(call.target)
 
           AstWalk.children(node)
         _ -> AstWalk.children(node)

@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "05a68b6a04dc"
+source_hash: "b0d29a84c282"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -51,10 +51,10 @@ true
 
 ## El atributo `@Derive` {#the-derive-attribute}
 
-`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)` y `user.key` es `Derive.key(user)`. No necesita import: el atributo trae `std/derive` por sí mismo, y `Derive` es un nombre reservado, así que ninguna declaración ni otro import puede usarlo (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` sigue necesitando `import Derive from "std/derive"`.
+`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)`, `user.key` es `Derive.key(user)`, y `User.from_map(map)` es `Derive.from_map(map)` con `Result[User]` como tipo. No necesita import: el atributo trae `std/derive` por sí mismo, y `Derive` es un nombre reservado, así que ninguna declaración ni otro import puede usarlo (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` sigue necesitando `import Derive from "std/derive"`.
 
 ```agentica
-@Derive(to_map, key)
+@Derive(to_map, key, from_map)
 struct User
   name: String
   age: Int
@@ -66,6 +66,8 @@ def main() -> Void
   puts(ann.key)
   seen: Set[String] = Set.new([ann.key])
   puts(seen.include?(User(name: "ann", age: 41).key))
+  puts(User.from_map(ann.to_map))
+  puts(User.from_map({"name": "bo"}))
 end
 ```
 
@@ -73,9 +75,13 @@ end
 {"name": "ann", "age": "41"}
 3:ann2:41
 true
+ok(User(name: "ann", age: 41))
+error("the field age is missing", kind: "argument")
 ```
 
-Las derivaciones son `to_map` y `key`; `from_map` sigue siendo la llamada de arriba. Otro nombre es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo con el nombre de una derivación es `CHECK-DERIVE-CLASH`. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar).
+`from_map` se llama sobre el nombre de la estructura, con paréntesis: `User.from_map(map)`, o `P.User.from_map(map)` para una estructura de un módulo importado como `P`. Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].from_map(map)`, o del tipo que se da a la llamada, `found: Result[Box[Int]] = Box.from_map(map)`; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Un alias de tipo de la estructura no tiene `from_map` (`CHECK-UNKNOWN-METHOD`): llámalo sobre la estructura.
+
+Las derivaciones son `to_map`, `key` y `from_map`. Otro nombre es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo llamado `to_map` o `key` es `CHECK-DERIVE-CLASH`. Un método que el atributo no lista es `CHECK-UNKNOWN-FIELD` o `CHECK-UNKNOWN-METHOD`, con el atributo como ayuda. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar).
 
 ## Errores {#errors}
 

@@ -456,7 +456,7 @@ end
 12
 ```
 
-The one exception is a method the compiler writes for you: `@Derive(to_map, key)` on the line above a struct gives it `user.to_map` and `user.key`, from [std/derive](/library/text-and-data/derive/).
+The one exception is a method the compiler writes for you: `@Derive(to_map, key, from_map)` on the line above a struct gives it `user.to_map`, `user.key` and `User.from_map(map)`, from [std/derive](/library/text-and-data/derive/).
 
 ## Equality
 

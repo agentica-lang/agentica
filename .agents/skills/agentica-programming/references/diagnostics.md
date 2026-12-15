@@ -124,9 +124,9 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   (`language-program-types.md`).
 - `PARSE-ATTRIBUTE-PLACE`, `CHECK-UNKNOWN-ATTRIBUTE`,
   `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE`, `CHECK-DERIVE-CLASH`:
-  `@Derive(to_map, key)` goes directly above `struct`, once, with known names
-  and no field of the same name; it needs no import, and `Derive` is a
-  reserved name (`derive.md`).
+  `@Derive(to_map, key, from_map)` goes directly above `struct`, once, with
+  known names and no field named `to_map` or `key`; it needs no import, and
+  `Derive` is a reserved name (`derive.md`).
 - `CHECK-UNKNOWN-VARIANT`, `CHECK-ENUM-POSITIONAL-ARGS`,
   `CHECK-ENUM-TYPE-INFERENCE`: unknown enum variant; named arguments to a
   variant; a generic enum or struct type not known from payloads, field values

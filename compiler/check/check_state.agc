@@ -72,11 +72,13 @@ end
 ## value. Values is `E.values`: the linked name of the enum and its variants in declaration order. Parse is
 ## `E.parse(text)`: the linked name of the enum and its first variant. FieldName is `field.name` in a copy of a
 ## `comptime for` body: the name of that field. Field is `value[field]` there: a read of the field of that name.
+## TypeCall is `User.from_map(map)`: the call of the std/derive function with the arguments alone, and the struct.
 enum Resolved
   Self(Types.Type)
   Text(Types.Type)
   Inspect(Types.Type)
   Call(String, Types.Type)
+  TypeCall(String, Types.Type)
   Members(List[Model.Named])
   Codec(String, List[Model.Named])
   FieldCall

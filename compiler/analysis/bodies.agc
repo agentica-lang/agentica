@@ -385,6 +385,9 @@ def expression(walk: Purity.Program, expr: Ast.Expr) -> Model.Node
             State.Resolved.Call(name, _) ->
               children = call_arguments(walk, id, name, [node.target], node.args, node.named)
               call_leaf(walk, id, type, span, name).with(children: children)
+            State.Resolved.TypeCall(name, _) ->
+              children = call_arguments(walk, id, name, [], node.args, node.named)
+              call_leaf(walk, id, type, span, name).with(children: children)
             State.Resolved.FieldCall ->
               leaf("invoke", type, span).with(text: node.name, children: arguments(walk, given))
             State.Resolved.Self(_) -> method_node(walk, node.name, type, span, given)

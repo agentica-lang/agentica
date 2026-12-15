@@ -7,7 +7,7 @@ The usual form is the attribute, on the line directly above `struct` (after
 its `##` doc):
 
 ```agentica
-@Derive(to_map, key)
+@Derive(to_map, key, from_map)
 struct User
   name: String
   age: Int
@@ -15,17 +15,20 @@ end
 ```
 
 `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`
-(also `maybe&.key`, `user |> key()`). Only `to_map` and `key` derive;
-`from_map` stays a call. No import: the attribute links `std/derive` (an
-import used only by it is `CHECK-UNUSED-IMPORT`), and `Derive` is reserved
-(`CHECK-REDEFINED-NAME` for `struct Derive` or another module imported as
-`Derive`). `Derive.key(u)` still needs `import Derive from "std/derive"`.
+(also `maybe&.key`, `user |> key()`). `User.from_map(map)` is
+`Derive.from_map(map)` as a `Result[User]`: on the struct's name, with
+parentheses, not piped (`P.User.from_map(map)` for an imported module); a
+generic struct needs `Box[Int].from_map(map)` or an expected type. No import:
+the attribute links `std/derive` (an import used only by it is
+`CHECK-UNUSED-IMPORT`), and `Derive` is reserved (`CHECK-REDEFINED-NAME` for
+`struct Derive` or another module imported as `Derive`). `Derive.key(u)` still
+needs `import Derive from "std/derive"`.
 Errors:
 `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
 a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),
 `CHECK-UNKNOWN-ATTRIBUTE`, `PARSE-ATTRIBUTE-PLACE` (not directly above
-`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`, `u.key(1)`
-`CHECK-ARITY`.
+`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`,
+`User.from_map(map)` `CHECK-UNKNOWN-METHOD`, `u.key(1)` `CHECK-ARITY`.
 
 ```text
 Derive.to_map[T](value: T) -> Map[String, String]
@@ -40,7 +43,7 @@ Derive.key[T](value: T) -> String
 - `from_map` parses `Int`, `Float` and `Bool` (`true`/`false`); a missing
   `Optional` is `none`; a missing field or bad text is an `error` naming the
   field; extra keys are ignored. Give the type:
-  `found: Result[User] = Derive.from_map(map)`.
+  `found: Result[User] = Derive.from_map(map)`, or derive it.
 - `key` is equal for two values only when every field is equal (each field
   as `length:text`, `none` as `~`), so a struct can key a `Map` or `Set`. A
   NaN field gives the same key as any NaN. The key does not include the

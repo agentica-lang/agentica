@@ -490,8 +490,8 @@ def block_literal?(node: Ast.Expr) -> Bool
 end
 
 # An argument that has no type of its own, so it waits for the others: an empty list or map, error(...), none, Set.new
-# of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, and the
-# reference of a generic function.
+# of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, the
+# reference of a generic function, and `Box.from_map(map)` on a generic struct written without type arguments.
 def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
   case node
     Ast.Expr.ListLit(list) ->
@@ -507,6 +507,13 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.FunctionRef(ref) ->
       signature = cx.functions.get(ref.name)
       signature.some? and signature.unwrap!.type_parameters.size > 0
+    Ast.Expr.MethodCall(call) ->
+      case call.target
+        Ast.Expr.TypeName(name) ->
+          call.name == "from_map" and name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+        _ -> false
+      end
+
     _ -> false
   end
 end
@@ -637,7 +644,7 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
     return "import HTTP from \"std/http\""
   end
 
-  derived = enum_derivation_help(cx, name)
+  derived = type_method_help(cx, name)
   return derived if derived != ""
 
   # A method of another language called as a function (String.trim(s)) gets the help of the method.
@@ -647,14 +654,18 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
   Help.near(name, cx.functions.keys, CALLABLE_NAMES)
 end
 
-# The help of Color.parse or Color.values written as another form than `Color.parse(text)` and `Color.values`: a pipe,
-# a reference or parentheses.
-def enum_derivation_help(cx: State.Cx, name: String) -> String
+# The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
+# `Color.values` and `User.from_map(map)`: a pipe, a reference or parentheses.
+def type_method_help(cx: State.Cx, name: String) -> String
   parts = name.split(".")
   return "" if parts.size < 2
 
   member = parts[parts.size - 1]
   type = parts.take(parts.size - 1).join(".")
+  if member == "from_map" and cx.derived.get(type, {}).has_key?(member)
+    return "write #{T.display_name(type)}.from_map(map), called with parentheses and not piped"
+  end
+
   return "" if !cx.enums.has_key?(type)
 
   shape = cx.enums[type]

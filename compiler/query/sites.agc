@@ -452,6 +452,7 @@ def builtin_method_sites(scan: Scan, id: Int, name_span: Source.Span) -> List[Si
       end
 
       []
+    State.Resolved.TypeCall(name, _) -> placed(scan, named(name), "call", name_span, name_span)
     _ -> []
   end
 end

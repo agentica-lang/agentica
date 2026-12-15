@@ -33,6 +33,9 @@ DERIVE_MODULE = "std/derive.agc"
 ## The names of a type that are written without parentheses (`User.members`) and read as a field access on the type.
 TYPE_MEMBERS = ["members", "codec", "values"]
 
+## The methods of a type that are called with parentheses (`Color.parse(text)`, `User.from_map(map)`).
+TYPE_CALLS = ["parse", "from_map"]
+
 ## The declarations of a file in the linked program: its functions, structs, enums and aliases without the export,
 ## imports and module blocks left out (a module block is a module of its own, Modules.enter_block).
 def rewrite_declarations(cx: Resolve.Context) -> Result[List[Ast.Decl]]
@@ -442,8 +445,8 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
     return rewrite_build(cx, node, parts[0], known) if known or cx.type_parameters.include?(parts[0])
   end
 
-  if parts.size == 2 and parts[1] == "parse" and node.parenthesized and !node.piped
-    return rewrite_parse(cx, node, parts[0]) if Resolve.declared_type?(cx, parts[0])
+  if parts.size == 2 and TYPE_CALLS.include?(parts[1]) and node.parenthesized and !node.piped
+    return rewrite_type_call(cx, node, parts[0], parts[1]) if Resolve.declared_type?(cx, parts[0])
   end
 
   name = try Resolve.resolve(cx, node.name, Resolve.Want.Function, node.span, false)
@@ -599,9 +602,10 @@ def rewrite_build(cx: Resolve.Context, node: Ast.Call, written: String, declared
   )
 end
 
-# Type.parse(text), not piped, on a type of this file or one it imports by name is a method call on the type name, as
-# `Alias.Type.parse(text)` is. The checker decides whether the type is an enum that has values.
-def rewrite_parse(cx: Resolve.Context, node: Ast.Call, written: String) -> Result[Ast.Expr]
+# Type.parse(text) and Type.from_map(map), not piped, on a type of this file or one it imports by name are a method
+# call on the type name, as `Alias.Type.parse(text)` is. The checker decides whether the type is an enum that has
+# values, or a struct that derives from_map.
+def rewrite_type_call(cx: Resolve.Context, node: Ast.Call, written: String, method: String) -> Result[Ast.Expr]
   receiver = try type_receiver(cx, node, written)
   args = try rewrite_exprs(cx, node.args)
   named = try rewrite_named(cx, node.named)
@@ -610,8 +614,8 @@ def rewrite_parse(cx: Resolve.Context, node: Ast.Call, written: String) -> Resul
       Ast.MethodCall(
         id: node.id,
         target: receiver,
-        name: "parse",
-        name_span: member_span(cx, node, written.length, "parse"),
+        name: method,
+        name_span: member_span(cx, node, written.length, method),
         args: args,
         span: node.span,
         named: named,

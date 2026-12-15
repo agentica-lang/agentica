@@ -198,8 +198,8 @@ end
   annotation.
 - Structs, enums and functions are top level only. Structs, enums, aliases and
   functions take type parameters. There are no user-written methods, nested
-  functions or overloads (`@Derive(to_map, key)` above a struct derives two:
-  `derive.md`). Closures are blocks.
+  functions or overloads (`@Derive(to_map, key, from_map)` above a struct
+  derives them: `derive.md`). Closures are blocks.
 - A struct field may have a default: `retries: Int = 3`, left out in a
   constructor (`Options(name: "a")`; `CHECK-MISSING-FIELD` for one without). It
   follows the rules of a parameter default below, except a struct built with no

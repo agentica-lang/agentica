@@ -835,18 +835,20 @@ as a loop over `T.members` does.
 
 ### Derived methods
 
-`@Derive(to_map, key)` above a struct (the syntax is in section 5) gives the
-struct a method without arguments for each name, which is the `std/derive`
-function of that name called with the value: `user.to_map` is
-`Derive.to_map(user)` and `user.key` is `Derive.key(user)`, the same instance
-of the template, with the same errors. The rules:
+`@Derive(to_map, key, from_map)` above a struct (the syntax is in section 5)
+gives the struct a method for each name, which is the `std/derive` function of
+that name: `user.to_map` is `Derive.to_map(user)`, `user.key` is
+`Derive.key(user)`, and `User.from_map(map)` is `Derive.from_map(map)` with
+`Result[User]` as its type, the same instance of the template, with the same
+errors. The rules:
 
 - `Derive` is the only attribute; another name is `CHECK-UNKNOWN-ATTRIBUTE` at
-  the name. The derivations are `to_map` and `key`; another name is
+  the name. The derivations are `to_map`, `key` and `from_map`; another name is
   `CHECK-UNKNOWN-DERIVATION` at that name. A second `@Derive` on one struct, or
   a name listed twice, is `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field
-  of the struct (any field, private ones too) with the name of a derivation is
-  `CHECK-DERIVE-CLASH` at the name in the attribute.
+  of the struct (any field, private ones too) named `to_map` or `key` is
+  `CHECK-DERIVE-CLASH` at the name in the attribute; a field `from_map` is
+  allowed, since `from_map` is called on the struct's name.
 - The attribute needs no import: it links `std/derive` into the program by
   itself, and binds no name, so `Derive.key(u)` still needs
   `import Derive from "std/derive"`. An import of `std/derive` that only the
@@ -858,14 +860,30 @@ of the template, with the same errors. The rules:
   wins in a pipe, as for any method); an argument is `CHECK-ARITY`. It is no
   function value: `&User.key` is not a form. `type-at` and `refs` take it for
   the `std/derive` function.
+- `from_map` is called on the struct's name with the arguments of
+  `Derive.from_map`, with parentheses and not piped: `User.from_map(map)`,
+  `P.User.from_map(map)` for a struct of an imported module. A generic struct
+  takes its type arguments from the name (`Box[Int].from_map(map)`) or from the
+  expected type (`found: Result[Box[Int]] = Box.from_map(map)`); with neither
+  it is `CHECK-ENUM-TYPE-INFERENCE` at the call, and an expected type of
+  another type `CHECK-TYPE-MISMATCH`. A type alias of the struct has no
+  `from_map` (`CHECK-UNKNOWN-METHOD`, as for `parse`). A reference or a form
+  without parentheses is `CHECK-UNKNOWN-NAME`, and `value.from_map(map)`
+  `CHECK-UNKNOWN-METHOD`, both with the call form as help; `User |>
+  from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as for `parse`.
+- A generic function is a template (see above) when it reads or calls a member
+  named like a derivation that some generic struct derives (`b.key`,
+  `Box.from_map(map)`); such a function has the limits of a template.
 - A field of a type that the template does not support is reported when a call
   asks for the instance, as for `Derive.key(u)`. A generic struct derives for
   each type it is used with.
 - The methods go wherever the struct goes, to importers too. Privacy follows
   the template rule: on a struct with private fields, a derived method outside
-  the struct's module is `CHECK-PRIVATE-FIELD` at the receiver.
+  the struct's module is `CHECK-PRIVATE-FIELD` at the receiver (at the call for
+  `from_map`).
 - `value.key` on a struct without the derivation is `CHECK-UNKNOWN-FIELD`
-  (`CHECK-UNKNOWN-METHOD` with parentheses), with the attribute as help.
+  (`CHECK-UNKNOWN-METHOD` with parentheses), and `User.from_map(map)`
+  `CHECK-UNKNOWN-METHOD`, with the attribute as help.
 
 ### Private fields
 
