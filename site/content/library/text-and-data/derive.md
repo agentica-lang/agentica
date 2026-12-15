@@ -43,7 +43,7 @@ end
 ```output
 {"name": "ann", "age": "41"}
 ok(User(name: "bo", age: 7, nick: some("b")))
-error("the field age: cannot convert \"seven\" to Int")
+error("the field age: cannot convert \"seven\" to Int", kind: "number.parse")
 3:ann2:41~
 true
 ```
