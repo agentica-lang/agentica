@@ -8,22 +8,23 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-15
+
 ### Added
 
-- `comptime for field in User.members` runs its body once per field of a struct, with `field.name` and `value[field]` typed as that field; a function expands to at most 250,000 nodes and 1,000 template instances (`CHECK-EXPANSION-LIMIT`) (#2256, #2279).
-- `comptime if` inside a `comptime for` keeps the branch whose condition holds for each field: `field.type == Int`, `field.name == "id"`, `field.type.struct?`, `optional?`, `list?` (#2256).
-- A generic function with comptime forms is a template: its body is checked once, and `comptime for field in T.members` is checked and run once per type its calls bind; it reads and builds the structs it is called with, so binding another module's private struct is an error (#2256, #2279).
-- `T.build do |field| ... end` builds a struct from one value per field; it is a `Result[T]` that stops at the first error (#2256).
+- `comptime for field in User.members` runs its body once per field of a struct, with `field.name` and `value[field]` typed as that field (#2256, #2279).
+- `comptime if` inside a `comptime for` keeps the branch whose condition holds for each field, such as `field.type == Int` or `field.name == "id"` (#2256).
+- A generic function with comptime forms is checked once and run once per type its calls bind (#2256, #2279).
+- `T.build do |field| ... end` builds a struct from one value per field, as a `Result[T]` that stops at the first error (#2256).
 - `HTTP.left?(body)` tells an HTTP app that its client left before the answer went out, so a long job can stop (#2281).
-- `std/derive`: `Derive.to_map`, `Derive.from_map` and `Derive.key` turn any struct into a `Map[String, String]` and back, and into a key for a `Map` or `Set` (#2256).
-- `@Derive(to_map, key)` above a struct gives it the methods `value.to_map` and `value.key` from `std/derive`, with no import; `Derive` is a reserved name (#2287).
-- `@Derive(from_map)` gives a struct `User.from_map(map)`, a `Result[User]` built by `std/derive` (#2287).
+- `std/derive`: `Derive.to_map`, `Derive.from_map` and `Derive.key` turn a struct into a `Map[String, String]` and back, and into a key (#2256).
+- `@Derive(to_map, key, from_map)` above a struct gives it `value.to_map`, `value.key` and `User.from_map(map)` with no import (#2287).
 
 ### Changed
 
-- **Breaking:** `Derive` is a reserved name: a struct, enum, module, type alias, constant, import alias or imported name can no longer be called `Derive`, except `import Derive from "std/derive"` (#2287).
+- **Breaking:** `Derive` is a reserved name: nothing can be called `Derive`, except `import Derive from "std/derive"` (#2287).
 - **Breaking:** `comptime` is a reserved word; rename a variable, field or function called `comptime` (#2256).
-- The Linux and macOS release binaries build the Boehm GC from its development line (`run --version` shows libgc 8.3.0; Windows stays on the 8.2 line, release-8_2), and every archive ships its license as `licenses/bdwgc/LICENSE` instead of `NOTICE` (#2175).
+- The Linux and macOS release binaries build the Boehm GC from its development line, and every archive ships its license as `licenses/bdwgc/LICENSE` instead of `NOTICE` (#2175).
 
 ## [0.44.0] - 2026-12-14
 
@@ -2045,7 +2046,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.44.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.0...HEAD
+[0.45.0]: https://github.com/agentica-lang/agentica/compare/0.44.0...0.45.0
 [0.44.0]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...0.44.0
 [0.44.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...0.44.0-beta.1
 [0.44.0-alpha.1]: https://github.com/agentica-lang/agentica/compare/0.43.0...0.44.0-alpha.1
