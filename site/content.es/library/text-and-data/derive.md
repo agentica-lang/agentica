@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "9d7d2982e1fb"
+source_hash: "d64ef1e9bb30"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -51,7 +51,7 @@ true
 
 ## El atributo `@Derive` {#the-derive-attribute}
 
-`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)`, `user.key` es `Derive.key(user)`, y `User.from_map(map)` es `Derive.from_map(map)` con `Result[User]` como tipo. No necesita import: el atributo trae `std/derive` por sí mismo, y `Derive` es un nombre reservado, así que ninguna declaración ni otro import puede usarlo (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` sigue necesitando `import Derive from "std/derive"`.
+`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)`, `user.key` es `Derive.key(user)`, y `User.from_map(map)` es `Derive.from_map(map)` con `Result[User]` como tipo. No necesita import: el atributo trae `std/derive` por sí mismo. `Derive` es un nombre reservado, así que ninguna declaración ni otro import puede usarlo. `Derive.to_map(user)` sigue necesitando `import Derive from "std/derive"`.
 
 ```agentica
 @Derive(to_map, key, from_map)
@@ -79,9 +79,9 @@ ok(User(name: "ann", age: 41))
 error("the field age is missing", kind: "argument")
 ```
 
-`from_map` se llama sobre el nombre de la estructura, con paréntesis: `User.from_map(map)`, o `P.User.from_map(map)` para una estructura de un módulo importado como `P`. Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].from_map(map)`, o del tipo que se da a la llamada, `found: Result[Box[Int]] = Box.from_map(map)`; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Un alias de tipo de la estructura no tiene `from_map` (`CHECK-UNKNOWN-METHOD`): llámalo sobre la estructura.
+`from_map` se llama sobre el nombre de la estructura, con paréntesis: `User.from_map(map)`, o `P.User.from_map(map)` para una estructura de un módulo importado como `P`. Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].from_map(map)`, o del tipo que se da a la llamada, `found: Result[Box[Int]] = Box.from_map(map)`; sin ninguno de los dos es un error. Un alias de tipo de la estructura no tiene `from_map`: llámalo sobre la estructura.
 
-Las derivaciones de `std/derive` son `to_map`, `key` y `from_map`. Otro nombre que el módulo de la estructura no declara (abajo) es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo llamado `to_map` o `key` es `CHECK-DERIVE-CLASH`. Un método que el atributo no lista es `CHECK-UNKNOWN-FIELD` o `CHECK-UNKNOWN-METHOD`, con el atributo como ayuda. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar). `Derive` y `Derivation` son nombres reservados.
+Las derivaciones de `std/derive` son `to_map`, `key` y `from_map`. Un nombre que el módulo de la estructura no declara, un nombre repetido, un segundo `@Derive` y un campo llamado `to_map` o `key` son errores, y también lo es un método que el atributo no lista. El atributo va en la línea justo encima de `struct`, después de su documentación. `Derive` y `Derivation` son nombres reservados.
 
 ## Tus propias derivaciones {#your-own-derivations}
 
@@ -115,7 +115,7 @@ name: ann
 age: 41
 ```
 
-La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`, o no tiene el parámetro de tipo en ningún parámetro (abajo); otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`. Un método de un valor no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map`, y un método del tipo no puede llamarse `members`, `codec`, `values`, `parse`, `build`, `to_map` ni `key` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
+La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`, o no tiene el parámetro de tipo en ningún parámetro (abajo); otra forma es un error. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`. Un método de un valor no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map`, y un método del tipo no puede llamarse `members`, `codec`, `values`, `parse`, `build`, `to_map` ni `key`. Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, chocan.
 
 Una función que no tiene el parámetro de tipo en ningún parámetro da una derivación del tipo, que se llama sobre el nombre de la estructura, como `from_map`. La estructura fija el parámetro de tipo, así que el resultado no tiene que mostrarlo, y una función sin parámetros se llama con paréntesis o sin ellos.
 
@@ -146,10 +146,10 @@ end
 x,y
 ```
 
-Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].row_schema`, o del tipo esperado cuando el resultado de la función muestra el parámetro de tipo; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Llamada por su nombre, `row_schema()` tampoco puede inferir el parámetro de tipo. Cualquier otro miembro del nombre de una estructura, como `Point.foo(1)`, es `CHECK-UNKNOWN-METHOD`.
+Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].row_schema`, o del tipo esperado cuando el resultado de la función muestra el parámetro de tipo; sin ninguno de los dos es un error. Llamada por su nombre, `row_schema()` tampoco puede inferir el parámetro de tipo. Cualquier otro miembro del nombre de una estructura, como `Point.foo(1)`, es un error.
 
-Una estructura deriva un grupo de otro módulo a través de su alias de importación: `@Derive(Orm.row)` después de `import Orm from "orm"`, un módulo de paquete como `"pkg/db/orm"`, un bloque `module` del archivo o un bloque de módulo importado por nombre (`import {Rows} from "blocks"`, y luego `@Derive(Rows.row)`); `@Derive(Alias.Block.group)` es `PARSE-UNEXPECTED-TOKEN`. La importación cuenta como usada. Solo un grupo público se puede nombrar así, uno cuyas funciones están todas encima de `private`; uno privado es `CHECK-IMPORT-NAME`, y un grupo con funciones públicas y privadas es `CHECK-DERIVATION-SHAPE`. Un alias desconocido es `CHECK-UNKNOWN-NAME`, y un nombre que el módulo no declara como grupo es `CHECK-UNKNOWN-DERIVATION`, como lo es un grupo de `std/derive` con un alias: escribe `@Derive(key)`. Una reexportación pasa una función, no su grupo, así que el atributo nombra el módulo que declara el grupo.
+Una estructura deriva un grupo de otro módulo a través de su alias de importación: `@Derive(Orm.row)` después de `import Orm from "orm"`, un módulo de paquete como `"pkg/db/orm"`, un bloque `module` del archivo o un bloque de módulo importado por nombre (`import {Rows} from "blocks"`, y luego `@Derive(Rows.row)`). La importación cuenta como usada. Solo un grupo público se puede nombrar así, uno cuyas funciones están todas encima de `private`. Un grupo privado, un alias desconocido, un nombre que no es grupo del módulo y un grupo de `std/derive` escrito con alias son errores. Una reexportación pasa una función, no su grupo, así que el atributo nombra el módulo que declara el grupo.
 
 ## Errores {#errors}
 
-Un campo de cualquier otro tipo es un error cuando se comprueba el programa, en la línea de `std/derive` a la que llegó el campo. Una nota nombra el campo, el mensaje nombra su tipo y la ayuda dice qué llamada lo pidió. Una llamada con algo que no es una estructura es `CHECK-COMPTIME-STRUCT` en el argumento. Como en JSON, una estructura con campos privados solo funciona en el módulo que la declara: en otro lugar la llamada es `CHECK-PRIVATE-FIELD` en el argumento.
+Un campo de cualquier otro tipo es un error cuando se comprueba el programa, en la línea de `std/derive` a la que llegó el campo. Una nota nombra el campo, el mensaje nombra su tipo y la ayuda dice qué llamada lo pidió. Una llamada con algo que no es una estructura es un error en el argumento. Como en JSON, una estructura con campos privados solo funciona en el módulo que la declara. Los códigos de estos errores están en la [referencia de diagnósticos](/reference/diagnostics/), y sus reglas en [Métodos derivados](/reference/semantics/#derived-methods).
