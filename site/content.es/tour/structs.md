@@ -2,7 +2,7 @@
 title: Estructuras
 weight: 10
 description: Declara registros con campos tipados, créalos, lee sus campos y cópialos con algunos campos cambiados.
-source_hash: "8dae905dd940"
+source_hash: "fe1276aacbed"
 ---
 
 ## Declarar una estructura {#declare-a-struct}
@@ -338,7 +338,7 @@ label=n value=7
 
 Una llamada que fija `T` a algo que no es una estructura con campos, como `row(5)`, es `CHECK-COMPTIME-STRUCT` en el argumento. Una plantilla lee y construye las estructuras con las que se la llama, así que una llamada que fija un parámetro de tipo a una estructura con campos privados solo funciona en el propio módulo de la estructura, como en JSON (`CHECK-PRIVATE-FIELD` en el argumento). Fuera de las formas comptime, `value.age` sobre un `T` es un error, aunque cada llamada pase una estructura con `age`.
 
-`T.build do |field| ... end` va en el otro sentido: construye una estructura a partir de un valor por campo. El bloque se comprueba una vez por campo y termina con el valor del campo, o un `Result` de él; la construcción siempre es un `Result` de la estructura y se detiene en el primer error:
+`T.build do |field| ... end` va en el otro sentido: construye una estructura a partir de un valor por campo. El bloque se comprueba una vez por campo y termina con el valor del campo, o un `Result` de él, que puede venir de cada rama de un `case` o un `if` con `else` al final; la construcción siempre es un `Result` de la estructura y se detiene en el primer error:
 
 ```agentica
 struct User

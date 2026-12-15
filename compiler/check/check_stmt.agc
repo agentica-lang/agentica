@@ -1061,13 +1061,7 @@ def check_arm_value(cx: State.Cx, st: State.St, arm: Ast.CaseArm, arms: Arms) ->
   last = arm.body.size - 1
   return error(arm_without_value(cx, st, arm.span)) if last < 0
 
-  current = st
-  index = 0
-  while index < last
-    current = try check_statement(cx, current, arm.body[index])
-    try check_reachable(cx, current, arm.body, index)
-    index += 1
-  end
+  current = try check_leading(cx, st, arm.body)
 
   if arms.field.some?
     done = try built_value(cx, current, arm.body[last], arms.type, arms.field.unwrap!)
@@ -1731,7 +1725,7 @@ def built_field(
   return error(no_value(cx, st, field, span)) if body.empty?
 
   last = body[body.size - 1]
-  done = try check_block(cx, st, body.take(body.size - 1))
+  done = try check_leading(cx, st, body)
   # The value is the field's type, as in a construction, or else a Result of it; the checker keeps nothing of a
   # failed try, so the second one starts from the same state.
   plain = built_value(cx, done, last, field.type, field)
@@ -1760,8 +1754,8 @@ def built_field(
 end
 
 # The value at the end of a `T.build` copy, or of a branch in it, checked against `expected`: an expression, or a
-# `case` or an `if` with `else` whose every branch ends with such a value, as at the end of a def. Anything else is
-# CHECK-TYPE-MISMATCH there.
+# `case` or an `if` with `else` whose every branch ends with such a value. Anything else (a `return`, a `comptime if`
+# inside a branch) is CHECK-TYPE-MISMATCH there.
 def built_value(
   cx: State.Cx,
   st: State.St,
@@ -1800,8 +1794,21 @@ def built_branch(
 ) -> Result[State.St]
   return error(no_value(cx, st, field, span)) if body.empty?
 
-  done = try check_block(cx, st, body.take(body.size - 1))
+  done = try check_leading(cx, st, body)
   built_value(cx, done, body[body.size - 1], expected, field)
+end
+
+# The statements before the last, each followed by the check that the next one can run.
+def check_leading(cx: State.Cx, st: State.St, body: List[Ast.Stmt]) -> Result[State.St]
+  current = st
+  index = 0
+  while index < body.size - 1
+    current = try check_statement(cx, current, body[index])
+    try check_reachable(cx, current, body, index)
+    index += 1
+  end
+
+  ok(current)
 end
 
 def no_value(cx: State.Cx, st: State.St, field: Model.Named, at: Source.Span) -> String
