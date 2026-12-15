@@ -30,7 +30,7 @@
 # make vm-lint            clang-tidy (19 or newer) over vm/*.c, vm/jit/*.c and vm/tests/*.c in the release, sanitizer and GC-stress configurations, files in parallel
 # make vm-layers          the layer check of docs/vm/15-layers.md: each header compiles alone, the include and link rules hold, planted violations fail (Linux only)
 # make layout-check       the layout of the --jit off hot loop (plain_turn) against BASE, default the merge base with origin/master (tools/layout_check.py; Linux x86-64, release mode)
-# make AGENTICA_GC=vendored  build libgc from vm/third_party/bdwgc (Windows: bdwgc-windows) into build/vm/gc.o and link it statically (the release, the GC-stress build and
+# make AGENTICA_GC=vendored  build libgc from vm/third_party/bdwgc into build/vm/gc.o and link it statically (the release, the GC-stress build and
 #                         non-Linux hosts do); pass it to every make command or export it. The Linux default AGENTICA_GC=system links the system
 #                         libgc 8.2 or newer found by pkg-config (Debian: libgc-dev pkg-config) and checks it before any vm/*.c compile
 #                         (the version, and a link test of GC_register_my_thread: the library must be built with thread support).
@@ -45,9 +45,7 @@
 # make vm-third-party     build (AGENTICA_GC=vendored) or check (system) libgc, build (AGENTICA_ZLIB=vendored) or check (system) zlib,
 #                         and build yyjson, picohttpparser, libuv and (Linux and macOS x86_64 and arm64, Windows x64) libffi for this mode (no libgc with SANITIZE=1)
 # make vm-third-party-key print what those builds depend on (the CI cache key); they rebuild only when it changes
-# Windows builds release-8_2 (bdwgc-windows): with master a collection hangs when it has suspended a thread that holds
-# the process heap's lock. Linux and macOS build master, for its lock spin hint (#2284). Both compile extra/gc.c as is.
-GC_DIR := $(if $(filter Windows_NT,$(VM_OS)),vm/third_party/bdwgc-windows,vm/third_party/bdwgc)
+GC_DIR := vm/third_party/bdwgc
 YY_DIR := vm/third_party/yyjson
 PICO_DIR := vm/third_party/picohttpparser
 UV_DIR := vm/third_party/libuv
@@ -272,7 +270,8 @@ endif
 VM_STAMP := build/vm/flags
 VM_TP_STAMP := $(VM_BUILD)/third-party-flags
 GC_STAMP := build/vm/gc-flags
-GC_BUILD_SRC := $(GC_DIR)/extra/gc.c
+# vm/third_party/gc_build.c includes bdwgc/extra/gc.c with a lock spin that compilers keep (its header says why).
+GC_BUILD_SRC := vm/third_party/gc_build.c
 GC_COMPILE = $(CC) -std=c11 -O2 $(VM_PIC) -DALL_INTERIOR_POINTERS -DNO_EXECUTE_PERMISSION -DGC_THREADS -DGC_BUILTIN_ATOMIC -DPARALLEL_MARK -DTHREAD_LOCAL_ALLOC -I $(GC_DIR)/include -I $(GC_DIR)
 YY_COMPILE = $(VM_CC) -std=c11 $(YY_CFLAGS) $(YY_DEFS)
 PICO_COMPILE = $(VM_CC) -std=c11 $(YY_CFLAGS)
@@ -285,7 +284,7 @@ SUBMODULE_KEY = if [ "$$(git -C $(1) rev-parse --show-toplevel 2>/dev/null)" = '
   (cd $(1) && git ls-files -z -o --exclude-standard | xargs -0r cksum); \
   else echo 'no git checkout: $(1)'; find $(1) -type f ! -path '*/.git/*' -print0 | LC_ALL=C sort -z | xargs -0r cksum | cksum; fi
 GC_SYSTEM_KEY = { $(PKG_CONFIG) --modversion bdw-gc 2>/dev/null; echo '$(GC_INC) $(GC_LINK)'; }
-GC_KEY = { echo '$(GC_COMPILE)'; $(CC) --version 2>/dev/null | head -n 1; $(call SUBMODULE_KEY,$(GC_DIR)); }
+GC_KEY = { echo '$(GC_COMPILE)'; $(CC) --version 2>/dev/null | head -n 1; cksum < $(GC_BUILD_SRC); $(call SUBMODULE_KEY,$(GC_DIR)); }
 ZLIB_SYSTEM_KEY = { $(PKG_CONFIG) --modversion zlib 2>/dev/null; echo '$(ZLIB_INC) $(ZLIB_LINK)'; }
 ZLIB_KEY = { echo '$(ZLIB_COMPILE)'; $(VM_CC) --version 2>/dev/null | head -n 1; $(call SUBMODULE_KEY,$(ZLIB_DIR)); }
 TP_KEY = { echo '$(shell uname -s) $(shell uname -m) $(OS)'; \
@@ -420,7 +419,7 @@ vm-third-party: $(GC_DEP) $(VM_GC) $(ZLIB_DEP) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(
 $(GC_DIR)/extra/gc.c:
 	@echo "missing $(GC_DIR): run git submodule update --init" >&2; exit 1
 
-build/vm/gc.o: $(GC_STAMP) | $(GC_BUILD_SRC)
+build/vm/gc.o: $(GC_STAMP) | $(GC_BUILD_SRC) $(GC_DIR)/extra/gc.c
 	@mkdir -p build/vm
 	$(CCACHE) $(GC_COMPILE) -c $(GC_BUILD_SRC) -o $@
 
