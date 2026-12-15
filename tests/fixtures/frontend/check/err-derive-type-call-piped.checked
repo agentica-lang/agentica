@@ -1,0 +1,1 @@
+ERROR CHECK-UNKNOWN-NAME 78:7:17-92:7:31 "unknown function \"Dot.from_map\"" "write Dot.from_map(map), called with parentheses and not piped" signature="main() -> Void" file="err-derive-type-call-piped.agc"

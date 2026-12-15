@@ -13,16 +13,14 @@ ATTRIBUTES = ["Derive"]
 ## The derivations of std/derive, in the order the help lists them, each with what it is called on: a value, as a
 ## method without arguments (`user.key`), or the struct's name, with the std/derive function's arguments
 ## (`User.from_map(map)`).
-def builtin() -> Map[String, State.DerivedOn]
-  {"to_map": State.DerivedOn.Value, "key": State.DerivedOn.Value, "from_map": State.DerivedOn.Type}
-end
+KNOWN = {"to_map": State.DerivedOn.Value, "key": State.DerivedOn.Value, "from_map": State.DerivedOn.Type}
 
 ## The names that `@Derive(...)` takes.
-def names() -> List[String] = builtin().keys
+def names() -> List[String] = KNOWN.keys
 
 ## True for a derivation called on the struct's name.
 def type_level?(name: String) -> Bool
-  case builtin().get(name)
+  case KNOWN.get(name)
     some(State.DerivedOn.Type) -> true
     _ -> false
   end
@@ -33,7 +31,6 @@ end
 ## field of the same name (CHECK-DERIVE-CLASH) for a method of a value.
 def of_struct(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[String, State.Derived]]
   found: Map[String, State.Derived] = {}
-  known = builtin()
   seen: Set[String] = Set.new([])
   for attribute in node.attributes
     if !ATTRIBUTES.include?(attribute.name)
@@ -48,9 +45,9 @@ def of_struct(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[St
 
     seen = seen.add(attribute.name)
     for arg in attribute.args
-      if !known.has_key?(arg.name)
-        guess = Help.near(arg.name, known.keys, [])
-        help = "the derivations are #{known.keys.join(", ")}"
+      if !KNOWN.has_key?(arg.name)
+        guess = Help.near(arg.name, KNOWN.keys, [])
+        help = "the derivations are #{KNOWN.keys.join(", ")}"
         if guess != ""
           help = guess
         end
@@ -66,7 +63,7 @@ def of_struct(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[St
         return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, help))
       end
 
-      found = found.put(arg.name, State.Derived(template: arg.linked, on: known[arg.name]))
+      found = found.put(arg.name, State.Derived(template: arg.linked, on: KNOWN[arg.name]))
     end
   end
 
@@ -96,8 +93,9 @@ end
 ## The call of a derivation of the type as written, with the parameter names of its std/derive function:
 ## `User.from_map(map)`.
 def type_call_text(cx: State.Cx, shown: String, name: String, template: String) -> String
-  params = cx.functions.get(template).map { |found: State.Signature| found.names.join(", ") }
-  "#{shown}.#{name}(#{params.unwrap_or("")})"
+  # The template of a derivation is a function of the program: of_struct takes only the names of std/derive, which
+  # the attribute links in. A missing one is a bug, so the index halts.
+  "#{shown}.#{name}(#{cx.functions[template].names.join(", ")})"
 end
 
 ## A derivation that the struct does not have: the attribute that gives it, or the name to add to the one it has. A
