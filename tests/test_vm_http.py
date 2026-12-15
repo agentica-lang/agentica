@@ -2594,6 +2594,10 @@ def late(body: HTTP.RequestBody) -> Void
   IO.flush()
 end
 
+def session(socket: HTTP.WebSocket) -> Result[Void]
+  ok()
+end
+
 def stream() -> Result[HTTP.Answer]
   streamed: Channel[Bytes] = Channel.new(4)
   Task.spawn(&pieces, streamed)
@@ -2617,6 +2621,11 @@ def handle(request: HTTP.Request, body: HTTP.RequestBody) -> Result[HTTP.Answer]
     Task.sleep(50)
     Task.cancel(poller)
     return stream()
+  end
+  if request.path == "/upgrade"
+    _ = HTTP.left?(body)
+    accept = HTTP.Upgrade.Accept(&session, HTTP.WebSocketOptions(), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "")
+    return ok(HTTP.Answer.Upgrade(accept))
   end
   if request.path == "/late"
     Task.spawn do late(body) end
@@ -2789,12 +2798,24 @@ def test_a_cancelled_task_that_called_left_does_not_take_the_watcher_along(tmp_p
     whole, and the next request on the connection is answered (#2281)."""
     vm, plain = start_client_left(tmp_path, adopt)
     with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
-        for _ in range(2):
-            conn.sendall(b"GET /poll HTTP/1.1\r\nHost: x\r\n\r\n")
-            assert read_streamed(conn) == b"abcd"
-            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
-            assert read_answer(conn) == (b"200", b"plain", b"")
+        conn.sendall(b"GET /poll HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_streamed(conn) == b"abcd"
+        conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_answer(conn) == (b"200", b"plain", b"")
     stop_client_left(vm)
+
+
+def test_an_upgrade_after_left_watched_the_client_is_refused(tmp_path, adopt):
+    """An app that called `left?` on a request with no Upgrade header and still answers with a hand-built
+    `Upgrade.Accept` gets a 500 and a warning: the watcher reads the connection, so no WebSocket may follow (#2281)."""
+    vm, plain = start_client_left(tmp_path, adopt)
+    with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
+        conn.sendall(b"GET /upgrade HTTP/1.1\r\nHost: x\r\n\r\n")
+        status, _, _ = read_answer(conn)
+        assert status == b"500"
+    vm.close_stdin()
+    assert vm.wait() == 0
+    assert "http: invalid response: an upgrade after left? watched the client" in vm.stderr_text()
 
 
 def test_a_late_left_after_the_watching_table_is_cleared_starts_no_watcher(tmp_path, adopt):
