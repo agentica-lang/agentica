@@ -168,8 +168,8 @@ code that is not obvious from its section:
   (`PARSE-ATTRIBUTE-PLACE`), `@Derives(key)` (`CHECK-UNKNOWN-ATTRIBUTE`),
   `@Derive(to_json)` (`CHECK-UNKNOWN-DERIVATION`), `@Derive(key, key)`
   (`CHECK-DUPLICATE-ATTRIBUTE`), `@Derive(key)` on a struct with a field `key`
-  (`CHECK-DERIVE-CLASH`), and `@Derive` in a file that does not import
-  `std/derive` (`CHECK-DERIVE-IMPORT`)
+  (`CHECK-DERIVE-CLASH`), and `struct Derive` or `import Derive from "other"`
+  (`CHECK-REDEFINED-NAME`)
 - `/ab)/`, `/a{2,1}/` (`CHECK-INVALID-REGEX`)
 - `puts /x/` (`PARSE-UNEXPECTED-TOKEN`)
 - `Task.await(t, 0)`, `Task.map(xs, 2, 0)`, `Task.sleep(-1)`, `ch.recv(-1)`,

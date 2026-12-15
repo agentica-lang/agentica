@@ -408,7 +408,9 @@ def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[
       if !known.include?(arg.name)
         guess = Help.near(arg.name, known, [])
         help = "the derivations are #{known.join(", ")}"
-        if guess != ""
+        if arg.name == "from_map"
+          help = "from_map is not a derivation yet; call Derive.from_map(map) with the struct as the expected type"
+        elsif guess != ""
           help = guess
         end
 

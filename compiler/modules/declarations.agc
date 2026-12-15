@@ -186,6 +186,37 @@ def type_name?(name: String) -> Bool = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".include?(nam
 def constant_name?(name: String) -> Bool = Base.constant_name?(name)
 
 ## The imports of a file, in order.
+## The import of std/derive that a file with `@Derive` above a struct has without writing it: none when the file
+## imports std/derive itself. It binds no name, so `Derive.key(u)` still needs a written import.
+def derive_import(program: Ast.Program) -> List[Ast.ImportDecl]
+  written = imports_of(program.declarations).any? do |decl: Ast.ImportDecl| decl.path == "std/derive" end
+  return [] if written
+
+  case derive_span(program.declarations)
+    some(span) -> [Ast.ImportDecl(id: program.id, path: "std/derive", alias: none, names: [], span: span)]
+    none -> []
+  end
+end
+
+# The first `@Derive` above a struct of the declarations, module blocks included.
+def derive_span(declarations: List[Ast.Decl]) -> Optional[Source.Span]
+  for decl in declarations
+    case unwrap(decl)
+      Ast.Decl.Struct(node) ->
+        found = node.attributes.find do |attribute: Ast.Attribute| attribute.name == "Derive" end
+        return some(found.unwrap!.name_span) if found.ok?
+
+      Ast.Decl.Module(node) ->
+        inner = derive_span(node.declarations)
+        return inner if inner.some?
+
+      _ -> next
+    end
+  end
+
+  none
+end
+
 def imports_of(declarations: List[Ast.Decl]) -> List[Ast.ImportDecl]
   found: List[Ast.ImportDecl] = []
   for decl in declarations

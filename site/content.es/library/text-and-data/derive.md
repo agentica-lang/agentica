@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "780c5fe21fb0"
+source_hash: "05a68b6a04dc"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -51,11 +51,9 @@ true
 
 ## El atributo `@Derive` {#the-derive-attribute}
 
-`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)` y `user.key` es `Derive.key(user)`. El archivo que declara la estructura importa `std/derive`; un archivo que solo llama a los métodos no lo hace.
+`@Derive(...)` sobre una estructura le da un método por cada nombre de la lista: `user.to_map` es `Derive.to_map(user)` y `user.key` es `Derive.key(user)`. No necesita import: el atributo trae `std/derive` por sí mismo, y `Derive` es un nombre reservado, así que ninguna declaración ni otro import puede usarlo (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` sigue necesitando `import Derive from "std/derive"`.
 
 ```agentica
-import Derive from "std/derive"
-
 @Derive(to_map, key)
 struct User
   name: String
@@ -77,7 +75,7 @@ end
 true
 ```
 
-Las derivaciones son `to_map` y `key`; `from_map` sigue siendo la llamada de arriba. Otro nombre es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, un campo con el nombre de una derivación es `CHECK-DERIVE-CLASH`, y un archivo sin un import de `std/derive` es `CHECK-DERIVE-IMPORT`. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar).
+Las derivaciones son `to_map` y `key`; `from_map` sigue siendo la llamada de arriba. Otro nombre es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo con el nombre de una derivación es `CHECK-DERIVE-CLASH`. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar).
 
 ## Errores {#errors}
 

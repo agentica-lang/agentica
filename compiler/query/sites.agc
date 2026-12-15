@@ -420,7 +420,8 @@ def glue?(span: Source.Span, name_span: Source.Span) -> Bool
   span.start.offset == name_span.start.offset and span.stop.offset == name_span.stop.offset
 end
 
-# `x.name`: a method that resolved to a builtin, else a field of the struct that the target is.
+# `x.name`: a method that resolved to a builtin or a function of the program, else a field of the struct that the
+# target is.
 def access_sites(scan: Scan, id: Int, target: Ast.Expr, name: String, name_span: Source.Span, safe: Bool) -> List[Site]
   return builtin_method_sites(scan, id, name_span) if scan.resolved.has_key?(id)
 
@@ -445,7 +446,10 @@ def builtin_method_sites(scan: Scan, id: Int, name_span: Source.Span) -> List[Si
 
   case found.unwrap!
     State.Resolved.Call(name, _) ->
-      return placed(scan, named(name), "call", name_span, name_span) if CatalogJson.public(name).ok?
+      # A derived method (`@Derive`) resolves to a function of the program, std/derive's.
+      if CatalogJson.public(name).ok? or known?(scan, name)
+        return placed(scan, named(name), "call", name_span, name_span)
+      end
 
       []
     _ -> []

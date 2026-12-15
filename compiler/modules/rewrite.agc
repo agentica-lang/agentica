@@ -141,36 +141,26 @@ def rewrite_struct(cx: Resolve.Context, node: Ast.StructDecl) -> Result[Ast.Decl
     fields = fields.push(field.with(type: type, default: default))
   end
 
-  attributes = try rewrite_attributes(cx, node.attributes)
+  attributes = rewrite_attributes(cx, node.attributes)
   ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields, attributes: attributes)))
 end
 
-# Each name of a `@Derive(...)` gets the linked name of the std/derive function of that name, which the file must
-# import in any form (CHECK-DERIVE-IMPORT); the checker tells which names are derivations. Other attributes stay as
-# written.
-def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> Result[List[Ast.Attribute]]
-  out: List[Ast.Attribute] = []
-  for attribute in attributes
-    if attribute.name != "Derive"
-      out = out.push(attribute)
-      next
-    end
+# Each name of a `@Derive(...)` gets the linked name of the std/derive function of that name: the file imports
+# std/derive, in writing or through the attribute (Declarations.derive_import). The checker tells which names are
+# derivations. Other attributes stay as written.
+def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> List[Ast.Attribute]
+  attributes.map do |attribute: Ast.Attribute| derive_linked(cx, attribute) end
+end
 
-    if !cx.me.imports.any? do |key: String| key == DERIVE_MODULE end
-      site = Failure.Site(file: cx.me.file, span: attribute.name_span)
-      help = "add import Derive from \"std/derive\"; any import of std/derive will do"
-      return error(Failure.fail_at(site, "CHECK-DERIVE-IMPORT", "@Derive needs std/derive", Failure.hint(help)))
-    end
+def derive_linked(cx: Resolve.Context, attribute: Ast.Attribute) -> Ast.Attribute
+  return attribute if attribute.name != "Derive"
 
-    module = cx.modules[DERIVE_MODULE]
-    args = attribute.args.map do |arg: Ast.AttributeArg|
+  module = cx.modules[DERIVE_MODULE]
+  attribute.with(
+    args: attribute.args.map { |arg: Ast.AttributeArg|
       arg.with(linked: Modules.linked_name(cx.modules, module, arg.name))
-    end
-
-    out = out.push(attribute.with(args: args))
-  end
-
-  ok(out)
+    },
+  )
 end
 
 def rewrite_enum(cx: Resolve.Context, node: Ast.EnumDecl) -> Result[Ast.Decl]

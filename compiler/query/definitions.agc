@@ -56,13 +56,30 @@ def of_expr(
     Ast.Expr.TypeName(node) -> top_level(modules, node.name)
     Ast.Expr.ConstRef(node) -> top_level(modules, node.name)
     Ast.Expr.EnumConstructor(node) -> of_variant(modules, node.enum_name, node.variant_name)
-    Ast.Expr.FieldAccess(node) -> of_field(modules, owner_name(types, node.target, node.safe), node.name)
+    Ast.Expr.FieldAccess(node) ->
+      derived = derived_method(modules, resolved, node.id)
+      return derived if derived.some?
+
+      of_field(modules, owner_name(types, node.target, node.safe), node.name)
     Ast.Expr.MethodCall(node) ->
       if State.field_call?(resolved, node.id)
         return of_field(modules, owner_name(types, node.target, node.safe), node.name)
       end
 
-      none
+      derived_method(modules, resolved, node.id)
+    _ -> none
+  end
+end
+
+## A method that the checker resolved to a function of the program, as a derived method (`@Derive`) is: the std/derive
+## function; `none` for a builtin method.
+def derived_method(
+  modules: List[Linker.LinkedModule],
+  resolved: Map[Int, State.Resolved],
+  id: Int,
+) -> Optional[Definition]
+  case resolved.get(id)
+    some(State.Resolved.Call(name, _)) -> top_level(modules, name)
     _ -> none
   end
 end

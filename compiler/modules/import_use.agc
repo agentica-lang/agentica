@@ -254,12 +254,6 @@ def of_declaration(found: List[Written], decl: Ast.Decl) -> List[Written]
         out = of_optional(out, field.default, node.type_parameters)
       end
 
-      for attribute in node.attributes
-        if attribute.name == "Derive"
-          out = out.push(library(Rewrite.DERIVE_MODULE, attribute.name_span))
-        end
-      end
-
       out
     Ast.Decl.Enum(node) ->
       for variant in node.variants

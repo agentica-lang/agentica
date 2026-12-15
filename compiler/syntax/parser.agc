@@ -1799,6 +1799,10 @@ def primary_help(e: Base.Env, pos: Int) -> Diag.Help
     return Base.hint("a block must follow a call, as in xs.map do |x| ... end; a function value is ->(x) { ... }")
   end
 
+  if token.kind == "at" and Base.kind_at(e, pos + 1) == "name"
+    return Base.hint("there are no instance variables: @ only starts an attribute above a struct; use a local name")
+  end
+
   if token.kind == "less" and pos > 0 and e.tokens[pos - 1].kind == "less" and adjacent?(e.tokens[pos - 1], token)
     return Base.hint("there is no << operator; add to a list with xs = xs.push(x)")
   end
@@ -4541,12 +4545,15 @@ def attribute_part(e: Base.Env, at: Int) -> String
   "a name"
 end
 
-def with_attributes(decl: Ast.Decl, attributes: List[Ast.Attribute]) -> Ast.Decl
-  return decl if attributes.empty?
+# A declaration after its doc, with the attributes above it (parse_attributes allows them only before a struct).
+def parse_attributed(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) -> Result[DeclAt]
+  attributes = try parse_attributes(e, pos)
+  parsed = try parse_declaration(e, attributes.pos, ids, doc)
+  return ok(parsed) if attributes.nodes.empty?
 
-  case decl
-    Ast.Decl.Struct(node) -> Ast.Decl.Struct(node.with(attributes: attributes))
-    _ -> decl
+  case parsed.node
+    Ast.Decl.Struct(node) -> ok(parsed.with(node: Ast.Decl.Struct(node.with(attributes: attributes.nodes))))
+    _ -> ok(parsed)
   end
 end
 
@@ -5206,9 +5213,8 @@ def parse_body(e: Base.Env, start: Int, first_id: Int, nested: Bool) -> Result[B
         )
       end
 
-      attributes = try parse_attributes(e, taken.pos)
-      parsed = try parse_declaration(e, attributes.pos, next_id, taken.doc)
-      declarations = declarations.push(with_attributes(parsed.node, attributes.nodes))
+      parsed = try parse_attributed(e, taken.pos, next_id, taken.doc)
+      declarations = declarations.push(parsed.node)
       cursor = parsed.pos
       next_id = parsed.ids
       after_declaration = true
@@ -5324,7 +5330,7 @@ def entry_items(e: Base.Env, first_id: Int) -> Result[List[EntryItem]]
       next_id = parsed.ids
     elsif declaration_start?(e, cursor) or e.tokens[cursor].kind == "DOC"
       taken = try documented(e, cursor, "declaration")
-      parsed = try parse_declaration(e, taken.pos, next_id, taken.doc)
+      parsed = try parse_attributed(e, taken.pos, next_id, taken.doc)
       declaration = some(parsed.node)
       cursor = parsed.pos
       next_id = parsed.ids

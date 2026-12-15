@@ -225,6 +225,7 @@ enum Part
   Named(Ast.NamedArg)
   Entry(Ast.MapEntry)
   BlockParam(Ast.BlockParam)
+  Attribute(Ast.Attribute)
 end
 
 def marks_of(tokens: List[Tokens.Token]) -> Marks
@@ -528,23 +529,12 @@ def span_of(part: Part) -> Source.Span
     Part.Named(node) -> node.span
     Part.Entry(node) -> node.span
     Part.BlockParam(node) -> node.span
+    Part.Attribute(node) -> node.span
   end
 end
 
-def decl_span(decl: Ast.Decl) -> Source.Span
-  case decl
-    Ast.Decl.Import(node) -> node.span
-    Ast.Decl.Reexport(node) -> node.span
-    Ast.Decl.Export(node) -> node.span
-    Ast.Decl.Function(node) -> node.span
-    Ast.Decl.Struct(node) -> node.span
-    Ast.Decl.Enum(node) -> node.span
-    Ast.Decl.TypeAlias(node) -> node.span
-    Ast.Decl.Resource(node) -> node.span
-    Ast.Decl.Constant(node) -> node.span
-    Ast.Decl.Module(node) -> node.span
-  end
-end
+# The lines of a declaration, the attributes above a struct included.
+def decl_span(decl: Ast.Decl) -> Source.Span = Ast.outline_span(decl)
 
 def kind_of(part: Part) -> String
   case part
@@ -566,6 +556,7 @@ def kind_of(part: Part) -> String
     Part.Named(_) -> "NamedArg"
     Part.Entry(_) -> "MapEntry"
     Part.BlockParam(_) -> "BlockParam"
+    Part.Attribute(_) -> "Attribute"
   end
 end
 
@@ -620,10 +611,12 @@ end
 def struct_children(node: Ast.StructDecl) -> List[Part]
   return [] if node.record_of != ""
 
+  attributes = node.attributes.map do |attribute: Ast.Attribute| Part.Attribute(attribute) end
   fields = node.fields.map do |field: Ast.FieldDecl| Part.Field(field) end
   case node.private_mark
-    some(found) -> fields.take(found.index).push(Part.Private(found)).concat(fields.drop(found.index))
-    none -> fields
+    some(found) ->
+      attributes.concat(fields.take(found.index).push(Part.Private(found)).concat(fields.drop(found.index)))
+    none -> attributes.concat(fields)
   end
 end
 

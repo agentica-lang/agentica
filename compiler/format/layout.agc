@@ -340,7 +340,7 @@ def decl_items(c: Context, decl: Ast.Decl) -> List[Item] = decl_items_at(c, decl
 def decl_items_at(c: Context, decl: Ast.Decl, column: Int) -> List[Item]
   span = decl_span(decl)
   key = Comments.key_of(Comments.decl_kind(decl), span)
-  start = lead_start(decl)
+  start = span.start
   first = start.line
   parts: List[Docs.Doc] = []
   if has_doc?(decl)
@@ -372,18 +372,6 @@ def one_line_body?(c: Context, node: Ast.FunctionDecl) -> Bool
 
   last = last_line(c, node.span)
   not (node.span.start.line..last).to_a.any? do |line: Int| c.noted.include?(line) end
-end
-
-# Where the lines of a declaration start after its doc: at the first attribute above a struct, else at the declaration.
-def lead_start(decl: Ast.Decl) -> Source.Position
-  case decl
-    Ast.Decl.Export(node) -> lead_start(node.declaration)
-    Ast.Decl.Struct(node) ->
-      return node.attributes[0].span.start if !node.attributes.empty?
-
-      node.span.start
-    _ -> decl_span(decl).start
-  end
 end
 
 # A one-line def of the source, public or not.
@@ -571,7 +559,7 @@ end
 
 # A struct, with its `private` line between its fields as the source has it.
 def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
-  key = Comments.key_of("StructDecl", node.span)
+  key = Comments.key_of("StructDecl", decl_span(Ast.Decl.Struct(node)))
   items: List[Item] = []
   at = 0
   for field in node.fields
@@ -589,14 +577,20 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
 
   items = items.concat(dangling_items(c, key))
   head = text("struct #{node.name}#{type_parameters(node.type_parameters)}")
-  attributes = node.attributes.flat_map do |attribute: Ast.Attribute| [attribute_doc(attribute), Docs.Doc.HardLine] end
+  attributes = node.attributes.flat_map do |attribute: Ast.Attribute|
+    [attribute_doc(c, attribute), Docs.Doc.HardLine]
+  end
+
   Docs.Doc.Concat(attributes.concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
 end
 
-# `@Name(a, b)` on one line, without a trailing comma.
-def attribute_doc(attribute: Ast.Attribute) -> Docs.Doc
+# `@Name(a, b)` on one line, without a trailing comma, and the comment after it on that line. No other comment can
+# touch an attribute: a comment line between it and the struct is PARSE-ATTRIBUTE-PLACE.
+def attribute_doc(c: Context, attribute: Ast.Attribute) -> Docs.Doc
   names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
-  text("@#{attribute.name}(#{names.join(", ")})")
+  comments = c.trailing.get(Comments.key_of("Attribute", attribute.span), [])
+  suffixes = comments.map do |comment: Tokens.Comment| Docs.Doc.LineSuffix(" " + comment.text) end
+  Docs.Doc.Concat([text("@#{attribute.name}(#{names.join(", ")})")].concat(suffixes))
 end
 
 def field_items(c: Context, field: Ast.FieldDecl) -> List[Item]
@@ -2177,20 +2171,8 @@ def trim_end(line: String) -> String
   line.slice(0, stop)
 end
 
-def decl_span(decl: Ast.Decl) -> Source.Span
-  case decl
-    Ast.Decl.Import(node) -> node.span
-    Ast.Decl.Reexport(node) -> node.span
-    Ast.Decl.Export(node) -> node.span
-    Ast.Decl.Function(node) -> node.span
-    Ast.Decl.Struct(node) -> node.span
-    Ast.Decl.Enum(node) -> node.span
-    Ast.Decl.TypeAlias(node) -> node.span
-    Ast.Decl.Resource(node) -> node.span
-    Ast.Decl.Constant(node) -> node.span
-    Ast.Decl.Module(node) -> node.span
-  end
-end
+# The lines of a declaration, the attributes above a struct included.
+def decl_span(decl: Ast.Decl) -> Source.Span = Ast.outline_span(decl)
 
 # ---- Docs, heredocs and extern blocks in the source ----
 

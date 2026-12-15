@@ -1,0 +1,3 @@
+3:1 leading ExportDecl 5:1 "# A comment above the attribute stays above it."
+5:23 trailing Attribute 5:1 "# stable id for the cache"
+7:10 trailing FieldDecl 7:3 "# the only field"

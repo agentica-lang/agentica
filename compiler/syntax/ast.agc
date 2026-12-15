@@ -903,6 +903,25 @@ def decl_span(decl: Decl) -> Source.Span
   end
 end
 
+## The span of a declaration from its first line: the first attribute above a struct (in an export wrapper too), else
+## decl_span. The formatter places comments and blank lines by it.
+def outline_span(decl: Decl) -> Source.Span
+  case decl
+    Decl.Export(node) -> with_attributes(node.span, node.declaration)
+    _ -> with_attributes(decl_span(decl), decl)
+  end
+end
+
+def with_attributes(span: Source.Span, decl: Decl) -> Source.Span
+  case decl
+    Decl.Struct(node) ->
+      return span.with(start: node.attributes[0].span.start) if !node.attributes.empty?
+
+      span
+    _ -> span
+  end
+end
+
 ## The `##` doc of a top-level declaration; none for an import or a re-export.
 def doc_of(decl: Decl) -> Optional[String]
   case decl

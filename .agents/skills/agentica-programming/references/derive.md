@@ -7,8 +7,6 @@ The usual form is the attribute, on the line directly above `struct` (after
 its `##` doc):
 
 ```agentica
-import Derive from "std/derive"
-
 @Derive(to_map, key)
 struct User
   name: String
@@ -18,12 +16,16 @@ end
 
 `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`
 (also `maybe&.key`, `user |> key()`). Only `to_map` and `key` derive;
-`from_map` stays a call. The declaring file imports `std/derive`
-(`CHECK-DERIVE-IMPORT`); callers in other files need no import. Errors:
+`from_map` stays a call. No import: the attribute links `std/derive` (an
+import used only by it is `CHECK-UNUSED-IMPORT`), and `Derive` is reserved
+(`CHECK-REDEFINED-NAME` for `struct Derive` or another module imported as
+`Derive`). `Derive.key(u)` still needs `import Derive from "std/derive"`.
+Errors:
 `CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
 a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),
 `CHECK-UNKNOWN-ATTRIBUTE`, `PARSE-ATTRIBUTE-PLACE` (not directly above
-`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`.
+`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`, `u.key(1)`
+`CHECK-ARITY`.
 
 ```text
 Derive.to_map[T](value: T) -> Map[String, String]

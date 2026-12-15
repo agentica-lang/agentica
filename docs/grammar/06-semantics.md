@@ -847,20 +847,23 @@ of the template, with the same errors. The rules:
   a name listed twice, is `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field
   of the struct (any field, private ones too) with the name of a derivation is
   `CHECK-DERIVE-CLASH` at the name in the attribute.
-- The file that declares the struct imports `std/derive` in any form
-  (`CHECK-DERIVE-IMPORT` at `Derive` otherwise), and the attribute is a use of
-  that import. A file that only calls the methods needs no import.
+- The attribute needs no import: it links `std/derive` into the program by
+  itself, and binds no name, so `Derive.key(u)` still needs
+  `import Derive from "std/derive"`. An import of `std/derive` that only the
+  attribute would use is `CHECK-UNUSED-IMPORT`. `Derive` is reserved: a
+  declaration, an import alias or an imported name `Derive` is
+  `CHECK-REDEFINED-NAME`, except the alias of `std/derive` itself.
 - A derived method is called as a builtin method without arguments: `u.key`,
   `u.key()`, `maybe&.key`, `u |> key()` (a function of the program named `key`
-  wins in a pipe, as for any method). It is no function value: `&User.key` is
-  not a form.
+  wins in a pipe, as for any method); an argument is `CHECK-ARITY`. It is no
+  function value: `&User.key` is not a form. `type-at` and `refs` take it for
+  the `std/derive` function.
 - A field of a type that the template does not support is reported when a call
   asks for the instance, as for `Derive.key(u)`. A generic struct derives for
   each type it is used with.
-- The methods go wherever the struct goes: an importer calls them without
-  importing `std/derive`. Privacy follows the template rule: on a struct with
-  private fields, a derived method outside the struct's module is
-  `CHECK-PRIVATE-FIELD` at the receiver.
+- The methods go wherever the struct goes, to importers too. Privacy follows
+  the template rule: on a struct with private fields, a derived method outside
+  the struct's module is `CHECK-PRIVATE-FIELD` at the receiver.
 - `value.key` on a struct without the derivation is `CHECK-UNKNOWN-FIELD`
   (`CHECK-UNKNOWN-METHOD` with parentheses), with the attribute as help.
 

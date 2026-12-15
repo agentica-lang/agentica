@@ -226,6 +226,8 @@ ID_SLACK = 4096
 SERVE = "def main() -> Void\n  FrontEnd.serve_session()\nend\n"
 # The problems of the lexer that the next lines may close: a delimiter or a heredoc still open at the end.
 OPEN_CODES = ["LEX-UNCLOSED-DELIMITER", "LEX-UNTERMINATED-HEREDOC"]
+# The tokens of an attribute after its `@`, so an entry that ends in one waits for its struct.
+ATTRIBUTE_KINDS = Set.new(["type-name", "left-paren", "name", "comma", "right-paren"])
 # The field of the value the entry shows, and the start of the names of the function and the struct of an entry.
 SHOWN = "repl_shown_"
 ENTRY = "repl_entry_"
@@ -312,6 +314,7 @@ def items_of(session: Session, text: String) -> Items
     Diag.Outcome.Done(tokens) ->
       kinds = tokens.map { |token: Tokens.Token| token.kind }.filter { |kind: String| kind != "NL" and kind != "EOF" }
       return Items.Incomplete if kinds.size > 0 and kinds[kinds.size - 1] == "DOC"
+      return Items.Incomplete if attribute_last?(kinds)
 
       reserved = tokens.filter { |token: Tokens.Token| reserved?(token) }
       if reserved.size > 0
@@ -330,6 +333,13 @@ def items_of(session: Session, text: String) -> Items
           Items.Found(items.map { |item: Parser.EntryItem| with_bodies(item, openers, lines) })
       end
   end
+end
+
+# True when the entry ends in attribute lines, which the struct on a later line completes: nothing but the tokens of an
+# attribute follows its last `@`.
+def attribute_last?(kinds: List[String]) -> Bool
+  tail = kinds.reverse.take_while { |kind: String| ATTRIBUTE_KINDS.include?(kind) }
+  tail.size < kinds.size and kinds[kinds.size - tail.size - 1] == "at"
 end
 
 # The heredoc openers of the text by line, each once (the string tokens of a heredoc all stand where its opener does).

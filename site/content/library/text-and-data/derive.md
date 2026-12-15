@@ -50,11 +50,9 @@ true
 
 ## The `@Derive` attribute
 
-`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`. The file that declares the struct imports `std/derive`; a file that only calls the methods does not.
+`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`. It needs no import: the attribute brings in `std/derive` by itself, and `Derive` is a reserved name, so no declaration or other import may take it (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
 
 ```agentica
-import Derive from "std/derive"
-
 @Derive(to_map, key)
 struct User
   name: String
@@ -76,7 +74,7 @@ end
 true
 ```
 
-The derivations are `to_map` and `key`; `from_map` is still the call above. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, a field named like a derivation is `CHECK-DERIVE-CLASH`, and a file without an import of `std/derive` is `CHECK-DERIVE-IMPORT`. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
+The derivations are `to_map` and `key`; `from_map` is still the call above. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named like a derivation is `CHECK-DERIVE-CLASH`. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
 
 ## Errors
 
