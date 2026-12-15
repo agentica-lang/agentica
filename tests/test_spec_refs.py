@@ -9,7 +9,7 @@ import pytest
 
 from tests.agentica_test import SLOW, cli, run, vm_environment
 from tests.span_support import end, problem, start, where
-from tests.test_spec_type_at import (AGENTS, AGENTS_FACADE, AGENTS_NAMED, AGENTS_THROUGH, AGENTS_USER, LIMITS,
+from tests.test_spec_type_at import (AGENTS, AGENTS_FACADE, AGENTS_NAMED, AGENTS_THROUGH, AGENTS_USER, BLOCKS, LIMITS,
                                      NAMED_LIB, NAMED_USE, TWINS, write_agents)
 
 MODELS = """LIMIT = 10
@@ -988,3 +988,67 @@ def test_a_generic_a_block_and_a_std_function_are_used_by_name_too(named):
     assert places(std)[0] == ("use.agc", *where(NAMED_USE, "fallback: \"x/y\""), "argument", "kind")
     # A builtin declares no parameter: the name of its argument is no expression, as before.
     problem(refs(("use.agc", where(NAMED_USE, "separator")), cwd=named), "QUERY-NO-EXPRESSION", 2)
+
+
+ORM = """@Derivation(row)
+def to_row[T](value: T) -> String = "r"
+
+@Derivation(row)
+def row_schema[T]() -> String = "s"
+"""
+
+DERIVING = """import Orm from "orm"
+
+@Derive(Orm.row, key)
+struct Dot
+  x: Int
+end
+
+def main() -> Void
+  puts(Dot(x: 1).to_row + Dot.row_schema + Dot(x: 1).key)
+end
+"""
+
+
+@pytest.fixture
+def deriving(tmp_path):
+    (tmp_path / "orm.agc").write_text(ORM, encoding="utf-8")
+    (tmp_path / "main.agc").write_text(DERIVING, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_group_in_an_attribute_is_a_use_of_each_function_of_the_group(deriving):
+    """`row` of `@Derive(Orm.row)` stands for the first function of the group; every function of the group counts the
+    attributes that name it, `@Derivation(row)` above each function too."""
+    on_group = answer(("main.agc", where(DERIVING, "row,")), cwd=deriving)
+    assert (on_group["definition"]["name"], on_group["definition"]["module"]) == ("to_row", "orm.agc")
+    attributes = [("orm.agc", 1, 13, "attribute", None), ("orm.agc", 4, 13, "attribute", None),
+                  ("main.agc", 3, 13, "attribute", None)]
+    assert places(on_group) == [("main.agc", 3, 13, "attribute", None),
+                                ("main.agc", *where(DERIVING, "to_row"), "call", "main"),
+                                ("orm.agc", 1, 13, "attribute", None), ("orm.agc", 4, 13, "attribute", None)]
+    on_call = answer(("main.agc", where(DERIVING, "row_schema")), cwd=deriving)
+    assert on_call["definition"]["name"] == "row_schema"
+    assert sorted(places(on_call)) == sorted(attributes + [("main.agc", *where(DERIVING, "row_schema"), "call",
+                                                            "main")])
+
+
+def test_a_group_of_std_derive_in_an_attribute_is_a_use_of_its_function(deriving):
+    found = answer(("main.agc", where(DERIVING, "key")), cwd=deriving)
+    assert (found["definition"]["name"], found["definition"]["module"]) == ("key", "std/derive.agc")
+    assert ("main.agc", *where(DERIVING, "key"), "attribute", None) in places(found)
+
+
+def test_a_group_of_a_module_block_and_a_derivation_argument_are_uses_of_their_functions(tmp_path):
+    """The same answer from the group in the block, from its `@Derivation` and from `Shapes.lines` at the top."""
+    (tmp_path / "main.agc").write_text(BLOCKS, encoding="utf-8")
+    lines = [("main.agc", 2, 11, "attribute", None), ("main.agc", 7, 15, "attribute", None),
+             ("main.agc", 11, 16, "attribute", None), ("main.agc", *where(BLOCKS, "to_lines +"), "call", "main"),
+             ("main.agc", *where(BLOCKS, "to_lines + to"), "call", "main")]
+    for needle, nth in [("(lines", 1), ("(lines", 2), (".lines", 1)]:
+        found = answer(("main.agc", where(BLOCKS, needle, 1, nth)), cwd=tmp_path)
+        assert (found["definition"]["name"], places(found)) == ("to_lines", lines), needle
+    row = answer(("main.agc", where(BLOCKS, "(row", 1)), cwd=tmp_path)
+    assert (row["definition"]["name"], places(row)) == ("to_row", [("main.agc", 16, 13, "attribute", None),
+                                                                     ("main.agc", *where(BLOCKS, "to_row(1"), "call",
+                                                                      "main")])

@@ -52,7 +52,8 @@ end
 ## One top-level declaration. `kind` is "function", "struct", "enum", "alias", "resource", "constant" or "module";
 ## `span` is the whole declaration, and `name_span` the name alone. `agentica doc` lists the
 ## exported ones only; `agentica outline` lists all of them. A struct lists its public fields only; private_line is the
-## span of its `private` line when it has private fields, which the readers show as one line.
+## span of its `private` line when it has private fields, which the readers show as one line. `derived` holds the
+## methods of its `@Derive(...)`, which only `agentica outline` fills (query/outline.agc).
 struct Item
   kind: String
   name: String
@@ -64,6 +65,16 @@ struct Item
   detail: Detail
   private_line: Optional[Source.Span] = none
   reexport: String = ""
+  derived: List[Derived] = []
+end
+
+## A method that a struct derives: its name, `value` for a method of a value or `type` for one called on the struct's
+## name, the group as the attribute writes it (`Orm.row`, `key`) and the signature of the function that gives it.
+struct Derived
+  name: String
+  kind: String
+  group: String
+  signature: String
 end
 
 ## A documented module: its doc and its exported items.

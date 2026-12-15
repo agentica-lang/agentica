@@ -289,3 +289,77 @@ def test_a_facade_of_a_facade_lists_the_original_declaration(tmp_path):
     (tmp_path / "outer.agc").write_text('import Inner from "inner"\n\nexport Inner.make\n', encoding="utf-8")
     make = items_by_name(answer("outer.agc", cwd=tmp_path))["make"]
     assert (make["signature"], make["doc"], make["span"]["file"]) == ("make() -> Int", "Makes a user.", "outer.agc")
+
+
+ORM = ('@Derivation(row)\ndef to_row[T](value: T) -> String = "r"\n\n'
+       '@Derivation(row)\ndef row_schema[T]() -> String = "s"\n')
+DERIVING = """import Orm from "orm"
+
+@Derive(Orm.row, key)
+struct Dot
+  x: Int
+end
+
+module Shapes
+  @Derive(lines)
+  struct Box
+    w: Int
+  end
+
+  @Derivation(lines)
+  def to_lines[T](value: T) -> String = "l"
+end
+
+struct Plain
+  x: Int
+end
+"""
+
+
+def test_a_struct_lists_its_derived_methods_with_their_kind_group_and_signature(tmp_path):
+    (tmp_path / "orm.agc").write_text(ORM, encoding="utf-8")
+    (tmp_path / "main.agc").write_text(DERIVING, encoding="utf-8")
+    items = items_by_name(answer("main.agc", cwd=tmp_path))
+    assert items["Dot"]["derived"] == [
+        {"name": "to_row", "kind": "value", "group": "Orm.row", "signature": "to_row[T](value: T) -> String"},
+        {"name": "row_schema", "kind": "type", "group": "Orm.row", "signature": "row_schema[T]() -> String"},
+        {"name": "key", "kind": "value", "group": "key", "signature": "key[T](value: T) -> String"},
+    ]
+    assert items["Plain"]["derived"] == []
+    box = [inner for inner in items["Shapes"]["items"] if inner["name"] == "Box"][0]
+    assert box["derived"] == [
+        {"name": "to_lines", "kind": "value", "group": "lines", "signature": "to_lines[T](value: T) -> String"},
+    ]
+    result = outline("outline", "main.agc", cwd=tmp_path)
+    assert (result.code, result.stderr) == (0, "")
+    assert result.stdout.split("\n")[1:6] == [
+        "main.agc:4:1 struct Dot",
+        "main.agc:5:3 field Dot.x: Int",
+        "main.agc:4:8 derived value Dot.to_row from Orm.row",
+        "main.agc:4:8 derived type Dot.row_schema from Orm.row",
+        "main.agc:4:8 derived value Dot.key from key",
+    ]
+
+
+def test_a_struct_whose_file_does_not_link_lists_no_derived_method(tmp_path):
+    """`outline` never fails for a missing import: the derived methods need the link, so there are none."""
+    (tmp_path / "main.agc").write_text(DERIVING, encoding="utf-8")
+    items = items_by_name(answer("main.agc", cwd=tmp_path))
+    assert (items["Dot"]["derived"], [field["name"] for field in items["Dot"]["fields"]]) == ([], ["x"])
+
+
+def test_an_unused_import_does_not_hide_the_derived_methods(tmp_path):
+    """The link of `outline` is a query's: an import that nothing uses yet is no failure."""
+    (tmp_path / "orm.agc").write_text(ORM, encoding="utf-8")
+    (tmp_path / "util.agc").write_text("def f() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "main.agc").write_text('import Util from "util"\n' + DERIVING, encoding="utf-8")
+    dot = items_by_name(answer("main.agc", cwd=tmp_path))["Dot"]
+    assert [found["name"] for found in dot["derived"]] == ["to_row", "row_schema", "key"]
+
+
+def test_a_facade_with_an_unused_import_lists_its_reexports(tmp_path):
+    (tmp_path / "models.agc").write_text("## Makes a user.\ndef make() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "util.agc").write_text("def f() -> Int = 1\n", encoding="utf-8")
+    (tmp_path / "facade.agc").write_text('import Models from "models"\nimport Util from "util"\n\nexport Models.make\n',
+                                         encoding="utf-8")
+    assert items_by_name(answer("facade.agc", cwd=tmp_path))["make"]["doc"] == "Makes a user."

@@ -44,7 +44,8 @@ src/orders.agc:8:1 def total(order: Order) -> Int
 ```
 
 It parses: imports need not exist and no `main` is needed (only a file with
-re-exports is linked, to list the original declarations). FILE may be a
+re-exports is linked, to list the original declarations, and one with
+`@Derive` above a struct, to list its derived methods). FILE may be a
 `std/` module (`agentica outline std/queue`). Private declarations are listed
 too, with `private` in front (`agentica doc` shows only the public API).
 `--partial` is accepted and changes nothing.
@@ -52,7 +53,9 @@ too, with `private` in front (`agentica doc` shows only the public API).
 JSON: `{version, command, file, doc, imports, items}`. `items`, in source order:
 `{kind, name, exported, signature, doc, summary, span, name_span}`; `kind` is
 `function`, `struct`, `enum`, `alias`, `resource` or `constant`; a function adds
-`parameters` and `result`, a struct `fields`, an enum `variants`. A span is
+`parameters` and `result`, a struct `fields` and `derived` (`{name, kind,
+group, signature}`, `kind` `value` or `type`; empty when the file does not
+link), an enum `variants`. A span is
 `{file, range: {start: {line, column}, end: {line, column}}}`, end exclusive;
 `span` covers the whole declaration, `name_span` is the name
 alone, the place to edit. `file` is relative to the working folder when below
@@ -146,7 +149,9 @@ JSON: `{version, command, query, definition, builtin, references, skipped}`.
   `binding` (a use of a local, `x += 1` included), `import` and `export` (the
   name in an import list or a re-export), `argument` (the name of a named
   argument at a call, which `type-at` answers as its parameter: `verbose` of
-  `check(gen, verbose: true)`) or `qualifier` (the name of a module block before
+  `check(gen, verbose: true)`), `attribute` (a group in `@Derive(...)` or
+  `@Derivation(...)`: a use of each function of the group, defined by the
+  first) or `qualifier` (the name of a module block before
   one of its names: `Counter` of `Counter.start(1)`); an open set. The uses of
   an alias (`create(` after `import {make as create}`) are calls of `make`; the
   import name is `make`, so a rename compares the span text with the old name

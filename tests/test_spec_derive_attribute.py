@@ -9,7 +9,7 @@ derivation.agc.
 
 import json
 
-from tests.agentica_test import FIXTURES, cli, run, vm_environment
+from tests.agentica_test import FIXTURES, ROOT, cli, run, vm_environment
 from tests.span_support import where
 from tests.spec_support import Batch, assert_rule
 from tests.test_spec_refs import answer as refs_answer, places
@@ -605,6 +605,7 @@ def test_the_golden_prints_the_methods_of_derivations_of_an_imported_file_and_a_
     assert lines[-7:] == ["color=red size=2", "2", "color,size", "red,2", "true", "value", "left,right 1,2"]
 
 
+DERIVE_SOURCE = (ROOT / "stdlib" / "derive.agc").read_text(encoding="utf-8")
 QUERIED = IMPORT + USER + "def main() -> Void\n  u = " + MAKE + "\n  puts(u.key)\n  puts(Derive.key(u))\nend\n"
 
 
@@ -614,8 +615,10 @@ def test_a_derived_method_is_defined_and_referenced_as_its_std_derive_function(t
     assert (found["type"], found["definition"]["file"], found["definition"]["name"]) == ("String", "std/derive.agc",
                                                                                          "key")
     report = refs_answer(("main.agc", where(QUERIED, "u.key", 2)), cwd=tmp_path)
-    assert places(report) == [("main.agc", *where(QUERIED, "u.key", 2), "call", "main"),
-                              ("main.agc", *where(QUERIED, "key(u)"), "call", "main")]
+    assert places(report) == [("main.agc", *where(QUERIED, "key)"), "attribute", None),
+                              ("main.agc", *where(QUERIED, "u.key", 2), "call", "main"),
+                              ("main.agc", *where(QUERIED, "key(u)"), "call", "main"),
+                              ("std/derive.agc", *where(DERIVE_SOURCE, "@Derivation(key)", 12), "attribute", None)]
 
 
 FROM = (IMPORT + "@Derive(from_map)\nstruct User\n  name: String\nend\n\ndef main() -> Void\n"
@@ -629,8 +632,11 @@ def test_from_map_is_defined_and_referenced_as_its_std_derive_function(tmp_path)
     assert (found["type"], found["definition"]["file"], found["definition"]["name"]) == ("Result[User]",
                                                                                          "std/derive.agc", "from_map")
     report = refs_answer(("main.agc", where(FROM, "from_map(")), cwd=tmp_path)
-    assert places(report) == [("main.agc", *where(FROM, "from_map("), "call", "main"),
-                              ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main")]
+    assert places(report) == [("main.agc", *where(FROM, "from_map)"), "attribute", None),
+                              ("main.agc", *where(FROM, "from_map("), "call", "main"),
+                              ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main"),
+                              ("std/derive.agc", *where(DERIVE_SOURCE, "@Derivation(from_map)", 12), "attribute",
+                               None)]
 
 
 SIZED = ('import Heap from "std/heap"\n\n@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n'

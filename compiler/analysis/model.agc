@@ -45,7 +45,8 @@ end
 ## struct its `fields`, an enum its `variants` and a module block the `items` it declares; the other lists are empty.
 ## A struct lists its public fields only, and `private_range` holds the range of its `private` line when it has private
 ## fields (empty otherwise). `reexport` is `Alias.name` for the item of a re-export (`export Alias.name`) and ""
-## otherwise; the text form of `outline` prints it as written.
+## otherwise; the text form of `outline` prints it as written. `derived` holds the methods that a struct's `@Derive`
+## gives it, found when the file links (empty otherwise).
 struct Item
   kind: String
   name: String
@@ -62,6 +63,17 @@ struct Item
   items: List[Item]
   private_range: List[Diagnostics.Region] = []
   reexport: String = ""
+  derived: List[Derived] = []
+end
+
+## A method that a struct derives: its name, `kind` `value` (called on a value, `user.to_row`) or `type` (called on
+## the struct's name, `User.row_schema`), the group as the attribute writes it (`Orm.row`, `key`) and the signature of
+## the function that gives it.
+struct Derived
+  name: String
+  kind: String
+  group: String
+  signature: String
 end
 
 ## One name of an import list: `name` in the module, `local` in the file.

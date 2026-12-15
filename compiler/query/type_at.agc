@@ -112,6 +112,11 @@ def answer_at(
         none -> module = module
       end
 
+      if token == "name" and attribute_line?(module.text, offset)
+        found = attribute_answer(linked, checked, offset)
+        return Diag.Outcome.Done(found[0]) if found.size > 0
+      end
+
       # A type is before the expressions: the parameters of a block are inside the block, which holds the position.
       if type_token?(module.text, token, offset)
         found = type_answer(linked, checked, offset)
@@ -235,7 +240,7 @@ end
 # so a type in a function that failed to check is answered too.
 def type_answer(linked: Linker.Linked, checked: Checker.Checked, offset: Int) -> List[Answer]
   module = linked.modules[0]
-  sites = Sites.of_types(module, checked, Sites.declared_names(linked.modules))
+  sites = Sites.of_types(module, checked, Sites.known(linked.modules))
   case Sites.innermost(sites, offset)
     none -> []
     some(site) ->
@@ -246,6 +251,44 @@ def type_answer(linked: Linker.Linked, checked: Checker.Checked, offset: Int) ->
           span: site.reach,
           text: text,
           type: text,
+          definition: Definitions.of_name(linked.modules, site.target.name),
+          builtin: none,
+        ),
+      ]
+  end
+end
+
+# Whether the line of `offset` is an attribute: its first character that is not a space is `@`.
+def attribute_line?(text: String, offset: Int) -> Bool
+  at = offset
+  while at > 0 and text.at(at - 1) != "\n"
+    at -= 1
+  end
+
+  while at < offset and text.at(at) == " "
+    at += 1
+  end
+
+  text.at(at) == "@"
+end
+
+# A derivation group in an attribute (`row` of `@Derive(Orm.row)` or of `@Derivation(row)`), as the sites of
+# query/sites.agc list it: the first function of the group.
+def attribute_answer(linked: Linker.Linked, checked: Checker.Checked, offset: Int) -> List[Answer]
+  module = linked.modules[0]
+  sites = Sites.of_module(module, checked, Sites.known(linked.modules), "").filter do |site: Sites.Site|
+    site.kind == "attribute"
+  end
+
+  case Sites.innermost(sites, offset)
+    none -> []
+    some(site) ->
+      [
+        Answer(
+          kind: "name",
+          span: site.span,
+          text: source_text(module.text, site.span),
+          type: "",
           definition: Definitions.of_name(linked.modules, site.target.name),
           builtin: none,
         ),

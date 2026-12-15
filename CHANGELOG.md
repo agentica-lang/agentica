@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `refs` and `type-at` take a derivation group in `@Derive(...)` or `@Derivation(...)` as a use of each function of the group, defined by the first; `outline` lists the derived methods of each struct (#2291).
 - `@Derivation(group)` above a generic function `def f[T](value: T)` puts it in a derivation group; `@Derive(group)` above a struct of the same file gives the struct one method for each function of the group, named as the function (`value.f`) (#2291).
 - A derivation function with its type parameter in no parameter, such as `def row_schema[T]() -> String`, is a derivation of the type: the struct derives `User.row_schema` or `User.from_row(row)`, and its name binds the type parameter (#2291).
 - `@Derive(Alias.group)` gives a struct the methods of a public derivation group of an imported module, a package module or a module block, such as `@Derive(Orm.row)` after `import Orm from "orm"` (#2291).

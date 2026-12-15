@@ -21,7 +21,8 @@ end
 
 ## `{kind, name, signature, summary, doc, span}` and, by kind, the parameters and the result, the fields (the public
 ## ones) and `private_fields` or the variants, or the `items` of a module block. `located` adds what `agentica outline`
-## lists: `exported` and the `name_span` of the item and of each field or variant.
+## lists: `exported` and the `name_span` of the item and of each field or variant, and the `derived` methods of a
+## struct.
 def item_json(module: String, item: Model.Item, located: Bool) -> JSON.Value
   fields: Map[String, JSON.Value] = {
     "kind": JSON.from(item.kind),
@@ -48,6 +49,9 @@ def item_json(module: String, item: Model.Item, located: Bool) -> JSON.Value
     members_json = item.fields.map do |member: Model.Field| field_json(module, member, located) end
     fields = fields.put("fields", JSON.array(members_json))
     fields = fields.put("private_fields", JSON.from(item.private_range.size > 0))
+    if located
+      fields = fields.put("derived", JSON.array(item.derived.map do |found: Model.Derived| derived_json(found) end))
+    end
   elsif item.kind == "enum"
     variants_json = item.variants.map do |variant: Model.Variant| variant_json(module, variant, located) end
     fields = fields.put("variants", JSON.array(variants_json))
@@ -111,6 +115,16 @@ def parameter_json(parameter: Model.Parameter) -> JSON.Value
     "name": JSON.from(parameter.name),
     "type": JSON.from(parameter.type),
     "default": text_json(parameter.default),
+  })
+end
+
+# `{name, kind, group, signature}` of a derived method.
+def derived_json(found: Model.Derived) -> JSON.Value
+  JSON.object({
+    "name": JSON.from(found.name),
+    "kind": JSON.from(found.kind),
+    "group": JSON.from(found.group),
+    "signature": JSON.from(found.signature),
   })
 end
 

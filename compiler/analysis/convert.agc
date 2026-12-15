@@ -73,6 +73,9 @@ def item(declared: DocModel.Item) -> Model.Item
     items: items,
     private_range: declared.private_line.map { |span: Source.Span| [DiagnosticModel.range_of(span)] }.unwrap_or([]),
     reexport: declared.reexport,
+    derived: declared.derived.map do |found: DocModel.Derived|
+      Model.Derived(name: found.name, kind: found.kind, group: found.group, signature: found.signature)
+    end,
   )
 end
 
