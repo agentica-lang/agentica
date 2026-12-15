@@ -125,11 +125,8 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
   name = Comptime.build_name(node)
   head = Source.Span(start: Ast.expr_span(node.target).start, stop: node.name_span.stop)
   if cx.template
-    current = Comptime.left_to_instances(cx, st, block.body, [])
-    if cx.type_params.include?(name)
-      current = State.use_json(current, State.JsonUse.Fields(T.Type.Var(name)))
-      return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name))))
-    end
+    current = Comptime.left_to_instances(st, block.body, [])
+    return ok(State.Out(st: current, type: T.Type.Result(T.Type.Var(name)))) if cx.type_params.include?(name)
 
     built = try Comptime.build_owner(cx, current, node)
     try buildable(cx, current, built, head)
@@ -149,9 +146,10 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
     end
 
     copy = AstCopy.copy_body(block.body, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = try Comptime.spend(cx, current, copy.next_id - first)
+    current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: struct_name, name: field.name, type: field.type)
-    inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound))
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(block.params[0].name, bound), quiet: false)
     made = built_field(inside, State.enter(current.with(loops: 0)), copy.body, field, block.span)
     return error(Comptime.in_copy(made.message, head, struct_name, field.name)) if !made.ok?
 
@@ -235,9 +233,13 @@ def check_function_body(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> R
   return ok(st) if extern?(node)
 
   signature = cx.functions[node.name]
-  here = State.forget_locals(
-    st.with(loops: 0, result: State.Slot.Known(signature.result), signature: signature_text(node, signature)),
-  )
+  shown = signature_text(node, signature)
+  start = st
+  if cx.holder == ""
+    start = State.start_root(st, node.name, cx.file, node.name_span, shown)
+  end
+
+  here = State.forget_locals(start.with(loops: 0, result: State.Slot.Known(signature.result), signature: shown))
 
   # Analysis.bodies reads the result type at the id of its annotation; it is in `bound`, not `types`, which holds the
   # types of expressions.
@@ -633,7 +635,7 @@ def check_comptime_if(cx: State.Cx, st: State.St, node: Ast.IfStmt) -> Result[St
       conditions = conditions.push(branch.condition)
     end
 
-    return ok(Comptime.left_to_instances(cx, st, bodies.concat(node.else_body.unwrap_or([])), conditions))
+    return ok(Comptime.left_to_instances(st, bodies.concat(node.else_body.unwrap_or([])), conditions))
   end
 
   chosen = try Comptime.choose(cx, st, node)
@@ -718,7 +720,7 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     )
   end
 
-  return ok(Comptime.left_to_instances(cx, st, [Ast.Stmt.For(node)], [])) if cx.template
+  return ok(Comptime.left_to_instances(st, [Ast.Stmt.For(node)], [])) if cx.template
 
   iterated = try Comptime.owner(cx, st, node)
   owner = T.name(iterated)
@@ -739,9 +741,10 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
     end
 
     copy = AstCopy.copy_body(node.body, first)
-    current = current.with(types: current.types.concat(State.no_types(copy.next_id - current.types.size)))
+    current = try Comptime.spend(cx, current, copy.next_id - first)
+    current = State.grow_types(current, copy.next_id)
     bound = State.ComptimeField(owner: owner, name: field.name, type: field.type)
-    inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound))
+    inside = cx.with(comptime_fields: cx.comptime_fields.put(node.variable, bound), quiet: false)
     done = check_block(inside, State.enter(current.with(loops: 0)), copy.body)
     return error(Comptime.in_copy(done.message, Ast.expr_span(node.iterable), owner, field.name)) if !done.ok?
 
@@ -750,7 +753,9 @@ def check_comptime_for(cx: State.Cx, st: State.St, node: Ast.ForStmt) -> Result[
       current = State.mirror(current, copy.ids)
     end
 
-    statements = statements.concat(copy.body)
+    for statement in copy.body
+      statements = statements.push(statement)
+    end
   end
 
   ok(current.with(unrolled: current.unrolled.put(node.id, statements)))
@@ -1761,6 +1766,8 @@ end
 # CHECK-PRIVATE-FIELD at the head of a `T.build` of a struct with private fields that this module may not name, as for
 # a construction.
 def buildable(cx: State.Cx, st: State.St, owner: T.Type, head: Source.Span) -> Result[Void]
+  return error(State.not_constructible(cx, st, T.name(owner), head)) if Builtins.SEALED.include?(T.name(owner))
+
   hidden = State.private_fields(cx, T.name(owner))
   return error(State.private_field(cx, st, T.name(owner), hidden[0], head)) if hidden.size > 0
 

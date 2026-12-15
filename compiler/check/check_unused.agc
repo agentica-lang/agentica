@@ -12,7 +12,7 @@ import State from "check_state"
 ## the value could only have been used for itself: a pure builtin, a to_s on a data value, a .with, a lambda. Anything
 ## else, and any Void value, is fine.
 def check_unused_value(cx: State.Cx, st: State.St, value: Ast.Expr, type: T.Type) -> Result[Bool]
-  return ok(true) if T.is?(type, "Void")
+  return ok(true) if T.is?(type, "Void") or cx.quiet
 
   case value
     Ast.Expr.BlockLit(found) if found.lambda ->

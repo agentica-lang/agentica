@@ -28,6 +28,7 @@
 
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
+import Walk from "../syntax/ast_walk"
 import Lexer from "../syntax/lexer"
 import Parser from "../syntax/parser"
 import Declarations from "declarations"
@@ -119,7 +120,8 @@ def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[S
   # A module block of the file is checked with the file's private functions, which a stub leaves out.
   return none if Declarations.modules_of(program.declarations).size > 0
 
-  cuts = cuts_of(text, program.declarations, kept)
+  whole = with_callees(program.declarations, kept)
+  cuts = cuts_of(text, program.declarations, whole)
   return none if !cuts.ok? or cuts.unwrap!.size == 0
 
   pieces: List[String] = []
@@ -131,7 +133,7 @@ def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[S
   end
 
   stub = pieces.push(text.slice(at, text.length - at)).join("")
-  return some(stub) if stub.length == text.length and same_declarations?(program, stub)
+  return some(stub) if stub.length == text.length and same_declarations?(program, stub, whole)
 
   none
 end
@@ -276,6 +278,46 @@ def cuts_of(text: String, declarations: List[Ast.Decl], kept: Set[String]) -> Re
   end
 
   ok(cuts)
+end
+
+# The kept functions and every function of the file that one of them calls or names, to a fixed point: a template is
+# checked again for each new instance, with the private functions it uses.
+def with_callees(declarations: List[Ast.Decl], kept: Set[String]) -> Set[String]
+  return kept if kept.size == 0
+
+  bodies: Map[String, List[Ast.Stmt]] = {}
+  for wrapped in declarations
+    case Declarations.unwrap(wrapped)
+      Ast.Decl.Function(node) -> bodies = bodies.put(node.name, node.body)
+      _ -> next
+    end
+  end
+
+  found = kept
+  work = kept.to_a
+  while !work.empty?
+    name = work[work.size - 1]
+    work = work.take(work.size - 1)
+    nodes = bodies.get(name, []).map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
+    at = 0
+    while at < nodes.size
+      named = case nodes[at]
+        Walk.Node.Expr(Ast.Expr.Call(call)) -> call.name
+        Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> ref.name
+        _ -> ""
+      end
+
+      if bodies.has_key?(named) and !found.include?(named)
+        found = found.add(named)
+        work = work.push(named)
+      end
+
+      nodes = nodes.concat(Walk.children(nodes[at]))
+      at += 1
+    end
+  end
+
+  found
 end
 
 # Whether the stub can leave out the whole of a function: a private one, which the importers of its file cannot name
@@ -480,25 +522,25 @@ end
 
 # Whether the stub parses, and to the same declarations as the text: the same names, and each declaration over the same
 # characters, so the spans of the headers are those of the text.
-def same_declarations?(program: Ast.Program, stub: String) -> Bool
+def same_declarations?(program: Ast.Program, stub: String, whole: Set[String]) -> Bool
   case Lexer.lex(stub)
     Diag.Outcome.Failed(_) -> false
     Diag.Outcome.Done(tokens) ->
       case Parser.parse(tokens, 0)
         Diag.Outcome.Failed(_) -> false
-        Diag.Outcome.Done(parsed) -> same_list?(kept_declarations(program.declarations), parsed.declarations)
+        Diag.Outcome.Done(parsed) -> same_list?(kept_declarations(program.declarations, whole), parsed.declarations)
       end
   end
 end
 
-# The declarations that a stub keeps: all but the private functions it leaves out.
-def kept_declarations(declarations: List[Ast.Decl]) -> List[Ast.Decl]
-  declarations.select do |wrapped: Ast.Decl| kept?(wrapped) end
+# The declarations that a stub keeps: all but the private functions it leaves out, which are not in `whole`.
+def kept_declarations(declarations: List[Ast.Decl], whole: Set[String]) -> List[Ast.Decl]
+  declarations.select do |wrapped: Ast.Decl| kept?(wrapped, whole) end
 end
 
-def kept?(wrapped: Ast.Decl) -> Bool
+def kept?(wrapped: Ast.Decl, whole: Set[String]) -> Bool
   case wrapped
-    Ast.Decl.Function(node) -> !droppable?(wrapped, node)
+    Ast.Decl.Function(node) -> whole.include?(node.name) or !droppable?(wrapped, node)
     _ -> true
   end
 end

@@ -152,7 +152,7 @@ def check_struct_update(cx: State.Cx, st: State.St, node: Ast.StructUpdate) -> R
   end
 
   name = T.name(target.type)
-  return error(not_constructible(cx, target.st, name, node.span)) if Builtins.SEALED.include?(name)
+  return error(State.not_constructible(cx, target.st, name, node.span)) if Builtins.SEALED.include?(name)
 
   if !updatable?(cx, node.visible, name)
     return error(
@@ -782,19 +782,6 @@ def finish_constructor(
   ok(State.Out(st: st, type: type))
 end
 
-# CHECK-NOT-CONSTRUCTIBLE for a construction or a .with of a builtin record that only its builtins build, so that each
-# value is valid (a Time.Date is a real day).
-def not_constructible(cx: State.Cx, st: State.St, name: String, span: Source.Span) -> String
-  State.fail_help(
-    cx,
-    st,
-    "CHECK-NOT-CONSTRUCTIBLE",
-    "#{T.display_name(name)} is built only by its builtins",
-    span,
-    "use #{T.display_name(name)}.new(...), which checks the fields and returns a Result",
-  )
-end
-
 # Type(name: value, ...) for a struct. A generic struct takes its type arguments from the field values, left to right
 # as they are written, and from the expected type.
 def check_struct_construct(cx: State.Cx, st: State.St, node: Ast.Construct, expected: T.Type) -> Result[State.Out]
@@ -813,7 +800,7 @@ def check_struct_construct(cx: State.Cx, st: State.St, node: Ast.Construct, expe
     )
   end
 
-  return error(not_constructible(cx, st, name, node.span)) if Builtins.SEALED.include?(name)
+  return error(State.not_constructible(cx, st, name, node.span)) if Builtins.SEALED.include?(name)
 
   fields = cx.structs.get(name)
   if fields.none?
@@ -969,6 +956,9 @@ end
 # A builtin record can always be updated; a struct of the program only when the file may build it. `none`: the program
 # is not linked, every struct is visible.
 def updatable?(cx: State.Cx, visible: Optional[List[String]], name: String) -> Bool
+  # An instance of a template names the structs of its bound types.
+  return true if cx.opened.include?(name)
+
   case visible
     some(names) -> RECORDS.has_key?(name) or names.any? do |item: String| item == name end
     none -> true

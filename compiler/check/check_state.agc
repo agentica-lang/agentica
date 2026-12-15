@@ -108,6 +108,25 @@ struct Instance
   span: Source.Span
 end
 
+## What an instance adds to each function that reaches it (Comptime.reach): its size in nodes (its template's, then
+## its comptime copies' too once it is checked), the instances it asks for, and the functions that reach it.
+struct Reach
+  size: Int
+  asks: List[String]
+  roots: List[String]
+end
+
+## What one function reaches: the nodes of its comptime copies and of every instance it reaches, through other
+## instances too, and those instances, each counted once; and where it is reported when it goes past the budget (its
+## file, the span of its name and its signature).
+struct Charge
+  nodes: Int
+  reached: Set[String]
+  file: String
+  span: Source.Span
+  signature: String
+end
+
 ## The parameter types and the result type of a function, and how many arguments a call takes (Defaults.Shape). A
 ## generic function lists its type parameters; its types have them as type variables. names are the parameter names,
 ## which a call may give its arguments with.
@@ -157,8 +176,8 @@ end
 ## type arguments for the JSON.encode and JSON.from calls of its body and of the generic functions it calls
 ## (checker.agc computes it before the bodies are checked): each is a type variable, or an Optional, JSON.Field or Map
 ## key of one, that must be encodable once the variables are bound. field_needs holds, the same way, the types whose
-## fields a template loops over (`comptime for field in T.members`), directly or through the generic functions it
-## calls: the private fields of every struct in them must be visible where the variables are bound. lenient is the
+## fields a template reads and builds (every type parameter of a template), directly or through the generic functions
+## it calls: the private fields of every struct in them must be visible where the variables are bound. lenient is the
 ## files in which a name that nothing reads is no error (CHECK-UNUSED-VARIABLE): the roots of a query, as for an unused
 ## import. std is the prefixes of the modules of the standard library. modules are the linked modules (for
 ## Linker.std_written). comptime_fields holds, by the name of each `comptime for` around the code being checked, the
@@ -166,7 +185,9 @@ end
 ## templates holds each template by linked name; while an instance is checked, bound_types holds the type bound to each
 ## type parameter of its template and opened the structs whose private fields it may read (State.Instance.opened).
 ## template is true while the body of a template is checked once for any type, where its comptime forms are left to the
-## instances.
+## instances. quiet is true in the plain code of an instance, which that check already covered: a dropped value or a
+## name that nothing reads is no error there (State.introduce_local, check_unused.agc). holder is the instance being
+## checked, "" in a function of the program.
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -201,6 +222,8 @@ struct Cx
   opened: List[String] = []
   field_needs: Map[String, List[Types.Type]] = {}
   template: Bool = false
+  quiet: Bool = false
+  holder: String = ""
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last
@@ -218,12 +241,10 @@ struct Built
 end
 
 ## What the body of a generic function does with JSON that its callers must know: Need is a JSON.encode or JSON.from
-## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Fields is a `comptime for`
-## over the fields of a type parameter (Cx.field_needs); Pass is a call or a reference of a generic function, with the
-## type arguments it binds, which may hold the variables of the body.
+## of a value whose type has type variables, with what it needs (CheckTypes.encode_needs); Pass is a call or a
+## reference of a generic function, with the type arguments it binds, which may hold the variables of the body.
 enum JsonUse
   Need(Types.Type)
-  Fields(Types.Type)
   Pass(String, Map[String, Types.Type])
 end
 
@@ -248,7 +269,11 @@ end
 ## parameter each of its arguments fills in source order (Ast.Call.slots), which the lowering reads. type_args holds
 ## the type arguments of each call of a generic function or builtin, by the id of the call (see record_type_args).
 ## unrolled holds, by the id of each `comptime for`, the statements of its checked copies in order (comptime.agc), and
-## built, by the id of each `T.build`, the checked copy of its block for each field (Built).
+## built, by the id of each `T.build`, the checked copy of its block for each field (Built). expansions counts the
+## nodes of the comptime copies of the instance being checked; root is the function (or constant) of the program being
+## checked, reaches holds each instance by name and charges each function by name (Comptime.reach), most is the most
+## that a function reaching the instance being checked has spent, sizes the nodes of each template and iterated its
+## iterated type parameters (Templates.iterated_parameters), both by template.
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc).
 struct St
@@ -277,6 +302,13 @@ struct St
   type_args: Map[Int, List[Types.Type]] = {}
   unrolled: Map[Int, List[Ast.Stmt]] = {}
   built: Map[Int, Built] = {}
+  expansions: Int = 0
+  root: String = ""
+  reaches: Map[String, Reach] = {}
+  charges: Map[String, Charge] = {}
+  most: Int = 0
+  sizes: Map[String, Int] = {}
+  iterated: Map[String, Set[String]] = {}
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
 end
@@ -315,6 +347,17 @@ def no_types(count: Int) -> List[Types.Type]
   end
 
   types
+end
+
+## The state with a slot with no type for every id below `next_id`, for a copy whose ids end there. The slots are
+## pushed one by one: a concat would build the whole list again for each copy.
+def grow_types(st: St, next_id: Int) -> St
+  types = st.types
+  while types.size < next_id
+    types = types.push(Types.Type.Unknown)
+  end
+
+  st.with(types: types)
 end
 
 ## The state with what the check of a copy learned about each node (its type, resolution and bound names) put on the
@@ -512,12 +555,31 @@ def introduce_local(
   shown: Source.Span,
   value: Optional[Ast.Expr],
 ) -> Result[St]
-  return introduce_slot(cx, st, name, type, span, immutable, -1) if name.start_with?("_")
+  return introduce_slot(cx, st, name, type, span, immutable, -1) if name.start_with?("_") or cx.quiet
 
   key = shown.start.offset
   introduced = try introduce_slot(cx, st, name, type, span, immutable, key)
   local = Local(name: name, span: shown, origin: origin, type: type, value: value, tryable: try_allowed?(introduced))
   ok(introduced.with(locals: introduced.locals.put(key, local)))
+end
+
+## CHECK-NOT-CONSTRUCTIBLE for a construction, a .with or a T.build of a builtin record that only its builtins build,
+## so that each value is valid (a Time.Date is a real day).
+def not_constructible(cx: Cx, st: St, name: String, span: Source.Span) -> String
+  fail_help(
+    cx,
+    st,
+    "CHECK-NOT-CONSTRUCTIBLE",
+    "#{Types.display_name(name)} is built only by its builtins",
+    span,
+    "use #{Types.display_name(name)}.new(...), which checks the fields and returns a Result",
+  )
+end
+
+## The state at the start of the check of `root`, a function or constant of the program in `file`, named at `span`.
+def start_root(st: St, root: String, file: String, span: Source.Span, signature: String) -> St
+  charge = Charge(nodes: 0, reached: Set.new([]), file: file, span: span, signature: signature)
+  st.with(root: root, charges: st.charges.put(root, charge))
 end
 
 ## The state after the name of `binding` was read, unless it is the name that is being assigned.

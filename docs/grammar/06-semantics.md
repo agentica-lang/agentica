@@ -741,9 +741,13 @@ caller's type has `age`, and a template nobody calls is still checked. Each
 call or reference that binds its type parameters asks for an *instance*, a
 copy of the body with those types in place of the parameters, where the
 comptime forms (the bodies and conditions of `comptime for` and `comptime if`,
-`value[field]`, `field.name`, `field.type`) are checked; the program runs that
-copy. A `comptime for` in a template may iterate a type parameter,
-`T.members`:
+the blocks of `T.build`, `value[field]`, `field.name`, `field.type`) are
+checked; the program runs that copy. The code of an instance outside its
+comptime forms was checked with the template, so a dropped value there
+(`CHECK-UNUSED-RESULT`, `CHECK-UNUSED-VALUE`) or a name read only in branches
+that the bound type does not take (`CHECK-UNUSED-VARIABLE`) is no error; in
+the comptime forms they are errors, as anywhere. A `comptime for` in a
+template may iterate a type parameter, `T.members`:
 
 ```ruby
 def row[T](value: T) -> List[String]
@@ -762,27 +766,35 @@ a generic struct has its type argument (`value: Int` here). The rules:
 - A call that binds an iterated `T` to anything but a struct with fields is
   `CHECK-COMPTIME-STRUCT` at the first argument whose type holds `T`, or at the
   call when the expected result binds it.
-- The call that binds `T` decides privacy, as for JSON. A template that loops
-  over `T.members`, directly or through the generic functions it calls, needs
-  the fields of `T`. A comptime form that calls or names (`&f`) a generic
-  function or uses `JSON.encode` or `JSON.from` needs the fields of every type
-  parameter of its template: simple to state, at the cost of refusing another
-  module's private struct a little more often. The need checks every struct
-  reachable through the bound type, its fields included: a call that binds `T`
-  to a type holding a struct with private fields (`Box[Secret]` holds `Secret`)
-  is `CHECK-PRIVATE-FIELD` at that argument outside the struct's module, even
+- The call that binds the type parameters decides privacy, as for JSON. A
+  template reads and builds the structs of its bound types, so it needs the
+  fields of every type parameter. The need checks every struct reachable
+  through the bound type, its fields included: a call that binds `T` to a type
+  holding a struct with private fields (`Box[Secret]` holds `Secret`) is
+  `CHECK-PRIVATE-FIELD` at that argument outside the struct's module, even
   when the template reads only field names, and so is a struct that only holds
-  another module's handle. A template that never needs `T` takes it from
-  anywhere. One instance serves every call with the same types, and reads the
-  fields that those calls were allowed to read.
+  another module's handle. The need passes on to the generic functions that a
+  template calls. One instance serves every call with the same types, and its
+  comptime forms may read, update (`with`) and build (`T.build`) every field
+  of the structs of those types, wherever the template is declared. `T.build`
+  of a builtin record that only its builtins make, such as `Time.Date`, is
+  `CHECK-NOT-CONSTRUCTIBLE`.
 - A problem in an instance points at the template's line, with the field's
   note at the `comptime for` and a help that names the instance
   (`row[User]`) and the line and column of the call that asked for it.
 - The comptime forms of a template that no call asks for are never checked.
-- More than 1,000 instances in a program, or a type of an instance nested
-  deeper than 32 levels or holding more than 10,000 types (a template that
-  calls itself with `Box[T]` or `Two[T, T]`), is `CHECK-EXPANSION-LIMIT` at the
-  call that asks for one more.
+- Each function of the program may expand to at most 250,000 nodes and 1,000
+  instances. Its own comptime copies (of a `comptime for` body or a `T.build`
+  block) count, and so does every instance it reaches, through other
+  instances too: each once, with its template and its own copies, whether
+  another function asked for it first or not. So a function's answer depends
+  only on its own code and the templates it reaches. One more is
+  `CHECK-EXPANSION-LIMIT` at the name of the function, so where it is
+  reported does not depend on other functions or on the check cache; nested
+  loops over wide structs and templates that spread into instances stop
+  early. A type of an instance nested deeper than 32 levels or holding more
+  than 10,000 types (a template that calls itself with `Box[T]` or
+  `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 

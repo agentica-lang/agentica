@@ -852,6 +852,118 @@ TEMPLATE = ("def cells[T](value: T) -> List[String]\n  out: List[String] = []\n 
             "def plain(n: Int) -> Int\n  return n + 1\nend\n")
 
 
+HELPED = ("def cells[T](value: T) -> List[String]\n  out: List[String] = []\n  comptime for field in T.members\n"
+          "    out = out.push(fmt(\"#{field.name}=#{value[field]}\"))\n  end\n\n  out\nend\n\n"
+          "def plain(n: Int) -> Int\n  return n + 1\nend\n\nprivate\n\n"
+          "def fmt(text: String) -> String = \"<\" + inner(text) + \">\"\n\n"
+          "def inner(text: String) -> String = text\n")
+
+
+def test_a_template_keeps_the_private_functions_it_calls_in_the_stub(ws):
+    """The stub of a module keeps a template and the private functions it names, so a warm check stays warm."""
+    main = ws.project / "helped_main.agc"
+    (ws.project / "helped.agc").write_text(HELPED, encoding="utf-8")
+    codes = []
+    for name in ("a", "b"):
+        main.write_text('import H from "helped"\n\nstruct Mine\n  %s: Int\nend\n\n'
+                        "def main() -> Void\n  puts(H.cells(Mine(%s: 2)))\nend\n" % (name, name), encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0]
+    stubs = [path.read_bytes() for path in entries(ws) if b"def cells" in path.read_bytes()]
+    assert len(stubs) == 1 and b"def fmt" in stubs[0] and b"def inner" in stubs[0]
+    assert b"return n + 1" not in stubs[0]
+
+
+def heavy_loops(name, prefix):
+    """A function `name` with two nested comptime loops over the 72 fields of `prefix`Wide."""
+    fields = ", ".join("f%d: 1" % index for index in range(72))
+    return ("def %s() -> Int\n  w = %sWide(%s)\n  total = 0\n  comptime for a in %sWide.members\n"
+            "    comptime for b in %sWide.members\n      total += w[a] + w[b]\n    end\n  end\n\n  total\nend\n"
+            % (name, prefix, fields, prefix, prefix))
+
+
+def test_the_expansion_budget_of_a_function_does_not_depend_on_a_clean_module(ws):
+    """Each function has its own budget, so a module that the cache skips cannot change the answer for another."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(72)) + "end\n\n"
+    (ws.project / "wide.agc").write_text(wide + heavy_loops("heavy", ""), encoding="utf-8")
+    main = ws.project / "wide_main.agc"
+    codes = []
+    for mine in ("", heavy_loops("mine", "L.") + "\n"):
+        call = "L.heavy() + mine()" if mine else "L.heavy()"
+        main.write_text('import L from "wide"\n\n%sdef main() -> Void\n  puts(%s)\nend\n' % (mine, call),
+                        encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0]
+
+
+def shared_instance(ws, lib, early, heavy, edited):
+    """Checks main, which calls b.g (`heavy`) and a.early (`early`), both of lib; then again after `edited` replaces
+    b.g. Each check answers alike cold and warm: g is charged for the instance it shares with early either way."""
+    (ws.project / "lib.agc").write_text(lib, encoding="utf-8")
+    (ws.project / "a.agc").write_text('import L from "lib"\n\n' + early, encoding="utf-8")
+    main = ws.project / "shared_main.agc"
+    main.write_text('import A from "a"\nimport B from "b"\n\n'
+                    "def main() -> Void\n  puts(B.g())\n  puts(A.early())\nend\n", encoding="utf-8")
+    codes = []
+    for body in (heavy, edited):
+        (ws.project / "b.agc").write_text('import L from "lib"\n\n' + body, encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    return codes
+
+
+def test_a_function_is_charged_for_an_instance_that_another_module_asked_for_first(ws):
+    """The nodes of an instance count for every function that reaches it, not only for the first."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(30)) + "end\n\n"
+    lib = ("struct One\n  a: Int\nend\n\n" + wide + "def tpl[T](v: T) -> Int\n  x = 0\n"
+           "  comptime for f in One.members\n    x += 1\n  end\n\n"
+           + "".join("  x += %d\n" % k for k in range(200)) + "  x\nend\n")
+    # g alone is under the budget by fewer nodes than tpl holds, so it is over only when tpl counts.
+    body = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(22))
+    singles = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(1000))
+    heavy = ("def g() -> Int\n  w = L.Wide(%s)\n  total = 0\n" % ", ".join("f%d: 1" % k for k in range(30))
+             + "  comptime for a in L.Wide.members\n    comptime for b in L.Wide.members\n" + body
+             + "    end\n  end\n\n" + singles + "  total + L.tpl(1)\nend\n")
+    edited = heavy.replace("total + L.tpl", "total - L.tpl")
+    codes = shared_instance(ws, lib, "def early() -> Int = L.tpl(1)\n", heavy, edited)
+    assert codes == [1, 1]
+
+
+def test_a_function_counts_an_instance_that_another_module_asked_for_first(ws):
+    """Every instance that a function reaches counts toward its 1,000, not only the ones it asked for first."""
+    structs = "".join("struct S%d\n  id: Int\nend\n\n" % index for index in range(1001))
+    lib = structs + ("def describe[T](value: T) -> String\n  parts: List[String] = []\n"
+                     "  comptime for field in T.members\n    parts = parts.push(\"#{field.name}=#{value[field]}\")\n"
+                     "  end\n\n  parts.join(\",\")\nend\n")
+    calls = "".join("  out += L.describe(L.S%d(id: %d))\n" % (index, index) for index in range(1001))
+    heavy = "def g() -> String\n  out = \"\"\n" + calls + "  out\nend\n"
+    codes = shared_instance(ws, lib, "def early() -> String = L.describe(L.S0(id: 0))\n", heavy,
+                            heavy.replace('out = ""', 'out = "-"'))
+    assert codes == [1, 1]
+
+
+def wide_template(name, tail):
+    """A template `name` with a 30x30 comptime loop of four lines over Wide, whose result adds `tail`."""
+    fields = ", ".join("f%d: 1" % index for index in range(30))
+    lines = "".join("      total += w[a] * %d + w[b]\n" % k for k in range(4))
+    return ("def %s[T](v: T) -> Int\n  w = Wide(%s)\n  total = 0\n  comptime for a in Wide.members\n"
+            "    comptime for b in Wide.members\n%s    end\n  end\n\n  %s\nend\n\n" % (name, fields, lines, tail))
+
+
+def test_the_expansion_limit_is_reported_at_the_function_alike_cold_and_warm(ws):
+    """A function past its budget is reported at its name, whichever instance or module was checked first."""
+    wide = "struct Wide\n" + "".join("  f%d: Int\n" % index for index in range(30)) + "end\n\n"
+    lib = ("struct One\n  a: Int\nend\n\n" + wide + wide_template("leaf", "total")
+           + wide_template("left", "total + leaf(v)") + wide_template("right", "total + leaf(v)"))
+    singles = "".join("  comptime for a in L.Wide.members\n    total += %d\n  end\n\n" % k for k in range(961))
+
+    def heavy(ones):
+        more = "".join("  comptime for a in L.One.members\n    total += %d\n  end\n\n" % k for k in range(ones))
+        return "def g() -> Int\n  total = 0\n" + singles + more + "  total + L.left(1) + L.right(1)\nend\n"
+
+    codes = shared_instance(ws, lib, "def early() -> Int = L.leaf(1)\n", heavy(28), heavy(29))
+    assert codes == [0, 1]
+
+
 def test_a_template_of_a_clean_module_is_checked_again_for_a_changed_caller(ws):
     """The stub of a module keeps the body of its templates, which each new instance checks again."""
     main = ws.project / "tpl_main.agc"
