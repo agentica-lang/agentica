@@ -72,6 +72,10 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
   found
 end
 
+## True when the body of a generic function holds a comptime form or `T.build` of its own, not only calls of
+## templates or derived methods.
+def own_forms?(decl: Ast.FunctionDecl) -> Bool = uses?(decl, {}, {})
+
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
 ## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the
 ## first argument that binds it (`params` and `spans`, else `span`), and CHECK-EXPANSION-LIMIT when the bound types are

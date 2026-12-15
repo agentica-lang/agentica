@@ -15,7 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** `Derivation` is a reserved name, as `Derive` is: a declaration, an import alias or an imported name `Derivation` is `CHECK-REDEFINED-NAME` (#2291).
-- `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
+- **Breaking:** `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
 
 ### Fixed
 

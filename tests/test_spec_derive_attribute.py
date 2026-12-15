@@ -45,6 +45,8 @@ YAML = ('@Derivation(to_yaml)\ndef to_yaml[T](value: T) -> String\n  lines: List
         '  lines.join("\\n")\nend\n\n')
 YAML_DOT = "@Derive(to_yaml)\nstruct Dot\n  x: Int\nend\n\n"
 BOX_YAML = "@Derive(to_yaml)\nstruct Box[T]\n  value: T\nend\n\nprivate\n\n" + YAML
+SECRET_BOX = ("@Derive(to_yaml)\nstruct Box[T]\n  value: T\n\n  private\n\n  token: String\nend\n\n"
+              'def make() -> Box[Int] = Box(value: 1, token: "t")\n\nprivate\n\n' + YAML)
 
 
 def with_yaml(*lines, head=YAML_DOT, functions=YAML):
@@ -251,6 +253,15 @@ CASES = [
                   "def main() -> Void\n  puts(shown(1))\nend\n",
       "mid.agc": 'import P from "pub"\n\ndef boxed[T](value: T) -> P.Box[T] = P.Box(value: value)\n',
       "pub.agc": BOX_YAML}, None, None, None),
+    ("a struct with private fields in a generic function that reads a member named like a derived method",
+     {"main.agc": 'import S from "secret"\n\n@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n'
+                  "@Derivation(measure)\ndef size[T](value: T) -> Int = 1\n\n"
+                  "def count[T](items: List[T]) -> Int = items.size\n\n"
+                  "def main() -> Void\n  puts(count([S.open()]))\nend\n",
+      "secret.agc": CONN}, None, None, None),
+    ("a derivation that reads the private fields of a struct of another module, in a generic function",
+     other(["puts(shown(P.make()))"], SECRET_BOX, head="def shown[T](box: P.Box[T]) -> String = box.to_yaml\n\n"),
+     "CHECK-PRIVATE-FIELD", "box", (3, 41)),
     ("a derived method named like a builtin method",
      main("puts([1, 2].size)", "puts(Box(value: 1).size)", "puts(sized(Box(value: 1)))",
           head="@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n@Derivation(measure)\n"

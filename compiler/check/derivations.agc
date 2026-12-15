@@ -378,7 +378,8 @@ def generic_groups(
   named
 end
 
-# The prefixes of the modules that import each module, by its prefix: through an alias or by name.
+# The prefixes of the modules that import each module, by its prefix: through an alias or by name. A name without a
+# prefix names no imported module.
 def importers_of(modules: List[Linker.LinkedModule]) -> Map[String, List[String]]
   prefixes: Map[String, String] = {}
   for module in modules
@@ -394,7 +395,7 @@ def importers_of(modules: List[Linker.LinkedModule]) -> Map[String, List[String]
       end
     end
 
-    for prefix in Set.new(imported).to_a
+    for prefix in Set.new(imported.filter do |prefix: String| prefix != "" end).to_a
       out = out.put(prefix, out.get(prefix, []).push(module.prefix))
     end
   end
