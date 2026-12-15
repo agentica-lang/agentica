@@ -490,8 +490,8 @@ def block_literal?(node: Ast.Expr) -> Bool
 end
 
 # An argument that has no type of its own, so it waits for the others: an empty list or map, error(...), none, Set.new
-# of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, and the
-# reference of a generic function.
+# of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, the
+# reference of a generic function, and `Box.from_map(map)` on a generic struct written without type arguments.
 def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
   case node
     Ast.Expr.ListLit(list) ->
@@ -507,6 +507,13 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.FunctionRef(ref) ->
       signature = cx.functions.get(ref.name)
       signature.some? and signature.unwrap!.type_parameters.size > 0
+    Ast.Expr.MethodCall(call) ->
+      case call.target
+        Ast.Expr.TypeName(name) ->
+          call.name == "from_map" and name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+        _ -> false
+      end
+
     _ -> false
   end
 end

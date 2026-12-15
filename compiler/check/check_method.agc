@@ -369,7 +369,7 @@ def from_map_type(
 
   display = T.display_name(name)
   if !T.unknown?(expected)
-    message = "expected #{T.to_text(expected)}, found Result[#{display}]"
+    message = "expected #{T.to_text(expected)}, found Result[#{display}[...]]"
     return error(State.fail(cx, st, "CHECK-TYPE-MISMATCH", message, node.span))
   end
 

@@ -871,10 +871,9 @@ errors. The rules:
   without parentheses is `CHECK-UNKNOWN-NAME`, and `value.from_map(map)`
   `CHECK-UNKNOWN-METHOD`, both with the call form as help; `User |>
   from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as for `parse`.
-- A generic function is a template (see above) when it calls a method named
-  like a derivation that some struct of the program has (`b.key`,
-  `Box.from_map(map)`), before types are known; each binding of its type
-  parameters then gets its own instance.
+- A generic function is a template (see above) when it reads or calls a member
+  named like a derivation that some generic struct derives (`b.key`,
+  `Box.from_map(map)`); such a function has the limits of a template.
 - A field of a type that the template does not support is reported when a call
   asks for the instance, as for `Derive.key(u)`. A generic struct derives for
   each type it is used with.

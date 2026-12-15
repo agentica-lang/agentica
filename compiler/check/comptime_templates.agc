@@ -38,8 +38,9 @@ struct Expanded
   failed: List[String]
 end
 
-## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of
-## `@Derive` (which calls a std/derive template), then, to a fixed point, the generic functions that call or name one.
+## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of a
+## generic struct (which calls a std/derive template with the function's type variables), then, to a fixed point, the
+## generic functions that call or name one.
 def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
   generic: Map[String, Template] = {}
   derived: Set[String] = Set.new([])
@@ -48,7 +49,7 @@ def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 and node.body.size > 0 ->
           generic = generic.put(node.name, Template(module: module, decl: node))
-        Ast.Decl.Struct(node) -> derived = derived.union(derivations(node))
+        Ast.Decl.Struct(node) if node.type_parameters.size > 0 -> derived = derived.union(derivations(node))
         _ -> next
       end
     end
@@ -277,10 +278,10 @@ def derivations(node: Ast.StructDecl) -> Set[String]
   Set.new(names)
 end
 
-# Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method: a
-# derivation of the type on a type name (`Box.from_map(map)`), or a method or field named like a derivation that some
-# struct of the program has (`b.key`). Types are not known yet, so the name is enough; a generic function made a
-# template for nothing only gets one instance per binding.
+# Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method of a generic
+# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that some
+# generic struct of the program has (`b.key`). Types are not known yet, so the name decides. The method of a struct
+# with no type parameters needs nothing: its call binds closed types.
 def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Set[String]) -> Bool
   work = decl.body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0

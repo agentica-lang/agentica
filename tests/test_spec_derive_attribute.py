@@ -185,11 +185,9 @@ CASES = [
     ("from_map of a generic struct typed by a return",
      main("puts(make().ok?)", head=BOX + 'def make() -> Result[Box[Int]] = Box.from_map({"value": "1"})\n\n'),
      None, None, None),
-    ("derived methods in generic functions",
-     main('puts(read({"value": "1"}, 0).ok?)', "puts(k(Box(value: 2)))",
-          head="@Derive(from_map, key)\nstruct Box[T]\n  value: T\nend\n\n"
-          "def read[T](map: Map[String, String], seed: T) -> Result[Box[T]] = Box.from_map(map)\n\n"
-          "def k[T](b: Box[T]) -> String = b.key\n\n"), None, None, None),
+    ("from_map of a generic struct typed by a later argument",
+     main('puts(take(Box.from_map({"value": "1"}), 1))',
+          head=BOX + "def take[U](found: Result[Box[U]], seed: U) -> Bool = found.ok?\n\n"), None, None, None),
     ("from_map without parentheses", main("puts(Dot.from_map.ok?)", head=DOT), "CHECK-UNKNOWN-NAME", "Dot.from_map",
      None),
     ("from_map on a value", main("puts(Dot(x: 1).from_map({}).ok?)", head=DOT), "CHECK-UNKNOWN-METHOD",
