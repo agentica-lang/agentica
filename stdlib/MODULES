@@ -9,6 +9,7 @@ bdd/tags.agc
 cache.agc
 binary.agc
 cookie.agc
+derive.agc
 eag.agc
 heap.agc
 html.agc

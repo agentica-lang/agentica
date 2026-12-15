@@ -8,6 +8,7 @@ std/bdd/tags.agc
 std/binary.agc
 std/cache.agc
 std/cookie.agc
+std/derive.agc
 std/eag.agc
 std/heap.agc
 std/html.agc

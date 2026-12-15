@@ -2,7 +2,7 @@
 title: Texto y datos
 weight: 2
 description: Trabaja con texto y números, busca y reemplaza texto con expresiones regulares, lee y escribe JSON y TOML, codifica URL, escapa HTML y gestiona cookies, halla el tipo de medio de un archivo, lee la hora Unix como fecha UTC y como texto RFC 3339, empaqueta números en bytes, calcula hashes y firma bytes, y genera bytes aleatorios seguros.
-source_hash: "859389ec5e61"
+source_hash: "9f23b31cd671"
 ---
 
 - Usa [String](/library/text-and-data/string/) para cortar, buscar, cambiar y convertir texto, y para convertirlo en números.
@@ -15,6 +15,7 @@ source_hash: "859389ec5e61"
 - Usa [HTML](/library/text-and-data/html/) (`std/html`) para escapar y desescapar texto HTML.
 - Usa [Plantillas EAG](/library/text-and-data/eag/) (`<<~EAG` y `std/eag`) para crear texto a partir de una plantilla con etiquetas ERB.
 - Usa [Cookie](/library/text-and-data/cookie/) (`std/cookie`) para leer una cabecera `Cookie` y para escribir una cabecera `Set-Cookie`.
+- Usa [Derive](/library/text-and-data/derive/) (`std/derive`) para convertir cualquier estructura en un mapa de texto y de vuelta, y en una clave para un `Map` o un `Set`.
 - Usa [MIME](/library/text-and-data/mime/) (`std/mime`) para hallar el tipo de medio de un archivo a partir de su nombre, y para saber qué tipos son texto.
 - Usa [URI](/library/text-and-data/uri/) (`std/uri`) para codificar y decodificar por porcentaje los componentes de una URL, y para leer y escribir cadenas de consulta.
 - Usa las [funciones integradas de OpenSSL](/library/text-and-data/crypto/) para calcular el hash de una lista de bytes con MD5, SHA-1, SHA-256 o SHA-512, firmarla con HMAC-SHA256 o HMAC-SHA512, comparar MAC en tiempo constante, cifrar con AES-256-GCM, calcular hashes de contraseñas con PBKDF2 y scrypt, cifrar y calcular MAC de datos de pago con Triple DES y CMAC, cifrar con una clave pública RSA, y generar bytes, hexadecimal y UUID aleatorios seguros.

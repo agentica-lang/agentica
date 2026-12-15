@@ -1,0 +1,51 @@
+---
+title: Derive (std)
+weight: 16
+description: The std/derive module, which turns any struct into a map of text and back, and into a key for a Map or a Set.
+---
+
+`std/derive` is written in Agentica as templates (generic functions with [comptime forms](/tour/structs/)): `import Derive from "std/derive"`. Each function is written once and works for any struct, with one copy per struct it is called with.
+
+```ruby
+Derive.to_map[T](value: T) -> Map[String, String]
+Derive.from_map[T](map: Map[String, String]) -> Result[T]
+Derive.key[T](value: T) -> String
+```
+
+A field may be a `String`, `Int`, `Float` or `Bool`, or an `Optional` of one of them.
+
+- `to_map` gives each field by its name, as text: a `String` as it is, an `Int`, `Float` or `Bool` as `to_s` writes it. An `Optional` field that is `none` is left out.
+- `from_map` builds the struct back. It parses an `Int`, `Float` or `Bool` (`true` or `false`), and gives `none` for a missing `Optional` field. A missing field, or text that does not parse, is an `error` that names the field. Keys that are not fields are ignored. Give the struct as the expected type: `found: Result[User] = Derive.from_map(map)`.
+- `key` gives one `String` that two values share only when all their fields are equal, so a struct can stand as the key of a `Map` or an element of a `Set`. Each field is written as its length, a colon and its text; a `none` is `~`. Separators in the text cannot make two values collide. A NaN field gives the same key as any NaN. The key does not include the type, so use one Map or Set per struct type.
+
+```agentica
+import Derive from "std/derive"
+
+struct User
+  name: String
+  age: Int
+  nick: Optional[String]
+end
+
+def main() -> Void
+  ann = User(name: "ann", age: 41, nick: none)
+  puts(Derive.to_map(ann))
+  back: Result[User] = Derive.from_map({"name": "bo", "age": "7", "nick": "b"})
+  puts(back)
+  wrong: Result[User] = Derive.from_map({"name": "bo", "age": "seven"})
+  puts(wrong)
+  puts(Derive.key(ann))
+  seen: Set[String] = Set.new([Derive.key(ann)])
+  puts(seen.include?(Derive.key(User(name: "ann", age: 41, nick: none))))
+end
+```
+
+```output
+{"name": "ann", "age": "41"}
+ok(User(name: "bo", age: 7, nick: some("b")))
+error("the field age: cannot convert \"seven\" to Int", kind: "number.parse")
+3:ann2:41~
+true
+```
+
+A field of any other type is an error when the program is checked, at the line of `std/derive` that the field reached. A note names the field, the message names its type, and the help says which call asked for it. A call with something that is not a struct is `CHECK-COMPTIME-STRUCT` at the argument. As for JSON, a struct with private fields works only in the module that declares it: elsewhere the call is `CHECK-PRIVATE-FIELD` at the argument.

@@ -110,6 +110,7 @@ The `std/` modules give these kinds. A `std/` function that passes on the error 
 | `std/heap` | `heap.empty` (`pop` and `peek` of an empty heap) |
 | `std/binary` | `binary.too_large` (a frame length over `max`), `number.range`, `argument` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |
+| `std/derive` | `argument` (`from_map`: a missing field, or a `Bool` that is not `true` or `false`), `number.parse`, `number.range` |
 | `std/bdd` | `process.eof`, `process.timeout` (`read_line`), `process.failed`, `io.exists`, `json.decode`, `argument` |
 
 ## is_a?
