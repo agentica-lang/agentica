@@ -10,7 +10,7 @@ Read first: `references/vm.md`.
 a note:
 
 ```sh
-git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi
+git submodule update --init          # bdwgc, bdwgc-windows, yyjson, libuv, picohttpparser, openssl, libffi
 make                                 # dist/agentica from bootstrap/stage0.agcb (Linux: system libgc, OpenSSL 3, zlib via pkg-config; Debian: libgc-dev libssl-dev zlib1g-dev pkg-config)
 make AGENTICA_GC=vendored            # libgc from the submodule, static (release, GC-stress, non-Linux hosts)
 make AGENTICA_OPENSSL=vendored       # OpenSSL from the submodule, static, built once per mode (needs Perl; a few minutes the first time; the release)
@@ -166,10 +166,12 @@ index keeps the old commit otherwise) and rebuild with the vendored mode. Then
 rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
+
 bdwgc has two checkouts: `bdwgc` (Linux and macOS) and `bdwgc-windows`
-(release-8_2, the Windows build; `docs/vm/10-dependencies-and-platforms.md`
-§10 says why). The abort table of `tests/test_vm_style.py` reads both, and only
-the Windows release CI runs the second.
+(Windows; `docs/vm/10-dependencies-and-platforms.md` §10 says why). Every
+Windows build uses the second. Its pin is a commit on release-8_2, not a tag.
+A bump of either reviews the abort table of `tests/test_vm_style.py`, which
+reads both checkouts.
 
 ## Gotchas
 

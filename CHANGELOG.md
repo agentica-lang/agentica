@@ -18,7 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** `comptime` is a reserved word; rename a variable, field or function called `comptime` (#2256).
-- The Linux and macOS release binaries build the Boehm GC from its development line (`run --version` shows libgc 8.3.0; Windows stays on 8.2.12), and every archive ships its license as `licenses/bdwgc/LICENSE` instead of `NOTICE` (#2175).
+- The Linux and macOS release binaries build the Boehm GC from its development line (`run --version` shows libgc 8.3.0; Windows stays on the 8.2 line, release-8_2), and every archive ships its license as `licenses/bdwgc/LICENSE` instead of `NOTICE` (#2175).
 
 ## [0.44.0] - 2026-12-14
 

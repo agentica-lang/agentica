@@ -80,19 +80,18 @@ static void work(void *arg) {
 
 #if defined(_WIN32) && !defined(AGC_NO_GC)
 /* #528: on Windows a collection stops the other threads with SuspendThread, wherever they are, so one may hold the
-   process heap's lock, and the collecting thread must not malloc until the world starts again. libgc 8.2's mark phase
-   (GC_mark_some, built with GCC) sets a SIGSEGV handler with signal(), and the UCRT's signal() mallocs the thread's
-   own action table the first time a thread calls it, so a thread's first collection waited for ever on that lock
-   (vm/value.c keeps own_signal_table for it). With bdwgc master (8.3.0-dev, 27835746) this test hangs after the
+   process heap's lock, and the collecting thread must not malloc until the world starts again. libgc 8.2's mark
+   phase (GC_mark_some, built with GCC) sets a SIGSEGV handler with signal(), and the UCRT's signal() mallocs the
+   thread's own action table the first time a thread calls it, so a thread's first collection waited for ever on that
+   lock (vm/value.c keeps own_signal_table for it). With bdwgc master (8.3.0-dev, 27835746) this test hangs after the
    holder is suspended holding the lock, so Windows builds release-8_2 (vm/third_party/bdwgc-windows). Here a new
-   registered thread, which has never
-   collected, collects; when the collection has suspended the main thread (GC_EVENT_THREAD_SUSPENDED), which only
-   waits on an event, a registered holder thread that is still running takes the heap lock (HeapLock), so
-   the collection then suspends it holding the lock: the collection must finish. The threads are suspended in the
-   order of libgc's thread table, so when the holder comes before the main thread the round misses and another
-   starts with a new holder; the test fails unless a round suspended the holder with the lock held. With libgc 8.2
-   and without own_signal_table this hangs. Nothing here mallocs while the lock is held, and a round that hangs fails
-   the test from a watchdog thread with Win32 calls only, naming the round's phase. */
+   registered thread, which has never collected, collects; when the collection has suspended the main thread
+   (GC_EVENT_THREAD_SUSPENDED), which only waits on an event, a registered holder thread that is still running takes
+   the heap lock (HeapLock), so the collection then suspends it holding the lock: the collection must finish. The
+   threads are suspended in the order of libgc's thread table, so when the holder comes before the main thread the
+   round misses and another starts with a new holder; the test fails unless a round suspended the holder with the
+   lock held. With libgc 8.2 and without own_signal_table this hangs. Nothing here mallocs while the lock is held,
+   and a round that hangs fails the test from a watchdog thread with Win32 calls only, naming the round's phase. */
 #define HEAP_ROUNDS 64
 #define PHASE_START 0
 #define PHASE_COLLECTING 1
