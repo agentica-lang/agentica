@@ -679,7 +679,6 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
   Help.near(name, cx.functions.keys, CALLABLE_NAMES)
 end
 
-# The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
 # A derivation of the type on a generic struct written without type arguments (`Box.from_map(map)`, `Box.blank`),
 # which takes them from the expected type.
 def bare_type_call?(cx: State.Cx, target: Ast.Expr, member: String) -> Bool
@@ -691,6 +690,7 @@ def bare_type_call?(cx: State.Cx, target: Ast.Expr, member: String) -> Bool
   end
 end
 
+# The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,
 # `Color.values` and `User.from_map(map)`: a pipe, a reference or parentheses.
 def type_method_help(cx: State.Cx, name: String) -> String
   parts = name.split(".")

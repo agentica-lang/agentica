@@ -1,7 +1,10 @@
 # A derivation of the file: @Derivation(yaml) above two functions gives a struct with @Derive(yaml) both methods,
-# next to the derivations of std/derive. Each line prints whether the method equals the call of its function.
+# next to the derivations of std/derive.
 # @Derivation(row) gives derivations of the type, called on the struct's name, which binds their type parameter.
-# Both read constants that are not literals, which only the derived calls reach.
+# Both read constants that are not literals, which only the derived calls reach, as does the derivation of
+# lib/derivations.agc.
+
+import Tags from "lib/derivations"
 
 LINE_BREAK = ["\n"].first
 FIELD_SEPARATOR = [","].first
@@ -83,7 +86,7 @@ def schema_of[T](box: Box[T]) -> String = Box[T].row_schema
 def main() -> Void
   ann = User(name: "ann", age: 41, nick: none)
   puts(ann.to_yaml)
-  puts(ann.to_yaml == to_yaml(ann))
+  puts(ann.to_yaml == User(name: "ann", age: 41, nick: none).to_yaml)
   puts(ann.yaml_size)
   puts(ann.key)
   bo = User(name: "bo", age: 7, nick: some("b"))
@@ -101,4 +104,5 @@ def main() -> Void
   boxed: Result[Box[Int]] = Box.from_row({"value": 6})
   puts(boxed.unwrap!.value)
   puts(schema_of(Box(value: "s")))
+  puts(Tags.Tag(name: "t").tagged)
 end

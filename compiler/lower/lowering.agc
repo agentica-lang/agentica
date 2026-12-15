@@ -150,7 +150,7 @@ def run(
   function_decls = functions.map do |entry: Located| entry.function end
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
   watched = Set.new(BUILTIN_STRUCTS.concat(ENUMS.keys).push("Optional"))
-  derived = derived_calls(checked.resolved, function_decls, checked.called)
+  derived = derived_calls(checked, function_decls)
   scanned = scan_all(decls, function_decls, constant_decls, watched, checked.called, derived)
   hoisted = hoisted_regexes(functions, scanned.function_scans)
   constants = constants.concat(hoisted)
@@ -530,19 +530,16 @@ end
 
 # The functions of the program that a method call or a field access calls, by its id: a derived method (`u.to_yaml`,
 # State.Resolved.Call) or a derivation of the type (`User.row_schema`, State.Resolved.TypeCall). No Call node names
-# them, so without these the constants that their bodies read would not be kept (lower_const.agc). A template is
-# named by `called`.
-def derived_calls(
-  resolved: Map[Int, State.Resolved],
-  functions: List[Ast.FunctionDecl],
-  called: Map[String, List[String]],
-) -> Map[Int, String]
+# them, so without these the constants that their bodies read would not be kept (lower_const.agc). The call of a
+# template names the instance it calls.
+def derived_calls(checked: Checker.Checked, functions: List[Ast.FunctionDecl]) -> Map[Int, String]
   names = Set.new(functions.map do |decl: Ast.FunctionDecl| decl.name end)
   out: Map[Int, String] = {}
-  for id in resolved.keys
-    case resolved[id]
-      State.Resolved.Call(name, _) if names.include?(name) or called.has_key?(name) -> out = out.put(id, name)
-      State.Resolved.TypeCall(name, _) -> out = out.put(id, name)
+  for id in checked.resolved.keys
+    case checked.resolved[id]
+      State.Resolved.Call(name, _) if names.include?(name) or checked.called.has_key?(name) ->
+        out = out.put(id, checked.instance_at.get(id, name))
+      State.Resolved.TypeCall(name, _) -> out = out.put(id, checked.instance_at.get(id, name))
       _ -> next
     end
   end

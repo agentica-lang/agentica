@@ -359,6 +359,14 @@ CASES = [
     ("a derivation of the type with an argument on a type alias of another module",
      other(["puts(P.DotAlias.from_row({}).ok?)"], ROW_ALIAS + ROWS), "CHECK-UNKNOWN-METHOD",
      "P.DotAlias.from_row({})", None),
+    ("a derivation of the type on a type alias of a type alias of the struct",
+     with_yaml("puts(Outer.row_schema)", "puts(Outer.from_row({}).ok?)",
+               head=ROW_DOT + "type Inner = Dot\n\ntype Outer = Inner\n\n", functions=ROWS),
+     "CHECK-UNKNOWN-METHOD", "Outer.row_schema", None),
+    ("a derivation of the type on a re-exported type alias",
+     {"main.agc": 'import {DotAlias} from "mid"\n\n' + main("puts(DotAlias.row_schema)", head=""),
+      "mid.agc": 'import P from "pub"\n\nexport P.DotAlias\n', "pub.agc": ROW_ALIAS + ROWS},
+     "CHECK-UNKNOWN-METHOD", "DotAlias.row_schema", None),
     ("a call on a type alias of a list", with_yaml("puts(Names.foo(1))", head=ROW_ALIAS, functions=ROWS),
      "CHECK-UNKNOWN-NAME", "Names.foo(1)", None),
     ("a method of a value called on the struct's name",
@@ -461,7 +469,7 @@ def test_the_golden_prints_each_method_as_its_std_derive_call():
 def test_the_golden_prints_the_methods_of_a_derivation_of_the_file():
     lines = golden_lines("derivation")
     assert lines[:4] == ["name: ann", "age: 41", "nick: ~", "true"]
-    assert lines[-7:] == ["x,y", "true", "3", "false", "5", "6", "value"]
+    assert lines[-8:] == ["x,y", "true", "3", "false", "5", "6", "value", "tag name=t"]
 
 
 QUERIED = IMPORT + USER + "def main() -> Void\n  u = " + MAKE + "\n  puts(u.key)\n  puts(Derive.key(u))\nend\n"
