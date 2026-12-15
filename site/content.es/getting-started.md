@@ -2,7 +2,7 @@
 title: Primeros pasos
 weight: 1
 description: Instala Agentica, ejecuta tu primer programa y compruébalo.
-source_hash: "f4729cd68079"
+source_hash: "19f9ce278317"
 ---
 
 ## Instalar {#install}
@@ -40,24 +40,24 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
     let
       releases = {
         x86_64-linux = {
-          version = "0.45.0";
+          version = "0.45.1";
           platform = "linux-x86_64";
-          hash = "sha256-9uQHL2TCDTlEzRcP4vc6TiDyE/Q9TKU72J1Ndu53CTg=";
+          hash = "sha256-uXrTqqTqvgbewgidGW78SRJiF/ucdGEsAJNhjVLZ1Zo=";
         };
         aarch64-linux = {
-          version = "0.45.0";
+          version = "0.45.1";
           platform = "linux-arm64";
-          hash = "sha256-2gsB7zdgU3b+hLAg0xrc1XSoh+0/B3ulTaBbI+w0pnw=";
+          hash = "sha256-oDcS+9wDM7X9iHdPrWRU1vCkmwJLqT0rQdcJTddR8aM=";
         };
         aarch64-darwin = {
-          version = "0.45.0";
+          version = "0.45.1";
           platform = "macos-arm64";
-          hash = "sha256-WMtYES9PlqEWw1MXObWh8UBRKTQeAiOGJf9Bm7u++Uk=";
+          hash = "sha256-RYkebtP8932dVKc1QKtBybPG6qviOqbGdULKNTgUBLo=";
         };
         x86_64-darwin = {
-          version = "0.45.0";
+          version = "0.45.1";
           platform = "macos-x86_64";
-          hash = "sha256-R3XIBh1IokvMANatjDrDvEDnicDElAYC1IKLFuMlJB0=";
+          hash = "sha256-lV3sN8hXw5xjZ1mPFzy5Bh++lppP8h7R44/9Kcosg4Q=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
