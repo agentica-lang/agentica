@@ -8,6 +8,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `@Derivation(group)` above a generic function `def f[T](value: T)` puts it in a derivation group; `@Derive(group)` above a struct of the same file gives the struct one method for each function of the group, named as the function (`value.f`) (#2291).
+
+### Changed
+
+- **Breaking:** `Derivation` is a reserved name, as `Derive` is: a declaration, an import alias or an imported name `Derivation` is `CHECK-REDEFINED-NAME` (#2291).
+- **Breaking:** `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
+
 ### Fixed
 
 - `T.build` takes a field's value from a `case` or an `if` with `else` at the end of its block when every branch ends with a value (#2296).

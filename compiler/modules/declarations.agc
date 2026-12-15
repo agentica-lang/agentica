@@ -6,6 +6,9 @@ import Base from "../syntax/parse_base"
 import Source from "../syntax/source"
 import Failure from "link_failure"
 
+## The module key of std/derive, whose derivations `@Derive(...)` names without an import.
+DERIVE_KEY = "std/derive.agc"
+
 ## What a top-level declaration is.
 enum Kind
   Struct
@@ -185,11 +188,33 @@ def type_name?(name: String) -> Bool = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".include?(nam
 ## True for the name of a constant: capitals, digits and `_`, starting with a capital, at least two characters.
 def constant_name?(name: String) -> Bool = Base.constant_name?(name)
 
-## The import of std/derive that a file with `@Derive` above a struct has without writing it: none when the file
-## imports std/derive itself. It binds no name, so `Derive.key(u)` still needs a written import.
-def derive_import(program: Ast.Program) -> List[Ast.ImportDecl]
+## The names of the derivation groups that the functions of `declarations` declare with `@Derivation(name)`, module
+## blocks left out (a block is a module of its own).
+def derivation_groups(declarations: List[Ast.Decl]) -> Set[String]
+  names: List[String] = []
+  for decl in declarations
+    case unwrap(decl)
+      Ast.Decl.Function(node) ->
+        for attribute in node.attributes
+          if attribute.name == "Derivation"
+            names = names.concat(attribute.args.map do |arg: Ast.AttributeArg| arg.name end)
+          end
+        end
+
+      _ -> next
+    end
+  end
+
+  Set.new(names)
+end
+
+## The import of std/derive that a file with an attribute (`@Derive` above a struct, `@Derivation` above a def) has
+## without writing it: none in std/derive itself and when the file imports std/derive. It binds no name, so
+## `Derive.key(u)` still needs a written import. A file of derivations links it too, so its group names are checked
+## against those of std/derive.
+def derive_import(key: String, program: Ast.Program) -> List[Ast.ImportDecl]
   written = imports_of(program.declarations).any? do |decl: Ast.ImportDecl| decl.path == "std/derive" end
-  return [] if written
+  return [] if written or key == DERIVE_KEY
 
   case derive_span(program.declarations)
     some(span) -> [Ast.ImportDecl(id: program.id, path: "std/derive", alias: none, names: [], span: span)]
@@ -197,13 +222,12 @@ def derive_import(program: Ast.Program) -> List[Ast.ImportDecl]
   end
 end
 
-# The first `@Derive` above a struct of the declarations, module blocks included.
+# The first attribute above a struct or a def of the declarations, module blocks included.
 def derive_span(declarations: List[Ast.Decl]) -> Optional[Source.Span]
   for decl in declarations
     case unwrap(decl)
-      Ast.Decl.Struct(node) ->
-        found = node.attributes.find do |attribute: Ast.Attribute| attribute.name == "Derive" end
-        return some(found.unwrap!.name_span) if found.ok?
+      Ast.Decl.Struct(node) -> return some(node.attributes[0].name_span) if !node.attributes.empty?
+      Ast.Decl.Function(node) -> return some(node.attributes[0].name_span) if !node.attributes.empty?
 
       Ast.Decl.Module(node) ->
         inner = derive_span(node.declarations)

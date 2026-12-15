@@ -321,10 +321,10 @@ def with_callees(declarations: List[Ast.Decl], kept: Set[String]) -> Set[String]
 end
 
 # Whether the stub can leave out the whole of a function: a private one, which the importers of its file cannot name
-# and whose body a clean module does not check. An extern one stays, and so does one with a doc, so that the doc stays
-# on the declaration it is for.
+# and whose body a clean module does not check. An extern one stays, and so does one with a doc or an attribute, so
+# that the doc or `@Derivation(...)` stays on the declaration it is for.
 def droppable?(wrapped: Ast.Decl, node: Ast.FunctionDecl) -> Bool
-  return false if Declarations.exported?(wrapped)
+  return false if Declarations.exported?(wrapped) or !node.attributes.empty?
 
   case node.native
     some(_) -> false

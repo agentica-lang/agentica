@@ -2,3 +2,4 @@
 5:23 trailing Attribute 5:1 "# stable id for the cache"
 7:10 trailing FieldDecl 7:3 "# the only field"
 11:14 leading FieldDecl 12:3 "# a point"
+22:23 trailing Attribute 22:1 "# the field count"

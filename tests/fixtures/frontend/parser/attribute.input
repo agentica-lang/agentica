@@ -11,3 +11,7 @@ module Shapes
     x: T
   end
 end
+
+## Fields.
+@Derivation(fields)
+def fields[T](value: T) -> Int = 1

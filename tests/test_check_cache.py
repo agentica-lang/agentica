@@ -874,6 +874,40 @@ def test_a_template_keeps_the_private_functions_it_calls_in_the_stub(ws):
     assert b"return n + 1" not in stubs[0]
 
 
+# A module whose struct derives a private derivation of the same file.
+COUNTED = """@Derive(field_count)
+struct Shape
+  w: Int
+end
+
+def counted(shape: Shape) -> Int
+  return shape.field_count + 1
+end
+
+private
+
+@Derivation(field_count)
+def field_count[T](value: T) -> Int
+  return 1
+end
+"""
+
+
+def test_a_private_derivation_stays_in_the_stub(ws):
+    """A private function with `@Derivation` stays in the stub with its attribute: a clean module's struct derives."""
+    main = ws.project / "counted_main.agc"
+    (ws.project / "counted.agc").write_text(COUNTED, encoding="utf-8")
+    codes = []
+    for value in (1, 2):
+        main.write_text('import C from "counted"\n\n'
+                        "def main() -> Void\n  puts(C.counted(C.Shape(w: %d)))\nend\n" % value, encoding="utf-8")
+        codes.append(alike_cold_and_warm(ws, main))
+    assert codes == [0, 0]
+    stubs = [path.read_bytes() for path in entries(ws) if b"struct Shape" in path.read_bytes()]
+    assert len(stubs) == 1 and b"@Derivation(field_count)\ndef field_count" in stubs[0]
+    assert b"return shape" not in stubs[0]
+
+
 def heavy_loops(name, prefix):
     """A function `name` with two nested comptime loops over the 72 fields of `prefix`Wide."""
     fields = ", ".join("f%d: 1" % index for index in range(72))

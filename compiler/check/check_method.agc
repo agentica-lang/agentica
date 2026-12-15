@@ -22,7 +22,8 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
     Ast.Expr.TypeName(type_name) ->
       piped = Calls.piped_method?(node)
       return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
-      return check_type_derivation(cx, st, node, type_name, expected) if Derivations.type_level?(node.name) and !piped
+      type_call = Derivations.type_level?(cx, node.name) and !piped
+      return check_type_derivation(cx, st, node, type_name, expected) if type_call
 
     _ -> st = st
   end
@@ -301,9 +302,9 @@ def check_parse(cx: State.Cx, st: State.St, node: Ast.MethodCall, type_name: Ast
   ok(State.Out(st: resolved, type: T.Type.Result(T.Type.Enum(name, []))))
 end
 
-# `User.from_map(map)` on a struct that derives from_map, a derivation of the type: the call of its std/derive template
-# with Result[User] as the expected type. A generic struct takes its type arguments from the written name (`Box[Int]`)
-# or the expected type.
+# `User.from_map(map)` on a struct that derives from_map, a derivation of the type: the call of the function of its
+# derivation with Result[User] as the expected type. A generic struct takes its type arguments from the written name
+# (`Box[Int]`) or the expected type.
 def check_type_derivation(
   cx: State.Cx,
   st: State.St,
@@ -346,9 +347,9 @@ def check_type_derivation(
   Calls.check_call(cx, resolved, call, T.Type.Result(type))
 end
 
-# The struct that `Name.from_map` builds, with `template` the std/derive function of the derivation: the written type,
-# or for a generic struct written bare, the struct that the expected type names (a Result of it, or the struct under
-# `try`). Another expected type is CHECK-TYPE-MISMATCH, and none is CHECK-ENUM-TYPE-INFERENCE.
+# The struct that `Name.from_map` builds, with `template` the function of the derivation: the written type, or for a
+# generic struct written bare, the struct that the expected type names (a Result of it, or the struct under `try`).
+# Another expected type is CHECK-TYPE-MISMATCH, and none is CHECK-ENUM-TYPE-INFERENCE.
 def derived_type(
   cx: State.Cx,
   st: State.St,
@@ -483,7 +484,7 @@ def check_struct_field(cx: State.Cx, st: State.St, node: Ast.FieldAccess, target
       help = "an Error is not a String: call #{node.name} on its text, e.message.#{node.name}"
     elsif RubyForm.method_record?(target)
       help = "#{help}; methods: #{method_names(cx, target, T.name(target)).sort.join(", ")}"
-    elsif Derivations.names().include?(node.name)
+    elsif Derivations.derivable?(cx, node.name)
       help = Derivations.missing_help(cx, target, node.name)
     end
 
@@ -739,7 +740,7 @@ def struct_help(cx: State.Cx, target: T.Type, name: String) -> String
     return hint
   elsif cx.functions.has_key?(name)
     return "structs have no methods; call #{name}(...) with the struct as an argument"
-  elsif Derivations.names().include?(name)
+  elsif Derivations.derivable?(cx, name)
     return Derivations.missing_help(cx, target, name)
   elsif name == "with"
     # No did-you-mean here: a field close to "with" is not a typo of it.

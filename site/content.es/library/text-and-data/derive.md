@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "b0d29a84c282"
+source_hash: "472af8283e11"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -81,7 +81,41 @@ error("the field age is missing", kind: "argument")
 
 `from_map` se llama sobre el nombre de la estructura, con paréntesis: `User.from_map(map)`, o `P.User.from_map(map)` para una estructura de un módulo importado como `P`. Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].from_map(map)`, o del tipo que se da a la llamada, `found: Result[Box[Int]] = Box.from_map(map)`; sin ninguno de los dos es `CHECK-ENUM-TYPE-INFERENCE`. Un alias de tipo de la estructura no tiene `from_map` (`CHECK-UNKNOWN-METHOD`): llámalo sobre la estructura.
 
-Las derivaciones son `to_map`, `key` y `from_map`. Otro nombre es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo llamado `to_map` o `key` es `CHECK-DERIVE-CLASH`. Un método que el atributo no lista es `CHECK-UNKNOWN-FIELD` o `CHECK-UNKNOWN-METHOD`, con el atributo como ayuda. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar).
+Las derivaciones de `std/derive` son `to_map`, `key` y `from_map`. Otro nombre que el módulo de la estructura no declara (abajo) es `CHECK-UNKNOWN-DERIVATION`, un nombre repetido o un segundo `@Derive` es `CHECK-DUPLICATE-ATTRIBUTE`, y un campo llamado `to_map` o `key` es `CHECK-DERIVE-CLASH`. Un método que el atributo no lista es `CHECK-UNKNOWN-FIELD` o `CHECK-UNKNOWN-METHOD`, con el atributo como ayuda. El atributo va en la línea justo encima de `struct`, después de su documentación (`PARSE-ATTRIBUTE-PLACE` en otro lugar). `Derive` y `Derivation` son nombres reservados.
+
+## Tus propias derivaciones {#your-own-derivations}
+
+`@Derivation(group)` encima de una función genérica la pone en un grupo de derivación, y `@Derive(group)` encima de una estructura del mismo archivo le da a la estructura un método por cada función del grupo, con el nombre de la función y llamado con el valor: `user.to_yaml` es `to_yaml(user)`.
+
+```agentica
+@Derive(to_yaml, key)
+struct User
+  name: String
+  age: Int
+end
+
+## The fields as YAML lines.
+@Derivation(to_yaml)
+def to_yaml[T](value: T) -> String
+  lines: List[String] = []
+  comptime for field in T.members
+    lines = lines.push("#{field.name}: #{value[field]}")
+  end
+
+  lines.join("\n")
+end
+
+def main() -> Void
+  puts(User(name: "ann", age: 41).to_yaml)
+end
+```
+
+```output
+name: ann
+age: 41
+```
+
+La función tiene un parámetro de tipo y recibe un valor de ese tipo como único parámetro, `def to_yaml[T](value: T)`; otra forma es `CHECK-DERIVATION-SHAPE`. Varias funciones pueden compartir un grupo, y `@Derive` con ese grupo da todos sus métodos. Un grupo no puede llamarse `to_map`, `key` ni `from_map`, y una función no puede llamarse `to_s`, `inspect`, `with`, `call` ni `from_map` (`CHECK-REDEFINED-NAME`). Dos derivaciones de una estructura que dan el mismo método, o un campo con ese nombre, son `CHECK-DERIVE-CLASH`.
 
 ## Errores {#errors}
 

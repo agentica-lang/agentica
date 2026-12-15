@@ -435,7 +435,7 @@ def check_all(
 
   st = try Natives.check_all(cx, st, linked.modules, taken.clean)
   st = try Hosts.check_all(cx, st, linked.modules, taken.clean)
-  templates = Templates.find(linked.modules)
+  templates = Templates.find(linked.modules, cx.groups)
   for name in templates.keys
     cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
   end
@@ -531,8 +531,9 @@ end
 
 # Cx.json_needs and Cx.field_needs: the body of each generic function of every module (a template with its comptime
 # forms left out) is checked once with no needs known, which gives what its own JSON.encode and JSON.from calls need
-# and the generic functions it calls (a template needs the fields of every type parameter); then a callee's needs,
-# bound by each call, become the caller's until nothing changes. A body that fails is left out here: the check of the
+# and the generic functions it calls (a template with comptime forms of its own needs the fields of every type
+# parameter); then a callee's needs, bound by each call, become the caller's until nothing changes. A body that fails
+# is left out here: the check of the
 # bodies reports it. A need is a variable of the function or an Optional, JSON.Field or Map key of one, so a function
 # has a few at most and the loop ends.
 def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -> Needs
@@ -545,8 +546,9 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
-          # A template needs the fields of every type parameter: its instances read and build them.
-          if cx.templates.has_key?(node.name)
+          # A template with comptime forms of its own needs the fields of every type parameter: its instances read and
+          # build them. One that only calls templates or derived methods gets their needs through its calls.
+          if cx.templates.has_key?(node.name) and Templates.own_forms?(node)
             for name in node.type_parameters
               fields = add_json_need(fields, node.name, T.Type.Var(name))
             end

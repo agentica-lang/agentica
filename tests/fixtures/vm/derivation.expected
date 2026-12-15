@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 325,
+  "stdout": [
+    "name: ann",
+    "age: 41",
+    "nick: ~",
+    "true",
+    "3",
+    "3:ann2:41~",
+    "name: bo",
+    "age: 7",
+    "nick: b",
+    "3",
+    "value: 3",
+    "value: s",
+    ""
+  ],
+  "stderr": []
+}

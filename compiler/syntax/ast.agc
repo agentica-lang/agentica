@@ -166,6 +166,8 @@ struct FunctionDecl
   expression: Bool = false
   # Host module function key (`"Module.name"`), `none` for any other function.
   host: Optional[String] = none
+  # The `@Name(...)` lines above the function (`@Derivation(group)`), in the written order.
+  attributes: List[Attribute] = []
 end
 
 ## The C side of an extern function: the library it is in, as written, its C name (the def's name or the string after
@@ -903,8 +905,8 @@ def decl_span(decl: Decl) -> Source.Span
   end
 end
 
-## The span of a declaration from its first line: the first attribute above a struct (in an export wrapper too), else
-## decl_span. The formatter places comments and blank lines by it.
+## The span of a declaration from its first line: the first attribute above a struct or a function (in an export
+## wrapper too), else decl_span. The formatter places comments and blank lines by it.
 def outline_span(decl: Decl) -> Source.Span
   case decl
     Decl.Export(node) -> with_attributes(node.span, node.declaration)
@@ -914,12 +916,16 @@ end
 
 def with_attributes(span: Source.Span, decl: Decl) -> Source.Span
   case decl
-    Decl.Struct(node) ->
-      return span.with(start: node.attributes[0].span.start) if !node.attributes.empty?
-
-      span
+    Decl.Struct(node) -> from_first(span, node.attributes)
+    Decl.Function(node) -> from_first(span, node.attributes)
     _ -> span
   end
+end
+
+def from_first(span: Source.Span, attributes: List[Attribute]) -> Source.Span
+  return span if attributes.empty?
+
+  span.with(start: attributes[0].span.start)
 end
 
 ## The `##` doc of a top-level declaration; none for an import or a re-export.

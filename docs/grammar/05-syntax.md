@@ -98,15 +98,16 @@ second `private` is `PARSE-SECOND-PRIVATE`. `private` is a plain name, so a
 field may be called `private` (`private: Int`). A C struct of an extern block
 has no `private` line.
 
-An attribute, `@Derive(to_map, key)`, is a line directly above a `struct`, after
-its doc block, at the top level of a file or of a module block. It is the one
-use of `@`. Anything other than `struct` after the attribute lines (a blank
-line, a doc block, a comment, `def`, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the
-first attribute. An `@` anywhere else (a struct body, an extern block, a
-function body) is `PARSE-UNEXPECTED-TOKEN`, and so is an attribute with no
-parentheses, no names, anything but lowercase names in them, or a name or `)`
-on a later line than its `@`: an attribute is one line. The names that
-an attribute may have and what it means are in section 6 ("Derived methods");
+An attribute, `@Derive(to_map, key)` or `@Derivation(to_yaml)`, is a line
+directly above a `struct` or a `def`, after its doc block, at the top level of
+a file or of a module block. It is the one use of `@`. Anything other than
+`struct` or `def` after the attribute lines (a blank line, a doc block, a
+comment, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the first attribute. An `@`
+anywhere else (a struct body, an extern block, a function body) is
+`PARSE-UNEXPECTED-TOKEN`, and so is an attribute with no parentheses, no
+names, anything but lowercase names in them, or a name or `)` on a later line
+than its `@`: an attribute is one line. The names that an attribute may have
+and what it means are in section 6 ("Derived methods" and "Derivations");
 `agentica fmt` writes it without a trailing comma.
 
 An `extern` block declares functions of a native library (section 6d, "Native

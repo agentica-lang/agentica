@@ -21,7 +21,9 @@ keeping static checking and immutable values. A form from another language is
 not accepted: its help names the Agentica form. Two limits do not move: no OOP
 (no classes, inheritance or user-written methods on user types) and immutable
 values. The methods the compiler gives a type (`color.name`, the derived
-methods of `@Derive`) are not user-written.
+methods of `@Derive`) are not user-written: every derived method comes from a
+group named on the `@Derive` line of the struct, and no derivation replaces a
+builtin.
 
 **One way to do each thing.** Strictness wins, so agents are precise. A Ruby
 form is added only when it does not create a second way to write something the

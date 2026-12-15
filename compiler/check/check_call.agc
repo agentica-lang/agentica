@@ -511,7 +511,8 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.MethodCall(call) ->
       case call.target
         Ast.Expr.TypeName(name) ->
-          Derivations.type_level?(call.name) and name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+          bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+          bare_generic and Derivations.type_level?(cx, call.name)
         _ -> false
       end
 

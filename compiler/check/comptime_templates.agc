@@ -39,28 +39,30 @@ struct Expanded
 end
 
 ## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of a
-## generic struct (which calls a std/derive template with the function's type variables), then, to a fixed point, the
-## generic functions that call or name one.
-def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
+## generic struct that their module can reach (which calls the function of its derivation with the function's type
+## variables), then, to a fixed point, the generic functions that call or name one. `groups` are the derivation groups
+## of the program (State.Cx.groups), which tell what each derived method is called on.
+def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, State.Derived]]) -> Map[String, Template]
   generic: Map[String, Template] = {}
-  derived: Set[String] = Set.new([])
   for module in modules
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 and node.body.size > 0 ->
           generic = generic.put(node.name, Template(module: module, decl: node))
-        Ast.Decl.Struct(node) if node.type_parameters.size > 0 -> derived = derived.union(derivations(node))
         _ -> next
       end
     end
   end
+
+  derived = Derivations.derived_by(groups, modules)
 
   found: Map[String, Template] = {}
   changed = true
   while changed
     changed = false
     for name in generic.keys
-      next if found.has_key?(name) or !uses?(generic[name].decl, found, derived)
+      template = generic[name]
+      next if found.has_key?(name) or !uses?(template.decl, found, derived.get(template.module.prefix, {}))
 
       found = found.put(name, generic[name])
       changed = true
@@ -69,6 +71,10 @@ def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
 
   found
 end
+
+## True when the body of a generic function holds a comptime form or `T.build` of its own, not only calls of
+## templates or derived methods.
+def own_forms?(decl: Ast.FunctionDecl) -> Bool = uses?(decl, {}, {})
 
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
 ## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the
@@ -268,21 +274,11 @@ end
 
 private
 
-# The derivations that the `@Derive` of a struct lists.
-def derivations(node: Ast.StructDecl) -> Set[String]
-  names: List[String] = []
-  for attribute in node.attributes
-    names = names.concat(attribute.args.map do |arg: Ast.AttributeArg| arg.name end)
-  end
-
-  Set.new(names)
-end
-
 # Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method of a generic
-# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that some
-# generic struct of the program has (`b.key`). Types are not known yet, so the name decides. The method of a struct
-# with no type parameters needs nothing: its call binds closed types.
-def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Set[String]) -> Bool
+# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that a
+# generic struct the module reaches has (`b.key`, `derived`). Types are not known yet, so the name decides. The method
+# of a struct with no type parameters needs nothing: its call binds closed types.
+def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Map[String, State.DerivedOn]) -> Bool
   work = decl.body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0
   while at < work.size
@@ -305,10 +301,10 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Set
   false
 end
 
-def derived_call?(target: Ast.Expr, name: String, derived: Set[String]) -> Bool
-  return false if !derived.include?(name)
+def derived_call?(target: Ast.Expr, name: String, derived: Map[String, State.DerivedOn]) -> Bool
+  return false if !derived.has_key?(name)
 
-  type_call = Derivations.type_level?(name)
+  type_call = derived[name] == State.DerivedOn.Type
   case target
     Ast.Expr.TypeName(_) -> type_call
     _ -> !type_call

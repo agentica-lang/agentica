@@ -27,9 +27,6 @@ EAG_MODULE = "std/eag.agc"
 ## The code of the error for a template without that import.
 EAG_IMPORT_CODE = "CHECK-EAG-IMPORT"
 
-## The module key of std/derive, whose functions a `@Derive(...)` above a struct names.
-DERIVE_MODULE = "std/derive.agc"
-
 ## The names of a type that are written without parentheses (`User.members`) and read as a field access on the type.
 TYPE_MEMBERS = ["members", "codec", "values"]
 
@@ -148,21 +145,28 @@ def rewrite_struct(cx: Resolve.Context, node: Ast.StructDecl) -> Result[Ast.Decl
   ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields, attributes: attributes)))
 end
 
-# Each name of a `@Derive(...)` gets the linked name of the std/derive function of that name: the file imports
-# std/derive, in writing or through the attribute (Declarations.derive_import). The checker tells which names are
-# derivations. Other attributes stay as written.
+# Each name of a `@Derive(...)` gets the linked name of its derivation: a group that a function of this module
+# declares with `@Derivation(name)`, else the one of std/derive, which the file imports in writing or through the
+# attribute (Declarations.derive_import). The checker tells which names are derivations. Other attributes stay as
+# written.
 def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> List[Ast.Attribute]
-  attributes.map do |attribute: Ast.Attribute| derive_linked(cx, attribute) end
+  own = Declarations.derivation_groups(cx.me.program.declarations)
+  attributes.map do |attribute: Ast.Attribute| derive_linked(cx, own, attribute) end
 end
 
-def derive_linked(cx: Resolve.Context, attribute: Ast.Attribute) -> Ast.Attribute
+def derive_linked(cx: Resolve.Context, own: Set[String], attribute: Ast.Attribute) -> Ast.Attribute
   return attribute if attribute.name != "Derive"
 
-  module = cx.modules[DERIVE_MODULE]
+  module = cx.modules[Declarations.DERIVE_KEY]
   attribute.with(
-    args: attribute.args.map { |arg: Ast.AttributeArg|
-      arg.with(linked: Modules.linked_name(cx.modules, module, arg.name))
-    },
+    args: attribute.args.map do |arg: Ast.AttributeArg|
+      linked = Modules.linked_name(cx.modules, module, arg.name)
+      if own.include?(arg.name)
+        linked = Resolve.identity(cx, arg.name)
+      end
+
+      arg.with(linked: linked)
+    end,
   )
 end
 

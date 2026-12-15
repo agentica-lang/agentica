@@ -2,10 +2,13 @@
 ## builds a struct back from that text, and `key` gives one String that tells two values apart.
 ##
 ## A field is a String, Int, Float or Bool, or an Optional of one; any other field type is an error at the field when
-## the program is checked. As for JSON, a struct with private fields works only in its own module.
+## the program is checked. As for JSON, a struct with private fields works only in its own module. Each function is
+## a derivation: `@Derive(to_map, key, from_map)` above a struct gives it `user.to_map`, `user.key` and
+## `User.from_map(map)`.
 
 ## Each field of `value` by its name, as text: a String as it is, an Int, Float or Bool as `to_s` writes it. An
 ## Optional field that is `none` is left out.
+@Derivation(to_map)
 def to_map[T](value: T) -> Map[String, String]
   out: Map[String, String] = {}
   comptime for field in T.members
@@ -32,6 +35,7 @@ end
 ## Builds a `T` from the text of each field, as `to_map` writes it: an Int, Float or Bool is parsed (`true` or
 ## `false`), and an Optional field that is missing is `none`. A missing field, or text that does not parse, is an
 ## error that names the field. Keys that are not fields are ignored.
+@Derivation(from_map)
 def from_map[T](map: Map[String, String]) -> Result[T]
   T.build do |field|
     comptime if field.type == String
@@ -60,6 +64,7 @@ end
 ## a Map or the element of a Set. Each field is written as `to_map` writes it, after its length and a colon, in the
 ## order the struct declares them; a `none` is `~`. A separator in a field cannot make two values collide. A NaN
 ## field gives the same key as any NaN. The key does not include the type, so use one Map or Set per struct type.
+@Derivation(key)
 def key[T](value: T) -> String
   parts: List[String] = []
   comptime for field in T.members
