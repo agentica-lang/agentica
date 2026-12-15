@@ -23,6 +23,7 @@ import pytest
 
 from tests.agentica_test import (FIXTURES, PYTHON, WINDOWS, Child, check_lines, compile_agc, compile_text, optional_tool,
                                  output_lines, run, run_vm, scaled, start_vm, vm_environment)
+from tests.spec_support import check_many
 from tests.test_vm_tcp import ipv6_localhost
 
 PEER = FIXTURES / "http-peer.py"
@@ -2707,3 +2708,35 @@ def test_left_tells_a_handler_that_its_client_left_before_the_answer(tmp_path, a
     vm.close_stdin()
     assert vm.wait() == 0
     assert vm.stderr_text() == ""
+
+
+BUILT_BODY_PROGRAM = """\
+import HTTP from "std/http"
+
+def main() -> Void
+  pieces: Channel[Bytes] = Channel.new(1)
+  pieces.close
+  body = HTTP.RequestBody(pieces: pieces, done: Task.spawn do ok() end)
+  puts(HTTP.left?(body))
+end
+"""
+FORGED_WATCH_PROGRAM = """\
+import HTTP from "std/http"
+
+def main() -> Void
+  watch = HTTP.Watch()
+  puts(HTTP.left?(HTTP.RequestBody(pieces: Channel.new(1), done: Task.spawn do ok() end, watch: some(watch))))
+end
+"""
+
+
+def test_a_request_body_built_outside_std_http_never_says_left_and_cannot_forge_a_watch(tmp_path):
+    """`RequestBody(pieces:, done:)` still builds outside std/http and its `left?` is false; `HTTP.Watch` is opaque,
+    so building one there is CHECK-PRIVATE-FIELD at the struct name (#2281)."""
+    checked = check_many([BUILT_BODY_PROGRAM, FORGED_WATCH_PROGRAM], tmp_path / "check")
+    assert checked(BUILT_BODY_PROGRAM) is None
+    problem = checked(FORGED_WATCH_PROGRAM)
+    assert problem["code"] == "CHECK-PRIVATE-FIELD"
+    assert (problem["range"]["start"]["line"], problem["range"]["start"]["column"]) == (4, 11)
+    result = run_vm(compile_text(BUILT_BODY_PROGRAM, "built-body", tmp_path), env=vm_environment())
+    assert (result.code, result.stdout) == (0, "false\n"), result.stderr

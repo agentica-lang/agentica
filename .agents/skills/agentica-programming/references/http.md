@@ -139,7 +139,7 @@ HTTP.close_server(server: HTTP.Server) -> Void
 HTTP.shutdown(server: HTTP.Server, timeout_ms: Int = 30000) -> Void
 HTTP.Answer: Whole(HTTP.Response), Stream(HTTP.StreamResponse), Upgrade(HTTP.Upgrade)
 
-HTTP.RequestBody(pieces: Channel[Bytes], done: Task[Result[Void]], watch: Optional[Fn[Bool]] = none)
+HTTP.RequestBody(pieces: Channel[Bytes], done: Task[Result[Void]], watch: Optional[HTTP.Watch] = none)
 HTTP.read_all(body: HTTP.RequestBody, max_bytes: Int) -> Result[Bytes]
 HTTP.left?(body: HTTP.RequestBody) -> Bool
 HTTP.body_refusal(message: String) -> HTTP.Answer
@@ -273,8 +273,9 @@ end
   watches after the whole body arrived (call `read_all` first) and until the
   app returns: false while the body arrives, after the client sent its next
   request, and for a WebSocket handshake. A `Handler` under `HTTP.app` cannot
-  call it: use an `App`. `watch` is the server's: keep it with
-  `body.with(pieces: ...)` in a middleware.
+  call it: use an `App`. `HTTP.Watch` is opaque: set by the server; leave
+  `watch` out, and keep it with `body.with(pieces: ...)` in a middleware.
+  The server reads the connection only for an app that calls `left?`.
 
 ### Streaming a response (SSE, tokens, big bodies)
 
