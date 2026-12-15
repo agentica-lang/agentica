@@ -294,8 +294,7 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 #ifndef AGC_NO_GC
   GC_set_max_heap_size(bytes);
   /* libgc gives up at the first growth the limit refuses, even when most of the heap is garbage it has not
-     collected yet; with retries it collects first. At most 2: from 8.3, libgc aborts ("Too many retries to
-     collect/expand") after 3 retries without progress, an internal GC error instead of the heap-limit message. */
+     collected yet; with retries it collects first. */
   GC_set_max_retries(bytes ? 2 : 0);
 #endif
 }
@@ -322,11 +321,11 @@ static const char gc_error_line[] = "agentica: internal GC error\n";
    whether it is out of memory here, so an update of bdwgc that adds or rewords one fails there for a review instead
    of turning silently into "internal GC error"; vm/tests/gc_thread_test.c sends some of them to this function.
    An abort through ABORT_ARGn writes a line of its own first, the message with its arguments (the size asked for the
-   /proc/self/maps buffer), so stderr then has that line before ours.
+   /proc/self/maps buffer, the size of the E2K procedure stack), so stderr then has that line before ours.
    "Cannot allocate executable pages" is not here: the system refused PROT_EXEC (a W^X policy), not memory. */
 static bool gc_abort_is_out_of_memory(const char *message) {
-  static const char *const prefixes[] = {"Insufficient memory", "Insufficient space", "Failed to allocate",
-                                         "Not enough memory"};
+  static const char *const prefixes[] = {"Insufficient memory",       "Insufficient space",   "Failed to allocate",
+                                         "Could not allocate memory", "Could not map memory", "Not enough memory"};
   for (size_t k = 0; message && k < sizeof prefixes / sizeof prefixes[0]; k++)
     if (strncmp(message, prefixes[k], strlen(prefixes[k])) == 0) return true;
   return false;
@@ -344,13 +343,10 @@ static void on_gc_abort(const char *message) {
 #ifndef AGC_NO_GC
 /* A collection stops the other registered threads wherever they are; on Windows (SuspendThread) one may be inside
    malloc and hold the process heap's lock. The collecting thread must not malloc until the world starts again, but
-   libgc 8.2's mark phase, built with GCC for Windows, sets a SIGSEGV handler with signal() (GC_mark_some), and the
-   UCRT's signal() mallocs the calling thread's own copy of the signal table the first time that thread calls it. A
-   thread's first collection then waited for ever on the heap lock that a stopped thread held (#528). So each thread
-   that may collect calls signal() once before it is registered, while no collection can stop it, and keeps its
-   handler. Windows builds libgc release-8_2 (vm/third_party/bdwgc-windows), which needs this: bdwgc master guards
-   the mark with a vectored exception handler instead (e578ea9a, 4caa187c), but its collection still hangs when it
-   has suspended a thread that holds the heap's lock (vm/tests/gc_thread_test.c). */
+   Boehm's mark phase, built with GCC for Windows, sets a SIGSEGV handler with signal() (GC_mark_some), and the UCRT's
+   signal() mallocs the calling thread's own copy of the signal table the first time that thread calls it. A thread's
+   first collection then waited for ever on the heap lock that a stopped thread held (#528). So each thread that may
+   collect calls signal() once before it is registered, while no collection can stop it, and keeps its handler. */
 static void own_signal_table(void) {
 #ifdef _WIN32
   void (*kept)(int) = signal(SIGSEGV, SIG_DFL);
@@ -580,9 +576,8 @@ static void *run_blocking(void *data) {
    collected (#1328). This frame is above GC_do_blocking's, so the scan covers its saves; the asm after the call keeps
    it from becoming a tail call, which would drop the frame. GC_do_blocking must stay an out-of-line call into libgc:
    with libgc in the same LTO unit it would be inlined here and the bug would come back. bdwgc commit 68622845ad fixes
-   this by marking GC_with_callee_saves_pushed noinline; the vendored bdwgc of Linux and macOS has it, the Windows one
-   (release-8_2) and the releases (8.2.12 is the newest) do not: drop this function once the Windows pin and the
-   minimum system libgc (GC_MIN in mk/vm.mk) include it. */
+   this by marking GC_with_callee_saves_pushed noinline; no release has it yet (8.2.12 is the newest): drop this
+   function once the vendored bdwgc and the minimum system libgc (GC_MIN in mk/vm.mk) include it. */
 __attribute__((noinline)) static void *blocking_with_registers_saved(blocking_call *call) {
   __builtin_unwind_init();
   void *result = GC_do_blocking(run_blocking, call);

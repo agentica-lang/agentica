@@ -274,15 +274,13 @@ def test_no_union_is_zeroed_with_a_brace_initializer():
     assert problems == [], "\n".join(problems)
 
 
-# Every abort of the vendored bdwgc (both checkouts: master for Linux and macOS, release-8_2 for Windows) whose text
-# speaks of memory, space or allocation, reviewed: True when it means the system refused memory, which on_gc_abort
-# (vm/value.c) ends with the out-of-memory line, False for a fault, which stays "internal GC error". An update of
-# bdwgc that adds or rewords one fails here until this table is reviewed.
+# Every abort of the vendored bdwgc whose text speaks of memory, space or allocation, reviewed: True when it means the
+# system refused memory, which on_gc_abort (vm/value.c) ends with the out-of-memory line, False for a fault, which
+# stays "internal GC error". An update of bdwgc that adds or rewords one fails here until this table is reviewed.
 # The regex sees only a literal first argument, not the aborts built by ABORT_ON_REMAP_FAIL (os_dep.c), "... failed".
-# Reviewed outside the regex, and internal: "Too many retries to collect/expand" (alloc.c), which GC_set_max_retries at
-# 2 or below in vm/value.c never reaches.
 GC_MEMORY_ABORTS = {
-    "Failed to allocate free list for new kind": True,
+    "Could not allocate memory for procedure stack": True,
+    "Could not map memory for procedure stack": True,
     "Failed to allocate freelist for new kind": True,
     "Failed to allocate memory for the initial thread": True,
     "Failed to allocate memory for thread registering": True,
@@ -302,22 +300,15 @@ GC_MEMORY_ABORTS = {
     "Failed to create key for local allocator": False,
     "Failed to set thread specific allocation pointers": False,
     "GC_init_gcj_malloc: bad index": False,
-    "GC_init_gcj_malloc_mp: bad index": False,
-    "GC_init_gcj_malloc_mp: bad offset": False,
+    "GC_unix_get_mem: Memory returned by mmap is not aligned to HBLKSIZE.": False,
     "Invalid pointer passed to realloc()": False,
     "MAKE_BACK_GRAPH: Out of in-progress space: ": False,
-    "GC_unix_get_mem: Memory returned by mmap is not aligned to HBLKSIZE.": False,
-    "Memory returned by mmap is not aligned to HBLKSIZE": False,
-    "Needed too much space for back edges:": False,
     "Needed too much space for back edges: adjust ": False,
     "Redirected malloc() called during GC init": False,
     "Too many GC-allocated memory sections: Increase MAX_HEAP_SECTS": False,
     "VirtualAlloc remapping failed": False,
     "mach_port_allocate failed (exception port)": False,
     "mach_port_allocate failed (reply port)": False,
-    # release-8_2 only, and only on E2K, which the VM does not run on.
-    "Could not allocate memory for procedure stack": False,
-    "Could not map memory for procedure stack": False,
     "munmap failed (for procedure stack space)": False,
 }
 GC_MEMORY_WORDS = re.compile(r"memory|space|alloc", re.I)
@@ -330,11 +321,8 @@ def c_strings(text):
 def test_every_memory_abort_of_the_vendored_bdwgc_is_reviewed_and_mapped_as_reviewed():
     # A worktree without the submodule has no bdwgc sources: a skip there (the pre-commit hook runs this), a failure in
     # CI, which checks the submodules out.
-    sources = []
-    for name in ("bdwgc", "bdwgc-windows"):
-        found = sorted((VM_DIR / "third_party" / name).glob("*.c"))
-        require(found, f"vm/third_party/{name} is not checked out: git submodule update --init vm/third_party/{name}")
-        sources += found
+    sources = sorted((VM_DIR / "third_party" / "bdwgc").glob("*.c"))
+    require(sources, "vm/third_party/bdwgc is not checked out: git submodule update --init vm/third_party/bdwgc")
     aborts = set()
     for source in sources:
         text = source.read_text(encoding="utf-8", errors="replace")
