@@ -8,18 +8,20 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.46.0-beta.1] - 2026-12-15
+
 ### Added
 
-- `refs` and `type-at` take a derivation group in `@Derive(...)` or `@Derivation(...)` as a use of each function of the group, defined by the first; `outline` lists the derived methods of each struct (#2291).
-- `@Derivation(group)` above a generic function `def f[T](value: T)` puts it in a derivation group; `@Derive(group)` above a struct of the same file gives the struct one method for each function of the group, named as the function (`value.f`) (#2291).
-- A derivation function with its type parameter in no parameter, such as `def row_schema[T]() -> String`, is a derivation of the type: the struct derives `User.row_schema` or `User.from_row(row)`, and its name binds the type parameter (#2291).
-- `@Derive(Alias.group)` gives a struct the methods of a public derivation group of an imported module, a package module or a module block, such as `@Derive(Orm.row)` after `import Orm from "orm"` (#2291).
+- `@Derivation(group)` above a generic function `def f[T](value: T)` makes a derivation group; `@Derive(group)` gives a struct of the same file one method per function, `value.f` (#2291).
+- A derivation function whose type parameter is in no parameter, such as `def row_schema[T]() -> String`, derives a method of the type: `User.row_schema`, `User.from_row(row)` (#2291).
+- `@Derive(Alias.group)` derives a public group of an imported module, a package module or a module block, such as `@Derive(Orm.row)` (#2291).
+- `refs` and `type-at` follow derivation groups in `@Derive(...)` and `@Derivation(...)`, and `outline` lists the derived methods of each struct (#2291).
 
 ### Changed
 
-- **Breaking:** `Derivation` is a reserved name, as `Derive` is: a declaration, an import alias or an imported name `Derivation` is `CHECK-REDEFINED-NAME` (#2291).
-- **Breaking:** `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`), since `@Derivation` may go there (#2291).
-- **Breaking:** a call or member on a struct's name that no derivation gives, such as `User.foo(1)`, is `CHECK-UNKNOWN-METHOD` (it was `CHECK-UNKNOWN-NAME`, or `CHECK-TYPE-MISMATCH` through a module alias as in `P.User.foo`) (#2291).
+- **Breaking:** `Derivation` is a reserved name, as `Derive` is (`CHECK-REDEFINED-NAME`) (#2291).
+- **Breaking:** `@Derive` above a def is `CHECK-UNKNOWN-ATTRIBUTE` (it was `PARSE-ATTRIBUTE-PLACE`) (#2291).
+- **Breaking:** a member of a struct's name that no derivation gives, such as `User.foo(1)`, is `CHECK-UNKNOWN-METHOD` (#2291).
 
 ## [0.45.2] - 2026-12-15
 
@@ -2071,7 +2073,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.1...HEAD
+[0.46.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.45.2...0.46.0-beta.1
 [0.45.2]: https://github.com/agentica-lang/agentica/compare/0.45.1...0.45.2
 [0.45.1]: https://github.com/agentica-lang/agentica/compare/0.45.0...0.45.1
 [0.45.0]: https://github.com/agentica-lang/agentica/compare/0.44.0...0.45.0
