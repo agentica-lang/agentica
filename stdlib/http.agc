@@ -3760,10 +3760,10 @@ end
 # deadline of its own: a slow producer is not an error, and the client leaving, the producer closing or the server
 # closing all wake it. A piece gets `timeout` to be sent, so a client that stops reading cuts the stream. STREAM_CUT
 # when the body was cut: a send failed (the channel is closed for the producer), the watcher saw the client leave
-# (left has a value), the producer closed with a reason, or a body with a length ended short or a piece would pass
-# it. Only a producer's close ends the body, or its length when it has one. STREAM_EARLY when the client sent bytes
-# during the stream (sent has a value, read before the last chunk or the last byte of a body with a length goes out:
-# after it the client may send its next request), STREAM_DONE otherwise.
+# (`left`, the `gone` of the client, is closed), the producer closed with a reason, or a body with a length ended short
+# or a piece would pass it. Only a producer's close ends the body, or its length when it has one. STREAM_EARLY when the
+# client sent bytes during the stream (sent has a value, read before the last chunk or the last byte of a body with a
+# length goes out: after it the client may send its next request), STREAM_DONE otherwise.
 def pump(
   socket: TCP.Socket,
   body: Channel[Bytes],
@@ -3909,11 +3909,11 @@ def hex_of(number: Int) -> String
   digits
 end
 
-# Reads the socket for the whole stream. The end of the client's input, or a read error, means it left: left is set and
-# the body closes, which stops the producer and the sending. Bytes while the stream runs are dropped and set sent (so
-# the connection closes at the end), before the body is looked at, since the pump reads sent as the body ends. The read
-# goes on, so a client that leaves later is still noticed. Once the body has ended, the first bytes are the start of
-# the client's next request and go back as the result.
+# Reads the socket for the whole stream. The end of the client's input, or a read error, means it left: `left` (`gone`)
+# is closed and the body closes, which stops the producer and the sending. Bytes while the stream runs are dropped and
+# set sent (so the connection closes at the end), before the body is looked at, since the pump reads sent as the body
+# ends. The read goes on, so a client that leaves later is still noticed. Once the body has ended, the first bytes are
+# the start of the client's next request and go back as the result.
 def watch(watching: StreamWatch) -> Result[Bytes]
   client = Client(socket: watching.socket, gone: watching.gone, table: none, key: 0)
   read = first_read(watching.first, client)

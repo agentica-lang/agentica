@@ -274,7 +274,10 @@ end
   calls it may be cancelled. It starts watching only after the whole body
   arrived (call `read_all` first) and before the app returns: false while the
   body arrives, after the client sent its next request, and for a WebSocket
-  handshake. A `Handler` under `HTTP.app` cannot
+  handshake. A poller cancelled between its claim and the hand-over, or held
+  up there past 100 ms, makes a kept-alive connection close after the answer.
+  A Stream producer that calls it after the app returned gets false: it
+  waits for its body channel to close. A `Handler` under `HTTP.app` cannot
   call it: use an `App`. `HTTP.Watch` is opaque: set by the server; leave
   `watch` out, and keep it with `body.with(pieces: ...)` in a middleware.
   The server reads the connection only for an app that calls `left?`.

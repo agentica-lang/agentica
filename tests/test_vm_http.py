@@ -2649,12 +2649,19 @@ end
 def main() -> Void
   certs = System.args()[0]
   tls = TLS.server_context(TLS.ServerOptions(cert_file: certs + "/server.pem", key_file: certs + "/server-key.pem")).unwrap!
-  plain = HTTP.serve("127.0.0.1", 0, &handle).unwrap!
+  plain = HTTP.serve("127.0.0.1", 0, &handle, HTTP.ServerOptions(idle_timeout_ms: @idle_ms)).unwrap!
   secure = HTTP.serve_tls("127.0.0.1", 0, tls, &handle).unwrap!
   puts("#{HTTP.local_port(plain)} #{HTTP.local_port(secure)}")
   IO.flush()
-  IO.read()
-  HTTP.close_server(plain)
+  # A line on stdin shuts the plain server down; its end closes both.
+  case gets()
+    ok(_) ->
+      started = Time.monotonic_ms()
+      HTTP.shutdown(plain, 60000)
+      puts("stopped after #{Time.monotonic_ms() - started} ms")
+      IO.flush()
+    error(_) -> HTTP.close_server(plain)
+  end
   HTTP.close_server(secure)
 end
 """
@@ -2691,9 +2698,12 @@ def read_streamed(conn):
     return body
 
 
+CLIENT_LEFT_IDLE_MS = scaled(800)
+
+
 def client_left_program():
     return (CLIENT_LEFT_PROGRAM.replace("@leave_ms", str(scaled(10000))).replace("@stay_ms", str(scaled(300)))
-            .replace("@late_ms", str(scaled(100))))
+            .replace("@late_ms", str(scaled(100))).replace("@idle_ms", str(CLIENT_LEFT_IDLE_MS)))
 
 
 def test_left_tells_a_handler_that_its_client_left_before_the_answer(tmp_path, adopt):
@@ -2798,10 +2808,46 @@ def test_a_cancelled_task_that_called_left_does_not_take_the_watcher_along(tmp_p
     whole, and the next request on the connection is answered (#2281)."""
     vm, plain = start_client_left(tmp_path, adopt)
     with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
-        conn.sendall(b"GET /poll HTTP/1.1\r\nHost: x\r\n\r\n")
-        assert read_streamed(conn) == b"abcd"
-        conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
-        assert read_answer(conn) == (b"200", b"plain", b"")
+        # The second round watches with the spare the connection started after the first one was used.
+        for _ in range(2):
+            conn.sendall(b"GET /poll HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert read_streamed(conn) == b"abcd"
+            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert read_answer(conn) == (b"200", b"plain", b"")
+    stop_client_left(vm)
+
+
+def watched_and_answered(plain):
+    """A connection whose request was watched: it now waits for its next request through the watcher's read."""
+    conn = socket.create_connection(("127.0.0.1", plain), timeout=scaled(20))
+    conn.sendall(b"GET /stay HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert read_answer(conn) == (b"200", b"stayed 0", b"")
+    return conn
+
+
+def test_a_connection_that_waits_through_a_watcher_closes_after_its_idle_timeout(tmp_path, adopt):
+    """After a watched request the next one is read by the watcher, which still keeps to `idle_timeout_ms` (#2281)."""
+    vm, plain = start_client_left(tmp_path, adopt)
+    with watched_and_answered(plain) as conn:
+        started = time.monotonic()
+        assert conn.recv(65536) == b""
+        waited = time.monotonic() - started
+    assert CLIENT_LEFT_IDLE_MS / 2000 < waited < CLIENT_LEFT_IDLE_MS / 1000 + scaled(5)
+    assert vm.next_line() == "/stay stayed 0"
+    stop_client_left(vm)
+
+
+def test_shutdown_closes_a_connection_that_waits_through_a_watcher_at_once(tmp_path, adopt):
+    """HTTP.shutdown closes a kept-alive connection whose next request the watcher reads as an idle one (#2281)."""
+    vm, plain = start_client_left(tmp_path, adopt)
+    with watched_and_answered(plain) as conn:
+        assert vm.next_line() == "/stay stayed 0"
+        vm.process.stdin.write(b"shutdown\n")
+        vm.process.stdin.flush()
+        assert conn.recv(65536) == b""
+    stopped = vm.next_line()
+    assert stopped.startswith("stopped after "), stopped
+    assert int(stopped.split()[2]) < CLIENT_LEFT_IDLE_MS / 2
     stop_client_left(vm)
 
 
@@ -2825,10 +2871,12 @@ def test_a_late_left_after_the_watching_table_is_cleared_starts_no_watcher(tmp_p
     vm, plain = start_client_left(tmp_path, adopt)
     with socket.create_connection(("127.0.0.1", plain), timeout=scaled(20)) as conn:
         rest = b""
+        sending = threading.Thread(target=conn.sendall, args=(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n" * 4095,))
+        sending.start()
         for _ in range(4095):
-            conn.sendall(b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n")
             status, body, rest = read_answer(conn, rest)
             assert (status, body) == (b"200", b"plain")
+        sending.join()
         conn.sendall(b"GET /late HTTP/1.1\r\nHost: x\r\n\r\n")
         assert read_answer(conn, rest) == (b"200", b"late", b"")
         assert vm.next_line() == "late false"
