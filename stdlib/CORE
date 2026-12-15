@@ -97,6 +97,7 @@ check/checker.agc
 check/comptime.agc
 check/comptime_templates.agc
 check/defaults.agc
+check/derivations.agc
 check/format_spec.agc
 check/native_shape.agc
 check/prelude_files.agc
