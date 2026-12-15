@@ -11,7 +11,7 @@ import Help from "check_help"
 import Names from "check_names"
 import State from "check_state"
 import Rules from "check_rules"
-import Tables from "check_tables"
+import Derivations from "derivations"
 import RubyForm from "ruby_form"
 import CheckTypes from "check_types"
 
@@ -22,7 +22,7 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
     Ast.Expr.TypeName(type_name) ->
       piped = Calls.piped_method?(node)
       return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
-      return check_from_map(cx, st, node, type_name, expected) if node.name == "from_map" and !piped
+      return check_type_derivation(cx, st, node, type_name, expected) if Derivations.type_level?(node.name) and !piped
 
     _ -> st = st
   end
@@ -301,9 +301,10 @@ def check_parse(cx: State.Cx, st: State.St, node: Ast.MethodCall, type_name: Ast
   ok(State.Out(st: resolved, type: T.Type.Result(T.Type.Enum(name, []))))
 end
 
-# `User.from_map(map)` on a struct that derives from_map: the call of its std/derive template with Result[User] as the
-# expected type. A generic struct takes its type arguments from the written name (`Box[Int]`) or the expected type.
-def check_from_map(
+# `User.from_map(map)` on a struct that derives from_map, a derivation of the type: the call of its std/derive template
+# with Result[User] as the expected type. A generic struct takes its type arguments from the written name (`Box[Int]`)
+# or the expected type.
+def check_type_derivation(
   cx: State.Cx,
   st: State.St,
   node: Ast.MethodCall,
@@ -311,24 +312,26 @@ def check_from_map(
   expected: T.Type,
 ) -> Result[State.Out]
   name = type_name.name
+  member = node.name
   display = T.display_name(name)
   if cx.aliases.has_key?(name)
     target = try CheckTypes.alias_target_text(cx, st, name)
-    help = "#{display} names #{target}; call from_map on the struct itself"
-    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", "a type alias has no from_map", node.span, help))
+    help = "#{display} names #{target}; call #{member} on the struct itself"
+    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", "a type alias has no #{member}", node.span, help))
   elsif !cx.structs.has_key?(name)
-    message = "#{display} has no method \"from_map\""
-    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", message, node.span, "from_map needs a struct name"))
-  end
-
-  template = cx.derived.get(name, {}).get("from_map")
-  if template.none?
-    message = "#{display} has no method \"from_map\""
-    help = derive_help(cx, T.Type.Struct(name, []), "from_map")
+    message = "#{display} has no method \"#{member}\""
+    help = "#{member} needs a struct name"
     return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", message, node.span, help))
   end
 
-  type = try from_map_type(cx, st, node, type_name, expected)
+  template = Derivations.type_method(cx, name, member)
+  if template.none?
+    message = "#{display} has no method \"#{member}\""
+    help = Derivations.missing_help(cx, T.Type.Struct(name, []), member)
+    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", message, node.span, help))
+  end
+
+  type = try derived_type(cx, st, node, type_name, expected, template.unwrap!)
   call = Ast.Call(
     id: node.id,
     name: template.unwrap!,
@@ -343,15 +346,16 @@ def check_from_map(
   Calls.check_call(cx, resolved, call, T.Type.Result(type))
 end
 
-# The struct that `Name.from_map` builds: the written type, or for a generic struct written bare, the struct that the
-# expected type names (a Result of it, or the struct under `try`). Another expected type is CHECK-TYPE-MISMATCH, and
-# none is CHECK-ENUM-TYPE-INFERENCE.
-def from_map_type(
+# The struct that `Name.from_map` builds, with `template` the std/derive function of the derivation: the written type,
+# or for a generic struct written bare, the struct that the expected type names (a Result of it, or the struct under
+# `try`). Another expected type is CHECK-TYPE-MISMATCH, and none is CHECK-ENUM-TYPE-INFERENCE.
+def derived_type(
   cx: State.Cx,
   st: State.St,
   node: Ast.MethodCall,
   type_name: Ast.TypeName,
   expected: T.Type,
+  template: String,
 ) -> Result[T.Type]
   name = type_name.name
   if type_name.args.size > 0 or cx.struct_params.get(name, []).size == 0
@@ -373,8 +377,9 @@ def from_map_type(
     return error(State.fail(cx, st, "CHECK-TYPE-MISMATCH", message, node.span))
   end
 
-  message = "cannot infer the type arguments of #{display} for from_map"
-  help = "write them, as in #{display}[Int].from_map(map), or give the call a type where it is used"
+  message = "cannot infer the type arguments of #{display} for #{node.name}"
+  shown = Derivations.type_call_text(cx, "#{display}[Int]", node.name, template)
+  help = "write them, as in #{shown}, or give the call a type where it is used"
   error(State.fail_help(cx, st, "CHECK-ENUM-TYPE-INFERENCE", message, node.span, help))
 end
 
@@ -441,7 +446,7 @@ end
 # A struct is read by field unless the name is to_s or inspect, or a method of a record with methods
 # (RubyForm.method_record?), and the struct has no such field. A derived method is never a field (CHECK-DERIVE-CLASH).
 def field_target?(cx: State.Cx, target: T.Type, name: String) -> Bool
-  return false if !T.is?(target, "Struct") or derived?(cx, target, name)
+  return false if !T.is?(target, "Struct") or Derivations.value_method(cx, target, name).some?
 
   method = RubyForm.method_record?(target) and Names.resolve_method(cx, T.name(target), name) != ""
   if name == "to_s" or name == "inspect" or method
@@ -478,8 +483,8 @@ def check_struct_field(cx: State.Cx, st: State.St, node: Ast.FieldAccess, target
       help = "an Error is not a String: call #{node.name} on its text, e.message.#{node.name}"
     elsif RubyForm.method_record?(target)
       help = "#{help}; methods: #{method_names(cx, target, T.name(target)).sort.join(", ")}"
-    elsif Tables.derivations().include?(node.name)
-      help = derive_help(cx, target, node.name)
+    elsif Derivations.names().include?(node.name)
+      help = Derivations.missing_help(cx, target, node.name)
     end
 
     return error(
@@ -553,7 +558,8 @@ def method_kind(cx: State.Cx, target: T.Type, kind: String, name: String) -> Str
     return found if found != ""
   end
 
-  return cx.derived[T.name(target)][name] if derived?(cx, target, name)
+  derived = Derivations.value_method(cx, target, name)
+  return derived.unwrap! if derived.some?
 
   if name == "to_s" and CheckTypes.data?(cx, target)
     return "text"
@@ -599,7 +605,7 @@ def method_on(
     )
   end
 
-  if derived?(cx, type, name) and args.size + named.size > 0
+  if Derivations.value_method(cx, type, name).some? and args.size + named.size > 0
     return error(State.fail(cx, target.st, "CHECK-ARITY", "\"#{name}\" takes no arguments", span))
   end
 
@@ -733,35 +739,14 @@ def struct_help(cx: State.Cx, target: T.Type, name: String) -> String
     return hint
   elsif cx.functions.has_key?(name)
     return "structs have no methods; call #{name}(...) with the struct as an argument"
-  elsif Tables.derivations().include?(name)
-    return derive_help(cx, target, name)
+  elsif Derivations.names().include?(name)
+    return Derivations.missing_help(cx, target, name)
   elsif name == "with"
     # No did-you-mean here: a field close to "with" is not a typo of it.
     return "with needs the fields to change, as in .with(field: value); #{Help.field_list(fields)}"
   end
 
   "structs have no methods; #{Help.field_help(name, fields)}"
-end
-
-# A method that the struct derives with `@Derive(...)` (check_register.agc).
-# from_map, which is called on the struct's name, is no method of a value.
-def derived?(cx: State.Cx, target: T.Type, name: String) -> Bool
-  return false if Tables.type_derivations().include?(name)
-
-  T.is?(target, "Struct") and cx.derived.get(T.name(target), {}).has_key?(name)
-end
-
-# A derivation that the struct does not have: the attribute that gives it, or the name to add to the one it has. A
-# derivation of the type (from_map) on a value is called on the struct's name instead.
-def derive_help(cx: State.Cx, target: T.Type, name: String) -> String
-  shown = T.display_name(T.name(target))
-  if Tables.type_derivations().include?(name) and cx.derived.get(T.name(target), {}).has_key?(name)
-    return "#{name} is called on the struct, as in #{shown}.#{name}(map)"
-  end
-
-  return "add #{name} to the @Derive(...) of struct #{shown}" if cx.derived.has_key?(T.name(target))
-
-  "add @Derive(#{name}) above struct #{shown}"
 end
 
 # The help for a method another language has, a close name, or the methods the kind has.

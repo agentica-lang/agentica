@@ -14,8 +14,8 @@ import Source from "../syntax/source"
 import T from "../syntax/types"
 import CheckTypes from "check_types"
 import Comptime from "comptime"
+import Derivations from "derivations"
 import State from "check_state"
-import Tables from "check_tables"
 
 ## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc), and how many
 ## types one may hold: Box[Box[T]] asked for by Box[T] would reach the budget one slow instance at a time, and
@@ -308,7 +308,7 @@ end
 def derived_call?(target: Ast.Expr, name: String, derived: Set[String]) -> Bool
   return false if !derived.include?(name)
 
-  type_call = Tables.type_derivations().include?(name)
+  type_call = Derivations.type_level?(name)
   case target
     Ast.Expr.TypeName(_) -> type_call
     _ -> !type_call

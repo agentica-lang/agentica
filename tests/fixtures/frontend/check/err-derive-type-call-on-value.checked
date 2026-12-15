@@ -1,0 +1,1 @@
+ERROR CHECK-UNKNOWN-METHOD 72:7:11-94:7:33 "Dot has no method \"from_map\"" "from_map is called on the struct, as in Dot.from_map(map)" signature="main() -> Void" file="err-derive-type-call-on-value.agc"

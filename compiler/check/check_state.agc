@@ -159,6 +159,19 @@ struct FieldSite
   hidden: List[String] = []
 end
 
+## What a derived method (`@Derive(...)`) is called on: a value of the struct (`user.key`) or the struct's name
+## (`User.from_map(map)`).
+enum DerivedOn
+  Value
+  Type
+end
+
+## A method that `@Derive(...)` gives a struct: the linked name of its std/derive function and what it is called on.
+struct Derived
+  template: String
+  on: DerivedOn
+end
+
 ## What is fixed while the declarations are checked. structs and enums hold the builtin ones and the program's;
 ## struct_params the type parameters of each generic struct (a plain struct has no entry); field_sites where the fields
 ## of each struct of the program are declared (a builtin record has none); c_structs the C structs of the extern blocks
@@ -189,8 +202,8 @@ end
 ## template is true while the body of a template is checked once for any type, where its comptime forms are left to the
 ## instances. quiet is true in the plain code of an instance, which that check already covered: a dropped value or a
 ## name that nothing reads is no error there (State.introduce_local, check_unused.agc). holder is the instance being
-## checked, "" in a function of the program. derived holds the methods of each struct with a `@Derive(...)`: the
-## linked name of the std/derive function of each derivation.
+## checked, "" in a function of the program. derived holds the methods of each struct with a `@Derive(...)`, by name
+## (derivations.agc).
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -227,7 +240,7 @@ struct Cx
   template: Bool = false
   quiet: Bool = false
   holder: String = ""
-  derived: Map[String, Map[String, String]] = {}
+  derived: Map[String, Map[String, Derived]] = {}
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last

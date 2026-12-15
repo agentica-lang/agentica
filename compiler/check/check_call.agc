@@ -20,6 +20,7 @@ import Stmt from "check_stmt"
 import Templates from "comptime_templates"
 import Types from "check_types"
 import Defaults from "defaults"
+import Derivations from "derivations"
 
 ## Checks a call written by name: a builtin (and, for a piped call, that its method form is not the better one) or a
 ## function of the program.
@@ -510,7 +511,7 @@ def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
     Ast.Expr.MethodCall(call) ->
       case call.target
         Ast.Expr.TypeName(name) ->
-          call.name == "from_map" and name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+          Derivations.type_level?(call.name) and name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
         _ -> false
       end
 
@@ -662,8 +663,10 @@ def type_method_help(cx: State.Cx, name: String) -> String
 
   member = parts[parts.size - 1]
   type = parts.take(parts.size - 1).join(".")
-  if member == "from_map" and cx.derived.get(type, {}).has_key?(member)
-    return "write #{T.display_name(type)}.from_map(map), called with parentheses and not piped"
+  derived = Derivations.type_method(cx, type, member)
+  if derived.some?
+    shown = Derivations.type_call_text(cx, T.display_name(type), member, derived.unwrap!)
+    return "write #{shown}, called with parentheses and not piped"
   end
 
   return "" if !cx.enums.has_key?(type)
