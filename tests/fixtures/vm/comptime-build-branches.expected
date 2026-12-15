@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 257,
+  "stdout": [
+    "ok(Pair(a: 1, b: 2))",
+    "error(\"zero b\")",
+    "ok(Pair(a: 3, b: 4))",
+    "error(\"zero b\")",
+    "error(\"not an Int\")",
+    "ok(Row(name: \"name\", size: 20))",
+    "error(\"big size\")",
+    "error(\"zero size\")",
+    "ok(Pair(a: 1, b: 2))",
+    ""
+  ],
+  "stderr": []
+}

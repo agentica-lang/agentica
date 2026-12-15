@@ -807,9 +807,11 @@ checked once per field, as a `comptime for` body is, with `field` standing for
 that field; a `comptime if` at its end keeps the field's branch. The last
 statement of each copy gives the field's type, checked as a construction's
 value is (so `none`, `[]` and a generic call take it), or else a `Result` of
-it (`error(...)` included); anything else, or a copy with no value at its end
-(such as a `comptime if` with no branch for the field), is
-`CHECK-TYPE-MISMATCH`. The build is always a `Result` of the
+it (`error(...)` included); a `case` or an `if` with `else` there gives it
+through the end of each branch, as at the end of a def, and every branch gives
+the same one of the two. Anything else, or a copy with no value at its end
+(such as a `comptime if` with no branch for the field, or an `if` without
+`else`), is `CHECK-TYPE-MISMATCH`. The build is always a `Result` of the
 struct: it stops at the first copy that gives an error, and a build that
 cannot fail needs `.unwrap!` or `try`.
 
