@@ -118,12 +118,21 @@ type Handler = Fn[HttpWire.Request, Result[HttpWire.Response]]
 ## channel on every path, so the app runs the usual receive loop until the closed error and then awaits `done`: `ok`
 ## means the body arrived whole, an `error` says why it did not (the client left, a bad chunk, a timeout, a body over
 ## `max_body_bytes`). An app that answers before the whole body arrived ends the connection after its answer. `watch`
-## is the server's, for `left?`: a `RequestBody` built without it never says that the client left, and a middleware
-## that changes `pieces` keeps it with `body.with(pieces: ...)`.
+## is set by the server, for `left?`: leave it out when you build a `RequestBody` (`left?` is then always false), and
+## keep it with `body.with(pieces: ...)` in a middleware that changes `pieces`.
 struct RequestBody
   pieces: Channel[Bytes]
   done: Task[Result[Void]]
-  watch: Optional[Fn[Bool]] = none
+  watch: Optional[Watch] = none
+end
+
+## What `left?` needs to watch the client of a request. It is opaque: set by the server; leave it out.
+struct Watch
+  private
+
+  watcher: Watcher
+  count: Int
+  head: HttpWire.Head
 end
 
 ## A message of a WebSocket, in either direction. `Text` and `Binary` are whole messages: the server joins the
@@ -515,7 +524,7 @@ end
 ## after the app returned, and for a WebSocket handshake. An app that never calls it costs no read.
 def left?(body: RequestBody) -> Bool
   case body.watch
-    some(watch) -> watch.call()
+    some(watch) -> client_left?(watch)
     none -> false
   end
 end
@@ -677,6 +686,8 @@ ANSWER_MS = 100
 DRAIN_BYTES = 262144
 # The owner task has no deadline of its own: a timeout of its wait only starts the next one.
 OWNER_WAIT_MS = 86400000
+# A connection's watching table is cleared after this many requests (`Watcher`).
+FORGET_EVERY = 4096
 MAX_INTERIM = 15
 # What a connection is doing: waiting for a request, in the body of a response, closed after a body that ended it
 # (SPENT: reading says the body is over, a request is refused), or over (finished or failed).
@@ -823,7 +834,7 @@ end
 # `gone` channel of the request (closed when the client's input ends, so the body was cut, not finished), a one-slot
 # channel that says the client sent bytes while the stream ran, and the watcher of the client while the app ran, whose
 # read comes first.
-struct Watch
+struct StreamWatch
   socket: TCP.Socket
   body: Channel[Bytes]
   gone: Channel[Bool]
@@ -831,10 +842,13 @@ struct Watch
   first: Optional[Watched]
 end
 
-# What the watcher of a client reads, and the channel it closes when the client's input ends or fails.
+# What the watcher of a client reads, the channel it closes when the client's input ends or fails, and where it marks
+# that in the table of its connection (`key`; none for the watcher of a stream).
 struct Client
   socket: TCP.Socket
   gone: Channel[Bool]
+  table: Optional[ATS[Int, Int]]
+  key: Int
 end
 
 # A request as its answer goes out: the bytes read past its body, and the watcher of its client if `left?` started one.
@@ -844,38 +858,29 @@ struct Incoming
   watched: Optional[Watched]
 end
 
-# The watcher task of a client (`read_client`), the number of the request it started for, and the channel it closes
-# when the client leaves.
+# The watcher task of a client (`read_client`) and the channel it closes when the client leaves.
 struct Watched
-  count: Int
   task: Task[Result[Bytes]]
   gone: Channel[Bool]
 end
 
-# Where the watching of a connection stands, with the number of its request. `Arriving`: the body still arrives (or
-# the request has not started). `Ready`: the body is whole with nothing read past it, so `left?` may start the watcher
-# (for a request with no body, `Arriving` is enough). `Started`: it runs (or ended). It holds no headers: a send copies
-# what it sends.
-enum Watching
-  Arriving(Int)
-  Ready(Int)
-  Started(Watched)
-end
-
-# The watching of the clients of a connection: its socket, and a one-slot channel that holds where the request being
-# answered stands. Whoever takes the state puts it back, so `left?` (from any task), the feeder and the server change
-# it one at a time.
+# The watching of the clients of a connection: its socket, two `ATS` tables, and a channel on which a `left?` that
+# claimed a request hands its watcher to the server. For request `n`, `table` holds key n once the request is claimed:
+# 1 by a `left?` that starts the watcher, 0 by the server when the app returned first; key -2n when the body is whole
+# with nothing past it, and key -2n-1 when the client left. Both claim with `put_new`, so only one wins: an app that
+# never calls `left?` costs the server that one step. `table` is cleared every FORGET_EVERY requests; `floor` keeps the
+# last request before the clear, so a late `left?` of an older request starts nothing.
 struct Watcher
   socket: TCP.Socket
-  state: Channel[Watching]
+  table: ATS[Int, Int]
+  floor: ATS[Int, Int]
+  handed: Channel[Handed]
 end
 
-# A `left?` of a request: the watching of its connection, its number there, its headers, and whether it has no body.
-struct Asked
-  watcher: Watcher
+# What a `left?` that claimed request `count` hands to the server: the watcher it started.
+struct Handed
   count: Int
-  headers: List[HttpWire.Header]
-  bodyless: Bool
+  watched: Watched
 end
 
 struct Reading
@@ -2385,6 +2390,9 @@ def serve_connection(socket: TCP.Socket, service: Service, idle: Waiting) -> Voi
         count = count + 1
         sent = answer_app(reading, service, watcher, count)
         return if not sent.keep
+        if count % FORGET_EVERY == 0
+          forget(watcher, count)
+        end
       error(_) -> return
     end
     wait_ms = options.idle_timeout_ms
@@ -2393,7 +2401,7 @@ end
 
 # A request up to its body: the head read and checked against `max_body_bytes` as the largest body, and `100 Continue`
 # sent when the client waits for it. It starts from the bytes the last answer left, else from the read of the watcher
-# of the last client, else from a read of its own. While it waits for the first byte, the connection's task is in
+# of the last client, else from a read of one byte. While it waits for the first byte, the connection's task is in
 # `idle`, where a graceful stop takes it to cancel it; a stop that began before the send, or took the task as the byte
 # came, ends the connection.
 def start_request(socket: TCP.Socket, last: Sent, first_ms: Int, service: Service, idle: Waiting) -> Result[Reading]
@@ -2403,7 +2411,10 @@ def start_request(socket: TCP.Socket, last: Sent, first_ms: Int, service: Servic
     _ = idle.idle.send(idle.me, 0)
     stopped = HttpWire.stopping(service.server) >= 0
     if not stopped
-      first = try first_bytes(socket, last.next, first_ms)
+      case last.next
+        some(watched) -> first = try watched_bytes(socket, watched, first_ms)
+        none -> first = try TCP.recv_bytes(socket, 1, first_ms)
+      end
     end
     return error(SERVER_STOPPING, kind: "http.closed") if not Result.ok?(idle.idle.recv(0)) or stopped
     return error(END_OF_INPUT, kind: "net.eof") if first.empty?
@@ -2417,19 +2428,15 @@ def start_request(socket: TCP.Socket, last: Sent, first_ms: Int, service: Servic
   ok(Reading(socket: socket, head: head, deadline: deadline, max_body_bytes: max_body_bytes))
 end
 
-# The first bytes of the next request: the read of the watcher of the last client, or a read of one byte. A wait over
-# `wait_ms` closes the socket, as a read that times out does.
-def first_bytes(socket: TCP.Socket, watched: Optional[Watched], wait_ms: Int) -> Result[Bytes]
-  case watched
-    some(watcher) ->
-      case Task.await(watcher.task, wait_ms)
-        Await.Done(read) -> read
-        Await.TimedOut ->
-          TCP.close(socket)
-          Task.cancel(watcher.task)
-          error("network: operation timed out", kind: "net.timeout")
-      end
-    none -> TCP.recv_bytes(socket, 1, wait_ms)
+# The first bytes of the next request from the read of the watcher of the last client. A wait over `wait_ms` closes
+# the socket, as a read that times out does.
+def watched_bytes(socket: TCP.Socket, watched: Watched, wait_ms: Int) -> Result[Bytes]
+  case Task.await(watched.task, wait_ms)
+    Await.Done(read) -> read
+    Await.TimedOut ->
+      TCP.close(socket)
+      Task.cancel(watched.task)
+      error("network: operation timed out", kind: "net.timeout")
   end
 end
 
@@ -2475,13 +2482,16 @@ def answer_app(reading: Reading, service: Service, watcher: Watcher, count: Int)
     remote_addr: TCP.remote_address(socket),
   )
 
-  bodyless = not head.chunked and head.length == 0
-  watch = some(-> { client_left?(Asked(watcher: watcher, count: count, headers: head.headers, bodyless: bodyless)) })
-  if bodyless
+  watch = some(Watch(watcher: watcher, count: count, head: head))
+  if not head.chunked and head.length == 0
     # Nothing to feed: the app gets closed pieces and a task that has already ended ok, so `read_all` waits for
     # nothing that a closing server could cancel.
     answer = app.call(request, RequestBody(pieces: closed_pieces(), done: service.ended, watch: watch))
-    incoming = Incoming(request: request, rest: NO_BYTES, watched: end_watching(watcher, count))
+    if watcher.table.put_new(count, 0)
+      incoming = Incoming(request: request, rest: NO_BYTES, watched: none)
+      return send_answer(socket, incoming, answer, true, stopping?(service), options)
+    end
+    incoming = Incoming(request: request, rest: NO_BYTES, watched: handed(watcher, count))
     return let_go(send_answer(socket, incoming, answer, true, stopping?(service), options), incoming)
   end
   pieces: Channel[Bytes] = Channel.new(UPLOAD_PIECES)
@@ -2507,7 +2517,11 @@ def answer_app(reading: Reading, service: Service, watcher: Watcher, count: Int)
     return Sent(keep: false, rest: NO_BYTES)
   end
   whole = Result.ok?(past)
-  incoming = Incoming(request: request, rest: Result.unwrap_or(past, NO_BYTES), watched: end_watching(watcher, count))
+  watched: Optional[Watched] = none
+  if not watcher.table.put_new(count, 0)
+    watched = handed(watcher, count)
+  end
+  incoming = Incoming(request: request, rest: Result.unwrap_or(past, NO_BYTES), watched: watched)
   sent = let_go(send_answer(socket, incoming, result, whole, stopping?(service), options), incoming)
   if whole
     _ = Task.await(feeder)
@@ -2521,74 +2535,51 @@ end
 
 def stopping?(service: Service) -> Bool = HttpWire.stopping(service.server) >= 0
 
-# The watching of a connection's clients: the first request is number 1.
+# The watching of a connection's clients (`Watcher`).
 def new_watcher(socket: TCP.Socket) -> Watcher
-  state: Channel[Watching] = Channel.new(1)
-  _ = state.send(Watching.Arriving(1), 0)
-  Watcher(socket: socket, state: state)
+  table: ATS[Int, Int] = ATS.new()
+  floor: ATS[Int, Int] = ATS.new()
+  Watcher(socket: socket, table: table, floor: floor, handed: Channel.new())
 end
 
-# `left?` of a request: the first call once the body is whole starts the watcher of the client. A request that asks
-# for an upgrade is never watched, since the WebSocket reads the connection after it. A `left?` of another request
-# starts none and is false.
-def client_left?(asked: Asked) -> Bool
-  state = asked.watcher.state
-  case state.recv(OWNER_WAIT_MS)
-    ok(now) ->
-      next = now
-      case now
-        Watching.Arriving(count) ->
-          if count == asked.count and asked.bodyless
-            next = started(asked)
-          end
-        Watching.Ready(count) ->
-          if count == asked.count
-            next = started(asked)
-          end
-        Watching.Started(_) -> nil
-      end
-      _ = state.send(next, 0)
-      case next
-        Watching.Started(watched) -> watched.count == asked.count and watched.gone.closed?
-        _ -> false
-      end
-    error(_) -> false
-  end
-end
-
-def started(asked: Asked) -> Watching
-  return Watching.Ready(asked.count) if not header_values(asked.headers, "upgrade").empty?
-  client = Client(socket: asked.watcher.socket, gone: Channel.new(1))
-  Watching.Started(Watched(count: asked.count, task: Task.spawn(&read_client, client), gone: client.gone))
-end
-
-# The feeder has the whole body of request `count` and nothing past it: `left?` may watch now, unless the app has
-# returned.
-def body_whole(watcher: Watcher, count: Int) -> Void
-  case watcher.state.recv(OWNER_WAIT_MS)
-    ok(now) ->
-      next = now
-      case now
-        Watching.Arriving(at) ->
-          if at == count
-            next = Watching.Ready(count)
-          end
-        _ -> nil
-      end
-      _ = watcher.state.send(next, 0)
+# `left?` of a request. The first call once the body is whole claims the request and, while the app runs, starts the
+# watcher of the client; a request that asks for an upgrade is never watched, since the WebSocket reads the connection
+# after it. Then it tells whether the watcher saw the client leave.
+def client_left?(watch: Watch) -> Bool
+  table = watch.watcher.table
+  count = watch.count
+  case table.get(count)
+    ok(by) -> return by == 1 and table.has_key?(-2 * count - 1)
     error(_) -> nil
   end
+  bodyless = not watch.head.chunked and watch.head.length == 0
+  return false if not bodyless and not table.has_key?(-2 * count)
+  return false if not header_values(watch.head.headers, "upgrade").empty?
+  return client_left?(watch) if not table.put_new(count, 1)
+  return false if Result.unwrap_or(watch.watcher.floor.get(0), 0) >= count
+
+  client = Client(socket: watch.watcher.socket, gone: Channel.new(1), table: some(table), key: -2 * count - 1)
+  watched = Watched(task: Task.spawn(&read_client, client), gone: client.gone)
+  _ = watch.watcher.handed.send(Handed(count: count, watched: watched), 0)
+  false
 end
 
-# The app returned: the watcher that `left?` started, if any. The state moves on to the next request, so no `left?`
-# of this one starts a watcher from now on.
-def end_watching(watcher: Watcher, count: Int) -> Optional[Watched]
-  now = watcher.state.recv(OWNER_WAIT_MS)
-  _ = watcher.state.send(Watching.Arriving(count + 1), 0)
-  case now
-    ok(Watching.Started(watched)) -> some(watched)
-    _ -> none
+# The watcher that the `left?` that claimed request `count` started.
+def handed(watcher: Watcher, count: Int) -> Optional[Watched]
+  while true
+    case watcher.handed.recv(OWNER_WAIT_MS)
+      ok(handed) -> return some(handed.watched) if handed.count == count
+      error(_) -> return none
+    end
   end
+  none
+end
+
+# Clears the table after request `count`, its floor set first: a `left?` of an older request that claims it again then
+# starts nothing.
+def forget(watcher: Watcher, count: Int) -> Void
+  watcher.floor.put(0, count)
+  watcher.table.clear
 end
 
 # The answer as it went out. A connection that ends cancels the watcher of its client, whose read then has nothing to
@@ -3337,7 +3328,7 @@ def feed_request(feeding: Feeding) -> Result[Void]
     ok(past) ->
       # Bytes past the body are the next request already: a client that sent them is not watched.
       if past.empty?
-        body_whole(feeding.watcher, feeding.count)
+        feeding.watcher.table.put(-2 * feeding.count, 1)
       end
       _ = feeding.rest.send(past, 0)
       feeding.pieces.close
@@ -3660,7 +3651,7 @@ def stream_out(
     none -> nil
   end
   sent: Channel[Bool] = Channel.new(1)
-  watching = Watch(socket: socket, body: body, gone: left, sent: sent, first: incoming.watched)
+  watching = StreamWatch(socket: socket, body: body, gone: left, sent: sent, first: incoming.watched)
   watcher = Task.spawn(&watch, watching)
   ended = pump(socket, body, first, length, left, sent, timeout)
   if ended == STREAM_CUT
@@ -3872,8 +3863,8 @@ end
 # the connection closes at the end), before the body is looked at, since the pump reads sent as the body ends. The read
 # goes on, so a client that leaves later is still noticed. Once the body has ended, the first bytes are the start of
 # the client's next request and go back as the result.
-def watch(watching: Watch) -> Result[Bytes]
-  client = Client(socket: watching.socket, gone: watching.gone)
+def watch(watching: StreamWatch) -> Result[Bytes]
+  client = Client(socket: watching.socket, gone: watching.gone, table: none, key: 0)
   read = first_read(watching.first, client)
   while true
     case read
@@ -3910,11 +3901,19 @@ def read_client(client: Client) -> Result[Bytes]
   case read
     ok(data) ->
       if data.empty?
-        client.gone.close
+        client_gone(client)
       end
-    error(_) -> client.gone.close
+    error(_) -> client_gone(client)
   end
   read
+end
+
+def client_gone(client: Client) -> Void
+  case client.table
+    some(table) -> table.put(client.key, 1)
+    none -> nil
+  end
+  client.gone.close
 end
 
 # Writes one whole response with Content-Length. ok(false) when the request or the response asked to close: the
