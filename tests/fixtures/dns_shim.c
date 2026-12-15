@@ -3,8 +3,9 @@
    - "slow..." sleeps DNS_SHIM_MS milliseconds (default 1500) on the pool thread, then says EAI_NONAME; it first
      appends the name and a newline to the file DNS_SHIM_LOG, if set, so a test sees which lookups ever started;
    - "missing..." says EAI_NONAME at once;
-   - "dup..." lists 127.0.0.2, 127.0.0.1, 127.0.0.2, as a resolver may with two /etc/hosts lines.
-   The "dup" list is a chain of the system's own answers for the literals, so the system's freeaddrinfo, which frees
+   - "dup..." lists 127.0.0.2, 127.0.0.1, 127.0.0.2, as a resolver may with two /etc/hosts lines;
+   - "mixed..." lists 2001:db8::1, which no local interface has, then 127.0.0.1.
+   Each list is a chain of the system's own answers for the literals, so the system's freeaddrinfo, which frees
    node by node, frees it. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -19,7 +20,7 @@ typedef int (*lookup_fn)(const char *, const char *, const struct addrinfo *, st
 static int literal(lookup_fn real, const char *text, struct addrinfo **res) {
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
-  hints.ai_family = AF_INET;
+  hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   hints.ai_flags = AI_NUMERICHOST;
   return real(text, NULL, &hints, res);
@@ -44,10 +45,15 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
     return EAI_NONAME;
   }
   if (node && strncmp(node, "missing", 7) == 0) return EAI_NONAME;
-  if (node && strncmp(node, "dup", 3) == 0) {
-    static const char *const list[] = {"127.0.0.2", "127.0.0.1", "127.0.0.2"};
+  static const char *const dup[] = {"127.0.0.2", "127.0.0.1", "127.0.0.2", NULL};
+  static const char *const mixed[] = {"2001:db8::1", "127.0.0.1", NULL};
+  const char *const *list = !node                          ? NULL
+                            : strncmp(node, "dup", 3) == 0   ? dup
+                            : strncmp(node, "mixed", 5) == 0 ? mixed
+                                                             : NULL;
+  if (list) {
     struct addrinfo *head = NULL, **tail = &head;
-    for (size_t k = 0; k < sizeof list / sizeof list[0]; k++) {
+    for (size_t k = 0; list[k]; k++) {
       int rc = literal(real, list[k], tail);
       if (rc) {
         if (head) freeaddrinfo(head);

@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "c18d295d6059"
+source_hash: "652e7dd95dc6"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -10,7 +10,7 @@ Las funciones de red devuelven un `Result` y reciben los tiempos de espera en mi
 - Con `--deny-net` (o `--sandbox`), cada búsqueda DNS, cada conexión, cada escucha, cada bind de UDP y cada envío de UDP devuelve un error que empieza con `denied: --deny-net`, antes de cualquier consulta DNS. Con `--deny-fs`, una llamada TLS que nombra un archivo (un archivo de CA, un certificado o una clave) devuelve `denied: --deny-fs`.
 - Los sockets, los listeners, los clientes y los servidores son handles: `IO.inspect` imprime `<TCP.Socket>`, no se pueden comparar, y se cierran cuando termina el programa.
 - Un handle pertenece a la tarea que lo abrió y se cierra cuando esa tarea termina, así que ábrelo en la tarea que lo conserva. [Task.spawn_owning](/library/concurrency/task/#taskspawn_owning) se lo da a una tarea nueva.
-- Los tiempos de espera son milisegundos positivos, hasta el `Int` más grande, y se toman tal como se dan: `0` o un valor negativo devuelve `network: timeout must be positive milliseconds`. Un tiempo de espera cubre la llamada completa, incluida la espera a otra tarea que usa el mismo socket. Tras un tiempo de espera durante E/S activa, el socket se cierra, y las llamadas posteriores fallan de inmediato con `network: socket is closed`; un tiempo de espera mientras solo se espera un bloqueo lo deja abierto.
+- Los tiempos de espera son milisegundos positivos, hasta el `Int` más grande, y se toman tal como se dan: `0` o un valor negativo devuelve `network: timeout must be positive milliseconds`. Un tiempo de espera cubre la llamada completa, incluida la espera a otra tarea que usa el mismo socket. Tras un tiempo de espera durante E/S activa, un socket TCP se cierra, y las llamadas posteriores fallan de inmediato con `network: socket is closed`; un tiempo de espera mientras solo se espera un bloqueo lo deja abierto.
 
 ## DNS {#dns}
 
@@ -221,7 +221,7 @@ UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: 
 UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
 ```
 
-`send` envía `bytes` (como mucho 65535; un datagrama IPv4 lleva como mucho 65507) como un datagrama a `host` y `port`; el tiempo de espera cubre la búsqueda de un nombre de host. `recvfrom` espera el siguiente datagrama y devuelve un `UDP.Datagram` con `data`, y el `host` numérico (`"127.0.0.1"`, `"::1"`) y el `port` del emisor, listos para responder con `send`. `max_bytes` va de 1 a 65535. Un datagrama más largo que `max_bytes` devuelve `network: datagram exceeds max_bytes` (clase `net.too_large`) y se pierde, nunca se corta; la llamada siguiente toma el datagrama siguiente. Solo un `recvfrom` de un socket espera a la vez; los demás hacen cola en orden.
+`send` envía `bytes` (como mucho 65535; un datagrama IPv4 lleva como mucho 65507) como un datagrama a `host` y `port`; el tiempo de espera cubre la búsqueda de un nombre de host. Un datagrama que el sistema no puede tomar en el momento espera en una cola: si el tiempo de espera vence ahí, `send` devuelve `net.timeout`, pero el datagrama aún puede salir más tarde. `recvfrom` espera el siguiente datagrama y devuelve un `UDP.Datagram` con `data`, y el `host` numérico (`"127.0.0.1"`, `"::1"`, y una dirección de enlace local con su zona, `"fe80::1%eth0"`) y el `port` del emisor, listos para responder con `send`. `max_bytes` va de 1 a 65535. Un datagrama más largo que `max_bytes` devuelve `network: datagram exceeds max_bytes` (clase `net.too_large`) y se pierde, nunca se corta; la llamada siguiente toma el datagrama siguiente. Solo un `recvfrom` de un socket espera a la vez; los demás hacen cola en orden.
 
 El socket lee solo mientras espera un `recvfrom`, así que los datagramas esperan en el búfer de recepción del sistema, y el sistema descarta lo que no cabe ahí. Un tiempo de espera no cierra el socket: un datagrama está entero o no está. Una tarea cancelada mientras espera no toma ningún datagrama.
 

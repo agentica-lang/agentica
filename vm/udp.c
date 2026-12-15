@@ -17,9 +17,8 @@
 /* Room for any datagram (an IPv4 one carries at most 65507 bytes, an IPv6 one 65527), so none is ever cut. */
 #define DATAGRAM_MAX ((size_t)65535)
 #define RECEIVE_ROOM (DATAGRAM_MAX + 1)
-/* Room for the text of an IPv6 address (INET6_ADDRSTRLEN is 46) and its NUL. */
+/* Room for the text of an IPv6 address (INET6_ADDRSTRLEN is 46), its zone ("%" and an interface name) and its NUL. */
 #define PEER_TEXT 64
-#define UDP_OF(ptr) ((udp *)(void *)((char *)(ptr) - offsetof(udp, handle)))
 #define REQUEST_OF(ptr, field) ((request *)(void *)((char *)(ptr) - offsetof(request, field)))
 
 typedef enum { REQ_BIND, REQ_SEND, REQ_RECV } req_kind;
@@ -55,7 +54,7 @@ struct request {
   size_t len, max;
   int status;
   bool counted, finished, stopped, resolving, sending, dropped;
-  bool closed, found, too_large;
+  bool closed, found, too_large, went;
   char peer[PEER_TEXT];
 };
 
@@ -63,7 +62,9 @@ struct request {
 struct udp {
   agc_trace trace;
   agc_loop *io;
-  uv_udp_t handle;
+  /* NULL until a bind succeeds: each address a bind tries gets a fresh handle, since libuv keeps the fd of a failed
+     bind. `callbacks` counts the handles not yet closed. */
+  uv_udp_t *handle;
   uint64_t id;
   size_t users, callbacks;
   bool closed, reading;
@@ -107,7 +108,8 @@ static void release_request(CC_FREES request *q) {
 }
 
 static void handle_closed(uv_handle_t *h) {
-  udp *n = UDP_OF(h);
+  udp *n = h->data;
+  free(h);
   n->callbacks--;
   settle(n);
 }
@@ -115,7 +117,7 @@ static void handle_closed(uv_handle_t *h) {
 static void stop_reading(udp *n) {
   if (!n->reading) return;
   n->reading = false;
-  (void)uv_udp_recv_stop(&n->handle);
+  (void)uv_udp_recv_stop(n->handle);
 }
 
 static void unlink_request(request *q) {
@@ -133,24 +135,32 @@ static void finish(request *q) {
   if (q->finished || q->stopped) return;
   q->finished = true;
   unlink_request(q);
-  q->closed = q->n->closed;
+  q->closed = q->n->closed && !q->went;
   if (q->kind == REQ_BIND && q->status == 0) q->port = q->n->port;
   agc_io_ready(q->job);
 }
 
-/* The text and port of a sender's address; false for a family other than IPv4 and IPv6. */
+/* The text and port of a sender's address; false for a family other than IPv4 and IPv6. A scoped IPv6 address (a
+   link-local one) keeps its zone, "%" and the interface's name or else its index, so a send back reaches it. */
 static bool address_of(const struct sockaddr *a, char *text, int64_t *port) {
   if (a->sa_family == AF_INET) {
     const struct sockaddr_in *v4 = (const struct sockaddr_in *)(const void *)a;
     *port = ntohs(v4->sin_port);
     return uv_ip4_name(v4, text, PEER_TEXT) == 0;
   }
-  if (a->sa_family == AF_INET6) {
-    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)(const void *)a;
-    *port = ntohs(v6->sin6_port);
-    return uv_ip6_name(v6, text, PEER_TEXT) == 0;
-  }
-  return false;
+  if (a->sa_family != AF_INET6) return false;
+  const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)(const void *)a;
+  *port = ntohs(v6->sin6_port);
+  if (uv_ip6_name(v6, text, PEER_TEXT)) return false;
+  if (!v6->sin6_scope_id) return true;
+  char zone[UV_IF_NAMESIZE];
+  size_t size = sizeof zone;
+  size_t used = strlen(text);
+  if (uv_if_indextoname(v6->sin6_scope_id, zone, &size) == 0)
+    snprintf(text + used, PEER_TEXT - used, "%%%s", zone);
+  else
+    snprintf(text + used, PEER_TEXT - used, "%%%u", (unsigned)v6->sin6_scope_id);
+  return true;
 }
 
 /* A datagram of LEN bytes from DATA for the waiting read Q: copied, or only its length when it is over the read's
@@ -187,7 +197,7 @@ static void keep(udp *n, const uint8_t *data, size_t len, const char *host, int6
 
 static void room_for(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
   (void)suggested;
-  udp *n = UDP_OF(h);
+  udp *n = h->data;
   if (!n->room) n->room = malloc(RECEIVE_ROOM);
   if (!n->room) agc_out_of_memory();
   *buf = uv_buf_init((char *)n->room, (unsigned int)RECEIVE_ROOM);
@@ -196,9 +206,10 @@ static void room_for(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
 /* One datagram, or a receive error, for the waiting read; reading stops with it (finish), so the next datagrams stay
    in the system's buffer. libuv also calls with 0 bytes and no address when the socket has nothing more: that is not
    an empty datagram. UV_UDP_PARTIAL cannot come with a buffer of RECEIVE_ROOM bytes; if it does, the datagram counts as
-   over any max_bytes. A datagram that came with no read waiting (libuv read ahead in one batch) is kept. */
+   over any max_bytes. libuv reads a few datagrams in one go before it sees the stop, so one may come after the read
+   that stopped it: it is kept for the next read. */
 static void received(uv_udp_t *h, ssize_t got, const uv_buf_t *buf, const struct sockaddr *from, unsigned flags) {
-  udp *n = UDP_OF(h);
+  udp *n = h->data;
   request *q = n->reader;
   if (got == 0 && !from) return;
   if (got < 0) {
@@ -210,13 +221,12 @@ static void received(uv_udp_t *h, ssize_t got, const uv_buf_t *buf, const struct
   char host[PEER_TEXT] = "";
   int64_t port = 0;
   if (from && !address_of(from, host, &port)) return;
-  size_t len = (size_t)got;
+  size_t len = flags & UV_UDP_PARTIAL ? RECEIVE_ROOM : (size_t)got;
   if (!q) {
     keep(n, (const uint8_t *)buf->base, len, host, port, false);
     stop_reading(n);
     return;
   }
-  if (flags & UV_UDP_PARTIAL) len = RECEIVE_ROOM;
   deliver(q, (const uint8_t *)buf->base, len, host, port);
 }
 
@@ -224,19 +234,36 @@ static void received(uv_udp_t *h, ssize_t got, const uv_buf_t *buf, const struct
 static bool read_port(udp *n) {
   struct sockaddr_storage address;
   int len = sizeof address;
-  if (uv_udp_getsockname(&n->handle, (struct sockaddr *)&address, &len)) return false;
+  if (uv_udp_getsockname(n->handle, (struct sockaddr *)&address, &len)) return false;
   char text[PEER_TEXT];
   n->family = address.ss_family;
   return address_of((const struct sockaddr *)&address, text, &n->port);
 }
 
-/* Binds to ADDRESS: an IPv6 socket takes IPv6 only, so a socket has one family on every system. */
+/* Binds a fresh handle to ADDRESS, and closes it when that fails. An IPv6 socket takes IPv6 only, so a socket has one
+   family on every system. */
 static int bind_to(udp *n, const struct sockaddr *address) {
-  unsigned flags = address->sa_family == AF_INET6 ? UV_UDP_IPV6ONLY : 0;
-  int rc = uv_udp_bind(&n->handle, address, flags);
+  uv_udp_t *h = malloc(sizeof *h);
+  if (!h) agc_out_of_memory();
+  int rc = uv_udp_init(agc_loop_uv(n->io), h);
+  if (rc) {
+    free(h);
+    return rc;
+  }
+  h->data = n;
+  n->callbacks++;
+  n->handle = h;
+  rc = uv_udp_bind(h, address, address->sa_family == AF_INET6 ? UV_UDP_IPV6ONLY : 0);
   if (rc == 0 && !read_port(n)) rc = UV_EINVAL;
+  if (rc) {
+    n->handle = NULL;
+    uv_close((uv_handle_t *)h, handle_closed);
+  }
   return rc;
 }
+
+/* An address that this host does not have, or a family it lacks, says less than any other failure (in use, denied). */
+static bool weak_bind_error(int rc) { return rc == UV_EADDRNOTAVAIL || rc == UV_EAFNOSUPPORT; }
 
 /* A resolved IPv4 or IPv6 address with the request's port in Q->to; false for another family. */
 static bool take_address(request *q, const struct addrinfo *a) {
@@ -248,7 +275,8 @@ static bool take_address(request *q, const struct addrinfo *a) {
   return true;
 }
 
-/* A bind keeps the first resolved address that binds; a send goes to the first address. */
+/* A bind keeps the first resolved address that binds, or else the first failure that says the most; a send goes to the
+   first address. */
 static void use_resolved(request *q, const struct addrinfo *res) {
   q->status = UV_EAI_NONAME;
   for (const struct addrinfo *a = res; a; a = a->ai_next) {
@@ -257,8 +285,12 @@ static void use_resolved(request *q, const struct addrinfo *res) {
       q->status = 0;
       return;
     }
-    q->status = bind_to(q->n, (const struct sockaddr *)&q->to);
-    if (q->status == 0) return;
+    int rc = bind_to(q->n, (const struct sockaddr *)&q->to);
+    if (rc == 0) {
+      q->status = 0;
+      return;
+    }
+    if (q->status == UV_EAI_NONAME || (weak_bind_error(q->status) && !weak_bind_error(rc))) q->status = rc;
   }
 }
 
@@ -269,9 +301,10 @@ static void sent(uv_udp_send_t *req, int status) {
     release_request(q);
     return;
   }
-  /* Finished by a close, or stopped by its timer: its result is set, or nobody reads it. */
+  /* Stopped by its timer: nobody reads it. A close does not finish a send that libuv holds; it ends here. */
   if (q->finished || q->stopped) return;
   q->status = status;
+  q->went = status == 0;
   finish(q);
 }
 
@@ -282,7 +315,7 @@ static void send_to(request *q, const struct sockaddr *to) {
     return;
   }
   uv_buf_t buf = uv_buf_init((char *)q->data, (unsigned int)q->len);
-  int rc = uv_udp_send(&q->send, &n->handle, &buf, 1, to, sent);
+  int rc = uv_udp_send(&q->send, n->handle, &buf, 1, to, sent);
   if (rc) {
     q->status = rc;
     finish(q);
@@ -342,13 +375,6 @@ static bool begin_bind(void *data, agc_io_job *job) {
   udp *n = q->n;
   link_request(q, job);
   n->opener = q;
-  int rc = uv_udp_init(agc_loop_uv(n->io), &n->handle);
-  if (rc) {
-    q->status = rc;
-    finish(q);
-    return true;
-  }
-  n->callbacks++;
   if (!q->numeric) {
     resolve(q, AF_UNSPEC);
     return true;
@@ -389,7 +415,7 @@ static bool begin_recv(void *data, agc_io_job *job) {
     free(d);
     return true;
   }
-  int rc = uv_udp_recv_start(&n->handle, room_for, received);
+  int rc = uv_udp_recv_start(n->handle, room_for, received);
   if (rc) {
     q->status = rc;
     finish(q);
@@ -409,7 +435,8 @@ static void shut(udp *n, const char *why) {
   }
   if (n->reader) finish(n->reader);
   /* Sends that libuv still holds end in their callback, with UV_ECANCELED, before the handle's close callback. */
-  if (n->callbacks && !uv_is_closing((uv_handle_t *)&n->handle)) uv_close((uv_handle_t *)&n->handle, handle_closed);
+  if (n->handle) uv_close((uv_handle_t *)n->handle, handle_closed);
+  n->handle = NULL;
 }
 
 /* The resource gave its count back: the close and the count, on the I/O thread. */
@@ -525,8 +552,8 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
 /* On the I/O thread without rt->sync: it touches the request and the socket only. A read that has taken nothing
    leaves its slot at once; one that `finish` served before the cancel reached this thread gives its datagram back to
    the front of the socket, since its task never took it (the job still holds the reader lock, so no other read came
-   in between). A send ends by itself (its result is dropped), and a bind waits for its owner's close, unless the
-   deadline of the detached job passed. */
+   in between). A send ends by itself and its result is dropped, unless its deadline passed first; a bind has no
+   deadline, so it ends by itself, and the close of its owner lets the socket go. */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
@@ -550,8 +577,8 @@ static request *new_request(udp *n, req_kind kind, CC_OWNS char *host, int64_t p
   q->n = n;
   q->host = host;
   q->port = port;
-  q->numeric = host && (uv_ip4_addr(host, (int)port, (struct sockaddr_in *)&q->to) == 0 ||
-                        uv_ip6_addr(host, (int)port, (struct sockaddr_in6 *)&q->to) == 0);
+  q->numeric = q->host && (uv_ip4_addr(q->host, (int)port, (struct sockaddr_in *)&q->to) == 0 ||
+                           uv_ip6_addr(q->host, (int)port, (struct sockaddr_in6 *)&q->to) == 0);
   return q;
 }
 

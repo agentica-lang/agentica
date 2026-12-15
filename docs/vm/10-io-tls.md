@@ -326,7 +326,9 @@ the request.
   resource and each request) and its handle's close callback are done. A
   request that libuv still holds (a lookup, a send) is freed by its callback.
 - **Bind.** The host resolves (`AF_UNSPEC`, `SOCK_DGRAM`, `AI_PASSIVE`; a
-  literal address needs no lookup), and the first address that binds is kept.
+  literal address needs no lookup). Each address gets a fresh handle, since
+  libuv keeps the fd of a failed bind; the first that binds is kept, else the
+  first failure other than `EADDRNOTAVAIL` or `EAFNOSUPPORT`.
   An IPv6 socket is bound with `UV_UDP_IPV6ONLY`, so a socket has one family on
   every system. A send resolves within that family.
 - **Receive.** The socket reads only while a `recvfrom` waits, into a 64 KiB
@@ -336,6 +338,10 @@ the request.
   and is gone. A read that its task gave up after it took a datagram gives the
   datagram back to the front of the socket for the next read (14.3).
 - **Timeouts.** A timeout leaves the socket open: a datagram is whole or not
-  there. A send's timeout covers the lookup of its host.
+  there. A send's timeout covers the lookup of its host. A send that libuv
+  queued (the system said `EAGAIN`) stays queued after its timeout, so the
+  datagram may still go out.
+- **Sender.** A scoped IPv6 sender keeps its zone (`%` and the interface name,
+  or its index), so `send` can answer it.
 - **Fuzzing.** Under `no_files`, `UDP.bind` and `UDP.send` end the run with
   `RUNTIME-INTERNAL`.

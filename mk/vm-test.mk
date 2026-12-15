@@ -17,6 +17,10 @@ $(VM_BUILD)/%-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(VM_OBJS) $(VM_OBJ)/fuzz.o $(VM
 $(VM_BUILD)/windows_remove-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_OBJ)/file_windows.o,$(VM_OBJS)) $(VM_OBJ)/fuzz.o $(VM_OBJ)/tests/windows_remove_test.o $(VM_LINK_LIBS) $(VM_STAMP)
 	$(VM_LINK)
 
+# This test includes vm/udp.c to reach its static functions, so it links without udp.o.
+$(VM_BUILD)/udp-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_OBJ)/udp.o,$(VM_OBJS)) $(VM_OBJ)/fuzz.o $(VM_OBJ)/tests/udp_test.o $(VM_LINK_LIBS) $(VM_STAMP)
+	$(VM_LINK)
+
 # The native module that native_module-test opens as a shared library, next to it: tests/fixtures/native/module_demo.c
 # built like a module of a package, with no symbol of the VM to link against (-z defs on Linux finds any).
 NATIVE_DEMO := $(VM_BUILD)/$(if $(filter Windows_NT,$(VM_OS)),module_demo.dll,$(if $(filter Darwin,$(shell uname -s)),libmodule_demo.dylib,libmodule_demo.so))
