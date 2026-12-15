@@ -81,7 +81,7 @@ def named(
   missed: Diag.Outcome[TypeAt.Answer],
 ) -> Diag.Outcome[TypeAt.Answer]
   module = linked.modules[0]
-  sites = Sites.of_module(module, checked, Sites.declared_names(linked.modules), "").filter do |site: Sites.Site|
+  sites = Sites.of_module(module, checked, Sites.known(linked.modules), "").filter do |site: Sites.Site|
     LINKED_KINDS.include?(site.kind)
   end
 

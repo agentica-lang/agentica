@@ -169,7 +169,7 @@ def of_name(
   offset: Int,
   here: Source.Span,
 ) -> Diag.Outcome[Answer]
-  declared = Sites.declared_names(linked.modules)
+  declared = Sites.known(linked.modules)
   root = linked.modules[0]
   case Sites.imported(root, offset)
     some(target) -> return Diag.Outcome.Done(of_imported(linked, checked, target))
@@ -266,7 +266,7 @@ def of_target(
   target: Sites.Target,
   defined: Optional[Symbol.Match],
 ) -> Answer
-  declared = Sites.declared_names(linked.modules)
+  declared = Sites.known(linked.modules)
   found: List[Reference] = []
   for module in linked.modules
     found = found.concat(used(module, Sites.of_module(module, checked, declared, target.key), target.key))
@@ -316,7 +316,7 @@ def of_block(linked: Linker.Linked, checked: Checker.Checked, found: Symbol.Matc
 
   uses: List[Reference] = []
   if blocks.size > 0
-    declared = Sites.declared_names(linked.modules)
+    declared = Sites.known(linked.modules)
     keys = [Sites.named(Linker.block_name(linked.modules, blocks[0])).key, Sites.block(blocks[0].key).key]
     for module in linked.modules
       listed = Sites.import_sites(module).filter do |site: Sites.Site| keys.include?(site.target.key) end

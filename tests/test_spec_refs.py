@@ -988,3 +988,52 @@ def test_a_generic_a_block_and_a_std_function_are_used_by_name_too(named):
     assert places(std)[0] == ("use.agc", *where(NAMED_USE, "fallback: \"x/y\""), "argument", "kind")
     # A builtin declares no parameter: the name of its argument is no expression, as before.
     problem(refs(("use.agc", where(NAMED_USE, "separator")), cwd=named), "QUERY-NO-EXPRESSION", 2)
+
+
+ORM = """@Derivation(row)
+def to_row[T](value: T) -> String = "r"
+
+@Derivation(row)
+def row_schema[T]() -> String = "s"
+"""
+
+DERIVING = """import Orm from "orm"
+
+@Derive(Orm.row, key)
+struct Dot
+  x: Int
+end
+
+def main() -> Void
+  puts(Dot(x: 1).to_row + Dot.row_schema + Dot(x: 1).key)
+end
+"""
+
+
+@pytest.fixture
+def deriving(tmp_path):
+    (tmp_path / "orm.agc").write_text(ORM, encoding="utf-8")
+    (tmp_path / "main.agc").write_text(DERIVING, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_group_in_an_attribute_is_a_use_of_each_function_of_the_group(deriving):
+    """`row` of `@Derive(Orm.row)` stands for the first function of the group; every function of the group counts the
+    attributes that name it, `@Derivation(row)` above each function too."""
+    on_group = answer(("main.agc", where(DERIVING, "row,")), cwd=deriving)
+    assert (on_group["definition"]["name"], on_group["definition"]["module"]) == ("to_row", "orm.agc")
+    attributes = [("orm.agc", 1, 13, "attribute", None), ("orm.agc", 4, 13, "attribute", None),
+                  ("main.agc", 3, 13, "attribute", None)]
+    assert places(on_group) == [("main.agc", 3, 13, "attribute", None),
+                                ("main.agc", *where(DERIVING, "to_row"), "call", "main"),
+                                ("orm.agc", 1, 13, "attribute", None), ("orm.agc", 4, 13, "attribute", None)]
+    on_call = answer(("main.agc", where(DERIVING, "row_schema")), cwd=deriving)
+    assert on_call["definition"]["name"] == "row_schema"
+    assert sorted(places(on_call)) == sorted(attributes + [("main.agc", *where(DERIVING, "row_schema"), "call",
+                                                            "main")])
+
+
+def test_a_group_of_std_derive_in_an_attribute_is_a_use_of_its_function(deriving):
+    found = answer(("main.agc", where(DERIVING, "key")), cwd=deriving)
+    assert (found["definition"]["name"], found["definition"]["module"]) == ("key", "std/derive.agc")
+    assert ("main.agc", *where(DERIVING, "key"), "attribute", None) in places(found)

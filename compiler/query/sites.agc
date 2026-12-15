@@ -33,7 +33,8 @@ struct Target
 end
 
 ## One place that names a Target. `kind` is `definition` (the name where the declaration writes it), `call`, `value`,
-## `type`, `construct`, `read` or `pattern`. `span` is the name alone (the last part of `Models.total`); `reach` is the
+## `type`, `construct`, `read`, `pattern` or `attribute` (a derivation group in `@Derive(...)` or `@Derivation(...)`,
+## which names each function of the group). `span` is the name alone (the last part of `Models.total`); `reach` is the
 ## whole written name, which a position selects. `function` is the name of the function the site is in, or "".
 struct Site
   target: Target
@@ -43,32 +44,47 @@ struct Site
   function: String
 end
 
-## The linked names of the top-level declarations of every module.
-def declared_names(modules: List[Linker.LinkedModule]) -> Set[String]
+## What the program declares: the linked names of the top-level declarations of every module, and the functions of
+## each derivation group by the linked name of the group (the prefix of its module and the name in `@Derivation`), in
+## the order of their module.
+struct Known
+  names: Set[String]
+  groups: Map[String, List[String]]
+end
+
+## What the modules declare.
+def known(modules: List[Linker.LinkedModule]) -> Known
   names: List[String] = []
+  groups: Map[String, List[String]] = {}
   for module in modules
     for declaration in module.declarations
       names = names.concat(declaration_names(declaration))
+      case declaration
+        Ast.Decl.Function(node) ->
+          for attribute in node.attributes
+            if attribute.name == "Derivation" and attribute.args.size == 1
+              key = module.prefix + attribute.args[0].name
+              groups = groups.put(key, groups.get(key, []).push(node.name))
+            end
+          end
+
+        _ -> next
+      end
     end
   end
 
-  Set.new(names)
+  Known(names: Set.new(names), groups: groups)
 end
 
 ## The sites of `module`, in the order of the text, with those of other targets left out when `wanted` is a key.
-def of_module(
-  module: Linker.LinkedModule,
-  checked: Checker.Checked,
-  declared: Set[String],
-  wanted: String,
-) -> List[Site]
+def of_module(module: Linker.LinkedModule, checked: Checker.Checked, declared: Known, wanted: String) -> List[Site]
   scanned(module, checked, declared, wanted, false)
 end
 
 ## The sites of kind `type` of `module`, in the order of the text: the names of types in annotations and as type
 ## arguments. Unlike `of_module`, the name of a builtin type is a site too, with the target `named("Int")`, so a query
 ## can answer on it.
-def of_types(module: Linker.LinkedModule, checked: Checker.Checked, declared: Set[String]) -> List[Site]
+def of_types(module: Linker.LinkedModule, checked: Checker.Checked, declared: Known) -> List[Site]
   scanned(module, checked, declared, "", true).filter do |site: Site| site.kind == "type" end
 end
 
@@ -178,6 +194,7 @@ struct Scan
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
   declared: Set[String]
+  groups: Map[String, List[String]]
   wanted: String
   builtin_types: Bool
   text: String
@@ -187,14 +204,15 @@ end
 def scanned(
   module: Linker.LinkedModule,
   checked: Checker.Checked,
-  declared: Set[String],
+  declared: Known,
   wanted: String,
   builtin_types: Bool,
 ) -> List[Site]
   scan = Scan(
     types: checked.types,
     resolved: checked.resolved,
-    declared: declared,
+    declared: declared.names,
+    groups: declared.groups,
     wanted: wanted,
     builtin_types: builtin_types,
     text: module.text,
@@ -203,7 +221,7 @@ def scanned(
 
   out: List[Site] = []
   for declaration in module.declarations
-    out = out.concat(declaration_sites(scan, declaration))
+    out = out.concat(declaration_sites(scan, module.prefix, declaration))
   end
 
   distinct(out.sort_by do |site: Site| site.reach.start.offset end)
@@ -245,10 +263,15 @@ def distinct(sites: List[Site]) -> List[Site]
   out
 end
 
-def declaration_sites(scan: Scan, declaration: Ast.Decl) -> List[Site]
+def declaration_sites(scan: Scan, prefix: String, declaration: Ast.Decl) -> List[Site]
   case declaration
-    Ast.Decl.Function(node) -> function_sites(scan.with(function: T.display_name(node.name)), node)
-    Ast.Decl.Struct(node) -> struct_sites(scan, node)
+    Ast.Decl.Function(node) ->
+      groups = node.attributes.filter do |attribute: Ast.Attribute| attribute.name == "Derivation" end
+      own = function_sites(scan.with(function: T.display_name(node.name)), node)
+      attribute_sites(scan, groups, some(prefix)).concat(own)
+    Ast.Decl.Struct(node) ->
+      derived = node.attributes.filter do |attribute: Ast.Attribute| attribute.name == "Derive" end
+      attribute_sites(scan, derived, none).concat(struct_sites(scan, node))
     Ast.Decl.Enum(node) -> enum_sites(scan, node)
     Ast.Decl.TypeAlias(node) ->
       head = defined(scan, named(node.name), node.name_span)
@@ -321,6 +344,26 @@ def enum_sites(scan: Scan, node: Ast.EnumDecl) -> List[Site]
     out = out.concat(defined(scan, member("variant", node.name, variant.name), variant.name_span))
     for payload in variant.payload_types
       out = out.concat(type_sites(scan, payload, node.type_parameters))
+    end
+  end
+
+  out
+end
+
+# The groups that the arguments of the attributes name, one site for each function of the group, the first function
+# first: a position on the group selects it. The argument of `@Derive` has the linked name of its group; that of
+# `@Derivation` is a group of the module with the prefix `declaring`. `span` is the group, the last part of `Orm.row`.
+def attribute_sites(scan: Scan, attributes: List[Ast.Attribute], declaring: Optional[String]) -> List[Site]
+  out: List[Site] = []
+  for attribute in attributes
+    for arg in attribute.args
+      key = declaring.map { |prefix: String| prefix + arg.name }.unwrap_or(arg.linked)
+
+      group = arg.name.split(".")[arg.name.split(".").size - 1]
+      span = arg.span.with(start: after(arg.span.stop, -group.length))
+      for function in scan.groups.get(key, [])
+        out = out.concat(placed(scan, named(function), "attribute", span, arg.span))
+      end
     end
   end
 

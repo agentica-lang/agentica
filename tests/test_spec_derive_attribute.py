@@ -614,8 +614,10 @@ def test_a_derived_method_is_defined_and_referenced_as_its_std_derive_function(t
     assert (found["type"], found["definition"]["file"], found["definition"]["name"]) == ("String", "std/derive.agc",
                                                                                          "key")
     report = refs_answer(("main.agc", where(QUERIED, "u.key", 2)), cwd=tmp_path)
-    assert places(report) == [("main.agc", *where(QUERIED, "u.key", 2), "call", "main"),
-                              ("main.agc", *where(QUERIED, "key(u)"), "call", "main")]
+    assert places(report) == [("main.agc", *where(QUERIED, "key)"), "attribute", None),
+                              ("main.agc", *where(QUERIED, "u.key", 2), "call", "main"),
+                              ("main.agc", *where(QUERIED, "key(u)"), "call", "main"),
+                              ("std/derive.agc", 67, 13, "attribute", None)]
 
 
 FROM = (IMPORT + "@Derive(from_map)\nstruct User\n  name: String\nend\n\ndef main() -> Void\n"
@@ -629,8 +631,10 @@ def test_from_map_is_defined_and_referenced_as_its_std_derive_function(tmp_path)
     assert (found["type"], found["definition"]["file"], found["definition"]["name"]) == ("Result[User]",
                                                                                          "std/derive.agc", "from_map")
     report = refs_answer(("main.agc", where(FROM, "from_map(")), cwd=tmp_path)
-    assert places(report) == [("main.agc", *where(FROM, "from_map("), "call", "main"),
-                              ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main")]
+    assert places(report) == [("main.agc", *where(FROM, "from_map)"), "attribute", None),
+                              ("main.agc", *where(FROM, "from_map("), "call", "main"),
+                              ("main.agc", *where(FROM, "from_map(", 0, 2), "call", "main"),
+                              ("std/derive.agc", 38, 13, "attribute", None)]
 
 
 SIZED = ('import Heap from "std/heap"\n\n@Derive(measure)\nstruct Box[T]\n  value: T\nend\n\n'

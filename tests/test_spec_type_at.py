@@ -1218,3 +1218,35 @@ def test_a_named_argument_that_names_no_parameter_is_the_check_error(tmp_path):
     diagnostic = problem(type_at(("bad.agc", where(text, "factr")), cwd=tmp_path), "CHECK-UNKNOWN-ARGUMENT", 1)
     assert (diagnostic["file"], diagnostic["range"]["start"]) == (
         "bad.agc", dict(zip(("line", "column"), where(text, "factr"))))
+
+
+ROWS = """@Derive(rows, Store.row)
+struct Dot
+  x: Int
+end
+
+@Derivation(rows)
+def to_rows[T](value: T) -> String = "r"
+
+@Derivation(rows)
+def rows_schema[T]() -> String = "s"
+
+def main() -> Void
+  puts(Dot(x: 1).to_rows + Dot(x: 1).to_line)
+end
+"""
+
+
+def test_a_group_in_an_attribute_is_defined_by_the_first_function_of_the_group(tmp_path):
+    (tmp_path / "store.agc").write_text('@Derivation(row)\ndef to_line[T](value: T) -> String = "l"\n',
+                                        encoding="utf-8")
+    source = 'import Store from "store"\n\n' + ROWS
+    (tmp_path / "main.agc").write_text(source, encoding="utf-8")
+    for needle, inside, nth, name, file in [("(rows", 1, 1, "to_rows", "main.agc"), ("row)", 0, 1, "to_line", "store.agc"),
+                                             ("(rows", 1, 2, "to_rows", "main.agc"), ("(rows", 1, 3, "to_rows", "main.agc")]:
+        found = answer(("main.agc", where(source, needle, inside, nth)), cwd=tmp_path)
+        assert (found["kind"], found["type"]) == ("name", None)
+        assert (found["definition"]["name"], found["definition"]["file"]) == (name, file), needle
+        assert start(found["span"]) == where(source, needle, inside, nth)
+    alias = answer(("main.agc", where(source, "Store.row")), cwd=tmp_path)
+    assert alias["kind"] == "module"
