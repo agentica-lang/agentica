@@ -27,6 +27,9 @@ EAG_MODULE = "std/eag.agc"
 ## The code of the error for a template without that import.
 EAG_IMPORT_CODE = "CHECK-EAG-IMPORT"
 
+## The module key of std/derive, whose functions a `@Derive(...)` above a struct names.
+DERIVE_MODULE = "std/derive.agc"
+
 ## The names of a type that are written without parentheses (`User.members`) and read as a field access on the type.
 TYPE_MEMBERS = ["members", "codec", "values"]
 
@@ -138,7 +141,26 @@ def rewrite_struct(cx: Resolve.Context, node: Ast.StructDecl) -> Result[Ast.Decl
     fields = fields.push(field.with(type: type, default: default))
   end
 
-  ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields)))
+  attributes = rewrite_attributes(cx, node.attributes)
+  ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields, attributes: attributes)))
+end
+
+# Each name of a `@Derive(...)` gets the linked name of the std/derive function of that name: the file imports
+# std/derive, in writing or through the attribute (Declarations.derive_import). The checker tells which names are
+# derivations. Other attributes stay as written.
+def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> List[Ast.Attribute]
+  attributes.map do |attribute: Ast.Attribute| derive_linked(cx, attribute) end
+end
+
+def derive_linked(cx: Resolve.Context, attribute: Ast.Attribute) -> Ast.Attribute
+  return attribute if attribute.name != "Derive"
+
+  module = cx.modules[DERIVE_MODULE]
+  attribute.with(
+    args: attribute.args.map { |arg: Ast.AttributeArg|
+      arg.with(linked: Modules.linked_name(cx.modules, module, arg.name))
+    },
+  )
 end
 
 def rewrite_enum(cx: Resolve.Context, node: Ast.EnumDecl) -> Result[Ast.Decl]

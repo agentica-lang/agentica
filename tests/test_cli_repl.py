@@ -145,6 +145,20 @@ def test_an_entry_of_declarations_alone_gives_its_own_problem_before_one_of_a_na
     assert place(found[2]) == (3, 10, 3, 14)
 
 
+def test_a_struct_with_an_attribute_has_its_derived_methods(tmp_path):
+    # The attribute needs no import of std/derive; the struct comes on the line after it, in the same entry.
+    found = answers(repl(tmp_path, "@Derive(key)", "struct Dot\n  x: Int\nend", "Dot(x: 12).key", "x = 1",
+                         "Dot(x: x).key"))
+    assert [answer["ok"] for answer in found] == [True] * 4, found
+    assert (found[1]["value"], found[3]["value"]) == ('"2:12"', '"1:1"')
+
+
+def test_an_at_sign_that_starts_no_attribute_is_a_problem_at_once(tmp_path):
+    found = answers(repl(tmp_path, "puts(@name)", "@count = 1", "1 + 1"))
+    assert [code(answer) for answer in found[:2]] == ["PARSE-UNEXPECTED-TOKEN"] * 2
+    assert found[2]["value"] == "2"
+
+
 def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     got = repl(tmp_path, "struct P\n  a: Int\nend", "p = P(a: 1)", "n = 2",
                "struct P\n  a: Int\n  b: Int\nend", "p", "P(a: n, b: 3)")

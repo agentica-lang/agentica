@@ -113,7 +113,8 @@ Variables, fields and parameters cannot have the suffix.
 The pipe operator `|>` is one token (the longest match next to `|` and `||`), so
 block parameters `do |x|` and `||` are unchanged. `&.` (safe navigation,
 `06-semantics.md`, "Optional values") is one token too, kind `safe-dot`: the
-longest match next to `&` and `&&`.
+longest match next to `&` and `&&`. `@` is a token of its own, kind `at`, which
+only starts an attribute (`05-syntax.md`).
 
 ### Doc comments
 

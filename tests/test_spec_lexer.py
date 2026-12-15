@@ -92,7 +92,7 @@ DIAGNOSTICS = [
     ("hex literal of 20000 digits", program(MAIN, "  x = 0x" + "F" * 20000, "end"), "CHECK-INT-RANGE",
      (2, 7, 2, 20009), None),
     # Characters and delimiters, with the C-style habits that get a help.
-    ("unexpected character", "x @", "LEX-UNEXPECTED-CHAR", (1, 3), False),
+    ("unexpected character", "x $", "LEX-UNEXPECTED-CHAR", (1, 3), False),
     ("semicolon", "x = 1;\ny = 2", "LEX-UNEXPECTED-CHAR", (1, 6), True),
     ("single quote", "x = s[0] == '+'", "LEX-UNEXPECTED-CHAR", (1, 13), True),
     ("stray closing brace", "def main() -> Void\n  puts(1)\n}\n", "LEX-UNMATCHED-DELIMITER", (3, 1), True),

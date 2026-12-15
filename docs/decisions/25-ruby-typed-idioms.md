@@ -15,9 +15,10 @@ one exists.
   `method_missing`, `send`/`public_send`: the checker must know every call; use
   a `Map[String, Fn[...]]` to dispatch by name.
 - **`respond_to?`, reflection and structural interfaces** (Go-style: a type fits
-  because it has the right methods): user types have no methods, and the checker
-  knows every field and method of a value, so the answer is constant; a run-time
-  check would only hide a type error. Run-time reflection
+  because it has the right methods): user types have no user-written methods
+  (only the derived ones of `@Derive`), and the checker knows every field and
+  method of a value, so the answer is constant; a run-time check would only
+  hide a type error. Run-time reflection
   (`instance_variable_get`, building a value from a type name, calling a
   function by a name in a string) breaks static checking and makes the VM keep
   names and types at run time; use `JSON.from` to see a value's fields.
@@ -28,9 +29,9 @@ one exists.
   write a function.
 - **Hooks** (`included`, `inherited`, `method_added`), **mixins** (`include`,
   `extend`, `Comparable`), metatable-style methods and **duck typing:** there
-  are no classes or user methods. A struct of `Fn` fields is the interface,
-  checked by name, and wrapper functions compose behavior (below). For chaining
-  user functions, use `|>`.
+  are no classes or user-written methods. A struct of `Fn` fields is the
+  interface, checked by name, and wrapper functions compose behavior (below).
+  For chaining user functions, use `|>`.
 - **Symbols:** `String` keys and enums cover them. **`freeze` and `dup`:** every
   value is already immutable.
 - **`yield`:** the block is a named `Fn` parameter, called with `.call`.

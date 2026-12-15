@@ -282,3 +282,10 @@ def foreign_kind_methods() -> Map[String, String]
     "Task.done?": "use !task.alive?: alive? is false once the task has ended",
   }
 end
+
+## The attributes that may stand above a struct (docs/grammar/05-syntax.md).
+def attributes() -> List[String] = ["Derive"]
+
+## The derivations of `@Derive(...)`: each is a method without arguments of the struct, the std/derive function of that
+## name called with the struct.
+def derivations() -> List[String] = ["to_map", "key"]

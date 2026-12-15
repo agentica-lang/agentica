@@ -12,7 +12,9 @@
 ## of their ids. Nothing but the checker's tables reads a node id, so the program means the same.
 
 import Builtins from "../catalog/builtins"
-import {BARE_NAMES, BUILTIN_MODULES, ENUMS, OPAQUE_TYPES, RECORDS, RESERVED, STD_ONLY} from "../catalog/builtins"
+import {
+  ATTRIBUTE_NAMES, BARE_NAMES, BUILTIN_MODULES, ENUMS, OPAQUE_TYPES, RECORDS, RESERVED, STD_ONLY,
+} from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
 import Packages from "../packages/package_import"
 import PackageCache from "../packages/package_cache"
@@ -812,6 +814,10 @@ def read_import(settings: Env.Settings, walk: Walk, frame: Frame, decl: Ast.Impo
     return error(Failure.fail_at(site, "CHECK-REDEFINED-NAME", "duplicate or reserved import alias", help))
   end
 
+  if ATTRIBUTE_NAMES.include?(alias) and decl.path != "std/derive"
+    return error(Failure.fail_at(site, "CHECK-REDEFINED-NAME", "reserved import alias", attribute_help(alias)))
+  end
+
   file = try ImportFile.module_file(decl, site)
   importer = Resolve.Importer(key: module.key, origin: module.origin)
   found = try Resolve.resolve_import(settings, walk.build, importer, file, site)
@@ -903,6 +909,10 @@ def bind_name(
   if taken or BARE_NAMES.include?(entry.local) or RESERVED.include?(entry.local)
     return error(
       Failure.fail_at(at_local, "CHECK-REDEFINED-NAME", "duplicate or reserved imported name", Diag.Help.NoHelp),
+    )
+  elsif ATTRIBUTE_NAMES.include?(entry.local)
+    return error(
+      Failure.fail_at(at_local, "CHECK-REDEFINED-NAME", "reserved imported name", attribute_help(entry.local)),
     )
   end
 
@@ -1034,7 +1044,7 @@ def enter(settings: Env.Settings, walk: Walk, parsed: Parsed, fresh: Bool) -> Re
     module: module,
     aliases: {},
     named: {},
-    imports: Declarations.imports_of(program.declarations),
+    imports: Declarations.imports_of(program.declarations).concat(Declarations.derive_import(program)),
     imported: [],
     next: 0,
     pending: "",
@@ -1101,7 +1111,8 @@ def collect(file: String, declarations: List[Ast.Decl]) -> Result[Collected]
 
     name = Declarations.name_of(wrapped)
     family_enum = Declarations.enum?(kind) and Builtins.record_family?(name)
-    if names.has_key?(name) or BARE_NAMES.include?(name) or RESERVED.include?(name) or family_enum
+    reserved = RESERVED.include?(name) or ATTRIBUTE_NAMES.include?(name)
+    if names.has_key?(name) or BARE_NAMES.include?(name) or reserved or family_enum
       help = taken_help(name, names.has_key?(name), BARE_NAMES.include?(name))
       if family_enum
         help = Failure.hint(
@@ -1135,7 +1146,13 @@ def taken_help(name: String, declared: Bool, builtin: Bool) -> Diag.Help
 
   return Failure.hint("#{name} is a builtin function; rename this declaration") if builtin
 
+  return attribute_help(name) if ATTRIBUTE_NAMES.include?(name)
+
   Failure.hint("#{name} is a reserved type name; rename this declaration")
+end
+
+def attribute_help(name: String) -> Diag.Help
+  Failure.hint("#{name} is reserved for the @#{name} attribute and std/derive; choose another name")
 end
 
 # The public module block of `file` that has `member` among its public names, or "".

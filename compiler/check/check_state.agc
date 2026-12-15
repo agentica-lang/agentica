@@ -187,7 +187,8 @@ end
 ## template is true while the body of a template is checked once for any type, where its comptime forms are left to the
 ## instances. quiet is true in the plain code of an instance, which that check already covered: a dropped value or a
 ## name that nothing reads is no error there (State.introduce_local, check_unused.agc). holder is the instance being
-## checked, "" in a function of the program.
+## checked, "" in a function of the program. derived holds the methods of each struct with a `@Derive(...)`: the
+## linked name of the std/derive function of each derivation.
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -224,6 +225,7 @@ struct Cx
   template: Bool = false
   quiet: Bool = false
   holder: String = ""
+  derived: Map[String, Map[String, String]] = {}
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last

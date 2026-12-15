@@ -225,7 +225,8 @@ end
 ## its layout code (Native.codes): { then the code of each field in order, then }. type_parameters are the names of
 ## a generic struct (struct Box[T]); empty for any other, and always for a record or a C struct. private_mark is the
 ## `private` line of the body: the fields from its index on are private to the module that declares the struct
-## (CHECK-PRIVATE-FIELD).
+## (CHECK-PRIVATE-FIELD). attributes are the `@Name(...)` lines above the struct, in the written order; the span of
+## the struct starts at `struct`.
 struct StructDecl
   id: Int
   name: String
@@ -237,6 +238,23 @@ struct StructDecl
   layout: String
   span: Source.Span
   private_mark: Optional[PrivateMark] = none
+  attributes: List[Attribute] = []
+end
+
+## An attribute above a struct, `@Derive(to_map, key)`: its name and the names in its parentheses. The linker sets the
+## linked name of each argument of a `Derive` (the std/derive function of that name); it is "" before.
+struct Attribute
+  name: String
+  name_span: Source.Span
+  args: List[AttributeArg]
+  span: Source.Span
+end
+
+## One name in the parentheses of an attribute.
+struct AttributeArg
+  name: String
+  span: Source.Span
+  linked: String = ""
 end
 
 ## One field of a struct, with its default value when `name: Type = expression` gave one. Like a parameter default, it
@@ -882,6 +900,25 @@ def decl_span(decl: Decl) -> Source.Span
     Decl.Resource(node) -> node.span
     Decl.Constant(node) -> node.span
     Decl.Module(node) -> node.span
+  end
+end
+
+## The span of a declaration from its first line: the first attribute above a struct (in an export wrapper too), else
+## decl_span. The formatter places comments and blank lines by it.
+def outline_span(decl: Decl) -> Source.Span
+  case decl
+    Decl.Export(node) -> with_attributes(node.span, node.declaration)
+    _ -> with_attributes(decl_span(decl), decl)
+  end
+end
+
+def with_attributes(span: Source.Span, decl: Decl) -> Source.Span
+  case decl
+    Decl.Struct(node) ->
+      return span.with(start: node.attributes[0].span.start) if !node.attributes.empty?
+
+      span
+    _ -> span
   end
 end
 

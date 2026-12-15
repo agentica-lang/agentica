@@ -16,9 +16,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `T.build do |field| ... end` builds a struct from one value per field; it is a `Result[T]` that stops at the first error (#2256).
 - `HTTP.left?(body)` tells an HTTP app that its client left before the answer went out, so a long job can stop (#2281).
 - `std/derive`: `Derive.to_map`, `Derive.from_map` and `Derive.key` turn any struct into a `Map[String, String]` and back, and into a key for a `Map` or `Set` (#2256).
+- `@Derive(to_map, key)` above a struct gives it the methods `value.to_map` and `value.key` from `std/derive`, with no import; `Derive` is a reserved name (#2287).
 
 ### Changed
 
+- **Breaking:** `Derive` is a reserved name: a struct, enum, module, type alias, constant, import alias or imported name can no longer be called `Derive`, except `import Derive from "std/derive"` (#2287).
 - **Breaking:** `comptime` is a reserved word; rename a variable, field or function called `comptime` (#2256).
 - The Linux and macOS release binaries build the Boehm GC from its development line (`run --version` shows libgc 8.3.0; Windows stays on the 8.2 line, release-8_2), and every archive ships its license as `licenses/bdwgc/LICENSE` instead of `NOTICE` (#2175).
 

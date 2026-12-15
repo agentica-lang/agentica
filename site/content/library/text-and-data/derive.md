@@ -48,4 +48,34 @@ error("the field age: cannot convert \"seven\" to Int", kind: "number.parse")
 true
 ```
 
+## The `@Derive` attribute
+
+`@Derive(...)` above a struct gives it a method for each name it lists: `user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`. It needs no import: the attribute brings in `std/derive` by itself, and `Derive` is a reserved name, so no declaration or other import may take it (`CHECK-REDEFINED-NAME`). `Derive.to_map(user)` still needs `import Derive from "std/derive"`.
+
+```agentica
+@Derive(to_map, key)
+struct User
+  name: String
+  age: Int
+end
+
+def main() -> Void
+  ann = User(name: "ann", age: 41)
+  puts(ann.to_map)
+  puts(ann.key)
+  seen: Set[String] = Set.new([ann.key])
+  puts(seen.include?(User(name: "ann", age: 41).key))
+end
+```
+
+```output
+{"name": "ann", "age": "41"}
+3:ann2:41
+true
+```
+
+The derivations are `to_map` and `key`; `from_map` is still the call above. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named like a derivation is `CHECK-DERIVE-CLASH`. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
+
+## Errors
+
 A field of any other type is an error when the program is checked, at the line of `std/derive` that the field reached. A note names the field, the message names its type, and the help says which call asked for it. A call with something that is not a struct is `CHECK-COMPTIME-STRUCT` at the argument. As for JSON, a struct with private fields works only in the module that declares it: elsewhere the call is `CHECK-PRIVATE-FIELD` at the argument.

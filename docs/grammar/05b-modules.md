@@ -57,6 +57,9 @@ another capitalized name. Aliases can name private types in public signatures;
 importers can use values of the alias but cannot name or construct the private
 type. Local names stay unqualified. Import aliases are uppercase and cannot
 collide with declarations, other aliases, imported names or builtin names.
+`Derive` is reserved for `@Derive` (06-semantics.md, "Derived methods"): no
+declaration, alias or imported name takes it, except
+`import Derive from "std/derive"`.
 A module can pass on a name it imports with a re-export (below).
 
 #### Unused imports

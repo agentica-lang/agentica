@@ -19,7 +19,9 @@ Agentica is "Ruby with types" for LLM agents. A form is accepted when it is real
 Ruby (or a typed version of it) or makes Agentica consistent with itself,
 keeping static checking and immutable values. A form from another language is
 not accepted: its help names the Agentica form. Two limits do not move: no OOP
-(no classes, inheritance or user methods on user types) and immutable values.
+(no classes, inheritance or user-written methods on user types) and immutable
+values. The methods the compiler gives a type (`color.name`, the derived
+methods of `@Derive`) are not user-written.
 
 **One way to do each thing.** Strictness wins, so agents are precise. A Ruby
 form is added only when it does not create a second way to write something the

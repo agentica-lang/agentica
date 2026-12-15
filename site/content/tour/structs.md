@@ -456,6 +456,8 @@ end
 12
 ```
 
+The one exception is a method the compiler writes for you: `@Derive(to_map, key)` on the line above a struct gives it `user.to_map` and `user.key`, from [std/derive](/library/text-and-data/derive/).
+
 ## Equality
 
 Two structs of the same type are equal when all their fields are equal, compared in depth. Lists, maps, sets, Results and enums compare the same way:

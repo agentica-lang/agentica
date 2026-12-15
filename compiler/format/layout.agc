@@ -340,10 +340,11 @@ def decl_items(c: Context, decl: Ast.Decl) -> List[Item] = decl_items_at(c, decl
 def decl_items_at(c: Context, decl: Ast.Decl, column: Int) -> List[Item]
   span = decl_span(decl)
   key = Comments.key_of(Comments.decl_kind(decl), span)
-  first = span.start.line
+  start = span.start
+  first = start.line
   parts: List[Docs.Doc] = []
   if has_doc?(decl)
-    first = doc_first(c, span.start.offset)
+    first = doc_first(c, start.offset)
     parts = doc_lines(c, first)
   end
 
@@ -558,7 +559,7 @@ end
 
 # A struct, with its `private` line between its fields as the source has it.
 def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
-  key = Comments.key_of("StructDecl", node.span)
+  key = Comments.key_of("StructDecl", decl_span(Ast.Decl.Struct(node)))
   items: List[Item] = []
   at = 0
   for field in node.fields
@@ -576,7 +577,21 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
 
   items = items.concat(dangling_items(c, key))
   head = text("struct #{node.name}#{type_parameters(node.type_parameters)}")
-  Docs.Doc.Concat([head, body(c, items), Docs.Doc.HardLine, text("end")])
+  attributes = node.attributes.flat_map do |attribute: Ast.Attribute|
+    [attribute_doc(c, attribute), Docs.Doc.HardLine]
+  end
+
+  Docs.Doc.Concat(attributes.concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
+end
+
+# `@Name(a, b)` on one line, without a trailing comma, and the comment after it on that line. No other comment can
+# touch an attribute: it is one line (PARSE-UNEXPECTED-TOKEN otherwise), and a comment line between it and the struct
+# is PARSE-ATTRIBUTE-PLACE.
+def attribute_doc(c: Context, attribute: Ast.Attribute) -> Docs.Doc
+  names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
+  comments = c.trailing.get(Comments.key_of("Attribute", attribute.span), [])
+  suffixes = comments.map do |comment: Tokens.Comment| Docs.Doc.LineSuffix(" " + comment.text) end
+  Docs.Doc.Concat([text("@#{attribute.name}(#{names.join(", ")})")].concat(suffixes))
 end
 
 def field_items(c: Context, field: Ast.FieldDecl) -> List[Item]
@@ -2157,20 +2172,8 @@ def trim_end(line: String) -> String
   line.slice(0, stop)
 end
 
-def decl_span(decl: Ast.Decl) -> Source.Span
-  case decl
-    Ast.Decl.Import(node) -> node.span
-    Ast.Decl.Reexport(node) -> node.span
-    Ast.Decl.Export(node) -> node.span
-    Ast.Decl.Function(node) -> node.span
-    Ast.Decl.Struct(node) -> node.span
-    Ast.Decl.Enum(node) -> node.span
-    Ast.Decl.TypeAlias(node) -> node.span
-    Ast.Decl.Resource(node) -> node.span
-    Ast.Decl.Constant(node) -> node.span
-    Ast.Decl.Module(node) -> node.span
-  end
-end
+# The lines of a declaration, the attributes above a struct included.
+def decl_span(decl: Ast.Decl) -> Source.Span = Ast.outline_span(decl)
 
 # ---- Docs, heredocs and extern blocks in the source ----
 

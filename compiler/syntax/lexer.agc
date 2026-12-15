@@ -51,7 +51,7 @@ OPERATOR_KINDS = {
   "%=": "modulo-assign", "(": "left-paren", ")": "right-paren", "[": "left-bracket", "]": "right-bracket",
   "{": "left-brace", "}": "right-brace", ",": "comma", ":": "colon", ".": "dot", "..": "dot-dot", "...": "dot-dot-dot",
   "=": "assign", "+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater",
-  "&": "ampersand", "|": "pipe", "|>": "pipe-forward", "&.": "safe-dot",
+  "&": "ampersand", "|": "pipe", "|>": "pipe-forward", "&.": "safe-dot", "@": "at",
 }
 
 ## What a word does: 1 for a keyword, 2 for a keyword that opens a block (`end` closes it), 3 for `end`. A name is
@@ -121,7 +121,7 @@ CLASS_CHARACTERS: Map[String, CharClass] = {
   ")]": CharClass.Closing,
   "}": CharClass.CloseBrace,
   "<": CharClass.Less,
-  ",:.=+-*/%>&|!": CharClass.Operator,
+  ",:.=+-*/%>&|!@": CharClass.Operator,
 }
 
 ## The class of each ASCII character; any other character is `Other`. Built from the strings above, not by testing all
@@ -131,7 +131,9 @@ CLASSES: Map[String, CharClass] = CLASS_CHARACTERS.keys.reduce({}) do |classes, 
 end
 
 ## The operators and brackets of one character.
-SINGLE_LEXEMES = ["(", ")", "[", "]", "{", "}", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "&", "|", "!"]
+SINGLE_LEXEMES = [
+  "(", ")", "[", "]", "{", "}", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "&", "|", "!", "@",
+]
 
 ## The operators of two characters.
 PAIR_LEXEMES = ["->", "==", "!=", "<=", ">=", "&&", "||", "&.", "+=", "-=", "*=", "/=", "%=", "..", "|>"]

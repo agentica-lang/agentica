@@ -1,0 +1,14 @@
+program #10 0:1:1-141:14:1
+  declaration: export-decl #8 33:3:1-64:6:1 doc="A user."
+    declaration: struct-decl #2 33:3:1-64:6:1 name="User" doc="A user."
+      attribute: attribute 11:2:1-32:2:22 name-span=12:2:2-18:2:8 spans=[19:2:9-25:2:15,27:2:17-30:2:20] name="Derive" args=["to_map","key"]
+      field: field-decl #1 47:4:3-60:5:1 name="name"
+        type: type-ref #0 53:4:9-59:4:15 name="String"
+  declaration: export-decl #9 65:7:1-141:14:1
+    declaration: module-decl #7 65:7:1-141:14:1 name="Shapes"
+      declaration: export-decl #6 108:10:3-137:13:1
+        declaration: struct-decl #5 108:10:3-137:13:1 name="Dot" type-parameters=["T"]
+          attribute: attribute 81:8:3-93:8:15 name-span=82:8:4-88:8:10 spans=[89:8:11-92:8:14] name="Derive" args=["key"]
+          attribute: attribute 96:9:3-105:9:12 name-span=97:9:4-102:9:9 spans=[103:9:10-104:9:11] name="Other" args=["a"]
+          field: field-decl #4 126:11:5-131:12:1 name="x"
+            type: type-ref #3 129:11:8-130:11:9 name="T"

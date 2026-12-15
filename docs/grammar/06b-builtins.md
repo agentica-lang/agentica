@@ -8,7 +8,8 @@ is `String.strip(s)`, and `n.to_s` is `Int.to_s(n)`. The methods of a codec are
 also functions, `Codec.decode(c, s)`, as `String.upcase` is. Without
 parentheses, `receiver.name` on a non-struct value is a method without arguments
 (`s.length`, `r.ok?`). On a struct, `.name` is a field. Structs and enums have
-no methods, except `name` on an enum value (its bare variant name,
+no methods, except the derived methods of a struct (06-semantics, "Derived
+methods"), `name` on an enum value (its bare variant name,
 "Enums and pattern matching" in 06-semantics) and a record of a builtin family:
 a builtin
 `Family.Record.name` whose first parameter is that record is its method

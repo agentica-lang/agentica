@@ -1,0 +1,20 @@
+import Derive from "std/derive"
+
+# A comment above the attribute stays above it.
+## A dot.
+@Derive(to_map, key,) # stable id for the cache
+struct Dot
+  x: Int # the only field
+end
+
+@Derive(key)
+struct Point # a point
+  x: Int
+end
+
+module Shapes
+  @Derive(  key )
+  struct Box[T]
+    value: T
+  end
+end
