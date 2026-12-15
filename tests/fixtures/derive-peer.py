@@ -1,6 +1,7 @@
 """Peer of tests/fixtures/vm/derive.agc: std/derive's to_map, from_map and key, written apart, with Agentica's rules
 for the text of a number."""
 import re
+import sys
 from decimal import Decimal
 
 USER = [("name", "str"), ("age", "int"), ("score", "float"), ("admin", "bool"), ("nick", "str?"), ("rank", "int?"),
@@ -108,4 +109,5 @@ lines = [show(to_map(USER, ANN)), show(to_map(USER, BO)), key(USER, ANN), key(US
 lines += [decoded(USER, row) for row in ROWS]
 lines += [key(PAIR, {"left": left, "right": right})
           for left, right in (("a|b", "c"), ("a", "b|c"), ("1:a", ""), ("", "1:a"))]
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 print("\n".join(lines))

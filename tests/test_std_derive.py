@@ -77,7 +77,9 @@ batch = Batch()
 checked = batch.fixture()
 
 
-@batch.table("name, source, code, text", CASES, program=lambda name, source, *_: source)
+@batch.table(
+    "name, source, code, text", CASES, program=lambda name, source, *_: source, ids=[row[0] for row in CASES]
+)
 def test_derive_rule(checked, name, source, code, text):
     found = checked(source)
     assert_rule(found, source if isinstance(source, str) else source["main.agc"], code, text)
