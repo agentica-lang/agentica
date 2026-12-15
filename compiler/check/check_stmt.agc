@@ -177,6 +177,7 @@ end
 # `variants` has every unguarded variant pattern, nested ones too, for the exhaustiveness of nested patterns.
 # A case that gives a value (`valued`) also carries the type its arms must have, which is the expected type or else the
 # type of the first arm, and whether an arm may end with a Void expression (`completion`, the last line of a block).
+# `field` is the field a case at the end of a `T.build` copy gives, whose arms end as the copy does (built_value).
 struct Arms
   covered: List[String]
   variants: List[Ast.VariantPattern]
@@ -185,6 +186,7 @@ struct Arms
   valued: Bool
   completion: Bool
   type: T.Type
+  field: Optional[Model.Named] = none
 end
 
 # The arm after checking: the state and what the arms cover now.
@@ -1067,6 +1069,11 @@ def check_arm_value(cx: State.Cx, st: State.St, arm: Ast.CaseArm, arms: Arms) ->
     index += 1
   end
 
+  if arms.field.some?
+    done = try built_value(cx, current, arm.body[last], arms.type, arms.field.unwrap!)
+    return ok(Body(st: done, type: arms.type))
+  end
+
   case arm.body[last]
     Ast.Stmt.Expression(node) ->
       out = try State.expr_completion_if(cx, current, node.value, arms.type, arms.completion)
@@ -1711,9 +1718,8 @@ end
 # Whether the function is declared in an extern block.
 def extern?(node: Ast.FunctionDecl) -> Bool = node.native.some? or node.host.some?
 
-# One copy of a `T.build` block for `field`: every statement but the last, then the last as the value, which is the
-# field's type (or a list or map literal that takes it) or a Result of it. A block with no value at its end is
-# CHECK-TYPE-MISMATCH there, or at the block when it is empty.
+# One copy of a `T.build` block for `field`: every statement but the last, then the last as the value (built_value),
+# which is the field's type (or a list or map literal that takes it) or a Result of it, in every branch alike.
 def built_field(
   cx: State.Cx,
   st: State.St,
@@ -1722,46 +1728,89 @@ def built_field(
   span: Source.Span,
 ) -> Result[BuiltCopy]
   body = try Comptime.tail_value(cx, st, statements)
-  value: Optional[Ast.Expr] = none
-  if !body.empty?
-    case body[body.size - 1]
-      Ast.Stmt.Expression(last) -> value = some(last.value)
-      _ -> value = none
-    end
-  end
+  return error(no_value(cx, st, field, span)) if body.empty?
 
-  if value.none?
-    at = span
-    if !body.empty?
-      at = statement_span(body[body.size - 1])
-    end
-
-    message = "the block of T.build gives no value for field \"#{field.name}\" of type #{T.to_text(field.type)}"
-    help = "end the block with a value of the field's type or a Result of it"
-    return error(State.fail_help(cx, st, "CHECK-TYPE-MISMATCH", message, at, help))
-  end
-
+  last = body[body.size - 1]
   done = try check_block(cx, st, body.take(body.size - 1))
   # The value is the field's type, as in a construction, or else a Result of it; the checker keeps nothing of a
   # failed try, so the second one starts from the same state.
-  plain = State.expr(cx, done, value.unwrap!, field.type)
+  plain = built_value(cx, done, last, field.type, field)
   if plain.ok?
-    return ok(BuiltCopy(st: plain.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: false)))
+    return ok(BuiltCopy(st: plain.unwrap!, field: State.BuiltField(name: field.name, body: body, result: false)))
   end
 
   return error(plain.message) if T.is?(field.type, "Result")
 
-  wrapped = State.expr(cx, done, value.unwrap!, T.Type.Result(field.type))
+  wrapped = built_value(cx, done, last, T.Type.Result(field.type), field)
   if !wrapped.ok?
-    # A value that is a Result is reported against Result[F], so the problem inside it shows.
-    alone = State.expr(cx, done, value.unwrap!, T.Type.Unknown)
-    return error(wrapped.message) if alone.ok? and T.is?(alone.unwrap!.type, "Result")
+    case last
+      Ast.Stmt.Expression(node) ->
+        # A value that is a Result is reported against Result[F], so the problem inside it shows.
+        alone = State.expr(cx, done, node.value, T.Type.Unknown)
+        return error(wrapped.message) if alone.ok? and T.is?(alone.unwrap!.type, "Result")
+      _ ->
+        # Branches that mix F and Result[F] fail both ways; the later failure is the branch that differs.
+        return error(wrapped.message) if offset(wrapped.message) > offset(plain.message)
+    end
 
     return error(plain.message)
   end
 
-  ok(BuiltCopy(st: wrapped.unwrap!.st, field: State.BuiltField(name: field.name, body: body, result: true)))
+  ok(BuiltCopy(st: wrapped.unwrap!, field: State.BuiltField(name: field.name, body: body, result: true)))
 end
+
+# The value at the end of a `T.build` copy, or of a branch in it, checked against `expected`: an expression, or a
+# `case` or an `if` with `else` whose every branch ends with such a value, as at the end of a def. Anything else is
+# CHECK-TYPE-MISMATCH there.
+def built_value(
+  cx: State.Cx,
+  st: State.St,
+  statement: Ast.Stmt,
+  expected: T.Type,
+  field: Model.Named,
+) -> Result[State.St]
+  case statement
+    Ast.Stmt.Expression(node) ->
+      out = try State.expr(cx, st, node.value, expected)
+      ok(out.st)
+    Ast.Stmt.Case(node) ->
+      done = try case_arms(cx, st, node, valued_arms(expected, false).with(field: some(field)))
+      ok(done.st)
+    Ast.Stmt.If(node) if !node.compile_time and node.else_body.some? ->
+      current = st
+      for branch in node.branches
+        condition = try State.expr(cx, current, branch.condition, T.Type.Bool)
+        inner = try built_branch(cx, State.enter(condition.st), branch.body, expected, field, branch.span)
+        current = State.leave(inner, condition.st)
+      end
+
+      inner = try built_branch(cx, State.enter(current), node.else_body.unwrap!, expected, field, node.span)
+      ok(State.leave(inner, current))
+    _ -> error(no_value(cx, st, field, statement_span(statement)))
+  end
+end
+
+def built_branch(
+  cx: State.Cx,
+  st: State.St,
+  body: List[Ast.Stmt],
+  expected: T.Type,
+  field: Model.Named,
+  span: Source.Span,
+) -> Result[State.St]
+  return error(no_value(cx, st, field, span)) if body.empty?
+
+  done = try check_block(cx, st, body.take(body.size - 1))
+  built_value(cx, done, body[body.size - 1], expected, field)
+end
+
+def no_value(cx: State.Cx, st: State.St, field: Model.Named, at: Source.Span) -> String
+  message = "the block of T.build gives no value for field \"#{field.name}\" of type #{T.to_text(field.type)}"
+  help = "end the block with a value of the field's type or a Result of it"
+  State.fail_help(cx, st, "CHECK-TYPE-MISMATCH", message, at, help)
+end
+
+def offset(problem: String) -> Int = Failure.unpack(problem).span.start.offset
 
 # CHECK-PRIVATE-FIELD at the head of a `T.build` of a struct with private fields that this module may not name, as for
 # a construction.

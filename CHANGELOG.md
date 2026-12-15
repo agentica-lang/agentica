@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `T.build` takes a field's value from a `case` or an `if` with `else` at the end of its block, as a def's last statement does (#2296).
+
 ## [0.45.0] - 2026-12-15
 
 ### Added
