@@ -10,7 +10,7 @@ Read first: `references/vm.md`.
 a note:
 
 ```sh
-git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi
+git submodule update --init          # bdwgc, bdwgc-windows, yyjson, libuv, picohttpparser, openssl, libffi
 make                                 # dist/agentica from bootstrap/stage0.agcb (Linux: system libgc, OpenSSL 3, zlib via pkg-config; Debian: libgc-dev libssl-dev zlib1g-dev pkg-config)
 make AGENTICA_GC=vendored            # libgc from the submodule, static (release, GC-stress, non-Linux hosts)
 make AGENTICA_OPENSSL=vendored       # OpenSSL from the submodule, static, built once per mode (needs Perl; a few minutes the first time; the release)
@@ -167,6 +167,12 @@ rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
 
+bdwgc has two checkouts: `bdwgc` (Linux and macOS) and `bdwgc-windows`
+(Windows; `docs/vm/10-dependencies-and-platforms.md` §10 says why). Every
+Windows build uses the second. Its pin is a commit on release-8_2, not a tag.
+A bump of either reviews the abort table of `tests/test_vm_style.py`, which
+reads both checkouts.
+
 ## Gotchas
 
 - Checking out a branch without the submodule warns `unable to rmdir
@@ -196,8 +202,8 @@ for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
   the save of the callee-saved registers below that address, so a value kept
   only in a register across `an_blocking` was collected (macOS x86_64).
   `agc_gc_blocking` saves the registers in a frame of its own first. Linux
-  shows the bug with the vendored libgc built by clang with `-DNO_GETCONTEXT`
-  added to `GC_COMPILE` (`mk/vm.mk`).
+  shows the bug with a vendored libgc 8.2 (the pin has the upstream fix)
+  built by clang with `-DNO_GETCONTEXT` added to `GC_COMPILE` (`mk/vm.mk`).
 - `.gitattributes` keeps LF on checkout (GitHub's Windows runners set
   `core.autocrlf`). Git detects files with NUL bytes as binary; a binary
   fixture without them needs a `binary` line there.

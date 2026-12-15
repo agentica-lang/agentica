@@ -55,7 +55,7 @@ NATIVE_HEADER = "include/agentica_native.h"
 
 # Every binary is static in these libraries, so every archive ships the same licenses.
 LICENSE_FILES = (
-    "licenses/bdwgc/NOTICE", "licenses/libuv/LICENSE", "licenses/libuv/LICENSE-extra", "licenses/yyjson/LICENSE",
+    "licenses/bdwgc/LICENSE", "licenses/libuv/LICENSE", "licenses/libuv/LICENSE-extra", "licenses/yyjson/LICENSE",
     "licenses/picohttpparser/LICENSE", "licenses/openssl/LICENSE.txt", "licenses/unicode/LICENSE.txt",
     "licenses/libffi/LICENSE", "licenses/zlib/LICENSE",
 )
@@ -93,15 +93,12 @@ def expected_members(platform: str) -> list[str]:
 def license_text(name: str) -> bytes:
     """The license of a vendored library, cut from the file that holds it."""
     third = ROOT / "vm" / "third_party"
-    if name == "licenses/bdwgc/NOTICE":  # the notice at the top of README.QUICK, up to the line about the GPL
-        lines = (third / "bdwgc" / "README.QUICK").read_bytes().splitlines(keepends=True)
-        end = next(i for i, line in enumerate(lines) if b"covered by the GPL." in line)
-        return b"".join(lines[: end + 1])
     if name == "licenses/picohttpparser/LICENSE":  # the comment at the top of the header
         lines = (third / "picohttpparser" / "picohttpparser.h").read_bytes().splitlines(keepends=True)
         end = next(i for i, line in enumerate(lines) if line.startswith(b" */"))
         return b"".join(lines[: end + 1])
     sources = {
+        "licenses/bdwgc/LICENSE": third / "bdwgc" / "LICENSE",
         "licenses/libuv/LICENSE": third / "libuv" / "LICENSE",
         "licenses/libuv/LICENSE-extra": third / "libuv" / "LICENSE-extra",
         "licenses/yyjson/LICENSE": third / "yyjson" / "LICENSE",

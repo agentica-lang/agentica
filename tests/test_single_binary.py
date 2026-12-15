@@ -566,15 +566,18 @@ def test_the_heap_starts_at_32_mib_and_the_environment_sets_it(tmp_path):
 
 
 COLLECTION = re.compile(r"^GC #([0-9]+) freed -?[0-9]+ bytes, heap ([0-9]+) KiB", re.M)
-IN_USE = re.compile(r"^In-use heap: [0-9]+% \(([0-9]+) KiB pointers \+ ([0-9]+) KiB other\)$", re.M)
+# The live-set benchmark keeps about 33 MB live.
+LIVE_SET_KIB = 33 * 1024
 
 
 def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path):
     """After each collection about twice the live bytes are allocated before the next one (#2077). The live-set
-    benchmark keeps 33 MB live; with a 1 MB floor (so only the growth counts) it collected 28 times for a heap of 3.5x
-    that, while libgc's own rule (AGENTICA_GC_HEAP=0, or master) collected 54-56 times for 2x on Linux (44 on macOS),
-    and the blocks in use without the garbage the lazy sweep finds in them gave 5.4x. On Windows libgc writes its log
-    to a gc.log file or the debugger, not to stderr, so there only the runs are checked."""
+    benchmark keeps 33 MB live; with a 1 MB floor (so only the growth counts) it collected 17-23 times for a heap of
+    110-185 MB on Linux, while libgc's own rule (AGENTICA_GC_HEAP=0) collected 25-43 times, at least 1.25 times as
+    often (the vendored libgc 8.2.12 and 8.3.0-dev, 10 runs each, and the system 8.2.8). The heap of libgc's rule is
+    not compared: it overlaps ours from 8.3 on. libgc 8.3 counts the bytes allocated since the collection in its
+    "In-use heap" line, so the live size is the benchmark's, not read from the log. On Windows libgc writes its log to
+    a gc.log file or the debugger, not to stderr, so there only the runs are checked."""
     if "no libgc" in run([*vm_command(), "--version"], env=vm_environment(), timeout=scaled(10)).stdout:
         skip(SKIP_BUILD, "the VM was built without libgc (the sanitizer build)")
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
@@ -586,15 +589,13 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
         if TARGET_OS == "windows":
             continue
         collections = COLLECTION.findall(got.stderr)
-        pointers, other = IN_USE.findall(got.stderr)[-1]
-        runs[floor] = (len(collections), int(collections[-1][1]), int(pointers) + int(other))
+        runs[floor] = (len(collections), int(collections[-1][1]))
     if TARGET_OS == "windows":
         return
-    count, heap_kib, live_kib = runs["1M"]
-    assert live_kib > 24 * 1024
+    count, heap_kib = runs["1M"]
     assert count < 40
-    assert heap_kib < 4.5 * live_kib
-    assert runs["0"][0] > 1.3 * count and runs["0"][1] < heap_kib
+    assert heap_kib < 7 * LIVE_SET_KIB
+    assert runs["0"][0] > 1.2 * count
 
 
 def test_a_bad_heap_size_is_a_start_error(tmp_path):
