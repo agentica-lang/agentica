@@ -26,6 +26,12 @@ def shown(found: Result[User]) -> String
   "ok: #{found.unwrap!.key}"
 end
 
+def read[T](map: Map[String, String], seed: T) -> Result[Box[T]] = Box.from_map(map)
+
+def key_of[T](box: Box[T]) -> String = box.key
+
+def map_of[T](box: Box[T]) -> Map[String, String] = box |> to_map()
+
 def show(map: Map[String, String]) -> String = map.keys.map { |name| "#{name}=#{map[name]}" }.join(";")
 
 def main() -> Void
@@ -46,4 +52,8 @@ def main() -> Void
   puts("#{!User.from_map({"name": "x", "age": "old"}).ok?} #{shown(User.from_map({"name": "x", "age": "old"}))}")
   boxed: Result[Box[Int]] = Box.from_map({"value": "3"})
   puts("#{boxed.unwrap!.key == Box(value: 3).key} #{Box[Float].from_map({"value": "2.5"}).unwrap!.value}")
+  named = User.from_map(map: {"name": "n", "age": "5"})
+  puts("#{named.unwrap!.key == Derive.key(User(name: "n", age: 5, nick: none))} #{named.unwrap!.name}")
+  generic = read({"value": "4"}, 0)
+  puts("#{generic.unwrap!.value == 4} #{key_of(Box(value: true))} #{show(map_of(Box(value: 1.5)))}")
 end

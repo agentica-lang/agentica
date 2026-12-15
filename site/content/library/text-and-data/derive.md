@@ -78,7 +78,7 @@ ok(User(name: "ann", age: 41))
 error("the field age is missing", kind: "argument")
 ```
 
-`from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is `CHECK-ENUM-TYPE-INFERENCE`.
+`from_map` is called on the struct's name, with parentheses: `User.from_map(map)`, or `P.User.from_map(map)` for a struct of a module imported as `P`. A generic struct takes its type arguments from the name, `Box[Int].from_map(map)`, or from the type the call is given, `found: Result[Box[Int]] = Box.from_map(map)`; with neither it is `CHECK-ENUM-TYPE-INFERENCE`. A type alias of the struct has no `from_map` (`CHECK-UNKNOWN-METHOD`): call it on the struct.
 
 The derivations are `to_map`, `key` and `from_map`. Another name is `CHECK-UNKNOWN-DERIVATION`, a name listed twice or a second `@Derive` is `CHECK-DUPLICATE-ATTRIBUTE`, and a field named `to_map` or `key` is `CHECK-DERIVE-CLASH`. A method the attribute does not list is `CHECK-UNKNOWN-FIELD` or `CHECK-UNKNOWN-METHOD`, with the attribute as help. The attribute goes on the line directly above `struct`, after its doc (`PARSE-ATTRIBUTE-PLACE` elsewhere).
 

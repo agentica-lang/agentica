@@ -15,6 +15,7 @@ import T from "../syntax/types"
 import CheckTypes from "check_types"
 import Comptime from "comptime"
 import State from "check_state"
+import Tables from "check_tables"
 
 ## How deep the types bound in an instance may nest, as for a decodable generic struct (check_types.agc), and how many
 ## types one may hold: Box[Box[T]] asked for by Box[T] would reach the budget one slow instance at a time, and
@@ -37,15 +38,17 @@ struct Expanded
   failed: List[String]
 end
 
-## The templates of the modules by linked name: the generic functions with a comptime form, then, to a fixed point,
-## the generic functions that call or name one.
+## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of
+## `@Derive` (which calls a std/derive template), then, to a fixed point, the generic functions that call or name one.
 def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
   generic: Map[String, Template] = {}
+  derived: Set[String] = Set.new([])
   for module in modules
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 and node.body.size > 0 ->
           generic = generic.put(node.name, Template(module: module, decl: node))
+        Ast.Decl.Struct(node) -> derived = derived.union(derivations(node))
         _ -> next
       end
     end
@@ -56,7 +59,7 @@ def find(modules: List[Linker.LinkedModule]) -> Map[String, Template]
   while changed
     changed = false
     for name in generic.keys
-      next if found.has_key?(name) or !uses?(generic[name].decl, found)
+      next if found.has_key?(name) or !uses?(generic[name].decl, found, derived)
 
       found = found.put(name, generic[name])
       changed = true
@@ -264,8 +267,21 @@ end
 
 private
 
-# Whether the body holds a comptime form or calls or names one of `templates`.
-def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template]) -> Bool
+# The derivations that the `@Derive` of a struct lists.
+def derivations(node: Ast.StructDecl) -> Set[String]
+  names: List[String] = []
+  for attribute in node.attributes
+    names = names.concat(attribute.args.map do |arg: Ast.AttributeArg| arg.name end)
+  end
+
+  Set.new(names)
+end
+
+# Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method: a
+# derivation of the type on a type name (`Box.from_map(map)`), or a method or field named like a derivation that some
+# struct of the program has (`b.key`). Types are not known yet, so the name is enough; a generic function made a
+# template for nothing only gets one instance per binding.
+def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Set[String]) -> Bool
   work = decl.body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0
   while at < work.size
@@ -274,7 +290,9 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template]) -> Bool
     case node
       Walk.Node.Stmt(Ast.Stmt.For(loop)) -> return true if loop.compile_time
       Walk.Node.Stmt(Ast.Stmt.If(branch)) -> return true if branch.compile_time
-      Walk.Node.Expr(Ast.Expr.MethodCall(call)) -> return true if Comptime.build?(call)
+      Walk.Node.Expr(Ast.Expr.MethodCall(call)) ->
+        return true if Comptime.build?(call) or derived_call?(call.target, call.name, derived)
+      Walk.Node.Expr(Ast.Expr.FieldAccess(access)) -> return true if derived_call?(access.target, access.name, derived)
       Walk.Node.Expr(Ast.Expr.Call(call)) -> return true if templates.has_key?(call.name)
       Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> return true if templates.has_key?(ref.name)
       _ -> at = at
@@ -284,6 +302,16 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template]) -> Bool
   end
 
   false
+end
+
+def derived_call?(target: Ast.Expr, name: String, derived: Set[String]) -> Bool
+  return false if !derived.include?(name)
+
+  type_call = Tables.type_derivations().include?(name)
+  case target
+    Ast.Expr.TypeName(_) -> type_call
+    _ -> !type_call
+  end
 end
 
 # The type parameters whose fields a `comptime for` of the body iterates (`T.members`).

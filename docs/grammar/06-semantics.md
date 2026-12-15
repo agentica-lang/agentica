@@ -865,9 +865,16 @@ errors. The rules:
   `P.User.from_map(map)` for a struct of an imported module. A generic struct
   takes its type arguments from the name (`Box[Int].from_map(map)`) or from the
   expected type (`found: Result[Box[Int]] = Box.from_map(map)`); with neither
-  it is `CHECK-ENUM-TYPE-INFERENCE` at the call. A pipe, a reference or a form
+  it is `CHECK-ENUM-TYPE-INFERENCE` at the call, and an expected type of
+  another type `CHECK-TYPE-MISMATCH`. A type alias of the struct has no
+  `from_map` (`CHECK-UNKNOWN-METHOD`, as for `parse`). A reference or a form
   without parentheses is `CHECK-UNKNOWN-NAME`, and `value.from_map(map)`
-  `CHECK-UNKNOWN-METHOD`, both with the call form as help.
+  `CHECK-UNKNOWN-METHOD`, both with the call form as help; `User |>
+  from_map(map)` is `CHECK-TYPE-MISMATCH` at the type name, as for `parse`.
+- A generic function is a template (see above) when it calls a method named
+  like a derivation that some struct of the program has (`b.key`,
+  `Box.from_map(map)`), before types are known; each binding of its type
+  parameters then gets its own instance.
 - A field of a type that the template does not support is reported when a call
   asks for the instance, as for `Derive.key(u)`. A generic struct derives for
   each type it is used with.

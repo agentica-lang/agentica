@@ -163,6 +163,33 @@ CASES = [
      None, None, None),
     ("from_map piped", main('puts(({"x": "1"} |> Dot.from_map()).ok?)', head=DOT), "CHECK-UNKNOWN-NAME",
      "Dot.from_map()", None),
+    ("from_map as a pipe step on the type", main("puts(Dot |> from_map({}))", head=DOT), "CHECK-TYPE-MISMATCH",
+     "Dot", (7, 8)),
+    ("parse as a pipe step on the type", main('puts(Color |> parse("Red"))', head="enum Color\n  Red\nend\n\n"),
+     "CHECK-TYPE-MISMATCH", "Color", (6, 8)),
+    ("from_map as a function reference", main("f = &Dot.from_map", head=DOT), "CHECK-UNKNOWN-NAME", "&Dot.from_map",
+     None),
+    ("from_map as a bare statement", main("Dot.from_map({})", head=DOT), "CHECK-UNUSED-RESULT", "Dot.from_map({})",
+     None),
+    ("a function's Result as a bare statement",
+     main("read()", head="def read() -> Result[Int] = ok(1)\n\n"), "CHECK-UNUSED-RESULT", "read()", None),
+    ("from_map of a type alias", main("puts(D.from_map({}).ok?)", head=DOT + "type D = Dot\n\n"),
+     "CHECK-UNKNOWN-METHOD", "D.from_map({})", None),
+    ("from_map of a generic struct with an expected type of another generic struct",
+     main('found: Result[Pair[Int]] = Box.from_map({"value": "1"})',
+          head=BOX + "@Derive(from_map)\nstruct Pair[T]\n  left: T\nend\n\n"), "CHECK-TYPE-MISMATCH",
+     'Box.from_map({"value": "1"})', None),
+    ("from_map of a generic struct typed by a parameter",
+     main('puts(take(Box.from_map({"value": "1"})))', head=BOX + "def take(found: Result[Box[Int]]) -> Bool = found.ok?\n\n"),
+     None, None, None),
+    ("from_map of a generic struct typed by a return",
+     main("puts(make().ok?)", head=BOX + 'def make() -> Result[Box[Int]] = Box.from_map({"value": "1"})\n\n'),
+     None, None, None),
+    ("derived methods in generic functions",
+     main('puts(read({"value": "1"}, 0).ok?)', "puts(k(Box(value: 2)))",
+          head="@Derive(from_map, key)\nstruct Box[T]\n  value: T\nend\n\n"
+          "def read[T](map: Map[String, String], seed: T) -> Result[Box[T]] = Box.from_map(map)\n\n"
+          "def k[T](b: Box[T]) -> String = b.key\n\n"), None, None, None),
     ("from_map without parentheses", main("puts(Dot.from_map.ok?)", head=DOT), "CHECK-UNKNOWN-NAME", "Dot.from_map",
      None),
     ("from_map on a value", main("puts(Dot(x: 1).from_map({}).ok?)", head=DOT), "CHECK-UNKNOWN-METHOD",
@@ -205,6 +232,8 @@ def test_derive_attribute_rule(checked, name, source, code, text, start):
         assert "@Derive(from_map)" in found["help"]
     if name in ("from_map piped", "from_map without parentheses"):
         assert "Dot.from_map(map), called with parentheses" in found["help"]
+    if name == "from_map of a type alias":
+        assert "D names Dot" in found["help"]
     if name == "from_map on a value":
         assert "Dot.from_map(map)" in found["help"]
     if name == "from_map of a generic struct with no type":
@@ -217,8 +246,8 @@ def test_the_golden_prints_each_method_as_its_std_derive_call():
     result = run(cli() + [str(FIXTURES / "vm" / "derive-attribute.agc")], env=vm_environment())
     assert result.code == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 13
-    assert [line.split(" ", 1)[0] for line in lines] == ["true"] * 13
+    assert len(lines) == 15
+    assert [line.split(" ", 1)[0] for line in lines] == ["true"] * 15
     assert [line.split(": ", 1)[1] for line in lines[10:12]] == ["the field age is missing",
                                                                  'the field age: cannot convert "old" to Int']
     golden = json.loads((FIXTURES / "vm" / "derive-attribute.expected").read_text(encoding="utf-8"))

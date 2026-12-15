@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 1940,
+  "steps": 2199,
   "stdout": [
     "true name=ann;age=41",
     "true name=b|o;age=-7;nick=b",
@@ -16,6 +16,8 @@
     "true error: the field age is missing",
     "true error: the field age: cannot convert \"old\" to Int",
     "true 2.5",
+    "true n",
+    "true 4:true value=1.5",
     ""
   ],
   "stderr": []

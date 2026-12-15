@@ -20,8 +20,9 @@ def check_method(cx: State.Cx, st: State.St, node: Ast.MethodCall, expected: T.T
   try not_a_type(cx, st, node.target, node.safe)
   case node.target
     Ast.Expr.TypeName(type_name) ->
-      return check_parse(cx, st, node, type_name) if node.name == "parse" and !Calls.piped_method?(node)
-      return check_from_map(cx, st, node, type_name, expected) if node.name == "from_map"
+      piped = Calls.piped_method?(node)
+      return check_parse(cx, st, node, type_name) if node.name == "parse" and !piped
+      return check_from_map(cx, st, node, type_name, expected) if node.name == "from_map" and !piped
 
     _ -> st = st
   end
@@ -311,7 +312,11 @@ def check_from_map(
 ) -> Result[State.Out]
   name = type_name.name
   display = T.display_name(name)
-  if !cx.structs.has_key?(name) or cx.aliases.has_key?(name)
+  if cx.aliases.has_key?(name)
+    target = try CheckTypes.alias_target_text(cx, st, name)
+    help = "#{display} names #{target}; call from_map on the struct itself"
+    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", "a type alias has no from_map", node.span, help))
+  elsif !cx.structs.has_key?(name)
     message = "#{display} has no method \"from_map\""
     return error(State.fail_help(cx, st, "CHECK-UNKNOWN-METHOD", message, node.span, "from_map needs a struct name"))
   end
@@ -339,7 +344,8 @@ def check_from_map(
 end
 
 # The struct that `Name.from_map` builds: the written type, or for a generic struct written bare, the struct that the
-# expected type names (a Result of it, or the struct under `try`). With neither it is CHECK-ENUM-TYPE-INFERENCE.
+# expected type names (a Result of it, or the struct under `try`). Another expected type is CHECK-TYPE-MISMATCH, and
+# none is CHECK-ENUM-TYPE-INFERENCE.
 def from_map_type(
   cx: State.Cx,
   st: State.St,
@@ -362,6 +368,11 @@ def from_map_type(
   return ok(wanted) if T.is?(wanted, "Struct") and T.name(wanted) == name
 
   display = T.display_name(name)
+  if !T.unknown?(expected)
+    message = "expected #{T.to_text(expected)}, found Result[#{display}]"
+    return error(State.fail(cx, st, "CHECK-TYPE-MISMATCH", message, node.span))
+  end
+
   message = "cannot infer the type arguments of #{display} for from_map"
   help = "write them, as in #{display}[Int].from_map(map), or give the call a type where it is used"
   error(State.fail_help(cx, st, "CHECK-ENUM-TYPE-INFERENCE", message, node.span, help))
