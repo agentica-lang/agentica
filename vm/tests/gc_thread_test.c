@@ -85,26 +85,43 @@ static void work(void *arg) {
    own action table the first time a thread calls it, so a thread's first collection waited for ever on that lock
    (vm/value.c keeps own_signal_table for it; from 8.3 libgc guards the mark with a vectored exception handler, which
    it adds before it stops the world, bdwgc e578ea9a and 4caa187c). Here a new registered thread, which has never
-   collected, collects; when the collection has suspended another thread (GC_EVENT_THREAD_SUSPENDED), a registered
-   holder thread that is still running takes the heap lock (HeapLock), so the collection then suspends it holding the
-   lock: the collection must finish. The threads are suspended in the order of libgc's thread table, so when the
-   holder comes first the round misses and another starts with a new holder; the test fails unless a round suspended
-   the holder with the lock held. With libgc 8.2 and without own_signal_table this hangs. Nothing here mallocs while
-   the lock is held, and a hang fails the test from a watchdog thread with Win32 calls only. */
+   collected, collects; when the collection has suspended the main thread (GC_EVENT_THREAD_SUSPENDED), which only
+   waits on an event, a registered holder thread that is still running takes the heap lock (HeapLock), so
+   the collection then suspends it holding the lock: the collection must finish. The threads are suspended in the
+   order of libgc's thread table, so when the holder comes before the main thread the round misses and another
+   starts with a new holder; the test fails unless a round suspended the holder with the lock held. With libgc 8.2
+   and without own_signal_table this hangs. Nothing here mallocs while the lock is held, and a round that hangs fails
+   the test from a watchdog thread with Win32 calls only, naming the round's phase. */
 #define HEAP_ROUNDS 64
-static HANDLE holder_in, collector_in, take_heap, heap_held, heap_free, collect_go, collect_done, dog_in, all_done;
-static _Atomic DWORD holder_id;
-static _Atomic bool armed, took, holding;
-static _Atomic int suspended_holding;
+#define PHASE_START 0
+#define PHASE_COLLECTING 1
+#define PHASE_TAKING 2
+#define PHASE_HELD 3
+#define PHASE_SUSPENDED_HOLDING 4
+#define PHASE_DONE 5
+static const char *const phase_names[] = {"starting threads", "collecting", "holder taking the heap lock",
+                                          "holder holds the heap lock", "holder suspended holding the heap lock",
+                                          "round done"};
+static HANDLE holder_in, collector_in, take_heap, heap_held, heap_free, collect_go, collect_done, dog_in, round_end;
+static _Atomic DWORD holder_id, main_id;
+static _Atomic bool armed, took, holding, holder_stopped, all_done;
+static _Atomic int suspended_holding, phase, round_no, misses;
 
 static void on_suspended(GC_EventType event, void *thread) {
   if (event != GC_EVENT_THREAD_SUSPENDED || !atomic_load(&armed)) return;
-  if (GetThreadId((HANDLE)thread) == atomic_load(&holder_id)) {
-    if (atomic_load(&holding)) atomic_fetch_add(&suspended_holding, 1);
+  DWORD id = GetThreadId((HANDLE)thread);
+  if (id == atomic_load(&holder_id)) {
+    atomic_store(&holder_stopped, true);
+    if (atomic_load(&holding)) {
+      atomic_fetch_add(&suspended_holding, 1);
+      atomic_store(&phase, PHASE_SUSPENDED_HOLDING);
+    }
     atomic_store(&armed, false);
-  } else if (!atomic_exchange(&took, true)) {
+  } else if (id == atomic_load(&main_id) && !atomic_load(&holder_stopped) && !atomic_exchange(&took, true)) {
+    atomic_store(&phase, PHASE_TAKING);
     SetEvent(take_heap);
     WaitForSingleObject(heap_held, INFINITE);
+    atomic_store(&phase, PHASE_HELD);
   }
 }
 
@@ -135,15 +152,41 @@ static void collect_once(void *arg) {
   agc_gc_thread_leave();
 }
 
-/* The watchdog is a thread the collector does not know, so a collection that hangs does not stop it as it stops the
-   main thread. */
+/* Writes TEXT and then N in decimal, with Win32 calls only. */
+static void write_number(const char *text, int n) {
+  char line[96];
+  size_t len = 0;
+  while (*text && len < 64) line[len++] = *text++;
+  char digits[12];
+  size_t k = 0;
+  unsigned value = n < 0 ? 0u : (unsigned)n;
+  do {
+    digits[k++] = (char)('0' + value % 10);
+    value /= 10;
+  } while (value && k < sizeof digits);
+  while (k) line[len++] = digits[--k];
+  DWORD written;
+  WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)len, &written, NULL);
+}
+
+/* The watchdog is a thread the collector does not know, so a round that hangs does not stop it as it stops the main
+   thread. Each round has 20 s. */
 static DWORD WINAPI watchdog(LPVOID arg) {
   (void)arg;
   SetEvent(dog_in);
-  if (WaitForSingleObject(all_done, 20000) == WAIT_OBJECT_0) return 0;
-  static const char text[] = "gc_thread_test: a collection hung while a stopped thread held the heap lock\n";
+  while (WaitForSingleObject(round_end, 20000) == WAIT_OBJECT_0) {
+    if (atomic_load(&all_done)) return 0;
+  }
+  static const char text[] = "gc_thread_test: a collection hung while a stopped thread held the heap lock: ";
   DWORD written;
   WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, sizeof text - 1, &written, NULL);
+  const char *name = phase_names[atomic_load(&phase)];
+  DWORD length = 0;
+  while (name[length]) length++;
+  WriteFile(GetStdHandle(STD_ERROR_HANDLE), name, length, &written, NULL);
+  write_number(", round ", atomic_load(&round_no));
+  write_number(", misses ", atomic_load(&misses));
+  WriteFile(GetStdHandle(STD_ERROR_HANDLE), "\n", 1, &written, NULL);
   TerminateProcess(GetCurrentProcess(), 1);
   return 1;
 }
@@ -155,42 +198,57 @@ static void heap_round(void) {
     *events[k] = CreateEventW(NULL, TRUE, FALSE, NULL);
     assert(*events[k]);
   }
+  atomic_store(&phase, PHASE_START);
   atomic_store(&took, false);
+  atomic_store(&holder_stopped, false);
   uv_thread_t collector, holder;
   assert(uv_thread_create(&collector, collect_once, NULL) == 0);
   assert(uv_thread_create(&holder, hold_heap, NULL) == 0);
   /* Both are registered first: a registration waits for the collector's lock, which the collection holds. */
   WaitForSingleObject(holder_in, INFINITE);
   WaitForSingleObject(collector_in, INFINITE);
+  atomic_store(&phase, PHASE_COLLECTING);
   atomic_store(&armed, true);
   SetEvent(collect_go);
   WaitForSingleObject(collect_done, INFINITE);
   atomic_store(&armed, false);
+  if (!atomic_load(&took)) atomic_fetch_add(&misses, 1);
   SetEvent(take_heap);
   SetEvent(heap_free);
   assert(uv_thread_join(&holder) == 0);
   assert(uv_thread_join(&collector) == 0);
   for (size_t k = 0; k < sizeof events / sizeof events[0]; k++) CloseHandle(*events[k]);
+  atomic_store(&phase, PHASE_DONE);
 }
 
 static void collect_beside_a_held_heap(void) {
   dog_in = CreateEventW(NULL, TRUE, FALSE, NULL);
-  all_done = CreateEventW(NULL, TRUE, FALSE, NULL);
-  assert(dog_in && all_done);
+  round_end = CreateEventW(NULL, FALSE, FALSE, NULL);
+  assert(dog_in && round_end);
+  atomic_store(&main_id, GetCurrentThreadId());
   HANDLE dog = CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
   assert(dog);
   /* A starting thread may take the heap lock (thread attach), so it runs before the lock is held. */
   WaitForSingleObject(dog_in, INFINITE);
   GC_set_on_thread_event(on_suspended);
-  for (int round = 0; round < HEAP_ROUNDS && atomic_load(&suspended_holding) == 0; round++) heap_round();
+  for (int round = 0; round < HEAP_ROUNDS && atomic_load(&suspended_holding) == 0; round++) {
+    atomic_store(&round_no, round);
+    heap_round();
+    SetEvent(round_end);
+  }
   GC_set_on_thread_event(NULL);
-  SetEvent(all_done);
+  atomic_store(&all_done, true);
+  SetEvent(round_end);
   WaitForSingleObject(dog, INFINITE);
   CloseHandle(dog);
   CloseHandle(dog_in);
-  CloseHandle(all_done);
-  /* A round suspended the holder while it held the heap lock, so the case ran. */
-  assert(atomic_load(&suspended_holding) > 0);
+  CloseHandle(round_end);
+  /* A round suspended the holder while it held the heap lock, so the case ran; else the rounds ran out. */
+  if (atomic_load(&suspended_holding) == 0) {
+    fprintf(stderr, "gc_thread_test: no round suspended the holder with the heap lock held (%d of %d missed)\n",
+            atomic_load(&misses), HEAP_ROUNDS);
+    atomic_store(&failed, true);
+  }
 }
 #endif
 
