@@ -8,6 +8,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.45.1] - 2026-12-15
+
+### Fixed
+
+- `T.build` takes a field's value from a `case` or an `if` with `else` at the end of its block when every branch ends with a value (#2296).
+
 ## [0.45.0] - 2026-12-15
 
 ### Added
@@ -2046,7 +2052,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.45.1...HEAD
+[0.45.1]: https://github.com/agentica-lang/agentica/compare/0.45.0...0.45.1
 [0.45.0]: https://github.com/agentica-lang/agentica/compare/0.44.0...0.45.0
 [0.44.0]: https://github.com/agentica-lang/agentica/compare/0.44.0-beta.1...0.44.0
 [0.44.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.44.0-alpha.1...0.44.0-beta.1

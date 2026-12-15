@@ -187,7 +187,7 @@ def lower_statement(cx: Lowering.Cx, fx: Lowering.Fx, statement: Ast.Stmt) -> Re
     Ast.Stmt.Expression(node) ->
       out = try Expr.lower_expression(cx, fx, node.value, -1, true, false)
       ok(out.fx.with(next: saved))
-    Ast.Stmt.If(node) -> lower_if(cx, fx, node, saved)
+    Ast.Stmt.If(node) -> lower_if(cx, fx, node, saved, -1)
     Ast.Stmt.While(node) -> lower_while(cx, fx, node, saved)
     Ast.Stmt.Control(node) -> lower_control(cx, fx, node)
     Ast.Stmt.For(node) -> lower_for(cx, fx, node, saved)
@@ -281,7 +281,8 @@ def tail_call(cx: Lowering.Cx, value: Ast.Expr) -> Optional[Ast.Call]
   end
 end
 
-def lower_if(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IfStmt, saved: Int) -> Result[Lowering.Fx]
+# An if; with a target register (an if with else at the end of a `T.build` copy), each branch computes its value there.
+def lower_if(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IfStmt, saved: Int, target: Int) -> Result[Lowering.Fx]
   return error(Lowering.internal(cx, "a comptime if is lowered as its checked branch", node.span)) if node.compile_time
 
   fx = Lowering.new_label(fx)
@@ -298,7 +299,7 @@ def lower_if(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IfStmt, saved: Int) -> 
     skip = fx.labels - 1
     fx = try Expr.lower_jump(cx, fx, branch.condition, skip, false)
     fx = fx.with(next: saved)
-    fx = try scoped(cx, fx, branch.body)
+    fx = try scoped_value(cx, fx, branch.body, target)
     if has_else or index < node.branches.size
       fx = Lowering.emit_at(fx, "jump", [end_label], node.span)
     end
@@ -308,7 +309,7 @@ def lower_if(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IfStmt, saved: Int) -> 
   end
 
   case node.else_body
-    some(body) -> fx = try scoped(cx, fx, body)
+    some(body) -> fx = try scoped_value(cx, fx, body, target)
     none -> fx = fx
   end
 
@@ -706,6 +707,14 @@ def lower_arm_body(cx: Lowering.Cx, fx: Lowering.Fx, body: List[Ast.Stmt], targe
   fx = try lower_block(cx, fx, body.take(last))
   span = statement_span(body[last])
   fx = Lowering.step(fx, span)
+  case body[last]
+    Ast.Stmt.Case(node) ->
+      done = try lower_arms(cx, fx, node, target)
+      return ok(done.with(next: fx.next))
+    Ast.Stmt.If(node) -> return lower_if(cx, fx, node, fx.next, target)
+    _ -> fx = fx
+  end
+
   out = try Expr.lower_expression(cx, fx, final_value(body[last]), target, true, false)
   fx = out.fx
   if out.slot != target
@@ -886,6 +895,11 @@ end
 # A block of statements in a scope of its own: the names it makes and the registers it takes are gone after it.
 def scoped(cx: Lowering.Cx, fx: Lowering.Fx, statements: List[Ast.Stmt]) -> Result[Lowering.Fx]
   inner = try lower_block(cx, fx, statements)
+  ok(leave(inner, fx))
+end
+
+def scoped_value(cx: Lowering.Cx, fx: Lowering.Fx, statements: List[Ast.Stmt], target: Int) -> Result[Lowering.Fx]
+  inner = try lower_arm_body(cx, fx, statements, target)
   ok(leave(inner, fx))
 end
 
