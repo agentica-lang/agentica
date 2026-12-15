@@ -12,8 +12,10 @@ program          = [ NL ], [ module_doc ], { declaration },
 private_line     = "private", NL ;
 module_doc       = DOC, NL, NL ;
 declaration      = import_decl | reexport_decl | extern_decl | host_module_decl
-                 | [ DOC, NL ], ( constant_decl | function_decl | struct_decl | enum_decl
-                 | alias_decl ) ;
+                 | [ DOC, NL ], ( constant_decl | function_decl
+                 | { attribute }, struct_decl | enum_decl | alias_decl ) ;
+attribute        = "@", TYPE_NAME, "(", NAME, { ",", NAME }, [ "," ], ")",
+                   NL ;
 constant_decl    = CONST_NAME, [ ":", type ], "=", expression, NL ;
 import_decl      = "import", ( TYPE_NAME | name_list ), "from", STRING, NL ;
 name_list        = "{", import_name, { ",", import_name }, [ "," ], "}" ;
@@ -95,6 +97,16 @@ after it unless it is the last. The fields after it are private (section 6,
 second `private` is `PARSE-SECOND-PRIVATE`. `private` is a plain name, so a
 field may be called `private` (`private: Int`). A C struct of an extern block
 has no `private` line.
+
+An attribute, `@Derive(to_map, key)`, is a line directly above a `struct`, after
+its doc block, at the top level of a file or of a module block. It is the one
+use of `@`. Anything other than `struct` after the attribute lines (a blank
+line, a doc block, a comment, `def`, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the
+first attribute. An `@` anywhere else (a struct body, an extern block, a
+function body) is `PARSE-UNEXPECTED-TOKEN`, and so is an attribute with no
+parentheses, no names, or anything but lowercase names in them. The names that
+an attribute may have and what it means are in section 6 ("Derived methods");
+`agentica fmt` writes it without a trailing comma.
 
 An `extern` block declares functions of a native library (section 6d, "Native
 code"). The library is a plain string: a name without `/` or an absolute path
@@ -467,13 +479,15 @@ literal          = INTEGER | FLOAT | STRING | "true" | "false" | "nil" ;
 ```
 
 Calls are to named functions, or to function values through `.call(...)`; there
-are no user methods. A struct field of type `Fn` is called by its name:
-`store.put(a, b)` means `store.put.call(a, b)`. `call` is not a reserved word:
-it means a function-value call only right after a `.` and before `(`.
+are no user-written methods (a struct may derive some, section 6). A struct
+field of type `Fn` is called by its name: `store.put(a, b)` means
+`store.put.call(a, b)`. `call` is not a reserved word: it means a
+function-value call only right after a `.` and before `(`.
 Parentheses are required for every call. They may be dropped only for builtin
-methods, and for module functions without arguments, builtin or reached through
-an import alias: `s.length`, `IO.gets!`, `while !IO.eof? do`, `Util.reset`. So
-`f = Util.helper` calls `helper`; write `&Util.helper` for the function value.
+and derived methods, and for module functions without arguments, builtin or
+reached through an import alias: `s.length`, `IO.gets!`, `while !IO.eof? do`,
+`Util.reset`. So `f = Util.helper` calls `helper`; write `&Util.helper` for the
+function value.
 `&name` references a declared top-level function without captures, and
 `&Time.now_ms` or `&Int.to_s` a builtin (06-semantics.md, "Function values").
 A call without arguments drops its `()` before a block: `xs.each do |x| ... end`,

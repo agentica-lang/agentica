@@ -316,6 +316,16 @@ struct StructAt
   ids: Int
 end
 
+struct AttributesAt
+  nodes: List[Ast.Attribute]
+  pos: Int
+end
+
+struct AttributeAt
+  node: Ast.Attribute
+  pos: Int
+end
+
 struct FieldAt
   node: Ast.FieldDecl
   pos: Int
@@ -4101,6 +4111,7 @@ def starts_member?(e: Base.Env, pos: Int, member: String) -> Bool
     kind == "def" or
     kind == "struct" or
     kind == "enum" or
+    kind == "at" or
     (kind == "export" and !reexport_start?(e, pos)) or
     constant_start?(e, pos) or
     (kind == "name" and e.tokens[pos].lexeme == "type") or
@@ -4462,6 +4473,83 @@ def parse_declaration(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) ->
   parse_enum_decl(e, pos, ids, doc)
 end
 
+# The `@Name(name, ...)` lines at pos, each on its own line; after them comes `struct` (PARSE-ATTRIBUTE-PLACE at the
+# first one otherwise).
+def parse_attributes(e: Base.Env, pos: Int) -> Result[AttributesAt]
+  nodes: List[Ast.Attribute] = []
+  cursor = pos
+  while e.tokens[cursor].kind == "at"
+    parsed = try parse_attribute(e, cursor)
+    nodes = nodes.push(parsed.node)
+    cursor = parsed.pos
+  end
+
+  if nodes.size > 0 and e.tokens[cursor].kind != "struct"
+    message = "an attribute goes directly above a struct"
+    help = Base.hint("write @#{nodes[0].name}(...) on the line above struct, after its doc block")
+    return error(Base.bail_span("PARSE-ATTRIBUTE-PLACE", message, nodes[0].span, help))
+  end
+
+  ok(AttributesAt(nodes: nodes, pos: cursor))
+end
+
+# `@Name(name, name)` and its newline at pos: at least one name, and a trailing comma may follow the last.
+def parse_attribute(e: Base.Env, pos: Int) -> Result[AttributeAt]
+  help = "an attribute is @Name(name, ...), such as @Derive(to_map, key)"
+  return error(attribute_shape(e, pos + 1, help)) if e.tokens[pos + 1].kind != "type-name"
+  return error(attribute_shape(e, pos + 2, help)) if e.tokens[pos + 2].kind != "left-paren"
+
+  args: List[Ast.AttributeArg] = []
+  cursor = pos + 3
+  looping = true
+  while looping
+    return error(attribute_shape(e, cursor, help)) if e.tokens[cursor].kind != "name"
+
+    args = args.push(Ast.AttributeArg(name: e.tokens[cursor].lexeme, span: e.tokens[cursor].span))
+    cursor += 1
+    if e.tokens[cursor].kind == "comma"
+      cursor += 1
+    end
+
+    looping = e.tokens[cursor].kind != "right-paren"
+    return error(attribute_shape(e, cursor, help)) if looping and e.tokens[cursor - 1].kind != "comma"
+  end
+
+  stop = try expect_statement_end(e, cursor + 1, "a newline after the attribute")
+  node = Ast.Attribute(
+    name: e.tokens[pos + 1].lexeme,
+    name_span: e.tokens[pos + 1].span,
+    args: args,
+    span: Base.span_from(e, pos, cursor + 1),
+  )
+
+  ok(AttributeAt(node: node, pos: stop))
+end
+
+def attribute_shape(e: Base.Env, at: Int, help: String) -> String
+  Base.unexpected_help(e, at, "expected #{attribute_part(e, at)}, found #{Base.describe(e.tokens[at])}", help)
+end
+
+def attribute_part(e: Base.Env, at: Int) -> String
+  before = e.tokens[at - 1].kind
+  return "the name of the attribute" if before == "at"
+
+  return "\"(\" after the name of the attribute" if before == "type-name"
+
+  return "\",\" or \")\"" if before == "name"
+
+  "a name"
+end
+
+def with_attributes(decl: Ast.Decl, attributes: List[Ast.Attribute]) -> Ast.Decl
+  return decl if attributes.empty?
+
+  case decl
+    Ast.Decl.Struct(node) -> Ast.Decl.Struct(node.with(attributes: attributes))
+    _ -> decl
+  end
+end
+
 # `module` is a plain name: it starts a module block only before a type name (`extern module "NAME"` takes a string).
 def module_start?(e: Base.Env, at: Int) -> Bool
   e.tokens[at].kind == "name" and e.tokens[at].lexeme == "module" and Base.kind_at(e, at + 1) == "type-name"
@@ -4507,6 +4595,7 @@ def declaration_start?(e: Base.Env, at: Int) -> Bool
   (
     kind == "def" or
     kind == "struct" or
+    kind == "at" or
     kind == "enum" or
     kind == "export" or
     constant_start?(e, at) or
@@ -5117,8 +5206,9 @@ def parse_body(e: Base.Env, start: Int, first_id: Int, nested: Bool) -> Result[B
         )
       end
 
-      parsed = try parse_declaration(e, taken.pos, next_id, taken.doc)
-      declarations = declarations.push(parsed.node)
+      attributes = try parse_attributes(e, taken.pos)
+      parsed = try parse_declaration(e, attributes.pos, next_id, taken.doc)
+      declarations = declarations.push(with_attributes(parsed.node, attributes.nodes))
       cursor = parsed.pos
       next_id = parsed.ids
       after_declaration = true

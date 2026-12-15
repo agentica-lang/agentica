@@ -3,6 +3,28 @@
 `import Derive from "std/derive"`. Templates over the fields of any struct,
 written once in Agentica.
 
+The usual form is the attribute, on the line directly above `struct` (after
+its `##` doc):
+
+```agentica
+import Derive from "std/derive"
+
+@Derive(to_map, key)
+struct User
+  name: String
+  age: Int
+end
+```
+
+`user.to_map` is `Derive.to_map(user)` and `user.key` is `Derive.key(user)`
+(also `maybe&.key`, `user |> key()`). Only `to_map` and `key` derive;
+`from_map` stays a call. The declaring file imports `std/derive`
+(`CHECK-DERIVE-IMPORT`); callers in other files need no import. Errors:
+`CHECK-UNKNOWN-DERIVATION`, `CHECK-DUPLICATE-ATTRIBUTE` (a second `@Derive` or
+a name twice), `CHECK-DERIVE-CLASH` (a field named `key` or `to_map`),
+`CHECK-UNKNOWN-ATTRIBUTE`, `PARSE-ATTRIBUTE-PLACE` (not directly above
+`struct`). `u.key` without the attribute is `CHECK-UNKNOWN-FIELD`.
+
 ```text
 Derive.to_map[T](value: T) -> Map[String, String]
 Derive.from_map[T](map: Map[String, String]) -> Result[T]

@@ -340,10 +340,11 @@ def decl_items(c: Context, decl: Ast.Decl) -> List[Item] = decl_items_at(c, decl
 def decl_items_at(c: Context, decl: Ast.Decl, column: Int) -> List[Item]
   span = decl_span(decl)
   key = Comments.key_of(Comments.decl_kind(decl), span)
-  first = span.start.line
+  start = lead_start(decl)
+  first = start.line
   parts: List[Docs.Doc] = []
   if has_doc?(decl)
-    first = doc_first(c, span.start.offset)
+    first = doc_first(c, start.offset)
     parts = doc_lines(c, first)
   end
 
@@ -371,6 +372,18 @@ def one_line_body?(c: Context, node: Ast.FunctionDecl) -> Bool
 
   last = last_line(c, node.span)
   not (node.span.start.line..last).to_a.any? do |line: Int| c.noted.include?(line) end
+end
+
+# Where the lines of a declaration start after its doc: at the first attribute above a struct, else at the declaration.
+def lead_start(decl: Ast.Decl) -> Source.Position
+  case decl
+    Ast.Decl.Export(node) -> lead_start(node.declaration)
+    Ast.Decl.Struct(node) ->
+      return node.attributes[0].span.start if !node.attributes.empty?
+
+      node.span.start
+    _ -> decl_span(decl).start
+  end
 end
 
 # A one-line def of the source, public or not.
@@ -576,7 +589,14 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
 
   items = items.concat(dangling_items(c, key))
   head = text("struct #{node.name}#{type_parameters(node.type_parameters)}")
-  Docs.Doc.Concat([head, body(c, items), Docs.Doc.HardLine, text("end")])
+  attributes = node.attributes.flat_map do |attribute: Ast.Attribute| [attribute_doc(attribute), Docs.Doc.HardLine] end
+  Docs.Doc.Concat(attributes.concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
+end
+
+# `@Name(a, b)` on one line, without a trailing comma.
+def attribute_doc(attribute: Ast.Attribute) -> Docs.Doc
+  names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
+  text("@#{attribute.name}(#{names.join(", ")})")
 end
 
 def field_items(c: Context, field: Ast.FieldDecl) -> List[Item]

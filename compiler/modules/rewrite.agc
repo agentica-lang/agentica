@@ -27,6 +27,9 @@ EAG_MODULE = "std/eag.agc"
 ## The code of the error for a template without that import.
 EAG_IMPORT_CODE = "CHECK-EAG-IMPORT"
 
+## The module key of std/derive, whose functions a `@Derive(...)` above a struct names.
+DERIVE_MODULE = "std/derive.agc"
+
 ## The names of a type that are written without parentheses (`User.members`) and read as a field access on the type.
 TYPE_MEMBERS = ["members", "codec", "values"]
 
@@ -138,7 +141,36 @@ def rewrite_struct(cx: Resolve.Context, node: Ast.StructDecl) -> Result[Ast.Decl
     fields = fields.push(field.with(type: type, default: default))
   end
 
-  ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields)))
+  attributes = try rewrite_attributes(cx, node.attributes)
+  ok(Ast.Decl.Struct(node.with(name: Resolve.identity(cx, node.name), fields: fields, attributes: attributes)))
+end
+
+# Each name of a `@Derive(...)` gets the linked name of the std/derive function of that name, which the file must
+# import in any form (CHECK-DERIVE-IMPORT); the checker tells which names are derivations. Other attributes stay as
+# written.
+def rewrite_attributes(cx: Resolve.Context, attributes: List[Ast.Attribute]) -> Result[List[Ast.Attribute]]
+  out: List[Ast.Attribute] = []
+  for attribute in attributes
+    if attribute.name != "Derive"
+      out = out.push(attribute)
+      next
+    end
+
+    if !cx.me.imports.any? do |key: String| key == DERIVE_MODULE end
+      site = Failure.Site(file: cx.me.file, span: attribute.name_span)
+      help = "add import Derive from \"std/derive\"; any import of std/derive will do"
+      return error(Failure.fail_at(site, "CHECK-DERIVE-IMPORT", "@Derive needs std/derive", Failure.hint(help)))
+    end
+
+    module = cx.modules[DERIVE_MODULE]
+    args = attribute.args.map do |arg: Ast.AttributeArg|
+      arg.with(linked: Modules.linked_name(cx.modules, module, arg.name))
+    end
+
+    out = out.push(attribute.with(args: args))
+  end
+
+  ok(out)
 end
 
 def rewrite_enum(cx: Resolve.Context, node: Ast.EnumDecl) -> Result[Ast.Decl]

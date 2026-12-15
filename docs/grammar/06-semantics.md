@@ -797,9 +797,8 @@ a generic struct has its type argument (`value: Int` here). The rules:
   `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
-- `std/derive` is a module of such templates (`to_map`, `from_map`, `key`);
-  a derivation is a template, called as any function, with no syntax of its
-  own.
+- `std/derive` is a module of such templates (`to_map`, `from_map`, `key`),
+  called as any function or through the methods of `@Derive` (below).
 
 `T.build do |field| ... end` builds a struct from one value per field. `T` is
 a struct with fields, or a type parameter of a template bound to one
@@ -833,6 +832,37 @@ block or a lambda (`CHECK-COMPTIME-PLACE`). Building sets
 every field, so private fields follow construction: `CHECK-PRIVATE-FIELD`
 outside the struct's module. In a template, `T.build` needs the fields of `T`,
 as a loop over `T.members` does.
+
+### Derived methods
+
+`@Derive(to_map, key)` above a struct (the syntax is in section 5) gives the
+struct a method without arguments for each name, which is the `std/derive`
+function of that name called with the value: `user.to_map` is
+`Derive.to_map(user)` and `user.key` is `Derive.key(user)`, the same instance
+of the template, with the same errors. The rules:
+
+- `Derive` is the only attribute; another name is `CHECK-UNKNOWN-ATTRIBUTE` at
+  the name. The derivations are `to_map` and `key`; another name is
+  `CHECK-UNKNOWN-DERIVATION` at that name. A second `@Derive` on one struct, or
+  a name listed twice, is `CHECK-DUPLICATE-ATTRIBUTE` at the second one. A field
+  of the struct (any field, private ones too) with the name of a derivation is
+  `CHECK-DERIVE-CLASH` at the name in the attribute.
+- The file that declares the struct imports `std/derive` in any form
+  (`CHECK-DERIVE-IMPORT` at `Derive` otherwise), and the attribute is a use of
+  that import. A file that only calls the methods needs no import.
+- A derived method is called as a builtin method without arguments: `u.key`,
+  `u.key()`, `maybe&.key`, `u |> key()` (a function of the program named `key`
+  wins in a pipe, as for any method). It is no function value: `&User.key` is
+  not a form.
+- A field of a type that the template does not support is reported when a call
+  asks for the instance, as for `Derive.key(u)`. A generic struct derives for
+  each type it is used with.
+- The methods go wherever the struct goes: an importer calls them without
+  importing `std/derive`. Privacy follows the template rule: on a struct with
+  private fields, a derived method outside the struct's module is
+  `CHECK-PRIVATE-FIELD` at the receiver.
+- `value.key` on a struct without the derivation is `CHECK-UNKNOWN-FIELD`
+  (`CHECK-UNKNOWN-METHOD` with parentheses), with the attribute as help.
 
 ### Private fields
 

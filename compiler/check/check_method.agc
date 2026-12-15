@@ -11,6 +11,7 @@ import Help from "check_help"
 import Names from "check_names"
 import State from "check_state"
 import Rules from "check_rules"
+import Tables from "check_tables"
 import RubyForm from "ruby_form"
 import CheckTypes from "check_types"
 
@@ -359,9 +360,10 @@ def check_codec(cx: State.Cx, st: State.St, node: Ast.FieldAccess, type_name: As
 end
 
 # A struct is read by field unless the name is to_s or inspect, or a method of a record with methods
-# (RubyForm.method_record?), and the struct has no such field.
+# (RubyForm.method_record?), and the struct has no such field. A derived method is never a field (CHECK-DERIVE-CLASH).
 def field_target?(cx: State.Cx, target: T.Type, name: String) -> Bool
   return false if !T.is?(target, "Struct")
+  return false if cx.derived.get(T.name(target), {}).has_key?(name)
 
   method = RubyForm.method_record?(target) and Names.resolve_method(cx, T.name(target), name) != ""
   if name == "to_s" or name == "inspect" or method
@@ -398,6 +400,8 @@ def check_struct_field(cx: State.Cx, st: State.St, node: Ast.FieldAccess, target
       help = "an Error is not a String: call #{node.name} on its text, e.message.#{node.name}"
     elsif RubyForm.method_record?(target)
       help = "#{help}; methods: #{method_names(cx, target, T.name(target)).sort.join(", ")}"
+    elsif Tables.derivations().include?(node.name)
+      help = derive_help(target, node.name)
     end
 
     return error(
@@ -464,10 +468,15 @@ def safe_result(member: State.Out, id: Int, target: State.Out, at: Int) -> Resul
 end
 
 # What the method is: "self", "text" (to_s), "inspect" or, for `name` on an enum value, "variant_name" for a data
-# value, the full name of a builtin, or "" when there is none.
+# value, the full name of a builtin, the std/derive function of a derived method of a struct, or "" when there is none.
 def method_kind(cx: State.Cx, target: T.Type, kind: String, name: String) -> String
   if kind != ""
     found = Names.resolve_method(cx, kind, name)
+    return found if found != ""
+  end
+
+  if T.is?(target, "Struct")
+    found = cx.derived.get(T.name(target), {}).get(name, "")
     return found if found != ""
   end
 
@@ -645,12 +654,19 @@ def struct_help(cx: State.Cx, target: T.Type, name: String) -> String
     return hint
   elsif cx.functions.has_key?(name)
     return "structs have no methods; call #{name}(...) with the struct as an argument"
+  elsif Tables.derivations().include?(name)
+    return derive_help(target, name)
   elsif name == "with"
     # No did-you-mean here: a field close to "with" is not a typo of it.
     return "with needs the fields to change, as in .with(field: value); #{Help.field_list(fields)}"
   end
 
   "structs have no methods; #{Help.field_help(name, fields)}"
+end
+
+# A derivation that the struct does not have: the attribute that gives it.
+def derive_help(target: T.Type, name: String) -> String
+  "add @Derive(#{name}) above struct #{T.display_name(T.name(target))}, with import Derive from \"std/derive\""
 end
 
 # The help for a method another language has, a close name, or the methods the kind has.

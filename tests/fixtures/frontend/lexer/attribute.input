@@ -1,0 +1,13 @@
+## A user.
+@Derive(to_map, key,)
+struct User
+  name: String
+end
+
+module Shapes
+  @Derive(key)
+  @Other(a)
+  struct Dot[T]
+    x: T
+  end
+end

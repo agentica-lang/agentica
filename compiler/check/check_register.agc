@@ -10,7 +10,9 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import DefaultChecks from "check_defaults"
+import Help from "check_help"
 import State from "check_state"
+import Tables from "check_tables"
 import Types from "check_types"
 import Defaults from "defaults"
 
@@ -366,14 +368,66 @@ def register_fields(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[
     c_structs = c_structs.add(node.name)
   end
 
+  derived = try derivations(cx, st, node)
+  all_derived = cx.derived
+  if !derived.empty?
+    all_derived = all_derived.put(node.name, derived)
+  end
+
   ok(
     cx.with(
+      derived: all_derived,
       structs: cx.structs.put(node.name, fields),
       field_sites: cx.field_sites.put(node.name, State.FieldSite(file: cx.file, spans: spans, hidden: hidden)),
       field_defaults: cx.field_defaults.put(node.name, defaulted),
       c_structs: c_structs,
     ),
   )
+end
+
+# The methods that the attributes of a struct derive, by name, each with its std/derive function: a known attribute
+# (CHECK-UNKNOWN-ATTRIBUTE), once (CHECK-DUPLICATE-ATTRIBUTE, as for a derivation named twice), a known derivation
+# (CHECK-UNKNOWN-DERIVATION), and no field of the same name (CHECK-DERIVE-CLASH).
+def derivations(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Result[Map[String, String]]
+  found: Map[String, String] = {}
+  known = Tables.derivations()
+  seen: Set[String] = Set.new([])
+  for attribute in node.attributes
+    if !Tables.attributes().include?(attribute.name)
+      help = Help.near(attribute.name, Tables.attributes(), [])
+      message = "unknown attribute \"#{attribute.name}\""
+      return error(State.fail_help(cx, st, "CHECK-UNKNOWN-ATTRIBUTE", message, attribute.name_span, help))
+    elsif seen.include?(attribute.name)
+      message = "a second @#{attribute.name} on struct #{T.display_name(node.name)}"
+      help = "list every derivation in one @#{attribute.name}(...)"
+      return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, attribute.name_span, help))
+    end
+
+    seen = seen.add(attribute.name)
+    for arg in attribute.args
+      if !known.include?(arg.name)
+        guess = Help.near(arg.name, known, [])
+        help = "the derivations are #{known.join(", ")}"
+        if guess != ""
+          help = guess
+        end
+
+        message = "unknown derivation \"#{arg.name}\""
+        return error(State.fail_help(cx, st, "CHECK-UNKNOWN-DERIVATION", message, arg.span, help))
+      elsif found.has_key?(arg.name)
+        message = "#{arg.name} is derived twice"
+        return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, arg.span, "remove this one"))
+      elsif node.fields.any? do |field: Ast.FieldDecl| field.name == arg.name end
+        message = "struct #{T.display_name(node.name)} has a field \"#{arg.name}\", so it cannot derive #{arg.name}"
+        help = "rename the field, or call Derive.#{arg.name}(value) instead"
+        return error(State.fail_help(cx, st, "CHECK-DERIVE-CLASH", message, arg.span, help))
+      end
+
+      found = found.put(arg.name, arg.linked)
+    end
+  end
+
+  ok(found)
 end
 
 def with_field_failure(cx: State.Cx, st: State.St, type: T.Type, span: Source.Span) -> String

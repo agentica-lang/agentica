@@ -24,6 +24,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | assignment | asignación |  |
 | attach | añadir | detach: quitar |
 | attempt | intento | A try of a retry |
+| attribute | atributo | `@Derive(...)` above a struct |
 | await | esperar | Noun: espera; `Task.await` stays |
 | background | segundo plano |  |
 | backoff | espera creciente | A retry waits longer each time |
@@ -119,6 +120,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | delete | quitar | From a map or set |
 | dependency | dependencia |  |
 | deprecated | obsoleto |  |
+| derivation | derivación | A name in `@Derive(...)`; a derived method: método derivado |
 | descriptor | descriptor | A file descriptor |
 | design | diseño | A design pattern: patrón de diseño |
 | diagnostic | diagnóstico | Codes like `CHECK-...` stay |

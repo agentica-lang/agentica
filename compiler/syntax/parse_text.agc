@@ -163,6 +163,10 @@ def print_decl(out: List[String], at: Margin, role: String, decl: Ast.Decl) -> L
 
       attrs += private_attr(node.private_mark)
       lines = out.push(head(at, role, "struct-decl", node.id, node.span, attrs))
+      for attribute in node.attributes
+        lines = lines.push(attribute_line(child, attribute))
+      end
+
       for field in node.fields
         lines = print_field(lines, child, field)
       end
@@ -671,6 +675,20 @@ def print_param(out: List[String], at: Margin, param: Ast.Param) -> List[String]
     some(value) -> print_expr(lines, deeper(at), "default", value)
     none -> lines
   end
+end
+
+# An attribute has no node id: its line is its name, its names and, with places, its span and the span of each name.
+def attribute_line(at: Margin, attribute: Ast.Attribute) -> String
+  names = attribute.args.map do |arg: Ast.AttributeArg| Text.quote(arg.name) end
+  place = ""
+  if at.places
+    spans = attribute.args.map do |arg: Ast.AttributeArg| Text.span_text(arg.span) end
+    place = (
+      " #{Text.span_text(attribute.span)} name-span=#{Text.span_text(attribute.name_span)} spans=#{list_text(spans)}"
+    )
+  end
+
+  "#{at.indent}attribute: attribute#{place}#{name_attr(attribute.name)} args=#{list_text(names)}"
 end
 
 def print_field(out: List[String], at: Margin, field: Ast.FieldDecl) -> List[String]

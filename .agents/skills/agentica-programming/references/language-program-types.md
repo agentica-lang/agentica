@@ -197,8 +197,9 @@ end
   (`PARSE-MISSING-BLANK-LINE`). Every parameter and the return type need an
   annotation.
 - Structs, enums and functions are top level only. Structs, enums, aliases and
-  functions take type parameters. There are no user methods, nested functions
-  or overloads. Closures are blocks.
+  functions take type parameters. There are no user-written methods, nested
+  functions or overloads (`@Derive(to_map, key)` above a struct derives two:
+  `derive.md`). Closures are blocks.
 - A struct field may have a default: `retries: Int = 3`, left out in a
   constructor (`Options(name: "a")`; `CHECK-MISSING-FIELD` for one without). It
   follows the rules of a parameter default below, except a struct built with no
