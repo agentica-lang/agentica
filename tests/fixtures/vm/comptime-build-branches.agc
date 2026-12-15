@@ -1,5 +1,6 @@
 # T.build: the last statement of a copy gives the field through a case or an if with else, nested too, and inside a
-# trailing comptime if; every branch gives the field's type, or every branch a Result of it.
+# trailing comptime if; every branch gives the field's type, or every branch a Result of it. Guards, a case of many
+# variant arms and branches with a local before their value too.
 
 struct Pair
   a: Int
@@ -9,6 +10,19 @@ end
 struct Row
   name: String
   size: Int
+end
+
+enum Shape
+  Dot
+  Line(Int)
+  Box(Int, Int)
+  Ring(Int)
+end
+
+struct Stats
+  count: Int
+  area: Int
+  label: String
 end
 
 def from_case[T](m: Map[String, Int]) -> Result[T]
@@ -56,6 +70,37 @@ def nested[T](m: Map[String, Int]) -> Result[T]
   end
 end
 
+def stats(opt: Optional[Int], shape: Shape, x: Int) -> Stats
+  made = Stats.build do |field|
+    comptime if field.name == "count"
+      case opt
+        some(n) if n > 0 -> n
+        _ -> 0
+      end
+    elsif field.name == "area"
+      case shape
+        Shape.Dot -> 0
+        Shape.Line(n) -> n
+        Shape.Box(w, h) -> w * h
+        Shape.Ring(r) ->
+          y = r * 2
+          y
+      end
+    else
+      if x < 0
+        "negative"
+      elsif x == 0
+        "zero"
+      else
+        y = x * 2
+        "double #{y}"
+      end
+    end
+  end
+
+  made.unwrap!
+end
+
 def main() -> Void
   r1: Result[Pair] = from_case({"a": 1, "b": 2})
   puts(r1)
@@ -83,5 +128,10 @@ def main() -> Void
       end
     end
   end
+
   puts(plain)
+  puts(stats(some(4), Shape.Box(2, 3), 5))
+  puts(stats(some(-1), Shape.Dot, 0))
+  puts(stats(none, Shape.Line(7), -2))
+  puts(stats(some(1), Shape.Ring(5), 1))
 end
