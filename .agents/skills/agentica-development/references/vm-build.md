@@ -179,9 +179,8 @@ make gc-compare OLD=/path/to/old-agentica    # NEW defaults to dist/agentica
 ```
 
 Paste its table in the PR, and explain a rise the table flags (collections
-above 1.25 times the old ones + 1) before the pin moves: in #2305 a pin
-collected three times as often, and 4 to 8 allocating tasks ran at 0.6 to 0.7
-times the old speed.
+above 1.25 times the old ones + 1) before the pin moves. The 0.45.2 entry of
+`CHANGELOG.md` is the case that set this gate.
 
 ## Gotchas
 
