@@ -341,12 +341,19 @@ static void send_to(request *q, const struct sockaddr *to) {
   q->sending = true;
 }
 
-/* uv_udp_connect asks the system at once; libuv refuses a second connect with UV_EISCONN. */
+/* uv_udp_connect asks the system at once; libuv refuses a second connect with UV_EISCONN. The peer is the address the
+   system connected to (getpeername), which is what its datagrams come from: "0.0.0.0" becomes this host, and a zone
+   on "::1" goes. */
 static void connect_to(request *q) {
   udp *n = q->n;
   q->status = uv_udp_connect(n->handle, (const struct sockaddr *)&q->to);
   if (q->status == 0) {
-    n->connected = address_of((const struct sockaddr *)&q->to, n->peer, &n->peer_port);
+    struct sockaddr_storage peer;
+    int len = sizeof peer;
+    const struct sockaddr *at = uv_udp_getpeername(n->handle, (struct sockaddr *)&peer, &len) == 0
+                                    ? (const struct sockaddr *)&peer
+                                    : (const struct sockaddr *)&q->to;
+    n->connected = address_of(at, n->peer, &n->peer_port);
     q->went = true;
   }
   finish(q);
@@ -613,13 +620,15 @@ static agc_value request_expired(agc_vm *vm, void *data, agc_value context) {
 /* On the I/O thread without rt->sync: it touches the request and the socket only. A read that has taken nothing
    leaves its slot at once; one that `finish` served before the cancel reached this thread gives its datagram back to
    the front of the socket, since its task never took it (the job still holds the reader lock, so no other read came
-   in between). A send or a connect ends by itself and its result is dropped, unless its deadline passed first; a bind
-   has no deadline, so it ends by itself, and the close of its owner lets the socket go. */
+   in between). A connect still in its lookup stops, so it never connects for a task that is gone (a connect cannot be
+   undone). A send or a connect past its lookup ends by itself and its result is dropped, unless its deadline passed
+   first; a bind has no deadline, so it ends by itself, and the close of its owner lets the socket go. */
 static bool request_cancel(agc_vm *vm, void *data, agc_value context, bool deadline) {
   (void)vm;
   (void)context;
   request *q = data;
-  if (!q->counted || (q->kind != REQ_RECV && !deadline)) return false;
+  if (!q->counted) return false;
+  if (q->kind != REQ_RECV && !deadline && !(q->kind == REQ_CONNECT && q->resolving)) return false;
   if (q->kind == REQ_RECV && q->finished && !q->closed && !q->status && !q->too_large)
     keep(q->n, q->data, q->len, q->peer, q->port, true);
   stop_request(q);

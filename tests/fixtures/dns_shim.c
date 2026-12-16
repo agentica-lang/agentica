@@ -3,6 +3,7 @@
    - "slow..." sleeps DNS_SHIM_MS milliseconds (default 1500) on the pool thread, then says EAI_NONAME; it first
      appends the name and a newline to the file DNS_SHIM_LOG, if set, so a test sees which lookups ever started;
    - "missing..." says EAI_NONAME at once;
+   - "late..." sleeps DNS_SHIM_MS milliseconds, then answers 127.0.0.1;
    - "dup..." lists 127.0.0.2, 127.0.0.1, 127.0.0.2, as a resolver may with two /etc/hosts lines;
    - "mixed..." lists 2001:db8::1, which no local interface has, then 127.0.0.1.
    Each list is a chain of the system's own answers for the literals, so the system's freeaddrinfo, which frees
@@ -45,6 +46,11 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
     return EAI_NONAME;
   }
   if (node && strncmp(node, "missing", 7) == 0) return EAI_NONAME;
+  if (node && strncmp(node, "late", 4) == 0) {
+    const char *ms = getenv("DNS_SHIM_MS");
+    usleep((useconds_t)(ms ? atoi(ms) : 1500) * 1000);
+    return literal(real, "127.0.0.1", res);
+  }
   static const char *const dup[] = {"127.0.0.2", "127.0.0.1", "127.0.0.2", NULL};
   static const char *const mixed[] = {"2001:db8::1", "127.0.0.1", NULL};
   const char *const *list = !node                          ? NULL

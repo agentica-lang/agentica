@@ -119,3 +119,26 @@ def test_udp_bind_by_name_falls_back_to_the_next_address_and_keeps_the_meaningfu
     assert lines[0] == "true"
     assert 'kind: "net.failed", code: %d,' % errno.EADDRINUSE in lines[1], lines[1]
     assert lines[2] == '"127.0.0.1"'
+
+
+# A connect cancelled while "late.test" resolves (1000 ms) must not connect when the lookup ends: the socket then still
+# sends to any address.
+UDP_CONNECT_CANCELLED_PROGRAM = """\
+def main() -> Void
+  socket = UDP.bind("127.0.0.1", 0).unwrap!
+  other = UDP.bind("127.0.0.1", 0).unwrap!
+  port = UDP.local_port(other)
+  task = Task.spawn do UDP.connect(socket, "late.test", port, 10000) end
+  Task.sleep(100)
+  Task.cancel(task)
+  Task.sleep(1500)
+  IO.inspect(UDP.send(socket, "x".bytes, "127.0.0.1", port, 1000))
+end
+"""
+
+
+@LINUX_ONLY
+def test_udp_connect_cancelled_during_its_lookup_does_not_connect(tmp_path):
+    result = run_with_shim(tmp_path, "udp_connect_cancelled", UDP_CONNECT_CANCELLED_PROGRAM)
+    assert (result.code, result.stderr) == (0, ""), result
+    assert result.stdout.splitlines() == ["ok()"]

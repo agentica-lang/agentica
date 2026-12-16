@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from tests.agentica_test import compile_text, scaled, start_vm
+from tests.agentica_test import TARGET_OS, compile_text, host_only, scaled, start_vm
 from tests.test_vm_tcp import require_ipv6
 
 # Echoes each datagram to its sender and prints what it got: the length, the sender's address and port, or the error
@@ -345,4 +345,42 @@ def test_a_connected_socket_sends_to_its_peer_and_takes_only_the_peers_datagrams
         assert vm.next_line() == "connected"
         peer.sendto(b"late", ("127.0.0.1", second))
         assert vm.next_line() == "late %d" % mine
+    assert vm.wait() == 0, vm.stderr_text()
+
+
+# The peer of a connected socket is the address the system connected to, which may not be the text the program gave:
+# "0.0.0.0" connects to this host, and a zone on "::1" is dropped. Replies from the peer must still come in.
+PEER_TEXT_PROGRAM = """\
+def main() -> Void
+  socket = UDP.bind(System.args()[0], 0).unwrap!
+  UDP.connect(socket, System.args()[1], System.args()[2].to_i!, 5000).unwrap!
+  UDP.send(socket, "ping".bytes, 5000).unwrap!
+  case UDP.recvfrom(socket, 100, 5000)
+    ok(got) -> puts(got.host)
+    error(err) -> puts(err.kind)
+  end
+
+end
+"""
+
+
+@host_only(TARGET_OS != "linux", "connecting to the any address, and the loopback interface named lo, are Linux's")
+@pytest.mark.parametrize("bound, given, family", [
+    ("127.0.0.1", "0.0.0.0", socket.AF_INET),
+    ("::1", "::", socket.AF_INET6),
+    ("::1", "::1%lo", socket.AF_INET6),
+])
+def test_a_connected_socket_takes_replies_from_the_address_the_system_connected_to(tmp_path, adopt, bound, given,
+                                                                                    family):
+    if family == socket.AF_INET6:
+        require_ipv6()
+    with socket.socket(family, socket.SOCK_DGRAM) as peer:
+        peer.bind((bound, 0))
+        peer.settimeout(scaled(10))
+        vm = adopt(start_vm(compile_text(PEER_TEXT_PROGRAM, "udp_peer_text", tmp_path), bound, given,
+                            str(peer.getsockname()[1])))
+        data, sender = peer.recvfrom(100)
+        assert data == b"ping"
+        peer.sendto(b"pong", sender[:2])
+        assert vm.next_line() == bound
     assert vm.wait() == 0, vm.stderr_text()

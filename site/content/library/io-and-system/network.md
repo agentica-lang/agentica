@@ -281,7 +281,7 @@ UDP.send(socket: UDP.Socket, bytes: Bytes, timeout_ms: Int) -> Result[Void]
 
 `connect` gives the socket one peer; no datagram goes out. Then `send` without a host and port sends to the peer, and `recvfrom` returns only the peer's datagrams: the system drops the others, and one that came from another sender before the connect is skipped. A `recvfrom` already waiting goes on waiting for the peer's next datagram. The host resolves within the socket's family, and the timeout covers that lookup. A socket connects once. These forms return an error of kind `argument`: a second `connect` (`network: socket is already connected`), a `send` with a host and port on a connected socket (`network: socket is connected; send without a host and port`), and a `send` without them on a socket that is not connected (`network: socket is not connected; give a host and port`).
 
-When nothing listens on the peer's port, the system may say so after a `send`: a later `recvfrom` then returns `network: receive failed` (kind `net.refused`), and the socket goes on.
+When nothing listens on the peer's port, the system may say so after a `send`: a later `send` or `recvfrom` may then return an error of kind `net.refused`, and the socket goes on. Windows does not report it.
 
 ```agentica
 def main() -> Void

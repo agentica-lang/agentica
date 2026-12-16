@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "7af13dbde436"
+source_hash: "2c504c56f796"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -282,7 +282,7 @@ UDP.send(socket: UDP.Socket, bytes: Bytes, timeout_ms: Int) -> Result[Void]
 
 `connect` le da al socket un peer; no sale ningún datagrama. Después, `send` sin host ni puerto envía al peer, y `recvfrom` devuelve solo los datagramas del peer: el sistema descarta los demás, y uno que llegó de otro emisor antes del connect se salta. Un `recvfrom` que ya espera sigue esperando el siguiente datagrama del peer. El host se resuelve dentro de la familia del socket, y el tiempo de espera cubre esa búsqueda. Un socket se conecta una vez. Estas formas devuelven un error de clase `argument`: un segundo `connect` (`network: socket is already connected`), un `send` con host y puerto en un socket conectado (`network: socket is connected; send without a host and port`) y un `send` sin ellos en un socket que no está conectado (`network: socket is not connected; give a host and port`).
 
-Cuando nada escucha en el puerto del peer, el sistema puede avisarlo después de un `send`: un `recvfrom` posterior devuelve entonces `network: receive failed` (clase `net.refused`), y el socket sigue.
+Cuando nada escucha en el puerto del peer, el sistema puede avisarlo después de un `send`: un `send` o un `recvfrom` posterior puede devolver entonces un error de clase `net.refused`, y el socket sigue. Windows no lo avisa.
 
 ```agentica
 def main() -> Void
