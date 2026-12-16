@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-16
+
 ### Added
 
 - The `text.encoding` error of bytes that do not decode (`Bytes.decode`, `String.from_bytes`, `File.read_text`, line reads, `HTTP.text`) holds the offset of the first bad byte in `details["byte"]`, so `data.slice(0, n)` decodes; `String.from_bytes` now says `invalid UTF-8 at byte N` (#2302).
@@ -2093,7 +2095,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.46.0...HEAD
+[0.46.0]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.2...0.46.0
 [0.46.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.1...0.46.0-beta.2
 [0.46.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.45.2...0.46.0-beta.1
 [0.45.2]: https://github.com/agentica-lang/agentica/compare/0.45.1...0.45.2
