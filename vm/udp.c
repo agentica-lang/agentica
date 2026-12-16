@@ -342,17 +342,20 @@ static void send_to(request *q, const struct sockaddr *to) {
 }
 
 /* uv_udp_connect asks the system at once; libuv refuses a second connect with UV_EISCONN. The peer is the address the
-   system connected to (getpeername), which is what its datagrams come from: "0.0.0.0" becomes this host, and a zone
-   on "::1" goes. */
+   system connected to (getpeername), which is what its datagrams come from: "0.0.0.0" becomes this host (Linux and
+   macOS), and a zone on "::1" goes. */
 static void connect_to(request *q) {
   udp *n = q->n;
   q->status = uv_udp_connect(n->handle, (const struct sockaddr *)&q->to);
   if (q->status == 0) {
     struct sockaddr_storage peer;
     int len = sizeof peer;
-    const struct sockaddr *at = uv_udp_getpeername(n->handle, (struct sockaddr *)&peer, &len) == 0
-                                    ? (const struct sockaddr *)&peer
-                                    : (const struct sockaddr *)&q->to;
+    const struct sockaddr *at = (const struct sockaddr *)&peer;
+    int rc = uv_udp_getpeername(n->handle, (struct sockaddr *)&peer, &len);
+    if (rc) {
+      AGC_TRACE(&n->trace, AGC_TRACE_IO, "udp_peer socket=%" PRIu64 " getpeername=%d: the given address", n->id, rc);
+      at = (const struct sockaddr *)&q->to;
+    }
     n->connected = address_of(at, n->peer, &n->peer_port);
     q->went = true;
   }

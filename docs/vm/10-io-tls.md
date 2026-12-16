@@ -339,9 +339,9 @@ the request.
   sender that the system queued before the connect, or that the socket kept,
   is dropped when a read meets it, so a read takes only the peer's. The peer
   kept is the one `uv_udp_getpeername` gives, not the text the program gave:
-  `"0.0.0.0"` connects to this host, and a zone on `"::1"` goes. A connect
-  cancelled during its lookup stops there, since a connect cannot be undone.
-  An addressed send that libuv queued (`EAGAIN`) before a connect may then
+  `"0.0.0.0"` connects to this host on Linux and macOS (Windows refuses it), and
+  a zone on `"::1"` goes. A connect cancelled during its lookup stops there,
+  since a connect cannot be undone. An addressed send that libuv queued (`EAGAIN`) before a connect may then
   fail with "socket is connected" on macOS and go out on Linux.
 - **Receive.** The socket reads only while a `recvfrom` waits, into a 64 KiB
   buffer, and stops with the first datagram, so the receive queue is the

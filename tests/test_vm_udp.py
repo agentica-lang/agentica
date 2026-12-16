@@ -359,7 +359,6 @@ def main() -> Void
     ok(got) -> puts(got.host)
     error(err) -> puts(err.kind)
   end
-
 end
 """
 

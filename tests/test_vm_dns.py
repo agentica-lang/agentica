@@ -122,7 +122,8 @@ def test_udp_bind_by_name_falls_back_to_the_next_address_and_keeps_the_meaningfu
 
 
 # A connect cancelled while "late.test" resolves (1000 ms) must not connect when the lookup ends: the socket then still
-# sends to any address.
+# sends to any address. With one pool thread, "late.wait" runs after "late.test", so its end shows that the connect's
+# lookup ended and its callback ran.
 UDP_CONNECT_CANCELLED_PROGRAM = """\
 def main() -> Void
   socket = UDP.bind("127.0.0.1", 0).unwrap!
@@ -131,7 +132,7 @@ def main() -> Void
   task = Task.spawn do UDP.connect(socket, "late.test", port, 10000) end
   Task.sleep(100)
   Task.cancel(task)
-  Task.sleep(1500)
+  IO.inspect(DNS.lookup("late.wait", 10000))
   IO.inspect(UDP.send(socket, "x".bytes, "127.0.0.1", port, 1000))
 end
 """
@@ -139,6 +140,9 @@ end
 
 @LINUX_ONLY
 def test_udp_connect_cancelled_during_its_lookup_does_not_connect(tmp_path):
-    result = run_with_shim(tmp_path, "udp_connect_cancelled", UDP_CONNECT_CANCELLED_PROGRAM)
+    log = tmp_path / "started.txt"
+    result = run_with_shim(tmp_path, "udp_connect_cancelled", UDP_CONNECT_CANCELLED_PROGRAM,
+                           env={"UV_THREADPOOL_SIZE": "1", "DNS_SHIM_LOG": str(log)})
     assert (result.code, result.stderr) == (0, ""), result
-    assert result.stdout.splitlines() == ["ok()"]
+    assert result.stdout.splitlines() == ['ok(["127.0.0.1"])', "ok()"]
+    assert log.read_text().splitlines() == ["late.test", "late.wait"]
