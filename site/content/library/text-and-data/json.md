@@ -218,7 +218,7 @@ end
 {"name":"Ana","age":25}
 ```
 
-In a [template](/library/text-and-data/derive/#your-own-derivations), such as a function of a `@Derivation` group or a generic function with a comptime form, `T.codec` and `JSON.schema(T)` work on the type parameter `T`: each call that binds `T` checks them for its type, as for `User.codec` and `JSON.schema(User)`, with the same errors. In any other generic function, `T.codec` is `CHECK-UNKNOWN-NAME` and `JSON.schema(T)` is `CHECK-NOT-DECODABLE`.
+In a function of a [`@Derivation`](/library/text-and-data/derive/#your-own-derivations) group, or a generic function with a comptime form, `T.codec` and `JSON.schema(T)` work on the type parameter `T`: each call that binds `T` checks them for its type, as for `User.codec` and `JSON.schema(User)`, with the same errors. A type that cannot be decoded is reported at `T` in the function, with the call that bound it in the help. In any other generic function, `T.codec` is `CHECK-UNKNOWN-NAME` and `JSON.schema(T)` is `CHECK-NOT-DECODABLE`. `JSON.decode(text, T)` works only inside a comptime form; elsewhere it is `CHECK-NOT-DECODABLE`, so write `T.codec.decode(text)`.
 
 ```agentica
 @Derive(json)

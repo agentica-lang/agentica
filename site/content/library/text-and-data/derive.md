@@ -147,7 +147,7 @@ x,y
 
 A generic struct takes its type arguments from the name, `Box[Int].row_schema`, or from the expected type when the result of the function shows the type parameter; with neither it is an error. Called by name, `row_schema()` cannot infer the type parameter either. Any other member of a struct's name, such as `Point.foo(1)`, is an error.
 
-A function of a group is a template, as the functions of `std/derive` are, so it may also read the [codec](/library/text-and-data/json/#tcodec) and the schema of its type parameter: `def from_json[T](text: String) -> Result[T] = T.codec.decode(text)` gives `User.from_json(text)`, and `JSON.schema(T)` the schema of each struct that derives it.
+A function of a group may also read the [codec](/library/text-and-data/json/#tcodec) and the schema of its type parameter, which are checked for each struct that calls it: `def from_json[T](text: String) -> Result[T] = T.codec.decode(text)` gives `User.from_json(text)`, and `JSON.schema(T)` the schema of each struct that derives it.
 
 A struct derives a group of another module through its import alias: `@Derive(Orm.row)` after `import Orm from "orm"`, a package module such as `"pkg/db/orm"`, a `module` block of the file, or a module block imported by name (`import {Rows} from "blocks"`, then `@Derive(Rows.row)`). The import counts as used. Only a public group can be named this way, one whose functions are all above `private`. A private group, an unknown alias, a name that is no group of the module, and a group of `std/derive` written with an alias are errors. A re-export passes a function, not its group, so the attribute names the module that declares the group.
 

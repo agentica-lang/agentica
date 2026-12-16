@@ -1,8 +1,8 @@
 ## Templates (docs/grammar/06-semantics.md): a generic function whose body holds a `comptime for` or `comptime if`, or
-## calls a template, and every function of a derivation group, is checked once for any type with its comptime forms
-## left out (Cx.template). A call that binds its type parameters asks for an instance, the template checked again with
-## those types (Cx.bound_types) in a copy of its own with fresh ids, comptime forms included; the lowering calls the
-## instance (State.St.instance_at) and never sees the template.
+## calls a template, and a function of a derivation group that reads `T.codec` or `JSON.schema(T)`, is checked once for
+## any type with its comptime forms left out (Cx.template). A call that binds its type parameters asks for an instance,
+## the template checked again with those types (Cx.bound_types) in a copy of its own with fresh ids, comptime forms
+## included; the lowering calls the instance (State.St.instance_at) and never sees the template.
 
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -38,10 +38,10 @@ struct Expanded
   failed: List[String]
 end
 
-## The templates of the modules by linked name: the functions of the derivation groups, the generic functions with a
-## comptime form or a derived method of a generic struct that their module can reach (which calls the function of
-## its derivation with the function's type variables), then, to a fixed point, the generic functions that call or
-## name one. `groups` are the derivation groups
+## The templates of the modules by linked name: the generic functions with a comptime form (in a function of a
+## derivation group, `T.codec` and `JSON.schema(T)` too) or a derived method of a generic struct that their module can
+## reach (which calls the function of its derivation with the function's type variables), then, to a fixed point, the
+## generic functions that call or name one. `groups` are the derivation groups
 ## of the program (State.Cx.groups), which tell what each derived method is called on.
 def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, State.Derived]]) -> Map[String, Template]
   generic: Map[String, Template] = {}
@@ -69,8 +69,8 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
       template = generic[name]
       next if found.has_key?(name)
 
-      prefix = template.module.prefix
-      next if !derivations.include?(name) and !uses?(template.decl, found, derived.get(prefix, {}), false)
+      reads = derivations.include?(name)
+      next if !uses?(template.decl, found, derived.get(template.module.prefix, {}), reads)
 
       found = found.put(name, generic[name])
       changed = true

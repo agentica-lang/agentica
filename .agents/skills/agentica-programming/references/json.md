@@ -86,11 +86,12 @@ A generic function may `JSON.encode(x)` or `JSON.from(x)` a value of type `T`
 (or `List[T]`, `Map[String, T]`, `Optional[T]`, `Box[T]`): each call checks that
 the type bound to `T` is encodable (`CHECK-NOT-ENCODABLE` at that argument, for
 an `Fn`, `Bytes` or `Task`), and a generic caller that passes its `T` on carries
-the check. `JSON.decode(text, T)` stays `CHECK-NOT-DECODABLE`: take a
-`Codec[T]` parameter; the caller passes `User.codec`. In a template (a
-`@Derivation` function, or one with a comptime form) `T.codec` and
-`JSON.schema(T)` work on `T`, checked per call as for `User.codec`; elsewhere
-they are `CHECK-UNKNOWN-NAME` and `CHECK-NOT-DECODABLE`. `codec.decode`,
+the check. `JSON.decode(text, T)` outside a comptime form stays
+`CHECK-NOT-DECODABLE`: take a `Codec[T]` parameter; the caller passes
+`User.codec`. In a `@Derivation`
+function or another template, `T.codec` and `JSON.schema(T)` work on `T`,
+checked per call as for `User.codec`; in a plain generic function they are
+`CHECK-UNKNOWN-NAME` and `CHECK-NOT-DECODABLE`. `codec.decode`,
 `encode` and `from` behave as `JSON.decode`, `JSON.encode` and `JSON.from` for
 that type, and `codec.members` is `T.members` (empty for an enum). A codec is
 like an `Fn` value: a parameter, field or list item, but no printing, `==`,

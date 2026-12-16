@@ -535,7 +535,13 @@ end
 def json_type(cx: State.Cx, st: State.St, target: Ast.Expr, decode: Bool) -> Result[T.Type]
   case target
     Ast.Expr.TypeName(node) ->
-      return ok(T.Type.Var(node.name)) if !decode and template_parameter?(cx, node)
+      if template_parameter?(cx, node)
+        return ok(T.Type.Var(node.name)) if !decode
+
+        message = "JSON.decode needs a struct or enum name, and #{node.name} is a type parameter"
+        help = "decode with the codec of the type each call binds: #{node.name}.codec.decode(text)"
+        return error(State.fail_help(cx, st, "CHECK-NOT-DECODABLE", message, node.span, help))
+      end
 
       refusal = ""
       if !decode

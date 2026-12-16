@@ -193,6 +193,7 @@ def encoded[T](value: T) -> String
 end
 
 """
+DECODE_T = 'JSON.decode("{}", T).ok?.to_s + T.codec.encode(value)'
 PLAIN = "def plain[T](value: T) -> String\n  %s\nend\n\n"
 
 
@@ -288,7 +289,7 @@ CASES = [
      "CHECK-TYPE-MISMATCH", "T"),
     ("JSON.schema(T) bound to a struct that is not decodable",
      decoding("puts(schema_of(Handle(run: ->(x: Int) { x })))"), "CHECK-NOT-DECODABLE", "T"),
-    ("JSON.decode with T in a template", decoding().replace("JSON.schema(T).to_s", 'JSON.decode("{}", T)'),
+    ("JSON.decode with T in a template", decoding().replace("JSON.schema(T).to_s", DECODE_T),
      "CHECK-NOT-DECODABLE", "T"),
     ("T.codec in a generic function that is no template", TYPES + PLAIN % "T.codec.encode(value)" + main_of(
         'puts(plain(User(name: "a", age: 1)))'), "CHECK-UNKNOWN-NAME", "T.codec"),
@@ -449,3 +450,49 @@ def test_type_at_of_t_codec_answers_with_the_first_instance(tmp_path):
     result = run(cli() + ["type-at", "%s:%d:%d" % (path, row + 1, lines[row].index("T.codec") + 3)])
     assert result.code == 0, result.stderr
     assert result.stdout.split("\n")[0].endswith("Codec[User]"), result.stdout
+
+
+def test_json_decode_of_a_type_parameter_in_a_template_points_to_its_codec(checked):
+    found = checked(decoding().replace("JSON.schema(T).to_s", DECODE_T))
+    assert (found["code"], "T.codec.decode" in found["help"]) == ("CHECK-NOT-DECODABLE", True)
+
+
+PLAIN_DERIVATIONS = """@Derive(plain)
+struct User
+  name: String
+end
+
+@Derive(plain)
+struct Holder
+  codec: Codec[User]
+end
+
+@Derivation(plain)
+def dump[T](value: T) -> Void
+  IO.inspect(value)
+end
+
+@Derivation(plain)
+def nest[T](value: T) -> Int
+  return 0 if JSON.encode(value).size > 40
+
+  1 + nest([value])
+end
+
+@Derivation(plain)
+def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
+
+def main() -> Void
+  Holder(codec: User.codec).dump
+  puts(User(name: "a").nest)
+  puts(User.from_json("{\\"name\\": \\"b\\"}"))
+end
+"""
+
+
+def test_a_derivation_without_t_codec_stays_a_plain_generic_function(tmp_path):
+    path = tmp_path / "main.agc"
+    path.write_text(PLAIN_DERIVATIONS, encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, 'Holder(codec: Codec.Info(name: "User", members: [StructMember(name: '
+                                            '"name", type: "String")]))\n15\nok(User(name: "b"))\n'), result.stderr

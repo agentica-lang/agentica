@@ -52,8 +52,8 @@ A function with `T` in no parameter is a derivation of the type, called on
 the struct's name, which binds `T`. In group `row`,
 `def row_schema[T]() -> String` gives `User.row_schema` (or
 `User.row_schema()`), and `def from_row[T](row: Row) -> Result[T]` gives
-`User.from_row(row)`. A derivation is a template, so it may read
-`T.codec` and `JSON.schema(T)`: `def from_json[T](text: String) -> Result[T] =
+`User.from_row(row)`. A derivation may read `T.codec` and
+`JSON.schema(T)`: `def from_json[T](text: String) -> Result[T] =
 T.codec.decode(text)` gives `User.from_json(text)`.
 A generic struct: `Box[Int].row_schema`, or an expected type when the result
 shows `T`. Called by name (`row_schema()`) it is

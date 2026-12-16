@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "89d419dc6762"
+source_hash: "f7b47e39b1ea"
 ---
 
 Dos formas de trabajar con JSON:
@@ -219,7 +219,7 @@ end
 {"name":"Ana","age":25}
 ```
 
-En una [plantilla](/library/text-and-data/derive/#your-own-derivations), como una función de un grupo `@Derivation` o una función genérica con una forma comptime, `T.codec` y `JSON.schema(T)` funcionan sobre el parámetro de tipo `T`: cada llamada que fija `T` los comprueba para su tipo, como para `User.codec` y `JSON.schema(User)`, con los mismos errores. En cualquier otra función genérica, `T.codec` es `CHECK-UNKNOWN-NAME` y `JSON.schema(T)` es `CHECK-NOT-DECODABLE`.
+En una función de un grupo [`@Derivation`](/library/text-and-data/derive/#your-own-derivations), o en una función genérica con una forma comptime, `T.codec` y `JSON.schema(T)` funcionan sobre el parámetro de tipo `T`: cada llamada que fija `T` los comprueba para su tipo, como para `User.codec` y `JSON.schema(User)`, con los mismos errores. Un tipo que no se puede decodificar se informa en `T` dentro de la función, con la llamada que lo fijó en la ayuda. En cualquier otra función genérica, `T.codec` es `CHECK-UNKNOWN-NAME` y `JSON.schema(T)` es `CHECK-NOT-DECODABLE`. `JSON.decode(text, T)` solo funciona dentro de una forma comptime; en otro lugar es `CHECK-NOT-DECODABLE`, así que escribe `T.codec.decode(text)`.
 
 ```agentica
 @Derive(json)
