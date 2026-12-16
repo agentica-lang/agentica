@@ -50,6 +50,7 @@ end
 - A symbolic link is followed and stays a link: the file it points to is replaced. The new file belongs to the user who runs the program, and a hard link to the old file keeps the old bytes.
 - The file must exist and be a regular file: a missing path is `error("filesystem: cannot resolve path ...")`, a directory or a FIFO `error("filesystem: path does not refer to a regular file")`. Use `File.write_text` to create a file.
 - On Windows a read-only file is an error, and nothing is written. Of the old file's attributes only the read-only bit is kept: the access list comes from the folder, and the hidden and system attributes are dropped.
+- On POSIX the folder is flushed after the rename, but a failed flush is not reported. When the new file must survive a power loss, call [`Dir.sync`](/library/io-and-system/files/#dirsync) on its folder.
 
 ## File.copy
 
@@ -624,6 +625,7 @@ Renames a file, a symbolic link or a directory to a path that does not exist yet
 
 - It never replaces anything: when `to` exists (even an empty directory) the call fails and nothing changes, so two programs racing for a name have exactly one winner.
 - A symbolic link moves as a link.
+- It does not flush the folder. When the new name must survive a power loss, call [`Dir.sync`](/library/io-and-system/files/#dirsync) on the folder of `to`, and on the folder of `from` when it is another.
 - Both paths must be on one file system; there is no copy fallback. Linux uses `renameat2` with `RENAME_NOREPLACE`, macOS `renameatx_np` with `RENAME_EXCL`, and Windows `MoveFileExW` with no flags, so it neither replaces a target nor copies across volumes.
 
 ```agentica {mode="check"}

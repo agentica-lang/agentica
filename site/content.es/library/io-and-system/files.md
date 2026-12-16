@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "d13c854c0584"
+source_hash: "baaad64f8979"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -51,6 +51,7 @@ end
 - Un enlace simbólico se sigue y sigue siendo un enlace: se reemplaza el archivo al que apunta. El archivo nuevo pertenece al usuario que ejecuta el programa, y un enlace físico al archivo antiguo conserva los bytes antiguos.
 - El archivo debe existir y ser un archivo regular: una ruta que falta da `error("filesystem: cannot resolve path ...")`, y un directorio o una FIFO dan `error("filesystem: path does not refer to a regular file")`. Usa `File.write_text` para crear un archivo.
 - En Windows, un archivo de solo lectura es un error, y no se escribe nada. De los atributos del archivo antiguo solo se conserva el bit de solo lectura: la ACL viene de la carpeta, y los atributos de oculto y de sistema se descartan.
+- En POSIX la carpeta se vacía después de renombrar, pero un vaciado fallido no se informa. Cuando el archivo nuevo debe sobrevivir a un corte de luz, llama a [`Dir.sync`](/library/io-and-system/files/#dirsync) sobre su carpeta.
 
 ## File.copy {#filecopy}
 
@@ -625,6 +626,7 @@ Renombra un archivo, un enlace simbólico o un directorio a una ruta que todaví
 
 - Nunca reemplaza nada: cuando `to` existe (incluso un directorio vacío) la llamada falla y no cambia nada, así que dos programas que compiten por un nombre tienen exactamente un ganador.
 - Un enlace simbólico se mueve como enlace.
+- No vacía la carpeta. Cuando el nombre nuevo debe sobrevivir a un corte de luz, llama a [`Dir.sync`](/library/io-and-system/files/#dirsync) sobre la carpeta de `to`, y sobre la carpeta de `from` cuando es otra.
 - Ambas rutas deben estar en un mismo sistema de archivos; no hay una copia de respaldo. Linux usa `renameat2` con `RENAME_NOREPLACE`, macOS `renameatx_np` con `RENAME_EXCL`, y Windows `MoveFileExW` sin flags, así que no reemplaza un destino ni copia entre volúmenes.
 
 ```agentica {mode="check"}

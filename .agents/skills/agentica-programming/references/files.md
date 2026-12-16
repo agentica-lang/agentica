@@ -121,7 +121,8 @@ also reads, and `each_line` and `foreach` default `buffer_bytes` to 65536.
 - `File.replace(path, data, ms)` swaps an existing regular file for at most
   16 MiB of bytes in one rename: a reader never sees a part or no file. It keeps
   the permission bits and writes through a symlink, which stays a link. A
-  missing file is an error; Windows refuses a read-only one.
+  missing file is an error; Windows refuses a read-only one. It ignores a
+  failed flush of the folder: `Dir.sync` the folder for durability.
 - `File.copy(from, to, ms)` copies a regular file of any size with its
   permission bits (not setuid, setgid or sticky), in one rename: `to` is
   replaced or made, a symlink at `to` is followed and stays a link, a directory
@@ -131,7 +132,8 @@ also reads, and `each_line` and `foreach` default `buffer_bytes` to 65536.
 - `Path.rename(from, to, ms)` moves a file, a symlink (as a link) or a directory
   to a path that does not exist, atomically: an existing target, even an empty
   directory, is an error and never replaced, so racing programs get one winner.
-  Both paths must be on one file system.
+  Both paths must be on one file system. It does not flush the folder:
+  `Dir.sync` the folder of `to` for durability.
 - `Path.replace(from, to, ms)` renames the regular file `from` over `to` in one
   step: a file or a symlink (the link itself) at `to` is
   replaced, a directory is an `io.is_directory` error, and `from` is synced
