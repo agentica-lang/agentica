@@ -2,7 +2,7 @@
 title: Bytes
 weight: 7
 description: Bytes, una cadena de bytes compacta e inmutable, y los métodos que la leen, la cortan, la unen y la construyen.
-source_hash: "a91ced707569"
+source_hash: "ae2f6fe31a27"
 ---
 
 `Bytes` guarda datos que no son texto: resúmenes criptográficos, contenido de archivos, formatos de red. Guarda un byte por cada elemento, mientras que una `List[Int]` con los mismos datos ocupa ocho. Un byte se lee como un `Int` de 0 a 255. `Bytes` es inmutable, como todos los valores: un método da un valor nuevo. `Bytes` es un nombre reservado, así que una estructura, un enum o un alias de importación no puede llamarse `Bytes`.
@@ -60,7 +60,7 @@ Bytes.decode(bytes: Bytes, encoding: String) -> Result[String]
 
 Lee los bytes como texto en una codificación: `utf-8`, `utf-16`, `utf-16le`, `utf-16be`, `utf-32`, `utf-32le`, `utf-32be`, `ascii`, `latin-1` (ISO-8859-1), `iso-8859-15` (Latin-9, con el signo del euro) o `windows-1252`. Un nombre se compara sin distinguir mayúsculas, con `_` leído como `-`, y también sirven estos alias: `utf8`, `utf16`, `utf32`, `utf-16-le`, `utf-16-be`, `utf-32-le`, `utf-32-be`, `us-ascii`, `latin1`, `iso-8859-1`, `iso8859-1`, `l1`, `cp819`, `iso8859-15`, `latin9`, `l9` y `cp1252`. Un nombre desconocido da un Result de error; el paquete `agentica-lang/charset` lee las otras codificaciones. [`text.encode(encoding)`](/library/text-and-data/string/#encode) hace el camino inverso. Para UTF-8, usa [`String.from_bytes`](/library/text-and-data/string/#from_bytes) y [`.bytes`](#bytes), o [`scrub`](#scrub) para reemplazar los bytes malos.
 
-Las formas simples `utf-16` y `utf-32` leen una marca de orden de bytes y la descartan, y leen big-endian cuando no hay ninguna, como dice el estándar Unicode (Python lee el orden de bytes de la máquina). Las formas `le` y `be`, y `utf-8`, conservan una marca como el carácter U+FEFF. La decodificación es estricta: el primer byte o secuencia que la codificación no admite (UTF-8 inválido, un sustituto sin pareja, una unidad de código cortada, un valor por encima de U+10FFFF, un byte mayor que 127 en ASCII, uno de los cinco bytes que Windows-1252 deja sin definir: 0x81, 0x8D, 0x8F, 0x90 y 0x9D) da un Result de error cuyo texto termina con su posición, `at byte N`, contada desde 0. Latin-1 e ISO-8859-15 leen cada byte.
+Las formas simples `utf-16` y `utf-32` leen una marca de orden de bytes y la descartan, y leen big-endian cuando no hay ninguna, como dice el estándar Unicode (Python lee el orden de bytes de la máquina). Las formas `le` y `be`, y `utf-8`, conservan una marca como el carácter U+FEFF. La decodificación es estricta: el primer byte o secuencia que la codificación no admite (UTF-8 inválido, un sustituto sin pareja, una unidad de código cortada, un valor por encima de U+10FFFF, un byte mayor que 127 en ASCII, uno de los cinco bytes que Windows-1252 deja sin definir: 0x81, 0x8D, 0x8F, 0x90 y 0x9D) da un Result de error cuyo texto termina con su posición, `at byte N`, contada desde 0. La posición también es el `details["byte"]` del error, como texto, y es la longitud del inicio válido: `b.slice(0, n).decode(encoding)` tiene éxito. Latin-1 e ISO-8859-15 leen cada byte.
 
 ```agentica
 def main() -> Void
@@ -75,7 +75,7 @@ end
 ```output
 ok("hé")
 ok("hé")
-error("invalid UTF-16LE at byte 2", kind: "text.encoding")
+error("invalid UTF-16LE at byte 2", kind: "text.encoding", details: {"byte": "2"})
 false
 ```
 

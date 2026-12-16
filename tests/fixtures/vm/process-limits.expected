@@ -3,7 +3,7 @@
   "code": null,
   "steps": 196,
   "stdout": [
-    "error(\"invalid UTF-8 at byte 0\", kind: \"text.encoding\")",
+    "error(\"invalid UTF-8 at byte 0\", kind: \"text.encoding\", details: {\"byte\": \"0\"})",
     "ok(\"valid\")",
     "error(\"process: count must be 0..1048576\", kind: \"argument\")",
     "error(\"process: count must be 0..1048576\", kind: \"argument\")",

@@ -147,6 +147,9 @@ CC_OWNS char *agc_host_path(agc_vm *vm, const agc_string *s);
    made gives -1 with *refused set and errno EISDIR for a folder, ELOOP for a link loop, else 0; another failure
    gives -1 with errno. The descriptor may be nonblocking (agc_fs_blocking). */
 int agc_files_open_output(agc_vm *vm, const agc_string *path, bool *refused);
+/* The text.encoding error of bytes that do not decode: "invalid ENCODING at byte AT", with AT as details["byte"].
+   agc_utf8_error is the one of UTF-8 bytes, at their first bad byte. */
+agc_value agc_decode_error(agc_vm *vm, const char *encoding, size_t at);
 agc_value agc_utf8_error(agc_vm *vm, const uint8_t *data, size_t len);
 /* The family of an OS error, which picks the kind of its errno (agc_errno_kind). */
 typedef enum { AGC_FAMILY_IO, AGC_FAMILY_NET, AGC_FAMILY_PROCESS, AGC_FAMILY_NATIVE } agc_error_family;

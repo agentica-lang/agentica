@@ -2,7 +2,7 @@
 title: String
 weight: 1
 description: Funciones para texto. Cada una es también un método de los valores String.
-source_hash: "082a48bb2991"
+source_hash: "0cdcf4667659"
 ---
 
 Las cadenas son texto Unicode. Las longitudes y los índices cuentan caracteres, no bytes; `bytesize` cuenta los bytes UTF-8.
@@ -417,7 +417,7 @@ end
 String.from_bytes(data: Bytes) -> Result[String]
 ```
 
-Decodifica bytes UTF-8 de forma estricta: las secuencias no válidas, de longitud excesiva, de sustitutos o incompletas dan un Result de error, nunca caracteres de reemplazo ([`b.scrub`](/library/data-structures/bytes/#scrub) los reemplaza). Es el inverso de [`s.bytes`](#bytes). [`b.decode(encoding)`](/library/data-structures/bytes/#decode) lee las otras codificaciones.
+Decodifica bytes UTF-8 de forma estricta: las secuencias no válidas, de longitud excesiva, de sustitutos o incompletas dan un Result de error, nunca caracteres de reemplazo ([`b.scrub`](/library/data-structures/bytes/#scrub) los reemplaza). El error es el de [`b.decode("utf-8")`](/library/data-structures/bytes/#decode): `invalid UTF-8 at byte N`, con N, la longitud del inicio válido, en `details["byte"]`. Es el inverso de [`s.bytes`](#bytes). [`b.decode(encoding)`](/library/data-structures/bytes/#decode) lee las otras codificaciones.
 
 ```agentica
 def main() -> Void

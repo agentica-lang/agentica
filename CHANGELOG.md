@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The `text.encoding` error of bytes that do not decode (`Bytes.decode`, `String.from_bytes`, `File.read_text`, line reads, `HTTP.text`) holds the offset of the first bad byte in `details["byte"]`, so `data.slice(0, n)` decodes; `String.from_bytes` now says `invalid UTF-8 at byte N` (#2302).
+
 ## [0.46.0-beta.2] - 2026-12-16
 
 ### Added

@@ -112,6 +112,10 @@ def main() -> Void
       )
 
       try Test.eq(HTTP.text(binary).message, "http: body is not valid UTF-8")
+      case HTTP.text("é".bytes + binary)
+        ok(text) -> try Test.eq(text, "")
+        error(e) -> try Test.eq(e.details, {"byte": "2"})
+      end
       for spelling in ["UTF8", "Utf-8", "utf_8"]
         typed = [HTTP.Header(name: "content-type", value: "text/plain; charset=#{spelling}")]
         try Test.eq(HTTP.text(binary, typed).message, "http: body is not valid UTF-8")

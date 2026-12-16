@@ -28,12 +28,17 @@ static const agc_error_kind timeout_kinds[] = {AGC_KIND_NET_TIMEOUT, AGC_KIND_PR
 static const agc_error_kind eof_kinds[] = {AGC_KIND_NET_EOF, AGC_KIND_PROCESS_EOF};
 static const agc_error_kind too_large_kinds[] = {AGC_KIND_NET_TOO_LARGE, AGC_KIND_PROCESS_TOO_LARGE};
 
-/* The error of a text read whose bytes are not UTF-8: it names the offset (from 0) of the first byte that does not
-   start a valid character. */
+/* The error of bytes that are not UTF-8: the offset (from 0) of the first byte that does not start a valid
+   character, which is the length of the valid start, ends the message and is details["byte"]. */
 agc_value agc_utf8_error(agc_vm *vm, const uint8_t *data, size_t len) {
-  char message[64];
-  snprintf(message, sizeof message, "invalid UTF-8 at byte %zu", agc_utf8_bad_at(data, len));
-  return agc_error(vm, AGC_KIND_TEXT_ENCODING, message);
+  return agc_decode_error(vm, "UTF-8", agc_utf8_bad_at(data, len));
+}
+
+agc_value agc_decode_error(agc_vm *vm, const char *encoding, size_t at) {
+  char message[96], byte[24];
+  int n = snprintf(byte, sizeof byte, "%zu", at);
+  snprintf(message, sizeof message, "invalid %s at byte %s", encoding, byte);
+  return agc_error_detail(vm, agc_error(vm, AGC_KIND_TEXT_ENCODING, message), "byte", byte, (size_t)n);
 }
 
 /* One table for every OS error: the errno values here are the C library's, which file_windows.c and net_windows.c

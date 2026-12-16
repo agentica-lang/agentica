@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 43095,
+  "steps": 43098,
   "stdout": [
     "HTTP.ServerOptions(request_timeout_ms: 30000, idle_timeout_ms: 30000, max_connections: 128, max_body_bytes: 1048576)",
     "error(\"http: every option must be positive\", kind: \"argument\")",
@@ -17,7 +17,7 @@
     "404 [\"yes\"] [\"9\"] [] [not found]",
     "200 [] [\"7\"] [] [ñandú]",
     "<Bytes 3 ff0080>",
-    "error(\"http: body is not valid UTF-8\", kind: \"text.encoding\")",
+    "error(\"http: body is not valid UTF-8\", kind: \"text.encoding\", details: {\"byte\": \"0\"})",
     "<Bytes 4 636166e9>",
     "ok(\"café\")",
     "200 [\"yes\"] [\"40\"] [] [POST /limit /limit [] [0123456789abcdef]]",

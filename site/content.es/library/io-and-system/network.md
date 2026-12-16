@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "decb60b6ff0f"
+source_hash: "f53ab47c4ce1"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -509,7 +509,7 @@ end
 HTTP.text(body: Bytes, headers: List[HTTP.Header] = []) -> Result[String]
 ```
 
-Decodifica un cuerpo como texto. Pasa los `headers` del mismo mensaje: el cuerpo se lee con el `charset` de su `Content-Type` (en mayúsculas o minúsculas, con o sin comillas), y como UTF-8 cuando no hay ninguno. Los juegos de caracteres son las codificaciones de [`Bytes.decode`](/library/data-structures/bytes/#decode): UTF-8, UTF-16, UTF-32, ASCII, Latin-1 (`iso-8859-1`), ISO-8859-15 y Windows-1252, con cualquiera de sus nombres. Un cuerpo que no es válido en su juego de caracteres es un resultado `error` (con el desplazamiento del byte, salvo en UTF-8), y cualquier otro juego (`shift_jis`, `koi8-r`) es un `error` que lo nombra. Los demás juegos de caracteres pertenecen al paquete previsto `agentica-lang/charset`.
+Decodifica un cuerpo como texto. Pasa los `headers` del mismo mensaje: el cuerpo se lee con el `charset` de su `Content-Type` (en mayúsculas o minúsculas, con o sin comillas), y como UTF-8 cuando no hay ninguno. Los juegos de caracteres son las codificaciones de [`Bytes.decode`](/library/data-structures/bytes/#decode): UTF-8, UTF-16, UTF-32, ASCII, Latin-1 (`iso-8859-1`), ISO-8859-15 y Windows-1252, con cualquiera de sus nombres. Un cuerpo que no es válido en su juego de caracteres es un resultado `error` con el desplazamiento del byte en `details["byte"]` (y en el texto, salvo en UTF-8), y cualquier otro juego (`shift_jis`, `koi8-r`) es un `error` que lo nombra. Los demás juegos de caracteres pertenecen al paquete previsto `agentica-lang/charset`.
 
 ```agentica
 import HTTP from "std/http"

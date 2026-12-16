@@ -113,11 +113,6 @@ static agc_value unknown_codec(agc_vm *vm, const agc_string *name) {
   return agc_error_string(vm, AGC_KIND_ARGUMENT, text);
 }
 
-static agc_value failure_at(agc_vm *vm, const char *what, codec_kind kind, const char *unit, size_t at) {
-  char text[96];
-  snprintf(text, sizeof text, "%s %s at %s %zu", what, codec_names[kind], unit, at);
-  return agc_error(vm, AGC_KIND_TEXT_ENCODING, text);
-}
 
 static unit_reader reader_of(codec_kind kind, const uint8_t *data, size_t len) {
   unit_reader r = {kind <= CODEC_UTF16BE ? 2 : 4, kind == CODEC_UTF16LE || kind == CODEC_UTF32LE, 0};
@@ -211,7 +206,7 @@ static agc_value decode_utf8(agc_vm *vm, const uint8_t *data, size_t len) {
   size_t chars;
   if (agc_utf8_chars(data, len, &chars))
     return agc_result_value(true, agc_string_value(agc_small_string(vm, (const char *)data, len, chars)));
-  return failure_at(vm, "invalid", CODEC_UTF8, "byte", agc_utf8_bad_at(data, len));
+  return agc_utf8_error(vm, data, len);
 }
 
 /* bytes.decode(encoding): the String of the bytes read in that encoding. */
@@ -226,7 +221,7 @@ static agc_value builtin_decode(agc_vm *vm, agc_value *args, uint32_t span) {
   size_t bytes = 0, chars = 0;
   uint32_t cp;
   for (size_t at = r.start; at < len; chars++) {
-    if (!next_code_point(kind, &r, data, len, &at, &cp)) return failure_at(vm, "invalid", kind, "byte", at);
+    if (!next_code_point(kind, &r, data, len, &at, &cp)) return agc_decode_error(vm, codec_names[kind], at);
     bytes = agc_size_add(bytes, utf8_width(cp));
   }
   if (bytes == 0) return agc_result_value(true, agc_string_value(vm->rt->empty_string));

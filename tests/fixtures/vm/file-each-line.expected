@@ -55,7 +55,7 @@
     "  -> error(\"filesystem: line exceeds buffer_bytes\", kind: \"io.too_large\")",
     "invalid UTF-8",
     "  \"ok\"",
-    "  -> error(\"invalid UTF-8 at byte 1\", kind: \"text.encoding\")",
+    "  -> error(\"invalid UTF-8 at byte 1\", kind: \"text.encoding\", details: {\"byte\": \"1\"})",
     "open errors",
     "missing",
     "  -> error(\"filesystem: path does not refer to a regular file\", kind: \"io.not_found\", code: 2, details: {\"path\": \"@tmp/missing.txt\"})",

@@ -100,7 +100,11 @@ Signatures: `builtins.md`.
   path (refused or failed) has `details["path"]`, the path as given
   (`Path.rename` also `details["to"]`); one of a
   call on a host (connect, listen, DNS, TLS, refused or failed) has
-  `details["host"]`. Calls on an open handle have no details.
+  `details["host"]`. Calls on an open handle have no details. A
+  `text.encoding` error of bytes that do not decode (`b.decode`,
+  `String.from_bytes`, `File.read_text`, line reads, `HTTP.text`) has
+  `details["byte"]`, the offset of the first bad byte: the length of the
+  valid start, so `b.slice(0, n)` decodes (a line read counts in the line).
 - `std/` kinds: `http.*` and `net.timeout` (std/http), `archive.format`,
   `archive.unsafe`, `archive.too_large`, `archive.timeout`,
   `archive.not_found`, `toml.parse`, `toml.decode`, `regex.syntax`,
