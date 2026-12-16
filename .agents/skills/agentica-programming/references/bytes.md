@@ -39,7 +39,9 @@ string.encode(encoding) -> Result[Bytes]
   `utf8`, `latin1`, `cp1252` work). Plain `utf-16` and `utf-32` read and drop a
   byte order mark (big-endian without one) and write one; the other forms keep a
   mark as U+FEFF. Errors are strict and end with `at byte N` (decode) or `at
-  index N` (encode); an unknown name is an error too. For UTF-8, use `s.bytes`
+  index N` (encode); an unknown name is an error too. A decode error, and the
+  one of `String.from_bytes`, also has N in `details["byte"]`: the length of
+  the valid start, so `b.slice(0, n)` decodes. For UTF-8, use `s.bytes`
   and `String.from_bytes`, or `b.scrub` for logs and process output that may
   hold bad bytes (one U+FFFD per bad sequence, as Python's `"replace"`).
   `latin-1` maps each byte to one character and back:

@@ -79,7 +79,25 @@ The calls that a `--deny-*` flag turns off return an error of the `denied` famil
 
 An error of the operating system (`File`, `Dir`, `TCP`, `UDP`, `TLS`, `Process`) has the errno as its `code` and a kind picked from it: `ENOENT` is `io.not_found` (`process.not_found` for a program), `EACCES` and `EPERM` are `io.permission`, `ECONNREFUSED` is `net.refused`, `ECONNRESET` and `EPIPE` are `net.closed`. `ENOTSUP` (and `EOPNOTSUPP`) of a `File`, `Dir` or `Path` call is `io.unsupported`: a system that cannot do the call at all, such as `File.symlink` on a Windows with no right to make links, or a named pipe that Windows refuses as a file. An errno with no kind of its own gets the family's `failed` kind, with the errno still as the code. The number is the system's own, so `ECONNREFUSED` is 111 on Linux, 61 on macOS and 107 on Windows; the kind is the same everywhere. A host that is not found has no code. A refused HTTP head has its status as the code (`400`, `413`, ...). Every size limit of HTTP (a head, a header line, the count of headers, a body or a chunk line, read or written) is `http.too_large`, with the code `431` for a head and `413` for a body; a response head that `std/http`'s server cannot write has no code.
 
-The `details` of an error that a file call makes, refused by `--deny-fs` or failed, hold the path as the call was given it under `"path"`: `File.read_text("conf/app.toml", 5000)` with no such file gives `{"path": "conf/app.toml"}`. `Path.rename`, `Path.replace` and `File.copy` also hold their target under `"to"`, and `File.symlink` the text of the link. An error of a network call that names a host (`TCP.connect`, `TCP.listen`, `TLS.connect`, `DNS.lookup`, `UDP.bind`, `UDP.send`) holds the host under `"host"`: a refused connection, a host not found, a failed TLS handshake and a `--deny-net` refusal. Calls on an open handle (`File.write`, `TCP.send`, ...) have no details.
+The `details` of an error that a file call makes, refused by `--deny-fs` or failed, hold the path as the call was given it under `"path"`: `File.read_text("conf/app.toml", 5000)` with no such file gives `{"path": "conf/app.toml"}`. `Path.rename`, `Path.replace` and `File.copy` also hold their target under `"to"`, and `File.symlink` the text of the link. An error of a network call that names a host (`TCP.connect`, `TCP.listen`, `TLS.connect`, `DNS.lookup`, `UDP.bind`, `UDP.send`) holds the host under `"host"`: a refused connection, a host not found, a failed TLS handshake and a `--deny-net` refusal. Calls on an open handle (`File.write`, `TCP.send`, ...) have no details, except a read whose bytes do not decode.
+
+A `text.encoding` error of bytes that do not decode holds under `"byte"` the offset of the first bad byte, counted from 0: [`Bytes.decode`](/library/data-structures/bytes/#decode), [`String.from_bytes`](/library/text-and-data/string/#from_bytes), `File.read_text`, `File.read_line`, the line reads of `TCP` and `Process`, and `HTTP.text`. It is the length of the valid start, so `data.slice(0, n)` decodes. A line read counts from the start of the line and drops that line before it returns the error, so the offset is a column: to keep the bytes, read `Bytes` (`File.read_bytes`, `TCP.recv_bytes`) and decode them.
+
+```agentica
+def main() -> Void
+  data = "ab".bytes + Bytes.from_list([255]).unwrap!
+  case String.from_bytes(data)
+    ok(text) -> puts(text)
+    error(e) ->
+      n = e.details["byte"].to_i.unwrap!
+      puts("#{e.details} #{String.from_bytes(data.slice(0, n)).unwrap!}")
+  end
+end
+```
+
+```output
+{"byte": "2"} ab
+```
 
 ```agentica
 def main() -> Void

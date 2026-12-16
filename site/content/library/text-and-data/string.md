@@ -416,7 +416,7 @@ end
 String.from_bytes(data: Bytes) -> Result[String]
 ```
 
-Decodes UTF-8 bytes strictly: invalid, overlong, surrogate and incomplete sequences give an error Result, never replacement characters ([`b.scrub`](/library/data-structures/bytes/#scrub) replaces them). It is the inverse of [`s.bytes`](#bytes). [`b.decode(encoding)`](/library/data-structures/bytes/#decode) reads the other encodings.
+Decodes UTF-8 bytes strictly: invalid, overlong, surrogate and incomplete sequences give an error Result, never replacement characters ([`b.scrub`](/library/data-structures/bytes/#scrub) replaces them). The error is the one of [`b.decode("utf-8")`](/library/data-structures/bytes/#decode): `invalid UTF-8 at byte N`, with N, the length of the valid start, in `details["byte"]`. It is the inverse of [`s.bytes`](#bytes). [`b.decode(encoding)`](/library/data-structures/bytes/#decode) reads the other encodings.
 
 ```agentica
 def main() -> Void

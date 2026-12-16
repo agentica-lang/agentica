@@ -2,7 +2,7 @@
 title: URI (std)
 weight: 9
 description: El módulo std/uri, que codifica y decodifica por porcentaje los componentes de una URL y las cadenas de consulta.
-source_hash: "d0da97f370fc"
+source_hash: "fad536d60fc6"
 ---
 
 `std/uri` está escrito en Agentica y sigue los nombres y las reglas de `URI` de Ruby: `import URI from "std/uri"`. Codifica texto para una URL, lo decodifica de vuelta, y convierte una cadena de consulta en una lista de pares de nombre y valor, y viceversa. Un decodificador devuelve un `Result` y nunca detiene el programa, sea cual sea la entrada.
@@ -46,7 +46,7 @@ El texto es UTF-8. Un codificador escribe los bytes de cada carácter como `%XX`
 
 Un decodificador lee `%XX` en cualquier caso. `decode_www_form_component` convierte `+` en un espacio; `decode_uri_component` deja `+` tal cual, así que es el que se usa en un segmento de ruta. El texto que no es ASCII pasa sin cambios.
 
-Un decodificador devuelve un `error` cuando un `%` no va seguido de dos dígitos hexadecimales (`invalid %-encoding (%zz)`, el mensaje del `ArgumentError` de Ruby) y cuando los bytes decodificados no son UTF-8 válido (`invalid UTF-8 after decoding (%ff)`). Ruby devuelve una cadena con bytes no válidos en el segundo caso, algo que un `String` no puede guardar.
+Un decodificador devuelve un `error` cuando un `%` no va seguido de dos dígitos hexadecimales (`invalid %-encoding (%zz)`, el mensaje del `ArgumentError` de Ruby) y cuando los bytes decodificados no son UTF-8 válido (`invalid UTF-8 after decoding (%ff)`). Ese error tiene el desplazamiento del primer byte malo en `details["byte"]`, contado en los bytes decodificados, no en el texto del URI. Ruby devuelve una cadena con bytes no válidos en el segundo caso, algo que un `String` no puede guardar.
 
 ## Cadenas de consulta {#query-strings}
 

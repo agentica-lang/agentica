@@ -1,5 +1,8 @@
 # Reads a JSON Cases document on stdin and prints, as JSON, the answer of
-# Bytes.decode, Bytes.scrub or String.encode for each case (scrub replaces
+# Bytes.decode, String.from_bytes, Bytes.scrub or String.encode for each case
+# (a failed decode answers details["byte"] in data, which the test compares
+# with Python, then 1 when the bytes before it decode, else 0, a check of the
+# VM against itself; scrub replaces
 # with text, "default" for U+FFFD; tail answers incomplete_utf8_length in data; stream
 # scrubs the data in chunks of size bytes, keeping the bytes that incomplete_utf8_length
 # counts for the next chunk, and answers the count of each chunk in data); tests/test_vm_text_codecs.py
@@ -41,6 +44,18 @@ def stream_scrub(data: Bytes, size: Int) -> Answer
   Answer(passed: true, data: kept_by_chunk, text: text + carry.scrub, message: "")
 end
 
+def decode(c: Case, data: Bytes) -> Result[String]
+  return String.from_bytes(data) if c.op == "from_bytes"
+
+  data.decode(c.encoding)
+end
+
+def prefix_decodes(data: Bytes, at: Int, encoding: String) -> Int
+  return 0 if at < 0 or not data.slice(0, at).decode(encoding).ok?
+
+  1
+end
+
 def answer(c: Case) -> Answer
   return stream_scrub(Bytes.from_list(c.data).unwrap!, c.size) if c.op == "stream"
   if c.op == "tail"
@@ -51,10 +66,13 @@ def answer(c: Case) -> Answer
     return Answer(passed: true, data: [], text: data.scrub, message: "") if c.text == "default"
     return Answer(passed: true, data: [], text: data.scrub(c.text), message: "")
   end
-  if c.op == "decode"
-    case Bytes.from_list(c.data).unwrap!.decode(c.encoding)
+  if c.op == "decode" or c.op == "from_bytes"
+    data = Bytes.from_list(c.data).unwrap!
+    case decode(c, data)
       ok(text) -> return Answer(passed: true, data: [], text: text, message: "")
-      error(e) -> return Answer(passed: false, data: [], text: "", message: e.message)
+      error(e) ->
+        at = e.details.get("byte", "-1").to_i.unwrap!
+        return Answer(passed: false, data: [at, prefix_decodes(data, at, c.encoding)], text: "", message: e.message)
     end
   end
 

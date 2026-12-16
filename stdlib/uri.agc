@@ -112,7 +112,7 @@ def decode(text: String, plus_is_space: Bool) -> Result[String]
   # Every item of `out` is a byte (one of `text`, or two hex digits), so Bytes.from_list cannot fail.
   case String.from_bytes(try Bytes.from_list(out))
     ok(decoded) -> ok(decoded)
-    error(_) -> error("invalid UTF-8 after decoding (#{text})", kind: "text.encoding")
+    error(e) -> error("invalid UTF-8 after decoding (#{text})", kind: "text.encoding", details: e.details)
   end
 end
 

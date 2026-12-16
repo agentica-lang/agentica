@@ -467,15 +467,15 @@ end
 ## Returns `body` as a `String`, decoded in the `charset` of the `Content-Type` of `headers`, those of the same
 ## message (`response.headers`), or as UTF-8 when there is none. The charsets are the encodings of `Bytes.decode`
 ## (UTF-8, UTF-16, UTF-32, ASCII, Latin-1, ISO-8859-15 and Windows-1252, by any of their names, in any case). A body
-## that is not valid in its charset is an `error` result, with the offset for a charset other than UTF-8, and any
-## other charset is an `error` that names it: those (Shift_JIS, GB18030, KOI8-R) are for the `agentica-lang/charset`
-## package.
+## that is not valid in its charset is an `error` result with the offset in `details["byte"]` (and in the text for a
+## charset other than UTF-8), and any other charset is an `error` that names it: those (Shift_JIS, GB18030, KOI8-R)
+## are for the `agentica-lang/charset` package.
 def text(body: Bytes, headers: List[HttpWire.Header] = []) -> Result[String]
   charset = charset_of(headers)
   if charset == "" or UTF8_CHARSETS.include?(charset.replace("_", "-"))
     case String.from_bytes(body)
       ok(decoded) -> return ok(decoded)
-      error(_) -> return error(BAD_BODY, kind: "text.encoding")
+      error(e) -> return error(BAD_BODY, kind: "text.encoding", details: e.details)
     end
   end
   # Every encoding writes the empty text, so this asks whether Bytes.decode knows the name.

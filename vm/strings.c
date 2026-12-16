@@ -714,13 +714,13 @@ static agc_value builtin_from_code(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_string_value(agc_small_string(vm, buf, n, 1));
 }
 
-/* String.from_bytes: the String of a Bytes, decoded strictly: error for invalid or incomplete UTF-8. */
+/* String.from_bytes: the String of a Bytes, decoded strictly: the error of bytes.decode("UTF-8") for invalid or
+   incomplete UTF-8. */
 static agc_value builtin_from_bytes(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)span;
   size_t n, chars;
   const uint8_t *data = agc_bytes_data(vm, args[0], &n);
-  if (!agc_utf8_chars(data, n, &chars))
-    return failure(vm, AGC_KIND_TEXT_ENCODING, ascii("invalid or incomplete UTF-8"));
+  if (!agc_utf8_chars(data, n, &chars)) return agc_utf8_error(vm, data, n);
   return agc_result_value(true, agc_string_value(agc_small_string(vm, (const char *)data, n, chars)));
 }
 
