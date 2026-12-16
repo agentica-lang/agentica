@@ -1,8 +1,8 @@
 ## Templates (docs/grammar/06-semantics.md): a generic function whose body holds a `comptime for` or `comptime if`, or
-## calls a template, is checked once for any type with its comptime forms left out (Cx.template). A call that binds its
-## type parameters asks for an instance, the template checked again with those types (Cx.bound_types) in a copy of its
-## own with fresh ids, comptime forms included; the lowering calls the instance (State.St.instance_at) and never sees
-## the template.
+## calls a template, and a function of a derivation group that reads `T.codec` or `JSON.schema(T)`, is checked once for
+## any type with its comptime forms left out (Cx.template). A call that binds its type parameters asks for an instance,
+## the template checked again with those types (Cx.bound_types) in a copy of its own with fresh ids, comptime forms
+## included; the lowering calls the instance (State.St.instance_at) and never sees the template.
 
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
@@ -38,9 +38,10 @@ struct Expanded
   failed: List[String]
 end
 
-## The templates of the modules by linked name: the generic functions with a comptime form or a derived method of a
-## generic struct that their module can reach (which calls the function of its derivation with the function's type
-## variables), then, to a fixed point, the generic functions that call or name one. `groups` are the derivation groups
+## The templates of the modules by linked name: the generic functions with a comptime form (in a function of a
+## derivation group, `T.codec` and `JSON.schema(T)` too) or a derived method of a generic struct that their module can
+## reach (which calls the function of its derivation with the function's type variables), then, to a fixed point, the
+## generic functions that call or name one. `groups` are the derivation groups
 ## of the program (State.Cx.groups), which tell what each derived method is called on.
 def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, State.Derived]]) -> Map[String, Template]
   generic: Map[String, Template] = {}
@@ -55,6 +56,12 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
   end
 
   derived = Derivations.derived_by(groups, modules)
+  derivations: Set[String] = Set.new([])
+  for group in groups.values
+    for found in group.values
+      derivations = derivations.add(found.template)
+    end
+  end
 
   found: Map[String, Template] = {}
   changed = true
@@ -62,7 +69,10 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
     changed = false
     for name in generic.keys
       template = generic[name]
-      next if found.has_key?(name) or !uses?(template.decl, found, derived.get(template.module.prefix, {}))
+      next if found.has_key?(name)
+
+      reads = derivations.include?(name)
+      next if !uses?(template.decl, found, derived.get(template.module.prefix, {}), reads)
 
       found = found.put(name, generic[name])
       changed = true
@@ -72,9 +82,9 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
   found
 end
 
-## True when the body of a generic function holds a comptime form or `T.build` of its own, not only calls of
-## templates or derived methods.
-def own_forms?(decl: Ast.FunctionDecl) -> Bool = uses?(decl, {}, {})
+## True when the body of a generic function holds a comptime form, `T.build`, `T.codec` or `JSON.schema(T)` of its own,
+## not only calls of templates or derived methods.
+def own_forms?(decl: Ast.FunctionDecl) -> Bool = uses?(decl, {}, {}, true)
 
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
 ## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the
@@ -274,11 +284,17 @@ end
 
 private
 
-# Whether the body holds a comptime form, calls or names one of `templates`, or may call a derived method of a generic
-# struct: a derivation of the type on a type name (`Box.from_map(map)`), or a member named like a derivation that a
-# generic struct the module reaches has (`b.key`, `derived`). Types are not known yet, so the name decides. The method
-# of a struct with no type parameters needs nothing: its call binds closed types.
-def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Map[String, State.DerivedOn]) -> Bool
+# Whether the body holds a comptime form (with `reads`, `T.codec` and `JSON.schema(T)` of a type parameter too), calls
+# or names one of `templates`, or may call a derived method of a generic struct: a derivation of the type on a type
+# name (`Box.from_map(map)`), or a member named like a derivation that a generic struct the module reaches has
+# (`b.key`, `derived`). Types are not known yet, so the name decides. The method of a struct with no type parameters
+# needs nothing: its call binds closed types.
+def uses?(
+  decl: Ast.FunctionDecl,
+  templates: Map[String, Template],
+  derived: Map[String, State.DerivedOn],
+  reads: Bool,
+) -> Bool
   work = decl.body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0
   while at < work.size
@@ -289,8 +305,12 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Map
       Walk.Node.Stmt(Ast.Stmt.If(branch)) -> return true if branch.compile_time
       Walk.Node.Expr(Ast.Expr.MethodCall(call)) ->
         return true if Comptime.build?(call) or derived_call?(call.target, call.name, derived)
-      Walk.Node.Expr(Ast.Expr.FieldAccess(access)) -> return true if derived_call?(access.target, access.name, derived)
-      Walk.Node.Expr(Ast.Expr.Call(call)) -> return true if templates.has_key?(call.name)
+      Walk.Node.Expr(Ast.Expr.FieldAccess(access)) ->
+        return true if derived_call?(access.target, access.name, derived)
+        return true if reads and access.name == "codec" and parameter?(access.target, decl.type_parameters)
+      Walk.Node.Expr(Ast.Expr.Call(call)) ->
+        return true if templates.has_key?(call.name)
+        return true if reads and schema_of?(call, decl.type_parameters)
       Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> return true if templates.has_key?(ref.name)
       _ -> at = at
     end
@@ -299,6 +319,18 @@ def uses?(decl: Ast.FunctionDecl, templates: Map[String, Template], derived: Map
   end
 
   false
+end
+
+# A type parameter written as a type name: the T of `T.codec` and `JSON.schema(T)`.
+def parameter?(target: Ast.Expr, params: List[String]) -> Bool
+  case target
+    Ast.Expr.TypeName(name) -> name.args.empty? and params.include?(name.name)
+    _ -> false
+  end
+end
+
+def schema_of?(call: Ast.Call, params: List[String]) -> Bool
+  call.name == "JSON.schema" and call.args.size == 1 and parameter?(call.args[0], params)
 end
 
 def derived_call?(target: Ast.Expr, name: String, derived: Map[String, State.DerivedOn]) -> Bool

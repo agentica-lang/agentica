@@ -490,10 +490,20 @@ end
 # Type.codec: the codec of a struct or enum JSON.decode takes, a Codec[T]. Lowering builds the codec from the name and
 # the fields recorded here (none for an enum): the members of the codec are the ones Type.members gives. A type that
 # cannot be decoded is CHECK-NOT-DECODABLE, as for JSON.decode. A codec reads and writes every field, so a type that
-# holds a struct with private fields is CHECK-PRIVATE-FIELD outside that struct's module.
+# holds a struct with private fields is CHECK-PRIVATE-FIELD outside that struct's module. On a type parameter of a
+# template it is the codec of the type each instance binds, and the check of the template's own body records nothing.
 def check_codec(cx: State.Cx, st: State.St, node: Ast.FieldAccess, type_name: Ast.TypeName) -> Result[State.Out]
+  if cx.type_params.include?(type_name.name) and !cx.template
+    message = "unknown function \"#{type_name.name}.codec\""
+    help = "T.codec works in a template, a derivation or a generic function with a comptime form; elsewhere take a "
+    help += "Codec[T] argument, such as User.codec"
+    return error(State.fail_help(cx, st, "CHECK-UNKNOWN-NAME", message, node.span, help))
+  end
+
   type = try Rules.check_codec_of(cx, st, type_name)
   target = T.item(type)
+  return ok(State.Out(st: st, type: type)) if T.tag(target) == "Var"
+
   fields = cx.structs.get(T.name(target))
   members: List[Model.Named] = []
   if fields.some?

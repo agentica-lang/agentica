@@ -15,6 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Dir.sync(path, timeout_ms)` waits until a folder's entries are on the disk (fsync), so a file made, removed or renamed in it survives a power loss; on Windows it only checks the folder (#2177).
 - `File.truncate(handle, size, timeout_ms)` writes the buffered output, then cuts the file to `size` bytes or extends it with zero bytes (#2177).
 - `UDP.connect` gives a UDP socket one peer: `UDP.send(socket, bytes, timeout_ms)` sends to it, and `UDP.recvfrom` takes only its datagrams (#2316).
+- A `@Derivation` function or another template may read `T.codec` and `JSON.schema(T)` of its type parameter, so `def from_json[T](text: String) -> Result[T] = T.codec.decode(text)` gives `User.from_json(text)` (#2297).
 
 ### Changed
 

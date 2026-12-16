@@ -91,7 +91,15 @@ end
 
 ## Type.codec: the codec of the struct or enum named by the type name, which must be a type JSON.decode takes.
 def check_codec_of(cx: State.Cx, st: State.St, node: Ast.TypeName) -> Result[T.Type]
+  return ok(T.Type.Codec(T.Type.Var(node.name))) if template_parameter?(cx, node)
+
   ok(T.Type.Codec(try json_target(cx, st, node, "codec requires a struct or enum name")))
+end
+
+## True for a type parameter T of a template whose body is checked once for any type: `T.codec` and `JSON.schema(T)`
+## are left to its instances, where T is bound (comptime_templates.agc).
+def template_parameter?(cx: State.Cx, node: Ast.TypeName) -> Bool
+  cx.template and node.args.empty? and cx.type_params.include?(node.name)
 end
 
 private
@@ -527,6 +535,14 @@ end
 def json_type(cx: State.Cx, st: State.St, target: Ast.Expr, decode: Bool) -> Result[T.Type]
   case target
     Ast.Expr.TypeName(node) ->
+      if template_parameter?(cx, node)
+        return ok(T.Type.Var(node.name)) if !decode
+
+        message = "JSON.decode needs a struct or enum name, and #{node.name} is a type parameter"
+        help = "decode with the codec of the type each call binds: #{node.name}.codec.decode(text)"
+        return error(State.fail_help(cx, st, "CHECK-NOT-DECODABLE", message, node.span, help))
+      end
+
       refusal = ""
       if !decode
         refusal = "JSON.schema requires a struct or enum name"
