@@ -119,7 +119,29 @@ static void a_send_done_before_a_close_is_sent(void) {
   settle(n);
 }
 
+/* Once connected, a read skips a kept datagram of another sender and takes the peer's. */
+static void a_connected_read_takes_only_the_peers_kept_datagram(void) {
+  udp *n = calloc(1, sizeof *n);
+  assert(n);
+  n->connected = true;
+  snprintf(n->peer, sizeof n->peer, "127.0.0.1");
+  n->peer_port = 9;
+  keep(n, (const uint8_t *)"stranger", 8, "127.0.0.1", 10, false);
+  keep(n, (const uint8_t *)"peer", 4, "127.0.0.1", 9, false);
+  request *q = calloc(1, sizeof *q);
+  assert(q);
+  q->kind = REQ_RECV;
+  q->n = n;
+  q->max = 100;
+  readied = 0;
+  assert(begin_recv(q, NULL));
+  assert(readied == 1 && q->finished && q->len == 4 && memcmp(q->data, "peer", 4) == 0 && q->port == 9);
+  assert(!n->kept);
+  release_request(q);
+}
+
 int main(void) {
+  a_connected_read_takes_only_the_peers_kept_datagram();
   scoped_addresses_keep_their_zone();
   a_send_done_before_a_close_is_sent();
   a_cancelled_read_gives_its_datagram_back_first();

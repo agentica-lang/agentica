@@ -202,7 +202,7 @@ Closing twice is fine. Close early only when it must not wait for the task to en
 
 ## UDP
 
-UDP sends and receives datagrams: each `UDP.send` is one datagram, and each `UDP.recvfrom` takes one whole datagram or nothing. There is no connection, and the system may drop, repeat or reorder datagrams. Broadcast, multicast and socket options are not supported.
+UDP sends and receives datagrams: each `UDP.send` is one datagram, and each `UDP.recvfrom` takes one whole datagram or nothing. There is no connection (`UDP.connect` only fixes a peer), and the system may drop, repeat or reorder datagrams. Broadcast, multicast and socket options are not supported.
 
 ### UDP.bind and UDP.local_port
 
@@ -241,6 +241,37 @@ end
 ```output
 ok("pong")
 error("network: operation timed out", kind: "net.timeout")
+```
+
+### UDP.connect
+
+```signature
+UDP.connect(socket: UDP.Socket, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.send(socket: UDP.Socket, bytes: Bytes, timeout_ms: Int) -> Result[Void]
+```
+
+`connect` gives the socket one peer; no datagram goes out. Then `send` without a host and port sends to the peer, and `recvfrom` returns only the peer's datagrams: the system drops the others, and one that came from another sender before the connect is skipped. A `recvfrom` already waiting goes on waiting for the peer's next datagram. The host resolves within the socket's family, and the timeout covers that lookup. A socket connects once. These forms return an error of kind `argument`: a second `connect` (`network: socket is already connected`), a `send` with a host and port on a connected socket (`network: socket is connected; send without a host and port`), and a `send` without them on a socket that is not connected (`network: socket is not connected; give a host and port`).
+
+When nothing listens on the peer's port, the system may say so after a `send`: a later `recvfrom` then returns `network: receive failed` (kind `net.refused`), and the socket goes on.
+
+```agentica
+def main() -> Void
+  server = UDP.bind("127.0.0.1", 0).unwrap!
+  client = UDP.bind("127.0.0.1", 0).unwrap!
+  UDP.connect(client, "127.0.0.1", UDP.local_port(server), 2000).unwrap!
+  UDP.send(client, "ping".bytes, 2000).unwrap!
+  got = UDP.recvfrom(server, 1024, 2000).unwrap!
+  UDP.send(server, "pong".bytes, got.host, got.port, 2000).unwrap!
+  IO.inspect(UDP.recvfrom(client, 1024, 2000).unwrap!.data.decode("UTF-8"))
+  IO.inspect(UDP.send(client, "ping".bytes, "127.0.0.1", got.port, 2000))
+  UDP.close(server)
+  UDP.close(client)
+end
+```
+
+```output
+ok("pong")
+error("network: socket is connected; send without a host and port", kind: "argument")
 ```
 
 ### UDP.close

@@ -331,6 +331,13 @@ the request.
   first failure other than `EADDRNOTAVAIL` or `EAFNOSUPPORT`, or else the
   first failure. An IPv6 socket is bound with `UV_UDP_IPV6ONLY`, so a socket
   has one family on every system. A send resolves within that family.
+- **Connect.** `UDP.connect` resolves like a send, then calls
+  `uv_udp_connect`, and keeps the peer's text and port. libuv refuses a second
+  connect, an addressed send on a connected socket (`UV_EISCONN`) and a send
+  without an address on another one (`UV_EDESTADDRREQ`), the same on every
+  system; the done half makes these `argument` errors. A datagram from another
+  sender that the system queued before the connect, or that the socket kept,
+  is dropped when a read meets it, so a read takes only the peer's.
 - **Receive.** The socket reads only while a `recvfrom` waits, into a 64 KiB
   buffer, and stops with the first datagram, so the receive queue is the
   system's socket buffer, and the system drops what does not fit (the VM keeps
@@ -343,5 +350,5 @@ the request.
   datagram may still go out.
 - **Sender.** A scoped IPv6 sender keeps its zone (`%` and the interface name,
   on Windows its index: what `uv_ip6_addr` reads back), so `send` can answer it.
-- **Fuzzing.** Under `no_files`, `UDP.bind` and `UDP.send` end the run with
-  `RUNTIME-INTERNAL`.
+- **Fuzzing.** Under `no_files`, `UDP.bind`, `UDP.connect` and a `UDP.send`
+  with a host end the run with `RUNTIME-INTERNAL`.

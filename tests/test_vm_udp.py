@@ -283,3 +283,66 @@ def test_reads_cancelled_while_datagrams_arrive_take_none_twice(tmp_path, adopt,
         assert seen == list(range(sent))
     # 25 runs, 8 at once, lost at most 18 of 300; the floor allows four times that, and fails a run that reads nothing.
     assert len(seen) >= sent * 3 // 4, len(seen)
+
+
+# A connect while a read waits: the read then takes only the peer's datagrams. A second socket has a stranger's
+# datagram queued before its connect; after the connect the read skips it.
+CONNECT_PROGRAM = """\
+def wait(socket: UDP.Socket) -> Result[UDP.Datagram]
+  UDP.recvfrom(socket, 100, 30000)
+end
+
+def text(result: Result[UDP.Datagram]) -> String
+  case result
+    ok(got) -> "#{got.data.decode("UTF-8").unwrap!} #{got.port}"
+    error(err) -> err.kind
+  end
+
+end
+
+def main() -> Void
+  peer = System.args()[0].to_i!
+  first = UDP.bind("127.0.0.1", 0).unwrap!
+  second = UDP.bind("127.0.0.1", 0).unwrap!
+  puts("#{UDP.local_port(first)} #{UDP.local_port(second)}")
+  IO.flush()
+  waiter = Task.spawn(&wait, first)
+  Task.sleep(50)
+  UDP.connect(first, "127.0.0.1", peer, 5000).unwrap!
+  UDP.send(first, "hello".bytes, 5000).unwrap!
+  puts("connected")
+  IO.flush()
+  puts(text(Task.await(waiter)))
+  puts(text(UDP.recvfrom(first, 100, 200)))
+  IO.flush()
+  _ = IO.gets
+  UDP.connect(second, "localhost", peer, 5000).unwrap!
+  puts("connected")
+  IO.flush()
+  puts(text(UDP.recvfrom(second, 100, 30000)))
+end
+"""
+
+
+def test_a_connected_socket_sends_to_its_peer_and_takes_only_the_peers_datagrams(tmp_path, adopt):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stranger:
+        peer.bind(("127.0.0.1", 0))
+        peer.settimeout(scaled(10))
+        mine = peer.getsockname()[1]
+        vm = adopt(start_vm(compile_text(CONNECT_PROGRAM, "udp_connect", tmp_path), str(mine), stdin=True))
+        first, second = (int(port) for port in vm.next_line().split())
+        assert vm.next_line() == "connected"
+        data, sender = peer.recvfrom(100)
+        assert (data, sender) == (b"hello", ("127.0.0.1", first))
+        stranger.sendto(b"stranger", ("127.0.0.1", first))
+        peer.sendto(b"peer", ("127.0.0.1", first))
+        assert vm.next_line() == "peer %d" % mine
+        assert vm.next_line() == "net.timeout"
+        stranger.sendto(b"early", ("127.0.0.1", second))
+        vm.process.stdin.write(b"go\n")
+        vm.process.stdin.flush()
+        assert vm.next_line() == "connected"
+        peer.sendto(b"late", ("127.0.0.1", second))
+        assert vm.next_line() == "late %d" % mine
+    assert vm.wait() == 0, vm.stderr_text()

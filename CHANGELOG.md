@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `UDP` sends and receives unicast datagrams: `UDP.bind`, `UDP.send`, `UDP.recvfrom` (a `UDP.Datagram` with the sender), `UDP.local_port` and `UDP.close` (#2316).
+- `UDP.connect` gives a UDP socket one peer: `UDP.send(socket, bytes, timeout_ms)` sends to it, and `UDP.recvfrom` takes only its datagrams (#2316).
 
 ### Changed
 

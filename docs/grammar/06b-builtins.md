@@ -348,9 +348,9 @@ read `AGENTICA_SCHEDULERS`.
 Everything is allowed by default. `--deny-run`, `--deny-net`, `--deny-fs` and
 `--deny-env` each turn off a family of builtins: a call returns an error that
 begins with `denied: ` and the flag (`denied: --deny-fs`), and the program goes
-on. `--deny-net` stops every connect and listen of `TCP` and `TLS`, every bind
-and send of `UDP`, `std/http` too, before any DNS lookup. `--deny-fs` covers
-every `File`, `Dir` and `Path` call but `Path.join`, `Lazy.write_lines`,
+on. `--deny-net` stops every connect and listen of `TCP` and `TLS`, every bind,
+connect and send of `UDP`, `std/http` too, before any DNS lookup. `--deny-fs`
+covers every `File`, `Dir` and `Path` call but `Path.join`, `Lazy.write_lines`,
 `Lazy.write_bytes`, and a TLS call that names a file. `--deny-env` covers
 `System.env` (`System.executable`, `System.hostname`, `System.os` and
 `System.pid` stay on: none of them is a credential; `System.executable` stays on
