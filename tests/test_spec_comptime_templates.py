@@ -184,6 +184,9 @@ def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
 @Derivation(json_text)
 def schema_of[T](value: T) -> String = JSON.schema(T).to_s
 
+@Derivation(json_text)
+def twice[T](text: String) -> Result[T] = from_json(text)
+
 def encoded[T](value: T) -> String
   comptime for field in T.members
     puts(field.name)
@@ -302,6 +305,9 @@ CASES = [
     ("T.codec of a derivation that forges another module's private struct",
      uses(CODEC, 'forge().ok?', "def forge() -> Result[C.Conn] = L.from_json(\"{}\")\n\n"),
      "CHECK-PRIVATE-FIELD", 'L.from_json("{}")'),
+    ("a derivation that forges another module's private struct through a derivation it calls",
+     uses(CODEC, 'forge().ok?', "def forge() -> Result[C.Conn] = L.twice(\"{}\")\n\n"),
+     "CHECK-PRIVATE-FIELD", 'L.twice("{}")'),
     ("T.codec of the caller's private struct",
      uses(CODEC, 'L.encoded(Mine(name: C.open().id.to_s, key: "k"))', MINE), None, None),
 ]
@@ -496,3 +502,40 @@ def test_a_derivation_without_t_codec_stays_a_plain_generic_function(tmp_path):
     result = run(cli() + [str(path)])
     assert (result.code, result.stdout) == (0, 'Holder(codec: Codec.Info(name: "User", members: [StructMember(name: '
                                             '"name", type: "String")]))\n15\nok(User(name: "b"))\n'), result.stderr
+
+
+READS = """@Derive(json_text)
+struct User
+  name: String
+end
+
+@Derivation(json_text)
+def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
+
+@Derivation(json_text)
+def twice[T](text: String) -> Result[T] = from_json(text)
+
+@Derivation(json_text)
+def in_lambda[T](text: String) -> Result[T]
+  decode = ->(t: String) { T.codec.decode(t) }
+  decode.call(text)
+end
+
+def keys(schema: JSON.Value) -> String = JSON.encode(schema.get("required").unwrap_or(JSON.null()))
+
+@Derivation(json_text)
+def required[T]() -> String = keys(JSON.schema(T))
+
+def main() -> Void
+  puts(User.twice("{\\"name\\": \\"a\\"}"))
+  puts(User.in_lambda("{\\"name\\": \\"b\\"}"))
+  puts(User.required)
+end
+"""
+
+
+def test_t_codec_in_a_lambda_a_call_argument_and_a_called_derivation(tmp_path):
+    path = tmp_path / "main.agc"
+    path.write_text(READS, encoding="utf-8")
+    result = run(cli() + [str(path)])
+    assert (result.code, result.stdout) == (0, 'ok(User(name: "a"))\nok(User(name: "b"))\n["name"]\n'), result.stderr

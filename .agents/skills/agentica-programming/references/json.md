@@ -88,8 +88,8 @@ the type bound to `T` is encodable (`CHECK-NOT-ENCODABLE` at that argument, for
 an `Fn`, `Bytes` or `Task`), and a generic caller that passes its `T` on carries
 the check. `JSON.decode(text, T)` outside a comptime form stays
 `CHECK-NOT-DECODABLE`: take a `Codec[T]` parameter; the caller passes
-`User.codec`. In a `@Derivation`
-function or another template, `T.codec` and `JSON.schema(T)` work on `T`,
+`User.codec`. In a `@Derivation` function or another template
+(`language-program-types.md`), `T.codec` and `JSON.schema(T)` work on `T`,
 checked per call as for `User.codec`; in a plain generic function they are
 `CHECK-UNKNOWN-NAME` and `CHECK-NOT-DECODABLE`. `codec.decode`,
 `encode` and `from` behave as `JSON.decode`, `JSON.encode` and `JSON.from` for

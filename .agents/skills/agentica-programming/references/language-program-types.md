@@ -251,7 +251,9 @@ end
   type is known (`List[T]`, `Optional[T]`), not for a bare `T`. Every
   condition is checked, so a later `elsif` that cannot be decided fails even
   when an earlier branch holds; test `field.name` there.
-- A generic function with comptime forms (or that calls one) is a template:
+- A generic function with comptime forms (or that calls one), or a
+  `@Derivation` function that reads `T.codec` or `JSON.schema(T)`, is a
+  template:
   `def row[T](value: T)` with `comptime for field in T.members` runs once per
   type its calls bind. The body is checked once with `T` opaque, as any
   generic (`value.age` on a `T` is an error); only the comptime forms are

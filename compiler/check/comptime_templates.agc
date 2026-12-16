@@ -56,9 +56,11 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
   end
 
   derived = Derivations.derived_by(groups, modules)
-  derivations: List[String] = []
+  derivations: Set[String] = Set.new([])
   for group in groups.values
-    derivations = derivations.concat(group.values.map do |found: State.Derived| found.template end)
+    for found in group.values
+      derivations = derivations.add(found.template)
+    end
   end
 
   found: Map[String, Template] = {}
