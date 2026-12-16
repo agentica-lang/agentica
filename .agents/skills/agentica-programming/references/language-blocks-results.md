@@ -104,7 +104,9 @@ Signatures: `builtins.md`.
   `text.encoding` error of bytes that do not decode (`b.decode`,
   `String.from_bytes`, `File.read_text`, line reads, `HTTP.text`) has
   `details["byte"]`, the offset of the first bad byte: the length of the
-  valid start, so `b.slice(0, n)` decodes (a line read counts in the line).
+  valid start, so `b.slice(0, n)` decodes. A line read counts in the line
+  and drops the line, so there n is a column: read `Bytes`
+  (`File.read_bytes`, `TCP.recv_bytes`) to keep the bytes.
 - `std/` kinds: `http.*` and `net.timeout` (std/http), `archive.format`,
   `archive.unsafe`, `archive.too_large`, `archive.timeout`,
   `archive.not_found`, `toml.parse`, `toml.decode`, `regex.syntax`,

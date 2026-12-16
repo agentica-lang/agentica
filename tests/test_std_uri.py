@@ -10,7 +10,7 @@ for strict decoding and the bad `%` is found with a regular expression.
 import json
 import random
 import re
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlencode
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, unquote_to_bytes, urlencode
 
 import pytest
 
@@ -155,6 +155,15 @@ def test_bad_input_is_an_error_with_the_text_and_never_a_halt(driver):
     replies = call(driver, [(op, arg) for op, arg, _ in ERROR_CASES])
     for (op, arg, message), reply in zip(ERROR_CASES, replies):
         assert (reply["success"], reply["message"]) == (False, message), (op, arg)
+        # A bad decoded byte is counted in the decoded bytes, as Python's UnicodeDecodeError.start.
+        details = {}
+        if message.startswith("invalid UTF-8"):
+            try:
+                unquote_to_bytes(message[message.index("(") + 1:-1]).decode()
+            except UnicodeDecodeError as e:
+                details = {"byte": str(e.start)}
+            assert details, message
+        assert reply["details"] == details, (op, arg)
 
 
 # The alphabet mixes the bytes the encoders keep, the ones they encode, the form syntax, and characters of one, two,

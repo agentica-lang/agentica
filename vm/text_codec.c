@@ -113,7 +113,6 @@ static agc_value unknown_codec(agc_vm *vm, const agc_string *name) {
   return agc_error_string(vm, AGC_KIND_ARGUMENT, text);
 }
 
-
 static unit_reader reader_of(codec_kind kind, const uint8_t *data, size_t len) {
   unit_reader r = {kind <= CODEC_UTF16BE ? 2 : 4, kind == CODEC_UTF16LE || kind == CODEC_UTF32LE, 0};
   bool mark16 = len >= 2 && ((data[0] == 0xFE && data[1] == 0xFF) || (data[0] == 0xFF && data[1] == 0xFE));

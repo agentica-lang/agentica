@@ -45,7 +45,7 @@ The text is UTF-8. An encoder writes the bytes of each character as `%XX` in upp
 
 A decoder reads `%XX` in either case. `decode_www_form_component` turns `+` into a space; `decode_uri_component` leaves `+` alone, so it is the one to use on a path segment. Text that is not ASCII passes through unchanged.
 
-A decoder returns an `error` when a `%` is not followed by two hex digits (`invalid %-encoding (%zz)`, the message of Ruby's `ArgumentError`) and when the decoded bytes are not valid UTF-8 (`invalid UTF-8 after decoding (%ff)`). Ruby returns a string with invalid bytes for the second case, which a `String` cannot hold.
+A decoder returns an `error` when a `%` is not followed by two hex digits (`invalid %-encoding (%zz)`, the message of Ruby's `ArgumentError`) and when the decoded bytes are not valid UTF-8 (`invalid UTF-8 after decoding (%ff)`). That error has the offset of the first bad byte in `details["byte"]`, counted in the decoded bytes, not in the URI text. Ruby returns a string with invalid bytes for the second case, which a `String` cannot hold.
 
 ## Query strings
 

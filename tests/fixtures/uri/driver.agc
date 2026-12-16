@@ -11,46 +11,47 @@ struct Case
   pairs: List[URI.Pair]
 end
 
-# `message` is empty on success. `text` is the string result and `pairs` the pairs of `decode_www_form`.
+# `message` is empty on success, and `details` are those of the error. `text` is the string result and `pairs` the
+# pairs of `decode_www_form`.
 struct Reply
   success: Bool
   message: String
+  details: Map[String, String]
   text: String
   pairs: List[URI.Pair]
 end
 
 def text_reply(result: Result[String]) -> Reply
   case result
-    ok(text) -> return Reply(success: true, message: "", text: text, pairs: [])
-    error(e) -> return Reply(success: false, message: e.message, text: "", pairs: [])
+    ok(text) -> Reply(success: true, message: "", details: {}, text: text, pairs: [])
+    error(e) -> Reply(success: false, message: e.message, details: e.details, text: "", pairs: [])
   end
 end
 
 def run_case(c: Case) -> Reply
   case c.op
-    "encode_www_form_component" -> return text_reply(ok(URI.encode_www_form_component(c.text)))
-    "encode_uri_component" -> return text_reply(ok(URI.encode_uri_component(c.text)))
-    "decode_www_form_component" -> return text_reply(URI.decode_www_form_component(c.text))
-    "decode_uri_component" -> return text_reply(URI.decode_uri_component(c.text))
-    "encode_www_form" -> return text_reply(ok(URI.encode_www_form(c.pairs)))
+    "encode_www_form_component" -> text_reply(ok(URI.encode_www_form_component(c.text)))
+    "encode_uri_component" -> text_reply(ok(URI.encode_uri_component(c.text)))
+    "decode_www_form_component" -> text_reply(URI.decode_www_form_component(c.text))
+    "decode_uri_component" -> text_reply(URI.decode_uri_component(c.text))
+    "encode_www_form" -> text_reply(ok(URI.encode_www_form(c.pairs)))
     "decode_www_form" ->
       case URI.decode_www_form(c.text)
-        ok(pairs) -> return Reply(success: true, message: "", text: "", pairs: pairs)
-        error(e) -> return Reply(success: false, message: e.message, text: "", pairs: [])
+        ok(pairs) -> Reply(success: true, message: "", details: {}, text: "", pairs: pairs)
+        error(e) -> Reply(success: false, message: e.message, details: e.details, text: "", pairs: [])
       end
-    _ -> return Reply(success: false, message: "unknown op #{c.op}", text: "", pairs: [])
+    _ -> Reply(success: false, message: "unknown op #{c.op}", details: {}, text: "", pairs: [])
   end
 end
 
 def main() -> Void
   while true
     line = IO.gets()
-    if !line.ok?
-      return
-    end
+    return if !line.ok?
     case JSON.decode(line.unwrap!, Case)
       ok(c) -> puts(JSON.encode(run_case(c)))
-      error(message) -> puts(JSON.encode(Reply(success: false, message: "bad case: #{message}", text: "", pairs: [])))
+      error(message) ->
+        puts(JSON.encode(Reply(success: false, message: "bad case: #{message}", details: {}, text: "", pairs: [])))
     end
   end
 end

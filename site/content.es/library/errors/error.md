@@ -2,7 +2,7 @@
 title: Error
 weight: 2
 description: El registro que guarda un Result fallido.
-source_hash: "951b9a2fd0e3"
+source_hash: "a69279053be3"
 ---
 
 Un `Result` fallido guarda un `Error`, un registro integrado. `error("text")` crea uno, `error("text", kind: "db.constraint", code: 19)` fija más de sus campos, y el patrón `error(e)` lo vincula.
@@ -82,7 +82,7 @@ Un error del sistema operativo (`File`, `Dir`, `TCP`, `UDP`, `TLS`, `Process`) t
 
 Los `details` de un error de una llamada a archivo, rechazada por `--deny-fs` o fallida, guardan la ruta tal como se dio a la llamada bajo `"path"`: `File.read_text("conf/app.toml", 5000)` sin ese archivo da `{"path": "conf/app.toml"}`. `Path.rename`, `Path.replace` y `File.copy` también guardan su destino bajo `"to"`, y `File.symlink` el texto del enlace. Un error de una llamada de red que nombra un host (`TCP.connect`, `TCP.listen`, `TLS.connect`, `DNS.lookup`, `UDP.bind`, `UDP.send`) guarda el host bajo `"host"`: una conexión rechazada, un host que no se encuentra, un handshake TLS fallido y un rechazo de `--deny-net`. Las llamadas sobre un handle abierto (`File.write`, `TCP.send`, ...) no tienen detalles, salvo una lectura cuyos bytes no se decodifican.
 
-Un error `text.encoding` de bytes que no se decodifican guarda bajo `"byte"` el desplazamiento del primer byte malo, contado desde 0: [`Bytes.decode`](/library/data-structures/bytes/#decode), [`String.from_bytes`](/library/text-and-data/string/#from_bytes), `File.read_text`, `File.read_line`, las lecturas de líneas de `TCP` y `Process`, y `HTTP.text`. Es la longitud del inicio válido, así que `data.slice(0, n)` se decodifica; en una lectura de línea se cuenta desde el inicio de la línea.
+Un error `text.encoding` de bytes que no se decodifican guarda bajo `"byte"` el desplazamiento del primer byte malo, contado desde 0: [`Bytes.decode`](/library/data-structures/bytes/#decode), [`String.from_bytes`](/library/text-and-data/string/#from_bytes), `File.read_text`, `File.read_line`, las lecturas de líneas de `TCP` y `Process`, y `HTTP.text`. Es la longitud del inicio válido, así que `data.slice(0, n)` se decodifica. Una lectura de línea cuenta desde el inicio de la línea y descarta esa línea antes de devolver el error, así que el desplazamiento es una columna: para conservar los bytes, lee `Bytes` (`File.read_bytes`, `TCP.recv_bytes`) y decodifícalos.
 
 ```agentica
 def main() -> Void

@@ -630,7 +630,7 @@ program #11 0:1:1-106:7:1
               left: name-ref #623 28434:475:6-28441:475:13 name="charset"
               right: literal #624 28445:475:17-28447:475:19 value=string:""
             right: method-call #630 28451:475:23-28500:475:72 name="include?"
-              target: const-ref #15429 28451:475:23-28464:475:36 name="@2::UTF8_CHARSETS"
+              target: const-ref #15432 28451:475:23-28464:475:36 name="@2::UTF8_CHARSETS"
               arg: method-call #629 28474:475:46-28499:475:71 name="replace"
                 target: name-ref #626 28474:475:46-28481:475:53 name="charset"
                 arg: literal #627 28490:475:62-28493:475:65 value=string:"_"
@@ -14467,7 +14467,7 @@ program #11 0:1:1-106:7:1
                   arg: name-ref #158 4022:77:24-4023:77:25 name="s"
           branch: if-branch #169 4039:79:5-4093:81:1
             condition: method-call #164 4045:79:11-4065:79:31 name="include?"
-              target: const-ref #14963 4045:79:11-4050:79:16 name="@5::PLAIN"
+              target: const-ref #14966 4045:79:11-4050:79:16 name="@5::PLAIN"
               arg: name-ref #163 4060:79:26-4064:79:30 name="byte"
             body: binding #168 4072:80:7-4093:81:1 name="out"
               value: method-call #167 4078:80:13-4092:80:27 name="push"
@@ -14496,7 +14496,7 @@ program #11 0:1:1-106:7:1
             arg: field-access #190 4335:86:21-4363:86:49 name="unwrap!"
               target: call #189 4335:86:21-4355:86:41 name="Bytes.from_list" piped=false
                 arg: name-ref #188 4351:86:37-4354:86:40 name="out"
-    declaration: function-decl #328 4482:90:1-5465:118:1 name="@5::decode"
+    declaration: function-decl #331 4482:90:1-5485:118:1 name="@5::decode"
       param: param #196 4493:90:12-4505:90:24 name="text"
         type: type-ref #195 4499:90:18-4505:90:24 name="String"
       param: param #198 4507:90:26-4526:90:45 name="plus_is_space"
@@ -14617,7 +14617,7 @@ program #11 0:1:1-106:7:1
               value: binary #306 5164:109:11-5169:109:16 op=plus op-span=5166:109:13-5167:109:14
                 left: name-ref #304 5164:109:11-5165:109:12 name="i"
                 right: literal #305 5168:109:15-5169:109:16 value=int:1
-      body: case-stmt #327 5288:113:3-5461:117:1
+      body: case-stmt #330 5288:113:3-5481:117:1
         value: call #313 5293:113:8-5336:113:51 name="String.from_bytes" piped=false
           arg: try-expr #312 5311:113:26-5335:113:50
             operand: call #311 5315:113:30-5335:113:50 name="Bytes.from_list" piped=false
@@ -14627,131 +14627,134 @@ program #11 0:1:1-106:7:1
           body: return-stmt #317 5356:114:20-5367:114:31 implicit
             value: call #316 5356:114:20-5367:114:31 name="ok" piped=false
               arg: name-ref #315 5359:114:23-5366:114:30 name="decoded"
-        arm: case-arm #326 5372:115:5-5455:116:1
-          pattern: variant-pattern #319 5372:115:5-5380:115:13 enum="Result" variant="Err" bindings=[-]
-          body: return-stmt #325 5384:115:17-5454:115:87 implicit
-            value: call #324 5384:115:17-5454:115:87 name="error" piped=false
+        arm: case-arm #329 5372:115:5-5475:116:1
+          pattern: variant-pattern #319 5372:115:5-5380:115:13 enum="Result" variant="Err" bindings=["e"]
+          body: return-stmt #328 5384:115:17-5474:115:107 implicit
+            value: call #327 5384:115:17-5474:115:107 name="error" piped=false
               arg: interpolation #321 5390:115:23-5430:115:63
                 part: text "invalid UTF-8 after decoding ("
                 part: name-ref #320 5423:115:56-5427:115:60 name="text"
                 part: text ")"
               arg: named-arg #323 5432:115:65-5453:115:86 name="kind"
                 value: literal #322 5438:115:71-5453:115:86 value=string:"text.encoding"
-    declaration: function-decl #347 5531:120:1-5673:124:1 name="@5::needs_decoding?"
-      param: param #330 5551:120:21-5563:120:33 name="text"
-        type: type-ref #329 5557:120:27-5563:120:33 name="String"
-      param: param #332 5565:120:35-5584:120:54 name="plus_is_space"
-        type: type-ref #331 5580:120:50-5584:120:54 name="Bool"
-      result: type-ref #333 5589:120:59-5593:120:63 name="Bool"
-      body: if-stmt #340 5596:121:3-5630:122:1 guard
-        branch: if-branch #339 5596:121:3-5629:121:36
-          condition: method-call #338 5611:121:18-5629:121:36 name="include?"
-            target: name-ref #336 5611:121:18-5615:121:22 name="text"
-            arg: literal #337 5625:121:32-5628:121:35 value=string:"%"
-          body: return-stmt #335 5596:121:3-5607:121:14
-            value: literal #334 5603:121:10-5607:121:14 value=bool:true
-      body: return-stmt #346 5632:122:3-5668:122:39 implicit
-        value: binary #345 5632:122:3-5668:122:39 op=and op-span=5646:122:17-5649:122:20
-          left: name-ref #341 5632:122:3-5645:122:16 name="plus_is_space"
-          right: method-call #344 5650:122:21-5668:122:39 name="include?"
-            target: name-ref #342 5650:122:21-5654:122:25 name="text"
-            arg: literal #343 5664:122:35-5667:122:38 value=string:"+"
-    declaration: function-decl #393 5729:126:1-5915:132:1 name="@5::hex_value"
-      param: param #349 5743:126:15-5752:126:24 name="byte"
-        type: type-ref #348 5749:126:21-5752:126:24 name="Int"
-      result: type-ref #350 5757:126:29-5760:126:32 name="Int"
-      body: if-stmt #363 5763:127:3-5809:128:1 guard
-        branch: if-branch #362 5763:127:3-5808:127:48
-          condition: binary #361 5783:127:23-5808:127:48 op=and op-span=5794:127:34-5797:127:37
-            left: binary #357 5783:127:23-5793:127:33 op=greater-equal op-span=5788:127:28-5790:127:30
-              left: name-ref #355 5783:127:23-5787:127:27 name="byte"
-              right: literal #356 5791:127:31-5793:127:33 value=int:48
-            right: binary #360 5798:127:38-5808:127:48 op=less-equal op-span=5803:127:43-5805:127:45
-              left: name-ref #358 5798:127:38-5802:127:42 name="byte"
-              right: literal #359 5806:127:46-5808:127:48 value=int:57
-          body: return-stmt #354 5763:127:3-5779:127:19
-            value: binary #353 5770:127:10-5779:127:19 op=minus op-span=5775:127:15-5776:127:16
-              left: name-ref #351 5770:127:10-5774:127:14 name="byte"
-              right: literal #352 5777:127:17-5779:127:19 value=int:48
-      body: if-stmt #376 5811:128:3-5857:129:1 guard
-        branch: if-branch #375 5811:128:3-5856:128:48
-          condition: binary #374 5831:128:23-5856:128:48 op=and op-span=5842:128:34-5845:128:37
-            left: binary #370 5831:128:23-5841:128:33 op=greater-equal op-span=5836:128:28-5838:128:30
-              left: name-ref #368 5831:128:23-5835:128:27 name="byte"
-              right: literal #369 5839:128:31-5841:128:33 value=int:65
-            right: binary #373 5846:128:38-5856:128:48 op=less-equal op-span=5851:128:43-5853:128:45
-              left: name-ref #371 5846:128:38-5850:128:42 name="byte"
-              right: literal #372 5854:128:46-5856:128:48 value=int:70
-          body: return-stmt #367 5811:128:3-5827:128:19
-            value: binary #366 5818:128:10-5827:128:19 op=minus op-span=5823:128:15-5824:128:16
-              left: name-ref #364 5818:128:10-5822:128:14 name="byte"
-              right: literal #365 5825:128:17-5827:128:19 value=int:55
-      body: if-stmt #389 5859:129:3-5906:130:1 guard
-        branch: if-branch #388 5859:129:3-5905:129:49
-          condition: binary #387 5879:129:23-5905:129:49 op=and op-span=5890:129:34-5893:129:37
-            left: binary #383 5879:129:23-5889:129:33 op=greater-equal op-span=5884:129:28-5886:129:30
-              left: name-ref #381 5879:129:23-5883:129:27 name="byte"
-              right: literal #382 5887:129:31-5889:129:33 value=int:97
-            right: binary #386 5894:129:38-5905:129:49 op=less-equal op-span=5899:129:43-5901:129:45
-              left: name-ref #384 5894:129:38-5898:129:42 name="byte"
-              right: literal #385 5902:129:46-5905:129:49 value=int:102
-          body: return-stmt #380 5859:129:3-5875:129:19
-            value: binary #379 5866:129:10-5875:129:19 op=minus op-span=5871:129:15-5872:129:16
-              left: name-ref #377 5866:129:10-5870:129:14 name="byte"
-              right: literal #378 5873:129:17-5875:129:19 value=int:87
-      body: return-stmt #392 5908:130:3-5910:130:5 implicit
-        value: unary #391 5908:130:3-5910:130:5 op=minus op-span=5908:130:3-5909:130:4
-          operand: literal #390 5909:130:4-5910:130:5 value=int:1
-    declaration: function-decl #446 6016:134:1-6386:142:1 name="@5::decode_pair"
-      param: param #395 6032:134:17-6045:134:30 name="piece"
-        type: type-ref #394 6039:134:24-6045:134:30 name="String"
-      result: type-ref #397 6050:134:35-6062:134:47 name="Result"
-        arg: type-ref #396 6057:134:42-6061:134:46 name="@5::Pair"
-      body: binding #401 6065:135:3-6093:136:1 name="split"
-        value: method-call #400 6073:135:11-6092:135:30 name="index_of"
-          target: name-ref #398 6073:135:11-6078:135:16 name="piece"
-          arg: literal #399 6088:135:26-6091:135:29 value=string:"="
-      body: if-stmt #414 6095:136:3-6181:137:1 guard
-        branch: if-branch #413 6095:136:3-6180:136:88
-          condition: field-access #412 6169:136:77-6180:136:88 name="none?"
-            target: name-ref #411 6169:136:77-6174:136:82 name="split"
-          body: return-stmt #410 6095:136:3-6165:136:73
-            value: call #409 6102:136:10-6165:136:73 name="ok" piped=false
-              arg: construct #408 6105:136:13-6164:136:72 type="@5::Pair"
-                arg: named-arg #405 6110:136:18-6152:136:60 name="name"
-                  value: try-expr #404 6116:136:24-6152:136:60
-                    operand: call #403 6120:136:28-6152:136:60 name="@5::decode_www_form_component" piped=false
-                      arg: name-ref #402 6146:136:54-6151:136:59 name="piece"
-                arg: named-arg #407 6154:136:62-6163:136:71 name="value"
-                  value: literal #406 6161:136:69-6163:136:71 value=string:""
-      body: binding #417 6183:137:3-6202:138:1 name="at"
-        value: field-access #416 6188:137:8-6201:137:21 name="unwrap!"
-          target: name-ref #415 6188:137:8-6193:137:13 name="split"
-      body: binding #424 6204:138:3-6261:139:1 name="name"
-        value: try-expr #423 6211:138:10-6260:138:59
-          operand: call #422 6215:138:14-6260:138:59 name="@5::decode_www_form_component" piped=false
-            arg: method-call #421 6241:138:40-6259:138:58 name="slice"
-              target: name-ref #418 6241:138:40-6246:138:45 name="piece"
-              arg: literal #419 6253:138:52-6254:138:53 value=int:0
-              arg: name-ref #420 6256:138:55-6258:138:57 name="at"
-      body: binding #438 6263:139:3-6345:140:1 name="value"
-        value: try-expr #437 6271:139:11-6344:139:84
-          operand: call #436 6275:139:15-6344:139:84 name="@5::decode_www_form_component" piped=false
-            arg: method-call #435 6301:139:41-6343:139:83 name="slice"
-              target: name-ref #425 6301:139:41-6306:139:46 name="piece"
-              arg: binary #428 6313:139:53-6319:139:59 op=plus op-span=6316:139:56-6317:139:57
-                left: name-ref #426 6313:139:53-6315:139:55 name="at"
-                right: literal #427 6318:139:58-6319:139:59 value=int:1
-              arg: binary #434 6321:139:61-6342:139:82 op=minus op-span=6339:139:79-6340:139:80
-                left: binary #432 6321:139:61-6338:139:78 op=minus op-span=6334:139:74-6335:139:75
-                  left: field-access #430 6321:139:61-6333:139:73 name="length"
-                    target: name-ref #429 6321:139:61-6326:139:66 name="piece"
-                  right: name-ref #431 6336:139:76-6338:139:78 name="at"
-                right: literal #433 6341:139:81-6342:139:82 value=int:1
-      body: return-stmt #445 6347:140:3-6381:140:37 implicit
-        value: call #444 6347:140:3-6381:140:37 name="ok" piped=false
-          arg: construct #443 6350:140:6-6380:140:36 type="@5::Pair"
-            arg: named-arg #440 6355:140:11-6365:140:21 name="name"
-              value: name-ref #439 6361:140:17-6365:140:21 name="name"
-            arg: named-arg #442 6367:140:23-6379:140:35 name="value"
-              value: name-ref #441 6374:140:30-6379:140:35 name="value"
+              arg: named-arg #326 5455:115:88-5473:115:106 name="details"
+                value: field-access #325 5464:115:97-5473:115:106 name="details"
+                  target: name-ref #324 5464:115:97-5465:115:98 name="e"
+    declaration: function-decl #350 5551:120:1-5693:124:1 name="@5::needs_decoding?"
+      param: param #333 5571:120:21-5583:120:33 name="text"
+        type: type-ref #332 5577:120:27-5583:120:33 name="String"
+      param: param #335 5585:120:35-5604:120:54 name="plus_is_space"
+        type: type-ref #334 5600:120:50-5604:120:54 name="Bool"
+      result: type-ref #336 5609:120:59-5613:120:63 name="Bool"
+      body: if-stmt #343 5616:121:3-5650:122:1 guard
+        branch: if-branch #342 5616:121:3-5649:121:36
+          condition: method-call #341 5631:121:18-5649:121:36 name="include?"
+            target: name-ref #339 5631:121:18-5635:121:22 name="text"
+            arg: literal #340 5645:121:32-5648:121:35 value=string:"%"
+          body: return-stmt #338 5616:121:3-5627:121:14
+            value: literal #337 5623:121:10-5627:121:14 value=bool:true
+      body: return-stmt #349 5652:122:3-5688:122:39 implicit
+        value: binary #348 5652:122:3-5688:122:39 op=and op-span=5666:122:17-5669:122:20
+          left: name-ref #344 5652:122:3-5665:122:16 name="plus_is_space"
+          right: method-call #347 5670:122:21-5688:122:39 name="include?"
+            target: name-ref #345 5670:122:21-5674:122:25 name="text"
+            arg: literal #346 5684:122:35-5687:122:38 value=string:"+"
+    declaration: function-decl #396 5749:126:1-5935:132:1 name="@5::hex_value"
+      param: param #352 5763:126:15-5772:126:24 name="byte"
+        type: type-ref #351 5769:126:21-5772:126:24 name="Int"
+      result: type-ref #353 5777:126:29-5780:126:32 name="Int"
+      body: if-stmt #366 5783:127:3-5829:128:1 guard
+        branch: if-branch #365 5783:127:3-5828:127:48
+          condition: binary #364 5803:127:23-5828:127:48 op=and op-span=5814:127:34-5817:127:37
+            left: binary #360 5803:127:23-5813:127:33 op=greater-equal op-span=5808:127:28-5810:127:30
+              left: name-ref #358 5803:127:23-5807:127:27 name="byte"
+              right: literal #359 5811:127:31-5813:127:33 value=int:48
+            right: binary #363 5818:127:38-5828:127:48 op=less-equal op-span=5823:127:43-5825:127:45
+              left: name-ref #361 5818:127:38-5822:127:42 name="byte"
+              right: literal #362 5826:127:46-5828:127:48 value=int:57
+          body: return-stmt #357 5783:127:3-5799:127:19
+            value: binary #356 5790:127:10-5799:127:19 op=minus op-span=5795:127:15-5796:127:16
+              left: name-ref #354 5790:127:10-5794:127:14 name="byte"
+              right: literal #355 5797:127:17-5799:127:19 value=int:48
+      body: if-stmt #379 5831:128:3-5877:129:1 guard
+        branch: if-branch #378 5831:128:3-5876:128:48
+          condition: binary #377 5851:128:23-5876:128:48 op=and op-span=5862:128:34-5865:128:37
+            left: binary #373 5851:128:23-5861:128:33 op=greater-equal op-span=5856:128:28-5858:128:30
+              left: name-ref #371 5851:128:23-5855:128:27 name="byte"
+              right: literal #372 5859:128:31-5861:128:33 value=int:65
+            right: binary #376 5866:128:38-5876:128:48 op=less-equal op-span=5871:128:43-5873:128:45
+              left: name-ref #374 5866:128:38-5870:128:42 name="byte"
+              right: literal #375 5874:128:46-5876:128:48 value=int:70
+          body: return-stmt #370 5831:128:3-5847:128:19
+            value: binary #369 5838:128:10-5847:128:19 op=minus op-span=5843:128:15-5844:128:16
+              left: name-ref #367 5838:128:10-5842:128:14 name="byte"
+              right: literal #368 5845:128:17-5847:128:19 value=int:55
+      body: if-stmt #392 5879:129:3-5926:130:1 guard
+        branch: if-branch #391 5879:129:3-5925:129:49
+          condition: binary #390 5899:129:23-5925:129:49 op=and op-span=5910:129:34-5913:129:37
+            left: binary #386 5899:129:23-5909:129:33 op=greater-equal op-span=5904:129:28-5906:129:30
+              left: name-ref #384 5899:129:23-5903:129:27 name="byte"
+              right: literal #385 5907:129:31-5909:129:33 value=int:97
+            right: binary #389 5914:129:38-5925:129:49 op=less-equal op-span=5919:129:43-5921:129:45
+              left: name-ref #387 5914:129:38-5918:129:42 name="byte"
+              right: literal #388 5922:129:46-5925:129:49 value=int:102
+          body: return-stmt #383 5879:129:3-5895:129:19
+            value: binary #382 5886:129:10-5895:129:19 op=minus op-span=5891:129:15-5892:129:16
+              left: name-ref #380 5886:129:10-5890:129:14 name="byte"
+              right: literal #381 5893:129:17-5895:129:19 value=int:87
+      body: return-stmt #395 5928:130:3-5930:130:5 implicit
+        value: unary #394 5928:130:3-5930:130:5 op=minus op-span=5928:130:3-5929:130:4
+          operand: literal #393 5929:130:4-5930:130:5 value=int:1
+    declaration: function-decl #449 6036:134:1-6406:142:1 name="@5::decode_pair"
+      param: param #398 6052:134:17-6065:134:30 name="piece"
+        type: type-ref #397 6059:134:24-6065:134:30 name="String"
+      result: type-ref #400 6070:134:35-6082:134:47 name="Result"
+        arg: type-ref #399 6077:134:42-6081:134:46 name="@5::Pair"
+      body: binding #404 6085:135:3-6113:136:1 name="split"
+        value: method-call #403 6093:135:11-6112:135:30 name="index_of"
+          target: name-ref #401 6093:135:11-6098:135:16 name="piece"
+          arg: literal #402 6108:135:26-6111:135:29 value=string:"="
+      body: if-stmt #417 6115:136:3-6201:137:1 guard
+        branch: if-branch #416 6115:136:3-6200:136:88
+          condition: field-access #415 6189:136:77-6200:136:88 name="none?"
+            target: name-ref #414 6189:136:77-6194:136:82 name="split"
+          body: return-stmt #413 6115:136:3-6185:136:73
+            value: call #412 6122:136:10-6185:136:73 name="ok" piped=false
+              arg: construct #411 6125:136:13-6184:136:72 type="@5::Pair"
+                arg: named-arg #408 6130:136:18-6172:136:60 name="name"
+                  value: try-expr #407 6136:136:24-6172:136:60
+                    operand: call #406 6140:136:28-6172:136:60 name="@5::decode_www_form_component" piped=false
+                      arg: name-ref #405 6166:136:54-6171:136:59 name="piece"
+                arg: named-arg #410 6174:136:62-6183:136:71 name="value"
+                  value: literal #409 6181:136:69-6183:136:71 value=string:""
+      body: binding #420 6203:137:3-6222:138:1 name="at"
+        value: field-access #419 6208:137:8-6221:137:21 name="unwrap!"
+          target: name-ref #418 6208:137:8-6213:137:13 name="split"
+      body: binding #427 6224:138:3-6281:139:1 name="name"
+        value: try-expr #426 6231:138:10-6280:138:59
+          operand: call #425 6235:138:14-6280:138:59 name="@5::decode_www_form_component" piped=false
+            arg: method-call #424 6261:138:40-6279:138:58 name="slice"
+              target: name-ref #421 6261:138:40-6266:138:45 name="piece"
+              arg: literal #422 6273:138:52-6274:138:53 value=int:0
+              arg: name-ref #423 6276:138:55-6278:138:57 name="at"
+      body: binding #441 6283:139:3-6365:140:1 name="value"
+        value: try-expr #440 6291:139:11-6364:139:84
+          operand: call #439 6295:139:15-6364:139:84 name="@5::decode_www_form_component" piped=false
+            arg: method-call #438 6321:139:41-6363:139:83 name="slice"
+              target: name-ref #428 6321:139:41-6326:139:46 name="piece"
+              arg: binary #431 6333:139:53-6339:139:59 op=plus op-span=6336:139:56-6337:139:57
+                left: name-ref #429 6333:139:53-6335:139:55 name="at"
+                right: literal #430 6338:139:58-6339:139:59 value=int:1
+              arg: binary #437 6341:139:61-6362:139:82 op=minus op-span=6359:139:79-6360:139:80
+                left: binary #435 6341:139:61-6358:139:78 op=minus op-span=6354:139:74-6355:139:75
+                  left: field-access #433 6341:139:61-6353:139:73 name="length"
+                    target: name-ref #432 6341:139:61-6346:139:66 name="piece"
+                  right: name-ref #434 6356:139:76-6358:139:78 name="at"
+                right: literal #436 6361:139:81-6362:139:82 value=int:1
+      body: return-stmt #448 6367:140:3-6401:140:37 implicit
+        value: call #447 6367:140:3-6401:140:37 name="ok" piped=false
+          arg: construct #446 6370:140:6-6400:140:36 type="@5::Pair"
+            arg: named-arg #443 6375:140:11-6385:140:21 name="name"
+              value: name-ref #442 6381:140:17-6385:140:21 name="name"
+            arg: named-arg #445 6387:140:23-6399:140:35 name="value"
+              value: name-ref #444 6394:140:30-6399:140:35 name="value"

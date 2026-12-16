@@ -116,6 +116,11 @@ def main() -> Void
         ok(text) -> try Test.eq(text, "")
         error(e) -> try Test.eq(e.details, {"byte": "2"})
       end
+      utf16le = [HTTP.Header(name: "content-type", value: "text/plain; charset=utf-16le")]
+      case HTTP.text(Bytes.from_list([97, 0, 98]).unwrap!, utf16le)
+        ok(text) -> try Test.eq(text, "")
+        error(e) -> try Test.eq([e.message, e.details["byte"]], ["http: invalid UTF-16LE at byte 2", "2"])
+      end
       for spelling in ["UTF8", "Utf-8", "utf_8"]
         typed = [HTTP.Header(name: "content-type", value: "text/plain; charset=#{spelling}")]
         try Test.eq(HTTP.text(binary, typed).message, "http: body is not valid UTF-8")

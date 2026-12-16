@@ -1,7 +1,8 @@
 # Reads a JSON Cases document on stdin and prints, as JSON, the answer of
 # Bytes.decode, String.from_bytes, Bytes.scrub or String.encode for each case
-# (a failed decode answers details["byte"] in data, then 1 when the bytes
-# before it decode, else 0; scrub replaces
+# (a failed decode answers details["byte"] in data, which the test compares
+# with Python, then 1 when the bytes before it decode, else 0, a check of the
+# VM against itself; scrub replaces
 # with text, "default" for U+FFFD; tail answers incomplete_utf8_length in data; stream
 # scrubs the data in chunks of size bytes, keeping the bytes that incomplete_utf8_length
 # counts for the next chunk, and answers the count of each chunk in data); tests/test_vm_text_codecs.py
