@@ -1801,9 +1801,9 @@ static agc_value two_paths_error(agc_vm *vm, const op *o, const char *what) {
   text t = {0};
   puts_text(&t, what);
   puts_text(&t, "\n  from: ");
-  put(&t, o->path, strlen(o->path));
+  put(&t, o->path, o->path ? strlen(o->path) : 0);
   puts_text(&t, "\n  to: ");
-  put(&t, o->to, strlen(o->to));
+  put(&t, o->to, o->to ? strlen(o->to) : 0);
   put_system_error(vm, &t, o->err);
   return error_text(vm, agc_errno_kind(AGC_FAMILY_IO, o->err), &t, o->err);
 }
