@@ -54,14 +54,14 @@
 typedef enum {
   FS_OK, FS_NOT_REGULAR, FS_TOO_BIG, FS_OPEN, FS_IS_DIR, FS_READ, FS_WRITE, FS_MISSING, FS_LINK, FS_EOF, FS_LONG_LINE,
   FS_MKDIR, FS_RESOLVE, FS_REMOVE, FS_TREE_DEEP, FS_REFUSED, FS_LOCK, FS_NOT_LOCKABLE, FS_RENAME, FS_CHMOD,
-  FS_SYMLINK, FS_READLINK, FS_COPY, FS_SYNC, FS_NO_MEMORY
+  FS_SYMLINK, FS_READLINK, FS_COPY, FS_SYNC, FS_TRUNCATE, FS_NO_MEMORY
 } fs_status;
 
 typedef enum {
   OP_READ_TEXT, OP_WRITE_TEXT, OP_APPEND_TEXT, OP_STAT, OP_LIST, OP_MKDIR, OP_OPEN_READ, OP_OPEN_WRITE,
   OP_OPEN_APPEND, OP_READ_BYTES, OP_READ_LINE, OP_READ_BLOCK, OP_WRITE, OP_CLOSE, OP_REAL, OP_LSTAT,
   OP_OPEN_CREATE, OP_MKDIR_PRIVATE, OP_REMOVE, OP_TRY_LOCK, OP_RENAME, OP_SHA256, OP_REPLACE, OP_RENAME_OVER, OP_CHMOD,
-  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP, OP_BINREAD, OP_SYNC
+  OP_SYMLINK, OP_READLINK, OP_COPY, OP_OPEN_TEMP, OP_BINREAD, OP_SYNC, OP_DIR_SYNC, OP_TRUNCATE
 } op_kind;
 
 typedef struct {
@@ -1142,7 +1142,8 @@ static void work_rename(op *o) {
 
 /* Path.replace: the regular file from is synced, then renamed over to in one step (rename, MoveFileExW with
    REPLACE_EXISTING), so to names the old file or the new one, never neither, and on POSIX the folder is flushed. A
-   file or a link at to is replaced, the link itself and never its target. A directory at to is refused; rename(2)
+   folder that cannot be opened or a file system that cannot flush a folder has nothing to flush (agc_fs_sync_folder);
+   any other failed flush, such as EIO, is FS_SYNC, though the rename is done. A file or a link at to is replaced, the link itself and never its target. A directory at to is refused; rename(2)
    and MoveFileExW refuse a file over a directory too, so one that appears after the check is never touched. */
 static void work_rename_over(op *o) {
   agc_fs_info info;
@@ -1178,7 +1179,7 @@ static void work_rename_over(op *o) {
     fail_op(o, FS_RENAME, errno);
     return;
   }
-  agc_fs_sync_folder(o->to);
+  if (agc_fs_sync_folder(o->to) != 0) fail_op(o, FS_SYNC, errno);
 }
 
 /* File.replace: the data goes to a new file beside the real target (after every link, so a link stays a link), takes
@@ -1241,7 +1242,7 @@ static void work_replace(op *o) {
       err = errno;
       o->status = FS_RENAME;
     } else {
-      agc_fs_sync_folder(target);
+      (void)agc_fs_sync_folder(target);
     }
   }
   o->err = err;
@@ -1375,7 +1376,7 @@ static void work_copy(op *o) {
     err = errno;
     status = FS_COPY;
   }
-  if (status == FS_OK) agc_fs_sync_folder(target);
+  if (status == FS_OK) (void)agc_fs_sync_folder(target);
   else agc_fs_unlink(fresh);
   free(fresh);
   free(target);
@@ -1583,6 +1584,15 @@ static void work_sync(op *o) {
   if (o->status == FS_OK && agc_fs_fdatasync(o->st->fd) != 0) fail_op(o, FS_SYNC, errno);
 }
 
+static void work_dir_sync(op *o) {
+  if (agc_fs_sync_dir(o->path) != 0) fail_op(o, FS_SYNC, errno);
+}
+
+static void work_truncate(op *o) {
+  work_write(o);
+  if (o->status == FS_OK && agc_fs_ftruncate(o->st->fd, o->size) != 0) fail_op(o, FS_TRUNCATE, errno);
+}
+
 static void work_close(op *o) {
   file_state *st = o->st;
   if (st->writable && st->end && !write_all(st->fd, st->buf, st->end, &o->err)) o->status = FS_WRITE;
@@ -1626,6 +1636,8 @@ static void work(void *data) {
     case OP_READ_BLOCK: work_read_block(o); break;
     case OP_WRITE: work_write(o); break;
     case OP_SYNC: work_sync(o); break;
+    case OP_DIR_SYNC: work_dir_sync(o); break;
+    case OP_TRUNCATE: work_truncate(o); break;
     case OP_CLOSE: work_close(o); break;
     case OP_SHA256: work_sha256(o); break;
   }
@@ -1784,6 +1796,18 @@ static agc_value too_big(agc_vm *vm, const op *o) {
   return error_of(vm, AGC_KIND_IO_TOO_LARGE, message);
 }
 
+/* The error WHAT of a job on two paths, from (path) and to. */
+static agc_value two_paths_error(agc_vm *vm, const op *o, const char *what) {
+  text t = {0};
+  puts_text(&t, what);
+  puts_text(&t, "\n  from: ");
+  put(&t, o->path, o->path ? strlen(o->path) : 0);
+  puts_text(&t, "\n  to: ");
+  put(&t, o->to, o->to ? strlen(o->to) : 0);
+  put_system_error(vm, &t, o->err);
+  return error_text(vm, agc_errno_kind(AGC_FAMILY_IO, o->err), &t, o->err);
+}
+
 static agc_value common_error(agc_vm *vm, const op *o) {
   /* A buffer the job could not get is out of memory as in the collector: the usual line and status 70, not an error the
      program (or the CLI reading a source) would take for a bad file. A system call's ENOMEM is an OS error like any
@@ -1818,7 +1842,11 @@ static agc_value common_error(agc_vm *vm, const op *o) {
     case FS_TREE_DEEP: return error_of(vm, AGC_KIND_IO_FAILED, too_deep);
     case FS_REFUSED: return error_of(vm, AGC_KIND_ARGUMENT, refused_path);
     case FS_LOCK: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot lock file", o->err);
-    case FS_SYNC: return agc_system_error(vm, AGC_FAMILY_IO, not_synced, o->err);
+    case FS_SYNC:
+      if (o->kind == OP_DIR_SYNC) return os_error(vm, "filesystem: cannot sync directory", o->path, path_len, o->err);
+      if (o->kind == OP_RENAME_OVER) return two_paths_error(vm, o, "filesystem: renamed, but cannot sync the folder");
+      return agc_system_error(vm, AGC_FAMILY_IO, not_synced, o->err);
+    case FS_TRUNCATE: return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot truncate the file", o->err);
     case FS_NOT_LOCKABLE: return error_of(vm, AGC_KIND_IO_FAILED, not_lockable);
     case FS_CHMOD: return os_error(vm, "filesystem: cannot change the mode", o->path, path_len, o->err);
     case FS_READLINK: return os_error(vm, "filesystem: cannot read symbolic link", o->path, path_len, o->err);
@@ -1834,17 +1862,8 @@ static agc_value common_error(agc_vm *vm, const op *o) {
       put_system_error(vm, &t, o->err);
       return error_text(vm, agc_errno_kind(AGC_FAMILY_IO, o->err), &t, o->err);
     }
-    case FS_RENAME:
-    case FS_COPY: {
-      text t = {0};
-      puts_text(&t, o->status == FS_COPY ? "filesystem: cannot copy file\n  from: "
-                                         : "filesystem: cannot rename path\n  from: ");
-      put(&t, o->path, path_len);
-      puts_text(&t, "\n  to: ");
-      put(&t, o->to, strlen(o->to));
-      put_system_error(vm, &t, o->err);
-      return error_text(vm, agc_errno_kind(AGC_FAMILY_IO, o->err), &t, o->err);
-    }
+    case FS_RENAME: return two_paths_error(vm, o, "filesystem: cannot rename path");
+    case FS_COPY: return two_paths_error(vm, o, "filesystem: cannot copy file");
     default:
       return agc_system_error(vm, AGC_FAMILY_IO, o->status == FS_WRITE ? "filesystem: cannot write the file"
                                                         : "filesystem: cannot read the file", o->err);
@@ -2058,7 +2077,9 @@ static agc_value start(agc_vm *vm, op *o, agc_value context, int64_t timeout) {
   bool reads = o->kind == OP_READ_LINE || o->kind == OP_READ_BYTES;
   if (!o->st || !o->st->poller) {
     unsigned flags =
-      o->kind == OP_WRITE || o->kind == OP_SYNC || o->kind == OP_CLOSE || o->kind == OP_COPY ? AGC_JOB_FLUSH : 0;
+      o->kind == OP_WRITE || o->kind == OP_SYNC || o->kind == OP_TRUNCATE || o->kind == OP_CLOSE || o->kind == OP_COPY
+        ? AGC_JOB_FLUSH
+        : 0;
     agc_io_start_give_back(vm, &file_io, o, context, timeout, more, flags, reads ? give_back : NULL);
     return agc_void();
   }
@@ -2184,6 +2205,12 @@ static agc_value builtin_dir_mkdir(agc_vm *vm, agc_value *args, uint32_t span) {
 static agc_value builtin_dir_mkdir_private(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return fs_refused(vm, args[0]);
   return path_op(vm, OP_MKDIR_PRIVATE, args[0], agc_as_int(vm, args[1]));
+}
+
+/* Dir.sync(path, timeout_ms): see agc_fs_sync_dir. */
+static agc_value builtin_dir_sync(agc_vm *vm, agc_value *args, uint32_t span) {
+  if (fs_denied(vm, span)) return fs_refused(vm, args[0]);
+  return path_op(vm, OP_DIR_SYNC, args[0], agc_as_int(vm, args[1]));
 }
 
 static agc_value builtin_remove(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -2411,10 +2438,9 @@ static agc_value builtin_read_line(agc_vm *vm, agc_value *args, uint32_t span) {
   return start(vm, o, args[0], timeout);
 }
 
-/* The buffered output, then `len` bytes of data and an LF when `newline`, in one job of KIND (a write, or a write and a
-   sync). */
-static agc_value write_out(agc_vm *vm, op_kind kind, agc_value handle, file_state *st, const uint8_t *data, size_t len,
-                           bool newline, int64_t timeout) {
+/* A job of KIND (a write, or a write and then a sync or a truncate) that sends the buffered output, then `len` bytes of
+   data and an LF when `newline`. */
+static op *buffered_op(agc_vm *vm, op_kind kind, file_state *st, const uint8_t *data, size_t len, bool newline) {
   op *o = call_op(vm, kind, st);
   o->in_len = agc_size_add(agc_size_add(st->end, len), newline ? 1 : 0);
   o->in = malloc(o->in_len ? o->in_len : 1);
@@ -2423,7 +2449,12 @@ static agc_value write_out(agc_vm *vm, op_kind kind, agc_value handle, file_stat
   if (len) memcpy(o->in + st->end, data, len);
   if (newline) o->in[o->in_len - 1] = '\n';
   st->end = 0;
-  return start(vm, o, handle, timeout);
+  return o;
+}
+
+static agc_value write_out(agc_vm *vm, op_kind kind, agc_value handle, file_state *st, const uint8_t *data, size_t len,
+                           bool newline, int64_t timeout) {
+  return start(vm, buffered_op(vm, kind, st, data, len, newline), handle, timeout);
 }
 
 static agc_value write_bytes(agc_vm *vm, agc_value handle, const uint8_t *data, size_t len, int64_t timeout) {
@@ -2477,6 +2508,22 @@ static agc_value builtin_flush(agc_vm *vm, agc_value *args, uint32_t span) {
 }
 
 static agc_value builtin_sync(agc_vm *vm, agc_value *args, uint32_t span) { return send_buffer(vm, args, span, OP_SYNC); }
+
+/* File.truncate(handle, size, timeout_ms): the buffered output, then the file cut or extended to size bytes, in one
+   pool job. The position does not move. */
+static agc_value builtin_truncate(agc_vm *vm, agc_value *args, uint32_t span) {
+  if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
+  int64_t size = agc_as_int(vm, args[1]);
+  if (size < 0) return error_of(vm, AGC_KIND_ARGUMENT, "filesystem: size must not be negative");
+  agc_value failure;
+  int64_t timeout = agc_as_int(vm, args[2]);
+  file_state *st = write_state(vm, args[0], &timeout, &failure);
+  if (!st) return failure;
+  if (st->poller) return agc_system_error(vm, AGC_FAMILY_IO, "filesystem: cannot truncate the file", EINVAL);
+  op *o = buffered_op(vm, OP_TRUNCATE, st, NULL, 0, false);
+  o->size = size;
+  return start(vm, o, args[0], timeout);
+}
 
 static agc_value builtin_close(agc_vm *vm, agc_value *args, uint32_t span) {
   if (fs_denied(vm, span)) return error_of(vm, AGC_KIND_DENIED_FS, AGC_DENIED_FS);
@@ -3028,6 +3075,8 @@ const agc_builtin agc_file_builtins[] = {
   {"File.copy", 3, builtin_copy, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.binread", 2, builtin_binread, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"File.sync", 2, builtin_sync, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
+  {"Dir.sync", 2, builtin_dir_sync, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
+  {"File.truncate", 3, builtin_truncate, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
 };
 
 const size_t agc_file_builtin_count = sizeof agc_file_builtins / sizeof agc_file_builtins[0];

@@ -313,6 +313,7 @@ GATED = (
     ("Dir.list", 'Dir.list(".", 1000)', "--deny-fs"),
     ("Dir.mkdir", 'Dir.mkdir("d", 1000)', "--deny-fs"),
     ("Dir.mkdir_private", 'Dir.mkdir_private("d", 1000)', "--deny-fs"),
+    ("Dir.sync", 'Dir.sync(".", 1000)', "--deny-fs"),
     ("Path.cwd", "Path.cwd()", "--deny-fs"),
     ("Path.resolve", 'Path.resolve("x.txt")', "--deny-fs"),
     ("Path.real", 'Path.real("x.txt")', "--deny-fs"),

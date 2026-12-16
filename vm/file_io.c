@@ -283,20 +283,59 @@ int agc_fs_fdatasync(int fd) {
   return os_result(result);
 }
 
-void agc_fs_sync_folder(const char *path) {
+#ifndef _WIN32
+/* With LENIENT, a folder that cannot be opened (EACCES, EPERM) and a file system that cannot sync a folder have nothing
+   to sync: EBADF and EINVAL, as PostgreSQL's fsync_fname_ext ignores them, and ENOTSUP and ENOSYS, which some network
+   and FUSE file systems give. */
+static int sync_dir(const char *path, bool lenient) {
+  int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return lenient && (errno == EACCES || errno == EPERM) ? 0 : -1;
+  int synced = agc_fs_fsync(fd), err = errno;
+  close(fd);
+  if (synced != 0 && lenient && (err == EINVAL || err == EBADF || err == ENOTSUP || err == ENOSYS)) return 0;
+  errno = err;
+  return synced;
+}
+#endif
+
+int agc_fs_sync_dir(const char *path) {
+#ifdef _WIN32
+  agc_fs_info info;
+  if (agc_fs_stat(path, &info, true) != 0) return -1;
+  if (AGC_FS_ISDIR(info.mode)) return 0;
+  errno = ENOTDIR;
+  return -1;
+#else
+  return sync_dir(path, false);
+#endif
+}
+
+int agc_fs_sync_folder(const char *path) {
 #ifdef _WIN32
   (void)path;
+  return 0;
 #else
   size_t folder = agc_fs_folder_length(path);
   char *copy = folder ? strndup(path, folder) : strdup(".");
-  if (!copy) return;
-  int fd = open(copy, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (!copy) {
+    errno = ENOMEM;
+    return -1;
+  }
+  int synced = sync_dir(copy, true), err = errno;
   free(copy);
-  if (fd < 0) return;
-  (void)fsync(fd);
-  close(fd);
+  errno = err;
+  return synced;
 #endif
 }
+
+#ifndef _WIN32
+int agc_fs_ftruncate(int fd, int64_t size) {
+  uv_fs_t req;
+  int result = uv_fs_ftruncate(NULL, &req, fd, size, NULL);
+  uv_fs_req_cleanup(&req);
+  return os_result(result);
+}
+#endif
 
 int agc_fs_fchmod(int fd, int mode) {
   uv_fs_t req;

@@ -59,8 +59,14 @@ int agc_fs_open_beside(const char *path, CC_OWNS_OUT char **name);
 int agc_fs_fsync(int fd);
 /* The data of FD to the disk: fdatasync on Linux, F_FULLFSYNC on macOS, FlushFileBuffers on Windows. */
 int agc_fs_fdatasync(int fd);
-/* Flushes the folder of PATH to the disk, so a rename in it lasts; best effort, nothing on Windows. */
-void agc_fs_sync_folder(const char *path);
+/* Flushes the folder PATH to the disk (fsync of an O_DIRECTORY descriptor), so an entry made, removed or renamed in
+   it lasts: 0, or -1 with errno. Windows has no folder flush: 0 for a folder, ENOTDIR for anything else. */
+int agc_fs_sync_dir(const char *path);
+/* agc_fs_sync_dir of the folder that holds PATH, but 0 when the folder cannot be opened (EACCES, EPERM) or its file
+   system cannot sync a folder (EINVAL, EBADF, ENOTSUP, ENOSYS); 0 on Windows. */
+int agc_fs_sync_folder(const char *path);
+/* Cuts the open file FD to SIZE bytes or extends it with zero bytes: 0, or -1 with errno. */
+int agc_fs_ftruncate(int fd, int64_t size);
 /* The permission bits of the open file FD; on Windows only the owner write bit counts (read-only or not). */
 int agc_fs_fchmod(int fd, int mode);
 /* agc_fs_fchmod for a copy of a file: 0 also when the file system cannot hold permission bits (EPERM, ENOTSUP or

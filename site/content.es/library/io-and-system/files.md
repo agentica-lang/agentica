@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "813465b96373"
+source_hash: "4fce6af975e0"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -51,6 +51,7 @@ end
 - Un enlace simbólico se sigue y sigue siendo un enlace: se reemplaza el archivo al que apunta. El archivo nuevo pertenece al usuario que ejecuta el programa, y un enlace físico al archivo antiguo conserva los bytes antiguos.
 - El archivo debe existir y ser un archivo regular: una ruta que falta da `error("filesystem: cannot resolve path ...")`, y un directorio o una FIFO dan `error("filesystem: path does not refer to a regular file")`. Usa `File.write_text` para crear un archivo.
 - En Windows, un archivo de solo lectura es un error, y no se escribe nada. De los atributos del archivo antiguo solo se conserva el bit de solo lectura: la ACL viene de la carpeta, y los atributos de oculto y de sistema se descartan.
+- En POSIX la carpeta se vacía después de renombrar, pero un vaciado fallido no se informa. Cuando el archivo nuevo debe sobrevivir a un corte de luz, llama a [`Dir.sync`](/library/io-and-system/files/#dirsync) sobre su carpeta.
 
 ## File.copy {#filecopy}
 
@@ -333,7 +334,7 @@ Escribe lo que está en búfer y espera a que los datos del archivo estén en el
 - El handle debe estar abierto para escritura (`"write"`, `"append"`, `"create_private"` o `"temp"`); un handle de lectura da `io.failed`, y uno cerrado `io.closed`.
 - Una tubería, una FIFO o una terminal no tienen un disco detrás: la llamada da error (`EINVAL`) y no escribe la salida en búfer; la escribe el siguiente `File.flush` o `File.close`.
 - Después de un error, el estado de los datos del archivo es desconocido: en Linux, un segundo `File.sync` puede dar `ok` aunque los datos se hayan perdido. Cierra el archivo y recupéralo; no lo reintentes confiando en el resultado.
-- No sincroniza la carpeta, así que un archivo recién creado o renombrado aún puede faltar en ella tras un corte de luz.
+- No sincroniza la carpeta, así que un archivo recién creado o renombrado aún puede faltar en ella tras un corte de luz; [`Dir.sync`](/library/io-and-system/files/#dirsync) sí lo hace.
 - Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle, pero la sincronización iniciada llega hasta el final.
 
 ```agentica {mode="check"}
@@ -346,6 +347,31 @@ end
 
 def main() -> Void
   puts(append_record("log.txt", "first"))
+end
+```
+
+## File.truncate {#filetruncate}
+
+```signature
+File.truncate(handle: File.Handle, size: Int, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Escribe lo que está en búfer y después recorta el archivo a `size` bytes, o lo alarga con bytes cero cuando es más corto. Úsalo para quitar la cola rota de un registro, y después `File.sync` para que el nuevo tamaño perdure. Es `ftruncate` en POSIX y `SetFileInformationByHandle` con `FileEndOfFileInfo` en Windows.
+
+- El handle debe estar abierto para escritura, como en `File.sync`; un handle de lectura da `io.failed`, uno cerrado `io.closed`, y una tubería, una FIFO o una terminal dan error (`EINVAL`). Un `size` negativo es un error `argument`.
+- La posición del handle no se mueve: un handle `"append"` escribe en el nuevo final, y un handle `"write"` sigue donde estaba y deja bytes cero hasta ahí.
+- Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle, pero el recorte iniciado llega hasta el final.
+
+```agentica {mode="check"}
+def drop_tail(path: String, kept: Int) -> Result[Void]
+  file = try File.open(path, "append", 1000)
+  try File.truncate(file, kept, 1000)
+  try File.sync(file, 5000)
+  File.close(file, 1000)
+end
+
+def main() -> Void
+  puts(drop_tail("log.txt", 0))
 end
 ```
 
@@ -493,6 +519,30 @@ def main() -> Void
 end
 ```
 
+## Dir.sync {#dirsync}
+
+```signature
+Dir.sync(path: String, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Espera a que las entradas de la carpeta estén en el disco, así que un archivo creado, borrado o renombrado en ella sigue ahí, o sigue sin estar, tras un corte de luz. En POSIX es `fsync` de la carpeta. Windows no tiene vaciado de carpeta: ahí la llamada solo comprueba que `path` es una carpeta.
+
+- Una `path` que no existe da `io.not_found`, y una ruta que no es una carpeta `io.not_directory`. A diferencia de `Path.replace`, informa de una carpeta que no puede leer como `io.permission`. Un enlace simbólico a una carpeta se sigue.
+- Después de un error, el estado de la carpeta es desconocido, como tras un `File.sync` fallido.
+
+```agentica {mode="check"}
+def add_segment(folder: String, name: String) -> Result[Void]
+  file = try File.open(folder + "/" + name, "create_private", 1000)
+  try File.sync(file, 5000)
+  try File.close(file, 1000)
+  Dir.sync(folder, 5000)
+end
+
+def main() -> Void
+  puts(add_segment("/tmp", "segment-1"))
+end
+```
+
 ## Path.join {#pathjoin}
 
 ```signature
@@ -576,6 +626,7 @@ Renombra un archivo, un enlace simbólico o un directorio a una ruta que todaví
 
 - Nunca reemplaza nada: cuando `to` existe (incluso un directorio vacío) la llamada falla y no cambia nada, así que dos programas que compiten por un nombre tienen exactamente un ganador.
 - Un enlace simbólico se mueve como enlace.
+- No vacía la carpeta. Cuando el nombre nuevo debe sobrevivir a un corte de luz, llama a [`Dir.sync`](/library/io-and-system/files/#dirsync) sobre la carpeta de `to`, y sobre la carpeta de `from` cuando es otra.
 - Ambas rutas deben estar en un mismo sistema de archivos; no hay una copia de respaldo. Linux usa `renameat2` con `RENAME_NOREPLACE`, macOS `renameatx_np` con `RENAME_EXCL`, y Windows `MoveFileExW` sin flags, así que no reemplaza un destino ni copia entre volúmenes.
 
 ```agentica {mode="check"}
@@ -596,7 +647,7 @@ Renombra el archivo regular `from` a `to` en un solo paso, reemplazando lo que h
 
 - Se reemplaza un archivo en `to`, y también un enlace simbólico: el propio enlace, nunca su destino (a diferencia de `File.replace`, que escribe a través de un enlace). Un `to` que falta se crea.
 - Un directorio en `to` es un error `io.is_directory` y queda como estaba. Un directorio `from` también es `io.is_directory`, y un `from` que es un enlace simbólico u otro archivo que no es regular es `io.failed`.
-- `from` se sincroniza con el disco antes de renombrar. En POSIX, la carpeta se vacía después, así que un corte de energía deja el archivo antiguo o el nuevo completo; Windows no tiene vaciado de carpeta.
+- `from` se sincroniza con el disco antes de renombrar. En POSIX, la carpeta se vacía después, así que un corte de energía deja el archivo antiguo o el nuevo completo; Windows no tiene vaciado de carpeta. Una carpeta que el programa no puede abrir para lectura, o un sistema de archivos que no puede vaciar una carpeta, no tiene nada que vaciar, y la llamada da `ok`. Cualquier otro vaciado de la carpeta fallido, como un error de E/S (`io.failed`), es un error, aunque `to` ya nombra el archivo nuevo.
 - El archivo nuevo conserva sus propios bits de permiso y su propietario. Ambas rutas deben estar en un mismo sistema de archivos; no hay una copia de respaldo. POSIX usa `rename`, y Windows `MoveFileExW` con `MOVEFILE_REPLACE_EXISTING`.
 - En Windows, `from` se abre para escritura a fin de vaciarlo, así que un `from` de solo lectura, o uno que otro programa tiene abierto sin compartir la escritura, es `io.permission`. También se rechazan un `to` de solo lectura, un `to` que otro programa tiene abierto sin `FILE_SHARE_DELETE`, y un enlace de directorio o una unión en `to`.
 - Un tiempo de espera da un error, pero no detiene un renombrado en curso, que entonces se completa entero.

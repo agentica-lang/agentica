@@ -12,11 +12,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `TCP.remote_port(socket)` returns the port of the peer, `0` for a closed socket (#2318).
 - `UDP` sends and receives unicast datagrams: `UDP.bind`, `UDP.send`, `UDP.recvfrom` (a `UDP.Datagram` with the sender), `UDP.local_port` and `UDP.close` (#2316).
+- `Dir.sync(path, timeout_ms)` waits until a folder's entries are on the disk (fsync), so a file made, removed or renamed in it survives a power loss; on Windows it only checks the folder (#2177).
+- `File.truncate(handle, size, timeout_ms)` writes the buffered output, then cuts the file to `size` bytes or extends it with zero bytes (#2177).
 - `UDP.connect` gives a UDP socket one peer: `UDP.send(socket, bytes, timeout_ms)` sends to it, and `UDP.recvfrom` takes only its datagrams (#2316).
 
 ### Changed
 
 - **Breaking:** `UDP` is a reserved name (#2316).
+- `Path.replace` reports an I/O error of the flush of the folder after the rename instead of ignoring it (#2177).
 
 ## [0.46.0-beta.1] - 2026-12-15
 

@@ -44,4 +44,20 @@ ROWS: List[Model.Builtin] = [
     ),
     alternatives: [],
   ),
+  Model.Builtin(
+    name: "Dir.sync",
+    parameters: [
+      Model.Named(name: "path", type: Types.Type.String),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int, default: Model.Default.Whole(30000)),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "Dir.sync",
+    effects: ["filesystem"],
+    description: (
+      "Wait until the OS has the directory's entries on the disk (fsync), so a file made, removed or renamed in " +
+      "it survives a power loss; nothing to flush on Windows; VM only."
+    ),
+    alternatives: [],
+  ),
 ]
