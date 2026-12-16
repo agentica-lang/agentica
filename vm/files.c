@@ -1141,9 +1141,9 @@ static void work_rename(op *o) {
 }
 
 /* Path.replace: the regular file from is synced, then renamed over to in one step (rename, MoveFileExW with
-   REPLACE_EXISTING), so to names the old file or the new one, never neither, and on POSIX the folder is flushed; a
-   failed flush is FS_SYNC, though the rename is done. A
-   file or a link at to is replaced, the link itself and never its target. A directory at to is refused; rename(2)
+   REPLACE_EXISTING), so to names the old file or the new one, never neither, and on POSIX the folder is flushed. A
+   folder that cannot be opened or a file system that cannot flush a folder has nothing to flush (agc_fs_sync_folder);
+   any other failed flush, such as EIO, is FS_SYNC, though the rename is done. A file or a link at to is replaced, the link itself and never its target. A directory at to is refused; rename(2)
    and MoveFileExW refuse a file over a directory too, so one that appears after the check is never touched. */
 static void work_rename_over(op *o) {
   agc_fs_info info;

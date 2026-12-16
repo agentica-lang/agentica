@@ -63,7 +63,7 @@ int agc_fs_fdatasync(int fd);
    it lasts: 0, or -1 with errno. Windows has no folder flush: 0 for a folder, ENOTDIR for anything else. */
 int agc_fs_sync_dir(const char *path);
 /* agc_fs_sync_dir of the folder that holds PATH, but 0 when the folder cannot be opened (EACCES, EPERM) or its file
-   system cannot sync a folder (EINVAL, EBADF); 0 on Windows. */
+   system cannot sync a folder (EINVAL, EBADF, ENOTSUP, ENOSYS); 0 on Windows. */
 int agc_fs_sync_folder(const char *path);
 /* Cuts the open file FD to SIZE bytes or extends it with zero bytes: 0, or -1 with errno. */
 int agc_fs_ftruncate(int fd, int64_t size);

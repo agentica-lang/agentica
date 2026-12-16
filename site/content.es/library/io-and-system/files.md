@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "da9d17ebc812"
+source_hash: "4fce6af975e0"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -527,7 +527,7 @@ Dir.sync(path: String, timeout_ms: Int = 30000) -> Result[Void]
 
 Espera a que las entradas de la carpeta estén en el disco, así que un archivo creado, borrado o renombrado en ella sigue ahí, o sigue sin estar, tras un corte de luz. En POSIX es `fsync` de la carpeta. Windows no tiene vaciado de carpeta: ahí la llamada solo comprueba que `path` es una carpeta.
 
-- Una `path` que no existe da `io.not_found`, y una ruta que no es una carpeta `io.not_directory`. Un enlace simbólico a una carpeta se sigue.
+- Una `path` que no existe da `io.not_found`, y una ruta que no es una carpeta `io.not_directory`. A diferencia de `Path.replace`, informa de una carpeta que no puede leer como `io.permission`. Un enlace simbólico a una carpeta se sigue.
 - Después de un error, el estado de la carpeta es desconocido, como tras un `File.sync` fallido.
 
 ```agentica {mode="check"}

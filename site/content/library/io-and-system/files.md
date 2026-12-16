@@ -526,7 +526,7 @@ Dir.sync(path: String, timeout_ms: Int = 30000) -> Result[Void]
 
 Waits until the folder's entries are on the disk, so a file made, removed or renamed in it is still there, or still gone, after a power loss. On POSIX it is `fsync` of the folder. Windows has no folder flush: there the call only checks that `path` is a folder.
 
-- A missing `path` is `io.not_found`, and a path that is not a folder `io.not_directory`. A symbolic link to a folder is followed.
+- A missing `path` is `io.not_found`, and a path that is not a folder `io.not_directory`. Unlike `Path.replace`, it reports a folder it cannot read as `io.permission`. A symbolic link to a folder is followed.
 - After an error the state of the folder is unknown, as after a failed `File.sync`.
 
 ```agentica {mode="check"}

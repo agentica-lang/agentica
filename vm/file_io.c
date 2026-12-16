@@ -284,14 +284,15 @@ int agc_fs_fdatasync(int fd) {
 }
 
 #ifndef _WIN32
-/* With LENIENT, a folder that cannot be opened (EACCES, EPERM) and a file system that cannot sync a folder (EINVAL,
-   EBADF) have nothing to sync, as in SQLite's unixSync and PostgreSQL's fsync_fname_ext. */
+/* With LENIENT, a folder that cannot be opened (EACCES, EPERM) and a file system that cannot sync a folder have nothing
+   to sync: EBADF and EINVAL, as PostgreSQL's fsync_fname_ext ignores them, and ENOTSUP and ENOSYS, which some network
+   and FUSE file systems give. */
 static int sync_dir(const char *path, bool lenient) {
   int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd < 0) return lenient && (errno == EACCES || errno == EPERM) ? 0 : -1;
   int synced = agc_fs_fsync(fd), err = errno;
   close(fd);
-  if (synced != 0 && lenient && (err == EINVAL || err == EBADF)) return 0;
+  if (synced != 0 && lenient && (err == EINVAL || err == EBADF || err == ENOTSUP || err == ENOSYS)) return 0;
   errno = err;
   return synced;
 }
