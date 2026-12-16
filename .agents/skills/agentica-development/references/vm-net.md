@@ -96,12 +96,8 @@ Read first: `references/vm.md` and `references/vm-c.md`.
   into the request, so `drop` of a started lookup only marks it, and the
   callback frees it (the `vm/tcp.c` pattern). Errors go through
   `agc_host_error` (`vm/tcp.c`), as `TCP.connect` reports them.
-- `vm/udp.c` (`docs/vm/10-io-tls.md` §10.3.2): the `tcp.c` request pattern
-  without its direct paths; every step runs on the I/O thread. The socket reads
-  only while a `recvfrom` waits and stops at the first datagram, so the system's
-  buffer is the queue; a cancelled read that took a datagram gives it back
-  (`kept`). A request that libuv holds (`resolving`, `sending`) is freed by its
-  callback.
+- `vm/udp.c` (`docs/vm/10-io-tls.md` §10.3.2): the `tcp.c` request pattern on
+  the I/O thread only; a cancelled read gives back a datagram it took (`kept`).
 - `vm/tls_context.c`: `TLS.client_context`/`TLS.server_context` build a
   `TLS.Context` (a refcounted `agc_tls_config`, freed by a GC finalizer run on
   demand) in one pool job; `agc_tls_context_check` checks the role
