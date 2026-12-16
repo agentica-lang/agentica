@@ -283,6 +283,20 @@ int agc_fs_fdatasync(int fd) {
   return os_result(result);
 }
 
+#ifndef _WIN32
+/* With LENIENT, a folder that cannot be opened (EACCES, EPERM) and a file system that cannot sync a folder (EINVAL,
+   EBADF) have nothing to sync, as in SQLite's unixSync and PostgreSQL's fsync_fname_ext. */
+static int sync_dir(const char *path, bool lenient) {
+  int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return lenient && (errno == EACCES || errno == EPERM) ? 0 : -1;
+  int synced = agc_fs_fsync(fd), err = errno;
+  close(fd);
+  if (synced != 0 && lenient && (err == EINVAL || err == EBADF)) return 0;
+  errno = err;
+  return synced;
+}
+#endif
+
 int agc_fs_sync_dir(const char *path) {
 #ifdef _WIN32
   agc_fs_info info;
@@ -291,12 +305,7 @@ int agc_fs_sync_dir(const char *path) {
   errno = ENOTDIR;
   return -1;
 #else
-  int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (fd < 0) return -1;
-  int synced = fsync(fd), err = errno;
-  close(fd);
-  errno = err;
-  return synced;
+  return sync_dir(path, false);
 #endif
 }
 
@@ -311,7 +320,7 @@ int agc_fs_sync_folder(const char *path) {
     errno = ENOMEM;
     return -1;
   }
-  int synced = agc_fs_sync_dir(copy), err = errno;
+  int synced = sync_dir(copy, true), err = errno;
   free(copy);
   errno = err;
   return synced;

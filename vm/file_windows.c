@@ -682,7 +682,9 @@ int agc_fs_ftruncate(int fd, int64_t size) {
   DWORD error = GetLastError();
   if (error == ERROR_ACCESS_DENIED) {
     HANDLE writer = ReOpenFile((HANDLE)raw, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
-    if (writer != INVALID_HANDLE_VALUE) {
+    if (writer == INVALID_HANDLE_VALUE) {
+      error = GetLastError();
+    } else {
       bool cut = SetFileInformationByHandle(writer, FileEndOfFileInfo, &end, sizeof end);
       error = cut ? 0 : GetLastError();
       CloseHandle(writer);

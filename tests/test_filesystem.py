@@ -1146,9 +1146,31 @@ def test_dir_sync_and_path_replace_fsync_the_folder_and_report_its_failure(new_d
     assert ((folder / "old.txt").read_text(), (folder / "new.txt").exists()) == ("new", False)
 
 
+@host_only(WINDOWS, "POSIX folder permissions; Windows has no folder flush")
+def test_path_replace_in_a_folder_it_cannot_read_renames_and_gives_ok(new_dir, run_program):
+    if os.geteuid() == 0:
+        skip(SKIP_HOST_ONLY, "a mode of 300 stops nothing for root")
+    folder = new_dir() / "d"
+    folder.mkdir()
+    (folder / "old.txt").write_text("old")
+    (folder / "new.txt").write_text("new")
+    folder.chmod(0o300)
+    try:
+        output = run_program(RESULT_KIND + """def main() -> Void
+  dir = System.args()[0]
+  puts(kind(Path.replace(dir + "/new.txt", dir + "/old.txt")))
+  puts(kind(Dir.sync(dir)))
+end
+""", args=[folder])
+    finally:
+        folder.chmod(0o755)
+    assert output.splitlines() == ["ok", "io.permission"]
+    assert ((folder / "old.txt").read_text(), (folder / "new.txt").exists()) == ("new", False)
+
+
 def test_file_truncate_writes_the_buffer_then_cuts_or_extends_the_file(new_dir, run_program):
     root = new_dir()
-    data, log = root / "data.txt", root / "log.bin"
+    data, log, gap = root / "data.txt", root / "log.bin", root / "gap.bin"
     log.write_bytes(b"abcdef")
     output = run_program(RESULT_KIND + """def main() -> Void
   args = System.args()
@@ -1168,10 +1190,23 @@ def test_file_truncate_writes_the_buffer_then_cuts_or_extends_the_file(new_dir, 
   _ = File.write(appended, "Z")
   puts(kind(File.truncate(appended, 6)))
   _ = File.close(appended)
+  gap = File.open(args[2], "write").unwrap!
+  _ = File.write(gap, "hello world")
+  puts(kind(File.truncate(gap, 5)))
+  _ = File.write(gap, "!")
+  _ = File.close(gap)
+  locked = File.open(args[1], "append").unwrap!
+  IO.inspect(File.try_lock(locked))
+  _ = File.write(locked, "W")
+  puts(kind(File.truncate(locked, 3)))
+  _ = File.close(locked)
 end
-""", args=[data, log])
-    assert output.splitlines() == ["ok", "ok", "argument", "argument", "io.closed", "io.failed", "ok", "ok"]
-    assert (data.read_bytes(), log.read_bytes()) == (b"hello", b"abcZ\0\0")
+""", args=[data, log, gap])
+    assert output.splitlines() == ["ok", "ok", "argument", "argument", "io.closed", "io.failed", "ok", "ok", "ok",
+                                   "ok(true)", "ok"]
+    # A write handle keeps its position: the next write leaves zero bytes from the new end up to it. The locked append
+    # handle is the pattern of a write-ahead log.
+    assert (data.read_bytes(), log.read_bytes(), gap.read_bytes()) == (b"hello", b"abc", b"hello\0\0\0\0\0\0!")
 
 
 @no_fifo

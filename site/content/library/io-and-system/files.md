@@ -359,7 +359,7 @@ Writes what is buffered, then cuts the file to `size` bytes, or extends it with 
 
 - The handle must be open for writing, as for `File.sync`; a read handle is `io.failed`, a closed one `io.closed`, and a pipe, FIFO or terminal is an error (`EINVAL`). A negative `size` is an `argument` error.
 - The position of the handle does not move: an `"append"` handle writes at the new end, a `"write"` handle goes on where it was and leaves zero bytes up to there.
-- A timeout gives an error and closes the handle, as for the other calls on a handle.
+- A timeout gives an error and closes the handle, as for the other calls on a handle, but the started truncate runs to its end.
 
 ```agentica {mode="check"}
 def drop_tail(path: String, kept: Int) -> Result[Void]
@@ -646,7 +646,7 @@ Renames the regular file `from` to `to` in one step, replacing what is at `to`, 
 
 - A file at `to` is replaced, and so is a symbolic link: the link itself, never its target (unlike `File.replace`, which writes through a link). A missing `to` is made.
 - A directory at `to` is an `io.is_directory` error and stays as it was. A directory `from` is `io.is_directory` too, and a `from` that is a symbolic link or another file that is not regular is `io.failed`.
-- `from` is synced to the disk before the rename. On POSIX the folder is flushed after it, so a power loss leaves the old file or the whole new one; Windows has no folder flush. A failed flush of the folder is an error (`io.failed` for an I/O error), though `to` already names the new file.
+- `from` is synced to the disk before the rename. On POSIX the folder is flushed after it, so a power loss leaves the old file or the whole new one; Windows has no folder flush. A folder that the program cannot open for reading, or a file system that cannot flush a folder, has nothing to flush, and the call gives `ok`. Any other failed flush of the folder, such as an I/O error (`io.failed`), is an error, though `to` already names the new file.
 - The new file keeps its own permission bits and owner. Both paths must be on one file system; there is no copy fallback. POSIX uses `rename`, Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`.
 - On Windows `from` is opened for writing to flush it, so a read-only `from`, or one that another program holds open without write sharing, is `io.permission`. A read-only `to`, a `to` that another program holds open without `FILE_SHARE_DELETE`, and a directory link or junction at `to` are refused too.
 - A timeout gives an error but does not stop a rename in progress, which then still happens whole.

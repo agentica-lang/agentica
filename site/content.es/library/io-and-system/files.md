@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "baaad64f8979"
+source_hash: "da9d17ebc812"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -360,7 +360,7 @@ Escribe lo que está en búfer y después recorta el archivo a `size` bytes, o l
 
 - El handle debe estar abierto para escritura, como en `File.sync`; un handle de lectura da `io.failed`, uno cerrado `io.closed`, y una tubería, una FIFO o una terminal dan error (`EINVAL`). Un `size` negativo es un error `argument`.
 - La posición del handle no se mueve: un handle `"append"` escribe en el nuevo final, y un handle `"write"` sigue donde estaba y deja bytes cero hasta ahí.
-- Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle.
+- Un tiempo de espera agotado da un error y cierra el handle, como en las demás llamadas sobre un handle, pero el recorte iniciado llega hasta el final.
 
 ```agentica {mode="check"}
 def drop_tail(path: String, kept: Int) -> Result[Void]
@@ -647,7 +647,7 @@ Renombra el archivo regular `from` a `to` en un solo paso, reemplazando lo que h
 
 - Se reemplaza un archivo en `to`, y también un enlace simbólico: el propio enlace, nunca su destino (a diferencia de `File.replace`, que escribe a través de un enlace). Un `to` que falta se crea.
 - Un directorio en `to` es un error `io.is_directory` y queda como estaba. Un directorio `from` también es `io.is_directory`, y un `from` que es un enlace simbólico u otro archivo que no es regular es `io.failed`.
-- `from` se sincroniza con el disco antes de renombrar. En POSIX, la carpeta se vacía después, así que un corte de energía deja el archivo antiguo o el nuevo completo; Windows no tiene vaciado de carpeta. Un vaciado de la carpeta fallido es un error (`io.failed` para un error de E/S), aunque `to` ya nombra el archivo nuevo.
+- `from` se sincroniza con el disco antes de renombrar. En POSIX, la carpeta se vacía después, así que un corte de energía deja el archivo antiguo o el nuevo completo; Windows no tiene vaciado de carpeta. Una carpeta que el programa no puede abrir para lectura, o un sistema de archivos que no puede vaciar una carpeta, no tiene nada que vaciar, y la llamada da `ok`. Cualquier otro vaciado de la carpeta fallido, como un error de E/S (`io.failed`), es un error, aunque `to` ya nombra el archivo nuevo.
 - El archivo nuevo conserva sus propios bits de permiso y su propietario. Ambas rutas deben estar en un mismo sistema de archivos; no hay una copia de respaldo. POSIX usa `rename`, y Windows `MoveFileExW` con `MOVEFILE_REPLACE_EXISTING`.
 - En Windows, `from` se abre para escritura a fin de vaciarlo, así que un `from` de solo lectura, o uno que otro programa tiene abierto sin compartir la escritura, es `io.permission`. También se rechazan un `to` de solo lectura, un `to` que otro programa tiene abierto sin `FILE_SHARE_DELETE`, y un enlace de directorio o una unión en `to`.
 - Un tiempo de espera da un error, pero no detiene un renombrado en curso, que entonces se completa entero.

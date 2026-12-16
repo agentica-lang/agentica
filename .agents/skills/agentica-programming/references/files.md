@@ -140,8 +140,9 @@ also reads, and `each_line` and `foreach` default `buffer_bytes` to 65536.
   first. Write a new file beside `to`, then replace it, to swap a file whole:
   write `NAME.part`, `Path.replace` it, and remove the `.part` on any failure
   (`Path.rename` never replaces, so a second save fails). Test saving twice
-  into one folder. A failed flush of the folder after the rename is an error,
-  though `to` already names the new file.
+  into one folder. A failed flush of the folder after the rename (an I/O
+  error) is an error, though `to` already names the new file; a folder it
+  cannot read, or one with no flush, gives `ok`.
 - `Path.join` uses host path rules. `Path.resolve` makes a lexical absolute path
   without resolving symlinks. `Path.cwd` and `Path.resolve` give no trailing `/`
   except at a root; `resolve` keeps one only when the path ends in `/`.

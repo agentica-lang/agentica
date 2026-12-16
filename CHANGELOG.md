@@ -18,7 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** `UDP` is a reserved name (#2316).
-- `Path.replace` reports a failed flush of the folder after the rename as an error instead of ignoring it (#2177).
+- `Path.replace` reports an I/O error of the flush of the folder after the rename instead of ignoring it (#2177).
 
 ## [0.46.0-beta.1] - 2026-12-15
 
