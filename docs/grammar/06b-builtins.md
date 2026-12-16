@@ -158,12 +158,13 @@ the checker enforces:
   members as a value, for generic code, which cannot call `decode` on its type
   parameter. `codec.decode`, `codec.encode` and `codec.from` are the JSON
   functions of `T`, and `codec.members` is the `List[StructMember]` of
-  `T.members` (empty for an enum). `Codec` is reserved as a type name and as
-  an import alias (`import Codec from "x"` is `CHECK-REDEFINED-NAME`). A codec
-  follows the rules of an `Fn` value: it may be a parameter, a struct field or a
-  list item, and it has no `to_s`, `inspect` or equality and is no constant or
-  `ATS` value. `IO.inspect` of a type that holds a codec is
-  `CHECK-TYPE-MISMATCH`.
+  `T.members` (empty for an enum). On a type parameter, `T.codec` works only in
+  a template (06-semantics.md, comptime forms). `Codec` is reserved as a type
+  name and as an import alias (`import Codec from "x"` is
+  `CHECK-REDEFINED-NAME`). A codec follows the rules of an `Fn` value: it may be
+  a parameter, a struct field or a list item, and it has no `to_s`, `inspect` or
+  equality and is no constant or `ATS` value. `IO.inspect` of a type that holds
+  a codec is `CHECK-TYPE-MISMATCH`.
 
 #### Optional values in JSON
 

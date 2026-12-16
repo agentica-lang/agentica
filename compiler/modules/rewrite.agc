@@ -517,6 +517,10 @@ def rewrite_call(cx: Resolve.Context, node: Ast.Call) -> Result[Ast.Expr]
     return rewrite_members(cx, node, parts[0], parts[1])
   end
 
+  if plain and parts.size == 2 and parts[1] == "codec" and cx.type_parameters.include?(parts[0])
+    return ok(parameter_access(cx, node, parts[0], "codec"))
+  end
+
   if parts.size == 2 and parts[1] == "build" and build_block?(node)
     known = Resolve.declared_type?(cx, parts[0])
     return rewrite_build(cx, node, parts[0], known) if known or cx.type_parameters.include?(parts[0])
@@ -632,20 +636,18 @@ def parameter_members(cx: Resolve.Context, node: Ast.ForStmt) -> Optional[Ast.Ex
       return none if !plain or parts.size != 2 or parts[1] != "members"
       return none if !cx.type_parameters.include?(parts[0])
 
-      name_span = member_span(cx, call, parts[0].length, "members")
-      some(
-        Ast.Expr.FieldAccess(
-          Ast.FieldAccess(
-            id: call.id,
-            target: parameter_receiver(cx, call, parts[0]),
-            name: "members",
-            name_span: name_span,
-            span: call.span,
-          ),
-        ),
-      )
+      some(parameter_access(cx, call, parts[0], "members"))
     _ -> none
   end
+end
+
+# `T.members` or `T.codec` on the type parameter T: a field access on the type name T, as for a declared type, which
+# the checker binds in each instance of the template (check/comptime_templates.agc).
+def parameter_access(cx: Resolve.Context, call: Ast.Call, name: String, member: String) -> Ast.Expr
+  name_span = member_span(cx, call, name.length, member)
+  target = parameter_receiver(cx, call, name)
+  access = Ast.FieldAccess(id: call.id, target: target, name: member, name_span: name_span, span: call.span)
+  Ast.Expr.FieldAccess(access)
 end
 
 # The type parameter `name` written at the start of the call, as a type name with an id past the ids of the program.

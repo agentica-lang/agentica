@@ -2,7 +2,7 @@
 title: Derive (std)
 weight: 16
 description: El módulo std/derive, que convierte cualquier estructura en un mapa de texto y de vuelta, y en una clave para un Map o un Set.
-source_hash: "d64ef1e9bb30"
+source_hash: "c3ea37d41ac8"
 ---
 
 `std/derive` está escrito en Agentica como plantillas (funciones genéricas con [formas comptime](/tour/structs/)): `import Derive from "std/derive"`. Cada función se escribe una vez y sirve para cualquier estructura, con una copia por cada estructura con la que se llama.
@@ -147,6 +147,8 @@ x,y
 ```
 
 Una estructura genérica toma sus argumentos de tipo del nombre, `Box[Int].row_schema`, o del tipo esperado cuando el resultado de la función muestra el parámetro de tipo; sin ninguno de los dos es un error. Llamada por su nombre, `row_schema()` tampoco puede inferir el parámetro de tipo. Cualquier otro miembro del nombre de una estructura, como `Point.foo(1)`, es un error.
+
+Una función de un grupo es una plantilla, como las funciones de `std/derive`, así que también puede leer el [códec](/library/text-and-data/json/#tcodec) y el esquema de su parámetro de tipo: `def from_json[T](text: String) -> Result[T] = T.codec.decode(text)` da `User.from_json(text)`, y `JSON.schema(T)` el esquema de cada estructura que la deriva.
 
 Una estructura deriva un grupo de otro módulo a través de su alias de importación: `@Derive(Orm.row)` después de `import Orm from "orm"`, un módulo de paquete como `"pkg/db/orm"`, un bloque `module` del archivo o un bloque de módulo importado por nombre (`import {Rows} from "blocks"`, y luego `@Derive(Rows.row)`). La importación cuenta como usada. Solo un grupo público se puede nombrar así, uno cuyas funciones están todas encima de `private`. Un grupo privado, un alias desconocido, un nombre que no es grupo del módulo y un grupo de `std/derive` escrito con alias son errores. Una reexportación pasa una función, no su grupo, así que el atributo nombra el módulo que declara el grupo.
 

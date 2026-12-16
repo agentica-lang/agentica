@@ -733,7 +733,8 @@ variable read only in branches that no field takes counts as unused. A
 elsif` is not a form: the `elsif` and `else` of a `comptime if` are
 compile-time too.
 
-A generic function whose body holds a `comptime for` or a `comptime if`, or
+A generic function whose body holds a `comptime for` or a `comptime if`, a
+function of a derivation group (`@Derivation`, below), or a generic function
 that calls or names (`&f`) such a function, is a *template*. Its body is
 checked once for any type, as for any generic function: outside the comptime
 forms `T` stays opaque, so `value.age` on a `T` is an error even when every
@@ -795,6 +796,12 @@ a generic struct has its type argument (`value: Int` here). The rules:
   early. A type of an instance nested deeper than 32 levels or holding more
   than 10,000 types (a template that calls itself with `Box[T]` or
   `Two[T, T]`) is `CHECK-EXPANSION-LIMIT` at the call.
+- In a template, `T.codec` and `JSON.schema(T)` on a type parameter are left
+  to the instances, as the comptime forms are: each instance checks them for
+  its bound type as for the named type, with the same diagnostics, and they
+  need the fields of `T`, as a loop over `T.members` does. In a generic
+  function that is no template, `T.codec` is `CHECK-UNKNOWN-NAME` and
+  `JSON.schema(T)` `CHECK-NOT-DECODABLE`.
 - `type-at`, `refs` and `Analysis.bodies` read a template with the types of
   its first instance in the checked files; with none, it has no types.
 - `std/derive` is a module of such templates (`to_map`, `from_map`, `key`),
@@ -943,6 +950,9 @@ end
   does not fit, or at the function name. `@Derivation` takes one name
   (`CHECK-DERIVATION-SHAPE` at the second), once (`CHECK-DUPLICATE-ATTRIBUTE`);
   `@Derive` above a `def` is `CHECK-UNKNOWN-ATTRIBUTE`.
+- The function is a template, so it may read `T.codec` and `JSON.schema(T)`:
+  `def from_json[T](text: String) -> Result[T] = T.codec.decode(text)` gives
+  `User.from_json(text)`.
 - A method of a value may not be named `to_s`, `inspect`, `with` or `call`,
   and a method of the type `members`, `codec`, `values`, `parse` or `build`;
   nor may a method have the name of a method of another derivation called on

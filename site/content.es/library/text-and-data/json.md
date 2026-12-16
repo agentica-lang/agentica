@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "1fb061db2f53"
+source_hash: "89d419dc6762"
 ---
 
 Dos formas de trabajar con JSON:
@@ -217,6 +217,32 @@ end
 
 ```output
 {"name":"Ana","age":25}
+```
+
+En una [plantilla](/library/text-and-data/derive/#your-own-derivations), como una función de un grupo `@Derivation` o una función genérica con una forma comptime, `T.codec` y `JSON.schema(T)` funcionan sobre el parámetro de tipo `T`: cada llamada que fija `T` los comprueba para su tipo, como para `User.codec` y `JSON.schema(User)`, con los mismos errores. En cualquier otra función genérica, `T.codec` es `CHECK-UNKNOWN-NAME` y `JSON.schema(T)` es `CHECK-NOT-DECODABLE`.
+
+```agentica
+@Derive(json)
+struct User
+  name: String
+  age: Int
+end
+
+@Derivation(json)
+def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
+
+@Derivation(json)
+def schema_text[T]() -> String = JSON.schema(T).to_s
+
+def main() -> Void
+  puts(User.from_json("{\"name\": \"Ana\", \"age\": 25}"))
+  puts(User.schema_text == JSON.schema(User).to_s)
+end
+```
+
+```output
+ok(User(name: "Ana", age: 25))
+true
 ```
 
 Un códec puede ser un parámetro, un campo de estructura o un elemento de lista, igual que un valor de función. Como un valor de función, no se puede imprimir ni comparar, ni ser una constante o un valor `ATS`. `IO.inspect` rechaza un valor que contiene un códec (`CHECK-TYPE-MISMATCH`; en un cuerpo genérico, `IO.inspect(x)` de un `T` que es un códec imprime el registro de su nombre y sus miembros). `Codec` está reservado, como nombre de tipo y como alias de importación (`import Codec from "..."` es `CHECK-REDEFINED-NAME`; elige otro alias).

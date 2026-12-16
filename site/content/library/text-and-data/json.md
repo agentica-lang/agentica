@@ -218,6 +218,32 @@ end
 {"name":"Ana","age":25}
 ```
 
+In a [template](/library/text-and-data/derive/#your-own-derivations), such as a function of a `@Derivation` group or a generic function with a comptime form, `T.codec` and `JSON.schema(T)` work on the type parameter `T`: each call that binds `T` checks them for its type, as for `User.codec` and `JSON.schema(User)`, with the same errors. In any other generic function, `T.codec` is `CHECK-UNKNOWN-NAME` and `JSON.schema(T)` is `CHECK-NOT-DECODABLE`.
+
+```agentica
+@Derive(json)
+struct User
+  name: String
+  age: Int
+end
+
+@Derivation(json)
+def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
+
+@Derivation(json)
+def schema_text[T]() -> String = JSON.schema(T).to_s
+
+def main() -> Void
+  puts(User.from_json("{\"name\": \"Ana\", \"age\": 25}"))
+  puts(User.schema_text == JSON.schema(User).to_s)
+end
+```
+
+```output
+ok(User(name: "Ana", age: 25))
+true
+```
+
 A codec can be a parameter, a struct field or a list item, as a function value can. Like a function value, it cannot be printed or compared, and it cannot be a constant or an `ATS` value. `IO.inspect` refuses a value that holds a codec (`CHECK-TYPE-MISMATCH`; in a generic body, `IO.inspect(x)` of a `T` that is a codec prints the record of its name and members). `Codec` is reserved, as a type name and as an import alias (`import Codec from "..."` is `CHECK-REDEFINED-NAME`; pick another alias).
 
 ## Optional values

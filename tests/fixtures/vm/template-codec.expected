@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 112,
+  "stdout": [
+    "ok(User(name: \"Ana\", age: 41, home: Address(city: \"Lima\", zip: none)))",
+    "ok(Address(city: \"Quito\", zip: some(\"170150\")))",
+    "error(\"city: expected required field\", kind: \"json.decode\")",
+    "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"age\":{\"type\":\"integer\",\"minimum\":-9223372036854775808,\"maximum\":9223372036854775807},\"home\":{\"$ref\":\"#/$defs/Address\"}},\"required\":[\"name\",\"age\",\"home\"],\"$defs\":{\"Address\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"zip\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}},\"required\":[\"city\"]}}}",
+    "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"zip\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}},\"required\":[\"city\"]}",
+    "true",
+    "ok(User(name: \"Ann\", age: 7, home: Address(city: \"Cusco\", zip: none)))",
+    "true",
+    "ok(Mode.Off)",
+    ""
+  ],
+  "stderr": []
+}

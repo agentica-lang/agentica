@@ -9,7 +9,7 @@ import json
 from pathlib import PureWindowsPath
 
 from tests.agentica_test import cli, run
-from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered
+from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered, main_of
 
 TYPES = """struct User
   name: String
@@ -178,6 +178,29 @@ def uses(lib, call, mine=""):
 
 
 MINE = "struct Mine\n  name: String\n\n  private\n\n  key: String\nend\n\n"
+CODEC = """@Derivation(json_text)
+def from_json[T](text: String) -> Result[T] = T.codec.decode(text)
+
+@Derivation(json_text)
+def schema_of[T](value: T) -> String = JSON.schema(T).to_s
+
+def encoded[T](value: T) -> String
+  comptime for field in T.members
+    puts(field.name)
+  end
+
+  T.codec.encode(value)
+end
+
+"""
+PLAIN = "def plain[T](value: T) -> String\n  %s\nend\n\n"
+
+
+def decoding(*lines):
+    """A program with the templates of CODEC whose main runs `lines`."""
+    return TYPES + "struct Handle\n  run: Fn[Int, Int]\nend\n\n" + CODEC + "def main() -> Void\n" + "".join(
+        "  %s\n" % line for line in lines) + "end\n"
+
 
 # (name, program, code or None, the text the span covers or None)
 CASES = [
@@ -255,6 +278,31 @@ CASES = [
     ("a template in a module block", TYPES + "module Rows\n" + "".join("  %s\n" % line if line else "\n" for line in
                                                                         CELLS.rstrip("\n").split("\n")) + "end\n\n"
      "def main() -> Void\n  puts(Rows.cells(User(name: \"a\", age: 1)))\nend\n", None, None),
+    ("T.codec and JSON.schema(T) bound to a struct", decoding('found: Result[User] = from_json("{}")', "puts(found)",
+                                                              'puts(schema_of(User(name: "a", age: 1)))'), None, None),
+    ("T.codec bound to a generic struct", decoding('box: Result[Box[Int]] = from_json("{}")', "puts(box)",
+                                                   'puts(schema_of(Box(label: "b", value: 1)))'), None, None),
+    ("T.codec bound to a type that is not decodable", decoding('found: Result[Int] = from_json("1")', "puts(found)"),
+     "CHECK-NOT-DECODABLE", "T"),
+    ("T.codec bound to a list", decoding('found: Result[List[Int]] = from_json("[1]")', "puts(found)"),
+     "CHECK-TYPE-MISMATCH", "T"),
+    ("JSON.schema(T) bound to a struct that is not decodable",
+     decoding("puts(schema_of(Handle(run: ->(x: Int) { x })))"), "CHECK-NOT-DECODABLE", "T"),
+    ("JSON.decode with T in a template", decoding().replace("JSON.schema(T).to_s", 'JSON.decode("{}", T)'),
+     "CHECK-NOT-DECODABLE", "T"),
+    ("T.codec in a generic function that is no template", TYPES + PLAIN % "T.codec.encode(value)" + main_of(
+        'puts(plain(User(name: "a", age: 1)))'), "CHECK-UNKNOWN-NAME", "T.codec"),
+    ("JSON.schema(T) in a generic function that is no template", TYPES + PLAIN % "JSON.schema(T).to_s" + main_of(
+        'puts(plain(User(name: "a", age: 1)))'), "CHECK-NOT-DECODABLE", "T"),
+    ("T.codec of another module's private struct", uses(CODEC, "L.encoded(C.open())"), "CHECK-PRIVATE-FIELD",
+     "C.open()"),
+    ("JSON.schema(T) of another module's private struct", uses(CODEC, "L.schema_of(C.open())"),
+     "CHECK-PRIVATE-FIELD", "C.open()"),
+    ("T.codec of a derivation that forges another module's private struct",
+     uses(CODEC, 'forge().ok?', "def forge() -> Result[C.Conn] = L.from_json(\"{}\")\n\n"),
+     "CHECK-PRIVATE-FIELD", 'L.from_json("{}")'),
+    ("T.codec of the caller's private struct",
+     uses(CODEC, 'L.encoded(Mine(name: C.open().id.to_s, key: "k"))', MINE), None, None),
 ]
 
 batch = Batch()
@@ -381,3 +429,23 @@ def test_type_at_inside_a_template_answers_with_its_first_instance(tmp_path):
     result = run(cli() + ["type-at", "%s:%d:%d" % (path, row + 1, column)])
     assert result.code == 0, result.stderr
     assert result.stdout.split("\n")[0].endswith("value: Box[String]")
+
+
+def test_a_codec_problem_in_an_instance_names_the_call_that_asked_for_it(checked):
+    source = decoding('found: Result[Int] = from_json("1")', "puts(found)")
+    found = checked(source)
+    lines = source.split("\n")
+    call = next(index for index, line in enumerate(lines) if 'from_json("1")' in line)
+    assert found["help"].startswith("in from_json[Int], asked for at ")
+    assert found["help"].endswith(":%d:%d" % (call + 1, lines[call].index('from_json("1")') + 1))
+
+
+def test_type_at_of_t_codec_answers_with_the_first_instance(tmp_path):
+    source = decoding('found: Result[User] = from_json("{}")', "puts(found)")
+    path = tmp_path / "main.agc"
+    path.write_text(source, encoding="utf-8")
+    lines = source.split("\n")
+    row = next(index for index, line in enumerate(lines) if "T.codec.decode" in line)
+    result = run(cli() + ["type-at", "%s:%d:%d" % (path, row + 1, lines[row].index("T.codec") + 3)])
+    assert result.code == 0, result.stderr
+    assert result.stdout.split("\n")[0].endswith("Codec[User]"), result.stdout

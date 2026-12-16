@@ -908,7 +908,8 @@ def test_a_private_derivation_stays_in_the_stub(ws):
     assert b"return shape" not in stubs[0]
 
 
-# A module that declares a public derivation, with a value method and a method of the type, and a private one.
+# A module that declares a public derivation, with a value method and a method of the type, a private one, and a
+# function whose body the stub blanks.
 LABELS = """@Derivation(labeled)
 def label[T](value: T) -> String
   parts: List[String] = []
@@ -921,6 +922,10 @@ end
 
 @Derivation(labeled)
 def label_size[T]() -> Int
+  return 1
+end
+
+def version() -> Int
   return 1
 end
 
