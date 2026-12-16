@@ -40,6 +40,8 @@ TLS.upgrade(socket: TCP.Socket, context: TLS.Context, host: String, timeout_ms: 
 UDP.bind(host: String, port: Int) -> Result[UDP.Socket]
 UDP.local_port(socket: UDP.Socket) -> Int
 UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.connect(socket: UDP.Socket, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.send(socket: UDP.Socket, bytes: Bytes, timeout_ms: Int) -> Result[Void]   # connected
 UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
 UDP.close(socket: UDP.Socket) -> Void
 
@@ -55,8 +57,10 @@ UDP.Datagram(data: Bytes, host: String, port: Int)   # host is numeric: "127.0.0
   error (`net.too_large`) and is gone, never cut. `bind` keeps the first
   address that binds: give `"127.0.0.1"` or `"::1"` to pick the family; an IPv4
   socket talks only to IPv4 addresses. A timeout does not close a UDP socket.
-  Datagrams wait in the system's buffer, which drops what does not fit. No
-  broadcast, multicast or socket options.
+  Datagrams wait in the system's buffer, which drops what does not fit.
+  `connect` (once) fixes the peer: `send` then takes no host and port, and
+  `recvfrom` gets only the peer's datagrams. No broadcast, multicast or socket
+  options.
 
 - A `TLS.Context` is the TLS setup of one role, built once (the PEM files are
   read and checked then) and shared by every socket, listener and HTTP client

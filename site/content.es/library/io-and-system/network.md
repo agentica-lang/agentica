@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "251083c75799"
+source_hash: "decb60b6ff0f"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -232,7 +232,7 @@ Cerrar dos veces no es un error. Cierra antes solo cuando no debe esperar a que 
 
 ## UDP {#udp}
 
-UDP envía y recibe datagramas: cada `UDP.send` es un datagrama, y cada `UDP.recvfrom` toma un datagrama entero o nada. No hay conexión, y el sistema puede descartar, repetir o reordenar datagramas. No se admiten broadcast, multicast ni opciones de socket.
+UDP envía y recibe datagramas: cada `UDP.send` es un datagrama, y cada `UDP.recvfrom` toma un datagrama entero o nada. No hay conexión (`UDP.connect` solo fija un peer), y el sistema puede descartar, repetir o reordenar datagramas. No se admiten broadcast, multicast ni opciones de socket.
 
 ### UDP.bind y UDP.local_port {#udpbind-and-udplocal_port}
 
@@ -271,6 +271,37 @@ end
 ```output
 ok("pong")
 error("network: operation timed out", kind: "net.timeout")
+```
+
+### UDP.connect {#udpconnect}
+
+```signature
+UDP.connect(socket: UDP.Socket, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.send(socket: UDP.Socket, bytes: Bytes, timeout_ms: Int) -> Result[Void]
+```
+
+`connect` le da al socket un peer; no sale ningún datagrama. Después, `send` sin host ni puerto envía al peer, y `recvfrom` devuelve solo los datagramas del peer: el sistema descarta los demás, y uno que llegó de otro emisor antes del connect se salta. Un `recvfrom` que ya espera sigue esperando el siguiente datagrama del peer. El host se resuelve dentro de la familia del socket, y el tiempo de espera cubre esa búsqueda. Un socket se conecta una vez. Estas formas devuelven un error de clase `argument`: un segundo `connect` (`network: socket is already connected`), un `send` con host y puerto en un socket conectado (`network: socket is connected; send without a host and port`) y un `send` sin ellos en un socket que no está conectado (`network: socket is not connected; give a host and port`).
+
+Cuando nada escucha en el puerto del peer, el sistema puede avisarlo después de un `send`: un `send` o un `recvfrom` posterior puede devolver entonces un error de clase `net.refused`, y el socket sigue. Windows no lo avisa.
+
+```agentica
+def main() -> Void
+  server = UDP.bind("127.0.0.1", 0).unwrap!
+  client = UDP.bind("127.0.0.1", 0).unwrap!
+  UDP.connect(client, "127.0.0.1", UDP.local_port(server), 2000).unwrap!
+  UDP.send(client, "ping".bytes, 2000).unwrap!
+  got = UDP.recvfrom(server, 1024, 2000).unwrap!
+  UDP.send(server, "pong".bytes, got.host, got.port, 2000).unwrap!
+  IO.inspect(UDP.recvfrom(client, 1024, 2000).unwrap!.data.decode("UTF-8"))
+  IO.inspect(UDP.send(client, "ping".bytes, "127.0.0.1", got.port, 2000))
+  UDP.close(server)
+  UDP.close(client)
+end
+```
+
+```output
+ok("pong")
+error("network: socket is connected; send without a host and port", kind: "argument")
 ```
 
 ### UDP.close {#udpclose}

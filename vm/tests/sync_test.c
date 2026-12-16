@@ -203,6 +203,7 @@ static void test_leaf_direct_and_parking_rows(void) {
       {"Task.await", 2, false, false, true},     {"TCP.send", 3, false, false, true},
       {"TLS.connect", 4, false, false, true},    {"File.each_line", 4, false, false, false},
       {"DNS.lookup", 2, false, false, true},     {"UDP.recvfrom", 3, false, false, true},
+      {"UDP.send", 3, false, false, true},       {"UDP.connect", 4, false, false, true},
   };
   for (size_t k = 0; k < sizeof expected / sizeof expected[0]; k++) {
     const char *name = expected[k].name;

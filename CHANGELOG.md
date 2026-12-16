@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `UDP` sends and receives unicast datagrams: `UDP.bind`, `UDP.send`, `UDP.recvfrom` (a `UDP.Datagram` with the sender), `UDP.local_port` and `UDP.close` (#2316).
 - `Dir.sync(path, timeout_ms)` waits until a folder's entries are on the disk (fsync), so a file made, removed or renamed in it survives a power loss; on Windows it only checks the folder (#2177).
 - `File.truncate(handle, size, timeout_ms)` writes the buffered output, then cuts the file to `size` bytes or extends it with zero bytes (#2177).
+- `UDP.connect` gives a UDP socket one peer: `UDP.send(socket, bytes, timeout_ms)` sends to it, and `UDP.recvfrom` takes only its datagrams (#2316).
 
 ### Changed
 

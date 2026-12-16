@@ -547,6 +547,7 @@ Time.now
 Time.now_ms
 UDP.bind
 UDP.close
+UDP.connect
 UDP.local_port
 UDP.recvfrom
 UDP.send
