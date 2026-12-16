@@ -17,6 +17,10 @@ $(VM_BUILD)/%-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(VM_OBJS) $(VM_OBJ)/fuzz.o $(VM
 $(VM_BUILD)/windows_remove-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_OBJ)/file_windows.o,$(VM_OBJS)) $(VM_OBJ)/fuzz.o $(VM_OBJ)/tests/windows_remove_test.o $(VM_LINK_LIBS) $(VM_STAMP)
 	$(VM_LINK)
 
+# This test includes vm/udp.c to reach its static functions, so it links without udp.o.
+$(VM_BUILD)/udp-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_OBJ)/udp.o,$(VM_OBJS)) $(VM_OBJ)/fuzz.o $(VM_OBJ)/tests/udp_test.o $(VM_LINK_LIBS) $(VM_STAMP)
+	$(VM_LINK)
+
 # The native module that native_module-test opens as a shared library, next to it: tests/fixtures/native/module_demo.c
 # built like a module of a package, with no symbol of the VM to link against (-z defs on Linux finds any).
 NATIVE_DEMO := $(VM_BUILD)/$(if $(filter Windows_NT,$(VM_OS)),module_demo.dll,$(if $(filter Darwin,$(shell uname -s)),libmodule_demo.dylib,libmodule_demo.so))
@@ -59,7 +63,7 @@ vm-tsan:
 # those.
 # vm-tsan-run runs them too, except the native-call module, which vm-tsan-native runs with TSan-built peers, and the BDD
 # and coverage modules, which vm-tsan-sweep runs weekly (273 of the 928 s of TSan modules).
-VM_MULTICORE_MODULES := tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_process.py \
+VM_MULTICORE_MODULES := tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_process.py \
   tests/test_process_lifecycle.py tests/test_bdd.py tests/test_vm_native.py tests/test_cli_coverage.py
 test-multicore: dist/agentica$(EXE)
 	@$(MAKE) --no-print-directory test-py TESTS="tests/test_vm_multicore.py"
@@ -307,7 +311,7 @@ sweep-jit: vm-diff-build
 
 # The test modules that run against the built binary (make test-py runs them; the ASan job runs them on the sanitizer
 # binary). They need dist/agentica, which make builds first; without it a module skips locally and fails in CI.
-VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_jit.py
+VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_jit.py
 SANITIZE_JOBS ?= 4
 
 # The same modules with young chunks that fault once their task let them go (AGENTICA_GC_YOUNG=check, Linux and macOS),

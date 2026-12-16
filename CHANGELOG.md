@@ -11,6 +11,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `TCP.remote_port(socket)` returns the port of the peer, `0` for a closed socket (#2318).
+- `UDP` sends and receives unicast datagrams: `UDP.bind`, `UDP.send`, `UDP.recvfrom` (a `UDP.Datagram` with the sender), `UDP.local_port` and `UDP.close` (#2316).
+
+### Changed
+
+- **Breaking:** `UDP` is a reserved name (#2316).
 
 ## [0.46.0-beta.1] - 2026-12-15
 

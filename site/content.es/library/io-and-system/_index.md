@@ -2,13 +2,13 @@
 title: IO y sistema
 weight: 5
 description: Entrada y salida estándar, archivos, otros programas, la red y el sistema.
-source_hash: "6effb2b47a81"
+source_hash: "28afe94e208d"
 ---
 
 - [IO](/library/io-and-system/io/): imprime en la salida estándar y en el error estándar, y lee la entrada estándar.
 - [File, Dir y Path](/library/io-and-system/files/): lee y escribe archivos, lista y crea directorios, y crea rutas.
 - [Process](/library/io-and-system/process/): inicia otros programas, se comunica con ellos y espera a que terminen.
-- [TCP, TLS y HTTP](/library/io-and-system/network/): consultas DNS, sockets, un cliente HTTP y un servidor HTTP.
+- [TCP, UDP, TLS y HTTP](/library/io-and-system/network/): consultas DNS, sockets, un cliente HTTP y un servidor HTTP.
 - [Archivo comprimido](/library/io-and-system/archive/): extrae a un directorio privado nuevo los archivos que indiques de un TAR o un ZIP.
 - [Logger](/library/io-and-system/logger/): niveles, handlers con nombre y líneas de texto o JSON en el error estándar.
 - [System, Time y Random](/library/io-and-system/system/): argumentos del programa, códigos de salida, relojes y números aleatorios.

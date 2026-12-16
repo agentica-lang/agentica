@@ -1,15 +1,15 @@
 ---
-title: TCP, TLS and HTTP
+title: TCP, UDP, TLS and HTTP
 weight: 4
-description: DNS lookups, TCP and TLS sockets and the HTTP/1.1 client and server of std/http.
+description: DNS lookups, TCP, UDP and TLS sockets and the HTTP/1.1 client and server of std/http.
 ---
 
 Network functions return a `Result` and take timeouts in milliseconds.
 
-- With `--deny-net` (or `--sandbox`), every DNS lookup, connect and listen returns an error that begins with `denied: --deny-net`, before any DNS query. With `--deny-fs`, a TLS call that names a file (a CA file, a certificate or a key) returns `denied: --deny-fs`.
+- With `--deny-net` (or `--sandbox`), every DNS lookup, connect, listen, UDP bind and UDP send returns an error that begins with `denied: --deny-net`, before any DNS query. With `--deny-fs`, a TLS call that names a file (a CA file, a certificate or a key) returns `denied: --deny-fs`.
 - Sockets, listeners, clients and servers are handles: `IO.inspect` prints `<TCP.Socket>`, they cannot be compared, and they close when the program ends.
 - A handle belongs to the task that opened it and closes when that task ends, so open it in the task that keeps it. [Task.spawn_owning](/library/concurrency/task/#taskspawn_owning) gives one to a new task.
-- Timeouts are positive milliseconds, up to the largest `Int`, taken as given: `0` or a negative one returns `network: timeout must be positive milliseconds`. A timeout covers the whole call, including the wait for another task using the same socket. After a timeout during active I/O the socket is closed, and later calls fail at once with `network: socket is closed`; a timeout while only waiting for a lock keeps it open.
+- Timeouts are positive milliseconds, up to the largest `Int`, taken as given: `0` or a negative one returns `network: timeout must be positive milliseconds`. A timeout covers the whole call, including the wait for another task using the same socket. After a timeout during active I/O a TCP socket is closed, and later calls fail at once with `network: socket is closed`; a timeout while only waiting for a lock keeps it open.
 
 ## DNS
 
@@ -228,6 +228,57 @@ TCP.close_listener(listener: TCP.Listener) -> Void
 ```
 
 Closing twice is fine. Close early only when it must not wait for the task to end. `TCP.close` returns at once; bytes of the write buffer still go out ([TCP.write](#tcpwrite-and-tcpflush)).
+
+## UDP
+
+UDP sends and receives datagrams: each `UDP.send` is one datagram, and each `UDP.recvfrom` takes one whole datagram or nothing. There is no connection, and the system may drop, repeat or reorder datagrams. Broadcast, multicast and socket options are not supported.
+
+### UDP.bind and UDP.local_port
+
+```signature
+UDP.bind(host: String, port: Int) -> Result[UDP.Socket]
+UDP.local_port(socket: UDP.Socket) -> Int
+```
+
+`bind` opens a socket on one address of the host: the first one that binds, so give a literal address (`"127.0.0.1"`, `"::1"`, `"0.0.0.0"`) to choose its family. An IPv4 socket sends to and receives from IPv4 addresses only, an IPv6 socket IPv6 ones. Port `0` picks a free port, and `local_port` tells which (ports are 0 to 65535 here, 1 to 65535 in `send`).
+
+### UDP.send and UDP.recvfrom
+
+```signature
+UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
+```
+
+`send` sends `bytes` (at most 65535; an IPv4 datagram carries at most 65507) as one datagram to `host` and `port`; the timeout covers the lookup of a host name. A datagram that the system cannot take at once waits in a queue: if the timeout passes there, `send` returns `net.timeout`, but the datagram may still go out later. `recvfrom` waits for the next datagram and returns a `UDP.Datagram` with `data`, and the sender's numeric `host` (`"127.0.0.1"`, `"::1"`, and a link-local address with its zone, `"fe80::1%eth0"`, on Windows `"fe80::1%12"`) and `port`, ready to answer with `send`. `max_bytes` is 1 to 65535. A datagram longer than `max_bytes` returns `network: datagram exceeds max_bytes` (kind `net.too_large`) and is gone, never cut; the next call takes the next datagram. One `recvfrom` of a socket waits at a time; the others queue in order.
+
+The socket reads only while a `recvfrom` waits, so datagrams wait in the system's receive buffer, and the system drops what does not fit there. A timeout does not close the socket: a datagram is whole or not there. A task cancelled while it waits takes no datagram.
+
+```agentica
+def main() -> Void
+  server = UDP.bind("127.0.0.1", 0).unwrap!
+  client = UDP.bind("127.0.0.1", 0).unwrap!
+  UDP.send(client, "ping".bytes, "127.0.0.1", UDP.local_port(server), 2000).unwrap!
+  got = UDP.recvfrom(server, 1024, 2000).unwrap!
+  UDP.send(server, "pong".bytes, got.host, got.port, 2000).unwrap!
+  IO.inspect(UDP.recvfrom(client, 1024, 2000).unwrap!.data.decode("UTF-8"))
+  IO.inspect(UDP.recvfrom(client, 1024, 50))
+  UDP.close(server)
+  UDP.close(client)
+end
+```
+
+```output
+ok("pong")
+error("network: operation timed out", kind: "net.timeout")
+```
+
+### UDP.close
+
+```signature
+UDP.close(socket: UDP.Socket) -> Void
+```
+
+Closing twice is fine. A call that waits on the socket returns `network: socket is closed`.
 
 ## TLS
 

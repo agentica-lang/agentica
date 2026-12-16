@@ -110,6 +110,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | dangling link | enlace colgado |  |
 | data | dato |  |
 | Data Table | tabla de datos |  |
+| datagram | datagrama | One UDP message |
 | daylight saving time | horario de verano |  |
 | deadline | plazo |  |
 | deadlock | interbloqueo |  |

@@ -1,15 +1,16 @@
-# TCP, TLS and DNS
+# TCP, UDP, TLS and DNS
 
-`TCP` and `TLS` are reserved; `TCP.Socket` and `TCP.Listener` are members of
-`TCP`. Handles are opaque (no constructor, equality, fields or JSON). A handle
-belongs to the task that opened it and closes when that task or the run ends
-(`tasks.md`). A server loop gives each connection its own task with
-`Task.spawn_owning(&serve, socket)`, so a crash closes only that connection.
+`TCP`, `UDP` and `TLS` are reserved; `TCP.Socket` and `TCP.Listener` are members
+of `TCP`, `UDP.Socket` and `UDP.Datagram` of `UDP`. Handles are opaque (no
+constructor, equality, fields or JSON). A handle belongs to the task that opened
+it and closes when that task or the run ends (`tasks.md`). A server loop gives
+each connection its own task with `Task.spawn_owning(&serve, socket)`, so a
+crash closes only that connection.
 
 No flag is needed for network access. With `--deny-net` (or `--sandbox`) every
-DNS lookup, connect and listen, `std/http` included, returns an error starting
-`denied: --deny-net` before any DNS query. With `--deny-fs`, a TLS call that
-names a file returns `denied: --deny-fs`.
+DNS lookup, connect, listen, UDP bind and UDP send, `std/http` included, returns
+an error starting `denied: --deny-net` before any DNS query. With `--deny-fs`, a
+TLS call that names a file returns `denied: --deny-fs`.
 
 ```text
 DNS.lookup(host: String, timeout_ms: Int = 30000) -> Result[List[String]]
@@ -36,11 +37,26 @@ TLS.server_context(options: TLS.ServerOptions) -> Result[TLS.Context]
 TLS.connect(host: String, port: Int, context: TLS.Context, timeout_ms: Int) -> Result[TCP.Socket]
 TLS.listen(host: String, port: Int, context: TLS.Context) -> Result[TCP.Listener]
 TLS.upgrade(socket: TCP.Socket, context: TLS.Context, host: String, timeout_ms: Int) -> Result[TCP.Socket]
+UDP.bind(host: String, port: Int) -> Result[UDP.Socket]
+UDP.local_port(socket: UDP.Socket) -> Int
+UDP.send(socket: UDP.Socket, bytes: Bytes, host: String, port: Int, timeout_ms: Int) -> Result[Void]
+UDP.recvfrom(socket: UDP.Socket, max_bytes: Int, timeout_ms: Int) -> Result[UDP.Datagram]
+UDP.close(socket: UDP.Socket) -> Void
 
 TLS.ClientOptions(ca_file: String = "", cert_file: String = "", key_file: String = "",
                  alpn: List[String] = [])
 TLS.ServerOptions(cert_file: String, key_file: String, alpn: List[String] = [])
+UDP.Datagram(data: Bytes, host: String, port: Int)   # host is numeric: "127.0.0.1", "::1"
 ```
+
+- UDP: each `send` is one datagram (at most 65535 bytes) and each `recvfrom`
+  one whole datagram with its sender; answer with `send(socket, data,
+  got.host, got.port, ...)`. A datagram over `max_bytes` (1..65535) is an
+  error (`net.too_large`) and is gone, never cut. `bind` keeps the first
+  address that binds: give `"127.0.0.1"` or `"::1"` to pick the family; an IPv4
+  socket talks only to IPv4 addresses. A timeout does not close a UDP socket.
+  Datagrams wait in the system's buffer, which drops what does not fit. No
+  broadcast, multicast or socket options.
 
 - A `TLS.Context` is the TLS setup of one role, built once (the PEM files are
   read and checked then) and shared by every socket, listener and HTTP client

@@ -380,10 +380,10 @@ the caller. A channel never handed over is closed only by `Channel.close`.
   `references/library-notes.md` lists what is a builtin from day one.
 - The core stays small, safe and stable: the language, the VM, the GC, the
   scheduler, tasks and channels, JSON, and the OS primitives that need the
-  event loop (files, processes, timers, TCP, TLS; UDP is not in the core
-  plan). Everything else is an extension: a package written in Agentica, and a
-  native library through the FFI only when it needs a library in C, C++ or
-  Rust. The core changes for bugs, platforms and speed.
+  event loop (files, processes, timers, TCP, UDP, TLS). Everything else is an
+  extension: a package written in Agentica, and a native library through the
+  FFI only when it needs a library in C, C++ or Rust. The core changes for
+  bugs, platforms and speed.
 - Each new core concept replaces something, or justifies itself against §14.1 to
   §14.5: how it waits, times out, is cancelled, ends and owns its handles. If it
   needs a second way for any of them, it does not go in. A planned subsystem

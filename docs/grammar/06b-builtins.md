@@ -86,8 +86,8 @@ of functions or a builtin type. A member the family lacks is
 `CHECK-UNKNOWN-NAME`, with the members in the help; a group of functions where
 a type is wanted is `CHECK-UNKNOWN-TYPE`. The families are `File`, `JSON`,
 `OpenSSL` (`Digest`, `HMAC`, `Cipher`, `CMAC`, `KDF`, `PKey`, `RSA`, `Random`),
-`Process`, `System`, `TCP`, `TLS`, `Test` and `Time` (`Date`, `TimeOfDay`,
-`NaiveDateTime`, `DateTime`).
+`Process`, `System`, `TCP`, `TLS`, `Test`, `Time` (`Date`, `TimeOfDay`,
+`NaiveDateTime`, `DateTime`) and `UDP`.
 
 The members `Time.Date`, `Time.TimeOfDay`, `Time.NaiveDateTime` and
 `Time.DateTime` of the `Time` family are records that only their builtins build
@@ -348,16 +348,16 @@ read `AGENTICA_SCHEDULERS`.
 Everything is allowed by default. `--deny-run`, `--deny-net`, `--deny-fs` and
 `--deny-env` each turn off a family of builtins: a call returns an error that
 begins with `denied: ` and the flag (`denied: --deny-fs`), and the program goes
-on. `--deny-net` stops every connect and listen of `TCP` and `TLS`, `std/http`
-too, before any DNS lookup. `--deny-fs` covers every `File`, `Dir` and `Path`
-call but `Path.join`, `Lazy.write_lines`, `Lazy.write_bytes`, and a TLS call
-that names a file. `--deny-env` covers `System.env` (`System.executable`,
-`System.hostname`, `System.os` and `System.pid` stay on: none of them is a
-credential; `System.executable` stays on under `--deny-fs` too). Each turns on
-`--deny-native`, since native code could do the same. `--sandbox` is all of
-them. The flags apply to the program, not to the front end; `agentica test`
-gives them to the test files, the step programs and the programs under test, not
-to its runner. The table of flags is in
+on. `--deny-net` stops every connect and listen of `TCP` and `TLS`, every bind
+and send of `UDP`, `std/http` too, before any DNS lookup. `--deny-fs` covers
+every `File`, `Dir` and `Path` call but `Path.join`, `Lazy.write_lines`,
+`Lazy.write_bytes`, and a TLS call that names a file. `--deny-env` covers
+`System.env` (`System.executable`, `System.hostname`, `System.os` and
+`System.pid` stay on: none of them is a credential; `System.executable` stays on
+under `--deny-fs` too). Each turns on `--deny-native`, since native code could
+do the same. `--sandbox` is all of them. The flags apply to the program, not to
+the front end; `agentica test` gives them to the test files, the step programs
+and the programs under test, not to its runner. The table of flags is in
 [Command line](../../site/content/cli.md#options).
 
 Calls nest at most 10000 deep in each task; a deeper call is
