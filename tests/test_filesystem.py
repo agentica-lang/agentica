@@ -1042,6 +1042,19 @@ def dynamic_elf(path):
     return any(struct.unpack(order + "I", table[k * size:k * size + 4])[0] == 3 for k in range(count))
 
 
+def fsync_shim_environment(root, log, extra=None):
+    """The environment of a VM run with fixtures/fsync_shim.c preloaded, built in root, logging to log."""
+    if not dynamic_elf(cli()[0]):
+        skip(SKIP_HOST_ONLY, "a static binary does not load an LD_PRELOAD library")
+    shim = root / "fsync_shim.so"
+    built = run([tool("cc"), "-shared", "-fPIC", "-O1", "-o", str(shim), str(FIXTURES / "fsync_shim.c"), "-ldl"])
+    assert built.code == 0, built.stderr
+    # An ASan VM checks that its runtime comes first among the loaded libraries; the shim only wraps two calls.
+    asan = ":".join(filter(None, [os.environ.get("ASAN_OPTIONS"), "verify_asan_link_order=0"]))
+    preload = ":".join(filter(None, [str(shim), os.environ.get("LD_PRELOAD")]))
+    return vm_environment({"LD_PRELOAD": preload, "FSYNC_SHIM_LOG": str(log), "ASAN_OPTIONS": asan, **(extra or {})})
+
+
 SYNC_PROGRAM = """def kind(r: Result[Void]) -> String
   case r
     ok(_) -> return "ok"
@@ -1069,23 +1082,96 @@ end
 @host_only(TARGET_OS != "linux", "the counting fdatasync is an LD_PRELOAD library of glibc, which macOS and Windows "
            "do not load; files-handles.agc checks File.sync's results everywhere")
 def test_file_sync_writes_the_buffer_then_fdatasyncs_the_file_and_refuses_a_closed_or_read_handle(new_dir):
-    if not dynamic_elf(cli()[0]):
-        skip(SKIP_HOST_ONLY, "a static binary does not load an LD_PRELOAD library")
     root = new_dir()
-    shim, log, path = root / "fsync_shim.so", root / "sync.log", root / "data.txt"
-    built = run([tool("cc"), "-shared", "-fPIC", "-O1", "-o", str(shim), str(FIXTURES / "fsync_shim.c"), "-ldl"])
-    assert built.code == 0, built.stderr
+    log, path = root / "sync.log", root / "data.txt"
     source = root / "program.agc"
     source.write_text(SYNC_PROGRAM, encoding="utf-8")
-    # An ASan VM checks that its runtime comes first among the loaded libraries; the shim only wraps two calls.
-    asan = ":".join(filter(None, [os.environ.get("ASAN_OPTIONS"), "verify_asan_link_order=0"]))
-    preload = ":".join(filter(None, [str(shim), os.environ.get("LD_PRELOAD")]))
-    env = vm_environment({"LD_PRELOAD": preload, "FSYNC_SHIM_LOG": str(log), "ASAN_OPTIONS": asan})
-    result = run(cli() + [source, path], env=env)
+    result = run(cli() + [source, path], env=fsync_shim_environment(root, log))
     assert (result.code, result.stdout.splitlines()) == (0, ["ok", "ok", "argument", "io.closed", "io.failed"]), result
     calls = log.read_text().splitlines() if log.exists() else []
     synced = [line for line in calls if line.split(" ")[1] == str(path)]
     assert synced == ["fdatasync %s 3" % path, "fdatasync %s 5" % path]
+
+
+RESULT_KIND = """def kind(r: Result[Void]) -> String
+  case r
+    ok(_) -> return "ok"
+    error(e) -> return e.kind
+  end
+end
+
+"""
+
+
+def test_dir_sync_takes_a_folder_and_refuses_a_file_a_missing_path_and_a_bad_timeout(new_dir, run_program):
+    root = new_dir()
+    (root / "file.txt").write_text("x")
+    output = run_program(RESULT_KIND + """def main() -> Void
+  dir = System.args()[0]
+  puts(kind(Dir.sync(dir)))
+  puts(kind(Dir.sync(dir, 0)))
+  puts(kind(Dir.sync(dir + "/missing")))
+  puts(kind(Dir.sync(dir + "/file.txt")))
+end
+""", args=[root])
+    assert output.splitlines() == ["ok", "argument", "io.not_found", "io.not_directory"]
+
+
+DIR_SYNC_PROGRAM = RESULT_KIND + """def main() -> Void
+  dir = System.args()[0]
+  puts(kind(Dir.sync(dir)))
+  puts(kind(Path.replace(dir + "/new.txt", dir + "/old.txt")))
+end
+"""
+
+
+@host_only(TARGET_OS != "linux", "the counting fsync is an LD_PRELOAD library of glibc, which macOS and Windows do not "
+           "load")
+@pytest.mark.parametrize("fail", [False, True])
+def test_dir_sync_and_path_replace_fsync_the_folder_and_report_its_failure(new_dir, fail):
+    root = new_dir()
+    folder, log = root / "folder", root / "sync.log"
+    folder.mkdir()
+    (folder / "old.txt").write_text("old")
+    (folder / "new.txt").write_text("new")
+    source = root / "program.agc"
+    source.write_text(DIR_SYNC_PROGRAM, encoding="utf-8")
+    env = fsync_shim_environment(root, log, {"FSYNC_SHIM_FAIL_DIR": "1"} if fail else None)
+    result = run(cli() + [source, folder], env=env)
+    expected = ["io.failed", "io.failed"] if fail else ["ok", "ok"]
+    assert (result.code, result.stdout.splitlines()) == (0, expected), result
+    calls = log.read_text().splitlines() if log.exists() else []
+    assert [line for line in calls if line.endswith(" dir")] == ["fsync %s dir" % folder] * 2
+    # The rename happened before the folder's flush failed: old.txt holds the new file either way.
+    assert ((folder / "old.txt").read_text(), (folder / "new.txt").exists()) == ("new", False)
+
+
+def test_file_truncate_writes_the_buffer_then_cuts_or_extends_the_file(new_dir, run_program):
+    root = new_dir()
+    data, log = root / "data.txt", root / "log.bin"
+    log.write_bytes(b"abcdef")
+    output = run_program(RESULT_KIND + """def main() -> Void
+  args = System.args()
+  out = File.open(args[0], "write").unwrap!
+  _ = File.write(out, "hello world")
+  puts(kind(File.truncate(out, 5)))
+  puts(kind(File.sync(out)))
+  puts(kind(File.truncate(out, -1)))
+  puts(kind(File.truncate(out, 5, 0)))
+  _ = File.close(out)
+  puts(kind(File.truncate(out, 0)))
+  input = File.open(args[0], "read").unwrap!
+  puts(kind(File.truncate(input, 0)))
+  _ = File.close(input)
+  appended = File.open(args[1], "append").unwrap!
+  puts(kind(File.truncate(appended, 3)))
+  _ = File.write(appended, "Z")
+  puts(kind(File.truncate(appended, 6)))
+  _ = File.close(appended)
+end
+""", args=[data, log])
+    assert output.splitlines() == ["ok", "ok", "argument", "argument", "io.closed", "io.failed", "ok", "ok"]
+    assert (data.read_bytes(), log.read_bytes()) == (b"hello", b"abcZ\0\0")
 
 
 @no_fifo

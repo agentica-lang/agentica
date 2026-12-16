@@ -16,6 +16,7 @@ File.write(handle: File.Handle, text: String, timeout_ms: Int = 30000) -> Result
 File.write_bytes(handle: File.Handle, bytes: Bytes, timeout_ms: Int = 30000) -> Result[Void]
 File.flush(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 File.sync(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]   # flush, then fdatasync
+File.truncate(handle: File.Handle, size: Int, timeout_ms: Int = 30000) -> Result[Void]   # flush, then cut or zero-extend
 File.close(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Void]
 File.each_line(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000) do |line| ... end -> Result[Void]
 File.foreach(path: String, buffer_bytes: Int = 65536, timeout_ms: Int = 30000) -> Lazy[String]   # lazy.md
@@ -36,6 +37,7 @@ File.try_lock(handle: File.Handle, timeout_ms: Int = 30000) -> Result[Bool]
 Dir.list(path: String, timeout_ms: Int = 30000) -> Result[List[String]]
 Dir.mkdir(path: String, timeout_ms: Int = 30000) -> Result[Void]
 Dir.mkdir_private(path: String, timeout_ms: Int = 30000) -> Result[Void]
+Dir.sync(path: String, timeout_ms: Int = 30000) -> Result[Void]   # fsync of the folder; Windows: check only
 Path.cwd() -> Result[String]
 Path.join(list: List[String]) -> Result[String]
 Path.resolve(path: String) -> Result[String]
@@ -136,7 +138,8 @@ also reads, and `each_line` and `foreach` default `buffer_bytes` to 65536.
   first. Write a new file beside `to`, then replace it, to swap a file whole:
   write `NAME.part`, `Path.replace` it, and remove the `.part` on any failure
   (`Path.rename` never replaces, so a second save fails). Test saving twice
-  into one folder.
+  into one folder. A failed flush of the folder after the rename is an error,
+  though `to` already names the new file.
 - `Path.join` uses host path rules. `Path.resolve` makes a lexical absolute path
   without resolving symlinks. `Path.cwd` and `Path.resolve` give no trailing `/`
   except at a root; `resolve` keeps one only when the path ends in `/`.
@@ -201,6 +204,9 @@ error(...)` work inside it.
   `File.close` or the end of the run, so a write error may show up late.
 - `flush` and `close` hand the data to the OS only; `File.sync` also waits until
   it is on the disk (a write handle; a pipe or FIFO is an error).
+- A file made, removed or renamed lasts a power loss only after `Dir.sync` of
+  its folder. `File.truncate` keeps the position: an `"append"` handle writes
+  at the new end; follow it with `File.sync`.
 
 ## Timeouts
 

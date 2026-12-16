@@ -51,6 +51,7 @@ DNS.lookup
 Dir.list
 Dir.mkdir
 Dir.mkdir_private
+Dir.sync
 Enum.name
 Enum.parse
 Error.is_a?
@@ -73,6 +74,7 @@ File.sha256.bytes
 File.stat
 File.symlink
 File.sync
+File.truncate
 File.try_lock
 File.write
 File.write_bytes.bytes

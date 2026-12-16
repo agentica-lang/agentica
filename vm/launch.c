@@ -259,7 +259,7 @@ static bool write_coverage(agc_vm *vm) {
     ok = agc_fs_close(fd) == 0 && ok;
     ok = ok && agc_fs_replace(fresh, rt->cover_path) == 0;
     if (ok)
-      agc_fs_sync_folder(rt->cover_path);
+      (void)agc_fs_sync_folder(rt->cover_path);
     else
       agc_fs_unlink(fresh);
   }

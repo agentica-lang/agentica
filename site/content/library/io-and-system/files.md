@@ -332,7 +332,7 @@ Writes what is buffered and waits until the file's data is on the disk, so it su
 - The handle must be open for writing (`"write"`, `"append"`, `"create_private"` or `"temp"`); a read handle is `io.failed`, a closed one `io.closed`.
 - A pipe, FIFO or terminal has no disk behind it: the call is an error (`EINVAL`) and does not write the buffered output; the next `File.flush` or `File.close` does.
 - After an error the state of the file's data is unknown: on Linux a second `File.sync` can give `ok` while the data is lost. Close the file and recover; do not retry and trust it.
-- It does not sync the folder, so a file just created or renamed may still be missing from it after a power loss.
+- It does not sync the folder, so a file just created or renamed may still be missing from it after a power loss; [`Dir.sync`](/library/io-and-system/files/#dirsync) does.
 - A timeout gives an error and closes the handle, as for the other calls on a handle, but the started sync runs to its end.
 
 ```agentica {mode="check"}
@@ -345,6 +345,31 @@ end
 
 def main() -> Void
   puts(append_record("log.txt", "first"))
+end
+```
+
+## File.truncate
+
+```signature
+File.truncate(handle: File.Handle, size: Int, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Writes what is buffered, then cuts the file to `size` bytes, or extends it with zero bytes when it is shorter. Use it to drop the torn tail of a log, then `File.sync` to make the new size last. It is `ftruncate` on POSIX and `SetFileInformationByHandle` with `FileEndOfFileInfo` on Windows.
+
+- The handle must be open for writing, as for `File.sync`; a read handle is `io.failed`, a closed one `io.closed`, and a pipe, FIFO or terminal is an error (`EINVAL`). A negative `size` is an `argument` error.
+- The position of the handle does not move: an `"append"` handle writes at the new end, a `"write"` handle goes on where it was and leaves zero bytes up to there.
+- A timeout gives an error and closes the handle, as for the other calls on a handle.
+
+```agentica {mode="check"}
+def drop_tail(path: String, kept: Int) -> Result[Void]
+  file = try File.open(path, "append", 1000)
+  try File.truncate(file, kept, 1000)
+  try File.sync(file, 5000)
+  File.close(file, 1000)
+end
+
+def main() -> Void
+  puts(drop_tail("log.txt", 0))
 end
 ```
 
@@ -492,6 +517,30 @@ def main() -> Void
 end
 ```
 
+## Dir.sync
+
+```signature
+Dir.sync(path: String, timeout_ms: Int = 30000) -> Result[Void]
+```
+
+Waits until the folder's entries are on the disk, so a file made, removed or renamed in it is still there, or still gone, after a power loss. On POSIX it is `fsync` of the folder. Windows has no folder flush: there the call only checks that `path` is a folder.
+
+- A missing `path` is `io.not_found`, and a path that is not a folder `io.not_directory`. A symbolic link to a folder is followed.
+- After an error the state of the folder is unknown, as after a failed `File.sync`.
+
+```agentica {mode="check"}
+def add_segment(folder: String, name: String) -> Result[Void]
+  file = try File.open(folder + "/" + name, "create_private", 1000)
+  try File.sync(file, 5000)
+  try File.close(file, 1000)
+  Dir.sync(folder, 5000)
+end
+
+def main() -> Void
+  puts(add_segment("/tmp", "segment-1"))
+end
+```
+
 ## Path.join
 
 ```signature
@@ -595,7 +644,7 @@ Renames the regular file `from` to `to` in one step, replacing what is at `to`, 
 
 - A file at `to` is replaced, and so is a symbolic link: the link itself, never its target (unlike `File.replace`, which writes through a link). A missing `to` is made.
 - A directory at `to` is an `io.is_directory` error and stays as it was. A directory `from` is `io.is_directory` too, and a `from` that is a symbolic link or another file that is not regular is `io.failed`.
-- `from` is synced to the disk before the rename. On POSIX the folder is flushed after it, so a power loss leaves the old file or the whole new one; Windows has no folder flush.
+- `from` is synced to the disk before the rename. On POSIX the folder is flushed after it, so a power loss leaves the old file or the whole new one; Windows has no folder flush. A failed flush of the folder is an error (`io.failed` for an I/O error), though `to` already names the new file.
 - The new file keeps its own permission bits and owner. Both paths must be on one file system; there is no copy fallback. POSIX uses `rename`, Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`.
 - On Windows `from` is opened for writing to flush it, so a read-only `from`, or one that another program holds open without write sharing, is `io.permission`. A read-only `to`, a `to` that another program holds open without `FILE_SHARE_DELETE`, and a directory link or junction at `to` are refused too.
 - A timeout gives an error but does not stop a rename in progress, which then still happens whole.

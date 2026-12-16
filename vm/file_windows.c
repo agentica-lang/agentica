@@ -668,6 +668,31 @@ int agc_fs_try_lock(int fd) {
   return -1;
 }
 
+/* SetFileInformationByHandle, which leaves the file pointer where it was (SetEndOfFile moves it). An append handle
+   lacks FILE_WRITE_DATA, which the change needs, so a second handle with write access is opened on the same file;
+   libuv's open shares write access, so that one is allowed. */
+int agc_fs_ftruncate(int fd, int64_t size) {
+  intptr_t raw = fd < 0 ? -1 : _get_osfhandle(fd);
+  if (raw == -1) {
+    errno = EBADF;
+    return -1;
+  }
+  FILE_END_OF_FILE_INFO end = {.EndOfFile.QuadPart = size};
+  if (SetFileInformationByHandle((HANDLE)raw, FileEndOfFileInfo, &end, sizeof end)) return 0;
+  DWORD error = GetLastError();
+  if (error == ERROR_ACCESS_DENIED) {
+    HANDLE writer = ReOpenFile((HANDLE)raw, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+    if (writer != INVALID_HANDLE_VALUE) {
+      bool cut = SetFileInformationByHandle(writer, FileEndOfFileInfo, &end, sizeof end);
+      error = cut ? 0 : GetLastError();
+      CloseHandle(writer);
+      if (cut) return 0;
+    }
+  }
+  agc_fs_set_error(uv_translate_sys_error((int)error));
+  return -1;
+}
+
 char *agc_fs_absolute(const char *path) {
   wchar_t *wide = native_path(path);
   if (!wide) return NULL;

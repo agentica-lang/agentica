@@ -352,6 +352,23 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "File.truncate",
+    parameters: [
+      Model.Named(name: "handle", type: Types.Type.Opaque("File.Handle")),
+      Model.Named(name: "size", type: Types.Type.Int),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int, default: Model.Default.Whole(30000)),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "File.truncate",
+    effects: ["filesystem"],
+    description: (
+      "Write the handle's buffered output, then cut the file to size bytes or extend it with zero bytes; the " +
+      "handle must be open for writing; VM only."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "File.try_lock",
     parameters: [
       Model.Named(name: "handle", type: Types.Type.Opaque("File.Handle")),
