@@ -2,7 +2,7 @@
 title: TCP, UDP, TLS y HTTP
 weight: 4
 description: Búsquedas DNS, sockets TCP, UDP y TLS, y el cliente y el servidor HTTP/1.1 de std/http.
-source_hash: "64c6676839e3"
+source_hash: "7af13dbde436"
 ---
 
 Las funciones de red devuelven un `Result` y reciben los tiempos de espera en milisegundos.
@@ -92,6 +92,35 @@ end
 ```output
 127.0.0.1
 ""
+```
+
+### TCP.remote_port {#tcpremote_port}
+
+```signature
+TCP.remote_port(socket: TCP.Socket) -> Int
+```
+
+El puerto del otro extremo, la pareja de [`TCP.remote_address`](#tcpremote_address): en un servidor, el propio puerto del cliente, así una línea de registro distingue a los clientes que están detrás de una misma dirección; en un cliente, el puerto del servidor. Un socket cerrado devuelve `0`. Los sockets TLS también lo tienen.
+
+```agentica
+def main() -> Void
+  listener = TCP.listen("127.0.0.1", 0).unwrap!
+  port = TCP.local_port(listener)
+  client = TCP.connect("127.0.0.1", port, 2000).unwrap!
+  server = TCP.accept(listener, 2000).unwrap!
+  puts(TCP.remote_port(client) == port)
+  puts(TCP.remote_port(server) > 0)
+  TCP.close(server)
+  puts(TCP.remote_port(server))
+  TCP.close(client)
+  TCP.close_listener(listener)
+end
+```
+
+```output
+true
+true
+0
 ```
 
 ### TCP.send y TCP.read_line {#tcpsend-and-tcpread_line}

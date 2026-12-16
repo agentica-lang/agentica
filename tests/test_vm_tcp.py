@@ -506,6 +506,39 @@ def write_peer(port, secure):
     return context.wrap_socket(peer, server_hostname="localhost")
 
 
+REMOTE_PORT_PROGRAM = WRITE_LISTEN + """\
+def main() -> Void
+  listener = open_listener()
+  puts(TCP.local_port(listener))
+  IO.flush()
+  socket = TCP.accept(listener, 5000).unwrap!
+  puts(TCP.remote_port(socket))
+  IO.flush()
+  back = TCP.connect("127.0.0.1", IO.gets().unwrap!.to_i!, 5000).unwrap!
+  puts(TCP.remote_port(back))
+  TCP.close(back)
+  TCP.close(socket)
+  puts("#{TCP.remote_port(socket)} #{TCP.remote_port(back)}")
+  TCP.close_listener(listener)
+end
+"""
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["tcp", "tls"])
+def test_remote_port_is_the_peers_port_on_both_sides_and_zero_after_the_close(tmp_path, adopt, secure):
+    vm = adopt(start_vm(compile_text(REMOTE_PORT_PROGRAM, "remote_port", tmp_path), *write_args(secure), stdin=True))
+    port = int(vm.next_line())
+    with write_peer(port, secure) as peer, socket.create_server(("127.0.0.1", 0)) as server:
+        assert int(vm.next_line()) == peer.getsockname()[1]
+        vm.process.stdin.write(b"%d\n" % server.getsockname()[1])
+        vm.process.stdin.flush()
+        accepted, _ = server.accept()
+        accepted.close()
+        assert int(vm.next_line()) == server.getsockname()[1]
+        assert vm.next_line() == "0 0"
+    assert vm.wait() == 0, vm.stderr_text()
+
+
 @pytest.mark.parametrize("secure", [False, True], ids=["tcp", "tls"])
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_writes_return_while_the_peer_does_not_read_and_a_flush_waits_for_every_byte(tmp_path, adopt, schedulers,
