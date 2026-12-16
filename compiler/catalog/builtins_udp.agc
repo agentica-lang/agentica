@@ -23,6 +23,21 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "UDP.connect",
+    parameters: [
+      Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket")),
+      Model.Named(name: "host", type: Types.Type.String),
+      Model.Named(name: "port", type: Types.Type.Int),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "UDP.connect",
+    effects: ["network"],
+    description: "Fix the socket's peer: send without an address, and receive only the peer's datagrams.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "UDP.local_port",
     parameters: [Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket"))],
     result: Types.Type.Int,
@@ -59,7 +74,22 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.Plain,
     implementation: "UDP.send",
     effects: ["network"],
-    description: "Send bytes as one datagram to host and port.",
-    alternatives: [],
+    description: "Send bytes as one datagram to host and port, or to the peer of a connected socket.",
+    alternatives: [
+      Model.Builtin(
+        name: "UDP.send",
+        parameters: [
+          Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket")),
+          Model.Named(name: "bytes", type: Types.Type.Bytes),
+          Model.Named(name: "timeout_ms", type: Types.Type.Int),
+        ],
+        result: Types.Type.Result(Types.Type.Void),
+        rule: Model.Rule.Plain,
+        implementation: "UDP.send",
+        effects: ["network"],
+        description: "Send bytes as one datagram to host and port, or to the peer of a connected socket.",
+        alternatives: [],
+      ),
+    ],
   ),
 ]
