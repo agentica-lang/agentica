@@ -93,6 +93,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "TCP.remote_port",
+    parameters: [Model.Named(name: "socket", type: Types.Type.Opaque("TCP.Socket"))],
+    result: Types.Type.Int,
+    rule: Model.Rule.Plain,
+    implementation: "TCP.remote_port",
+    effects: ["network"],
+    description: "Return the peer's port, or 0 when closed.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "TCP.read_line",
     parameters: [
       Model.Named(name: "socket", type: Types.Type.Opaque("TCP.Socket")),

@@ -153,10 +153,11 @@ struct agc_conn {
   bool secure, handshaken, tls_failed, flushing, raw_eof, clean_eof, half_closed;
   /* Made by TLS.upgrade (set before any other thread sees the net), on the server side when server_side. */
   bool upgraded, server_side;
-  /* The peer's IP address as text ("" when unknown), for TCP.remote_address: written once on the I/O thread when the
-     socket connects or is accepted (read_peer), before the request that hands the socket to a program finishes, and
-     never again, so a scheduler that holds the socket may read it. */
+  /* The peer's IP address as text ("" when unknown) and its port (0 then), for TCP.remote_address and TCP.remote_port:
+     written once on the I/O thread when the socket connects or is accepted (read_peer), before the request that hands
+     the socket to a program finishes, and never again, so a scheduler that holds the socket may read them. */
   char peer[PEER_TEXT];
+  int peer_port;
   /* The direct send (direct_send, #1188). `sock` is the OS socket of a connected link and `direct` says it is set: both
      are written once on the I/O thread before a program holds the socket (keep_sock). After that only head_value clears
      `direct`, for a WebSocket, and only direct_send and tls_direct_write read it, both on a scheduler: under rt->sync
@@ -945,9 +946,12 @@ static void read_peer(net *n, const tcp_link *k) {
   struct sockaddr_storage address;
   int len = sizeof address;
   n->peer[0] = '\0';
+  n->peer_port = 0;
   if (uv_tcp_getpeername(&k->tcp, (struct sockaddr *)&address, &len)) return;
   if (address.ss_family == AF_INET) {
-    if (uv_ip4_name((const struct sockaddr_in *)&address, n->peer, sizeof n->peer)) n->peer[0] = '\0';
+    const struct sockaddr_in *four = (const struct sockaddr_in *)&address;
+    if (uv_ip4_name(four, n->peer, sizeof n->peer)) n->peer[0] = '\0';
+    else n->peer_port = ntohs(four->sin_port);
     return;
   }
   if (address.ss_family != AF_INET6) return;
@@ -964,6 +968,7 @@ static void read_peer(net *n, const tcp_link *k) {
     rc = uv_ip6_name(six, n->peer, sizeof n->peer);
   }
   if (rc) n->peer[0] = '\0';
+  else n->peer_port = ntohs(six->sin6_port);
 }
 
 /* Notes the OS socket of a connected link for direct_send. I/O thread only, before a program holds the net. */
@@ -2090,6 +2095,13 @@ static agc_value builtin_remote_address(agc_vm *vm, agc_value *args, uint32_t sp
   return agc_string_value(agc_utf8_decode((const uint8_t *)n->peer, strlen(n->peer), "?"));
 }
 
+/* TCP.remote_port(socket): the peer's port, written with its address, or 0 where TCP.remote_address is "". */
+static agc_value builtin_remote_port(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  const net *n = live(agc_as_socket(vm, args[0]));
+  return agc_int(n && n->peer[0] ? n->peer_port : 0);
+}
+
 static void half_close_step(void *data) { agc_conn_half_close(data); }
 
 /* HttpWire.close_write (std-only): the half-close of std/http's lingering
@@ -2672,6 +2684,7 @@ const agc_builtin agc_tcp_builtins[] = {
   {"TCP.accept", 2, builtin_accept, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"TCP.local_port", 1, builtin_local_port, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"TCP.remote_address", 1, builtin_remote_address, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"TCP.remote_port", 1, builtin_remote_port, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"TCP.close_listener", 1, builtin_close_listener, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"TCP.close", 1, builtin_close, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"TCP.send", 3, builtin_send, AGC_NATIVE_NONE, AGC_COST_SIZE, true, false, false, true},
