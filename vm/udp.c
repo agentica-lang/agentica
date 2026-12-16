@@ -164,6 +164,12 @@ static bool address_of(const struct sockaddr *a, char *text, int64_t *port) {
   return true;
 }
 
+static void copy_peer(char *to, const char *host) {
+  size_t len = strnlen(host, PEER_TEXT - 1);
+  memcpy(to, host, len);
+  to[len] = '\0';
+}
+
 /* A datagram of LEN bytes from DATA for the waiting read Q: copied, or only its length when it is over the read's
    max_bytes (the read fails, and the datagram is gone, as a cut one would be). */
 static void deliver(request *q, const uint8_t *data, size_t len, const char *host, int64_t port) {
@@ -174,7 +180,7 @@ static void deliver(request *q, const uint8_t *data, size_t len, const char *hos
     if (!q->data) agc_out_of_memory();
     memcpy(q->data, data, len);
   }
-  memcpy(q->peer, host, PEER_TEXT);
+  copy_peer(q->peer, host);
   q->port = port;
   finish(q);
 }
@@ -188,7 +194,7 @@ static void keep(udp *n, const uint8_t *data, size_t len, const char *host, int6
     memcpy(d->data, data, len);
   }
   d->len = len;
-  memcpy(d->host, host, PEER_TEXT);
+  copy_peer(d->host, host);
   d->port = port;
   datagram **at = &n->kept;
   while (!front && *at) at = &(*at)->next;
