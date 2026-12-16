@@ -93,6 +93,35 @@ end
 ""
 ```
 
+### TCP.remote_port
+
+```signature
+TCP.remote_port(socket: TCP.Socket) -> Int
+```
+
+The port of the other side, the pair of [`TCP.remote_address`](#tcpremote_address): on a server, the client's own port, so a log line can tell apart clients behind one address; on a client, the server's port. A closed socket gives `0`. TLS sockets have it too.
+
+```agentica
+def main() -> Void
+  listener = TCP.listen("127.0.0.1", 0).unwrap!
+  port = TCP.local_port(listener)
+  client = TCP.connect("127.0.0.1", port, 2000).unwrap!
+  server = TCP.accept(listener, 2000).unwrap!
+  puts(TCP.remote_port(client) == port)
+  puts(TCP.remote_port(server) > 0)
+  TCP.close(server)
+  puts(TCP.remote_port(server))
+  TCP.close(client)
+  TCP.close_listener(listener)
+end
+```
+
+```output
+true
+true
+0
+```
+
 ### TCP.send and TCP.read_line
 
 ```signature

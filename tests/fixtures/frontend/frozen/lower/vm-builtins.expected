@@ -454,6 +454,7 @@ TCP.local_port
 TCP.read_line
 TCP.recv_bytes.bytes
 TCP.remote_address
+TCP.remote_port
 TCP.send
 TCP.send_bytes.bytes
 TCP.write

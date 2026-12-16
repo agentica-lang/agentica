@@ -29,6 +29,7 @@ TCP.close(socket: TCP.Socket) -> Void
 TCP.close_listener(listener: TCP.Listener) -> Void
 TCP.local_port(listener: TCP.Listener) -> Int
 TCP.remote_address(socket: TCP.Socket) -> String
+TCP.remote_port(socket: TCP.Socket) -> Int
 TLS.alpn(socket: TCP.Socket) -> String
 TLS.client_context(options: TLS.ClientOptions) -> Result[TLS.Context]
 TLS.server_context(options: TLS.ServerOptions) -> Result[TLS.Context]
@@ -59,7 +60,8 @@ TLS.ServerOptions(cert_file: String, key_file: String, alpn: List[String] = [])
 - Port 0 on listen picks an assigned port. Listen binds every address the host
   resolves to, on one port (`localhost` takes `127.0.0.1` and `::1`); addresses
   the system cannot use are skipped.
-- `TCP.remote_address` is the peer's IP without the port, `""` once closed.
+- `TCP.remote_address` is the peer's IP without the port, `""` once closed;
+  `TCP.remote_port` is the peer's port, `0` once closed.
 - `DNS.lookup` asks the system resolver (hosts file included), as `TCP.connect`
   does: every IPv4 and IPv6 address as text, in its order, no duplicates; an IP
   literal gives itself. Not found is an error starting `network: host not

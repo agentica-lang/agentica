@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `TCP.remote_port(socket)` returns the port of the peer, `0` for a closed socket (#2318).
+
 ## [0.46.0-beta.1] - 2026-12-15
 
 ### Added
