@@ -40,7 +40,7 @@ _Static_assert(AGC_SCALAR_TEXT >= 44, "range text needs 44 bytes");
 #define AGC_GLOBAL_FAILED 1
 
 typedef enum {
-  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32, AGC_T_PKEY
+  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32, AGC_T_PKEY, AGC_T_UDP
 } agc_tag;
 
 typedef struct {
@@ -280,6 +280,12 @@ typedef struct {
   agc_resource *state;
   int64_t port;
 } agc_listener;
+
+/* A UDP.Socket (vm/udp.c): its resource, the lock that keeps one UDP.recvfrom at a time, and its bound port. */
+typedef struct {
+  agc_resource *state, *reader;
+  int64_t port;
+} agc_udp_socket;
 
 /* The builtin record Error (#671) as the catalog lays it out: kind, message, code (Optional[Int]), details
    (Map[String, String]), cause (Optional[Error]) and location ("path:line:col"). Equality compares the fields before
@@ -941,6 +947,7 @@ agc_value agc_task_value(agc_task *t);
 agc_value agc_process_value(agc_process *p);
 agc_value agc_socket_value(agc_socket *s);
 agc_value agc_listener_value(agc_listener *l);
+agc_value agc_udp_value(agc_udp_socket *u);
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server);
 agc_pkey *agc_pkey_new(void);
 agc_value agc_pkey_value(agc_pkey *key);
@@ -965,6 +972,7 @@ agc_task *agc_as_task(agc_vm *vm, agc_value v);
 agc_process *agc_as_process(agc_vm *vm, agc_value v);
 agc_socket *agc_as_socket(agc_vm *vm, agc_value v);
 agc_listener *agc_as_listener(agc_vm *vm, agc_value v);
+agc_udp_socket *agc_as_udp(agc_vm *vm, agc_value v);
 agc_tls_context *agc_as_tls_context(agc_vm *vm, agc_value v);
 agc_pkey *agc_as_pkey(agc_vm *vm, agc_value v);
 agc_test_case *agc_as_test_case(agc_vm *vm, agc_value v);

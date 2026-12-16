@@ -130,7 +130,7 @@ static void table_marked(const agc_builtin *table, size_t count, bool shared) {
 }
 
 /* Which builtins the interpreter locks: marked by row. Every row of the tables of tasks, Task.map, channels, the
-   logger, processes, duplex channels, TCP and HTTP is locked (but the rows in `expected`); no row of the
+   logger, processes, duplex channels, TCP, UDP and HTTP is locked (but the rows in `expected`); no row of the
    pure libraries (String, Bytes, numbers, dates, JSON, Profile, Std, the regex matcher) or of DNS.lookup (own data) is.
    The mixed tables (the core one and File) are checked by row: stdin, handles and closes are locked, the output and
    the file calls that name a path are not. */
@@ -142,6 +142,7 @@ static void test_builtin_classes(void) {
   table_marked(agc_process_builtins, agc_process_builtin_count, true);
   table_marked(agc_duplex_builtins, agc_duplex_builtin_count, true);
   table_marked(agc_tcp_builtins, agc_tcp_builtin_count, true);
+  table_marked(agc_udp_builtins, agc_udp_builtin_count, true);
   table_marked(agc_http_server_builtins, agc_http_server_builtin_count, true);
   table_marked(agc_string_builtins, agc_string_builtin_count, false);
   table_marked(agc_bytes_builtins, agc_bytes_builtin_count, false);
@@ -201,7 +202,7 @@ static void test_leaf_direct_and_parking_rows(void) {
       {"Channel.recv", 2, false, false, true},   {"Channel.close", 1, false, false, false},
       {"Task.await", 2, false, false, true},     {"TCP.send", 3, false, false, true},
       {"TLS.connect", 4, false, false, true},    {"File.each_line", 4, false, false, false},
-      {"DNS.lookup", 2, false, false, true},
+      {"DNS.lookup", 2, false, false, true},     {"UDP.recvfrom", 3, false, false, true},
   };
   for (size_t k = 0; k < sizeof expected / sizeof expected[0]; k++) {
     const char *name = expected[k].name;

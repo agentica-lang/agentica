@@ -1689,6 +1689,7 @@ static bool handle_tag(agc_value v) {
     case AGC_T_HANDLE:
     case AGC_T_SOCKET:
     case AGC_T_LISTENER:
+    case AGC_T_UDP:
     case AGC_T_PROCESS:
     case AGC_T_HTTP_SERVER:
     case AGC_T_C_RESOURCE:

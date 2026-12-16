@@ -1,0 +1,27 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 175,
+  "stdout": [
+    "error(\"network: port must be 0..65535\", kind: \"argument\")",
+    "error(\"network: port must be 0..65535\", kind: \"argument\")",
+    "error(\"network: host cannot contain NUL\", kind: \"argument\")",
+    "net.failed",
+    "error(\"network: max_bytes must be 1..65535\", kind: \"argument\")",
+    "error(\"network: max_bytes must be 1..65535\", kind: \"argument\")",
+    "error(\"network: timeout must be positive milliseconds\", kind: \"argument\")",
+    "error(\"network: operation timed out\", kind: \"net.timeout\")",
+    "error(\"network: port must be 1..65535\", kind: \"argument\")",
+    "error(\"network: port must be 1..65535\", kind: \"argument\")",
+    "error(\"network: timeout must be positive milliseconds\", kind: \"argument\")",
+    "error(\"network: host cannot contain NUL\", kind: \"argument\")",
+    "error(\"network: a datagram is at most 65535 bytes\", kind: \"argument\")",
+    "error(\"network: datagram exceeds max_bytes\", kind: \"net.too_large\")",
+    "ok(\"next\")",
+    "error(\"network: socket is closed\", kind: \"net.closed\")",
+    "error(\"network: socket is closed\", kind: \"net.closed\")",
+    "true",
+    ""
+  ],
+  "stderr": []
+}

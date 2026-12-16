@@ -1,0 +1,65 @@
+import Types from "../syntax/types"
+import Model from "builtin_model"
+
+ROWS: List[Model.Builtin] = [
+  Model.Builtin(
+    name: "UDP.bind",
+    parameters: [Model.Named(name: "host", type: Types.Type.String), Model.Named(name: "port", type: Types.Type.Int)],
+    result: Types.Type.Result(Types.Type.Opaque("UDP.Socket")),
+    rule: Model.Rule.Plain,
+    implementation: "UDP.bind",
+    effects: ["network"],
+    description: "Open a UDP socket bound to an address; port zero chooses a free port.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "UDP.close",
+    parameters: [Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket"))],
+    result: Types.Type.Void,
+    rule: Model.Rule.Plain,
+    implementation: "UDP.close",
+    effects: ["network"],
+    description: "Close a UDP socket idempotently.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "UDP.local_port",
+    parameters: [Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket"))],
+    result: Types.Type.Int,
+    rule: Model.Rule.Plain,
+    implementation: "UDP.local_port",
+    effects: ["network"],
+    description: "Return the port the socket is bound to.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "UDP.recvfrom",
+    parameters: [
+      Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket")),
+      Model.Named(name: "max_bytes", type: Types.Type.Int),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int),
+    ],
+    result: Types.Type.Result(Types.Type.Struct("UDP.Datagram", [])),
+    rule: Model.Rule.Plain,
+    implementation: "UDP.recvfrom",
+    effects: ["network"],
+    description: "Receive one datagram and its sender; a datagram over max_bytes is an error, never cut.",
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "UDP.send",
+    parameters: [
+      Model.Named(name: "socket", type: Types.Type.Opaque("UDP.Socket")),
+      Model.Named(name: "bytes", type: Types.Type.Bytes),
+      Model.Named(name: "host", type: Types.Type.String),
+      Model.Named(name: "port", type: Types.Type.Int),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "UDP.send",
+    effects: ["network"],
+    description: "Send bytes as one datagram to host and port.",
+    alternatives: [],
+  ),
+]

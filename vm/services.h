@@ -291,6 +291,8 @@ extern const agc_builtin agc_tcp_builtins[];
 extern const size_t agc_tcp_builtin_count;
 extern const agc_builtin agc_dns_builtins[];
 extern const size_t agc_dns_builtin_count;
+extern const agc_builtin agc_udp_builtins[];
+extern const size_t agc_udp_builtin_count;
 extern const agc_builtin agc_tls_context_builtins[];
 extern const size_t agc_tls_context_builtin_count;
 extern const agc_builtin agc_http_server_builtins[];

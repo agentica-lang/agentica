@@ -3,6 +3,7 @@
 The shim is an LD_PRELOAD library, so this module runs on Linux only (tools/conformance.py lists it). The case that
 needs only the system resolver, `localhost`, is in test_vm_tcp.py and runs on every system.
 """
+import errno
 import os
 import subprocess
 
@@ -94,3 +95,27 @@ def test_dns_lookup_cancelled_while_queued_for_a_pool_thread_never_runs(tmp_path
     assert (result.code, result.stderr) == (0, ""), result
     assert result.stdout.splitlines() == ['ok(["127.0.0.1"])', "end"]
     assert log.read_text().splitlines() == ["slow.running"]
+
+
+# "mixed" lists an IPv6 address no interface has, then 127.0.0.1: a bind by name tries each address on a fresh socket,
+# so the IPv6 failure leaves the IPv4 bind free; when every address fails, the error is the IPv4 one (in use).
+UDP_BIND_PROGRAM = """\
+def main() -> Void
+  socket = UDP.bind("mixed", 0).unwrap!
+  port = UDP.local_port(socket)
+  puts(port > 0)
+  IO.inspect(UDP.bind("mixed", port))
+  UDP.send(socket, "hi".bytes, "127.0.0.1", port, 1000).unwrap!
+  IO.inspect(UDP.recvfrom(socket, 10, 5000).unwrap!.host)
+end
+"""
+
+
+@LINUX_ONLY
+def test_udp_bind_by_name_falls_back_to_the_next_address_and_keeps_the_meaningful_error(tmp_path):
+    result = run_with_shim(tmp_path, "udp_bind_mixed", UDP_BIND_PROGRAM)
+    assert (result.code, result.stderr) == (0, ""), result
+    lines = result.stdout.splitlines()
+    assert lines[0] == "true"
+    assert 'kind: "net.failed", code: %d,' % errno.EADDRINUSE in lines[1], lines[1]
+    assert lines[2] == '"127.0.0.1"'
