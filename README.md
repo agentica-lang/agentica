@@ -27,6 +27,8 @@ Save it as `hello.agc` and run it with `agentica hello.agc`.
 
 **[Read the documentation →](https://www.agentica-lang.com/agentica/)**
 
+Questions and talk: [Discord](https://discord.gg/wbNcpXYEJ4).
+
 Contributor resources: [language specification](docs/grammar.md) · [agent
 reference](.agents/skills/agentica-programming/SKILL.md) · [VM design](docs/vm/)
 · [issues](https://github.com/agentica-lang/agentica/issues) ·
