@@ -472,24 +472,17 @@ static void unlink_watch(agc_channel *inbox, agc_watch *w) {
   w->next = NULL;
 }
 
-/* With rt->sync held, as the registry entry and the signal list need. REASON is an Error, or void for a plain close;
-   a second close keeps the first one's. */
-static void shut(agc_vm *vm, agc_channel *c, agc_value reason) {
-  reason = agc_escape(reason);
-  agc_watch *w = NULL;
-  lock(vm, c);
-  bool was_closed = c->closed;
-  if (!was_closed) {
-    c->closed = true;
-    c->reason = reason;
-    c->reserved_slots = 0;
-    w = c->watch;
-    c->watch = NULL;
-    wake_all(vm, &c->senders, &c->senders_tail);
-    drained(vm, c);
-  }
-  unlock(vm, c);
-  if (was_closed) return;
+static void shut_locked(agc_vm *vm, agc_channel *c, agc_value reason, agc_watch **w_out) {
+  c->closed = true;
+  c->reason = reason;
+  c->reserved_slots = 0;
+  *w_out = c->watch;
+  c->watch = NULL;
+  wake_all(vm, &c->senders, &c->senders_tail);
+  drained(vm, c);
+}
+
+static void shut_finish(agc_vm *vm, agc_channel *c, agc_watch *w) {
   if (w) {
     agc_weak_clear(w->reply);
     unlink_watch(w->inbox, w);
@@ -499,6 +492,19 @@ static void shut(agc_vm *vm, agc_channel *c, agc_value reason) {
     agc_unregister(vm, c->state);
     c->state = NULL;
   }
+}
+
+/* With rt->sync held, as the registry entry and the signal list need. REASON is an Error, or void for a plain close;
+   a second close keeps the first one's. */
+static void shut(agc_vm *vm, agc_channel *c, agc_value reason) {
+  reason = agc_escape(reason);
+  agc_sync_assert(vm);
+  agc_watch *w = NULL;
+  lock(vm, c);
+  bool was_closed = c->closed;
+  if (!was_closed) shut_locked(vm, c, reason, &w);
+  unlock(vm, c);
+  if (!was_closed) shut_finish(vm, c, w);
 }
 
 static void close_owned(agc_vm *vm, agc_resource *r, agc_task *ender) {
@@ -719,6 +725,27 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
   return res;
 }
 
+/* ActorInbox.reply(reply, value): deliver `value` and close `reply` under one lock so actor shutdown never races
+   between send and close to stamp an answered request `actor: gone`. Never waits; returns whether `value` was
+   accepted. */
+static agc_value builtin_inbox_reply(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)span;
+  agc_sync_assert(vm);
+  agc_channel *c = agc_as_channel(vm, args[0]);
+  agc_value v = agc_escape(args[1]);
+  bool accepted = false;
+  agc_watch *w = NULL;
+  lock(vm, c);
+  bool was_closed = c->closed;
+  if (!was_closed) {
+    accepted = deliver(vm, c, v, false);
+    shut_locked(vm, c, agc_void(), &w);
+  }
+  unlock(vm, c);
+  if (!was_closed) shut_finish(vm, c, w);
+  return agc_bool(accepted);
+}
+
 void agc_channel_mark_actor(agc_vm *vm, agc_channel *inbox) {
   agc_sync_assert(vm);
   inbox->actor = ACTOR_RUNNING;
@@ -758,6 +785,7 @@ const agc_builtin agc_channel_builtins[] = {
   {"System.subscribe", 1, builtin_subscribe, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"System.signal_number", 1, builtin_signal_number, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"ActorInbox.send", 4, builtin_inbox_send, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
+  {"ActorInbox.reply", 2, builtin_inbox_reply, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
 };
 
 const size_t agc_channel_builtin_count = sizeof agc_channel_builtins / sizeof agc_channel_builtins[0];

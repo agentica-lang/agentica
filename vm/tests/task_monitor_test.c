@@ -350,7 +350,8 @@ static void test_actor_watch_race(void) {
         agc_value rargs[2] = {watch_reply, agc_int(0)};
         agc_value rv = call("Channel.recv", 2, rargs);
         const agc_result *r = agc_as_result(&vm, rv);
-        assert(!r->ok && strcmp(agc_as_string(&vm, r->value)->data, "actor: gone") == 0);
+        const agc_string *s = agc_as_string(&vm, r->value);
+        assert(!r->ok && s->bytes == strlen("actor: gone") && memcmp(s->data, "actor: gone", s->bytes) == 0);
       }
     }
   }

@@ -16,7 +16,7 @@
 #if defined(__linux__) || defined(__APPLE__)
 
 enum {
-  NEW, NEW_UNBOUNDED, SEND, RECV, CLOSE, CLOSE_REASON, CLOSED, EMPTY, ADDRESS, ADDRESS_SEND, WATCH, COUNT
+  NEW, NEW_UNBOUNDED, SEND, RECV, CLOSE, CLOSE_REASON, CLOSED, EMPTY, ADDRESS, ADDRESS_SEND, WATCH, REPLY, COUNT
 };
 
 static agc_vm vm;
@@ -699,6 +699,7 @@ static void watch_fail(agc_value addr, agc_value reply, const char *code) {
 
 static void test_actor_inbox_watch(void) {
   agc_value inbox = make_channel(4);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, inbox));
   agc_value addr = address_of(inbox);
   agc_value reply = make_channel(1);
   watch_fail(agc_int(1), reply, "RUNTIME-INTERNAL");
@@ -712,10 +713,19 @@ static void test_actor_inbox_watch(void) {
   /* Watching itself, watching twice, or watching a closed channel does not crash or corrupt. */
   agc_value self_args[4] = {addr, agc_int(1), agc_int(0), inbox};
   assert(sent(now(main_task, WATCH, self_args)));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 0);
   agc_value args[4] = {addr, agc_int(2), agc_int(0), reply};
   assert(sent(now(main_task, WATCH, args)));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 1);
   assert(sent(now(main_task, WATCH, args)));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 1);
   close_channel(reply);
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 0);
+  agc_value closed_reply = make_channel(1);
+  close_channel(closed_reply);
+  agc_value closed_args[4] = {addr, agc_int(3), agc_int(0), closed_reply};
+  assert(sent(now(main_task, WATCH, closed_args)));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 0);
   close_channel(inbox);
   assert(failed(now(main_task, WATCH, args), "channel: closed"));
 
@@ -782,6 +792,46 @@ static void test_actor_inbox_watch(void) {
   assert(agc_channel_watch_count(agc_as_channel(&vm, ib_cb)) == 0);
   agc_channel_close_watched(&vm, agc_as_channel(&vm, ib_cb));
   assert(!closed(r_cb));
+}
+
+/* ActorInbox.reply accepts the value and closes the channel under one lock, so actor end never stamps actor: gone
+   after a reply: covered for both an unparked caller and an already-parked receiver. */
+static void test_actor_inbox_reply(void) {
+  /* Unparked caller. */
+  agc_value inbox = make_channel(4);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, inbox));
+  agc_value addr = address_of(inbox);
+  agc_value reply = make_channel(1);
+  agc_value send_args[4] = {addr, agc_int(1), agc_int(0), reply};
+  assert(sent(now(main_task, WATCH, send_args)));
+  agc_value reply_args[2] = {reply, agc_int(42)};
+  assert(agc_as_bool(&vm, now(main_task, REPLY, reply_args)));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == 0);
+  assert(closed(reply));
+  assert(!agc_as_bool(&vm, now(main_task, REPLY, reply_args)));
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, inbox));
+  assert(got(recv(main_task, reply, 0), 42));
+  assert(failed(recv(main_task, reply, 0), "channel: closed"));
+
+  /* Parked receiver. */
+  agc_value inbox2 = make_channel(4);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, inbox2));
+  agc_value addr2 = address_of(inbox2);
+  agc_value reply2 = make_channel(1);
+  agc_value send_args2[4] = {addr2, agc_int(2), agc_int(0), reply2};
+  assert(sent(now(main_task, WATCH, send_args2)));
+  agc_task *receiver = agc_test_task();
+  agc_value recv_args[2] = {reply2, agc_int(5000)};
+  wait(receiver, RECV, recv_args);
+  agc_value reply_args2[2] = {reply2, agc_int(99)};
+  assert(agc_as_bool(&vm, now(main_task, REPLY, reply_args2)));
+  assert(next_ready() == receiver);
+  settle();
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox2)) == 0);
+  assert(closed(reply2));
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, inbox2));
+  assert(got(now(receiver, RECV, recv_args), 99));
+  assert(failed(recv(main_task, reply2, 0), "channel: closed"));
 }
 
 #ifndef AGC_NO_GC
@@ -918,6 +968,7 @@ static void all(void) {
   test_cancel_pending_wait();
   test_address();
   test_actor_inbox_watch();
+  test_actor_inbox_reply();
 #ifndef AGC_NO_GC
   test_address_gone();
   test_watch_scan_reclaims();
@@ -933,8 +984,8 @@ int main(void) {
   main_task = vm.task;
   static const char *names[COUNT] = {"Channel.new",     "Channel.new",       "Channel.send",   "Channel.recv",
                                      "Channel.close",   "Channel.close",     "Channel.closed?", "Channel.empty?",
-                                     "Channel.address", "Address.send",      "ActorInbox.send"};
-  static const uint32_t arities[COUNT] = {1, 0, 3, 2, 1, 2, 1, 1, 1, 3, 4};
+                                     "Channel.address", "Address.send",      "ActorInbox.send", "ActorInbox.reply"};
+  static const uint32_t arities[COUNT] = {1, 0, 3, 2, 1, 2, 1, 1, 1, 3, 4, 2};
   for (int k = 0; k < COUNT; k++) {
     calls[k] = agc_find_builtin((const uint8_t *)names[k], strlen(names[k]), arities[k]);
     assert(calls[k]);
