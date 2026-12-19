@@ -1254,3 +1254,55 @@ def test_actor_parent_cancelled_before_first_turn_gives_actor_gone() -> Result[V
   gate.close
   ok()
 end
+
+def test_worker_reply_before_actor_ends_keeps_answer_and_timeout_on_next_wait() -> Result[Void]
+  tokens: Channel[Actor.Reply[Int]] = Channel.new(1)
+  actor = Actor.start(
+    Actor.Behaviour(
+      init: -> { 0 },
+      handle: ->(count: Int, reply: Actor.Reply[Int]) {
+        _ = tokens.send(reply, 0)
+        Actor.continue(count)
+      },
+    ),
+  )
+
+  req = try Actor.send(actor.address, ->(reply: Actor.Reply[Int]) { reply })
+  token = try tokens.recv(5000)
+  try Test.assert(Actor.reply(token, 42), "worker reply should succeed")
+  try Actor.stop(actor, 5000)
+  try Test.eq(Actor.await(req, 5000), ok(42))
+  try Test.eq(Actor.await(req, 0), error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(Actor.poll(req, 0), error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(Actor.give_up(req), error("actor: timeout", kind: "channel.timeout"))
+  ok()
+end
+
+def test_cancelled_caller_polling_given_up_request_keeps_given_up() -> Result[Void]
+  gate: Channel[Bool] = Channel.new(1)
+  actor = Actor.start(
+    Actor.Behaviour(
+      init: -> { 0 },
+      handle: ->(count, msg) { handle(probe(), count, msg) },
+    ),
+  )
+
+  req = try Actor.send(actor.address, ->(reply) { Msg.Hold(gate, reply) })
+  try Test.eq(Actor.give_up(req), error("actor: timeout", kind: "channel.timeout"))
+  down: Channel[TaskDown] = Channel.new(1)
+  checked = Task.spawn do
+    Task.cancel(Task.current)
+    expected_poll: Result[Optional[Int]] = error("actor: given up", kind: "actor.given_up")
+    expected: Result[Int] = error("actor: given up", kind: "actor.given_up")
+    if Actor.poll(req, 0) != expected_poll or Actor.await(req, 0) != expected or Actor.give_up(req) != expected
+      _ = 1 / 0
+    end
+  end
+
+  _ = Task.monitor(checked, down, ->(d: TaskDown) { d })
+  notice = try down.recv(5000)
+  try Test.eq(notice.reason, TaskExit.Cancelled)
+  gate.close
+  try Actor.stop(actor, 5000)
+  ok()
+end
