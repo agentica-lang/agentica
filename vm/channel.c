@@ -733,16 +733,16 @@ static agc_value builtin_inbox_reply(agc_vm *vm, agc_value *args, uint32_t span)
   agc_sync_assert(vm);
   agc_channel *c = agc_as_channel(vm, args[0]);
   agc_value v = agc_escape(args[1]);
-  bool accepted = false;
   agc_watch *w = NULL;
   lock(vm, c);
-  bool was_closed = c->closed;
-  if (!was_closed) {
-    accepted = deliver(vm, c, v, false);
-    shut_locked(vm, c, agc_void(), &w);
+  if (c->closed || c->read_only) {
+    unlock(vm, c);
+    return agc_bool(false);
   }
+  bool accepted = deliver(vm, c, v, false);
+  shut_locked(vm, c, agc_void(), &w);
   unlock(vm, c);
-  if (!was_closed) shut_finish(vm, c, w);
+  shut_finish(vm, c, w);
   return agc_bool(accepted);
 }
 

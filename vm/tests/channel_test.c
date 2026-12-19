@@ -5,6 +5,7 @@
  * closed, another run, a freed channel). All of it again in a shared VM, where the channel and timer locks are real.
  */
 #include "../core.h"
+#include "builtin_test.h"
 #include "test_support.h"
 
 #include <assert.h>
@@ -794,6 +795,19 @@ static void test_actor_inbox_watch(void) {
   assert(!closed(r_cb));
 }
 
+static void test_reply_to_signal_channel(void) {
+  vm.rt->signal_found = true;
+  vm.rt->signal_variants[AGC_SIGNAL_WINCH] = 1;
+  agc_value winch = agc_enum_value(agc_new_enum(1, 0));
+  agc_value signals = agc_list_value(agc_list_from_array(&winch, 1));
+  const agc_result *r = agc_as_result(&vm, agc_test_call_row(&vm, "System.subscribe", 1, &signals));
+  assert(r->ok);
+  agc_value args[2] = {r->value, agc_int(42)};
+  assert(!agc_as_bool(&vm, now(main_task, REPLY, args)));
+  assert(!closed(args[0]) && empty(args[0]));
+  close_channel(args[0]);
+}
+
 /* ActorInbox.reply accepts the value and closes the channel under one lock, so actor end never stamps actor: gone
    after a reply: covered for both an unparked caller and an already-parked receiver. */
 static void test_actor_inbox_reply(void) {
@@ -969,6 +983,7 @@ static void all(void) {
   test_address();
   test_actor_inbox_watch();
   test_actor_inbox_reply();
+  test_reply_to_signal_channel();
 #ifndef AGC_NO_GC
   test_address_gone();
   test_watch_scan_reclaims();
@@ -981,6 +996,7 @@ int main(void) {
   agc_init();
   agc_io_init();
   agc_vm_init(&vm, NULL, stdout, stderr, INT64_MAX);
+  agc_io_watch_stop(&vm, 0);
   main_task = vm.task;
   static const char *names[COUNT] = {"Channel.new",     "Channel.new",       "Channel.send",   "Channel.recv",
                                      "Channel.close",   "Channel.close",     "Channel.closed?", "Channel.empty?",
