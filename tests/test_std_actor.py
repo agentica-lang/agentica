@@ -26,7 +26,7 @@ import pytest
 from tests.agentica_test import TESTS, cli, run, vm_environment
 
 # A test file and how many tests it has.
-FILES = [("actor_test.agc", 53), ("supervisor_test.agc", 12)]
+FILES = [("actor_test.agc", 62), ("supervisor_test.agc", 12)]
 
 
 @pytest.mark.parametrize("name,count", FILES)
@@ -56,3 +56,76 @@ def test_start_halts_on_options_out_of_range(tmp_path):
 def test_inbox_outside_an_actor_halts(tmp_path):
     line = "  inbox: Channel[Int] = Actor.inbox\n  inbox.close"
     assert halt_code(tmp_path, 'import Actor from "std/actor"', line) == "RUNTIME-UNWRAP-ERROR"
+
+
+def test_actor_cancelled_before_first_turn_gives_actor_gone(tmp_path):
+    program = tmp_path / "cancel_first_turn.agc"
+    program.write_text(
+        'import Actor from "std/actor"\n\n'
+        "enum Msg\n"
+        "  Get(Actor.Reply[Int])\n"
+        "end\n\n"
+        "def handle(state: Int, msg: Msg) -> Actor.Step[Int]\n"
+        "  case msg\n"
+        "    Msg.Get(reply) ->\n"
+        "      _ = Actor.reply(reply, state)\n"
+        "      Actor.continue(state)\n"
+        "  end\n"
+        "end\n\n"
+        "def main() -> Void\n"
+        "  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))\n"
+        "  req = Actor.send(actor.address, ->(reply: Actor.Reply[Int]) { Msg.Get(reply) }).unwrap!\n"
+        "  Task.cancel(actor.task)\n"
+        "  res = Actor.await(req, 3000)\n"
+        "  _ = Task.await(actor.task)\n"
+        "  puts(res)\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    result = run(cli() + [str(program)], env=vm_environment({"AGENTICA_SCHEDULERS": 1}))
+    assert (result.code, result.stderr, result.stdout.strip()) == (0, "", 'error("actor: gone", kind: "actor.gone")')
+
+
+def test_cancelled_caller_keeps_given_up(tmp_path):
+    # Self-cancellation ends the turn. Cancel from another scheduler and require a result from the last turn.
+    program = tmp_path / "cancel_given_up.agc"
+    program.write_text("""\
+import Actor from "std/actor"
+
+def caller(ready: Channel[Bool], results: Channel[Bool]) -> Result[Void]
+  inbox: Channel[Actor.Reply[Int]] = Channel.new(1)
+  req = try Actor.send(inbox.address, ->(reply: Actor.Reply[Int]) { reply })
+  _ = Actor.give_up(req)
+  ready.close
+  while true
+    case ready.recv(0)
+      error(e) if e.is_a?("task.cancelled") -> break
+      _ -> nil
+    end
+  end
+
+  polled: Result[Optional[Int]] = error("actor: given up", kind: "actor.given_up")
+  expected: Result[Int] = error("actor: given up", kind: "actor.given_up")
+  same = Actor.poll(req, 0) == polled and Actor.await(req, 0) == expected and Actor.give_up(req) == expected
+  results.send(same, 0)
+end
+
+def main() -> Void
+  results: Channel[Bool] = Channel.new(1)
+  for _ in 1..100
+    ready: Channel[Bool] = Channel.new(1)
+    t = Task.spawn do caller(ready, results) end
+    while !ready.closed?
+      next
+    end
+
+    Task.cancel(t)
+    _ = Task.await(t)
+    break if !results.empty?
+  end
+
+  puts(results.recv(0))
+end
+""", encoding="utf-8")
+    result = run(cli() + [str(program)], env=vm_environment({"AGENTICA_SCHEDULERS": 4}))
+    assert (result.code, result.stderr, result.stdout.strip()) == (0, "", "ok(true)")

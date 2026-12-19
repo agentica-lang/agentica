@@ -8,7 +8,7 @@ description: The std/supervisor module, a task that starts actors and starts aga
 
 - A child is an actor with a name and a register block. The supervisor runs the block with the address of each new actor, so a module puts it in its table of names. After a restart the actor has a new inbox, so a new address: a caller that looks the name up on each call reaches the new actor, and one that kept the old address gets `error("address: gone")`.
 - Only a crash starts a child again. A child that ends without a crash (its handler gave `Actor.done`) stays down.
-- A call that is waiting when its actor crashes ends with its timeout, and the messages in the old inbox are lost.
+- If the actor crashes, a call waiting for room in the inbox gets `address: gone`. A call whose message the inbox accepted but the actor did not answer gets `actor: gone` (kind `actor.gone`) at once. Messages left in the old inbox are lost.
 - The supervisor is a child of the task that calls `Supervisor.start`: a crash or cancel of that task cancels the supervisor and its actors. Start it from `main`.
 
 ## Supervisor.child

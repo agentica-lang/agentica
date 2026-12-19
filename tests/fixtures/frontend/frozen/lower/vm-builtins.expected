@@ -11,7 +11,9 @@ ATS.put_new
 ATS.size
 ATS.to_map
 ActorInbox.get
-ActorInbox.set
+ActorInbox.reply
+ActorInbox.send
+ActorInbox.spawn
 Address.send
 Base64.decode64.bytes
 Base64.encode64.bytes

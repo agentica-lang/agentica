@@ -65,6 +65,10 @@ private
 def check_spawn(cx: State.Cx, st: State.St, site: State.Site, owning: Bool) -> Result[State.Out]
   callback = try State.expr(cx, st, site.args[0], T.Type.Unknown)
   wanted = site.args.size - 1
+  if site.selected.name == "ActorInbox.spawn"
+    wanted = 1
+  end
+
   if !T.is?(callback.type, "Fn") or T.params(callback.type).size != wanted
     return error(spawn_mismatch(cx, callback, site, owning, wanted))
   end
@@ -84,6 +88,17 @@ def check_spawn(cx: State.Cx, st: State.St, site: State.Site, owning: Bool) -> R
         "owned buffer, or a value that holds one; Task.spawn passes any other value",
       ),
     )
+  end
+
+  if site.selected.name == "ActorInbox.spawn"
+    inbox = try State.expr(cx, handed.st, site.args[2], T.Type.Unknown)
+    if !T.is?(inbox.type, "Channel")
+      return error(
+        State.mismatch(cx, inbox.st, inbox.type, T.Type.Channel(T.Type.Var("M")), Ast.expr_span(site.args[2])),
+      )
+    end
+
+    return ok(State.Out(st: inbox.st, type: T.Type.Task(T.result(callback.type))))
   end
 
   ok(State.Out(st: handed.st, type: T.Type.Task(T.result(callback.type))))
