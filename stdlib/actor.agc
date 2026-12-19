@@ -99,9 +99,10 @@ def done[S](state: S) -> Step[S] = Step.Done(state)
 ## that ends after `reply` gave true leaves the value unread: that window is the caller's own code, not the actor's.
 ## A closed channel still gives its caller the answer it holds.
 def reply[R](to: Reply[R], value: R) -> Bool
-  sent = to.caller.alive? and to.answer.send(value, 0).ok?
+  return ActorInbox.reply(to.answer, value) if to.caller.alive?
+
   to.answer.close
-  sent
+  false
 end
 
 ## Sends a message, waiting at most `timeout_ms` for room in the inbox. Errors: `actor: timeout` when the inbox stays
@@ -198,6 +199,7 @@ def poll[R](request: Request[R], timeout_ms: Int) -> Result[Optional[R]]
       ok(some(value))
     error(e) ->
       return error(e) if e.is_a?("actor.gone")
+      return given_up_error() if request.given_up.closed?
       return timeout_error() if e.is_a?("task.cancelled")
 
       nothing_came(request)

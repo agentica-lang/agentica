@@ -41,4 +41,17 @@ ROWS: List[Model.Builtin] = [
     description: "Internal to std/actor: watch the reply channel on the inbox and send the message.",
     alternatives: [],
   ),
+  Model.Builtin(
+    name: "ActorInbox.reply",
+    parameters: [
+      Model.Named(name: "reply", type: Types.Type.Channel(Types.Type.Var("R"))),
+      Model.Named(name: "value", type: Types.Type.Var("R")),
+    ],
+    result: Types.Type.Bool,
+    rule: Model.Rule.Plain,
+    implementation: "ActorInbox.reply",
+    effects: ["concurrency"],
+    description: "Internal to std/actor: deliver the answer to a reply channel and close it.",
+    alternatives: [],
+  ),
 ]

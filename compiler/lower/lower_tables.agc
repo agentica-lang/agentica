@@ -106,7 +106,7 @@ VM_BUILTINS = Set.new([
   "OpenSSL.RSA.public_encrypt_oaep", "String.edit_distance", "String.jaro_winkler", "Error.is_a?", "System.subscribe",
   "System.signal_number", "Task.monitor_ref", "Format.int", "Format.float", "Format.text", "Process.signal",
   "Process.spawn_group", "Process.signal_group", "System.signal", "Process.poll_line", "ActorInbox.spawn",
-  "ActorInbox.get", "ActorInbox.send", "BddScenario.srand", "BddScenario.uncount", "TCP.write",
+  "ActorInbox.get", "ActorInbox.send", "ActorInbox.reply", "BddScenario.srand", "BddScenario.uncount", "TCP.write",
   "TCP.write_bytes.bytes", "TCP.flush", "TCP.write_limit", "BddScenario.budget", "String.interpolated.bytes",
   "Native.arena", "Bytes.concat.parts", "Bytes.build", "Bytes.Builder.write", "Process.resize", "Bytes.scrub",
   "Bytes.incomplete_utf8_length", "Time.at", "Time.at_us", "Time.now", "Time.DateTime.to_i", "Time.DateTime.to_us",
