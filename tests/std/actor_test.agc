@@ -1054,6 +1054,10 @@ def test_actor_stop_still_delivers_answers_for_messages_in_the_inbox() -> Result
   try Test.assert(held(p, 1), "the handler did not start")
   r2 = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
   stopping = Task.spawn do Actor.stop(actor, 5000) end
+  while !actor.inbox.closed?
+    Task.sleep(0)
+  end
+
   go.close
   try Test.eq(Actor.await(r1, 5000), ok(1))
   try Test.eq(Actor.await(r2, 5000), ok(0))
