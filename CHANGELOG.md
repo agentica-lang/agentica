@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `Actor.call`, `Actor.await`, `Actor.poll` and `Actor.give_up` end at once with `actor: gone` (kind `actor.gone`) when the actor ends without answering (#2331).
+
 ## [0.46.0] - 2026-12-16
 
 ### Added
