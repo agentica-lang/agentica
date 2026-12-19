@@ -26,7 +26,7 @@ import pytest
 from tests.agentica_test import TESTS, cli, run, vm_environment
 
 # A test file and how many tests it has.
-FILES = [("actor_test.agc", 63), ("supervisor_test.agc", 12)]
+FILES = [("actor_test.agc", 62), ("supervisor_test.agc", 12)]
 
 
 @pytest.mark.parametrize("name,count", FILES)
@@ -56,3 +56,33 @@ def test_start_halts_on_options_out_of_range(tmp_path):
 def test_inbox_outside_an_actor_halts(tmp_path):
     line = "  inbox: Channel[Int] = Actor.inbox\n  inbox.close"
     assert halt_code(tmp_path, 'import Actor from "std/actor"', line) == "RUNTIME-UNWRAP-ERROR"
+
+
+def test_actor_cancelled_before_first_turn_gives_actor_gone(tmp_path):
+    program = tmp_path / "cancel_first_turn.agc"
+    program.write_text(
+        'import Actor from "std/actor"\n\n'
+        "enum Msg\n"
+        "  Get(Actor.Reply[Int])\n"
+        "end\n\n"
+        "def handle(state: Int, msg: Msg) -> Actor.Step[Int]\n"
+        "  case msg\n"
+        "    Msg.Get(reply) ->\n"
+        "      _ = Actor.reply(reply, state)\n"
+        "      Actor.continue(state)\n"
+        "  end\n"
+        "end\n\n"
+        "def main() -> Void\n"
+        "  actor = Actor.start(Actor.Behaviour(init: -> { 0 }, handle: &handle))\n"
+        "  req = Actor.send(actor.address, ->(reply: Actor.Reply[Int]) { Msg.Get(reply) }).unwrap!\n"
+        "  Task.cancel(actor.task)\n"
+        "  started = Time.monotonic_ms\n"
+        "  res = Actor.await(req, 3000)\n"
+        "  elapsed = Time.monotonic_ms - started\n"
+        "  _ = Task.await(actor.task)\n"
+        '  puts("#{res} #{elapsed < 1000}")\n'
+        "end\n",
+        encoding="utf-8",
+    )
+    result = run(cli() + [str(program)], env=vm_environment({"AGENTICA_SCHEDULERS": 1}))
+    assert (result.code, result.stderr, result.stdout.strip()) == (0, "", 'error("actor: gone", kind: "actor.gone") true')

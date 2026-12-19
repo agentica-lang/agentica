@@ -1201,17 +1201,6 @@ def test_actor_inbox_address_and_plain_channel_address() -> Result[Void]
   Test.eq(Actor.await(plain_req, 20), timeout_error())
 end
 
-def test_actor_cancelled_before_first_turn_gives_actor_gone() -> Result[Void]
-  actor = counter(probe(), Actor.Options())
-  req = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
-  Task.cancel(actor.task)
-  started = Time.monotonic_ms
-  try Test.eq(Actor.await(req, 3000), gone_error())
-  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
-  _ = Task.await(actor.task)
-  ok()
-end
-
 def test_actor_stop_timeout_closes_reply_even_after_inbox_closed() -> Result[Void]
   gate: Channel[Bool] = Channel.new(1)
   actor = Actor.start(

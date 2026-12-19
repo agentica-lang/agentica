@@ -2,7 +2,7 @@
 title: Actor (std)
 weight: 5
 description: El módulo std/actor, una tarea que posee su estado y atiende los mensajes de un buzón, con cast, call, send, await, poll y give_up, stop y un tiempo de espera de recepción.
-source_hash: "729ea01acf28"
+source_hash: "eb96d793a55d"
 ---
 
 `std/actor` está escrito en Agentica, sobre [Task](/library/concurrency/task/) y [Channel](/library/concurrency/channel/): `import Actor from "std/actor"`. Un actor es una tarea que posee su estado y atiende los mensajes de un buzón, uno a la vez, así que su estado no necesita bloqueo ni tabla `ATS`.
@@ -170,7 +170,7 @@ def main() -> Void
   request = sent.unwrap!
   tries = 0
   answer = Actor.poll(request, 0)
-  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  # An actor that ended without answering closes the request with actor: gone, so the loop ends at once.
   while answer == ok(none) and tries < 50
     tries += 1
     answer = Actor.poll(request, 20)
@@ -200,7 +200,7 @@ ok()
 Actor.give_up(request: Actor.Request[R]) -> Result[R]
 ```
 
-Deja de esperar una solicitud y da lo que su actor respondió hasta ahora, para quien espera con su propio bucle, por ejemplo uno que también vigila una señal de vida, en lugar de con `await`. Primero cierra el canal de respuesta, así que el `reply` del actor da `false` a partir de entonces, y luego toma la respuesta que ya está ahí: una respuesta que llegó justo antes se devuelve, nunca se pierde. Si no hay ninguna da `actor: gone` (clase `actor.gone`) cuando el actor terminó sin responder, si no `actor: timeout` (clase `channel.timeout`), y se renuncia a la solicitud: un `give_up`, `await` o `poll` posterior de ella da `actor: given up` (clase `actor.given_up`), así que quien llama distingue una solicitud a la que renunció de un timeout. Una solicitud cuya respuesta ya se tomó da `actor: timeout`. `await` se rinde del mismo modo cuando se acaba su tiempo: su propio error es el timeout, y la siguiente espera da `actor: given up`. Cerrar el canal de respuesta a mano sin esa última toma pierde una respuesta que llegó en el plazo.
+Deja de esperar una solicitud y da lo que su actor respondió hasta ahora, para quien espera con su propio bucle, por ejemplo uno que también vigila una señal de vida, en lugar de con `await`. Primero cierra el canal de respuesta, así que el `reply` del actor da `false` a partir de entonces, y luego toma la respuesta que ya está ahí: una respuesta que llegó justo antes se devuelve, nunca se pierde. Si no hay ninguna da `actor: gone` (clase `actor.gone`) cuando el actor terminó sin responder, si no `actor: timeout` (clase `channel.timeout`); solo con `actor: timeout` se renuncia a la solicitud (así un `give_up`, `await` o `poll` posterior de ella da `actor: given up`, clase `actor.given_up`, mientras que después de `actor: gone` las esperas posteriores siguen dando `actor: gone`). Una solicitud cuya respuesta ya se tomó da `actor: timeout`. `await` se rinde del mismo modo cuando se acaba su tiempo: su propio error es el timeout, y la siguiente espera da `actor: given up`. Cerrar el canal de respuesta a mano sin esa última toma pierde una respuesta que llegó en el plazo.
 
 ```agentica
 import Actor from "std/actor"

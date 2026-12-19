@@ -69,7 +69,7 @@ def test_user_code_cannot_name_actor_inbox_send(tmp_path):
 def test_user_code_cannot_name_actor_inbox_spawn(tmp_path):
     program = tmp_path / "main.agc"
     program.write_text(
-        "def f(_x: Int) -> Result[Void] = ok()\n"
+        "def f(_x: Int) -> Result[Void] = ok()\n\n"
         "def main() -> Void\n"
         "  c: Channel[Int] = Channel.new(1)\n"
         "  _ = ActorInbox.spawn(&f, 1, c)\n"
@@ -77,4 +77,4 @@ def test_user_code_cannot_name_actor_inbox_spawn(tmp_path):
         encoding="utf-8",
     )
     found = check_json(cli() + ["--json", "check", str(program)])
-    assert (found["code"], span(found)) == ("CHECK-UNKNOWN-NAME", ((4, 7), (4, 35)))
+    assert (found["code"], span(found)) == ("CHECK-UNKNOWN-NAME", ((5, 7), (5, 33)))
