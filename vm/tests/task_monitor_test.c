@@ -301,6 +301,47 @@ static void test_race(void) {
   printf("race: %d of %d removed before the send\n", removed_count, RACE_ROUNDS);
 }
 
+static agc_value watch_addr, watch_reply;
+static _Atomic int watch_go, watch_done;
+
+static void watcher(void *arg) {
+  (void)arg;
+  assert(agc_gc_thread_enter());
+  for (int round = 1; round <= RACE_ROUNDS; round++) {
+    while (atomic_load_explicit(&watch_go, memory_order_acquire) < round) agc_test_yield();
+    spin((round * 17) % 89);
+    agc_value args[4] = {watch_addr, agc_int(round), agc_int(0), watch_reply};
+    agc_sync_take(&other);
+    (void)agc_test_call_row(&other, "ActorInbox.send", 4, args);
+    if (round % 3 == 0) (void)agc_test_call_row(&other, "Channel.close", 1, &watch_reply);
+    agc_sync_drop(&other);
+    atomic_fetch_add_explicit(&watch_done, 1, memory_order_release);
+  }
+  agc_gc_thread_leave();
+}
+
+/* Races ActorInbox.watch (and Channel.close) on another scheduler against finish_task ending the actor's task. */
+static void test_actor_watch_race(void) {
+  other.task = agc_new_task(&vm);
+  atomic_store(&other.task->state, AGC_TASK_RUNNING);
+  uv_thread_t thread;
+  assert(uv_thread_create(&thread, watcher, NULL) == 0);
+  for (int round = 1; round <= RACE_ROUNDS; round++) {
+    agc_value inbox = channel();
+    agc_value addr = call("Channel.address", 1, &inbox);
+    agc_task *t = parked_task();
+    t->inbox = inbox;
+    watch_addr = addr;
+    watch_reply = channel();
+    atomic_store_explicit(&watch_go, round, memory_order_release);
+    spin(round % 53);
+    cancel(t);
+    while (atomic_load_explicit(&watch_done, memory_order_acquire) < round) agc_test_yield();
+    if (round % 3 == 0) assert(agc_as_bool(&vm, call("Channel.closed?", 1, &watch_reply)));
+  }
+  assert(uv_thread_join(&thread) == 0);
+}
+
 int main(void) {
   agc_test_deadline(300);
   agc_init();
@@ -319,6 +360,7 @@ int main(void) {
   AGC_TEST_RUN(test_many());
   AGC_TEST_RUN(test_alive());
   AGC_TEST_RUN(test_race());
+  AGC_TEST_RUN(test_actor_watch_race());
   puts("task monitor tests passed");
   return 0;
 }

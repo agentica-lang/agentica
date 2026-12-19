@@ -539,6 +539,7 @@ ERROR_KINDS: List[String] = [
   "term.decode",
   "io.unsupported",
   "test.skipped",
+  "actor.gone",
   "actor.given_up",
   "archive.format",
   "archive.not_found",

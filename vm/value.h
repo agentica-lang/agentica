@@ -937,6 +937,7 @@ void agc_gc_finalize_pending(void);
 typedef struct agc_weak agc_weak;
 agc_weak *agc_weak_new(void *object);
 void *agc_weak_get(agc_weak *w);
+void agc_weak_clear(agc_weak *w);
 
 agc_value agc_result_value(bool ok, agc_value value);
 agc_value agc_optional_make(const agc_program *p, bool some, agc_value value);

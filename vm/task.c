@@ -566,6 +566,7 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   agc_sync_assert(vm);
   t->left_children = t->children != NULL;
   agc_close_owned(vm, t);
+  if (t->inbox.tag == AGC_T_CHANNEL) agc_channel_close_watched(vm, agc_as_channel(vm, t->inbox));
   agc_mutex_release_held(vm, t);
   atomic_store_explicit(&t->state, AGC_TASK_DONE, memory_order_release);
   t->regs = NULL;
