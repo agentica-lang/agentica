@@ -24,7 +24,7 @@ typedef struct {
 
 typedef struct agc_watch agc_watch;
 
-/* A watched reply channel on an actor's inbox (ActorInbox.watch): weak so an unawaited caller that ends does not keep
+/* A watched reply channel on an actor's inbox (ActorInbox.send): weak so an unawaited caller that ends does not keep
    its reply channel alive, and doubly linked so shut() unlinks it in O(1). All fields stay under rt->sync. */
 struct agc_watch {
   agc_weak *reply;
@@ -62,9 +62,10 @@ struct agc_channel {
      rt->signal_channels. Cleared by the close, so a closed channel is on no list. Under rt->sync. */
   unsigned signals;
   agc_channel *signal_next;
-  /* Reply channels registered with this inbox (watches, scan) and this reply channel's own entry (watch), under
-     rt->sync so shut() unlinks without taking a second channel lock. */
+  /* Reply channels registered with this inbox (watches, scan), whether its actor ended (actor_ended), and this reply
+     channel's own entry (watch), under rt->sync so shut() unlinks without taking a second channel lock. */
   agc_watch *watches, *watch_scan, *watch;
+  bool actor_ended;
 };
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
@@ -671,8 +672,9 @@ void agc_channel_leave(agc_vm *vm, agc_task *t) {
   unlock(vm, c);
 }
 
-/* ActorInbox.send(address, message, timeout_ms, reply): register `reply` on the inbox of `address` (so finish_task
-   closes it with actor: gone if the actor ends without answering) and send `message`. Advances `watch_scan` by two
+/* ActorInbox.send(address, message, timeout_ms, reply): send `message` first, then register `reply` on the inbox of
+   `address` only when the send succeeds (so parked timeouts, closes, and refused native callbacks leave no watch).
+   If the actor ended while the sender was parked, close `reply` at once with actor: gone. Advances `watch_scan` by two
    entries to drop GC'd callers. */
 static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_sync_assert(vm);
@@ -683,8 +685,17 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
   agc_channel *reply = agc_as_channel(vm, args[3]);
   agc_channel *inbox = agc_weak_get(a->channel);
   if (!inbox) return gone_error(vm);
-  agc_watch *w = NULL;
-  if (!resumed(vm->task, inbox) && inbox != reply && !inbox->closed && !reply->closed && reply->watch == NULL) {
+  agc_value res = send_value(vm, inbox, args[1], timeout);
+  if (vm->task->parking) return agc_void();
+  if (!agc_as_result(vm, res)->ok) return res;
+  if (inbox->actor_ended) {
+    if (inbox != reply) {
+      agc_value gone = agc_escape(agc_as_result(vm, agc_error(vm, AGC_KIND_ACTOR_GONE, "actor: gone"))->value);
+      shut(vm, reply, gone);
+    }
+    return res;
+  }
+  if (inbox != reply && !reply->closed && reply->watch == NULL) {
     for (int k = 0; k < 2 && inbox->watches; k++) {
       agc_watch *cur = inbox->watch_scan ? inbox->watch_scan : inbox->watches;
       agc_watch *next = cur->next;
@@ -695,7 +706,7 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
         inbox->watch_scan = next;
       }
     }
-    w = agc_alloc(sizeof *w);
+    agc_watch *w = agc_alloc(sizeof *w);
     w->reply = agc_weak_new(reply);
     w->inbox = inbox;
     w->next = inbox->watches;
@@ -703,26 +714,27 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
     inbox->watches = w;
     reply->watch = w;
   }
-  agc_value res = send_value(vm, inbox, args[1], timeout);
-  if (vm->task->parking) return agc_void();
-  if (!agc_as_result(vm, res)->ok && w && reply->watch == w) {
-    reply->watch = NULL;
-    agc_weak_clear(w->reply);
-    unlink_watch(inbox, w);
-  }
   return res;
 }
 
 void agc_channel_close_watched(agc_vm *vm, agc_channel *inbox) {
   agc_sync_assert(vm);
+  inbox->actor_ended = true;
   if (!inbox->watches) return;
   agc_value gone = agc_escape(agc_as_result(vm, agc_error(vm, AGC_KIND_ACTOR_GONE, "actor: gone"))->value);
   while (inbox->watches) {
     agc_watch *w = inbox->watches;
     unlink_watch(inbox, w);
     agc_channel *reply = agc_weak_get(w->reply);
+    agc_weak_clear(w->reply);
     if (reply) shut(vm, reply, gone);
   }
+}
+
+size_t agc_channel_watch_count(const agc_channel *c) {
+  size_t n = 0;
+  for (const agc_watch *w = c->watches; w; w = w->next) n++;
+  return n;
 }
 
 const agc_builtin agc_channel_builtins[] = {

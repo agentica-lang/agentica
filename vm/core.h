@@ -424,6 +424,7 @@ void agc_close_owned(agc_vm *vm, agc_task *t);
 void agc_handle_leave(agc_vm *vm, agc_task *t);
 void agc_channel_leave(agc_vm *vm, agc_task *t);
 void agc_channel_close_watched(agc_vm *vm, agc_channel *inbox);
+size_t agc_channel_watch_count(const agc_channel *c);
 /* Native.Mutex (vm/mutex.c): a cancelled task leaves the mutex it waits for, and an ending task gives back the
    mutexes it holds. Under rt->sync. */
 void agc_mutex_leave(agc_vm *vm, agc_task *t);
