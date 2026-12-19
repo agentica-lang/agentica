@@ -1842,6 +1842,7 @@ static agc_task *spawn_owning(agc_vm *vm, agc_task *parent, agc_value fn, agc_va
   }
   agc_task *child = make_child(vm, parent, fn, &handle, 1, span);
   agc_random_seed(&child->random, agc_random_next(&vm->task->random));
+  if (inbox.tag == AGC_T_CHANNEL) agc_channel_mark_actor(vm, agc_as_channel(vm, inbox));
   child->inbox = agc_escape(inbox);
   start_child(vm, parent, child, handed, n);
   agc_sync_drop(vm);

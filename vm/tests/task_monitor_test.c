@@ -303,6 +303,7 @@ static void test_race(void) {
 
 static agc_value watch_addr, watch_reply;
 static _Atomic int watch_go, watch_done;
+static _Atomic bool watch_sent;
 
 static void watcher(void *arg) {
   (void)arg;
@@ -312,9 +313,11 @@ static void watcher(void *arg) {
     spin((round * 17) % 89);
     agc_value args[4] = {watch_addr, agc_int(round), agc_int(0), watch_reply};
     agc_sync_take(&other);
-    (void)agc_test_call_row(&other, "ActorInbox.send", 4, args);
+    agc_value res = agc_test_call_row(&other, "ActorInbox.send", 4, args);
+    bool sent = agc_as_result(&other, res)->ok;
     if (round % 3 == 0) (void)agc_test_call_row(&other, "Channel.close", 1, &watch_reply);
     agc_sync_drop(&other);
+    atomic_store_explicit(&watch_sent, sent, memory_order_relaxed);
     atomic_fetch_add_explicit(&watch_done, 1, memory_order_release);
   }
   agc_gc_thread_leave();
@@ -328,6 +331,9 @@ static void test_actor_watch_race(void) {
   assert(uv_thread_create(&thread, watcher, NULL) == 0);
   for (int round = 1; round <= RACE_ROUNDS; round++) {
     agc_value inbox = channel();
+    agc_sync_take(&vm);
+    agc_channel_mark_actor(&vm, agc_as_channel(&vm, inbox));
+    agc_sync_drop(&vm);
     agc_value addr = call("Channel.address", 1, &inbox);
     agc_task *t = parked_task();
     t->inbox = inbox;
@@ -337,7 +343,16 @@ static void test_actor_watch_race(void) {
     spin(round % 53);
     cancel(t);
     while (atomic_load_explicit(&watch_done, memory_order_acquire) < round) agc_test_yield();
-    if (round % 3 == 0) assert(agc_as_bool(&vm, call("Channel.closed?", 1, &watch_reply)));
+    bool sent = atomic_load_explicit(&watch_sent, memory_order_relaxed);
+    if (round % 3 == 0 || sent) {
+      assert(agc_as_bool(&vm, call("Channel.closed?", 1, &watch_reply)));
+      if (round % 3 != 0) {
+        agc_value rargs[2] = {watch_reply, agc_int(0)};
+        agc_value rv = call("Channel.recv", 2, rargs);
+        const agc_result *r = agc_as_result(&vm, rv);
+        assert(!r->ok && strcmp(agc_as_string(&vm, r->value)->data, "actor: gone") == 0);
+      }
+    }
   }
   assert(uv_thread_join(&thread) == 0);
 }

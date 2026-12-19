@@ -22,6 +22,8 @@ typedef struct {
   uint64_t seq;
 } entry;
 
+typedef enum { ACTOR_NONE, ACTOR_RUNNING, ACTOR_ENDED } actor_state;
+
 typedef struct agc_watch agc_watch;
 
 /* A watched reply channel on an actor's inbox (ActorInbox.send): weak so an unawaited caller that ends does not keep
@@ -62,10 +64,10 @@ struct agc_channel {
      rt->signal_channels. Cleared by the close, so a closed channel is on no list. Under rt->sync. */
   unsigned signals;
   agc_channel *signal_next;
-  /* Reply channels registered with this inbox (watches, scan), whether its actor ended (actor_ended), and this reply
-     channel's own entry (watch), under rt->sync so shut() unlinks without taking a second channel lock. */
+  /* Reply channels registered with this inbox (watches, scan), whether this channel is an actor's inbox and if its
+     actor ended (actor), and this reply channel's own entry (watch), all under rt->sync. */
   agc_watch *watches, *watch_scan, *watch;
-  bool actor_ended;
+  actor_state actor;
 };
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
@@ -672,10 +674,10 @@ void agc_channel_leave(agc_vm *vm, agc_task *t) {
   unlock(vm, c);
 }
 
-/* ActorInbox.send(address, message, timeout_ms, reply): send `message` first, then register `reply` on the inbox of
-   `address` only when the send succeeds (so parked timeouts, closes, and refused native callbacks leave no watch).
-   If the actor ended while the sender was parked, close `reply` at once with actor: gone. Advances `watch_scan` by two
-   entries to drop GC'd callers. */
+/* ActorInbox.send(address, message, timeout_ms, reply): send `message` first, then register `reply` on an actor inbox
+   only when the send succeeds (so parked timeouts, closes, and refused native callbacks leave no watch, and plain
+   channels are not kept alive). If the actor ended while the sender was parked, close `reply` at once with actor: gone.
+   Advances `watch_scan` by two entries to drop GC'd callers. */
 static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_sync_assert(vm);
   const address *a = agc_as_address(vm, args[0]);
@@ -687,8 +689,8 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
   if (!inbox) return gone_error(vm);
   agc_value res = send_value(vm, inbox, args[1], timeout);
   if (vm->task->parking) return agc_void();
-  if (!agc_as_result(vm, res)->ok) return res;
-  if (inbox->actor_ended) {
+  if (!agc_as_result(vm, res)->ok || inbox->actor == ACTOR_NONE) return res;
+  if (inbox->actor == ACTOR_ENDED) {
     if (inbox != reply) {
       agc_value gone = agc_escape(agc_as_result(vm, agc_error(vm, AGC_KIND_ACTOR_GONE, "actor: gone"))->value);
       shut(vm, reply, gone);
@@ -717,9 +719,14 @@ static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) 
   return res;
 }
 
+void agc_channel_mark_actor(agc_vm *vm, agc_channel *inbox) {
+  agc_sync_assert(vm);
+  inbox->actor = ACTOR_RUNNING;
+}
+
 void agc_channel_close_watched(agc_vm *vm, agc_channel *inbox) {
   agc_sync_assert(vm);
-  inbox->actor_ended = true;
+  inbox->actor = ACTOR_ENDED;
   if (!inbox->watches) return;
   agc_value gone = agc_escape(agc_as_result(vm, agc_error(vm, AGC_KIND_ACTOR_GONE, "actor: gone"))->value);
   while (inbox->watches) {
