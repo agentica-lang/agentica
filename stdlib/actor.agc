@@ -84,6 +84,7 @@ def start[S, M](behaviour: Behaviour[S, M], options: Options = Options()) -> Ref
   inbox: Channel[M] = Channel.new(options.capacity)
   body: Fn[Setup[S, M], Result[Void]] = &run
   task = Task.spawn_owning(body, Setup(behaviour: behaviour, inbox: inbox))
+  ActorInbox.set(inbox, task)
   Ref(address: inbox.address, inbox: inbox, task: task)
 end
 
@@ -278,7 +279,6 @@ end
 def run[S, M](setup: Setup[S, M]) -> Result[Void]
   behaviour = setup.behaviour
   inbox = setup.inbox
-  ActorInbox.set(inbox)
   state = behaviour.init.call()
   clocked = deadline_timeout(behaviour.timeout)
   deadline: Optional[Int] = none

@@ -1,5 +1,5 @@
 builtin ActorInbox.set forms=1
-  ActorInbox.set(channel: Channel[T]) -> Void shape=(Channel(Var(T))) -> Void rule=ChannelTarget impl="ActorInbox.set" effects=["concurrency"] desc="Internal to std/actor: keep the channel as the inbox of the running task."
+  ActorInbox.set(channel: Channel[T], task: Task[Result[Void]]) -> Void shape=(Channel(Var(T)), Task(Result(Void))) -> Void rule=ChannelTarget impl="ActorInbox.set" effects=["concurrency"] desc="Internal to std/actor: keep the channel as the inbox of the actor task."
 builtin ActorInbox.get forms=1
   ActorInbox.get() -> Optional[Channel[T]] shape=() -> Optional(Channel(Var(T))) rule=ActorInbox impl="ActorInbox.get" effects=["concurrency"] desc="Internal to std/actor: the inbox that ActorInbox.set kept in the running task, if any."
 builtin ActorInbox.send forms=1

@@ -1200,3 +1200,68 @@ def test_actor_inbox_address_and_plain_channel_address() -> Result[Void]
   _ = Task.await(owner)
   Test.eq(Actor.await(plain_req, 20), timeout_error())
 end
+
+def test_actor_cancelled_before_first_turn_gives_actor_gone() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  req = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.cancel(actor.task)
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  _ = Task.await(actor.task)
+  ok()
+end
+
+def test_actor_stop_timeout_closes_reply_even_after_inbox_closed() -> Result[Void]
+  gate: Channel[Bool] = Channel.new(1)
+  actor = Actor.start(
+    Actor.Behaviour(
+      init: -> {
+        _ = gate.recv(5000)
+        0
+      },
+      handle: ->(count, msg) { handle(probe(), count, msg) },
+    ),
+  )
+
+  req = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  try Test.eq(Actor.stop(actor, 10), error("actor: timeout", kind: "task.timeout"))
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  gate.close
+  ok()
+end
+
+def test_actor_parent_cancelled_before_first_turn_gives_actor_gone() -> Result[Void]
+  gate: Channel[Bool] = Channel.new(1)
+  sent: Channel[Actor.Request[Int]] = Channel.new(1)
+  parent = Task.spawn do
+    actor = Actor.start(
+      Actor.Behaviour(
+        init: -> {
+          _ = gate.recv(5000)
+          0
+        },
+        handle: ->(count, msg) { handle(probe(), count, msg) },
+      ),
+    )
+
+    case Actor.send(actor.address, ->(reply) { Msg.Get(reply) })
+      ok(req) -> _ = sent.send(req, 0)
+      error(_) -> nil
+    end
+
+    Task.sleep(5000)
+    ok()
+  end
+
+  req = try sent.recv(5000)
+  Task.cancel(parent)
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  _ = Task.await(parent)
+  gate.close
+  ok()
+end
