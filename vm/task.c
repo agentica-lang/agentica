@@ -2148,9 +2148,14 @@ static agc_value builtin_id(agc_vm *vm, agc_value *args, uint32_t span) {
 }
 
 static agc_value builtin_set_inbox(agc_vm *vm, agc_value *args, uint32_t span) {
-  (void)agc_as_channel(vm, args[0]);
+  agc_sync_assert(vm);
+  agc_channel *inbox = agc_as_channel(vm, args[0]);
+  agc_task *target = agc_as_task(vm, args[1]);
   (void)span;
-  vm->task->inbox = args[0];
+  if (atomic_load_explicit(&target->state, memory_order_acquire) == AGC_TASK_DONE)
+    agc_channel_close_watched(vm, inbox);
+  else
+    target->inbox = agc_escape(args[0]);
   return agc_void();
 }
 
@@ -2200,7 +2205,7 @@ const agc_builtin agc_task_builtins[] = {
   {"Task.current", 0, builtin_current, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.id", 1, builtin_id, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.monitor_ref", 3, builtin_monitor_ref, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
-  {"ActorInbox.set", 1, builtin_set_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"ActorInbox.set", 2, builtin_set_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"ActorInbox.get", 0, builtin_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.uncount", 0, builtin_uncount, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.budget", 1, builtin_budget, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},

@@ -4,12 +4,15 @@ import Model from "builtin_model"
 ROWS: List[Model.Builtin] = [
   Model.Builtin(
     name: "ActorInbox.set",
-    parameters: [Model.Named(name: "channel", type: Types.Type.Channel(Types.Type.Var("T")))],
+    parameters: [
+      Model.Named(name: "channel", type: Types.Type.Channel(Types.Type.Var("T"))),
+      Model.Named(name: "task", type: Types.Type.Task(Types.Type.Result(Types.Type.Void))),
+    ],
     result: Types.Type.Void,
     rule: Model.Rule.ChannelTarget,
     implementation: "ActorInbox.set",
     effects: ["concurrency"],
-    description: "Internal to std/actor: keep the channel as the inbox of the running task.",
+    description: "Internal to std/actor: keep the channel as the inbox of the actor task.",
     alternatives: [],
   ),
   Model.Builtin(
