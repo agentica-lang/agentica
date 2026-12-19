@@ -169,7 +169,7 @@ def main() -> Void
   request = sent.unwrap!
   tries = 0
   answer = Actor.poll(request, 0)
-  # A request cannot see an actor that ended, so its polls would stay ok(none) for ever: bound the loop.
+  # An actor that ended without answering closes the request with actor: gone, so the loop ends at once.
   while answer == ok(none) and tries < 50
     tries += 1
     answer = Actor.poll(request, 20)
@@ -199,7 +199,7 @@ ok()
 Actor.give_up(request: Actor.Request[R]) -> Result[R]
 ```
 
-Stops waiting for a request and gives what its actor answered until now, for a caller that waits with its own loop, for example one that also watches a liveness signal, instead of with `await`. It closes the reply channel first, so the actor's `reply` gives `false` from then on, and then takes the answer that is already there: an answer that landed just before is returned, never lost. Without one it gives `actor: gone` (kind `actor.gone`) when the actor ended without answering, else `actor: timeout` (kind `channel.timeout`), and the request is given up: a later `give_up`, `await` or `poll` of it gives `actor: given up` (kind `actor.given_up`), so a caller tells a request it gave up from a timeout. A request whose answer was taken gives `actor: timeout`. `await` gives up the same way when its time is up: its own error is the timeout, and the next wait gives `actor: given up`. Closing the reply channel by hand without that last take loses an answer that arrived at the deadline.
+Stops waiting for a request and gives what its actor answered until now, for a caller that waits with its own loop, for example one that also watches a liveness signal, instead of with `await`. It closes the reply channel first, so the actor's `reply` gives `false` from then on, and then takes the answer that is already there: an answer that landed just before is returned, never lost. Without one it gives `actor: gone` (kind `actor.gone`) when the actor ended without answering, else `actor: timeout` (kind `channel.timeout`); only on `actor: timeout` is the request given up (so a later `give_up`, `await` or `poll` of it gives `actor: given up`, kind `actor.given_up`, whereas after `actor: gone` later waits keep giving `actor: gone`). A request whose answer was taken gives `actor: timeout`. `await` gives up the same way when its time is up: its own error is the timeout, and the next wait gives `actor: given up`. Closing the reply channel by hand without that last take loses an answer that arrived at the deadline.
 
 ```agentica
 import Actor from "std/actor"

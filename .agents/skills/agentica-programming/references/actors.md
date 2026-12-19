@@ -141,11 +141,12 @@ the `Ref`; there are no methods.
   `true`; 0 does not wait. It ends the loop with `Actor.give_up(request)`,
   never by closing the channel: it closes, then takes an answer that landed
   at the deadline. If the actor ends without answering, `poll`, `await` and
-  `give_up` end at once with `actor: gone` (kind `actor.gone`). After a
-  `give_up` (also an `await` that timed out), `await`, `poll`
-  and `give_up` give `actor: given up` (kind `actor.given_up`), not
-  `actor: timeout`. A request belongs to the task that sent it: that task
-  polls and gives up, and it is not shared between tasks.
+  `give_up` end at once with `actor: gone` (kind `actor.gone`), and later
+  waits keep giving `actor: gone`. After a `give_up` that timed out (also an
+  `await` that timed out), `await`, `poll` and `give_up` give `actor: given up`
+  (kind `actor.given_up`), not `actor: timeout`. A request belongs to the task
+  that sent it: that task polls and gives up, and it is not shared between
+  tasks.
 - `reply` gives whether the caller gets the value and closes the channel
   (one answer per call; a second gives `false`). It gives `false` when the
   call gave up (it closed its channel) or the caller has ended (returned,
