@@ -83,8 +83,7 @@ end
 def start[S, M](behaviour: Behaviour[S, M], options: Options = Options()) -> Ref[S, M]
   inbox: Channel[M] = Channel.new(options.capacity)
   body: Fn[Setup[S, M], Result[Void]] = &run
-  task = Task.spawn_owning(body, Setup(behaviour: behaviour, inbox: inbox))
-  ActorInbox.set(inbox, task)
+  task = ActorInbox.spawn(body, Setup(behaviour: behaviour, inbox: inbox), inbox)
   Ref(address: inbox.address, inbox: inbox, task: task)
 end
 

@@ -105,7 +105,7 @@ VM_BUILTINS = Set.new([
   "Math.log", "Math.log10", "Math.sin", "Math.cos", "String.multiply", "Task.current", "Task.id", "Task.monitor",
   "OpenSSL.RSA.public_encrypt_oaep", "String.edit_distance", "String.jaro_winkler", "Error.is_a?", "System.subscribe",
   "System.signal_number", "Task.monitor_ref", "Format.int", "Format.float", "Format.text", "Process.signal",
-  "Process.spawn_group", "Process.signal_group", "System.signal", "Process.poll_line", "ActorInbox.set",
+  "Process.spawn_group", "Process.signal_group", "System.signal", "Process.poll_line", "ActorInbox.spawn",
   "ActorInbox.get", "ActorInbox.send", "BddScenario.srand", "BddScenario.uncount", "TCP.write",
   "TCP.write_bytes.bytes", "TCP.flush", "TCP.write_limit", "BddScenario.budget", "String.interpolated.bytes",
   "Native.arena", "Bytes.concat.parts", "Bytes.build", "Bytes.Builder.write", "Process.resize", "Bytes.scrub",

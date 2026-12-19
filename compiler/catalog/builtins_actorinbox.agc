@@ -3,16 +3,17 @@ import Model from "builtin_model"
 
 ROWS: List[Model.Builtin] = [
   Model.Builtin(
-    name: "ActorInbox.set",
+    name: "ActorInbox.spawn",
     parameters: [
-      Model.Named(name: "channel", type: Types.Type.Channel(Types.Type.Var("T"))),
-      Model.Named(name: "task", type: Types.Type.Task(Types.Type.Result(Types.Type.Void))),
+      Model.Named(name: "function", type: Types.Type.Fn([Types.Type.Var("A")], Types.Type.Var("R"))),
+      Model.Named(name: "handle", type: Types.Type.Var("A")),
+      Model.Named(name: "inbox", type: Types.Type.Channel(Types.Type.Var("M"))),
     ],
-    result: Types.Type.Void,
-    rule: Model.Rule.ChannelTarget,
-    implementation: "ActorInbox.set",
+    result: Types.Type.Task(Types.Type.Var("R")),
+    rule: Model.Rule.TaskSpawnOwning,
+    implementation: "ActorInbox.spawn",
     effects: ["concurrency"],
-    description: "Internal to std/actor: keep the channel as the inbox of the actor task.",
+    description: "Internal to std/actor: spawn an actor task with its owned setup and inbox set.",
     alternatives: [],
   ),
   Model.Builtin(
@@ -22,7 +23,7 @@ ROWS: List[Model.Builtin] = [
     rule: Model.Rule.ActorInbox,
     implementation: "ActorInbox.get",
     effects: ["concurrency"],
-    description: "Internal to std/actor: the inbox that ActorInbox.set kept in the running task, if any.",
+    description: "Internal to std/actor: the inbox that ActorInbox.spawn kept in the task, if any.",
     alternatives: [],
   ),
   Model.Builtin(
