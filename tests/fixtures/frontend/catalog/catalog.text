@@ -1,7 +1,7 @@
-builtin ActorInbox.set forms=1
-  ActorInbox.set(channel: Channel[T], task: Task[Result[Void]]) -> Void shape=(Channel(Var(T)), Task(Result(Void))) -> Void rule=ChannelTarget impl="ActorInbox.set" effects=["concurrency"] desc="Internal to std/actor: keep the channel as the inbox of the actor task."
+builtin ActorInbox.spawn forms=1
+  ActorInbox.spawn(function: Fn[A, R], handle: A, inbox: Channel[M]) -> Task[R] shape=(Fn([Var(A)], Var(R)), Var(A), Channel(Var(M))) -> Task(Var(R)) rule=TaskSpawnOwning impl="ActorInbox.spawn" effects=["concurrency"] desc="Internal to std/actor: spawn an actor task with its owned setup and inbox set."
 builtin ActorInbox.get forms=1
-  ActorInbox.get() -> Optional[Channel[T]] shape=() -> Optional(Channel(Var(T))) rule=ActorInbox impl="ActorInbox.get" effects=["concurrency"] desc="Internal to std/actor: the inbox that ActorInbox.set kept in the running task, if any."
+  ActorInbox.get() -> Optional[Channel[T]] shape=() -> Optional(Channel(Var(T))) rule=ActorInbox impl="ActorInbox.get" effects=["concurrency"] desc="Internal to std/actor: the inbox that ActorInbox.spawn kept in the task, if any."
 builtin ActorInbox.send forms=1
   ActorInbox.send(address: Address[M], message: M, timeout_ms: Int, reply: Channel[R]) -> Result[Void] shape=(Address(Var(M)), Var(M), Int, Channel(Var(R))) -> Result(Void) rule=Plain impl="ActorInbox.send" effects=["concurrency"] desc="Internal to std/actor: watch the reply channel on the inbox and send the message."
 builtin Address.send forms=1

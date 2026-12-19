@@ -1265,3 +1265,22 @@ def test_actor_parent_cancelled_before_first_turn_gives_actor_gone() -> Result[V
   gate.close
   ok()
 end
+
+def test_actor_inbox_is_set_before_first_turn() -> Result[Void]
+  for _ in 1..2000
+    actor = Actor.start(
+      Actor.Behaviour(
+        init: -> {
+          inbox: Channel[Msg] = Actor.inbox
+          _ = inbox.send(Msg.Quit, 0)
+          1
+        },
+        handle: ->(count: Int, _msg: Msg) { Actor.done(count) },
+      ),
+    )
+
+    try Test.eq(Task.await(actor.task), ok())
+  end
+
+  ok()
+end
