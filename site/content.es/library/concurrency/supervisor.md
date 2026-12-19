@@ -2,14 +2,14 @@
 title: Supervisor (std)
 weight: 6
 description: El módulo std/supervisor, una tarea que inicia actores y reinicia solo el que falla (one for one), dentro de un límite de reinicios.
-source_hash: "2b702dd7c6ea"
+source_hash: "dd2b534acb97"
 ---
 
 `std/supervisor` está escrito en Agentica, sobre [Actor](/library/concurrency/actor/): `import Supervisor from "std/supervisor"`. Un supervisor es una tarea que inicia actores, sus hijos, y vuelve a iniciar un hijo que falla; los otros hijos siguen ejecutándose (one for one).
 
 - Un hijo es un actor con un nombre y un bloque de registro. El supervisor ejecuta el bloque con la dirección de cada actor nuevo, así que un módulo la pone en su tabla de nombres. Después de un reinicio el actor tiene un buzón nuevo, y por tanto una dirección nueva: quien busca el nombre en cada llamada llega al actor nuevo, y quien conservó la dirección vieja recibe `error("address: gone")`.
 - Solo un fallo vuelve a iniciar un hijo. Un hijo que termina sin fallo (su handler devolvió `Actor.done`) se queda parado.
-- Una llamada que espera cuando su actor falla termina con su tiempo de espera, y los mensajes del buzón viejo se pierden.
+- Si el actor falla, una llamada que espera sitio en el buzón recibe `address: gone`. Si el buzón aceptó el mensaje y el actor no respondió, la llamada recibe de inmediato `actor: gone` (clase `actor.gone`). Los mensajes que quedan en el buzón viejo se pierden.
 - El supervisor es hijo de la tarea que llama a `Supervisor.start`: un fallo o una cancelación de esa tarea cancela el supervisor y sus actores. Inícialo desde `main`.
 
 ## Supervisor.child {#supervisorchild}

@@ -50,3 +50,44 @@ def test_get_needs_an_expected_type(tmp_path):
 def test_get_gives_an_optional_channel(tmp_path):
     found = check_in_std(tmp_path, "  inbox: Optional[Int] = ActorInbox.get\n  inbox.some?\n")
     assert (found["code"], found["file"], span(found)) == ("CHECK-TYPE-MISMATCH", "std/probe.agc", ((2, 26), (2, 40)))
+
+
+def test_user_code_cannot_name_actor_inbox_send(tmp_path):
+    program = tmp_path / "main.agc"
+    program.write_text(
+        "def main() -> Void\n"
+        "  a: Channel[Int] = Channel.new(1)\n"
+        "  r: Channel[Int] = Channel.new(1)\n"
+        "  _ = ActorInbox.send(a.address, 1, 0, r)\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    found = check_json(cli() + ["--json", "check", str(program)])
+    assert (found["code"], span(found)) == ("CHECK-UNKNOWN-NAME", ((4, 7), (4, 42)))
+
+
+def test_user_code_cannot_name_actor_inbox_spawn(tmp_path):
+    program = tmp_path / "main.agc"
+    program.write_text(
+        "def f(_x: Int) -> Result[Void] = ok()\n\n"
+        "def main() -> Void\n"
+        "  c: Channel[Int] = Channel.new(1)\n"
+        "  _ = ActorInbox.spawn(&f, 1, c)\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    found = check_json(cli() + ["--json", "check", str(program)])
+    assert (found["code"], span(found)) == ("CHECK-UNKNOWN-NAME", ((5, 7), (5, 33)))
+
+
+def test_user_code_cannot_name_actor_inbox_reply(tmp_path):
+    program = tmp_path / "main.agc"
+    program.write_text(
+        "def main() -> Void\n"
+        "  r: Channel[Int] = Channel.new(1)\n"
+        "  _ = ActorInbox.reply(r, 1)\n"
+        "end\n",
+        encoding="utf-8",
+    )
+    found = check_json(cli() + ["--json", "check", str(program)])
+    assert (found["code"], span(found)) == ("CHECK-UNKNOWN-NAME", ((3, 7), (3, 29)))
