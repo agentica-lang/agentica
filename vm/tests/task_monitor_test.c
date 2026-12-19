@@ -303,7 +303,7 @@ static void test_race(void) {
 
 static agc_value watch_addr, watch_reply;
 static _Atomic int watch_go, watch_done;
-static _Atomic bool watch_sent;
+static _Atomic bool watch_accepted;
 
 static void watcher(void *arg) {
   (void)arg;
@@ -311,19 +311,24 @@ static void watcher(void *arg) {
   for (int round = 1; round <= RACE_ROUNDS; round++) {
     while (atomic_load_explicit(&watch_go, memory_order_acquire) < round) agc_test_yield();
     spin((round * 17) % 89);
-    agc_value args[4] = {watch_addr, agc_int(round), agc_int(0), watch_reply};
     agc_sync_take(&other);
-    agc_value res = agc_test_call_row(&other, "ActorInbox.send", 4, args);
-    bool sent = agc_as_result(&other, res)->ok;
-    if (round % 3 == 0) (void)agc_test_call_row(&other, "Channel.close", 1, &watch_reply);
+    bool accepted;
+    if (round % 3 == 1) {
+      agc_value args[2] = {watch_reply, agc_int(round)};
+      accepted = agc_as_bool(&other, agc_test_call_row(&other, "ActorInbox.reply", 2, args));
+    } else {
+      agc_value args[4] = {watch_addr, agc_int(round), agc_int(0), watch_reply};
+      accepted = agc_as_result(&other, agc_test_call_row(&other, "ActorInbox.send", 4, args))->ok;
+      if (round % 3 == 0) (void)agc_test_call_row(&other, "Channel.close", 1, &watch_reply);
+    }
     agc_sync_drop(&other);
-    atomic_store_explicit(&watch_sent, sent, memory_order_relaxed);
+    atomic_store_explicit(&watch_accepted, accepted, memory_order_relaxed);
     atomic_fetch_add_explicit(&watch_done, 1, memory_order_release);
   }
   agc_gc_thread_leave();
 }
 
-/* Races ActorInbox.send (and Channel.close) on another scheduler against finish_task ending the actor's task. */
+/* Race send, close and reply against the end of the actor task. */
 static void test_actor_watch_race(void) {
   other.task = agc_new_task(&vm);
   atomic_store(&other.task->state, AGC_TASK_RUNNING);
@@ -339,21 +344,27 @@ static void test_actor_watch_race(void) {
     t->inbox = inbox;
     watch_addr = addr;
     watch_reply = channel();
+    if (round % 3 == 1) {
+      agc_value args[4] = {addr, agc_int(round), agc_int(0), watch_reply};
+      assert(agc_as_result(&vm, call("ActorInbox.send", 4, args))->ok);
+    }
     atomic_store_explicit(&watch_go, round, memory_order_release);
-    spin(round % 53);
+    spin(round % 1600);
     cancel(t);
     while (atomic_load_explicit(&watch_done, memory_order_acquire) < round) agc_test_yield();
-    bool sent = atomic_load_explicit(&watch_sent, memory_order_relaxed);
-    if (round % 3 == 0 || sent) {
-      assert(agc_as_bool(&vm, call("Channel.closed?", 1, &watch_reply)));
-      if (round % 3 != 0) {
-        agc_value rargs[2] = {watch_reply, agc_int(0)};
-        agc_value rv = call("Channel.recv", 2, rargs);
-        const agc_result *r = agc_as_result(&vm, rv);
-        const agc_string *s = agc_as_string(&vm, r->value);
-        assert(!r->ok && s->bytes == strlen("actor: gone") && memcmp(s->data, "actor: gone", s->bytes) == 0);
-      }
+    bool accepted = atomic_load_explicit(&watch_accepted, memory_order_relaxed);
+    assert(agc_as_bool(&vm, call("Channel.closed?", 1, &watch_reply)));
+    if (round % 3 == 0) continue;
+    agc_value args[2] = {watch_reply, agc_int(0)};
+    const agc_result *r = agc_as_result(&vm, call("Channel.recv", 2, args));
+    const char *reason = "actor: gone";
+    if (round % 3 == 1 && accepted) {
+      assert(r->ok && agc_as_int(&vm, r->value) == round);
+      r = agc_as_result(&vm, call("Channel.recv", 2, args));
+      reason = "channel: closed";
     }
+    const agc_string *s = agc_as_string(&vm, r->value);
+    assert(!r->ok && s->bytes == strlen(reason) && memcmp(s->data, reason, s->bytes) == 0);
   }
   assert(uv_thread_join(&thread) == 0);
 }
