@@ -22,4 +22,19 @@ ROWS: List[Model.Builtin] = [
     description: "Internal to std/actor: the inbox that ActorInbox.set kept in the running task, if any.",
     alternatives: [],
   ),
+  Model.Builtin(
+    name: "ActorInbox.send",
+    parameters: [
+      Model.Named(name: "address", type: Types.Type.Address(Types.Type.Var("M"))),
+      Model.Named(name: "message", type: Types.Type.Var("M")),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int),
+      Model.Named(name: "reply", type: Types.Type.Channel(Types.Type.Var("R"))),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "ActorInbox.send",
+    effects: ["concurrency"],
+    description: "Internal to std/actor: watch the reply channel on the inbox and send the message.",
+    alternatives: [],
+  ),
 ]

@@ -2,6 +2,8 @@ builtin ActorInbox.set forms=1
   ActorInbox.set(channel: Channel[T]) -> Void shape=(Channel(Var(T))) -> Void rule=ChannelTarget impl="ActorInbox.set" effects=["concurrency"] desc="Internal to std/actor: keep the channel as the inbox of the running task."
 builtin ActorInbox.get forms=1
   ActorInbox.get() -> Optional[Channel[T]] shape=() -> Optional(Channel(Var(T))) rule=ActorInbox impl="ActorInbox.get" effects=["concurrency"] desc="Internal to std/actor: the inbox that ActorInbox.set kept in the running task, if any."
+builtin ActorInbox.send forms=1
+  ActorInbox.send(address: Address[M], message: M, timeout_ms: Int, reply: Channel[R]) -> Result[Void] shape=(Address(Var(M)), Var(M), Int, Channel(Var(R))) -> Result(Void) rule=Plain impl="ActorInbox.send" effects=["concurrency"] desc="Internal to std/actor: watch the reply channel on the inbox and send the message."
 builtin Address.send forms=1
   Address.send(address: Address[T], value: T, timeout_ms: Int) -> Result[Void] shape=(Address(Var(T)), Var(T), Int) -> Result(Void) rule=AddressSend impl="Address.send" effects=["concurrency"] desc="Send to the channel of the address as Channel#send does; error(\"address: gone\") once the channel is collected; VM only."
 builtin ATS.add forms=1

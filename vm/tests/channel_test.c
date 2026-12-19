@@ -16,7 +16,7 @@
 #if defined(__linux__) || defined(__APPLE__)
 
 enum {
-  NEW, NEW_UNBOUNDED, SEND, RECV, CLOSE, CLOSE_REASON, CLOSED, EMPTY, ADDRESS, ADDRESS_SEND, COUNT
+  NEW, NEW_UNBOUNDED, SEND, RECV, CLOSE, CLOSE_REASON, CLOSED, EMPTY, ADDRESS, ADDRESS_SEND, WATCH, COUNT
 };
 
 static agc_vm vm;
@@ -687,6 +687,39 @@ static void test_address(void) {
   send_from_other_run(b);
 }
 
+static void watch_fail(agc_value addr, agc_value reply, const char *code) {
+  if (AGC_CATCH(vm.fail) == 0) {
+    agc_value args[4] = {addr, agc_int(1), agc_int(0), reply};
+    (void)now(main_task, WATCH, args);
+    assert(!"ActorInbox.send did not fail");
+  }
+  vm.task = main_task;
+  assert(strcmp(vm.outcome->code, code) == 0);
+}
+
+static void test_actor_inbox_watch(void) {
+  agc_value inbox = make_channel(4);
+  agc_value addr = address_of(inbox);
+  agc_value reply = make_channel(1);
+  watch_fail(agc_int(1), reply, "RUNTIME-INTERNAL");
+  watch_fail(addr, agc_int(1), "RUNTIME-INTERNAL");
+  agc_runtime *mine = vm.rt;
+  agc_runtime other = *mine;
+  vm.rt = &other;
+  watch_fail(addr, reply, "RUNTIME-ADDRESS-CONTEXT");
+  vm.rt = mine;
+
+  /* Watching itself, watching twice, or watching a closed channel does not crash or corrupt. */
+  agc_value self_args[4] = {addr, agc_int(1), agc_int(0), inbox};
+  assert(sent(now(main_task, WATCH, self_args)));
+  agc_value args[4] = {addr, agc_int(2), agc_int(0), reply};
+  assert(sent(now(main_task, WATCH, args)));
+  assert(sent(now(main_task, WATCH, args)));
+  close_channel(reply);
+  close_channel(inbox);
+  assert(failed(now(main_task, WATCH, args), "channel: closed"));
+}
+
 #ifndef AGC_NO_GC
 /* The address of a channel that nothing else reaches; called through volatile pointers so the compiler cannot inline
    them and leave the channel in this frame. */
@@ -754,6 +787,7 @@ static void all(void) {
   test_clock_starts_late();
   test_cancel_pending_wait();
   test_address();
+  test_actor_inbox_watch();
 #ifndef AGC_NO_GC
   test_address_gone();
 #endif
@@ -767,8 +801,8 @@ int main(void) {
   main_task = vm.task;
   static const char *names[COUNT] = {"Channel.new",     "Channel.new",       "Channel.send",   "Channel.recv",
                                      "Channel.close",   "Channel.close",     "Channel.closed?", "Channel.empty?",
-                                     "Channel.address", "Address.send"};
-  static const uint32_t arities[COUNT] = {1, 0, 3, 2, 1, 2, 1, 1, 1, 3};
+                                     "Channel.address", "Address.send",      "ActorInbox.send"};
+  static const uint32_t arities[COUNT] = {1, 0, 3, 2, 1, 2, 1, 1, 1, 3, 4};
   for (int k = 0; k < COUNT; k++) {
     calls[k] = agc_find_builtin((const uint8_t *)names[k], strlen(names[k]), arities[k]);
     assert(calls[k]);
