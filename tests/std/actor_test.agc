@@ -19,6 +19,8 @@ enum Msg
   # Takes `ms` to handle and does nothing else.
   Busy(Int)
   Ticks(Actor.Reply[Timed])
+  # Drops the reply without answering.
+  Ignore(Actor.Reply[Int])
 end
 
 # The state of an actor with a receive timeout: how long it waits, or the deadline it waits for (0: none), how often
@@ -335,6 +337,7 @@ def test_init_monitors_tasks_into_its_own_inbox() -> Result[Void]
     init: -> { watch_workers(3) },
     handle: ->(count, msg) { handle(probe(), count, msg) },
   )
+
   actor = Actor.start(behaviour)
   try Test.eq(count_at_least(actor.address, 3), ok(3))
   Test.eq(Actor.stop(actor, 5000), ok())
@@ -356,6 +359,7 @@ def test_a_task_that_the_actor_spawns_has_no_inbox() -> Result[Void]
     init: -> { inbox_in_a_child(seen) },
     handle: ->(count, msg) { handle(probe(), count, msg) },
   )
+
   actor = Actor.start(behaviour)
   try Test.eq(get(actor.address, 5000), ok(0))
   child = seen.get(0).unwrap_or("")
@@ -453,14 +457,13 @@ def test_a_reply_to_a_caller_that_returned_without_awaiting_gives_false() -> Res
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
-# The caller of a request is the task that sent it: a request handed to its parent is not answered once the sender ended.
+# The caller of a request is the task that sent it: a request handed to its parent is not answered once the
+# sender ended.
 def test_a_request_handed_to_another_task_gets_no_answer_once_its_sender_ended() -> Result[Void]
   p = probe()
   actor = counter(p, Actor.Options())
   go: Channel[Bool] = Channel.new(1)
-  sender = Task.spawn do
-    Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
-  end
+  sender = Task.spawn do Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end end
 
   request = try Task.await(sender)
   try Test.assert(held(p, 1), "the handler did not start")
@@ -982,16 +985,302 @@ def test_a_caller_that_polls_in_slices_gets_the_answer_after_several_timeouts() 
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
-# A request cannot see its actor: a poll of one that ended gives none until the caller gives up.
-def test_a_poll_of_an_actor_that_ended_without_answering_stays_none_until_give_up() -> Result[Void]
+def gone_error() -> Result[Int] = error("actor: gone", kind: "actor.gone")
+
+# A request whose actor ends without answering ends at once with actor: gone, whether it crashed, was cancelled or
+# stopped with done.
+def test_a_call_and_await_end_at_once_with_actor_gone_on_crash_cancel_or_done() -> Result[Void]
+  # Crash with an unread message in the inbox.
+  p1 = probe()
+  a1 = counter(p1, Actor.Options())
+  go1: Channel[Bool] = Channel.new(1)
+  r1 = try Actor.send(a1.address) do |reply| Msg.Hold(go1, reply) end
+  try Test.assert(held(p1, 1), "the handler did not start")
+  try Actor.cast(a1.address, Msg.Divide(0))
+  r1_unread = try Actor.send(a1.address) do |reply| Msg.Get(reply) end
+  go1.close
+  try Test.eq(Actor.await(r1, 5000), ok(1))
+  started1 = Time.monotonic_ms
+  try Test.eq(Actor.await(r1_unread, 5000), gone_error())
+  try Test.assert(Time.monotonic_ms - started1 < 1000, "the await waited for its timeout")
+  _ = Task.await(a1.task)
+
+  # Cancel with a held request and an unread message in the inbox.
+  p2 = probe()
+  a2 = counter(p2, Actor.Options())
+  go2: Channel[Bool] = Channel.new(1)
+  r2_held = try Actor.send(a2.address) do |reply| Msg.Hold(go2, reply) end
+  try Test.assert(held(p2, 1), "the handler did not start")
+  r2_unread = try Actor.send(a2.address) do |reply| Msg.Get(reply) end
+  Task.cancel(a2.task)
+  started2 = Time.monotonic_ms
+  try Test.eq(Actor.await(r2_held, 5000), gone_error())
+  try Test.eq(Actor.await(r2_unread, 5000), gone_error())
+  try Test.assert(Time.monotonic_ms - started2 < 1000, "the cancel await waited for its timeout")
+  go2.close
+  _ = Task.await(a2.task)
+
+  # Actor.done with an unread message in the inbox.
+  p3 = probe()
+  a3 = counter(p3, Actor.Options())
+  go3: Channel[Bool] = Channel.new(1)
+  r3_held = try Actor.send(a3.address) do |reply| Msg.Hold(go3, reply) end
+  try Test.assert(held(p3, 1), "the handler did not start")
+  try Actor.cast(a3.address, Msg.Quit)
+  r3_unread = try Actor.send(a3.address) do |reply| Msg.Get(reply) end
+  go3.close
+  try Test.eq(Actor.await(r3_held, 5000), ok(1))
+  started3 = Time.monotonic_ms
+  try Test.eq(Actor.await(r3_unread, 5000), gone_error())
+  try Test.assert(Time.monotonic_ms - started3 < 1000, "the done await waited for its timeout")
+  Test.eq(Task.await(a3.task), ok())
+end
+
+def test_an_answer_sent_just_before_the_actor_crashes_is_delivered() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  try Actor.cast(actor.address, Msg.Add(7))
+  request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  try Actor.cast(actor.address, Msg.Divide(0))
+  _ = Task.await(actor.task)
+  try Test.eq(Actor.await(request, 5000), ok(7))
+  Test.eq(Actor.await(request, 5000), timeout_error())
+end
+
+def test_actor_stop_still_delivers_answers_for_messages_in_the_inbox() -> Result[Void]
   p = probe()
   actor = counter(p, Actor.Options())
   go: Channel[Bool] = Channel.new(1)
-  request = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  r1 = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
   try Test.assert(held(p, 1), "the handler did not start")
-  try Test.eq(Actor.stop(actor, 50), error("actor: timeout", kind: "task.timeout"))
+  r2 = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  stopping = Task.spawn do Actor.stop(actor, 5000) end
+  go.close
+  try Test.eq(Actor.await(r1, 5000), ok(1))
+  try Test.eq(Actor.await(r2, 5000), ok(0))
+  Test.eq(Task.await(stopping), ok())
+end
+
+def test_actor_ending_between_send_and_await_gives_actor_gone_and_after_end_gives_address_gone() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  r1 = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  r2 = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  r3 = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  r4 = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.cancel(actor.task)
   _ = Task.await(actor.task)
-  try Test.eq(Actor.poll(request, 20), ok(none))
-  try Test.eq(Actor.poll(request, 20), ok(none))
-  Test.eq(Actor.give_up(request), timeout_error())
+  go.close
+  try Test.eq(Actor.await(r1, 5000), gone_error())
+  polled: Result[Optional[Int]] = Actor.poll(r2, 5000)
+  try Test.eq(polled, error("actor: gone", kind: "actor.gone"))
+  try Test.eq(Actor.give_up(r3), gone_error())
+  try Test.eq(Actor.await(r4, 0), gone_error())
+  try Test.eq(
+    Actor.call(actor.address, 5000) do |reply| Msg.Get(reply) end,
+    error("address: gone", kind: "channel.gone"),
+  )
+
+  ok()
+end
+
+def test_many_calls_and_abandoned_requests_leave_nothing_in_a_long_lived_actor() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  for _ in 1..200
+    try Test.eq(Actor.call(actor.address, 5000) do |reply| Msg.Get(reply) end, ok(0))
+  end
+
+  p = probe()
+  go_actor = counter(p, Actor.Options())
+  go: Channel[Bool] = Channel.new(1)
+  _ = try Actor.send(go_actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  for _ in 1..50
+    req_t = try Actor.send(go_actor.address) do |reply| Msg.Get(reply) end
+    try Test.eq(Actor.await(req_t, 1), timeout_error())
+    req_g = try Actor.send(go_actor.address) do |reply| Msg.Get(reply) end
+    try Test.eq(Actor.give_up(req_g), timeout_error())
+  end
+
+  go.close
+  try Test.eq(Actor.stop(go_actor, 5000), ok())
+
+  # Callers that end without waiting and whose messages are never answered.
+  tasks: List[Task[Result[Void]]] = []
+  for _ in 1..200
+    t: Task[Result[Void]] = Task.spawn do
+      _ = Actor.send(actor.address) do |reply| Msg.Ignore(reply) end
+      ok()
+    end
+
+    tasks = tasks.push(t)
+  end
+
+  for t in tasks
+    _ = Task.await(t)
+  end
+
+  try Test.eq(Actor.call(actor.address, 5000) do |reply| Msg.Get(reply) end, ok(0))
+  Test.eq(Actor.stop(actor, 5000), ok())
+end
+
+def test_later_waits_after_actor_gone_and_finished_or_given_up_requests() -> Result[Void]
+  p = probe()
+  actor = counter(p, Actor.Options())
+  r_answered = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  try Test.eq(Actor.await(r_answered, 5000), ok(0))
+
+  go: Channel[Bool] = Channel.new(1)
+  r_given_up = try Actor.send(actor.address) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  try Test.eq(Actor.give_up(r_given_up), timeout_error())
+
+  r_gone = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.cancel(actor.task)
+  _ = Task.await(actor.task)
+  go.close
+
+  # Answered request keeps timeout_error() after actor ends.
+  try Test.eq(Actor.await(r_answered, 5000), timeout_error())
+  p_ans: Result[Optional[Int]] = Actor.poll(r_answered, 5000)
+  try Test.eq(p_ans, error("actor: timeout", kind: "channel.timeout"))
+  try Test.eq(Actor.give_up(r_answered), timeout_error())
+
+  # Given-up request keeps given_up_error() after actor ends.
+  try Test.eq(Actor.await(r_given_up, 5000), given_up_error())
+  p_gu: Result[Optional[Int]] = Actor.poll(r_given_up, 5000)
+  try Test.eq(p_gu, error("actor: given up", kind: "actor.given_up"))
+  try Test.eq(Actor.give_up(r_given_up), given_up_error())
+
+  # Gone request keeps giving gone_error() on later await, poll and give_up.
+  try Test.eq(Actor.await(r_gone, 5000), gone_error())
+  try Test.eq(Actor.await(r_gone, 5000), gone_error())
+  p_gone: Result[Optional[Int]] = Actor.poll(r_gone, 5000)
+  try Test.eq(p_gone, error("actor: gone", kind: "actor.gone"))
+  Test.eq(Actor.give_up(r_gone), gone_error())
+end
+
+def test_actor_inbox_address_and_plain_channel_address() -> Result[Void]
+  p = probe()
+  got_addr: Channel[Address[Msg]] = Channel.new(1)
+  go: Channel[Bool] = Channel.new(1)
+  actor = Actor.start(
+    Actor.Behaviour(
+      init: -> {
+        inbox: Channel[Msg] = Actor.inbox
+        _ = got_addr.send(inbox.address, 0)
+        0
+      },
+      handle: ->(count, msg) { handle(p, count, msg) },
+    ),
+  )
+
+  addr = try got_addr.recv(5000)
+  _ = try Actor.send(addr) do |reply| Msg.Hold(go, reply) end
+  try Test.assert(held(p, 1), "the handler did not start")
+  req = try Actor.send(addr) do |reply| Msg.Get(reply) end
+  Task.cancel(actor.task)
+  _ = Task.await(actor.task)
+  go.close
+  try Test.eq(Actor.await(req, 5000), gone_error())
+
+  # Plain channel owned by a task that ends: not an actor's inbox, behaves as today.
+  plain: Channel[Msg] = Channel.new(4)
+  owner = Task.spawn_owning(
+    ->(c: Channel[Msg]) {
+      _ = c.recv(5000)
+      ok()
+    },
+    plain,
+  )
+
+  plain_req = try Actor.send(plain.address) do |reply| Msg.Get(reply) end
+  Task.cancel(owner)
+  _ = Task.await(owner)
+  Test.eq(Actor.await(plain_req, 20), timeout_error())
+end
+
+def test_actor_cancelled_before_first_turn_gives_actor_gone() -> Result[Void]
+  actor = counter(probe(), Actor.Options())
+  req = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  Task.cancel(actor.task)
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  _ = Task.await(actor.task)
+  ok()
+end
+
+def test_actor_stop_timeout_closes_reply_even_after_inbox_closed() -> Result[Void]
+  gate: Channel[Bool] = Channel.new(1)
+  actor = Actor.start(
+    Actor.Behaviour(
+      init: -> {
+        _ = gate.recv(5000)
+        0
+      },
+      handle: ->(count, msg) { handle(probe(), count, msg) },
+    ),
+  )
+
+  req = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
+  try Test.eq(Actor.stop(actor, 10), error("actor: timeout", kind: "task.timeout"))
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  gate.close
+  ok()
+end
+
+def test_actor_parent_cancelled_before_first_turn_gives_actor_gone() -> Result[Void]
+  gate: Channel[Bool] = Channel.new(1)
+  sent: Channel[Actor.Request[Int]] = Channel.new(1)
+  parent = Task.spawn do
+    actor = Actor.start(
+      Actor.Behaviour(
+        init: -> {
+          _ = gate.recv(5000)
+          0
+        },
+        handle: ->(count, msg) { handle(probe(), count, msg) },
+      ),
+    )
+
+    case Actor.send(actor.address, ->(reply) { Msg.Get(reply) })
+      ok(req) -> _ = sent.send(req, 0)
+      error(_) -> nil
+    end
+
+    Task.sleep(5000)
+    ok()
+  end
+
+  req = try sent.recv(5000)
+  Task.cancel(parent)
+  started = Time.monotonic_ms
+  try Test.eq(Actor.await(req, 3000), gone_error())
+  try Test.assert(Time.monotonic_ms - started < 1000, "the await waited for its timeout")
+  _ = Task.await(parent)
+  gate.close
+  ok()
+end
+
+def test_actor_inbox_is_set_before_first_turn() -> Result[Void]
+  for _ in 1..2000
+    actor = Actor.start(
+      Actor.Behaviour(
+        init: -> {
+          inbox: Channel[Msg] = Actor.inbox
+          _ = inbox.send(Msg.Quit, 0)
+          1
+        },
+        handle: ->(count: Int, _msg: Msg) { Actor.done(count) },
+      ),
+    )
+
+    try Test.eq(Task.await(actor.task), ok())
+  end
+
+  ok()
 end

@@ -190,6 +190,7 @@ static const char *const kind_names[AGC_KIND_COUNT] = {
   [AGC_KIND_TERM_DECODE] = "term.decode",
   [AGC_KIND_IO_UNSUPPORTED] = "io.unsupported",
   [AGC_KIND_TEST_SKIPPED] = "test.skipped",
+  [AGC_KIND_ACTOR_GONE] = "actor.gone",
 };
 
 #ifdef AGC_NO_GC
@@ -793,6 +794,15 @@ void *agc_weak_get(agc_weak *w) {
   return (void *)w->hidden;
 #else
   return GC_call_with_alloc_lock(reveal, w);
+#endif
+}
+
+void agc_weak_clear(agc_weak *w) {
+#ifdef AGC_NO_GC
+  w->hidden = 0;
+#else
+  GC_unregister_disappearing_link((void **)&w->hidden);
+  w->hidden = 0;
 #endif
 }
 

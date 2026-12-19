@@ -22,6 +22,16 @@ typedef struct {
   uint64_t seq;
 } entry;
 
+typedef struct agc_watch agc_watch;
+
+/* A watched reply channel on an actor's inbox (ActorInbox.watch): weak so an unawaited caller that ends does not keep
+   its reply channel alive, and doubly linked so shut() unlinks it in O(1). All fields stay under rt->sync. */
+struct agc_watch {
+  agc_weak *reply;
+  agc_channel *inbox;
+  agc_watch *prev, *next;
+};
+
 /* An Address[M] (channel.address): the number it prints, the run that made it, and its channel, held weakly so that an
    address in a table or a message does not keep a dead actor's inbox and the values in it alive. Never written after
    it is made, so any scheduler reads it without a lock. */
@@ -52,6 +62,9 @@ struct agc_channel {
      rt->signal_channels. Cleared by the close, so a closed channel is on no list. Under rt->sync. */
   unsigned signals;
   agc_channel *signal_next;
+  /* Reply channels registered with this inbox (watches, scan) and this reply channel's own entry (watch), under
+     rt->sync so shut() unlinks without taking a second channel lock. */
+  agc_watch *watches, *watch_scan, *watch;
 };
 
 static agc_value ok_void(void) { return agc_result_value(true, agc_void()); }
@@ -443,21 +456,41 @@ static void unsubscribe(agc_vm *vm, agc_channel *c) {
   agc_io_signals_set(vm, subscribed(vm));
 }
 
+static void unlink_watch(agc_channel *inbox, agc_watch *w) {
+  if (!inbox) return;
+  if (inbox->watch_scan == w) inbox->watch_scan = w->next;
+  if (w->prev)
+    w->prev->next = w->next;
+  else
+    inbox->watches = w->next;
+  if (w->next) w->next->prev = w->prev;
+  w->inbox = NULL;
+  w->prev = NULL;
+  w->next = NULL;
+}
+
 /* With rt->sync held, as the registry entry and the signal list need. REASON is an Error, or void for a plain close;
    a second close keeps the first one's. */
 static void shut(agc_vm *vm, agc_channel *c, agc_value reason) {
   reason = agc_escape(reason);
+  agc_watch *w = NULL;
   lock(vm, c);
   bool was_closed = c->closed;
   if (!was_closed) {
     c->closed = true;
     c->reason = reason;
     c->reserved_slots = 0;
+    w = c->watch;
+    c->watch = NULL;
     wake_all(vm, &c->senders, &c->senders_tail);
     drained(vm, c);
   }
   unlock(vm, c);
   if (was_closed) return;
+  if (w) {
+    agc_weak_clear(w->reply);
+    unlink_watch(w->inbox, w);
+  }
   if (c->signals) unsubscribe(vm, c);
   if (c->state) {
     agc_unregister(vm, c->state);
@@ -638,6 +671,60 @@ void agc_channel_leave(agc_vm *vm, agc_task *t) {
   unlock(vm, c);
 }
 
+/* ActorInbox.send(address, message, timeout_ms, reply): register `reply` on the inbox of `address` (so finish_task
+   closes it with actor: gone if the actor ends without answering) and send `message`. Advances `watch_scan` by two
+   entries to drop GC'd callers. */
+static agc_value builtin_inbox_send(agc_vm *vm, agc_value *args, uint32_t span) {
+  agc_sync_assert(vm);
+  const address *a = agc_as_address(vm, args[0]);
+  if (a->rt != vm->rt) agc_fail(vm, "RUNTIME-ADDRESS-CONTEXT", "the address belongs to another run", span + 1);
+  int64_t timeout = agc_as_int(vm, args[2]);
+  check_timeout(vm, timeout, span + 3);
+  agc_channel *reply = agc_as_channel(vm, args[3]);
+  agc_channel *inbox = agc_weak_get(a->channel);
+  if (!inbox) return gone_error(vm);
+  agc_watch *w = NULL;
+  if (!resumed(vm->task, inbox) && inbox != reply && !inbox->closed && !reply->closed && reply->watch == NULL) {
+    for (int k = 0; k < 2 && inbox->watches; k++) {
+      agc_watch *cur = inbox->watch_scan ? inbox->watch_scan : inbox->watches;
+      agc_watch *next = cur->next;
+      if (!agc_weak_get(cur->reply)) {
+        agc_weak_clear(cur->reply);
+        unlink_watch(inbox, cur);
+      } else {
+        inbox->watch_scan = next;
+      }
+    }
+    w = agc_alloc(sizeof *w);
+    w->reply = agc_weak_new(reply);
+    w->inbox = inbox;
+    w->next = inbox->watches;
+    if (inbox->watches) inbox->watches->prev = w;
+    inbox->watches = w;
+    reply->watch = w;
+  }
+  agc_value res = send_value(vm, inbox, args[1], timeout);
+  if (vm->task->parking) return agc_void();
+  if (!agc_as_result(vm, res)->ok && w && reply->watch == w) {
+    reply->watch = NULL;
+    agc_weak_clear(w->reply);
+    unlink_watch(inbox, w);
+  }
+  return res;
+}
+
+void agc_channel_close_watched(agc_vm *vm, agc_channel *inbox) {
+  agc_sync_assert(vm);
+  if (!inbox->watches) return;
+  agc_value gone = agc_escape(agc_as_result(vm, agc_error(vm, AGC_KIND_ACTOR_GONE, "actor: gone"))->value);
+  while (inbox->watches) {
+    agc_watch *w = inbox->watches;
+    unlink_watch(inbox, w);
+    agc_channel *reply = agc_weak_get(w->reply);
+    if (reply) shut(vm, reply, gone);
+  }
+}
+
 const agc_builtin agc_channel_builtins[] = {
   {"Channel.new", 0, builtin_new_unbounded, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"Channel.new", 1, builtin_new, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
@@ -651,6 +738,7 @@ const agc_builtin agc_channel_builtins[] = {
   {"Address.send", 3, builtin_address_send, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, true},
   {"System.subscribe", 1, builtin_subscribe, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"System.signal_number", 1, builtin_signal_number, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"ActorInbox.send", 4, builtin_inbox_send, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
 };
 
 const size_t agc_channel_builtin_count = sizeof agc_channel_builtins / sizeof agc_channel_builtins[0];

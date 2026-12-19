@@ -566,6 +566,7 @@ static void finish_task(agc_vm *vm, agc_task *t) {
   agc_sync_assert(vm);
   t->left_children = t->children != NULL;
   agc_close_owned(vm, t);
+  if (t->inbox.tag == AGC_T_CHANNEL) agc_channel_close_watched(vm, agc_as_channel(vm, t->inbox));
   agc_mutex_release_held(vm, t);
   atomic_store_explicit(&t->state, AGC_TASK_DONE, memory_order_release);
   t->regs = NULL;
@@ -1826,7 +1827,8 @@ agc_value *agc_handles_in(agc_vm *vm, agc_value v, size_t *count) {
    row is not shared: the walk over VALUE runs without rt->sync, which is taken only to claim the handles it found
    (claim changes no owner, so a handle the caller does not own fails here before any of them moves), hand them over
    and start the task. A bare handle needs no walk. */
-agc_task *agc_task_spawn_owning(agc_vm *vm, agc_task *parent, agc_value fn, agc_value handle, uint32_t span) {
+static agc_task *spawn_owning(agc_vm *vm, agc_task *parent, agc_value fn, agc_value handle, agc_value inbox,
+                              uint32_t span) {
   value_stack found = {&handle, 1, 1};
   if (!handle_tag(handle)) found = find_handles(vm, handle);
   agc_resource *one;
@@ -1838,9 +1840,16 @@ agc_task *agc_task_spawn_owning(agc_vm *vm, agc_task *parent, agc_value fn, agc_
     agc_resource *r = claim(vm, found.items[k], span);
     if (found.count == 1 || pointer_set_add(&claimed, r)) handed[n++] = r;
   }
-  agc_task *child = spawn_seeded(vm, parent, fn, &handle, 1, span, handed, n);
+  agc_task *child = make_child(vm, parent, fn, &handle, 1, span);
+  agc_random_seed(&child->random, agc_random_next(&vm->task->random));
+  child->inbox = agc_escape(inbox);
+  start_child(vm, parent, child, handed, n);
   agc_sync_drop(vm);
   return child;
+}
+
+agc_task *agc_task_spawn_owning(agc_vm *vm, agc_task *parent, agc_value fn, agc_value handle, uint32_t span) {
+  return spawn_owning(vm, parent, fn, handle, agc_void(), span);
 }
 
 static agc_value builtin_spawn(agc_vm *vm, agc_value *args, uint32_t span) {
@@ -2146,11 +2155,9 @@ static agc_value builtin_id(agc_vm *vm, agc_value *args, uint32_t span) {
   return agc_int((int64_t)agc_as_task(vm, args[0])->id);
 }
 
-static agc_value builtin_set_inbox(agc_vm *vm, agc_value *args, uint32_t span) {
-  (void)agc_as_channel(vm, args[0]);
-  (void)span;
-  vm->task->inbox = args[0];
-  return agc_void();
+static agc_value builtin_inbox_spawn(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)agc_as_channel(vm, args[2]);
+  return agc_task_value(spawn_owning(vm, vm->task, args[0], args[1], args[2], span));
 }
 
 /* BddScenario.uncount (std/bdd only): the running task leaves Task.pending_count, as main is out of it, so a scenario
@@ -2199,7 +2206,7 @@ const agc_builtin agc_task_builtins[] = {
   {"Task.current", 0, builtin_current, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.id", 1, builtin_id, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.monitor_ref", 3, builtin_monitor_ref, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
-  {"ActorInbox.set", 1, builtin_set_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
+  {"ActorInbox.spawn", 3, builtin_inbox_spawn, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"ActorInbox.get", 0, builtin_inbox, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.uncount", 0, builtin_uncount, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"BddScenario.budget", 1, builtin_budget, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},

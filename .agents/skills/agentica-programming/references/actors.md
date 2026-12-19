@@ -140,8 +140,9 @@ the `Ref`; there are no methods.
   when the slice ran out, with the request still open and `reply` still
   `true`; 0 does not wait. It ends the loop with `Actor.give_up(request)`,
   never by closing the channel: it closes, then takes an answer that landed
-  at the deadline. A poll of an actor that ended stays `ok(none)`: bound the
-  loop. After a `give_up` (also an `await` that timed out), `await`, `poll`
+  at the deadline. If the actor ends without answering, `poll`, `await` and
+  `give_up` end at once with `actor: gone` (kind `actor.gone`). After a
+  `give_up` (also an `await` that timed out), `await`, `poll`
   and `give_up` give `actor: given up` (kind `actor.given_up`), not
   `actor: timeout`. A request belongs to the task that sent it: that task
   polls and gives up, and it is not shared between tasks.
@@ -168,10 +169,11 @@ the `Ref`; there are no methods.
   `some(ms)` pushes it out, as a lease a message renews), and a due one
   runs once before the next message, also before the messages `stop` leaves
   (0 or less counts as 1 ms). No timer task.
-- Errors: `error("actor: timeout")` (inbox full or no answer in time) and
-  `error("address: gone")` (the actor ended). A call whose actor crashes, a
-  call to its own address from a handler, and two actors calling each other
-  end with the timeout.
+- Errors: `error("actor: timeout")` (inbox full or no answer in time),
+  `error("actor: gone")` (kind `actor.gone`, actor ended without answering) and
+  `error("address: gone")` (the actor ended before the send). A call to its own
+  address from a handler, and two actors calling each other, end with the
+  timeout.
 - `stop` closes the inbox, lets the actor handle what is in it, run
   `terminate` and end, and waits at most `timeout_ms`; then it cancels the
   actor and gives `actor: timeout`. A crashed actor gives its `task crashed:
