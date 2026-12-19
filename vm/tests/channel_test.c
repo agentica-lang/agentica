@@ -689,7 +689,7 @@ static void test_address(void) {
 
 static void watch_fail(agc_value addr, agc_value reply, const char *code) {
   if (AGC_CATCH(vm.fail) == 0) {
-    agc_value args[4] = {addr, agc_int(1), agc_int(0), reply};
+    agc_value args[4] = {addr, agc_int(1), agc_int(5000), reply};
     (void)now(main_task, WATCH, args);
     assert(!"ActorInbox.send did not fail");
   }
@@ -718,6 +718,66 @@ static void test_actor_inbox_watch(void) {
   close_channel(reply);
   close_channel(inbox);
   assert(failed(now(main_task, WATCH, args), "channel: closed"));
+
+  /* (a) Parked send that times out leaves no watch and reply stays open when actor ends. */
+  agc_value ib_to = make_channel(1);
+  agc_value addr_to = address_of(ib_to);
+  assert(sent(send_to(main_task, addr_to, 1, 0)));
+  agc_task *t_to = agc_test_task();
+  agc_value r_to = make_channel(1);
+  agc_value args_to[4] = {addr_to, agc_int(2), agc_int(5000), r_to};
+  wait(t_to, WATCH, args_to);
+  agc_task_wake(&vm, t_to, "timer");
+  assert(next_ready() == t_to);
+  settle();
+  assert(failed(now(t_to, WATCH, args_to), "channel: timed out"));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, ib_to)) == 0);
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, ib_to));
+  assert(!closed(r_to));
+
+  /* (a) Parked send whose inbox closes before resume leaves no watch and reply stays open. */
+  agc_value ib_cl = make_channel(1);
+  agc_value addr_cl = address_of(ib_cl);
+  assert(sent(send_to(main_task, addr_cl, 1, 0)));
+  agc_task *t_cl = agc_test_task();
+  agc_value r_cl = make_channel(1);
+  agc_value args_cl[4] = {addr_cl, agc_int(2), agc_int(5000), r_cl};
+  wait(t_cl, WATCH, args_cl);
+  close_channel(ib_cl);
+  assert(next_ready() == t_cl);
+  settle();
+  assert(failed(now(t_cl, WATCH, args_cl), "channel: closed"));
+  assert(agc_channel_watch_count(agc_as_channel(&vm, ib_cl)) == 0);
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, ib_cl));
+  assert(!closed(r_cl));
+
+  /* (b) Actor takes a message and ends while sender is parked: resume succeeds and closes reply with actor: gone. */
+  agc_value ib_gap = make_channel(1);
+  agc_value addr_gap = address_of(ib_gap);
+  assert(sent(send_to(main_task, addr_gap, 1, 0)));
+  agc_task *t_gap = agc_test_task();
+  agc_value r_gap = make_channel(1);
+  agc_value args_gap[4] = {addr_gap, agc_int(2), agc_int(5000), r_gap};
+  wait(t_gap, WATCH, args_gap);
+  assert(got(recv(main_task, ib_gap, 0), 1));
+  assert(next_ready() == t_gap);
+  settle();
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, ib_gap));
+  assert(sent(now(t_gap, WATCH, args_gap)));
+  assert(closed(r_gap));
+  assert(failed(recv(main_task, r_gap, 0), "actor: gone"));
+
+  /* (d) Refused wait inside a native callback leaves no watch. */
+  agc_value ib_cb = make_channel(1);
+  agc_value addr_cb = address_of(ib_cb);
+  assert(sent(send_to(main_task, addr_cb, 1, 0)));
+  agc_value r_cb = make_channel(1);
+  main_task->callbacks = 1;
+  watch_fail(addr_cb, r_cb, "RUNTIME-NATIVE-CALLBACK");
+  main_task->callbacks = 0;
+  assert(agc_channel_watch_count(agc_as_channel(&vm, ib_cb)) == 0);
+  agc_channel_close_watched(&vm, agc_as_channel(&vm, ib_cb));
+  assert(!closed(r_cb));
 }
 
 #ifndef AGC_NO_GC
@@ -757,6 +817,36 @@ static void test_address_gone(void) {
   }
   assert(gone > 0);
 }
+
+static void send_ephemeral_reply(agc_value addr) {
+  agc_value reply = make_channel(1);
+  agc_value args[4] = {addr, agc_int(1), agc_int(0), reply};
+  assert(sent(now(main_task, WATCH, args)));
+}
+
+static void (*volatile send_ephemeral_fn)(agc_value) = send_ephemeral_reply;
+
+/* (c) watch_scan drops entries whose reply channel was collected. */
+static void test_watch_scan_reclaims(void) {
+  enum { COUNT = 10, CAP = 20 };
+  agc_value inbox = make_channel(CAP);
+  agc_value addr = address_of(inbox);
+  for (int k = 0; k < COUNT; k++) {
+    send_ephemeral_fn(addr);
+    scrub_stack_fn();
+  }
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == COUNT);
+  memset(&vm.fail, 0, sizeof vm.fail);
+  for (int round = 0; round < 5; round++) agc_gc_collect();
+  for (int k = 0; k < COUNT; k++) assert(got(recv(main_task, inbox, 0), 1));
+  agc_value live[COUNT];
+  for (int k = 0; k < COUNT; k++) {
+    live[k] = make_channel(1);
+    agc_value args[4] = {addr, agc_int(2), agc_int(0), live[k]};
+    assert(sent(now(main_task, WATCH, args)));
+  }
+  assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) < CAP);
+}
 #endif
 
 static void all(void) {
@@ -790,6 +880,7 @@ static void all(void) {
   test_actor_inbox_watch();
 #ifndef AGC_NO_GC
   test_address_gone();
+  test_watch_scan_reclaims();
 #endif
 }
 

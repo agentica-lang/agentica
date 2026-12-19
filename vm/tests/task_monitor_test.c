@@ -320,7 +320,7 @@ static void watcher(void *arg) {
   agc_gc_thread_leave();
 }
 
-/* Races ActorInbox.watch (and Channel.close) on another scheduler against finish_task ending the actor's task. */
+/* Races ActorInbox.send (and Channel.close) on another scheduler against finish_task ending the actor's task. */
 static void test_actor_watch_race(void) {
   other.task = agc_new_task(&vm);
   atomic_store(&other.task->state, AGC_TASK_RUNNING);
