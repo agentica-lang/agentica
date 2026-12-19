@@ -285,11 +285,19 @@ def sender(hold: Hold) -> Void
   puts("sent #{sent - hold.start} held #{Time.monotonic_ms() - sent}")
 end
 
-def main() -> Void
-  big = Range.to_a(1..1000000).map do |x| "k#{x}" end
+def sort_ms(big: List[String]) -> Int
   before = Time.monotonic_ms()
   _trial = List.sort(big)
-  trial_ms = Time.monotonic_ms() - before
+  Time.monotonic_ms() - before
+end
+
+def main() -> Void
+  big = Range.to_a(1..1000000).map do |x| "k#{x}" end
+  trial_ms = sort_ms(big)
+  while trial_ms < 120
+    big += big
+    trial_ms = sort_ms(big)
+  end
   wait = @100@
   deadline = wait + trial_ms / 2
   puts("deadline #{deadline}")
@@ -537,8 +545,9 @@ def test_a_timed_out_receiver_leaves_the_channel_queue(tmp_path):
 
 def test_a_value_handed_to_an_item_before_its_deadline_is_kept_when_the_deadline_passes_in_the_same_turn(tmp_path):
     # The run is conclusive only if the sender sent before the deadline and its sort ended after it, each by a
-    # margin. A stall at the wrong moment makes it inconclusive, and then it runs again. "The same turn" needs one
-    # scheduler: with more, the item and the caller of Task.map run beside the sender's sort.
+    # margin, so the program grows the list until its sort takes 120 ms. A stall at the wrong moment makes it
+    # inconclusive, and then it runs again. "The same turn" needs one scheduler: with more, the item and the caller of
+    # Task.map run beside the sender's sort.
     for _attempt in range(3):
         lines = run_lines(tmp_path, HAND_OFF_HELD_PROGRAM, "hand-off-held", flags=("--schedulers", "1"))
         deadline = int(re.search(r"^deadline (\d+)$", "\n".join(lines), re.M).group(1))
