@@ -721,6 +721,7 @@ static void test_actor_inbox_watch(void) {
 
   /* (a) Parked send that times out leaves no watch and reply stays open when actor ends. */
   agc_value ib_to = make_channel(1);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, ib_to));
   agc_value addr_to = address_of(ib_to);
   assert(sent(send_to(main_task, addr_to, 1, 0)));
   agc_task *t_to = agc_test_task();
@@ -737,6 +738,7 @@ static void test_actor_inbox_watch(void) {
 
   /* (a) Parked send whose inbox closes before resume leaves no watch and reply stays open. */
   agc_value ib_cl = make_channel(1);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, ib_cl));
   agc_value addr_cl = address_of(ib_cl);
   assert(sent(send_to(main_task, addr_cl, 1, 0)));
   agc_task *t_cl = agc_test_task();
@@ -753,6 +755,7 @@ static void test_actor_inbox_watch(void) {
 
   /* (b) Actor takes a message and ends while sender is parked: resume succeeds and closes reply with actor: gone. */
   agc_value ib_gap = make_channel(1);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, ib_gap));
   agc_value addr_gap = address_of(ib_gap);
   assert(sent(send_to(main_task, addr_gap, 1, 0)));
   agc_task *t_gap = agc_test_task();
@@ -769,6 +772,7 @@ static void test_actor_inbox_watch(void) {
 
   /* (d) Refused wait inside a native callback leaves no watch. */
   agc_value ib_cb = make_channel(1);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, ib_cb));
   agc_value addr_cb = address_of(ib_cb);
   assert(sent(send_to(main_task, addr_cb, 1, 0)));
   agc_value r_cb = make_channel(1);
@@ -793,6 +797,21 @@ static void scrub_stack(void) {
 static agc_value (*volatile lost_address_fn)(void) = lost_address;
 static void (*volatile scrub_stack_fn)(void) = scrub_stack;
 
+/* The catch buffer of the last failure lives in the static vm and may still hold a pointer in a saved register. */
+static void assert_some_address_gone(agc_value *addrs, int count, int msg) {
+  memset(&vm.fail, 0, sizeof vm.fail);
+  for (int round = 0; round < 5; round++) agc_gc_collect();
+  int gone = 0;
+  for (int k = 0; k < count; k++) {
+    agc_value r = send_to(main_task, addrs[k], msg, 0);
+    if (!sent(r)) {
+      assert(failed(r, "address: gone"));
+      gone++;
+    }
+  }
+  assert(gone > 0);
+}
+
 /* Once the collector frees the channel, a send through its address is "address: gone": the address does not keep the
    channel alive. The deterministic form of the case, which a program cannot pin (when a collection runs). The scan is
    conservative, so a stray word on some ABI may keep one channel alive: of several lost channels, at least one must
@@ -804,48 +823,69 @@ static void test_address_gone(void) {
     lost[k] = lost_address_fn();
     scrub_stack_fn();
   }
-  /* The catch buffer of the last failure lives in the static vm and may still hold a pointer in a saved register. */
-  memset(&vm.fail, 0, sizeof vm.fail);
-  for (int round = 0; round < 5; round++) agc_gc_collect();
-  int gone = 0;
-  for (int k = 0; k < LOST; k++) {
-    agc_value r = send_to(main_task, lost[k], 1, 0);
-    if (!sent(r)) {
-      assert(failed(r, "address: gone"));
-      gone++;
-    }
-  }
-  assert(gone > 0);
+  assert_some_address_gone(lost, LOST, 1);
 }
 
-static void send_ephemeral_reply(agc_value addr) {
-  agc_value reply = make_channel(1);
-  agc_value args[4] = {addr, agc_int(1), agc_int(0), reply};
+static void clear_values(agc_value *values, int count) {
+  for (int k = 0; k < count; k++) values[k] = agc_void();
+}
+
+static void (*volatile clear_values_fn)(agc_value *, int) = clear_values;
+
+static void register_watch(agc_value addr, int msg, agc_value reply) {
+  agc_value args[4] = {addr, agc_int(msg), agc_int(0), reply};
   assert(sent(now(main_task, WATCH, args)));
 }
 
-static void (*volatile send_ephemeral_fn)(agc_value) = send_ephemeral_reply;
+static void (*volatile register_watch_fn)(agc_value, int, agc_value) = register_watch;
 
-/* (c) watch_scan drops entries whose reply channel was collected. */
+/* (c) watch_scan drops entries whose reply channel was collected. Keep all COUNT replies rooted until the
+   initial count is asserted, then drop the roots before collecting. */
 static void test_watch_scan_reclaims(void) {
   enum { COUNT = 10, CAP = 20 };
   agc_value inbox = make_channel(CAP);
+  agc_channel_mark_actor(&vm, agc_as_channel(&vm, inbox));
   agc_value addr = address_of(inbox);
+  agc_value ephemeral[COUNT];
   for (int k = 0; k < COUNT; k++) {
-    send_ephemeral_fn(addr);
-    scrub_stack_fn();
+    ephemeral[k] = make_channel(1);
+    register_watch_fn(addr, 1, ephemeral[k]);
   }
   assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) == COUNT);
+  clear_values_fn(ephemeral, COUNT);
+  scrub_stack_fn();
   memset(&vm.fail, 0, sizeof vm.fail);
   for (int round = 0; round < 5; round++) agc_gc_collect();
   for (int k = 0; k < COUNT; k++) assert(got(recv(main_task, inbox, 0), 1));
   agc_value live[COUNT];
   for (int k = 0; k < COUNT; k++) {
     live[k] = make_channel(1);
-    agc_value args[4] = {addr, agc_int(2), agc_int(0), live[k]};
-    assert(sent(now(main_task, WATCH, args)));
+    register_watch_fn(addr, 2, live[k]);
   }
   assert(agc_channel_watch_count(agc_as_channel(&vm, inbox)) < CAP);
+}
+
+static agc_value plain_request_address(agc_value reply) {
+  agc_value ch = make_channel(4);
+  agc_value addr = address_of(ch);
+  agc_value args[4] = {addr, agc_int(1), agc_int(0), reply};
+  assert(sent(now(main_task, WATCH, args)));
+  return addr;
+}
+
+static agc_value (*volatile plain_request_fn)(agc_value) = plain_request_address;
+
+/* A request sent to an ordinary (non-actor) channel does not keep that channel alive. */
+static void test_plain_channel_not_kept_alive(void) {
+  enum { LOST = 8 };
+  agc_value addrs[LOST];
+  agc_value replies[LOST];
+  for (int k = 0; k < LOST; k++) {
+    replies[k] = make_channel(1);
+    addrs[k] = plain_request_fn(replies[k]);
+    scrub_stack_fn();
+  }
+  assert_some_address_gone(addrs, LOST, 2);
 }
 #endif
 
@@ -881,6 +921,7 @@ static void all(void) {
 #ifndef AGC_NO_GC
   test_address_gone();
   test_watch_scan_reclaims();
+  test_plain_channel_not_kept_alive();
 #endif
 }
 
