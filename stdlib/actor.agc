@@ -148,17 +148,14 @@ end
 def give_up[R](request: Request[R]) -> Result[R]
   case phase(request)
     Phase.GivenUp -> given_up_error()
-    Phase.Finished ->
-      case request.answer.recv(0)
-        error(e) if e.is_a?("actor.gone") -> error(e)
-        _ -> timeout_error()
-      end
+    Phase.Finished -> finished_error(request)
     Phase.Open ->
       request.answer.close
       case request.answer.recv(0)
         ok(value) -> ok(value)
         error(e) ->
           return error(e) if e.is_a?("actor.gone")
+          return timeout_error() if e.is_a?("task.cancelled")
 
           request.given_up.close
           timeout_error()
@@ -168,9 +165,9 @@ end
 
 ## Waits at most `timeout_ms` for the answer of a request. A request whose actor ends without answering ends at once
 ## with `actor: gone` (kind `actor.gone`). An await that gives up closes the reply channel, so a later `reply` gives
-## false; an answer that came just before is returned. A request has one answer: a second await gives `actor: timeout`
-## at once, a later await after `actor: gone` gives `actor: gone`, and the await of a request given up gives
-## `actor: given up`.
+## false; an answer that came just before is returned. A cancelled caller takes nothing and gets `actor: timeout`.
+## A request has one answer: a second await gives `actor: timeout` at once, a later await after `actor: gone` gives
+## `actor: gone`, and the await of a request given up gives `actor: given up`.
 def await[R](request: Request[R], timeout_ms: Int) -> Result[R]
   return give_up(request) if timeout_ms <= 0
 
@@ -190,9 +187,10 @@ end
 ## keeps the request open when the time runs out: a later `poll`, `await` or `give_up` still works, and the actor's
 ## `reply` still gives true. It gives `ok(some(value))` for the answer, and the request is finished then: a later
 ## `poll` or `await` gives `actor: timeout`, as after an `await` that answered. It gives `ok(none)` when the time ran
-## out, and `error("actor: gone")` (kind `actor.gone`) at once when the actor ended without answering. A request given
-## up gives the error `actor: given up` (kind `actor.given_up`), not a timeout. For a caller that waits in slices,
-## doing other work between them, in the task that sent the request.
+## out, and `error("actor: gone")` (kind `actor.gone`) at once when the actor ended without answering. A cancelled
+## caller takes nothing and gets `actor: timeout`. A request given up gives the error `actor: given up` (kind
+## `actor.given_up`), not a timeout. For a caller that waits in slices, doing other work between them, in the task
+## that sent the request.
 def poll[R](request: Request[R], timeout_ms: Int) -> Result[Optional[R]]
   case request.answer.recv([timeout_ms, 0].max.unwrap!)
     ok(value) ->
@@ -200,6 +198,7 @@ def poll[R](request: Request[R], timeout_ms: Int) -> Result[Optional[R]]
       ok(some(value))
     error(e) ->
       return error(e) if e.is_a?("actor.gone")
+      return timeout_error() if e.is_a?("task.cancelled")
 
       nothing_came(request)
   end
@@ -260,11 +259,20 @@ def timeout_error[R]() -> Result[R] = error("actor: timeout", kind: "channel.tim
 
 def given_up_error[R]() -> Result[R] = error("actor: given up", kind: "actor.given_up")
 
+# One place that classifies a finished request (closed and empty): `actor: gone` if closed for that reason, else
+# `actor: timeout` (also when the caller was cancelled). Must only be called when `answer` is closed and empty.
+def finished_error[R, T](request: Request[R]) -> Result[T]
+  case request.answer.recv(0)
+    error(e) if e.is_a?("actor.gone") -> error(e)
+    _ -> timeout_error()
+  end
+end
+
 # A poll that got no value: a request still open is a timeout of the slice, one that ended gives its error.
 def nothing_came[R](request: Request[R]) -> Result[Optional[R]]
   case phase(request)
     Phase.Open -> ok(none)
-    Phase.Finished -> timeout_error()
+    Phase.Finished -> finished_error(request)
     Phase.GivenUp -> given_up_error()
   end
 end
