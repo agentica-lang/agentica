@@ -10,7 +10,7 @@ Two rules, both read from the tokens of the real lexer (compiler/syntax/lex.agc)
 a string, a heredoc, a comment and the builtin data rows (`"File.open"` in builtins_file.agc) are read as what they are:
 
 - Calls: a core file may not use a builtin module that reads or changes the outside world (`File`, `Dir`, `Process`,
-  `System`, `FrontEnd`, `IO`, `TCP`, `TLS`, `HttpWire`, `Time`, `Random`, `Task`, `Channel`, `Profile`, `LogRegistry`),
+  `System`, `FrontEnd`, `IO`, `TCP`, `TLS`, `HttpWire`, `Time`, `Random`, `Task`, `Channel`, `GC`, `Profile`, `LogRegistry`),
   and may not call the bare `puts`. The only `Path` function it may use is `Path.join`, which is string work; every
   other `Path` function (present or future) is forbidden. `&File.open` (a function value) is a use too.
 - Imports: a core file may not import from `io/`, `app/`, `bdd/` or `embedded/`, nor from a `std/` module that is not
@@ -62,7 +62,7 @@ OUTSIDE = (
 )
 FORBIDDEN_MODULES = {
     "File", "Dir", "Process", "System", "FrontEnd", "IO", "TCP", "TLS", "HttpWire", "Time", "Random", "Task", "Channel",
-    "Profile", "LogRegistry",
+    "GC", "Profile", "LogRegistry",
 }
 # The one Path function that is string work. `resolve` needs the working directory, so it is not.
 PURE_PATH_FUNCTIONS = {"join"}

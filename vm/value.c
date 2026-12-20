@@ -674,10 +674,12 @@ bool agc_gc_stats(agc_gc_info *info) {
   (void)info;
   return false;
 #else
-  info->collections = (uint64_t)GC_get_gc_no();
-  info->heap = (uint64_t)GC_get_heap_size();
-  info->free = (uint64_t)GC_get_free_bytes();
-  info->since = (uint64_t)GC_get_bytes_since_gc();
+  struct GC_prof_stats_s stats;
+  (void)GC_get_prof_stats(&stats, sizeof stats);
+  info->collections = stats.gc_no;
+  info->heap = stats.heapsize_full - stats.unmapped_bytes;
+  info->free = stats.free_bytes_full - stats.unmapped_bytes;
+  info->since = stats.bytes_allocd_since_gc;
   info->total_ms = (uint64_t)GC_get_full_gc_total_time();
   return true;
 #endif
@@ -705,6 +707,15 @@ void agc_gc_collect(void) {
 #ifndef AGC_NO_GC
   GC_gcollect();
   (void)GC_call_with_alloc_lock(reset_growth, NULL);
+#endif
+}
+
+void agc_gc_start(void) {
+#ifndef AGC_NO_GC
+  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections. */
+  GC_gcollect();
+  GC_gcollect();
+  GC_gcollect_and_unmap();
 #endif
 }
 

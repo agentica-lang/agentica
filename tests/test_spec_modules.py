@@ -194,6 +194,7 @@ class TestModuleRules:
             ('import M from "module"\n', "  M.hidden()\n", "CHECK-IMPORT-NAME"),
             ('import M from "module"\n', "  x = M.Secret(value: 1)\n", "CHECK-IMPORT-NAME"),
             ('import M from "module"\nimport M from "module"\n', "", "CHECK-REDEFINED-NAME"),
+            ('import GC from "module"\n', "", "CHECK-REDEFINED-NAME"),
             ('import JSON from "module"\n', "", "CHECK-REDEFINED-NAME"),
             ('import Channel from "module"\n', "", "CHECK-REDEFINED-NAME"),
             ('import Set from "module"\n', "", "CHECK-REDEFINED-NAME"),

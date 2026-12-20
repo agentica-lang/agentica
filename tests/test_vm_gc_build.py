@@ -42,15 +42,7 @@ def test_the_vendored_libgc_lock_spins_with_the_cpu_hint():
         "GC_generic_lock has no %s: its spin has no CPU hint (is vm/third_party/gc_build.c built?)" % hint)
 
 
-@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
-def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
-    vm = vm_binary()
-    if "no libgc" in run([vm, "--version"], env=vm_environment()).stdout:
-        skip(SKIP_BUILD, "the sanitizer build has no collector")
-    if any(name.startswith("libgc.") for name in linked_libraries(vm)):
-        skip(SKIP_BUILD, "system libgc may lack unmapping support")
-    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
-    program = compile_text(r"""
+RSS = r"""
 def rss() -> Void
   for line in File.read_text("/proc/self/status").unwrap!.split("\n")
     if line.start_with?("VmRSS")
@@ -59,7 +51,18 @@ def rss() -> Void
   end
 end
 
-def peak() -> List[String]
+"""
+
+
+@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
+def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
+    vm = vm_binary()
+    if "no libgc" in run([vm, "--version"], env=vm_environment()).stdout:
+        skip(SKIP_BUILD, "the sanitizer build has no collector")
+    if any(name.startswith("libgc.") for name in linked_libraries(vm)):
+        skip(SKIP_BUILD, "system libgc may lack unmapping support")
+    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
+    program = compile_text(RSS + """def peak() -> List[String]
   strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
   rss()
   strings.filter { |s| s.length % 4 == 0 }
@@ -90,3 +93,28 @@ end
     for setting, threshold in ((None, None), ("off", None), ("1", "0")):
         peak, end = resident(setting, threshold)
         assert end > peak * 0.9
+
+
+    quiet = compile_text(RSS + """def peak() -> Int
+  strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
+  rss()
+  strings.size
+end
+
+def main() -> Void
+  size = peak()
+  before = GC.stat
+  GC.start
+  after = GC.stat
+  rss()
+  puts(size)
+  puts(after.count > before.count)
+  puts(after.heap_bytes < before.heap_bytes)
+end
+""", "quiet", tmp_path)
+    env = vm_environment({"AGENTICA_GC_UNMAP": "off", "GC_UNMAP_THRESHOLD": None})
+    result = run_vm(quiet, "--max-heap", "160M", env=env)
+    assert result.code == 0, result.stderr
+    peak_line, end_line, *checks = result.stdout.splitlines()
+    assert checks == ["96", "true", "true"]
+    assert int(end_line.split()[1]) < int(peak_line.split()[1]) * 0.8

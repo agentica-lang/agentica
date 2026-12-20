@@ -629,7 +629,30 @@ static agc_value builtin_fail_arg(agc_vm *vm, agc_value *args, uint32_t span) {
   agc_fail_argument(vm, text, message, index, span);
 }
 
+static agc_value builtin_gc_start(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)args;
+  (void)span;
+  agc_gc_start();
+  agc_charge(vm, AGC_TURN_STEPS);
+  return agc_void();
+}
+
+static agc_value builtin_gc_stat(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)args;
+  (void)span;
+  static const char *const fields[] = {"count", "heap_bytes", "free_bytes"};
+  agc_gc_info info = {0};
+  agc_gc_stats(&info);
+  agc_struct *s = agc_new_struct(agc_builtin_struct(vm, "GC.Stat", fields, 3), 3);
+  s->fields[0] = agc_int((int64_t)info.collections);
+  s->fields[1] = agc_int((int64_t)info.heap);
+  s->fields[2] = agc_int((int64_t)info.free);
+  return agc_struct_value(s);
+}
+
 const agc_builtin agc_core_builtins[] = {
+  {"GC.start", 0, builtin_gc_start, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"GC.stat", 0, builtin_gc_stat, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"puts", 1, builtin_puts, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"IO.print", 1, builtin_print, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"IO.warn", 1, builtin_warn, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
