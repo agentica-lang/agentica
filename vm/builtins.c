@@ -651,8 +651,6 @@ static agc_value builtin_gc_stat(agc_vm *vm, agc_value *args, uint32_t span) {
 }
 
 const agc_builtin agc_core_builtins[] = {
-  {"GC.start", 0, builtin_gc_start, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
-  {"GC.stat", 0, builtin_gc_stat, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"puts", 1, builtin_puts, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"IO.print", 1, builtin_print, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
   {"IO.warn", 1, builtin_warn, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, false},
@@ -727,6 +725,8 @@ const agc_builtin agc_core_builtins[] = {
   {"Int.downto", 3, NULL, AGC_NATIVE_DOWNTO, AGC_COST_NONE, false, false, false, false},
   {"Enum.name", 1, builtin_enum_name, AGC_NATIVE_NONE, AGC_COST_NONE, false, true, false, false},
   {"Enum.parse", 3, builtin_enum_parse, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, true, false},
+  {"GC.start", 0, builtin_gc_start, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {"GC.stat", 0, builtin_gc_stat, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
 };
 
 const size_t agc_core_builtin_count = sizeof agc_core_builtins / sizeof agc_core_builtins[0];
