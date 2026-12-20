@@ -102,7 +102,7 @@ def test_fetch_rejects_links_under_skills(ws, remotes):
 
 def test_uppercase_skills_is_an_ordinary_folder(ws, remotes):
     files = {"a.agc": "# a\n", "SKILLS/demo/SKILL.md": "x" * (1024 * 1024 + 1)}
-    remotes.publish(REPO, files, tag="v1")
+    remotes.publish(REPO, files, links={"SKILLS/notes.md": "../a.agc"}, tag="v1")
     ws.write_manifest({})
     added = plain(ws, remotes, "add", "db", remotes.url(REPO), "--tag", "v1", "--group", "test")
     assert added.code == 0, added.stderr
