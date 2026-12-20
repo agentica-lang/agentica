@@ -746,7 +746,9 @@ import Sqlite from "pkg/sqlite/db"
   With one skill selected, a following `FILE` reads that Markdown file instead
   of `SKILL.md`. The path is relative to the skill folder, with no empty or
   hidden part, `..`, backslash, colon or link. The limit is 1 MiB per file.
-  `--json` gives a list of packages or the selected package.
+  `--json` gives `version` (1), `command` (`skills`) and `packages`. Each has
+  `name`, `version`, `skills` (selector and description), `modules`, and the
+  selected `selector`, `file` and `text`. Unused strings and lists are empty.
 - `agentica init [NAME]` starts a project in the working folder: it writes
   `agentica.toml` with `name` (NAME, else the name of the folder) and
   `agentica` (the running version), and a `main.agc` that prints `Hello,

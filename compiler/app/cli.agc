@@ -169,6 +169,8 @@ def dispatch(session: Session) -> Int
   elsif first == "help"
     return help(session, words)
   elsif first == "skills"
+    bad = QueryOptions.refusal("unknown option --stdin", Skills.USAGE)
+    return answered(session, Reply.Answer.Rejected(bad), "") if words.include?("--stdin")
     case QueryOptions.parse(words.drop(1), session.options.style, Skills.USAGE, false)
       QueryOptions.Parsed.Refused(problem) -> return answered(session, Reply.Answer.Rejected(problem), "")
       QueryOptions.Parsed.Ready(asked) ->

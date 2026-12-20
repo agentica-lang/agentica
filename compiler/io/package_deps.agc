@@ -148,7 +148,7 @@ def same_skills?(workspace: Workspace.Workspace, source: String, target: String)
           return false if wanted.sort != here.sort
 
           for path in wanted
-            original = workspace.read_bytes.call(Paths.join(source, path))
+            original = workspace.read_prefix.call(Paths.join(source, path), PackageHash.MAX_FILE_BYTES + 1)
             copy = workspace.read_prefix.call(Paths.join(target, path), PackageHash.MAX_FILE_BYTES + 1)
             return false if !original.ok? or !copy.ok? or original.unwrap! != copy.unwrap!
           end

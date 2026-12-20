@@ -190,6 +190,8 @@ def walk(workspace: Workspace.Workspace, root: String, skills: Bool) -> Listing
       path = join(folder, entry.name)
       case entry.kind
         Workspace.EntryKind.Directory ->
+          next if skills and folder == "" and entry.name != "skills"
+
           if !skipped_folder?(entry.name, folder == "")
             pending = pending.push(path)
           end

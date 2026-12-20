@@ -8,7 +8,7 @@ import CliProject from "cli_project"
 import Reply from "cli_reply"
 
 def run(settings: Env.Settings, asked: QueryOptions.Query) -> Reply.Answer
-  if asked.stdin != "" or asked.words.size > 2 or asked.words.include?("")
+  if asked.words.size > 2 or asked.words.include?("")
     return Reply.Answer.Rejected(QueryOptions.refusal("expected a dependency and optional file", Skills.USAGE))
   end
 
@@ -27,16 +27,16 @@ def answer(settings: Env.Settings, asked: QueryOptions.Query, dir: String) -> Re
   scope = PackageImport.with_tests(PackageImport.scope_of(project))
   packages = try Skills.query(settings.workspace, scope, asked.words)
   if asked.style == "json"
-    return ok("#{printable(JSON.encode(packages))}\n") if asked.words.empty?
-
-    return ok("#{printable(JSON.encode(packages[0]))}\n")
+    result = JSON.object({"version": JSON.from(1), "command": JSON.from("skills"), "packages": JSON.from(packages)})
+    return ok("#{printable(JSON.encode(result))}\n")
   end
 
   lines: List[String] = []
   for package in packages
     label = "#{package.name}@#{package.version}"
     if package.file != ""
-      return ok(printable("#{label}\n#{package.text}"))
+      text = package.text.replace("\r\n", "\n")
+      return ok(printable("#{label}\n#{text}"))
     elsif package.skills.empty?
       lines = lines.push("#{label}  (no skill)")
       for path in package.modules
@@ -49,7 +49,7 @@ def answer(settings: Env.Settings, asked: QueryOptions.Query, dir: String) -> Re
           selector = "agentica skills #{selector}"
         end
 
-        lines = lines.push("#{label}  #{selector}  #{skill.description}")
+        lines = lines.push("#{label}  #{selector}  #{skill.description}".strip)
       end
     end
   end

@@ -130,9 +130,9 @@ def copied?(parts: List[String], name: String, mode: String) -> Bool
     return name == MANIFEST_FILE or LINK_MODES.include?(mode)
   end
 
-  if PackageHash.fold(parts[0]) == "skills"
-    return true if LINK_MODES.include?(mode) or (parts.size > 1 and PackageHash.markdown?(name))
-  end
+  return true if LINK_MODES.include?(mode) and PackageHash.fold(parts[0]) == "skills"
+
+  return true if parts[0] == "skills" and parts.size > 1 and PackageHash.markdown?(name)
 
   path = parts.join("/")
   if LINK_MODES.include?(mode)

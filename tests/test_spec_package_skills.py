@@ -2,7 +2,8 @@
 import json
 import tomllib
 
-from tests.package_support import command, git, no_git_path, plain, remotes, ws  # noqa: F401
+from tests.package_support import command, no_git_path, plain
+from tests.package_support import git, remotes, ws  # noqa: F401 - remotes requires the git fixture
 from tests.test_spec_package_workspace import at, files_of, lay_out
 
 REPO = "owner/demo"
@@ -28,7 +29,10 @@ def test_skills_follow_the_pin_but_do_not_change_the_hash(ws, remotes, tmp_path)
     ref = "references/a.md"
     out = plain(ws, remotes, "skills", "db/demo", ref)
     assert "More" in out.stdout and "\x1b" not in out.stdout
-    assert json.loads(command(ws, remotes, "skills", "db", ref)[0].stdout)["text"] == FILES["skills/demo/" + ref]
+    result = json.loads(command(ws, remotes, "skills", "db", ref)[0].stdout)
+    assert (result["version"], result["command"]) == (1, "skills")
+    package = result["packages"][0]
+    assert package["selector"] == "db/demo" and package["text"] == FILES["skills/demo/" + ref]
     (root / SKILL).write_text("edited")
     (ws.project / "main.agc").write_text('import Db from "pkg/db/a"\n\ndef main() -> Void\n  puts(Db.value())\nend\n')
     assert plain(ws, remotes, "check", "main.agc", PATH=offline).code == 0
@@ -39,11 +43,14 @@ def test_skills_follow_the_pin_but_do_not_change_the_hash(ws, remotes, tmp_path)
     assert (root / "skills/demo" / ref).read_text() == FILES["skills/demo/" + ref]
     extra = root / "skills/demo/extra.md"
     extra.write_text("extra")
-    for _ in range(2):
-        assert plain(ws, remotes, "install", PATH=offline).code == 0
-        assert not extra.exists()
+    assert plain(ws, remotes, "install", PATH=offline).code == 0
+    assert not extra.exists()
+    note = root / "note.txt"
+    note.write_text("keep")
+    assert plain(ws, remotes, "install", PATH=offline).code == 0
+    assert note.exists()
     listed = json.loads(plain(ws, remotes, "skills", "--json").stdout)
-    assert listed[0]["skills"] == [{"selector": "db", "description": "A guide"}]
+    assert listed["packages"][0]["skills"] == [{"selector": "db", "description": "A guide"}]
     root.rename(ws.project / "away")
     problem = command(ws, remotes, "skills")[1]
     assert problem["code"] == "CHECK-IMPORT-PACKAGE" and "agentica install" in problem["help"]
@@ -52,16 +59,19 @@ def test_skills_follow_the_pin_but_do_not_change_the_hash(ws, remotes, tmp_path)
 def test_path_skills_are_live_and_confined(ws, remotes):
     root = ws.project / "local"
     lay_out(root, {"a.agc": "# module\n", "agentica.toml": 'name = "db"\n'})
-    ws.write_manifest({"db": {"path": "local"}})
+    (ws.project / "alias").symlink_to(root, target_is_directory=True)
+    ws.write_manifest({"db": {"path": "alias"}})
     assert plain(ws, remotes, "update").code == 0
     fallback = plain(ws, remotes, "skills", "db").stdout
     assert "agentica doc " in fallback and "a.agc" in fallback
     lay_out(root, {SKILL: GUIDE, "skills/orm/SKILL.md": "# Tables\n", "skills/orm/x.agc": "# code\n"})
+    (root / "skills/orm/.hidden.md").write_text("hidden")
+    (root / "skills/orm/SKILL.md").write_bytes(b"# Tables\r\nA\rB")
     listed = plain(ws, remotes, "skills", "db").stdout
     assert "db/orm" in listed and "db/demo" in listed
-    assert plain(ws, remotes, "skills", "db/orm").stdout == "db@path\n# Tables\n"
+    assert plain(ws, remotes, "skills", "db/orm").stdout == "db@path\n# Tables\nA\\u000DB"
     assert command(ws, remotes, "skills", "db", "SKILL.md")[0].code == 2
-    for file in ("../demo/SKILL.md", str(root / SKILL), "x.agc", "a\\b.md", "C:x.md"):
+    for file in (".hidden.md", "../demo/SKILL.md", str(root / SKILL), "x.agc", "a\\b.md", "C:x.md"):
         assert command(ws, remotes, "skills", "db/orm", file)[0].code == 2
 
     (root / "skills/orm/link.md").symlink_to(root / SKILL)
@@ -88,3 +98,24 @@ def test_fetch_rejects_links_under_skills(ws, remotes):
     remotes.publish(REPO, {"a.agc": "# a\n"}, links={SKILL: "../../a.agc"}, tag="v1")
     ws.write_manifest({})
     assert command(ws, remotes, "add", "db", remotes.url(REPO), "--tag", "v1")[1]["code"] == "PKG-SYMLINK"
+
+
+def test_uppercase_skills_is_an_ordinary_folder(ws, remotes):
+    files = {"a.agc": "# a\n", "SKILLS/demo/SKILL.md": "x" * (1024 * 1024 + 1)}
+    remotes.publish(REPO, files, tag="v1")
+    ws.write_manifest({})
+    added = plain(ws, remotes, "add", "db", remotes.url(REPO), "--tag", "v1", "--group", "test")
+    assert added.code == 0, added.stderr
+    assert plain(ws, remotes, "skills").stdout == "db@v1  (no skill)\n"
+
+
+def test_skill_descriptions(ws, remotes):
+    cases = ['one\n  two', '\n  one\n  two', '>+\n  one\n\n  two', '|-\n  one\n  two',
+             '"one\n  two"', "'one two'"]
+    files = {f"skills/s{i}/SKILL.md": f"---\ndescription: {value}\nname: demo\n---\n"
+             for i, value in enumerate(cases)}
+    lay_out(ws.project / "local", {"agentica.toml": 'name = "db"\n', **files})
+    ws.write_manifest({"db": {"path": "local"}})
+    assert plain(ws, remotes, "update").code == 0
+    assert plain(ws, remotes, "skills").stdout.splitlines() == [
+        f"db@path  db/s{i}  one two" for i in range(len(cases))]

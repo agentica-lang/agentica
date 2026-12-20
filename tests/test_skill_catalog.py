@@ -18,6 +18,7 @@ SKILL = ROOT / ".agents" / "skills" / "agentica-programming"
 
 # Namespaces of the examples that are neither builtins nor declared in a code block of the skill.
 IGNORED_NAMESPACES = {
+    "SKILL",  # SKILL.md
     "Alias",  # Alias.f, the form of a call through an import alias
     "CGI",  # Ruby's CGI.escape_html, shown as what the builtin replaces
     "Checked",  # fields of std/analysis results in prose

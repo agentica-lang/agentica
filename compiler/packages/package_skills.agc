@@ -17,6 +17,7 @@ struct Package
   version: String
   skills: List[Skill]
   modules: List[String]
+  selector: String
   file: String
   text: String
 end
@@ -44,10 +45,10 @@ def query(workspace: Workspace.Workspace, scope: PackageImport.Scope, words: Lis
   for name in selected.keys.sort
     locked = selected[name]
     folder = PackageImport.folder_of(scope, locked)
-    try check_folder(workspace, scope, locked)
+    try check_folder(workspace, scope, locked, folder)
 
     version = Lock.version_label(locked)
-    package = Package(name: name, version: version, skills: [], modules: [], file: "", text: "")
+    package = Package(name: name, version: version, skills: [], modules: [], selector: "", file: "", text: "")
     packages = packages.push(try inspect_package(workspace, folder, package, words))
   end
 
@@ -56,39 +57,27 @@ end
 
 private
 
-def check_folder(workspace: Workspace.Workspace, scope: PackageImport.Scope, locked: Lock.Locked) -> Result[Void]
-  parent = Paths.directory_of(scope.deps)
-  parts = ["deps"].concat(locked.name.split("/"))
-  if locked.member
-    parent = scope.members.root
-    parts = Paths.path_parts(locked.source.subdir)
-  elsif Lock.in_place?(locked)
-    path = locked.source.path.replace("\\", "/")
-    parts = Paths.path_parts(path)
-    if path.start_with?("/")
-      parent = "/"
-    elsif Paths.rooted?(path)
-      parent = "#{parts[0]}/"
-      parts = parts.drop(1)
-    end
+def check_folder(
+  workspace: Workspace.Workspace,
+  scope: PackageImport.Scope,
+  locked: Lock.Locked,
+  folder: String,
+) -> Result[Void]
+  if Lock.in_place?(locked)
+    real = workspace.real_path.call(folder)
+    return ok() if real.ok? and workspace.directory_exists.call(real.unwrap!)
+
+    message = "cannot read the folder of #{locked.name}"
+    return error(
+      Failure.fail_file(scope.lock.file, "CHECK-IMPORT-PACKAGE", message, Failure.hint("restore the folder")),
+    )
   end
 
-  for part in parts
-    next if part == "."
-
-    if part == ".."
-      parent = Paths.directory_of(parent)
-      next
-    end
-
+  parent = Paths.directory_of(scope.deps)
+  for part in ["deps"].concat(locked.name.split("/"))
     if !directory?(workspace, parent, part)
       message = "#{locked.name} is not in #{scope.deps}"
       help = "run agentica install to write the packages of the lock to #{scope.deps}"
-      if Lock.in_place?(locked)
-        message = "cannot read the folder of #{locked.name}"
-        help = "restore the folder"
-      end
-
       return error(Failure.fail_file(scope.lock.file, "CHECK-IMPORT-PACKAGE", message, Failure.hint(help)))
     end
 
@@ -137,7 +126,7 @@ def inspect_package(
         selector = "#{package.name}/#{dir}"
       end
 
-      text = try read(workspace, folder, dir, "SKILL.md")
+      text = read(workspace, folder, dir, "SKILL.md").unwrap_or("")
       summaries = summaries.push(Skill(selector: selector, description: description(text)))
     end
 
@@ -172,7 +161,7 @@ def inspect_package(
   end
 
   text = try read(workspace, folder, dir, file)
-  ok(package.with(file: file, text: text))
+  ok(package.with(selector: "#{package.name}/#{dir}", file: file, text: text))
 end
 
 def paths(folder: String, listing: PackageHash.Listing) -> Result[List[String]]
@@ -198,18 +187,28 @@ end
 
 def read(workspace: Workspace.Workspace, folder: String, dir: String, file: String) -> Result[String]
   root = workspace.real_path.call(Paths.join(folder, "skills/#{dir}"))
-  path = workspace.real_path.call(Paths.join(folder, "skills/#{dir}/#{file}"))
+  source = Paths.join(folder, "skills/#{dir}/#{file}")
+  path = workspace.real_path.call(source)
   if !root.ok? or !path.ok? or !Paths.inside?(root.unwrap!, path.unwrap!)
-    return error(usage("cannot resolve the skill file"))
+    return error(Failure.fail_file(source, "QUERY-USAGE", "cannot resolve the skill file", Failure.hint(USAGE)))
   end
 
   bytes = workspace.read_prefix.call(path.unwrap!, PackageHash.MAX_FILE_BYTES + 1)
   if !bytes.ok? or bytes.unwrap!.size > PackageHash.MAX_FILE_BYTES
-    return error(usage("cannot read the skill file within the package size limit"))
+    return error(
+      Failure.fail_file(
+        source,
+        "QUERY-USAGE",
+        "cannot read the skill file within the package size limit",
+        Failure.hint(USAGE),
+      ),
+    )
   end
 
   text = String.from_bytes(bytes.unwrap!)
-  return error(usage("the skill file is not UTF-8")) if !text.ok?
+  if !text.ok?
+    return error(Failure.fail_file(source, "QUERY-USAGE", "the skill file is not UTF-8", Failure.hint(USAGE)))
+  end
 
   text
 end
@@ -223,18 +222,20 @@ def description(text: String) -> String
     break if line.strip == "---"
     next if !line.start_with?("description:")
 
-    value = line.slice(12, line.length - 12).strip
-    if [">", ">-", "|", "|-"].include?(value)
-      parts: List[String] = []
-      for continuation in lines.drop(index + 1)
-        break if !continuation.start_with?(" ")
-
-        parts = parts.push(continuation.strip)
-      end
-
-      return parts.join(" ")
+    first = line.slice(12, line.length - 12).strip
+    parts: List[String] = []
+    if !["", ">", ">-", ">+", "|", "|-", "|+"].include?(first)
+      parts = parts.push(first)
     end
 
+    for continuation in lines.drop(index + 1)
+      next if continuation.strip.empty?
+      break if !continuation.start_with?(" ") and !continuation.start_with?("\t")
+
+      parts = parts.push(continuation.strip)
+    end
+
+    value = parts.join(" ")
     for quote in ["'", "\""]
       if value.length >= 2 and value.start_with?(quote) and value.end_with?(quote)
         return value.slice(1, value.length - 2)
