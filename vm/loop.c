@@ -2253,7 +2253,7 @@ static bool stalled(agc_vm *vm) {
    there is nothing to do), and the drain, which wakes tasks and hands detached jobs to the schedulers. It ends the run
    itself on a stop signal or a stall, and returns once the run is over (agc_run_over wakes it). A failure of its own
    (agc_fail in sweep) ends the run too. */
-void agc_io_serve(agc_vm *vm) {
+static __attribute__((noinline)) void io_serve(agc_vm *vm) {
   agc_runtime *rt = vm->rt;
   agc_loop *loop = rt->loop;
   if (AGC_CATCH(vm->fail) != 0) {
@@ -2263,6 +2263,8 @@ void agc_io_serve(agc_vm *vm) {
   }
   while (!atomic_load_explicit(&rt->over, memory_order_acquire)) {
     (void)agc_inbox_run(loop->inbox);
+    /* Clear stale startup and drain pointers before uv__io_poll opens its uninitialized event array for the wait. */
+    if (!loop->ready) agc_gc_clear_stack();
     uv_run(&loop->uv, loop->ready ? UV_RUN_NOWAIT : UV_RUN_ONCE);
     drain(vm);
     /* A subscribed signal is delivered by a scheduler between turns (agc_signals_deliver): the nudge wakes one that
@@ -2278,6 +2280,11 @@ void agc_io_serve(agc_vm *vm) {
       agc_run_stall(vm);
     }
   }
+}
+
+void agc_io_serve(agc_vm *vm) {
+  agc_gc_clear_stack();
+  io_serve(vm);
 }
 
 /* Preserve errno: tracing is observational and must not change the error of the operation it records. */

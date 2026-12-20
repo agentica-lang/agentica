@@ -642,6 +642,18 @@ void agc_gc_blocking(void (*fn)(void *arg), void *arg) {
 #endif
 }
 
+/* Zeroes stack space below the caller before entering a long wait whose frame opens a large uninitialized buffer
+   (libuv's uv__io_poll holds 15 KiB of epoll_event on Linux and 32 KiB of kevent on macOS). Without this, stale
+   pointers left below the stack pointer by startup (GC_allochblk_nth, agc_load) or a prior drain sit inside that
+   buffer and stay live roots for as long as the I/O thread sleeps. */
+__attribute__((noinline)) void agc_gc_clear_stack(void) {
+#ifndef AGC_NO_GC
+  unsigned char buf[40960];
+  memset(buf, 0, sizeof buf);
+  __asm__ volatile("" : : "r"(buf) : "memory");
+#endif
+}
+
 unsigned agc_gc_version(void) {
 #ifdef AGC_NO_GC
   return 0;

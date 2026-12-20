@@ -33,7 +33,15 @@ typedef struct {
   int fd, calls, bytes;
   bool eof;
 } read_probe;
+#endif
 
+#if !defined(AGC_NO_GC)
+typedef struct {
+  agc_vm *vm;
+  agc_weak *weak;
+  atomic_bool entered;
+  atomic_bool collected;
+} stale_serve_probe;
 #endif
 
 static int dropped;
@@ -239,6 +247,68 @@ static void test_idle_wait_blocks_until_the_deadline(void) {
   assert(agc_clock_ms() - start >= 45);
   assert(agc_io_close(&vm));
 }
+
+#if !defined(AGC_NO_GC)
+static __attribute__((noinline)) void leave_stale_below(void *obj) {
+  void *volatile slots[256];
+  for (size_t k = 0; k < 256; k++) slots[k] = obj;
+  (void)slots[0];
+}
+
+/* Leaves copies of a fresh GC object in the stack band that uv__io_poll opens without clearing (below agc_io_serve's
+   own small frame). */
+static __attribute__((noinline)) agc_weak *leave_stale_for_io_serve(void) {
+  volatile char pad[256];
+  pad[0] = 0;
+  (void)pad[0];
+  void *obj = agc_alloc_atomic(64);
+  agc_weak *weak = agc_weak_new(obj);
+  leave_stale_below(obj);
+  return weak;
+}
+
+static void serve_entered(uv_prepare_t *prepare) {
+  stale_serve_probe *p = prepare->data;
+  atomic_store_explicit(&p->entered, true, memory_order_release);
+  uv_prepare_stop(prepare);
+}
+
+static void serve_collector(void *arg) {
+  stale_serve_probe *p = arg;
+  assert(agc_gc_thread_enter());
+  while (!atomic_load_explicit(&p->entered, memory_order_acquire)) pause_ms(1);
+  pause_ms(20);
+  for (int round = 0; round < 5; round++) agc_gc_collect();
+  atomic_store_explicit(&p->collected, agc_weak_get(p->weak) == NULL, memory_order_release);
+  agc_run_over(p->vm);
+  agc_gc_thread_leave();
+}
+
+/* While the I/O thread sleeps in uv__io_poll, its uninitialized event array must not pin stale pointers left below the
+   stack pointer before agc_io_serve entered uv_run. */
+static void test_io_serve_clears_stale_stack_pointers(void) {
+  agc_vm vm;
+  agc_vm_init(&vm, NULL, stdout, stderr, INT64_MAX);
+  agc_share(&vm);
+  assert(agc_io_share(&vm, true));
+  agc_gc_allow_threads();
+  agc_runq_add_scheduler(vm.rt->runq);
+  uv_prepare_t prepare;
+  assert(uv_prepare_init(agc_io_uv(&vm), &prepare) == 0);
+  stale_serve_probe probe = {.vm = &vm};
+  prepare.data = &probe;
+  assert(uv_prepare_start(&prepare, serve_entered) == 0);
+  uv_thread_t thread;
+  assert(uv_thread_create(&thread, serve_collector, &probe) == 0);
+  probe.weak = leave_stale_for_io_serve();
+  agc_io_serve(&vm);
+  assert(uv_thread_join(&thread) == 0);
+  agc_io_hand_off(&vm, false);
+  uv_close((uv_handle_t *)&prepare, NULL);
+  assert(agc_io_close(&vm));
+  assert(atomic_load_explicit(&probe.collected, memory_order_acquire));
+}
+#endif
 #endif
 
 static int released;
@@ -252,6 +322,9 @@ int main(void) {
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
   test_deferred_native_close();
   test_idle_wait_blocks_until_the_deadline();
+#if !defined(AGC_NO_GC)
+  test_io_serve_clears_stale_stack_pointers();
+#endif
 #endif
 #if defined(__linux__) || defined(__APPLE__)
   test_reopen_preserves_flags_and_offsets();
