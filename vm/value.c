@@ -285,7 +285,11 @@ void agc_heap_take(size_t bytes) {
 void agc_heap_give(size_t bytes) { atomic_fetch_sub(&heap_outside, bytes); }
 
 #ifndef AGC_NO_GC
-static size_t reserved_heap(void) { return GC_get_heap_size() + GC_get_unmapped_bytes(); }
+static size_t reserved_heap(void) {
+  GC_word heap, unmapped;
+  GC_get_heap_usage_safe(&heap, NULL, &unmapped, NULL, NULL);
+  return heap + unmapped;
+}
 #endif
 
 /* A limit under the heap the process already has is that heap: it cannot shrink, only stop growing. */
@@ -674,10 +678,12 @@ bool agc_gc_stats(agc_gc_info *info) {
   (void)info;
   return false;
 #else
-  info->collections = (uint64_t)GC_get_gc_no();
-  info->heap = (uint64_t)GC_get_heap_size();
-  info->free = (uint64_t)GC_get_free_bytes();
-  info->since = (uint64_t)GC_get_bytes_since_gc();
+  struct GC_prof_stats_s stats;
+  (void)GC_get_prof_stats(&stats, sizeof stats);
+  info->collections = stats.gc_no;
+  info->heap = stats.heapsize_full - stats.unmapped_bytes;
+  info->free = stats.free_bytes_full - stats.unmapped_bytes;
+  info->since = stats.bytes_allocd_since_gc;
   info->total_ms = (uint64_t)GC_get_full_gc_total_time();
   return true;
 #endif
