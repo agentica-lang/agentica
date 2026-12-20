@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.47.0-beta.1] - 2026-12-20
+
 ### Added
 
 - Set `AGENTICA_GC_UNMAP` to return unused heap pages to the system after a memory peak (#2339).
@@ -15,7 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Breaking:** `GC` is a reserved name (#2340).
+- **Breaking:** `GC` is a reserved name: a type, module or constant with that name no longer compiles (#2340).
 
 ## [0.46.1] - 2026-12-19
 
@@ -2110,7 +2112,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.46.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...HEAD
+[0.47.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.46.1...0.47.0-beta.1
 [0.46.1]: https://github.com/agentica-lang/agentica/compare/0.46.0...0.46.1
 [0.46.0]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.2...0.46.0
 [0.46.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.1...0.46.0-beta.2
