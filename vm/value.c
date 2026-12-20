@@ -642,10 +642,8 @@ void agc_gc_blocking(void (*fn)(void *arg), void *arg) {
 #endif
 }
 
-/* Zeroes stack space below the caller before entering a long wait whose frame opens a large uninitialized buffer
-   (libuv's uv__io_poll holds 15 KiB of epoll_event on Linux and 32 KiB of kevent on macOS). Without this, stale
-   pointers left below the stack pointer by startup (GC_allochblk_nth, agc_load) or a prior drain sit inside that
-   buffer and stay live roots for as long as the I/O thread sleeps. */
+/* Zeroes 40 KiB below the caller before uv__io_poll opens its uninitialized event array for a blocking wait.
+   Without this, stale pointers left by startup or a prior drain stay live GC roots while the I/O thread sleeps. */
 __attribute__((noinline)) void agc_gc_clear_stack(void) {
 #ifndef AGC_NO_GC
   unsigned char buf[40960];
@@ -938,10 +936,20 @@ static void stress(void) {}
 void agc_gc_stress_step(void) { stress(); }
 #endif
 
+#ifndef AGC_NO_GC
+/* Zeroes stale stack slots before libgc's large-allocation slow path opens frames that may collect. */
+static __attribute__((noinline)) void clear_slow_stack(void) {
+  unsigned char buf[4096];
+  memset(buf, 0, sizeof buf);
+  __asm__ volatile("" : : "r"(buf) : "memory");
+}
+#endif
+
 static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
+  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
   void *p = GC_MALLOC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
@@ -952,6 +960,7 @@ static inline void *atomic_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
+  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
   void *p = GC_MALLOC_ATOMIC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
