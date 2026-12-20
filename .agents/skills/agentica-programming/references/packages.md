@@ -183,3 +183,19 @@ import Sqlite from "pkg/sqlite/db"
   package cache. A
   `build` key builds a native module from C sources instead
   (`native-modules.md`).
+
+## Skills of dependencies
+
+A package may ship Agent Skills in `skills/<name>/SKILL.md`, with Markdown
+references beside it; `deps/` never gets them. The `skills` package reads them
+at the locked commit:
+
+```sh
+agentica add skills agentica-lang/packages --tag skills-0.1.0 --group test
+agentica deps/skills/cli.agc                      # dependencies and their skills
+agentica deps/skills/cli.agc db                   # the SKILL.md of db
+agentica deps/skills/cli.agc db references/orm.md # one of its references
+```
+
+A dependency with no skill shows `(no skill)`: read its docs with
+`agentica doc` instead.
