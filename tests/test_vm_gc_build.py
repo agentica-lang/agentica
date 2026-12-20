@@ -49,7 +49,8 @@ def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
         skip(SKIP_BUILD, "the sanitizer build has no collector")
     if any(name.startswith("libgc.") for name in linked_libraries(vm)):
         skip(SKIP_BUILD, "system libgc may lack unmapping support")
-    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
+    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps, and build the peak in 12
+    # independent batches so a single stale pointer on a conservative scan can pin at most 6 MiB.
     program = compile_text(r"""
 def rss() -> Void
   for line in File.read_text("/proc/self/status").unwrap!.split("\n")
@@ -59,14 +60,18 @@ def rss() -> Void
   end
 end
 
-def peak() -> List[String]
-  strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
-  rss()
-  strings.filter { |s| s.length % 4 == 0 }
+def peak(group: Int) -> List[String]
+  if group == 12
+    rss()
+    return []
+  end
+  batch = (1..8).to_a.map { |i| "x" * (1048576 + group * 8 + i) }
+  rest = peak(group + 1)
+  batch.select { |s| s.length % 4 == 0 } + rest
 end
 
 def main() -> Void
-  kept = peak()
+  kept = peak(0)
   total = 0
   for i in 1..48
     total += ("y" * (4194304 + i)).length
