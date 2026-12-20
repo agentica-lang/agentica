@@ -8,9 +8,9 @@ import re
 import subprocess
 import sys
 
-import pytest
-
-from tests.agentica_test import tool, vm_binary, SKIP_BUILD, SKIP_HOST_ONLY, host_only, skip
+from tests.agentica_test import (
+    SKIP_BUILD, SKIP_HOST_ONLY, compile_text, host_only, run, run_vm, skip, tool, vm_binary, vm_environment,
+)
 
 HINTS = {"x86_64": "pause", "aarch64": "isb"}
 
@@ -40,3 +40,50 @@ def test_the_vendored_libgc_lock_spins_with_the_cpu_hint():
     assert instructions, "GC_generic_lock is not in %s (stripped, or libgc renamed it)" % vm
     assert hint in instructions, (
         "GC_generic_lock has no %s: its spin has no CPU hint (is vm/third_party/gc_build.c built?)" % hint)
+
+
+@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
+def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
+    vm = vm_binary()
+    if "no libgc" in run([vm, "--version"], env=vm_environment()).stdout:
+        skip(SKIP_BUILD, "the sanitizer build has no collector")
+    if any(name.startswith("libgc.") for name in linked_libraries(vm)):
+        skip(SKIP_BUILD, "system libgc may lack unmapping support")
+    program = compile_text(r"""
+def rss() -> Void
+  for line in File.read_text("/proc/self/status").unwrap!.split("\n")
+    if line.start_with?("VmRSS")
+      puts(line)
+    end
+  end
+end
+
+def peak() -> Int
+  strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
+  rss()
+  strings.size
+end
+
+def main() -> Void
+  total = peak()
+  for i in 1..8192
+    total += ("y" * (65536 + i)).length
+  end
+  rss()
+  puts(total)
+end
+""", "unmap", tmp_path)
+
+    def resident(setting, threshold=None):
+        env = vm_environment({"AGENTICA_GC_UNMAP": setting, "GC_UNMAP_THRESHOLD": threshold})
+        result = run_vm(program, env=env)
+        assert result.code == 0, result.stderr
+        peak, end, total = result.stdout.splitlines()
+        assert int(total) == 96 + 8192 * 65536 + sum(range(1, 8193))
+        return int(peak.split()[1]), int(end.split()[1])
+
+    peak, end = resident("1")
+    assert end < peak * 0.8
+    for setting, threshold in ((None, None), ("off", None), ("1", "0")):
+        peak, end = resident(setting, threshold)
+        assert end > peak * 0.9

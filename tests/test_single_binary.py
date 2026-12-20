@@ -617,6 +617,13 @@ def test_parallel_readers_with_young_memory_do_not_collect_at_every_heap_growth(
     assert len(COLLECTION.findall(got.stderr)) < 24
 
 
+def test_a_bad_unmap_threshold_is_a_start_error(tmp_path):
+    program = compile_agc(HELLO, tmp_path / "hello.agcb")
+    for value in ("-1", "1M", "65535", "99999999999999999999"):
+        refused = run_vm(program, env=vm_environment({"AGENTICA_GC_UNMAP": value}), timeout=scaled(10))
+        assert (refused.code, refused.stdout, "AGENTICA_GC_UNMAP" in refused.stderr) == (2, "", True)
+
+
 def test_a_bad_heap_size_is_a_start_error(tmp_path):
     """AGENTICA_GC_HEAP takes bytes or a number with K, M or G, up to 1024G; anything else is a start error (status 2)
     with nothing on stdout, and a good size runs."""

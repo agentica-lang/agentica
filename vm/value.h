@@ -642,6 +642,7 @@ typedef struct {
 } agc_gc_info;
 
 void agc_init(void);
+const char *agc_gc_unmap_parse(const char *text);
 bool agc_gc_heap_parse(const char *text, size_t *bytes);
 void agc_release_all(void);
 void agc_set_alloc_limit(jmp_buf *target, size_t limit);

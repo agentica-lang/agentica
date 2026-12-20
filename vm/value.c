@@ -244,7 +244,8 @@ static size_t heap_in_use(void) {
 #ifdef AGC_NO_GC
   return atomic_load(&heap_used);
 #else
-  size_t heap = GC_get_heap_size(), unused = GC_get_free_bytes();
+  GC_word heap, unused;
+  GC_get_heap_usage_safe(&heap, &unused, NULL, NULL, NULL);
   return heap > unused ? heap - unused : 0;
 #endif
 }
@@ -259,8 +260,7 @@ static bool fits(size_t outside) {
 }
 
 /* With a limit, whether three quarters of it are in use: what holds memory that a collection does not free (the
-   pools of young chunks, vm/nursery.c) lets it go then. The heap's size and its free bytes are two reads, each
-   under the collector's lock, so not one picture of the heap: the answer only says when to let memory go. */
+   pools of young chunks, vm/nursery.c) lets it go then. */
 bool agc_heap_tight(void) {
   if (!heap_limit) return false;
   size_t used = heap_in_use(), outside = atomic_load_explicit(&heap_outside, memory_order_relaxed);
@@ -284,10 +284,14 @@ void agc_heap_take(size_t bytes) {
 
 void agc_heap_give(size_t bytes) { atomic_fetch_sub(&heap_outside, bytes); }
 
+#ifndef AGC_NO_GC
+static size_t reserved_heap(void) { return GC_get_heap_size() + GC_get_unmapped_bytes(); }
+#endif
+
 /* A limit under the heap the process already has is that heap: it cannot shrink, only stop growing. */
 void agc_heap_limit_set(size_t bytes, bool json) {
 #ifndef AGC_NO_GC
-  size_t heap = GC_get_heap_size();
+  size_t heap = reserved_heap();
   if (bytes && bytes < heap) bytes = heap;
 #endif
   heap_limit = bytes;
@@ -303,7 +307,7 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 #ifndef AGC_NO_GC
 static void *on_gc_oom(size_t size) {
   if (heap_limit) {
-    size_t heap = GC_get_heap_size();
+    size_t heap = reserved_heap();
     if (heap >= heap_limit || size >= heap_limit - heap || heap_limit - heap - size <= HEAP_LIMIT_SLACK)
       agc_heap_limit_reached();
   }
@@ -446,6 +450,19 @@ bool agc_gc_heap_parse(const char *text, size_t *bytes) {
   return true;
 }
 
+/* libgc compares a 16-bit age with > and recognizes only a single zero as off. */
+const char *agc_gc_unmap_parse(const char *text) {
+  if (!text || !*text || !strcmp(text, "off")) return "0";
+  while (*text == '0' && text[1]) text++;
+  unsigned count = 0;
+  for (const char *at = text; *at; at++) {
+    if (*at < '0' || *at > '9') return NULL;
+    count = count * 10 + (unsigned)(*at - '0');
+    if (count >= UINT16_MAX) return NULL;
+  }
+  return text;
+}
+
 void agc_init(void) {
 #ifndef AGC_NO_GC
   if (GC_is_init_called()) return;
@@ -458,7 +475,25 @@ void agc_init(void) {
      it 10% faster for 13% more peak memory (docs/vm/05-values-execution-builtins.md §5.3). Set before GC_INIT, which
      reads GC_FREE_SPACE_DIVISOR from the environment, so a value set there still wins. */
   GC_set_free_space_divisor(FREE_SPACE_DIVISOR);
+  /* System libgc also reads its threshold only at startup. Keep the override out of child processes. */
+  bool override = !getenv("GC_UNMAP_THRESHOLD");
+  if (override) {
+    const char *unmap = agc_gc_unmap_parse(getenv("AGENTICA_GC_UNMAP"));
+    if (!unmap) unmap = "0";
+#ifdef _WIN32
+    if (_putenv_s("GC_UNMAP_THRESHOLD", unmap)) agc_out_of_memory();
+#else
+    if (setenv("GC_UNMAP_THRESHOLD", unmap, 1)) agc_out_of_memory();
+#endif
+  }
   GC_INIT();
+  if (override) {
+#ifdef _WIN32
+    (void)_putenv_s("GC_UNMAP_THRESHOLD", "");
+#else
+    (void)unsetenv("GC_UNMAP_THRESHOLD");
+#endif
+  }
   GC_set_oom_fn(on_gc_oom);
   GC_set_abort_func(on_gc_abort);
   GC_set_warn_proc(GC_ignore_warn_proc);
@@ -474,7 +509,7 @@ void agc_init(void) {
   const char *initial = getenv("GC_INITIAL_HEAP_SIZE"), *floor_text = getenv("AGENTICA_GC_HEAP");
   size_t heap_floor = HEAP_FLOOR_DEFAULT;
   if (floor_text && *floor_text && !agc_gc_heap_parse(floor_text, &heap_floor)) heap_floor = HEAP_FLOOR_DEFAULT;
-  size_t heap = GC_get_heap_size();
+  size_t heap = reserved_heap();
   if (!(initial && *initial) && heap_floor > heap) (void)GC_expand_hp(heap_floor - heap);
   live_last.off = heap_floor == 0;
   /* Finalizers (only the TLS.Context's) run when agc_gc_finalize_pending calls them, between turns, so OpenSSL is
