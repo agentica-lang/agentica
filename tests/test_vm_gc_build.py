@@ -49,6 +49,7 @@ def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
         skip(SKIP_BUILD, "the sanitizer build has no collector")
     if any(name.startswith("libgc.") for name in linked_libraries(vm)):
         skip(SKIP_BUILD, "system libgc may lack unmapping support")
+    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
     program = compile_text(r"""
 def rss() -> Void
   for line in File.read_text("/proc/self/status").unwrap!.split("\n")
@@ -58,28 +59,30 @@ def rss() -> Void
   end
 end
 
-def peak() -> Int
+def peak() -> List[String]
   strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
   rss()
-  strings.size
+  strings.filter { |s| s.length % 4 == 0 }
 end
 
 def main() -> Void
-  total = peak()
-  for i in 1..8192
-    total += ("y" * (65536 + i)).length
+  kept = peak()
+  total = 0
+  for i in 1..48
+    total += ("y" * (4194304 + i)).length
   end
   rss()
-  puts(total)
+  puts(total + kept.size)
 end
 """, "unmap", tmp_path)
 
     def resident(setting, threshold=None):
-        env = vm_environment({"AGENTICA_GC_UNMAP": setting, "GC_UNMAP_THRESHOLD": threshold})
-        result = run_vm(program, env=env)
+        env = vm_environment({"AGENTICA_GC_UNMAP": setting, "GC_UNMAP_THRESHOLD": threshold,
+                              "AGENTICA_GC_HEAP": "120M", "GC_INITIAL_HEAP_SIZE": None})
+        result = run_vm(program, "--max-heap", "120M", env=env)
         assert result.code == 0, result.stderr
         peak, end, total = result.stdout.splitlines()
-        assert int(total) == 96 + 8192 * 65536 + sum(range(1, 8193))
+        assert int(total) == 24 + 48 * 4194304 + sum(range(1, 49))
         return int(peak.split()[1]), int(end.split()[1])
 
     peak, end = resident("1")
