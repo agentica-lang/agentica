@@ -285,7 +285,11 @@ void agc_heap_take(size_t bytes) {
 void agc_heap_give(size_t bytes) { atomic_fetch_sub(&heap_outside, bytes); }
 
 #ifndef AGC_NO_GC
-static size_t reserved_heap(void) { return GC_get_heap_size() + GC_get_unmapped_bytes(); }
+static size_t reserved_heap(void) {
+  GC_word heap, unmapped;
+  GC_get_heap_usage_safe(&heap, NULL, &unmapped, NULL, NULL);
+  return heap + unmapped;
+}
 #endif
 
 /* A limit under the heap the process already has is that heap: it cannot shrink, only stop growing. */
