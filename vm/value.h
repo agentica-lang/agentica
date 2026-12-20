@@ -642,6 +642,7 @@ typedef struct {
 } agc_gc_info;
 
 void agc_init(void);
+const char *agc_gc_unmap_parse(const char *text);
 bool agc_gc_heap_parse(const char *text, size_t *bytes);
 void agc_release_all(void);
 void agc_set_alloc_limit(jmp_buf *target, size_t limit);
@@ -674,6 +675,7 @@ void agc_gc_allow_threads(void);
 bool agc_gc_thread_enter(void);
 void agc_gc_thread_leave(void);
 void agc_gc_blocking(void (*fn)(void *arg), void *arg);
+void agc_gc_clear_stack(void);
 void agc_gc_pause(void);
 void agc_gc_resume(void);
 bool agc_gc_stats(agc_gc_info *info);

@@ -570,7 +570,7 @@ def test_the_heap_starts_at_32_mib_and_the_environment_sets_it(tmp_path):
     assert starts[("0", None)] < 1024
 
 
-COLLECTION = re.compile(r"^GC #([0-9]+) freed -?[0-9]+ bytes, heap ([0-9]+) KiB", re.M)
+COLLECTION = re.compile(r"^GC #[0-9]+ freed -?[0-9]+ bytes, heap ([0-9]+) KiB(?: \(\+ ([0-9]+) KiB unmapped)?", re.M)
 IN_USE = re.compile(r"^In-use heap: [0-9]+% \(([0-9]+) KiB pointers \+ ([0-9]+) KiB other\)$", re.M)
 
 
@@ -584,14 +584,16 @@ def test_the_heap_grows_from_the_live_data_and_a_zero_heap_turns_it_off(tmp_path
     program = compile_agc(ROOT / "benchmarks" / "programs" / "live-set.agc", tmp_path / "live.agcb")
     runs = {}
     for floor in ("1M", "0"):
-        got = run_vm(program, env=vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": floor}),
-                     timeout=scaled(60))
+        # Measure the collector's growth without the nursery reusing chunks between collections.
+        env = vm_environment({"GC_PRINT_STATS": "1", "AGENTICA_GC_HEAP": floor, "AGENTICA_GC_YOUNG": "off"})
+        got = run_vm(program, env=env, timeout=scaled(60))
         assert (got.code, got.stdout) == (0, "live-set 200000 400000: checksum 151092490 size 200000\n")
         if TARGET_OS == "windows":
             continue
         collections = COLLECTION.findall(got.stderr)
         pointers, other = IN_USE.findall(got.stderr)[-1]
-        runs[floor] = (len(collections), int(collections[-1][1]), int(pointers) + int(other))
+        mapped, unmapped = collections[-1]
+        runs[floor] = (len(collections), int(mapped) + int(unmapped or 0), int(pointers) + int(other))
     if TARGET_OS == "windows":
         return
     count, heap_kib, live_kib = runs["1M"]
@@ -615,6 +617,13 @@ def test_parallel_readers_with_young_memory_do_not_collect_at_every_heap_growth(
     assert got.code == 0, got.stderr[-2000:]
     assert got.stdout.startswith("records=600000 ")
     assert len(COLLECTION.findall(got.stderr)) < 24
+
+
+def test_a_bad_unmap_threshold_is_a_start_error(tmp_path):
+    program = compile_agc(HELLO, tmp_path / "hello.agcb")
+    for value in ("-1", "1M", "65535", "99999999999999999999"):
+        refused = run_vm(program, env=vm_environment({"AGENTICA_GC_UNMAP": value}), timeout=scaled(10))
+        assert (refused.code, refused.stdout, "AGENTICA_GC_UNMAP" in refused.stderr) == (2, "", True)
 
 
 def test_a_bad_heap_size_is_a_start_error(tmp_path):
