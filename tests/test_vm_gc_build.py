@@ -65,15 +65,20 @@ def require_vendored_libgc():
 @host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
 def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
     require_vendored_libgc()
-    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
-    program = compile_text(RSS + """def peak() -> List[String]
-  strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
-  rss()
-  strings.filter { |s| s.length % 4 == 0 }
+    # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps, and build the peak in 12
+    # independent batches so a single stale pointer on a conservative scan can pin at most 6 MiB.
+    program = compile_text(RSS + """def peak(group: Int) -> List[String]
+  if group == 12
+    rss()
+    return []
+  end
+  batch = (1..8).to_a.map { |i| "x" * (1048576 + group * 8 + i) }
+  rest = peak(group + 1)
+  batch.select { |s| s.length % 4 == 0 } + rest
 end
 
 def main() -> Void
-  kept = peak()
+  kept = peak(0)
   total = 0
   for i in 1..48
     total += ("y" * (4194304 + i)).length
