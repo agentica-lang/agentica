@@ -93,6 +93,13 @@ Read only what the task needs.
 | `queries.md` | `outline`, `type-at`, `refs`, `symbol` |
 | `analysis.md` | compiler answers in a program (`std/analysis`) |
 
+## Dependencies
+
+Before you write code against a dependency, read its Agent Skill when it ships
+one: `agentica deps/skills/cli.agc` lists the direct dependencies and their
+skills, `agentica deps/skills/cli.agc NAME` prints one (details in
+`packages.md`).
+
 Style: `agentica-code-guidelines`. Docs:
 `https://www.agentica-lang.com/agentica/llms.txt`. Packages, the web framework
 (Bond) and the database library (agentica-db):
