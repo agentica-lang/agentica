@@ -81,6 +81,16 @@ def test_a_field_named_with_cannot_hold_a_function(tmp_path):
             ("struct Hooks\n  with: Int\n  run: Fn[Int, Int]\nend\n\ndef main() -> Void\nend\n\n", None)], tmp_path)
 
 
+def test_gc_is_a_reserved_module_with_effects(tmp_path):
+    verify([("struct GC\nend\n\n" + main_with(""), "CHECK-REDEFINED-NAME", (1, 1), "struct GC\nend\n"),
+            ("module GC\n  def f() -> Int = 1\nend\n\n" + main_with(""), "CHECK-REDEFINED-NAME", (1, 8), "GC"),
+            ("STATS = GC.stat\n\n" + main_with(""), "CHECK-CONSTANT-EXPRESSION", (1, 9), "GC.stat"),
+            (main_with("  GC.enable()\n"), "CHECK-UNKNOWN-NAME", (2, 3), "GC.enable()"),
+            (main_with("  GC.disable()\n"), "CHECK-UNKNOWN-NAME", (2, 3), "GC.disable()"),
+            (main_with("  s: GC.Stat = GC.stat\n  GC.start\n  GC.collect\n  puts(s.count + s.heap_bytes + s.free_bytes)\n"), None)],
+           tmp_path)
+
+
 def test_error_is_a_reserved_type_name(tmp_path):
     # The builtin Error record (#671) owns the name, so the VM never takes a program's own struct for it.
     main = "def main() -> Void\nend\n"

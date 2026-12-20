@@ -19,6 +19,7 @@ import {
 import {BUILTIN_ROWS} from "builtins_rows"
 import {PRELUDE_ONLY as DATA_PRELUDE_ONLY, ROWS as PRELUDE_ROWS} from "prelude_data"
 
+FUNCTION_ALIASES = {"GC.collect": "GC.start"}
 ENTRIES: Map[String, Model.Builtin] = BUILTIN_ROWS.reduce(EMPTY_BUILTINS) do |found, row| found.put(row.name, row) end
 
 RECORDS: Map[String, List[Model.Named]] = DATA_RECORDS.reduce(EMPTY_RECORDS) do |found, record|
@@ -193,6 +194,8 @@ end
 
 ## True when Family.Member names a builtin type (a record, an enum or an opaque type) rather than a group of functions.
 def member_type?(family: String, member: String) -> Bool = FAMILY_TYPES.include?("#{family}.#{member}")
+
+def function_name(name: String) -> String = FUNCTION_ALIASES.get(name, name)
 
 ## The builtin of that name, or none when there is none (builtin-ref without an arity).
 def lookup(name: String) -> Optional[Model.Builtin] = ENTRIES.get(name)

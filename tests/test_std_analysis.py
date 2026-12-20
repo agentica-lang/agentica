@@ -1305,7 +1305,7 @@ PURE_SYSTEM_ROWS = {
         "test", "to_a", "with_index", "zlib")},
 }
 SYSTEM_FAMILIES = ("File", "Dir", "Path", "System", "Process", "Channel", "ATS", "Task", "HttpWire", "TCP", "TLS",
-                   "Time", "Random")
+                   "Time", "Random", "GC")
 
 
 def test_every_system_builtin_with_no_effect_is_shared_state_or_reviewed():

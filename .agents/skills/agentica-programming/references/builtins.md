@@ -289,6 +289,22 @@ Ref.new() -> Ref                                         # a token unique in the
   `Task.await` brought the other) sorts after it. Prints `<Ref 1>`; no `<`, no
   arithmetic, no `Int`, no JSON.
 
+## GC
+
+```text
+GC.start() -> Void
+GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
+```
+
+- `GC.start` runs several full collections (`count` rises by more than one)
+  and returns free pages even with `AGENTICA_GC_UNMAP=off`.
+- `heap_bytes` measures the mapped heap. `free_bytes` counts only whole free
+  blocks, so `heap_bytes - free_bytes` does not measure live data.
+- `GC.start` can pause all tasks several times (use after a peak, not per
+  request), charges a full scheduler turn so a loop yields, and does nothing
+  in a build without libgc (`GC.stat` returns zeroes). Tasks share the
+  heap and cannot disable collection.
+
 ## Methods and Ruby names
 
 `receiver.name(args)` calls the builtin of the receiver's static type with the

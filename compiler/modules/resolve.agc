@@ -246,7 +246,7 @@ end
 # family itself (Family.fn). A member that is a group of functions is no type or enum (CHECK-UNKNOWN-TYPE); a name
 # that is no member is CHECK-UNKNOWN-NAME with the members in the help.
 def family_member(cx: Context, family: String, member: String, want: Want, span: Source.Span) -> Result[String]
-  name = "#{family}.#{member}"
+  name = Builtins.function_name("#{family}.#{member}")
   if function_wanted?(want) and (ENTRIES.has_key?(name) or Builtins.member?(family, member))
     # A member called as a function is an unknown function for the checker, with the closest name.
     return ok(name)

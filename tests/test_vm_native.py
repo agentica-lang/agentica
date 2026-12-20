@@ -4263,6 +4263,7 @@ def deep(x: Int) -> Int
 end
 
 def twice(x: Int) -> Int
+  GC.start
   puts("twice #{x}")
   return x * 2
 end
