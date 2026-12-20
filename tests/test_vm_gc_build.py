@@ -54,13 +54,17 @@ end
 """
 
 
-@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
-def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
+def require_vendored_libgc():
     vm = vm_binary()
     if "no libgc" in run([vm, "--version"], env=vm_environment()).stdout:
         skip(SKIP_BUILD, "the sanitizer build has no collector")
     if any(name.startswith("libgc.") for name in linked_libraries(vm)):
         skip(SKIP_BUILD, "system libgc may lack unmapping support")
+
+
+@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
+def test_the_collector_returns_idle_pages_after_a_peak(tmp_path):
+    require_vendored_libgc()
     # Keep one string in four so the 4 MiB temporaries cannot reuse the 3 MiB gaps.
     program = compile_text(RSS + """def peak() -> List[String]
   strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
@@ -95,6 +99,9 @@ end
         assert end > peak * 0.9
 
 
+@host_only(sys.platform != "linux", "resident memory comes from /proc/self/status")
+def test_gc_start_returns_idle_pages_after_a_peak(tmp_path):
+    require_vendored_libgc()
     quiet = compile_text(RSS + """def peak() -> Int
   strings = (1..96).to_a.map { |i| "x" * (1048576 + i) }
   rss()
@@ -112,9 +119,61 @@ def main() -> Void
   puts(after.heap_bytes < before.heap_bytes)
 end
 """, "quiet", tmp_path)
-    env = vm_environment({"AGENTICA_GC_UNMAP": "off", "GC_UNMAP_THRESHOLD": None})
-    result = run_vm(quiet, "--max-heap", "160M", env=env)
-    assert result.code == 0, result.stderr
-    peak_line, end_line, *checks = result.stdout.splitlines()
-    assert checks == ["96", "true", "true"]
-    assert int(end_line.split()[1]) < int(peak_line.split()[1]) * 0.8
+    for young in ("all", "off"):
+        env = vm_environment({"AGENTICA_GC_UNMAP": "off", "GC_UNMAP_THRESHOLD": None, "AGENTICA_GC_YOUNG": young})
+        result = run_vm(quiet, "--max-heap", "160M", env=env)
+        assert result.code == 0, result.stderr
+        peak_line, end_line, *checks = result.stdout.splitlines()
+        assert checks == ["96", "true", "true"]
+        assert int(end_line.split()[1]) < int(peak_line.split()[1]) * 0.8
+
+
+def test_gc_start_is_safe_under_concurrency_young_and_step_limit(tmp_path):
+    program = compile_text("""def allocate(n: Int) -> Int
+  total = 0
+  for i in 1..n
+    total += ("a" * 4096 + "#{i}").length
+  end
+  total
+end
+
+def worker(i: Int) -> Int
+  before = GC.stat
+  if i % 2 == 0
+    GC.start
+  else
+    GC.collect
+  end
+  after = GC.stat
+  ok_count = after.heap_bytes == 0 or after.count > before.count
+  ok_free = after.free_bytes >= 0 and after.free_bytes <= after.heap_bytes
+  if ok_count and ok_free
+    allocate(50)
+  else
+    -1
+  end
+end
+
+def main() -> Void
+  workers = (1..4).to_a.map { |i| Task.spawn(&worker, i) }
+  alloc = Task.spawn(&allocate, 200)
+  GC.start
+  puts(workers.map { |t| Task.await(t) }.all? { |n| n > 0 })
+  puts(Task.await(alloc) > 0)
+end
+""", "gc_concurrent", tmp_path)
+    for young in ("all", "off"):
+        env = vm_environment({"AGENTICA_SCHEDULERS": "4", "AGENTICA_GC_YOUNG": young, "AGENTICA_GC_UNMAP": "off"})
+        result = run_vm(program, "--max-heap", "160M", env=env)
+        assert result.code == 0, result.stderr
+        assert result.stdout.splitlines() == ["true", "true"]
+
+    loop_prog = compile_text("""def main() -> Void
+  while true
+    GC.start
+  end
+end
+""", "gc_loop", tmp_path)
+    stopped = run_vm(loop_prog, "--max-steps", "50", env=vm_environment({"AGENTICA_SCHEDULERS": "2"}))
+    assert stopped.code == 1
+    assert "RUNTIME-STEP-LIMIT" in stopped.stderr

@@ -103,6 +103,8 @@ FrontEnd.serve_session
 FrontEnd.spawn_session
 FrontEnd.std_source
 FrontEnd.stdin_bytes.bytes
+GC.start
+GC.stat
 HttpWire.accept
 HttpWire.chunk.bytes
 HttpWire.chunk_read
