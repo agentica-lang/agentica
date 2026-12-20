@@ -19,7 +19,11 @@ import {
 import {BUILTIN_ROWS} from "builtins_rows"
 import {PRELUDE_ONLY as DATA_PRELUDE_ONLY, ROWS as PRELUDE_ROWS} from "prelude_data"
 
-ENTRIES: Map[String, Model.Builtin] = BUILTIN_ROWS.reduce(EMPTY_BUILTINS) do |found, row| found.put(row.name, row) end
+FUNCTION_ALIASES = {"GC.collect": "GC.start"}
+ROWS_BY_NAME = BUILTIN_ROWS.reduce(EMPTY_BUILTINS) do |found, row| found.put(row.name, row) end
+ENTRIES = FUNCTION_ALIASES.keys.reduce(ROWS_BY_NAME) do |found, name|
+  found.put(name, ROWS_BY_NAME[FUNCTION_ALIASES[name]])
+end
 
 RECORDS: Map[String, List[Model.Named]] = DATA_RECORDS.reduce(EMPTY_RECORDS) do |found, record|
   found.put(record.name, record.fields)
@@ -80,7 +84,7 @@ PRELUDE_ONLY = Set.new(DATA_PRELUDE_ONLY)
 ## compiler's own source calls it and stage0 must compile that source, but no user text (help, did-you-mean) shows it.
 OPERATOR_ONLY = Set.new(["List.concat"])
 
-PUBLIC_NAMES = ENTRIES.keys.filter do |name|
+PUBLIC_NAMES = ROWS_BY_NAME.keys.filter do |name|
   !STD_ONLY.has_key?(name.split(".")[0]) and !PRELUDE_ONLY.include?(name) and !OPERATOR_ONLY.include?(name)
 end
 

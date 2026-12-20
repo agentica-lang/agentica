@@ -332,6 +332,8 @@ def check_table(name):
 
 def test_every_alias_of_the_checker_tables_names_a_public_builtin():
     catalog = {builtin["name"] for builtin in json.loads(cli_run("help", "--json").stdout)}
+    assert "GC.start" in catalog and "GC.collect" not in catalog
+    assert "GC.start()" in cli_run("help", "GC.collect").stdout
     for target in re.findall(r'": "([A-Za-z]+\.[^"]+)"', check_table("method_aliases")):
         assert target in catalog, target
     # ruby_form.agc reads each synonym in method_aliases: a synonym that the table lacks would name nothing.

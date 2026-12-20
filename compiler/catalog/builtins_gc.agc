@@ -8,13 +8,12 @@ START = Model.Builtin(
   rule: Model.Rule.Plain,
   implementation: "GC.start",
   effects: ["gc"],
-  description: "Run a full garbage collection and return free heap pages to the system.",
+  description: "Run several full collections and return free heap pages to the system.",
   alternatives: [],
 )
 
 ROWS: List[Model.Builtin] = [
   START,
-  START.with(name: "GC.collect"),
   Model.Builtin(
     name: "GC.stat",
     parameters: [],
