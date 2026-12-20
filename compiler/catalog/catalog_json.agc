@@ -33,7 +33,7 @@ def public(name: String) -> Result[Model.Builtin]
   hidden = PRELUDE_ONLY.include?(name) or OPERATOR_ONLY.include?(name)
   return error("not a public builtin") if Builtins.std_only_name?(name) or hidden
 
-  Builtins.lookup(name).to_result("unknown builtin")
+  Builtins.lookup(Builtins.function_name(name)).to_result("unknown builtin")
 end
 
 ## Every public builtin and builtin type, in name order, each as `builtin` or `type_json` gives it. A type row has a

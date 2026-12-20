@@ -7,7 +7,7 @@
 ## other is refused with a help that names the block to write instead.
 
 import Model from "../catalog/builtin_model"
-import {ENTRIES, FUNCTION_ALIASES, FAMILY_TYPES, JSON_VALUE, PUBLIC_NAMES} from "../catalog/builtins"
+import {ENTRIES, FAMILY_TYPES, JSON_VALUE, PUBLIC_NAMES} from "../catalog/builtins"
 import T from "../syntax/types"
 import RubyForm from "ruby_form"
 import Tables from "check_tables"
@@ -34,7 +34,7 @@ end
 ## The builtin that `&name` names, as written in the program (`Int.to_s`, `Time.now_ms`, `puts`). A method of
 ## JSON.Value (`&JSON.Value.get`) is the method of its kind, Json.
 def find(written: String) -> Found
-  name = FUNCTION_ALIASES.get(written).unwrap_or(written)
+  name = written
   if written.start_with?("#{JSON_VALUE}.")
     name = "Json.#{written.slice(JSON_VALUE.length + 1, written.length - JSON_VALUE.length - 1)}"
   end
