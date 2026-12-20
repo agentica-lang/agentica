@@ -106,43 +106,11 @@ end
 
 ## The relative paths of the .agc files the hash covers (`vendor` copies them), walking the folders with an explicit
 ## stack.
-def list_files(workspace: Workspace.Workspace, root: String) -> Listing
-  files: List[String] = []
-  pending = [""]
-  while pending.size > 0
-    folder = pending[pending.size - 1]
-    pending = pending.take(pending.size - 1)
-    entries = workspace.list_folder.call(join(root, folder))
-    return Listing.Stopped(Hashed.Unreadable(entries.message)) if !entries.ok?
+def list_files(workspace: Workspace.Workspace, root: String) -> Listing = walk(workspace, root, false)
 
-    for entry in entries.unwrap!
-      path = join(folder, entry.name)
-      case entry.kind
-        Workspace.EntryKind.Directory ->
-          if !skipped_folder?(entry.name, folder == "")
-            pending = pending.push(path)
-          end
+def skill_files(workspace: Workspace.Workspace, root: String) -> Listing = walk(workspace, root, true)
 
-        Workspace.EntryKind.Link ->
-          if source_file?(entry.name) or native_path?(path) or native_root?(path)
-            return Listing.Stopped(Hashed.Link(path))
-          end
-
-        Workspace.EntryKind.File ->
-          if covered?(entry.name, path)
-            files = files.push(path)
-          end
-
-        # A FIFO, a socket or a device under a name the hash covers: reading it could wait or give bytes that are not
-        # the package's.
-        Workspace.EntryKind.Other ->
-          return Listing.Stopped(Hashed.Unreadable("#{path} is not a regular file")) if covered?(entry.name, path)
-      end
-    end
-  end
-
-  Listing.Files(files)
-end
+def markdown?(name: String) -> Bool = fold(name).end_with?(".md")
 
 ## Whether a file name is a source file of a package: it ends in `.agc`, in any case.
 def source_file?(name: String) -> Bool = fold(name).end_with?(".agc")
@@ -201,7 +169,54 @@ NATIVE_JUNK = Set.new(["thumbs.db", "desktop.ini"])
 # The separator of the fields of a file's header in the hashed stream. A string literal has no escape for it.
 NUL = String.from_code(0)
 
-# Whether the hash covers the regular file `path` (named `name`): a source file, or a file of native/ that is not junk.
+def selected?(name: String, path: String, skills: Bool) -> Bool
+  return path.include?("/") and markdown?(name) if skills
+
+  covered?(name, path)
+end
+
+def walk(workspace: Workspace.Workspace, root: String, skills: Bool) -> Listing
+  files: List[String] = []
+  pending = [""]
+  while pending.size > 0
+    folder = pending[pending.size - 1]
+    pending = pending.take(pending.size - 1)
+    entries = workspace.list_folder.call(join(root, folder))
+    return Listing.Stopped(Hashed.Unreadable(entries.message)) if !entries.ok?
+
+    for entry in entries.unwrap!
+      next if skills and folder == "" and fold(entry.name) != "skills"
+
+      path = join(folder, entry.name)
+      case entry.kind
+        Workspace.EntryKind.Directory ->
+          if !skipped_folder?(entry.name, folder == "")
+            pending = pending.push(path)
+          end
+
+        Workspace.EntryKind.Link ->
+          if skills or source_file?(entry.name) or native_path?(path) or native_root?(path)
+            return Listing.Stopped(Hashed.Link(path))
+          end
+
+        Workspace.EntryKind.File ->
+          if selected?(entry.name, path, skills)
+            files = files.push(path)
+          end
+
+        # A FIFO, a socket or a device under a name the hash covers: reading it could wait or give bytes that are not
+        # the package's.
+        Workspace.EntryKind.Other ->
+          if selected?(entry.name, path, skills)
+            return Listing.Stopped(Hashed.Unreadable("#{path} is not a regular file"))
+          end
+      end
+    end
+  end
+
+  Listing.Files(files)
+end
+
 def covered?(name: String, path: String) -> Bool = source_file?(name) or (native_path?(path) and !native_junk?(name))
 
 def regular?(kind: Workspace.EntryKind) -> Bool

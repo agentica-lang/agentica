@@ -196,12 +196,14 @@ end
 
 ## `name@version` for the messages and the stored names of a package's files: the tag, the first characters of the
 ## commit, or `workspace` for a member.
-def label(locked: Locked) -> String
-  return "#{locked.name}@workspace" if locked.member
+def label(locked: Locked) -> String = "#{locked.name}@#{version_label(locked)}"
 
-  return "#{locked.name}@path" if GitSource.local?(locked.source)
+def version_label(locked: Locked) -> String
+  return "workspace" if locked.member
 
-  "#{locked.name}@#{GitSource.version_label(locked.source, locked.commit)}"
+  return "path" if GitSource.local?(locked.source)
+
+  GitSource.version_label(locked.source, locked.commit)
 end
 
 private

@@ -367,6 +367,10 @@ agentica add jobs agentica-lang/packages --tag jobs-0.1.0
 agentica update sqlite
 ```
 
+Run `agentica skills` to see the versions and skill descriptions of your direct dependencies. Read one with `agentica skills sqlite` or a reference with `agentica skills sqlite references/queries.md`. If the package has several skills, choose one with `agentica skills sqlite/queries`. With none, the command lists the modules and how to read them with `agentica doc`. Add `--json` for JSON.
+
+To ship a skill, put `SKILL.md` in `skills/<name>/` with a `description:` in its front matter. Keep references in Markdown under that folder. The command reads third-party text offline from the installed package, or in place for a path or workspace member. A build ignores the Markdown. Run `agentica install` to restore the cached copy.
+
 A repository of packages that has a `[workspace]` table in its root `agentica.toml` can be one dependency, with `workspace = true`. The project locks and installs every member, and imports one as `pkg/NAME/MEMBER/MODULE`, so the names of the members never clash with the names the project uses:
 
 ```toml

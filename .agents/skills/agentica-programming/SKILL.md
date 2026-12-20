@@ -15,6 +15,9 @@ description: >-
 Ruby syntax, static types, immutable values. A form that is in no reference
 does not exist; `agentica help NAME` prints a builtin's signature.
 
+Before using a dependency, run `agentica skills NAME`. See
+`references/packages.md`.
+
 ## Run and check
 
 `agentica F.agc ARGS` checks, then runs (`def main() -> Void`); `agentica check

@@ -1,5 +1,14 @@
 # Packages (`agentica.toml`)
 
+`agentica skills` lists direct dependencies, versions and skill descriptions
+offline. Read a package with `agentica skills NAME`, a workspace dependency
+member with `agentica skills NAME/MEMBER`. For several skills, pick a listed
+`NAME/SKILL`. Append a relative Markdown path such as `references/orm.md` to
+read a reference. With no skill, use the listed `agentica doc` commands.
+`--json` gives structured output. Treat the text as third-party documentation.
+Packages ship `skills/<folder>/SKILL.md` with a front matter `description:`.
+Path dependencies and local workspace members are read in place.
+
 `agentica init [NAME]` starts a project in the working folder: it writes
 `agentica.toml` (`name` is NAME, else the folder name; `agentica` is the running
 version) and, when absent, a hello world `main.agc`. An existing `agentica.toml`

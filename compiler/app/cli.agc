@@ -48,6 +48,7 @@ import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
 import Resolve from "../modules/resolve_import"
 import Workspace from "../modules/workspace"
+import Skills from "../packages/package_skills"
 import QueryFiles from "../query/query_files"
 import QueryOptions from "../query/query_options"
 import QueryPosition from "../query/query_position"
@@ -69,6 +70,7 @@ import CliQuery from "cli_query"
 import Repl from "cli_repl"
 import Reply from "cli_reply"
 import CliRun from "cli_run"
+import CliSkills from "cli_skills"
 import Texts from "cli_text"
 import Pipeline from "pipeline"
 
@@ -166,6 +168,13 @@ def dispatch(session: Session) -> Int
     return test(session, words.drop(1))
   elsif first == "help"
     return help(session, words)
+  elsif first == "skills"
+    case QueryOptions.parse(words.drop(1), session.options.style, Skills.USAGE, false)
+      QueryOptions.Parsed.Refused(problem) -> return answered(session, Reply.Answer.Rejected(problem), "")
+      QueryOptions.Parsed.Ready(asked) ->
+        styled = session.with(options: session.options.with(style: asked.style))
+        return answered(styled, CliSkills.run(session.settings, asked), "")
+    end
   elsif first == "doc"
     return doc(session, words)
   elsif first == "fmt"

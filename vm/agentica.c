@@ -171,7 +171,7 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
 static bool may_run_a_file(int count, char **words) {
   static const char *const commands[] = {"test",   "help",    "doc",     "fmt",    "lint", "install", "init",
                                          "add",    "update",  "native",  "outline", "type-at", "symbol", "refs",
-                                         "run",    "check",   "compile", "repl"};
+                                         "run",    "check",   "compile", "repl", "skills"};
   for (int k = 0; k < count; k++) {
     const char *word = words[k];
     if (strcmp(word, "--no-cache") == 0 || strcmp(word, "--dump") == 0 || strcmp(word, "--dump-ir") == 0)

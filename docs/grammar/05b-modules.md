@@ -734,6 +734,19 @@ import Sqlite from "pkg/sqlite/db"
   is unset or relative; `XDG_CACHE_HOME` and `HOME` are not read). A declared
   package that is not in `deps/` is `CHECK-IMPORT-PACKAGE`, whose help says to
   run `agentica install`.
+- `agentica skills` lists direct dependencies (including the test group) and
+  the members of a workspace dependency, sorted by name. Each entry gives the
+  package, version and selectors with the `description` from the front matter
+  of each `skills/<folder>/SKILL.md` (empty when absent). It reads installed
+  packages in `deps/` and local paths and workspace members in place, offline.
+  `agentica skills NAME` prints the package and version followed by its one
+  skill, whatever the folder name. With several, it lists the choices for
+  `agentica skills NAME/FOLDER`. With none, it gives an `agentica doc` command
+  per module. A workspace dependency member uses `NAME/MEMBER` as its name.
+  With one skill selected, a following `FILE` reads that Markdown file instead
+  of `SKILL.md`. The path is relative to the skill folder, with no empty or
+  hidden part, `..`, backslash, colon or link. The limit is 1 MiB per file.
+  `--json` gives a list of packages or the selected package.
 - `agentica init [NAME]` starts a project in the working folder: it writes
   `agentica.toml` with `name` (NAME, else the name of the folder) and
   `agentica` (the running version), and a `main.agc` that prints `Hello,
@@ -759,18 +772,22 @@ import Sqlite from "pkg/sqlite/db"
   of the locked commit for a `ref`, into a temporary bare repository with no
   hooks and no working tree. The fetched commit must be the locked `commit`,
   else `PKG-TAG-MOVED`. The files are read from the commit tree with `git
-  ls-tree` and `git cat-file`, so `.gitattributes` changes nothing. Only the
-  files the hash covers and the `agentica.toml` at the root are copied. With a
-  `subdir`, the tree read is that folder of the commit: the fetch is the same,
-  but nothing outside the folder is listed, read or written; a `subdir` that the
-  commit lacks, or that is a file, a symbolic link or a submodule there, is
+  ls-tree` and `git cat-file`, so `.gitattributes` changes nothing. The fetch
+  copies the files the hash covers, the root `agentica.toml` and regular
+  `.md` files under `skills/` (extension compared without regard to case).
+  A build never reads the Markdown and the hash excludes it.
+  A commit cached by an older Agentica has no skills until the pin moves.
+  With a `subdir`, the fetch lists, reads and writes only the contents of that
+  folder of the commit. A `subdir` that is missing or names a file, symbolic
+  link or submodule is
   `PKG-FETCH` at `package[n].subdir`. A symbolic link or submodule named `*.agc`
-  or `agentica.toml`, or in `native/`, is `PKG-SYMLINK`, two copied paths that
-  differ only in case are `PKG-PATH-COLLISION` (only case: not Unicode
-  normalisation or Windows device names, which the hash still catches), a file
-  over 1 MiB, or all files over 16 MiB, is `PKG-FETCH` naming the file, and
-  the hash of the copy must be the locked hash (`PKG-HASH-MISMATCH`). The copy
-  is built in a hidden `.tmp-*` folder of the cache root and renamed into place
+  or `agentica.toml`, at or under `skills/` or in `native/`, is `PKG-SYMLINK`.
+  Two copied paths that differ only in case are `PKG-PATH-COLLISION` (only
+  case: not Unicode normalisation or Windows device names, which the hash
+  still catches). A file over 1 MiB or a total over 16 MiB is `PKG-FETCH`
+  naming the file. The copy must match the locked hash (`PKG-HASH-MISMATCH`).
+  The copy is built in a hidden `.tmp-*` folder of the cache root and renamed
+  into place
   in one step (a killed install may leave that folder; delete it). git may ask
   for a password on a terminal; each read of its output has a 5 minute
   deadline. A git that cannot start or fails, a missing tag or commit, an unsafe
@@ -898,17 +915,16 @@ import Sqlite from "pkg/sqlite/db"
   member (a workspace dependency has no folder of its own, only the folders of
   its members), direct or not, in
   `deps/<name>/` beside `agentica.toml`, like `mix deps.get`: the files the hash
-  covers and the `agentica.toml` of the package (for a `subdir`, of that folder
+  covers, skill Markdown and `agentica.toml` (for a `subdir`, of that folder
   only: the cache holds nothing else). `install`, `add` and `update` copy them
   from the cache into a hidden `.tmp-*` folder of `deps/`, hash the copy against
   the lock (`PKG-HASH-MISMATCH` at `package[n].hash`), and swap it for the old
   `deps/<name>/` in two renames, so the old folder stays if a step fails. The
   folder of a locked package is replaced when it is not a real folder (a link,
   say), its `.agc` files differ from the lock (an edited, added or missing
-  file) or its `agentica.toml` differs from the cached one (the hash does not
-  cover it), and running `install` again is how to restore it. A real folder
-  whose `.agc` files have the locked hash and whose manifest is the cached one
-  is left as it is, so its files keep their times, and so do other files in it
+  file) or its manifest or skill Markdown differs from the cache. Running
+  `install` restores edited and missing skills and removes extra Markdown.
+  A folder that matches keeps its files and times, including other files
   (a note, say). Hidden `.tmp-*` and `.old-*`
   entries of `deps/` left by a killed command are removed first when they are
   older than ten minutes (a younger one may belong to a command that is still

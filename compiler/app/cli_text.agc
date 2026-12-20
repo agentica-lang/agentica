@@ -75,6 +75,7 @@ USAGE = [
   "       agentica [--ai|--json] refs NAME [PATH...] [--json]",
   "       agentica [--ai|--json] refs <source-file>:LINE:COL [PATH...] [--json] [--partial]",
   "       agentica [--ai|--json] refs --stdin <source-file>:LINE:COL [PATH...] [--json] [--partial]",
+  "       agentica [--ai|--json] skills [NAME[/SKILL] [FILE]] [--json]",
   "       agentica [--ai|--json] install",
   "       agentica [--ai|--json] init [NAME]",
   [
@@ -139,6 +140,7 @@ SUMMARY = [
   "                                          --coverage writes the line coverage to coverage/lcov.info (LCOV);",
   "                                          --isolate runs each scenario in a child of its own (default: each",
   "                                          job slot reuses one child while its scenarios pass)",
+  "  agentica skills [NAME[/SKILL] [FILE]]   list dependency skills or read a skill or its Markdown file offline",
   "  agentica install                        fetch the packages of agentica.lock with git (a package already in",
   "                                          the package cache is not fetched) and write them to deps/NAME/;",
   "                                          the lock is never changed",

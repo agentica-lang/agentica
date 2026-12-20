@@ -1,7 +1,4 @@
-## What the fetch copies from a commit (docs/grammar/05b-modules.md): the `.agc` files of the package, the files
-## of its native/ folder and its agentica.toml, chosen from the listing that `git ls-tree -r -z -l` gives. The rules of
-## the hash decide which files count (package_hash.agc), so the copy holds what the hash covers and nothing else. This
-## reads text and does no I/O.
+## The files chosen from `git ls-tree -r -z -l`: the files the package hash covers, the manifest and skill Markdown.
 
 import PackageHash from "package_hash"
 
@@ -125,12 +122,16 @@ def skipped?(parts: List[String]) -> Bool
   false
 end
 
-# Only the manifest at the root, the source files and the files of native/ are copied. The manifest in another case is
+# Copy the manifest, sources, native/ files and skill Markdown. The manifest in another case is
 # left out, unless it is a link: the build refuses a manifest of any case that is not a regular file, so the fetch
 # refuses it too.
 def copied?(parts: List[String], name: String, mode: String) -> Bool
   if parts.size == 1 and PackageHash.fold(name) == MANIFEST_FILE
     return name == MANIFEST_FILE or LINK_MODES.include?(mode)
+  end
+
+  if PackageHash.fold(parts[0]) == "skills"
+    return true if LINK_MODES.include?(mode) or (parts.size > 1 and PackageHash.markdown?(name))
   end
 
   path = parts.join("/")

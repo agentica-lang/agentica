@@ -2,11 +2,10 @@
 ## package of the build, direct or not (`deps/<namespace>/<subdir>/` for a namespaced name such as `finn/core`), and
 ## removes the ones the lock dropped. This is the only place a build
 ## reads a package from. The files come from the cache folder of the commit, which `install` filled and hashed: the
-## .agc files the hash covers and the manifest of the package (for a `subdir`, the cache folder holds that folder
+## files the hash covers, the manifest and skill Markdown (for a `subdir`, the cache folder holds that folder
 ## alone). They are built in a hidden folder of deps/, hashed against the lock, and swapped for the old `deps/<name>/`
 ## in two renames, so a build never sees a half-written copy and a failure leaves the old copy. A folder that is a real
-## folder with the locked hash and the manifest of the cache is left as it is: the hash covers the .agc files only,
-## so a package whose new tag changed just its manifest has the same hash.
+## folder with the locked hash, manifest and skill Markdown of the cache is left as it is.
 ##
 ## The staging folder is a private (0700) parent, and the copy is a child of it made with the ordinary mode, because
 ## the folder that ends up as deps/<name>/ keeps its mode through the renames and other users must read it. A killed
@@ -133,8 +132,29 @@ def up_to_date?(workspace: Workspace.Workspace, deps: String, source: String, lo
   return false if !seen.ok? or !folder?(seen.unwrap!)
 
   case PackageHash.hash_folder(workspace, target)
-    PackageHash.Hashed.Hash(found) -> found == locked.hash and same_manifest?(workspace, source, target)
+    PackageHash.Hashed.Hash(found) ->
+      found == locked.hash and same_manifest?(workspace, source, target) and same_skills?(workspace, source, target)
     _ -> false
+  end
+end
+
+def same_skills?(workspace: Workspace.Workspace, source: String, target: String) -> Bool
+  case PackageHash.skill_files(workspace, source)
+    PackageHash.Listing.Stopped(_) -> false
+    PackageHash.Listing.Files(wanted) ->
+      case PackageHash.skill_files(workspace, target)
+        PackageHash.Listing.Stopped(_) -> false
+        PackageHash.Listing.Files(here) ->
+          return false if wanted.sort != here.sort
+
+          for path in wanted
+            original = workspace.read_bytes.call(Paths.join(source, path))
+            copy = workspace.read_prefix.call(Paths.join(target, path), PackageHash.MAX_FILE_BYTES + 1)
+            return false if !original.ok? or !copy.ok? or original.unwrap! != copy.unwrap!
+          end
+
+          true
+      end
   end
 end
 
@@ -190,7 +210,7 @@ def sweep(workspace: Workspace.Workspace, deps: String) -> Result[Void]
   ok()
 end
 
-# The paths to copy: the .agc files of the hash, and the manifest.
+# The paths to copy: the .agc files of the hash, skill Markdown and the manifest.
 def chosen(
   workspace: Workspace.Workspace,
   source: String,
@@ -205,6 +225,11 @@ def chosen(
       return error(PackageFetch.fail(place, "PKG-FETCH", "", "cannot read #{source}", entries.message)) if !entries.ok?
 
       chosen = paths.sort
+      case PackageHash.skill_files(workspace, source)
+        PackageHash.Listing.Stopped(reason) -> return error(unreadable(place, source, locked, reason))
+        PackageHash.Listing.Files(files) -> chosen = chosen.concat(files)
+      end
+
       for entry in entries.unwrap!
         if entry.name == MANIFEST_FILE and regular?(entry.kind)
           chosen = chosen.push(entry.name)

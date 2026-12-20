@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `agentica skills` lists and reads dependency skills offline.
+
 ## [0.47.0-beta.1] - 2026-12-20
 
 ### Added
