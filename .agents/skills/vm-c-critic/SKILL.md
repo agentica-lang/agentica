@@ -113,6 +113,9 @@ A change that breaks a rule is a finding; older code is not.
   bounded memory: a loop that allocates a lot, carries a small state and keeps
   one small value per round; heap in use and RSS must stay flat (#2204: per-task
   young chunks pinned 1 MB per kept 20-byte string).
+  Heap, free and unmapped bytes come from one snapshot (`GC_get_prof_stats`),
+  not from separate getters. A fix for kept memory is proved with several
+  sizes and scheduler counts, not with one (#2341).
 - **Hot paths** (`vm-c.md`): `agc_run_turn` in `vm/interp.c`, `CALL`,
   `TAIL_CALL`, `LIST_GET` and the arithmetic opcodes: new branches, calls,
   frame growth or allocation. Elsewhere: allocation per item where a bulk path

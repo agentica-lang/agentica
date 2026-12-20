@@ -16,6 +16,11 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    `rewrite.agc`). A new builtin never adds a name to `RESERVED_TYPE_NAMES`:
    put it in a family or an existing namespace. A new family (one name in
    `FAMILIES` and `RESERVED_TYPE_NAMES`) needs its own issue.
+   A new family also reserves the name for constants: search the `.agc` files of
+   the organization for it first. `make cchecker` runs cchecker from a pinned
+   tag, so if cchecker uses the name, release it first (#2342). A second name
+   of a function goes in `FUNCTION_ALIASES` (`builtins.agc`), which the linker
+   resolves, not in a second row.
 1. `compiler/lower/lower_tables.agc`: add the key to `VM_BUILTINS` (a call of
    any other builtin is `LOWER-UNSUPPORTED`), and a builtin record the VM
    builds to `BUILTIN_STRUCTS` (`STRUCT_NEEDS` for the records it contains).
