@@ -12,7 +12,7 @@ description: Trigger garbage collection, return free heap pages to the system, a
 GC.start() -> Void
 ```
 
-Runs a full garbage collection and returns free heap pages to the operating system, even when `AGENTICA_GC_UNMAP` is `off`. `GC.collect` is an alias of `GC.start`.
+Runs several full collections and returns free heap pages to the operating system, even when `AGENTICA_GC_UNMAP` is `off`. `GC.collect` is an alias of `GC.start`.
 
 Each call charges a full scheduler turn, so a task that calls `GC.start` in a loop yields to other tasks and stops at `--max-steps`. In a build without libgc, `GC.start` does nothing. Returning pages requires libgc built with unmapping support (enabled in the vendored build on Linux, macOS and Windows; a system libgc build depends on the system package).
 
@@ -37,9 +37,9 @@ GC.stat() -> GC.Stat
 
 Reads the collector counters from one synchronized snapshot and returns a `GC.Stat` struct with three `Int` fields:
 
-- `count`: total garbage collections completed so far.
+- `count`: total garbage collections completed so far. Each `GC.start` increases it by more than one.
 - `heap_bytes`: mapped heap bytes currently held by the collector; excludes pages that have been returned to the operating system.
-- `free_bytes`: free bytes inside the mapped heap, ready for reuse; excludes pages that have been returned to the operating system.
+- `free_bytes`: bytes in wholly free blocks of the mapped heap. Partly used blocks do not count, so `heap_bytes - free_bytes` does not measure live data.
 
 In a build without libgc, all three fields are `0`.
 

@@ -292,10 +292,14 @@ Ref.new() -> Ref                                         # a token unique in the
 ## GC
 
 ```text
-GC.start() -> Void                      # full collection + unmap free pages (even with AGENTICA_GC_UNMAP=off)
-GC.stat() -> GC.Stat                    # count, heap_bytes, free_bytes (Int; mapped bytes, excludes unmapped)
+GC.start() -> Void
+GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
 ```
 
+- `GC.start` runs several full collections (`count` rises by more than one)
+  and returns free pages even with `AGENTICA_GC_UNMAP=off`.
+- `heap_bytes` measures the mapped heap. `free_bytes` counts only whole free
+  blocks, so `heap_bytes - free_bytes` does not measure live data.
 - `GC.start` stops every task while it runs (use after a peak, not per
   request), charges a full scheduler turn so a loop yields, and does nothing
   in a build without libgc (`GC.stat` returns zeroes). No `GC.enable` or
