@@ -724,6 +724,15 @@ void agc_gc_collect(void) {
 #endif
 }
 
+void agc_gc_start(void) {
+#ifndef AGC_NO_GC
+  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections. */
+  GC_gcollect();
+  GC_gcollect();
+  GC_gcollect_and_unmap();
+#endif
+}
+
 #ifndef AGC_NO_GC
 /* GC_is_marked needs the allocation lock. A block that the collection emptied has no base any more. */
 static void *read_marks(void *data) {

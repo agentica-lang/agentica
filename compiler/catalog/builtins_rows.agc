@@ -18,6 +18,7 @@ import {ROWS as FILE_ROWS} from "builtins_file"
 import {ROWS as FLOAT_ROWS} from "builtins_float"
 import {ROWS as FLOAT32_ROWS} from "builtins_float32"
 import {ROWS as FRONTEND_ROWS} from "builtins_frontend"
+import {ROWS as GC_ROWS} from "builtins_gc"
 import {ROWS as HTTPWIRE_ROWS} from "builtins_httpwire"
 import {ROWS as INT_ROWS} from "builtins_int"
 import {ROWS as IO_ROWS} from "builtins_io"
@@ -68,6 +69,7 @@ BUILTIN_ROWS: List[Model.Builtin] = (
     .concat(FLOAT_ROWS)
     .concat(FLOAT32_ROWS)
     .concat(FRONTEND_ROWS)
+    .concat(GC_ROWS)
     .concat(HTTPWIRE_ROWS)
     .concat(INT_ROWS)
     .concat(IO_ROWS)

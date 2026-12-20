@@ -122,7 +122,7 @@ broken VM or test runner cannot make its own tests pass.
 - Pure core: every folder of `compiler/` except `io/`, `app/`, `bdd/` and
   `embedded/` never calls `File`, `Dir`, `Path` (except `Path.join`),
   `System`, `Process`, `FrontEnd`, `IO`, `TCP`, `TLS`, `HttpWire`, `Time`,
-  `Random`, `Task`, `Channel`, `Profile`, `LogRegistry` or `puts`, and never
+  `Random`, `Task`, `Channel`, `GC`, `Profile`, `LogRegistry` or `puts`, and never
   imports `io/`, `app/`, `bdd/` or an impure `std/` module. They reach the
   machine through the `Workspace` record (`modules/workspace.agc`), which
   `io/host.agc` builds and `app/` passes in. `app/`, `bdd/` and `io/` may do

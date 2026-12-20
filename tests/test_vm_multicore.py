@@ -66,7 +66,7 @@ HEAVY_RACE = pytest.mark.parametrize(
 # that wait on a line or a task's end instead (test_a_crash_cancels_a_task_inside_process_close..., ...channel_calls...,
 # ...observes_task_crashes...) keep that coverage at four schedulers.
 ORDER = {"channel-fan-in", "channel-owner-ends", "channel-owner-handoff", "channel-returned-order", "handle-spawn-owning",
-         "logger-tasks", "process-channel-close", "process-close-async",
+         "gc-yield", "logger-tasks", "process-channel-close", "process-close-async",
          "process-close-cancel", "process-close-crash",
          "task-await-cycle", "task-crash-descendants", "task-crash-result", "task-pending-count", "task-preempt-fail",
          "task-file-close", "tcp-tasks", "test-assertions", "test-crash-observed", "test-run-task"}

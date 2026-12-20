@@ -39,6 +39,14 @@ RECORDS: List[Model.Record] = [
       Model.Named(name: "group_id", type: Types.Type.Int),
     ],
   ),
+  Model.Record(
+    name: "GC.Stat",
+    fields: [
+      Model.Named(name: "count", type: Types.Type.Int),
+      Model.Named(name: "heap_bytes", type: Types.Type.Int),
+      Model.Named(name: "free_bytes", type: Types.Type.Int),
+    ],
+  ),
   # The records of HttpWire, which std/http re-exports (HTTP.Header, HTTP.Request, ...). vm/http_fields.c makes
   # HttpWire.Header and vm/http_wire.c HttpWire.Head, HttpWire.ResponseHead, HttpWire.Chunk and HttpWire.Reply by name.
   Model.Record(
@@ -375,6 +383,7 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "Codec.Info": "What T.codec returns for a struct T: its name and its members, in declaration order.",
   "Error": "The payload of a failed Result: its kind, message, code, details, cause and the place it was made.",
   "File.Handle": "An open file, from File.open; File.close closes it.",
+  "GC.Stat": "The collection count and the mapped heap and free bytes from GC.stat.",
   "File.Info": "What File.stat returns: the kind, byte size, modification time, permission bits and owner of a file.",
   "JSON.Field": "A field of a JSON struct that may be missing or null: Absent, Null or Value(T).",
   "JSON.Node": "One level of a JSON.Value, from JSON.node, to match with case.",
@@ -422,6 +431,7 @@ RESERVED_TYPE_NAMES: List[String] = [
   "Float32",
   "Float64",
   "Fn",
+  "GC",
   "IO",
   "Int",
   "Int16",
@@ -469,7 +479,7 @@ RESERVED_TYPE_NAMES: List[String] = [
 ## record, an enum or an opaque type). A new member, or a new function of a member, only adds its rows or its type and
 ## reserves no name.
 FAMILIES: List[String] = [
-  "File", "JSON", "OpenSSL", "Process", "System", "TCP", "TLS", "Terminal", "Test", "Time", "UDP",
+  "File", "GC", "JSON", "OpenSSL", "Process", "System", "TCP", "TLS", "Terminal", "Test", "Time", "UDP",
 ]
 
 ## The builtin records that only their builtins build, because a value must be valid (a Time.Date is a real day): a

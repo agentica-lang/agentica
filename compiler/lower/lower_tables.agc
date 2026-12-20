@@ -129,7 +129,7 @@ VM_BUILTINS = Set.new([
   "OpenSSL.PKey.verify_pss", "OpenSSL.PKey.derive", "OpenSSL.PKey.from_jwk", "OpenSSL.PKey.public_to_jwk",
   "OpenSSL.PKey.private_to_jwk", "OpenSSL.PKey.sign_jws", "OpenSSL.PKey.verify_jws", "Task.demonitor", "Task.alive?",
   "File.sync", "UDP.bind", "UDP.local_port", "UDP.send", "UDP.recvfrom", "UDP.close", "UDP.connect", "Dir.sync",
-  "File.truncate",
+  "File.truncate", "GC.start", "GC.stat",
 ])
 
 ## The instruction of an operator on two Ints, by the token kind of the operator. `>` and `>=` use the instruction of
@@ -172,7 +172,7 @@ BUILTIN_STRUCTS = [
   "HttpWire.ServerOptions", "Process.Output", "LogRegistry.Event", "HttpWire.Head", "HttpWire.Chunk", "HttpWire.Reply",
   "HttpWire.ResponseHead", "StructMember", "Codec.Info", "TLS.ClientOptions", "TLS.ServerOptions", "TaskDown",
   "Process.Options", "Error", "Time.Date", "Time.TimeOfDay", "Time.NaiveDateTime", "Time.DateTime", "Terminal.Size",
-  "UDP.Datagram",
+  "UDP.Datagram", "GC.Stat",
 ]
 
 ## The builtin structs that another one has a field of: using the key also puts these in the table.

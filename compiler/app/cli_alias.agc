@@ -4,7 +4,7 @@
 ## mean" help (check_tables.agc), plus every public builtin whose method name (the part after the dot) is the name
 ## asked.
 
-import {PUBLIC_NAMES} from "../catalog/builtins"
+import {FUNCTION_ALIASES, PUBLIC_NAMES} from "../catalog/builtins"
 import CatalogJson from "../catalog/catalog_json"
 import RubyForm from "../check/ruby_form"
 import Tables from "../check/check_tables"
@@ -25,7 +25,8 @@ def targets(name: String) -> List[String]
   end
 
   found = (
-    from_aliases(method, kind)
+    from_aliases(method, kind, Tables.method_aliases())
+      .concat(from_aliases(method, kind, FUNCTION_ALIASES))
       .concat(from_renamed(method, kind, modules))
       .concat(from_method_names(method, kind, modules))
   )
@@ -67,8 +68,7 @@ end
 
 # The method aliases of the checker: `List.select` is `List.filter`, and the kind of a record has dots of its own
 # (`Time.Date.iso8601`). `self` (`String.to_s`) is no builtin.
-def from_aliases(method: String, kind: String) -> List[String]
-  aliases = Tables.method_aliases()
+def from_aliases(method: String, kind: String, aliases: Map[String, String]) -> List[String]
   found: List[String] = []
   for key in aliases.keys.sort
     pieces = key.split(".")

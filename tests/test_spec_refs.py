@@ -628,6 +628,20 @@ def test_a_name_that_nothing_declares_is_not_found_and_one_that_several_declarat
     assert problem(ask("main", "a.agc", "b.agc", cwd=tmp_path), "QUERY-AMBIGUOUS-NAME", 2)
 
 
+def test_refs_groups_gc_calls_and_function_values(tmp_path):
+    (tmp_path / "main.agc").write_text("""def main() -> Void
+  GC.start
+  GC.collect
+  GC.collect()
+  f = &GC.collect
+  f.call()
+end
+""")
+    report = told("GC.start", "main.agc", cwd=tmp_path)
+    assert [(line, col, kind) for _, line, col, kind, _ in places(report)] == [
+        (2, 3, "call"), (3, 3, "call"), (4, 3, "call"), (5, 8, "value")]
+
+
 def test_a_builtin_is_found_by_name_with_no_definition(program):
     for name, needle, inside in (("puts", "puts(i)", 1), ("List.map", "names.map", 7)):
         by_name = told(name, "orders.agc", cwd=program)

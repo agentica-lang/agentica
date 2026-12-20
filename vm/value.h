@@ -684,6 +684,7 @@ bool agc_gc_stats(agc_gc_info *info);
 uint64_t agc_gc_number(void);
 void agc_gc_measure(void);
 void agc_gc_collect(void);
+void agc_gc_start(void);
 /* Memory outside the collector that points into it: at each collection MORE hands each range to `push`, with the
    collector's lock held. agc_gc_locked runs FN under that lock, so what MORE reads changes only there; FN allocates
    nothing from the collector. */
