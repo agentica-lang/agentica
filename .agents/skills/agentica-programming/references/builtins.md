@@ -302,8 +302,8 @@ GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
   blocks, so `heap_bytes - free_bytes` does not measure live data.
 - `GC.start` stops every task while it runs (use after a peak, not per
   request), charges a full scheduler turn so a loop yields, and does nothing
-  in a build without libgc (`GC.stat` returns zeroes). No `GC.enable` or
-  `GC.disable`.
+  in a build without libgc (`GC.stat` returns zeroes). Tasks share the
+  heap and cannot disable collection.
 
 ## Methods and Ruby names
 
