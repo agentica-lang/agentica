@@ -201,6 +201,10 @@ above 1.25 times the old ones + 1) before the pin moves. The 0.45.2 entry of
   vendored bdwgc (`AGENTICA_GC_DEFAULT` in `mk/vm.mk`), so a GC fault may show
   on one family only; build Linux with `AGENTICA_GC=vendored` to compare. The
   mode is not remembered: pass it to every make command or export it.
+- libgc's `USE_MUNMAP` needs `USE_MMAP`, which it sets by itself on x86-64
+  glibc but not on Linux arm64. After a change to the flags of `GC_COMPILE`,
+  compile `vm/third_party/gc_build.c` for the other systems before the PR
+  (`zig cc -target aarch64-linux-gnu`; macOS needs CI) (#2341).
 - libgc without `NO_EXECUTE_PERMISSION` maps writable and executable pages, and
   macOS on arm64 aborts with `Cannot allocate executable pages` as soon as the
   heap grows (the loader test does).

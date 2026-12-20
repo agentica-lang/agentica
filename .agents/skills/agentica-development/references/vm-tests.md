@@ -85,6 +85,16 @@ What the files cannot see, or how they must run:
   (`sweep_limits` in `tests/vm_diff_support.py`). Under ASan a start costs
   about 20 ms, so the sanitizer and GC-stress runs sample the sweep
   (`AGENTICA_SWEEP=sampled`).
+- The collector is conservative: one old pointer on a stack can keep a whole
+  dropped list, and whether it does depends on the scheduler count, the data
+  size and the layout of the binary. Run a memory test with
+  `AGENTICA_SCHEDULERS` 1, 2, 3, 4, 5 and 8 and with several sizes, and read
+  the `In-use heap` lines of `GC_PRINT_STATS=1` next to the resident memory.
+  Drop the data in many separate groups, so that one pointer keeps only one
+  (#2341).
+- A fairness test proves that the other task made progress before the loop
+  ended (`tests/fixtures/vm/gc-yield.agc`); "both tasks finish" also passes
+  without fairness (#2342).
 - A race test proves that the race happens. It reads `Time.monotonic_ms()` in
   the program and retries when the margins do not hold: the hand-off case of
   `tests/test_vm_task_map.py` needs the send before the deadline and the sort's
