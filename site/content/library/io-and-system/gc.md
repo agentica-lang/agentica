@@ -4,7 +4,7 @@ weight: 12
 description: Trigger garbage collection, return free heap pages to the system, and read heap counters.
 ---
 
-`GC` triggers garbage collection and reads heap counters. `GC.start` stops every task while it runs, for longer with more live data, so call it at quiet moments such as the end of a large import rather than on every request. There is no `GC.enable` or `GC.disable`: tasks share one heap, so one task cannot turn off collection for the rest of the program.
+`GC` triggers garbage collection and reads heap counters. `GC.start` can pause all tasks several times, with longer pauses when more data is live, so call it at quiet moments such as the end of a large import rather than on every request. There is no `GC.enable` or `GC.disable`: tasks share one heap, so one task cannot turn off collection for the rest of the program.
 
 ## GC.start
 

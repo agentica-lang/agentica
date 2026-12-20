@@ -2,10 +2,10 @@
 title: GC
 weight: 12
 description: Ejecuta el recolector de basura, devuelve al sistema las páginas libres del heap y lee contadores del heap.
-source_hash: "1c833b7adc71"
+source_hash: "490d8b592486"
 ---
 
-`GC` ejecuta el recolector de basura y lee contadores del heap. `GC.start` detiene todas las tareas mientras se ejecuta, durante más tiempo cuanto más datos activos haya, así que llámalo en momentos tranquilos como el final de una importación grande y no en cada solicitud. No existe `GC.enable` ni `GC.disable`: las tareas comparten un mismo heap, de modo que una tarea no puede desactivar la recolección para el resto del programa.
+`GC` ejecuta el recolector de basura y lee contadores del heap. `GC.start` puede pausar todas las tareas varias veces, con pausas más largas cuantos más datos activos haya, así que llámalo en momentos tranquilos como el final de una importación grande y no en cada solicitud. No existe `GC.enable` ni `GC.disable`: las tareas comparten un mismo heap, de modo que una tarea no puede desactivar la recolección para el resto del programa.
 
 ## GC.start {#gcstart}
 

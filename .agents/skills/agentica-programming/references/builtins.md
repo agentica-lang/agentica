@@ -300,7 +300,7 @@ GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
   and returns free pages even with `AGENTICA_GC_UNMAP=off`.
 - `heap_bytes` measures the mapped heap. `free_bytes` counts only whole free
   blocks, so `heap_bytes - free_bytes` does not measure live data.
-- `GC.start` stops every task while it runs (use after a peak, not per
+- `GC.start` can pause all tasks several times (use after a peak, not per
   request), charges a full scheduler turn so a loop yields, and does nothing
   in a build without libgc (`GC.stat` returns zeroes). Tasks share the
   heap and cannot disable collection.
