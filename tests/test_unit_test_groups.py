@@ -391,6 +391,72 @@ def test_two_links_to_one_test_file_report_as_two_files(tmp_path):
     assert code == 1
 
 
+SLUG = '''import Regex from "std/regex"
+
+@Derivation(slug)
+def slug[T](value: T) -> String
+  out = ""
+  comptime for field in T.members
+    if Regex.match?(field.name, /\\d/)
+      out += field.name
+    end
+  end
+
+  out
+end
+'''
+
+TEXTS = '''def texts[T](value: T) -> List[String]
+  out: List[String] = []
+  comptime for field in T.members
+    comptime if field.type.struct?
+      out = out.push(value[field].slug)
+    else
+      out = out.push(field.name)
+    end
+  end
+
+  out
+end
+'''
+
+PLAIN = '''import Shared from "../src/shared"
+
+struct Plain
+  n: Int
+end
+
+def test_t() -> Result[Void] = Test.assert(Shared.texts(Plain(n: 1)) == ["n"], "no")
+'''
+
+
+def test_a_file_does_not_build_the_regex_of_a_module_that_only_another_file_reaches(tmp_path):
+    # `derives` makes an instance of the shared template that reaches the regex literal of slug.agc. The comments make
+    # std/regex, which only `derives` reads, small beside the module that all share, so that they are one group.
+    constant = PLAIN.replace("struct", 'WANTED = ["n", "m"]\n\nstruct', 1).replace('["n"],', "WANTED.take(1),")
+    derives = '''import Shared from "../src/shared"
+import Slug from "../src/slug"
+
+@Derive(Slug.slug)
+struct Tag
+  n1: Int
+end
+
+struct Holder
+  tag: Tag
+end
+
+def test_t() -> Result[Void] = Test.assert(Shared.texts(Holder(tag: Tag(n1: 1))) == ["n1"], "no")
+'''
+    files = {"constant": constant, "derives": derives, "no_constant": PLAIN}
+    write(tmp_path, files, shared=TEXTS + "\n" + f"# {'x' * 98}\n" * 1000)
+    (tmp_path / "src" / "slug.agc").write_text(SLUG, encoding="utf-8")
+    code, reported = report(tmp_path, private(tmp_path / "cache"), "test")
+    assert code == 0, reported
+    assert [file["scenarios"][0]["status"] for file in reported] == ["passed"] * 3
+    assert grouped(tmp_path / "cache") == sorted(files)
+
+
 def functions(program, name):
     """The function records of `program` from the first whose name ends with `name`: (name, offset of its code, count)."""
     end = program.index(name) + len(name)

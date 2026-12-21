@@ -366,9 +366,11 @@ def run(
   )
 
   own: List[Ir.Root] = []
-  hoisted_names = hoisted.map do |found: LocatedConst| found.constant.name end
   for reach in reaches
-    own_order = Constants.order(reach).concat(hoisted_names)
+    # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
+    own_files = Set.new(reach.map do |module: Linker.LinkedModule| module.file end)
+    own_regexes = hoisted.select do |found: LocatedConst| own_files.include?(found.file) end
+    own_order = Constants.order(reach).concat(own_regexes.map do |found: LocatedConst| found.constant.name end)
     main = "#{reach[0].prefix}main"
     own_plan = Const.plan(
       function_decls,

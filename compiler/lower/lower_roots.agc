@@ -11,7 +11,8 @@ import Ir from "ir"
 
 ## The root whose modules are `reach`, itself first, with the constants `kept` in their initialization order. by_name
 ## has the index of each declared function. `none` when the root does not fit: it calls JSON.schema, which writes the
-## linked names of the types, or it has two instances of a template whose names print alike.
+## linked names of the types, it has two instances of a template whose names print alike, or its start could read a
+## constant that it does not build (`set_before_read?`).
 def root_of(
   program: Ir.Program,
   reach: List[Linker.LinkedModule],
@@ -28,6 +29,8 @@ def root_of(
   functions = reached_functions(program, declared(reach, by_name))
   if functions.to_a.any? do |index: Int| program.functions[index].body.any?(&global?) end
     built = start_of(program, kept, main, file, span)
+    return none if !set_before_read?(program, built)
+
     start = some(built)
     entry = program.entry
     globals = program.globals
@@ -156,6 +159,29 @@ def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: In
   shared.with(body: body.concat(nothing(file, span).drop(1)), file: file, span: span)
 end
 
+# Whether every function that `start` runs reads only the slots that `start` set before the call. What a root builds is
+# planned from scans of the whole group, so this is the one check that no constant of another root's code is missing.
+def set_before_read?(program: Ir.Program, start: Ir.Function) -> Bool
+  slots: Set[Int] = Set.new([])
+  seen: Set[Int] = Set.new([])
+  for instr in start.body
+    if instr.op == "global-set"
+      slots = slots.add(instr.args[1])
+    else
+      # A function seen before a slot was set reads none that is unset later.
+      fresh = newly_reached(program, seen, callees([instr]))
+      seen = seen.union(Set.new(fresh))
+      unset = fresh.any? do |index: Int|
+        program.functions[index].body.any? { |read: Ir.Instr| global?(read) and !slots.include?(read.args[1]) }
+      end
+
+      return false if unset
+    end
+  end
+
+  true
+end
+
 # A body that ends the run with RUNTIME-INTERNAL, as nothing may call it: `not` takes no Void.
 def trap(file: Int, span: Source.Span) -> List[Ir.Instr]
   body = nothing(file, span)
@@ -173,8 +199,13 @@ end
 
 # The functions `from` and those that they name, with the blocks inside, to a fixed point.
 def reached_functions(program: Ir.Program, from: List[Int]) -> Set[Int]
-  found = Set.new(from)
-  pending = from
+  Set.new(newly_reached(program, Set.new([]), from))
+end
+
+# The functions `from` and those that they name, to a fixed point, without the ones in `seen` and past them.
+def newly_reached(program: Ir.Program, seen: Set[Int], from: List[Int]) -> List[Int]
+  pending = from.select do |index: Int| !seen.include?(index) end
+  found = seen.union(Set.new(pending))
   at = 0
   while at < pending.size
     for index in named(program.functions[pending[at]])
@@ -187,12 +218,14 @@ def reached_functions(program: Ir.Program, from: List[Int]) -> Set[Int]
     at += 1
   end
 
-  found
+  pending
 end
 
-def named(function: Ir.Function) -> List[Int]
+def named(function: Ir.Function) -> List[Int] = callees(function.body)
+
+def callees(body: List[Ir.Instr]) -> List[Int]
   found: List[Int] = []
-  for instr in function.body
+  for instr in body
     if instr.op == "call" or instr.op == "tail-call" or instr.op == "closure"
       found = found.push(instr.args[1])
     end
