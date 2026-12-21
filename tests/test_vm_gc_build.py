@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from tests.agentica_test import (
-    SKIP_BUILD, SKIP_HOST_ONLY, compile_text, host_only, run, run_vm, skip, tool, vm_binary, vm_environment,
+    SKIP_BUILD, SKIP_HOST_ONLY, compile_text, host_only, run, run_vm, scaled, skip, tool, vm_binary, vm_environment,
 )
 
 HINTS = {"x86_64": "pause", "aarch64": "isb"}
@@ -80,7 +80,7 @@ end
 def main() -> Void
   kept = peak(0)
   total = 0
-  for i in 1..48
+  for i in 1..96
     total += ("y" * (4194304 + i)).length
   end
   rss()
@@ -94,12 +94,13 @@ end
         result = run_vm(program, "--max-heap", "120M", env=env)
         assert result.code == 0, result.stderr
         peak, end, total = result.stdout.splitlines()
-        assert int(total) == 24 + 48 * 4194304 + sum(range(1, 49))
+        assert int(total) == 24 + 96 * 4194304 + sum(range(1, 97))
         return int(peak.split()[1]), int(end.split()[1])
 
-    peak, end = resident("1")
-    assert end < peak * 0.8
-    for setting, threshold in ((None, None), ("off", None), ("1", "0")):
+    for setting in (None, "", "1"):
+        peak, end = resident(setting)
+        assert end < peak * 0.8, setting
+    for setting, threshold in (("off", None), ("0", None), (None, "0"), ("1", "0")):
         peak, end = resident(setting, threshold)
         assert end > peak * 0.9
 
@@ -131,6 +132,49 @@ end
         peak_line, end_line, *checks = result.stdout.splitlines()
         assert checks == ["96", "true", "true"]
         assert int(end_line.split()[1]) < int(peak_line.split()[1]) * 0.8
+
+
+# A hole whose pages went back to the system (nothing else fits in it) lies beside a string that dies only when the
+# last one, too big for either hole, is allocated. It runs on one scheduler: with more, a stale pointer that the
+# conservative scan finds can keep that string.
+JOINS_HOLES = """\
+def second() -> String
+  hole = "a" * 41943040
+  beside = "b" * 20971520
+  puts(hole.length)
+  beside
+end
+
+def hold() -> Int
+  kept = second()
+  total = 0
+  for i in 1..40
+    total += ("y" * (44040192 + i)).length
+  end
+  total + kept.length
+end
+
+def main() -> Void
+  puts(hold())
+  puts(("c" * 52428800).length)
+end
+"""
+
+
+@host_only(sys.platform != "linux" or platform.machine() != "x86_64",
+           "the sizes fit the heap layout of Linux x86_64; on arm64 the loop runs out with AGENTICA_GC_UNMAP=off too")
+def test_a_large_string_takes_returned_and_mapped_holes_together(tmp_path):
+    """The addresses of a run leave no such hole in 2-6% of the runs, with AGENTICA_GC_UNMAP=off too, so it may try
+    again: without the second request of large_block (vm/value.c) no run passes."""
+    require_vendored_libgc()
+    program = compile_text(JOINS_HOLES, "holes", tmp_path)
+    env = vm_environment({"AGENTICA_GC_HEAP": "120M", "AGENTICA_GC_UNMAP": None, "AGENTICA_SCHEDULERS": "1",
+                          "GC_UNMAP_THRESHOLD": None, "GC_INITIAL_HEAP_SIZE": None})
+    for _ in range(3):
+        got = run_vm(program, "--max-heap", "120M", timeout=scaled(60), env=env)
+        if got.code == 0:
+            break
+    assert (got.code, got.stdout) == (0, "41943040\n1782580020\n52428800\n"), got.stderr
 
 
 def test_gc_start_is_safe_under_concurrency_young_and_step_limit(tmp_path):

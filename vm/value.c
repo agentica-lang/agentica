@@ -309,7 +309,14 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 }
 
 #ifndef AGC_NO_GC
+/* Set while large_block can take a NULL from on_gc_oom; libgc's own requests (a finalizer's record) cannot. */
+static _Thread_local bool may_retry; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static void *on_gc_oom(size_t size) {
+  if (may_retry) {
+    may_retry = false;
+    return NULL;
+  }
   if (heap_limit) {
     size_t heap = reserved_heap();
     if (heap >= heap_limit || size >= heap_limit - heap || heap_limit - heap - size <= HEAP_LIMIT_SLACK)
@@ -454,9 +461,13 @@ bool agc_gc_heap_parse(const char *text, size_t *bytes) {
   return true;
 }
 
+/* The collections a free block waits before its pages go back to the system: libgc's own default. */
+#define UNMAP_DEFAULT "6"
+
 /* libgc compares a 16-bit age with > and recognizes only a single zero as off. */
 const char *agc_gc_unmap_parse(const char *text) {
-  if (!text || !*text || !strcmp(text, "off")) return "0";
+  if (!text || !*text) return UNMAP_DEFAULT;
+  if (!strcmp(text, "off")) return "0";
   while (*text == '0' && text[1]) text++;
   unsigned count = 0;
   for (const char *at = text; *at; at++) {
@@ -483,7 +494,7 @@ void agc_init(void) {
   bool override = !getenv("GC_UNMAP_THRESHOLD");
   if (override) {
     const char *unmap = agc_gc_unmap_parse(getenv("AGENTICA_GC_UNMAP"));
-    if (!unmap) unmap = "0";
+    if (!unmap) unmap = UNMAP_DEFAULT;
 #ifdef _WIN32
     if (_putenv_s("GC_UNMAP_THRESHOLD", unmap)) agc_out_of_memory();
 #else
@@ -952,14 +963,26 @@ static __attribute__((noinline)) void clear_slow_stack(void) {
   memset(buf, 0, sizeof buf);
   __asm__ volatile("" : : "r"(buf) : "memory");
 }
+
+static void *gc_block(size_t size, bool atomic) { return atomic ? GC_MALLOC_ATOMIC(size) : GC_MALLOC(size); }
+
+/* libgc joins free blocks whose pages it returned with the mapped ones beside them only when a request starts, so the
+   memory that a collection frees during a request can lie in pieces too small for it. A second request joins them. */
+static __attribute__((noinline)) void *large_block(size_t size, bool atomic) {
+  clear_slow_stack();
+  may_retry = true;
+  void *p = gc_block(size, atomic);
+  if (!p) p = gc_block(size, atomic);
+  may_retry = false;
+  return p;
+}
 #endif
 
 static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
-  void *p = GC_MALLOC(size ? size : 1);
+  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, false) : GC_MALLOC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;
@@ -969,8 +992,7 @@ static inline void *atomic_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
-  void *p = GC_MALLOC_ATOMIC(size ? size : 1);
+  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, true) : GC_MALLOC_ATOMIC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;
