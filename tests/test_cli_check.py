@@ -267,7 +267,7 @@ def compare_with_single_runs(names, together, alone):
 
 def test_a_run_over_many_files_answers_as_one_run_for_each(tmp_path):
     lay_out(tmp_path, {**project("one", "100"), **project("two", "7")})
-    names = [str(path.relative_to(tmp_path)) for path in sorted(tmp_path.glob("*/*.agc"))]
+    names = [path.relative_to(tmp_path).as_posix() for path in sorted(tmp_path.glob("*/*.agc"))]
     given = ["two/a.agc", *names, "one/a.agc", "one/type.agc"]
     # A file given twice is checked once, at its first place.
     names = list(dict.fromkeys(given))
