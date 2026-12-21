@@ -74,12 +74,12 @@ a pointer. The homes (AGENTS.md has the rule on new files under `docs/`):
 ## 5. Verify
 
 - `rg` the old names, removed symbols and changed numbers across `docs/`,
-  `.agents/`, `site/` and `CHANGELOG.md`; fix every stale hit. Old printed
+  `skills/`, `.agents/`, `site/` and `CHANGELOG.md`; fix every stale hit. Old printed
   text (a type name a value prints, `help` output) is an old name too, and
   the release smoke of `tools/release.py` reads `help` output.
 - When you move or delete a section, `rg` its path, its heading and its
   section number, and fix every pointer in the same change.
-- Prose wrap (AGENTS.md): 80 columns in `docs/` and `.agents/skills/`; one
-  line per paragraph in `site/content/`. Run `git diff --check`.
+- Prose wrap (AGENTS.md): 80 columns in `docs/`, `skills/` and
+  `.agents/skills/`; one line per paragraph in `site/content/`. Run `git diff --check`.
 - Run `make site` only when `site/content/` changed.
 - Reread each new sentence against §3 before committing.

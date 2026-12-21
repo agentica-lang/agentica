@@ -10,6 +10,7 @@
 
 import Function from "../bytecode/bytecode_function"
 import Ir from "../lower/ir"
+import {VARIANT_CONST} from "../lower/lower_tables"
 import Paths from "../modules/import_path"
 import Source from "../syntax/source"
 import T from "../syntax/types"
@@ -584,6 +585,18 @@ def numbered_imm(imm: Ir.Imm, naming: Naming) -> Ir.Imm
   end
 end
 
+# The immediate of an instruction: a variant id (the first argument of Enum.parse) takes its number in the image.
+def instr_imm(instr: Ir.Instr, naming: Naming) -> Ir.Imm
+  if instr.op == "const" and instr.name == VARIANT_CONST
+    case instr.imm
+      Ir.Imm.Int(id) -> return Ir.Imm.Int(naming.variants.get(id, -1))
+      _ -> return instr.imm
+    end
+  end
+
+  numbered_imm(instr.imm, naming)
+end
+
 def numbered_all(types: List[T.Type], naming: Naming) -> List[T.Type]
   types.map { |type: T.Type| numbered(type, naming) }
 end
@@ -895,7 +908,7 @@ def same_instr?(fresh: Ir.Instr, held: Ir.Instr, numbers: Numbers) -> Bool
     fresh.op != held.op or
     fresh.name != held.name or
     fresh.args.size != held.args.size or
-    Function.constant_key(numbered_imm(fresh.imm, numbers.naming)) != Function.constant_key(held.imm) or
+    Function.constant_key(instr_imm(fresh, numbers.naming)) != Function.constant_key(held.imm) or
     numbers.files.get(fresh.file, -1) != held.file
   )
     return false
@@ -938,12 +951,7 @@ def renumber(function: Ir.Function, numbers: Numbers, moved: Moves) -> Ir.Functi
       spans = spans.map { |span: Source.Span| moved_in(span, moved) }
     end
 
-    instr.with(
-      args: renumbered_args(instr, numbers),
-      imm: numbered_imm(instr.imm, numbers.naming),
-      file: at,
-      spans: spans,
-    )
+    instr.with(args: renumbered_args(instr, numbers), imm: instr_imm(instr, numbers.naming), file: at, spans: spans)
   end
 
   span = function.span

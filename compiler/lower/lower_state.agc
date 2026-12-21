@@ -11,6 +11,7 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Ir from "ir"
+import {VARIANT_CONST} from "lower_tables"
 
 ## The ops that write only R[a], after reading every operand, so R[a] may be an operand.
 DESTINATION_OPS = Set.new([
@@ -197,6 +198,13 @@ def step(fx: Fx, span: Source.Span) -> Fx = fx.with(code: fx.code.push(Ir.instr(
 ## The state with a `const` of a value.
 def emit_const(fx: Fx, dst: Int, value: Ir.Imm, span: Source.Span) -> Fx
   made = Ir.Instr(op: "const", args: [dst], imm: value, name: "", file: fx.file, spans: [span])
+  fx.with(code: fx.code.push(made))
+end
+
+## The state with a `const` of a variant id. The name marks it as an id, so a program that renumbers its variants
+## (the REPL's image) renumbers this one too.
+def emit_variant_const(fx: Fx, dst: Int, id: Int, span: Source.Span) -> Fx
+  made = Ir.Instr(op: "const", args: [dst], imm: Ir.Imm.Int(id), name: VARIANT_CONST, file: fx.file, spans: [span])
   fx.with(code: fx.code.push(made))
 end
 

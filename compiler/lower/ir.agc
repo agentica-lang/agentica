@@ -4,8 +4,9 @@
 ## A function body is a flat list of instructions. A label is an Instr with the op "label" and one argument (the label
 ## id). The ops are the names of the bytecode instructions (`add-i`, `jump-if-false`, ...). Arguments are registers,
 ## label ids, function, struct, variant and global indexes, counts and builtin arities, in the order the lowering gives
-## them; `const` takes its value in imm and `call-builtin` its name in name. `struct-with` takes dst, window and
-## struct, then the positions of the changed fields.
+## them; `const` takes its value in imm and `call-builtin` its name in name. A `const` named `variant` (VARIANT_CONST)
+## holds a variant id, which the REPL's image renumbers. `struct-with` takes dst, window and struct, then the positions
+## of the changed fields.
 
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"
