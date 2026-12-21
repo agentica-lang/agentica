@@ -3,6 +3,7 @@
 
 import Problems from "../diagnostics/problem"
 import Ast from "../syntax/ast"
+import Cases from "rule_case"
 import Rules from "rules"
 import Shape from "shape"
 
@@ -26,6 +27,7 @@ def suggestions(file: String, stmt: Ast.Stmt, path: List[Int], locals: Locals) -
   case stmt
     Ast.Stmt.Binding(node) -> appended(file, node, path, locals)
     Ast.Stmt.If(node) -> branches(file, node)
+    Ast.Stmt.Case(node) -> Cases.suggestions(file, node)
     _ -> []
   end
 end

@@ -17,7 +17,7 @@ BAD = (
 private
 
 ## A private declaration with a doc.
-def helper(flag: Bool, text: String, n: Int) -> String
+def helper(flag: Bool, text: String, n: Int, hint: Optional[String]) -> String
   out = ""
   for i in 0...3
     out = out + text
@@ -46,6 +46,10 @@ def helper(flag: Bool, text: String, n: Int) -> String
   end
 
   missing = err.is_a?("io.notfound")
+  hints = case hint
+    some(item) -> [item]
+    none -> []
+  end
   return out
 end
 ''')
@@ -207,6 +211,7 @@ def test_every_rule_reports_its_code_at_its_place_in_source_order_with_a_span(tm
         "LINT-IF-CHAIN": [where(BAD, "n == 1")],
         "LINT-REPEATED-QUALIFIED-NAME": [where(BAD, "Db.Value", nth=2)],
         "LINT-ERROR-KIND": [where(BAD, '"io.notfound"')],
+        "LINT-OPTIONAL-TO-A": [where(BAD, "case hint")],
     }
 
 
@@ -620,6 +625,76 @@ def test_a_kind_that_the_file_creates_in_a_builtin_family_is_known(tmp_path):
         "end\n"
     )
     assert suggested(tmp_path / "made.agc", source) == {"LINT-ERROR-KIND": [where(source, '"number.positive"')]}
+
+
+OPTIONAL_HEAD = "def f(hint: Optional[Int], other: Optional[Int]) -> List[Int]\n"
+
+# Each body of a function with its name, and the start of the case that LINT-OPTIONAL-TO-A marks, if any. A body that
+# ends the function is a case as a statement; one that is assigned or returned is a case as a value.
+OPTIONAL_CASES = [
+    ("tail", "  case hint\n    some(v) -> [v]\n    none -> []\n  end", "case hint"),
+    ("none_first", "  case hint\n    none -> []\n    some(v) -> [v]\n  end", "case hint"),
+    ("other_name", "  case hint\n    some(item) -> [item]\n    none -> []\n  end", "case hint"),
+    ("body_on_lines", "  case hint\n    some(v) ->\n      [v]\n    none ->\n      []\n  end", "case hint"),
+    ("assigned", "  r: List[Int] = case hint\n    some(v) -> [v]\n    none -> []\n  end\n  r", "case hint"),
+    ("returned", "  return case hint\n    some(v) -> [v]\n    none -> []\n  end", "case hint"),
+    (
+        "in_a_loop_and_a_lambda",
+        "  for i in 0...3\n    xs = [1].map(->(n) {\n      case hint\n        some(v) -> [v]\n"
+        "        none -> []\n      end\n    })\n  end\n  []",
+        "case hint",
+    ),
+    ("in_an_arm", "  case other\n    some(w) ->\n      case hint\n        some(v) -> [v]\n"
+                  "        none -> []\n      end\n    none -> []\n  end", "case hint"),
+    ("a_call", "  case lookup(1)\n    some(v) -> [v]\n    none -> []\n  end", "case lookup"),
+    ("an_operator", "  case (hint or other)\n    some(v) -> [v]\n    none -> []\n  end", "case (hint"),
+    ("a_try", "  case try lookup(1)\n    some(v) -> [v]\n    none -> []\n  end", "case try"),
+    ("a_function_with_an_explicit_return_elsewhere", "  return [0] if hint == some(0)\n\n  case hint\n"
+                                                     "    some(v) -> [v]\n    none -> []\n  end", "case hint"),
+    ("the_value_is_changed", "  case hint\n    some(v) -> [v + 1]\n    none -> []\n  end", None),
+    ("a_call_on_the_value", "  case hint\n    some(v) -> [abs(v)]\n    none -> []\n  end", None),
+    ("another_name", "  case hint\n    some(v) -> [other]\n    none -> []\n  end", None),
+    ("two_items", "  case hint\n    some(v) -> [v, v]\n    none -> []\n  end", None),
+    ("none_is_not_empty", "  case hint\n    some(v) -> [v]\n    none -> [0]\n  end", None),
+    ("a_guard", "  case hint\n    some(v) if v > 0 -> [v]\n    none -> []\n  end", None),
+    ("a_third_arm", "  case hint\n    some(v) if v > 0 -> [v]\n    some(v) -> [v]\n    none -> []\n  end", None),
+    ("a_wildcard_for_none", "  case hint\n    some(v) -> [v]\n    _ -> []\n  end", None),
+    ("the_value_is_dropped", "  case hint\n    some(_) -> []\n    none -> []\n  end", None),
+    ("a_nested_pattern", "  case hint\n    some(0) -> []\n    none -> []\n  end", None),
+    ("two_statements", "  case hint\n    some(v) ->\n      puts(v)\n      [v]\n    none -> []\n  end", None),
+    ("an_explicit_return", "  case hint\n    some(v) -> return [v]\n    none -> return []\n  end", None),
+    ("two_some_arms", "  case hint\n    some(v) -> [v]\n    some(w) -> [w]\n  end", None),
+    ("two_none_arms", "  case hint\n    none -> []\n    none -> []\n  end", None),
+    ("a_variant_of_your_own", "  case maybe_of(hint)\n    Maybe.Some(v) -> [v]\n    Maybe.None -> []\n  end", None),
+    ("a_result", "  case try_it()\n    ok(v) -> [v]\n    error(_) -> []\n  end", None),
+    ("not_a_list", "  case hint\n    some(v) -> v\n    none -> []\n  end", None),
+]
+
+
+@pytest.fixture(scope="module")
+def optional_linted(tmp_path_factory):
+    return suggested_many(tmp_path_factory.mktemp("optional"),
+                          {f"{name}.agc": f"{OPTIONAL_HEAD}{body}\nend\n" for name, body, _marked in OPTIONAL_CASES})
+
+
+@pytest.mark.parametrize("name, body, marked", OPTIONAL_CASES)
+def test_a_case_with_the_two_arms_of_to_a_is_a_suggestion_and_any_other_case_is_quiet(optional_linted, name, body, marked):
+    source = f"{OPTIONAL_HEAD}{body}\nend\n"
+    expected = {"LINT-OPTIONAL-TO-A": [where(source, marked)]} if marked else {}
+    assert optional_linted[f"{name}.agc"] == expected
+
+
+def test_the_to_a_help_names_the_value_of_the_case_only_when_it_is_a_name(tmp_path):
+    helps = {}
+    for name, body, _marked in OPTIONAL_CASES:
+        if name in ("tail", "a_call", "an_operator", "a_try"):
+            path = tmp_path / f"{name}.agc"
+            path.write_text(f"{OPTIONAL_HEAD}{body}\nend\n", encoding="utf-8")
+            found = report(lint_json(path.name, cwd=tmp_path), 0)["files"][0]["suggestions"]
+            helps[name] = found[0]["help"]
+    assert helps["tail"] == "write `hint.to_a`"
+    assert len({helps["a_call"], helps["an_operator"], helps["a_try"]}) == 1
+    assert "(a or b).to_a" in helps["a_try"] and "try" in helps["a_try"]
 
 
 NESTED = """struct Reply
