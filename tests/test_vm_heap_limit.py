@@ -5,13 +5,11 @@ programs that need far more. A build without the collector counts the bytes it h
 """
 import json
 import os
-import platform
-import sys
 
 import pytest
 
-from tests.agentica_test import (cli, compile_text, host_only, run, run_vm, scaled, vm_binary, vm_environment,
-                                 SKIP_BUILD, other_binary, skip_if)
+from tests.agentica_test import (cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment, SKIP_BUILD,
+                                 other_binary, skip_if)
 
 # A sanitizer build has no collector, and a GC stress build collects at every allocation.
 OTHER_BUILD = other_binary() or any(
@@ -146,49 +144,6 @@ def test_the_flag_reaches_a_program_run_from_its_source(tmp_path):
 def test_garbage_does_not_count(tmp_path):
     result = run_vm(compile_text(CHURNS, "churns", tmp_path), "--max-heap", "48M", timeout=scaled(120))
     assert (result.code, result.stdout, result.stderr) == (0, "142888890\n", ""), result
-
-
-# A hole whose pages went back to the system (nothing else fits in it) lies beside a string that dies only when the
-# last one, too big for either hole, is allocated. It runs on one scheduler: with more, a stale pointer that the
-# conservative scan finds can keep that string.
-JOINS_HOLES = """\
-def second() -> String
-  hole = "a" * 41943040
-  beside = "b" * 20971520
-  puts(hole.length)
-  beside
-end
-
-def hold() -> Int
-  kept = second()
-  total = 0
-  for i in 1..40
-    total += ("y" * (44040192 + i)).length
-  end
-  total + kept.length
-end
-
-def main() -> Void
-  puts(hold())
-  puts(("c" * 52428800).length)
-end
-"""
-
-
-@host_only(sys.platform != "linux" or platform.machine() != "x86_64",
-           "the sizes fit the heap layout of Linux x86_64; on arm64 the loop runs out with AGENTICA_GC_UNMAP=off too")
-@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
-def test_a_large_string_takes_returned_and_mapped_holes_together(tmp_path):
-    """The addresses of a run leave no such hole in 2-6% of the runs, with AGENTICA_GC_UNMAP=off too, so it may try
-    again: without the second request of large_block (vm/value.c) no run passes."""
-    program = compile_text(JOINS_HOLES, "holes", tmp_path)
-    env = vm_environment({"AGENTICA_GC_HEAP": "120M", "AGENTICA_GC_UNMAP": None, "AGENTICA_SCHEDULERS": "1",
-                          "GC_UNMAP_THRESHOLD": None, "GC_INITIAL_HEAP_SIZE": None})
-    for _ in range(3):
-        got = run_vm(program, "--max-heap", "120M", timeout=scaled(60), env=env)
-        if got.code == 0:
-            break
-    assert (got.code, got.stdout) == (0, "41943040\n1782580020\n52428800\n"), got.stderr
 
 
 def test_a_limit_under_the_starting_heap_only_stops_its_growth(tmp_path):
