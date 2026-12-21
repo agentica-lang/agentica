@@ -13,7 +13,7 @@ source_hash: "490d8b592486"
 GC.start() -> Void
 ```
 
-Ejecuta varias recolecciones completas y devuelve las páginas libres del heap al sistema operativo, incluso cuando `AGENTICA_GC_UNMAP` está en `off`. `GC.collect` es un alias de `GC.start`.
+Ejecuta recolecciones completas hasta que dos seguidas no liberan ningún bloque de memoria (normalmente 3, como máximo 8) y devuelve las páginas libres del heap al sistema operativo, incluso cuando `AGENTICA_GC_UNMAP` está en `off`. `GC.collect` es un alias de `GC.start`.
 
 Cada llamada cobra un turno completo del planificador, de modo que una tarea que llama a `GC.start` en un bucle cede el paso a otras tareas y se detiene con `--max-steps`. En una compilación sin libgc, `GC.start` no hace nada. Devolver páginas requiere libgc compilado con soporte de desmapeo (activado en la compilación integrada en Linux, macOS y Windows; en libgc del sistema depende del paquete del sistema).
 

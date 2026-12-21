@@ -121,6 +121,12 @@ the end it returns NULL even if tasks are left: the run is over. The rules:
   (`ended`, set when the run stops) changes under the same lock, as
   `agc_runq_end` does. Set outside the lock, a stop wake could fall between the
   test and the wait and be lost. The I/O thread's wake is `uv_async_send`.
+  The sleep runs under `agc_gc_blocking`, after `agc_gc_clear_stack`: the
+  collector scans a stopped thread with its vector registers and the gaps of its
+  frames, where old pointers would keep dead objects while the scheduler sleeps
+  (#2360). A new thread inherits the vector registers of the one that starts it.
+  The queue's lock is free when the thread enters and leaves the blocked state,
+  since both take the collector's lock.
 - **Not lock-free, on purpose.** Atomic `first`, `last` and `next` do not make
   the operation atomic, and node reuse (ABA) and producers suspended halfway
   make it hard to get right. A mutex with light contention is fine. Measure
