@@ -147,7 +147,7 @@ end
 # program or what the program prints: --deny-native refuses one with native code, the loader refuses one that calls a
 # host module it does not have, and JSON.schema writes the linked names of the types.
 def apart?(module: Linker.LinkedModule) -> Bool
-  marks = ["extern", "Native.", "host module", "JSON.schema"]
+  marks = ["extern", "Native.", "JSON.schema"]
   marks.any? do |mark: String| module.text.include?(mark) end or module.declarations.any?(&hosted?)
 end
 

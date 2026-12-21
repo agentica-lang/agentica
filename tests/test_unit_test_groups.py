@@ -284,6 +284,10 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
             0 if name in refused else FILES[name][0] for name in NAMES]
         if "--coverage" in options:
             assert covered(project) == lines
+    if "--coverage" in options:
+        # The program of a file that reads no module, compiled with files that do, lists none.
+        report(project, together, *options, "test/bare_test.agc")
+        assert covered(project) == {}
     assert grouped(together) == sorted(name for name, (_, joined, _) in FILES.items() if joined)
 
 
