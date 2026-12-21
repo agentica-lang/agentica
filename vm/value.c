@@ -106,6 +106,7 @@ const char *__asan_default_options(void) { return "detect_leaks=0:allocator_may_
 #else
 #define FREE_SPACE_DIVISOR 2
 #define HEAP_FLOOR_DEFAULT ((size_t)32 << 20)
+#define START_COLLECTIONS_MAX 8
 #define LIVE_GROWTH 2
 #define LIVE_GROWTH_CAP ((size_t)256 << 20)
 #endif
@@ -726,10 +727,17 @@ void agc_gc_collect(void) {
 
 void agc_gc_start(void) {
 #ifndef AGC_NO_GC
-  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections. */
-  GC_gcollect();
-  GC_gcollect();
-  GC_gcollect_and_unmap();
+  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections, and a block freed late makes the
+     free blocks it joins count as new too. So this ends after two collections in a row that freed no block; the limit
+     is for tasks that free memory all the time. */
+  size_t freed = 0;
+  for (int quiet = 0, runs = 0; quiet < 2 && runs < START_COLLECTIONS_MAX; runs++) {
+    GC_gcollect_and_unmap();
+    struct GC_prof_stats_s stats;
+    (void)GC_get_prof_stats(&stats, sizeof stats);
+    quiet = runs > 0 && stats.free_bytes_full <= freed ? quiet + 1 : 0;
+    freed = stats.free_bytes_full;
+  }
 #endif
 }
 

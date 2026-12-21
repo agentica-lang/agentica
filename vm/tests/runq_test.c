@@ -146,6 +146,51 @@ static void test_wait_gets_the_push(void) {
   }
 }
 
+#ifndef AGC_NO_GC
+static agc_weak *_Atomic left;
+
+static __attribute__((noinline)) void leave_stale_below(void *object) {
+  void *volatile slots[1024];
+  for (size_t k = 0; k < 1024; k++) slots[k] = object;
+  (void)slots[0];
+}
+
+static __attribute__((noinline)) agc_weak *leave_stale(void) {
+  void *object = agc_alloc_atomic(64);
+  agc_weak *weak = agc_weak_new(object);
+  leave_stale_below(object);
+#if defined(__x86_64__)
+  __asm__ volatile("movq %0, %%xmm15" : : "r"(object) : "xmm15");
+#elif defined(__aarch64__)
+  __asm__ volatile("fmov d31, %0" : : "r"(object) : "d31");
+#endif
+  return weak;
+}
+
+static void wait_over_stale(void *arg) {
+  const bool *timed = arg;
+  assert(agc_gc_thread_enter());
+  atomic_store(&left, leave_stale());
+  agc_task *t = *timed ? agc_runq_wait_until(vm.rt->runq, agc_clock_ms() + 60000) : agc_runq_wait(vm.rt->runq);
+  assert(t);
+  agc_gc_thread_leave();
+}
+
+/* What the last turn of an idle scheduler left on its stack, which the gaps of the wait frames show, and in a vector
+   register, which the frame of libgc's suspend signal holds, must not keep an object alive while it sleeps (#2360). */
+static void test_an_idle_wait_keeps_no_stale_pointer(bool timed) {
+  atomic_store(&left, NULL);
+  uv_thread_t waiter;
+  assert(uv_thread_create(&waiter, wait_over_stale, &timed) == 0);
+  while (!atomic_load(&left)) uv_sleep(1);
+  uv_sleep(50);
+  for (int round = 0; round < 5; round++) agc_gc_collect();
+  assert(!agc_weak_get(atomic_load(&left)));
+  agc_runq_push(vm.rt->runq, fresh());
+  assert(uv_thread_join(&waiter) == 0);
+}
+#endif
+
 static agc_task *pushed_late;
 
 static void push_late(void *arg) {
@@ -530,6 +575,10 @@ int main(void) {
   test_shared_removal();
   test_wait_gets_the_push();
   test_wait_until();
+#ifndef AGC_NO_GC
+  test_an_idle_wait_keeps_no_stale_pointer(false);
+  test_an_idle_wait_keeps_no_stale_pointer(true);
+#endif
   test_end_wakes_everyone();
   test_spin();
   test_spin_level();
