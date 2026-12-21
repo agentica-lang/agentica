@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-21
+
 ### Added
 
 - `agentica lint` suggests `value.to_a` (`LINT-OPTIONAL-TO-A`) for a `case` with the arms `some(x) -> [x]` and `none -> []` (#2368).
@@ -2129,7 +2131,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.0...HEAD
+[0.47.0]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...0.47.0
 [0.47.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.46.1...0.47.0-beta.1
 [0.46.1]: https://github.com/agentica-lang/agentica/compare/0.46.0...0.46.1
 [0.46.0]: https://github.com/agentica-lang/agentica/compare/0.46.0-beta.2...0.46.0
