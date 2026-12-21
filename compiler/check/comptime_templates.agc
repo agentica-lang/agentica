@@ -272,16 +272,6 @@ def without(modules: List[Linker.LinkedModule], templates: List[String]) -> List
   end
 end
 
-## The instances of each template, by the linked name of the template.
-def called(instances: List[State.Instance]) -> Map[String, List[String]]
-  out: Map[String, List[String]] = {}
-  for asked in instances
-    out = out.put(asked.template, out.get(asked.template, []).push(asked.name))
-  end
-
-  out
-end
-
 private
 
 # Whether the body holds a comptime form (with `reads`, `T.codec` and `JSON.schema(T)` of a type parameter too), calls

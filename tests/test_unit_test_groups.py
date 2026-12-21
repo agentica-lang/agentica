@@ -19,6 +19,7 @@ SEED = ("--seed", "7")
 
 SHARED = '''TABLE = [1, 2, 3].map do |x| x * 10 end
 SLOW = (1..40).to_a
+FAILS = [1, 2].map { |x| 10 / (x - 1) }.sum
 
 struct User
   name: String
@@ -38,6 +39,17 @@ def row[T](value: T, at: Int) -> String
   end
 
   out[at]
+end
+
+def total[T](value: T) -> Int
+  sum = 0
+  comptime for field in T.members
+    comptime if field.type == Int
+      sum += value[field] + FAILS
+    end
+  end
+
+  sum
 end
 '''
 
@@ -101,6 +113,14 @@ def test_row() -> Result[Void] = Test.assert(false, Shared.row(Pair(up: "x"), 0)
 
 def test_trace() -> Result[Void] = Test.assert(Shared.third([1]) == 1, "no")
 '''),
+    "generics_unread": (1, True, '''import Shared from "../src/shared"
+
+struct Name
+  text: String
+end
+
+def test_row() -> Result[Void] = Test.assert(false, "#{Shared.total(Name(text: "x"))}")
+'''),
     "generics_twice": (1, False, '''import Pairs from "../src/pairs"
 import Shared from "../src/shared"
 
@@ -124,6 +144,12 @@ end
 
 def test_host() -> Result[Void] = ok()
 '''),
+    "host_resource": (1, False, '''host module Bus
+  resource Port
+end
+
+def test_host() -> Result[Void] = ok()
+'''),
     "host_two": (1, False, '''host module Serial
   def open(path: String) -> Bool
 end
@@ -138,7 +164,7 @@ def main() -> Void
   Test.run([Test.test("other", -> { ok() })])
 end
 '''),
-    "an_importer": (1, False, '''import {twice} from "imported_test"
+    "an_importer": (1, True, '''import {twice} from "imported_test"
 
 def test_twice() -> Result[Void] = Test.assert(twice(2) == 4, "no")
 '''),
@@ -170,6 +196,11 @@ end
 
 def test_native() -> Result[Void] = ok()
 '''),
+    "native_call": (1, False, '''def test_native() -> Result[Void]
+  found = Native .load("no_such_library")
+  Test.assert(!found.ok?, "no")
+end
+'''),
     "no_main": (0, False, '''def nothing() -> Int = 1
 '''),
     "regex": (1, True, '''import Regex from "std/regex"
@@ -184,6 +215,14 @@ def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), 
     "schema": (1, False, '''import {User} from "../src/shared"
 
 def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(User)))
+'''),
+    "starts_badly_inside": (0, True, '''import Shared from "../src/shared"
+
+struct Age
+  years: Int
+end
+
+def test_never() -> Result[Void] = Test.assert(Shared.total(Age(years: 1)) == 0, "no")
 '''),
     "starts_badly": (0, True, '''import {limit} from "../src/shared"
 
@@ -274,7 +313,7 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
                 for line, count in counts.items():
                     total[line] = total.get(line, 0) + count
     together = private(tmp_path / "together")
-    refused = {"native", "host_call"} if "--deny-native" in options else set()
+    refused = {"native", "native_call", "host_call"} if "--deny-native" in options else set()
     for _ in ("compiled", "from the cache"):
         code, files = report(project, together, *options, "test")
         assert [name for name, one, other in zip(NAMES, files, alone) if one != other] == []
@@ -342,6 +381,31 @@ def test_an_edit_compiles_again_the_files_that_read_it_and_no_other(tmp_path):
         ran = {file["path"][-len("a_test.agc")]: file["scenarios"][0]["status"] == "passed" for file in files}
         assert ran == passes, (at, files)
         assert "".join(sorted(name[0] for name in after if after[name] != before.get(name))) == written, at
+
+
+IMPORTED = FILES["imported"][2]
+
+
+@pytest.mark.parametrize("name", ["unused", "Other.missing"])
+@pytest.mark.parametrize("through", ["imported_test", "helper"])
+def test_a_test_file_that_a_file_that_does_not_link_imports_keeps_its_own_check(tmp_path, through, name):
+    importer = f'''import {{twice}} from "{through}"
+import Other from "../src/shared"
+
+def test_a() -> Result[Void] = Test.assert(twice(2) == 4, "no")
+'''
+    broken = importer if name == "unused" else importer.replace("== 4", "== Other.missing()")
+    fixed = importer.replace('import Other from "../src/shared"\n', "")
+    write(tmp_path, {"a": broken, "imported": IMPORTED, "z": GOOD % 10})
+    (tmp_path / "test" / "helper.agc").write_text('import Imported from "imported_test"\n\nexport Imported.twice\n')
+    cache = private(tmp_path / "cache")
+    for source, wrong in ((broken, True), (fixed, False)):
+        (tmp_path / "test" / "a_test.agc").write_text(source, encoding="utf-8")
+        status, files = report(tmp_path, cache, "test")
+        assert status != 0
+        assert "CHECK-TEST-MAIN" in json.dumps(files[1]), files
+        assert files[1]["scenarios"] == []
+        assert ("CHECK-" in json.dumps(files[0])) == wrong, files
 
 
 @host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")

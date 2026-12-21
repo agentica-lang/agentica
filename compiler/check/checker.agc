@@ -43,9 +43,9 @@ import Prelude from "prelude_files"
 ## instances added in copies of the modules of their templates, and each `comptime for` and `comptime if` replaced by
 ## its checked copies (Comptime.expand). built holds the checked copies of each `T.build`, expanded the same way, by
 ## its id (State.St.built), which the lowering turns into the struct. templates are the linked names of the templates,
-## called the instances of each template by its linked name, and instance_at the instance each call or reference of a
-## template names, by its id (comptime_templates.agc). needy are the linked names of the generic functions that need
-## something of their type arguments (Cx.json_needs, Cx.field_needs).
+## and instance_at the instance each call or reference of a template names, by its id (comptime_templates.agc). needy
+## are the linked names of the generic functions that need something of their type arguments (Cx.json_needs,
+## Cx.field_needs).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -61,7 +61,6 @@ struct Checked
   program: List[Linker.LinkedModule] = []
   built: Map[Int, State.Built] = {}
   templates: List[String] = []
-  called: Map[String, List[String]] = {}
   instance_at: Map[Int, String] = {}
   needy: List[String] = []
 end
@@ -495,7 +494,6 @@ def check_all(
     program: Comptime.expand(Templates.without(linked.modules, templates.keys).concat(expanded.modules), unrolled),
     built: Comptime.expand_built(attached.st.built, unrolled),
     templates: templates.keys,
-    called: Templates.called(attached.st.instances),
     instance_at: attached.st.instance_at,
     needy: Set.new(cx.json_needs.keys.concat(cx.field_needs.keys)).to_a,
   )

@@ -30,6 +30,7 @@ import Rewrite from "rewrite"
 ## block is the name of the module block this module is, "" for a file: a block is a module of its own, with the
 ## `file` and `text` of the file that holds it, its own key (`home_key`) and `parsed` the block alone.
 ## package is the local name of the package the file belongs to, "" for a file of the project.
+## tested says that the file was read as a test file, and host that the module is a `host module` (Modules.Module).
 struct LinkedModule
   key: String
   file: String
@@ -50,6 +51,8 @@ struct LinkedModule
   stubbed: Bool
   block: String
   package: String = ""
+  tested: Bool = false
+  host: Bool = false
 end
 
 ## A linked program: the root file as parsed (its id, span and module doc), the folder of the root file, the files with
@@ -536,6 +539,8 @@ def rewrite_module(
       stubbed: module.stubbed,
       block: module.block,
       package: module.origin.package,
+      tested: module.tested,
+      host: module.host,
     ),
   )
 end

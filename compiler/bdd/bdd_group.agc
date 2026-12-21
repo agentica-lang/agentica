@@ -50,8 +50,9 @@ private
 SPREAD = 2
 SMALL = 16_384
 
-# How many times a group is checked. The roots that reach a file with a problem are taken out for the next.
-PASSES = 2
+# How many times a group is checked: the roots that reach a file with a problem are taken out for the next, and then
+# those that reach a file with a call of a Native builtin.
+PASSES = 3
 
 # Files that linked together: each by the key of its module, the program, the keys that each root reaches, and the
 # modules by key.
@@ -116,40 +117,24 @@ def link(files: List[Missed], settings: Env.Settings) -> Optional[Linked]
   some(Linked(files: by_key, program: program, reached: programs.reached, modules: modules))
 end
 
-# The roots that may share a program. Not a test file that another one imports, nor the one that imports it: it is
-# read as a test file or as a module, whichever comes first. Nor a root with a module that `apart?` keeps out, or with
-# no `main`, which does not compile.
+# The roots that may share a program: those with a `main` that reach no module that `apart?` keeps out, and whose
+# modules were read as they are alone. A test file that another file imports was read as a test file or as a module,
+# whichever came first, even when the importer then did not link.
 def fitting(folder: Linked) -> List[String]
-  roots = Set.new(folder.program.roots)
-  out: Set[String] = Set.new([])
-  for key in folder.modules.keys
-    if apart?(folder.modules[key])
-      out = out.add(key)
-    end
-  end
-
-  for root in folder.program.roots
-    if !folder.modules[root].declarations.any?(&main?)
-      out = out.add(root)
-    end
-
-    for key in folder.reached[root]
-      if key != root and roots.include?(key)
-        out = out.add(key)
+  folder.program.roots.select do |root: String|
+    (
+      folder.modules[root].declarations.any?(&main?) and
+      folder.reached[root].all? do |key: String|
+        folder.modules[key].tested == (key == root) and !apart?(folder.modules[key])
       end
-    end
+    )
   end
-
-  folder.program.roots.select do |root: String| !folder.reached[root].any? do |key: String| out.include?(key) end end
 end
 
-# Whether a file keeps the roots that reach it out of a group, because it changes what the VM does with the whole
-# program or what the program prints: --deny-native refuses one with native code, the loader refuses one that calls a
-# host module it does not have, and JSON.schema writes the linked names of the types.
-def apart?(module: Linker.LinkedModule) -> Bool
-  marks = ["extern", "Native.", "JSON.schema"]
-  marks.any? do |mark: String| module.text.include?(mark) end or module.declarations.any?(&hosted?)
-end
+# Whether a module keeps the roots that reach it out of a group, because it changes what the VM does with the whole
+# program: --deny-native refuses one with native code (`native_files` finds the rest of it), and the loader refuses one
+# that calls a host module it does not have.
+def apart?(module: Linker.LinkedModule) -> Bool = module.host or module.declarations.any?(&extern?)
 
 def main?(decl: Ast.Decl) -> Bool
   case decl
@@ -158,9 +143,9 @@ def main?(decl: Ast.Decl) -> Bool
   end
 end
 
-def hosted?(decl: Ast.Decl) -> Bool
+def extern?(decl: Ast.Decl) -> Bool
   case decl
-    Ast.Decl.Function(node) -> node.host.some?
+    Ast.Decl.Function(node) -> node.native.some?
     _ -> false
   end
 end
@@ -229,22 +214,38 @@ def compile_group(
 
     linked = slice(group, left)
     case Front.check_linked(linked, settings)
-      Front.Outcome.Rejected(problem) ->
-        broken = broken_files(linked, settings).add(problem.file)
-        left = left.select do |root: String|
-          !group.reached[root].any? do |key: String| broken.include?(group.modules[key].file) end
-        end
+      Front.Outcome.Rejected(problem) -> left = without(group, left, broken_files(linked, settings).add(problem.file))
 
       Front.Outcome.Done(front) ->
         case Lowering.lower_roots(linked, front.checked, group.reached)
           Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
-          Lowering.Lowered.Done(program) -> return write(group, program, settings, done)
+          Lowering.Lowered.Done(program) ->
+            native = native_files(program)
+            return write(group, program, settings, done) if native.empty?
+
+            left = without(group, left, native)
         end
     end
   end
 
   ok(Set.new([]))
 end
+
+# The roots that reach none of `files`.
+def without(group: Linked, roots: List[String], files: Set[String]) -> List[String]
+  roots.select do |root: String|
+    !group.reached[root].any? do |key: String| files.include?(group.modules[key].file) end
+  end
+end
+
+# The files with a function that calls a Native builtin. The table of the builtins is one for the whole group, and
+# --deny-native refuses a program for a name in it (vm/loader.c).
+def native_files(program: Ir.Program) -> Set[String]
+  calling = program.functions.select do |function: Ir.Function| function.body.any?(&native?) end
+  Set.new(calling.map do |function: Ir.Function| program.sources[function.file].file end)
+end
+
+def native?(instr: Ir.Instr) -> Bool = instr.op == "call-builtin" and instr.name.start_with?("Native.")
 
 # The files with a problem in the body of a function, all found in one check.
 def broken_files(linked: Linker.Linked, settings: Env.Settings) -> Set[String]
