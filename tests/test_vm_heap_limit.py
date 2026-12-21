@@ -5,6 +5,7 @@ programs that need far more. A build without the collector counts the bytes it h
 """
 import json
 import os
+import platform
 import sys
 
 import pytest
@@ -174,7 +175,8 @@ end
 """
 
 
-@host_only(sys.platform != "linux", "the sizes fit the heap layout that was measured on Linux")
+@host_only(sys.platform != "linux" or platform.machine() != "x86_64",
+           "the sizes fit the heap layout of Linux x86_64; on arm64 the loop runs out with AGENTICA_GC_UNMAP=off too")
 @skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
 def test_a_large_string_takes_returned_and_mapped_holes_together(tmp_path):
     """The addresses of a run leave no such hole in 2-6% of the runs, with AGENTICA_GC_UNMAP=off too, so it may try
