@@ -44,7 +44,8 @@ import Prelude from "prelude_files"
 ## its checked copies (Comptime.expand). built holds the checked copies of each `T.build`, expanded the same way, by
 ## its id (State.St.built), which the lowering turns into the struct. templates are the linked names of the templates,
 ## called the instances of each template by its linked name, and instance_at the instance each call or reference of a
-## template names, by its id (comptime_templates.agc).
+## template names, by its id (comptime_templates.agc). needy are the linked names of the generic functions that need
+## something of their type arguments (Cx.json_needs, Cx.field_needs).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -62,6 +63,7 @@ struct Checked
   templates: List[String] = []
   called: Map[String, List[String]] = {}
   instance_at: Map[Int, String] = {}
+  needy: List[String] = []
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
@@ -495,6 +497,7 @@ def check_all(
     templates: templates.keys,
     called: Templates.called(attached.st.instances),
     instance_at: attached.st.instance_at,
+    needy: Set.new(cx.json_needs.keys.concat(cx.field_needs.keys)).to_a,
   )
 
   ok(Recovered(checked: checked, problems: problems, failed: failed))
@@ -542,7 +545,7 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
   passes: List[JsonPass] = []
   for module in modules
     # A body with a name nobody reads still has its needs; the check of the bodies reports the name.
-    here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]))
+    here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]), needs_only: true)
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 ->

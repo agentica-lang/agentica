@@ -133,7 +133,7 @@ def sign_of(cx: State.Cx, st: State.St, expr: Ast.Expr, depth: Int) -> Result[Op
 
     Ast.Expr.ConstRef(node) ->
       site = cx.const_sites.get(node.name)
-      return ok(none) if site.none?
+      return ok(none) if site.none? or (cx.needs_only and site.unwrap!.blanked)
 
       return error(State.blanked_failure(cx, st, site.unwrap!, "CHECK-INVALID-DURATION")) if site.unwrap!.blanked
 
