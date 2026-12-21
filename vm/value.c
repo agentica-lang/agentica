@@ -106,6 +106,7 @@ const char *__asan_default_options(void) { return "detect_leaks=0:allocator_may_
 #else
 #define FREE_SPACE_DIVISOR 2
 #define HEAP_FLOOR_DEFAULT ((size_t)32 << 20)
+#define START_COLLECTIONS_MAX 8
 #define LIVE_GROWTH 2
 #define LIVE_GROWTH_CAP ((size_t)256 << 20)
 #endif
@@ -638,8 +639,9 @@ __attribute__((noinline)) static void *blocking_with_registers_saved(blocking_ca
 #endif
 
 /* Runs FN(ARG) with this thread marked blocked: the collector does not stop it with a signal and scans its stack only
-   down to this call, so FN may switch to a stack of its own, and must not touch GC memory. A thread that is not
-   registered (the compute pool) is never stopped, so it runs FN as is; so does the build without the collector. */
+   down to this call, so FN may switch to a stack of its own. FN runs on during a collection, so it must store no GC
+   pointer and rely on no GC object that only it holds. A thread that is not registered (the compute pool) is never
+   stopped, so it runs FN as is; so does the build without the collector. */
 void agc_gc_blocking(void (*fn)(void *arg), void *arg) {
 #ifdef AGC_NO_GC
   fn(arg);
@@ -653,12 +655,16 @@ void agc_gc_blocking(void (*fn)(void *arg), void *arg) {
 #endif
 }
 
-/* Zeroes 40 KiB below the caller before uv__io_poll opens its uninitialized event array for a blocking wait.
-   Without this, stale pointers left by startup or a prior drain stay live GC roots while the I/O thread sleeps. */
-__attribute__((noinline)) void agc_gc_clear_stack(void) {
-#ifndef AGC_NO_GC
-  unsigned char buf[40960];
-  memset(buf, 0, sizeof buf);
+/* Zeroes SIZE bytes (at most AGC_CLEAR_POLL) below the caller's frame, before a call whose frames have gaps and that
+   sleeps: stale pointers in the gaps would stay live GC roots while the thread sleeps. The buffer grows down from the
+   caller, so its end is the part that the next call reuses first. */
+__attribute__((noinline)) void agc_gc_clear_stack(size_t size) {
+#ifdef AGC_NO_GC
+  (void)size;
+#else
+  unsigned char buf[AGC_CLEAR_POLL];
+  if (size > sizeof buf) size = sizeof buf;
+  memset(buf + sizeof buf - size, 0, size);
   __asm__ volatile("" : : "r"(buf) : "memory");
 #endif
 }
@@ -737,10 +743,17 @@ void agc_gc_collect(void) {
 
 void agc_gc_start(void) {
 #ifndef AGC_NO_GC
-  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections. */
-  GC_gcollect();
-  GC_gcollect();
-  GC_gcollect_and_unmap();
+  /* Even a forced unmap in libgc 8.2 skips blocks freed in the last two collections, and a block freed late makes the
+     free blocks it joins count as new too. So this ends after two collections in a row that freed no block; the limit
+     is for tasks that free memory all the time. */
+  size_t freed = 0;
+  for (int quiet = 0, runs = 0; quiet < 2 && runs < START_COLLECTIONS_MAX; runs++) {
+    GC_gcollect_and_unmap();
+    struct GC_prof_stats_s stats;
+    (void)GC_get_prof_stats(&stats, sizeof stats);
+    quiet = runs > 0 && stats.free_bytes_full <= freed ? quiet + 1 : 0;
+    freed = stats.free_bytes_full;
+  }
 #endif
 }
 

@@ -199,9 +199,9 @@ else 0). SIGPIPE is ignored and every write is checked.
   `agc_gc_thread_leave` before it ends.
 - C that may switch stacks runs under `agc_gc_blocking` (`vm/value.c`,
   `GC_do_blocking`): the collector scans that thread's stack only down to the
-  call, so the function touches no GC memory. It calls `GC_do_blocking` from a
-  noinline frame that saves the callee-saved registers first
-  (`references/vm-build.md`, Gotchas).
+  call, so the function must store no GC pointer and rely on no GC object that
+  only it holds. It calls `GC_do_blocking` from a noinline frame that saves the
+  callee-saved registers first (`references/vm-build.md`, Gotchas).
 - No GC finalizer for an OS resource (a descriptor, a libuv handle, a process):
   `close` or the owner's end frees it (`references/vm-io.md`). The one
   finalizer, `TLS.Context`'s (`vm/value.c`), is registered with

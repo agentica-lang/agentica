@@ -296,7 +296,7 @@ GC.start() -> Void
 GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
 ```
 
-- `GC.start` runs several full collections (`count` rises by more than one)
+- `GC.start` runs several full collections (`count` rises by 3 to 8)
   and returns free pages at once. Without it, pages free for more than 6
   collections go back to the system (`AGENTICA_GC_UNMAP=N` sets the wait,
   `off` keeps them).

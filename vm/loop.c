@@ -2264,7 +2264,7 @@ static __attribute__((noinline)) void io_serve(agc_vm *vm) {
   while (!atomic_load_explicit(&rt->over, memory_order_acquire)) {
     (void)agc_inbox_run(loop->inbox);
     /* Clear stale startup and drain pointers before uv__io_poll opens its uninitialized event array for the wait. */
-    if (!loop->ready) agc_gc_clear_stack();
+    if (!loop->ready) agc_gc_clear_stack(AGC_CLEAR_POLL);
     uv_run(&loop->uv, loop->ready ? UV_RUN_NOWAIT : UV_RUN_ONCE);
     drain(vm);
     /* A subscribed signal is delivered by a scheduler between turns (agc_signals_deliver): the nudge wakes one that
@@ -2283,7 +2283,7 @@ static __attribute__((noinline)) void io_serve(agc_vm *vm) {
 }
 
 void agc_io_serve(agc_vm *vm) {
-  agc_gc_clear_stack();
+  agc_gc_clear_stack(AGC_CLEAR_POLL);
   io_serve(vm);
 }
 
