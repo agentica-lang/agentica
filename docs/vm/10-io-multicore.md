@@ -159,12 +159,13 @@ The multicore model (threads, queues and ownership) is in §16
   mode in `vm/nursery_posix.c` (changed under the collector's lock; read
   without it by a fault handler, which gets no context, and by the stale-root
   check, which reads atomic slot numbers without it and the range of a slot
-  under it), and three of `vm/value.c`: the
+  under it), and four of `vm/value.c`: the
   record of the collector's event callback for the `gc` trace (the pauses and
   the heap in use) and the live estimate the same callback sizes the heap from
   (both written with the collector's lock held, since the callback gets no
-  context), and the `_Thread_local` allocation counts of each thread (integers
-  only).
+  context), the `_Thread_local` allocation counts of each thread (integers
+  only), and the `_Thread_local` flag that lets a large allocation try once
+  more (read by the out-of-memory callback, which gets no context).
 
   `setenv("UV_USE_IO_URING", "0", 0)` runs once at start-up (`agc_io_init`,
   before any loop exists), since `setenv` is not thread-safe. `agc_io_init`

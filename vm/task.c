@@ -1447,6 +1447,7 @@ static void sched_turns(agc_vm *vm, void (*thread)(void *arg)) {
         agc_timers_settle(vm);
         uint64_t due = agc_timers_next_due(vm);
         agc_young_pool_clear();
+        agc_gc_clear_stack(AGC_CLEAR_IDLE);
         t = due == UINT64_MAX ? agc_runq_wait(q) : agc_runq_wait_until(q, due);
       }
       if (!t || !(t = admit(vm, t))) continue;
