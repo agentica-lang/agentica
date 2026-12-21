@@ -9,6 +9,7 @@
 
 import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
+import Constants from "../check/check_const"
 import Checker from "../check/checker"
 import State from "../check/check_state"
 import Defaults from "../check/defaults"
@@ -24,6 +25,7 @@ import Ir from "ir"
 import Const from "lower_const"
 import Expr from "lower_expr"
 import Program from "lower_program"
+import Roots from "lower_roots"
 import Scans from "lower_scan"
 import Lowering from "lower_state"
 import Native from "lower_native"
@@ -38,7 +40,7 @@ end
 
 ## Lowers a linked program that the checker accepted.
 def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
-  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums()))
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), []))
 end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
@@ -54,7 +56,21 @@ def lower_from(
   kept: Set[String],
   defaults: Set[String],
 ) -> Lowered
-  lowered(run(linked, checked, roots, true, kept, defaults))
+  lowered(run(linked, checked, roots, true, kept, defaults, []))
+end
+
+## Lowers a program that `Linker.link_programs` made from several roots, once for all: Program.roots has what the file
+## of each root holds. reached maps the key of a root to those of its modules (Linker.Programs). A root that this does
+## not fit is not in Program.roots, and the caller compiles it alone.
+def lower_roots(linked: Linker.Linked, checked: Checker.Checked, reached: Map[String, List[String]]) -> Lowered
+  modules: Map[String, Linker.LinkedModule] = {}
+  for module in linked.modules
+    modules = modules.put(module.key, module)
+  end
+
+  reaches = linked.roots.map do |root: String| reached[root].map do |key: String| modules[key] end end
+  mains = reaches.map do |reach: List[Linker.LinkedModule]| "#{reach[0].prefix}main" end
+  lowered(run(linked, checked, mains, false, Set.new([]), Builtins.default_enums(), reaches))
 end
 
 private
@@ -101,6 +117,7 @@ def run(
   every_type: Bool,
   kept: Set[String],
   defaults: Set[String],
+  reaches: List[List[Linker.LinkedModule]],
 ) -> Result[Ir.Program]
   functions: List[Located] = []
   host_functions: Map[String, String] = {}
@@ -335,20 +352,42 @@ def run(
 
   sources = modules.map do |module: Linker.LinkedModule| source_of(module) end
   kept_sources = used_sources(sources, files)
-  ok(
-    Ir.Program(
-      sources: kept_sources,
-      structs: with_defaults(cx, tables.structs, tables.instances),
-      enums: tables.enums,
-      instances: tables.instances,
-      written: std_aliases(linked),
-      functions: pin_prelude_spans(built, kept_sources),
-      entry: entry,
-      globals: plan.slots.size,
-      global_names: slot_names(plan),
-      span: linked.root.span,
-    ),
+  program = Ir.Program(
+    sources: kept_sources,
+    structs: with_defaults(cx, tables.structs, tables.instances),
+    enums: tables.enums,
+    instances: tables.instances,
+    written: std_aliases(linked),
+    functions: pin_prelude_spans(built, kept_sources),
+    entry: entry,
+    globals: plan.slots.size,
+    global_names: slot_names(plan),
+    span: linked.root.span,
   )
+
+  own: List[Ir.Root] = []
+  hoisted_names = hoisted.map do |found: LocatedConst| found.constant.name end
+  for reach in reaches
+    own_order = Constants.order(reach).concat(hoisted_names)
+    main = "#{reach[0].prefix}main"
+    own_plan = Const.plan(
+      function_decls,
+      scanned.function_scans,
+      constant_decls,
+      scanned.constant_scans,
+      own_order,
+      [main],
+      checked.types,
+    )
+
+    found = Roots.root_of(program, reach, own_plan.kept, by_name, std_aliases(linked.with(modules: reach)))
+    case found
+      some(root) -> own = own.push(root)
+      none -> next
+    end
+  end
+
+  ok(program.with(roots: own))
 end
 
 # The linked name of the constant of each slot, in slot order.

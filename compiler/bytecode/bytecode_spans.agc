@@ -39,32 +39,10 @@ def intern_one(pool: Pool.Pool, file: Int, span: Source.Span) -> Pool.Interned
   Pool.Interned(pool: Pool.add(pool, key, span_bytes(file, span), 1), id: pool.count)
 end
 
-private
-
-# The key of a run is the keys of its spans joined with ";", so a run of one span has this key.
-def span_key(file: Int, span: Source.Span) -> String
-  start = span.start
-  stop = span.stop
-  "#{file},#{start.line},#{start.column},#{stop.line},#{stop.column}"
-end
-
-# The bytes of a run. Joining u32 lists is cheaper here than pushing each byte, which was measured slower.
-def run_bytes(body: List[Ir.Instr], at: Int, count: Int) -> List[Int]
-  entry: List[Int] = []
-  for offset in 0...count
-    instr = body[at + offset]
-    for span in instr.spans
-      entry = entry.concat(span_bytes(instr.file, span))
-    end
-  end
-
-  entry
-end
-
-# The five numbers of a span as u32, written out in one list: that costs about half of five calls of Wire.u32. Nearly
-# every number is below 65536 and has two zero high bytes, which the first list leaves out of the arithmetic. Both
-# lists are Wire.u32 of file, line, column, line, column joined: for a number below 65536 u32 gives [n % 256, n / 256,
-# 0, 0], and the second list is its general formula. The numbers are never negative (see Wire.u32).
+## The five numbers of a span as u32, written out in one list: that costs about half of five calls of Wire.u32. Nearly
+## every number is below 65536 and has two zero high bytes, which the first list leaves out of the arithmetic. Both
+## lists are Wire.u32 of file, line, column, line, column joined: for a number below 65536 u32 gives [n % 256, n / 256,
+## 0, 0], and the second list is its general formula. The numbers are never negative (see Wire.u32).
 def span_bytes(file: Int, span: Source.Span) -> List[Int]
   start = span.start
   stop = span.stop
@@ -119,4 +97,26 @@ def span_bytes(file: Int, span: Source.Span) -> List[Int]
     (fourth / 65_536) % 256,
     fourth / 16_777_216,
   ]
+end
+
+private
+
+# The key of a run is the keys of its spans joined with ";", so a run of one span has this key.
+def span_key(file: Int, span: Source.Span) -> String
+  start = span.start
+  stop = span.stop
+  "#{file},#{start.line},#{start.column},#{stop.line},#{stop.column}"
+end
+
+# The bytes of a run. Joining u32 lists is cheaper here than pushing each byte, which was measured slower.
+def run_bytes(body: List[Ir.Instr], at: Int, count: Int) -> List[Int]
+  entry: List[Int] = []
+  for offset in 0...count
+    instr = body[at + offset]
+    for span in instr.spans
+      entry = entry.concat(span_bytes(instr.file, span))
+    end
+  end
+
+  entry
 end

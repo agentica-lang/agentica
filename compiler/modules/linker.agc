@@ -82,10 +82,12 @@ struct Left
 end
 
 ## The result of linking several roots: the program of the roots that linked (`none` when none did) and the roots that
-## were left out, in the order given.
+## were left out, in the order given. reached maps the key of each root of the program to the keys of the modules it
+## reaches, itself first, in the order `link_file` gives them.
 struct Programs
   linked: Optional[Linked]
   skipped: List[Left]
+  reached: Map[String, List[String]]
 end
 
 ## Links the file at path, with the std/ sources of settings.std and the environment of settings.env.
@@ -328,7 +330,7 @@ def link_programs(roots: List[String], settings: Env.Settings, parses: Modules.P
     end
   end
 
-  return Programs(linked: none, skipped: skipped) if kept.size == 0
+  return Programs(linked: none, skipped: skipped, reached: {}) if kept.size == 0
 
   together = Linked(
     root: loaded.modules[kept[0].key].program,
@@ -339,7 +341,12 @@ def link_programs(roots: List[String], settings: Env.Settings, parses: Modules.P
     roots: kept.map do |entry: Modules.Entry| entry.key end,
   )
 
-  Programs(linked: some(together), skipped: skipped)
+  reaches: Map[String, List[String]] = {}
+  for key in together.roots
+    reaches = reaches.put(key, reached(loaded, key))
+  end
+
+  Programs(linked: some(together), skipped: skipped, reached: reaches)
 end
 
 ## Links files that were loaded (Modules.load_with): the second half of `link_file`.

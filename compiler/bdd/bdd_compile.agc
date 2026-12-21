@@ -20,8 +20,7 @@ def file(path: String, settings: Env.Settings, unreadable: String, cached: Bool)
   end
 end
 
-private
-
+## `file` after its lookup missed, with the plan of the miss.
 def missed(path: String, settings: Env.Settings, unreadable: String, plan: BytecodeCache.Plan) -> Pipeline.Compiled
   case Front.read_root(settings.workspace, path)
     Front.Root.Unreadable(_) -> Pipeline.Compiled.Rejected(Report.located(path, "RUNTIME-BDD-INFRA", unreadable))

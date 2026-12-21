@@ -10,12 +10,14 @@
 
 import Pipeline from "../app/pipeline"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
+import BytecodeCache from "../io/bytecode_cache"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import TestFiles from "../modules/test_files"
 import Compile from "bdd_compile"
 import Discover from "bdd_discover"
 import {IO_TIMEOUT, write_bytes, write_text} from "bdd_files"
+import Group from "bdd_group"
 import Opts from "bdd_options"
 import Report from "bdd_report"
 import RunDir from "bdd_rundir"
@@ -287,37 +289,58 @@ def compile_steps(directory: String, options: Opts.Options, given_settings: Env.
 end
 
 # Compiles each test file (`_test.agc`) into the run directory, as a test file: one with no `main` runs its `test_*`
-# functions (modules/test_main.agc). A file that does not compile keeps its diagnostic in
-# `front_end` for the runner to report, and writes nothing. The other entries (feature files and problems) are not
-# compiled.
+# functions (modules/test_main.agc). The files that are not in the bytecode cache are compiled together where they fit
+# (bdd_group.agc), and the others alone. A file that does not compile keeps its diagnostic in `front_end` for the
+# runner to report, and writes nothing. The other entries (feature files and problems) are not compiled.
 def compile_tests(
   entries: List[Discover.Entry],
   directory: String,
   settings: Env.Settings,
   cached: Bool,
 ) -> Result[List[Discover.Entry]]
-  out: List[Discover.Entry] = []
-  index = 0
+  tested = settings.with(test_file: true)
+  write = ->(at: Int, bytes: Bytes) { write_bytes(test_bytecode(directory, at), bytes) }
+  missed: List[Group.Missed] = []
+  at = 0
   for entry in entries
     if entry.kind == "tests" and entry.problem == ""
-      out = out.push(try compile_test(entry, "#{directory}/test-#{index}.agcb", settings, cached))
+      plan = BytecodeCache.plan(tested, entry.path, cached)
+      case BytecodeCache.lookup(plan, tested)
+        BytecodeCache.Lookup.Hit(bytes, _) -> try write.call(at, bytes)
+        BytecodeCache.Lookup.Miss(read) -> missed = missed.push(Group.Missed(at: at, path: entry.path, plan: read))
+      end
+    end
+
+    at += 1
+  end
+
+  left = try Group.compile(missed, tested, write)
+  problems = left.problems
+  for file in left.files
+    case Compile.missed(file.path, tested, "cannot read the test file #{file.path}", file.plan)
+      Pipeline.Compiled.Rejected(problem) -> problems = problems.put(file.at, problem)
+      Pipeline.Compiled.Bytes(bytes) -> try write.call(file.at, bytes)
+    end
+  end
+
+  out: List[Discover.Entry] = []
+  for entry in entries
+    if entry.kind == "tests" and entry.problem == ""
+      front_end = ""
+      case problems.get(out.size)
+        some(problem) -> front_end = JSON.encode(DiagnosticJson.json(problem))
+        none -> front_end = ""
+      end
+
+      bytecode = test_bytecode(directory, out.size)
+      root = SourceRoot.option(entry.path)
+      out = out.push(entry.with(bytecode: bytecode, source_root: root, front_end: front_end))
     else
       out = out.push(entry)
     end
-
-    index += 1
   end
 
   ok(out)
 end
 
-def compile_test(entry: Discover.Entry, output: String, settings: Env.Settings, cached: Bool) -> Result[Discover.Entry]
-  front_end = ""
-  tested = settings.with(test_file: true)
-  case Compile.file(entry.path, tested, "cannot read the test file #{entry.path}", cached)
-    Pipeline.Compiled.Rejected(problem) -> front_end = JSON.encode(DiagnosticJson.json(problem))
-    Pipeline.Compiled.Bytes(bytes) -> try write_bytes(output, bytes)
-  end
-
-  ok(entry.with(bytecode: output, source_root: SourceRoot.option(entry.path), front_end: front_end))
-end
+def test_bytecode(directory: String, at: Int) -> String = "#{directory}/test-#{at}.agcb"

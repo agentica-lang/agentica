@@ -33,7 +33,12 @@ def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], ke
   entries = collect(modules, kept)
   return ok(Done(cx: cx, st: st, order: [])) if entries.size == 0
 
-  order = try order_of(cx, st, entries)
+  order: List[Int] = []
+  case order_of(entries)
+    Ordering.Done(found) -> order = found
+    Ordering.Cycle(stack, read) -> return error(cycle_failure(cx, st, entries, stack, read))
+  end
+
   current = Done(cx: cx, st: st, order: [])
   for index in order
     if entries[index].kept
@@ -44,6 +49,17 @@ def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], ke
   end
 
   ok(current)
+end
+
+## The linked names of the constants of `modules`, which passed `check_all`, in the initialization order they have when
+## the modules are linked in this order: a program that was linked with others (Linker.link_programs) runs its own
+## constants in the order of its own link.
+def order(modules: List[Linker.LinkedModule]) -> List[String]
+  entries = collect(modules, Set.new([]))
+  case order_of(entries)
+    Ordering.Done(found) -> found.map do |index: Int| entries[index].decl.name end
+    Ordering.Cycle(_, _) -> []
+  end
 end
 
 private
@@ -62,6 +78,12 @@ struct Visit
   index: Int
   reads: List[Ast.ConstRef]
   next: Int
+end
+
+# The entries in initialization order, as indexes, or the path to the read that closes a cycle and that read.
+enum Ordering
+  Done(List[Int])
+  Cycle(List[Visit], Ast.ConstRef)
 end
 
 # The constants of std/regex come first: a regex literal in a constant calls its compile, which reads them, and the
@@ -126,7 +148,7 @@ end
 # The entries in initialization order, as indexes. To visit a constant, first visit the constants its initializer
 # reads, in the order of the reads, then emit it; the first read that reaches a constant already on the path is a
 # cycle. The path is an explicit stack: a chain of constants is not bounded by the checker's nesting limit.
-def order_of(cx: State.Cx, st: State.St, entries: List[Entry]) -> Result[List[Int]]
+def order_of(entries: List[Entry]) -> Ordering
   index_of: Map[String, Int] = {}
   at = 0
   while at < entries.size
@@ -152,7 +174,7 @@ def order_of(cx: State.Cx, st: State.St, entries: List[Entry]) -> Result[List[In
           stack = stack.set(stack.size - 1, top.with(next: top.next + 1))
           seen = state.get(read.name, 0)
           if seen == 1
-            return error(cycle_failure(cx, st, entries, stack, read))
+            return Ordering.Cycle(stack, read)
           elsif seen == 0
             state = state.put(read.name, 1)
             stack = stack.push(begin_visit(entries, index_of[read.name]))
@@ -164,7 +186,7 @@ def order_of(cx: State.Cx, st: State.St, entries: List[Entry]) -> Result[List[In
     start += 1
   end
 
-  ok(emitted)
+  Ordering.Done(emitted)
 end
 
 def begin_visit(entries: List[Entry], index: Int) -> Visit
