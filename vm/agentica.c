@@ -345,14 +345,16 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   int first = i + 1;
   if (options.session) {
     /* The child of `agentica repl` (vm/session.c): its first program comes on stdin ("-"), and a session never has
-       the JIT, the coverage or the profile, which size their tables by that program. */
-    if (options.embedded || options.coverage || options.source_root[0] || strcmp(argv[i], "-") != 0 ||
-        (launch->trace.mask & AGC_TRACE_PROFILE)) {
-      fprintf(stderr,
-              "%s: --session takes its program on stdin (-), without --embedded, --coverage, --source-root or the "
-              "profile\n",
+       the JIT, the coverage or the profile, which size their tables by that program. The child of the front end
+       inherits AGENTICA_VM_TRACE, so a profile of the front end leaves it out of the session and says so. */
+    if (options.embedded || options.coverage || options.source_root[0] || strcmp(argv[i], "-") != 0) {
+      fprintf(stderr, "%s: --session takes its program on stdin (-), without --embedded, --coverage or --source-root\n",
               run_name);
       return 2;
+    }
+    if (launch->trace.mask & AGC_TRACE_PROFILE) {
+      launch->trace.mask &= ~(unsigned)AGC_TRACE_PROFILE;
+      agc_trace_message(launch->trace.fd, "session ignores", "profile", 7, false);
     }
     if (!(data = session_program(&len))) {
       fprintf(stderr, "%s: cannot read the session's program from stdin\n", run_name);

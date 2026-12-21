@@ -590,6 +590,21 @@ def traced_session(tmp_path, entries):
     return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:]
 
 
+def test_a_session_starts_under_the_profile_trace(tmp_path):
+    if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
+    env = vm_environment({"AGENTICA_VM_TRACE": "profile", "AGENTICA_VM_TRACE_FILE": tmp_path / "{pid}.log"})
+    got = run([*cli(), "repl", "--json"], stdin="x = 1\nx + 1\n", cwd=tmp_path, env=env)
+    assert got.code == 0, got.stderr
+    found = answers(got)
+    assert [answer["ok"] for answer in found] == [True, True]
+    assert found[1]["value"] == "2"
+    traces = [path.read_text(encoding="utf-8") for path in tmp_path.glob("*.log")]
+    assert len(traces) == 2
+    assert sorted(" profile total " in trace for trace in traces) == [False, True]
+    assert sorted("session ignores profile" in trace for trace in traces) == [False, True]
+
+
 @pytest.mark.slow
 def test_the_cost_of_an_entry_does_not_grow_with_the_session(tmp_path):
     if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:

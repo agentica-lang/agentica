@@ -280,7 +280,7 @@ def enter_checked(
     next if module.digest == "" or module.clean
 
     stub = ""
-    case CheckCache.stub_of(module.text, module.program, templates_of(checked, module.prefix))
+    case CheckCache.stub_of(module.text, module.program, whole_names_of(checked, module.prefix))
       some(found) -> stub = found
       none -> stub = stub
     end
@@ -303,9 +303,10 @@ def enter_checked(
   end
 end
 
-# The names that the module with `prefix` declares its templates with, which its stub keeps whole.
-def templates_of(checked: Checker.Checked, prefix: String) -> Set[String]
-  names = checked.templates.filter do |name: String| name.start_with?(prefix) end
+# The names that the module with `prefix` declares its templates and its needy generic functions with, which its stub
+# keeps whole: a check of an importer reads the needs of a generic function from its body (Checker.json_needs).
+def whole_names_of(checked: Checker.Checked, prefix: String) -> Set[String]
+  names = checked.templates.concat(checked.needy).filter do |name: String| name.start_with?(prefix) end
   Set.new(names.map do |name: String| name.slice(prefix.length, name.length - prefix.length) end)
 end
 
