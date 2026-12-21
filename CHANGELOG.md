@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `check` with a warm cache refuses what `--no-cache` refuses when a changed file gives a generic function of an unchanged module a type that its `JSON.encode` or `JSON.from` cannot take (#2277).
+- `agentica repl`: `Enum.parse` knows the case names of its enum (it listed none and failed on every name).
 
 ## [0.47.0-beta.1] - 2026-12-20
 
