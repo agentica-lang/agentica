@@ -454,9 +454,13 @@ bool agc_gc_heap_parse(const char *text, size_t *bytes) {
   return true;
 }
 
+/* The collections a free block waits before its pages go back to the system: libgc's own default. */
+#define UNMAP_DEFAULT "6"
+
 /* libgc compares a 16-bit age with > and recognizes only a single zero as off. */
 const char *agc_gc_unmap_parse(const char *text) {
-  if (!text || !*text || !strcmp(text, "off")) return "0";
+  if (!text || !*text) return UNMAP_DEFAULT;
+  if (!strcmp(text, "off")) return "0";
   while (*text == '0' && text[1]) text++;
   unsigned count = 0;
   for (const char *at = text; *at; at++) {
@@ -483,7 +487,7 @@ void agc_init(void) {
   bool override = !getenv("GC_UNMAP_THRESHOLD");
   if (override) {
     const char *unmap = agc_gc_unmap_parse(getenv("AGENTICA_GC_UNMAP"));
-    if (!unmap) unmap = "0";
+    if (!unmap) unmap = UNMAP_DEFAULT;
 #ifdef _WIN32
     if (_putenv_s("GC_UNMAP_THRESHOLD", unmap)) agc_out_of_memory();
 #else

@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Unused heap pages go back to the system by default after a memory peak; `AGENTICA_GC_UNMAP=off` keeps them (#2349).
+
 ## [0.47.0-beta.1] - 2026-12-20
 
 ### Added

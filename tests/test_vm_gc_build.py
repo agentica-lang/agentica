@@ -80,7 +80,7 @@ end
 def main() -> Void
   kept = peak(0)
   total = 0
-  for i in 1..48
+  for i in 1..96
     total += ("y" * (4194304 + i)).length
   end
   rss()
@@ -94,12 +94,13 @@ end
         result = run_vm(program, "--max-heap", "120M", env=env)
         assert result.code == 0, result.stderr
         peak, end, total = result.stdout.splitlines()
-        assert int(total) == 24 + 48 * 4194304 + sum(range(1, 49))
+        assert int(total) == 24 + 96 * 4194304 + sum(range(1, 97))
         return int(peak.split()[1]), int(end.split()[1])
 
-    peak, end = resident("1")
-    assert end < peak * 0.8
-    for setting, threshold in ((None, None), ("off", None), ("1", "0")):
+    for setting in (None, "", "1"):
+        peak, end = resident(setting)
+        assert end < peak * 0.8, setting
+    for setting, threshold in (("off", None), ("0", None), (None, "0"), ("1", "0")):
         peak, end = resident(setting, threshold)
         assert end > peak * 0.9
 
