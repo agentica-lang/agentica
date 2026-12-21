@@ -81,8 +81,9 @@ def compile_folder(files: List[Missed], settings: Env.Settings, done: Fn[Int, By
         elsif group.roots.size > 1
           # Linked again, so that its tables have no place for the nodes of the other files.
           case link(group.roots.map do |root: String| folder.files[root] end, settings)
-            some(linked) -> written = written.union(try compile_group(linked, linked.program.roots, settings, done))
-            none -> next
+            some(linked) if fitting(linked).size == group.roots.size ->
+              written = written.union(try compile_group(linked, group.roots, settings, done))
+            _ -> next
           end
         end
       end

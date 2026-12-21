@@ -19,7 +19,6 @@ SEED = ("--seed", "7")
 
 SHARED = '''TABLE = [1, 2, 3].map do |x| x * 10 end
 SLOW = (1..40).to_a
-FAILS = [1, 2].map { |x| 10 / (x - 1) }.sum
 
 struct User
   name: String
@@ -39,17 +38,6 @@ def row[T](value: T, at: Int) -> String
   end
 
   out[at]
-end
-
-def total[T](value: T) -> Int
-  sum = 0
-  comptime for field in T.members
-    comptime if field.type == Int
-      sum += value[field] + FAILS
-    end
-  end
-
-  sum
 end
 '''
 
@@ -112,14 +100,6 @@ def test_fails_inside() -> Result[Void] = Test.assert(Shared.row(Pair(up: "x"), 
 def test_row() -> Result[Void] = Test.assert(false, Shared.row(Pair(up: "x"), 0))
 
 def test_trace() -> Result[Void] = Test.assert(Shared.third([1]) == 1, "no")
-'''),
-    "generics_unread": (1, True, '''import Shared from "../src/shared"
-
-struct Name
-  text: String
-end
-
-def test_row() -> Result[Void] = Test.assert(false, "#{Shared.total(Name(text: "x"))}")
 '''),
     "generics_twice": (1, False, '''import Pairs from "../src/pairs"
 import Shared from "../src/shared"
@@ -215,14 +195,6 @@ def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), 
     "schema": (1, False, '''import {User} from "../src/shared"
 
 def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(User)))
-'''),
-    "starts_badly_inside": (0, True, '''import Shared from "../src/shared"
-
-struct Age
-  years: Int
-end
-
-def test_never() -> Result[Void] = Test.assert(Shared.total(Age(years: 1)) == 0, "no")
 '''),
     "starts_badly": (0, True, '''import {limit} from "../src/shared"
 

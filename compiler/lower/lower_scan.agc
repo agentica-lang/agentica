@@ -23,12 +23,11 @@ struct Scan
   regexes: List[Ast.RegexLit]
 end
 
-## The scan of the statements of a function body, and of the types it writes. `called` has, by the id of the node, the
-## function that a method call or a field access calls (a derived method, a derivation of the type), and the instance
-## that a call or a reference of a template names.
-def scan_body(body: List[Ast.Stmt], watched: Set[String], called: Map[Int, String]) -> Scan
+## The scan of the statements of a function body, and of the types it writes. `derived` are the functions that a
+## method call or a field access calls by its id (a derived method, a derivation of the type): calls too.
+def scan_body(body: List[Ast.Stmt], watched: Set[String], derived: Map[Int, String]) -> Scan
   work: List[AstWalk.Node] = body.map do |stmt: Ast.Stmt| AstWalk.Node.Stmt(stmt) end
-  walk(work, watched, empty(), true, called)
+  walk(work, watched, empty(), true, derived)
 end
 
 ## The scan of the initializer of a constant. A regex literal there is built with the constant, so the scan goes into
@@ -69,7 +68,7 @@ private
 
 def empty() -> Scan = Scan(consts: [], calls: [], written: [], type_names: [], type_ids: [], covered: [], regexes: [])
 
-def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bool, called: Map[Int, String]) -> Scan
+def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bool, derived: Map[Int, String]) -> Scan
   work = start
   found = first
   at = 0
@@ -77,7 +76,7 @@ def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bo
     node = work[at]
     at += 1
     case node
-      AstWalk.Node.Expr(expr) -> found = see_expr(found, expr, watched, called)
+      AstWalk.Node.Expr(expr) -> found = see_expr(found, expr, watched)
       AstWalk.Node.Stmt(stmt) -> found = see_stmt(found, stmt, watched)
     end
 
@@ -90,10 +89,10 @@ def walk(start: List[AstWalk.Node], watched: Set[String], first: Scan, hoist: Bo
           work = work.push(AstWalk.Node.Expr(regex.call))
         end
 
-      AstWalk.Node.Expr(Ast.Expr.MethodCall(call)) if called.has_key?(call.id) ->
-        found = found.with(calls: found.calls.push(called[call.id]))
-      AstWalk.Node.Expr(Ast.Expr.FieldAccess(access)) if called.has_key?(access.id) ->
-        found = found.with(calls: found.calls.push(called[access.id]))
+      AstWalk.Node.Expr(Ast.Expr.MethodCall(call)) if derived.has_key?(call.id) ->
+        found = found.with(calls: found.calls.push(derived[call.id]))
+      AstWalk.Node.Expr(Ast.Expr.FieldAccess(access)) if derived.has_key?(access.id) ->
+        found = found.with(calls: found.calls.push(derived[access.id]))
       _ -> found = found
     end
   end
@@ -136,13 +135,11 @@ def walked_children(node: AstWalk.Node) -> List[AstWalk.Node]
   end
 end
 
-def see_expr(found: Scan, expr: Ast.Expr, watched: Set[String], called: Map[Int, String]) -> Scan
+def see_expr(found: Scan, expr: Ast.Expr, watched: Set[String]) -> Scan
   case expr
     Ast.Expr.ConstRef(node) -> found.with(consts: found.consts.push(node.name))
-    Ast.Expr.Call(node) ->
-      calls = found.calls.push(called.get(node.id, node.name))
-      found.with(calls: calls, covered: wrapping(found.covered, node))
-    Ast.Expr.FunctionRef(node) -> found.with(calls: found.calls.push(called.get(node.id, node.name)))
+    Ast.Expr.Call(node) -> found.with(calls: found.calls.push(node.name), covered: wrapping(found.covered, node))
+    Ast.Expr.FunctionRef(node) -> found.with(calls: found.calls.push(node.name))
     Ast.Expr.FieldAccess(node) ->
       # Type.codec: its type, a Codec of the struct or enum, is recorded here, not at the type name, whose id the
       # linker made past the program's.
