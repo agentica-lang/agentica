@@ -17,14 +17,15 @@
 ##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
 ## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
-## its body is checked again for each instance that an importer which changed asks for. It has the same length, line
-## breaks and offsets, so every span of a declaration is the one the whole text gives, and it lexes and parses much
-## faster than the text. A private function is left out because an importer cannot name it and the bodies of a clean
-## module are not checked. The loader parses the stub of a file whose text digest an entry holds, in place of the text
-## (Modules.load_checked); the module is then `stubbed`, and is used only while it is `clean`, since its bodies are not
-## there to be checked. A stub is made from a parse of the text and is kept only after it parses again with the same
-## declarations (`stub_of`). An entry that cannot be decoded, or that is for another text, is a miss; nothing here
-## halts or gives a different diagnostic because of what an entry holds.
+## its body is checked again for each instance that an importer which changed asks for, and so does a generic function
+## that needs something of its type arguments (its JSON needs are read from its body, Checker.json_needs). It has the
+## same length, line breaks and offsets, so every span of a declaration is the one the whole text gives, and it lexes
+## and parses much faster than the text. A private function is left out because an importer cannot name it and the
+## bodies of a clean module are not checked. The loader parses the stub of a file whose text digest an entry holds, in
+## place of the text (Modules.load_checked); the module is then `stubbed`, and is used only while it is `clean`, since
+## its bodies are not there to be checked. A stub is made from a parse of the text and is kept only after it parses
+## again with the same declarations (`stub_of`). An entry that cannot be decoded, or that is for another text, is a
+## miss; nothing here halts or gives a different diagnostic because of what an entry holds.
 
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"

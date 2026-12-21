@@ -205,6 +205,8 @@ end
 ## name that nothing reads is no error there (State.introduce_local, check_unused.agc). holder is the instance being
 ## checked, "" in a function of the program. derived holds the methods of each struct with a `@Derive(...)`, by name,
 ## and groups the methods of each `@Derivation(name)` group of the program, by its linked name (derivations.agc).
+## needs_only is true while a body is read only for its needs (Checker.json_needs), where the value of a constant that
+## the check cache blanked is no failure: the body passed its check, or is checked again after.
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -243,6 +245,7 @@ struct Cx
   holder: String = ""
   derived: Map[String, Map[String, Derived]] = {}
   groups: Map[String, Map[String, Derived]] = {}
+  needs_only: Bool = false
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last
