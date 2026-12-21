@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Unused heap pages go back to the system by default after a memory peak; `AGENTICA_GC_UNMAP=off` keeps them (#2349).
+
 ### Fixed
 
 - `agentica repl`: `Enum.parse` knows the case names of its enum (it listed none and failed on every name).
