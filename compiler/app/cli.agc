@@ -46,6 +46,7 @@ import Lowering from "../lower/lowering"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
+import Modules from "../modules/modules"
 import Resolve from "../modules/resolve_import"
 import Workspace from "../modules/workspace"
 import QueryFiles from "../query/query_files"
@@ -651,7 +652,14 @@ def check_all(session: Session, paths: List[String]) -> Int
   case SymbolPaths.expand(session.settings.workspace, paths, "", CliCheck.usage())
     SymbolPaths.Expanded.Refused(problem) -> answered(session, Reply.Answer.Rejected(problem), "")
     SymbolPaths.Expanded.Files(roots) ->
-      entries = roots.map do |root: SymbolPaths.Root| check_entry(session, root.typed) end
+      entries: List[CliCheck.Entry] = []
+      parses = Modules.no_parses()
+      for root in roots
+        found = Core.check_sharing(parses, check_settings(session, root.typed), root.typed)
+        entries = entries.push(check_entry(session, root.typed, found.verdict))
+        parses = found.parses
+      end
+
       report(session, once_each(session, entries, roots))
   end
 end
@@ -701,8 +709,8 @@ def imported_name(session: Session, problem: Problems.Problem, roots: List[Symbo
   problem.file
 end
 
-def check_entry(session: Session, file: String) -> CliCheck.Entry
-  case Core.check(Cache.empty(), check_settings(session, file), file)
+def check_entry(session: Session, file: String, verdict: Core.Verdict) -> CliCheck.Entry
+  case verdict
     Core.Verdict.Passed -> CliCheck.Entry.Passed(file)
     Core.Verdict.Unreadable -> CliCheck.Entry.Unreadable(file)
     Core.Verdict.Rejected(problem) -> CliCheck.Entry.Failed(file, Core.named(session.settings, problem, file))

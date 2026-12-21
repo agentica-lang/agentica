@@ -180,14 +180,7 @@ end
 def restart(cache: Cache, loaded: Modules.Loaded) -> Cache = reaching(cache.with(parses: Modules.no_parses()), loaded)
 
 ## Whether the highest id in use is above twice the ids that the parsed files hold.
-def crowded?(cache: Cache) -> Bool
-  live = 0
-  for file in cache.parses.kept.values
-    live += Ast.next_free_id(file.program) - file.first_id
-  end
-
-  cache.parses.top > live * 2
-end
+def crowded?(cache: Cache) -> Bool = Modules.crowded?(cache.parses)
 
 ## `cache` with `root` as the root that `loaded` made, the latest used. Roots over the limit and the files that no root
 ## reaches are dropped. `computed` is true when `root` was linked and checked for this call, and `reused` is the number

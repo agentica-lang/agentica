@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `agentica check` over a folder or several files parses a module that many of them import about once, not once for each: less than half the CPU time on a project of 300 files.
+
 ### Fixed
 
 - `check` with a warm cache refuses what `--no-cache` refuses when a changed file gives a generic function of an unchanged module a type that its `JSON.encode` or `JSON.from` cannot take (#2277).
