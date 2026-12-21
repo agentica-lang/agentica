@@ -137,10 +137,9 @@ needs from Agentica:
 - A pre-commit hook (untracked) may run the style tests, `make dup-check` and
   `make fmt-check`; never bypass it.
 - A test that fails on one system, or only sometimes: run it alone there with
-  the Probe workflow, before you rerun a job or push a try, and again on the
-  branch that fixes it (other forms: `references/ci.md`, "Probe"):
-  `gh workflow run probe.yml --ref BRANCH -f systems=linux-arm64 -f repeat=5
-  -f tests="tests/test_x.py::test_name"`. It is not a check of the PR.
+  the Probe workflow (`probe.yml`; the commands are in `references/ci.md`,
+  "Probe"), before you rerun a job or push a try, and again on the branch that
+  fixes it. It is not a check of the PR.
 - Docs-only PRs skip `ci.yml` and `platforms.yml`. CI checks and Platforms:
   `references/ci.md`.
 - VM C code or concurrency: the author reads `vm-c-critic` first, and the
