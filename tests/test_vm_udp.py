@@ -364,13 +364,9 @@ end
 
 
 @host_only(TARGET_OS != "linux", "connecting to the any address, and the loopback interface named lo, are Linux's")
-@pytest.mark.parametrize("bound, given, family", [
-    ("127.0.0.1", "0.0.0.0", socket.AF_INET),
-    ("::1", "::", socket.AF_INET6),
-    ("::1", "::1%lo", socket.AF_INET6),
-])
-def test_a_connected_socket_takes_replies_from_the_address_the_system_connected_to(tmp_path, adopt, bound, given,
-                                                                                    family):
+@pytest.mark.parametrize("bound, given", [("127.0.0.1", "0.0.0.0"), ("::1", "::"), ("::1", "::1%lo")])
+def test_a_connected_socket_takes_replies_from_the_address_the_system_connected_to(tmp_path, adopt, bound, given):
+    family = socket.AF_INET6 if ":" in bound else socket.AF_INET
     if family == socket.AF_INET6:
         require_ipv6()
     with socket.socket(family, socket.SOCK_DGRAM) as peer:

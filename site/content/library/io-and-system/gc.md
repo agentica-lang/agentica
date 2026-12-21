@@ -12,7 +12,7 @@ description: Trigger garbage collection, return free heap pages to the system, a
 GC.start() -> Void
 ```
 
-Runs several full collections and returns free heap pages to the operating system, even when `AGENTICA_GC_UNMAP` is `off`. `GC.collect` is an alias of `GC.start`.
+Runs full collections until two in a row free no memory block (usually 3, at most 8) and returns free heap pages to the operating system, even when `AGENTICA_GC_UNMAP` is `off`. `GC.collect` is an alias of `GC.start`.
 
 Each call charges a full scheduler turn, so a task that calls `GC.start` in a loop yields to other tasks and stops at `--max-steps`. In a build without libgc, `GC.start` does nothing. Returning pages requires libgc built with unmapping support (enabled in the vendored build on Linux, macOS and Windows; a system libgc build depends on the system package).
 

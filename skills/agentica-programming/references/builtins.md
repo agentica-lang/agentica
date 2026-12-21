@@ -296,8 +296,10 @@ GC.start() -> Void
 GC.stat() -> GC.Stat  # count, heap_bytes, free_bytes (Int)
 ```
 
-- `GC.start` runs several full collections (`count` rises by more than one)
-  and returns free pages even with `AGENTICA_GC_UNMAP=off`.
+- `GC.start` runs several full collections (`count` rises by 3 to 8)
+  and returns free pages at once. Without it, pages free for more than 6
+  collections go back to the system (`AGENTICA_GC_UNMAP=N` sets the wait,
+  `off` keeps them).
 - `heap_bytes` measures the mapped heap. `free_bytes` counts only whole free
   blocks, so `heap_bytes - free_bytes` does not measure live data.
 - `GC.start` can pause all tasks several times (use after a peak, not per

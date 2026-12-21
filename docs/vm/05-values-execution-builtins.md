@@ -128,10 +128,13 @@ does not make obvious:
   whose heap is mostly text collected every 2 MB without it, with every thread
   stopped.
 - Returning pages: `AGENTICA_GC_UNMAP` sets libgc's threshold at startup
-  (default off). Unmapped pages still count toward the floor and
-  `--max-heap`. The live estimate subtracts free bytes from heap size, both
-  including unmapped pages. For the limit on outside allocations, both
-  counters exclude them, so the difference is the same.
+  (default 6 collections, libgc's own; `off` keeps the pages). Unmapped pages
+  still count toward the floor and `--max-heap`. The live estimate subtracts
+  free bytes from heap size, both including unmapped pages. For the limit on
+  outside allocations, both counters exclude them, so the difference is the
+  same. `GC.start` collects until two collections in a row free no block (3 as a
+  rule, at most 8), whatever the threshold: libgc skips blocks freed in the last
+  two collections, and the free blocks that a late one joins.
 - Growth from the live data: after each collection `vm/value.c` sets libgc's
   minimum allocation before the next one (`GC_set_min_bytes_allocd`) to twice
   the live bytes at divisor 2 (times 2 / divisor otherwise), at most 256 MiB

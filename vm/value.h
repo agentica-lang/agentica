@@ -675,7 +675,11 @@ void agc_gc_allow_threads(void);
 bool agc_gc_thread_enter(void);
 void agc_gc_thread_leave(void);
 void agc_gc_blocking(void (*fn)(void *arg), void *arg);
-void agc_gc_clear_stack(void);
+/* The stack that agc_gc_clear_stack clears: for the frames of an idle scheduler's wait, and for uv__io_poll with its event
+   array (32 KiB on macOS). */
+#define AGC_CLEAR_IDLE ((size_t)8 << 10)
+#define AGC_CLEAR_POLL ((size_t)40 << 10)
+void agc_gc_clear_stack(size_t size);
 void agc_gc_pause(void);
 void agc_gc_resume(void);
 bool agc_gc_stats(agc_gc_info *info);
