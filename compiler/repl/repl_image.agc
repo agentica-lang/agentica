@@ -10,7 +10,7 @@
 
 import Function from "../bytecode/bytecode_function"
 import Ir from "../lower/ir"
-import {VARIANT_CONST} from "../lower/lower_tables"
+import {NATIVE_CONST, VARIANT_CONST} from "../lower/lower_tables"
 import Paths from "../modules/import_path"
 import Source from "../syntax/source"
 import T from "../syntax/types"
@@ -130,6 +130,7 @@ def merge(
     functions: {},
     files: files,
     structs: types.structs,
+    enums: types.enums,
     variants: types.variants,
     slots: {},
     naming: types.naming,
@@ -307,12 +308,13 @@ private
 # The name of the function that the lowering adds to set the constants and call main (lowering.agc, start_function).
 START = "<start>"
 
-# What a fresh number is in the image: of a function, a source file, a struct, a variant and a slot. A number that is
-# not mapped has none yet.
+# What a fresh number is in the image: of a function, a source file, a struct, an enum, a variant and a slot. A number
+# that is not mapped has none yet.
 struct Numbers
   functions: Map[Int, Int]
   files: Map[Int, Int]
   structs: Map[Int, Int]
+  enums: Map[Int, Int]
   variants: Map[Int, Int]
   slots: Map[Int, Int]
   naming: Naming
@@ -585,16 +587,87 @@ def numbered_imm(imm: Ir.Imm, naming: Naming) -> Ir.Imm
   end
 end
 
-# The immediate of an instruction: a variant id (the first argument of Enum.parse) takes its number in the image.
-def instr_imm(instr: Ir.Instr, naming: Naming) -> Ir.Imm
+# The immediate of an instruction: a variant id (the first argument of Enum.parse) and the struct and enum numbers in a
+# C layout or signature (lower_native.agc) take their numbers in the image.
+def instr_imm(instr: Ir.Instr, numbers: Numbers) -> Ir.Imm
   if instr.op == "const" and instr.name == VARIANT_CONST
     case instr.imm
-      Ir.Imm.Int(id) -> return Ir.Imm.Int(naming.variants.get(id, -1))
+      Ir.Imm.Int(id) -> return Ir.Imm.Int(numbers.naming.variants.get(id, -1))
+      _ -> return instr.imm
+    end
+  elsif instr.op == "const" and instr.name == NATIVE_CONST
+    case instr.imm
+      Ir.Imm.Text(text) -> return Ir.Imm.Text(native_text(text, numbers))
       _ -> return instr.imm
     end
   end
 
-  numbered_imm(instr.imm, naming)
+  numbered_imm(instr.imm, numbers.naming)
+end
+
+# The text of a native constant with the image's number for each struct and enum: "{N:CODES}" in the codes of a
+# signature or layout (the first word, after "compute "), "{S<n>=SHAPE}" and "{E<n>=SHAPE}" at the start of a module
+# signature. The words after them (a symbol, a library) are the user's and stay as written.
+def native_text(text: String, numbers: Numbers) -> String
+  prefix = ""
+  body = text
+  if body.start_with?("compute ")
+    prefix = "compute "
+    body = body.slice(8, body.length - 8)
+  end
+
+  return "#{prefix}module #{module_blocks(body.slice(7, body.length - 7), numbers)}" if body.start_with?("module ")
+
+  case body.index_of(" ")
+    some(space) -> "#{prefix}#{layout_codes(body.slice(0, space), numbers)}#{body.slice(space, body.length - space)}"
+    none -> "#{prefix}#{layout_codes(body, numbers)}"
+  end
+end
+
+# The codes with the image's number of each struct after its {.
+def layout_codes(codes: String, numbers: Numbers) -> String
+  pieces = codes.split("{")
+  out = pieces[0]
+  for piece in pieces.drop(1)
+    out += "{#{numbered_piece(piece, ":", numbers.structs)}"
+  end
+
+  out
+end
+
+# The blocks {S<n>=SHAPE}, {E<n>=SHAPE} and {R=NAME} at the start of the text, renumbered, and the rest as it is.
+def module_blocks(text: String, numbers: Numbers) -> String
+  out = ""
+  rest = text
+  while rest.start_with?("{")
+    case rest.index_of("}")
+      some(close) ->
+        block = rest.slice(1, close - 1)
+        if block.start_with?("S")
+          block = "S#{numbered_piece(block.slice(1, block.length - 1), "=", numbers.structs)}"
+        elsif block.start_with?("E")
+          block = "E#{numbered_piece(block.slice(1, block.length - 1), "=", numbers.enums)}"
+        end
+
+        out += "{#{block}}"
+        rest = rest.slice(close + 1, rest.length - close - 1)
+      none -> break
+    end
+  end
+
+  "#{out}#{rest}"
+end
+
+# The piece "N<separator>REST" with N renumbered by `numbers`; a piece that does not start so stays as it is.
+def numbered_piece(piece: String, separator: String, numbers: Map[Int, Int]) -> String
+  case piece.index_of(separator)
+    some(at) ->
+      digits = piece.slice(0, at)
+      return piece if !digits.to_i.ok?
+
+      "#{numbers.get(digits.to_i.unwrap!, -1)}#{piece.slice(at, piece.length - at)}"
+    none -> piece
+  end
 end
 
 def numbered_all(types: List[T.Type], naming: Naming) -> List[T.Type]
@@ -908,7 +981,7 @@ def same_instr?(fresh: Ir.Instr, held: Ir.Instr, numbers: Numbers) -> Bool
     fresh.op != held.op or
     fresh.name != held.name or
     fresh.args.size != held.args.size or
-    Function.constant_key(instr_imm(fresh, numbers.naming)) != Function.constant_key(held.imm) or
+    Function.constant_key(instr_imm(fresh, numbers)) != Function.constant_key(held.imm) or
     numbers.files.get(fresh.file, -1) != held.file
   )
     return false
@@ -951,7 +1024,7 @@ def renumber(function: Ir.Function, numbers: Numbers, moved: Moves) -> Ir.Functi
       spans = spans.map { |span: Source.Span| moved_in(span, moved) }
     end
 
-    instr.with(args: renumbered_args(instr, numbers), imm: instr_imm(instr, numbers.naming), file: at, spans: spans)
+    instr.with(args: renumbered_args(instr, numbers), imm: instr_imm(instr, numbers), file: at, spans: spans)
   end
 
   span = function.span

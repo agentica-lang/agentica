@@ -11,12 +11,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `agentica check` over a folder or several files parses a module that many of them import about once, not once for each: less than half the CPU time on a project of 300 files.
+- Unused heap pages go back to the system by default after a memory peak; `AGENTICA_GC_UNMAP=off` keeps them (#2349).
 
 ### Fixed
 
+- `GC.start` returns the memory of a dropped peak when several schedulers run; it could keep most of it (#2360).
 - `check` with a warm cache refuses what `--no-cache` refuses when a changed file gives a generic function of an unchanged module a type that its `JSON.encode` or `JSON.from` cannot take (#2277).
 - `agentica repl`: `Enum.parse` knows the case names of its enum (it listed none and failed on every name).
 - `agentica repl` starts under `AGENTICA_VM_TRACE=profile`: the profile is of the front end, and the session child leaves it out.
+- `agentica repl`: a C struct by value, `Native.size_of` of one, and a native module that takes a struct or an enum no longer end the session with `bad native signature` (#2357).
 
 ## [0.47.0-beta.1] - 2026-12-20
 

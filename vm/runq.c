@@ -51,6 +51,12 @@ struct agc_runq {
   uint64_t signals;
 };
 
+/* A sleep on the queue, for the function that agc_gc_blocking runs. */
+typedef struct {
+  agc_runq *q;
+  uint64_t due_ms; /* UINT64_MAX is no time limit */
+} sleep_call;
+
 /* A short lock, which the loop's thread may take: it is held to link or unlink tasks, its waits give it back
    (agc_sys_cond_wait), and a push signals after the unlock, so the loop thread may wake a task (fail_stream under
    agc_output_forward).
@@ -207,40 +213,52 @@ static void leave_idle(agc_runq *q) {
   q->epoch++;
 }
 
-agc_task *agc_runq_wait(agc_runq *q) {
-  bool chain;
-  if (q->solo) return take_waited(q, &chain);
+/* Runs marked blocked, so it reads the queue but takes no task. The time left is read here, since entering the blocked
+   state may have waited for a collection. */
+static void sleep_now(void *arg) {
+  const sleep_call *s = arg;
+  agc_runq *q = s->q;
   queue_lock(q);
-  if (must_wait(q)) {
-    enter_idle(q);
-    while (must_wait(q)) agc_sys_cond_wait(&q->wake, &q->lock);
-    leave_idle(q);
+  if (must_wait(q) && s->due_ms == UINT64_MAX) {
+    agc_sys_cond_wait(&q->wake, &q->lock);
+  } else if (must_wait(q)) {
+    uint64_t now = agc_clock_ms();
+    /* At most an hour per wait, so the nanoseconds never overflow; the caller's loop waits again for the rest. */
+    uint64_t left = s->due_ms - now < WAIT_SLICE_MS ? s->due_ms - now : WAIT_SLICE_MS;
+    if (now < s->due_ms) (void)agc_sys_cond_timedwait(&q->wake, &q->lock, left * UINT64_C(1000000));
   }
-  agc_task *t = take_waited(q, &chain);
-  return leave_with(q, t, chain);
+  queue_unlock(q);
 }
+
+agc_task *agc_runq_wait(agc_runq *q) { return agc_runq_wait_until(q, UINT64_MAX); }
 
 /* The wait of an idle scheduler that has a timer: as agc_runq_wait, but it also returns NULL once agc_clock_ms reaches
    DUE_MS, with no task (docs/vm/16-architecture.md §16.9, "Timers"). The caller tells the end, a nudge and the deadline
    apart by asking the queue and the clock. Only the scheduler that owns the nearest deadline waits timed; the others wait
-   untimed, so one deadline does not wake every idle scheduler. A solo queue never waits. */
+   untimed, so one deadline does not wake every idle scheduler. A solo queue never waits.
+   The sleep keeps no dead object alive (#2360). It is marked blocked for the collector, which would scan the vector
+   registers of a stopped thread: they keep what the last turn, or the thread that started this one, left there. The
+   caller clears the stack below its own frame first (agc_gc_clear_stack): the frames of the wait have gaps, this one
+   too, that would show the last turn's pointers. */
 agc_task *agc_runq_wait_until(agc_runq *q, uint64_t due_ms) {
   bool chain;
   if (q->solo) return take_waited(q, &chain);
   queue_lock(q);
   bool idle = false;
   while (must_wait(q)) {
-    uint64_t now = agc_clock_ms();
-    if (now >= due_ms) break;
+    if (due_ms != UINT64_MAX && agc_clock_ms() >= due_ms) break;
     if (!idle) {
       idle = true;
       /* enter_idle may drop the lock: test the queue and the clock again before the wait. */
       enter_idle(q);
       continue;
     }
-    /* At most an hour per wait, so the nanoseconds never overflow; the loop waits again for the rest. */
-    uint64_t left = due_ms - now < WAIT_SLICE_MS ? due_ms - now : WAIT_SLICE_MS;
-    (void)agc_sys_cond_timedwait(&q->wake, &q->lock, left * UINT64_C(1000000));
+    /* Without the lock: entering and leaving the blocked state take the collector's lock, which is held through a
+       collection. sleep_now and the loop test the queue again, so a wake in the gaps is not lost. */
+    queue_unlock(q);
+    sleep_call call = {q, due_ms};
+    agc_gc_blocking(sleep_now, &call);
+    queue_lock(q);
   }
   if (idle) leave_idle(q);
   agc_task *t = take_waited(q, &chain);

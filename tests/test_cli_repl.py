@@ -11,8 +11,9 @@ import time
 
 import pytest
 
-from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, host_only, run, scaled, vm_environment,
-                                 SKIP_BUILD, skip)
+from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, TARGET_OS, WINDOWS, cli, host_only, run, scaled,
+                                 vm_environment, SKIP_BUILD, skip)
+from tests.test_vm_native import NATIVE_CALLS, literal, shared_library
 
 LIB = """\
 struct P
@@ -427,6 +428,97 @@ def test_enum_parse_names_the_cases_of_its_enum(tmp_path):
     found = answers(got)
     assert [found[index]["value"] for index in (1, 3, 4, 6, 7, 9)] == ["ok(C.H)", "ok(D.Y)", "ok(C.H)", "ok(D.X)",
                                                                        "false", "ok(D.W)"]
+
+
+C_PEER = """\
+extern "LIBRARY"
+  struct PeerPair
+    x: C.Int32
+    y: C.Int32
+  end
+
+  struct PeerMixed
+    n: C.Int32
+    x: C.Double
+  end
+
+  struct PeerNested
+    at: PeerPair
+    mixed: PeerMixed
+    flag: C.Bool
+  end
+
+  def peer_pair_make(x: C.Int32, y: C.Int32) -> PeerPair
+  def peer_pair_swap(p: PeerPair) -> PeerPair
+  def peer_nested_make(k: C.Int32) -> PeerNested
+  compute def peer_nested_bump(v: PeerNested) -> PeerNested
+end
+
+def swapped(x: Int, y: Int) -> String = peer_pair_swap(peer_pair_make(x, y)).inspect
+
+def bumped(k: Int) -> String = peer_nested_bump(peer_nested_make(k)).inspect
+
+def sizes() -> String = "#{Native.size_of(PeerPair)} #{Native.size_of(PeerNested)}"
+"""
+
+
+@pytest.fixture(scope="module")
+def peer(tmp_path_factory):
+    return shared_library(tmp_path_factory, "peer", *(["-lws2_32"] if WINDOWS else ["-pthread"]))
+
+
+@NATIVE_CALLS
+def test_c_structs_by_value_keep_their_numbers_in_the_session(tmp_path, peer):
+    (tmp_path / "peer.agc").write_text(C_PEER.replace("LIBRARY", literal(peer)), encoding="utf-8")
+    text = '"{0:ii} compute {S1=x} {E2=y}"'
+    got = repl(tmp_path, 'import P from "peer"', "P.swapped(1, 2)", "P.sizes()", "struct A\n  x: Int\n  y: Int\nend",
+               "enum K\n  P\n  Q\nend", "P.swapped(3, 4)", "P.bumped(10)", "P.sizes()", f"s = {text}", "s")
+    found = answers(got)
+    assert all(answer["ok"] for answer in found), got.stdout
+    bumped = '"PeerNested(at: PeerPair(x: 11, y: 12), mixed: PeerMixed(n: 13, x: 10.0), flag: false)"'
+    assert [found[index]["value"] for index in (1, 2, 5, 6, 7)] == [
+        '"PeerPair(x: 2, y: 1)"', '"8 32"', '"PeerPair(x: 4, y: 3)"', bumped, '"8 32"']
+    assert found[9]["value"] == text
+
+
+@pytest.fixture(scope="module")
+def module_demo(tmp_path_factory):
+    return shared_library(tmp_path_factory, "module_demo",
+                          *(["-Wl,-z,defs"] if TARGET_OS == "linux" else []))
+
+
+MODULE_TYPES = """\
+struct Point
+  x: Int
+  y: Int
+end
+
+enum Shape
+  Dot
+  Circle(Int)
+  Rect(Point, Point)
+end
+
+extern module "LIBRARY"
+  def flip(point: Point) -> Point
+  def grow(shape: Shape, n: Int) -> Shape
+end
+
+def flipped() -> String = flip(Point(x: 1, y: 2)).inspect
+
+def grown(n: Int) -> String = grow(Shape.Circle(2), n).inspect
+"""
+
+
+@NATIVE_CALLS
+def test_structs_and_enums_of_a_native_module_keep_their_numbers_in_the_session(tmp_path, module_demo):
+    (tmp_path / "shapes.agc").write_text(MODULE_TYPES.replace("LIBRARY", literal(module_demo)), encoding="utf-8")
+    got = repl(tmp_path, 'import S from "shapes"', "S.flipped()", "struct A\n  x: Int\nend", "enum K\n  P\nend",
+               "S.flipped()", "S.grown(3)")
+    found = answers(got)
+    assert all(answer["ok"] for answer in found), got.stdout
+    assert [found[index]["value"] for index in (1, 4, 5)] == ['"Point(x: 2, y: 1)"', '"Point(x: 2, y: 1)"',
+                                                              '"Shape.Rect(Point(x: 0, y: 0), Point(x: 3, y: 3))"']
 
 
 OLD_TYPES = """\
