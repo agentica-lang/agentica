@@ -1,6 +1,6 @@
 """The programming skill against the builtin catalog.
 
-The site examples run in CI; the programming skill (.agents/skills/agentica-programming) is only read, so a rename of
+The site examples run in CI; the programming skill (skills/agentica-programming) is only read, so a rename of
 a builtin could leave it stale. This test reads every code block and every `code span` of the skill, takes each
 builtin name it writes (`Namespace.fn`, `Family.Member.fn` and `Family.Member`, with a capitalized namespace) and checks
 it against the catalog of the binary (`agentica help --json`, and `agentica help NAME` for the Ruby aliases such as
@@ -14,7 +14,7 @@ from functools import lru_cache
 
 from tests.agentica_test import ROOT, cli, run
 
-SKILL = ROOT / ".agents" / "skills" / "agentica-programming"
+SKILL = ROOT / "skills" / "agentica-programming"
 
 # Namespaces of the examples that are neither builtins nor declared in a code block of the skill.
 IGNORED_NAMESPACES = {
@@ -28,6 +28,7 @@ IGNORED_NAMESPACES = {
     "NAME",  # a placeholder constant of a prose example, NAME.size
     "OUT",  # a placeholder of a command line, OUT.agcb
     "PID",  # a placeholder of a file name, PID.map
+    "SKILL",  # the file name SKILL.md
     "Session",  # a field of the std/analysis Session in prose
     "Shape",  # a struct of a prose example (Shape.codec)
     "Struct",  # Ruby's Struct.new, and Type.size of a prose example
