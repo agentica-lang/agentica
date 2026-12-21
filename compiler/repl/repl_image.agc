@@ -309,8 +309,7 @@ private
 START = "<start>"
 
 # What a fresh number is in the image: of a function, a source file, a struct, an enum, a variant and a slot. A number
-# that is
-# not mapped has none yet.
+# that is not mapped has none yet.
 struct Numbers
   functions: Map[Int, Int]
   files: Map[Int, Int]

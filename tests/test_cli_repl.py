@@ -13,7 +13,7 @@ import pytest
 
 from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, TARGET_OS, WINDOWS, cli, host_only, run, scaled,
                                  vm_environment, SKIP_BUILD, skip)
-from tests.test_vm_native import LIBC, NATIVE_CALLS, literal, shared_library
+from tests.test_vm_native import NATIVE_CALLS, literal, shared_library
 
 LIB = """\
 struct P
@@ -430,40 +430,55 @@ def test_enum_parse_names_the_cases_of_its_enum(tmp_path):
                                                                        "false", "ok(D.W)"]
 
 
-C_DIVS = """\
-extern "LIBC"
-  struct Div
-    quot: C.Int32
-    rem: C.Int32
+C_PEER = """\
+extern "LIBRARY"
+  struct PeerPair
+    x: C.Int32
+    y: C.Int32
   end
 
-  struct InAddr
-    s_addr: C.UInt32
+  struct PeerMixed
+    n: C.Int32
+    x: C.Double
   end
 
-  def div(a: C.Int32, b: C.Int32) -> Div
-  def inet_ntoa(address: InAddr) -> C.String
+  struct PeerNested
+    at: PeerPair
+    mixed: PeerMixed
+    flag: C.Bool
+  end
+
+  def peer_pair_make(x: C.Int32, y: C.Int32) -> PeerPair
+  def peer_pair_swap(p: PeerPair) -> PeerPair
+  def peer_nested_make(k: C.Int32) -> PeerNested
+  compute def peer_nested_bump(v: PeerNested) -> PeerNested
 end
 
-def both(a: Int, b: Int) -> String
-  d = div(a, b)
-  "#{d.quot} #{d.rem} #{Native.size_of(Div)}"
-end
+def swapped(x: Int, y: Int) -> String = peer_pair_swap(peer_pair_make(x, y)).inspect
 
-def dotted(n: Int) -> String = inet_ntoa(InAddr(s_addr: n))
+def bumped(k: Int) -> String = peer_nested_bump(peer_nested_make(k)).inspect
+
+def sizes() -> String = "#{Native.size_of(PeerPair)} #{Native.size_of(PeerNested)}"
 """
 
 
+@pytest.fixture(scope="module")
+def peer(tmp_path_factory):
+    return shared_library(tmp_path_factory, "peer", *(["-lws2_32"] if WINDOWS else ["-pthread"]))
+
+
 @NATIVE_CALLS
-def test_c_structs_by_value_keep_their_numbers_in_the_session(tmp_path):
-    (tmp_path / "divs.agc").write_text(C_DIVS.replace("LIBC", literal(LIBC)), encoding="utf-8")
+def test_c_structs_by_value_keep_their_numbers_in_the_session(tmp_path, peer):
+    (tmp_path / "peer.agc").write_text(C_PEER.replace("LIBRARY", literal(peer)), encoding="utf-8")
     text = '"{0:ii} compute {S1=x} {E2=y}"'
-    got = repl(tmp_path, 'import L from "divs"', "L.both(17, 5)", "struct A\n  x: Int\n  y: Int\nend",
-               "enum K\n  P\n  Q\nend", "L.both(17, 5)", "L.dotted(16777343)", f"s = {text}", "s", "L.both(9, 4)")
+    got = repl(tmp_path, 'import P from "peer"', "P.swapped(1, 2)", "P.sizes()", "struct A\n  x: Int\n  y: Int\nend",
+               "enum K\n  P\n  Q\nend", "P.swapped(3, 4)", "P.bumped(10)", "P.sizes()", f"s = {text}", "s")
     found = answers(got)
     assert all(answer["ok"] for answer in found), got.stdout
-    assert [found[index]["value"] for index in (1, 4, 5, 8)] == ['"3 2 8"', '"3 2 8"', '"127.0.0.1"', '"2 1 8"']
-    assert found[7]["value"] == text
+    bumped = '"PeerNested(at: PeerPair(x: 11, y: 12), mixed: PeerMixed(n: 13, x: 10.0), flag: false)"'
+    assert [found[index]["value"] for index in (1, 2, 5, 6, 7)] == [
+        '"PeerPair(x: 2, y: 1)"', '"8 32"', '"PeerPair(x: 4, y: 3)"', bumped, '"8 32"']
+    assert found[9]["value"] == text
 
 
 @pytest.fixture(scope="module")
