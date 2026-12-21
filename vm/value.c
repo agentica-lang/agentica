@@ -309,7 +309,14 @@ void agc_heap_limit_set(size_t bytes, bool json) {
 }
 
 #ifndef AGC_NO_GC
+/* Set while large_block can take a NULL from on_gc_oom; libgc's own requests (a finalizer's record) cannot. */
+static _Thread_local bool may_retry; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static void *on_gc_oom(size_t size) {
+  if (may_retry) {
+    may_retry = false;
+    return NULL;
+  }
   if (heap_limit) {
     size_t heap = reserved_heap();
     if (heap >= heap_limit || size >= heap_limit - heap || heap_limit - heap - size <= HEAP_LIMIT_SLACK)
@@ -956,14 +963,26 @@ static __attribute__((noinline)) void clear_slow_stack(void) {
   memset(buf, 0, sizeof buf);
   __asm__ volatile("" : : "r"(buf) : "memory");
 }
+
+static void *gc_block(size_t size, bool atomic) { return atomic ? GC_MALLOC_ATOMIC(size) : GC_MALLOC(size); }
+
+/* libgc joins free blocks whose pages it returned with the mapped ones beside them only when a request starts, so the
+   memory that a collection frees during a request can lie in pieces too small for it. A second request joins them. */
+static __attribute__((noinline)) void *large_block(size_t size, bool atomic) {
+  clear_slow_stack();
+  may_retry = true;
+  void *p = gc_block(size, atomic);
+  if (!p) p = gc_block(size, atomic);
+  may_retry = false;
+  return p;
+}
 #endif
 
 static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
-  void *p = GC_MALLOC(size ? size : 1);
+  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, false) : GC_MALLOC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;
@@ -973,8 +992,7 @@ static inline void *atomic_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  if (__builtin_expect(size >= 2048, 0)) clear_slow_stack();
-  void *p = GC_MALLOC_ATOMIC(size ? size : 1);
+  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, true) : GC_MALLOC_ATOMIC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;
