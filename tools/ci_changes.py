@@ -30,7 +30,7 @@ FRONT_END_STD = ("MODULES", "CORE", "agentica.toml", "prelude/", "test/", "bdd/"
                  "logger.agc", "actor.agc", "eag.agc")
 DOCS = ("docs/", "site/content/", "site/content.es/")
 # tests/test_skill_catalog.py checks the builtin names this skill writes.
-PROGRAMMING_SKILL = ".agents/skills/agentica-programming/"
+PROGRAMMING_SKILL = "skills/agentica-programming/"
 # The modules that check every std module or its page; every light path runs them.
 ALWAYS = (
     "tests/test_error_kinds.py", "tests/test_frontend_catalog.py", "tests/test_frontend_modules.py",
@@ -184,7 +184,8 @@ def users(name, root):
 
 
 def is_docs(path):
-    return path.startswith(DOCS) or path.endswith(".md") and (path.startswith(".agents/") or "/" not in path)
+    skill_or_root = path.startswith((".agents/", "skills/")) or "/" not in path
+    return path.startswith(DOCS) or path.endswith(".md") and skill_or_root
 
 
 def light_path(files, root):
