@@ -654,7 +654,15 @@ def check_all(session: Session, paths: List[String]) -> Int
     SymbolPaths.Expanded.Files(roots) ->
       entries: List[CliCheck.Entry] = []
       parses = Modules.no_parses()
+      project = ""
       for root in roots
+        # Two projects share little but std/, and the trees of all of them would stay in memory to the end.
+        nearest = CliFmt.manifest_dir(session.settings.workspace, root.typed)
+        if nearest != project
+          parses = Modules.no_parses()
+          project = nearest
+        end
+
         found = Core.check_sharing(parses, check_settings(session, root.typed), root.typed)
         entries = entries.push(check_entry(session, root.typed, found.verdict))
         parses = found.parses

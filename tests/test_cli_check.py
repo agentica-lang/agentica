@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.agentica_test import cli, run, unreadable, vm_environment, SKIP_HARNESS, skip_if
+from tests.agentica_test import cli, run, skip, skip_if, unreadable, vm_environment, SKIP_BUILD, SKIP_HARNESS
 from tests.span_support import problem
 
 LIBRARY = "def one() -> Int\n  return 1\nend\n"
@@ -237,47 +237,71 @@ def project(name, limit):
     return {"%s/%s" % (name, path): text for path, text in files.items()}
 
 
+STYLES = {"json": ["--json"], "plain": [], "ai": ["--ai"]}
+
+
+def compare_with_single_runs(names, together, alone):
+    """Asserts that `together`, the answers of a run over `names` by form, are those of `alone`, one run for each file
+    by form and name; the JSON report."""
+    report = document(together["json"], 1)
+    assert [entry["file"] for entry in report["files"]] == names
+    texts = {key: "" for key in together if key != "json"}
+    for name, entry in zip(names, report["files"]):
+        answer = alone["json", name]
+        if entry["ok"]:
+            assert answer.code == 0, name
+            continue
+        found = json.loads(answer.stderr)
+        if "imports" in entry:
+            assert found["file"] != name, name
+            continue
+        assert entry["diagnostic"] == found, name
+        for key in texts:
+            text = alone[key, name].stderr
+            texts[key] += text.replace("check failed: 1 error", name + ":", 1) if key == "ai" else text
+    total = "check failed: %d of %d files\n" % (report["failed"], len(names))
+    for key, text in texts.items():
+        assert (together[key].code, together[key].stdout, together[key].stderr) == (1, "", text + total)
+    return report
+
+
 def test_a_run_over_many_files_answers_as_one_run_for_each(tmp_path):
-    lay_out(tmp_path, {**project("one", "100"), **project("two", '"100"')})
+    lay_out(tmp_path, {**project("one", "100"), **project("two", "7")})
     names = [str(path.relative_to(tmp_path)) for path in sorted(tmp_path.glob("*/*.agc"))]
     given = ["two/a.agc", *names, "one/a.agc", "one/type.agc"]
     # A file given twice is checked once, at its first place.
     names = list(dict.fromkeys(given))
 
-    def ask(style, *words, build):
+    def ask(key, *words, build):
         environment = vm_environment({"AGENTICA_BUILD_DIR": str(tmp_path / build)})
-        return run(cli() + [*style, "check", *words], env=environment, cwd=tmp_path)
+        return run(cli() + [*STYLES[key], "check", *words], env=environment, cwd=tmp_path)
 
-    styles = {"json": ["--json"], "plain": [], "ai": ["--ai"]}
-    alone = {(key, name): ask(style, name, build="alone") for key, style in styles.items() for name in names}
-    for state in ("cold", "warm"):
+    alone = {(key, name): ask(key, name, build="alone") for key in STYLES for name in names}
+    for _ in ("cold", "warm"):
         # Each form has its own cold run.
-        together = {key: ask(style, *given, build="b-" + key) for key, style in styles.items()}
-        report = document(together["json"], 1)
-        assert [entry["file"] for entry in report["files"]] == names
-        texts = {"plain": "", "ai": ""}
-        for name, entry in zip(names, report["files"]):
-            answer = alone["json", name]
-            if entry["ok"]:
-                assert answer.code == 0, (state, name)
-                continue
-            found = json.loads(answer.stderr)
-            if "imports" in entry:
-                assert found["file"] != name, (state, name)
-                continue
-            assert entry["diagnostic"] == found, (state, name)
-            texts["plain"] += alone["plain", name].stderr
-            texts["ai"] += alone["ai", name].stderr.replace("check failed: 1 error", name + ":", 1)
-        total = "check failed: %d of %d files\n" % (report["failed"], len(names))
-        for key, text in texts.items():
-            assert (together[key].code, together[key].stdout, together[key].stderr) == (1, "", text + total), state
+        together = {key: ask(key, *given, build="b-" + key) for key in STYLES}
+        report = compare_with_single_runs(names, together, alone)
     codes = {entry["diagnostic"]["code"] for entry in report["files"] if "diagnostic" in entry}
     assert {"CHECK-TYPE-MISMATCH", "CHECK-IMPORT-CYCLE"} < codes and len(codes) >= 4
-    assert sum(entry["ok"] for entry in report["files"]) == 5
+    assert sum(entry["ok"] for entry in report["files"]) == 10
+
+    # An edit of a module leaves the entries of its importers stale: their stubs are read, not vouched for, and read
+    # again in full. The first edit changes nothing for them; the second breaks a file that did not change.
+    shapes = tmp_path / "one" / "shapes.agc"
+    body = shapes.read_text(encoding="utf-8").replace("count + 1", "count + 2")
+    field = body.replace("size: Int", "total: Int").replace("size: size", "total: size")
+    for label, text, passed in (("body", body, 10), ("field", field, 8)):
+        shapes.write_text(text, encoding="utf-8")
+        alone = {("json", name): ask("json", name, build="fresh-" + label) for name in names}
+        together = {"json": ask("json", *given, build="b-json")}
+        report = compare_with_single_runs(names, together, alone)
+        assert sum(entry["ok"] for entry in report["files"]) == passed, label
 
 
 def test_a_module_that_many_files_import_is_parsed_once_in_a_run(tmp_path):
     """Counted in VM steps, which are the same on every run: a second importer costs little beside a big module."""
+    if "trace off" in run(cli() + ["--version"], env=vm_environment(), cwd=tmp_path).stdout:
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     body = "\n".join("def f%d(n: Int, text: String) -> String\n  m = n + %d\n  text + m.to_s\nend\n" % (i, i)
                      for i in range(300))
     files = {"big.agc": body}

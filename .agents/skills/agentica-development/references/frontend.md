@@ -56,7 +56,7 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `test_check_cache.py` compares cold, warm and `--no-cache` runs. A run over
     several files hands the parsed stubs from one root to the next
     (`Front.query_sharing`), matched by their text; it shares nothing with
-    `--no-cache`.
+    `--no-cache` or between two projects (`check_all`).
 
 ### Pure core, one port
 
