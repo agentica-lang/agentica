@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `agentica repl`: `Enum.parse` knows the case names of its enum (it listed none and failed on every name).
+- `agentica repl` starts under `AGENTICA_VM_TRACE=profile`: the profile is of the front end, and the session child leaves it out.
 
 ## [0.47.0-beta.1] - 2026-12-20
 
