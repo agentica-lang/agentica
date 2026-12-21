@@ -31,7 +31,8 @@ site/               Hugo documentation site: content/, content.es/ (Spanish
                     pages), versions/ and the layouts/ overrides; the look
                     and the layouts come from themes/docs-theme (a submodule)
 benchmarks/         make bench: the VM programs, with their .expected goldens
-.agents/skills/     agent skills
+skills/             agent skills for people who use Agentica (programming, style)
+.agents/skills/     agent skills for work on this repository, with links to skills/
 ```
 
 `docs/grammar.md` indexes `docs/grammar/`, and `docs/vm/` and `docs/decisions/`
@@ -109,8 +110,8 @@ broken VM or test runner cannot make its own tests pass.
 | an audit of builtin or std/ signatures (defaults, simpler APIs) | `.agents/skills/api-simplification-audit/` |
 | language rules | `docs/grammar/` |
 | builtin functions and `std/` modules | `site/content/library/` |
-| writing `.agc` programs | `.agents/skills/agentica-programming/` |
-| writing or reviewing `.agc` style | `.agents/skills/agentica-code-guidelines/` (`site/content/style.md` is its page for people) |
+| writing `.agc` programs | `skills/agentica-programming/` |
+| writing or reviewing `.agc` style | `skills/agentica-code-guidelines/` (`site/content/style.md` is its page for people) |
 | what is planned or in progress | GitHub issues: `gh issue list -R agentica-lang/agentica -l area:std -m <version>` (labels `area:*`, kind, platform; a milestone per release) |
 | what shipped | `CHANGELOG.md` and the merged PR |
 
@@ -178,7 +179,7 @@ broken VM or test runner cannot make its own tests pass.
   programming skill together. When a builtin or a `std/` module changes,
   update its page in `site/content/library/`, the only home of the library
   reference, and the programming skill. Keep
-  `.agents/skills/agentica-programming/SKILL.md` as short as possible (the
+  `skills/agentica-programming/SKILL.md` as short as possible (the
   table of references and what nearly every task needs): language rules go in
   its `references/language-*.md`, library detail in `references/<area>.md`.
   The skill is self-contained and does not read the grammar.
@@ -190,8 +191,8 @@ broken VM or test runner cannot make its own tests pass.
   evidence go in the PR or the CHANGELOG. Change docs only when strictly
   necessary (`.agents/skills/documentation-writing/`).
 - Prose wrapping: `site/content/` keeps one line per paragraph or list item.
-  Markdown prose in `docs/` and `.agents/skills/` wraps at 80 characters;
-  code blocks keep their line breaks.
+  Markdown prose in `docs/`, `skills/` and `.agents/skills/` wraps at 80
+  characters; code blocks keep their line breaks.
 
 ## Working style
 

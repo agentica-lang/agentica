@@ -190,7 +190,7 @@ def test_a_spanish_page_is_docs_and_takes_the_light_path_too(tree):
 
 
 def test_a_change_to_the_programming_skill_adds_the_skill_catalog(tree):
-    skill = ".agents/skills/agentica-programming/references/port.md"
+    skill = "skills/agentica-programming/references/port.md"
     assert "tests/test_skill_catalog.py" in changes.classify(["stdlib/port.agc", skill], tree)["std_tests"].split()
     assert "tests/test_skill_catalog.py" not in changes.classify(["stdlib/port.agc"], tree)["std_tests"].split()
 

@@ -30,10 +30,10 @@ check before it fails.
 ## 1. Version bump PR
 
 First, with the agentica lines frozen, run a docs pruning pass (the user-level
-`documentation-pruning` skill over `docs/`, `site/content/`, `.agents/skills/`
-and the root docs) and merge its PR: the site is built once per release tag from
-that tag's tree (the theme's `tools/site_versions.py`), so a later pruning
-shows only in `dev`.
+`documentation-pruning` skill over `docs/`, `site/content/`, `skills/`,
+`.agents/skills/` and the root docs) and merge its PR: the site is built once
+per release tag from that tag's tree (the theme's `tools/site_versions.py`), so
+a later pruning shows only in `dev`.
 
 Next, bring the stale Spanish pages up to date and merge that PR too, for the
 same reason: `make site-translations` lists them, and the `docs-i18n` skill

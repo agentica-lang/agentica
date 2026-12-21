@@ -31,7 +31,7 @@ Questions and talk: [Discord](https://discord.gg/wbNcpXYEJ4). News:
 [@agentica_lang](https://x.com/agentica_lang) on X.
 
 Contributor resources: [language specification](docs/grammar.md) · [agent
-reference](.agents/skills/agentica-programming/SKILL.md) · [VM design](docs/vm/)
+reference](skills/agentica-programming/SKILL.md) · [VM design](docs/vm/)
 · [issues](https://github.com/agentica-lang/agentica/issues) ·
 [examples](examples/README.md)
 
