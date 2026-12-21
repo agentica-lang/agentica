@@ -11,8 +11,9 @@ import time
 
 import pytest
 
-from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, WINDOWS, cli, host_only, run, scaled, vm_environment,
-                                 SKIP_BUILD, skip)
+from tests.agentica_test import (NO_CHECK_MODE, RUN_TIMEOUT, TARGET_OS, WINDOWS, cli, host_only, run, scaled,
+                                 vm_environment, SKIP_BUILD, skip)
+from tests.test_vm_native import LIBC, NATIVE_CALLS, literal, shared_library
 
 LIB = """\
 struct P
@@ -427,6 +428,82 @@ def test_enum_parse_names_the_cases_of_its_enum(tmp_path):
     found = answers(got)
     assert [found[index]["value"] for index in (1, 3, 4, 6, 7, 9)] == ["ok(C.H)", "ok(D.Y)", "ok(C.H)", "ok(D.X)",
                                                                        "false", "ok(D.W)"]
+
+
+C_DIVS = """\
+extern "LIBC"
+  struct Div
+    quot: C.Int32
+    rem: C.Int32
+  end
+
+  struct InAddr
+    s_addr: C.UInt32
+  end
+
+  def div(a: C.Int32, b: C.Int32) -> Div
+  def inet_ntoa(address: InAddr) -> C.String
+end
+
+def both(a: Int, b: Int) -> String
+  d = div(a, b)
+  "#{d.quot} #{d.rem} #{Native.size_of(Div)}"
+end
+
+def dotted(n: Int) -> String = inet_ntoa(InAddr(s_addr: n))
+"""
+
+
+@NATIVE_CALLS
+def test_c_structs_by_value_keep_their_numbers_in_the_session(tmp_path):
+    (tmp_path / "divs.agc").write_text(C_DIVS.replace("LIBC", literal(LIBC)), encoding="utf-8")
+    text = '"{0:ii} compute {S1=x} {E2=y}"'
+    got = repl(tmp_path, 'import L from "divs"', "L.both(17, 5)", "struct A\n  x: Int\n  y: Int\nend",
+               "enum K\n  P\n  Q\nend", "L.both(17, 5)", "L.dotted(16777343)", f"s = {text}", "s", "L.both(9, 4)")
+    found = answers(got)
+    assert all(answer["ok"] for answer in found), got.stdout
+    assert [found[index]["value"] for index in (1, 4, 5, 8)] == ['"3 2 8"', '"3 2 8"', '"127.0.0.1"', '"2 1 8"']
+    assert found[7]["value"] == text
+
+
+@pytest.fixture(scope="module")
+def module_demo(tmp_path_factory):
+    return shared_library(tmp_path_factory, "module_demo",
+                          *(["-Wl,-z,defs"] if TARGET_OS == "linux" else []))
+
+
+MODULE_TYPES = """\
+struct Point
+  x: Int
+  y: Int
+end
+
+enum Shape
+  Dot
+  Circle(Int)
+  Rect(Point, Point)
+end
+
+extern module "LIBRARY"
+  def flip(point: Point) -> Point
+  def grow(shape: Shape, n: Int) -> Shape
+end
+
+def flipped() -> String = flip(Point(x: 1, y: 2)).inspect
+
+def grown(n: Int) -> String = grow(Shape.Circle(2), n).inspect
+"""
+
+
+@NATIVE_CALLS
+def test_structs_and_enums_of_a_native_module_keep_their_numbers_in_the_session(tmp_path, module_demo):
+    (tmp_path / "shapes.agc").write_text(MODULE_TYPES.replace("LIBRARY", literal(module_demo)), encoding="utf-8")
+    got = repl(tmp_path, 'import S from "shapes"', "S.flipped()", "struct A\n  x: Int\nend", "enum K\n  P\nend",
+               "S.flipped()", "S.grown(3)")
+    found = answers(got)
+    assert all(answer["ok"] for answer in found), got.stdout
+    assert [found[index]["value"] for index in (1, 4, 5)] == ['"Point(x: 2, y: 1)"', '"Point(x: 2, y: 1)"',
+                                                              '"Shape.Rect(Point(x: 0, y: 0), Point(x: 3, y: 3))"']
 
 
 OLD_TYPES = """\
