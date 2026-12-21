@@ -678,14 +678,21 @@ def test_a_generic_function_is_called_through_its_stub(ws):
     assert json.loads(failed[0][2])["code"] == "CHECK-TYPE-MISMATCH"
 
 
-# A generic function whose body calls JSON.encode, and one that reaches it through another generic function: their
-# JSON needs come from their bodies, which a stub must keep (#2277).
+# Generic functions whose body calls JSON.encode, or reaches it through another generic function (of the same module, or
+# of base.agc through a private one), or also waits for a constant that the stub blanks: their JSON needs come from their
+# bodies, which a stub must keep (#2277).
 ENCODES = {
     "direct": "def enc[T](value: T) -> String\n  text = JSON.encode(value)\n  text\nend\n",
     "inherited": ("def enc[T](value: T) -> String\n  text = wrap(value)\n  text\nend\n\n"
                   "def wrap[T](value: T) -> String\n  text = JSON.encode(value)\n  text\nend\n"),
+    "modules": ('import Base from "base"\n\n'
+                "def enc[T](value: T) -> String\n  text = Base.pack(value)\n  text\nend\n"),
+    "waits": ("RETRY_MS = 24 * 60 * 60 * 1000 + 500\n\n"
+              "def enc[T](value: T) -> String\n  Task.sleep(RETRY_MS)\n  text = JSON.encode(value)\n  text\nend\n"),
 }
 OTHER = "\ndef other(x: Int) -> Int\n  y = x + 1\n  y\nend\n"
+BASE = (OTHER.lstrip() + "\ndef pack[T](value: T) -> String\n  text = wrap(value)\n  text\nend\n\nprivate\n\n"
+        "def wrap[T](value: T) -> String\n  text = JSON.encode(value)\n  text\nend\n")
 
 CONN = """struct Conn
   id: Int
@@ -702,13 +709,15 @@ def open() -> Conn = Conn(id: 1, secret: "s")
 @pytest.mark.parametrize("body", sorted(ENCODES))
 def test_a_generic_function_keeps_its_json_needs_in_its_stub(ws, body):
     (ws.project / "lib.agc").write_text(ENCODES[body] + OTHER, encoding="utf-8")
+    (ws.project / "base.agc").write_text(BASE, encoding="utf-8")
     (ws.project / "conn.agc").write_text(CONN, encoding="utf-8")
     main = ws.project / "encode_main.agc"
     text = 'import L from "lib"\nimport C from "conn"\n\ndef main() -> Void\n  puts(L.enc(C.open()%s))\nend\n'
     main.write_text(text % ".id", encoding="utf-8")
     assert alike_cold_and_warm(ws, main) == 0
     stubs = [path.read_bytes() for path in entries(ws) if b"def other" in path.read_bytes()]
-    assert len(stubs) == 1 and b"y = x + 1" not in stubs[0] and b"JSON.encode(value)" in stubs[0]
+    assert len(stubs) == (2 if body == "modules" else 1)
+    assert all(b"y = x + 1" not in stub and b"  text = " in stub and b"60 * 60" not in stub for stub in stubs)
     main.write_text(text % "", encoding="utf-8")
     assert alike_cold_and_warm(ws, main) == 1
     done = ask(ws, ["--json", "check", main])

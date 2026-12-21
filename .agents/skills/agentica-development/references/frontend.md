@@ -44,12 +44,15 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `Cache.alone`, never merged, since two caches' ids can overlap.
   - Check cache (`modules/check_cache.agc`, `io/check_cache.agc`; `check` and
     `type-at` only): one file per imported source in `_build/check/`, holding
-    digests and a same-length stub (bodies and private functions blanked). A
-    module whose tree digest the entry vouches for is `clean`: its bodies are
-    not checked, and it is parsed from the stub. A walk with a stubbed module
-    that is not clean is redone without stubs, so the answer is always the cold
-    one. Anything the core or the CLI adds to `Modules` or `Checker` that new
-    entries depend on must be in the tree digest (`Modules.shape_of`).
+    digests and a same-length stub (bodies and private functions blanked,
+    except templates, generic functions with JSON or field needs, and the
+    functions of the file they call). A module whose tree digest the entry
+    vouches for is `clean`: its bodies are not checked, and it is parsed from
+    the stub (`json_needs` still reads the kept bodies). A walk with a
+    stubbed module that is not clean is redone without stubs, so the answer is
+    always the cold one. Anything the core or the CLI adds to `Modules` or
+    `Checker` that new entries depend on must be in the tree digest
+    (`Modules.shape_of`).
     `test_check_cache.py` compares cold, warm and `--no-cache` runs.
 
 ### Pure core, one port

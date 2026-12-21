@@ -545,7 +545,7 @@ def json_needs(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule]) -
   passes: List[JsonPass] = []
   for module in modules
     # A body with a name nobody reads still has its needs; the check of the bodies reports the name.
-    here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]))
+    here = State.within(cx, module.file, module.prefix).with(lenient: Set.new([module.file]), needs_only: true)
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) if node.type_parameters.size > 0 ->
