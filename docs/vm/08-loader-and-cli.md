@@ -156,7 +156,10 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   it ends when the front end does (the driver handoff below). It reads its first
   program from standard input, always runs on one scheduler without the JIT,
   the profile or coverage (each sizes its tables by the first program), and
-  refuses `--embedded`, `--coverage` and `--source-root`. Its `main` calls
+  refuses `--embedded`, `--coverage` and `--source-root`. It inherits
+  `AGENTICA_VM_TRACE` from the front end, and drops the `profile` category with
+  one trace line (`session ignores profile`), so the front end can be
+  profiled. Its `main` calls
   `FrontEnd.serve_session` (`vm/session.c`), which reads lines on the parent
   channel:
   - `chunk HEX` adds bytes of the next program, in lower-case hex. A line holds
