@@ -2,7 +2,7 @@
 title: Primeros pasos
 weight: 1
 description: Instala Agentica, ejecuta tu primer programa y compruébalo.
-source_hash: "86538ed3a22a"
+source_hash: "98c031a1bc15"
 ---
 
 ## Instalar {#install}
