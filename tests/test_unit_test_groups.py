@@ -19,6 +19,7 @@ SEED = ("--seed", "7")
 
 SHARED = '''TABLE = [1, 2, 3].map do |x| x * 10 end
 SLOW = (1..40).to_a
+FAILS = [1, 2].map { |x| 10 / (x - 1) }.size
 
 struct User
   name: String
@@ -39,7 +40,30 @@ def row[T](value: T, at: Int) -> String
 
   out[at]
 end
+
+def total[T](value: T) -> Int
+  sum = 0
+  comptime for field in T.members
+    comptime if field.type == Int
+      sum += value[field] + FAILS
+    end
+  end
+
+  sum
+end
+
+def described[T](value: T) -> String
+  names: List[String] = []
+  comptime for field in T.members
+    names = names.push(field.name)
+  end
+
+  "#{names.join(",")} #{total(value)}"
+end
 '''
+
+# Two modules large enough that the files over each are a group of their own (the limit of `groups`).
+BIG = {"big_a": 600, "big_b": 400}
 
 # Each file with the number of its tests that run and whether it is compiled with the others.
 FILES = {
@@ -100,6 +124,14 @@ def test_fails_inside() -> Result[Void] = Test.assert(Shared.row(Pair(up: "x"), 
 def test_row() -> Result[Void] = Test.assert(false, Shared.row(Pair(up: "x"), 0))
 
 def test_trace() -> Result[Void] = Test.assert(Shared.third([1]) == 1, "no")
+'''),
+    "generics_unread": (1, True, '''import Shared from "../src/shared"
+
+struct Name
+  text: String
+end
+
+def test_row() -> Result[Void] = Test.assert(false, Shared.described(Name(text: "x")))
 '''),
     "generics_twice": (1, False, '''import Pairs from "../src/pairs"
 import Shared from "../src/shared"
@@ -196,6 +228,14 @@ def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), 
 
 def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(User)))
 '''),
+    "starts_badly_inside": (0, True, '''import Shared from "../src/shared"
+
+struct Age
+  years: Int
+end
+
+def test_never() -> Result[Void] = Test.assert(Shared.described(Age(years: 1)) == "", "no")
+'''),
     "starts_badly": (0, True, '''import {limit} from "../src/shared"
 
 BROKEN = [1, 2].map do |x| 10 / (x - 1) end
@@ -208,6 +248,13 @@ def test_t() -> Result[Void] = ok()
 '''),
 }
 
+
+for _module in BIG:
+    for _at in "12":
+        FILES[f"{_module}{_at}"] = (1, True, f'''import {{size}} from "../src/{_module}"
+
+def test_size() -> Result[Void] = Test.assert(size() == 1, "no")
+''')
 
 # In the order of a run.
 NAMES = sorted(FILES, key=lambda name: f"{name}_test.agc")
@@ -227,6 +274,10 @@ def write(folder, files, shared=SHARED):
     (folder / "src" / "shared.agc").write_text(shared, encoding="utf-8")
     (folder / "src" / "bad.agc").write_text('def bad() -> Int = "x"\n', encoding="utf-8")
     (folder / "src" / "pairs.agc").write_text("struct Pair\n  theirs: Int = 7\nend\n", encoding="utf-8")
+    for name, lines in BIG.items():
+        own = "".join(word.capitalize() for word in name.split("_"))
+        text = f"struct {own}\n  n: Int\nend\n\ndef size() -> Int = {own}(n: 1).n\n\n" + f"# {'x' * 98}\n" * lines
+        (folder / "src" / f"{name}.agc").write_text(text, encoding="utf-8")
     for name, source in files.items():
         data = source if isinstance(source, bytes) else source.encode("utf-8")
         (folder / "test" / f"{name}_test.agc").write_bytes(data)
@@ -300,6 +351,10 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
         report(project, together, *options, "test/bare_test.agc")
         assert covered(project) == {}
     assert grouped(together) == sorted(name for name, (_, joined, _) in FILES.items() if joined)
+    # The files over each large module were linked again without the others.
+    for name in BIG:
+        program = split(next((together / "bytecode").glob(f"{name}1_test*")))[1]
+        assert [other in program for other in (b"BigA", b"BigB")] == [name == "big_a", name == "big_b"]
 
 
 def test_the_projects_of_one_run_keep_their_own_modules_and_dependencies(tmp_path):

@@ -45,7 +45,8 @@ import Prelude from "prelude_files"
 ## its id (State.St.built), which the lowering turns into the struct. templates are the linked names of the templates,
 ## called the instances of each template by its linked name, and instance_at the instance each call or reference of a
 ## template names, by its id (comptime_templates.agc). needy are the linked names of the generic functions that need
-## something of their type arguments (Cx.json_needs, Cx.field_needs).
+## something of their type arguments (Cx.json_needs, Cx.field_needs). reaches has the functions that reach each
+## instance (State.St.reaches).
 struct Checked
   types: List[T.Type]
   resolved: Map[Int, State.Resolved]
@@ -64,6 +65,7 @@ struct Checked
   called: Map[String, List[String]] = {}
   instance_at: Map[Int, String] = {}
   needy: List[String] = []
+  reaches: Map[String, State.Reach] = {}
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
@@ -498,6 +500,7 @@ def check_all(
     called: Templates.called(attached.st.instances),
     instance_at: attached.st.instance_at,
     needy: Set.new(cx.json_needs.keys.concat(cx.field_needs.keys)).to_a,
+    reaches: attached.st.reaches,
   )
 
   ok(Recovered(checked: checked, problems: problems, failed: failed))

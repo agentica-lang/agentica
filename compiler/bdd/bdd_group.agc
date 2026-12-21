@@ -210,9 +210,12 @@ def compile_group(
   done: Fn[Int, Bytes, Result[Void]],
 ) -> Result[Set[Int]]
   left = roots
+  before: List[String] = []
   for _ in 0...PASSES
-    return ok(Set.new([])) if left.size < 2
+    # Fewer than two roots share nothing, and the same roots as before would fail the same way.
+    return ok(Set.new([])) if left.size < 2 or left == before
 
+    before = left
     linked = slice(group, left)
     case Front.check_linked(linked, settings)
       Front.Outcome.Rejected(problem) -> left = without(group, left, broken_files(linked, settings).add(problem.file))

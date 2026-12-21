@@ -71,7 +71,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 
 # The modules that have some cases a system cannot run because it really lacks the capability. A case of a module that
 # is not listed for its system, as host-only, fails the report. Windows lacks POSIX signals, FIFOs, /dev/stdin, modes,
-# descriptor flags, colon names, symbolic links without a privilege (tests/test_unit_test_groups.py) and ptys (tests/test_process_pty.py, tests/test_cli_compile.py,
+# descriptor flags, colon names, symbolic links without a privilege (tests/test_unit_test_groups.py) and ptys
+# (tests/test_process_pty.py, tests/test_cli_compile.py,
 # tests/test_terminal.py, whose console case runs on Windows only; and the descriptor flags, FIFOs and ptys of the
 # Native.wait_* cases in tests/test_vm_native.py, where Windows waits only on sockets, and the SIGTERM grace of a
 # child at the end of the run that tests/test_vm_crypto.py uses to hold the run open); macOS lacks non-UTF-8 names, a

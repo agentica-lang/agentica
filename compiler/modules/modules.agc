@@ -434,7 +434,7 @@ def load_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     tested: settings.test_file,
   )
 
-  entered = try enter(settings, walk.with(root_dir: root_dir, build: build, host_modules: {}), first, taken.fresh)
+  entered = try enter(settings, walk.with(root_dir: root_dir, build: build), first, taken.fresh)
   run(settings, entered)
 end
 

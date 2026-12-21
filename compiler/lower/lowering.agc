@@ -100,9 +100,11 @@ end
 
 # What the scans of all the bodies give: one per function and constant, the watched type names written anywhere, with
 # the type names that functions use as a value and the ids of their nodes, and the ids of the covered expressions
-# (Scans.Scan).
+# (Scans.Scan). templated has the calls of each function that calls a template, by its index, with the
+# template in place of its instances.
 struct Scanned
   function_scans: List[Scans.Scan]
+  templated: Map[Int, List[String]]
   constant_scans: List[Scans.Scan]
   written: List[String]
   type_names: List[String]
@@ -374,7 +376,7 @@ def run(
     main = "#{reach[0].prefix}main"
     own_plan = Const.plan(
       function_decls,
-      scanned.function_scans,
+      own_scans(scanned, checked, reach),
       constant_decls,
       scanned.constant_scans,
       own_order,
@@ -390,6 +392,28 @@ def run(
   end
 
   ok(program.with(roots: own))
+end
+
+# The scans of the functions as they are when the modules of a root are compiled alone: a call of a template calls the
+# instances that a function of those modules reaches, not those of another root.
+def own_scans(scanned: Scanned, checked: Checker.Checked, reach: List[Linker.LinkedModule]) -> List[Scans.Scan]
+  prefixes = Set.new(reach.map do |module: Linker.LinkedModule| module.prefix end)
+  called: Map[String, List[String]] = {}
+  for template in checked.called.keys
+    own = checked.called[template].select do |instance: String|
+      checked.reaches[instance].roots.any? do |name: String| prefixes.include?(Linker.prefix_of(name)) end
+    end
+
+    called = called.put(template, own)
+  end
+
+  scans = scanned.function_scans
+  for at in scanned.templated.keys
+    calls = scanned.templated[at].flat_map do |name: String| called.get(name, [name]) end
+    scans = scans.set(at, scans[at].with(calls: calls))
+  end
+
+  scans
 end
 
 # The linked name of the constant of each slot, in slot order.
@@ -597,6 +621,7 @@ def scan_all(
   derived: Map[Int, String],
 ) -> Scanned
   function_scans: List[Scans.Scan] = []
+  templated: Map[Int, List[String]] = {}
   constant_scans: List[Scans.Scan] = []
   written: List[String] = []
   covered: List[Int] = []
@@ -604,7 +629,11 @@ def scan_all(
   type_ids: List[Int] = []
   for decl in functions
     scan = Scans.scan_body(decl.body, watched, derived)
-    scan = scan.with(calls: scan.calls.flat_map do |name: String| called.get(name, [name]) end)
+    if called.size > 0 and scan.calls.any? do |name: String| called.has_key?(name) end
+      templated = templated.put(function_scans.size, scan.calls)
+      scan = scan.with(calls: scan.calls.flat_map do |name: String| called.get(name, [name]) end)
+    end
+
     function_scans = function_scans.push(scan)
     written = written.concat(scan.written).concat(Scans.written_signature(decl, watched))
     covered = covered.concat(scan.covered)
@@ -631,6 +660,7 @@ def scan_all(
 
   Scanned(
     function_scans: function_scans,
+    templated: templated,
     constant_scans: constant_scans,
     written: written,
     type_names: type_names,
