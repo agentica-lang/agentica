@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `check` with a warm cache refuses what `--no-cache` refuses when a changed file gives a generic function of an unchanged module a type that its `JSON.encode` or `JSON.from` cannot take (#2277).
+
 ## [0.47.0-beta.1] - 2026-12-20
 
 ### Added

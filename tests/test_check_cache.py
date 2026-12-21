@@ -678,6 +678,43 @@ def test_a_generic_function_is_called_through_its_stub(ws):
     assert json.loads(failed[0][2])["code"] == "CHECK-TYPE-MISMATCH"
 
 
+# A generic function whose body calls JSON.encode, and one that reaches it through another generic function: their
+# JSON needs come from their bodies, which a stub must keep (#2277).
+ENCODES = {
+    "direct": "def enc[T](value: T) -> String\n  text = JSON.encode(value)\n  text\nend\n",
+    "inherited": ("def enc[T](value: T) -> String\n  text = wrap(value)\n  text\nend\n\n"
+                  "def wrap[T](value: T) -> String\n  text = JSON.encode(value)\n  text\nend\n"),
+}
+OTHER = "\ndef other(x: Int) -> Int\n  y = x + 1\n  y\nend\n"
+
+CONN = """struct Conn
+  id: Int
+
+  private
+
+  secret: String
+end
+
+def open() -> Conn = Conn(id: 1, secret: "s")
+"""
+
+
+@pytest.mark.parametrize("body", sorted(ENCODES))
+def test_a_generic_function_keeps_its_json_needs_in_its_stub(ws, body):
+    (ws.project / "lib.agc").write_text(ENCODES[body] + OTHER, encoding="utf-8")
+    (ws.project / "conn.agc").write_text(CONN, encoding="utf-8")
+    main = ws.project / "encode_main.agc"
+    text = 'import L from "lib"\nimport C from "conn"\n\ndef main() -> Void\n  puts(L.enc(C.open()%s))\nend\n'
+    main.write_text(text % ".id", encoding="utf-8")
+    assert alike_cold_and_warm(ws, main) == 0
+    stubs = [path.read_bytes() for path in entries(ws) if b"def other" in path.read_bytes()]
+    assert len(stubs) == 1 and b"y = x + 1" not in stubs[0] and b"JSON.encode(value)" in stubs[0]
+    main.write_text(text % "", encoding="utf-8")
+    assert alike_cold_and_warm(ws, main) == 1
+    done = ask(ws, ["--json", "check", main])
+    assert json.loads(done.stderr)["code"] == "CHECK-PRIVATE-FIELD"
+
+
 # A module with constants a default may name (a short one and a long string, which the stub keeps, being one literal)
 # and one that no default may (a long list, which the stub blanks).
 LIMITS = """SMALL = 7
