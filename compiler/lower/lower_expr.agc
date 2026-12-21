@@ -694,7 +694,7 @@ def emit_layout(cx: Lowering.Cx, fx: Lowering.Fx, type: Types.Type, span: Source
     return error(Lowering.internal(cx, "lower: no C struct layout or callback for #{Types.to_text(type)}", span))
   end
 
-  ok(Lowering.emit_const(fx, fx.next - 1, Ir.Imm.Text(layout), span))
+  ok(Lowering.emit_native_const(fx, fx.next - 1, layout, span))
 end
 
 # The key of a Task.await: Task.await_result when the task's result is a Result, because the VM turns a crash into an

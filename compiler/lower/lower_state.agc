@@ -11,7 +11,7 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Ir from "ir"
-import {VARIANT_CONST} from "lower_tables"
+import {NATIVE_CONST, VARIANT_CONST} from "lower_tables"
 
 ## The ops that write only R[a], after reading every operand, so R[a] may be an operand.
 DESTINATION_OPS = Set.new([
@@ -205,6 +205,13 @@ end
 ## (the REPL's image) renumbers this one too.
 def emit_variant_const(fx: Fx, dst: Int, id: Int, span: Source.Span) -> Fx
   made = Ir.Instr(op: "const", args: [dst], imm: Ir.Imm.Int(id), name: VARIANT_CONST, file: fx.file, spans: [span])
+  fx.with(code: fx.code.push(made))
+end
+
+## The state with a `const` of a text that holds struct and enum numbers (a C layout or signature), marked like the
+## variant id.
+def emit_native_const(fx: Fx, dst: Int, text: String, span: Source.Span) -> Fx
+  made = Ir.Instr(op: "const", args: [dst], imm: Ir.Imm.Text(text), name: NATIVE_CONST, file: fx.file, spans: [span])
   fx.with(code: fx.code.push(made))
 end
 
