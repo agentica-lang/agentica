@@ -149,21 +149,27 @@ static void test_wait_gets_the_push(void) {
 #ifndef AGC_NO_GC
 static agc_weak *_Atomic left;
 
-static __attribute__((noinline)) void leave_stale_below(void *object) {
+static __attribute__((noinline)) agc_weak *leave_stale_below(void) {
   void *volatile slots[1024];
-  for (size_t k = 0; k < 1024; k++) slots[k] = object;
-  (void)slots[0];
-}
-
-static __attribute__((noinline)) agc_weak *leave_stale(void) {
   void *object = agc_alloc_atomic(64);
   agc_weak *weak = agc_weak_new(object);
-  leave_stale_below(object);
+  for (size_t k = 0; k < 1024; k++) slots[k] = object;
+  (void)slots[0];
 #if defined(__x86_64__)
   __asm__ volatile("movq %0, %%xmm15" : : "r"(object) : "xmm15");
 #elif defined(__aarch64__)
   __asm__ volatile("fmov d31, %0" : : "r"(object) : "d31");
 #endif
+  return weak;
+}
+
+/* A frame that never holds the object, above the ones that do: agc_gc_clear_stack cannot clear the few words under its
+   caller where its own frame keeps the return address, the canary and padding. The wait's frame writes them in a
+   release build, but not at -O0 (make coverage). */
+static __attribute__((noinline)) agc_weak *leave_stale(void) {
+  void *volatile above[8] = {NULL};
+  agc_weak *weak = leave_stale_below();
+  (void)above[0];
   return weak;
 }
 
