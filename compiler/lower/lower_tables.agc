@@ -9,6 +9,9 @@ CODEC_BUILTINS = Set.new(["Codec.decode", "Codec.encode", "Codec.from", "Codec.m
 ENUM_NAME = "Enum.name"
 ENUM_PARSE = "Enum.parse"
 
+## The name of a `const` that holds a variant id (the first argument of Enum.parse): the REPL renumbers its imm.
+VARIANT_CONST = "variant"
+
 ## The fewest arms that test a variant for a case to jump through a table on the variant (`jump-variant`) instead of
 ## trying the arms in order.
 TABLE_ARMS = 3

@@ -1515,7 +1515,7 @@ def lower_parse(
   made = Lowering.window(fx, want)
   base = made.slot
   fx = Lowering.alloc(Lowering.alloc(Lowering.alloc(made.fx.with(next: base))))
-  fx = Lowering.emit_const(fx, base, Ir.Imm.Int(cx.variants["#{enum_name}.#{first}"]), span)
+  fx = Lowering.emit_variant_const(fx, base, cx.variants["#{enum_name}.#{first}"], span)
   fx = Lowering.emit_const(fx, base + 1, Ir.Imm.Text(Types.display_name(enum_name)), span)
   text = try lower_expression(cx, fx, args[0], base + 2, false, false)
   spans = [span, span, span, Ast.expr_span(args[0])]

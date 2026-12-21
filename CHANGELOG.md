@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `agentica repl`: `Enum.parse` knows the case names of its enum (it listed none and failed on every name).
+
 ## [0.47.0-beta.1] - 2026-12-20
 
 ### Added
