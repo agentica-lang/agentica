@@ -420,6 +420,15 @@ def test_json_decode_builds_the_current_type_of_a_name(tmp_path):
     assert (code(found[9]), start(found[9])) == ("REPL-KIND-CHANGE", {"line": 19, "column": 1})
 
 
+def test_enum_parse_names_the_cases_of_its_enum(tmp_path):
+    got = repl(tmp_path, "enum C\n  G\n  H\nend", 'C.parse("H")', "enum D\n  X\n  Y\nend", 'D.parse("Y")',
+               'C.parse("H")', 'def d_of(s: String) -> Result[D] = D.parse(s)', 'd_of("X")', 'D.parse("Q").ok?',
+               "enum D\n  V\n  W\nend", 'd_of("W")')
+    found = answers(got)
+    assert [found[index]["value"] for index in (1, 3, 4, 6, 7, 9)] == ["ok(C.H)", "ok(D.Y)", "ok(C.H)", "ok(D.X)",
+                                                                       "false", "ok(D.W)"]
+
+
 OLD_TYPES = """\
 struct P
   x: Int
