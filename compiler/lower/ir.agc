@@ -131,9 +131,9 @@ end
 ## for it run as those of a compile of the root alone. key is the module of the root, span its span and file its
 ## source. functions are the indexes of the functions the root has alone, and sources those of its source files. entry
 ## and globals are those of Program. start is its `<start>`, which stands in the place of the program's (`none` when no
-## function of the root reads a constant, so the VM starts its `main`), and other the empty function that stands in the
-## place of each function it does not have. names has the functions that have another name alone. written is
-## Program.written for the imports it reaches.
+## function of the root reads a constant, so the VM starts its `main`), and other the function that stands in the
+## place of each function it does not have, which ends the run when something calls it. names has the functions that
+## have another name alone. written is Program.written for the imports it reaches.
 struct Root
   key: String
   span: Source.Span

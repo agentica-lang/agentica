@@ -47,11 +47,11 @@ def root_of(
   end
 
   other = Ir.Function(
-    name: "<other>",
+    name: "<function of another root>",
     params: 0,
     captures: 0,
     slots: 1,
-    body: nothing(file, span),
+    body: trap(file, span),
     file: file,
     span: span,
   )
@@ -145,6 +145,12 @@ def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: In
 
   body = body.push(Ir.instr("tail-call", [0, main], file, [span]))
   shared.with(body: body.concat(nothing(file, span).drop(1)), file: file, span: span)
+end
+
+# A body that ends the run with RUNTIME-INTERNAL, as nothing may call it: `not` takes no Void.
+def trap(file: Int, span: Source.Span) -> List[Ir.Instr]
+  body = nothing(file, span)
+  body.take(2).push(Ir.instr("not", [0, 0], file, [span])).push(body[2])
 end
 
 # A body that gives Void: a function starts with a step and ends with a return.
