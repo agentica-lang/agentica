@@ -387,7 +387,7 @@ Inline test programs end their top-level `end` with `end\n\n`
 
 ## Comments and style
 
-Style and comments follow `.agents/skills/agentica-code-guidelines/`: a `##`
+Style and comments follow `skills/agentica-code-guidelines/`: a `##`
 block on each `def`, `struct` or `enum` you add or touch in `compiler/**/*.agc`.
 `make check-compiler` enforces the 119-column limit (`CHECK-LINE-TOO-LONG`,
 `[style]` of `compiler/agentica.toml`).
