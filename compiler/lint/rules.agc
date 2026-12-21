@@ -92,6 +92,16 @@ NESTED_WRAPPER = Rule(
   help: "write one layer",
 )
 
+## A `case` that turns an Optional into a List by hand. The help is set for a case whose value is a name.
+OPTIONAL_TO_A = Rule(
+  code: "LINT-OPTIONAL-TO-A",
+  message: "a case turns an Optional into a List by hand",
+  help: (
+    "write `value.to_a` for the value of the case, in parentheses when it is an operator, a pipe or a try: " +
+    "`(a or b).to_a`"
+  ),
+)
+
 ## An is_a? literal in a builtin family that names no kind of it. The message and the help are set per literal.
 ERROR_KIND = Rule(
   code: "LINT-ERROR-KIND",

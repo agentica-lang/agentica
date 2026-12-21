@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "666ae4c64384"
+source_hash: "99133ab2d989"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -567,7 +567,7 @@ end
 
 Una firma, un campo de estructura o un alias de tipo que declara `Result[Result[T]]` u `Optional[Optional[T]]` suele tener una capa de más: usa `try` sobre el valor interno para que quede un solo `Result`, o dale al fallo interno un error propio. Deja las dos capas solo cuando significan cosas distintas. Un anidamiento que hace un genérico, como `task.await` de una tarea que devuelve un `Result`, está bien.
 
-Lee a través de un Optional con `&.` (navegación segura) cuando `none` solo significa que no hay respuesta: `user.address&.city.unwrap_or("?")` lo dice en una línea, donde un `case` repite las dos ramas. Usa `case` cuando `none` necesita trabajo propio. Escribe `&.` en cada paso de una cadena (`a&.b&.c`):
+Lee a través de un Optional con `&.` (navegación segura) cuando `none` solo significa que no hay respuesta: `user.address&.city.unwrap_or("?")` lo dice en una línea, donde un `case` repite las dos ramas. Usa `case` cuando `none` necesita trabajo propio, pero no para convertir un Optional en una lista: `value.to_a` es `[x]` o `[]`. Escribe `&.` en cada paso de una cadena (`a&.b&.c`):
 
 ```agentica {mode="check"}
 # bad
@@ -868,4 +868,4 @@ end
 - `LINT-NEGATED-ELSE` y `LINT-BOOL-COMPARE`: [Nombres](#naming) y [Funciones](#functions).
 - `LINT-SINGLE-PIPE`, `LINT-NESTED-CALL` y `LINT-LAMBDA-CHAIN`: [Pipes](#pipes).
 - `LINT-TO-S-CONCAT` y `LINT-STRING-APPEND-IN-LOOP`: [Texto y colecciones](#text-and-collections).
-- `LINT-NESTED-WRAPPER`: [Errores](#errors).
+- `LINT-NESTED-WRAPPER` y `LINT-OPTIONAL-TO-A`: [Errores](#errors).
