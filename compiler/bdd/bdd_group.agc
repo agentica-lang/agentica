@@ -1,10 +1,10 @@
 ## Compiling the test files of a run together (issue #2361): the files of one folder are linked into one program
 ## (Linker.link_programs), which is checked and lowered once, and each file gets bytes of its own that hold what it has
 ## alone (Ir.Root). The bytes run as those of bdd_compile.agc do and differ only in the numbers of the tables. What
-## does not fit a group is compiled alone, as every file was: a file that is alone in its folder, one that uses native
-## code, one that imports another test file, and one that reaches a file with a problem.
+## does not fit a group is compiled alone, as every file was.
 
 import Front from "../analysis/front"
+import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
 import Writer from "../bytecode/bytecode_writer"
 import BytecodeCache from "../io/bytecode_cache"
@@ -15,6 +15,8 @@ import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Linker from "../modules/linker"
 import Modules from "../modules/modules"
+import Ast from "../syntax/ast"
+import T from "../syntax/types"
 
 ## A test file to compile: its path, and what gets the result with the place of the file in the run.
 struct Missed
@@ -23,156 +25,220 @@ struct Missed
   plan: BytecodeCache.Plan
 end
 
-## The files that no group fits, for the caller to compile alone, and the problem of each file that does not link, by
-## its `at`.
-struct Left
-  files: List[Missed]
-  problems: Map[Int, Problems.Problem]
-end
-
-## Compiles the files that a group fits and hands the bytes of each to `done` with its `at`.
-def compile(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[Left]
-  left = Left(files: [], problems: {})
+## Compiles the files that a group fits and hands the bytes of each to `done` with its `at`. The result is the other
+## files, for the caller to compile alone. A group only ever gives a program: any problem is left to the compile alone,
+## which gives the diagnostic.
+def compile(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[List[Missed]]
   folders: Map[String, List[Missed]] = {}
   for file in files
     folder = Paths.directory_of(real_path(settings, file.path))
     folders = folders.put(folder, folders.get(folder, []).push(file))
   end
 
+  written: Set[Int] = Set.new([])
   for folder in folders.keys
-    found = try compile_folder(folders[folder], settings, done)
-    left = left.with(files: left.files.concat(found.files))
-    for at in found.problems.keys
-      left = left.with(problems: left.problems.put(at, found.problems[at]))
-    end
+    written = written.union(try compile_folder(folders[folder], settings, done))
   end
 
-  ok(left)
+  ok(files.select do |file: Missed| !written.include?(file.at) end)
 end
 
 private
 
-# A group holds at most this many times the text that each of its files reaches: every file of the group has the tables
-# of the whole of it, which its test process loads.
+# A group holds at most SPREAD times the text that each of its files reaches, and SMALL bytes more: every file of the
+# group has the tables of the whole of it, which its test process loads.
 SPREAD = 2
+SMALL = 16_384
 
-# The files of a folder that linked: each by the key of its module, the program, the keys that each root reaches, and
-# the modules by key.
-struct Folder
+# How many times a group is checked. The roots that reach a file with a problem are taken out for the next.
+PASSES = 2
+
+# Files that linked together: each by the key of its module, the program, the keys that each root reaches, and the
+# modules by key.
+struct Linked
   files: Map[String, Missed]
-  linked: Linker.Linked
+  program: Linker.Linked
   reached: Map[String, List[String]]
   modules: Map[String, Linker.LinkedModule]
 end
 
-# The roots of a group and the keys of their modules.
+# The roots of a group, the keys of their modules and the size of the text of those.
 struct Group
   roots: List[String]
   modules: Set[String]
+  size: Int
 end
 
-def compile_folder(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[Left]
-  return ok(Left(files: files, problems: {})) if files.size < 2
-
-  by_path: Map[String, Missed] = {}
-  by_key: Map[String, Missed] = {}
-  for file in files
-    by_path = by_path.put(file.path, file)
-    by_key = by_key.put(real_path(settings, file.path), file)
-  end
-
-  programs = Linker.link_programs(by_path.keys, settings, Modules.no_parses())
-  # The first failure of a root is the one it has alone. A file that cannot be read has a problem of its own.
-  problems: Map[Int, Problems.Problem] = {}
-  for skipped in programs.skipped
-    case Front.read_root(settings.workspace, skipped.root)
-      Front.Root.Readable -> problems = problems.put(by_path[skipped.root].at, Front.link_problem(skipped.failure))
-      _ -> next
-    end
-  end
-
+# The files of one folder in groups. The result is the places of the files written.
+def compile_folder(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[Set[Int]]
   written: Set[Int] = Set.new([])
-  case programs.linked
-    some(linked) ->
-      folder = Folder(files: by_key, linked: linked, reached: programs.reached, modules: {})
-      for module in linked.modules
-        folder = folder.with(modules: folder.modules.put(module.key, module))
-      end
-
-      fitting = linked.roots.select do |root: String| fits?(folder, root) end
-      for group in groups(folder, fitting)
-        written = written.union(try compile_group(folder, group, settings, done))
+  case link(files, settings)
+    some(folder) ->
+      for group in groups(folder)
+        if group.roots.size == folder.program.roots.size
+          written = written.union(try compile_group(folder, group.roots, settings, done))
+        elsif group.roots.size > 1
+          # Linked again, so that its tables have no place for the nodes of the other files.
+          case link(group.roots.map do |root: String| folder.files[root] end, settings)
+            some(linked) -> written = written.union(try compile_group(linked, linked.program.roots, settings, done))
+            none -> next
+          end
+        end
       end
 
     none -> written = written
   end
 
-  left = files.select do |file: Missed| !written.include?(file.at) and !problems.has_key?(file.at) end
-  ok(Left(files: left, problems: problems))
+  ok(written)
 end
 
-# Whether the root may share a program: a test file that it imports is a module there and a root here, and
-# --deny-native refuses the whole program.
-def fits?(folder: Folder, root: String) -> Bool
-  !folder.reached[root].any? do |key: String|
-    native?(folder.modules[key]) or (key != root and folder.linked.roots.include?(key))
+# The files that link, or `none` when fewer than two do. Of two links to one file only one is here.
+def link(files: List[Missed], settings: Env.Settings) -> Optional[Linked]
+  by_key: Map[String, Missed] = {}
+  for file in files
+    by_key = by_key.put(real_path(settings, file.path), file)
+  end
+
+  return none if by_key.size < 2
+
+  paths = by_key.values.map do |file: Missed| file.path end
+  programs = Linker.link_programs(paths, settings, Modules.no_parses())
+  return none if programs.linked.none?
+
+  program = programs.linked.unwrap!
+  return none if program.roots.size < 2
+
+  modules: Map[String, Linker.LinkedModule] = {}
+  for module in program.modules
+    modules = modules.put(module.key, module)
+  end
+
+  some(Linked(files: by_key, program: program, reached: programs.reached, modules: modules))
+end
+
+# The roots that may share a program. Not a test file that another one imports, nor the one that imports it: it is
+# read as a test file or as a module, whichever comes first. Nor a root with a module that `apart?` keeps out, or with
+# no `main`, which does not compile.
+def fitting(folder: Linked) -> List[String]
+  roots = Set.new(folder.program.roots)
+  out: Set[String] = Set.new([])
+  for key in folder.modules.keys
+    if apart?(folder.modules[key])
+      out = out.add(key)
+    end
+  end
+
+  for root in folder.program.roots
+    if !folder.modules[root].declarations.any?(&main?)
+      out = out.add(root)
+    end
+
+    for key in folder.reached[root]
+      if key != root and roots.include?(key)
+        out = out.add(key)
+      end
+    end
+  end
+
+  folder.program.roots.select do |root: String| !folder.reached[root].any? do |key: String| out.include?(key) end end
+end
+
+# Whether a file keeps the roots that reach it out of a group, because it changes what the VM does with the whole
+# program or what the program prints: --deny-native refuses one with native code, the loader refuses one that calls a
+# host module it does not have, and JSON.schema writes the linked names of the types.
+def apart?(module: Linker.LinkedModule) -> Bool
+  marks = ["extern", "Native.", "host module", "JSON.schema"]
+  marks.any? do |mark: String| module.text.include?(mark) end or module.declarations.any?(&hosted?)
+end
+
+def main?(decl: Ast.Decl) -> Bool
+  case decl
+    Ast.Decl.Function(node) -> T.display_name(node.name) == "main"
+    _ -> false
   end
 end
 
-# The roots in groups, each in the first that stays within SPREAD with it, from the one that reaches most.
-def groups(folder: Folder, roots: List[String]) -> List[Group]
+def hosted?(decl: Ast.Decl) -> Bool
+  case decl
+    Ast.Decl.Function(node) -> node.host.some?
+    _ -> false
+  end
+end
+
+# The roots in groups, each in the first that stays within the limit with it, from the one that reaches most.
+def groups(folder: Linked) -> List[Group]
+  sizes: Map[String, Int] = {}
+  for key in folder.modules.keys
+    sizes = sizes.put(key, folder.modules[key].text.bytesize)
+  end
+
+  whole: Map[String, Int] = {}
+  roots = fitting(folder)
+  for root in roots
+    whole = whole.put(root, folder.reached[root].map { |key: String| sizes[key] }.sum)
+  end
+
   found: List[Group] = []
-  largest_first = roots.sort_by do |key: String| -text_size(folder, folder.reached[key]) end
+  largest_first = roots.sort_by do |root: String| -whole[root] end
   for root in largest_first
     keys = folder.reached[root]
+    place = -1
+    added = 0
+    at = 0
     # The roots come from the largest, so the limit of a group is the one of its last.
-    limit = text_size(folder, keys) * SPREAD
-    place = found.find_index do |group: Group| text_size(folder, group.modules.union(Set.new(keys)).to_a) <= limit end
+    while at < found.size and place < 0
+      room = whole[root] * SPREAD + SMALL - found[at].size
+      if room >= 0
+        added = keys.map { |key: String| added_size(found[at], sizes, key) }.sum
+        if added <= room
+          place = at
+        end
+      end
 
-    case place
-      some(at) ->
-        joined = Group(roots: found[at].roots.push(root), modules: found[at].modules.union(Set.new(keys)))
-        found = found.set(at, joined)
-      none -> found = found.push(Group(roots: [root], modules: Set.new(keys)))
+      at += 1
+    end
+
+    if place < 0
+      found = found.push(Group(roots: [root], modules: Set.new(keys), size: whole[root]))
+    else
+      group = found[place]
+      modules = group.modules.union(Set.new(keys))
+      found = found.set(place, Group(roots: group.roots.push(root), modules: modules, size: group.size + added))
     end
   end
 
   found
 end
 
-def text_size(folder: Folder, keys: List[String]) -> Int
-  size = 0
-  for key in keys
-    size += folder.modules[key].text.bytesize
-  end
+def added_size(group: Group, sizes: Map[String, Int], key: String) -> Int
+  return 0 if group.modules.include?(key)
 
-  size
+  sizes[key]
 end
 
-# Checks and lowers the group once and writes its files. The roots that reach a file with a problem are taken out, and
-# the rest is checked again. The result is the places of the files written.
+# Checks and lowers the roots once and writes their files. The result is the places of the files written.
 def compile_group(
-  folder: Folder,
-  group: Group,
+  group: Linked,
+  roots: List[String],
   settings: Env.Settings,
   done: Fn[Int, Bytes, Result[Void]],
 ) -> Result[Set[Int]]
-  roots = group.roots
-  while roots.size > 0
-    linked = slice(folder, roots)
+  left = roots
+  for _ in 0...PASSES
+    return ok(Set.new([])) if left.size < 2
+
+    linked = slice(group, left)
     case Front.check_linked(linked, settings)
       Front.Outcome.Rejected(problem) ->
-        kept = roots.select do |root: String|
-          !folder.reached[root].any? do |key: String| folder.modules[key].file == problem.file end
+        broken = broken_files(linked, settings).add(problem.file)
+        left = left.select do |root: String|
+          !group.reached[root].any? do |key: String| broken.include?(group.modules[key].file) end
         end
 
-        return ok(Set.new([])) if kept.size == roots.size
-
-        roots = kept
       Front.Outcome.Done(front) ->
-        case Lowering.lower_roots(linked, front.checked, folder.reached)
+        case Lowering.lower_roots(linked, front.checked, group.reached)
           Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
-          Lowering.Lowered.Done(program) -> return write(folder, program, settings, done)
+          Lowering.Lowered.Done(program) -> return write(group, program, settings, done)
         end
     end
   end
@@ -180,19 +246,27 @@ def compile_group(
   ok(Set.new([]))
 end
 
+# The files with a problem in the body of a function, all found in one check.
+def broken_files(linked: Linker.Linked, settings: Env.Settings) -> Set[String]
+  case Checker.check_recovering(linked, settings)
+    Checker.Recovering.Done(found) -> Set.new(found.problems.map do |problem: Problems.Problem| problem.file end)
+    Checker.Recovering.Failed(problem) -> Set.new([problem.file])
+  end
+end
+
 # The program of `roots` alone, its modules in the order that the first root links them, then the next.
-def slice(folder: Folder, roots: List[String]) -> Linker.Linked
-  keys = roots.flat_map do |root: String| folder.reached[root] end
-  folder.linked.with(
-    root: folder.modules[roots[0]].parsed,
-    modules: keys.uniq.map do |key: String| folder.modules[key] end,
+def slice(group: Linked, roots: List[String]) -> Linker.Linked
+  keys = roots.flat_map do |root: String| group.reached[root] end
+  group.program.with(
+    root: group.modules[roots[0]].parsed,
+    modules: keys.uniq.map do |key: String| group.modules[key] end,
     roots: roots,
   )
 end
 
 # Writes the file of each root that the lowering gave.
 def write(
-  folder: Folder,
+  group: Linked,
   program: Ir.Program,
   settings: Env.Settings,
   done: Fn[Int, Bytes, Result[Void]],
@@ -206,10 +280,10 @@ def write(
           Writer.Written.Failed(_) -> next
           Writer.Written.Done(bytes) ->
             key = program.roots[at].key
-            own = folder.reached[key].map do |name: String| folder.modules[name] end
-            BytecodeStore.store(folder.files[key].plan, settings, own, bytes)
-            try done.call(folder.files[key].at, bytes)
-            written = written.add(folder.files[key].at)
+            own = group.reached[key].map do |name: String| group.modules[name] end
+            BytecodeStore.store(group.files[key].plan, settings, own, bytes)
+            try done.call(group.files[key].at, bytes)
+            written = written.add(group.files[key].at)
         end
       end
   end
@@ -218,6 +292,3 @@ def write(
 end
 
 def real_path(settings: Env.Settings, path: String) -> String = settings.workspace.real_path.call(path).unwrap_or(path)
-
-# Whether a file may use native code, which --deny-native refuses in the whole program.
-def native?(module: Linker.LinkedModule) -> Bool = module.text.include?("extern") or module.text.include?("Native.")

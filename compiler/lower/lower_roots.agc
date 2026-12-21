@@ -1,7 +1,7 @@
 ## What the file of one root holds, for a program that several roots share (Ir.Root): the functions, the constants and
 ## the sources the root has when it is compiled alone. The tables of the shared program (types, constants, spans) are
-## those of all the roots, so only the numbers in the file differ from the ones of a compile alone, and no output of a
-## program shows a number, except the keys of JSON.schema.
+## those of all the roots, so only the numbers in the file differ from the ones of a compile alone. A program shows no
+## such number, except in the keys of JSON.schema, in the names of a profile and in the name of a regex constant.
 
 import Defaults from "../check/defaults"
 import Linker from "../modules/linker"
@@ -36,7 +36,7 @@ def root_of(
 
   return none if functions.to_a.any? do |index: Int| program.functions[index].body.any?(&schema?) end
 
-  names = plain_names(program, functions)
+  names = plain_names(program, functions, reach[0].prefix)
   return none if names.none?
 
   sources = Set.new(functions.to_a.map do |index: Int| program.functions[index].file end)
@@ -100,22 +100,31 @@ def defaulted?(decl: Ast.Decl) -> Bool
   end
 end
 
-# The names of the instances that got a number (`row[Pair]#2`, comptime_templates.agc) because another root has one of
+# The names that are not the same alone: those of the root file, without the prefix that only a shared program
+# gives it,
+# and those of the instances that got a number (`row[Pair]#2`, comptime_templates.agc) because another root has one of
 # the same name, without it; `none` when the root itself has both.
-def plain_names(program: Ir.Program, functions: Set[Int]) -> Optional[Map[Int, String]]
+def plain_names(program: Ir.Program, functions: Set[Int], prefix: String) -> Optional[Map[Int, String]]
   names: Map[Int, String] = {}
   bases: Set[String] = Set.new([])
   for index in functions.to_a
-    name = program.functions[index].name
-    parts = name.split("]#")
+    linked = program.functions[index].name
+    parts = linked.split("]#")
+    name = linked
     if parts.size > 1
       name = "#{parts[0]}]"
-      names = names.put(index, name)
     end
 
     return none if name.end_with?("]") and bases.include?(name)
 
     bases = bases.add(name)
+    if name.start_with?(prefix)
+      name = name.slice(prefix.length, name.length - prefix.length)
+    end
+
+    if name != linked
+      names = names.put(index, name)
+    end
   end
 
   some(names)

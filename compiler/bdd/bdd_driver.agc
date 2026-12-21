@@ -10,6 +10,7 @@
 
 import Pipeline from "../app/pipeline"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
+import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
@@ -314,9 +315,8 @@ def compile_tests(
     at += 1
   end
 
-  left = try Group.compile(missed, tested, write)
-  problems = left.problems
-  for file in left.files
+  problems: Map[Int, Problems.Problem] = {}
+  for file in try Group.compile(missed, tested, write)
     case Compile.missed(file.path, tested, "cannot read the test file #{file.path}", file.plan)
       Pipeline.Compiled.Rejected(problem) -> problems = problems.put(file.at, problem)
       Pipeline.Compiled.Bytes(bytes) -> try write.call(file.at, bytes)

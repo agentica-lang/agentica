@@ -44,11 +44,11 @@ the programming skill or the site).
   one link, one check and one lowering for each group, then a file for each
   test with its own functions, constants and `<start>`
   (`lower/lower_roots.agc`). Any other function is a stand-in that ends the
-  run with `RUNTIME-INTERNAL`. A new thing in the output that depends on the
-  whole program (a number, a linked name) must be the same as when the file is
-  compiled alone, or the root must be left out (`Roots.root_of`, `fits?`), so
-  that the driver compiles it alone. `tests/test_unit_test_groups.py`
-  compares both.
+  run with `RUNTIME-INTERNAL`. A group only ever gives a program: a problem is
+  left to the compile alone, which gives the diagnostic. What the VM or the
+  output of a program takes from the whole program (a number, a linked name, a
+  builtin that is missing) must be the same alone, or `apart?` keeps the file
+  out. `tests/test_unit_test_groups.py` compares both.
 - Discovery is in the driver because `File.stat` follows links: `File.lstat`
   sees links, folder links are skipped, and an unreadable folder or entry, a
   broken `.feature` link or a name with U+FFFD (what `Dir.list` leaves for

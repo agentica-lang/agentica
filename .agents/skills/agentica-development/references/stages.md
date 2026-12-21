@@ -172,9 +172,9 @@ name.
   `HttpWire` is also left out of `help`, its JSON and every "did you mean".
 - The linked program carries the root's `docs` and module doc; nothing after the
   parser reads them.
-- `link_programs` (the query commands and `agentica test`) links several roots into one program; a
-  root whose load or rewrite fails is dropped whole (`Linker.Left`), so the
-  others still link.
+- `link_programs` (the query commands and `agentica test`) links several roots
+  into one program; a root whose load or rewrite fails is dropped whole
+  (`Linker.Left`), so the others still link.
 - `import {a, B as C}` names live in a per-file `named` table (`bind_names`),
   filled once the module is loaded, since the checks need its exports. Per
   entry, in order: `CHECK-IMPORT-NAME` at the original name;

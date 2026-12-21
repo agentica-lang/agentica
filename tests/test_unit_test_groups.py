@@ -5,10 +5,12 @@ compiled with others is read from its entry of the bytecode cache: its program h
 only another file has.
 """
 import json
+import re
 import struct
 
 import pytest
 
+from tests.agentica_test import POSIX_PYTHON, ROOT, host_only
 from tests.package_support import Workspace, dependency
 from tests.test_bytecode_cache import GREETER, agentica, split, stamp
 
@@ -62,15 +64,18 @@ def helper() -> Int = limit()
 
 def test_t() -> Result[Void] = Test.assert(bad() == 1, "no")
 '''),
+    "bad_import_too": (0, False, '''import {bad} from "../src/bad"
+import {limit} from "../src/shared"
+
+def test_t() -> Result[Void] = Test.assert(bad() == limit(), "no")
+'''),
+    "bad_parse": (0, False, "def test_t( -> Result[Void] = ok()\n"),
     "bad_type": (0, False, '''import {limit} from "../src/shared"
 
 def test_t() -> Result[Void] = Test.assert(limit() == "a", "no")
 '''),
-    "both_mains": (0, False, '''def test_t() -> Result[Void] = ok()
-
-def main() -> Void
-  puts("x")
-end
+    "bad_utf8": (0, False, b"# \xff\n"),
+    "bare": (1, True, '''def test_bare() -> Result[Void] = ok()
 '''),
     "generics": (3, True, '''import Shared from "../src/shared"
 
@@ -84,11 +89,7 @@ def test_row() -> Result[Void] = Test.assert(false, Shared.row(Pair(left: 1), 0)
 
 def test_user() -> Result[Void] = Test.assert(false, Shared.row(Shared.User(name: "u"), 1))
 '''),
-    "imports_test": (1, False, '''import {test_passes} from "assert_test"
-
-def test_other() -> Result[Void] = test_passes()
-'''),
-    "instances": (3, True, '''import Shared from "../src/shared"
+    "generics_other": (3, True, '''import Shared from "../src/shared"
 
 struct Pair
   up: String
@@ -99,6 +100,47 @@ def test_fails_inside() -> Result[Void] = Test.assert(Shared.row(Pair(up: "x"), 
 def test_row() -> Result[Void] = Test.assert(false, Shared.row(Pair(up: "x"), 0))
 
 def test_trace() -> Result[Void] = Test.assert(Shared.third([1]) == 1, "no")
+'''),
+    "generics_twice": (1, False, '''import Pairs from "../src/pairs"
+import Shared from "../src/shared"
+
+struct Pair
+  mine: Int
+end
+
+def test_both() -> Result[Void]
+  Test.assert(false, "#{Shared.row(Pair(mine: 1), 0)} #{Shared.row(Pairs.Pair(), 9)}")
+end
+'''),
+    "host_call": (0, False, '''host module Serial
+  def open(path: String) -> Bool
+end
+
+def test_open() -> Result[Void] = Test.assert(Serial.open("x"), "no")
+'''),
+    "host_one": (1, False, '''host module Serial
+  def open(path: String) -> Bool
+end
+
+def test_host() -> Result[Void] = ok()
+'''),
+    "host_two": (1, False, '''host module Serial
+  def open(path: String) -> Bool
+end
+
+def test_host() -> Result[Void] = ok()
+'''),
+    "imported": (0, False, '''def twice(n: Int) -> Int = n * 2
+
+def test_twice() -> Result[Void] = Test.assert(false, "never runs")
+
+def main() -> Void
+  Test.run([Test.test("other", -> { ok() })])
+end
+'''),
+    "an_importer": (1, False, '''import {twice} from "imported_test"
+
+def test_twice() -> Result[Void] = Test.assert(twice(2) == 4, "no")
 '''),
     "json": (1, True, '''import {slow} from "../src/shared"
 
@@ -122,7 +164,22 @@ private
 
 def helper() -> Int = slow()
 '''),
+    "native": (1, False, '''extern "no_such_library"
+  def labs(n: C.Long) -> C.Long
+end
+
+def test_native() -> Result[Void] = ok()
+'''),
     "no_main": (0, False, '''def nothing() -> Int = 1
+'''),
+    "regex": (1, True, '''import Regex from "std/regex"
+import {limit} from "../src/shared"
+
+def test_regex() -> Result[Void] = Test.assert(Regex.match?("a#{limit()}", /^a[0-9]+$/), "no")
+'''),
+    "regex_too": (1, True, '''import Regex from "std/regex"
+
+def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), "no match")
 '''),
     "schema": (1, False, '''import {User} from "../src/shared"
 
@@ -141,6 +198,10 @@ def test_t() -> Result[Void] = ok()
 }
 
 
+# In the order of a run.
+NAMES = sorted(FILES, key=lambda name: f"{name}_test.agc")
+
+
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     folder = tmp_path_factory.mktemp("group")
@@ -154,8 +215,10 @@ def write(folder, files, shared=SHARED):
     (folder / "agentica.toml").write_text('name = "demo"\n', encoding="utf-8")
     (folder / "src" / "shared.agc").write_text(shared, encoding="utf-8")
     (folder / "src" / "bad.agc").write_text('def bad() -> Int = "x"\n', encoding="utf-8")
+    (folder / "src" / "pairs.agc").write_text("struct Pair\n  theirs: Int = 7\nend\n", encoding="utf-8")
     for name, source in files.items():
-        (folder / "test" / f"{name}_test.agc").write_text(source, encoding="utf-8")
+        data = source if isinstance(source, bytes) else source.encode("utf-8")
+        (folder / "test" / f"{name}_test.agc").write_bytes(data)
 
 
 def report(folder, cache, *words, **extra):
@@ -194,10 +257,10 @@ def private(folder):
     return folder
 
 
-@pytest.mark.parametrize("options", [[], ["--jobs", "4"], ["--isolate"], ["--coverage"]], ids=" ".join)
+@pytest.mark.parametrize("options", [[], ["--jobs", "4"], ["--isolate"], ["--coverage"], ["--deny-native"]], ids=" ".join)
 def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, options):
     alone, codes, lines = [], [], {}
-    for name in FILES:
+    for name in NAMES:
         code, files = report(project, private(tmp_path / name), *options, f"test/{name}_test.agc")
         assert grouped(tmp_path / name) == []
         codes.append(code)
@@ -211,14 +274,17 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
                 for line, count in counts.items():
                     total[line] = total.get(line, 0) + count
     together = private(tmp_path / "together")
+    refused = {"native", "host_call"} if "--deny-native" in options else set()
     for _ in ("compiled", "from the cache"):
         code, files = report(project, together, *options, "test")
-        assert files == alone
-        assert code == max(codes) == 1
-        assert [len(file["scenarios"]) for file in files] == [count for count, _, _ in FILES.values()]
+        assert [name for name, one, other in zip(NAMES, files, alone) if one != other] == []
+        assert len(files) == len(alone) == len(NAMES)
+        assert code == max(codes)
+        assert [len(file["scenarios"]) for file in files] == [
+            0 if name in refused else FILES[name][0] for name in NAMES]
         if "--coverage" in options:
             assert covered(project) == lines
-    assert grouped(together) == [name for name, (_, joined, _) in FILES.items() if joined]
+    assert grouped(together) == sorted(name for name, (_, joined, _) in FILES.items() if joined)
 
 
 def test_the_projects_of_one_run_keep_their_own_modules_and_dependencies(tmp_path):
@@ -262,6 +328,7 @@ def test_an_edit_compiles_again_the_files_that_read_it_and_no_other(tmp_path):
         (lambda: (test / "c_test.agc").write_text(GOOD % 20), ["test/c_test.agc"], "c", {"c": True}),
         (lambda: (test / "d_test.agc").write_text(GOOD % 20), ["test"], "d", {"a": False, "b": False, "c": True, "d": True}),
         (lambda: (test / "a_test.agc").unlink(), ["test"], "", {"b": False, "c": True, "d": True}),
+        (lambda: (test / "d_test.agc").rename(test / "e_test.agc"), ["test"], "e", {"b": False, "c": True, "e": True}),
     ]
     for at, (change, words, written, passes) in enumerate(steps):
         change()
@@ -271,6 +338,17 @@ def test_an_edit_compiles_again_the_files_that_read_it_and_no_other(tmp_path):
         ran = {file["path"][-len("a_test.agc")]: file["scenarios"][0]["status"] == "passed" for file in files}
         assert ran == passes, (at, files)
         assert "".join(sorted(name[0] for name in after if after[name] != before.get(name))) == written, at
+
+
+@host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
+def test_two_links_to_one_test_file_report_as_two_files(tmp_path):
+    write(tmp_path, {name: GOOD % 11 for name in "ab"})
+    for name in "cd":
+        (tmp_path / "test" / f"{name}_test.agc").symlink_to("a_test.agc")
+    alone = [report(tmp_path, private(tmp_path / name), f"test/{name}_test.agc")[1][0] for name in "abcd"]
+    code, files = report(tmp_path, private(tmp_path / "cache"), "test")
+    assert files == alone
+    assert code == 1
 
 
 def functions(program, name):
@@ -301,3 +379,11 @@ def test_a_call_of_a_function_of_another_file_ends_the_run(tmp_path):
     (tmp_path / "patched.agcb").write_bytes(program)
     done = agentica(tmp_path, "run", "--", "patched.agcb")
     assert done.code == 1 and "RUNTIME-INTERNAL" in done.stderr, done.stderr
+
+
+def test_the_loader_knows_no_other_instruction_that_names_a_function():
+    # A root keeps the functions that its instructions name (`named` in compiler/lower/lower_roots.agc).
+    source = (ROOT / "vm" / "loader.c").read_text(encoding="utf-8")
+    checks = source.split('"function index out of range"')[:-1]
+    names = [re.findall(r"case AGC_OP_(\w+):", part.rsplit("break;", 1)[1]) for part in checks]
+    assert names == [["CALL", "TAIL_CALL"], ["CLOSURE"]]
