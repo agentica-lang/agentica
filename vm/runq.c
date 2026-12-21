@@ -54,7 +54,7 @@ struct agc_runq {
 /* A sleep on the queue, for the function that agc_gc_blocking runs. */
 typedef struct {
   agc_runq *q;
-  uint64_t ms; /* UINT64_MAX is no time limit */
+  uint64_t due_ms; /* UINT64_MAX is no time limit */
 } sleep_call;
 
 /* A short lock, which the loop's thread may take: it is held to link or unlink tasks, its waits give it back
@@ -213,44 +213,21 @@ static void leave_idle(agc_runq *q) {
   q->epoch++;
 }
 
-/* Runs marked blocked, so it reads the queue but takes no task. */
+/* Runs marked blocked, so it reads the queue but takes no task. The time left is read here, since entering the blocked
+   state may have waited for a collection. */
 static void sleep_now(void *arg) {
   const sleep_call *s = arg;
-  queue_lock(s->q);
-  if (must_wait(s->q)) {
-    if (s->ms == UINT64_MAX) agc_sys_cond_wait(&s->q->wake, &s->q->lock);
-    else (void)agc_sys_cond_timedwait(&s->q->wake, &s->q->lock, s->ms * UINT64_C(1000000));
-  }
-  queue_unlock(s->q);
-}
-
-static __attribute__((noinline)) agc_task *shared_wait(agc_runq *q, uint64_t due_ms) {
+  agc_runq *q = s->q;
   queue_lock(q);
-  bool idle = false;
-  while (must_wait(q)) {
-    sleep_call call = {q, UINT64_MAX};
-    if (due_ms != UINT64_MAX) {
-      uint64_t now = agc_clock_ms();
-      if (now >= due_ms) break;
-      /* At most an hour per wait, so the nanoseconds never overflow; the loop waits again for the rest. */
-      call.ms = due_ms - now < WAIT_SLICE_MS ? due_ms - now : WAIT_SLICE_MS;
-    }
-    if (!idle) {
-      idle = true;
-      /* enter_idle may drop the lock: test the queue and the clock again before the wait. */
-      enter_idle(q);
-      continue;
-    }
-    /* Without the lock: entering and leaving the blocked state take the collector's lock, which is held through a
-       collection. The loop tests the queue again, so a wake in the gaps is not lost. */
-    queue_unlock(q);
-    agc_gc_blocking(sleep_now, &call);
-    queue_lock(q);
+  if (must_wait(q) && s->due_ms == UINT64_MAX) {
+    agc_sys_cond_wait(&q->wake, &q->lock);
+  } else if (must_wait(q)) {
+    uint64_t now = agc_clock_ms();
+    /* At most an hour per wait, so the nanoseconds never overflow; the caller's loop waits again for the rest. */
+    uint64_t left = s->due_ms - now < WAIT_SLICE_MS ? s->due_ms - now : WAIT_SLICE_MS;
+    if (now < s->due_ms) (void)agc_sys_cond_timedwait(&q->wake, &q->lock, left * UINT64_C(1000000));
   }
-  if (idle) leave_idle(q);
-  bool chain;
-  agc_task *t = take_waited(q, &chain);
-  return leave_with(q, t, chain);
+  queue_unlock(q);
 }
 
 agc_task *agc_runq_wait(agc_runq *q) { return agc_runq_wait_until(q, UINT64_MAX); }
@@ -261,12 +238,31 @@ agc_task *agc_runq_wait(agc_runq *q) { return agc_runq_wait_until(q, UINT64_MAX)
    untimed, so one deadline does not wake every idle scheduler. A solo queue never waits.
    The sleep keeps no dead object alive (#2360). It is marked blocked for the collector, which would scan the vector
    registers of a stopped thread: they keep what the last turn, or the thread that started this one, left there. The
-   stack is cleared before the frames of the wait, whose gaps would show the last turn's pointers. */
+   caller clears the stack below its own frame first (agc_gc_clear_stack): the frames of the wait have gaps, this one
+   too, that would show the last turn's pointers. */
 agc_task *agc_runq_wait_until(agc_runq *q, uint64_t due_ms) {
   bool chain;
   if (q->solo) return take_waited(q, &chain);
-  agc_gc_clear_stack();
-  return shared_wait(q, due_ms);
+  queue_lock(q);
+  bool idle = false;
+  while (must_wait(q)) {
+    if (due_ms != UINT64_MAX && agc_clock_ms() >= due_ms) break;
+    if (!idle) {
+      idle = true;
+      /* enter_idle may drop the lock: test the queue and the clock again before the wait. */
+      enter_idle(q);
+      continue;
+    }
+    /* Without the lock: entering and leaving the blocked state take the collector's lock, which is held through a
+       collection. sleep_now and the loop test the queue again, so a wake in the gaps is not lost. */
+    queue_unlock(q);
+    sleep_call call = {q, due_ms};
+    agc_gc_blocking(sleep_now, &call);
+    queue_lock(q);
+  }
+  if (idle) leave_idle(q);
+  agc_task *t = take_waited(q, &chain);
+  return leave_with(q, t, chain);
 }
 
 /* `calibrated` holds the nanoseconds that PAUSE_CALIBRATION pauses took, timed once by the first caller (a race times

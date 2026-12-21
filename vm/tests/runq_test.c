@@ -171,6 +171,7 @@ static void wait_over_stale(void *arg) {
   const bool *timed = arg;
   assert(agc_gc_thread_enter());
   atomic_store(&left, leave_stale());
+  agc_gc_clear_stack(AGC_CLEAR_IDLE);
   agc_task *t = *timed ? agc_runq_wait_until(vm.rt->runq, agc_clock_ms() + 60000) : agc_runq_wait(vm.rt->runq);
   assert(t);
   agc_gc_thread_leave();
@@ -182,7 +183,7 @@ static void test_an_idle_wait_keeps_no_stale_pointer(bool timed) {
   atomic_store(&left, NULL);
   uv_thread_t waiter;
   assert(uv_thread_create(&waiter, wait_over_stale, &timed) == 0);
-  while (!atomic_load(&left)) uv_sleep(1);
+  while (!atomic_load(&left) || agc_runq_stats(vm.rt->runq).idle != 1) uv_sleep(1);
   uv_sleep(50);
   for (int round = 0; round < 5; round++) agc_gc_collect();
   assert(!agc_weak_get(atomic_load(&left)));
