@@ -28,6 +28,7 @@ IGNORED_NAMESPACES = {
     "NAME",  # a placeholder constant of a prose example, NAME.size
     "OUT",  # a placeholder of a command line, OUT.agcb
     "PID",  # a placeholder of a file name, PID.map
+    "SKILL",  # the file name SKILL.md
     "Session",  # a field of the std/analysis Session in prose
     "Shape",  # a struct of a prose example (Shape.codec)
     "Struct",  # Ruby's Struct.new, and Type.size of a prose example
