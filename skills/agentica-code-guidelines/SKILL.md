@@ -177,7 +177,8 @@ Change style only in code you touch. Restyle untouched code separately.
   task that returns a `Result`) is fine.
 - Read through an Optional with `&.` when `none` only means no answer
   (`user.address&.city.unwrap_or("?")`); use `case` when `none` needs work of
-  its own. Write `&.` at each step of a chain (`a&.b&.c`). Do not let it hide a
+  its own, but not to make a list of it: `value.to_a` (`LINT-OPTIONAL-TO-A`).
+  Write `&.` at each step of a chain (`a&.b&.c`). Do not let it hide a
   failure: a member that returns a `Result` gives `Optional[Result[T]]`, so make
   the Optional a `Result` first (`to_result`, `try`); a member that returns
   `Void` (`logger&.log("x")`) does nothing for `none`, which is right only for

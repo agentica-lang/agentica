@@ -5,6 +5,7 @@ import {ENTRIES} from "../catalog/builtins"
 import Problems from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
+import Cases from "rule_case"
 import Rules from "rules"
 import Shape from "shape"
 
@@ -25,6 +26,7 @@ def suggestions(
       single_pipe(file, node, chained, functions).concat(nested_call(file, node, chained, aliases))
     Ast.Expr.MethodCall(node) -> lambda_chain(file, expr, node.span, chained, functions)
     Ast.Expr.FieldAccess(node) -> lambda_chain(file, expr, node.span, chained, functions)
+    Ast.Expr.Case(node) -> Cases.suggestions(file, node)
     _ -> []
   end
 end

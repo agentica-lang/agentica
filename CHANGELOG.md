@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `agentica lint` suggests `value.to_a` (`LINT-OPTIONAL-TO-A`) for a `case` with the arms `some(x) -> [x]` and `none -> []` (#2368).
+
 ### Changed
 
 - `agentica check` over a folder or several files parses a module that many of them import about once, not once for each: less than half the CPU time on a project of 300 files.

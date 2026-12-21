@@ -566,7 +566,7 @@ end
 
 A signature, a struct field or a type alias that declares `Result[Result[T]]` or `Optional[Optional[T]]` is usually one layer too many: use `try` on the inner value so one `Result` is left, or give the inner failure an error of its own. Keep both layers only when they mean different things. A nesting that a generic makes, such as `task.await` of a task that returns a `Result`, is fine.
 
-Read through an Optional with `&.` (safe navigation) when `none` only means there is no answer: `user.address&.city.unwrap_or("?")` says it in one line, where a `case` repeats both arms. Use `case` when `none` needs work of its own. Write `&.` at each step of a chain (`a&.b&.c`):
+Read through an Optional with `&.` (safe navigation) when `none` only means there is no answer: `user.address&.city.unwrap_or("?")` says it in one line, where a `case` repeats both arms. Use `case` when `none` needs work of its own, but not to turn an Optional into a list: `value.to_a` is `[x]` or `[]`. Write `&.` at each step of a chain (`a&.b&.c`):
 
 ```agentica {mode="check"}
 # bad
@@ -867,4 +867,4 @@ end
 - `LINT-NEGATED-ELSE` and `LINT-BOOL-COMPARE`: [Naming](#naming) and [Functions](#functions).
 - `LINT-SINGLE-PIPE`, `LINT-NESTED-CALL` and `LINT-LAMBDA-CHAIN`: [Pipes](#pipes).
 - `LINT-TO-S-CONCAT` and `LINT-STRING-APPEND-IN-LOOP`: [Text and collections](#text-and-collections).
-- `LINT-NESTED-WRAPPER`: [Errors](#errors).
+- `LINT-NESTED-WRAPPER` and `LINT-OPTIONAL-TO-A`: [Errors](#errors).
