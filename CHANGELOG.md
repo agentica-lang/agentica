@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `agentica check` over a folder or several files parses a module that many of them import about once, not once for each: less than half the CPU time on a project of 300 files.
 - Unused heap pages go back to the system by default after a memory peak; `AGENTICA_GC_UNMAP=off` keeps them (#2349).
 
 ### Fixed

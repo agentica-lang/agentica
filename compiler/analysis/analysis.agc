@@ -10,6 +10,7 @@ import DiagnosticModel from "../diagnostics/diagnostic_model"
 import Problems from "../diagnostics/problem"
 import Env from "../modules/link_env"
 import Linker from "../modules/linker"
+import Modules from "../modules/modules"
 import TestFiles from "../modules/test_files"
 import Workspace from "../modules/workspace"
 import Outline from "../query/outline"
@@ -37,6 +38,12 @@ enum Verdict
   Passed
   Unreadable
   Rejected(Problems.Problem)
+end
+
+## What `check` found for one of several files, and the parsed files that the check of the next one may take.
+struct Shared
+  verdict: Verdict
+  parses: Modules.Parses
 end
 
 ## The outline of a file, the file cannot be read, or the first problem.
@@ -88,14 +95,21 @@ end
 ## `Cache.empty()` gives the same answer.
 def check(cache: Cache.Cache, given: Env.Settings, path: String) -> Verdict
   settings = TestFiles.for_root(given, path)
-  case Front.read_root(settings.workspace, path)
-    Front.Root.Unreadable(_) -> Verdict.Unreadable
-    Front.Root.Invalid(problem) -> Verdict.Rejected(problem)
-    Front.Root.Readable ->
-      case Front.query_checked(cache, path, settings)
-        Front.Outcome.Rejected(problem) -> Verdict.Rejected(problem)
-        Front.Outcome.Done(_) -> Verdict.Passed
-      end
+  case unread(settings, path)
+    some(verdict) -> verdict
+    none -> verdict_of(Front.query_checked(cache, path, settings))
+  end
+end
+
+## `check` of one of several files: `parses` is what the check of the files before it left (Front.query_sharing), which
+## saves work and never changes the verdict.
+def check_sharing(parses: Modules.Parses, given: Env.Settings, path: String) -> Shared
+  settings = TestFiles.for_root(given, path)
+  case unread(settings, path)
+    some(verdict) -> Shared(verdict: verdict, parses: parses)
+    none ->
+      found = Front.query_sharing(parses, path, settings)
+      Shared(verdict: verdict_of(found.outcome), parses: found.parses)
   end
 end
 
@@ -390,6 +404,22 @@ enum Partly
   Done(Partial.Recovered)
   Unreadable
   Rejected(Problems.Problem)
+end
+
+# The verdict of a root file that cannot be read as UTF-8, `none` when it can.
+def unread(settings: Env.Settings, path: String) -> Optional[Verdict]
+  case Front.read_root(settings.workspace, path)
+    Front.Root.Unreadable(_) -> some(Verdict.Unreadable)
+    Front.Root.Invalid(problem) -> some(Verdict.Rejected(problem))
+    Front.Root.Readable -> none
+  end
+end
+
+def verdict_of(outcome: Front.Outcome) -> Verdict
+  case outcome
+    Front.Outcome.Rejected(problem) -> Verdict.Rejected(problem)
+    Front.Outcome.Done(_) -> Verdict.Passed
+  end
 end
 
 # `skipping` is true for a question that reads only the root file's nodes (`type-at`), which may use the cache of

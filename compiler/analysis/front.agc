@@ -38,6 +38,12 @@ enum Outcome
   Rejected(Problems.Problem)
 end
 
+## The outcome of one root of several, and the parsed files that the check of the next root may take.
+struct Shared
+  outcome: Outcome
+  parses: Modules.Parses
+end
+
 ## Reads the root file once through `workspace`, so a file that cannot be read or decoded is told apart from a problem
 ## of the program. The linker reads it again; every problem names `path` as it was given.
 def read_root(workspace: Workspace.Workspace, path: String) -> Root
@@ -96,24 +102,34 @@ def query_checked(cache: Cache.Cache, path: String, settings: Env.Settings) -> O
     return query_cached(cache, path, settings)
   end
 
-  first = Modules.load_checked(path, settings, true)
-  return query_cached(cache, path, settings) if !first.ok?
+  query_sharing(Modules.no_parses(), path, settings).outcome
+end
 
-  loaded = first.unwrap!
+## Like `query_checked` for one of several roots: `parses` holds what the roots before it left, and the result has
+## what the next one may take. They only save parsing again the files that several roots import, so the outcome is the
+## same with any. With the check cache off nothing is shared.
+def query_sharing(parses: Modules.Parses, path: String, settings: Env.Settings) -> Shared
+  cache = Cache.empty()
+  return Shared(outcome: query_cached(cache, path, settings), parses: parses) if !settings.workspace.check_cache.on
+
+  first = Modules.load_checked(path, settings, true, parses)
+  return Shared(outcome: query_cached(cache, path, settings), parses: parses) if !first.ok?
+
+  loaded = first.unwrap!.loaded
+  left = first.unwrap!.parses
   if unvouched?(loaded)
-    second = Modules.load_checked(path, settings, false)
-    return query_cached(cache, path, settings) if !second.ok?
+    second = Modules.load_checked(path, settings, false, left)
+    return Shared(outcome: query_cached(cache, path, settings), parses: left) if !second.ok?
 
-    loaded = second.unwrap!
+    loaded = second.unwrap!.loaded
   end
 
-  case Linker.link_loaded(loaded, settings)
-    Linker.Linking.Failed(failure) ->
-      return query_cached(cache, path, settings) if stand_in?(loaded, failure.file)
-
-      Outcome.Rejected(link_problem(failure))
-    Linker.Linking.Done(program) -> skipped(cache, path, settings, loaded, program)
+  # The trees of the roots leave gaps in the ids, and the tables of the checker have a slot for each id.
+  if Modules.crowded?(left)
+    left = Modules.no_parses()
   end
+
+  Shared(outcome: query_loaded(cache, path, settings, loaded), parses: left)
 end
 
 ## `cache` with the program of the file at `path` linked and checked as `query_file` does, so the questions that follow
@@ -195,6 +211,17 @@ def solve(cache: Cache.Cache, reaching: Cache.Cache, loaded: Modules.Loaded, set
       style = style_after(rechecked.checking, program, NO_STYLED)
       root = Cache.solved(loaded, program, rechecked.checking, style, Cache.held(cache, loaded))
       Cache.remember(reaching, root, loaded, true, rechecked.taken)
+  end
+end
+
+# Links and checks the modules of a walk of the check cache, or starts again without it when a problem is in a stub.
+def query_loaded(cache: Cache.Cache, path: String, settings: Env.Settings, loaded: Modules.Loaded) -> Outcome
+  case Linker.link_loaded(loaded, settings)
+    Linker.Linking.Failed(failure) ->
+      return query_cached(cache, path, settings) if stand_in?(loaded, failure.file)
+
+      Outcome.Rejected(link_problem(failure))
+    Linker.Linking.Done(program) -> skipped(cache, path, settings, loaded, program)
   end
 end
 

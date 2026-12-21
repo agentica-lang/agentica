@@ -118,6 +118,12 @@ struct Parses
   top: Int
 end
 
+## A walk that used the check cache: its modules, and the files that the walk of another root may take (load_checked).
+struct Shared
+  loaded: Loaded
+  parses: Parses
+end
+
 ## One root of load_roots: the path as it was given, the key of its file, the folder of the root and, when it did not
 ## load, why (a packed failure read back, link_failure.agc).
 struct Entry
@@ -157,6 +163,16 @@ end
 
 ## Parses nothing again: the files are numbered one after the other from 0.
 def no_parses() -> Parses = Parses(kept: {}, top: 0)
+
+## Whether the highest id in use is above twice the ids that the files of `parses` hold.
+def crowded?(parses: Parses) -> Bool
+  live = 0
+  for file in parses.kept.values
+    live += Ast.next_free_id(file.program) - file.first_id
+  end
+
+  parses.top > live * 2
+end
 
 ## The name in the linked program of the export `name` of `module`: with the prefix of the file that declares it, which
 ## is another file when the module re-exports the name.
@@ -232,11 +248,13 @@ end
 ## the tree digest of this walk, and is `clean` when the cache's entry for its text vouches for that tree. With `stubs`
 ## a file whose text has an entry with a stub is parsed from the stub; the caller must then look at every `stubbed`
 ## module, which is a stand-in until it is `clean`. With the cache off it is `load`. The walk, its order, its ids and
-## its failures are those of `load`, except that a stub has fewer nodes than its text.
-def load_checked(root: String, settings: Env.Settings, stubs: Bool) -> Result[Loaded]
+## its failures are those of `load`, except that a stub has fewer nodes than its text. The trees of `parses` are taken
+## as `load_with` takes them, by the text that was parsed (a stub or the whole text). The result has them and, with
+## `stubs`, the tree of each file that has an entry; the others are left out, since the next walk reads their stub.
+def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Parses) -> Result[Shared]
   use = settings.workspace.check_cache.on
-  finished = try load_root(settings, empty_walk(false, no_parses()).with(cached: use, stubs: use and stubs), root)
-  ok(loaded_of(finished))
+  finished = try load_root(settings, empty_walk(false, parses).with(cached: use, stubs: use and stubs), root)
+  ok(Shared(loaded: loaded_of(finished), parses: Parses(kept: finished.kept, top: finished.top)))
 end
 
 ## Loads several roots into one set of modules: a file that two roots reach is read, parsed and entered once, and every
@@ -277,7 +295,7 @@ struct Frame
   pending: String
 end
 
-# seen maps a key to 1 while its file is on the stack, and to 0 once it is done.
+# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
@@ -286,6 +304,7 @@ struct Walk
   next_id: Int
   parsed: Int
   kept: Map[String, Kept]
+  top: Int
   root_dir: String
   build: Resolve.Build
   prefixed: Bool
@@ -317,8 +336,10 @@ struct Collected
   public: Map[String, Declarations.Kind]
 end
 
-# A tree for a file, from the Kept files or from the parser, and whether the parser made it.
+# A tree for a file, from the Kept files or from the parser, the text it is the parse of, and whether the parser made
+# it now.
 struct Taken
+  text: String
   program: Ast.Program
   first_id: Int
   fresh: Bool
@@ -342,6 +363,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     next_id: parses.top,
     parsed: 0,
     kept: parses.kept,
+    top: parses.top,
     root_dir: "",
     build: build,
     prefixed: prefixed,
@@ -419,11 +441,12 @@ end
 # (`tested`: as the root of a test file), and else the parse from `next_id`.
 def take(kept: Map[String, Kept], next_id: Int, key: String, file: String, text: String, tested: Bool) -> Result[Taken]
   if kept.has_key?(key) and kept[key].text == text and kept[key].tested == tested
-    return ok(Taken(program: kept[key].program, first_id: kept[key].first_id, fresh: false, stubbed: false))
+    found = kept[key]
+    return ok(Taken(text: text, program: found.program, first_id: found.first_id, fresh: false, stubbed: false))
   end
 
   program = try parse_source(file, text, next_id)
-  ok(Taken(program: program, first_id: next_id, fresh: true, stubbed: false))
+  ok(Taken(text: text, program: program, first_id: next_id, fresh: true, stubbed: false))
 end
 
 # The tree of an imported file for a walk that uses the check cache: the stub of its entry when the walk takes stubs
@@ -433,8 +456,8 @@ def take_cached(walk: Walk, key: String, text: String, entry: Optional[CheckCach
   case entry
     some(found) ->
       if walk.stubs and found.stub != ""
-        stub = parse_source(key, found.stub, walk.next_id)
-        return ok(Taken(program: stub.unwrap!, first_id: walk.next_id, fresh: true, stubbed: true)) if stub.ok?
+        stub = take(walk.kept, walk.next_id, key, key, found.stub, false)
+        return ok(stub.unwrap!.with(stubbed: true)) if stub.ok?
       end
 
     none -> entry = entry
@@ -976,7 +999,16 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     tested: false,
   )
 
-  enter(settings, walk, parsed, taken.fresh)
+  enter(settings, keeping(walk, key, entry.some?, taken), parsed, taken.fresh)
+end
+
+# `walk` with the tree of the file `key` among the kept ones when the parser made it now and the check cache has an
+# entry for the file: every walk that finds that entry parses the same text.
+def keeping(walk: Walk, key: String, entered: Bool, taken: Taken) -> Walk
+  return walk if !walk.stubs or !entered or !taken.fresh
+
+  file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: false)
+  walk.with(kept: walk.kept.put(key, file), top: Ast.next_free_id(taken.program))
 end
 
 # The text of the root file: CHECK-IMPORT-IO at its start with the system's message, or LEX-INVALID-UTF8.
