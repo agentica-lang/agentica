@@ -40,6 +40,17 @@ the programming skill or the site).
   child (`bdd_runner.agc`). Compiled tests and `--steps` files use the bytecode
   cache (`io/bytecode_cache.agc`; `--no-cache` turns it off), not the driver's
   own runner and steps.
+- `bdd_group.agc` compiles the tests of a folder that miss the cache together:
+  one link, one check and one lowering for each group, then a file for each
+  test with its own functions, constants and `<start>`
+  (`lower/lower_roots.agc`). Any other function is a stand-in that ends the
+  run with `RUNTIME-INTERNAL`. A group only ever gives a program: a problem is
+  left to the compile alone, which gives the diagnostic. What the VM or the
+  output of a program takes from the whole program (a number, a linked name, a
+  builtin that is missing) must be the same alone, or the file stays out of the
+  group (`fitting`, `native_files`, `root_of`). So does a test file that
+  another file imports, which may have been read as a module.
+  `tests/test_unit_test_groups.py` compares both.
 - Discovery is in the driver because `File.stat` follows links: `File.lstat`
   sees links, folder links are skipped, and an unreadable folder or entry, a
   broken `.feature` link or a name with U+FFFD (what `Dir.list` leaves for

@@ -78,6 +78,9 @@ end
 ## Chunks with no byte.
 def start() -> Chunks = Chunks(done: [], open: [], failed: "")
 
+## Chunks that are made already.
+def of_bytes(done: List[Bytes]) -> Chunks = Chunks(done: done, open: [], failed: "")
+
 ## The chunks with the piece added at the end: a small piece joins the open list, a long one is sealed as a chunk.
 def add(chunks: Chunks, piece: List[Int]) -> Chunks
   return seal(close(chunks), piece) if piece.size > SMALL_PIECE

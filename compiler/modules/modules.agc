@@ -61,7 +61,7 @@ end
 ## whether the two are the same and the entry types every constant, so the bodies and constants need no check:
 ## constants then has the type of each constant by its linked name. tested says that the file was read as the root of a
 ## test file (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). block is the
-## name of the module block this module is (`enter_block`), "" for a file.
+## name of the module block this module is (`enter_block`), "" for a file, and host says that it is a `host module`.
 struct Module
   key: String
   file: String
@@ -87,6 +87,7 @@ struct Module
   constants: Map[String, T.Type]
   tested: Bool
   block: String
+  host: Bool = false
 end
 
 ## Every module of a program. order lists the keys with the root first, each file before the files its imports read; a
@@ -607,6 +608,7 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
     constants: {},
     tested: false,
     block: block.name,
+    host: block.host,
   )
 
   ok(

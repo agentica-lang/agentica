@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "4746cd536e09"
+source_hash: "5b96793ea970"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -271,6 +271,7 @@ El `[style]` del `agentica.toml` más cercano a cada archivo fija el ancho (`max
 - Cada elemento de la caché guarda el SHA-256 de cada archivo fuente (también `agentica.toml` y `agentica.lock`), cómo se encontró cada importación, y la versión y la compilación del binario. El elemento de un programa con un módulo nativo guarda además el compilador de C con el que se compila el módulo (tal como lo encuentran `CC` y `PATH`) y las variables `CC`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH` y `LIBRARY_PATH`. Cualquier cambio vuelve a compilar el programa y reemplaza el elemento.
 - `_build/` está en la carpeta del proyecto (el `agentica.toml` más cercano) o, para un archivo fuera de un proyecto, junto al archivo. Nada borra los elementos antiguos: borra la carpeta cuando quieras, y pon `_build/` en tu `.gitignore`.
 - El elemento es bytecode que se ejecuta con tus permisos, así que solo se usa cuando `_build/`, `_build/bytecode/` y el archivo son carpetas y archivos reales (sin enlaces) de tu propiedad, sin el bit de escritura para el grupo ni para los demás. La caché crea la carpeta con modo 0700. Una carpeta que no pasa las comprobaciones se omite sin ningún mensaje, así que `/tmp` es un mal lugar para ella. Una carpeta que creas tú misma debe pasar `chmod go-w DIR`. En Windows solo se aplican las comprobaciones de enlace y de tipo de archivo.
+- `agentica test` compila juntos los archivos de test de una carpeta que no están en la caché, y guarda una entrada para cada uno: un cambio en un archivo de test vuelve a compilar solo ese archivo; un cambio en un módulo compartido, todos los archivos que lo leen. `--jobs` ejecuta los archivos a la vez, pero no los compila a la vez.
 - `AGENTICA_BUILD_DIR` da el nombre de otra carpeta en lugar de `_build/`. `--no-cache` no lee ni escribe la caché en una sola ejecución. `--dump`, `--dump-ir`, `compile FILE -o OUT` con un flag `--deny-*` o `--sandbox`, y `run -- FILE.agcb` no la usan, y un programa que no compila nunca se guarda en caché. El front end de una ejecución usa la caché incluso con `--deny-*`.
 - Si una ejecución se detiene con `invalid bytecode` desde un elemento de la caché, borra `_build/bytecode/`.
 - Una carpeta `src/` creada junto a módulos de un paquete en su sitio (un miembro de un workspace o una dependencia `path`) que la caché ya tiene no se ve: borra `_build` una vez.

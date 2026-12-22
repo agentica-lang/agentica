@@ -30,6 +30,7 @@ import Rewrite from "rewrite"
 ## block is the name of the module block this module is, "" for a file: a block is a module of its own, with the
 ## `file` and `text` of the file that holds it, its own key (`home_key`) and `parsed` the block alone.
 ## package is the local name of the package the file belongs to, "" for a file of the project.
+## tested says that the file was read as a test file, and host that the module is a `host module` (Modules.Module).
 struct LinkedModule
   key: String
   file: String
@@ -50,6 +51,8 @@ struct LinkedModule
   stubbed: Bool
   block: String
   package: String = ""
+  tested: Bool = false
+  host: Bool = false
 end
 
 ## A linked program: the root file as parsed (its id, span and module doc), the folder of the root file, the files with
@@ -82,10 +85,12 @@ struct Left
 end
 
 ## The result of linking several roots: the program of the roots that linked (`none` when none did) and the roots that
-## were left out, in the order given.
+## were left out, in the order given. reached maps the key of each root of the program to the keys of the modules it
+## reaches, itself first, in the order `link_file` gives them.
 struct Programs
   linked: Optional[Linked]
   skipped: List[Left]
+  reached: Map[String, List[String]]
 end
 
 ## Links the file at path, with the std/ sources of settings.std and the environment of settings.env.
@@ -328,7 +333,7 @@ def link_programs(roots: List[String], settings: Env.Settings, parses: Modules.P
     end
   end
 
-  return Programs(linked: none, skipped: skipped) if kept.size == 0
+  return Programs(linked: none, skipped: skipped, reached: {}) if kept.size == 0
 
   together = Linked(
     root: loaded.modules[kept[0].key].program,
@@ -339,7 +344,12 @@ def link_programs(roots: List[String], settings: Env.Settings, parses: Modules.P
     roots: kept.map do |entry: Modules.Entry| entry.key end,
   )
 
-  Programs(linked: some(together), skipped: skipped)
+  reaches: Map[String, List[String]] = {}
+  for key in together.roots
+    reaches = reaches.put(key, reached(loaded, key))
+  end
+
+  Programs(linked: some(together), skipped: skipped, reached: reaches)
 end
 
 ## Links files that were loaded (Modules.load_with): the second half of `link_file`.
@@ -529,6 +539,8 @@ def rewrite_module(
       stubbed: module.stubbed,
       block: module.block,
       package: module.origin.package,
+      tested: module.tested,
+      host: module.host,
     ),
   )
 end

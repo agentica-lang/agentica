@@ -33,6 +33,20 @@ struct Over
   tables: Function.Tables
 end
 
+## What the files of the roots of one program share (Ir.Program.roots): the tables, with each function written once.
+## The spans leave out the first one, which is the root's.
+struct Shared
+  program: Ir.Program
+  version: String
+  sections: Sections
+  spans: Bytes
+end
+
+enum Sharing
+  Done(Shared)
+  Failed(Problems.Problem)
+end
+
 ## Writes the program. version is the Agentica version that the header names; the VM loads the file only when it is
 ## its own, so an empty one is BYTECODE-INTERNAL.
 def write(program: Ir.Program, version: String) -> Written = write_over(program, version, no_tables()).written
@@ -79,7 +93,72 @@ def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> O
   Over(written: Written.Failed(Problems.unpack(result.message)), tables: seed)
 end
 
+## Writes what the roots of the program share; `root_file` then gives the file of each.
+def write_shared(program: Ir.Program, version: String) -> Sharing
+  result = shared(program, version)
+  return Sharing.Done(result.unwrap!) if result.ok?
+
+  Sharing.Failed(Problems.unpack(result.message))
+end
+
+## The bytes of the file of the root at `at` of Program.roots. A function that the root does not have is written as
+## its `other`, and a source it does not have with a name in std/, so that a coverage run does not list it.
+def root_file(shared: Shared, at: Int) -> Written
+  root = shared.program.roots[at]
+  pieces = shared.sections.pieces
+  count = shared.program.functions.size
+  # The start and the stub of each root come after the functions, in that order.
+  other = pieces[count + at * 2 + 1]
+  functions: List[Bytes] = []
+  for index in 0...count
+    if index == shared.program.entry and shared.program.globals > 0
+      functions = functions.push(pieces[count + at * 2])
+    elsif root.functions.include?(index)
+      functions = functions.push(named(pieces[index], shared.program.functions[index].name, root.names.get(index)))
+    else
+      functions = functions.push(other)
+    end
+  end
+
+  sources: List[Ir.SourceFile] = []
+  for source in shared.program.sources
+    if root.sources.include?(sources.size)
+      sources = sources.push(source)
+    else
+      sources = sources.push(source.with(name: "std/#{source.name}"))
+    end
+  end
+
+  program = shared.program.with(sources: sources, written: root.written, entry: root.entry, globals: root.globals)
+
+  tables = shared.sections.tables
+  own = tables.written.with(
+    functions: tables.written.functions.with(chunks: Wire.of_bytes(functions)),
+    structs: struct_records(program, Wire.no_prefix()),
+    enums: enum_records(program, Wire.no_prefix()),
+  )
+
+  first = Wire.add(Wire.start(), Spans.span_bytes(root.file, root.span))
+  spans = tables.spans.with(chunks: Wire.add_all(first, Wire.of_bytes([shared.spans])))
+  sections = shared.sections.with(tables: tables.with(spans: spans, written: own))
+  result = assemble(program, shared.version, no_tables(), sections)
+  return Written.Done(result.unwrap!) if result.ok?
+
+  Written.Failed(Problems.unpack(result.message))
+end
+
 private
+
+# The size of a span in the file.
+SPAN_SIZE = 20
+
+# The tables of a program and the sections of its JSON types. pieces are the functions one by one, and after them the
+# `start` and the `other` of each root, for a program with roots (Ir.Program.roots); the tables then have no function.
+struct Sections
+  tables: Function.Tables
+  json: JsonTypes.Section
+  pieces: List[Bytes]
+end
 
 # The bytes of a program and the tables after it.
 struct Built
@@ -149,6 +228,20 @@ def typed?(function: Ir.Function) -> Bool
 end
 
 def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result[Built]
+  sections = try encoded(program, seed)
+  bytes = try assemble(program, version, seed, sections)
+  ok(Built(bytes: bytes, tables: sections.tables))
+end
+
+# Everything `root_file` needs that does not depend on the root.
+def shared(program: Ir.Program, version: String) -> Result[Shared]
+  sections = try encoded(program, no_tables())
+  spans = try Wire.join(sections.tables.spans.chunks)
+  ok(Shared(program: program, version: version, sections: sections, spans: spans.drop(SPAN_SIZE)))
+end
+
+# The tables with every function of the program in them, and the sections of its JSON types.
+def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
   held = seed.written
   start = unwritten(seed)
   try check_limits(program, held.structs.count)
@@ -179,10 +272,16 @@ def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result
   # The span of the program is the first run of the span table.
   tables = start.with(spans: Spans.intern_one(start.spans, 0, program.span).pool, types: json.types)
   functions = Wire.start()
-  for function in typed.functions
+  pieces: List[Bytes] = []
+  extra = program.roots.flat_map do |root: Ir.Root| [root.start.unwrap_or(root.other), root.other] end
+  for function in typed.functions.concat(extra)
     encoded = try Function.encode(program, tables, function)
     tables = encoded.tables
-    functions = Wire.add_all(functions, encoded.parts)
+    if program.roots.size == 0
+      functions = Wire.add_all(functions, encoded.parts)
+    else
+      pieces = pieces.push(try Wire.join(encoded.parts))
+    end
   end
 
   found = field_defaults(program, tables.constants, start.written.defaults)
@@ -200,6 +299,15 @@ def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result
   )
 
   tables = tables.with(constants: found.constants, written: written)
+  ok(Sections(tables: tables, json: json, pieces: pieces))
+end
+
+# The file: its sections in order, each with what the tables have after the seed.
+def assemble(program: Ir.Program, version: String, seed: Function.Tables, sections: Sections) -> Result[Bytes]
+  held = seed.written
+  tables = sections.tables
+  json = sections.json
+  written = tables.written
   head = try sources(header(version), program, held.texts)
   out = head
     |> pool_section(tables.spans, seed.spans)
@@ -213,13 +321,21 @@ def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result
     |> pool_section(tables.builtins, seed.builtins)
     |> records(written.functions, held.functions)
     |> Wire.add(Wire.u32(program.entry))
-    |> decodable_enums(json, held, found.records.records > held.defaults.records)
-    |> field_default_section(found.records, held.defaults)
+    |> decodable_enums(json, held, written.defaults.records > held.defaults.records)
+    |> field_default_section(written.defaults, held.defaults)
 
   joined = Wire.join(out)
   return error(Failure.internal(program, joined.message)) if !joined.ok?
 
-  ok(Built(bytes: joined.unwrap!, tables: tables))
+  ok(joined.unwrap!)
+end
+
+# The record of the function `name` with the name `own` in its place, when it has one: the name comes first.
+def named(piece: Bytes, name: String, own: Optional[String]) -> Bytes
+  return piece if own.none?
+
+  first = Wire.string(name).size
+  Bytes.concat([Bytes.from_list(Wire.string(own.unwrap!)).unwrap!, piece.drop(first)])
 end
 
 # The seed with no bytes in its tables, which then hold only what is written after it.

@@ -9,6 +9,7 @@
 
 import Builtins from "../catalog/builtins"
 import {ENUMS} from "../catalog/builtins"
+import Constants from "../check/check_const"
 import Checker from "../check/checker"
 import State from "../check/check_state"
 import Defaults from "../check/defaults"
@@ -24,6 +25,7 @@ import Ir from "ir"
 import Const from "lower_const"
 import Expr from "lower_expr"
 import Program from "lower_program"
+import Roots from "lower_roots"
 import Scans from "lower_scan"
 import Lowering from "lower_state"
 import Native from "lower_native"
@@ -38,7 +40,7 @@ end
 
 ## Lowers a linked program that the checker accepted.
 def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
-  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums()))
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), []))
 end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
@@ -54,7 +56,21 @@ def lower_from(
   kept: Set[String],
   defaults: Set[String],
 ) -> Lowered
-  lowered(run(linked, checked, roots, true, kept, defaults))
+  lowered(run(linked, checked, roots, true, kept, defaults, []))
+end
+
+## Lowers a program that `Linker.link_programs` made from several roots, once for all: Program.roots has what the file
+## of each root holds. reached maps the key of a root to those of its modules (Linker.Programs). A root that this does
+## not fit is not in Program.roots, and the caller compiles it alone.
+def lower_roots(linked: Linker.Linked, checked: Checker.Checked, reached: Map[String, List[String]]) -> Lowered
+  modules: Map[String, Linker.LinkedModule] = {}
+  for module in linked.modules
+    modules = modules.put(module.key, module)
+  end
+
+  reaches = linked.roots.map do |root: String| reached[root].map do |key: String| modules[key] end end
+  mains = reaches.map do |reach: List[Linker.LinkedModule]| "#{reach[0].prefix}main" end
+  lowered(run(linked, checked, mains, false, Set.new([]), Builtins.default_enums(), reaches))
 end
 
 private
@@ -84,9 +100,11 @@ end
 
 # What the scans of all the bodies give: one per function and constant, the watched type names written anywhere, with
 # the type names that functions use as a value and the ids of their nodes, and the ids of the covered expressions
-# (Scans.Scan).
+# (Scans.Scan). templated has the calls of each function that calls a template, by its index, with the
+# template in place of its instances.
 struct Scanned
   function_scans: List[Scans.Scan]
+  templated: Map[Int, List[String]]
   constant_scans: List[Scans.Scan]
   written: List[String]
   type_names: List[String]
@@ -101,6 +119,7 @@ def run(
   every_type: Bool,
   kept: Set[String],
   defaults: Set[String],
+  reaches: List[List[Linker.LinkedModule]],
 ) -> Result[Ir.Program]
   functions: List[Located] = []
   host_functions: Map[String, String] = {}
@@ -335,20 +354,66 @@ def run(
 
   sources = modules.map do |module: Linker.LinkedModule| source_of(module) end
   kept_sources = used_sources(sources, files)
-  ok(
-    Ir.Program(
-      sources: kept_sources,
-      structs: with_defaults(cx, tables.structs, tables.instances),
-      enums: tables.enums,
-      instances: tables.instances,
-      written: std_aliases(linked),
-      functions: pin_prelude_spans(built, kept_sources),
-      entry: entry,
-      globals: plan.slots.size,
-      global_names: slot_names(plan),
-      span: linked.root.span,
-    ),
+  program = Ir.Program(
+    sources: kept_sources,
+    structs: with_defaults(cx, tables.structs, tables.instances),
+    enums: tables.enums,
+    instances: tables.instances,
+    written: std_aliases(linked),
+    functions: pin_prelude_spans(built, kept_sources),
+    entry: entry,
+    globals: plan.slots.size,
+    global_names: slot_names(plan),
+    span: linked.root.span,
   )
+
+  own: List[Ir.Root] = []
+  for reach in reaches
+    # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
+    own_files = Set.new(reach.map do |module: Linker.LinkedModule| module.file end)
+    own_regexes = hoisted.select do |found: LocatedConst| own_files.include?(found.file) end
+    own_order = Constants.order(reach).concat(own_regexes.map do |found: LocatedConst| found.constant.name end)
+    main = "#{reach[0].prefix}main"
+    own_plan = Const.plan(
+      function_decls,
+      own_scans(scanned, checked, reach),
+      constant_decls,
+      scanned.constant_scans,
+      own_order,
+      [main],
+      checked.types,
+    )
+
+    found = Roots.root_of(program, reach, own_plan.kept, by_name, std_aliases(linked.with(modules: reach)))
+    case found
+      some(root) -> own = own.push(root)
+      none -> next
+    end
+  end
+
+  ok(program.with(roots: own))
+end
+
+# The scans of the functions as they are when the modules of a root are compiled alone: a call of a template calls the
+# instances that a function of those modules reaches, not those of another root.
+def own_scans(scanned: Scanned, checked: Checker.Checked, reach: List[Linker.LinkedModule]) -> List[Scans.Scan]
+  prefixes = Set.new(reach.map do |module: Linker.LinkedModule| module.prefix end)
+  called: Map[String, List[String]] = {}
+  for template in checked.called.keys
+    own = checked.called[template].select do |instance: String|
+      checked.reaches[instance].roots.any? do |name: String| prefixes.include?(Linker.prefix_of(name)) end
+    end
+
+    called = called.put(template, own)
+  end
+
+  scans = scanned.function_scans
+  for at in scanned.templated.keys
+    calls = scanned.templated[at].flat_map do |name: String| called.get(name, [name]) end
+    scans = scans.set(at, scans[at].with(calls: calls))
+  end
+
+  scans
 end
 
 # The linked name of the constant of each slot, in slot order.
@@ -556,6 +621,7 @@ def scan_all(
   derived: Map[Int, String],
 ) -> Scanned
   function_scans: List[Scans.Scan] = []
+  templated: Map[Int, List[String]] = {}
   constant_scans: List[Scans.Scan] = []
   written: List[String] = []
   covered: List[Int] = []
@@ -563,7 +629,11 @@ def scan_all(
   type_ids: List[Int] = []
   for decl in functions
     scan = Scans.scan_body(decl.body, watched, derived)
-    scan = scan.with(calls: scan.calls.flat_map do |name: String| called.get(name, [name]) end)
+    if called.size > 0 and scan.calls.any? do |name: String| called.has_key?(name) end
+      templated = templated.put(function_scans.size, scan.calls)
+      scan = scan.with(calls: scan.calls.flat_map do |name: String| called.get(name, [name]) end)
+    end
+
     function_scans = function_scans.push(scan)
     written = written.concat(scan.written).concat(Scans.written_signature(decl, watched))
     covered = covered.concat(scan.covered)
@@ -590,6 +660,7 @@ def scan_all(
 
   Scanned(
     function_scans: function_scans,
+    templated: templated,
     constant_scans: constant_scans,
     written: written,
     type_names: type_names,

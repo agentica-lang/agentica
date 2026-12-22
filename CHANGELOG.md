@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `agentica test` compiles the test files of a folder together, so a module that they share is compiled once: a first run of 30 test files over 80 modules takes about a tenth of the CPU time (#2361).
+
 ## [0.47.0] - 2026-12-21
 
 ### Added

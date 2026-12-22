@@ -29,9 +29,9 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
 end
 
 ## CHECK-MAIN unless the program declares main() -> Void. Only the modules whose key is in `roots` count (a `main` of
-## an imported file does not), and the first main of each is the one that counts; a query that links several roots
-## checks each. root is the span of the program. When `required` is false a program with no main passes, but a main
-## that is declared still has to have the signature.
+## an imported file does not), and the first main of each is the one that counts; a program that links several roots
+## needs the one of each. root is the span of the program. When `required` is false a program with no main passes, but
+## a main that is declared still has to have the signature.
 def check_main(
   cx: State.Cx,
   modules: List[Linker.LinkedModule],
@@ -40,29 +40,26 @@ def check_main(
   required: Bool,
 ) -> Result[Bool]
   st = State.fresh()
-  found = false
   for module in modules
     if roots.any? do |key: String| key == module.key end
       case main_of(module)
-        some(node) ->
-          try main_signature(State.within(cx, module.file, module.prefix), st, node)
-          found = true
-        none -> found = found
+        some(node) -> try main_signature(State.within(cx, module.file, module.prefix), st, node)
+        none if required ->
+          return error(
+            State.fail(
+              cx.with(file: module.file),
+              st,
+              "CHECK-MAIN",
+              "a program must declare exactly one main() -> Void",
+              root,
+            ),
+          )
+        none -> next
       end
     end
   end
 
-  return ok(true) if found or !required
-
-  error(
-    State.fail(
-      cx.with(file: modules[0].file),
-      st,
-      "CHECK-MAIN",
-      "a program must declare exactly one main() -> Void",
-      root,
-    ),
-  )
+  ok(true)
 end
 
 private

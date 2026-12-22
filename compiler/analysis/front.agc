@@ -160,6 +160,10 @@ end
 ## `settings.unused` false, an unused import or variable is no error in a root.
 def query_linked(linked: Linker.Linked, settings: Env.Settings) -> Outcome = check(linked, settings, false)
 
+## Checks `linked`, a program that `Linker.link_programs` made from several files, as `check_file` does: each root
+## needs a `main`.
+def check_linked(linked: Linker.Linked, settings: Env.Settings) -> Outcome = check(linked, settings, true)
+
 ## The first style problem of a linked program: the files whose project asks for a rule that they break. `none` when
 ## none does. The style rules come after the type check, so a program that does not check reports that first.
 def style_problem(linked: Linker.Linked) -> Optional[Problems.Problem] = Style.first_problem(linked, NO_STYLED)
