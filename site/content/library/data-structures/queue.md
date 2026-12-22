@@ -8,7 +8,7 @@ description: The std/queue module, a first-in, first-out queue of any type.
 
 A queue is an immutable `Queue.Queue[T]` value that holds values of any type. Every function gives a new queue; assign it to keep it, or continue with `Popped.remaining`. `push` adds at the back and `pop` removes the oldest value; `pop` and `peek` on an empty queue return an error Result of kind `queue.empty`.
 
-`push`, `pop`, `peek`, `size` and `empty?` cost about the same at any size, also on an old queue that you use again. A value that was taken can stay in memory until the values that were queued with it are taken too. Two queues with the same values may not be equal with `==`: compare their `to_a`. There are no blocking cross-task operations; use a `Channel` between tasks.
+`push`, `pop`, `peek`, `size` and `empty?` cost about the same at any size, also on an old queue that you use again. A value that was taken can stay in memory until the values that were queued with it are taken too. Two queues with the same values may not be equal with `==`: compare their `to_a`. Printing a queue shows its fields, values already taken included: print its `to_a`. For JSON use `JSON.encode(Queue.to_a(q))`, and `Queue.from` to build the queue again. There are no blocking cross-task operations; use a `Channel` between tasks.
 
 ## Queue.new
 
@@ -16,7 +16,7 @@ A queue is an immutable `Queue.Queue[T]` value that holds values of any type. Ev
 Queue.new() -> Queue.Queue[T]
 ```
 
-Returns an empty queue. The type of its values comes from where it is used, so give the variable a type.
+Returns an empty queue. The type of its values comes from where it is used, so give the variable a type. An argument beside it does not count: instead of `Queue.push(Queue.new(), "a")`, write `Queue.from(["a"])`.
 
 ```agentica
 import Queue from "std/queue"

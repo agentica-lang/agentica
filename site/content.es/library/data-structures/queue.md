@@ -2,14 +2,14 @@
 title: Cola (std)
 weight: 4
 description: El módulo std/queue, una cola de primero en entrar, primero en salir, de cualquier tipo.
-source_hash: "d181e00d7150"
+source_hash: "13ab68a667c1"
 ---
 
 `std/queue` está escrito en Agentica: `import Queue from "std/queue"`.
 
 Una cola es un valor inmutable `Queue.Queue[T]` que guarda valores de cualquier tipo. Cada función da una nueva cola; asígnala para conservarla, o continúa con `Popped.remaining`. `push` añade al final y `pop` quita el valor más antiguo; `pop` y `peek` en una cola vacía devuelven un Result de error de tipo `queue.empty`.
 
-`push`, `pop`, `peek`, `size` y `empty?` cuestan más o menos lo mismo con cualquier tamaño, también sobre una cola antigua que vuelvas a usar. Un valor ya sacado puede seguir en memoria hasta que se saquen también los valores que se encolaron con él. Dos colas con los mismos valores pueden no ser iguales con `==`: compara sus `to_a`. No hay operaciones bloqueantes entre tareas; entre tareas usa un `Channel`.
+`push`, `pop`, `peek`, `size` y `empty?` cuestan más o menos lo mismo con cualquier tamaño, también sobre una cola antigua que vuelvas a usar. Un valor ya sacado puede seguir en memoria hasta que se saquen también los valores que se encolaron con él. Dos colas con los mismos valores pueden no ser iguales con `==`: compara sus `to_a`. Imprimir una cola muestra sus campos, incluidos los valores ya sacados: imprime su `to_a`. Para JSON usa `JSON.encode(Queue.to_a(q))`, y `Queue.from` para volver a crear la cola. No hay operaciones bloqueantes entre tareas; entre tareas usa un `Channel`.
 
 ## Queue.new {#queuenew}
 
@@ -17,7 +17,7 @@ Una cola es un valor inmutable `Queue.Queue[T]` que guarda valores de cualquier 
 Queue.new() -> Queue.Queue[T]
 ```
 
-Devuelve una cola vacía. El tipo de sus valores sale de donde se usa, así que da un tipo a la variable.
+Devuelve una cola vacía. El tipo de sus valores sale de donde se usa, así que da un tipo a la variable. Un argumento a su lado no cuenta: en vez de `Queue.push(Queue.new(), "a")`, escribe `Queue.from(["a"])`.
 
 ```agentica
 import Queue from "std/queue"

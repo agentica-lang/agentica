@@ -207,9 +207,10 @@ std/ module by its path in `stdlib/` (`"queue.agc"`), or an error.
 (`q: Queue.Queue[String] = Queue.new()`); `Queue.from(list)` puts the first value
 of the list first. `push`, `pop` (`ok(Popped(value, remaining))`), `peek`,
 `size`, `empty?` and `to_a`; `pop` and `peek` on an empty queue give an error of
-kind `queue.empty`. `push` and `pop` cost about the same at any size. Compare
-queues by `to_a`, not `==`. There are no blocking cross-task operations (use a
-`Channel`).
+kind `queue.empty`. `push` and `pop` cost about the same at any size.
+`Queue.push(Queue.new(), "a")` does not check: write `Queue.from(["a"])`.
+Compare, print and encode a queue by its `to_a`. There are no blocking
+cross-task operations (use a `Channel`).
 
 ## Priority queue (`std/heap`)
 
