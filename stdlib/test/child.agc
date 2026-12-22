@@ -121,14 +121,17 @@ def stderr_diagnostic(stderr: String, span: Report.Span) -> Result[Report.Failur
     return ok(Report.error_at("RUNTIME-TASK-CRASHED", "#{count} task crashes not observed; first: #{first}", span))
   end
   return Report.from_json(last) if vm_shape?(last, false)
+  if heap_line?(last)
+    return ok(Report.error_at("RUNTIME-HEAP-LIMIT", text_of(JSON.parse(last).unwrap!, "message"), span))
+  end
   error("no diagnostic")
 end
 
 ## Returns the lines of `stderr` that are not diagnostics, cut to their last 65536 characters.
 def stderr_text(stderr: String) -> String
   kept = stderr.split("\n").map { |line| scenario_crash(line) }.filter do |line|
-    vm_line = vm_shape?(line, true) or vm_shape?(line, false) or summary?(line) or native_missing?(line)
-    line != "" and not vm_line
+    crash = vm_shape?(line, true) or vm_shape?(line, false) or heap_line?(line)
+    line != "" and not (crash or summary?(line) or native_missing?(line))
   end
 
   tail(kept.join("\n"), 65536)
@@ -198,6 +201,17 @@ def native_missing?(line: String) -> Bool
   parsed = JSON.parse(line)
   return false if not parsed.ok?
   JSON.get(parsed.unwrap!, "native_missing").ok?
+end
+
+# The line that ends a child over --max-heap (vm/value.c): no file or range, since it stops at an allocation.
+def heap_line?(line: String) -> Bool
+  root = JSON.parse(line).unwrap_or(JSON.null())
+  fields: Map[String, JSON.Value] = {
+    "code": JSON.from("RUNTIME-HEAP-LIMIT"),
+    "message": JSON.from(text_of(root, "message")),
+  }
+
+  Test.eq(JSON.object(fields), root).ok?
 end
 
 def summary?(line: String) -> Bool

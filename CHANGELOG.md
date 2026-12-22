@@ -16,6 +16,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A task deep in a recursion that allocates runs faster (almost 5 times at 900,000 calls); its peak memory can be higher (310 MB and not 175 MB there) (#2267).
 
+### Fixed
+
+- `agentica test` applies `--max-heap`, before or after `test`, and refuses `--flush-timeout`, `--dump` and `--dump-ir` instead of ignoring them (#2381).
+
 ## [0.47.1] - 2026-12-22
 
 ### Changed
