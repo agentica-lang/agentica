@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `--max-depth N` for a run, `agentica run` and `agentica test`: how deep calls nest in a task before `RUNTIME-STACK-OVERFLOW`, 1 to 1000000 (default 10000) (#2267).
+## [0.47.1] - 2026-12-22
 
 ### Changed
 
@@ -2139,7 +2140,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.1...HEAD
+[0.47.1]: https://github.com/agentica-lang/agentica/compare/0.47.0...0.47.1
 [0.47.0]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...0.47.0
 [0.47.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.46.1...0.47.0-beta.1
 [0.46.1]: https://github.com/agentica-lang/agentica/compare/0.46.0...0.46.1
