@@ -211,7 +211,7 @@
  },
  "[[\"--flush-timeout\", \"0\", \"test\"], {}]": {
   "code": 2,
-  "stderr": "agentica: test does not take --flush-timeout\n",
+  "stderr": "agentica: test does not take --flush-timeout; set AGENTICA_FLUSH_TIMEOUT_MS instead\n",
   "stdout": "",
   "written": []
  },
@@ -1625,6 +1625,12 @@
   "code": 1,
   "stderr": "<work>/lib/util.agc:6:10 error[CHECK-TYPE-MISMATCH]\nexpected Int, found String\n\n6 |   return \"s\"\n  |          ^^^\n  = help: convert it with s.to_i!\n",
   "stdout": "",
+  "written": []
+ },
+ "[[\"test\", \"--max-heap\", \"--help\"], {}]": {
+  "code": 2,
+  "stderr": "",
+  "stdout": "FAIL <arguments>\n<arguments>:1:1 [RUNTIME-BDD-USAGE] --max-heap needs a size in bytes, or with K, M or G, up to 1024G\n0 passed, 0 failed, 0 skipped, 0 not executed, 1 file errors\n",
   "written": []
  },
  "[[], {}]": {

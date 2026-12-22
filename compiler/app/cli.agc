@@ -115,6 +115,7 @@ VALUE_OPTIONS = [
   "--tags",
   "--jobs",
   "--max-steps",
+  "--max-heap",
   "--max-depth",
   "--test-timeout-ms",
   "--tag",
@@ -1114,7 +1115,12 @@ def test(session: Session, words: List[String]) -> Int
   end
 
   return emit(Reply.failed(2, "agentica: test does not take --jit; set AGENTICA_JIT instead\n")) if options.jit != ""
-  return emit(Reply.failed(2, "agentica: test does not take --flush-timeout\n")) if options.flush_timeout != ""
+  if options.flush_timeout != ""
+    return emit(
+      Reply.failed(2, "agentica: test does not take --flush-timeout; set AGENTICA_FLUSH_TIMEOUT_MS instead\n"),
+    )
+  end
+
   return emit(Reply.failed(2, "agentica: test does not take --dump or --dump-ir\n")) if options.dump or options.dump_ir
 
   if options.coverage != ""

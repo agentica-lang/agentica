@@ -121,9 +121,7 @@ def stderr_diagnostic(stderr: String, span: Report.Span) -> Result[Report.Failur
     return ok(Report.error_at("RUNTIME-TASK-CRASHED", "#{count} task crashes not observed; first: #{first}", span))
   end
   return Report.from_json(last) if vm_shape?(last, false)
-  if heap_line?(last)
-    return ok(Report.error_at("RUNTIME-HEAP-LIMIT", text_of(JSON.parse(last).unwrap!, "message"), span))
-  end
+  return ok(Report.error_at("RUNTIME-HEAP-LIMIT", HEAP_MESSAGE, span)) if heap_line?(last)
   error("no diagnostic")
 end
 
@@ -138,6 +136,9 @@ def stderr_text(stderr: String) -> String
 end
 
 private
+
+# Must stay equal to HEAP_LIMIT_TEXT in vm/value.c.
+HEAP_MESSAGE = "the program needs more memory than --max-heap allows"
 
 # Whether `line` is a crash line of the VM (vm/diag.c), field for field.
 def vm_shape?(line: String, task: Bool) -> Bool
@@ -203,15 +204,10 @@ def native_missing?(line: String) -> Bool
   JSON.get(parsed.unwrap!, "native_missing").ok?
 end
 
-# The line that ends a child over --max-heap (vm/value.c): no file or range, since it stops at an allocation.
+# The line that ends a child over --max-heap: no file or range, since it stops at an allocation.
 def heap_line?(line: String) -> Bool
-  root = JSON.parse(line).unwrap_or(JSON.null())
-  fields: Map[String, JSON.Value] = {
-    "code": JSON.from("RUNTIME-HEAP-LIMIT"),
-    "message": JSON.from(text_of(root, "message")),
-  }
-
-  Test.eq(JSON.object(fields), root).ok?
+  fields: Map[String, JSON.Value] = {"code": JSON.from("RUNTIME-HEAP-LIMIT"), "message": JSON.from(HEAP_MESSAGE)}
+  Test.eq(JSON.object(fields), JSON.parse(line).unwrap_or(JSON.null())).ok?
 end
 
 def summary?(line: String) -> Bool
