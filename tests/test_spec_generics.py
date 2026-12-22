@@ -353,6 +353,8 @@ CODEC_RULES = {
     "Codec.decode of a value that is no codec": (
         with_codec('r = Codec.decode(1, "{}")'), "CHECK-TYPE-MISMATCH", "1"),
     "Codec.encode of a value that is no codec": (with_codec("s = Codec.encode(1, 2)"), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.from of a value that is no codec": (with_codec("j = Codec.from(1, 2)"), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.members of a value that is no codec": (with_codec("m = Codec.members(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "decode of a source that is no text or JSON.Value": (with_codec("r = c.decode(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "encode of a value of another type": (with_codec("s = c.encode(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "the value and the codec of a generic call disagree": (
