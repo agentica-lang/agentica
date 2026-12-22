@@ -21,7 +21,6 @@ import Names from "../syntax/prelude_name"
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
-import T from "../syntax/types"
 import BuiltinRef from "builtin_ref"
 import {REFS_MODULE} from "builtin_ref"
 import Register from "check_register"
@@ -63,7 +62,7 @@ def attach(settings: Env.Settings, base: State.Cx, st: State.St) -> Result[Attac
 
   cx = base.with(prelude: true, type_params: variables(), texts: texts)
   cx = try Register.register(cx, modules)
-  grown = st.with(types: st.types.concat(List.repeat(T.Type.Unknown, first_id - st.types.size)))
+  grown = st.with(types: st.types.concat(State.no_types(first_id - st.types.size)))
   for module in modules
     for decl in module.declarations
       case decl

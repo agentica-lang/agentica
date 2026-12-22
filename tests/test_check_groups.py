@@ -263,6 +263,52 @@ def test_edits_of_modules_that_only_importers_read_leave_no_entry_that_hides_a_p
     assert passed == [5, 1, 5, 0, 5, 5, 5]
 
 
+def codes_over_edits(root, names, edits):
+    """How many files of `names` fail and with which codes, before any edit and after each, over one kept cache; the
+    last file is also checked by itself after each run."""
+    found = []
+    for name, old, new in (("", "", ""), *edits):
+        if name:
+            edit(root / name, old, new)
+        for given in (names, names, names[-1:]):
+            report = kept_as_alone(root, given)
+            if given == names:
+                codes = {entry["diagnostic"]["code"] for entry in report["files"] if "diagnostic" in entry}
+                counted = (sum(not entry["ok"] for entry in report["files"]), sorted(codes))
+        found.append(counted)
+    return found
+
+
+def test_a_module_block_with_a_bad_body_is_reported_until_it_is_mended(tmp_path):
+    use = 'import Lib from "lib"\n\ndef %s() -> Int = Lib.%s\n'
+    lay_out(tmp_path, {
+        "lib.agc": "module Net\n  def ping() -> Int\n    1\n  end\nend\n\ndef other() -> Int\n  2\nend\n",
+        "a.agc": use % ("a", "Net.ping()"), "b.agc": use % ("b", "other()")})
+    found = codes_over_edits(tmp_path, ["a.agc", "b.agc"], [("lib.agc", "    1\n", '    "x"\n'), ("lib.agc", '"x"', "3")])
+    assert found == [(0, []), (2, ["CHECK-TYPE-MISMATCH"]), (0, [])]
+
+
+def test_a_derivation_that_fails_for_one_field_type_is_reported_through_a_middle_module(tmp_path):
+    lay_out(tmp_path, {
+        "orm.agc": "@Derivation(total)\ndef total[T](value: T) -> Int\n  sum = 0\n  comptime for field in T.members\n"
+                   "    sum += value[field]\n  end\n\n  sum\nend\n",
+        "box.agc": 'import Orm from "orm"\n\n@Derive(Orm.total)\nstruct Box[A]\n  a: A\nend\n',
+        "mid.agc": 'import B from "box"\n\ndef mid() -> Int\n  B.Box(a: 1).total\nend\n',
+        **{"%s.agc" % name: 'import Mid from "mid"\n\ndef %s() -> Int = Mid.mid()\n' % name for name in "ab"}})
+    found = codes_over_edits(tmp_path, ["a.agc", "b.agc"], [("mid.agc", "a: 1", 'a: "x"'), ("mid.agc", '"x"', "2")])
+    assert found == [(0, []), (2, ["CHECK-TYPE-MISMATCH"]), (0, [])]
+
+
+def test_a_style_problem_of_a_shared_module_is_reported_until_it_is_mended(tmp_path):
+    lay_out(tmp_path, {
+        "agentica.toml": 'name = "styled"\n\n[style]\nblank_line_after_end = true\n',
+        "lib.agc": "def lib(n: Int) -> Int\n  if n > 1\n    return 1\n  end\n\n  n\nend\n",
+        **{"%s.agc" % name: 'import Lib from "lib"\n\ndef %s() -> Int = Lib.lib(1)\n' % name for name in "ab"}})
+    found = codes_over_edits(tmp_path, ["a.agc", "b.agc"], [("lib.agc", "end\n\n  n", "end\n  n"),
+                                                            ("lib.agc", "end\n  n", "end\n\n  n")])
+    assert found == [(0, []), (2, ["CHECK-BLANK-LINE-AFTER-END"]), (0, [])]
+
+
 def test_a_problem_reported_at_a_constant_of_a_stub_is_one_of_the_module_that_reads_it(tmp_path):
     """The value of a long constant is not in the stub, so the check of whoever needs it fails in the other file."""
     test = 'import A from "a"\n\ndef test_%s() -> Result[Void] = Test.assert(A.wait() == 1, "no")\n'
