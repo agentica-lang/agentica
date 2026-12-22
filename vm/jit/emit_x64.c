@@ -725,7 +725,8 @@ static void store_returned(agc_emitter *e, uint32_t a) {
    a stack trace and the return. Anything else, and the frame push that may grow or fail, exits for run_compiled.
    The callee answers AGC_JIT_EXIT_RETURNED after its RETURN, with its value for R[a] (store_returned), and the code
    goes on; any other exit word is the callee's (or a deeper callee's), with its frame on top, and goes up unchanged. */
-void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers) {
+void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers,
+                   uint32_t max_depth) {
   uint32_t function = (uint32_t)in.b | ((uint32_t)in.c << 16);
   BYTES(e, 0x49, 0x81, 0xFE); /* cmp r14, depth */
   word32(e, AGC_JIT_NATIVE_DEPTH);
@@ -738,8 +739,8 @@ void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uin
   op_mem(e, false, 0x8B, RAX, RCX, TASK_FIELD(frame_count));    /* mov eax, [rcx + frame_count] */
   op_mem(e, false, 0x3B, RAX, RCX, TASK_FIELD(frame_capacity)); /* cmp eax, [rcx + frame_capacity] */
   exit_if(e, CC_AE, AGC_JIT_EXIT_CALL, pc);
-  op_mem(e, false, 0x81, 7, RCX, TASK_FIELD(depth)); /* cmp dword [rcx + depth], AGC_MAX_DEPTH */
-  word32(e, AGC_MAX_DEPTH);
+  op_mem(e, false, 0x81, 7, RCX, TASK_FIELD(depth)); /* cmp dword [rcx + depth], max_depth */
+  word32(e, max_depth);
   exit_if(e, CC_AE, AGC_JIT_EXIT_CALL, pc);
   /* R + 16 * (a + registers) must not pass regs + 16 * reg_capacity, the end of the register file. */
   load(e, RDX, RCX, TASK_FIELD(reg_capacity));

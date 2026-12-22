@@ -4631,6 +4631,14 @@ def deeper(x: Int) -> Int
   return peer_call_maybe(some(Native.callback(Step, &deeper)), x + 1)
 end
 
+# 250 calls deep in compiled code, then the next callback.
+def climbs(x: Int) -> Int = climb(250, x)
+
+def climb(n: Int, x: Int) -> Int
+  return 1 + climb(n - 1, x) if n > 0
+  return peer_call_maybe(some(Native.callback(Step, &climbs)), x + 1)
+end
+
 def spins(x: Int) -> Int
   while true
     peer_bump()
@@ -4657,6 +4665,7 @@ def main() -> Void
       Native.close(peer_hook_open().unwrap!)
       puts(peer_hook_result())
     "deep" -> puts(peer_call_maybe(some(Native.callback(Step, &deeper)), 0))
+    "climb" -> puts(climb(250, 0))
     "over" ->
       Task.spawn do peer_call_maybe(some(Native.callback(Step, &spins)), 1) end
       Task.sleep(100)
@@ -4713,6 +4722,18 @@ def test_native_callback_edges(tmp_path, peer, mode, schedulers, status, code, s
         assert (result.code, result.stderr) == (status, "")
     else:
         assert diagnostic(result, status) == (code, start)
+
+
+# --max-depth raises neither the 128 callbacks nor the native calls of compiled code, so the C stack stays bounded: 128
+# levels with 250 calls of compiled code between two of them end with the same error, not with a crash.
+@NATIVE_CALLS
+@pytest.mark.parametrize("jit", ["off", "always"])
+@pytest.mark.parametrize("mode", ["deep", "climb"])
+def test_nested_callbacks_keep_their_bound_at_the_deepest_limit(tmp_path, peer, mode, jit):
+    path = program(tmp_path, CALLBACK_EDGES % literal(peer))
+    result = agentica("--json", "--max-depth", "1000000", "--jit", jit, path, mode, timeout=scaled(60))
+    assert result.stdout == "" and "callbacks of native code nest too deep" in result.stderr, result
+    assert diagnostic(result, 1) == ("RUNTIME-STACK-OVERFLOW", (8, 3))
 
 
 CALLBACK_PROFILE = """extern "%s"

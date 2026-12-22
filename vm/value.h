@@ -21,7 +21,11 @@
 #define AGC_MAGIC "AGCB"
 #define AGC_FORMAT_VERSION 6
 #define AGC_MAX_FILE_BYTES ((size_t)256 * 1024 * 1024)
-#define AGC_MAX_DEPTH 10000
+/* The calls that nest in a task: without --max-depth, and the most it takes. A frame is 32 bytes and 16 for each of its
+   registers, and the arrays grow by copying, so the most peaks near 200 MB for a small function. One of more than 16
+   registers meets AGC_MAX_REGISTERS first. */
+#define AGC_DEFAULT_DEPTH 10000
+#define AGC_DEPTH_LIMIT 1000000
 #define AGC_MAX_REGISTERS ((size_t)1 << 24)
 #define AGC_MAX_MAP_CHUNK 255u
 #define AGC_MAX_TYPES 65535u

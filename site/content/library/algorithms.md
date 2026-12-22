@@ -114,7 +114,7 @@ end
 
 ## Recursion
 
-A recursive function calls itself on a smaller input and stops at a base case. A recursive enum, such as a tree, is walked the same way.
+A recursive function calls itself on a smaller input and stops at a base case. A recursive enum, such as a tree, is walked the same way. Calls that nest more than 10,000 deep end in `RUNTIME-STACK-OVERFLOW`: put the recursive call [last](/tour/functions/#order-and-recursion), or raise the limit with `agentica --max-depth 50000 FILE.agc`.
 
 ```agentica
 # A tree is a leaf with a number, or a node with more trees inside.

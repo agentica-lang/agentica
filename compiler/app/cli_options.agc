@@ -14,6 +14,7 @@ struct Options
   style: String
   max_steps: String
   max_heap: String
+  max_depth: String
   seed: String
   flush_timeout: String
   schedulers: String
@@ -42,6 +43,7 @@ def parse(arguments: List[String], version: String) -> Parsed
     style: "plain",
     max_steps: "",
     max_heap: "",
+    max_depth: "",
     seed: "",
     flush_timeout: "",
     schedulers: "",
@@ -118,8 +120,8 @@ private
 # The options that are given once at most, with the number of values each takes; --steps may repeat.
 ONCE = {
   "--version": 0, "--deny-run": 0, "--deny-net": 0, "--deny-fs": 0, "--deny-env": 0, "--deny-native": 0,
-  "--sandbox": 0, "--max-steps": 1, "--max-heap": 1, "--seed": 1, "--flush-timeout": 1, "--schedulers": 1, "--jit": 1,
-  "--dump": 0, "--dump-ir": 0, "--ai": 0, "--json": 0, "--no-cache": 0, "--coverage": 1,
+  "--sandbox": 0, "--max-steps": 1, "--max-heap": 1, "--max-depth": 1, "--seed": 1, "--flush-timeout": 1,
+  "--schedulers": 1, "--jit": 1, "--dump": 0, "--dump-ir": 0, "--ai": 0, "--json": 0, "--no-cache": 0, "--coverage": 1,
 }
 JIT_MODES: Set[String] = Set.new(["off", "on", "always"])
 DIGITS = "0123456789"
@@ -185,6 +187,7 @@ def apply(options: Options, word: String, value: String) -> Applied
     "--steps" -> Applied.Changed(options.with(steps: options.steps.push(value)))
     "--max-steps" -> max_steps(options, value)
     "--max-heap" -> max_heap(options, value)
+    "--max-depth" -> max_depth(options, value)
     "--seed" -> seed(options, value)
     "--schedulers" -> schedulers(options, value)
     "--jit" -> jit(options, value)
@@ -212,6 +215,15 @@ def max_heap(options: Options, value: String) -> Applied
   end
 
   Applied.Changed(options.with(max_heap: value))
+end
+
+def max_depth(options: Options, value: String) -> Applied
+  digits = without_leading_zeros(value)
+  if !digits?(value) or digits == "0" or digits.length > 7 or digits.to_i! > 1_000_000
+    return Applied.Refused("--max-depth needs an integer from 1 to 1000000")
+  end
+
+  Applied.Changed(options.with(max_depth: digits))
 end
 
 def seed(options: Options, value: String) -> Applied

@@ -195,6 +195,7 @@ AREAS = {
             "tests/test_vm_diff_7.py", "tests/test_vm_bits.py", "tests/test_term_encode.py", "tests/test_term_decode.py",
             "tests/test_term_peer.py",
             "tests/test_vm_heap_limit.py",
+            "tests/test_vm_max_depth.py",
             "tests/test_vm_jit.py",
             "tests/test_vm_equality.py", "tests/test_error_kinds.py", "tests/test_time.py", "tests/test_vm_list_float32.py",
         ],

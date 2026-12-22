@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `--max-depth N` for a run, `agentica run` and `agentica test`: how deep calls nest in a task before `RUNTIME-STACK-OVERFLOW`, 1 to 1000000 (default 10000) (#2267).
+
 ### Changed
 
 - `agentica test` compiles the test files of a folder together, so a module that they share is compiled once: a first run of 30 test files over 80 modules takes about a tenth of the CPU time (#2361).

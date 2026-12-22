@@ -671,6 +671,10 @@ int64_t agc_launch_default_schedulers(void) {
 
 static bool parse_steps(const char *text, int64_t *steps) { return parse_count(text, steps) && *steps > 0; }
 
+static bool parse_depth(const char *text, int64_t *depth) {
+  return parse_count(text, depth) && *depth >= 1 && *depth <= AGC_DEPTH_LIMIT;
+}
+
 static bool parse_seed(const char *text, uint32_t *seed) {
   if (!*text) return false;
   uint64_t value = 0;
@@ -686,6 +690,7 @@ static bool parse_seed(const char *text, uint32_t *seed) {
 void agc_launch_defaults(agc_launch_options *options) {
   memset(options, 0, sizeof *options);
   options->max_steps = INT64_MAX;
+  options->max_depth = AGC_DEFAULT_DEPTH;
   options->flush_timeout = AGC_FLUSH_TIMEOUT_MS;
   options->schedulers = agc_launch_default_schedulers();
   options->style = AGC_STYLE_PLAIN;
@@ -783,7 +788,8 @@ static agc_launch_status refuse(const char *name, const char *message) {
 
 agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int *at, agc_launch_options *options) {
   agc_launch_defaults(options);
-  bool seen_steps = false, seen_heap = false, seen_ai = false, seen_json = false, seen_root = false, seen_name = false;
+  bool seen_steps = false, seen_heap = false, seen_depth = false, seen_ai = false, seen_json = false;
+  bool seen_root = false, seen_name = false;
   bool *deny = NULL;
   int i = *at;
   while (i < argc) {
@@ -818,6 +824,11 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
       if (!once(name, &seen_heap, arg)) return AGC_LAUNCH_BAD;
       if (!value || !agc_gc_heap_parse(value, &options->max_heap) || options->max_heap == 0)
         return refuse(name, "--max-heap needs a size in bytes, such as 268435456 or 256M (K, M or G), up to 1024G");
+      i += 2;
+    } else if (strcmp(arg, "--max-depth") == 0) {
+      if (!once(name, &seen_depth, arg)) return AGC_LAUNCH_BAD;
+      if (!value || !parse_depth(value, &options->max_depth))
+        return refuse(name, "--max-depth needs an integer from 1 to 1000000");
       i += 2;
     } else if (strcmp(arg, "--seed") == 0) {
       if (!once(name, &options->seen_seed, arg)) return AGC_LAUNCH_BAD;
@@ -931,6 +942,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   agc_vm_init(vm, program, stdout, stderr, options->max_steps);
   if (options->max_heap) agc_heap_limit_set(options->max_heap, options->style == AGC_STYLE_JSON);
   agc_runtime *rt = vm->rt;
+  rt->max_depth = (uint32_t)options->max_depth;
   rt->budget_settable = options->max_steps == INT64_MAX;
   rt->trace = launch->trace;
   rt->style = options->style;
@@ -972,6 +984,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
     agc_fs_unlink(options->coverage);
   }
   rt->jit = agc_jit_new(program, mode, &rt->trace);
+  if (rt->jit) rt->jit->max_depth = rt->max_depth;
   rt->jit_unwinds = AGC_JIT_UNWINDS;
   /* Test-only: AGENTICA_VM_TEST_JIT_BUDGET=N gives the JIT a compile budget of N units instead of AGC_JIT_BUDGET, so a
      test can spend it with a small program. parse_count, not strtoull: a new libc import moves the whole text, and so

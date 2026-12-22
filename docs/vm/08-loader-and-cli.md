@@ -318,8 +318,8 @@ stages.
   `--front-end FILE` is for the build and the tests only and has the same
   standing as the binary itself. The options it may pass are exactly `--ai`,
   `--json`, the `--deny-*` flags, `--sandbox`, `--max-steps N`,
-  `--max-heap SIZE`, `--seed N`, `--flush-timeout MS`, `--schedulers N`,
-  `--jit MODE`, `--source-root DIR`, `--coverage FILE` and
+  `--max-heap SIZE`, `--max-depth N`, `--seed N`, `--flush-timeout MS`,
+  `--schedulers N`, `--jit MODE`, `--source-root DIR`, `--coverage FILE` and
   `--program-name PATH` (`System.program_name`, the `.agc` file), each once; no
   positional word, no `--version`.
   `--driver-pid` and `--embedded` are refused (exit 2): only the process that

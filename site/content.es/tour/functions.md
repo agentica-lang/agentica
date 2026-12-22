@@ -2,7 +2,7 @@
 title: Funciones
 weight: 6
 description: Define funciones, devuelve valores, recursión y valores de función.
-source_hash: "f175d16adde6"
+source_hash: "4cc60d704dbe"
 ---
 
 ## Define una función {#define-a-function}
@@ -138,7 +138,7 @@ end
 120
 ```
 
-Una llamada que es todo el valor de un `return`, o la última expresión que da el valor de la función, reutiliza el frame del llamador. Las demás llamadas cuentan para el límite de 10000 llamadas anidadas; una llamada a un integrado no usa frame. Los límites de anidamiento del código fuente (`PARSE-TOO-DEEP`, `CHECK-TOO-DEEP`) están en la [referencia del lenguaje](/reference/).
+Una llamada que es todo el valor de un `return`, o la última expresión que da el valor de la función, reutiliza el frame del llamador. Las demás llamadas cuentan para el límite de 10000 llamadas anidadas, que [`--max-depth N`](/cli/#options) cambia; una llamada a un integrado no usa frame. Los límites de anidamiento del código fuente (`PARSE-TOO-DEEP`, `CHECK-TOO-DEEP`) están en la [referencia del lenguaje](/reference/).
 
 ## Varios resultados {#many-results}
 

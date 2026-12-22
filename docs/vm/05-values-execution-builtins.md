@@ -393,13 +393,15 @@ dispatch, is the limit.
   pushed only by the interpreter, on the running task. The saved `pc` of the
   frame is still written before each instruction runs, because a failure, a
   park and a yield read it.
-- Before `CALL`, `CALL_VALUE` or a callback push, a call depth of 10000 fails
-  with `RUNTIME-STACK-OVERFLOW` at that instruction's span. `main` runs at
-  depth 1. Native frames do not count, and each task starts at 0. `TAIL_CALL`
-  replaces the frame, so it neither checks nor changes the depth.
+- Before `CALL`, `CALL_VALUE` or a callback push, a call depth at the limit
+  fails with `RUNTIME-STACK-OVERFLOW` at that instruction's span. The limit is
+  10000, or `--max-depth N`, up to 1000000 (`agc_runtime.max_depth`, set before
+  the run starts; compiled code holds it as a constant). `main` runs at depth 1.
+  Native frames do not count, and each task starts at 0. `TAIL_CALL` replaces
+  the frame, so it neither checks nor changes the depth.
 - The register array is capped at 2^24 per task, and passing the cap fails the
   same way. A valid program reaches it only with more than about 1,600 registers
-  per frame at full depth.
+  per frame at the default depth, or 16 at the largest `--max-depth`.
 - A tail call removes frames, so a deep tail-recursive loop runs without
   overflow. `TAIL_CALL` sets the `tail` flag of the frame it reuses, and a frame
   that `CALL` or a native pushes starts with it clear. Those stores, plus the
@@ -410,8 +412,8 @@ dispatch, is the limit.
   `agc_fail_text` call `agc_stack_capture` (`vm/diag.c`) before the `longjmp`,
   only while a task runs (`vm->in_turn`). It keeps the 15 innermost and the 5
   outermost lines in `outcome.stack`, a fixed array: it allocates nothing, so it
-  cannot fail, and it reads at most the frames of one task (the depth is capped
-  at 10000), twice. A caller's place is the span at its saved `pc - 1`, with
+  cannot fail, and it reads at most the frames of one task (the depth is
+  capped), twice. A caller's place is the span at its saved `pc - 1`, with
   `pc` clamped to the code; a function or span index out of range (a
   hand-built program) drops the frame or uses span 0, so a hostile `.agcb`
   cannot make the walk read out of bounds. The lines are copied at the failure

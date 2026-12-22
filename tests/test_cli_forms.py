@@ -89,6 +89,8 @@ OPTIONS = [
     ["--max-steps", "1", "check", "loop.agc"],
     ["--max-heap"], ["--max-heap", "0", "ok.agc"], ["--max-heap", "64MB", "ok.agc"], ["--max-heap", "256M", "ok.agc"],
     ["--max-heap", "1G", "--max-heap", "1G", "ok.agc"],
+    ["--max-depth"], ["--max-depth", "0", "ok.agc"], ["--max-depth", "1000001", "ok.agc"],
+    ["--max-depth", "0050000", "ok.agc"], ["--max-depth", "5", "--max-depth", "5", "ok.agc"],
     ["--max-steps=5", "ok.agc"], ["--seed", "2147483648", "ok.agc"], ["--seed", "007", "ok.agc"],
     ["--seed", "--json", "ok.agc"], ["--seed", "1", "--seed"], ["--seed", "5", "--seed", "6", "ok.agc"],
     ["--ai", "--ai", "check", "ok.agc"], ["--deny-run", "--deny-run", "ok.agc"], ["--allow-run", "ok.agc"],

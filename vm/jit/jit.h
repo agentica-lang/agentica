@@ -122,7 +122,8 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    turn. `seal` is agc_jit_mem_seal, which a C test replaces with one that fails, and `sync_cores` is
    agc_jit_mem_sync_cores when the process registered for it, else NULL (agc_jit_use_sync). `perf_map` is the
    descriptor of the perf map (agc_jit_mem_perf_open) that publish appends a line to for each function, or -1 (the
-   default; the driver opens it for AGENTICA_PERF_MAP=1). They come last, so the fields the interpreter reads keep
+   default; the driver opens it for AGENTICA_PERF_MAP=1). `max_depth` is agc_runtime.max_depth, a constant of the
+   compiled code, so it is set before anything is compiled. They come last, so the fields the interpreter reads keep
    their offsets. */
 typedef struct agc_jit {
   _Atomic bool *skip;
@@ -153,6 +154,7 @@ typedef struct agc_jit {
   bool (*seal)(void *pages, size_t size);
   bool (*sync_cores)(void);
   int perf_map;
+  uint32_t max_depth;
 } agc_jit;
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
@@ -512,8 +514,10 @@ void agc_emit_builtin(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builti
    INTERPRET exit, for the interpreter to fail as it does) and a call of agc_jit_call_plain, at any native depth. */
 void agc_emit_plain_leaf(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span,
                          const agc_jit_plain *plain);
-/* CALL with SLOT the address of the callee's entry in the code table and REGISTERS the callee's register count. */
-void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers);
+/* CALL with SLOT the address of the callee's entry in the code table and REGISTERS the callee's register count.
+   MAX_DEPTH is the most calls that nest (agc_runtime.max_depth). */
+void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers,
+                   uint32_t max_depth);
 /* TAIL_CALL with SLOT the address of the callee's entry in the code table, PARAMS and REGISTERS the callee's counts,
    and SELF set when the callee is the function itself: a jump to instruction 0. Past AGC_JIT_TAIL_PARAMS, the
    TAIL_CALL exit. COUNTER, the JIT when its trace is on (else

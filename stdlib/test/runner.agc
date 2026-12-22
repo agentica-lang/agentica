@@ -98,8 +98,9 @@ struct Config
   steps_root: String
   steps_error: String
   steps_given: Bool
-  # The command that runs a program under test: the binary, then the user's --deny-* flags and --sandbox, which every
-  # child that runs the user's code gets too (see `deny`). The runner itself runs without them.
+  # The command that runs a program under test: the binary, then the user's --deny-* flags, --sandbox and
+  # --max-depth N, which every child that runs the user's code gets too (see `user_flags`). The runner itself
+  # runs without them.
   agentica: List[String]
   count: Int
   empty_path: String
@@ -648,7 +649,7 @@ def run_entry(config: Config, part: String, entry: Entry) -> Report.FileResult
       only: config.only,
       timeout_ms: config.test_timeout_ms,
       source_root: entry.source_root,
-      deny: deny(config),
+      flags: user_flags(config),
       coverage: part,
       max_steps: steps_per_test(config),
     )
@@ -1226,7 +1227,7 @@ def vm_args(config: Config, steps: Int, mode: String, cover: String) -> List[Str
     ["run", "--json", "--seed", config.seed.to_s, "--source-root", config.steps_root]
       .concat(["--program-name", config.steps_source])
       .concat(limit)
-      .concat(deny(config))
+      .concat(user_flags(config))
   )
 
   if cover != ""
@@ -1243,8 +1244,8 @@ def run_folder(config: Config) -> String
   Path.resolve(Path.join([config.report_path, ".."]).unwrap_or("")).unwrap_or("")
 end
 
-# The user's --deny-* flags and --sandbox: the words after the binary in `agentica`.
-def deny(config: Config) -> List[String] = config.agentica.drop(1)
+# The user's --deny-* flags, --sandbox and --max-depth N: the words after the binary in `agentica`.
+def user_flags(config: Config) -> List[String] = config.agentica.drop(1)
 
 def failure(code: String, message: String, span: Report.Span) -> Report.Verdict
   Report.Verdict.Fail(Report.error_at(code, message, span))

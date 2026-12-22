@@ -289,6 +289,7 @@ void agc_vm_init(agc_vm *vm, const agc_program *program, FILE *out, FILE *err, i
   agc_log_init(&rt->log);
   agc_trace_parse(&rt->trace, NULL, 2);
   rt->schedulers = 1;
+  rt->max_depth = AGC_DEFAULT_DEPTH;
   agc_vm_init_context(vm, rt);
   vm->outcome = &rt->outcome;
   vm->rt->main = vm->task = agc_new_task(vm);
@@ -600,7 +601,7 @@ static agc_frame *new_frame(agc_task *t) {
 }
 
 static void push_frame(agc_vm *vm, agc_task *t, uint32_t function, uint32_t base, uint32_t ret, uint32_t span) {
-  if (t->depth >= AGC_MAX_DEPTH) agc_fail(vm, "RUNTIME-STACK-OVERFLOW", "call depth limit exceeded", span);
+  if (t->depth >= vm->rt->max_depth) agc_fail(vm, "RUNTIME-STACK-OVERFLOW", "call depth limit exceeded", span);
   ensure_registers(vm, t, (size_t)base + vm->rt->program->functions[function].registers, span);
   agc_frame *frame = new_frame(t);
   frame->function = function;
@@ -2299,7 +2300,7 @@ uint64_t agc_jit_block_start(agc_vm *vm, agc_value *args, const agc_builtin *b, 
   const agc_function *callee = &p->functions[fn->function];
   /* ARGS is R + a of the frame on top, inside the register file: the native frame's base, the block's after it. */
   size_t base = (size_t)(args - t->regs);
-  if (t->frame_capacity - t->frame_count < 2 || t->depth >= AGC_MAX_DEPTH ||
+  if (t->frame_capacity - t->frame_count < 2 || t->depth >= vm->rt->max_depth ||
       base + 1 + callee->registers > t->reg_capacity)
     return AGC_JIT_EXIT_INTERPRET;
   /* A counting call counts the step of its first call first: on the fast path only. */
@@ -2334,7 +2335,7 @@ uint64_t agc_jit_block_next(agc_vm *vm) {
 }
 
 /* The most callbacks of native code that run one inside the other in a task: each holds C's frames and a turn loop on
-   the thread's stack, which AGC_MAX_DEPTH does not bound. */
+   the thread's stack, which --max-depth does not bound. */
 #define MAX_NESTED_CALLBACKS 128
 
 /* The nested run is cold: in .text.unlikely it leaves plain_turn where it was in .text (make layout-check). */

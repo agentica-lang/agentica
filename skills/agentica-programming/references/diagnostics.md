@@ -270,9 +270,9 @@ lines show. A task's stack ends with `task spawned at file:line:column`.
   case exhaustive, so this is a bug of the checker (report it).
 - `RUNTIME-STEP-LIMIT`: the execution step budget is exhausted; the stack shows
   where the loop runs.
-- `RUNTIME-STACK-OVERFLOW`: recursion deeper than 10000; the stack shows the
-  repeating function once, with its count. Only `return f(...)` tail calls are
-  free.
+- `RUNTIME-STACK-OVERFLOW`: recursion deeper than 10000 (`--max-depth N`
+  raises it); the stack shows the repeating function once, with its count.
+  Only `return f(...)` tail calls are free.
 - `RUNTIME-END-OF-INPUT`: `IO.gets!` (or `gets!`) at the end of input; test
   `IO.eof?()` first, or use `IO.gets`, which gives an error Result.
 - `RUNTIME-INVALID-DURATION`: a negative `Task.sleep` duration or `Channel`
