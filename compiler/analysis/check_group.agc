@@ -25,9 +25,9 @@ struct Answer
   parses: Modules.Parses
 end
 
-## The places of `paths` in batches to check together: the files of one project (of one folder when they have
-## none) that are read in the same way, as tests or not. The tests come last: what they import is then in the cache.
-def batches(workspace: Workspace.Workspace, paths: List[String]) -> List[List[Int]]
+## The places of the files of each project of `paths` (of each folder with none) that are read in the same way, as
+## tests or not. The tests come last: what they import is then in the cache.
+def projects(workspace: Workspace.Workspace, paths: List[String]) -> List[List[Int]]
   found: Map[String, List[Int]] = {}
   tests: Map[String, List[Int]] = {}
   for at in 0...paths.size
@@ -47,7 +47,35 @@ def batches(workspace: Workspace.Workspace, paths: List[String]) -> List[List[In
     end
   end
 
-  found.values.concat(tests.values).flat_map do |places: List[Int]| within_room(workspace, paths, places) end
+  found.values.concat(tests.values)
+end
+
+## `places`, of one of the `projects` of `paths`, in batches to check together: each has at least one file and at most
+## ROOM bytes in them, or one file.
+def batches(workspace: Workspace.Workspace, paths: List[String], places: List[Int]) -> List[List[Int]]
+  found: List[List[Int]] = []
+  batch: List[Int] = []
+  held = 0
+  for at in places
+    size = 0
+    case workspace.read_text.call(paths[at])
+      SourceFile.Read.Text(text) -> size = text.bytesize
+      _ -> size = 0
+    end
+
+    if held + size > ROOM and batch.size > 0
+      found = found.push(batch)
+      batch = []
+      held = 0
+    end
+
+    batch = batch.push(at)
+    held += size
+  end
+
+  return found if batch.empty?
+
+  found.push(batch)
 end
 
 ## Checks the files at `paths`, a batch, as one program.
@@ -80,31 +108,6 @@ ROOM = 1_048_576
 PASSES = 8
 
 NO_KEYS: Set[String] = Set.new([])
-
-# `places` in batches of at most ROOM bytes, each with at least one file.
-def within_room(workspace: Workspace.Workspace, paths: List[String], places: List[Int]) -> List[List[Int]]
-  batches: List[List[Int]] = []
-  batch: List[Int] = []
-  held = 0
-  for at in places
-    size = 0
-    case workspace.read_text.call(paths[at])
-      SourceFile.Read.Text(text) -> size = text.bytesize
-      _ -> size = 0
-    end
-
-    if held + size > ROOM and batch.size > 0
-      batches = batches.push(batch)
-      batch = []
-      held = 0
-    end
-
-    batch = batch.push(at)
-    held += size
-  end
-
-  batches.push(batch)
-end
 
 # The files of `roots`, as they were typed, that pass; `none` when a problem is in a file read from a stub, which could
 # come from the stub.
@@ -146,14 +149,15 @@ def passing_keys(group: Together.Group, loaded: Modules.Loaded, settings: Env.Se
     case recovering
       Checker.Recovering.Done(found) if !found.problems.any?(&over_budget?) ->
         styled = Entries.styled_files(loaded)
-        Entries.enter(sound(linked, loaded, found), loaded, found.checked, settings, styled)
         for module in linked.modules
           if Style.first_problem(linked.with(modules: [module]), styled).some?
             broken = broken.add(module.file)
           end
         end
 
-        return some(Set.new(Together.without(group, left, broken)))
+        passed = Together.without(group, left, broken)
+        Entries.enter(sound(linked, loaded, found), passed, loaded, found.checked, settings, styled)
+        return some(Set.new(passed))
       _ -> left = Together.without(group, left, broken)
     end
   end

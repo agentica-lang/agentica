@@ -61,10 +61,13 @@ def stand_in?(loaded: Modules.Loaded, file: String) -> Bool
   )
 end
 
-## Enters in the cache the modules `entered` of a program that was checked, whose bodies passed. A module that is clean
-## has its entry already, and one with no digest gets none.
+## Enters in the cache the modules of a program that was checked: those of `entered`, whose bodies passed, with the
+## tree that vouches for them, and the roots `passed`, whose whole program has no problem, with their digest. Any other
+## module that such a root reaches gets an entry that says what its text imports, for the proof of the root
+## (check_proof.agc). A module that is clean has its entry already, and one with no digest gets none.
 def enter(
   entered: List[String],
+  passed: List[String],
   loaded: Modules.Loaded,
   checked: Checker.Checked,
   settings: Env.Settings,
@@ -75,35 +78,71 @@ def enter(
     keys = keys.put(loaded.modules[key].prefix, key)
   end
 
-  for key in entered
+  cache = settings.workspace.check_cache
+  sound = Set.new(entered)
+  for key in reached(passed, loaded).union(sound).to_a
     module = loaded.modules[key]
-    next if module.digest == "" or module.clean
+    next if module.digest == "" or (module.clean and !passed.include?(key))
 
-    stub = ""
-    case CheckCache.stub_of(module.text, module.program, whole_names_of(checked, module.prefix))
-      some(found) -> stub = found
-      none -> stub = stub
+    held = CheckCache.find(cache, key, module.digest)
+    entry = held.unwrap_or(first_entry(module))
+    entry = entry.with(styled: entry.styled or styled.include?(module.file))
+    if passed.include?(key)
+      entry = entry.with(root: CheckCache.root_digest(settings.test_file, module.tree))
     end
 
-    constants = coded_constants(module, checked, keys)
-    # Without the types of all its constants a module is never clean, so its stub would not be used either.
-    if constants.ok?
-      CheckCache.store(
-        settings.workspace.check_cache,
-        key,
-        module.digest,
-        CheckCache.Entry(
-          tree: module.tree,
-          styled: styled.include?(module.file),
-          stub: stub,
-          constants: constants.unwrap!,
-        ),
-      )
+    # The tree of a test file may have a `main` that the file as an import has not.
+    if sound.include?(key) and !module.clean and !module.tested
+      entry = vouching(entry, module, checked, keys)
+    end
+
+    if held.none? or held.unwrap! != entry
+      CheckCache.store(cache, key, module.digest, entry)
     end
   end
 end
 
 private
+
+# `roots` and every module that they import, at any depth.
+def reached(roots: List[String], loaded: Modules.Loaded) -> Set[String]
+  found = Set.new(roots)
+  work = roots
+  while !work.empty?
+    below = work.flat_map do |key: String| loaded.modules[key].imports end
+    work = below.uniq.select do |key: String| !found.include?(key) end
+    found = found.union(Set.new(work))
+  end
+
+  found
+end
+
+# The entry of a text that no check vouches for.
+def first_entry(module: Modules.Module) -> CheckCache.Entry
+  CheckCache.Entry(
+    tree: "",
+    root: "",
+    styled: false,
+    stub: "",
+    imports: Modules.import_files(module.key, module.program),
+    constants: {},
+  )
+end
+
+# `entry` with the tree digest of `module`, its stub and the types of its constants. Without the types of all its
+# constants a module is never clean, so the entry stays as it is.
+def vouching(
+  entry: CheckCache.Entry,
+  module: Modules.Module,
+  checked: Checker.Checked,
+  keys: Map[String, String],
+) -> CheckCache.Entry
+  constants = coded_constants(module, checked, keys)
+  return entry if !constants.ok?
+
+  stub = CheckCache.stub_of(module.text, module.program, whole_names_of(checked, module.prefix))
+  entry.with(tree: module.tree, stub: stub.unwrap_or(""), constants: constants.unwrap!)
+end
 
 # The names that the module with `prefix` declares its templates and its needy generic functions with, which its stub
 # keeps whole: a check of an importer reads the needs of a generic function from its body (Checker.json_needs).

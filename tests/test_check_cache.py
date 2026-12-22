@@ -204,6 +204,12 @@ def edit(ws, name, old, new):
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def checked_again(ws):
+    """Changes the text of main.agc, so it is checked, and not known to pass as it was."""
+    with open(ws.project / "main.agc", "a", encoding="utf-8") as main:
+        main.write("\n# checked again\n")
+
+
 def test_warm_cold_and_off_answer_alike_and_a_hit_skips_the_check(ws):
     first = settled(ws)
     assert first[0] == (0, '{"ok":true}\n', "")
@@ -224,6 +230,9 @@ def test_warm_cold_and_off_answer_alike_and_a_hit_skips_the_check(ws):
     assert len(tampered) == 1
     assert any(b"\nconst ORIGIN T@" in path.read_bytes() for path in kept)
     tampered[0].write_bytes(tampered[0].read_bytes().replace(b"\nconst SIZE i", b"\nconst SIZE s"))
+    # The root passed with this text and is not checked again; with another one it is.
+    assert answers(ws)[0][0] == 0
+    checked_again(ws)
     assert answers(ws)[0][0] == 1
     assert answers(ws, "--no-cache")[0] == (0, '{"ok":true}\n', "")
 
@@ -641,6 +650,7 @@ def test_a_constant_with_the_type_of_a_module_block_is_read_back_from_its_entry(
     tampered = [path for path in entries(ws) if b"#Geo5:Point" in path.read_bytes()]
     assert len(tampered) == 1
     tampered[0].write_bytes(tampered[0].read_bytes().replace(b"#Geo5:Point", b"#Geo4:Size"))
+    checked_again(ws)
     assert json.loads(answers(ws, **asked)[0][2])["code"] == "CHECK-TYPE-MISMATCH"
 
 
@@ -764,6 +774,7 @@ def test_a_default_that_names_a_constant_of_a_stubbed_module_answers_alike(ws):
     kept = entry.read_bytes()
     assert b'"a text long enough to be blanked in the stub"' in kept
     entry.write_bytes(kept.replace(b"\nconst SMALL i", b"\nconst SMALL s"))
+    checked_again(ws)
     assert ask(ws, ["--json", "check", "main.agc"]).code == 1
     entry.write_bytes(kept)
     # The entry of lim.agc holds a stub without the value of the long list, so the answer for the long list must
@@ -795,6 +806,7 @@ def test_a_default_that_names_a_long_negative_or_bytes_constant_uses_the_entry(w
     entry = next(path for path in entries(ws) if b"\nconst NEGATIVE i" in path.read_bytes())
     kept = entry.read_bytes()
     entry.write_bytes(kept.replace(b"\nconst NEGATIVE i", b"\nconst NEGATIVE s"))
+    checked_again(ws)
     assert ask(ws, ["--json", "check", "main.agc"]).code == 1
 
 

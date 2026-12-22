@@ -15,7 +15,7 @@ from tests.agentica_test import (
 from tests.package_support import Workspace, dependency
 from tests.test_check_cache import wide_template
 from tests.test_cli_check import STYLES, compare_with_single_runs, lay_out, project
-from tests.test_spec_package_native_build import path_dependency
+from tests.test_spec_package_native_build import module_folder, path_dependency
 
 DRIVER = ROOT / "tests" / "fixtures" / "check-groups" / "driver.agc"
 
@@ -227,10 +227,10 @@ def edit(path, old, new):
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
-def kept_as_alone(root, names):
+def kept_as_alone(root, names, **variables):
     """The JSON report of a run over `names` that keeps its check cache, compared with one run without it for each."""
-    alone = {("json", name): ask(root, "none", "--no-cache", "--json", "check", name) for name in names}
-    kept = ask(root, "kept", "--json", "check", *names)
+    alone = {("json", name): ask(root, "none", "--no-cache", "--json", "check", name, **variables) for name in names}
+    kept = ask(root, "kept", "--json", "check", *names, **variables)
     if len(names) == 1:
         one = alone["json", names[0]]
         assert (kept.code, kept.stdout, kept.stderr) == (one.code, one.stdout, one.stderr), names
@@ -329,14 +329,26 @@ def test_a_group_mends_an_entry_with_a_damaged_constant(tmp_path):
     entry, = (path for path in (tmp_path / "b" / "check").glob("*.chk") if "const LIMIT" in path.read_text())
     whole = entry.read_text()
     edit(entry, "const LIMIT i", "const LIMIT zzz")
+    edit(tmp_path / "c.agc", "def c", "# checked again\ndef c")
+    edit(tmp_path / "d.agc", "def d", "# checked again\ndef d")
     assert ask(tmp_path, "b", "check", "c.agc", "d.agc").code == 0
     assert entry.read_text() == whole
+
+
+def place(link, target):
+    """Makes `link` a symbolic link to `target` in its folder (a copy where links need a privilege), or takes it away
+    for no target."""
+    link.unlink(missing_ok=True)
+    if target and POSIX_PYTHON:
+        link.symlink_to(target)
+    elif target and (link.parent / target).is_file():
+        link.write_text((link.parent / target).read_text(encoding="utf-8"), encoding="utf-8")
 
 
 class RandomProject:
     """Modules that import earlier ones, and tests, whose parts are picked at random: some forms are wrong, or
     right only for some of what they read from another module. No function is written with `=`, since a file with one
-    has no stub in the cache."""
+    has no stub in the cache. Beside them, files whose text stays while what they mean changes (AROUND)."""
 
     PARTS = {
         "base": ["5", "0", "7", '"text"'],
@@ -404,6 +416,24 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
     ASKED = ["plain(1) == 2", "calls() == 1", "waits(1) == 1", 'shown() == "2"', "given() == 1",
              'members(M.Row(a: 1)) == "2"', "given()"]
 
+    # What `around.agc` reaches: a link, a library that the project may have in place of the one of AGENTICA_PATH, and
+    # a file under a manifest that may be there. The first form of each is right.
+    AROUND = {
+        "link": ["one.agc", "two.agc", "", "around.agc", "sub/wide.agc"],
+        "library": ["", '"a"', "2"],
+        "width": ["", "\n[style]\nmax_line_width = 75\n"],
+        "nested": ['name = "nested"\n', ""],
+        "both": ["ok()\n", "Task.sleep(1)\n", ""],
+    }
+    VALUE = "def value() -> %s\n  %s\nend\n"
+    FIXED = {
+        "one.agc": VALUE % ("Int", "1"), "two.agc": VALUE % ("String", '"b"'),
+        "libs/some/pick.agc": VALUE % ("Int", "3"), "sub/wide.agc": VALUE % ("Int", "4 # " + "x" * 80),
+        "around.agc": 'import Link from "link"\nimport Pick from "pkg/some/pick"\nimport Wide from "sub/wide"\n\n'
+                      "def sum() -> Int\n  Link.value() + Pick.value() + Wide.value()\nend\n",
+        "over.agc": 'import Around from "around"\n\ndef over() -> Int\n  Around.sum()\nend\n',
+    }
+
     def __init__(self, root, seed):
         self.root, self.random = root, random.Random(seed)
         count = self.random.randint(3, 5)
@@ -411,7 +441,11 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
         self.ups = {name: self.random.randrange(at) if at else None for at, name in enumerate(self.modules)}
         self.tests = {"t%d_test.agc" % at: (self.random.randrange(count), self.random.choice(self.ASKED))
                       for at in range(self.random.randint(2, 3))}
-        self.names = [*self.modules, *self.tests]
+        self.around = {part: forms[0] for part, forms in self.AROUND.items()}
+        self.names = [*self.modules, "one.agc", "sub/wide.agc", "around.agc", "over.agc", "both.agc", "both_test.agc",
+                      *self.tests]
+        self.variables = {"AGENTICA_PATH": str(root / "libs")}
+        lay_out(root, self.FIXED)
         self.write()
 
     def pick(self, part, plain=0.93):
@@ -432,9 +466,26 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
             lay_out(self.root, {name: self.TEXT.format(imports=imports, **filled)})
         for name, (module, asked) in self.tests.items():
             lay_out(self.root, {name: self.TEST.format(module="m%d" % module, name=name[:2], asked=asked)})
+        around = self.around
+        returns = "Result[Void]" if around["both"].startswith("ok") else "Void"
+        lay_out(self.root, {"agentica.toml": 'name = "random"\n' + around["width"],
+                            "both.agc": "def test_both() -> %s\n  %send\n" % (returns, around["both"] or 'puts("a")\n')})
+        optional = {"agc_libs/some/pick.agc": around["library"] and self.VALUE % ("Int", around["library"]),
+                    "sub/agentica.toml": around["nested"]}
+        for name, text in optional.items():
+            (self.root / name).unlink(missing_ok=True)
+            if text:
+                lay_out(self.root, {name: text})
+        place(self.root / "link.agc", around["link"])
+        # The same file, read as a module and as a test.
+        place(self.root / "both_test.agc", "both.agc")
 
     def edit(self):
-        for _ in range(self.random.randint(1, 2)):
+        if self.random.random() < 0.4:
+            part = self.random.choice(list(self.AROUND))
+            forms = self.AROUND[part]
+            self.around[part] = forms[0] if self.random.random() < 0.5 else self.random.choice(forms)
+        for _ in range(self.random.randint(0, 2)):
             if self.random.random() < 0.15:
                 name = self.random.choice(list(self.tests))
                 self.tests[name] = (self.tests[name][0], self.random.choice(self.ASKED))
@@ -445,8 +496,10 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
 
     def some_files(self):
         """Any files, or only those near the end, which read the others: the group has those from the cache."""
-        names = self.names if self.random.random() < 0.4 else self.names[len(self.modules) - 1:]
-        return self.random.sample(names, self.random.randint(1, len(names)))
+        names = self.names if self.random.random() < 0.5 else self.names[len(self.modules) - 1:]
+        names = self.random.sample(names, self.random.randint(1, len(names)))
+        # A second name of a file is no second file for `check`.
+        return [name for name in names if name != "both_test.agc" or "both.agc" not in names]
 
 
 def random_edits_answer_as_alone(root, seed, steps):
@@ -454,7 +507,7 @@ def random_edits_answer_as_alone(root, seed, steps):
     project = RandomProject(root, seed)
     passed = failed = 0
     for _ in range(steps):
-        report = kept_as_alone(root, project.some_files())
+        report = kept_as_alone(root, project.some_files(), **project.variables)
         passed += len(report["files"]) - report["failed"]
         failed += report["failed"]
         project.edit()
@@ -471,6 +524,149 @@ def test_random_edits_over_one_cache_answer_as_each_file_alone(tmp_path, seed):
 @pytest.mark.parametrize("seed", range(100, 120))
 def test_many_random_edits_over_one_cache_answer_as_each_file_alone(tmp_path, seed):
     random_edits_answer_as_alone(tmp_path, seed, 15)
+
+
+def roots_kept(root):
+    """The files that the cache in `kept` remembers as roots that passed, by the names their entries import."""
+    found = [path.read_text(encoding="utf-8") for path in (root / "kept" / "check").glob("*.chk")]
+    return sum("\nroot " in text and "\nroot " + "0" * 64 not in text for text in found)
+
+
+def refused(root, names, **variables):
+    """The report of a run over `names` that keeps its cache (kept_as_alone), and how many of them fail in it."""
+    report = kept_as_alone(root, names, **variables)
+    return report, sum(not entry["ok"] for entry in report["files"])
+
+
+def refused_after(root, change, *names, **variables):
+    """The code that each of `names` gets after `change`, which touches none of the texts they reach; they pass before
+    it and are remembered, and they pass again when `back`, what `change` gives, has undone it."""
+    names = list(names)
+    for given in (names[:1], names):
+        assert refused(root, given, **variables)[1] == 0
+    assert roots_kept(root) >= len(names)
+    back = change()
+    assert refused(root, names[:1], **variables)[1] == 1
+    report, failed = refused(root, names, **variables)
+    assert failed == len(names)
+    back()
+    assert refused(root, names, **variables)[1] == 0
+    return {entry["diagnostic"]["code"] for entry in report["files"] if "diagnostic" in entry}
+
+
+def moved(path):
+    """A change that takes the file `path` away, and gives what puts it back."""
+    away = path.with_name(path.name + ".away")
+
+    def change():
+        path.rename(away)
+        return lambda: away.rename(path)
+    return change
+
+
+def appended(path, text):
+    """A change that adds `text` to the file `path`, and gives what undoes it."""
+    def change():
+        before = path.read_bytes() if path.exists() else None
+        path.write_bytes((before or b"") + text.encode())
+        return lambda: path.unlink() if before is None else path.write_bytes(before)
+    return change
+
+
+def test_a_native_file_that_goes_away_is_missed_by_the_files_that_use_it(tmp_path):
+    systems = "".join('[native.demo.%s]\nfile = "native/demo.bin"\n' % name for name in ("linux", "macos", "windows"))
+    lay_out(tmp_path, {"agentica.toml": 'name = "app"\n\n' + systems, "native/demo.bin": "x",
+                       "a.agc": NATIVE % "1", "b.agc": NATIVE % "2"})
+    assert refused_after(tmp_path, moved(tmp_path / "native" / "demo.bin"), "a.agc", "b.agc") == {"PKG-NATIVE-MISSING"}
+
+
+def test_a_source_of_a_native_build_that_goes_away_is_missed(tmp_path):
+    module_folder(tmp_path)
+    lay_out(tmp_path, {"%s.agc" % name: 'import Adder from "adder"\n\ndef sum() -> Int = Adder.add(1, 2)\n'
+                       for name in "bc"})
+    source = tmp_path / "native" / "adder.c"
+    assert refused_after(tmp_path, moved(source), "b.agc", "c.agc") == {"PKG-NATIVE-MISSING"}
+
+
+def test_a_package_that_changes_behind_the_lock_is_looked_at_again(tmp_path):
+    """The hash of the lock covers the modules of the package, and not its manifest."""
+    ws = Workspace(tmp_path)
+    git = "https://example.test/owner/greeter"
+    ws.add_package("greeter", git, {"greet.agc": "def hello() -> Int = 1\n"}, tag="v1.0.0", dependencies={})
+    ws.write_manifest({"greeter": dependency(git, tag="v1.0.0")})
+    ws.write_lock()
+    lay_out(ws.project, {"%s.agc" % name: 'import G from "pkg/greeter/greet"\n\ndef a() -> Int = G.hello()\n'
+                         for name in "ab"})
+    variables = {"AGENTICA_PATH": "", **ws.cache_variables}
+    manifest = ws.deps / "greeter" / "agentica.toml"
+    kept = manifest.read_text(encoding="utf-8")
+
+    def newer():
+        manifest.write_text(kept.replace('name = "app"', 'name = "app"\nagentica = "99.0.0"'), encoding="utf-8")
+        return lambda: manifest.write_text(kept, encoding="utf-8")
+
+    assert refused_after(ws.project, newer, "a.agc", "b.agc", **variables) == {"PKG-AGENTICA-TOO-OLD"}
+    extra = appended(ws.deps / "greeter" / "more.agc", "def more() -> Int = 1\n")
+    assert refused_after(ws.project, extra, "a.agc", "b.agc", **variables) == {"PKG-HASH-MISMATCH"}
+
+
+@host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
+def test_a_file_that_passes_as_a_step_program_may_fail_as_a_module(tmp_path):
+    """Only a test may import the test group of the manifest, and the two names are one file."""
+    ws = Workspace(tmp_path)
+    git = "https://example.test/owner/greeter"
+    ws.add_package("greeter", git, {"greet.agc": "def hello() -> Int = 1\n"}, tag="v1.0.0")
+    ws.write_manifest({"greeter": {**dependency(git, tag="v1.0.0"), "group": "test"}})
+    ws.write_lock()
+    lay_out(ws.project, {"lib.agc": 'import G from "pkg/greeter/greet"\n\ndef a() -> Int = G.hello()\n'})
+    (ws.project / "steps.agc").symlink_to("lib.agc")
+    variables = {"AGENTICA_PATH": "", **ws.cache_variables}
+    for name, failed in (("steps.agc", 0), ("lib.agc", 1), ("steps.agc", 0), ("lib.agc", 1)):
+        assert refused(ws.project, [name], **variables)[1] == failed
+
+
+@host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
+def test_a_file_that_passes_as_a_module_may_fail_as_a_test_file(tmp_path):
+    lay_out(tmp_path, {"base.agc": "def one() -> Int = 1\n",
+                       "both.agc": 'import B from "base"\n\ndef test_a() -> Int = B.one()\n'})
+    (tmp_path / "both_test.agc").symlink_to("both.agc")
+    for name, failed in (("both.agc", 0), ("both_test.agc", 1), ("both.agc", 0), ("both_test.agc", 1)):
+        assert refused(tmp_path, [name])[1] == failed
+
+
+def test_a_manifest_in_a_folder_that_goes_away_gives_its_files_the_style_of_the_project(tmp_path):
+    lay_out(tmp_path, {"agentica.toml": 'name = "app"\n\n[style]\nmax_line_width = 60\n',
+                       "sub/agentica.toml": 'name = "sub"\n', "sub/wide.agc": "# %s\ndef one() -> Int = 1\n" % ("x" * 80),
+                       **{"%s.agc" % name: 'import W from "sub/wide"\n\ndef a() -> Int = W.one()\n' for name in "ab"}})
+    change = moved(tmp_path / "sub" / "agentica.toml")
+    assert refused_after(tmp_path, change, "a.agc", "b.agc") == {"CHECK-LINE-TOO-LONG"}
+
+
+@pytest.mark.parametrize("damage", ["import", "root", "imports of the root", "half", "format"])
+def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
+    lay_out(tmp_path, {"low.agc": "def low() -> Int = 1\n", "two.agc": 'def low() -> String = "a"\n',
+                       "mid.agc": 'import Low from "low"\n\ndef mid() -> Int = Low.low()\n',
+                       "a.agc": 'import Mid from "mid"\n\ndef a() -> Int = Mid.mid()\n',
+                       "b.agc": 'import Mid from "mid"\n\ndef b() -> Int = Mid.mid()\n'})
+    names = ["a.agc", "b.agc"]
+    assert refused(tmp_path, names)[1] == 0
+    (tmp_path / "low.agc").write_text((tmp_path / "two.agc").read_text())
+    changes = {
+        "import": lambda text: text.replace("\nimport low.agc", ""),
+        "root": lambda text: re.sub(r"\nroot .{8}", "\nroot ffffffff", text),
+        "imports of the root": lambda text: text.replace("\nimport mid.agc", ""),
+        "half": lambda text: text[:-len(text) // 3],
+        "format": lambda text: text.replace("agentica-check-5", "agentica-check-4"),
+    }
+    entries = list((tmp_path / "kept" / "check").glob("*.chk"))
+    changed = 0
+    for path in entries:
+        text = path.read_text(encoding="utf-8")
+        path.write_text(changes[damage](text), encoding="utf-8")
+        changed += path.read_text(encoding="utf-8") != text
+    assert changed
+    assert refused(tmp_path, names)[1] == 2
+    assert refused(tmp_path, names[:1])[1] == 1
 
 
 def test_projects_of_a_workspace_with_two_versions_of_a_package_are_checked_apart(tmp_path):
@@ -541,25 +737,44 @@ def wide(name, count):
                      for i in range(count))
 
 
+def steps(root, build, broken, *names):
+    """The VM steps of a check of `names`, which are the same on every run."""
+    if "trace off" in run(cli() + ["--version"], env=vm_environment(), cwd=root).stdout:
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
+    trace = root / "trace"
+    done = ask(root, build, "check", *names, AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=str(trace))
+    assert done.code == int(broken)
+    found = re.search(r"profile total .*?steps=(\d+)", trace.read_text(encoding="utf-8"))
+    trace.unlink()
+    return int(found.group(1))
+
+
 @pytest.mark.parametrize("broken", [False, True])
 def test_a_module_that_many_files_import_is_checked_once(tmp_path, broken):
     """Counted in VM steps, which are the same on every run: a broken module that all import costs each importer little
     more than a warm check, not the parse and the check of everything it imports."""
-    if "trace off" in run(cli() + ["--version"], env=vm_environment(), cwd=tmp_path).stdout:
-        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     bad = 'def bad() -> Int = %s\n' % ('"a"' if broken else "1")
     lay_out(tmp_path, {
         "low.agc": bad, "big.agc": 'import Low from "low"\n\ndef low() -> Int = Low.bad()\n\n' + wide("f", 600),
         **{"u%d.agc" % i: 'import B from "big"\n\ndef u() -> String = B.f%d(1, "a")\n' % i for i in range(8)}})
-
-    def steps(*names):
-        trace = tmp_path / "trace"
-        done = ask(tmp_path, "build-%d" % len(names), "check", *names,
-                   AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=str(trace))
-        assert done.code == int(broken)
-        found = re.search(r"profile total .*?steps=(\d+)", trace.read_text(encoding="utf-8"))
-        trace.unlink()
-        return int(found.group(1))
-
-    one, many = steps("u0.agc"), steps(*("u%d.agc" % i for i in range(8)))
+    one = steps(tmp_path, "one", broken, "u0.agc")
+    many = steps(tmp_path, "many", broken, *("u%d.agc" % i for i in range(8)))
     assert many < (4 if broken else 2) * one, (one, many)
+
+
+def test_files_that_did_not_change_are_not_checked_again(tmp_path):
+    """A run with nothing changed costs little beside the first one, also for one file, and an edit of a module costs
+    the check of the files that reach it again and not of the others."""
+    lay_out(tmp_path, {
+        "low.agc": "def low() -> Int = 1\n", "other.agc": wide("g", 300), "o_test.agc": 'import O from "other"\n\n'
+        'def test_a() -> Result[Void] = Test.assert(O.g1(1, "a") == "a2", "no")\n',
+        **{"u%d.agc" % i: 'import Low from "low"\n\ndef low() -> Int = Low.low()\n\n' + wide("f", 100)
+           for i in range(3)}})
+    names = ["low.agc", "other.agc", "o_test.agc", "u0.agc", "u1.agc", "u2.agc"]
+    first, second = (steps(tmp_path, "b", False, *names) for _ in range(2))
+    start = steps(tmp_path, "b", False, "low.agc")
+    assert (second - start) * 20 < first - start, (start, first, second)
+    assert (steps(tmp_path, "b", False, "u0.agc") - start) * 20 < first - start
+    edit(tmp_path / "low.agc", "= 1", "= 2")
+    assert steps(tmp_path, "b", False, *names) - start < (first - start) * 0.75
+    assert steps(tmp_path, "b", False, *names) == second

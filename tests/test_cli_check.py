@@ -305,7 +305,7 @@ def test_a_module_that_many_files_import_is_parsed_once_in_a_run(tmp_path):
     body = "\n".join("def f%d(n: Int, text: String) -> String\n  m = n + %d\n  text + m.to_s\nend\n" % (i, i)
                      for i in range(300))
     files = {"big.agc": body}
-    files.update({"u%d.agc" % i: 'import B from "big"\n\ndef u() -> String = B.f%d(1, "a")\n' % i for i in range(6)})
+    files.update({"u%d.agc" % i: 'import B from "big"\n\ndef u() -> String = B.f%d(1, "a")\n' % i for i in range(8)})
     lay_out(tmp_path, files)
 
     def steps(*names):
@@ -317,5 +317,6 @@ def test_a_module_that_many_files_import_is_parsed_once_in_a_run(tmp_path):
         return int(found.group(1))
 
     steps("u0.agc")
-    one, many = steps("u0.agc"), steps(*("u%d.agc" % i for i in range(6)))
+    # The others were not checked before: a file that passed is not checked again.
+    one, many = steps("u1.agc"), steps(*("u%d.agc" % i for i in range(2, 8)))
     assert many < 3 * one, (one, many)

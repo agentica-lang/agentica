@@ -16,7 +16,11 @@ def main() -> Void
   end
 
   settings = Env.settings(workspace, args[0], Host.process_env())
-  for batch in CheckGroup.batches(settings.workspace, paths)
+  batches = CheckGroup.projects(workspace, paths).flat_map do |places: List[Int]|
+    CheckGroup.batches(workspace, paths, places)
+  end
+
+  for batch in batches
     names = batch.map do |at: Int| paths[at] end
     passed: Set[String] = Set.new([])
     if names.size > 1
