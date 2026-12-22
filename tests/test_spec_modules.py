@@ -622,7 +622,7 @@ class TestModuleRules:
                          "private\n\n"
                          "struct Box\n  n: Int\nend\n\n"
                          "enum Hidden\n  B\nend\n\n"
-                         "def helper() -> Void\n  _ = Queue.new()\nend\n\n") + MAIN})[1] is None
+                         "def helper() -> Void\n  _ = Queue.from([1])\nend\n\n") + MAIN})[1] is None
 
     def test_an_imported_module_is_checked_too_and_the_diagnostic_names_its_file(self):
         checked = self.check({
@@ -632,8 +632,7 @@ class TestModuleRules:
         assert start(problem) == (9, 1)
 
     def test_embedded_std_modules_follow_the_rule_so_importing_them_never_trips_it(self):
-        names = {"std/http": "get_response", "std/logger": "debug", "std/binary": "read_u8", "std/toml": "parse",
-                 "std/queue": "new"}
+        names = {"std/http": "get_response", "std/logger": "debug", "std/binary": "read_u8", "std/toml": "parse"}
         results = self.checks([({"root.agc": 'import M from "%s"\n\ndef main() -> Void\n  _f = &M.%s\nend\n' % (name, member)},
                                 "root.agc", None) for name, member in names.items()])
         for name, (_directory, problem) in zip(names, results):

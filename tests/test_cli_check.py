@@ -201,7 +201,7 @@ module Tools
 end
 
 def build(name: String) -> Shapes.Shape
-  names = Queue.push(Queue.new(), name)
+  names = Queue.from([name])
   Shapes.make(name + Queue.size(names).to_s)
 end
 """

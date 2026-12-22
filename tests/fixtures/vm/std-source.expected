@@ -3,7 +3,7 @@
   "code": null,
   "steps": 345,
   "stdout": [
-    "## An immutable first-in, first-out queue of strings.",
+    "## An immutable first-in, first-out queue of any type.",
     "true",
     "true",
     "nope.agc: error",

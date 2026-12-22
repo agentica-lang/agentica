@@ -102,7 +102,7 @@ def main() -> Void
   origin: Shapes.Point = Deep.ORIGIN
   choices: List[Shapes.Kind] = Deep.CHOICES
   start: List[String] = Deep.LABELS
-  queue = Queue.push(Queue.new(), item.name)
+  queue = Queue.from([item.name])
   puts(Greet.hello(item.name))
   puts(size.to_s)
   puts(Queue.size(queue).to_s)

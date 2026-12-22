@@ -228,7 +228,7 @@ def main() -> Void
   _ = &Logger.info
   _ = &BDD.step
   _ = &HTTP.get_response
-  q = Queue.push(Queue.new(), "embedded")
+  q = Queue.from(["embedded"])
   puts(Result.unwrap!(Queue.peek(q)))
 end
 """

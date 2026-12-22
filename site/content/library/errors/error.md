@@ -126,6 +126,8 @@ The `std/` modules give these kinds. A `std/` function that passes on the error 
 | `std/option_parser` | `option_parser.parse` (a mistake in the words), `option_parser.help` (`--help`), `argument` (a bad specification) |
 | `std/actor`, `std/supervisor` | `channel.timeout`, `actor.gone` (actor ended without answering), `actor.given_up` (a wait for a request that was given up), `channel.gone` (the actor has ended), `task.timeout` (`stop`) |
 | `std/heap` | `heap.empty` (`pop` and `peek` of an empty heap) |
+| `std/queue` | `queue.empty` (`pop` and `peek` of an empty queue) |
+| `std/queue` | `queue.empty` (`pop` and `peek` of an empty queue) |
 | `std/binary` | `binary.too_large` (a frame length over `max`), `number.range`, `argument` |
 | `std/code` | `code.check` (`check`: the code has a problem), `code.failed` (the code could not be started, or its check took too long), `argument` (an option out of range), and the kinds of `Process.spawn` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |

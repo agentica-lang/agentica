@@ -47,7 +47,7 @@ def main() -> Void
   note = "## not a doc line" ## nor is this
   puts(note)
   p = Point(x: 0, y: 1)
-  moves = Queue.new()
+  moves: Queue.Queue[String] = Queue.new()
   while true
     outcome = step(p)
     moves = Queue.push(moves, describe(outcome))

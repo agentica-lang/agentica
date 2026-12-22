@@ -1,154 +1,242 @@
-program #64 0:1:1-570:21:1
+program #67 0:1:1-594:21:1
   module "root.agc"
-    declaration: function-decl #62 60:3:1-569:20:1 name="main"
+    declaration: function-decl #65 60:3:1-593:20:1 name="main"
       result: type-ref #2 74:3:15-78:3:19 name="Void"
-      body: binding #4 81:4:3-104:5:1 name="original"
-        value: call #3 92:4:14-103:4:25 name="@2::new" piped=false
-      body: binding #9 106:5:3-153:6:1 name="q"
-        type: type-ref #5 109:5:6-125:5:22 name="@2::QueueState"
-        value: call #8 128:5:25-152:5:49 name="@2::push" piped=false
-          arg: name-ref #6 139:5:36-147:5:44 name="original"
-          arg: literal #7 149:5:46-151:5:48 value=string:""
-      body: binding #13 155:6:3-181:7:1 name="q"
-        value: call #12 159:6:7-180:6:28 name="@2::push" piped=false
-          arg: name-ref #10 170:6:18-171:6:19 name="q"
-          arg: literal #11 173:6:21-179:6:27 value=string:"same"
-      body: binding #17 183:7:3-209:8:1 name="q"
-        value: call #16 187:7:7-208:7:28 name="@2::push" piped=false
-          arg: name-ref #14 198:7:18-199:7:19 name="q"
-          arg: literal #15 201:7:21-207:7:27 value=string:"same"
-      body: expr-stmt #21 211:8:3-237:9:1
-        value: call #20 211:8:3-236:8:28 name="IO.inspect" piped=false
-          arg: call #19 222:8:14-235:8:27 name="@2::size" piped=false
-            arg: name-ref #18 233:8:25-234:8:26 name="q"
-      body: expr-stmt #25 239:9:3-274:10:1
-        value: call #24 239:9:3-273:9:37 name="IO.inspect" piped=false
-          arg: call #23 250:9:14-272:9:36 name="@2::empty?" piped=false
-            arg: name-ref #22 263:9:27-271:9:35 name="original"
-      body: expr-stmt #31 276:10:3-324:11:1
-        value: call #30 276:10:3-323:10:50 name="IO.inspect" piped=false
-          arg: unary #29 287:10:14-322:10:49 op=not op-span=287:10:14-290:10:17
-            operand: call #28 291:10:18-322:10:49 name="Result.ok?" piped=false
-              arg: call #27 302:10:29-321:10:48 name="@2::pop" piped=false
-                arg: name-ref #26 312:10:39-320:10:47 name="original"
-      body: expr-stmt #37 326:11:3-375:12:1
-        value: call #36 326:11:3-374:11:51 name="IO.inspect" piped=false
-          arg: unary #35 337:11:14-373:11:50 op=not op-span=337:11:14-340:11:17
-            operand: call #34 341:11:18-373:11:50 name="Result.ok?" piped=false
-              arg: call #33 352:11:29-372:11:49 name="@2::peek" piped=false
-                arg: name-ref #32 363:11:40-371:11:48 name="original"
-      body: expr-stmt #42 377:12:3-419:13:1
-        value: call #41 377:12:3-418:12:44 name="IO.inspect" piped=false
-          arg: call #40 388:12:14-417:12:43 name="Result.unwrap!" piped=false
-            arg: call #39 403:12:29-416:12:42 name="@2::peek" piped=false
-              arg: name-ref #38 414:12:40-415:12:41 name="q"
-      body: while-stmt #57 421:13:3-537:18:1
-        condition: unary #45 427:13:9-446:13:28 op=not op-span=427:13:9-430:13:12
-          operand: call #44 431:13:13-446:13:28 name="@2::empty?" piped=false
-            arg: name-ref #43 444:13:26-445:13:27 name="q"
-        body: binding #49 451:14:5-487:15:1 name="item"
-          value: call #48 458:14:12-486:14:40 name="Result.unwrap!" piped=false
-            arg: call #47 473:14:27-485:14:39 name="@2::pop" piped=false
-              arg: name-ref #46 483:14:37-484:14:38 name="q"
-        body: expr-stmt #53 491:15:5-508:16:1
-          value: call #52 491:15:5-507:15:21 name="puts" piped=false
-            arg: field-access #51 496:15:10-506:15:20 name="value"
-              target: name-ref #50 496:15:10-500:15:14 name="item"
-        body: binding #56 512:16:5-531:17:1 name="q"
-          value: field-access #55 516:16:9-530:16:23 name="remaining"
-            target: name-ref #54 516:16:9-520:16:13 name="item"
-      body: expr-stmt #61 539:18:3-565:19:1
-        value: call #60 539:18:3-564:18:28 name="IO.inspect" piped=false
-          arg: call #59 550:18:14-563:18:27 name="@2::size" piped=false
-            arg: name-ref #58 561:18:25-562:18:26 name="q"
+      body: binding #6 81:4:3-125:5:1 name="original"
+        type: type-ref #4 91:4:13-110:4:32 name="@2::Queue"
+          arg: type-ref #3 103:4:25-109:4:31 name="String"
+        value: call #5 113:4:35-124:4:46 name="@2::new" piped=false
+      body: binding #12 127:5:3-177:6:1 name="q"
+        type: type-ref #8 130:5:6-149:5:25 name="@2::Queue"
+          arg: type-ref #7 142:5:18-148:5:24 name="String"
+        value: call #11 152:5:28-176:5:52 name="@2::push" piped=false
+          arg: name-ref #9 163:5:39-171:5:47 name="original"
+          arg: literal #10 173:5:49-175:5:51 value=string:""
+      body: binding #16 179:6:3-205:7:1 name="q"
+        value: call #15 183:6:7-204:6:28 name="@2::push" piped=false
+          arg: name-ref #13 194:6:18-195:6:19 name="q"
+          arg: literal #14 197:6:21-203:6:27 value=string:"same"
+      body: binding #20 207:7:3-233:8:1 name="q"
+        value: call #19 211:7:7-232:7:28 name="@2::push" piped=false
+          arg: name-ref #17 222:7:18-223:7:19 name="q"
+          arg: literal #18 225:7:21-231:7:27 value=string:"same"
+      body: expr-stmt #24 235:8:3-261:9:1
+        value: call #23 235:8:3-260:8:28 name="IO.inspect" piped=false
+          arg: call #22 246:8:14-259:8:27 name="@2::size" piped=false
+            arg: name-ref #21 257:8:25-258:8:26 name="q"
+      body: expr-stmt #28 263:9:3-298:10:1
+        value: call #27 263:9:3-297:9:37 name="IO.inspect" piped=false
+          arg: call #26 274:9:14-296:9:36 name="@2::empty?" piped=false
+            arg: name-ref #25 287:9:27-295:9:35 name="original"
+      body: expr-stmt #34 300:10:3-348:11:1
+        value: call #33 300:10:3-347:10:50 name="IO.inspect" piped=false
+          arg: unary #32 311:10:14-346:10:49 op=not op-span=311:10:14-314:10:17
+            operand: call #31 315:10:18-346:10:49 name="Result.ok?" piped=false
+              arg: call #30 326:10:29-345:10:48 name="@2::pop" piped=false
+                arg: name-ref #29 336:10:39-344:10:47 name="original"
+      body: expr-stmt #40 350:11:3-399:12:1
+        value: call #39 350:11:3-398:11:51 name="IO.inspect" piped=false
+          arg: unary #38 361:11:14-397:11:50 op=not op-span=361:11:14-364:11:17
+            operand: call #37 365:11:18-397:11:50 name="Result.ok?" piped=false
+              arg: call #36 376:11:29-396:11:49 name="@2::peek" piped=false
+                arg: name-ref #35 387:11:40-395:11:48 name="original"
+      body: expr-stmt #45 401:12:3-443:13:1
+        value: call #44 401:12:3-442:12:44 name="IO.inspect" piped=false
+          arg: call #43 412:12:14-441:12:43 name="Result.unwrap!" piped=false
+            arg: call #42 427:12:29-440:12:42 name="@2::peek" piped=false
+              arg: name-ref #41 438:12:40-439:12:41 name="q"
+      body: while-stmt #60 445:13:3-561:18:1
+        condition: unary #48 451:13:9-470:13:28 op=not op-span=451:13:9-454:13:12
+          operand: call #47 455:13:13-470:13:28 name="@2::empty?" piped=false
+            arg: name-ref #46 468:13:26-469:13:27 name="q"
+        body: binding #52 475:14:5-511:15:1 name="item"
+          value: call #51 482:14:12-510:14:40 name="Result.unwrap!" piped=false
+            arg: call #50 497:14:27-509:14:39 name="@2::pop" piped=false
+              arg: name-ref #49 507:14:37-508:14:38 name="q"
+        body: expr-stmt #56 515:15:5-532:16:1
+          value: call #55 515:15:5-531:15:21 name="puts" piped=false
+            arg: field-access #54 520:15:10-530:15:20 name="value"
+              target: name-ref #53 520:15:10-524:15:14 name="item"
+        body: binding #59 536:16:5-555:17:1 name="q"
+          value: field-access #58 540:16:9-554:16:23 name="remaining"
+            target: name-ref #57 540:16:9-544:16:13 name="item"
+      body: expr-stmt #64 563:18:3-589:19:1
+        value: call #63 563:18:3-588:18:28 name="IO.inspect" piped=false
+          arg: call #62 574:18:14-587:18:27 name="@2::size" piped=false
+            arg: name-ref #61 585:18:25-586:18:26 name="q"
   module "std/queue.agc"
-    declaration: struct-decl #3 235:7:1-310:11:1 name="@2::QueueState" doc="A queue. Build one with `new`."
-      field: field-decl #2 286:9:3-306:10:1 name="items" doc="The values, oldest first."
-        type: type-ref #1 293:9:10-305:9:22 name="List"
-          arg: type-ref #0 298:9:15-304:9:21 name="String"
-    declaration: struct-decl #8 377:13:1-502:19:1 name="@2::Popped" doc="What `pop` returns: the oldest value and the queue without it."
-      field: field-decl #5 416:15:3-430:16:1 name="value" doc="The oldest value."
-        type: type-ref #4 423:15:10-429:15:16 name="String"
-      field: field-decl #7 476:17:3-498:18:1 name="remaining" doc="The queue after the value was removed."
-        type: type-ref #6 487:17:14-497:17:24 name="@2::QueueState"
-    declaration: function-decl #14 530:21:1-578:22:1 name="@2::new" doc="Returns an empty queue." expression
-      result: type-ref #9 543:21:14-553:21:24 name="@2::QueueState"
-      body: return-stmt #13 556:21:27-577:21:48 implicit
-        value: construct #12 556:21:27-577:21:48 type="@2::QueueState"
-          arg: named-arg #11 567:21:38-576:21:47 name="items"
-            value: list-lit #10 574:21:45-576:21:47
-    declaration: function-decl #27 630:24:1-740:25:1 name="@2::push" doc="Returns a queue with `value` added at the back." expression
-      param: param #16 639:24:10-656:24:27 name="queue"
-        type: type-ref #15 646:24:17-656:24:27 name="@2::QueueState"
-      param: param #18 658:24:29-671:24:42 name="value"
-        type: type-ref #17 665:24:36-671:24:42 name="String"
-      result: type-ref #19 676:24:47-686:24:57 name="@2::QueueState"
-      body: return-stmt #26 689:24:60-739:24:110 implicit
-        value: construct #25 689:24:60-739:24:110 type="@2::QueueState"
-          arg: named-arg #24 700:24:71-738:24:109 name="items"
-            value: call #23 707:24:78-738:24:109 name="List.append" piped=false
-              arg: field-access #21 719:24:90-730:24:101 name="items"
-                target: name-ref #20 719:24:90-724:24:95 name="queue"
-              arg: name-ref #22 732:24:103-737:24:108 name="value"
-    declaration: function-decl #54 844:27:1-1036:31:1 name="@2::pop" doc="Takes the oldest value. Returns it with the rest of the queue, or an error when the queue is empty."
-      param: param #29 852:27:9-869:27:26 name="queue"
-        type: type-ref #28 859:27:16-869:27:26 name="@2::QueueState"
-      result: type-ref #31 874:27:31-888:27:45 name="Result"
-        arg: type-ref #30 881:27:38-887:27:44 name="@2::Popped"
-      body: if-stmt #38 891:28:3-939:29:1 guard
-        branch: if-branch #37 891:28:3-938:28:50
-          condition: call #36 925:28:37-938:28:50 name="@2::empty?" piped=false
-            arg: name-ref #35 932:28:44-937:28:49 name="queue"
-          body: return-stmt #34 891:28:3-921:28:33
-            value: call #33 898:28:10-921:28:33 name="error" piped=false
-              arg: literal #32 904:28:16-920:28:32 value=string:"queue is empty"
-      body: return-stmt #53 941:29:3-1031:29:93 implicit
-        value: call #52 941:29:3-1031:29:93 name="ok" piped=false
-          arg: construct #51 944:29:6-1030:29:92 type="@2::Popped"
-            arg: named-arg #43 951:29:13-972:29:34 name="value"
-              value: index-access #42 958:29:20-972:29:34
-                target: field-access #40 958:29:20-969:29:31 name="items"
-                  target: name-ref #39 958:29:20-963:29:25 name="queue"
-                index: literal #41 970:29:32-971:29:33 value=int:0
-            arg: named-arg #50 974:29:36-1029:29:91 name="remaining"
-              value: construct #49 985:29:47-1029:29:91 type="@2::QueueState"
-                arg: named-arg #48 996:29:58-1028:29:90 name="items"
-                  value: call #47 1003:29:65-1028:29:90 name="List.drop" piped=false
-                    arg: field-access #45 1013:29:75-1024:29:86 name="items"
-                      target: name-ref #44 1013:29:75-1018:29:80 name="queue"
-                    arg: literal #46 1026:29:88-1027:29:89 value=int:1
-    declaration: function-decl #72 1123:33:1-1244:37:1 name="@2::peek" doc="Returns the oldest value without removing it, or an error when the queue is empty."
-      param: param #56 1132:33:10-1149:33:27 name="queue"
-        type: type-ref #55 1139:33:17-1149:33:27 name="@2::QueueState"
-      result: type-ref #58 1154:33:32-1168:33:46 name="Result"
-        arg: type-ref #57 1161:33:39-1167:33:45 name="String"
-      body: if-stmt #65 1171:34:3-1219:35:1 guard
-        branch: if-branch #64 1171:34:3-1218:34:50
-          condition: call #63 1205:34:37-1218:34:50 name="@2::empty?" piped=false
-            arg: name-ref #62 1212:34:44-1217:34:49 name="queue"
-          body: return-stmt #61 1171:34:3-1201:34:33
-            value: call #60 1178:34:10-1201:34:33 name="error" piped=false
-              arg: literal #59 1184:34:16-1200:34:32 value=string:"queue is empty"
-      body: return-stmt #71 1221:35:3-1239:35:21 implicit
-        value: call #70 1221:35:3-1239:35:21 name="ok" piped=false
-          arg: index-access #69 1224:35:6-1238:35:20
-            target: field-access #67 1224:35:6-1235:35:17 name="items"
-              target: name-ref #66 1224:35:6-1229:35:11 name="queue"
-            index: literal #68 1236:35:18-1237:35:19 value=int:0
-    declaration: function-decl #80 1290:39:1-1350:40:1 name="@2::size" doc="Returns how many values are in the queue." expression
-      param: param #74 1299:39:10-1316:39:27 name="queue"
-        type: type-ref #73 1306:39:17-1316:39:27 name="@2::QueueState"
-      result: type-ref #75 1321:39:32-1324:39:35 name="Int"
-      body: return-stmt #79 1327:39:38-1349:39:60 implicit
-        value: call #78 1327:39:38-1349:39:60 name="List.size" piped=false
-          arg: field-access #77 1337:39:48-1348:39:59 name="items"
-            target: name-ref #76 1337:39:48-1342:39:53 name="queue"
-    declaration: function-decl #89 1397:42:1-1454:43:1 name="@2::empty?" doc="Returns true when the queue has no values." expression
-      param: param #82 1408:42:12-1425:42:29 name="queue"
-        type: type-ref #81 1415:42:19-1425:42:29 name="@2::QueueState"
-      result: type-ref #83 1430:42:34-1434:42:38 name="Bool"
-      body: return-stmt #88 1437:42:41-1453:42:57 implicit
-        value: binary #87 1437:42:41-1453:42:57 op=equal op-span=1449:42:53-1451:42:55
-          left: call #85 1437:42:41-1448:42:52 name="@2::size" piped=false
-            arg: name-ref #84 1442:42:46-1447:42:51 name="queue"
-          right: literal #86 1452:42:56-1453:42:57 value=int:0
+    declaration: struct-decl #8 487:8:1-630:16:1 name="@2::Queue" type-parameters=["T"] doc="A queue. Build one with `new` or `from`. Compare two queues by their `to_a`, not with `==`." private-at=0
+      field: field-decl #2 583:12:3-598:13:1 name="front"
+        type: type-ref #1 590:12:10-597:12:17 name="List"
+          arg: type-ref #0 595:12:15-596:12:16 name="T"
+      field: field-decl #4 600:13:3-610:14:1 name="head"
+        type: type-ref #3 606:13:9-609:13:12 name="Int"
+      field: field-decl #7 612:14:3-626:15:1 name="back"
+        type: type-ref #6 618:14:9-625:14:16 name="List"
+          arg: type-ref #5 623:14:14-624:14:15 name="T"
+    declaration: struct-decl #14 697:18:1-818:24:1 name="@2::Popped" type-parameters=["T"] doc="What `pop` returns: the oldest value and the queue without it."
+      field: field-decl #10 739:20:3-748:21:1 name="value" doc="The oldest value."
+        type: type-ref #9 746:20:10-747:20:11 name="T"
+      field: field-decl #13 794:22:3-814:23:1 name="remaining" doc="The queue after the value was removed."
+        type: type-ref #12 805:22:14-813:22:22 name="@2::Queue"
+          arg: type-ref #11 811:22:20-812:22:21 name="T"
+    declaration: function-decl #25 846:26:1-909:27:1 name="@2::new" type-parameters=["T"] doc="Returns an empty queue." expression
+      result: type-ref #16 862:26:17-870:26:25 name="@2::Queue"
+        arg: type-ref #15 868:26:23-869:26:24 name="T"
+      body: return-stmt #24 873:26:28-908:26:63 implicit
+        value: construct #23 873:26:28-908:26:63 type="@2::Queue"
+          arg: named-arg #18 879:26:34-888:26:43 name="front"
+            value: list-lit #17 886:26:41-888:26:43
+          arg: named-arg #20 890:26:45-897:26:52 name="head"
+            value: literal #19 896:26:51-897:26:52 value=int:0
+          arg: named-arg #22 899:26:54-907:26:62 name="back"
+            value: list-lit #21 905:26:60-907:26:62
+    declaration: function-decl #39 984:29:1-1067:30:1 name="@2::from" type-parameters=["T"] doc="Returns a queue with the values of `values`, the first one the oldest." expression
+      param: param #28 996:29:13-1011:29:28 name="values"
+        type: type-ref #27 1004:29:21-1011:29:28 name="List"
+          arg: type-ref #26 1009:29:26-1010:29:27 name="T"
+      result: type-ref #30 1016:29:33-1024:29:41 name="@2::Queue"
+        arg: type-ref #29 1022:29:39-1023:29:40 name="T"
+      body: return-stmt #38 1027:29:44-1066:29:83 implicit
+        value: construct #37 1027:29:44-1066:29:83 type="@2::Queue"
+          arg: named-arg #32 1033:29:50-1046:29:63 name="front"
+            value: name-ref #31 1040:29:57-1046:29:63 name="values"
+          arg: named-arg #34 1048:29:65-1055:29:72 name="head"
+            value: literal #33 1054:29:71-1055:29:72 value=int:0
+          arg: named-arg #36 1057:29:74-1065:29:82 name="back"
+            value: list-lit #35 1063:29:80-1065:29:82
+    declaration: function-decl #66 1119:32:1-1276:37:1 name="@2::push" type-parameters=["T"] doc="Returns a queue with `value` added at the back."
+      param: param #42 1131:32:13-1146:32:28 name="queue"
+        type: type-ref #41 1138:32:20-1146:32:28 name="@2::Queue"
+          arg: type-ref #40 1144:32:26-1145:32:27 name="T"
+      param: param #44 1148:32:30-1156:32:38 name="value"
+        type: type-ref #43 1155:32:37-1156:32:38 name="T"
+      result: type-ref #46 1161:32:43-1169:32:51 name="@2::Queue"
+        arg: type-ref #45 1167:32:49-1168:32:50 name="T"
+      body: if-stmt #57 1172:33:3-1228:34:1 guard
+        branch: if-branch #56 1172:33:3-1227:33:58
+          condition: field-access #55 1209:33:40-1227:33:58 name="empty?"
+            target: field-access #54 1209:33:40-1220:33:51 name="front"
+              target: name-ref #53 1209:33:40-1214:33:45 name="queue"
+          body: return-stmt #52 1172:33:3-1205:33:36
+            value: struct-update #51 1179:33:10-1205:33:36 visible=["@2::Popped","@2::Queue"]
+              target: name-ref #47 1179:33:10-1184:33:15 name="queue"
+              arg: named-arg #50 1190:33:21-1204:33:35 name="front"
+                value: list-lit #49 1197:33:28-1204:33:35
+                  element: name-ref #48 1198:33:29-1203:33:34 name="value"
+      body: return-stmt #65 1231:35:3-1271:35:43 implicit
+        value: struct-update #64 1231:35:3-1271:35:43 visible=["@2::Popped","@2::Queue"]
+          target: name-ref #58 1231:35:3-1236:35:8 name="queue"
+          arg: named-arg #63 1242:35:14-1270:35:42 name="back"
+            value: method-call #62 1248:35:20-1270:35:42 name="push"
+              target: field-access #60 1248:35:20-1258:35:30 name="back"
+                target: name-ref #59 1248:35:20-1253:35:25 name="queue"
+              arg: name-ref #61 1264:35:36-1269:35:41 name="value"
+    declaration: function-decl #85 1380:39:1-1513:43:1 name="@2::pop" type-parameters=["T"] doc="Takes the oldest value. Returns it with the rest of the queue, or an error when the queue is empty."
+      param: param #69 1391:39:12-1406:39:27 name="queue"
+        type: type-ref #68 1398:39:19-1406:39:27 name="@2::Queue"
+          arg: type-ref #67 1404:39:25-1405:39:26 name="T"
+      result: type-ref #72 1411:39:32-1428:39:49 name="Result"
+        arg: type-ref #71 1418:39:39-1427:39:48 name="@2::Popped"
+          arg: type-ref #70 1425:39:46-1426:39:47 name="T"
+      body: binding #76 1431:40:3-1455:41:1 name="value"
+        value: try-expr #75 1439:40:11-1454:40:26
+          operand: call #74 1443:40:15-1454:40:26 name="@2::peek" piped=false
+            arg: name-ref #73 1448:40:20-1453:40:25 name="queue"
+      body: return-stmt #84 1457:41:3-1508:41:54 implicit
+        value: call #83 1457:41:3-1508:41:54 name="ok" piped=false
+          arg: construct #82 1460:41:6-1507:41:53 type="@2::Popped"
+            arg: named-arg #78 1467:41:13-1479:41:25 name="value"
+              value: name-ref #77 1474:41:20-1479:41:25 name="value"
+            arg: named-arg #81 1481:41:27-1506:41:52 name="remaining"
+              value: call #80 1492:41:38-1506:41:52 name="@2::advance" piped=false
+                arg: name-ref #79 1500:41:46-1505:41:51 name="queue"
+    declaration: function-decl #107 1600:45:1-1748:50:1 name="@2::peek" type-parameters=["T"] doc="Returns the oldest value without removing it, or an error when the queue is empty."
+      param: param #88 1612:45:13-1627:45:28 name="queue"
+        type: type-ref #87 1619:45:20-1627:45:28 name="@2::Queue"
+          arg: type-ref #86 1625:45:26-1626:45:27 name="T"
+      result: type-ref #90 1632:45:33-1641:45:42 name="Result"
+        arg: type-ref #89 1639:45:40-1640:45:41 name="T"
+      body: if-stmt #99 1644:46:3-1713:47:1 guard
+        branch: if-branch #98 1644:46:3-1712:46:71
+          condition: call #97 1699:46:58-1712:46:71 name="@2::empty?" piped=false
+            arg: name-ref #96 1706:46:65-1711:46:70 name="queue"
+          body: return-stmt #95 1644:46:3-1695:46:54
+            value: call #94 1651:46:10-1695:46:54 name="error" piped=false
+              arg: literal #91 1657:46:16-1673:46:32 value=string:"queue is empty"
+              arg: named-arg #93 1675:46:34-1694:46:53 name="kind"
+                value: literal #92 1681:46:40-1694:46:53 value=string:"queue.empty"
+      body: return-stmt #106 1716:48:3-1743:48:30 implicit
+        value: call #105 1716:48:3-1743:48:30 name="ok" piped=false
+          arg: index-access #104 1719:48:6-1742:48:29
+            target: field-access #101 1719:48:6-1730:48:17 name="front"
+              target: name-ref #100 1719:48:6-1724:48:11 name="queue"
+            index: field-access #103 1731:48:18-1741:48:28 name="head"
+              target: name-ref #102 1731:48:18-1736:48:23 name="queue"
+    declaration: function-decl #123 1794:52:1-1880:53:1 name="@2::size" type-parameters=["T"] doc="Returns how many values are in the queue." expression
+      param: param #110 1806:52:13-1821:52:28 name="queue"
+        type: type-ref #109 1813:52:20-1821:52:28 name="@2::Queue"
+          arg: type-ref #108 1819:52:26-1820:52:27 name="T"
+      result: type-ref #111 1826:52:33-1829:52:36 name="Int"
+      body: return-stmt #122 1832:52:39-1879:52:86 implicit
+        value: binary #121 1832:52:39-1879:52:86 op=plus op-span=1862:52:69-1863:52:70
+          left: binary #117 1832:52:39-1861:52:68 op=minus op-span=1849:52:56-1850:52:57
+            left: field-access #114 1832:52:39-1848:52:55 name="size"
+              target: field-access #113 1832:52:39-1843:52:50 name="front"
+                target: name-ref #112 1832:52:39-1837:52:44 name="queue"
+            right: field-access #116 1851:52:58-1861:52:68 name="head"
+              target: name-ref #115 1851:52:58-1856:52:63 name="queue"
+          right: field-access #120 1864:52:71-1879:52:86 name="size"
+            target: field-access #119 1864:52:71-1874:52:81 name="back"
+              target: name-ref #118 1864:52:71-1869:52:76 name="queue"
+    declaration: function-decl #132 1927:55:1-1987:56:1 name="@2::empty?" type-parameters=["T"] doc="Returns true when the queue has no values." expression
+      param: param #126 1941:55:15-1956:55:30 name="queue"
+        type: type-ref #125 1948:55:22-1956:55:30 name="@2::Queue"
+          arg: type-ref #124 1954:55:28-1955:55:29 name="T"
+      result: type-ref #127 1961:55:35-1965:55:39 name="Bool"
+      body: return-stmt #131 1968:55:42-1986:55:60 implicit
+        value: field-access #130 1968:55:42-1986:55:60 name="empty?"
+          target: field-access #129 1968:55:42-1979:55:53 name="front"
+            target: name-ref #128 1968:55:42-1973:55:47 name="queue"
+    declaration: function-decl #147 2050:58:1-2140:59:1 name="@2::to_a" type-parameters=["T"] doc="Returns the values in the order `pop` gives them, in O(n)." expression
+      param: param #135 2062:58:13-2077:58:28 name="queue"
+        type: type-ref #134 2069:58:20-2077:58:28 name="@2::Queue"
+          arg: type-ref #133 2075:58:26-2076:58:27 name="T"
+      result: type-ref #137 2082:58:33-2089:58:40 name="List"
+        arg: type-ref #136 2087:58:38-2088:58:39 name="T"
+      body: return-stmt #146 2092:58:43-2139:58:90 implicit
+        value: method-call #145 2092:58:43-2139:58:90 name="concat"
+          target: method-call #142 2092:58:43-2120:58:71 name="drop"
+            target: field-access #139 2092:58:43-2103:58:54 name="front"
+              target: name-ref #138 2092:58:43-2097:58:48 name="queue"
+            arg: field-access #141 2109:58:60-2119:58:70 name="head"
+              target: name-ref #140 2109:58:60-2114:58:65 name="queue"
+          arg: field-access #144 2128:58:79-2138:58:89 name="back"
+            target: name-ref #143 2128:58:79-2133:58:84 name="queue"
+    declaration: function-decl #174 2150:62:1-2301:68:1 name="@2::advance" type-parameters=["T"]
+      param: param #150 2165:62:16-2180:62:31 name="queue"
+        type: type-ref #149 2172:62:23-2180:62:31 name="@2::Queue"
+          arg: type-ref #148 2178:62:29-2179:62:30 name="T"
+      result: type-ref #152 2185:62:36-2193:62:44 name="@2::Queue"
+        arg: type-ref #151 2191:62:42-2192:62:43 name="T"
+      body: binding #157 2196:63:3-2218:64:1 name="head"
+        value: binary #156 2203:63:10-2217:63:24 op=plus op-span=2214:63:21-2215:63:22
+          left: field-access #154 2203:63:10-2213:63:20 name="head"
+            target: name-ref #153 2203:63:10-2208:63:15 name="queue"
+          right: literal #155 2216:63:23-2217:63:24 value=int:1
+      body: if-stmt #169 2220:64:3-2277:65:1 guard
+        branch: if-branch #168 2220:64:3-2276:64:59
+          condition: binary #167 2253:64:36-2276:64:59 op=less op-span=2258:64:41-2259:64:42
+            left: name-ref #163 2253:64:36-2257:64:40 name="head"
+            right: field-access #166 2260:64:43-2276:64:59 name="size"
+              target: field-access #165 2260:64:43-2271:64:54 name="front"
+                target: name-ref #164 2260:64:43-2265:64:48 name="queue"
+          body: return-stmt #162 2220:64:3-2249:64:32
+            value: struct-update #161 2227:64:10-2249:64:32 visible=["@2::Popped","@2::Queue"]
+              target: name-ref #158 2227:64:10-2232:64:15 name="queue"
+              arg: named-arg #160 2238:64:21-2248:64:31 name="head"
+                value: name-ref #159 2244:64:27-2248:64:31 name="head"
+      body: return-stmt #173 2280:66:3-2296:66:19 implicit
+        value: call #172 2280:66:3-2296:66:19 name="@2::from" piped=false
+          arg: field-access #171 2285:66:8-2295:66:18 name="back"
+            target: name-ref #170 2285:66:8-2290:66:13 name="queue"

@@ -41,5 +41,5 @@ def main() -> Void
   end
 
   puts(doubled.length)
-  puts(Queue.size(Queue.push(Queue.new(), "a")))
+  puts(Queue.size(Queue.from(["a"])))
 end

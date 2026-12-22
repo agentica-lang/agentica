@@ -27,7 +27,7 @@ enum Hidden
 end
 
 def helper() -> Void
-  _ = Queue.new()
+  _ = Queue.from([1])
 end
 
 def main() -> Void

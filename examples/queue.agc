@@ -1,7 +1,7 @@
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   q = Queue.push(q, "first")
   q = Queue.push(q, "second")
   while not Queue.empty?(q)

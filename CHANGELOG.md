@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `std/queue` is a queue of any type, `Queue[T]`, with `from` and `to_a`; `push` and `pop` cost the same at any size. `QueueState` is now `Queue.Queue[T]`, `items` is private, and an empty queue needs a type: `q: Queue.Queue[String] = Queue.new()` (#988).
+
 ### Added
 
 - `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, the document of `JSON.schema(T)`, so a generic function needs only the codec (#1166).
