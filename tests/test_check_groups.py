@@ -309,6 +309,71 @@ def test_a_style_problem_of_a_shared_module_is_reported_until_it_is_mended(tmp_p
     assert found == [(0, []), (2, ["CHECK-BLANK-LINE-AFTER-END"]), (0, [])]
 
 
+def test_style_problems_of_shared_modules_are_reported_in_the_order_of_each_file(tmp_path):
+    """Which problem a file gives is the first one in its own order of imports, and a type problem comes before."""
+    use = 'def %s() -> Int = 1 + %s\n'
+    gap = "def %s(n: Int) -> Int\n  if n > 1\n    return 1\n  end\n  n\nend\n"
+    first, second = 'import Gap from "gap"\n', 'import Wide from "wide"\n'
+    lay_out(tmp_path, {
+        "agentica.toml": 'name = "styled"\n\n[style]\nblank_line_after_end = true\nmax_line_width = 60\n',
+        "real/gap.agc": gap % "gap", "real/wide.agc": "# %s\ndef wide(n: Int) -> Int = n\n" % ("x" * 80),
+        "real/typed.agc": gap % "typed" + '\ndef bad() -> Int = "x"\n',
+        "real/block.agc": "module Net\n  def ping() -> Int\n    1\n  end\nend\n" + "# note\n",
+        "real/a.agc": first + second + "\n" + use % ("a", "Gap.gap(1) + Wide.wide(1)"),
+        "real/b.agc": second + first + "\n" + use % ("b", "Gap.gap(1) + Wide.wide(1)"),
+        "real/c.agc": second + "\n" + use % ("c", 'Wide.wide("x")'),
+        "real/d.agc": first + "\n" + use % ("d", "Gap.gap(1)") + "\n" + gap % "own",
+        "real/e.agc": first + 'import Typed from "typed"\n\n' + use % ("e", "Gap.gap(1) + Typed.typed(1)"),
+        "real/f.agc": 'import A from "a"\nimport D from "d"\n\n' + use % ("f", "A.a() + D.d()"),
+        "real/g.agc": 'import {Net} from "block"\n' + second + "\n" + use % ("g", "Net.ping() + Wide.wide(1)"),
+        "real/h.agc": "def h() -> Int = 1\n"})
+    folder = "real"
+    if POSIX_PYTHON:
+        folder = "way"
+        (tmp_path / folder).symlink_to("real")
+    names = ["%s/%s.agc" % (folder, name) for name in ("gap", "a", "b", "c", "d", "e", "f", "g", "h", "typed", "block", "wide")]
+    for given in (names, names[::-1], names[1:9], names[1:9][::-1], names[2:4], names[5:8]):
+        report = together_as_alone(tmp_path, given)
+        assert [entry["file"] for entry in report["files"] if entry["ok"]] == [name for name in given if "/h." in name]
+    if folder == "way":
+        # Alone, the root is named through the link and what it imports by its real path, so these are two problems.
+        gap, importer = together_as_alone(tmp_path, names[:2])["files"]
+        assert [entry["diagnostic"]["file"].split("/")[-2:] for entry in (gap, importer)] == [["way", "gap.agc"], ["real", "gap.agc"]]
+
+
+@host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
+@pytest.mark.parametrize("good,bad,refused", [
+    ("def gap() -> Int = 1\n", "def gap() -> Int = 1\n\n# %s\n" % ("x" * 80), "CHECK-LINE-TOO-LONG"),
+    ("def gap() -> Int\n  if 1 > 2\n    return 1\n  end\n\n  2\nend\n",
+     "def gap() -> Int\n  if 1 > 2\n    return 1\n  end\n  2\nend\n", "CHECK-BLANK-LINE-AFTER-END"),
+    ('def gap() -> String\n  format("a%3d", 1)\nend\n',
+     "def gap() -> String\n  format(<<~T, 1)\n    a %3d\n    b\n  T\nend\n", "CHECK-FORMAT-LITERAL"),
+])
+def test_two_files_with_one_name_are_told_apart(tmp_path, good, bad, refused):
+    """`way/../gap.agc` is real/gap.agc, and its name with no `..` is that of the other file, gap.agc."""
+    use = 'import Gap from "%s"\n\ndef %s() -> String = Gap.gap().to_s\n'
+    lay_out(tmp_path, {"agentica.toml": 'name = "p"\n\n[style]\nmax_line_width = 60\nblank_line_after_end = true\n',
+                       "real/sub/x.agc": "def x() -> Int = 1\n", "real/use.agc": use % ("gap", "u"),
+                       "real/too.agc": use % ("gap", "v")})
+    (tmp_path / "way").symlink_to("real/sub")
+    linked, plain = "way/../gap.agc", "gap.agc"
+    for texts in ((good, bad), (bad, good)):
+        lay_out(tmp_path, {"real/gap.agc": texts[0], "gap.agc": texts[1]})
+        # The entry of real/gap.agc is made first, by its importers.
+        kept_as_alone(tmp_path, ["real/use.agc", "real/too.agc"])
+        for given in ([linked, plain], [plain, linked], [linked, "real/use.agc"], ["real/use.agc", linked], [plain]):
+            report = kept_as_alone(tmp_path, given)
+            wrong = ({plain} if texts[1] == bad else {linked, "real/use.agc"}) & set(given)
+            assert {entry["file"] for entry in report["files"] if not entry["ok"]} == wrong
+            if wrong and len(given) > 1:
+                together_as_alone(tmp_path, given)
+            assert all(entry["diagnostic"]["code"] == refused for entry in report["files"] if "diagnostic" in entry)
+        # The root has the name of the file that it imports.
+        lay_out(tmp_path, {"real/gap.agc": use % ("../gap", "w")})
+        for given in ([plain], [linked], [linked, "real/use.agc"]):
+            kept_as_alone(tmp_path, given)
+
+
 def test_a_problem_reported_at_a_constant_of_a_stub_is_one_of_the_module_that_reads_it(tmp_path):
     """The value of a long constant is not in the stub, so the check of whoever needs it fails in the other file."""
     test = 'import A from "a"\n\ndef test_%s() -> Result[Void] = Test.assert(A.wait() == 1, "no")\n'
@@ -363,8 +428,10 @@ class RandomProject:
                 "{up}.names(Row(a: VALUE))", '"none"'],
         "unused": ["", "", "", "", "", "", "  extra = 1\n"],
         "template": ["value[field] + 1", "value[field]"],
+        "note": ["", "", "# " + "x" * 80 + "\n"],
+        "gap": ["\n", "\n", ""],
     }
-    TEXT = """{imports}A_RATHER_LONG_NAME_OF_A_BASE = {base}
+    TEXT = """{imports}{note}A_RATHER_LONG_NAME_OF_A_BASE = {base}
 LONG_VALUE = {long}
 
 struct Row
@@ -376,7 +443,10 @@ def plain(n: Int) -> Int
 end
 
 def given(n: Int = {default}) -> Int
-  n
+  if n > 9
+    return 9
+  end
+{gap}  n
 end
 
 def waits(n: Int) -> Int
@@ -421,7 +491,8 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
     AROUND = {
         "link": ["one.agc", "two.agc", "", "around.agc", "sub/wide.agc"],
         "library": ["", '"a"', "2"],
-        "width": ["", "\n[style]\nmax_line_width = 75\n"],
+        "style": ["", "\n[style]\nmax_line_width = 75\n", "\n[style]\nblank_line_after_end = true\n",
+                  "\n[style]\nblank_line_after_end = true\nmax_line_width = 75\n"],
         "nested": ['name = "nested"\n', ""],
         "both": ["ok()\n", "Task.sleep(1)\n", ""],
     }
@@ -468,7 +539,7 @@ def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
             lay_out(self.root, {name: self.TEST.format(module="m%d" % module, name=name[:2], asked=asked)})
         around = self.around
         returns = "Result[Void]" if around["both"].startswith("ok") else "Void"
-        lay_out(self.root, {"agentica.toml": 'name = "random"\n' + around["width"],
+        lay_out(self.root, {"agentica.toml": 'name = "random"\n' + around["style"],
                             "both.agc": "def test_both() -> %s\n  %send\n" % (returns, around["both"] or 'puts("a")\n')})
         optional = {"agc_libs/some/pick.agc": around["library"] and self.VALUE % ("Int", around["library"]),
                     "sub/agentica.toml": around["nested"]}
@@ -757,23 +828,27 @@ def steps(root, build, broken, *names):
         skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     trace = root / "trace"
     done = ask(root, build, "check", *names, AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=str(trace))
-    assert done.code == int(broken)
+    assert done.code == int(bool(broken))
     found = re.search(r"profile total .*?steps=(\d+)", trace.read_text(encoding="utf-8"))
     trace.unlink()
     return int(found.group(1))
 
 
-@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize("broken", ["", "type", "style"])
 def test_a_module_that_many_files_import_is_checked_once(tmp_path, broken):
     """Counted in VM steps, which are the same on every run: a broken module that all import costs each importer little
-    more than a warm check, not the parse and the check of everything it imports."""
-    bad = 'def bad() -> Int = %s\n' % ('"a"' if broken else "1")
+    more than a warm check, not the parse and the check of everything it imports. When the problem is one of style, the
+    importers cost what they do with none."""
+    bad = 'def bad() -> Int = %s\n' % ('"a"' if broken == "type" else "1")
+    if broken == "style":
+        bad += "# " + "x" * 200 + "\n"
     lay_out(tmp_path, {
+        "agentica.toml": 'name = "many"\n\n[style]\nmax_line_width = 119\n',
         "low.agc": bad, "big.agc": 'import Low from "low"\n\ndef low() -> Int = Low.bad()\n\n' + wide("f", 600),
         **{"u%d.agc" % i: 'import B from "big"\n\ndef u() -> String = B.f%d(1, "a")\n' % i for i in range(8)}})
     one = steps(tmp_path, "one", broken, "u0.agc")
     many = steps(tmp_path, "many", broken, *("u%d.agc" % i for i in range(8)))
-    assert many < (4 if broken else 2) * one, (one, many)
+    assert many < (4 if broken == "type" else 2) * one, (one, many)
 
 
 def test_files_that_did_not_change_are_not_checked_again(tmp_path):

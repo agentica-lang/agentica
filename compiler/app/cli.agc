@@ -666,7 +666,7 @@ def check_all(session: Session, paths: List[String]) -> Int
 end
 
 # The entry of each file of `roots`. A file that passed before passes when nothing changed. The files that one program
-# may hold are checked together, and each one that does not pass there is then checked alone, which gives its problem.
+# may hold are checked together, and each one that has no answer there is then checked alone.
 def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCheck.Entry]
   paths = roots.map do |root: SymbolPaths.Root| root.typed end
   progress = Progress(entries: {}, parses: Modules.no_parses())
@@ -676,7 +676,7 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
   for places in CheckGroup.projects(workspace, paths)
     known = Proof.unchanged(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]))
     same = places.select do |at: Int| known.include?(paths[at]) end
-    progress = check_left(session, paths, same, known, progress)
+    progress = check_left(session, paths, same, known, {}, progress)
     left = places.select do |at: Int| !known.include?(paths[at]) end
     batches = batches.concat(CheckGroup.batches(workspace, paths, left))
   end
@@ -684,7 +684,8 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
   for batch in batches
     if batch.size > 1
       answer = CheckGroup.check(batch.map do |at: Int| paths[at] end, check_settings(session, paths[batch[0]]))
-      progress = check_left(session, paths, batch, answer.passed, progress.with(parses: answer.parses))
+      progress = progress.with(parses: answer.parses)
+      progress = check_left(session, paths, batch, answer.passed, answer.refused, progress)
       progress = progress.with(parses: Modules.no_parses())
       next
     end
@@ -696,24 +697,28 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
       project = nearest
     end
 
-    progress = check_left(session, paths, batch, Set.new([]), progress)
+    progress = check_left(session, paths, batch, Set.new([]), {}, progress)
   end
 
   (0...paths.size).map do |at| progress.entries[at] end
 end
 
-# Adds the entries of the files at `places`: those of `passed` pass, and the others are checked alone.
+# Adds the entries of the files at `places`: those of `passed` pass, those of `refused` have that problem,
+# and the others are checked alone.
 def check_left(
   session: Session,
   paths: List[String],
   places: List[Int],
   passed: Set[String],
+  refused: Map[String, Problems.Problem],
   progress: Progress,
 ) -> Progress
   for at in places
     path = paths[at]
     entry = CliCheck.Entry.Passed(path)
-    if !passed.include?(path)
+    if refused.has_key?(path)
+      entry = check_entry(session, path, Core.Verdict.Rejected(refused[path]))
+    elsif !passed.include?(path)
       found = Core.check_sharing(progress.parses, check_settings(session, path), path)
       entry = check_entry(session, path, found.verdict)
       progress = progress.with(parses: found.parses)

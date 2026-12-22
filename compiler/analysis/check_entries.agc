@@ -32,18 +32,19 @@ def clean_of(loaded: Modules.Loaded) -> Clean
   Clean(keys: Set.new(keys), constants: constants)
 end
 
-## The files of the walk whose text follows the style rule blank_line_after_end: those whose entry says so, and those
-## of a project that asks for the rule which are looked at now.
-def styled_files(loaded: Modules.Loaded) -> Set[String]
-  files: List[String] = []
+## The keys of the modules of the walk whose text follows the style rule blank_line_after_end: those whose entry says
+## so, and those of a project that asks for the rule which are looked at now. Not their files: a root keeps the name it
+## was given, which a link and a `..` can make that of another file.
+def styled_modules(loaded: Modules.Loaded) -> Set[String]
+  keys: List[String] = []
   for key in loaded.order
     module = loaded.modules[key]
     if module.styled or (module.origin.blank_line_after_end and Style.follows_rule?(module.file, module.text))
-      files = files.push(module.file)
+      keys = keys.push(key)
     end
   end
 
-  Set.new(files)
+  Set.new(keys)
 end
 
 ## Whether some stub of the walk is not vouched for: its module is parsed from a stub but its bodies are not known to
@@ -86,7 +87,7 @@ def enter(
 
     held = CheckCache.find(cache, key, module.digest)
     entry = held.unwrap_or(first_entry(module))
-    entry = entry.with(styled: entry.styled or styled.include?(module.file))
+    entry = entry.with(styled: entry.styled or styled.include?(key))
     if passed.include?(key)
       entry = entry.with(root: CheckCache.root_digest(settings.test_file, module.tree))
     end

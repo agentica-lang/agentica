@@ -19,8 +19,8 @@ import Tokens from "../syntax/token"
 
 ## The first style problem of `linked`, among the files whose project asks for a rule, in program order: in each file
 ## a line that is too long, else an `end` with no empty line after it (a problem at that `end`, since there is no empty
-## line to point at). `none` when every file follows its rules. A file of `styled`, which an earlier check found to
-## follow the blank line rule in this very text (modules/check_cache.agc), is not lexed.
+## line to point at). `none` when every file follows its rules. A file whose key is in `styled`, which an earlier check
+## found to follow the blank line rule in this very text (modules/check_cache.agc), is not lexed.
 def first_problem(linked: Linker.Linked, styled: Set[String]) -> Optional[Failure.Problem]
   for module in linked.modules
     if module.max_line_width > 0
@@ -28,7 +28,7 @@ def first_problem(linked: Linker.Linked, styled: Set[String]) -> Optional[Failur
       return wide if !wide.none?
     end
 
-    if module.blank_line_after_end and !styled.include?(module.file)
+    if module.blank_line_after_end and !styled.include?(module.key)
       case problem_in(module.file, module.text)
         some(problem) -> return some(problem)
         none -> next

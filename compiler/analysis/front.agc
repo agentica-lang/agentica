@@ -168,7 +168,7 @@ def style_problem(linked: Linker.Linked) -> Optional[Problems.Problem] = Style.f
 
 private
 
-# No file is known to follow the style rule: every file of a project that asks for it is looked at.
+# No module is known to follow the style rule: every file of a project that asks for it is looked at.
 NO_STYLED: Set[String] = Set.new([])
 
 def front(path: String, settings: Env.Settings, main_required: Bool) -> Outcome
@@ -245,7 +245,7 @@ def skipped(
     Checker.Checking.Done(checked) ->
       # A module read from its stub keeps its text, so the style rules see every file; one whose entry says its text
       # follows the rule is not lexed again.
-      styled = Entries.styled_files(loaded)
+      styled = Entries.styled_modules(loaded)
       outcome = checked_outcome(program, checking, styled)
       # A query forgives an unused name of the root, so what it accepts may still fail `check`. A file that imports
       # nothing is quick to check, and checking a script leaves no build folder beside it.
