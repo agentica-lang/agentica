@@ -178,6 +178,7 @@ codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members() -> List[StructMember]
+codec.schema() -> JSON.Value
 ```
 
 A generic function may call `JSON.encode` and `JSON.from` on a value of its type parameter `T` (or of `List[T]`, `Map[String, T]`, `Optional[T]`, or a generic struct or enum of `T`): each call of the function then checks that the type it binds to `T` can be written as JSON, and a call with an `Fn`, a `Bytes` or a `Task` is `CHECK-NOT-ENCODABLE` at that argument. A generic function that passes its `T` on carries the same check to its own callers.
@@ -216,6 +217,25 @@ end
 
 ```output
 {"name":"Ana","age":25}
+```
+
+`codec.schema` is the document that [`JSON.schema`](#jsonschema) gives for the type of the codec. A generic function that needs the schema of a type takes only its codec. The schema is built at each call, not with the codec.
+
+```agentica
+enum Mode
+  Fast
+  Slow
+end
+
+def schema_text[T](codec: Codec[T]) -> String = codec.schema.to_s
+
+def main() -> Void
+  puts(schema_text(Mode.codec))
+end
+```
+
+```output
+{"type":"string","enum":["Fast","Slow"]}
 ```
 
 In a function of a [`@Derivation`](/library/text-and-data/derive/#your-own-derivations) group, or another [template](/reference/semantics/#compile-time-field-loops), `T.codec` and `JSON.schema(T)` work on the type parameter `T`: each call that binds `T` checks them for its type, as for `User.codec` and `JSON.schema(User)`, with the same errors. A type that cannot be decoded is reported at `T` in the function, with the call that bound it in the help. In any other generic function, `T.codec` is `CHECK-UNKNOWN-NAME` and `JSON.schema(T)` is `CHECK-NOT-DECODABLE`. `JSON.decode(text, T)` works only inside a comptime form; elsewhere it is `CHECK-NOT-DECODABLE`, so write `T.codec.decode(text)`.

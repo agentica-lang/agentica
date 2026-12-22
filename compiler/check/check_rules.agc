@@ -311,7 +311,7 @@ def check_rule(cx: State.Cx, st: State.St, site: State.Site, rule: Model.Rule) -
     Model.Rule.TermDecode -> check_term_decode(cx, st, site)
     Model.Rule.CodecDecode -> check_codec_decode(cx, st, site)
     Model.Rule.CodecEncode -> check_codec_encode(cx, st, site)
-    Model.Rule.CodecMembers -> check_codec_members(cx, st, site)
+    Model.Rule.CodecRead -> check_codec_read(cx, st, site)
     Model.Rule.TestEq -> check_test_eq(cx, st, site)
     Model.Rule.Prelude -> PreludeCalls.check_prelude_call(cx, st, site)
     _ -> check_result_rule(cx, st, site, rule)
@@ -487,13 +487,21 @@ def check_json_type(cx: State.Cx, st: State.St, site: State.Site, decode: Bool) 
   ok(State.Out(st: current, type: T.Type.Json))
 end
 
-# codec.decode(source): JSON.decode into the struct of the codec, from JSON text or a JSON.Value. The receiver of a
-# codec method is a Codec: the rows are reached only as methods of one.
+# codec.decode(source): JSON.decode into the struct of the codec, from JSON text or a JSON.Value.
 def check_codec_decode(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
-  codec = try State.expr(cx, st, site.args[0], T.Type.Unknown)
+  codec = try codec_argument(cx, st, site)
   current = try check_decode_source(cx, codec.st, site.args[1])
   current = try check_strict(cx, current, site.args, 2)
   ok(State.Out(st: current, type: T.Type.Result(T.item(codec.type))))
+end
+
+# The codec of a codec method, its first argument, which a call written `Codec.decode(value, text)` gives any type.
+def codec_argument(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
+  out = try State.expr(cx, st, site.args[0], T.Type.Unknown)
+  return ok(out) if T.is?(out.type, "Codec")
+
+  expected = site.selected.parameters[0].type
+  error(State.mismatch(cx, out.st, expected, out.type, Ast.expr_span(site.args[0])))
 end
 
 # The `strict:` argument of a decode, a Bool, when the call has one at index `at`.
@@ -505,16 +513,16 @@ def check_strict(cx: State.Cx, st: State.St, args: List[Ast.Expr], at: Int) -> R
   ok(out.st)
 end
 
-# codec.members: the fields of the struct of the codec, as T.members gives them.
-def check_codec_members(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
-  codec = try State.expr(cx, st, site.args[0], T.Type.Unknown)
+# codec.members and codec.schema, which take the codec alone: the form gives the result type.
+def check_codec_read(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
+  codec = try codec_argument(cx, st, site)
   ok(State.Out(st: codec.st, type: site.selected.result))
 end
 
 # codec.encode(value) and codec.from(value): a value of the struct of the codec, which can be written as JSON because
 # the struct can be decoded. The form gives the result type (String or JSON.Value).
 def check_codec_encode(cx: State.Cx, st: State.St, site: State.Site) -> Result[State.Out]
-  codec = try State.expr(cx, st, site.args[0], T.Type.Unknown)
+  codec = try codec_argument(cx, st, site)
   value = try State.expr(cx, codec.st, site.args[1], T.item(codec.type))
   ok(State.Out(st: value.st, type: site.selected.result))
 end
@@ -551,8 +559,18 @@ def json_type(cx: State.Cx, st: State.St, target: Ast.Expr, decode: Bool) -> Res
       json_target(cx, st, node, refusal)
     _ ->
       message = "JSON type argument requires a struct or enum name"
-      error(State.fail(cx, st, "CHECK-TYPE-MISMATCH", message, Ast.expr_span(target)))
+      help = ""
+      if !decode and codec?(cx, st, target)
+        help = "a codec gives its own schema: codec.schema"
+      end
+
+      error(State.fail_maybe(cx, st, "CHECK-TYPE-MISMATCH", message, Ast.expr_span(target), help))
   end
+end
+
+def codec?(cx: State.Cx, st: State.St, expr: Ast.Expr) -> Bool
+  out = State.expr(cx, st, expr, T.Type.Unknown)
+  out.ok? and T.is?(out.unwrap!.type, "Codec")
 end
 
 # CHECK-TYPE-MISMATCH for a JSON.decode source that is neither JSON text nor a JSON.Value.

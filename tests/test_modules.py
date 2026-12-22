@@ -228,6 +228,19 @@ def test_imported_structs_and_enums_print_their_declared_names(workspace, scratc
     assert len(json.loads(warnings[1])["$defs"]) == 2
 
 
+def test_the_schema_of_a_codec_from_another_module_is_the_one_of_its_type(workspace, scratch):
+    types = "struct Leaf\n  %s: Int\nend\n\nstruct Tree\n  leaf: Leaf\nend\n\ndef codec() -> Codec[Tree] = Tree.codec\n\n"
+    assert output_of(workspace, scratch, {
+        "a.agc": types % "x",
+        "b.agc": types % "y",
+        "root.agc": ("import A from \"a\"\nimport B from \"b\"\n\n"
+                     "def schema_of[T](codec: Codec[T]) -> JSON.Value = codec.schema\n\n"
+                     "def main() -> Void\n"
+                     "  puts(schema_of(A.codec()) == JSON.schema(A.Tree))\n"
+                     "  puts(schema_of(B.Tree.codec) == JSON.schema(B.Tree))\n"
+                     "  puts(A.codec().schema == B.codec().schema)\nend\n\n")}) == "true\ntrue\nfalse\n"
+
+
 def test_import_paths_name_modules_without_an_extension(workspace, scratch):
     assert output_of(workspace, scratch, {
         "lib/util.agc": 'def read() -> String\n  return "util"\nend\n\n',

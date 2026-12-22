@@ -24,7 +24,8 @@ Channel.send ChannelSend
 Codec.decode CodecDecode
 Codec.encode CodecEncode
 Codec.from CodecEncode
-Codec.members CodecMembers
+Codec.members CodecRead
+Codec.schema CodecRead
 OpenSSL.Digest.hexdecode Plain
 OpenSSL.Digest.hexencode Plain
 OpenSSL.Digest.md5 Plain

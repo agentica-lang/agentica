@@ -230,7 +230,7 @@ def rule_name(rule: Model.Rule) -> String
     Model.Rule.ChannelTarget -> "ChannelTarget"
     Model.Rule.CodecDecode -> "CodecDecode"
     Model.Rule.CodecEncode -> "CodecEncode"
-    Model.Rule.CodecMembers -> "CodecMembers"
+    Model.Rule.CodecRead -> "CodecRead"
     Model.Rule.Error -> "Error"
     Model.Rule.ErrorKind -> "ErrorKind"
     Model.Rule.Format -> "Format"

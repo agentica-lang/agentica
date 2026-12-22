@@ -345,6 +345,16 @@ CODEC_RULES = {
                    header="enum Color\n  Red\n  Green\nend\n\n"), None, None),
     "members of a codec are a list of StructMember": (
         with_codec("n: Int = c.members", header=""), "CHECK-TYPE-MISMATCH", "c.members"),
+    "the schema of a codec is a JSON.Value": (with_codec("j: JSON.Value = c.schema", "puts(j == Codec.schema(c))"), None, None),
+    "schema of a codec takes no argument": (with_codec("puts(c.schema(1))"), "CHECK-ARITY", "c.schema(1)"),
+    "schema of a value that is no codec": (
+        with_codec('puts(User(name: "a").schema)'), "CHECK-UNKNOWN-FIELD", 'User(name: "a").schema'),
+    "Codec.schema of a value that is no codec": (with_codec("puts(Codec.schema(1))"), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.decode of a value that is no codec": (
+        with_codec('r = Codec.decode(1, "{}")'), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.encode of a value that is no codec": (with_codec("s = Codec.encode(1, 2)"), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.from of a value that is no codec": (with_codec("j = Codec.from(1, 2)"), "CHECK-TYPE-MISMATCH", "1"),
+    "Codec.members of a value that is no codec": (with_codec("m = Codec.members(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "decode of a source that is no text or JSON.Value": (with_codec("r = c.decode(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "encode of a value of another type": (with_codec("s = c.encode(1)"), "CHECK-TYPE-MISMATCH", "1"),
     "the value and the codec of a generic call disagree": (
@@ -462,6 +472,13 @@ def test_a_struct_with_every_nil_shape_of_its_arguments_checks_fast(agentica_che
 def test_codec_rules(batch, name):
     program, code, text = CODEC_RULES[name]
     assert_rule(batch(program), program, code, text)
+
+
+def test_json_schema_of_a_codec_points_to_its_schema(agentica_check):
+    program = with_codec("puts(JSON.schema(c))")
+    found = agentica_check(program)
+    assert_rule(found, program, "CHECK-TYPE-MISMATCH", "c")
+    assert "codec.schema" in found["help"]
 
 
 def test_codec_is_reserved_as_an_import_alias(agentica_check):

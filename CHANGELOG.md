@@ -8,6 +8,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, the document of `JSON.schema(T)`, so a generic function needs only the codec (#1166).
+
+### Fixed
+
+- `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
+
 ## [0.48.0] - 2026-12-22
 
 ### Added
