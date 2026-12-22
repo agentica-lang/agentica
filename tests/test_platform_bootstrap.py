@@ -30,7 +30,7 @@ def test_copied_binary_compiles_and_runs_outside_the_checkout(tmp_path) -> None:
         'import Queue from "std/queue"\n\n'
         'def main() -> Void\n'
         '  puts(Helper.value())\n'
-        '  q = Queue.push(Queue.new(), "stdlib")\n'
+        '  q = Queue.from(["stdlib"])\n'
         '  puts(Queue.pop(q).unwrap!.value)\n'
         '  for arg in System.args()\n    puts(arg)\n  end\nend\n',
         encoding="utf-8",

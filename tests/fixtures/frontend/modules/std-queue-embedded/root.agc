@@ -1,8 +1,8 @@
 import Queue from "std/queue"
 import Again from "std/queue"
 def main() -> Void
-  original = Queue.new()
-  q: Again.QueueState = Queue.push(original, "")
+  original: Queue.Queue[String] = Queue.new()
+  q: Again.Queue[String] = Queue.push(original, "")
   q = Queue.push(q, "same")
   q = Queue.push(q, "same")
   IO.inspect(Queue.size(q))

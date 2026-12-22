@@ -1,26 +1,28 @@
 ---
 title: Queue (std)
 weight: 4
-description: The std/queue module, a first-in, first-out queue of strings.
+description: The std/queue module, a first-in, first-out queue of any type.
 ---
 
 `std/queue` is written in Agentica: `import Queue from "std/queue"`.
 
-A queue is an immutable `Queue.QueueState` value. Every function gives a new queue; assign it to keep it, or continue with `Popped.remaining`. Inputs are never changed, and empty strings and duplicates are valid. `push` adds at the back and `pop` removes the oldest value; `pop` and `peek` on an empty queue return an error Result.
+A queue is an immutable `Queue.Queue[T]` value that holds values of any type. Every function gives a new queue; assign it to keep it, or continue with `Popped.remaining`. `push` adds at the back and `pop` removes the oldest value; `pop` and `peek` on an empty queue return an error Result of kind `queue.empty`.
 
-The queue holds only `String` values, and there are no blocking cross-task operations. `push`, `pop`, `peek`, `size` and `empty?` are O(n) with the current list operations; no constant-time FIFO is promised.
+`push`, `pop`, `peek`, `size` and `empty?` cost about the same at any size, also on an old queue that you use again. A value that was taken can stay in memory until the values that were queued with it are taken too. Two queues with the same values may not be equal with `==`: compare their `to_a`. There are no blocking cross-task operations; use a `Channel` between tasks.
 
 ## Queue.new
 
 ```signature
-Queue.new() -> Queue.QueueState
+Queue.new() -> Queue.Queue[T]
 ```
+
+Returns an empty queue. The type of its values comes from where it is used, so give the variable a type.
 
 ```agentica
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   puts(Queue.size(q))
 end
 ```
@@ -29,10 +31,31 @@ end
 0
 ```
 
+## Queue.from
+
+```signature
+Queue.from(values: List[T]) -> Queue.Queue[T]
+```
+
+Returns a queue with the values of the list; the first one is the oldest.
+
+```agentica
+import Queue from "std/queue"
+
+def main() -> Void
+  q = Queue.from([1, 2, 3])
+  puts(Queue.peek(q))
+end
+```
+
+```output
+ok(1)
+```
+
 ## Queue.push
 
 ```signature
-Queue.push(queue: Queue.QueueState, value: String) -> Queue.QueueState
+Queue.push(queue: Queue.Queue[T], value: T) -> Queue.Queue[T]
 ```
 
 Adds a value at the back.
@@ -41,8 +64,7 @@ Adds a value at the back.
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.push(Queue.new(), "a")
-  q = Queue.push(q, "b")
+  q = Queue.push(Queue.from(["a"]), "b")
   puts(Queue.size(q))
 end
 ```
@@ -54,7 +76,7 @@ end
 ## Queue.pop
 
 ```signature
-Queue.pop(queue: Queue.QueueState) -> Result[Queue.Popped]
+Queue.pop(queue: Queue.Queue[T]) -> Result[Queue.Popped[T]]
 ```
 
 Takes the oldest value. It gives a `Popped` with `value` and the `remaining` queue, or an error when the queue is empty.
@@ -63,24 +85,24 @@ Takes the oldest value. It gives a `Popped` with `value` and the `remaining` que
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.push(Queue.push(Queue.new(), "a"), "b")
+  q = Queue.from(["a", "b"])
   popped = Queue.pop(q).unwrap!
   puts(popped.value)
   puts(Queue.size(popped.remaining))
-  puts(Queue.pop(Queue.new()).ok?)
+  puts(Queue.size(q))
 end
 ```
 
 ```output
 a
 1
-false
+2
 ```
 
 ## Queue.peek
 
 ```signature
-Queue.peek(queue: Queue.QueueState) -> Result[String]
+Queue.peek(queue: Queue.Queue[T]) -> Result[T]
 ```
 
 Reads the oldest value without removing it.
@@ -89,7 +111,7 @@ Reads the oldest value without removing it.
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.push(Queue.new(), "first")
+  q = Queue.from(["first"])
   puts(Queue.peek(q))
 end
 ```
@@ -101,15 +123,15 @@ ok("first")
 ## Queue.size and Queue.empty?
 
 ```signature
-Queue.size(queue: Queue.QueueState) -> Int
-Queue.empty?(queue: Queue.QueueState) -> Bool
+Queue.size(queue: Queue.Queue[T]) -> Int
+Queue.empty?(queue: Queue.Queue[T]) -> Bool
 ```
 
 ```agentica
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   puts(Queue.empty?(q))
   q = Queue.push(q, "x")
   puts(Queue.empty?(q))
@@ -121,4 +143,25 @@ end
 true
 false
 1
+```
+
+## Queue.to_a
+
+```signature
+Queue.to_a(queue: Queue.Queue[T]) -> List[T]
+```
+
+Returns the values, oldest first.
+
+```agentica
+import Queue from "std/queue"
+
+def main() -> Void
+  q = Queue.push(Queue.from([1, 2]), 3)
+  puts(Queue.to_a(q))
+end
+```
+
+```output
+[1, 2, 3]
 ```

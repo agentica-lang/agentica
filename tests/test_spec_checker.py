@@ -318,7 +318,7 @@ def test_a_name_that_only_feeds_a_new_value_is_still_unused(tmp_path):
         (TOTAL, "    total = total + 1 + try step(2)\n", ""),
         (TOTAL, "    total = total + 1\n", ""),
         (PATH, '    path = String.replace(path, "a", "b")\n', ""),
-        ("  q = Queue.new()\n", '    q = Queue.push(q, "a")\n', queue),
+        ("  q: Queue.Queue[String] = Queue.new()\n", '    q = Queue.push(q, "a")\n', queue),
     ]
     texts = [update_program(head, body, imports) for head, body, imports in cases]
     found = verify([(text, "CHECK-UNUSED-VARIABLE") for text in texts], tmp_path)

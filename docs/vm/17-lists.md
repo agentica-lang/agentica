@@ -16,8 +16,8 @@ see a mutation: lists stay immutable values (§17.6).
 - No transients and no in-place `push` on an unshared list (§17.6).
 - No relaxed (RRB) nodes. `reverse`, `sort`, `Map.keys`, a `drop` that does not
   start at a multiple of 32 and a `concat` with a large right side stay O(n);
-  `take`, an aligned `drop` and `concat` share leaves (§17.11). `Queue[T]`
-  (#988) is the answer for FIFO use.
+  `take`, an aligned `drop` and `concat` share leaves (§17.11). `std/queue`
+  is the answer for FIFO use.
 - No empty list of its own: `[]` and the builtins that return nothing give the
   runtime's one shared empty list
   ([§5.4](05-values-execution-builtins.md#54-shared-small-values)).

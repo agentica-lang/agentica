@@ -54,7 +54,7 @@ def build(names: List[String]) -> List[Models.User]
   _shape = Models.Shape.Circle(1.5)
   _upper = names.map do |name: String| name.upcase end
   fixed = LIMIT. to_s
-  pile = Queue.new()
+  pile: Queue.Queue[String] = Queue.new()
   built = Models.User(name: "n", age: 1)
   slot = Models.Slot.Full(made)
   count = NAMES
@@ -151,7 +151,7 @@ def test_a_call_to_a_user_function_has_the_function_as_definition(program):
     assert (argument["kind"], argument["type"], argument["definition"]) == ("expression", "String", None)
     # A call into std/ names the embedded module.
     queue = answer(("orders.agc", where(ORDERS, "Queue.new", 6)), cwd=program)
-    assert queue["type"] == "Queue.QueueState"
+    assert queue["type"] == "Queue.Queue[String]"
     assert (queue["definition"]["file"], queue["definition"]["kind"]) == ("std/queue.agc", "function")
 
 
@@ -442,7 +442,7 @@ def test_a_pipe_into_a_builtin_is_the_builtin_on_its_right_hand_side(tmp_path):
 def test_a_declaration_of_a_std_module_carries_its_doc_and_signature(program):
     queue = answer(("orders.agc", where(ORDERS, "Queue.new", 6)), cwd=program)["definition"]
     assert (queue["file"], queue["kind"], queue["name"]) == ("std/queue.agc", "function", "new")
-    assert queue["signature"] == "new() -> QueueState"
+    assert queue["signature"] == "new[T]() -> Queue[T]"
     assert queue["doc"] == "Returns an empty queue."
 
 

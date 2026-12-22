@@ -2,7 +2,7 @@
 title: Error
 weight: 2
 description: El registro que guarda un Result fallido.
-source_hash: "cebe0f1e9648"
+source_hash: "64924a422375"
 ---
 
 Un `Result` fallido guarda un `Error`, un registro integrado. `error("text")` crea uno, `error("text", kind: "db.constraint", code: 19)` fija más de sus campos, y el patrón `error(e)` lo vincula.
@@ -127,6 +127,7 @@ Los módulos `std/` dan estas clases. Una función de `std/` que pasa el error d
 | `std/option_parser` | `option_parser.parse` (un error en las palabras), `option_parser.help` (`--help`), `argument` (una especificación no válida) |
 | `std/actor`, `std/supervisor` | `channel.timeout`, `actor.gone` (el actor terminó sin responder), `actor.given_up` (una espera de una solicitud a la que se renunció), `channel.gone` (el actor ha terminado), `task.timeout` (`stop`) |
 | `std/heap` | `heap.empty` (`pop` y `peek` de un heap vacío) |
+| `std/queue` | `queue.empty` (`pop` y `peek` de una cola vacía) |
 | `std/binary` | `binary.too_large` (una longitud de frame mayor que `max`), `number.range`, `argument` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |
 | `std/derive` | `argument` (`from_map`: un campo que falta, o un `Bool` que no es `true` ni `false`), `number.parse`, `number.range` |

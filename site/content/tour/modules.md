@@ -302,13 +302,13 @@ The name of a block follows the rules of an import alias (`CHECK-REDEFINED-NAME`
 
 ## The standard library
 
-Paths that start with `std/` load the standard library that ships with Agentica. `std/queue` is a first-in, first-out queue of strings:
+Paths that start with `std/` load the standard library that ships with Agentica. `std/queue` is a first-in, first-out queue of any type:
 
 ```agentica
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   q = Queue.push(q, "first")
   q = Queue.push(q, "second")
   case Queue.pop(q)

@@ -89,7 +89,7 @@ def test_interpolation_in_an_imported_function_reaches_that_files_private_helper
 def test_the_embedded_string_queue_preserves_fifo_and_old_values_without_local_std_files(workspace, scratch):
     directory = workspace({
         "std/queue.agc": "this local file must not be loaded\n",
-        "root.agc": "import Queue from \"std/queue\"\nimport Again from \"std/queue\"\ndef main() -> Void\n  original = Queue.new()\n  q: Again.QueueState = Queue.push(original, \"\")\n  q = Queue.push(q, \"same\")\n  q = Queue.push(q, \"same\")\n  IO.inspect(Queue.size(q))\n  IO.inspect(Queue.empty?(original))\n  IO.inspect(not Result.ok?(Queue.pop(original)))\n  IO.inspect(not Result.ok?(Queue.peek(original)))\n  IO.inspect(Result.unwrap!(Queue.peek(q)))\n  while not Queue.empty?(q)\n    item = Result.unwrap!(Queue.pop(q))\n    puts(item.value)\n    q = item.remaining\n  end\n  IO.inspect(Queue.size(q))\nend\n\n"})
+        "root.agc": "import Queue from \"std/queue\"\nimport Again from \"std/queue\"\ndef main() -> Void\n  original: Queue.Queue[String] = Queue.new()\n  q: Again.Queue[String] = Queue.push(original, \"\")\n  q = Queue.push(q, \"same\")\n  q = Queue.push(q, \"same\")\n  IO.inspect(Queue.size(q))\n  IO.inspect(Queue.empty?(original))\n  IO.inspect(not Result.ok?(Queue.pop(original)))\n  IO.inspect(not Result.ok?(Queue.peek(original)))\n  IO.inspect(Result.unwrap!(Queue.peek(q)))\n  while not Queue.empty?(q)\n    item = Result.unwrap!(Queue.pop(q))\n    puts(item.value)\n    q = item.remaining\n  end\n  IO.inspect(Queue.size(q))\nend\n\n"})
     expected = "3\ntrue\ntrue\ntrue\n\"\"\n\nsame\nsame\n0\n"
     assert run_root(scratch, directory)[0] == expected
     # Without --json, as a user runs it, from a folder that has no std/ either.
@@ -298,7 +298,7 @@ def test_a_bdd_step_program_imports_its_handlers_which_share_std_bdd(workspace, 
     directory = workspace({
         "steps.agc": "import BDD from \"std/bdd\"\nimport Assertions from \"assertions\"\n\ndef main() -> Void\n  BDD.run([BDD.step(\"it works\", &Assertions.verify)])\nend\n\n",
         "assertions.agc": ('import Spec from "std/bdd"\nimport Queue from "std/queue"\n\n'
-                           'def verify(ctx: Spec.Context, args: List[String]) -> Spec.Context\n  q = Queue.push(Queue.new(), "imported handler")\n  return Spec.assert(ctx, Result.unwrap!(Queue.peek(q)) == "imported handler", "imported handler")\nend\n\n'),
+                           'def verify(ctx: Spec.Context, args: List[String]) -> Spec.Context\n  q = Queue.from(["imported handler"])\n  return Spec.assert(ctx, Result.unwrap!(Queue.peek(q)) == "imported handler", "imported handler")\nend\n\n'),
         "test.feature": "Feature: Modules\nScenario: Imported handler\nThen it works\n"})
     result = agentica(scratch, "test", "--json", directory / "test.feature", "--steps", directory / "steps.agc")
     assert result.code == 0, result.stderr
