@@ -39,24 +39,24 @@ Needs flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`
     let
       releases = {
         x86_64-linux = {
-          version = "0.47.1";
+          version = "0.48.0";
           platform = "linux-x86_64";
-          hash = "sha256-M1npkfEQqzT4eO3sdbEkW/MC13fpdsA+P5RmLWg20bY=";
+          hash = "sha256-LyzZA2Zd6tM0zxAb+aS7zshWuVaCSB8QWzFzfsO1yXI=";
         };
         aarch64-linux = {
-          version = "0.47.1";
+          version = "0.48.0";
           platform = "linux-arm64";
-          hash = "sha256-+8jB4+ZA0ZMcE4i8x75LrBqr3+jigA6Wq3J9PfDPRo0=";
+          hash = "sha256-Ao9mZCPZ47XBi7xsWVq5n7ZmKCWhzadn6A+MvudRtcM=";
         };
         aarch64-darwin = {
-          version = "0.47.1";
+          version = "0.48.0";
           platform = "macos-arm64";
-          hash = "sha256-X6uPF26TIxxjYKQ7CuhQWC0i9cdUQLIZceh65dCJHuE=";
+          hash = "sha256-K+uaZt1FKCakPXigcDmvzN8jxIzjLWoK4RkoU7PNYIQ=";
         };
         x86_64-darwin = {
-          version = "0.47.1";
+          version = "0.48.0";
           platform = "macos-x86_64";
-          hash = "sha256-cPne847baYuBT7SLzzUCqPvxD59JWKYs3OyYI5XILDA=";
+          hash = "sha256-IMZmzdG+urPQ9cALSMvqxHwACL2xkKufQ/aDfCeCz2M=";
         };
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
