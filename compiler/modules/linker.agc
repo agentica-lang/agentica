@@ -309,7 +309,11 @@ def prefix_of(name: String) -> String = name.slice(0, name.length - T.display_na
 ## those of one root in the order of its imports, as `link_file` gives them, so a module that two roots reach comes
 ## with the first. The first failure of a root is the one `link_file` gives it.
 def link_programs(roots: List[String], settings: Env.Settings, parses: Modules.Parses) -> Programs
-  many = Modules.load_roots(roots, settings, parses)
+  link_roots(Modules.load_roots(roots, settings, parses), settings)
+end
+
+## Links roots that were loaded (Modules.load_roots): the second half of `link_programs`.
+def link_roots(many: Modules.Roots, settings: Env.Settings) -> Programs
   loaded = many.loaded
   ids = 0
   if loaded.order.size > 0

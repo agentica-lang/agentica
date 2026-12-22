@@ -10,13 +10,11 @@ import Problems from "../diagnostics/problem"
 import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
 import Linker from "../modules/linker"
-import CheckCache from "../modules/check_cache"
 import Modules from "../modules/modules"
-import TypeCode from "../modules/type_code"
 import Workspace from "../modules/workspace"
 import SourceFile from "../syntax/source_file"
-import T from "../syntax/types"
 import Cache from "cache"
+import Entries from "check_entries"
 
 ## What the root file is: it can be read as UTF-8, it cannot be read (the system's message), or it is not UTF-8
 ## (LEX-INVALID-UTF8, in that file).
@@ -107,9 +105,9 @@ end
 
 ## Like `query_checked` for one of several roots: `parses` holds what the roots before it left, and the result has
 ## what the next one may take. They only save parsing again the files that several roots import, so the outcome is the
-## same with any. With the check cache off nothing is shared.
+## same with any. With the check cache off they are the trees that a group left (check_group.agc), and none are added.
 def query_sharing(parses: Modules.Parses, path: String, settings: Env.Settings) -> Shared
-  cache = Cache.empty()
+  cache = Cache.empty().with(parses: parses)
   return Shared(outcome: query_cached(cache, path, settings), parses: parses) if !settings.workspace.check_cache.on
 
   first = Modules.load_checked(path, settings, true, parses)
@@ -117,7 +115,7 @@ def query_sharing(parses: Modules.Parses, path: String, settings: Env.Settings) 
 
   loaded = first.unwrap!.loaded
   left = first.unwrap!.parses
-  if unvouched?(loaded)
+  if Entries.unvouched?(loaded)
     second = Modules.load_checked(path, settings, false, left)
     return Shared(outcome: query_cached(cache, path, settings), parses: left) if !second.ok?
 
@@ -222,7 +220,7 @@ end
 def query_loaded(cache: Cache.Cache, path: String, settings: Env.Settings, loaded: Modules.Loaded) -> Outcome
   case Linker.link_loaded(loaded, settings)
     Linker.Linking.Failed(failure) ->
-      return query_cached(cache, path, settings) if stand_in?(loaded, failure.file)
+      return query_cached(cache, path, settings) if Entries.stand_in?(loaded, failure.file)
 
       Outcome.Rejected(link_problem(failure))
     Linker.Linking.Done(program) -> skipped(cache, path, settings, loaded, program)
@@ -237,126 +235,22 @@ def skipped(
   loaded: Modules.Loaded,
   program: Linker.Linked,
 ) -> Outcome
-  clean: List[String] = []
-  constants: Map[String, T.Type] = {}
-  for key in loaded.order
-    module = loaded.modules[key]
-    if module.clean
-      clean = clean.push(key)
-      for name in module.constants.keys
-        constants = constants.put(name, module.constants[name])
-      end
-    end
-  end
-
-  checking = Checker.check_query_taking(program, settings, Set.new(clean), constants)
+  clean = Entries.clean_of(loaded)
+  checking = Checker.check_query_taking(program, settings, clean.keys, clean.constants)
   case checking
     Checker.Checking.Failed(problem) ->
-      return query_cached(cache, path, settings) if stand_in?(loaded, problem.file)
+      return query_cached(cache, path, settings) if Entries.stand_in?(loaded, problem.file)
 
       Outcome.Rejected(problem)
     Checker.Checking.Done(checked) ->
       # A module read from its stub keeps its text, so the style rules see every file; one whose entry says its text
       # follows the rule is not lexed again.
-      styled = styled_files(loaded)
-      enter_checked(loaded, checked, settings, styled)
+      styled = Entries.styled_files(loaded)
+      # Not the root, whose entry does not vouch for its tree yet.
+      Entries.enter(loaded.order.drop(1), loaded, checked, settings, styled)
 
       checked_outcome(program, checking, styled)
   end
-end
-
-# The files of the walk whose text follows the style rule blank_line_after_end: those whose entry says so, and those of
-# a project that asks for the rule which are looked at now.
-def styled_files(loaded: Modules.Loaded) -> Set[String]
-  files: List[String] = []
-  for key in loaded.order
-    module = loaded.modules[key]
-    if module.styled or (module.origin.blank_line_after_end and Style.follows_rule?(module.file, module.text))
-      files = files.push(module.file)
-    end
-  end
-
-  Set.new(files)
-end
-
-# Whether some stub of the walk is not vouched for: its module is parsed from a stub but its bodies are not known to be
-# fine for this tree.
-def unvouched?(loaded: Modules.Loaded) -> Bool
-  loaded.modules.values.any? do |module: Modules.Module| module.stubbed and !module.clean end
-end
-
-# Whether `file` is one that the walk parsed from a stub: a problem there could come from the stub, so it is not given.
-def stand_in?(loaded: Modules.Loaded, file: String) -> Bool
-  (
-    loaded.stubs > 0 and
-    loaded.modules.values.any? do |module: Modules.Module| module.stubbed and module.file == file end
-  )
-end
-
-# Enters in the cache every module of a program that checked, but the root, whose entry does not vouch for its tree
-# yet. A module that is clean has its entry already.
-def enter_checked(
-  loaded: Modules.Loaded,
-  checked: Checker.Checked,
-  settings: Env.Settings,
-  styled: Set[String],
-) -> Void
-  keys: Map[String, String] = {}
-  for key in loaded.order
-    keys = keys.put(loaded.modules[key].prefix, key)
-  end
-
-  for key in loaded.order.drop(1)
-    module = loaded.modules[key]
-    next if module.digest == "" or module.clean
-
-    stub = ""
-    case CheckCache.stub_of(module.text, module.program, whole_names_of(checked, module.prefix))
-      some(found) -> stub = found
-      none -> stub = stub
-    end
-
-    constants = coded_constants(module, checked, keys)
-    # Without the types of all its constants a module is never clean, so its stub would not be used either.
-    if constants.ok?
-      CheckCache.store(
-        settings.workspace.check_cache,
-        key,
-        module.digest,
-        CheckCache.Entry(
-          tree: module.tree,
-          styled: styled.include?(module.file),
-          stub: stub,
-          constants: constants.unwrap!,
-        ),
-      )
-    end
-  end
-end
-
-# The names that the module with `prefix` declares its templates and its needy generic functions with, which its stub
-# keeps whole: a check of an importer reads the needs of a generic function from its body (Checker.json_needs).
-def whole_names_of(checked: Checker.Checked, prefix: String) -> Set[String]
-  names = checked.templates.concat(checked.needy).filter do |name: String| name.start_with?(prefix) end
-  Set.new(names.map do |name: String| name.slice(prefix.length, name.length - prefix.length) end)
-end
-
-# The type of each constant of `module` that `checked` recorded, as type_code.agc writes it, by the name the module
-# declares it with.
-def coded_constants(
-  module: Modules.Module,
-  checked: Checker.Checked,
-  keys: Map[String, String],
-) -> Result[Map[String, String]]
-  found: Map[String, String] = {}
-  for name in CheckCache.constant_names(module.program)
-    linked = module.prefix + name
-    return error("the check recorded no type for #{linked}") if !checked.constant_types.has_key?(linked)
-
-    found = found.put(name, try TypeCode.encode(checked.constant_types[linked], keys))
-  end
-
-  ok(found)
 end
 
 def check(linked: Linker.Linked, settings: Env.Settings, main_required: Bool) -> Outcome
