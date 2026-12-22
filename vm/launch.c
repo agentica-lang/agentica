@@ -781,8 +781,8 @@ static bool *deny_flag(agc_launch_options *options, const char *arg) {
   return NULL;
 }
 
-#define TEXT(x) #x
-#define TEXT_OF(x) TEXT(x)
+#define DIGITS(x) #x
+#define DIGITS_OF(x) DIGITS(x)
 
 static agc_launch_status refuse(const char *name, const char *message) {
   fprintf(stderr, "%s: %s\n", name, message);
@@ -831,7 +831,7 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
     } else if (strcmp(arg, "--max-depth") == 0) {
       if (!once(name, &seen_depth, arg)) return AGC_LAUNCH_BAD;
       if (!value || !parse_depth(value, &options->max_depth))
-        return refuse(name, "--max-depth needs an integer from 1 to " TEXT_OF(AGC_DEPTH_LIMIT));
+        return refuse(name, "--max-depth needs an integer from 1 to " DIGITS_OF(AGC_DEPTH_LIMIT));
       i += 2;
     } else if (strcmp(arg, "--seed") == 0) {
       if (!once(name, &options->seen_seed, arg)) return AGC_LAUNCH_BAD;
