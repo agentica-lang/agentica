@@ -21,6 +21,7 @@ codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members -> List[StructMember]
+codec.schema -> JSON.Value
 JSON.parse(text: String) -> Result[JSON.Value]
 JSON.encode(value: T) -> String
 JSON.get(json: JSON.Value, key: String) -> Result[JSON.Value]
@@ -93,10 +94,12 @@ the check. `JSON.decode(text, T)` outside a comptime form stays
 checked per call as for `User.codec`; in a plain generic function they are
 `CHECK-UNKNOWN-NAME` and `CHECK-NOT-DECODABLE`. `codec.decode`,
 `encode` and `from` behave as `JSON.decode`, `JSON.encode` and `JSON.from` for
-that type, and `codec.members` is `T.members` (empty for an enum). A codec is
-like an `Fn` value: a parameter, field or list item, but no printing, `==`,
-constant or `ATS` value. `Codec` is reserved (type name and import alias); `JSON.codec(T)` and
-`JSON.Codec[T]` do not exist.
+that type, `codec.members` is `T.members` (empty for an enum) and
+`codec.schema` is the document of `JSON.schema(T)`, so generic code takes only
+the codec (`JSON.schema(codec)` is `CHECK-TYPE-MISMATCH`). A codec is like an
+`Fn` value: a parameter, field or list item, but no printing, `==`, constant or
+`ATS` value. `Codec` is reserved (type name and import alias); `JSON.codec(T)`
+and `JSON.Codec[T]` do not exist.
 
 ```ruby
 struct User

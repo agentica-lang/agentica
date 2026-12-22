@@ -2,8 +2,9 @@
 ## builtin structs the VM can build. tests/test_frontend_lower.py compares VM_BUILTINS with a frozen copy.
 
 ## The builtins that lowering writes with no builtin of their own (lower_codec): the methods of a codec, which call
-## JSON.decode, JSON.encode and JSON.from with other arguments than theirs, or read a field of the codec record.
-CODEC_BUILTINS = Set.new(["Codec.decode", "Codec.encode", "Codec.from", "Codec.members"])
+## JSON.decode, JSON.schema, JSON.encode and JSON.from with other arguments than theirs, or read a field of the codec
+## record.
+CODEC_BUILTINS = Set.new(["Codec.decode", "Codec.encode", "Codec.from", "Codec.members", "Codec.schema"])
 
 ## The builtins of the VM that lowering writes with no catalog row: `value.name` and `Type.parse` on an enum.
 ENUM_NAME = "Enum.name"

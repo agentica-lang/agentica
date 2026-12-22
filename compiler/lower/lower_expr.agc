@@ -324,9 +324,9 @@ private
 
 # The methods of a codec. A codec is a Codec.Info record at run time (Type.codec, Data.lower_codec): its name is the
 # type argument of JSON.decode and its members are what Type.members gives. decode is JSON.decode of the source and
-# the name, encode and from are their JSON builtin of the value alone (the struct of a value names itself), and members
-# is the field of the record. The receiver is computed first, as the first argument of any call is, into the register
-# after the one the builtin takes first.
+# the name, schema is JSON.schema of the name, encode and from are their JSON builtin of the value alone (the struct of
+# a value names itself), and members is the field of the record. The receiver is computed first, as the first argument
+# of any call is, into the register after the one the builtin takes first.
 def lower_codec(
   cx: Lowering.Cx,
   fx: Lowering.Fx,
@@ -502,11 +502,17 @@ end
 
 # The value of a lower_codec call, in a new register: a method of a codec, whose receiver is the first argument.
 def codec_value(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.Call, key: String) -> Result[Lowering.Out]
-  if node.name == "Codec.members"
+  if node.name == "Codec.members" or node.name == "Codec.schema"
     fx = Lowering.alloc(Lowering.step(fx, node.span))
     base = fx.next - 1
     codec = try lower_expression(cx, fx, node.args[0], base, false, false)
-    fx = Lowering.emit_at(codec.fx, "field", [base, base, CODEC_MEMBERS], node.span)
+    if node.name == "Codec.members"
+      fx = Lowering.emit_at(codec.fx, "field", [base, base, CODEC_MEMBERS], node.span)
+    else
+      fx = Lowering.emit_at(codec.fx, "field", [base, base, CODEC_NAME], node.span)
+      fx = Lowering.emit_builtin(fx, base, key, 1, [node.span, Ast.expr_span(node.args[0])])
+    end
+
     return ok(Lowering.Out(fx: fx, slot: base))
   end
 

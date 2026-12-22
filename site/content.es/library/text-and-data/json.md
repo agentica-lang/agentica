@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "83aa3c57eb98"
+source_hash: "5fecb3c29f53"
 ---
 
 Dos formas de trabajar con JSON:
@@ -179,6 +179,7 @@ codec.decode(json: JSON.Value, strict: Bool) -> Result[T]
 codec.encode(value: T) -> String
 codec.from(value: T) -> JSON.Value
 codec.members() -> List[StructMember]
+codec.schema() -> JSON.Value
 ```
 
 Una función genérica puede llamar a `JSON.encode` y `JSON.from` sobre un valor de su parámetro de tipo `T` (o de `List[T]`, `Map[String, T]`, `Optional[T]`, o de una estructura o enum genérico de `T`): cada llamada a la función comprueba entonces que el tipo que vincula a `T` se puede escribir como JSON, y una llamada con un `Fn`, un `Bytes` o un `Task` es `CHECK-NOT-ENCODABLE` en ese argumento. Una función genérica que pasa su `T` a otra lleva la misma comprobación a sus propios llamadores.
@@ -217,6 +218,25 @@ end
 
 ```output
 {"name":"Ana","age":25}
+```
+
+`codec.schema` es el documento que [`JSON.schema`](#jsonschema) da para el tipo del códec. Una función genérica que necesita el esquema de un tipo recibe solo su códec. El esquema se construye en cada llamada, no con el códec.
+
+```agentica
+enum Mode
+  Fast
+  Slow
+end
+
+def schema_text[T](codec: Codec[T]) -> String = codec.schema.to_s
+
+def main() -> Void
+  puts(schema_text(Mode.codec))
+end
+```
+
+```output
+{"type":"string","enum":["Fast","Slow"]}
 ```
 
 En una función de un grupo [`@Derivation`](/library/text-and-data/derive/#your-own-derivations), o en otra [plantilla](/reference/semantics/#compile-time-field-loops), `T.codec` y `JSON.schema(T)` funcionan sobre el parámetro de tipo `T`: cada llamada que fija `T` los comprueba para su tipo, como para `User.codec` y `JSON.schema(User)`, con los mismos errores. Un tipo que no se puede decodificar se informa en `T` dentro de la función, con la llamada que lo fijó en la ayuda. En cualquier otra función genérica, `T.codec` es `CHECK-UNKNOWN-NAME` y `JSON.schema(T)` es `CHECK-NOT-DECODABLE`. `JSON.decode(text, T)` solo funciona dentro de una forma comptime; en otro lugar es `CHECK-NOT-DECODABLE`, así que escribe `T.codec.decode(text)`.

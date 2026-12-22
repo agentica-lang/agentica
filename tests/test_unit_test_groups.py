@@ -228,6 +228,10 @@ def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), 
 
 def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(User)))
 '''),
+    "codec_schema": (1, False, '''import {User} from "../src/shared"
+
+def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(User.codec.schema))
+'''),
     "starts_badly_inside": (0, True, '''import Shared from "../src/shared"
 
 struct Age

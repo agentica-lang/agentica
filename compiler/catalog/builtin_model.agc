@@ -20,7 +20,7 @@ enum Rule
   ChannelTarget
   CodecDecode
   CodecEncode
-  CodecMembers
+  CodecRead
   Error
   ErrorKind
   Format

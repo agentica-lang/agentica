@@ -8,6 +8,16 @@ enum Mode
   Off
 end
 
+enum Tree
+  Leaf(User)
+  Node(List[Tree])
+end
+
+struct Box[T]
+  value: T
+  next: Optional[Box[T]]
+end
+
 struct Schema
   table: String
   codec: Codec[User]
@@ -38,6 +48,8 @@ def fields_of[T](codec: Codec[T]) -> List[String]
   return codec.members.map do |member| "#{member.name}: #{member.type}" end
 end
 
+def schema_of[T](codec: Codec[T]) -> JSON.Value = codec.schema
+
 def codec_said(text: String) -> Codec[User]
   puts(text)
   return User.codec
@@ -64,5 +76,15 @@ def main() -> Void
   IO.inspect(fields_of(schema.codec) == User.members.map do |member| "#{member.name}: #{member.type}" end)
   IO.inspect(fields_of(Mode.codec))
   IO.inspect(Mode.codec.decode(Mode.codec.encode(Mode.Off)))
+  puts(schema_of(Box[Mode].codec))
+  same = [
+    schema_of(User.codec) == JSON.schema(User),
+    schema_of(Mode.codec) == JSON.schema(Mode),
+    schema_of(Tree.codec) == JSON.schema(Tree),
+    schema_of(Box[Mode].codec) == JSON.schema(Box[Mode]),
+    schema.codec.schema == JSON.schema(User),
+    [schema.codec].map { |codec| codec.schema } == [JSON.schema(User)],
+  ]
+  puts(same)
   IO.inspect(codec_said("receiver").decode(text_said("argument")))
 end

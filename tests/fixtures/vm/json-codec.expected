@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 222,
+  "steps": 289,
   "stdout": [
     "User(name: \"a\", age: 1)",
     "{\"name\":\"a\",\"age\":1}",
@@ -15,6 +15,8 @@
     "true",
     "[]",
     "ok(Mode.Off)",
+    "{\"type\":\"object\",\"properties\":{\"value\":{\"$ref\":\"#/$defs/Mode\"},\"next\":{\"anyOf\":[{\"$ref\":\"#/$defs/Box%5BMode%5D\"},{\"type\":\"null\"}]}},\"required\":[\"value\"],\"$defs\":{\"Mode\":{\"type\":\"string\",\"enum\":[\"On\",\"Off\"]},\"Box[Mode]\":{\"type\":\"object\",\"properties\":{\"value\":{\"$ref\":\"#/$defs/Mode\"},\"next\":{\"anyOf\":[{\"$ref\":\"#/$defs/Box%5BMode%5D\"},{\"type\":\"null\"}]}},\"required\":[\"value\"]}}}",
+    "[true, true, true, true, true, true]",
     "receiver",
     "argument",
     "ok(User(name: \"c\", age: 3))",
