@@ -80,7 +80,8 @@ private
 ROOM = 1_048_576
 
 # How many times a group is checked. A problem that is not in the body of a function ends the check, so the roots that
-# reach it are left out for the next. Such a check costs little: it ends before the bodies.
+# reach it are left out for the next. Such a check costs little: it ends before the bodies. It names one problem, so a
+# group with this many of them passes no file, and each file is checked alone.
 PASSES = 8
 
 NO_KEYS: Set[String] = Set.new([])
@@ -113,7 +114,7 @@ end
 # The keys of the roots of `group` that pass.
 def passing(group: Together.Group, loaded: Modules.Loaded, settings: Env.Settings) -> Set[String]
   clean = Entries.clean_of(loaded)
-  left = fitting(group)
+  left = fitting(group, loaded)
   for _ in 0...PASSES
     return NO_KEYS if left.empty?
 
@@ -145,14 +146,12 @@ def passing(group: Together.Group, loaded: Modules.Loaded, settings: Env.Setting
   NO_KEYS
 end
 
-# The roots whose modules were all read as they are alone: a test file that another one imports was read once, as a
-# test file or as a module, whichever came first.
-def fitting(group: Together.Group) -> List[String]
-  tests = group.program.roots.select do |root: String| group.modules[root].tested end
-  return group.program.roots if tests.empty?
-
+# The roots whose modules were all read as the check of the root alone reads them. A file that the group met in
+# two ways
+# (as a test file and as a module, or as a file of the project and of a package) was read in one of them only.
+def fitting(group: Together.Group, loaded: Modules.Loaded) -> List[String]
   group.program.roots.select do |root: String|
-    group.reached[root].all? do |key: String| group.modules[key].tested == (key == root) end
+    !group.reached[root].any? do |key: String| loaded.mixed.include?(key) end
   end
 end
 

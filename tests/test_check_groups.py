@@ -88,7 +88,7 @@ FILES = {
     "native_b.agc": (True, NATIVE % "2"),
     "native_bad.agc": (False, NATIVE % '"a"'),
     "steps.agc": (False, "def helper() -> Int = 1\n"),
-    "helped_test.agc": (True, "def test_a() -> Result[Void] = ok()\n\ndef helped() -> Int = 1\n"),
+    "helped_test.agc": (False, "def test_a() -> Result[Void] = ok()\n\ndef helped() -> Int = 1\n"),
     "helps_test.agc": (False, 'import {helped} from "helped_test"\n\n'
                               'def test_a() -> Result[Void] = Test.assert(helped() == 1, "no")\n'),
     "bad_test.agc": (False, "def test_a() -> Int = 1\n"),
@@ -113,9 +113,10 @@ def together_as_alone(root, given, **variables):
     return report
 
 
-def batches(root, names, **variables):
-    """[files that passed as a group, files left] for each batch of `names`."""
-    done = run(cli() + [str(DRIVER), str(ROOT / "stdlib"), *names], cwd=root, env=vm_environment(variables))
+def batches(root, names, cache="", **variables):
+    """[files that passed as a group, files left] for each batch of `names`, with the check cache in the folder
+    `cache` if there is one."""
+    done = run(cli() + [str(DRIVER), str(ROOT / "stdlib"), str(cache), *names], cwd=root, env=vm_environment(variables))
     assert done.code == 0, done.stderr
     return [json.loads(line) for line in done.stdout.splitlines()]
 
@@ -129,14 +130,72 @@ def test_awkward_files_answer_together_as_they_do_alone(tmp_path):
     names = [path.relative_to(tmp_path).as_posix() for path in sorted(tmp_path.glob("one/**/*.agc"))]
     report = together_as_alone(tmp_path, ["one/uses_type.agc", *names, "one/a.agc"])
     # Alone, a file passes that a group leaves out: the second `host module Panel`, a template of which another file
-    # asks a bad instance, and a test file that another one imports.
+    # asks a bad instance, and a test file that another one imports and the file that imports it.
     codes = {entry["file"]: entry["ok"] for entry in report["files"]}
-    assert all(codes["one/" + name] for name in ("host_b.agc", "templates.agc", "row_ok.agc", "steps.agc"))
+    assert all(codes["one/" + name] for name in ("host_b.agc", "templates.agc", "row_ok.agc", "steps.agc", "helped_test.agc", "helps_test.agc"))
 
-    grouped = {name for passed, _ in batches(tmp_path, names) for name in passed}
-    expected = PASS | {name for name, (passes, _) in FILES.items() if passes}
-    assert grouped == {"one/" + name for name in expected}
-    assert all(codes[name] for name in grouped)
+    expected = {"one/" + name for name in PASS | {name for name, (passes, _) in FILES.items() if passes}}
+    assert all(codes[name] for name in expected)
+    (tmp_path / "entries").mkdir()
+    for cache in ("", tmp_path / "entries", tmp_path / "entries"):
+        assert {name for passed, _ in batches(tmp_path, names, cache) for name in passed} == expected
+    assert any((tmp_path / "entries").iterdir())
+
+
+def answer_as_alone(root, names, passing, **variables):
+    """Checks that a run over `names` answers as one run for each file, and which pass as a group."""
+    alone = {("json", name): ask(root, "alone", "--json", "check", name, **variables) for name in names}
+    together = {"json": ask(root, "b-%d" % len(names), "--no-cache", "--json", "check", *names, **variables)}
+    compare_with_single_runs(names, together, alone)
+    assert sorted(name for passed, _ in batches(root, names, **variables) for name in passed) == passing, names
+
+
+def test_test_files_read_as_modules_first_are_checked_alone(tmp_path):
+    """No root of the group is left that was read as a test file: the only one does not link."""
+    lay_out(tmp_path, {
+        "a_test.agc": 'import T from "t_test"\nimport U from "u_test"\n\ndef helper() -> Int = 1\n',
+        "t_test.agc": "def test_a() -> Int = 1\n", "u_test.agc": "def test_b() -> Int = 1\n"})
+    names = ["a_test.agc", "t_test.agc", "u_test.agc"]
+    answer_as_alone(tmp_path, names, [])
+    answer_as_alone(tmp_path, names[::-1], [])
+
+
+def test_a_file_of_the_project_and_of_a_library_is_checked_alone(tmp_path):
+    lay_out(tmp_path, {
+        "agentica.toml": 'name = "demo"\n\n[style]\nmax_line_width = 60\n',
+        "main.agc": 'import W from "pkg/foo/wide"\n\ndef a() -> Int = W.one()\n',
+        "agc_libs/foo/wide.agc": "# %s\ndef one() -> Int = 1\n" % ("x" * 80),
+        "b.agc": "def b() -> Int = 1\n", "c.agc": 'import B from "b"\n\ndef c() -> Int = B.b()\n'})
+    names = ["main.agc", "agc_libs/foo/wide.agc", "b.agc", "c.agc"]
+    answer_as_alone(tmp_path, names, ["b.agc", "c.agc"])
+    answer_as_alone(tmp_path, names[::-1], ["b.agc", "c.agc"])
+
+
+def test_a_file_of_the_project_and_of_a_package_is_checked_alone(tmp_path):
+    ws = Workspace(tmp_path)
+    git = "https://example.test/owner/greeter"
+    ws.add_package("greeter", git, {"greet.agc": 'import X from "pkg/other/x"\n\ndef hello() -> Int = X.one()\n'},
+                   tag="v1.0.0")
+    ws.write_manifest({"greeter": dependency(git, tag="v1.0.0")})
+    ws.write_lock()
+    lay_out(ws.project, {"agc_libs/other/x.agc": "def one() -> Int = 1\n",
+                         "main.agc": 'import G from "pkg/greeter/greet"\n\ndef a() -> Int = G.hello()\n',
+                         "b.agc": "def b() -> Int = 1\n", "c.agc": 'import B from "b"\n\ndef c() -> Int = B.b()\n'})
+    names = ["deps/greeter/greet.agc", "main.agc", "b.agc", "c.agc"]
+    variables = {"AGENTICA_PATH": "", **ws.cache_variables}
+    answer_as_alone(ws.project, names, ["b.agc", "c.agc"], **variables)
+    # Here main.agc fails to load, and nothing else met greet.agc as a file of a package.
+    answer_as_alone(ws.project, names[::-1], ["b.agc", "c.agc", "deps/greeter/greet.agc"], **variables)
+
+
+def test_step_programs_are_a_group_of_their_own(tmp_path):
+    lay_out(tmp_path, {**{"%s/steps.agc" % name: 'import B from "../base"\n\ndef %s() -> Int = B.b()\n' % name
+                          for name in ("one", "two")},
+                       "agentica.toml": 'name = "steps"\n', "base.agc": "def b() -> Int = 1\n",
+                       "bad.agc": 'import B from "base"\n\ndef c() -> String = B.b()\n'})
+    names = ["base.agc", "one/steps.agc", "bad.agc", "two/steps.agc"]
+    together_as_alone(tmp_path, names)
+    assert batches(tmp_path, names) == [[["base.agc"], ["bad.agc"]], [["one/steps.agc", "two/steps.agc"], []]]
 
 
 def test_an_edit_leaves_no_entry_that_hides_a_problem(tmp_path):

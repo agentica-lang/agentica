@@ -93,13 +93,15 @@ end
 ## Every module of a program. order lists the keys with the root first, each file before the files its imports read; a
 ## file imported twice appears once. root_dir is the folder of the root file. parsed is the number of files that this
 ## walk lexed and parsed (stubs included); the others came from the Kept files it was given. stubs counts the files
-## parsed from a stub.
+## parsed from a stub. mixed has the keys of the files that load_group met in more than one way (`meeting`), and is
+## empty for the other walks.
 struct Loaded
   order: List[String]
   modules: Map[String, Module]
   root_dir: String
   parsed: Int
   stubs: Int
+  mixed: Set[String]
 end
 
 ## A file parsed by an earlier walk: its text, the first id of its tree, the tree, and whether it was read as the root
@@ -300,7 +302,7 @@ struct Frame
 end
 
 # seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`. whole
-# holds the keys of the roots for load_group, and is `none` for the other walks.
+# holds the keys of the roots for load_group, and is `none` for the other walks. mixed is Loaded.mixed.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
@@ -316,6 +318,7 @@ struct Walk
   cached: Bool
   stubs: Bool
   stubbed: Int
+  mixed: Set[String]
   host_modules: Map[String, Bool] = {}
   whole: Optional[Set[String]] = none
 end
@@ -360,7 +363,14 @@ end
 
 # The modules a walk finished, as `Loaded`.
 def loaded_of(walk: Walk) -> Loaded
-  Loaded(order: walk.order, modules: walk.done, root_dir: walk.root_dir, parsed: walk.parsed, stubs: walk.stubbed)
+  Loaded(
+    order: walk.order,
+    modules: walk.done,
+    root_dir: walk.root_dir,
+    parsed: walk.parsed,
+    stubs: walk.stubbed,
+    mixed: walk.mixed,
+  )
 end
 
 # Loads the roots one after the other into a walk.
@@ -424,6 +434,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     cached: false,
     stubs: false,
     stubbed: 0,
+    mixed: Set.new([]),
   )
 end
 
@@ -444,7 +455,12 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   known = workspace.real_path.call(root)
   if known.ok? and walk.done.has_key?(known.unwrap!)
     # The folder is this root's own, not that of the root whose walk loaded the file.
-    return ok(walk.with(root_dir: Paths.directory_of(known.unwrap!)))
+    folder = Paths.directory_of(known.unwrap!)
+    placed = walk.with(root_dir: folder)
+    return ok(placed) if walk.whole.none?
+
+    build = try root_build(settings, folder)
+    return ok(meeting(placed, known.unwrap!, Packages.project_origin(build.scope), settings.test_file))
   end
 
   file = workspace.resolve_path.call(root).unwrap_or(root)
@@ -466,19 +482,7 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   end
 
   root_dir = Paths.directory_of(key.unwrap!)
-  project = try Project.find(workspace, root_dir, settings.version)
-  base = Packages.scope_of(project).with(
-    os: settings.env.os,
-    native_root: PackageCache.root(settings.env),
-    agentica: settings.version,
-  )
-
-  scope = try Packages.check_manifests(workspace, base)
-  if settings.test_file or settings.test_build
-    scope = Packages.with_tests(scope)
-  end
-
-  scope = Packages.with_project_natives(workspace, scope, project)
+  build = try root_build(settings, root_dir)
   # A root of a group may be a file that another root imports, whose entry and tree digest the importers need. A test
   # file is not: its tree may have a `main` that the file as an import has not.
   digest = ""
@@ -488,7 +492,6 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     entry = CheckCache.find(workspace.check_cache, key.unwrap!, digest)
   end
 
-  build = Resolve.Build(libs_dir: Project.library_dir(project, root_dir), scope: scope)
   first = Parsed(
     key: key.unwrap!,
     file: file,
@@ -496,7 +499,7 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     program: taken.program,
     first_id: taken.first_id,
     name: Paths.stored_name(root_dir, key.unwrap!),
-    origin: Packages.project_origin(scope),
+    origin: Packages.project_origin(build.scope),
     digest: digest,
     verified: vouched(entry),
     styled: styled(entry),
@@ -511,6 +514,35 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   end
 
   enter(settings, placed, first, taken.fresh)
+end
+
+# What the imports below a root in the folder `root_dir` are resolved with: its project, and the packages of that.
+def root_build(settings: Env.Settings, root_dir: String) -> Result[Resolve.Build]
+  workspace = settings.workspace
+  project = try Project.find(workspace, root_dir, settings.version)
+  base = Packages.scope_of(project).with(
+    os: settings.env.os,
+    native_root: PackageCache.root(settings.env),
+    agentica: settings.version,
+  )
+
+  scope = try Packages.check_manifests(workspace, base)
+  if settings.test_file or settings.test_build
+    scope = Packages.with_tests(scope)
+  end
+
+  scope = Packages.with_project_natives(workspace, scope, project)
+  ok(Resolve.Build(libs_dir: Project.library_dir(project, root_dir), scope: scope))
+end
+
+# `walk` after it met again the file `key`, which it holds, as one of `origin` and, when `tested`, as the root of a
+# test file. A file is read once, as it was met first, so load_group notes one that was met otherwise since: the check
+# of a root alone may read it, and so what it imports, in the other way.
+def meeting(walk: Walk, key: String, origin: Packages.Origin, tested: Bool) -> Walk
+  module = walk.done[key]
+  return walk if walk.whole.none? or (module.origin == origin and module.tested == tested)
+
+  walk.with(mixed: walk.mixed.add(key))
 end
 
 # The tree of the file `key` with `text`: the kept one when its text is the same and it was read the same way
@@ -935,7 +967,7 @@ def read_import(settings: Env.Settings, walk: Walk, frame: Frame, decl: Ast.Impo
   if state == 1
     return error(Failure.fail_at(site, "CHECK-IMPORT-CYCLE", "import cycle", Diag.Help.NoHelp))
   elsif state == 0
-    return ok(known)
+    return ok(meeting(known, target, found.origin, false))
   end
 
   load_file(settings, known, found, site)
