@@ -57,6 +57,13 @@ one exists.
   expected parameter type, makes diagnostics worse, and needs name mangling in
   the VM and the linker; defaults cover arity. Struct equality is provided by
   the compiler, not by the user.
+- **A second type parameter for errors** (`Result[T, E]`): a second way to fail;
+  a library's closed enum could not be extended from outside, and `try` between
+  libraries would need conversions. `kind`, `code` and `details` of `Error` say
+  what failed.
+- **Inferred return types** (`def f(x: Int) = x + 1`): about 1% fewer tokens in
+  the files measured, a signature that says less, and an `agentica fmt` that
+  would have to check types to keep one form.
 - **Structural unions** (`Int | String`): they need flow-sensitive narrowing and
   duplicate the exhaustiveness work of enums; sum types come from enums.
 - **General and procedural macros:** agents write worse code in custom DSLs,
