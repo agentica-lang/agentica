@@ -243,7 +243,7 @@ STYLES = {"json": ["--json"], "plain": [], "ai": ["--ai"]}
 def compare_with_single_runs(names, together, alone):
     """Asserts that `together`, the answers of a run over `names` by form, are those of `alone`, one run for each file
     by form and name; the JSON report."""
-    report = document(together["json"], 1)
+    report = document(together["json"], int(any(alone["json", name].code for name in names)))
     assert [entry["file"] for entry in report["files"]] == names
     texts = {key: "" for key in together if key != "json"}
     for name, entry in zip(names, report["files"]):

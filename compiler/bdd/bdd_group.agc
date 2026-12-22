@@ -4,6 +4,7 @@
 ## does not fit a group is compiled alone, as every file was.
 
 import Front from "../analysis/front"
+import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
 import Writer from "../bytecode/bytecode_writer"
@@ -54,13 +55,10 @@ SMALL = 16_384
 # those that reach a file with a call of a Native builtin.
 PASSES = 3
 
-# Files that linked together: each by the key of its module, the program, the keys that each root reaches, and the
-# modules by key.
+# Files that linked together, each by the key of its module.
 struct Linked
   files: Map[String, Missed]
-  program: Linker.Linked
-  reached: Map[String, List[String]]
-  modules: Map[String, Linker.LinkedModule]
+  linked: Together.Group
 end
 
 # The roots of a group, the keys of their modules and the size of the text of those.
@@ -76,7 +74,7 @@ def compile_folder(files: List[Missed], settings: Env.Settings, done: Fn[Int, By
   case link(files, settings)
     some(folder) ->
       for group in groups(folder)
-        if group.roots.size == folder.program.roots.size
+        if group.roots.size == folder.linked.program.roots.size
           written = written.union(try compile_group(folder, group.roots, settings, done))
         elsif group.roots.size > 1
           # Linked again, so that its tables have no place for the nodes of the other files.
@@ -104,29 +102,21 @@ def link(files: List[Missed], settings: Env.Settings) -> Optional[Linked]
   return none if by_key.size < 2
 
   paths = by_key.values.map do |file: Missed| file.path end
-  programs = Linker.link_programs(paths, settings, Modules.no_parses())
-  return none if programs.linked.none?
-
-  program = programs.linked.unwrap!
-  return none if program.roots.size < 2
-
-  modules: Map[String, Linker.LinkedModule] = {}
-  for module in program.modules
-    modules = modules.put(module.key, module)
+  case Together.of(Linker.link_programs(paths, settings, Modules.no_parses()))
+    some(group) -> some(Linked(files: by_key, linked: group))
+    none -> none
   end
-
-  some(Linked(files: by_key, program: program, reached: programs.reached, modules: modules))
 end
 
 # The roots that may share a program: those with a `main` that reach no module that `apart?` keeps out, and whose
 # modules were read as they are alone. A test file that another file imports was read as a test file or as a module,
 # whichever came first, even when the importer then did not link.
 def fitting(folder: Linked) -> List[String]
-  folder.program.roots.select do |root: String|
+  folder.linked.program.roots.select do |root: String|
     (
-      folder.modules[root].declarations.any?(&main?) and
-      folder.reached[root].all? do |key: String|
-        folder.modules[key].tested == (key == root) and !apart?(folder.modules[key])
+      folder.linked.modules[root].declarations.any?(&main?) and
+      folder.linked.reached[root].all? do |key: String|
+        folder.linked.modules[key].tested == (key == root) and !apart?(folder.linked.modules[key])
       end
     )
   end
@@ -154,20 +144,20 @@ end
 # The roots in groups, each in the first that stays within the limit with it, from the one that reaches most.
 def groups(folder: Linked) -> List[Group]
   sizes: Map[String, Int] = {}
-  for key in folder.modules.keys
-    sizes = sizes.put(key, folder.modules[key].text.bytesize)
+  for key in folder.linked.modules.keys
+    sizes = sizes.put(key, folder.linked.modules[key].text.bytesize)
   end
 
   whole: Map[String, Int] = {}
   roots = fitting(folder)
   for root in roots
-    whole = whole.put(root, folder.reached[root].map { |key: String| sizes[key] }.sum)
+    whole = whole.put(root, folder.linked.reached[root].map { |key: String| sizes[key] }.sum)
   end
 
   found: List[Group] = []
   largest_first = roots.sort_by do |root: String| -whole[root] end
   for root in largest_first
-    keys = folder.reached[root]
+    keys = folder.linked.reached[root]
     place = -1
     added = 0
     at = 0
@@ -216,30 +206,24 @@ def compile_group(
     return ok(Set.new([])) if left.size < 2 or left == before
 
     before = left
-    linked = slice(group, left)
+    linked = Together.slice(group.linked, left)
     case Front.check_linked(linked, settings)
-      Front.Outcome.Rejected(problem) -> left = without(group, left, broken_files(linked, settings).add(problem.file))
+      Front.Outcome.Rejected(problem) ->
+        left = Together.without(group.linked, left, broken_files(linked, settings).add(problem.file))
 
       Front.Outcome.Done(front) ->
-        case Lowering.lower_roots(linked, front.checked, group.reached)
+        case Lowering.lower_roots(linked, front.checked, group.linked.reached)
           Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
           Lowering.Lowered.Done(program) ->
             native = native_files(program)
             return write(group, program, settings, done) if native.empty?
 
-            left = without(group, left, native)
+            left = Together.without(group.linked, left, native)
         end
     end
   end
 
   ok(Set.new([]))
-end
-
-# The roots that reach none of `files`.
-def without(group: Linked, roots: List[String], files: Set[String]) -> List[String]
-  roots.select do |root: String|
-    !group.reached[root].any? do |key: String| files.include?(group.modules[key].file) end
-  end
 end
 
 # The files with a function that calls a Native builtin. The table of the builtins is one for the whole group, and
@@ -259,16 +243,6 @@ def broken_files(linked: Linker.Linked, settings: Env.Settings) -> Set[String]
   end
 end
 
-# The program of `roots` alone, its modules in the order that the first root links them, then the next.
-def slice(group: Linked, roots: List[String]) -> Linker.Linked
-  keys = roots.flat_map do |root: String| group.reached[root] end
-  group.program.with(
-    root: group.modules[roots[0]].parsed,
-    modules: keys.uniq.map do |key: String| group.modules[key] end,
-    roots: roots,
-  )
-end
-
 # Writes the file of each root that the lowering gave.
 def write(
   group: Linked,
@@ -285,7 +259,7 @@ def write(
           Writer.Written.Failed(_) -> next
           Writer.Written.Done(bytes) ->
             key = program.roots[at].key
-            own = group.reached[key].map do |name: String| group.modules[name] end
+            own = group.linked.reached[key].map do |name: String| group.linked.modules[name] end
             BytecodeStore.store(group.files[key].plan, settings, own, bytes)
             try done.call(group.files[key].at, bytes)
             written = written.add(group.files[key].at)

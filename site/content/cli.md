@@ -279,9 +279,9 @@ The `[style]` of the nearest `agentica.toml` above each file sets the width (`ma
 
 ## Check cache
 
-`agentica check` and `agentica type-at` keep what they learn about each imported file in `_build/check/`, so an editor that runs them on every keystroke does not check the same imports again. A file whose entry matches (its text and everything it imports are unchanged) is not checked again; any other change is a miss and the file is checked in full. The answer, diagnostics and spans included, is the one a run without the cache gives.
+`agentica check` and `agentica type-at` keep what they learn about each imported file in `_build/check/`, so an editor that runs them on every keystroke does not check the same imports again. A file whose entry matches (its text and everything it imports are unchanged) is not checked again; any other change is a miss and the file is checked in full. The answer, diagnostics and spans included, is the one a run without the cache gives. A run over a folder or several files checks the files of a project together, so a module that many of them import is checked once, also with `--no-cache`.
 
-- The root file and the text of `--stdin` are always checked in full. Entries are written only after a program checks.
+- The root file and the text of `--stdin` are always checked in full. An entry is written only for a file whose own code passed.
 - It follows the rules of the bytecode cache: the same folder choice, the same ownership checks, and `--no-cache` turns it off. A damaged entry is ignored. `outline`, `refs` and `symbol` do not use it.
 - The first run after a change writes the entries; the next ones read them.
 

@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "e5d71645fdce"
+source_hash: "972d777e5633"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -280,9 +280,9 @@ El `[style]` del `agentica.toml` más cercano a cada archivo fija el ancho (`max
 
 ## Caché de comprobación {#check-cache}
 
-`agentica check` y `agentica type-at` guardan lo que aprenden de cada archivo importado en `_build/check/`, así que un editor que los ejecuta en cada pulsación de tecla no vuelve a comprobar las mismas importaciones. Un archivo cuyo elemento coincide (su texto y todo lo que importa no han cambiado) no se vuelve a comprobar; cualquier otro cambio es un desacierto de la caché y el archivo se comprueba entero. La respuesta, con sus diagnósticos y tramos incluidos, es la misma que da una ejecución sin caché.
+`agentica check` y `agentica type-at` guardan lo que aprenden de cada archivo importado en `_build/check/`, así que un editor que los ejecuta en cada pulsación de tecla no vuelve a comprobar las mismas importaciones. Un archivo cuyo elemento coincide (su texto y todo lo que importa no han cambiado) no se vuelve a comprobar; cualquier otro cambio es un desacierto de la caché y el archivo se comprueba entero. La respuesta, con sus diagnósticos y tramos incluidos, es la misma que da una ejecución sin caché. Una ejecución sobre una carpeta o varios archivos comprueba juntos los archivos de un proyecto, así que un módulo que muchos de ellos importan se comprueba una sola vez, también con `--no-cache`.
 
-- El archivo raíz y el texto de `--stdin` siempre se comprueban por completo. Los elementos se escriben solo después de que un programa pase la comprobación.
+- El archivo raíz y el texto de `--stdin` siempre se comprueban por completo. Un elemento se escribe solo para un archivo cuyo propio código pasó la comprobación.
 - Sigue las reglas de la caché de bytecode: la misma elección de carpeta, las mismas comprobaciones de propiedad, y `--no-cache` la desactiva. Un elemento dañado se ignora. `outline`, `refs` y `symbol` no la usan.
 - La primera ejecución tras un cambio escribe los elementos; las siguientes los leen.
 

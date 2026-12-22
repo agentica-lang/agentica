@@ -22,6 +22,7 @@
 
 import Core from "../analysis/analysis"
 import Cache from "../analysis/cache"
+import CheckGroup from "../analysis/check_group"
 import Front from "../analysis/front"
 import Driver from "../bdd/bdd_driver"
 import Opts from "../bdd/bdd_options"
@@ -137,6 +138,12 @@ SKIPPED_FOLDERS = ["tests", "fixtures"]
 struct Ahead
   file: String
   state: String
+end
+
+# The entries of the files checked so far, by place, and the trees that the check of the next file may take.
+struct Progress
+  entries: Map[Int, CliCheck.Entry]
+  parses: Modules.Parses
 end
 
 # What one run is given besides the words of the user: the options read in front of them, the settings and the
@@ -652,25 +659,58 @@ end
 def check_all(session: Session, paths: List[String]) -> Int
   case SymbolPaths.expand(session.settings.workspace, paths, "", CliCheck.usage())
     SymbolPaths.Expanded.Refused(problem) -> answered(session, Reply.Answer.Rejected(problem), "")
-    SymbolPaths.Expanded.Files(roots) ->
-      entries: List[CliCheck.Entry] = []
-      parses = Modules.no_parses()
-      project = ""
-      for root in roots
-        # Two projects share little but std/, and the trees of all of them would stay in memory to the end.
-        nearest = CliFmt.manifest_dir(session.settings.workspace, root.typed)
-        if nearest != project
-          parses = Modules.no_parses()
-          project = nearest
-        end
-
-        found = Core.check_sharing(parses, check_settings(session, root.typed), root.typed)
-        entries = entries.push(check_entry(session, root.typed, found.verdict))
-        parses = found.parses
-      end
-
-      report(session, once_each(session, entries, roots))
+    SymbolPaths.Expanded.Files(roots) -> report(session, once_each(session, check_batches(session, roots), roots))
   end
+end
+
+# The entry of each file of `roots`. The files that one program may hold are checked together, and each one that does
+# not pass there is then checked alone, which gives its problem.
+def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCheck.Entry]
+  paths = roots.map do |root: SymbolPaths.Root| root.typed end
+  progress = Progress(entries: {}, parses: Modules.no_parses())
+  project = ""
+  for batch in CheckGroup.batches(session.settings.workspace, paths)
+    if batch.size > 1
+      answer = CheckGroup.check(batch.map do |at: Int| paths[at] end, check_settings(session, paths[batch[0]]))
+      progress = check_left(session, paths, batch, answer.passed, progress.with(parses: answer.parses))
+      progress = progress.with(parses: Modules.no_parses())
+      next
+    end
+
+    # Two projects share little but std/, and the trees of all of them would stay in memory to the end.
+    nearest = CliFmt.manifest_dir(session.settings.workspace, paths[batch[0]])
+    if nearest != project
+      progress = progress.with(parses: Modules.no_parses())
+      project = nearest
+    end
+
+    progress = check_left(session, paths, batch, Set.new([]), progress)
+  end
+
+  (0...paths.size).map do |at| progress.entries[at] end
+end
+
+# Adds the entries of the files at `places`: those of `passed` pass, and the others are checked alone.
+def check_left(
+  session: Session,
+  paths: List[String],
+  places: List[Int],
+  passed: Set[String],
+  progress: Progress,
+) -> Progress
+  for at in places
+    path = paths[at]
+    entry = CliCheck.Entry.Passed(path)
+    if !passed.include?(path)
+      found = Core.check_sharing(progress.parses, check_settings(session, path), path)
+      entry = check_entry(session, path, found.verdict)
+      progress = progress.with(parses: found.parses)
+    end
+
+    progress = progress.with(entries: progress.entries.put(at, entry))
+  end
+
+  progress
 end
 
 # A problem of an imported file comes back in the entry of every file that imports it. It is kept once: in the entry of

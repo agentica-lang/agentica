@@ -69,11 +69,15 @@ struct Checked
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
-## their linked names (`failed`, in the same order).
+## their linked names (`failed`, in the same order). `passed` has the linked name of every function whose body was
+## checked in this run and passed, and `unfit` the templates with an instance that failed or was not checked: that is a
+## problem of whoever asked for the instance as much as of the template.
 struct Recovered
   checked: Checked
   problems: List[Failure.Problem]
   failed: List[String]
+  passed: Set[String]
+  unfit: Set[String]
 end
 
 ## The result of `check_recovering`: the program as far as it checks, or the one failure that leaves nothing to
@@ -155,8 +159,17 @@ def check_query_taking(
   clean: Set[String],
   constants: Map[String, T.Type],
 ) -> Checking
-  st = State.fresh().with(types: State.no_types(ids_of(linked)))
-  finished(run(linked, settings, false, false, Reuse.Taken(st: st, constants: constants, clean: clean)))
+  finished(run(linked, settings, false, false, taking_clean(linked, clean, constants)))
+end
+
+## `check_recovering`, with the modules of `clean` taken as `check_query_taking` takes them.
+def check_recovering_taking(
+  linked: Linker.Linked,
+  settings: Env.Settings,
+  clean: Set[String],
+  constants: Map[String, T.Type],
+) -> Recovering
+  recovered(run(linked, settings, false, true, taking_clean(linked, clean, constants)))
 end
 
 private
@@ -173,6 +186,10 @@ end
 struct Needs
   json: Map[String, List[T.Type]]
   fields: Map[String, List[T.Type]]
+end
+
+def taking_clean(linked: Linker.Linked, clean: Set[String], constants: Map[String, T.Type]) -> Reuse.Taken
+  Reuse.Taken(st: State.fresh().with(types: State.no_types(ids_of(linked))), constants: constants, clean: clean)
 end
 
 def recovered(result: Result[Recovered]) -> Recovering
@@ -448,6 +465,7 @@ def check_all(
   cx = cx.with(json_needs: needs.json, field_needs: needs.fields)
   problems: List[Failure.Problem] = []
   failed: List[String] = []
+  passed: List[String] = []
   for module in linked.modules
     if taken.clean.include?(module.key)
       st = parameter_types(cx, st, module)
@@ -461,6 +479,7 @@ def check_all(
           step = Statements.check_function(here.with(template: cx.templates.has_key?(node.name)), st, node)
           if step.ok?
             st = step.unwrap!
+            passed = passed.push(node.name)
           elsif recover
             problems = problems.push(Failure.unpack(step.message))
             failed = failed.push(node.name)
@@ -503,7 +522,7 @@ def check_all(
     reaches: attached.st.reaches,
   )
 
-  ok(Recovered(checked: checked, problems: problems, failed: failed))
+  ok(Recovered(checked: checked, problems: problems, failed: failed, passed: Set.new(passed), unfit: expanded.unfit))
 end
 
 # The parameter types of the functions of a module whose bodies are not checked (a clean module), as the check of a
