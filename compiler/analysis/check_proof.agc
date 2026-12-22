@@ -12,6 +12,7 @@ import Modules from "../modules/modules"
 import Paths from "../modules/import_path"
 import Resolve from "../modules/resolve_import"
 import TestFiles from "../modules/test_files"
+import Workspace from "../modules/workspace"
 import NativeBuild from "../packages/native_build"
 import NativeLibrary from "../packages/native_library"
 import Packages from "../packages/package_import"
@@ -22,6 +23,8 @@ import SourceFile from "../syntax/source_file"
 ## way, as tests or not (CheckGroup.projects).
 def unchanged(paths: List[String], given: Env.Settings) -> Set[String]
   found: Set[String] = Set.new([])
+  return found if !given.workspace.check_cache.on
+
   settings = TestFiles.for_root(given, paths[0])
   walk: Optional[Walk] = none
   for path in paths
@@ -31,7 +34,7 @@ def unchanged(paths: List[String], given: Env.Settings) -> Set[String]
           build = Modules.root_build(settings, Paths.directory_of(root.key))
           return found if !build.ok?
 
-          walk = some(Walk(settings: settings, build: build.unwrap!, trees: {}, stack: []))
+          walk = some(Walk(settings: settings, build: build.unwrap!, trees: {}, libraries: {}, stack: []))
         end
 
         after = proved(walk.unwrap!, root.key, Packages.project_origin(walk.unwrap!.build.scope))
@@ -63,8 +66,9 @@ struct Frame
   reached: List[Reached]
 end
 
-# The digest of the text that a file has now, and its entry, which is for that text.
+# The text that a file has now, its digest, and the entry of the file, which is for that text.
 struct Known
+  text: String
   digest: String
   entry: CheckCache.Entry
 end
@@ -76,11 +80,12 @@ struct Reached
 end
 
 # `trees` has the tree digest of each file met, by the name `named` gives it, or "" for one that is on the stack or
-# cannot be proved.
+# cannot be proved. `libraries` says of each library with a `build` table looked at whether its sources are there.
 struct Walk
   settings: Env.Settings
   build: Resolve.Build
   trees: Map[String, String]
+  libraries: Map[String, Bool]
   stack: List[Frame]
 end
 
@@ -105,7 +110,7 @@ def text_entry(settings: Env.Settings, key: String) -> Optional[Known]
     SourceFile.Read.Text(text) ->
       digest = CheckCache.text_digest(text)
       case CheckCache.find(settings.workspace.check_cache, key, digest)
-        some(entry) -> some(Known(digest: digest, entry: entry))
+        some(entry) -> some(Known(text: text, digest: digest, entry: entry))
         none -> none
       end
 
@@ -122,19 +127,12 @@ def proved(start: Walk, key: String, origin: Packages.Origin) -> Proved
   name = named(key, origin)
   return Proved(walk: start, tree: start.trees[name]) if start.trees.has_key?(name)
 
-  opened = open(start.with(stack: []), Reached(name: name, key: key, origin: origin))
-  return Proved(walk: start.with(trees: start.trees.put(name, "")), tree: "") if !opened.ok?
-
-  walk = opened.unwrap!
+  walk = open(start.with(stack: []), Reached(name: name, key: key, origin: origin))
   while walk.stack.size > 0
     frame = walk.stack[walk.stack.size - 1]
     waiting = frame.reached.find do |file: Reached| !walk.trees.has_key?(file.name) end
     case waiting
-      ok(file) ->
-        following = open(walk, file)
-        return Proved(walk: walk.with(trees: walk.trees.put(file.name, "")), tree: "") if !following.ok?
-
-        walk = following.unwrap!
+      ok(file) -> walk = open(walk, file)
       error(_) ->
         below = frame.reached.map do |file: Reached| walk.trees[file.name] end
         return Proved(walk: walk, tree: "") if below.include?("")
@@ -147,18 +145,26 @@ def proved(start: Walk, key: String, origin: Packages.Origin) -> Proved
   Proved(walk: walk, tree: walk.trees[name])
 end
 
-# `walk` with `file` on the stack and its imports resolved, or an error when it has no entry or one does not resolve.
-def open(walk: Walk, file: Reached) -> Result[Walk]
+# `walk` with `file` on the stack and its imports resolved. A file that has no entry, that uses a library which cannot
+# be built or whose imports do not resolve is not put there, and its tree is "".
+def open(walk: Walk, file: Reached) -> Walk
+  marked = walk.with(trees: walk.trees.put(file.name, ""))
   known = text_entry(walk.settings, file.key)
-  return error("#{file.key} has no entry") if known.none?
+  return marked if known.none?
 
-  try buildable(walk.settings, file.origin)
+  looked = with_libraries(marked, known.unwrap!.text, file.origin)
+  return looked if !buildable?(looked, known.unwrap!.text, file.origin)
+
+  framed(looked, file, known.unwrap!).unwrap_or(looked)
+end
+
+def framed(walk: Walk, file: Reached, known: Known) -> Result[Walk]
   start = Source.position(0, 1, 0)
   site = Failure.Site(file: file.key, span: Source.Span(start: start, stop: start))
   importer = Resolve.Importer(key: file.key, origin: file.origin)
   build = walk.build
   reached: List[Reached] = []
-  for name in known.unwrap!.entry.imports
+  for name in known.entry.imports
     found = try Resolve.resolve_import(walk.settings, build, importer, name, site)
     build = build.with(scope: found.scope)
     reached = reached.push(Reached(name: named(found.key, found.origin), key: found.key, origin: found.origin))
@@ -167,23 +173,44 @@ def open(walk: Walk, file: Reached) -> Result[Walk]
   keys = reached.map do |imported: Reached| imported.key end
   frame = Frame(
     name: file.name,
-    shape: Modules.shape_of(file.key, file.origin, known.unwrap!.entry.imports, keys),
-    digest: known.unwrap!.digest,
+    shape: Modules.shape_of(file.key, file.origin, known.entry.imports, keys),
+    digest: known.digest,
     reached: reached,
   )
 
-  ok(walk.with(build: build, trees: walk.trees.put(file.name, ""), stack: walk.stack.push(frame)))
+  ok(walk.with(build: build, stack: walk.stack.push(frame)))
 end
 
-# The sources of a library with a `build` table are looked at when a file uses it (NativeLibrary.build_target), and
-# may be gone or not the locked ones.
-def buildable(settings: Env.Settings, origin: Packages.Origin) -> Result[Void]
-  for target in origin.natives.values
-    case target
-      NativeLibrary.Target.Build(request) -> _ = try NativeBuild.listed(settings.workspace, request)
+# The libraries with a `build` table that a file with `text` may use: its text has the name, or an escape that could
+# write it.
+def built_libraries(text: String, origin: Packages.Origin) -> List[Workspace.BuildRequest]
+  found: List[Workspace.BuildRequest] = []
+  for name in origin.natives.keys
+    case origin.natives[name]
+      NativeLibrary.Target.Build(request) if text.include?(name) or text.include?("\\") -> found = found.push(request)
       _ -> next
     end
   end
 
-  ok()
+  found
+end
+
+def library_name(request: Workspace.BuildRequest) -> String = CheckCache.piece(request.root) + request.library
+
+# `walk` with the libraries of a file looked at, each once in a run. The sources of a library may be gone, or not be
+# the locked ones, and a check says so when a file uses it (NativeLibrary.build_target).
+def with_libraries(walk: Walk, text: String, origin: Packages.Origin) -> Walk
+  libraries = walk.libraries
+  for request in built_libraries(text, origin)
+    name = library_name(request)
+    if !libraries.has_key?(name)
+      libraries = libraries.put(name, NativeBuild.listed(walk.settings.workspace, request).ok?)
+    end
+  end
+
+  walk.with(libraries: libraries)
+end
+
+def buildable?(walk: Walk, text: String, origin: Packages.Origin) -> Bool
+  built_libraries(text, origin).all? do |request: Workspace.BuildRequest| walk.libraries[library_name(request)] end
 end

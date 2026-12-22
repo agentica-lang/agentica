@@ -7,6 +7,7 @@ something false about a constant, and only a run that read the entry shows it. T
 compiler/modules/check_cache.agc.
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -204,6 +205,15 @@ def edit(ws, name, old, new):
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def sealed(raw):
+    """The bytes of an entry whose imports or constants were changed, with the digest that says they are whole."""
+    text = raw.decode("utf-8")
+    head = re.search(r"\nstub (\d+) [0-9a-f]{64} ", text)
+    tail = text[head.end() + 65 + int(head.group(1)):]
+    digest = hashlib.sha256(tail.encode("utf-8")).hexdigest()
+    return (text[:head.end()] + digest + text[head.end() + 64:]).encode("utf-8")
+
+
 def checked_again(ws):
     """Changes the text of main.agc, so it is checked, and not known to pass as it was."""
     with open(ws.project / "main.agc", "a", encoding="utf-8") as main:
@@ -214,8 +224,8 @@ def test_warm_cold_and_off_answer_alike_and_a_hit_skips_the_check(ws):
     first = settled(ws)
     assert first[0] == (0, '{"ok":true}\n', "")
     kept = entries(ws)
-    # One entry for each file but the root: mid, deep, the package module and the standard library module.
-    assert len(kept) >= 4
+    # One entry for each file: main, mid, deep, shapes, the package module and the standard library module.
+    assert len(kept) >= 6
     # The stub of a module keeps its exported functions and leaves its private ones out.
     stubs = [path.read_bytes() for path in kept if b"struct Item" in path.read_bytes()]
     assert len(stubs) == 1
@@ -229,7 +239,7 @@ def test_warm_cold_and_off_answer_alike_and_a_hit_skips_the_check(ws):
     tampered = [path for path in kept if b"\nconst SIZE i" in path.read_bytes()]
     assert len(tampered) == 1
     assert any(b"\nconst ORIGIN T@" in path.read_bytes() for path in kept)
-    tampered[0].write_bytes(tampered[0].read_bytes().replace(b"\nconst SIZE i", b"\nconst SIZE s"))
+    tampered[0].write_bytes(sealed(tampered[0].read_bytes().replace(b"\nconst SIZE i", b"\nconst SIZE s")))
     # The root passed with this text and is not checked again; with another one it is.
     assert answers(ws)[0][0] == 0
     checked_again(ws)
@@ -373,9 +383,10 @@ def corrupt_cases():
         "stub size not a number": lambda good: good.replace(b"\nstub ", b"\nstub x", 1),
         "stub digest wrong": lambda good: re.sub(rb"(\nstub \d+ )([0-9a-f])", change_digit, good, count=1),
         "stub digest missing": lambda good: re.sub(rb"(\nstub \d+) [0-9a-f]{64}", rb"\1", good, count=1),
-        "constant line wrong": lambda good: good + b"\nconst",
-        "constant type wrong": lambda good: good.replace(b"\nconst SIZE i", b"\nconst SIZE T9:no", 1),
-        "constant type deep": lambda good: good.replace(b"\nconst SIZE i", b"\nconst SIZE " + b"L" * 500 + b"i", 1),
+        "constant line wrong": lambda good: sealed(good + b"\nconst"),
+        "tail digest wrong": lambda good: good + b"\nimport mid.agc",
+        "constant type wrong": lambda good: sealed(good.replace(b"\nconst SIZE i", b"\nconst SIZE T9:no", 1)),
+        "constant type deep": lambda good: sealed(good.replace(b"\nconst SIZE i", b"\nconst SIZE " + b"L" * 500 + b"i", 1)),
         "style flag wrong": lambda good: re.sub(rb"\nstyle [01]\n", b"\nstyle 2\n", good, count=1),
     }
 
@@ -649,7 +660,7 @@ def test_a_constant_with_the_type_of_a_module_block_is_read_back_from_its_entry(
     # block: the block is known when the file is vouched for.
     tampered = [path for path in entries(ws) if b"#Geo5:Point" in path.read_bytes()]
     assert len(tampered) == 1
-    tampered[0].write_bytes(tampered[0].read_bytes().replace(b"#Geo5:Point", b"#Geo4:Size"))
+    tampered[0].write_bytes(sealed(tampered[0].read_bytes().replace(b"#Geo5:Point", b"#Geo4:Size")))
     checked_again(ws)
     assert json.loads(answers(ws, **asked)[0][2])["code"] == "CHECK-TYPE-MISMATCH"
 
@@ -773,7 +784,7 @@ def test_a_default_that_names_a_constant_of_a_stubbed_module_answers_alike(ws):
     entry = next(path for path in entries(ws) if b"\nconst SMALL i" in path.read_bytes())
     kept = entry.read_bytes()
     assert b'"a text long enough to be blanked in the stub"' in kept
-    entry.write_bytes(kept.replace(b"\nconst SMALL i", b"\nconst SMALL s"))
+    entry.write_bytes(sealed(kept.replace(b"\nconst SMALL i", b"\nconst SMALL s")))
     checked_again(ws)
     assert ask(ws, ["--json", "check", "main.agc"]).code == 1
     entry.write_bytes(kept)
@@ -805,7 +816,7 @@ def test_a_default_that_names_a_long_negative_or_bytes_constant_uses_the_entry(w
     assert settled(ws, source=THROUGH_KEPT, needle="Lim.NEGATIVE")[0] == (0, '{"ok":true}\n', "")
     entry = next(path for path in entries(ws) if b"\nconst NEGATIVE i" in path.read_bytes())
     kept = entry.read_bytes()
-    entry.write_bytes(kept.replace(b"\nconst NEGATIVE i", b"\nconst NEGATIVE s"))
+    entry.write_bytes(sealed(kept.replace(b"\nconst NEGATIVE i", b"\nconst NEGATIVE s")))
     checked_again(ws)
     assert ask(ws, ["--json", "check", "main.agc"]).code == 1
 

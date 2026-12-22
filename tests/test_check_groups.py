@@ -13,7 +13,7 @@ from tests.agentica_test import (
     POSIX_PYTHON, ROOT, SKIP_BUILD, cli, host_only, run, skip, vm_environment,
 )
 from tests.package_support import Workspace, dependency
-from tests.test_check_cache import wide_template
+from tests.test_check_cache import sealed, wide_template
 from tests.test_cli_check import STYLES, compare_with_single_runs, lay_out, project
 from tests.test_spec_package_native_build import module_folder, path_dependency
 
@@ -328,7 +328,7 @@ def test_a_group_mends_an_entry_with_a_damaged_constant(tmp_path):
     assert ask(tmp_path, "b", "check", "c.agc", "d.agc").code == 0
     entry, = (path for path in (tmp_path / "b" / "check").glob("*.chk") if "const LIMIT" in path.read_text())
     whole = entry.read_text()
-    edit(entry, "const LIMIT i", "const LIMIT zzz")
+    entry.write_bytes(sealed(whole.replace("const LIMIT i", "const LIMIT zzz").encode()))
     edit(tmp_path / "c.agc", "def c", "# checked again\ndef c")
     edit(tmp_path / "d.agc", "def d", "# checked again\ndef d")
     assert ask(tmp_path, "b", "check", "c.agc", "d.agc").code == 0
@@ -652,9 +652,9 @@ def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
     assert refused(tmp_path, names)[1] == 0
     (tmp_path / "low.agc").write_text((tmp_path / "two.agc").read_text())
     changes = {
-        "import": lambda text: text.replace("\nimport low.agc", ""),
+        "import": lambda text: sealed(text.replace("\nimport low.agc", "").encode()).decode(),
         "root": lambda text: re.sub(r"\nroot .{8}", "\nroot ffffffff", text),
-        "imports of the root": lambda text: text.replace("\nimport mid.agc", ""),
+        "imports of the root": lambda text: sealed(text.replace("\nimport mid.agc", "").encode()).decode(),
         "half": lambda text: text[:-len(text) // 3],
         "format": lambda text: text.replace("agentica-check-5", "agentica-check-4"),
     }
@@ -667,6 +667,20 @@ def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
     assert changed
     assert refused(tmp_path, names)[1] == 2
     assert refused(tmp_path, names[:1])[1] == 1
+
+
+@pytest.mark.parametrize("old,new", [("\nimport base.agc", ""), ("\nimport base.agc", "\nimport pkg/ab")])
+def test_a_damaged_import_in_an_entry_is_a_miss_and_is_mended(tmp_path, old, new):
+    lay_out(tmp_path, {"base.agc": "def one() -> Int = 1\n",
+                       **{"%s.agc" % name: 'import B from "base"\n\ndef a() -> Int = B.one()\n' for name in "ab"}})
+    names = ["a.agc", "b.agc"]
+    assert refused(tmp_path, names)[1] == 0
+    whole = {path: path.read_text(encoding="utf-8") for path in (tmp_path / "kept" / "check").glob("*.chk")}
+    for path, text in whole.items():
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    assert sum(path.read_text(encoding="utf-8") != text for path, text in whole.items()) == 2
+    assert refused(tmp_path, names)[1] == 0
+    assert {path: path.read_text(encoding="utf-8") for path in whole} == whole
 
 
 def test_projects_of_a_workspace_with_two_versions_of_a_package_are_checked_apart(tmp_path):
@@ -778,3 +792,24 @@ def test_files_that_did_not_change_are_not_checked_again(tmp_path):
     edit(tmp_path / "low.agc", "= 1", "= 2")
     assert steps(tmp_path, "b", False, *names) - start < (first - start) * 0.75
     assert steps(tmp_path, "b", False, *names) == second
+
+
+def test_a_buffer_leaves_the_entry_of_its_file(tmp_path):
+    """`check --stdin` of another text for a file is no change of the file."""
+    lay_out(tmp_path, {"base.agc": "def one() -> Int = 1\n", "a.agc": 'import B from "base"\n\n' + wide("f", 300)
+                       + "\ndef a() -> Int = B.one()\n", "b.agc": 'import A from "a"\n\ndef b() -> Int = A.a()\n'})
+    first, second = (steps(tmp_path, "b", False, "a.agc", "b.agc", "base.agc") for _ in range(2))
+    text = (tmp_path / "a.agc").read_text(encoding="utf-8") + "\n# another text\n"
+    done = run(cli() + ["check", "--stdin", "a.agc"], cwd=tmp_path, stdin=text,
+               env=vm_environment({"AGENTICA_BUILD_DIR": str(tmp_path / "b")}))
+    assert done.code == 0
+    assert steps(tmp_path, "b", False, "a.agc", "b.agc", "base.agc") == second < first / 5
+
+
+def test_a_library_that_cannot_be_built_stops_only_the_files_that_may_use_it(tmp_path):
+    module_folder(tmp_path)
+    (tmp_path / "native" / "adder.c").unlink()
+    lay_out(tmp_path, {"base.agc": wide("f", 300), "a.agc": 'import B from "base"\n\ndef a() -> String = B.f1(1, "a")\n'})
+    first, second = (steps(tmp_path, "b", False, "a.agc", "base.agc") for _ in range(2))
+    assert second < first / 5
+    assert refused(tmp_path, ["a.agc", "base.agc", "adder.agc"])[1] == 1

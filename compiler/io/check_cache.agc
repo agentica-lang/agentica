@@ -44,6 +44,19 @@ def attach(settings: Env.Settings, root: String, wanted: Bool) -> Env.Settings
   settings.with(workspace: settings.workspace.with(check_cache: port(planned.unwrap!)))
 end
 
+## `settings` with a check cache that keeps no entry for `file`, whose text is a buffer (`check --stdin`): the entry it
+## has is for the text of the disk.
+def sparing(settings: Env.Settings, file: String) -> Env.Settings
+  workspace = settings.workspace
+  cache = workspace.check_cache
+  spared = workspace.real_path.call(file).unwrap_or(file)
+  settings.with(
+    workspace: workspace.with(
+      check_cache: cache.with(write: ->(key, text) { key != spared and cache.write.call(key, text) }),
+    ),
+  )
+end
+
 ## The plan for the root file `root` (as typed).
 def plan(settings: Env.Settings, root: String, wanted: Bool) -> Result[Plan]
   return error("the cache is off") if !wanted or settings.self_path == ""

@@ -953,7 +953,10 @@ end
 # The settings `check` reads `file` with: the check cache. Whether the file is a test is the check's own
 # (analysis/analysis.agc, modules/test_files.agc).
 def check_settings(session: Session, file: String) -> Env.Settings
-  CheckCache.attach(session.settings, file, !session.options.no_cache)
+  settings = CheckCache.attach(session.settings, file, !session.options.no_cache)
+  return settings if session.buffer_file == ""
+
+  CheckCache.sparing(settings, session.buffer_file)
 end
 
 def read(session: Session, verb: String, rest: List[String], plan: BytecodeCache.Plan) -> Int

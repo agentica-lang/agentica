@@ -105,21 +105,22 @@ end
 ## The text of an entry for the text with `digest`: six lines of head, the stub, then one line for each import and one
 ## for each constant.
 def encode(digest: String, entry: Entry) -> String
+  imports = entry.imports.map do |file: String| "\n#{IMPORT_START}#{escaped(file)}" end
+  constants = entry.constants.keys.sort.map do |name: String|
+    "\n#{CONSTANT_WORD} #{name} #{escaped(entry.constants[name])}"
+  end
+
+  tail = imports.concat(constants).join("")
   head = [
     FORMAT,
     "text #{digest}",
     "tree #{written_digest(entry.tree)}",
     "root #{written_digest(entry.root)}",
     "style #{styled_digit(entry.styled)}",
-    "stub #{entry.stub.length} #{text_digest(entry.stub)}",
+    "stub #{entry.stub.length} #{text_digest(entry.stub)} #{text_digest(tail)}",
   ].join("\n")
 
-  imports = entry.imports.map do |file: String| "\n#{IMPORT_START}#{escaped(file)}" end
-  constants = entry.constants.keys.sort.map do |name: String|
-    "\n#{CONSTANT_WORD} #{name} #{escaped(entry.constants[name])}"
-  end
-
-  head + "\n" + entry.stub + imports.join("") + constants.join("")
+  head + "\n" + entry.stub + tail
 end
 
 ## Keeps the entry of the file `key` for the text with `digest`. False when the machine could not.
@@ -177,8 +178,8 @@ UNSTYLED_STUB = "\nstyle 0\nstub "
 # The digits of the length of the stub in an entry, at most.
 SIZE_DIGITS = 12
 
-# The longest line of the head that holds the length of the stub and its digest.
-STUB_LINE_CHARS = 12 + 1 + 64
+# The longest line of the head that holds the length of the stub, its digest and that of the lines after it.
+STUB_LINE_CHARS = 12 + 1 + 64 + 1 + 64
 
 # The start of the line of an import in the tail of an entry.
 IMPORT_START = "import "
@@ -220,20 +221,18 @@ def decode(raw: String, digest: String) -> Optional[Entry]
   return none if at.none? or at.unwrap! > STUB_LINE_CHARS
 
   sizes = after.slice(0, at.unwrap!).split(" ")
-  return none if sizes.size != 2 or sizes[0].length > SIZE_DIGITS
+  return none if sizes.size != 3 or sizes[0].length > SIZE_DIGITS
 
   size = sizes[0].to_i()
   start = at.unwrap! + 1
   return none if !size.ok? or size.unwrap! < 0 or start + size.unwrap! > after.length
 
-  # A stub that is not the one whose digest the entry holds was damaged, and the entry is dropped.
+  # A stub or a tail that is not the one whose digest the entry holds was damaged, and the entry is dropped.
   stub = after.slice(start, size.unwrap!)
-  return none if text_digest(stub) != sizes[1]
+  tail = after.slice(start + size.unwrap!, after.length - start - size.unwrap!)
+  return none if text_digest(stub) != sizes[1] or text_digest(tail) != sizes[2]
 
-  tail = after.slice(start + size.unwrap!, after.length - start - size.unwrap!).split("\n")
-  return none if tail[0] != ""
-
-  lines = tail.drop(1)
+  lines = tail.split("\n").drop(1)
   imports = lines.take_while do |line: String| line.start_with?(IMPORT_START) end
   constants = decode_constants(lines.drop(imports.size))
   return none if !constants.ok?
