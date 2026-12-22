@@ -14,6 +14,7 @@ from tests.agentica_test import (
 from tests.package_support import Workspace, dependency
 from tests.test_check_cache import wide_template
 from tests.test_cli_check import STYLES, compare_with_single_runs, lay_out, project
+from tests.test_spec_package_native_build import path_dependency
 
 DRIVER = ROOT / "tests" / "fixtures" / "check-groups" / "driver.agc"
 
@@ -183,6 +184,17 @@ def test_projects_of_a_workspace_with_two_versions_of_a_package_are_checked_apar
     assert sorted(entry["file"] for entry in report["files"] if entry["ok"]) == sum(passing, [])
     found = batches(tmp_path, names, AGENTICA_PATH="", **ws.cache_variables)
     assert [passed for passed, _ in found] == passing
+
+
+def test_files_that_use_a_native_package_are_checked_together(tmp_path):
+    ws = Workspace(tmp_path)
+    path_dependency(ws)
+    use = 'import Adder from "pkg/adder/adder"\n\ndef sum() -> Int = Adder.add(1, %s)\n'
+    lay_out(ws.project, {"a.agc": use % "2", "b.agc": use % '"b"'})
+    names = ["project/%s.agc" % name for name in ("a", "b", "main")]
+    found = {"AGENTICA_PATH": "", **ws.cache_variables}
+    together_as_alone(tmp_path, names, **found)
+    assert batches(tmp_path, names, **found) == [[["project/a.agc", "project/main.agc"], ["project/b.agc"]]]
 
 
 @host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
