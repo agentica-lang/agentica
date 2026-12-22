@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `--max-depth N` for a run, `agentica run` and `agentica test`: how deep calls nest in a task before `RUNTIME-STACK-OVERFLOW`, 1 to 1000000 (default 10000) (#2267).
+
 ## [0.47.1] - 2026-12-22
 
 ### Changed
