@@ -53,10 +53,14 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     always the cold one. Anything the core or the CLI adds to `Modules` or
     `Checker` that new entries depend on must be in the tree digest
     (`Modules.shape_of`).
-    `test_check_cache.py` compares cold, warm and `--no-cache` runs. A run over
-    several files hands the parsed stubs from one root to the next
-    (`Front.query_sharing`), matched by their text; it shares nothing with
-    `--no-cache` or between two projects (`check_all`).
+    `test_check_cache.py` compares cold, warm and `--no-cache` runs.
+  - Several files (`check_group.agc`; `check_batches` in `app/cli.agc`): the
+    files of a project are linked and checked as one program, which only ever
+    says that a file passes. Every other file is checked alone, which gives its
+    diagnostic, with the trees that the group parsed (`Front.query_sharing`).
+    The group enters in the check cache the modules whose bodies passed, also
+    beside a broken one, so those checks are cheap. `test_check_groups.py`
+    compares both and says which files a group takes.
 
 ### Pure core, one port
 

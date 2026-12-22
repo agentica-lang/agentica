@@ -15,6 +15,9 @@
 ## fact about the text alone, so it does not need the tree: a text that the entry says is styled is not lexed again for
 ## the style rule (check_style.agc); a text that breaks the rule is never marked, and is lexed and reported as always.
 ##
+## An entry speaks for the bodies of its own file only: a file it imports may have a problem in a body, which a check
+## of several files at once (analysis/check_group.agc) saw. That file has no entry for the tree, so a check finds it.
+##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
 ## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
 ## its body is checked again for each instance that an importer which changed asks for, and so does a generic function

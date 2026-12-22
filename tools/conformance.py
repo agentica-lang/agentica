@@ -107,6 +107,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_vm_dns.py", "tests/test_error_kinds.py", "tests/test_vm_signals.py", "tests/test_examples.py",
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
     "tests/test_vm_list_float32.py", "tests/test_cli_repl.py", "tests/test_vm_udp.py", "tests/test_unit_test_groups.py",
+    "tests/test_check_groups.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
@@ -133,7 +134,7 @@ AREAS = {
     "cli": (
         "the command line: options, diagnostics, run, compile, test, modules, the single binary",
         [
-            "tests/test_cli_forms.py", "tests/test_cli_help.py", "tests/test_cli_check.py", "tests/test_cli_fmt.py", "tests/test_check_stdin.py",
+            "tests/test_cli_forms.py", "tests/test_cli_help.py", "tests/test_cli_check.py", "tests/test_check_groups.py", "tests/test_cli_fmt.py", "tests/test_check_stdin.py",
             "tests/test_cli_repl.py",
             "tests/test_spec_doc.py", "tests/test_spec_doc_site.py", "tests/test_spec_help_std.py", "tests/test_spec_lint.py", "tests/test_spec_outline.py", "tests/test_spec_symbol.py",
             "tests/test_spec_type_at.py", "tests/test_spec_refs.py", "tests/test_spec_partial.py", "tests/test_examples.py", "tests/test_modules.py",

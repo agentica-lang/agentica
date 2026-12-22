@@ -141,6 +141,12 @@ struct Roots
   entries: List[Entry]
 end
 
+## What load_group gave: the roots, and the trees that a walk of one of them may take.
+struct Group
+  roots: Roots
+  parses: Parses
+end
+
 ## The kind of `name` in `module`: an export (a re-export included), or else a name that the file declares. A module
 ## block (`module_blocks`) reads the private names of its file through the `named` table, which points at the file.
 def kind_in(module: Module, name: String) -> Declarations.Kind
@@ -251,7 +257,7 @@ end
 ## module, which is a stand-in until it is `clean`. With the cache off it is `load`. The walk, its order, its ids and
 ## its failures are those of `load`, except that a stub has fewer nodes than its text. The trees of `parses` are taken
 ## as `load_with` takes them, by the text that was parsed (a stub or the whole text). The result has them and, with
-## `stubs`, the tree of each file that has an entry; the others are left out, since the next walk reads their stub.
+## `stubs`, the tree of each imported file that this walk parsed.
 def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Parses) -> Result[Shared]
   use = settings.workspace.check_cache.on
   finished = try load_root(settings, empty_walk(false, parses).with(cached: use, stubs: use and stubs), root)
@@ -263,21 +269,18 @@ end
 ## as a whole, so none of its modules stays, and the next root starts from the walk before it. A root whose file an
 ## earlier root already loaded adds nothing. `parses` is taken as `load_with` takes it.
 def load_roots(roots: List[String], settings: Env.Settings, parses: Parses) -> Roots
-  walk = empty_walk(true, parses)
-  entries: List[Entry] = []
-  for root in roots
-    key = settings.workspace.real_path.call(root).unwrap_or(root)
-    loaded = load_root(settings, walk, root)
-    if loaded.ok?
-      walk = loaded.unwrap!
-      entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: none))
-    else
-      failure = Failure.unpack_failure(loaded.message)
-      entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: some(failure)))
-    end
-  end
+  load_each(roots, settings, empty_walk(true, parses)).roots
+end
 
-  Roots(loaded: loaded_of(walk), entries: entries)
+## Loads roots as `load_roots` does, for a check of all of them at once (analysis/check_group.agc), with the check
+## cache of the workspace as `load_checked` uses it. A root is parsed in full and is never `clean`, also when another
+## root imports it. The trees of a root that did not load are kept too, so a file that many roots import is parsed once
+## even then.
+def load_group(roots: List[String], settings: Env.Settings, stubs: Bool, parses: Parses) -> Group
+  use = settings.workspace.check_cache.on
+  whole = Set.new(roots.map do |root: String| settings.workspace.real_path.call(root).unwrap_or(root) end)
+  walk = empty_walk(true, parses).with(cached: use, stubs: use and stubs, whole: some(whole))
+  load_each(roots, settings, walk)
 end
 
 private
@@ -296,7 +299,8 @@ struct Frame
   pending: String
 end
 
-# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`.
+# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`. whole
+# holds the keys of the roots for load_group, and is `none` for the other walks.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
@@ -313,6 +317,13 @@ struct Walk
   stubs: Bool
   stubbed: Int
   host_modules: Map[String, Bool] = {}
+  whole: Optional[Set[String]] = none
+end
+
+# A walk that ended, or the walk before the step that failed and the packed failure.
+struct Ended
+  walk: Walk
+  failure: Optional[String]
 end
 
 # A file that was read and parsed, ready to join the walk.
@@ -352,6 +363,48 @@ def loaded_of(walk: Walk) -> Loaded
   Loaded(order: walk.order, modules: walk.done, root_dir: walk.root_dir, parsed: walk.parsed, stubs: walk.stubbed)
 end
 
+# Loads the roots one after the other into a walk.
+def load_each(roots: List[String], settings: Env.Settings, start: Walk) -> Group
+  walk = start
+  entries: List[Entry] = []
+  for root in roots
+    key = settings.workspace.real_path.call(root).unwrap_or(root)
+    entered = enter_root(settings, walk, root)
+    ended = Ended(walk: walk, failure: some(entered.message))
+    if entered.ok?
+      ended = run_to_end(settings, entered.unwrap!)
+    end
+
+    case ended.failure
+      some(message) ->
+        # The modules of the root go; load_group keeps its trees.
+        if walk.whole.some?
+          walk = walk.with(kept: ended.walk.kept, next_id: ended.walk.next_id)
+        end
+
+        failure = Failure.unpack_failure(message)
+        entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: some(failure)))
+      none ->
+        walk = ended.walk
+        entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: none))
+    end
+  end
+
+  Group(roots: Roots(loaded: loaded_of(walk), entries: entries), parses: Parses(kept: walk.kept, top: walk.next_id))
+end
+
+def run_to_end(settings: Env.Settings, start: Walk) -> Ended
+  walk = start
+  while walk.stack.size > 0
+    following = step(settings, walk)
+    return Ended(walk: walk, failure: some(following.message)) if !following.ok?
+
+    walk = following.unwrap!
+  end
+
+  Ended(walk: walk, failure: none)
+end
+
 # The walk before any file, over the trees of `parses`. `prefixed` is true when the root files get a "@N::" prefix too
 # (load_roots); load keeps the names of its one root.
 def empty_walk(prefixed: Bool, parses: Parses) -> Walk
@@ -374,10 +427,19 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
   )
 end
 
-# Loads `root` and its imports into `walk`. The root is parsed from the next free id of the files before it (or taken
-# from the kept trees), and its folder and packages are its own: the project is found from the root file. A root that
-# `walk` holds already adds nothing.
+# Loads `root` and its imports into `walk`.
 def load_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
+  ended = run_to_end(settings, try enter_root(settings, walk, root))
+  case ended.failure
+    some(message) -> error(message)
+    none -> ok(ended.walk)
+  end
+end
+
+# Puts `root` on the stack of `walk`, for `run_to_end` to load its imports. The root is parsed from the next free id of
+# the files before it (or taken from the kept trees), and its folder and packages are its own: the project is found
+# from the root file. A root that `walk` holds already adds nothing.
+def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   workspace = settings.workspace
   known = workspace.real_path.call(root)
   if known.ok? and walk.done.has_key?(known.unwrap!)
@@ -417,6 +479,15 @@ def load_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   end
 
   scope = Packages.with_project_natives(workspace, scope, project)
+  # A root of a group may be a file that another root imports, whose entry and tree digest the importers need. A test
+  # file is not: its tree may have a `main` that the file as an import has not.
+  digest = ""
+  entry: Optional[CheckCache.Entry] = none
+  if walk.cached and walk.whole.some? and !settings.test_file
+    digest = CheckCache.text_digest(text)
+    entry = CheckCache.find(workspace.check_cache, key.unwrap!, digest)
+  end
+
   build = Resolve.Build(libs_dir: Project.library_dir(project, root_dir), scope: scope)
   first = Parsed(
     key: key.unwrap!,
@@ -426,16 +497,20 @@ def load_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     first_id: taken.first_id,
     name: Paths.stored_name(root_dir, key.unwrap!),
     origin: Packages.project_origin(scope),
-    digest: "",
-    verified: "",
-    styled: false,
-    held: {},
+    digest: digest,
+    verified: vouched(entry),
+    styled: styled(entry),
+    held: held(entry),
     stubbed: false,
     tested: settings.test_file,
   )
 
-  entered = try enter(settings, walk.with(root_dir: root_dir, build: build), first, taken.fresh)
-  run(settings, entered)
+  placed = walk.with(root_dir: root_dir, build: build)
+  if walk.whole.some?
+    placed = keeping(placed, key.unwrap!, taken, settings.test_file)
+  end
+
+  enter(settings, placed, first, taken.fresh)
 end
 
 # The tree of the file `key` with `text`: the kept one when its text is the same and it was read the same way
@@ -456,7 +531,7 @@ end
 def take_cached(walk: Walk, key: String, text: String, entry: Optional[CheckCache.Entry]) -> Result[Taken]
   case entry
     some(found) ->
-      if walk.stubs and found.stub != ""
+      if walk.stubs and found.stub != "" and !root?(walk, key)
         stub = take(walk.kept, walk.next_id, key, key, found.stub, false)
         return ok(stub.unwrap!.with(stubbed: true)) if stub.ok?
       end
@@ -484,13 +559,6 @@ def parse_source(file: String, text: String, first_id: Int) -> Result[Ast.Progra
 end
 
 # Each step reads one import of the file on top of the stack, or finishes that file.
-def run(settings: Env.Settings, walk: Walk) -> Result[Walk]
-  return ok(walk) if walk.stack.size == 0
-
-  following = try step(settings, walk)
-  run(settings, following)
-end
-
 def step(settings: Env.Settings, walk: Walk) -> Result[Walk]
   frame = walk.stack[walk.stack.size - 1]
   return finish(walk, frame) if frame.next >= frame.imports.size
@@ -522,7 +590,7 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
     below = module.imports.map do |imported: String| done.done[imported].tree end
     tree = CheckCache.tree_digest(shape_of(module), module.digest, below)
     module = module.with(tree: tree)
-    if module.verified == tree
+    if module.verified == tree and !root?(walk, module.key)
       module = vouched_clean(done, module)
     end
   end
@@ -770,6 +838,14 @@ def clash_help(module: Module, name: String) -> String
   "another declaration or re-export of this file has that name"
 end
 
+# Whether load_group was given the file `key` as a root.
+def root?(walk: Walk, key: String) -> Bool
+  case walk.whole
+    some(keys) -> keys.include?(key)
+    none -> false
+  end
+end
+
 # `module`, which its entry vouches for, as a clean module if the entry types every constant it declares and the types
 # can be read in this walk; else as it is, to be checked in full.
 def vouched_clean(walk: Walk, module: Module) -> Module
@@ -1001,15 +1077,15 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     tested: false,
   )
 
-  enter(settings, keeping(walk, key, entry.some?, taken), parsed, taken.fresh)
+  enter(settings, keeping(walk, key, taken, false), parsed, taken.fresh)
 end
 
-# `walk` with the tree of the file `key` among the kept ones when the parser made it now and the check cache has an
-# entry for the file: every walk that finds that entry parses the same text.
-def keeping(walk: Walk, key: String, entered: Bool, taken: Taken) -> Walk
-  return walk if !walk.stubs or !entered or !taken.fresh
+# `walk` with the tree of the file `key` among the kept ones when the parser made it now, for the walks that hand their
+# trees to the next one.
+def keeping(walk: Walk, key: String, taken: Taken, tested: Bool) -> Walk
+  return walk if !taken.fresh or !(walk.whole.some? or walk.stubs)
 
-  file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: false)
+  file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: tested)
   walk.with(kept: walk.kept.put(key, file), top: Ast.next_free_id(taken.program))
 end
 

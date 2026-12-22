@@ -1,6 +1,7 @@
 analysis/analysis.agc
 analysis/bodies.agc
 analysis/cache.agc
+analysis/check_entries.agc
 analysis/convert.agc
 analysis/front.agc
 analysis/model.agc

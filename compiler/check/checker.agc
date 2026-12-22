@@ -69,11 +69,13 @@ struct Checked
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
-## their linked names (`failed`, in the same order).
+## their linked names (`failed`, in the same order). The first `in_bodies` problems are in functions as they are
+## written, and the others in an instance of a template, which another file may have asked for.
 struct Recovered
   checked: Checked
   problems: List[Failure.Problem]
   failed: List[String]
+  in_bodies: Int = 0
 end
 
 ## The result of `check_recovering`: the program as far as it checks, or the one failure that leaves nothing to
@@ -155,8 +157,17 @@ def check_query_taking(
   clean: Set[String],
   constants: Map[String, T.Type],
 ) -> Checking
-  st = State.fresh().with(types: State.no_types(ids_of(linked)))
-  finished(run(linked, settings, false, false, Reuse.Taken(st: st, constants: constants, clean: clean)))
+  finished(run(linked, settings, false, false, taking_clean(linked, clean, constants)))
+end
+
+## `check_recovering`, with the modules of `clean` taken as `check_query_taking` takes them.
+def check_recovering_taking(
+  linked: Linker.Linked,
+  settings: Env.Settings,
+  clean: Set[String],
+  constants: Map[String, T.Type],
+) -> Recovering
+  recovered(run(linked, settings, false, true, taking_clean(linked, clean, constants)))
 end
 
 private
@@ -173,6 +184,10 @@ end
 struct Needs
   json: Map[String, List[T.Type]]
   fields: Map[String, List[T.Type]]
+end
+
+def taking_clean(linked: Linker.Linked, clean: Set[String], constants: Map[String, T.Type]) -> Reuse.Taken
+  Reuse.Taken(st: State.fresh().with(types: State.no_types(ids_of(linked))), constants: constants, clean: clean)
 end
 
 def recovered(result: Result[Recovered]) -> Recovering
@@ -473,6 +488,7 @@ def check_all(
     end
   end
 
+  in_bodies = problems.size
   expanded = try Templates.expand_all(cx, st, templates, recover, failed, &Statements.check_function)
   st = expanded.st
   problems = problems.concat(expanded.problems)
@@ -503,7 +519,7 @@ def check_all(
     reaches: attached.st.reaches,
   )
 
-  ok(Recovered(checked: checked, problems: problems, failed: failed))
+  ok(Recovered(checked: checked, problems: problems, failed: failed, in_bodies: in_bodies))
 end
 
 # The parameter types of the functions of a module whose bodies are not checked (a clean module), as the check of a

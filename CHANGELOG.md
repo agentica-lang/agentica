@@ -15,6 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - A task deep in a recursion that allocates runs faster (almost 5 times at 900,000 calls); its peak memory can be higher (310 MB and not 175 MB there) (#2267).
+- `agentica check` over a folder or several files checks the files of a project together, so a module that they share is checked once: about a third of the CPU time on a project of 140 files, and less when a shared module is broken; it can use more memory (#2348).
 
 ## [0.47.1] - 2026-12-22
 
