@@ -89,7 +89,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 # Windows has no check mode of the young chunks (AGENTICA_GC_YOUNG=check), which tests/test_vm_multicore.py and one
 # case of tests/test_cli_repl.py need. Windows writes libgc's GC_PRINT_STATS log to gc.log or the debugger, not to the
 # stderr that the collection bound of tests/test_single_binary.py reads, and macOS has no measured bound for it.
-# tests/test_std_code.py ends a caller with SIGTERM, finds a child with ps and starts env from sh in three cases.
+# tests/test_std_code.py ends a caller with SIGTERM, finds a child with ps, starts env from sh, kills the code and
+# makes a link in five cases.
 # Golden fixtures named -posix or -windows are allowed by name (host_only_fixture).
 _NEEDS_POSIX = frozenset({
     "tests/test_bdd_feature_hooks.py", "tests/test_bdd_integration.py", "tests/test_bdd_posix.py",

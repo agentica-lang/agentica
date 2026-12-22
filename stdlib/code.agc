@@ -25,8 +25,8 @@ struct Position
   column: Int
 end
 
-## Why the code failed: a diagnostic of the check or of the run, or `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT` or
-## `RUNTIME-OUTPUT-LIMIT`, which have no position.
+## Why the code failed: a diagnostic of the check or of the run, or `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT`,
+## `RUNTIME-OUTPUT-LIMIT` or `RUNTIME-KILLED` (the system stopped it), which have no position.
 struct Problem
   code: String
   message: String
@@ -82,8 +82,10 @@ def run(
   max_output: Int = 1_048_576,
   allow: List[Access] = [],
 ) -> Result[Outcome]
-  return error("timeout_ms must be positive", kind: "argument") if timeout_ms < 1
-  return error("max_heap must be positive", kind: "argument") if max_heap < 1
+  if timeout_ms < 1 or timeout_ms > TIMEOUT_MOST
+    return error("timeout_ms must be 1..#{TIMEOUT_MOST}", kind: "argument")
+  end
+  return error("max_heap must be 1..#{HEAP_MOST}", kind: "argument") if max_heap < 1 or max_heap > HEAP_MOST
   return error("max_output must be 1..#{OUTPUT_MOST}", kind: "argument") if max_output < 1 or max_output > OUTPUT_MOST
 
   try sized(source)
@@ -108,6 +110,10 @@ private
 CHECK_TIMEOUT = 10_000
 # How long a child that was told to stop has to write its last output, in milliseconds.
 GRACE = 2_000
+# About 11 days.
+TIMEOUT_MOST = 1_000_000_000
+# The most that `--max-heap` takes.
+HEAP_MOST = 1_099_511_627_776
 # What Process keeps of the output of a child, and the most that one Process.send takes.
 OUTPUT_MOST = 1_048_576
 # The most bytes that the front end reads from the standard input.
@@ -118,6 +124,10 @@ ENDING_WAIT = 500
 STOPPED = -1
 HEAP_STATUS = 70
 HEAP_CODE = "RUNTIME-HEAP-LIMIT"
+# The status of a process that a signal ended is this and the number of the signal.
+SIGNALLED = 128
+# SIGABRT, SIGKILL and SIGSEGV.
+FATAL = [6, 9, 11]
 
 # What the parent saw of the run: `started` once the code compiled, and how the run ended.
 struct Watched
@@ -167,8 +177,8 @@ def sized(source: String) -> Result[Void]
 end
 
 # Starts the binary of this program with `words`, which read the code from the standard input. Without Access.Env, code
-# that could read the environment in another way (a file of /proc, a program it starts) gets only PATH, where
-# the system has `env`.
+# that could read the environment in another way (a file of /proc, a program it starts) gets only PATH, where the
+# system has `env`. `env` alone would take a binary with a `=` in its path for a variable, so `sh` starts it.
 def start(words: List[String], allow: List[Access], timeout_ms: Int) -> Result[Process]
   args = ["--json", "--no-cache", "--deny-native"].concat(denied(allow)).concat(words)
   options = Process.Options(timeout_ms: timeout_ms, pgroup: true)
@@ -176,7 +186,8 @@ def start(words: List[String], allow: List[Access], timeout_ms: Int) -> Result[P
   reaches = allow.include?(Access.Files) or allow.include?(Access.Run)
   if reaches and !allow.include?(Access.Env) and System.os() != "windows"
     path = System.env("PATH").unwrap_or("")
-    return Process.spawn_channel("env", ["-i", "PATH=#{path}", "AGENTICA_CHANNEL=3,4", binary].concat(args), options)
+    clean = ["-i", "PATH=#{path}", "AGENTICA_CHANNEL=3,4", "/bin/sh", "-c", "exec \"$0\" \"$@\"", binary]
+    return Process.spawn_channel("env", clean.concat(args), options)
   end
 
   Process.spawn_channel(binary, args, options)
@@ -285,6 +296,11 @@ def settled(child: Process, seen: Watched, max_output: Int) -> Result[Outcome]
     Ending.Said(ending) if ending.code != "" ->
       ok(Outcome(output: output, status: 1, problem: some(problem_at(ending))))
     Ending.Said(_) -> ok(Outcome(output: output, status: 0))
+    Ending.Gone if FATAL.include?(written.status - SIGNALLED) ->
+      signal = written.status - SIGNALLED
+      message = "the system stopped the code (signal #{signal}), perhaps for its memory"
+      problem = Problem(code: "RUNTIME-KILLED", message: message)
+      ok(Outcome(output: output, status: written.status, problem: some(problem)))
     _ -> ok(Outcome(output: output, status: written.status))
   end
 end
@@ -310,14 +326,15 @@ def written_by(child: Process, ending: Ending, limit: Int) -> Written
       Written(stdout: all.stdout, stderr: all.stderr, truncated: truncated, status: status)
     error(_) ->
       # A program that the code left running holds the streams open: only what came to stdout can be read.
-      stdout = Process.read_available(child, GRACE).unwrap_or("")
-      Written(stdout: stdout, stderr: "", truncated: false, status: STOPPED)
+      case Process.read_available(child, GRACE)
+        ok(stdout) -> Written(stdout: stdout, stderr: "", truncated: false, status: STOPPED)
+        error(e) -> Written(stdout: "", stderr: "", truncated: e.is_a?("process.too_large"), status: STOPPED)
+      end
   end
 end
 
-# Makes the child end if it has not, so that its output does. The signal reaches the programs it started too; the
-# end of
-# the channel stops it where there are no signals, or when the code takes them.
+# Makes the child end if it has not, so that its output does. The signal reaches the programs it started too; the end
+# of the channel stops it where there are no signals, or when the code takes them.
 def stop(child: Process, ending: Ending, limit: Int) -> Void
   return if ending == Ending.Gone
 
@@ -334,7 +351,7 @@ def diagnostic_of(stderr: String, status: Int) -> Result[Problem]
     end
   end
 
-  reason = stderr.strip
+  reason = Host.short(stderr.strip)
   if reason == ""
     reason = "the compile ended with status #{status}"
   end
@@ -348,6 +365,7 @@ def problem_of(found: Diagnostic) -> Problem
     some(help) -> message = "#{message}\nhelp: #{help}"
     none -> nil
   end
+  message = Host.short(message)
   case found.range
     some(range) ->
       at = Position(file: found.file.unwrap_or(""), line: range.start.line, column: range.start.column)
@@ -357,8 +375,7 @@ def problem_of(found: Diagnostic) -> Problem
 end
 
 # The lines of stderr without the one that the VM wrote for the crash that `ending` tells. A crash that it does
-# not tell
-# stays: nothing else says it.
+# not tell stays: nothing else says it.
 def without_told(lines: List[String], ending: Ending) -> List[String]
   case ending
     Ending.Said(told) if told.code != "" ->

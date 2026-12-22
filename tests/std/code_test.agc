@@ -163,6 +163,22 @@ def main() -> Void
       try Test.eq(closed.status, 1)
       Test.assert("#{closed}".include?("RUNTIME-INDEX-OUT-OF-RANGE"), "#{closed}")
     end,
+    Test.test("a crash with a message longer than what is kept of stderr") do
+      lines = ["puts(7)", "key = (1..2_500_000).map { |_| \"z\" }.join(\"\")", "puts({\"a\": 1}[key])"]
+      done = try Code.run(body(lines), timeout_ms: 30000)
+      try Test.eq([code_of(done), done.output], ["RUNTIME-KEY-NOT-FOUND", "7\n"])
+      Test.eq(done.problem&.message.unwrap_or("").length, 4096)
+    end,
+    Test.test("a diagnostic with a long message is a problem, cut") do
+      source = body(["puts(#{(1..1_100_000).map { |_| "x" }.join("")})"])
+      done = try Code.run(source, timeout_ms: 30000)
+      try Test.eq([code_of(done), "#{line_of(done)}"], ["CHECK-UNKNOWN-NAME", "2"])
+      try Test.eq(done.problem&.message.unwrap_or("").length, 4096)
+      case Code.check(source)
+        ok(_) -> error("the check passed")
+        error(e) -> Test.eq([e.kind, "#{e.message.length}"], ["code.check", "4096"])
+      end
+    end,
     Test.test("a crash that the ending does not tell stays in the output") do
       done = try Code.run(
         <<~AGC,
@@ -189,7 +205,10 @@ def main() -> Void
       Test.eq(outputs.map do |output| output.unwrap_or("").strip end, (1..8).map do |n| "#{n}" end)
     end,
     Test.test("options out of range are refused") do
-      for refused in [Code.run("", timeout_ms: 0), Code.run("", max_heap: 0), Code.run("", max_output: 1_048_577)]
+      most = 9_223_372_036_854_775_807
+      timeouts = [Code.run("", timeout_ms: 0), Code.run("", timeout_ms: most)]
+      sizes = [Code.run("", max_heap: 0), Code.run("", max_heap: most), Code.run("", max_output: 1_048_577)]
+      for refused in timeouts.concat(sizes)
         case refused
           ok(_) -> return error("the option was taken")
           error(e) -> try Test.eq(e.kind, "argument")

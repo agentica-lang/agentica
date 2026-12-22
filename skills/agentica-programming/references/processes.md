@@ -298,7 +298,8 @@ Terminal.size() -> Result[Terminal.Size]             # rows, cols of stdout's (e
 - A failure of the code is in `problem`, with what it printed; `error` means it
   could not be started. `status` is -1 when a limit of time or output stopped
   it. A crash that `problem` does not tell is a JSON line in `output`. Limits:
-  `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT`, `RUNTIME-OUTPUT-LIMIT`.
+  `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT`, `RUNTIME-OUTPUT-LIMIT`;
+  `RUNTIME-KILLED` when the system stopped it (status 137, 139 or 134).
 - `allow` takes `Code.Access.Files`, `Net`, `Run` and `Env`; native code never
   runs. It is not a container, and `max_heap` leaves out native buffers
   (`OpenSSL.KDF.scrypt`) and the compile: run hostile code inside a container

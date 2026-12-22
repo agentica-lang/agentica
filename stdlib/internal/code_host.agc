@@ -23,8 +23,9 @@ end
 
 ## Runs `main` as the program.
 def run(main: Fn[Void]) -> Void
+  start = Time.monotonic_ms()
   words = Process.parent_read_line(NEVER).unwrap_or("").split(" ")
-  Task.spawn(-> { stop_with_parent(words) })
+  Task.spawn(-> { stop_with_parent(words, start) })
   _ = send(words[0], STARTED)
   inbox: Channel[TaskDown] = Channel.new(1)
   Task.monitor(Task.spawn(main), inbox) do |down| down end
@@ -38,19 +39,26 @@ def run(main: Fn[Void]) -> Void
   end
 end
 
+## The start of `message`, at most 4096 characters.
+def short(message: String) -> String
+  return message if message.length <= MESSAGE_MOST
+
+  message.slice(0, MESSAGE_MOST)
+end
+
 private
 
 NEVER = 2_000_000_000
-# The most characters of a message that the ending carries.
 MESSAGE_MOST = 4096
 CRASHED = "task crashed: "
 
 # The guest can close the channel, by a call on it that times out. Then nothing tells that the parent has ended,
-# and the
-# time limit does it.
-def stop_with_parent(words: List[String]) -> Void
+# and the time limit, counted from `start`, does it.
+def stop_with_parent(words: List[String], start: Int) -> Void
   case Process.parent_read_line(NEVER)
-    error(e) if words.size > 1 and !e.is_a?("process.eof") -> Task.sleep(words[1].to_i.unwrap_or(1))
+    error(e) if words.size > 1 and !e.is_a?("process.eof") ->
+      left = start + words[1].to_i.unwrap_or(0) - Time.monotonic_ms()
+      Task.sleep([left, 1].max.unwrap_or(1))
     _ -> nil
   end
 
@@ -62,7 +70,7 @@ def send(key: String, text: String) -> Result[Void] = Process.parent_send("\n#{k
 
 def ending_of(down: TaskDown) -> Ending
   if down.reason == TaskExit.Crashed
-    return Ending(code: down.code, message: cut(down.message), file: down.file, line: down.line, column: down.column)
+    return Ending(code: down.code, message: short(down.message), file: down.file, line: down.line, column: down.column)
   end
 
   case Task.unobserved_crash()
@@ -87,18 +95,12 @@ def crash_of(text: String) -> Ending
     message = parts.drop(at + 2).join(":")
     return Ending(
       code: code,
-      message: cut(message.slice(1, message.length - 1)),
+      message: short(message.slice(1, message.length - 1)),
       file: file.slice(head, file.length - head),
       line: line.unwrap!,
       column: column.unwrap!,
     )
   end
 
-  Ending(code: "RUNTIME-TASK-CRASHED", message: cut(text))
-end
-
-def cut(message: String) -> String
-  return message if message.length <= MESSAGE_MOST
-
-  message.slice(0, MESSAGE_MOST)
+  Ending(code: "RUNTIME-TASK-CRASHED", message: short(text))
 end

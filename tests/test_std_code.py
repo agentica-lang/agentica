@@ -10,7 +10,7 @@ import pytest
 from tests.agentica_test import (TESTS, WINDOWS, Pid, cli, host_only, kill_process, process_alive, run, scaled,
                                  vm_environment, wait_until)
 
-POSIX = host_only(WINDOWS, "SIGTERM, ps and sh are POSIX")
+POSIX = host_only(WINDOWS, "signals, ps, sh and links are POSIX")
 
 # The code writes its pid, then loops.
 LOOP = """\
@@ -85,12 +85,43 @@ end
 """
 
 
+KILLED = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  def main() -> Void
+    puts("step 1")
+    IO.flush()
+    _ = Process.spawn("kill", ["-KILL", System.pid().to_s])
+    Task.sleep(60000)
+  end
+AGC
+
+def main() -> Void
+  done = Code.run(SOURCE, timeout_ms: 30000, allow: [Code.Access.Run]).unwrap!
+  puts([done.output.strip, "#{done.status}", "#{done.problem&.code}"].join(" "))
+end
+"""
+
+LINKED = """\
+import Code from "std/code"
+
+SOURCE = "def main() -> Void\\n  puts(1)\\nend\\n"
+
+def main() -> Void
+  for allow in [[Code.Access.Files], []]
+    puts("#{Code.run(SOURCE, allow: allow)}".include?("status: 0"))
+  end
+end
+"""
+
+
 def test_the_std_code_tests_pass():
     result = run(cli() + ["test", "--json", str(TESTS / "std" / "code_test.agc")], env=vm_environment())
     report = json.loads(result.stdout)
     failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]
               if scenario["status"] != "passed"]
-    assert (result.code, report["passed"], failed) == (0, 18, []), report["files"][0]["error"]
+    assert (result.code, report["passed"], failed) == (0, 20, []), report["files"][0]["error"]
 
 
 def ended(pid):
@@ -168,6 +199,23 @@ def test_a_program_of_the_code_sees_the_environment_only_with_env(tmp_path):
     bare, whole = result.stdout.split("--\n")
     assert result.code == 0 and "PATH=" in bare, result.stderr
     assert "CALLER_SECRET" not in bare and "CALLER_SECRET=hidden" in whole
+
+
+@POSIX
+def test_code_that_the_system_stops_is_a_problem(tmp_path):
+    (tmp_path / "killed.agc").write_text(KILLED, encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "killed.agc")], env=vm_environment())
+    assert result.stdout == 'step 1 137 some("RUNTIME-KILLED")\n', result.stderr
+
+
+@POSIX
+def test_a_link_with_the_name_of_the_code_changes_nothing(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "dep.agc").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "code.agc").symlink_to("sub/dep.agc")
+    (tmp_path / "linked.agc").write_text(LINKED, encoding="utf-8")
+    result = run(cli() + ["linked.agc"], cwd=tmp_path, env=vm_environment())
+    assert result.stdout == "true\ntrue\n", result.stderr
 
 
 def test_the_code_imports_files_of_the_caller_only_with_files(tmp_path):
