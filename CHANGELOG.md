@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-22
+
 ### Changed
 
 - `agentica test` compiles the test files of a folder together, so a module that they share is compiled once: a first run of 30 test files over 80 modules takes about a tenth of the CPU time (#2361).
@@ -2135,7 +2137,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.47.1...HEAD
+[0.47.1]: https://github.com/agentica-lang/agentica/compare/0.47.0...0.47.1
 [0.47.0]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...0.47.0
 [0.47.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.46.1...0.47.0-beta.1
 [0.46.1]: https://github.com/agentica-lang/agentica/compare/0.46.0...0.46.1
