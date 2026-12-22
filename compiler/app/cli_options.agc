@@ -26,6 +26,7 @@ struct Options
   dump: Bool
   dump_ir: Bool
   no_cache: Bool
+  guest: Bool
   steps: List[String]
   words: List[String]
 end
@@ -55,6 +56,7 @@ def parse(arguments: List[String], version: String) -> Parsed
     dump: false,
     dump_ir: false,
     no_cache: false,
+    guest: false,
     steps: [],
     words: [],
   )
@@ -122,6 +124,7 @@ ONCE = {
   "--version": 0, "--deny-run": 0, "--deny-net": 0, "--deny-fs": 0, "--deny-env": 0, "--deny-native": 0,
   "--sandbox": 0, "--max-steps": 1, "--max-heap": 1, "--max-depth": 1, "--seed": 1, "--flush-timeout": 1,
   "--schedulers": 1, "--jit": 1, "--dump": 0, "--dump-ir": 0, "--ai": 0, "--json": 0, "--no-cache": 0, "--coverage": 1,
+  "--guest": 0,
 }
 JIT_MODES: Set[String] = Set.new(["off", "on", "always"])
 DIGITS = "0123456789"
@@ -182,6 +185,7 @@ def apply(options: Options, word: String, value: String) -> Applied
     "--dump" -> Applied.Changed(options.with(dump: true))
     "--dump-ir" -> Applied.Changed(options.with(dump_ir: true))
     "--no-cache" -> Applied.Changed(options.with(no_cache: true))
+    "--guest" -> Applied.Changed(options.with(guest: true))
     "--ai" -> Applied.Changed(options.with(style: "ai"))
     "--json" -> Applied.Changed(options.with(style: "json"))
     "--steps" -> Applied.Changed(options.with(steps: options.steps.push(value)))

@@ -127,6 +127,7 @@ The `std/` modules give these kinds. A `std/` function that passes on the error 
 | `std/actor`, `std/supervisor` | `channel.timeout`, `actor.gone` (actor ended without answering), `actor.given_up` (a wait for a request that was given up), `channel.gone` (the actor has ended), `task.timeout` (`stop`) |
 | `std/heap` | `heap.empty` (`pop` and `peek` of an empty heap) |
 | `std/binary` | `binary.too_large` (a frame length over `max`), `number.range`, `argument` |
+| `std/code` | `code.check` (`check`: the code has a problem), `code.failed` (the code could not be started, or its check took too long), `argument` (an option out of range), and the kinds of `Process.spawn` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |
 | `std/derive` | `argument` (`from_map`: a missing field, or a `Bool` that is not `true` or `false`), `number.parse`, `number.range` |
 | `std/bdd` | `process.eof`, `process.timeout` (`read_line`), `process.failed`, `io.exists`, `json.decode`, `argument` |

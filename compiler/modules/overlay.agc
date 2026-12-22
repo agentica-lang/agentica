@@ -49,7 +49,28 @@ def over(workspace: Workspace.Workspace, buffers: List[Buffer]) -> Workspace.Wor
   )
 end
 
+## `workspace` with nothing but the buffers, which are in one folder, and the std/ sources: every other file and folder
+## is missing.
+def alone(workspace: Workspace.Workspace, buffers: List[Buffer]) -> Workspace.Workspace
+  folder = Paths.directory_of(buffers[0].names.key)
+  bare = workspace.with(
+    read_text: ->(_) { SourceFile.Read.Unreadable(MISSING) },
+    file_exists: ->(_) { false },
+    directory_exists: ->(path) { path == folder },
+    real_path: ->(path) { real_folder(folder, path) },
+    list_folder: ->(_) { error(MISSING) },
+    read_bytes: ->(_) { error(MISSING) },
+    read_prefix: ->(_, _) { error(MISSING) },
+    native_artifact: ->(_) { error(MISSING) },
+    check_cache: Workspace.no_check_cache(),
+  )
+
+  over(bare, buffers)
+end
+
 private
+
+MISSING = "no such file"
 
 # The names one buffer answers to: its file as typed, as a lexical absolute path, and as the linker keys it (the
 # canonical folder of the file and its name, since the file itself need not exist).
@@ -108,4 +129,10 @@ def real_buffer(workspace: Workspace.Workspace, buffers: List[Buffer], path: Str
   return found if found.ok? or held.size == 0
 
   ok(held[0].names.key)
+end
+
+def real_folder(folder: String, path: String) -> Result[String]
+  return ok(folder) if path == folder
+
+  error(MISSING)
 end

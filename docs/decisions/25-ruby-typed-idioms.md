@@ -24,7 +24,9 @@ one exists.
   names and types at run time; use `JSON.from` to see a value's fields.
   Listing the fields of a struct type is `Type.members`
   (`docs/grammar/06-semantics.md`).
-- **`eval` and `binding`:** no code from strings at run time.
+- **`eval` and `binding`:** no code from strings inside the running program:
+  the checker must know every name and type. Code that arrives as text runs in a
+  process of its own with `std/code`, and only text comes back.
 - **Monkey patching and refinements:** builtin types and modules are fixed;
   write a function.
 - **Hooks** (`included`, `inherited`, `method_added`), **mixins** (`include`,
