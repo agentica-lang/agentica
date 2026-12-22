@@ -135,8 +135,12 @@ def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Verdicts]
         if found.unwrap!.passed.include?(entry.key)
           passed = passed.add(entry.typed)
         elsif found.unwrap!.refused.has_key?(entry.key)
-          own = group.modules[entry.key].file
-          problem = named_alone(found.unwrap!.refused[entry.key], own, entry.typed, settings.workspace)
+          problem = found.unwrap!.refused[entry.key]
+          # The check of a root alone names it as it was given, and any other file by its key.
+          if problem.file == entry.key
+            problem = problem.with(file: settings.workspace.resolve_path.call(entry.typed).unwrap_or(entry.typed))
+          end
+
           refused = refused.put(entry.typed, problem)
         end
       end
@@ -145,19 +149,6 @@ def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Verdicts]
 
     none -> some(NO_VERDICTS)
   end
-end
-
-# `problem` with its file named as the check of the root `typed` alone names it: a group names a file, `own` for that
-# root, as it met it first, as a root or as an import (Modules.load_group).
-def named_alone(
-  problem: Problems.Problem,
-  own: String,
-  typed: String,
-  workspace: Workspace.Workspace,
-) -> Problems.Problem
-  return problem.with(file: workspace.resolve_path.call(typed).unwrap_or(typed)) if problem.file == own
-
-  problem.with(file: workspace.real_path.call(problem.file).unwrap_or(problem.file))
 end
 
 # What `group` says of its roots, by key, or `none` as for `passing`.
@@ -181,12 +172,12 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
 
     case recovering
       Checker.Recovering.Done(found) if !found.problems.any?(&over_budget?) ->
-        styled = Entries.styled_files(loaded)
+        styled = Entries.styled_modules(loaded)
         checked = Together.without(group, left, broken)
-        styles = style_problems(linked, styled)
-        passed = Together.without(group, checked, Set.new(styles.keys))
+        refused = first_styles(group, checked, style_problems(linked, styled))
+        passed = checked.select do |root: String| !refused.has_key?(root) end
         Entries.enter(sound(linked, loaded, found), passed, loaded, found.checked, settings, styled)
-        return some(Verdicts(passed: Set.new(passed), refused: first_styles(group, checked, styles)))
+        return some(Verdicts(passed: Set.new(passed), refused: refused))
       _ -> left = Together.without(group, left, broken)
     end
   end
@@ -194,12 +185,15 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
   some(NO_VERDICTS)
 end
 
-# The first style problem of each file of `linked` that has one, by file.
+# The first style problem of each file of `linked` that has one, by key, which is also the name of the file in it. The
+# text of a module block is that of its file, which every root that reaches the block reaches first.
 def style_problems(linked: Linker.Linked, styled: Set[String]) -> Map[String, Problems.Problem]
   found: Map[String, Problems.Problem] = {}
   for module in linked.modules
+    next if module.block != ""
+
     case Style.first_problem(linked.with(modules: [module]), styled)
-      some(problem) -> found = found.put(module.file, problem)
+      some(problem) -> found = found.put(module.key, problem.with(file: module.key))
       none -> next
     end
   end
@@ -207,9 +201,9 @@ def style_problems(linked: Linker.Linked, styled: Set[String]) -> Map[String, Pr
   found
 end
 
-# The problem of each root of `checked` that reaches a file of `styles`. These roots pass the type check, so the check
-# of one alone goes on to the style rules, which read only the text and the manifest of each file, and gives the first
-# in the order that `reached` has too.
+# The problem of each root of `checked` that reaches a module of `styles`. These roots pass the type check, so the
+# check of one alone goes on to the style rules, which read only the text and the manifest of each file, and gives the
+# first in the order that `reached` has too.
 def first_styles(
   group: Together.Group,
   checked: List[String],
@@ -217,9 +211,9 @@ def first_styles(
 ) -> Map[String, Problems.Problem]
   found: Map[String, Problems.Problem] = {}
   for root in checked
-    first = group.reached[root].find do |key: String| styles.has_key?(group.modules[key].file) end
+    first = group.reached[root].find do |key: String| styles.has_key?(key) end
     case first
-      ok(key) -> found = found.put(root, styles[group.modules[key].file])
+      ok(key) -> found = found.put(root, styles[key])
       error(_) -> next
     end
   end
@@ -228,9 +222,22 @@ def first_styles(
 end
 
 # The roots whose modules were all read as the check of the root alone reads them. A file that the group met in two
-# ways (as a test file and as a module, or as a file of the project and of a package) was read in one of them only.
+# ways (as a test file and as a module, or as a file of the project and of a package) was read in one of them only. Two
+# files can have one name, when a root is given through a link and a `..`, and the checker finds a text by the name.
 def fitting(group: Together.Group, loaded: Modules.Loaded) -> List[String]
-  group.program.roots.select do |root: String|
+  names: Set[String] = NO_KEYS
+  shared: Set[String] = NO_KEYS
+  for module in group.program.modules
+    next if module.block != ""
+
+    if names.include?(module.file)
+      shared = shared.add(module.file)
+    end
+
+    names = names.add(module.file)
+  end
+
+  Together.without(group, group.program.roots, shared).select do |root: String|
     !group.reached[root].any? do |key: String| loaded.mixed.include?(key) end
   end
 end

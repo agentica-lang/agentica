@@ -341,6 +341,39 @@ def test_style_problems_of_shared_modules_are_reported_in_the_order_of_each_file
         assert [entry["diagnostic"]["file"].split("/")[-2:] for entry in (gap, importer)] == [["way", "gap.agc"], ["real", "gap.agc"]]
 
 
+@host_only(not POSIX_PYTHON, "a symbolic link needs no privilege on a POSIX system")
+@pytest.mark.parametrize("good,bad,refused", [
+    ("def gap() -> Int = 1\n", "def gap() -> Int = 1\n\n# %s\n" % ("x" * 80), "CHECK-LINE-TOO-LONG"),
+    ("def gap() -> Int\n  if 1 > 2\n    return 1\n  end\n\n  2\nend\n",
+     "def gap() -> Int\n  if 1 > 2\n    return 1\n  end\n  2\nend\n", "CHECK-BLANK-LINE-AFTER-END"),
+    ('def gap() -> String\n  format("a%3d", 1)\nend\n',
+     "def gap() -> String\n  format(<<~T, 1)\n    a %3d\n    b\n  T\nend\n", "CHECK-FORMAT-LITERAL"),
+])
+def test_two_files_with_one_name_are_told_apart(tmp_path, good, bad, refused):
+    """`way/../gap.agc` is real/gap.agc, and its name with no `..` is that of the other file, gap.agc."""
+    use = 'import Gap from "%s"\n\ndef %s() -> String = Gap.gap().to_s\n'
+    lay_out(tmp_path, {"agentica.toml": 'name = "p"\n\n[style]\nmax_line_width = 60\nblank_line_after_end = true\n',
+                       "real/sub/x.agc": "def x() -> Int = 1\n", "real/use.agc": use % ("gap", "u"),
+                       "real/too.agc": use % ("gap", "v")})
+    (tmp_path / "way").symlink_to("real/sub")
+    linked, plain = "way/../gap.agc", "gap.agc"
+    for texts in ((good, bad), (bad, good)):
+        lay_out(tmp_path, {"real/gap.agc": texts[0], "gap.agc": texts[1]})
+        # The entry of real/gap.agc is made first, by its importers.
+        kept_as_alone(tmp_path, ["real/use.agc", "real/too.agc"])
+        for given in ([linked, plain], [plain, linked], [linked, "real/use.agc"], ["real/use.agc", linked], [plain]):
+            report = kept_as_alone(tmp_path, given)
+            wrong = ({plain} if texts[1] == bad else {linked, "real/use.agc"}) & set(given)
+            assert {entry["file"] for entry in report["files"] if not entry["ok"]} == wrong
+            if wrong and len(given) > 1:
+                together_as_alone(tmp_path, given)
+            assert all(entry["diagnostic"]["code"] == refused for entry in report["files"] if "diagnostic" in entry)
+        # The root has the name of the file that it imports.
+        lay_out(tmp_path, {"real/gap.agc": use % ("../gap", "w")})
+        for given in ([plain], [linked], [linked, "real/use.agc"]):
+            kept_as_alone(tmp_path, given)
+
+
 def test_a_problem_reported_at_a_constant_of_a_stub_is_one_of_the_module_that_reads_it(tmp_path):
     """The value of a long constant is not in the stub, so the check of whoever needs it fails in the other file."""
     test = 'import A from "a"\n\ndef test_%s() -> Result[Void] = Test.assert(A.wait() == 1, "no")\n'
