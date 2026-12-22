@@ -69,13 +69,15 @@ struct Checked
 end
 
 ## What `check_recovering` learned: the types of the functions that passed, and the problems of those that did not with
-## their linked names (`failed`, in the same order). The first `in_bodies` problems are in functions as they are
-## written, and the others in an instance of a template, which another file may have asked for.
+## their linked names (`failed`, in the same order). `passed` has the linked name of every function whose body was
+## checked in this run and passed, and `unfit` the templates with an instance that failed or was not checked: that is a
+## problem of whoever asked for the instance as much as of the template.
 struct Recovered
   checked: Checked
   problems: List[Failure.Problem]
   failed: List[String]
-  in_bodies: Int = 0
+  passed: Set[String]
+  unfit: Set[String]
 end
 
 ## The result of `check_recovering`: the program as far as it checks, or the one failure that leaves nothing to
@@ -463,6 +465,7 @@ def check_all(
   cx = cx.with(json_needs: needs.json, field_needs: needs.fields)
   problems: List[Failure.Problem] = []
   failed: List[String] = []
+  passed: List[String] = []
   for module in linked.modules
     if taken.clean.include?(module.key)
       st = parameter_types(cx, st, module)
@@ -476,6 +479,7 @@ def check_all(
           step = Statements.check_function(here.with(template: cx.templates.has_key?(node.name)), st, node)
           if step.ok?
             st = step.unwrap!
+            passed = passed.push(node.name)
           elsif recover
             problems = problems.push(Failure.unpack(step.message))
             failed = failed.push(node.name)
@@ -488,7 +492,6 @@ def check_all(
     end
   end
 
-  in_bodies = problems.size
   expanded = try Templates.expand_all(cx, st, templates, recover, failed, &Statements.check_function)
   st = expanded.st
   problems = problems.concat(expanded.problems)
@@ -519,7 +522,7 @@ def check_all(
     reaches: attached.st.reaches,
   )
 
-  ok(Recovered(checked: checked, problems: problems, failed: failed, in_bodies: in_bodies))
+  ok(Recovered(checked: checked, problems: problems, failed: failed, passed: Set.new(passed), unfit: expanded.unfit))
 end
 
 # The parameter types of the functions of a module whose bodies are not checked (a clean module), as the check of a

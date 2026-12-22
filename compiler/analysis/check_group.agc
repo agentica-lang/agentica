@@ -14,6 +14,7 @@ import Modules from "../modules/modules"
 import TestFiles from "../modules/test_files"
 import Workspace from "../modules/workspace"
 import Project from "../packages/project"
+import Ast from "../syntax/ast"
 import SourceFile from "../syntax/source_file"
 import Entries from "check_entries"
 import Together from "linked_group"
@@ -53,24 +54,18 @@ end
 def check(paths: List[String], given: Env.Settings) -> Answer
   settings = TestFiles.for_root(given, paths[0])
   read = Modules.load_group(paths, settings, true, Modules.no_parses())
-  if Entries.unvouched?(read.roots.loaded)
+  found: Optional[Set[String]] = none
+  if !Entries.unvouched?(read.roots.loaded)
+    found = passing(read.roots, settings)
+  end
+
+  # A stub was not enough: the group is read again from the whole texts, where `passing` always answers.
+  if found.none?
     read = Modules.load_group(paths, settings, false, read.parses)
+    found = passing(read.roots, settings)
   end
 
-  passed: Set[String] = Set.new([])
-  case Together.of(Linker.link_roots(read.roots, settings))
-    some(group) ->
-      keys = passing(group, read.roots.loaded, settings)
-      for entry in read.roots.entries
-        if entry.failure.none? and keys.include?(entry.key)
-          passed = passed.add(entry.typed)
-        end
-      end
-
-    none -> passed = passed
-  end
-
-  Answer(passed: passed, parses: read.parses)
+  Answer(passed: found.unwrap_or(NO_KEYS), parses: read.parses)
 end
 
 private
@@ -111,22 +106,45 @@ def within_room(workspace: Workspace.Workspace, paths: List[String], places: Lis
   batches.push(batch)
 end
 
-# The keys of the roots of `group` that pass.
-def passing(group: Together.Group, loaded: Modules.Loaded, settings: Env.Settings) -> Set[String]
+# The files of `roots`, as they were typed, that pass; `none` when a problem is in a file read from a stub, which could
+# come from the stub.
+def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Set[String]]
+  case Together.of(Linker.link_roots(roots, settings))
+    some(group) ->
+      keys = passing_keys(group, roots.loaded, settings)
+      return none if keys.none?
+
+      fine = roots.entries.select do |entry: Modules.Entry|
+        entry.failure.none? and keys.unwrap!.include?(entry.key)
+      end
+
+      some(Set.new(fine.map do |entry: Modules.Entry| entry.typed end))
+
+    none -> some(NO_KEYS)
+  end
+end
+
+# The keys of the roots of `group` that pass, or `none` as for `passing`.
+def passing_keys(group: Together.Group, loaded: Modules.Loaded, settings: Env.Settings) -> Optional[Set[String]]
   clean = Entries.clean_of(loaded)
   left = fitting(group, loaded)
   for _ in 0...PASSES
-    return NO_KEYS if left.empty?
+    return some(NO_KEYS) if left.empty?
 
     linked = Together.slice(group, left)
+    recovering = Checker.check_recovering_taking(linked, settings, clean.keys, clean.constants)
     broken: Set[String] = NO_KEYS
-    case Checker.check_recovering_taking(linked, settings, clean.keys, clean.constants)
+    case recovering
       Checker.Recovering.Failed(problem) -> broken = Set.new([problem.file])
-      Checker.Recovering.Done(found) if found.problems.any?(&over_budget?) -> broken = files_of(found.problems)
-      Checker.Recovering.Done(found) ->
-        broken = files_of(found.problems)
-        return NO_KEYS if !known?(linked, broken)
+      Checker.Recovering.Done(found) -> broken = files_of(found.problems)
+    end
 
+    return none if broken.to_a.any? do |file: String| Entries.stand_in?(loaded, file) end
+
+    return some(NO_KEYS) if !known?(linked, broken)
+
+    case recovering
+      Checker.Recovering.Done(found) if !found.problems.any?(&over_budget?) ->
         styled = Entries.styled_files(loaded)
         Entries.enter(sound(linked, loaded, found), loaded, found.checked, settings, styled)
         for module in linked.modules
@@ -135,20 +153,16 @@ def passing(group: Together.Group, loaded: Modules.Loaded, settings: Env.Setting
           end
         end
 
-        return Set.new(Together.without(group, left, broken))
+        return some(Set.new(Together.without(group, left, broken)))
+      _ -> left = Together.without(group, left, broken)
     end
-
-    return NO_KEYS if !known?(linked, broken)
-
-    left = Together.without(group, left, broken)
   end
 
-  NO_KEYS
+  some(NO_KEYS)
 end
 
-# The roots whose modules were all read as the check of the root alone reads them. A file that the group met in
-# two ways
-# (as a test file and as a module, or as a file of the project and of a package) was read in one of them only.
+# The roots whose modules were all read as the check of the root alone reads them. A file that the group met in two
+# ways (as a test file and as a module, or as a file of the project and of a package) was read in one of them only.
 def fitting(group: Together.Group, loaded: Modules.Loaded) -> List[String]
   group.program.roots.select do |root: String|
     !group.reached[root].any? do |key: String| loaded.mixed.include?(key) end
@@ -169,29 +183,51 @@ def known?(linked: Linker.Linked, files: Set[String]) -> Bool
   files.to_a.all? do |file: String| own.include?(file) end
 end
 
-# The modules that another one imports and that the cache may vouch for: those with no problem of their own. A body is
+# The modules that another one imports and that the cache may vouch for: those of the files whose every function was
+# checked in full in this run and passed (Checker.Recovered.passed), wherever its problem would be reported. A body is
 # checked against the declarations of what it imports, so a problem in the body of an imported function is not one of
-# the importer. A problem in an instance of a template is one of whoever asked for it, so no module that reaches the
-# file of such a problem is among them.
+# the importer. An instance of a template that failed is a problem of whoever asked for it, so no module that reaches
+# the template is among them.
 def sound(linked: Linker.Linked, loaded: Modules.Loaded, found: Checker.Recovered) -> List[String]
-  own = files_of(found.problems)
-  shared = files_of(found.problems.drop(found.in_bodies))
-  imported = Set.new(linked.modules.flat_map do |module: Linker.LinkedModule| loaded.modules[module.key].imports end)
+  unproven: Set[String] = NO_KEYS
+  unfit: Set[String] = NO_KEYS
+  for module in linked.modules
+    names = functions_of(module)
+    if !names.all? do |name: String| found.passed.include?(name) end
+      unproven = unproven.add(module.file)
+    end
+
+    if names.any? do |name: String| found.unfit.include?(name) end
+      unfit = unfit.add(module.file)
+    end
+  end
+
   tainted: Set[String] = NO_KEYS
   before = -1
   while tainted.size > before
     before = tainted.size
     for module in linked.modules
       below = loaded.modules[module.key].imports
-      if shared.include?(module.file) or below.any? do |key: String| tainted.include?(key) end
+      if unfit.include?(module.file) or below.any? do |key: String| tainted.include?(key) end
         tainted = tainted.add(module.key)
       end
     end
   end
 
-  keys = linked.modules.map do |module: Linker.LinkedModule| module.key end
-  keys.select do |key: String|
-    module = loaded.modules[key]
-    imported.include?(key) and module.verified != module.tree and !own.include?(module.file) and !tainted.include?(key)
+  imported = Set.new(linked.modules.flat_map do |module: Linker.LinkedModule| loaded.modules[module.key].imports end)
+  proven = linked.modules.select do |module: Linker.LinkedModule|
+    imported.include?(module.key) and !unproven.include?(module.file) and !tainted.include?(module.key)
+  end
+
+  proven.map do |module: Linker.LinkedModule| module.key end
+end
+
+# The linked names of the functions that `module` declares.
+def functions_of(module: Linker.LinkedModule) -> List[String]
+  module.declarations.flat_map do |decl: Ast.Decl|
+    case decl
+      Ast.Decl.Function(node) -> [node.name]
+      _ -> []
+    end
   end
 end

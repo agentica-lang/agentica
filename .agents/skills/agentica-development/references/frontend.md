@@ -58,9 +58,10 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     files of a project are linked and checked as one program, which only ever
     says that a file passes. Every other file is checked alone, which gives its
     diagnostic, with the trees that the group parsed (`Front.query_sharing`).
-    The group enters in the check cache the modules whose bodies passed, also
-    beside a broken one, so those checks are cheap. `test_check_groups.py`
-    compares both and says which files a group takes.
+    The group enters in the check cache the modules whose every function is in
+    `Checker.Recovered.passed`, also beside a broken one, so those checks are
+    cheap. `test_check_groups.py` compares both, also over random edits, and
+    says which files a group takes.
 
 ### Pure core, one port
 

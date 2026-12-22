@@ -52,6 +52,15 @@ def unvouched?(loaded: Modules.Loaded) -> Bool
   loaded.modules.values.any? do |module: Modules.Module| module.stubbed and !module.clean end
 end
 
+## Whether `file` is one that the walk parsed from a stub: a problem there could come from the stub, so it is not
+## given.
+def stand_in?(loaded: Modules.Loaded, file: String) -> Bool
+  (
+    loaded.stubs > 0 and
+    loaded.modules.values.any? do |module: Modules.Module| module.stubbed and module.file == file end
+  )
+end
+
 ## Enters in the cache the modules `entered` of a program that was checked, whose bodies passed. A module that is clean
 ## has its entry already, and one with no digest gets none.
 def enter(

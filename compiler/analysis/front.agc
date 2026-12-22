@@ -220,7 +220,7 @@ end
 def query_loaded(cache: Cache.Cache, path: String, settings: Env.Settings, loaded: Modules.Loaded) -> Outcome
   case Linker.link_loaded(loaded, settings)
     Linker.Linking.Failed(failure) ->
-      return query_cached(cache, path, settings) if stand_in?(loaded, failure.file)
+      return query_cached(cache, path, settings) if Entries.stand_in?(loaded, failure.file)
 
       Outcome.Rejected(link_problem(failure))
     Linker.Linking.Done(program) -> skipped(cache, path, settings, loaded, program)
@@ -239,7 +239,7 @@ def skipped(
   checking = Checker.check_query_taking(program, settings, clean.keys, clean.constants)
   case checking
     Checker.Checking.Failed(problem) ->
-      return query_cached(cache, path, settings) if stand_in?(loaded, problem.file)
+      return query_cached(cache, path, settings) if Entries.stand_in?(loaded, problem.file)
 
       Outcome.Rejected(problem)
     Checker.Checking.Done(checked) ->
@@ -251,14 +251,6 @@ def skipped(
 
       checked_outcome(program, checking, styled)
   end
-end
-
-# Whether `file` is one that the walk parsed from a stub: a problem there could come from the stub, so it is not given.
-def stand_in?(loaded: Modules.Loaded, file: String) -> Bool
-  (
-    loaded.stubs > 0 and
-    loaded.modules.values.any? do |module: Modules.Module| module.stubbed and module.file == file end
-  )
 end
 
 def check(linked: Linker.Linked, settings: Env.Settings, main_required: Bool) -> Outcome

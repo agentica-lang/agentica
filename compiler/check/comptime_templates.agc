@@ -30,12 +30,13 @@ struct Template
 end
 
 ## The checked instances, in the module of their template, and the problems of those that failed when `recover` let
-## the run go on.
+## the run go on. unfit holds the templates with an instance that failed or was not checked.
 struct Expanded
   st: State.St
   modules: List[Linker.LinkedModule]
   problems: List[Failure.Problem]
   failed: List[String]
+  unfit: Set[String]
 end
 
 ## The templates of the modules by linked name: the generic functions with a comptime form (in a function of a
@@ -178,6 +179,7 @@ def expand_all(
   order: List[String] = []
   problems: List[Failure.Problem] = []
   failed: List[String] = []
+  unfit: Set[String] = Set.new([])
   mirrored: List[String] = []
   at = 0
   while at < current.instances.size
@@ -185,6 +187,7 @@ def expand_all(
     at += 1
     if broken.include?(asked.template)
       failed = failed.push(asked.name)
+      unfit = unfit.add(asked.template)
       next
     end
 
@@ -230,6 +233,7 @@ def expand_all(
 
       problems = problems.push(problem)
       failed = failed.push(asked.name)
+      unfit = unfit.add(asked.template)
       next
     end
 
@@ -253,7 +257,7 @@ def expand_all(
     found.unwrap!.module.with(declarations: functions[key])
   end
 
-  ok(Expanded(st: current, modules: modules, problems: problems, failed: failed))
+  ok(Expanded(st: current, modules: modules, problems: problems, failed: failed, unfit: unfit))
 end
 
 ## The modules without their templates, which are never lowered: their instances are.

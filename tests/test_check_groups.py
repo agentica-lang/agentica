@@ -4,6 +4,7 @@ A run must answer, byte for byte, what one run for each file answers, which chec
 tests/fixtures/check-groups/ says which files passed as a group, so a group that holds nothing fails here.
 """
 import json
+import random
 import re
 
 import pytest
@@ -213,14 +214,217 @@ def test_an_edit_leaves_no_entry_that_hides_a_problem(tmp_path):
     ]
     passed = []
     for at, (name, old, new) in enumerate(steps):
-        path = tmp_path / "one" / name
-        text = path.read_text(encoding="utf-8")
-        assert old in text, at
-        path.write_text(text.replace(old, new), encoding="utf-8")
+        edit(tmp_path / "one" / name, old, new)
         alone = {("json", each): ask(tmp_path, "fresh-%d" % at, "--json", "check", each) for each in names}
         report = compare_with_single_runs(names, {"json": ask(tmp_path, "kept", "--json", "check", *names)}, alone)
         passed.append(sum(entry["ok"] for entry in report["files"]))
     assert min(passed) < max(passed) and passed[-1] == max(passed), passed
+
+
+def edit(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert old in text, (path, old)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def kept_as_alone(root, names):
+    """The JSON report of a run over `names` that keeps its check cache, compared with one run without it for each."""
+    alone = {("json", name): ask(root, "none", "--no-cache", "--json", "check", name) for name in names}
+    kept = ask(root, "kept", "--json", "check", *names)
+    if len(names) == 1:
+        one = alone["json", names[0]]
+        assert (kept.code, kept.stdout, kept.stderr) == (one.code, one.stdout, one.stderr), names
+        return {"files": [{"file": names[0], "ok": kept.code == 0}], "failed": int(kept.code != 0)}
+    return compare_with_single_runs(names, {"json": kept}, alone)
+
+
+def test_edits_of_modules_that_only_importers_read_leave_no_entry_that_hides_a_problem(tmp_path):
+    """The edited modules are not among the files given, so the group takes them from the cache when it can."""
+    test = 'import %s\n\ndef test_%s() -> Result[Void] = Test.assert(%s, "no")\n'
+    lay_out(tmp_path, {
+        "low.agc": "PAUSE = 1000 * 60 * 60 * 24 + 1000\n\ndef low() -> Int\n  1\nend\n",
+        "mid.agc": 'import Low from "low"\n\ndef mid() -> Int\n  Task.sleep(Low.PAUSE)\n  Low.low()\nend\n',
+        **{"%s.agc" % name: 'import Mid from "mid"\n\ndef %s() -> Int = Mid.mid()\n' % name for name in "ab"},
+        "a_test.agc": test % ('Mid from "mid"', "a", "Mid.mid() == 1"),
+        "b_test.agc": test % ('Mid from "mid"', "b", "Mid.mid() == 2"),
+        "c_test.agc": test % ('Low from "low"', "c", "Low.low() == 1")})
+    names = ["a.agc", "b.agc", "a_test.agc", "b_test.agc", "c_test.agc"]
+    passed = [5]
+    assert ask(tmp_path, "kept", "check", *names).code == 0
+    for name, old, new in (
+        ("mid.agc", "  Low.low()", '  "x"'), ("mid.agc", '  "x"', "  Low.low()"), ("low.agc", "  1\n", '  "a"\n'),
+        ("low.agc", '"a"', "2"), ("low.agc", "= 1000 *", "= -1000 *"), ("low.agc", "= -1000 *", "= 1000 *"),
+    ):
+        edit(tmp_path / name, old, new)
+        for given in (names, names[2:], names[:2], names[3:4]):
+            report = kept_as_alone(tmp_path, given)
+            if given == names:
+                passed.append(sum(entry["ok"] for entry in report["files"]))
+    assert passed == [5, 1, 5, 0, 5, 5, 5]
+
+
+def test_a_problem_reported_at_a_constant_of_a_stub_is_one_of_the_module_that_reads_it(tmp_path):
+    """The value of a long constant is not in the stub, so the check of whoever needs it fails in the other file."""
+    test = 'import A from "a"\n\ndef test_%s() -> Result[Void] = Test.assert(A.wait() == 1, "no")\n'
+    lay_out(tmp_path, {
+        "lim.agc": "A_RATHER_LONG_DEFAULT_TIMEOUT = 5\nNO_WAIT = -A_RATHER_LONG_DEFAULT_TIMEOUT\n",
+        "a.agc": 'import Lim from "lim"\n\ndef wait() -> Int\n  Task.sleep(Lim.NO_WAIT)\n  1\nend\n',
+        "c_test.agc": test % "c", "d_test.agc": test % "d"})
+    names = ["a.agc", "c_test.agc", "d_test.agc", "lim.agc"]
+    for given in (names, names, ["c_test.agc"], names[1:3]):
+        report = kept_as_alone(tmp_path, given)
+        assert [entry["file"] for entry in report["files"] if entry["ok"]] == [name for name in given if "lim" in name]
+
+
+def test_a_group_mends_an_entry_with_a_damaged_constant(tmp_path):
+    use = 'import B from "b"\n\ndef %s() -> Int = B.one()\n'
+    lay_out(tmp_path, {"b.agc": "LIMIT = 5\n\ndef one() -> Int = LIMIT\n", "c.agc": use % "c", "d.agc": use % "d"})
+    assert ask(tmp_path, "b", "check", "c.agc", "d.agc").code == 0
+    entry, = (path for path in (tmp_path / "b" / "check").glob("*.chk") if "const LIMIT" in path.read_text())
+    whole = entry.read_text()
+    edit(entry, "const LIMIT i", "const LIMIT zzz")
+    assert ask(tmp_path, "b", "check", "c.agc", "d.agc").code == 0
+    assert entry.read_text() == whole
+
+
+class RandomProject:
+    """Modules that import earlier ones, and tests, whose parts are picked at random: some forms are wrong, or
+    right only for some of what they read from another module. No function is written with `=`, since a file with one
+    has no stub in the cache."""
+
+    PARTS = {
+        "base": ["5", "0", "7", '"text"'],
+        "long": ["1000 * 60 * 60 * 24 + 1000", "-A_RATHER_LONG_NAME_OF_A_BASE", "A_RATHER_LONG_NAME_OF_A_BASE + 100000"],
+        "field": ["Int", "Int", "String"],
+        "default": ["1", "1", "1", "{up}.A_RATHER_LONG_NAME_OF_A_BASE", "{up}.LONG_VALUE"],
+        "sleep": ["{up}.LONG_VALUE", "1", "{up}.A_RATHER_LONG_NAME_OF_A_BASE", "LONG_VALUE", "-1"],
+        "waited": ["n", "n * 2", '"x"'],
+        "plain": ["n + 1", "n + 2", "n + 1", "n * 3", "n + 4", 'n + "a"'],
+        "call": ["{up}.plain(1)", "{up}.waits(2)", "{up}.shown().size", "{up}.given()", "{up}.plain(1)", '{up}.plain("x")'],
+        "row": ["{up}.members(Row(a: VALUE))", "{up}.members({up}.Row(a: 1))", "{up}.coded(Row(a: VALUE))",
+                "{up}.names(Row(a: VALUE))", '"none"'],
+        "unused": ["", "", "", "", "", "", "  extra = 1\n"],
+        "template": ["value[field] + 1", "value[field]"],
+    }
+    TEXT = """{imports}A_RATHER_LONG_NAME_OF_A_BASE = {base}
+LONG_VALUE = {long}
+
+struct Row
+  a: {field}
+end
+
+def plain(n: Int) -> Int
+  {plain}
+end
+
+def given(n: Int = {default}) -> Int
+  n
+end
+
+def waits(n: Int) -> Int
+{unused}  Task.sleep({sleep})
+  {waited}
+end
+
+def calls() -> Int
+  {call}
+end
+
+def shown() -> String
+  {row}
+end
+
+def coded[T](value: T) -> String
+  JSON.encode(value)
+end
+
+def names[T](value: T) -> String
+  members(value)
+end
+
+def members[T](value: T) -> String
+  out: List[String] = []
+  comptime for field in T.members
+    out = out.push("#{{{template}}}")
+  end
+
+  out.join(",")
+end
+"""
+    TEST = """import M from "{module}"
+
+def test_{name}() -> Result[Void] = Test.assert(M.{asked}, "no")
+"""
+    ASKED = ["plain(1) == 2", "calls() == 1", "waits(1) == 1", 'shown() == "2"', "given() == 1",
+             'members(M.Row(a: 1)) == "2"', "given()"]
+
+    def __init__(self, root, seed):
+        self.root, self.random = root, random.Random(seed)
+        count = self.random.randint(3, 5)
+        self.modules = {"m%d.agc" % at: {part: self.pick(part) for part in self.PARTS} for at in range(count)}
+        self.ups = {name: self.random.randrange(at) if at else None for at, name in enumerate(self.modules)}
+        self.tests = {"t%d_test.agc" % at: (self.random.randrange(count), self.random.choice(self.ASKED))
+                      for at in range(self.random.randint(2, 3))}
+        self.names = [*self.modules, *self.tests]
+        self.write()
+
+    def pick(self, part, plain=0.93):
+        """The first form of a part, which is right everywhere, with the chance `plain`; else any."""
+        forms = self.PARTS[part]
+        return forms[0] if self.random.random() < plain else self.random.choice(forms)
+
+    def write(self):
+        for name, parts in self.modules.items():
+            up = self.ups[name]
+            value = '"x"' if parts["field"] == "String" else "1"
+            filled = {part: form.replace("{up}.", "Up." if up is not None else "").replace("VALUE)", value + ")")
+                      if part in ("row", "default", "sleep", "call") else form for part, form in parts.items()}
+            if up is None and "calls" not in filled["call"]:
+                filled["call"] = "1"
+            uses = any("Up." in form for form in filled.values())
+            imports = 'import Up from "m%d"\n\n' % up if uses else ""
+            lay_out(self.root, {name: self.TEXT.format(imports=imports, **filled)})
+        for name, (module, asked) in self.tests.items():
+            lay_out(self.root, {name: self.TEST.format(module="m%d" % module, name=name[:2], asked=asked)})
+
+    def edit(self):
+        for _ in range(self.random.randint(1, 2)):
+            if self.random.random() < 0.15:
+                name = self.random.choice(list(self.tests))
+                self.tests[name] = (self.tests[name][0], self.random.choice(self.ASKED))
+            else:
+                part = self.random.choice(list(self.PARTS))
+                self.modules[self.random.choice(list(self.modules))][part] = self.pick(part, 0.4)
+        self.write()
+
+    def some_files(self):
+        """Any files, or only those near the end, which read the others: the group has those from the cache."""
+        names = self.names if self.random.random() < 0.4 else self.names[len(self.modules) - 1:]
+        return self.random.sample(names, self.random.randint(1, len(names)))
+
+
+def random_edits_answer_as_alone(root, seed, steps):
+    """How many files passed and failed over the steps of one project."""
+    project = RandomProject(root, seed)
+    passed = failed = 0
+    for _ in range(steps):
+        report = kept_as_alone(root, project.some_files())
+        passed += len(report["files"]) - report["failed"]
+        failed += report["failed"]
+        project.edit()
+    return passed, failed
+
+
+@pytest.mark.parametrize("seed", [7, 19, 27])
+def test_random_edits_over_one_cache_answer_as_each_file_alone(tmp_path, seed):
+    passed, failed = random_edits_answer_as_alone(tmp_path, seed, 6)
+    assert passed and failed
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", range(100, 120))
+def test_many_random_edits_over_one_cache_answer_as_each_file_alone(tmp_path, seed):
+    random_edits_answer_as_alone(tmp_path, seed, 15)
 
 
 def test_projects_of_a_workspace_with_two_versions_of_a_package_are_checked_apart(tmp_path):
