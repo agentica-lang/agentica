@@ -182,8 +182,11 @@ jobs:
           command -v pkg-config >/dev/null && pkg-config --atleast-version=3.0.0 openssl && pkg-config --atleast-version=8.2.0 bdw-gc && pkg-config --atleast-version=1.2.0 zlib || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libgc-dev zlib1g-dev pkg-config; }
           command -v ccache >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
           dpkg -s libsqlite3-0 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-0; }
+      # Homebrew has no built packages for Intel: ccache and an upgrade compile cmake, python and z3 for over an hour.
       - if: runner.os == 'macOS'
-        run: brew install make openssl@3 pkg-config ccache
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+        run: brew install make openssl@3 pkg-config ${{ runner.arch == 'ARM64' && 'ccache' || '' }}
       - if: runner.os == 'macOS'
         run: echo "AGENTICA_TEST_OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
       - if: runner.os == 'macOS' && env.AGENTICA_OPENSSL == 'system'

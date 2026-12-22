@@ -126,8 +126,11 @@ jobs:
           command -v pkg-config >/dev/null && pkg-config --atleast-version=3.0.0 openssl && pkg-config --atleast-version=8.2.0 bdw-gc && pkg-config --atleast-version=1.2.0 zlib || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libgc-dev zlib1g-dev pkg-config; }
           command -v ccache >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
           dpkg -s libsqlite3-0 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-0; }
+      # Homebrew has no built packages for Intel: ccache and an upgrade compile cmake, python and z3 for over an hour.
       - if: runner.os == 'macOS'
-        run: brew install make ccache
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+        run: brew install make ${{ runner.arch == 'ARM64' && 'ccache' || '' }}
       # The caches of Platforms, restored only (a probe must not save a cache that a Platforms run then restores).
       - run: mkdir -p build && make -s vm-third-party-key > build/native-deps-key
       - if: env.AGENTICA_OPENSSL == 'vendored'
