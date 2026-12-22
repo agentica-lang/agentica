@@ -1,9 +1,10 @@
 program 0:1:1-13:1 entry=0 globals=0
-source 0 "root.agc" chars=278
+source 0 "root.agc" chars=299
 source 1 "models.agc" chars=241
-source 2 "std/queue.agc" chars=1454
+source 2 "std/queue.agc" chars=2301
+source 3 "<prelude>/list.agc" chars=0
 struct s0 "@2::User" ["name","age"]
-struct s1 "@3::QueueState" ["items"]
+struct s1 "@3::Queue" ["front","head","back"]
 struct s2 "@3::Popped" ["value","remaining"]
 struct s3 "Error" ["kind","message","code","details","cause","location"] types=[String, String, Optional(Int), Map(String, String), Optional(Struct(Error)), String]
 enum "@2::Status" v0="Active"/0 v1="Gone"/0
@@ -44,8 +45,8 @@ fn0 "main" params=0 captures=0 slots=5 entry @ 0:4:1-13:1
     call-builtin r2 "List.size" 1 @ 0:8:8-8:37 0:8:8-8:32
     call-builtin r2 "puts" 1 @ 0:8:3-8:38 0:8:8-8:37
     step @ 0:9:3-10:1
-    step @ 0:9:7-9:18
-    call r2 fn3 @ 0:9:7-9:18
+    step @ 0:9:28-9:39
+    call r2 fn3 @ 0:9:28-9:39
     step @ 0:10:3-11:1
     step @ 0:10:3-10:10
     step @ 0:10:8-10:9
@@ -83,125 +84,236 @@ fn2 "@2::names" params=1 captures=0 slots=3 @ 1:15:1-18:1
     step @ 1:16:10-16:12
     move r1 r0 @ 1:16:10-16:12
     step @ 1:16:17-16:36
-    closure r2 fn9 @ 1:16:17-16:36
+    closure r2 fn13 @ 1:16:17-16:36
     call-builtin r1 "List.map" 2 @ 1:16:10-16:36 1:16:10-16:12 1:16:17-16:36
     return r1 @ 1:16:3-17:1
     const r1 void @ 1:15:1-18:1
     return r1 @ 1:15:1-18:1
-fn3 "@3::new" params=0 captures=0 slots=2 @ 2:21:1-22:1
-    step @ 2:21:27-21:48
-    step @ 2:21:27-21:48
-    step @ 2:21:45-21:47
-    list r1 r1 0 @ 2:21:45-21:47
-    struct r0 r1 s1 @ 2:21:27-21:48
-    return r0 @ 2:21:27-21:48
-    const r0 void @ 2:21:1-22:1
-    return r0 @ 2:21:1-22:1
-fn4 "@3::push" params=2 captures=0 slots=5 @ 2:24:1-25:1
-    step @ 2:24:60-24:110
-    step @ 2:24:60-24:110
-    step @ 2:24:78-24:109
-    step @ 2:24:90-24:101
-    step @ 2:24:90-24:95
-    field r3 r0 0 @ 2:24:90-24:101
-    step @ 2:24:103-24:108
-    move r4 r1 @ 2:24:103-24:108
-    call-builtin r3 "List.append" 2 @ 2:24:78-24:109 2:24:90-24:101 2:24:103-24:108
-    struct r2 r3 s1 @ 2:24:60-24:110
-    return r2 @ 2:24:60-24:110
-    const r2 void @ 2:24:1-25:1
-    return r2 @ 2:24:1-25:1
-fn5 "@3::pop" params=1 captures=0 slots=6 @ 2:27:1-31:1
-    step @ 2:28:3-29:1
-    step @ 2:28:37-28:50
-    step @ 2:28:44-28:49
-    move r1 r0 @ 2:28:44-28:49
-    call r1 fn8 @ 2:28:37-28:50
-    jump-if-false r1 L1 @ 2:28:37-28:50
-    step @ 2:28:3-28:33
-    step @ 2:28:10-28:33
-    step @ 2:28:16-28:32
-    const r1 "queue is empty" @ 2:28:16-28:32
-    call-builtin r1 "error" 1 @ 2:28:10-28:33 2:28:16-28:32
-    return r1 @ 2:28:3-28:33
+fn3 "@3::new" params=0 captures=0 slots=4 @ 2:26:1-27:1
+    step @ 2:26:28-26:63
+    step @ 2:26:28-26:63
+    step @ 2:26:41-26:43
+    list r1 r1 0 @ 2:26:41-26:43
+    step @ 2:26:51-26:52
+    const r2 int:0 @ 2:26:51-26:52
+    step @ 2:26:60-26:62
+    list r3 r3 0 @ 2:26:60-26:62
+    struct r0 r1 s1 @ 2:26:28-26:63
+    return r0 @ 2:26:28-26:63
+    const r0 void @ 2:26:1-27:1
+    return r0 @ 2:26:1-27:1
+fn4 "@3::from" params=1 captures=0 slots=5 @ 2:29:1-30:1
+    step @ 2:29:44-29:83
+    step @ 2:29:44-29:83
+    step @ 2:29:57-29:63
+    move r2 r0 @ 2:29:57-29:63
+    step @ 2:29:71-29:72
+    const r3 int:0 @ 2:29:71-29:72
+    step @ 2:29:80-29:82
+    list r4 r4 0 @ 2:29:80-29:82
+    struct r1 r2 s1 @ 2:29:44-29:83
+    return r1 @ 2:29:44-29:83
+    const r1 void @ 2:29:1-30:1
+    return r1 @ 2:29:1-30:1
+fn5 "@3::push" params=2 captures=0 slots=6 @ 2:32:1-37:1
+    step @ 2:33:3-34:1
+    step @ 2:33:40-33:58
+    step @ 2:33:40-33:51
+    step @ 2:33:40-33:45
+    field r2 r0 0 @ 2:33:40-33:51
+    call r2 fn12 @ 2:33:40-33:58 2:33:40-33:51
+    jump-if-false r2 L1 @ 2:33:40-33:58
+    step @ 2:33:3-33:36
+    step @ 2:33:10-33:36
+    step @ 2:33:10-33:15
+    move r3 r0 @ 2:33:10-33:15
+    step @ 2:33:28-33:35
+    step @ 2:33:29-33:34
+    move r5 r1 @ 2:33:29-33:34
+    list r4 r5 1 @ 2:33:28-33:35
+    struct-with r2 r3 s1 [0] @ 2:33:10-33:36
+    return r2 @ 2:33:3-33:36
   L1:
   L0:
-    step @ 2:29:3-29:93
-    step @ 2:29:3-29:93
-    step @ 2:29:6-29:92
-    step @ 2:29:20-29:34
-    step @ 2:29:20-29:31
-    step @ 2:29:20-29:25
-    field r4 r0 0 @ 2:29:20-29:31
-    step @ 2:29:32-29:33
-    const r5 int:0 @ 2:29:32-29:33
-    list-get r2 r4 r5 @ 2:29:32-29:33
-    step @ 2:29:47-29:91
-    step @ 2:29:65-29:90
-    step @ 2:29:75-29:86
-    step @ 2:29:75-29:80
-    field r4 r0 0 @ 2:29:75-29:86
-    step @ 2:29:88-29:89
-    const r5 int:1 @ 2:29:88-29:89
-    call-builtin r4 "List.drop" 2 @ 2:29:65-29:90 2:29:75-29:86 2:29:88-29:89
-    struct r3 r4 s1 @ 2:29:47-29:91
-    struct r1 r2 s2 @ 2:29:6-29:92
-    call-builtin r1 "ok" 1 @ 2:29:3-29:93 2:29:6-29:92
-    return r1 @ 2:29:3-29:93
-    const r1 void @ 2:27:1-31:1
-    return r1 @ 2:27:1-31:1
-fn6 "@3::peek" params=1 captures=0 slots=4 @ 2:33:1-37:1
-    step @ 2:34:3-35:1
-    step @ 2:34:37-34:50
-    step @ 2:34:44-34:49
-    move r1 r0 @ 2:34:44-34:49
-    call r1 fn8 @ 2:34:37-34:50
-    jump-if-false r1 L1 @ 2:34:37-34:50
-    step @ 2:34:3-34:33
-    step @ 2:34:10-34:33
-    step @ 2:34:16-34:32
-    const r1 "queue is empty" @ 2:34:16-34:32
-    call-builtin r1 "error" 1 @ 2:34:10-34:33 2:34:16-34:32
-    return r1 @ 2:34:3-34:33
+    step @ 2:35:3-35:43
+    step @ 2:35:3-35:43
+    step @ 2:35:3-35:8
+    move r3 r0 @ 2:35:3-35:8
+    step @ 2:35:20-35:42
+    step @ 2:35:20-35:30
+    step @ 2:35:20-35:25
+    field r4 r0 2 @ 2:35:20-35:30
+    step @ 2:35:36-35:41
+    move r5 r1 @ 2:35:36-35:41
+    call-builtin r4 "List.append" 2 @ 2:35:20-35:42 2:35:20-35:30 2:35:36-35:41
+    struct-with r2 r3 s1 [2] @ 2:35:3-35:43
+    return r2 @ 2:35:3-35:43
+    const r2 void @ 2:32:1-37:1
+    return r2 @ 2:32:1-37:1
+fn6 "@3::pop" params=1 captures=0 slots=5 @ 2:39:1-43:1
+    step @ 2:40:3-41:1
+    step @ 2:40:11-40:26
+    step @ 2:40:15-40:26
+    step @ 2:40:20-40:25
+    move r2 r0 @ 2:40:20-40:25
+    call r2 fn7 @ 2:40:15-40:26
+    try r1 r2 @ 2:40:11-40:26
+    step @ 2:41:3-41:54
+    step @ 2:41:3-41:54
+    step @ 2:41:6-41:53
+    step @ 2:41:20-41:25
+    move r3 r1 @ 2:41:20-41:25
+    step @ 2:41:38-41:52
+    step @ 2:41:46-41:51
+    move r4 r0 @ 2:41:46-41:51
+    call r4 fn11 @ 2:41:38-41:52
+    struct r2 r3 s2 @ 2:41:6-41:53
+    call-builtin r2 "ok" 1 @ 2:41:3-41:54 2:41:6-41:53
+    return r2 @ 2:41:3-41:54
+    const r2 void @ 2:39:1-43:1
+    return r2 @ 2:39:1-43:1
+fn7 "@3::peek" params=1 captures=0 slots=8 @ 2:45:1-50:1
+    step @ 2:46:3-47:1
+    step @ 2:46:58-46:71
+    step @ 2:46:65-46:70
+    move r1 r0 @ 2:46:65-46:70
+    call r1 fn9 @ 2:46:58-46:71
+    jump-if-false r1 L1 @ 2:46:58-46:71
+    step @ 2:46:3-46:54
+    step @ 2:46:10-46:54
+    step @ 2:46:10-46:54
+    step @ 2:46:16-46:32
+    const r3 "queue is empty" @ 2:46:16-46:32
+    step @ 2:46:40-46:53
+    const r2 "queue.empty" @ 2:46:40-46:53
+    step @ 2:46:10-46:54
+    enum r4 r4 v2 @ 2:46:10-46:54
+    step @ 2:46:10-46:54
+    map r5 r5 0 @ 2:46:10-46:54
+    step @ 2:46:10-46:54
+    enum r6 r6 v2 @ 2:46:10-46:54
+    step @ 2:46:10-46:54
+    const r7 "" @ 2:46:10-46:54
+    struct r1 r2 s3 @ 2:46:10-46:54
+    call-builtin r1 "error" 1 @ 2:46:10-46:54 2:46:16-46:32
+    return r1 @ 2:46:3-46:54
   L1:
   L0:
-    step @ 2:35:3-35:21
-    step @ 2:35:3-35:21
-    step @ 2:35:6-35:20
-    step @ 2:35:6-35:17
-    step @ 2:35:6-35:11
-    field r2 r0 0 @ 2:35:6-35:17
-    step @ 2:35:18-35:19
-    const r3 int:0 @ 2:35:18-35:19
-    list-get r1 r2 r3 @ 2:35:18-35:19
-    call-builtin r1 "ok" 1 @ 2:35:3-35:21 2:35:6-35:20
-    return r1 @ 2:35:3-35:21
-    const r1 void @ 2:33:1-37:1
-    return r1 @ 2:33:1-37:1
-fn7 "@3::size" params=1 captures=0 slots=2 @ 2:39:1-40:1
-    step @ 2:39:38-39:60
-    step @ 2:39:38-39:60
-    step @ 2:39:48-39:59
-    step @ 2:39:48-39:53
-    field r1 r0 0 @ 2:39:48-39:59
-    call-builtin r1 "List.size" 1 @ 2:39:38-39:60 2:39:48-39:59
-    return r1 @ 2:39:38-39:60
-    const r1 void @ 2:39:1-40:1
-    return r1 @ 2:39:1-40:1
-fn8 "@3::empty?" params=1 captures=0 slots=4 @ 2:42:1-43:1
-    step @ 2:42:41-42:57
-    step @ 2:42:41-42:57
-    step @ 2:42:41-42:52
-    step @ 2:42:46-42:51
-    move r2 r0 @ 2:42:46-42:51
-    call r2 fn7 @ 2:42:41-42:52
-    step @ 2:42:56-42:57
-    const r3 int:0 @ 2:42:56-42:57
-    eq r1 r2 r3 @ 2:42:53-42:55
-    return r1 @ 2:42:41-42:57
-    const r1 void @ 2:42:1-43:1
-    return r1 @ 2:42:1-43:1
-fn9 "block@models.agc:16:17" params=1 captures=0 slots=2 @ 1:16:17-16:36
+    step @ 2:48:3-48:30
+    step @ 2:48:3-48:30
+    step @ 2:48:6-48:29
+    step @ 2:48:6-48:17
+    step @ 2:48:6-48:11
+    field r2 r0 0 @ 2:48:6-48:17
+    step @ 2:48:18-48:28
+    step @ 2:48:18-48:23
+    field r3 r0 1 @ 2:48:18-48:28
+    list-get r1 r2 r3 @ 2:48:18-48:28
+    call-builtin r1 "ok" 1 @ 2:48:3-48:30 2:48:6-48:29
+    return r1 @ 2:48:3-48:30
+    const r1 void @ 2:45:1-50:1
+    return r1 @ 2:45:1-50:1
+fn8 "@3::size" params=1 captures=0 slots=5 @ 2:52:1-53:1
+    step @ 2:52:39-52:86
+    step @ 2:52:39-52:86
+    step @ 2:52:39-52:68
+    step @ 2:52:39-52:55
+    step @ 2:52:39-52:50
+    step @ 2:52:39-52:44
+    field r3 r0 0 @ 2:52:39-52:50
+    call-builtin r3 "List.size" 1 @ 2:52:39-52:55 2:52:39-52:50
+    step @ 2:52:58-52:68
+    step @ 2:52:58-52:63
+    field r4 r0 1 @ 2:52:58-52:68
+    sub-i r2 r3 r4 @ 2:52:56-52:57
+    step @ 2:52:71-52:86
+    step @ 2:52:71-52:81
+    step @ 2:52:71-52:76
+    field r3 r0 2 @ 2:52:71-52:81
+    call-builtin r3 "List.size" 1 @ 2:52:71-52:86 2:52:71-52:81
+    add-i r1 r2 r3 @ 2:52:69-52:70
+    return r1 @ 2:52:39-52:86
+    const r1 void @ 2:52:1-53:1
+    return r1 @ 2:52:1-53:1
+fn9 "@3::empty?" params=1 captures=0 slots=2 @ 2:55:1-56:1
+    step @ 2:55:42-55:60
+    step @ 2:55:42-55:60
+    step @ 2:55:42-55:53
+    step @ 2:55:42-55:47
+    field r1 r0 0 @ 2:55:42-55:53
+    call r1 fn12 @ 2:55:42-55:60 2:55:42-55:53
+    return r1 @ 2:55:42-55:60
+    const r1 void @ 2:55:1-56:1
+    return r1 @ 2:55:1-56:1
+fn10 "@3::to_a" params=1 captures=0 slots=3 @ 2:58:1-59:1
+    step @ 2:58:43-58:90
+    step @ 2:58:43-58:90
+    step @ 2:58:43-58:71
+    step @ 2:58:43-58:54
+    step @ 2:58:43-58:48
+    field r1 r0 0 @ 2:58:43-58:54
+    step @ 2:58:60-58:70
+    step @ 2:58:60-58:65
+    field r2 r0 1 @ 2:58:60-58:70
+    call-builtin r1 "List.drop" 2 @ 2:58:43-58:71 2:58:43-58:54 2:58:60-58:70
+    step @ 2:58:79-58:89
+    step @ 2:58:79-58:84
+    field r2 r0 2 @ 2:58:79-58:89
+    call-builtin r1 "List.concat" 2 @ 2:58:43-58:90 2:58:43-58:71 2:58:79-58:89
+    return r1 @ 2:58:43-58:90
+    const r1 void @ 2:58:1-59:1
+    return r1 @ 2:58:1-59:1
+fn11 "@3::advance" params=1 captures=0 slots=5 @ 2:62:1-68:1
+    step @ 2:63:3-64:1
+    step @ 2:63:10-63:24
+    step @ 2:63:10-63:20
+    step @ 2:63:10-63:15
+    field r2 r0 1 @ 2:63:10-63:20
+    step @ 2:63:23-63:24
+    const r3 int:1 @ 2:63:23-63:24
+    add-i r1 r2 r3 @ 2:63:21-63:22
+    step @ 2:64:3-65:1
+    step @ 2:64:36-64:59
+    step @ 2:64:36-64:40
+    step @ 2:64:43-64:59
+    step @ 2:64:43-64:54
+    step @ 2:64:43-64:48
+    field r3 r0 0 @ 2:64:43-64:54
+    call-builtin r3 "List.size" 1 @ 2:64:43-64:59 2:64:43-64:54
+    lt-i r2 r1 r3 @ 2:64:41-64:42
+    jump-if-false r2 L1 @ 2:64:36-64:59
+    step @ 2:64:3-64:32
+    step @ 2:64:10-64:32
+    step @ 2:64:10-64:15
+    move r3 r0 @ 2:64:10-64:15
+    step @ 2:64:27-64:31
+    move r4 r1 @ 2:64:27-64:31
+    struct-with r2 r3 s1 [1] @ 2:64:10-64:32
+    return r2 @ 2:64:3-64:32
+  L1:
+  L0:
+    step @ 2:66:3-66:19
+    step @ 2:66:3-66:19
+    step @ 2:66:8-66:18
+    step @ 2:66:8-66:13
+    field r2 r0 2 @ 2:66:8-66:18
+    tail-call r2 fn4 @ 2:66:3-66:19
+    const r2 void @ 2:62:1-68:1
+    return r2 @ 2:62:1-68:1
+fn12 "@prelude::list::empty" params=1 captures=0 slots=4 @ 3:1:1-1:1
+    step @ 3:1:1-1:1
+    step @ 3:1:1-1:1
+    step @ 3:1:1-1:1
+    step @ 3:1:1-1:1
+    move r2 r0 @ 3:1:1-1:1
+    call-builtin r2 "List.size" 1 @ 3:1:1-1:1 3:1:1-1:1
+    step @ 3:1:1-1:1
+    const r3 int:0 @ 3:1:1-1:1
+    eq r1 r2 r3 @ 3:1:1-1:1
+    return r1 @ 3:1:1-1:1
+    const r1 void @ 3:1:1-1:1
+    return r1 @ 3:1:1-1:1
+fn13 "block@models.agc:16:17" params=1 captures=0 slots=2 @ 1:16:17-16:36
     step @ 1:16:24-16:32
     step @ 1:16:24-16:32
     step @ 1:16:24-16:25

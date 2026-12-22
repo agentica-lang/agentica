@@ -2,7 +2,7 @@
 title: Módulos e importaciones
 weight: 13
 description: Divide un programa en archivos, haz públicas las declaraciones y usa la biblioteca estándar.
-source_hash: "52f1e3de29a1"
+source_hash: "ca0ed06c9166"
 ---
 
 ## Un archivo, un módulo {#one-file-one-module}
@@ -303,13 +303,13 @@ El nombre de un bloque sigue las reglas de un alias de importación (`CHECK-REDE
 
 ## La biblioteca estándar {#the-standard-library}
 
-Las rutas que empiezan con `std/` cargan la biblioteca estándar que viene con Agentica. `std/queue` es una cola de cadenas en la que sale primero lo que entró primero:
+Las rutas que empiezan con `std/` cargan la biblioteca estándar que viene con Agentica. `std/queue` es una cola de cualquier tipo en la que sale primero lo que entró primero:
 
 ```agentica
 import Queue from "std/queue"
 
 def main() -> Void
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   q = Queue.push(q, "first")
   q = Queue.push(q, "second")
   case Queue.pop(q)

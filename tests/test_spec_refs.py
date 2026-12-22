@@ -654,14 +654,14 @@ def test_a_builtin_is_found_by_name_with_no_definition(program):
 
 def test_a_std_module_is_named_with_its_std_path_or_through_the_alias_of_a_file(program):
     (program / "queued.agc").write_text(
-        'import Q from "std/queue"\n\ndef fresh() -> Int\n  q = Q.new()\n  return Q.size(q)\nend\n', encoding="utf-8")
+        'import Q from "std/queue"\n\ndef fresh() -> Int\n  q: Q.Queue[Int] = Q.new()\n  return Q.size(q)\nend\n', encoding="utf-8")
     through_path = told("std/queue.new", "queued.agc", cwd=program)
     assert (through_path["definition"]["module"], through_path["definition"]["kind"]) == ("std/queue.agc", "function")
-    assert ("queued.agc", 4, 9, "call", "fresh") in places(through_path)
+    assert ("queued.agc", 4, 23, "call", "fresh") in places(through_path)
     assert as_set(told("Q.new", "queued.agc", cwd=program)) == as_set(through_path)
-    assert as_set(told("queued.agc:4:9", cwd=program)) == as_set(through_path)
-    field = told("std/queue.QueueState.items", "queued.agc", cwd=program)
-    assert (field["definition"]["kind"], field["definition"]["struct"]) == ("field", "QueueState")
+    assert as_set(told("queued.agc:4:23", cwd=program)) == as_set(through_path)
+    field = told("std/queue.Popped.value", "queued.agc", cwd=program)
+    assert (field["definition"]["kind"], field["definition"]["struct"]) == ("field", "Popped")
 
 
 def test_a_position_on_a_name_of_an_import_list_selects_the_imported_declaration(program):

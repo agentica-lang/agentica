@@ -200,13 +200,17 @@ missing module is `CHECK-IMPORT-IO` at the import.
 `Std.source(path: String) -> Result[String]` returns the source of an embedded
 std/ module by its path in `stdlib/` (`"queue.agc"`), or an error.
 
-## String queue (`std/queue`)
+## FIFO queue (`std/queue`)
 
-An immutable first-in, first-out queue of Strings: `Queue.new`, `push`, `pop`,
-`peek`, `size`, `empty?` (signatures: `agentica doc std/queue`). Every function
-returns a new queue (`QueueState`); `pop` gives `Popped(value, remaining)` and
-`pop` or `peek` on an empty queue an error Result. There are no blocking
-cross-task operations, and the operations are O(n).
+`import Queue from "std/queue"`: an immutable first-in, first-out queue of any
+`T` (`Queue.Queue[T]`). `Queue.new()` needs the type from its context
+(`q: Queue.Queue[String] = Queue.new()`); `Queue.from(list)` puts the first value
+of the list first. `push`, `pop` (`ok(Popped(value, remaining))`), `peek`,
+`size`, `empty?` and `to_a`; `pop` and `peek` on an empty queue give an error of
+kind `queue.empty`. `push` and `pop` cost about the same at any size.
+`Queue.push(Queue.new(), "a")` does not check: write `Queue.from(["a"])`.
+Compare, print and encode a queue by its `to_a`. There are no blocking
+cross-task operations (use a `Channel`).
 
 ## Priority queue (`std/heap`)
 

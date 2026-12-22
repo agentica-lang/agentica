@@ -16,7 +16,7 @@ import pytest
 from tests.agentica_test import cli, run, vm_environment, SKIP_HARNESS, skip
 
 PROGRAM = (
-    'import Queue from "std/queue"\ndef main() -> Void\n  q = Queue.push(Queue.new(), "embedded")\n'
+    'import Queue from "std/queue"\ndef main() -> Void\n  q = Queue.from(["embedded"])\n'
     "  puts(Result.unwrap!(Queue.peek(q)))\nend\n\n")
 
 

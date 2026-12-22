@@ -210,7 +210,7 @@ AREAS = {
             "tests/test_prop_codecs.py",
             "tests/test_std_archive.py", "tests/test_std_archive_zip.py",
             "tests/test_std_binary.py", "tests/test_std_cookie.py", "tests/test_std_derive.py", "tests/test_std_heap.py", "tests/test_std_html.py", "tests/test_std_mime.py",
-            "tests/test_std_option_parser.py",
+            "tests/test_std_option_parser.py", "tests/test_std_queue.py",
             "tests/test_std_regex.py", "tests/test_std_toml.py", "tests/test_std_uri.py",
             "tests/test_stdlib_prelude.py",
             "tests/test_vm_logger.py", "tests/test_vm_monotonic.py", "tests/test_vm_stdout.py",

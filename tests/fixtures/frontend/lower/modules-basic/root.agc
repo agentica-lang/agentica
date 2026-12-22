@@ -6,7 +6,7 @@ def main() -> Void
   older = user.with(age: 4)
   puts(Models.describe(older))
   puts(Models.names(["x", "y"]).size)
-  q = Queue.new()
+  q: Queue.Queue[String] = Queue.new()
   puts(q)
   puts(Models.Status.Active)
 end

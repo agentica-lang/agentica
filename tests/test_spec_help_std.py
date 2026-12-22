@@ -21,7 +21,7 @@ def test_a_module_lists_its_exports_with_their_summaries(tmp_path):
     assert report["module"] == "std/queue" and report["doc"] is not None
     items = {item["name"]: item for item in report["items"]}
     assert set(items["pop"]) == {"kind", "name", "summary"}
-    assert items["pop"]["kind"] == "function" and items["QueueState"]["kind"] == "struct"
+    assert items["pop"]["kind"] == "function" and items["Queue"]["kind"] == "struct"
     assert items["pop"]["summary"].startswith("Takes the oldest value.")
     # `doc` and `help` read the same module: the same exports, in the same order.
     documented = run(cli() + ["--json", "doc", "std/queue"], env=vm_environment(), cwd=tmp_path)
@@ -33,9 +33,9 @@ def test_one_function_has_the_fields_of_a_builtin_help(tmp_path):
     assert result.code == 0, result.stderr
     item = json.loads(result.stdout)
     assert item["name"] == "pop" and item["kind"] == "function" and item["module"] == "std/queue"
-    assert item["signature"] == "pop(queue: QueueState) -> Result[Popped]"
-    assert (item["arity"], item["result"]) == (1, "Result[Popped]")
-    assert item["parameters"] == [{"name": "queue", "type": "QueueState", "default": None}]
+    assert item["signature"] == "pop[T](queue: Queue[T]) -> Result[Popped[T]]"
+    assert (item["arity"], item["result"]) == (1, "Result[Popped[T]]")
+    assert item["parameters"] == [{"name": "queue", "type": "Queue[T]", "default": None}]
     assert item["description"].startswith("Takes the oldest value.")
     assert item["summary"] == item["description"]
     assert "effects" not in item
@@ -97,10 +97,11 @@ def test_std_http_lists_its_builtin_records_and_handles(tmp_path):
 
 
 def test_a_struct_lists_its_fields(tmp_path):
-    item = json.loads(help_std(["std/queue.QueueState"], "--json", cwd=tmp_path).stdout)
+    item = json.loads(help_std(["std/queue.Popped"], "--json", cwd=tmp_path).stdout)
     assert item["kind"] == "struct" and "arity" not in item
     assert item["fields"] == [
-        {"name": "items", "type": "List[String]", "default": None, "doc": "The values, oldest first."},
+        {"name": "value", "type": "T", "default": None, "doc": "The oldest value."},
+        {"name": "remaining", "type": "Queue[T]", "default": None, "doc": "The queue after the value was removed."},
     ]
 
 
@@ -109,7 +110,7 @@ def test_text_form(tmp_path):
     assert listed.code == 0, listed.stderr
     lines = listed.stdout.split("\n")
     assert lines[0] == "std/queue"
-    assert "  pop(queue: QueueState) -> Result[Popped]" in lines
+    assert "  pop[T](queue: Queue[T]) -> Result[Popped[T]]" in lines
     # A list line is the first sentence only; the JSON summary keeps the whole paragraph.
     assert "      Takes the oldest value." in lines
     long = help_std(["std/mime"], cwd=tmp_path).stdout.split("\n")
@@ -117,7 +118,7 @@ def test_text_form(tmp_path):
     assert shown.endswith("…") and len(shown) <= 6 + 101
     one = help_std(["std/queue.pop"], cwd=tmp_path)
     lines = one.stdout.split("\n")
-    assert lines[0] == "pop(queue: QueueState) -> Result[Popped]"
+    assert lines[0] == "pop[T](queue: Queue[T]) -> Result[Popped[T]]"
     assert lines[1].startswith("Takes the oldest value.")
 
 
