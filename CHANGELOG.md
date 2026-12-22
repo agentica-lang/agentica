@@ -14,7 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- A task deep in a recursion that allocates runs faster (6 times at 900,000 calls); it can hold up to as many more bytes as its registers take, less near `--max-heap` (#2267).
+- A task deep in a recursion that allocates runs faster (almost 5 times at 900,000 calls); its peak memory can be higher (310 MB and not 175 MB there) (#2267).
 
 ## [0.47.1] - 2026-12-22
 

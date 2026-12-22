@@ -186,18 +186,19 @@ does not make obvious:
   is what shows that there is none, and the GC stress build fills every part
   that is let go with the byte `0xEE`, which is no value.
 - At the start of a turn, once the task has bumped 1 MiB since the last time, or
-  the bytes of the registers up to its top frame when they are more (the
-  evacuation reads them all, so a task deep in a recursion pays for that once
-  per as many bytes, and holds up to about that much in chunks; once three
-  quarters of `--max-heap` are in use, `agc_heap_tight`, 1 MiB is the mark
-  again, since a collection frees no chunk of a window), `evacuate`
-  (`vm/task.c`) copies the young values that the task's frames reach into libgc,
-  with a table that keeps their sharing, and points the roots at the copies: the
-  registers of its frames and, for a native frame (`agc_native_evac`), its list,
-  block, accumulator, item and cursor, the items its list builder has written
-  and a filter's kept items, which are forwarded in place, each once. A
-  builder's list that is in the window is built again in libgc with the items
-  written so far (`agc_list_builder_evac`). Each layout copies its children
+  the bytes of the registers up to its top frame when they are more, up to 16
+  MiB (`YOUNG_DEEP`: the evacuation reads them all, so a task deep in a
+  recursion does not pay for that at every MiB, and the cap bounds what it holds
+  in chunks and what one evacuation copies; once three quarters of `--max-heap`
+  are in use, `agc_heap_tight`, 1 MiB is the mark again, since a collection
+  frees no chunk of a window), `evacuate` (`vm/task.c`) copies the young values
+  that the task's frames reach into libgc, with a table that keeps their
+  sharing, and points the roots at the copies: the registers of its frames and,
+  for a native frame (`agc_native_evac`), its list, block, accumulator, item and
+  cursor, the items its list builder has written and a filter's kept items,
+  which are forwarded in place, each once. A builder's list that is in the
+  window is built again in libgc with the items written so far
+  (`agc_list_builder_evac`). Each layout copies its children
   (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list leaf
   in a collector slab (a big build) that holds young values is copied too. Then
   the window's chunks are let go. The table (object in the window to its copy)
@@ -311,15 +312,15 @@ does not make obvious:
   `make vm-gc-stress` runs the goldens in this mode, and the weekly sweep the
   VM test modules (`make sweep-young-check`).
 - Known limits. An evacuation clears the registers above the task's frames,
-  which held stale pointers into the window, and first halves the register
-  file when a deep call left it more than four times what the frames need,
-  from the second evacuation in a row that finds it so. A register of a live
-  frame that the frame has not written yet holds what an earlier call left
-  there since the last evacuation, a value of the window, which is copied
-  like any other. A root that points into a chunk let go would be taken for
-  a young value once that chunk is used again: the check mode ends the run
-  with `a stale root` when an evacuation or an escape meets one
-  (`agc_young_stale`). ASan builds never use chunks.
+  which held stale pointers into the window, and first halves the register file,
+  and the array of frames, when a deep call left it more than four times what is
+  in use, from the second evacuation in a row that finds one so. A register of a
+  live frame that the frame has not written yet holds what an earlier call left
+  there since the last evacuation, a value of the window, which is copied like
+  any other. A root that points into a chunk let go would be taken for a young
+  value once that chunk is used again: the check mode ends the run with
+  `a stale root` when an evacuation or an escape meets one (`agc_young_stale`).
+  ASan builds never use chunks.
 
 ### 5.4 Shared small values
 

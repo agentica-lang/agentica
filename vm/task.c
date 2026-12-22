@@ -1203,6 +1203,7 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 }
 
 #define REGISTERS_SPARE ((size_t)256)
+#define FRAMES_SPARE ((size_t)128)
 
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start or the end of a turn:
    the task runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the
@@ -1218,20 +1219,28 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
     if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
-  /* What the registers above the frames still hold of the window that is gone. A register file that a deep call
-     left more than four times what the frames need (and some spare) is halved, from the second evacuation in a row
-     that finds it so: a task that goes deep again and again keeps its file, and one that stays shallow pays, over
-     all its evacuations, about twice the size the file had. Half of 2^k - 1 registers is the size before it
-     (stack_capacity in vm/interp.c), and the next deep call grows the file as the first one did. */
-  bool oversized = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
-  if (oversized && t->young.window->oversized) {
+  /* What the registers above the frames still hold of the window that is gone. A register file or a frame array
+     that a deep call left more than four times what is in use (and some spare) is halved, from the second evacuation
+     in a row that finds one so: a task that goes deep again and again keeps them, and one that stays shallow pays,
+     over all its evacuations, about twice the size they had. Half of 2^k - 1 items is the size before it
+     (stack_capacity in vm/interp.c), and the next deep call grows them as the first one did. */
+  bool wide = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
+  bool deep = t->frame_capacity > 4 * (t->frame_count + FRAMES_SPARE);
+  if (wide && t->young.window->oversized) {
     size_t half = (t->reg_capacity - 1) / 2;
     agc_value *regs = agc_alloc(agc_size_mul(half, sizeof *regs));
     memcpy(regs, t->regs, live * sizeof *regs);
     t->regs = regs;
     t->reg_capacity = half;
   }
-  t->young.window->oversized = oversized;
+  if (deep && t->young.window->oversized) {
+    uint32_t half = (t->frame_capacity - 1) / 2;
+    agc_frame *frames = agc_alloc(agc_size_mul(half, sizeof *frames));
+    memcpy(frames, t->frames, t->frame_count * sizeof *frames);
+    t->frames = frames;
+    t->frame_capacity = half;
+  }
+  t->young.window->oversized = wide || deep;
   for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
   if (all) agc_young_idle(&t->young);
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu registers=%zu", t->id, e.copied,
@@ -1317,10 +1326,9 @@ static size_t register_bytes(const agc_vm *vm, const agc_task *t) {
   return top * sizeof(agc_value);
 }
 
-/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed, and that
-   mark holds while the heap is nearly at --max-heap: a collection frees no chunk of a window. */
+/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed. */
 static bool start_due(const agc_vm *vm, const agc_task *t) {
-  return agc_young_due(&t->young, 0) && (agc_young_due(&t->young, register_bytes(vm, t)) || agc_heap_tight());
+  return agc_young_due(&t->young, 0) && agc_young_due(&t->young, register_bytes(vm, t));
 }
 
 /* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The tasks are counted only over

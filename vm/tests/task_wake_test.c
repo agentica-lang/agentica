@@ -247,6 +247,16 @@ static void test_runnext(void) {
   vm.runnext_on = false;
 }
 
+/* A sweep, as after a collection, with T the only parked task listed. */
+static void sweep_parked(agc_task *t) {
+  agc_task **list = agc_alloc(sizeof *list);
+  list[0] = t;
+  vm.rt->young_parked = list;
+  vm.rt->young_parked_n = vm.rt->young_parked_cap = 1;
+  atomic_store(&vm.rt->young_swept, agc_gc_number() - 1);
+  agc_young_sweep(&vm);
+}
+
 /* A sweep after a collection hands the task in runnext to the global queue first, so an idle scheduler can take it
    instead of waiting for the sweep; a task woken during the sweep also goes to the queue, vm.runnext_on comes back
    after, and when no collection ran, runnext stays. */
@@ -271,17 +281,39 @@ static void test_runnext_before_sweep(void) {
   atomic_store(&parked->cancelled, true);
   atomic_store(&waiter->state, AGC_TASK_PARKED);
   agc_task_enqueue(&parked->waiters, &parked->waiters_tail, waiter);
-  agc_task **list = agc_alloc(sizeof *list);
-  list[0] = parked;
-  vm.rt->young_parked = list;
-  vm.rt->young_parked_n = vm.rt->young_parked_cap = 1;
-
-  atomic_store(&vm.rt->young_swept, agc_gc_number() - 1);
-  agc_young_sweep(&vm);
+  sweep_parked(parked);
   assert(vm.runnext == NULL && vm.runnext_on);
   assert(agc_task_next(&other) == a && agc_task_next(&other) == waiter && agc_task_next(&other) == NULL);
 
   vm.runnext_on = false;
+}
+
+/* A frame array that a deep call left is halved from the second evacuation in a row that finds it so, down to a size
+   near what is in use, and keeps its frames. */
+static void test_frames_shrink(void) {
+  if (!agc_young_on) return;
+  agc_function function = {.registers = 1};
+  agc_program program = {.functions = &function};
+  vm.rt->program = &program;
+  agc_task *t = agc_new_task(&vm);
+  t->reg_capacity = 15;
+  t->regs = agc_alloc(t->reg_capacity * sizeof *t->regs);
+  t->frame_capacity = (1u << 14) - 1;
+  t->frames = agc_alloc(t->frame_capacity * sizeof *t->frames);
+  t->frame_count = 1;
+  t->frames[0] = (agc_frame){.pc = 77};
+  t->young.chunks = true;
+  uint32_t seen[] = {(1u << 14) - 1, (1u << 13) - 1, (1u << 12) - 1, (1u << 11) - 1, (1u << 10) - 1, (1u << 9) - 1,
+                     (1u << 9) - 1};
+  for (size_t k = 0; k < sizeof seen / sizeof *seen; k++) {
+    agc_young *before = agc_young_enter(&t->young);
+    (void)agc_alloc_young(16);
+    agc_young_leave(before);
+    atomic_store(&t->state, AGC_TASK_PARKED);
+    sweep_parked(t);
+    assert(t->state == AGC_TASK_PARKED && t->frame_capacity == seen[k] && t->frames[0].pc == 77);
+  }
+  vm.rt->program = NULL;
 }
 
 int main(void) {
@@ -296,6 +328,7 @@ int main(void) {
   test_cancel_against_park();
   test_runnext();
   test_runnext_before_sweep();
+  test_frames_shrink();
   puts("task wake tests passed");
   return 0;
 }
