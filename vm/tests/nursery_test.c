@@ -219,6 +219,13 @@ int main(void) {
     assert(agc_young_park_due(&young, 0) && !agc_young_park_due(&young, (size_t)16 << 20));
     taken = young.window->taken;
     assert(sum == taken && taken < ((size_t)1 << 20) && !agc_young_share_due(&young, 2, 0));
+    /* The start of a turn: from 1 MiB bumped, or from the registers' bytes when they are more. */
+    size_t full = young.window->full;
+    assert(!agc_young_due(&young, 0));
+    young.window->full = (size_t)1 << 20;
+    assert(agc_young_due(&young, 0) && agc_young_due(&young, (size_t)1 << 20) &&
+           !agc_young_due(&young, (size_t)2 << 20));
+    young.window->full = full;
     sum = (size_t)32 << 20;
     assert(agc_young_crowded(&young) && agc_young_share_due(&young, 1024, 0) && !agc_young_share_due(&young, 16, 0));
     /* The registers' bytes are a floor of the share. */

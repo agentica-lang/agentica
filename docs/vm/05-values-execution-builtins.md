@@ -185,29 +185,30 @@ does not make obvious:
   another task's values, or zero: the check mode, where no chunk is used again,
   is what shows that there is none, and the GC stress build fills every part
   that is let go with the byte `0xEE`, which is no value.
-- At the start of a turn, once the task has bumped 1 MiB since the last time,
-  `evacuate` (`vm/task.c`) copies the young values that the task's frames
-  reach into libgc, with a table that keeps their sharing, and points the
-  roots at the copies: the registers of its frames and, for a native frame
-  (`agc_native_evac`), its list, block, accumulator, item and cursor, the
-  items its list builder has written and a filter's kept items, which are
-  forwarded in place, each once. A builder's list that is in the window is
-  built again in libgc with the items written so far
-  (`agc_list_builder_evac`). Each layout copies its children
-  (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
-  leaf in a collector slab (a big build) that holds young values is copied
-  too. Then the window's chunks are let go. The table (object in the window
-  to its copy) belongs to the task and lasts for the window, so the escapes
-  below and the evacuation share it: a value leaves the window once, however
-  many tasks get it. The parts of a window are kept sorted by address, so
-  the test "is this object young" is a binary search. What only a task
-  with chunks needs (the table, the held parts, the count of bytes) is in an
-  `agc_young_window` made with the first chunk, so a task without chunks
-  stays small. A `gc` trace line
-  `evacuate task= copied= registers=` reports each one, with the size of
-  the task's register file after it and the copies that it made
-  itself (not the escapes before it). The GC stress build evacuates
-  at the start of every turn after one that bumped.
+- At the start of a turn, once the task has bumped 1 MiB since the last time, or
+  the bytes of the registers up to its top frame when they are more (the
+  evacuation reads them all, so a task deep in a recursion pays for that once
+  per as many bytes, and holds up to about that much in chunks), `evacuate`
+  (`vm/task.c`) copies the young values that the task's frames reach into libgc,
+  with a table that keeps their sharing, and points the roots at the copies: the
+  registers of its frames and, for a native frame (`agc_native_evac`), its list,
+  block, accumulator, item and cursor, the items its list builder has written
+  and a filter's kept items, which are forwarded in place, each once. A
+  builder's list that is in the window is built again in libgc with the items
+  written so far (`agc_list_builder_evac`). Each layout copies its children
+  (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list leaf
+  in a collector slab (a big build) that holds young values is copied too. Then
+  the window's chunks are let go. The table (object in the window to its copy)
+  belongs to the task and lasts for the window, so the escapes below and the
+  evacuation share it: a value leaves the window once, however many tasks get
+  it. The parts of a window are kept sorted by address, so the test "is this
+  object young" is a binary search. What only a task with chunks needs (the
+  table, the held parts, the count of bytes) is in an `agc_young_window` made
+  with the first chunk, so a task without chunks stays small. A `gc` trace line
+  `evacuate task= copied= registers=` reports each one, with the size of the
+  task's register file after it and the copies that it made itself (not the
+  escapes before it). The GC stress build evacuates at the start of every turn
+  after one that bumped.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
   running task's chunks copied into libgc. A store of a value where another
   task can read it, or in an object that no evacuation follows, stores the

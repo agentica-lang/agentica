@@ -7,7 +7,8 @@ import json
 
 import pytest
 
-from tests.agentica_test import cli, compile_text, run, run_vm, scaled, vm_environment
+from tests.agentica_test import SKIP_BUILD, cli, compile_text, run, run_vm, scaled, skip_if, vm_environment
+from tests.test_vm_heap_limit import OTHER_BUILD
 
 CODE = "RUNTIME-STACK-OVERFLOW"
 MOST = 1_000_000
@@ -57,6 +58,15 @@ def main() -> Void
 end
 """
 
+DOWN = """\
+def down(n: Int) -> Int
+  return 0 if n == 0
+
+  1 + down(n - 1)
+end
+
+"""
+
 ONE = "def main() -> Void\n  puts(1)\nend\n"
 
 
@@ -90,6 +100,61 @@ def test_blocks_of_builtins_and_many_tasks_recurse_past_the_default(tmp_path, ji
     assert run_vm(bytecode, "--jit", jit, args=["20000"], timeout=scaled(120)).code == 1
 
 
+# Over 16 registers for each call, so the 2^24 registers of a task end the recursion before the limit.
+WIDE = """\
+def wide(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int) -> Int
+  return 0 if n == 0
+
+  s = a + b
+  t = c + d
+  u = e + f
+  v = g + h
+  w = i + j
+  1 + wide(n - 1, s, t, u, v, w, f, g, h, i, j, k)
+end
+
+def main() -> Void
+  puts(wide(999_998, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+end
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("jit", ["off", "always"])
+def test_calls_reach_the_largest_limit_or_end_at_the_registers_of_a_task(tmp_path, jit):
+    flags = ["--jit", jit, "--max-heap", "1G", "--max-depth", str(MOST)]
+    small = compile_text(DOWN + "def main() -> Void\n  puts(down(%d))\nend\n" % (MOST - 2), "small", tmp_path)
+    result = run_vm(small, *flags, timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, "%d\n" % (MOST - 2), ""), result
+    result = run_vm(compile_text(WIDE, "wide", tmp_path), "--json", *flags, timeout=scaled(120))
+    found = json.loads(result.stderr)
+    assert (result.code, result.stdout, found["code"]) == (1, "", CODE), result
+    assert found["range"]["start"] == {"line": 9, "column": 7}, found
+    assert found["stack"][0]["repeat"] < MOST - 2, found
+
+
+# An evacuation of the young chunks reads every register of the task: at this depth they are over 10 MB, and the 100 MB
+# of strings made there may not have them read once for each MB.
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the young chunks of the default build")
+def test_a_deep_task_that_allocates_is_not_evacuated_once_a_megabyte(tmp_path):
+    source = DOWN.replace("return 0 if", "return burn(1_800_000, 0) if") + """\
+def burn(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  burn(n - 1, total + "item #{n}".length)
+end
+
+def main() -> Void
+  puts(down(200000) > 0)
+end
+"""
+    trace = tmp_path / "trace"
+    env = vm_environment({"AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": str(trace)})
+    result = run_vm(compile_text(source, "deep_alloc", tmp_path), "--max-depth", "300000", env=env, timeout=scaled(120))
+    assert (result.code, result.stdout) == (0, "true\n"), result
+    assert trace.read_text(encoding="utf-8").count(" evacuate ") < 30
+
+
 # The front end needs a deeper stack than 1 to compile the program, and keeps its own limit.
 def test_a_limit_of_one_runs_main_alone_from_its_source(tmp_path):
     source = tmp_path / "one.agc"
@@ -107,15 +172,6 @@ def test_a_bad_depth_is_refused_by_both_commands(tmp_path, value):
         result = run([*cli(), *words], timeout=scaled(60))
         assert (result.code, result.stdout, result.stderr) == (2, "", "%s: %s" % (name, text)), result
 
-
-DOWN = """\
-def down(n: Int) -> Int
-  return 0 if n == 0
-
-  1 + down(n - 1)
-end
-
-"""
 
 PROJECT = {
     "test/deep_test.agc": DOWN + """\

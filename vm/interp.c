@@ -292,7 +292,7 @@ void agc_vm_init(agc_vm *vm, const agc_program *program, FILE *out, FILE *err, i
   rt->max_depth = AGC_DEFAULT_DEPTH;
   agc_vm_init_context(vm, rt);
   vm->outcome = &rt->outcome;
-  vm->rt->main = vm->task = agc_new_task(vm);
+  rt->main = vm->task = agc_new_task(vm);
   agc_random_seed(&vm->task->random, 0);
 }
 

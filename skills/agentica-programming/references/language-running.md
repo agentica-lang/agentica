@@ -45,8 +45,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   would grow past it: one stderr line with `RUNTIME-HEAP-LIMIT`, exit code 70.
   The heap starts at 32M, so a smaller size only stops it from growing.
 - `--max-depth N` (1 to 1000000, default 10000) is how deep calls nest in each
-  task before `RUNTIME-STACK-OVERFLOW`; `agentica test` takes it too, for the
-  tests, the step program and the programs under test.
+  task before `RUNTIME-STACK-OVERFLOW` (a function of more than 16 registers can
+  stop before a very large N); `agentica test` takes it too, for the tests, the
+  step program and the programs under test.
 - `--coverage FILE` writes the line coverage of the run as LCOV (the program's
   files, not `std/` or fetched packages), a failed run too; the JIT is off for
   that run. `agentica test --coverage` (no file) writes the coverage of the

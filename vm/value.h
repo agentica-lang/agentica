@@ -856,10 +856,11 @@ typedef struct {
   agc_evac_item *todo;
   size_t todo_cap, todo_n, copied;
 } agc_evac;
-bool agc_young_due(const agc_young *young);
+/* Whether an evacuation is due at the start of a turn: at a mark that grows with SCAN, the bytes of the registers an
+   evacuation reads (0 asks whether any SCAN could make it due). */
+bool agc_young_due(const agc_young *young, size_t scan);
 /* The same at the end of a turn, after which agc_young_idle lets go what agc_evac_end keeps for the next window. For
-   a task that ends it parked: at a lower mark, which grows with SCAN, the bytes of the registers an evacuation reads
-   (0 asks whether any SCAN could make it due). For any other: while the chunks of the tasks that can run are over
+   a task that ends it parked: at a lower mark. For any other: while the chunks of the tasks that can run are over
    their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS, and SCAN at least. agc_young_parked takes the
    chunks that a parked task still holds out of the sum, and agc_young_resumed, at the start of its next turn, puts
    them back. */

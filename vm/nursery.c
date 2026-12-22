@@ -27,8 +27,8 @@
 #define CHUNK_SLACK ((size_t)16)
 /* The check mode maps whole pages; 64 KiB covers the page size of every target. */
 #define CHECK_PAGE ((size_t)65536)
-/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation: a
-   window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
+/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation, or
+   the bytes of its registers when they are more: a window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
 #define YOUNG_PARK ((size_t)1)
@@ -312,13 +312,17 @@ static bool bumped(const agc_young *y, size_t bytes) {
   return w->full + open >= bytes;
 }
 
-bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
+/* An evacuation reads every register of the task's frames, so each mark is at least their bytes: a task deep in a
+   recursion reads them once per as many bytes made, and holds in chunks about what its registers take. */
+bool agc_young_due(const agc_young *y, size_t scan) {
+#ifdef AGC_GC_STRESS
+  scan = 0;
+#endif
+  return bumped(y, scan > YOUNG_WINDOW ? scan : YOUNG_WINDOW);
+}
 
 bool agc_young_park_due(const agc_young *y, size_t scan) {
   if (!y->regions) return false;
-  /* An evacuation reads every register of the task's frames, so the mark is at least their bytes: a task that parks
-     deep in a recursion reads them once per as many bytes made, and holds in chunks at most what its registers
-     take. */
 #ifdef AGC_GC_STRESS
   /* The GC stress build evacuates at every park. */
   scan = 0;

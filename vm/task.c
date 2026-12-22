@@ -1308,15 +1308,26 @@ void agc_young_sweep(agc_vm *vm) {
   (void)agc_young_pool_enter(pool);
 }
 
-/* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The registers an evacuation
-   reads are taken as those up to the top frame's, with no walk of the frames: this runs at every park. The tasks
-   are counted only over the budget. */
+/* The bytes of the registers that an evacuation of T reads, taken as those up to the top frame's, with no walk of the
+   frames: this runs at every park. */
+static size_t register_bytes(const agc_vm *vm, const agc_task *t) {
+  if (!t->frame_count) return 0;
+  const agc_frame *f = &t->frames[t->frame_count - 1];
+  size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
+  return top * sizeof(agc_value);
+}
+
+/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed. */
+static bool start_due(const agc_vm *vm, const agc_task *t) {
+  return agc_young_due(&t->young, 0) && agc_young_due(&t->young, register_bytes(vm, t));
+}
+
+/* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The tasks are counted only over
+   the budget. */
 static bool end_due(const agc_vm *vm, const agc_task *t, bool parked) {
   const agc_young *y = &t->young;
   if (!t->frame_count || (!parked && !agc_young_crowded(y))) return false;
-  const agc_frame *f = &t->frames[t->frame_count - 1];
-  size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
-  size_t scan = top * sizeof(agc_value);
+  size_t scan = register_bytes(vm, t);
   return parked ? agc_young_park_due(y, scan) : agc_young_share_due(y, pending_tasks(vm) + 1, scan);
 }
 
@@ -1336,7 +1347,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
     t->young.owner = t->id;
     t->young.sum = &vm->rt->young_taken;
     agc_young_resumed(&t->young);
-    if (agc_young_due(&t->young)) evacuate(vm, t, false);
+    if (start_due(vm, t)) evacuate(vm, t, false);
   }
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);

@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "1ab795818245"
+source_hash: "a9ed8252b602"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -196,7 +196,7 @@ La primera línea es la declaración. Cada una de las demás líneas es un uso, 
 |---|---|
 | `--max-steps N` | se detiene tras `N` pasos (`RUNTIME-STEP-LIMIT`). Cada planificador toma los pasos por lotes, así que el límite puede saltar un poco tarde; `--schedulers 1` mantiene el conteo exacto |
 | `--max-heap SIZE` | termina la ejecución cuando la memoria del programa crecería más allá de `SIZE`: bytes, o un número con `K`, `M` o `G` (`256M`), hasta `1024G`. La ejecución termina con una línea que contiene `RUNTIME-HEAP-LIMIT` (un objeto JSON con `code` y `message` bajo `--json`) y con el código de salida 70; la salida que aún está en un búfer se pierde, como cuando se acaba la memoria. El límite se aplica al heap recolectado de todo el proceso, que empieza en 32M y contiene lo que usó compilar el programa, así que un tamaño menor solo evita que crezca. Cuenta la memoria de `JSON.parse`; otros búferes fuera del heap (archivos, sockets, zlib) no cuentan |
-| `--max-depth N` | permite que las llamadas se aniden `N` niveles en cada tarea, de 1 a 1000000 (predeterminado 10000), antes de `RUNTIME-STACK-OVERFLOW`. Una función pequeña ocupa hasta 200 bytes por cada llamada anidada. Un valor incorrecto termina con el código 2. Los callbacks que llama C mantienen [su propio límite](/library/io-and-system/native/types/) |
+| `--max-depth N` | permite que las llamadas se aniden `N` niveles en cada tarea, de 1 a 1000000 (predeterminado 10000), antes de `RUNTIME-STACK-OVERFLOW`. Una función pequeña ocupa hasta 200 bytes por cada llamada anidada. Una tarea guarda como máximo 16.777.216 valores, así que una de más de 16 registros puede detenerse antes de un `N` muy grande, con el mismo error. Un valor incorrecto termina con el código 2. Los callbacks que llama C mantienen [su propio límite](/library/io-and-system/native/types/) |
 | `--seed N` | hace que `Random` repita los mismos números |
 | `--flush-timeout MS` | espera como máximo `MS` ms a los datos de archivos, la salida, las liberaciones de memoria nativa y los búferes de escritura de los sockets cerrados al final, y después avisa. Por defecto 30000, como máximo 86400000. Variable de entorno `AGENTICA_FLUSH_TIMEOUT_MS` |
 | `--schedulers N` | hilos planificadores, de 1 a 1024; de forma predeterminada, uno por núcleo lógico. Variable de entorno `AGENTICA_SCHEDULERS` (un valor vacío cuenta como no definido). `--schedulers 1` ejecuta una tarea cada vez, en un orden fijo. Un valor incorrecto termina con el código de salida 2; `agentica test` solo toma la variable de entorno |
