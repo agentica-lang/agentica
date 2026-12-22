@@ -98,9 +98,9 @@ struct Config
   steps_root: String
   steps_error: String
   steps_given: Bool
-  # The command that runs a program under test: the binary, then the user's --deny-* flags, --sandbox and
-  # --max-depth N, which every child that runs the user's code gets too (see `user_flags`). The runner itself
-  # runs without them.
+  # The command that runs a program under test: the binary, then the user's --deny-* flags, --sandbox, --max-heap
+  # SIZE and --max-depth N, which every child that runs the user's code gets too (see `user_flags`). The runner
+  # itself runs without them.
   agentica: List[String]
   count: Int
   empty_path: String
@@ -1244,7 +1244,7 @@ def run_folder(config: Config) -> String
   Path.resolve(Path.join([config.report_path, ".."]).unwrap_or("")).unwrap_or("")
 end
 
-# The user's --deny-* flags, --sandbox and --max-depth N: the words after the binary in `agentica`.
+# The user's --deny-* flags, --sandbox, --max-heap SIZE and --max-depth N: the words after the binary in `agentica`.
 def user_flags(config: Config) -> List[String] = config.agentica.drop(1)
 
 def failure(code: String, message: String, span: Report.Span) -> Report.Verdict

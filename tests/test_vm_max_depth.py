@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tests.agentica_test import SKIP_BUILD, cli, compile_text, run, run_vm, scaled, skip_if, vm_environment
+from tests.agentica_test import SKIP_BUILD, cli, compile_text, run, run_vm, scaled, skip_if, vm_environment, write_tree
 from tests.test_vm_heap_limit import OTHER_BUILD
 
 CODE = "RUNTIME-STACK-OVERFLOW"
@@ -203,10 +203,7 @@ Feature: depth
     ([], [], 0), (["--max-depth", "50000"], [], 3), ([], ["--max-depth", "50000"], 3),
 ], ids=["default", "before", "after"])
 def test_the_flag_reaches_every_process_of_agentica_test(tmp_path, before, after, passed):
-    for name, text in PROJECT.items():
-        path = tmp_path / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(tmp_path, PROJECT)
     result = run([*cli(), "--json", *before, "test", *after], cwd=tmp_path, env=vm_environment(), timeout=scaled(120))
     report = json.loads(result.stdout)
     assert (report["passed"], report["failed"]) == (passed, 3 - passed), result

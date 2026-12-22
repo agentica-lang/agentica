@@ -148,11 +148,6 @@ def prepare_and_run(
 
   steps = try compile_steps(directory, chosen, settings)
   entries = try compile_tests(discovered, directory, settings, !options.no_cache)
-  depth: List[String] = []
-  if options.max_depth > 0
-    depth = ["--max-depth", options.max_depth.to_s]
-  end
-
   config = Runner.Config(
     vm: options.vm,
     steps_bytecode: steps.bytecode,
@@ -160,7 +155,7 @@ def prepare_and_run(
     steps_root: steps.root,
     steps_error: steps.failure,
     steps_given: steps.given,
-    agentica: options.agentica.concat(options.deny).concat(depth),
+    agentica: options.agentica.concat(options.deny).concat(options.limits),
     count: entries.size,
     empty_path: empty_path(given),
     empty_message: empty_message(given),

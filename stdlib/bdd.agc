@@ -709,11 +709,11 @@ end
 # the name of the program. Scenarios that start at once may each compile it; the rename keeps one. The name counts the
 # real path and text of `file` and the environment that changes what the front end builds (`compile_env_line`), so a
 # step that rewrites the program or sets AGENTICA_PATH gets a new compile, but a change to a file it imports during the
-# run does not. `compile` gets the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox and
-# --max-depth N): under the --deny-* flags it refuses a native module that needs a build instead of building it. An
-# error means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does not
-# compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the runner
-# gave no folder.
+# run does not. `compile` gets the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox, --max-heap
+# SIZE and --max-depth N): under the --deny-* flags it refuses a native module that needs a build instead of building
+# it. An error means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does
+# not compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the
+# runner gave no folder.
 def compiled(settings: Settings, file: String, env: Map[String, String], options: Process.Options) -> Result[String]
   return error("no folder for compiled programs", kind: "argument") if settings.programs == ""
 

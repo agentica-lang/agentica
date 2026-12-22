@@ -72,7 +72,7 @@ agentica [--ai|--json] [--seed N] test [PATH...] [--steps FILE] [--only TEXT] [-
   report always has it; a usage report has `null` when no `--seed` was given.
 - **Permissions.** Step handlers and programs under test can start programs.
   `agentica test` takes the `--deny-*` flags and `--sandbox`, in front of `test`
-  or after it, and `--max-depth N` the same way. They reach every test file,
+  or after it, and `--max-heap SIZE` and `--max-depth N` the same way. They reach every test file,
   step program and program under test, not the runner, which still reads the
   test folders and starts them. With `--deny-run` (or `--sandbox`) a step cannot
   start a program under test. Under `--deny-fs` a missing program under test
