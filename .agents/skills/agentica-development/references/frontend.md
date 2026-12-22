@@ -62,6 +62,15 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `Checker.Recovered.passed`, also beside a broken one, so those checks are
     cheap. `test_check_groups.py` compares both, also over random edits, and
     says which files a group takes.
+  - Files that passed (`check_proof.agc`): an entry also holds the digest at
+    which its file passed as a root and the files its imports name. The next
+    `check` makes that digest from the texts and the entries, with no parse,
+    and resolves every import again; the same digest is `ok`. So whatever can
+    change the verdict of a root must be in the text, in the tree digest
+    (`Modules.shape_of`, `origin_text`), in `CheckCache.root_digest`, in the
+    head of the entry (`io/cache_files.agc`), or be looked at again by
+    `check_proof.agc`. Only a new input that no text shows needs work: add it
+    to one of these, with a case in `test_check_groups.py`.
 
 ### Pure core, one port
 

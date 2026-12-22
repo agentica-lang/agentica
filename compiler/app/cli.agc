@@ -23,6 +23,7 @@
 import Core from "../analysis/analysis"
 import Cache from "../analysis/cache"
 import CheckGroup from "../analysis/check_group"
+import Proof from "../analysis/check_proof"
 import Front from "../analysis/front"
 import Driver from "../bdd/bdd_driver"
 import Opts from "../bdd/bdd_options"
@@ -664,13 +665,23 @@ def check_all(session: Session, paths: List[String]) -> Int
   end
 end
 
-# The entry of each file of `roots`. The files that one program may hold are checked together, and each one that does
-# not pass there is then checked alone, which gives its problem.
+# The entry of each file of `roots`. A file that passed before passes when nothing changed. The files that one program
+# may hold are checked together, and each one that does not pass there is then checked alone, which gives its problem.
 def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCheck.Entry]
   paths = roots.map do |root: SymbolPaths.Root| root.typed end
   progress = Progress(entries: {}, parses: Modules.no_parses())
   project = ""
-  for batch in CheckGroup.batches(session.settings.workspace, paths)
+  workspace = session.settings.workspace
+  batches: List[List[Int]] = []
+  for places in CheckGroup.projects(workspace, paths)
+    known = Proof.unchanged(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]))
+    same = places.select do |at: Int| known.include?(paths[at]) end
+    progress = check_left(session, paths, same, known, progress)
+    left = places.select do |at: Int| !known.include?(paths[at]) end
+    batches = batches.concat(CheckGroup.batches(workspace, paths, left))
+  end
+
+  for batch in batches
     if batch.size > 1
       answer = CheckGroup.check(batch.map do |at: Int| paths[at] end, check_settings(session, paths[batch[0]]))
       progress = check_left(session, paths, batch, answer.passed, progress.with(parses: answer.parses))
@@ -831,7 +842,10 @@ end
 def program(session: Session, verb: String, rest: List[String]) -> Int
   source = rest[0]
   if verb == "check"
-    return verdict(session, source, Core.check(Cache.empty(), check_settings(session, source), source))
+    settings = check_settings(session, source)
+    return verdict(session, source, Core.Verdict.Passed) if Proof.unchanged([source], settings).size > 0
+
+    return verdict(session, source, Core.check(Cache.empty(), settings, source))
   end
 
   plan = CliRun.cache_plan(session.options, session.settings, verb, source)
@@ -939,7 +953,10 @@ end
 # The settings `check` reads `file` with: the check cache. Whether the file is a test is the check's own
 # (analysis/analysis.agc, modules/test_files.agc).
 def check_settings(session: Session, file: String) -> Env.Settings
-  CheckCache.attach(session.settings, file, !session.options.no_cache)
+  settings = CheckCache.attach(session.settings, file, !session.options.no_cache)
+  return settings if session.buffer_file == ""
+
+  CheckCache.sparing(settings, session.buffer_file)
 end
 
 def read(session: Session, verb: String, rest: List[String], plan: BytecodeCache.Plan) -> Int

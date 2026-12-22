@@ -3,20 +3,26 @@
 ## again either. The machine keeps one entry for each file of a program (io/check_cache.agc, `Workspace.CheckCache`);
 ## this file decides what an entry says and when it may be used, and does no I/O.
 ##
-## An entry holds five things about the text of one file: its SHA-256, the tree digest at which the file passed a check
-## (`tree`), whether the text follows the style rule blank_line_after_end (`styled`), the stub, and the type of each of
-## its constants (type_code.agc). The tree digest is the SHA-256 of the text, of the shape of the file (the package it
-## belongs to and the names its imports bind) and of the tree digests of the files it imports, so it changes when the
-## file or anything under it changes. A module whose tree digest is the one its entry vouches for, and whose constants
-## the entry types, is `clean`: every function body and constant in it passed the check of that tree, and a new check
-## of the same tree gives the same result, since a body is checked from the text of its module and the declarations and
-## constants of what it imports and nothing else. The checker skips the bodies, constants and field defaults of the
-## clean modules (`Checker.check_query_taking`) and reads the types of their constants from the entry. `styled` is a
-## fact about the text alone, so it does not need the tree: a text that the entry says is styled is not lexed again for
-## the style rule (check_style.agc); a text that breaks the rule is never marked, and is lexed and reported as always.
+## An entry holds seven things about the text of one file: its SHA-256, the tree digest at which the file passed a
+## check (`tree`), the digest at which it passed as a root (`root`), whether the text follows the style rule
+## blank_line_after_end (`styled`), the stub, the files its imports name, and the type of each of its constants
+## (type_code.agc). The tree digest is the SHA-256 of the text, of the shape of the file (what its project or package
+## says of it and the files its imports name and reach, Modules.shape_of) and of the tree digests of the files it
+## imports, so it changes when the file or anything under it changes. A module whose tree digest is the one its entry
+## vouches for, and whose constants the entry types, is `clean`: every function body and constant in it passed the
+## check of that tree, and a new check of the same tree gives the same result, since a body is checked from the text of
+## its module and the declarations and constants of what it imports and nothing else. The checker skips the bodies,
+## constants and field defaults of the clean modules (`Checker.check_query_taking`) and reads the types of their
+## constants from the entry. `styled` is a fact about the text alone, so it does not need the tree: a text that the
+## entry says is styled is not lexed again for the style rule (check_style.agc); a text that breaks the rule is never
+## marked, and is lexed and reported as always.
 ##
 ## An entry speaks for the bodies of its own file only: a file it imports may have a problem in a body, which a check
 ## of several files at once (analysis/check_group.agc) saw. That file has no entry for the tree, so a check finds it.
+## `root` speaks for the whole program of the file: it is made of the tree digest and how the file is read
+## (`root_digest`), and is kept only when the program had no problem. With `imports`, the next run makes the tree
+## digest from the texts and the entries, with no parse (analysis/check_proof.agc), and a root whose digest is the same
+## passes.
 ##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
 ## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
@@ -41,14 +47,17 @@ import Workspace from "workspace"
 ## A constant whose value is shorter than this keeps its value in the stub: it is cheap to read and to check.
 ELIDE_FROM = 24
 
-## What an entry says about the text whose digest was asked for: `tree` is "" when no check vouches for it, `styled` is
-## true when the text has no `end` that the style rule blank_line_after_end refuses (false when it breaks the rule, or
-## nobody looked), `stub` is "" when the entry has none, and `constants` holds the type of each constant of the file by
-## its name, as type_code.agc writes it (all of them, or none).
+## What an entry says about the text whose digest was asked for: `tree` is "" when no check vouches for it, `root` is
+## "" when it did not pass as a root, `styled` is true when the text has no `end` that the style rule
+## blank_line_after_end refuses (false when it breaks the rule, or nobody looked), `stub` is "" when the entry has
+## none, `imports` lists the files that its imports name, as written (Modules.import_files), and `constants` holds the
+## type of each constant of the file by its name, as type_code.agc writes it (all of them, or none).
 struct Entry
   tree: String
+  root: String
   styled: Bool
   stub: String
+  imports: List[String]
   constants: Map[String, String]
 end
 
@@ -61,6 +70,11 @@ def tree_digest(shape: String, digest: String, imported: List[String]) -> String
   pieces = [FORMAT, shape, digest].concat(imported)
   OpenSSL.Digest.sha256_hexdigest(pieces.map(&piece).join("").bytes)
 end
+
+## The digest at which a root passes: its tree digest and whether it is read as a test file, whose `test_*` functions
+## have rules of their own. The rest of the settings does not change what `check` says of a tree that resolved, or is
+## in the head of every entry (io/check_cache.agc: the binary, the environment, the manifests).
+def root_digest(tested: Bool, tree: String) -> String = tree_digest("root #{tested}", tree, [])
 
 ## Every piece is written with its length, so two different lists never give one text.
 def piece(text: String) -> String = "#{text.length}:#{text}"
@@ -88,26 +102,25 @@ def find(cache: Workspace.CheckCache, key: String, digest: String) -> Optional[E
   decode(raw.unwrap!, digest)
 end
 
-## The text of an entry for the text with `digest`: five lines of head, the stub, then one line for each constant.
+## The text of an entry for the text with `digest`: six lines of head, the stub, then one line for each import and one
+## for each constant.
 def encode(digest: String, entry: Entry) -> String
-  tree = entry.tree
-  if tree == ""
-    tree = NO_TREE
-  end
-
-  head = [
-    FORMAT,
-    "text #{digest}",
-    "tree #{tree}",
-    "style #{styled_digit(entry.styled)}",
-    "stub #{entry.stub.length} #{text_digest(entry.stub)}",
-  ].join("\n")
-
-  lines = entry.constants.keys.sort.map do |name: String|
+  imports = entry.imports.map do |file: String| "\n#{IMPORT_START}#{escaped(file)}" end
+  constants = entry.constants.keys.sort.map do |name: String|
     "\n#{CONSTANT_WORD} #{name} #{escaped(entry.constants[name])}"
   end
 
-  head + "\n" + entry.stub + lines.join("")
+  tail = imports.concat(constants).join("")
+  head = [
+    FORMAT,
+    "text #{digest}",
+    "tree #{written_digest(entry.tree)}",
+    "root #{written_digest(entry.root)}",
+    "style #{styled_digit(entry.styled)}",
+    "stub #{entry.stub.length} #{text_digest(entry.stub)} #{text_digest(tail)}",
+  ].join("\n")
+
+  head + "\n" + entry.stub + tail
 end
 
 ## Keeps the entry of the file `key` for the text with `digest`. False when the machine could not.
@@ -145,7 +158,7 @@ end
 private
 
 # The first line of an entry and of every tree digest; change it when the meaning of an entry changes.
-FORMAT = "agentica-check-4"
+FORMAT = "agentica-check-5"
 
 # The digest of a tree and of a text is 64 hex digits; an entry without a vouched tree holds this in its place.
 DIGEST_CHARS = 64
@@ -154,7 +167,10 @@ NO_TREE = "0000000000000000000000000000000000000000000000000000000000000000"
 # `end` closes a function; the stub keeps it and the line break before it.
 END_WORD = "end"
 
-# What follows the tree digest in an entry: the style line and the start of the stub line, which are as long as each
+# What stands between the tree digest and the root digest in an entry.
+ROOT_LINE = "\nroot "
+
+# What follows the root digest in an entry: the style line and the start of the stub line, which are as long as each
 # other.
 STYLED_STUB = "\nstyle 1\nstub "
 UNSTYLED_STUB = "\nstyle 0\nstub "
@@ -162,8 +178,11 @@ UNSTYLED_STUB = "\nstyle 0\nstub "
 # The digits of the length of the stub in an entry, at most.
 SIZE_DIGITS = 12
 
-# The longest line of the head that holds the length of the stub and its digest.
-STUB_LINE_CHARS = 12 + 1 + 64
+# The longest line of the head that holds the length of the stub, its digest and that of the lines after it.
+STUB_LINE_CHARS = 12 + 1 + 64 + 1 + 64
+
+# The start of the line of an import in the tail of an entry.
+IMPORT_START = "import "
 
 # The line of a constant in the tail of an entry: this word, the name and the type, with one space between.
 CONSTANT_WORD = "const"
@@ -187,10 +206,13 @@ end
 # is the content of a file that anyone who can write the folder may have changed.
 def decode(raw: String, digest: String) -> Optional[Entry]
   head = "#{FORMAT}\ntext #{digest}\ntree "
-  return none if !raw.start_with?(head) or raw.length < head.length + DIGEST_CHARS + 1
+  room = head.length + DIGEST_CHARS + ROOT_LINE.length + DIGEST_CHARS
+  return none if !raw.start_with?(head) or raw.length < room + 1
 
-  tree = raw.slice(head.length, DIGEST_CHARS)
-  rest = raw.slice(head.length + DIGEST_CHARS, raw.length - head.length - DIGEST_CHARS)
+  digests = raw.slice(head.length, room - head.length).split(ROOT_LINE)
+  return none if digests.size != 2 or digests[0].length != DIGEST_CHARS
+
+  rest = raw.slice(room, raw.length - room)
   styled = rest.start_with?(STYLED_STUB)
   return none if !styled and !rest.start_with?(UNSTYLED_STUB)
 
@@ -199,36 +221,54 @@ def decode(raw: String, digest: String) -> Optional[Entry]
   return none if at.none? or at.unwrap! > STUB_LINE_CHARS
 
   sizes = after.slice(0, at.unwrap!).split(" ")
-  return none if sizes.size != 2 or sizes[0].length > SIZE_DIGITS
+  return none if sizes.size != 3 or sizes[0].length > SIZE_DIGITS
 
   size = sizes[0].to_i()
   start = at.unwrap! + 1
   return none if !size.ok? or size.unwrap! < 0 or start + size.unwrap! > after.length
 
-  # A stub that is not the one whose digest the entry holds was damaged, and the entry is dropped.
+  # A stub or a tail that is not the one whose digest the entry holds was damaged, and the entry is dropped.
   stub = after.slice(start, size.unwrap!)
-  return none if text_digest(stub) != sizes[1]
+  tail = after.slice(start + size.unwrap!, after.length - start - size.unwrap!)
+  return none if text_digest(stub) != sizes[1] or text_digest(tail) != sizes[2]
 
-  constants = decode_constants(after.slice(start + size.unwrap!, after.length - start - size.unwrap!))
+  lines = tail.split("\n").drop(1)
+  imports = lines.take_while do |line: String| line.start_with?(IMPORT_START) end
+  constants = decode_constants(lines.drop(imports.size))
   return none if !constants.ok?
 
-  if tree == NO_TREE
-    tree = ""
-  end
-
-  some(Entry(tree: tree, styled: styled, stub: stub, constants: constants.unwrap!))
+  some(
+    Entry(
+      tree: read_digest(digests[0]),
+      root: read_digest(digests[1]),
+      styled: styled,
+      stub: stub,
+      imports: imports.map do |line: String|
+        unescaped(line.slice(IMPORT_START.length, line.length - IMPORT_START.length))
+      end,
+      constants: constants.unwrap!,
+    ),
+  )
 end
 
-# The constants of the tail of an entry: nothing, or a line feed and a `const NAME TYPE` line for each.
-def decode_constants(tail: String) -> Result[Map[String, String]]
+# A digest of an entry that may be missing, "".
+def written_digest(digest: String) -> String
+  return NO_TREE if digest == ""
+
+  digest
+end
+
+def read_digest(written: String) -> String
+  return "" if written == NO_TREE
+
+  written
+end
+
+# The constants of an entry, each in a `const NAME TYPE` line.
+def decode_constants(lines: List[String]) -> Result[Map[String, String]]
   found: Map[String, String] = {}
-  return ok(found) if tail == ""
-
-  lines = tail.split("\n")
-  return error("the entry has text after the stub") if lines[0] != ""
-
   prefix = "#{CONSTANT_WORD} "
-  for line in lines.drop(1)
+  for line in lines
     return error("a constant line of the entry is wrong") if !line.start_with?(prefix)
 
     # The name ends at the first space; the type is the rest, which may hold spaces (the key of a file).

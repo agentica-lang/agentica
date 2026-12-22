@@ -246,10 +246,17 @@ def skipped(
       # A module read from its stub keeps its text, so the style rules see every file; one whose entry says its text
       # follows the rule is not lexed again.
       styled = Entries.styled_files(loaded)
-      # Not the root, whose entry does not vouch for its tree yet.
-      Entries.enter(loaded.order.drop(1), loaded, checked, settings, styled)
+      outcome = checked_outcome(program, checking, styled)
+      # A query forgives an unused name of the root, so what it accepts may still fail `check`. A file that imports
+      # nothing is quick to check, and checking a script leaves no build folder beside it.
+      passed = case outcome
+        Outcome.Done(_) if settings.unused and loaded.order.size > 1 -> loaded.order.take(1)
+        _ -> []
+      end
 
-      checked_outcome(program, checking, styled)
+      # The bodies of the root are not vouched for: it is not read from a stub.
+      Entries.enter(loaded.order.drop(1), passed, loaded, checked, settings, styled)
+      outcome
   end
 end
 

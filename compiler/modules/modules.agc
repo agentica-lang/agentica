@@ -16,6 +16,7 @@ import {
   ATTRIBUTE_NAMES, BARE_NAMES, BUILTIN_MODULES, ENUMS, OPAQUE_TYPES, RECORDS, RESERVED, STD_ONLY,
 } from "../catalog/builtins"
 import Diag from "../diagnostics/diagnostic"
+import NativeLibrary from "../packages/native_library"
 import Packages from "../packages/package_import"
 import PackageCache from "../packages/package_cache"
 import Project from "../packages/project"
@@ -53,15 +54,16 @@ end
 ## the package it belongs to. reexports maps each name the file re-exports (`export Url.parse`) to the module that
 ## declares it and its name there: a chain is already followed, so the key is that of the original declaration, and
 ## `public` holds the name too, with the kind of the original. imports lists the keys of the files it imports, in the
-## order of its import lines. The last eight fields are for the cache of checked modules (check_cache.agc) and are
-## empty or false for a walk that does not use it, and for the root file: digest is the SHA-256 of the text, verified
-## the tree digest that the cache's entry for this text vouches for, styled whether the entry says the text follows the
-## style rule blank_line_after_end, and held the types of its constants (as type_code.agc writes them), stubbed whether
-## program is the parse of the stub of that entry rather than of the text, tree the tree digest of this walk, and clean
-## whether the two are the same and the entry types every constant, so the bodies and constants need no check:
-## constants then has the type of each constant by its linked name. tested says that the file was read as the root of a
-## test file (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). block is the
-## name of the module block this module is (`enter_block`), "" for a file, and host says that it is a `host module`.
+## order of its import lines. The fields from digest to constants are for the cache of checked modules
+## (check_cache.agc) and are empty or false for a walk that does not use it: digest is the SHA-256 of the text, tree
+## the tree digest of this walk, and the others stay empty or false for the one root of a walk: verified the tree
+## digest that the cache's entry for this text vouches for, styled whether the entry says the text follows the style
+## rule blank_line_after_end, and held the types of its constants (as type_code.agc writes them), stubbed whether
+## program is the parse of the stub of that entry rather than of the text, and clean whether tree and verified are the
+## same and the entry types every constant, so the bodies and constants need no check: constants then has the type of
+## each constant by its linked name. tested says that the file was read as the root of a test file
+## (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). block is the name of
+## the module block this module is (`enter_block`), "" for a file, and host says that it is a `host module`.
 struct Module
   key: String
   file: String
@@ -244,6 +246,70 @@ end
 ## Loads the root file and everything it imports. A failure is a packed failure (link_failure.agc): CHECK-IMPORT-*,
 ## CHECK-DECL-ORDER and CHECK-REDEFINED-NAME, or the diagnostic of the lexer or the parser for a file.
 def load(root: String, settings: Env.Settings) -> Result[Loaded] = load_with(root, settings, no_parses())
+
+## What the imports below a root in the folder `root_dir` are resolved with: its project, and the packages of that.
+def root_build(settings: Env.Settings, root_dir: String) -> Result[Resolve.Build]
+  workspace = settings.workspace
+  project = try Project.find(workspace, root_dir, settings.version)
+  base = Packages.scope_of(project).with(
+    os: settings.env.os,
+    native_root: PackageCache.root(settings.env),
+    agentica: settings.version,
+  )
+
+  scope = try Packages.check_manifests(workspace, base)
+  if settings.test_file or settings.test_build
+    scope = Packages.with_tests(scope)
+  end
+
+  scope = Packages.with_project_natives(workspace, scope, project)
+  ok(Resolve.Build(libs_dir: Project.library_dir(project, root_dir), scope: scope))
+end
+
+## The files that the imports of `program`, the file `key`, name, in the order they are read; one that names no file is
+## left out.
+def import_files(key: String, program: Ast.Program) -> List[String]
+  site = Failure.Site(file: key, span: program.span)
+  files: List[String] = []
+  for decl in imports_in(key, program)
+    case ImportFile.module_file(decl, site)
+      ok(file) -> files = files.push(file)
+      error(_) -> next
+    end
+  end
+
+  files
+end
+
+## What describes a file apart from its text, for its tree digest: its key, what its origin says, and the files that
+## its imports name with the keys they reach. The rest of a module (the names its imports bind) follows from these and
+## from the texts. Not its prefix or its stored name, which depend on where the file sits in the walk and on the root,
+## and which a body check does not read, so a file checked under one root is clean under another.
+def shape_of(key: String, origin: Packages.Origin, files: List[String], imported: List[String]) -> String
+  pieces = [key, origin_text(origin)].concat(files).concat(imported)
+  framed = pieces.map do |text: String| CheckCache.piece(text) end
+  framed.join("")
+end
+
+## What the check of a file reads of its origin. The library that a `build` table makes is not here: whoever takes this
+## for a proof looks at the table again.
+def origin_text(origin: Packages.Origin) -> String
+  pieces = [origin.package, origin.root, origin.label, "#{origin.library}"]
+  pieces = pieces.push("#{origin.blank_line_after_end}").push("#{origin.max_line_width}")
+  for name in origin.natives.keys.sort
+    target = case origin.natives[name]
+      NativeLibrary.Target.File(path) -> "file #{path}"
+      NativeLibrary.Target.System(library) -> "system #{library}"
+      NativeLibrary.Target.Build(_) -> "build"
+      NativeLibrary.Target.Unusable(_) -> "unusable"
+    end
+
+    pieces = pieces.push(name).push(target)
+  end
+
+  framed = pieces.map do |text: String| CheckCache.piece(text) end
+  framed.join("")
+end
 
 ## Like `load`, taking from `parses` the tree of each file whose text it still has. The files are read as before, so a
 ## file that appeared, vanished or changed since the earlier walk is met, and the walk fails or differs as it would
@@ -483,13 +549,15 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
 
   root_dir = Paths.directory_of(key.unwrap!)
   build = try root_build(settings, root_dir)
-  # A root of a group may be a file that another root imports, whose entry and tree digest the importers need. A test
-  # file is not: its tree may have a `main` that the file as an import has not.
+  # A root of a group may be a file that another root imports, whose entry the importers need. A test file is not: its
+  # tree may have a `main` that the file as an import has not.
   digest = ""
   entry: Optional[CheckCache.Entry] = none
-  if walk.cached and walk.whole.some? and !settings.test_file
+  if walk.cached
     digest = CheckCache.text_digest(text)
-    entry = CheckCache.find(workspace.check_cache, key.unwrap!, digest)
+    if walk.whole.some? and !settings.test_file
+      entry = CheckCache.find(workspace.check_cache, key.unwrap!, digest)
+    end
   end
 
   first = Parsed(
@@ -514,25 +582,6 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   end
 
   enter(settings, placed, first, taken.fresh)
-end
-
-# What the imports below a root in the folder `root_dir` are resolved with: its project, and the packages of that.
-def root_build(settings: Env.Settings, root_dir: String) -> Result[Resolve.Build]
-  workspace = settings.workspace
-  project = try Project.find(workspace, root_dir, settings.version)
-  base = Packages.scope_of(project).with(
-    os: settings.env.os,
-    native_root: PackageCache.root(settings.env),
-    agentica: settings.version,
-  )
-
-  scope = try Packages.check_manifests(workspace, base)
-  if settings.test_file or settings.test_build
-    scope = Packages.with_tests(scope)
-  end
-
-  scope = Packages.with_project_natives(workspace, scope, project)
-  ok(Resolve.Build(libs_dir: Project.library_dir(project, root_dir), scope: scope))
 end
 
 # `walk` after it met again the file `key`, which it holds, as one of `origin` and, when `tested`, as the root of a
@@ -620,7 +669,9 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
   if module.digest != ""
     # Every file it imports is done: the stack only finishes a file after the ones it read.
     below = module.imports.map do |imported: String| done.done[imported].tree end
-    tree = CheckCache.tree_digest(shape_of(module), module.digest, below)
+    files = import_files(module.key, module.program)
+    shape = shape_of(module.key, module.origin, files, module.imports)
+    tree = CheckCache.tree_digest(shape, module.digest, below)
     module = module.with(tree: tree)
     if module.verified == tree and !root?(walk, module.key)
       module = vouched_clean(done, module)
@@ -904,25 +955,6 @@ def vouched_clean(walk: Walk, module: Module) -> Module
   module.with(clean: true, constants: types)
 end
 
-# What describes a file apart from its text, for its tree digest: its key, its package, the keys its aliases name and
-# the names its imports bind. Not its prefix or its stored name, which depend on where the file sits in the walk and on
-# the root, and which a body check does not read, so a file checked under one root is clean under another.
-def shape_of(module: Module) -> String
-  origin = module.origin
-  pieces = [module.key, origin.package, origin.root, origin.label, "#{module.aliases.size}"]
-  for alias in module.aliases.keys.sort
-    pieces = pieces.push(alias).push(module.aliases[alias])
-  end
-
-  pieces = pieces.push("#{module.named.size}")
-  for local in module.named.keys.sort
-    pieces = pieces.push(local).push(module.named[local].target).push(module.named[local].name)
-  end
-
-  framed = pieces.map do |text: String| CheckCache.piece(text) end
-  framed.join("")
-end
-
 # One import of the file on top: the alias, the path, then the file it names (read and entered unless it was seen). The
 # names of an import list wait for the file to be loaded (bind_names).
 def read_import(settings: Env.Settings, walk: Walk, frame: Frame, decl: Ast.ImportDecl) -> Result[Walk]
@@ -1186,7 +1218,7 @@ def enter(settings: Env.Settings, walk: Walk, parsed: Parsed, fresh: Bool) -> Re
     module: module,
     aliases: {},
     named: {},
-    imports: Declarations.imports_of(program.declarations).concat(Declarations.derive_import(key, program)),
+    imports: imports_in(key, program),
     imported: [],
     next: 0,
     pending: "",
@@ -1202,6 +1234,11 @@ def enter(settings: Env.Settings, walk: Walk, parsed: Parsed, fresh: Bool) -> Re
       stubbed: counted(walk.stubbed, parsed.stubbed),
     ),
   )
+end
+
+# The imports of `program`, the file `key`, in the order they are read: its own, and the one that `@Derive` needs.
+def imports_in(key: String, program: Ast.Program) -> List[Ast.ImportDecl]
+  Declarations.imports_of(program.declarations).concat(Declarations.derive_import(key, program))
 end
 
 # The types of the constants that an entry holds, empty when there is no entry.
