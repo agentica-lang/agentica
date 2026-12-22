@@ -561,6 +561,7 @@ ERROR_KINDS: List[String] = [
   "http.digest",
   "option_parser.help",
   "option_parser.parse",
+  "queue.empty",
   "regex.syntax",
   "toml.decode",
   "toml.parse",

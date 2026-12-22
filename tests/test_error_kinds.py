@@ -73,7 +73,6 @@ DEFAULT_KIND = {
     ("prelude/optional.agc", "unwrap! on none"): "the text of a halt, never returned",
     ("bdd.agc", "start a program before using its streams"): "the text of a halt, never returned",
     ("bdd.agc", '#{code}: #{JSON.string(fields["message"]).unwrap_or("")}'): "the text of a halt, never returned",
-    ("queue.agc", "queue is empty"): "outside the std/ modules of #671",
     ("analysis.agc", "the cache holds no entry for #{path}"): "outside the std/ modules of #671",
 }
 
