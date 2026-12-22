@@ -108,6 +108,8 @@ OPTIONS = [
     ["--json", "check", "ok.agc", "tab.agc"], ["--ai", "check", "ok.agc", "tab.agc"], ["check", "ok.agc", "nope.agc"],
     ["--max-steps", "5", "--seed", "1", "--json", "--deny-run", "--flush-timeout", "10000", "ok.agc"],
     ["--seed", "1", "--flush-timeout", "10000", "--schedulers", "1", "--deny-run", "ok.agc"],
+    ["--flush-timeout", "0", "test"], ["--dump", "test"], ["--dump-ir", "test"],
+    ["test", "--max-heap", "--help"],
 ]
 
 

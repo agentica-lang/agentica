@@ -9,7 +9,7 @@ import os
 import pytest
 
 from tests.agentica_test import (cli, compile_text, run, run_vm, scaled, vm_binary, vm_environment, SKIP_BUILD,
-                                 other_binary, skip_if)
+                                 other_binary, skip_if, write_tree)
 
 # A sanitizer build has no collector, and a GC stress build collects at every allocation.
 OTHER_BUILD = other_binary() or any(
@@ -169,3 +169,58 @@ def test_a_bad_size_is_refused(tmp_path, size):
     for words in ([*cli(), "run", "--max-heap", size, "--", bytecode], [*cli(), "--max-heap", size, source]):
         result = run(words, timeout=scaled(60))
         assert (result.code, result.stdout) == (2, "") and "--max-heap" in result.stderr, result
+
+
+HOG = """\
+def hog() -> Int
+  (1..400).to_a.map { |i| "x" * (1048576 + i) }.size
+end
+
+"""
+
+PROJECT = {
+    "test/a_big_test.agc": HOG + """\
+def test_big() -> Result[Void]
+  Test.assert(hog() == 400, "size")
+end
+""",
+    "test/b_small_test.agc": """\
+def test_small() -> Result[Void]
+  Test.assert(true, "small")
+end
+""",
+    "specs/steps.agc": 'import BDD from "std/bdd"\n\n' + HOG + """\
+def main() -> Void
+  BDD.run([BDD.step("a big step") do |ctx, _args| BDD.assert(ctx, hog() == 400, "size") end])
+end
+""",
+    "specs/hog.agc": HOG + "def main() -> Void\n  puts(hog())\nend\n",
+    "specs/heap.feature": """\
+Feature: heap
+  Scenario: a step
+    Given a big step
+
+  Scenario: a program under test
+    Given the Agentica program "hog.agc"
+    Then the program exits with code 0 within 60000 milliseconds
+""",
+}
+
+
+@pytest.mark.parametrize("before, after", [(["--max-heap", "64M"], []), ([], ["--max-heap", "64M", "--jobs", "4"])],
+                         ids=["before", "after"])
+def test_the_flag_reaches_every_process_of_agentica_test(tmp_path, before, after):
+    write_tree(tmp_path, PROJECT)
+    result = run([*cli(), "--json", *before, "test", *after], cwd=tmp_path, env=vm_environment(), timeout=scaled(180))
+    report = json.loads(result.stdout)
+    assert (result.code, report["passed"], report["failed"]) == (1, 1, 3), result
+    assert result.stdout.count(CODE) >= 2 and "a_big_test.agc" in result.stdout, result
+
+
+@pytest.mark.parametrize("before, after", [
+    ([], ["--max-heap", "0"]), ([], ["--max-heap", "zz"]), ([], ["--max-heap", "1025G"]), ([], ["--max-heap"]),
+    ([], ["--max-heap", "1G", "--max-heap", "1G"]), (["--max-heap", "1G"], ["--max-heap", "1G"]),
+])
+def test_agentica_test_refuses_a_bad_size_as_a_usage_error(tmp_path, before, after):
+    result = run([*cli(), "--json", *before, "test", *after], cwd=tmp_path, timeout=scaled(60))
+    assert result.code == 2 and "RUNTIME-BDD-USAGE" in result.stdout, result

@@ -5,9 +5,9 @@
 ## run` for the runner and the tests), `--version V` (the Agentica version the programs it compiles are written for),
 ## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json` and
 ## `--seed N`. ARGUMENTS are the words the user wrote after `test`: paths, `--steps FILE`, `--only TEXT`,
-## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--max-depth N`, `--test-timeout-ms N`,
-## `--format NAME`, `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and
-## `--sandbox` (cli.agc adds the ones in front of `test`).
+## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--max-heap SIZE`, `--max-depth N`,
+## `--test-timeout-ms N`, `--format NAME`, `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the
+## `--deny-*` flags and `--sandbox` (cli.agc adds the ones in front of `test`).
 
 import Tags from "std/bdd/tags"
 
@@ -25,8 +25,8 @@ struct Options
   jobs: Int
   # The steps for each test of a file (for each step of a scenario), or 0 for no limit. 1,000,000 without --max-steps.
   max_steps: Int
-  # The --max-depth of the VMs that run the user's code, or 0 without the flag.
-  max_depth: Int
+  # The --max-heap and --max-depth words, for the VMs that run the user's code.
+  limits: List[String]
   steps: List[String]
   paths: List[String]
   deny: List[String]
@@ -60,7 +60,7 @@ def parse(arguments: List[String]) -> Parsed
     tags: "",
     jobs: 1,
     max_steps: 1_000_000,
-    max_depth: 0,
+    limits: [],
     steps: [],
     paths: [],
     deny: [],
@@ -106,10 +106,16 @@ MAX_TEST_TIMEOUT_MS = 86_400_000
 MAX_STEPS = 1_000_000_000_000
 
 # The options that take the next word as their value.
-VALUED = ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--max-depth", "--test-timeout-ms", "--format"]
+VALUED = [
+  "--steps", "--only", "--tags", "--jobs", "--max-steps", "--max-heap", "--max-depth", "--test-timeout-ms", "--format",
+]
 
 # The most --max-depth takes, as in vm/launch.c.
 MAX_DEPTH = 1_000_000
+
+# The most --max-heap takes, 1024G, and the bytes of its units, as in vm/value.c.
+MAX_HEAP = 1_099_511_627_776
+HEAP_UNITS = {"K": 1024, "k": 1024, "M": 1_048_576, "m": 1_048_576, "G": 1_073_741_824, "g": 1_073_741_824}
 
 # The flags that the VMs of the user's code get (the test files, the step program and the programs it starts), never
 # the runner. A flag given twice counts once.
@@ -134,6 +140,21 @@ def whole_from_1(value: String, most: Int) -> Int
   return 0 if !parsed.ok? or parsed.unwrap! < 1 or parsed.unwrap! > most
 
   parsed.unwrap!
+end
+
+# Whether VALUE is a size --max-heap takes: digits, then K, M or G at most, from 1 byte to 1024G.
+def heap_size?(value: String) -> Bool
+  return false if value == ""
+
+  unit = HEAP_UNITS.get(value.slice(value.length - 1, 1))
+  digits = value
+  if unit.some?
+    digits = value.slice(0, value.length - 1)
+  end
+
+  return false if digits == "" or !digits.split("").all? do |c| "0123456789".include?(c) end
+
+  whole_from_1(digits, MAX_HEAP / unit.unwrap_or(1)) > 0
 end
 
 # The steps of a --max-steps value: digits (leading zeros allowed) of at least 1, clamped to MAX_STEPS as the VM clamps
@@ -203,13 +224,20 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
 
         steps_seen = true
         shown = shown.with(max_steps: limit)
-      elsif word == "--max-depth"
-        return Parsed.Usage("one --max-depth N", shown) if shown.max_depth > 0
+      elsif word == "--max-heap" or word == "--max-depth"
+        return Parsed.Usage("one #{word} value", shown) if shown.limits.include?(word)
 
-        depth = whole_from_1(value, MAX_DEPTH)
-        return Parsed.Usage("--max-depth needs a whole number from 1 to #{MAX_DEPTH}", shown) if depth < 1
+        limit = value
+        if word == "--max-depth"
+          depth = whole_from_1(value, MAX_DEPTH)
+          return Parsed.Usage("--max-depth needs a whole number from 1 to #{MAX_DEPTH}", shown) if depth < 1
 
-        shown = shown.with(max_depth: depth)
+          limit = depth.to_s
+        elsif !heap_size?(value)
+          return Parsed.Usage("--max-heap needs a size in bytes, or with K, M or G, up to 1024G", shown)
+        end
+
+        shown = shown.with(limits: shown.limits.concat([word, limit]))
       elsif word == "--format"
         return Parsed.Usage("one --format NAME", shown) if format_seen
         return Parsed.Usage("--format needs progress, failures or documentation", shown) if !FORMATS.include?(value)

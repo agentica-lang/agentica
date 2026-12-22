@@ -15,12 +15,12 @@ the programming skill or the site).
   PID --embedded runner -- config.jsonl`, and `self_path ... FILE.agc` for a
   program under test. The user's `--deny-*` flags do not reach the front end,
   so it can start them; the user's program never runs in that runtime. `test`
-  takes every `--deny-*` flag, `--sandbox` (`DENY` in `bdd_options.agc`) and
-  `--max-depth N`; the driver adds them after the binary in the config's
-  `agentica` words, so `std/bdd` starts each program under test with them and
-  the runner gives them (`user_flags`) to every child of the user's code. The
-  runner runs without them. Under `--deny-fs`, `std/bdd` cannot stat a program
-  under test. A front end that stops on a runtime error (a driver bug) exits 2
+  takes every `--deny-*` flag, `--sandbox` (`DENY` in `bdd_options.agc`),
+  `--max-heap SIZE` and `--max-depth N`; the driver adds them after the binary
+  in the config's `agentica` words, so `std/bdd` starts each program under test
+  with them and the runner gives them (`user_flags`) to every child of the
+  user's code. The runner runs without them. Under `--deny-fs`, `std/bdd`
+  cannot stat a program under test. A front end that stops on a runtime error (a driver bug) exits 2
   with the error on stderr, never the 1 of a failed run.
 - Tests that need a fake runner run the front end as an ordinary program with
   `--self` naming a script that fakes the runner when asked for `runner.agcb`

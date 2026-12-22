@@ -575,6 +575,14 @@ def compile_text(text, name, tmp_path):
     return output
 
 
+def write_tree(folder, files):
+    """Write each text of files at its name under folder."""
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
 def run_vm(bytecode, *flags, args=(), **options):
     """Run `dist/agentica run [flags] -- bytecode [args]`; options go to run()."""
     return run([*vm_command(), *flags, "--", bytecode, *args], **options)

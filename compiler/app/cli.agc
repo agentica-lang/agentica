@@ -116,6 +116,7 @@ VALUE_OPTIONS = [
   "--tags",
   "--jobs",
   "--max-steps",
+  "--max-heap",
   "--max-depth",
   "--test-timeout-ms",
   "--tag",
@@ -1128,6 +1129,13 @@ def test(session: Session, words: List[String]) -> Int
   end
 
   return emit(Reply.failed(2, "agentica: test does not take --jit; set AGENTICA_JIT instead\n")) if options.jit != ""
+  if options.flush_timeout != ""
+    return emit(
+      Reply.failed(2, "agentica: test does not take --flush-timeout; set AGENTICA_FLUSH_TIMEOUT_MS instead\n"),
+    )
+  end
+
+  return emit(Reply.failed(2, "agentica: test does not take --dump or --dump-ir\n")) if options.dump or options.dump_ir
 
   if options.coverage != ""
     return emit(Reply.failed(2, "agentica: test does not take --coverage FILE; use agentica test --coverage\n"))
@@ -1146,12 +1154,11 @@ def test(session: Session, words: List[String]) -> Int
 
   # The --deny-* flags and --sandbox in front of `test` mean the same as after it, where the driver reads them.
   driver = driver.concat(options.deny)
-  if options.max_steps != ""
-    driver = driver.concat(["--max-steps", options.max_steps])
-  end
-
-  if options.max_depth != ""
-    driver = driver.concat(["--max-depth", options.max_depth])
+  limits = [["--max-steps", options.max_steps], ["--max-heap", options.max_heap], ["--max-depth", options.max_depth]]
+  for limit in limits
+    if limit[1] != ""
+      driver = driver.concat(limit)
+    end
   end
 
   if options.no_cache
