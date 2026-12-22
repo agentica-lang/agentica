@@ -185,29 +185,33 @@ does not make obvious:
   another task's values, or zero: the check mode, where no chunk is used again,
   is what shows that there is none, and the GC stress build fills every part
   that is let go with the byte `0xEE`, which is no value.
-- At the start of a turn, once the task has bumped 1 MiB since the last time,
-  `evacuate` (`vm/task.c`) copies the young values that the task's frames
-  reach into libgc, with a table that keeps their sharing, and points the
-  roots at the copies: the registers of its frames and, for a native frame
-  (`agc_native_evac`), its list, block, accumulator, item and cursor, the
-  items its list builder has written and a filter's kept items, which are
-  forwarded in place, each once. A builder's list that is in the window is
-  built again in libgc with the items written so far
+- At the start of a turn, once the task has bumped 1 MiB since the last time, or
+  the bytes of the registers up to its top frame when they are more, up to 16
+  MiB (`YOUNG_DEEP`: the evacuation reads them all, so a task deep in a
+  recursion does not pay for that at every MiB, and the cap bounds what it holds
+  in chunks and what one evacuation copies; once three quarters of `--max-heap`
+  are in use, `agc_heap_tight`, 1 MiB is the mark again, since a collection
+  frees no chunk of a window), `evacuate` (`vm/task.c`) copies the young values
+  that the task's frames reach into libgc, with a table that keeps their
+  sharing, and points the roots at the copies: the registers of its frames and,
+  for a native frame (`agc_native_evac`), its list, block, accumulator, item and
+  cursor, the items its list builder has written and a filter's kept items,
+  which are forwarded in place, each once. A builder's list that is in the
+  window is built again in libgc with the items written so far
   (`agc_list_builder_evac`). Each layout copies its children
-  (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list
-  leaf in a collector slab (a big build) that holds young values is copied
-  too. Then the window's chunks are let go. The table (object in the window
-  to its copy) belongs to the task and lasts for the window, so the escapes
-  below and the evacuation share it: a value leaves the window once, however
-  many tasks get it. The parts of a window are kept sorted by address, so
-  the test "is this object young" is a binary search. What only a task
-  with chunks needs (the table, the held parts, the count of bytes) is in an
-  `agc_young_window` made with the first chunk, so a task without chunks
-  stays small. A `gc` trace line
-  `evacuate task= copied= registers=` reports each one, with the size of
-  the task's register file after it and the copies that it made
-  itself (not the escapes before it). The GC stress build evacuates
-  at the start of every turn after one that bumped.
+  (`agc_list_evac_scan`, `agc_map_evac_scan`, `agc_json_evac_scan`); a list leaf
+  in a collector slab (a big build) that holds young values is copied too. Then
+  the window's chunks are let go. The table (object in the window to its copy)
+  belongs to the task and lasts for the window, so the escapes below and the
+  evacuation share it: a value leaves the window once, however many tasks get
+  it. The parts of a window are kept sorted by address, so the test "is this
+  object young" is a binary search. What only a task with chunks needs (the
+  table, the held parts, the count of bytes) is in an `agc_young_window` made
+  with the first chunk, so a task without chunks stays small. A `gc` trace line
+  `evacuate task= copied= registers=` reports each one, with the size of the
+  task's register file after it and the copies that it made itself (not the
+  escapes before it). The GC stress build evacuates at the start of every turn
+  after one that bumped.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
   running task's chunks copied into libgc. A store of a value where another
   task can read it, or in an object that no evacuation follows, stores the
@@ -308,15 +312,15 @@ does not make obvious:
   `make vm-gc-stress` runs the goldens in this mode, and the weekly sweep the
   VM test modules (`make sweep-young-check`).
 - Known limits. An evacuation clears the registers above the task's frames,
-  which held stale pointers into the window, and first halves the register
-  file when a deep call left it more than four times what the frames need,
-  from the second evacuation in a row that finds it so. A register of a live
-  frame that the frame has not written yet holds what an earlier call left
-  there since the last evacuation, a value of the window, which is copied
-  like any other. A root that points into a chunk let go would be taken for
-  a young value once that chunk is used again: the check mode ends the run
-  with `a stale root` when an evacuation or an escape meets one
-  (`agc_young_stale`). ASan builds never use chunks.
+  which held stale pointers into the window, and first halves the register file,
+  and the array of frames, when a deep call left it more than four times what is
+  in use, from the second evacuation in a row that finds one so. A register of a
+  live frame that the frame has not written yet holds what an earlier call left
+  there since the last evacuation, a value of the window, which is copied like
+  any other. A root that points into a chunk let go would be taken for a young
+  value once that chunk is used again: the check mode ends the run with
+  `a stale root` when an evacuation or an escape meets one (`agc_young_stale`).
+  ASan builds never use chunks.
 
 ### 5.4 Shared small values
 
@@ -393,13 +397,15 @@ dispatch, is the limit.
   pushed only by the interpreter, on the running task. The saved `pc` of the
   frame is still written before each instruction runs, because a failure, a
   park and a yield read it.
-- Before `CALL`, `CALL_VALUE` or a callback push, a call depth of 10000 fails
-  with `RUNTIME-STACK-OVERFLOW` at that instruction's span. `main` runs at
-  depth 1. Native frames do not count, and each task starts at 0. `TAIL_CALL`
-  replaces the frame, so it neither checks nor changes the depth.
+- Before `CALL`, `CALL_VALUE` or a callback push, a call depth at the limit
+  fails with `RUNTIME-STACK-OVERFLOW` at that instruction's span. The limit is
+  10000, or `--max-depth N`, up to 1000000 (`agc_runtime.max_depth`, set before
+  the run starts; compiled code holds it as a constant). `main` runs at depth 1.
+  Native frames do not count, and each task starts at 0. `TAIL_CALL` replaces
+  the frame, so it neither checks nor changes the depth.
 - The register array is capped at 2^24 per task, and passing the cap fails the
   same way. A valid program reaches it only with more than about 1,600 registers
-  per frame at full depth.
+  per frame at the default depth, or 16 at the largest `--max-depth`.
 - A tail call removes frames, so a deep tail-recursive loop runs without
   overflow. `TAIL_CALL` sets the `tail` flag of the frame it reuses, and a frame
   that `CALL` or a native pushes starts with it clear. Those stores, plus the
@@ -410,8 +416,8 @@ dispatch, is the limit.
   `agc_fail_text` call `agc_stack_capture` (`vm/diag.c`) before the `longjmp`,
   only while a task runs (`vm->in_turn`). It keeps the 15 innermost and the 5
   outermost lines in `outcome.stack`, a fixed array: it allocates nothing, so it
-  cannot fail, and it reads at most the frames of one task (the depth is capped
-  at 10000), twice. A caller's place is the span at its saved `pc - 1`, with
+  cannot fail, and it reads at most the frames of one task (the depth is
+  capped), twice. A caller's place is the span at its saved `pc - 1`, with
   `pc` clamped to the code; a function or span index out of range (a
   hand-built program) drops the frame or uses span 0, so a hostile `.agcb`
   cannot make the walk read out of bounds. The lines are copied at the failure

@@ -2,7 +2,7 @@
 title: Algoritmos
 weight: 7
 description: Recetas cortas y ejecutables de ordenación, búsqueda en anchura, memoización y recursión.
-source_hash: "ff4b63399798"
+source_hash: "cf8803afe997"
 ---
 
 Programas pequeños que usan varias partes de la biblioteca. Los valores son inmutables, así que cada receta pasa el estado al siguiente paso en lugar de cambiarlo. Para las funciones que se usan aquí, consulta [List](/library/data-structures/list/), [Map](/library/data-structures/map/) y [Result](/library/errors/result/).
@@ -115,7 +115,7 @@ end
 
 ## Recursión {#recursion}
 
-Una función recursiva se llama a sí misma con una entrada más pequeña y se detiene en un caso base. Un enum recursivo, como un árbol, se recorre de la misma forma.
+Una función recursiva se llama a sí misma con una entrada más pequeña y se detiene en un caso base. Un enum recursivo, como un árbol, se recorre de la misma forma. Las llamadas que se anidan más de 10 000 niveles terminan en `RUNTIME-STACK-OVERFLOW`: pon la llamada recursiva [al final](/tour/functions/#order-and-recursion), o sube el límite con `agentica --max-depth 50000 FILE.agc`.
 
 ```agentica
 # A tree is a leaf with a number, or a node with more trees inside.

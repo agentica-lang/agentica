@@ -656,7 +656,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       case AGC_OP_CALL:
         /* The loader checks bx; the C tests' hand-made code may not. */
         if (bx < p->function_count)
-          agc_emit_call(e, in, pc, (uint64_t)(uintptr_t)&jit->code[bx], p->functions[bx].registers);
+          agc_emit_call(e, in, pc, (uint64_t)(uintptr_t)&jit->code[bx], p->functions[bx].registers, jit->max_depth);
         else
           agc_emit_exit(e, AGC_JIT_EXIT_CALL, pc);
         break;
@@ -1042,6 +1042,7 @@ agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_tr
   jit->program = program;
   jit->mode = mode;
   jit->trace = trace;
+  jit->max_depth = AGC_DEFAULT_DEPTH;
   jit->skip = skip;
   jit->native_only = native_only;
   jit->calling = calling;
@@ -1309,7 +1310,7 @@ agc_jit_code agc_jit_call_value(agc_vm *vm, agc_value *window, uint32_t argc, ui
   agc_jit_code code = atomic_load_explicit(&vm->rt->jit->code[fn->function], memory_order_acquire);
   /* WINDOW is R + a of the frame on top, inside the register file. */
   size_t base = (size_t)(window - t->regs) + 1;
-  if (!code || t->frame_count >= t->frame_capacity || t->depth >= AGC_MAX_DEPTH ||
+  if (!code || t->frame_count >= t->frame_capacity || t->depth >= vm->rt->max_depth ||
       base + callee->registers > t->reg_capacity)
     return NULL;
   t->frames[t->frame_count - 1].pc = pc + 1;

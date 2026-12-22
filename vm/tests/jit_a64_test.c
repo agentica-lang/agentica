@@ -257,7 +257,7 @@ static void every_kind(void) {
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_plain_leaf(&e, in, pc, 0x3000, 7, &plain);
   agc_a64_emit_label(&e, ++pc);
-  agc_a64_emit_call(&e, in, pc, 0x4000, 9);
+  agc_a64_emit_call(&e, in, pc, 0x4000, 9, AGC_DEFAULT_DEPTH);
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_tail_call(&e, in, pc, false, 0x4000, 2, 9, 0x5000);
   agc_a64_emit_label(&e, ++pc);
@@ -301,7 +301,7 @@ static void native_calls(void) {
   agc_emitter e;
   agc_a64_emit_begin(&e, 3);
   agc_a64_emit_label(&e, 0);
-  agc_a64_emit_call(&e, (agc_instr){0, 2, 1, 0}, 0, 0x4000, 9);
+  agc_a64_emit_call(&e, (agc_instr){0, 2, 1, 0}, 0, 0x4000, 9, AGC_DEFAULT_DEPTH);
   size_t tail = e.len;
   agc_a64_emit_label(&e, 1);
   agc_a64_emit_tail_call(&e, (agc_instr){0, 2, 1, 0}, 1, false, 0x4000, 2, 9, 0);
@@ -361,7 +361,7 @@ static void calls_without_isb(void) {
   agc_a64_emit_begin(&e, 2);
   e.call_isb = false;
   agc_a64_emit_label(&e, 0);
-  agc_a64_emit_call(&e, (agc_instr){0, 2, 1, 0}, 0, 0x4000, 9);
+  agc_a64_emit_call(&e, (agc_instr){0, 2, 1, 0}, 0, 0x4000, 9, AGC_DEFAULT_DEPTH);
   agc_a64_emit_label(&e, 1);
   agc_a64_emit_tail_call(&e, (agc_instr){0, 2, 1, 0}, 1, false, 0x4000, 2, 9, 0);
   assert(agc_a64_emit_end(&e) > 0);

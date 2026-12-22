@@ -1203,6 +1203,7 @@ static size_t live_registers(const agc_vm *vm, const agc_task *t) {
 }
 
 #define REGISTERS_SPARE ((size_t)256)
+#define FRAMES_SPARE ((size_t)128)
 
 /* Copies the young values that T's frames reach out of its chunks (vm/nursery.c), at the start or the end of a turn:
    the task runs on this scheduler, so no other thread touches its registers (a waker writes its wait, which the
@@ -1218,20 +1219,28 @@ static void evacuate(agc_vm *vm, agc_task *t, bool all) {
     if (t->frames[k].native) agc_native_evac(&e, t->frames[k].native);
   if (agc_evac_young(&e, t->cursor)) t->cursor = NULL;
   agc_evac_end(&e);
-  /* What the registers above the frames still hold of the window that is gone. A register file that a deep call
-     left more than four times what the frames need (and some spare) is halved, from the second evacuation in a row
-     that finds it so: a task that goes deep again and again keeps its file, and one that stays shallow pays, over
-     all its evacuations, about twice the size the file had. Half of 2^k - 1 registers is the size before it
-     (stack_capacity in vm/interp.c), and the next deep call grows the file as the first one did. */
-  bool oversized = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
-  if (oversized && t->young.window->oversized) {
+  /* What the registers above the frames still hold of the window that is gone. A register file or a frame array
+     that a deep call left more than four times what is in use (and some spare) is halved, from the second evacuation
+     in a row that finds one so: a task that goes deep again and again keeps them, and one that stays shallow pays,
+     over all its evacuations, about twice the size they had. Half of 2^k - 1 items is the size before it
+     (stack_capacity in vm/interp.c), and the next deep call grows them as the first one did. */
+  bool wide = t->reg_capacity > 4 * (live + REGISTERS_SPARE);
+  bool deep = t->frame_capacity > 4 * (t->frame_count + FRAMES_SPARE);
+  if (wide && t->young.window->oversized) {
     size_t half = (t->reg_capacity - 1) / 2;
     agc_value *regs = agc_alloc(agc_size_mul(half, sizeof *regs));
     memcpy(regs, t->regs, live * sizeof *regs);
     t->regs = regs;
     t->reg_capacity = half;
   }
-  t->young.window->oversized = oversized;
+  if (deep && t->young.window->oversized) {
+    uint32_t half = (t->frame_capacity - 1) / 2;
+    agc_frame *frames = agc_alloc(agc_size_mul(half, sizeof *frames));
+    memcpy(frames, t->frames, t->frame_count * sizeof *frames);
+    t->frames = frames;
+    t->frame_capacity = half;
+  }
+  t->young.window->oversized = wide || deep;
   for (size_t k = live; k < t->reg_capacity; k++) t->regs[k] = agc_void();
   if (all) agc_young_idle(&t->young);
   AGC_TRACE(&vm->rt->trace, AGC_TRACE_GC, "evacuate task=%" PRIu64 " copied=%zu registers=%zu", t->id, e.copied,
@@ -1308,15 +1317,26 @@ void agc_young_sweep(agc_vm *vm) {
   (void)agc_young_pool_enter(pool);
 }
 
-/* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The registers an evacuation
-   reads are taken as those up to the top frame's, with no walk of the frames: this runs at every park. The tasks
-   are counted only over the budget. */
+/* The bytes of the registers that an evacuation of T reads, taken as those up to the top frame's, with no walk of the
+   frames: this runs at every park. */
+static size_t register_bytes(const agc_vm *vm, const agc_task *t) {
+  if (!t->frame_count) return 0;
+  const agc_frame *f = &t->frames[t->frame_count - 1];
+  size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
+  return top * sizeof(agc_value);
+}
+
+/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed. */
+static bool start_due(const agc_vm *vm, const agc_task *t) {
+  return agc_young_due(&t->young, 0) && agc_young_due(&t->young, register_bytes(vm, t));
+}
+
+/* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The tasks are counted only over
+   the budget. */
 static bool end_due(const agc_vm *vm, const agc_task *t, bool parked) {
   const agc_young *y = &t->young;
   if (!t->frame_count || (!parked && !agc_young_crowded(y))) return false;
-  const agc_frame *f = &t->frames[t->frame_count - 1];
-  size_t top = f->native ? (size_t)f->base + 1 : (size_t)f->base + vm->rt->program->functions[f->function].registers;
-  size_t scan = top * sizeof(agc_value);
+  size_t scan = register_bytes(vm, t);
   return parked ? agc_young_park_due(y, scan) : agc_young_share_due(y, pending_tasks(vm) + 1, scan);
 }
 
@@ -1336,7 +1356,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
     t->young.owner = t->id;
     t->young.sum = &vm->rt->young_taken;
     agc_young_resumed(&t->young);
-    if (agc_young_due(&t->young)) evacuate(vm, t, false);
+    if (start_due(vm, t)) evacuate(vm, t, false);
   }
   agc_young *outer = young ? agc_young_enter(&t->young) : NULL;
   bool ran = run_turn(vm, t, &r);

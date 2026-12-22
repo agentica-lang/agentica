@@ -754,10 +754,10 @@ static AGC_JIT_CALLER void call_values(void) {
   t->frame_capacity = 2;
   t->reg_capacity = 4;
   expect_exit(code(&vm, regs, constants, 0), AGC_JIT_EXIT_CALL_VALUE, 0);
-  t->depth = AGC_MAX_DEPTH;
+  t->depth = vm.rt->max_depth;
   t->reg_capacity = 5;
   expect_exit(code(&vm, regs, constants, 0), AGC_JIT_EXIT_CALL_VALUE, 0);
-  assert(t->frame_count == 1 && t->depth == AGC_MAX_DEPTH);
+  assert(t->frame_count == 1 && t->depth == vm.rt->max_depth);
   /* The callee's registers end exactly at the end of the register file. */
   t->depth = 1;
   regs[3] = agc_int(41);

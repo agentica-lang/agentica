@@ -10,14 +10,15 @@ DEFAULT_STEPS = 1_000_000
 
 ## The options of a run: the path of the binary (started as `run ...` for each test file), the seed, the `--only` text,
 ## the timeout of each test in milliseconds, the `--source-root` of the file's bytecode ("" for none), so a trace
-## names the file as the report does, and the user's `--deny-*` flags and `--sandbox`, which the file's VMs get.
+## names the file as the report does, and the user's flags for the file's VMs
+## (`--deny-*`, `--sandbox`, `--max-depth N`).
 struct Settings
   vm: String
   seed: Int
   only: String
   timeout_ms: Int
   source_root: String
-  deny: List[String]
+  flags: List[String]
   # The LCOV part of the child that runs the tests, without its `.info`, or "" without coverage.
   coverage: String
   # The steps for each test, or 0 for no limit. The child that runs a file gets that many for each test and for its own
@@ -453,7 +454,7 @@ def args(settings: Settings, path: String, bytecode: String, steps: Int, mode: S
     ["run", "--json"]
       .concat(limit)
       .concat(["--seed", settings.seed.to_s, "--source-root", settings.source_root])
-      .concat(settings.deny)
+      .concat(settings.flags)
       .concat(cover)
       .concat(["--program-name", path, "--", bytecode, "--agentica-test", mode])
   )

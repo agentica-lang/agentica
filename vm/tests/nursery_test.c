@@ -219,6 +219,23 @@ int main(void) {
     assert(agc_young_park_due(&young, 0) && !agc_young_park_due(&young, (size_t)16 << 20));
     taken = young.window->taken;
     assert(sum == taken && taken < ((size_t)1 << 20) && !agc_young_share_due(&young, 2, 0));
+    /* The start of a turn: from 1 MiB bumped, or from the registers' bytes when they are more, up to 16 MiB. */
+    size_t full = young.window->full;
+    assert(!agc_young_due(&young, 0));
+    young.window->full = (size_t)1 << 20;
+    assert(agc_young_due(&young, 0) && agc_young_due(&young, (size_t)1 << 20) &&
+           !agc_young_due(&young, (size_t)2 << 20));
+    young.window->full = (size_t)16 << 20;
+    assert(agc_young_due(&young, (size_t)200 << 20));
+    /* 1 MiB again while three quarters of --max-heap are in use: 256 MiB of 300, and the rest of the heap is small. */
+    young.window->full = (size_t)1 << 20;
+    const char *ballast = agc_alloc_atomic((size_t)256 << 20);
+    agc_heap_limit_set((size_t)1 << 30, false);
+    assert(!agc_young_due(&young, (size_t)2 << 20));
+    agc_heap_limit_set((size_t)300 << 20, false);
+    assert(ballast && agc_young_due(&young, (size_t)2 << 20));
+    agc_heap_limit_set(0, false);
+    young.window->full = full;
     sum = (size_t)32 << 20;
     assert(agc_young_crowded(&young) && agc_young_share_due(&young, 1024, 0) && !agc_young_share_due(&young, 16, 0));
     /* The registers' bytes are a floor of the share. */

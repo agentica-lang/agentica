@@ -27,8 +27,11 @@
 #define CHUNK_SLACK ((size_t)16)
 /* The check mode maps whole pages; 64 KiB covers the page size of every target. */
 #define CHECK_PAGE ((size_t)65536)
-/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation: a
-   window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
+/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation. A
+   window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). The bytes of the
+   task's registers take its place when they are more, up to YOUNG_DEEP (agc_young_due), but not near --max-heap.
+   YOUNG_DEEP bounds what one evacuation copies, and keeps one task alone under YOUNG_BUDGET. */
+#define YOUNG_DEEP ((size_t)16 * 1024 * 1024)
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
 #define YOUNG_PARK ((size_t)1)
@@ -41,9 +44,11 @@
 /* The chunks of the tasks of a runtime that can run, together (agc_young.sum). Over YOUNG_BUDGET a task that ends a
    turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
    go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
-   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
-   that kept chunks is not in the sum, which it cannot bring down until it runs, and a task whose park failed is out
-   until its next turn: the sum is then low, and the budget only looser. */
+   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. The exception is a
+   task whose registers are more than its chunks: it keeps them, so tasks deep in a recursion can stay over the budget,
+   each by at most about YOUNG_DEEP. A parked task that kept chunks is not in the sum, which it cannot bring down
+   until it runs, and a task whose park failed is out until its next turn: the sum is then low, and the budget only
+   looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
@@ -312,13 +317,20 @@ static bool bumped(const agc_young *y, size_t bytes) {
   return w->full + open >= bytes;
 }
 
-bool agc_young_due(const agc_young *y) { return bumped(y, YOUNG_WINDOW); }
+/* An evacuation reads every register of the task's frames, so each mark is at least their bytes: a task deep in a
+   recursion reads them once per as many bytes made. The mark at the start of a turn stops at YOUNG_DEEP, and is
+   YOUNG_WINDOW while the heap is nearly at --max-heap: a collection frees no chunk of a window. */
+bool agc_young_due(const agc_young *y, size_t scan) {
+#ifdef AGC_GC_STRESS
+  scan = 0;
+#endif
+  if (scan > YOUNG_DEEP) scan = YOUNG_DEEP;
+  if (scan <= YOUNG_WINDOW) return bumped(y, YOUNG_WINDOW);
+  return bumped(y, scan) || (bumped(y, YOUNG_WINDOW) && agc_heap_tight());
+}
 
 bool agc_young_park_due(const agc_young *y, size_t scan) {
   if (!y->regions) return false;
-  /* An evacuation reads every register of the task's frames, so the mark is at least their bytes: a task that parks
-     deep in a recursion reads them once per as many bytes made, and holds in chunks at most what its registers
-     take. */
 #ifdef AGC_GC_STRESS
   /* The GC stress build evacuates at every park. */
   scan = 0;

@@ -549,10 +549,11 @@ file, and the register that gets its result.
   error it also marks the frame below, which must be that terminal's native
   frame, so the terminal ends with that error; else `RUNTIME-INTERNAL`. A VM
   with no `Lazy` never sees it.
-- **Limits.** A task has at most 10,000 frames (`AGC_MAX_DEPTH`); one more
-  is `RUNTIME-STACK-OVERFLOW` (`call depth limit exceeded`). The register file
+- **Limits.** A task has at most 10,000 frames (`AGC_DEFAULT_DEPTH`), or as many
+  as `--max-depth` says, up to 1,000,000 (`AGC_DEPTH_LIMIT`); one more is
+  `RUNTIME-STACK-OVERFLOW` (`call depth limit exceeded`). The register file
   of a task is at most 2^24 values; past it is the same error. Native frames
-  (below) do not count toward the 10,000.
+  (below) do not count toward the depth.
 - **Native frames.** The builtins `List.map`, `filter`, `reduce`, `each`,
   `any?`, `all?`, `sort_by`, `Range.each`, `Int.times`, `Int.upto`,
   `Int.downto`, `File.each_line` and the `Lazy` terminals call a function value

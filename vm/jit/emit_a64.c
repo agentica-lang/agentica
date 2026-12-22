@@ -776,7 +776,8 @@ static void returned(agc_emitter *e, uint32_t a) {
    (load_code), the native depth is below AGC_JIT_NATIVE_DEPTH, and the task has room for the frame, its REGISTERS and
    one more depth without growing an array or failing. The frame is written as push_frame writes it, with the
    caller's pc after the CALL. Anything else exits for run_compiled. */
-void A64(call)(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers) {
+void A64(call)(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers,
+               uint32_t max_depth) {
   uint32_t function = (uint32_t)in.b | ((uint32_t)in.c << 16);
   compare_imm(e, true, DEPTH, AGC_JIT_NATIVE_DEPTH);
   exit_if(e, CC_HS, AGC_JIT_EXIT_CALL, pc);
@@ -788,7 +789,7 @@ void A64(call)(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_
   put32(e, 0x6B0B015Fu); /* cmp w10, w11 */
   exit_if(e, CC_HS, AGC_JIT_EXIT_CALL, pc);
   load32(e, T1, T0, TASK_FIELD(depth));
-  compare_imm(e, false, T1, AGC_MAX_DEPTH);
+  compare_imm(e, false, T1, max_depth);
   exit_if(e, CC_HS, AGC_JIT_EXIT_CALL, pc);
   compare_room(e, (uint64_t)in.a + registers);
   exit_if(e, CC_HI, AGC_JIT_EXIT_CALL, pc);

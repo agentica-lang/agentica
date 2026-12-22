@@ -5,9 +5,9 @@
 ## run` for the runner and the tests), `--version V` (the Agentica version the programs it compiles are written for),
 ## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json` and
 ## `--seed N`. ARGUMENTS are the words the user wrote after `test`: paths, `--steps FILE`, `--only TEXT`,
-## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--test-timeout-ms N`, `--format NAME`,
-## `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and `--sandbox`
-## (cli.agc adds the ones in front of `test`).
+## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--max-depth N`, `--test-timeout-ms N`,
+## `--format NAME`, `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and
+## `--sandbox` (cli.agc adds the ones in front of `test`).
 
 import Tags from "std/bdd/tags"
 
@@ -25,6 +25,8 @@ struct Options
   jobs: Int
   # The steps for each test of a file (for each step of a scenario), or 0 for no limit. 1,000,000 without --max-steps.
   max_steps: Int
+  # The --max-depth of the VMs that run the user's code, or 0 without the flag.
+  max_depth: Int
   steps: List[String]
   paths: List[String]
   deny: List[String]
@@ -58,6 +60,7 @@ def parse(arguments: List[String]) -> Parsed
     tags: "",
     jobs: 1,
     max_steps: 1_000_000,
+    max_depth: 0,
     steps: [],
     paths: [],
     deny: [],
@@ -101,6 +104,12 @@ MAX_TEST_TIMEOUT_MS = 86_400_000
 
 # The most --max-steps takes: a file's budget is that number times its tests, which stays far from the 64-bit limit.
 MAX_STEPS = 1_000_000_000_000
+
+# The options that take the next word as their value.
+VALUED = ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--max-depth", "--test-timeout-ms", "--format"]
+
+# The most --max-depth takes, as in vm/launch.c.
+MAX_DEPTH = 1_000_000
 
 # The flags that the VMs of the user's code get (the test files, the step program and the programs it starts), never
 # the runner. A flag given twice counts once.
@@ -160,7 +169,7 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
   at = 0
   while at < words.size
     word = words[at]
-    if ["--steps", "--only", "--tags", "--jobs", "--max-steps", "--test-timeout-ms", "--format"].include?(word)
+    if VALUED.include?(word)
       return Parsed.Usage("option needs a value", shown) if at + 1 >= words.size
 
       value = words[at + 1]
@@ -194,6 +203,13 @@ def user_arguments(options: Options, words: List[String]) -> Parsed
 
         steps_seen = true
         shown = shown.with(max_steps: limit)
+      elsif word == "--max-depth"
+        return Parsed.Usage("one --max-depth N", shown) if shown.max_depth > 0
+
+        depth = whole_from_1(value, MAX_DEPTH)
+        return Parsed.Usage("--max-depth needs a whole number from 1 to #{MAX_DEPTH}", shown) if depth < 1
+
+        shown = shown.with(max_depth: depth)
       elsif word == "--format"
         return Parsed.Usage("one --format NAME", shown) if format_seen
         return Parsed.Usage("--format needs progress, failures or documentation", shown) if !FORMATS.include?(value)

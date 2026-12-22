@@ -354,6 +354,14 @@ def test_a_session_whose_child_ends_answers_the_entry(tmp_path):
         assert "repl_entry" not in text and "serve" not in text
 
 
+def test_a_session_nests_calls_as_deep_as_max_depth_says(tmp_path):
+    entries = "def down(n: Int) -> Int\n  return 0 if n == 0\n  1 + down(n - 1)\nend\ndown(20000)\n"
+    got = run([*cli(), "repl", "--json"], stdin=entries, cwd=tmp_path)
+    assert code(answers(got)[1]) == "RUNTIME-STACK-OVERFLOW", got
+    got = run([*cli(), "--max-depth", "50000", "repl", "--json"], stdin=entries, cwd=tmp_path)
+    assert answers(got)[1]["value"] == "20000", got
+
+
 def test_an_entry_takes_the_names_it_names(tmp_path):
     got = repl(tmp_path, "n = 1", 's = "a"', "if true\n  n += 1\nend", '"#{s}-#{n}"', "f = ->(k: Int) { k + n }",
                "[1].map(f).first", "def g() -> Int = 3", "n")

@@ -44,18 +44,22 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
 - `--max-heap SIZE` (`256M`; bytes, or `K`, `M`, `G`) ends a run whose memory
   would grow past it: one stderr line with `RUNTIME-HEAP-LIMIT`, exit code 70.
   The heap starts at 32M, so a smaller size only stops it from growing.
+- `--max-depth N` (1 to 1000000, default 10000) is how deep calls nest in each
+  task before `RUNTIME-STACK-OVERFLOW` (a function of more than 16 registers can
+  stop before a very large N); `agentica test` takes it too, for the tests, the
+  step program and the programs under test.
 - `--coverage FILE` writes the line coverage of the run as LCOV (the program's
   files, not `std/` or fetched packages), a failed run too; the JIT is off for
   that run. `agentica test --coverage` (no file) writes the coverage of the
   sources a test run ran to `coverage/lcov.info` (`bdd.md`).
-- `agentica compile FILE.agc -o OUT.agcb` writes bytecode; `agentica run
-  [FLAGS] -- OUT.agcb [ARGS...]` runs it, on the same Agentica version only.
-  Flags go before `--` (`--max-steps`, `--max-heap`, `--seed`, `--schedulers N`, `--jit MODE`,
-  `--deny-*`, `--sandbox`, `--source-root DIR`, `--coverage FILE`, `--ai`,
-  `--json`). `agentica compile [FILE...]` (no `-o`) fills the bytecode cache
-  for the files, or for every `main.agc` under `.` outside `tests/` and
-  `fixtures/`, and prints `compiled F` or `fresh F` for each (exit 1 if one
-  fails).
+- `agentica compile FILE.agc -o OUT.agcb` writes bytecode;
+  `agentica run [FLAGS] -- OUT.agcb [ARGS...]` runs it, on the same Agentica
+  version only. Flags go before `--` (`--max-steps`, `--max-heap`,
+  `--max-depth N`, `--seed`, `--schedulers N`, `--jit MODE`, `--deny-*`,
+  `--sandbox`, `--source-root DIR`, `--coverage FILE`, `--ai`, `--json`).
+  `agentica compile [FILE...]` (no `-o`) fills the bytecode cache for the files,
+  or for every `main.agc` under `.` outside `tests/` and `fixtures/`, and prints
+  `compiled F` or `fresh F` for each (exit 1 if one fails).
 - `agentica F.agc`, `agentica compile` and `agentica test` keep the compiled
   program of each root file in `_build/bytecode/`, in the folder of the nearest
   `agentica.toml` (else beside F), and read it while F, its imports,

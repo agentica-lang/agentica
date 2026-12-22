@@ -114,6 +114,7 @@ VALUE_OPTIONS = [
   "--tags",
   "--jobs",
   "--max-steps",
+  "--max-depth",
   "--test-timeout-ms",
   "--tag",
   "--ref",
@@ -1093,6 +1094,10 @@ def test(session: Session, words: List[String]) -> Int
   driver = driver.concat(options.deny)
   if options.max_steps != ""
     driver = driver.concat(["--max-steps", options.max_steps])
+  end
+
+  if options.max_depth != ""
+    driver = driver.concat(["--max-depth", options.max_depth])
   end
 
   if options.no_cache

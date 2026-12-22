@@ -30,7 +30,7 @@ def test_doc_names_the_format_version():
 
 
 def test_doc_states_the_limits_and_kinds_of_the_code():
-    for name, text in (("AGC_MAX_DEPTH", "10,000"), ("AGC_MAX_TYPES", "65,535"), ("AGC_MAX_GLOBALS", "65,535"),
+    for name, text in (("AGC_DEFAULT_DEPTH", "10,000"), ("AGC_DEPTH_LIMIT", "1,000,000"), ("AGC_MAX_TYPES", "65,535"), ("AGC_MAX_GLOBALS", "65,535"),
                        ("AGC_MAX_TYPE_DEPTH", "1,024"), ("AGC_TURN_STEPS", "2,000"), ("AGC_MAX_MAP_CHUNK", "255")):
         value = re.search(r"#define %s (\d+)" % name, HEADER).group(1)
         assert int(value) == int(text.replace(",", "")), name

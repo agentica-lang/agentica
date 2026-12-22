@@ -21,7 +21,11 @@
 #define AGC_MAGIC "AGCB"
 #define AGC_FORMAT_VERSION 6
 #define AGC_MAX_FILE_BYTES ((size_t)256 * 1024 * 1024)
-#define AGC_MAX_DEPTH 10000
+/* The calls that nest in a task: without --max-depth, and the most it takes. A frame is 32 bytes and 16 for each of its
+   registers, and the arrays grow by copying, so the most peaks near 200 MB for a small function. One of more than 16
+   registers meets AGC_MAX_REGISTERS first. */
+#define AGC_DEFAULT_DEPTH 10000
+#define AGC_DEPTH_LIMIT 1000000
 #define AGC_MAX_REGISTERS ((size_t)1 << 24)
 #define AGC_MAX_MAP_CHUNK 255u
 #define AGC_MAX_TYPES 65535u
@@ -751,7 +755,7 @@ typedef struct {
   /* The copy of each object that left the window, by an escape or the evacuation. */
   agc_evac_pair *table;
   size_t cap, used;
-  /* The task's register file was much larger than its frames need at the last evacuation (evacuate, vm/task.c). */
+  /* The task's registers or frames had much more room than they need at the last evacuation (evacuate, vm/task.c). */
   bool oversized;
 } agc_young_window;
 typedef struct {
@@ -852,10 +856,11 @@ typedef struct {
   agc_evac_item *todo;
   size_t todo_cap, todo_n, copied;
 } agc_evac;
-bool agc_young_due(const agc_young *young);
+/* Whether an evacuation is due at the start of a turn: at a mark that grows with SCAN, the bytes of the registers an
+   evacuation reads, up to a cap and not near --max-heap (0 asks whether any SCAN could make it due). */
+bool agc_young_due(const agc_young *young, size_t scan);
 /* The same at the end of a turn, after which agc_young_idle lets go what agc_evac_end keeps for the next window. For
-   a task that ends it parked: at a lower mark, which grows with SCAN, the bytes of the registers an evacuation reads
-   (0 asks whether any SCAN could make it due). For any other: while the chunks of the tasks that can run are over
+   a task that ends it parked: at a lower mark. For any other: while the chunks of the tasks that can run are over
    their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS, and SCAN at least. agc_young_parked takes the
    chunks that a parked task still holds out of the sum, and agc_young_resumed, at the start of its next turn, puts
    them back. */

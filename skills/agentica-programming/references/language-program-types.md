@@ -310,11 +310,11 @@ end
   names (`f.call(1)`); struct construction and `.with(...)` are unchanged.
 - Nesting goes 1000 levels at most (`PARSE-TOO-DEEP`, `CHECK-TOO-DEEP`); each
   operator of a chain counts a level, so 1,000 `+` already fail.
-- Calls nest 10000 deep at most (`RUNTIME-STACK-OVERFLOW`). Tail calls do not
-  count: only `return f(...)` or a last expression `f(...)` whose value is
-  directly a user-function call (`1 + f(n - 1)` and builtin calls are not).
-  Recurse over big inputs in tail form with an accumulator, or use `for`, `map`,
-  `select`, `each`.
+- Calls nest 10000 deep at most (`RUNTIME-STACK-OVERFLOW`), or N with
+  `--max-depth N`. Tail calls do not count: only `return f(...)` or a last
+  expression `f(...)` whose value is directly a user-function call
+  (`1 + f(n - 1)` and builtin calls are not). Recurse over big inputs in tail
+  form with an accumulator, or use `for`, `map`, `select`, `each`.
 - A non-Void function's value is its last expression; `return` leaves early.
   A last `if` with `else` or a last `case` gives the last expression of the
   branch or arm that runs. Every path needs a value (`CHECK-MISSING-RETURN`): an

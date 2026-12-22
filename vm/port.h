@@ -378,6 +378,9 @@ typedef struct {
 
 typedef struct {
   const agc_program *program;
+  /* The most calls that nest in a task (--max-depth). Set before the run starts. Near the start of the struct, so the
+     check of a call is no longer than with a constant and the turn loops keep their addresses (make layout-check). */
+  uint32_t max_depth;
   agc_output out, err;
   /* args: System.args; program_name: System.program_name. */
   agc_value args, program_name;
