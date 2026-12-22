@@ -56,7 +56,8 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `test_check_cache.py` compares cold, warm and `--no-cache` runs.
   - Several files (`check_group.agc`; `check_batches` in `app/cli.agc`): the
     files of a project are linked and checked as one program, which only ever
-    says that a file passes. Every other file is checked alone, which gives its
+    says that a file passes, or that it passes the type check and which style
+    problem it meets first. Every other file is checked alone, which gives its
     diagnostic, with the trees that the group parsed (`Front.query_sharing`).
     The group enters in the check cache the modules whose every function is in
     `Checker.Recovered.passed`, also beside a broken one, so those checks are
