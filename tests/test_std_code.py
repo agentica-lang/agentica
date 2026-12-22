@@ -4,13 +4,13 @@ import json
 import os
 import signal
 import subprocess
-import time
 
 import pytest
 
-from tests.agentica_test import TESTS, WINDOWS, cli, host_only, run, vm_environment
+from tests.agentica_test import (TESTS, WINDOWS, Pid, cli, host_only, kill_process, process_alive, run, scaled,
+                                 vm_environment, wait_until)
 
-POSIX = host_only(WINDOWS, "signals, sh and a pid file are POSIX")
+POSIX = host_only(WINDOWS, "SIGTERM, ps and sh are POSIX")
 
 # The code writes its pid, then loops.
 LOOP = """\
@@ -64,10 +64,12 @@ IMPORT = """\
 import Code from "std/code"
 
 SOURCE = <<~AGC
-  import Lib from "lib/secret"
+  import Lib from "my lib/secret"
 
   def main() -> Void
     puts(Lib.TEXT)
+    Task.spawn(&Lib.bad)
+    Task.sleep(50)
   end
 AGC
 
@@ -76,7 +78,9 @@ def main() -> Void
   puts(done.output == "")
   puts(done.problem&.code)
   puts(Code.check(SOURCE).ok?)
-  puts(Code.run(SOURCE, allow: [Code.Access.Files]).unwrap!.output)
+  crashed = Code.run(SOURCE, allow: [Code.Access.Files]).unwrap!
+  puts(crashed.output)
+  puts(crashed.problem&.position&.file)
 end
 """
 
@@ -86,22 +90,14 @@ def test_the_std_code_tests_pass():
     report = json.loads(result.stdout)
     failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]
               if scenario["status"] != "passed"]
-    assert (result.code, report["passed"], failed) == (0, 16, []), report["files"][0]["error"]
+    assert (result.code, report["passed"], failed) == (0, 18, []), report["files"][0]["error"]
 
 
 def ended(pid):
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.05)
-    return False
+    return wait_until(lambda: not process_alive(pid), scaled(15))
 
 
-@POSIX
-@pytest.mark.parametrize("how", ["cancel", "term", "kill"])
+@pytest.mark.parametrize("how", ["cancel", pytest.param("term", marks=POSIX), "kill"])
 def test_no_process_and_no_file_outlives_the_caller(tmp_path, how):
     work, temporary = tmp_path / "work", tmp_path / "tmp"
     work.mkdir()
@@ -112,17 +108,57 @@ def test_no_process_and_no_file_outlives_the_caller(tmp_path, how):
     caller = subprocess.Popen(command, cwd=work, env=env, stdout=subprocess.PIPE, text=True)
     try:
         assert caller.stdout.readline() == "running\n"
-        pid = int((work / "pid").read_text())
+        pid = Pid((work / "pid").read_text())
         if how == "cancel":
             assert caller.stdout.readline() == "cancelled\n"
         else:
-            caller.send_signal(signal.SIGTERM if how == "term" else signal.SIGKILL)
+            caller.send_signal(signal.SIGTERM) if how == "term" else caller.kill()
         assert ended(pid)
         assert (os.listdir(work), os.listdir(temporary)) == (["pid"], [])
     finally:
         caller.kill()
         caller.wait()
         caller.stdout.close()
+
+
+# Its check takes no end: each type is twice as long as the one before.
+SLOW = """\
+import Code from "std/code"
+
+def main() -> Void
+  lines = (1..34).map do |n| "  x#{n} = Pair(a: x#{n - 1}, b: x#{n - 1})" end
+  source = "struct Pair[A, B]\\n  a: A\\n  b: B\\nend\\n\\ndef main() -> Void\\n  x0 = 1\\n#{lines.join("\\n")}\\n  puts(x34)\\nend\\n"
+  puts("ready")
+  IO.flush()
+  puts(Code.run(source, timeout_ms: 2000))
+end
+"""
+
+
+def children(pid):
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    return [Pid(row.split()[0]) for row in listed.splitlines() if int(row.split()[1]) == pid]
+
+
+@POSIX
+def test_a_compile_ends_after_its_caller_was_killed(tmp_path):
+    (tmp_path / "slow.agc").write_text(SLOW, encoding="utf-8")
+    caller = subprocess.Popen(cli() + ["--no-cache", str(tmp_path / "slow.agc")], env=vm_environment(),
+                              stdout=subprocess.PIPE, text=True)
+    found = []
+    try:
+        assert caller.stdout.readline() == "ready\n"
+        while not found and caller.poll() is None:
+            found = children(caller.pid)
+        caller.kill()
+        assert found and ended(found[0])
+    finally:
+        caller.kill()
+        caller.wait()
+        caller.stdout.close()
+        for pid in found:
+            if process_alive(pid):
+                kill_process(pid)
 
 
 @POSIX
@@ -135,8 +171,10 @@ def test_a_program_of_the_code_sees_the_environment_only_with_env(tmp_path):
 
 
 def test_the_code_imports_files_of_the_caller_only_with_files(tmp_path):
-    (tmp_path / "lib").mkdir()
-    (tmp_path / "lib" / "secret.agc").write_text('TEXT = "hidden"\n', encoding="utf-8")
+    (tmp_path / "my lib").mkdir()
+    (tmp_path / "my lib" / "secret.agc").write_text(
+        'TEXT = "hidden"\n\ndef bad() -> Void\n  puts([1][3])\nend\n', encoding="utf-8")
     (tmp_path / "import.agc").write_text(IMPORT, encoding="utf-8")
     result = run(cli() + ["import.agc"], cwd=tmp_path, env=vm_environment())
-    assert result.stdout.split() == ["true", 'some("CHECK-IMPORT-IO")', "false", "hidden"], result.stderr
+    assert result.stdout.split("\n")[:-1] == [
+        "true", 'some("CHECK-IMPORT-IO")', "false", "hidden", "", 'some("my lib/secret.agc")'], result.stderr

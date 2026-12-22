@@ -15,7 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, the document of `JSON.schema(T)`, so a generic function needs only the codec (#1166).
-- `std/code` checks and runs Agentica code held as text: `Code.check` gives the first problem, and `Code.run` runs a program in a process of its own, with limits of time, memory and output and with no files, network, programs or environment unless `allow` names them (#2395).
+- `std/code` checks and runs Agentica code held as text: `Code.check` gives the first problem, and `Code.run` runs a program in a process of its own, with limits of time, heap and output and with no files, network, programs or environment unless `allow` names them (#2395).
 
 ### Fixed
 

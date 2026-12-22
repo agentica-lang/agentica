@@ -9,6 +9,7 @@ import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import StdinBuffer from "../io/stdin_buffer"
+import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Overlay from "../modules/overlay"
 import Source from "../syntax/source"
@@ -30,10 +31,14 @@ def answer(settings: Env.Settings, deny: List[String], buffer: StdinBuffer.Buffe
   workspace = settings.workspace
   windows = settings.env.windows
   guest = Overlay.buffer(workspace, windows, FILE, buffer.read)
-  root = Overlay.buffer(workspace, windows, ROOT_FILE, SourceFile.Read.Text(ROOT))
-  held = Overlay.over(workspace, [guest, root])
+  buffers = [guest]
+  if !check_only
+    buffers = [guest, Overlay.buffer(workspace, windows, ROOT_FILE, SourceFile.Read.Text(ROOT))]
+  end
+
+  held = Overlay.over(workspace, buffers)
   if deny.include?("--deny-fs") or deny.include?("--sandbox")
-    held = Overlay.alone(workspace, [guest, root])
+    held = Overlay.alone(workspace, buffers)
   end
 
   std_root = held.real_path.call(ROOT_FILE).unwrap_or("")
@@ -44,8 +49,9 @@ def answer(settings: Env.Settings, deny: List[String], buffer: StdinBuffer.Buffe
     Front.Root.Readable -> nil
   end
 
+  folder = Paths.directory_of(held.real_path.call(FILE).unwrap_or(""))
   case built(ready, check_only)
-    Answer.Rejected(problem) -> Answer.Rejected(Core.named(ready, problem, FILE))
+    Answer.Rejected(problem) -> Answer.Rejected(problem.with(file: Paths.stored_name(folder, problem.file)))
     Answer.Checked -> Answer.Checked
     Answer.Program(bytes) -> Answer.Program(bytes)
   end
@@ -53,7 +59,8 @@ end
 
 private
 
-ROOT_FILE = "code_root.agc"
+# No import can name it: the file of an import ends in .agc.
+ROOT_FILE = "code_root"
 ROOT = <<~AGC
   import Guest from "code"
   import Host from "std/internal/code_host"

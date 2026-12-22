@@ -136,6 +136,51 @@ def main() -> Void
       try Test.eq(code_of(done), "")
       Test.assert(done.output.include?("RUNTIME-FAKE"), done.output)
     end,
+    Test.test("a crash reaches the caller past a half line on the channel, and with the channel closed") do
+      half = try Code.run(body(["_ = Process.parent_send(\"x\", 1000)", "puts([1][3])"]))
+      try Test.eq([code_of(half), half.output], ["RUNTIME-INDEX-OUT-OF-RANGE", ""])
+      closed = try Code.run(
+        <<~AGC,
+        def main() -> Void
+          for _ in 1..4
+            Task.spawn(&junk)
+          end
+
+          Task.sleep(300)
+          puts([1][3])
+        end
+
+        def junk() -> Void
+          text = (1..200000).map { |_| "junk\\n" }.join("")
+          while true
+            _ = Process.parent_send(text, 1)
+          end
+        end
+      AGC
+        timeout_ms: 30000,
+      )
+
+      try Test.eq(closed.status, 1)
+      Test.assert("#{closed}".include?("RUNTIME-INDEX-OUT-OF-RANGE"), "#{closed}")
+    end,
+    Test.test("a crash that the ending does not tell stays in the output") do
+      done = try Code.run(
+        <<~AGC,
+        def main() -> Void
+          Task.spawn(&bad)
+          Task.sleep(100)
+          System.exit(3)
+        end
+
+        def bad() -> Void
+          puts([1][3])
+        end
+      AGC
+      )
+
+      try Test.eq([done.status, line_of(done)], [3, 0])
+      Test.assert(done.output.include?("RUNTIME-INDEX-OUT-OF-RANGE"), done.output)
+    end,
     Test.test("runs at the same time do not mix") do
       outputs = Task.map((1..8).to_a, limit: 8, timeout_ms: 60000) do |n: Int|
         ok((try Code.run(body(["puts(#{n})"]), timeout_ms: 50000)).output)

@@ -166,7 +166,7 @@ end
 # The first word picks the command; a word that is not a command is the source file of a run.
 def dispatch(session: Session) -> Int
   words = session.options.words
-  return guest(session, words) if session.options.guest
+  return guest(session, words) if session.options.guest != ""
 
   first = ""
   if words.size > 0
@@ -847,9 +847,11 @@ def with_buffer(session: Session, file: String, then: Fn[Session, Int]) -> Int
 end
 
 # `--guest` (cli_guest.agc): runs the program on the standard input, or with `check` only checks it.
+# The time limit ends the child when its parent was killed: the compile hears nothing of that.
 def guest(session: Session, words: List[String]) -> Int
   return emit(Reply.failed(2, Texts.usage_text())) if words != [] and words != ["check"]
 
+  Task.spawn(-> { expire(session.options.guest.to_i.unwrap_or(0)) })
   case StdinBuffer.take()
     StdinBuffer.Taken.Failed(message) -> emit(Reply.failed(2, "agentica: #{message}\n"))
     StdinBuffer.Taken.Got(buffer) ->
@@ -861,6 +863,11 @@ def guest(session: Session, words: List[String]) -> Int
         CliGuest.Answer.Program(bytes) -> start(given, [CliGuest.FILE], bytes)
       end
   end
+end
+
+def expire(limit_ms: Int) -> Void
+  Task.sleep(limit_ms)
+  System.exit(2)
 end
 
 # A source file: read, link, check, and then do what the command and the options say.

@@ -6,9 +6,9 @@ description: The std/code module, which checks and runs Agentica code that a pro
 
 `std/code` is written in Agentica: `import Code from "std/code"`. It checks and runs code that arrives as text, such as what a language model writes for a tool that runs code.
 
-The code runs in a process of its own, a second `agentica` of the same binary, and only text comes back. It starts with no access to files, the network, other programs or the environment, and with limits of time, memory and output.
+The code runs in a process of its own, a second `agentica` of the same binary, and only text comes back. It starts with no access to files, the network, other programs or the environment, and with limits of time, output and Agentica heap.
 
-**This is not a container.** The runtime refuses the calls that `allow` leaves out and applies the limits, but the operating system does not isolate the process. Run code from strangers inside a container as well.
+**This is not a container.** The runtime refuses the calls that `allow` leaves out and applies the limits, but the operating system does not isolate the process, and some memory is under no limit (see `max_heap` below). Run hostile code inside a container or a cgroup with a memory limit as well.
 
 ## Code.check
 
@@ -48,8 +48,8 @@ Code.run(source: String, timeout_ms: Int = 10000, max_heap: Int = 268435456, max
 Runs `source`, a program with a public `main`, and waits for its end.
 
 - `timeout_ms` covers the compile and the run.
-- `max_heap` is the most memory the program may use, in bytes, as [`--max-heap`](/cli/#options) counts it. It does not limit the compile.
-- `max_output` is the most bytes of output, at most 1048576. The rest is dropped while the code runs, so the memory of the caller stays bounded.
+- `max_heap` is the largest Agentica heap of the program, in bytes, as [`--max-heap`](/cli/#options) counts it. Native buffers are outside it (above all those of `OpenSSL.KDF.scrypt`, which can take gigabytes), and so is the compile. Only a limit of the system bounds them.
+- `source` has at most 16777216 bytes, and `max_output`, the most bytes of output, is at most 1048576. The rest is dropped while the code runs, so the memory of the caller stays bounded.
 - `allow` lists what the code may use; see [Access](#access).
 
 The answer is a `Code.Outcome`:
@@ -57,15 +57,15 @@ The answer is a `Code.Outcome`:
 | Field | Holds |
 |---|---|
 | `output: String` | what the code wrote to standard output, then what it wrote to standard error |
-| `status: Int` | the exit status: the one of `System.exit`, 0 at the end of `main`, 1 after a failure, and -1 when a limit of time or output stopped the code |
+| `status: Int` | the exit status: the one of `System.exit`, 0 at the end of `main`, 1 after a failure, and -1 when a limit of time or output stopped the code or the status is not known |
 | `problem: Optional[Code.Problem]` | why it failed: `code`, `message` and `position: Optional[Code.Position]` (`file`, `line`, `column`) |
 
 A failure of the code is a `problem`, never an `error`, and the output holds what it had printed. An `error` means that the code could not be started: a bad option (`argument`), a program that runs under `--deny-run` (`denied.run`) or a failed start (`code.failed` or a kind of [Process.spawn](/library/io-and-system/process/#processspawn)). A `System.exit(3)` of the code is a status and no problem.
 
-- The problem of code that does not check has the code of its diagnostic, such as `CHECK-TYPE-MISMATCH`, and an empty output. The problem of a crash has its `RUNTIME-` code, also for a crash of a task that no other task saw.
-- `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` and `RUNTIME-HEAP-LIMIT` have no position. With a full heap, output still in a buffer is lost.
+- The problem of code that does not check has the code of its diagnostic, such as `CHECK-TYPE-MISMATCH`, and an empty output. The problem of a crash has its `RUNTIME-` code, also for a crash of a task that no other task saw. A crash that the `problem` does not tell, such as the one of a task before the time limit or a `System.exit`, is a line of JSON in the output.
+- `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` and `RUNTIME-HEAP-LIMIT` have no position. With a full heap, output still in a buffer is lost. Code can imitate a full heap, with the exit status 70 and the line that the runtime writes.
 - Standard input is empty. When `main` returns, the tasks it left running end.
-- The code stops when the task that called `Code.run` is cancelled or the program ends, and no file is made for it.
+- The code stops when the task that called `Code.run` is cancelled or the program ends, and no file is made for it. After a kill of the program (`SIGKILL`), a compile, or code that closed its channel to the parent, ends at the time limit.
 
 ```agentica
 import Code from "std/code"
@@ -99,12 +99,12 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 |---|---|
 | `Files` | `File`, `Dir` and `Path`, and imports of files, from the working folder of the caller |
 | `Net` | `TCP`, `UDP`, `TLS`, `DNS` and `std/http` |
-| `Run` | `Process`: the programs that the code starts have none of these limits, and one that it leaves behind can go on after it |
+| `Run` | `Process`: the programs that the code starts have none of these limits, and one that it leaves behind can go on after it. If that one holds the output streams, the standard error is lost, and the status after a `System.exit` is -1 |
 | `Env` | `System.env`: the environment of the caller |
 
 - A call that is not allowed returns an `error` of the family `denied` to the code (see [Builtin kinds](/library/errors/error/#builtin-kinds)).
 - Imports of `std/` work with no access. Native code is refused with any access (`RUNTIME-NATIVE-DENIED`).
-- With `Files` or `Run` and without `Env`, the code's process gets only `PATH` from the environment. On Windows it gets the whole environment, which a program that it starts can read.
+- With `Files` or `Run` and without `Env`, the code's process gets only `PATH` from the environment, so `pkg/` imports from the library folder of the user are not found (that needs `HOME`). On Windows it gets the whole environment, which a program that it starts can read.
 - `Files` and `Run` reach what the user of the caller can reach, other processes too. Give them only to code you trust.
 
 ## A tool that runs code

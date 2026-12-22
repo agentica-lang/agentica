@@ -8,8 +8,8 @@
 ## What follows the key in the line that says that the program compiled and starts now.
 STARTED = "started"
 
-## The word after the key that asks the child to stay after the program's end until the parent stops it: the group of
-## a child that has ended cannot be signalled.
+## The last word of the parent's first line, after the key and the time limit in milliseconds. It asks the child to
+## stay after the program's end until the parent stops it: the group of a child that has ended cannot be signalled.
 STAY = "stay"
 
 ## How the program ended: the diagnostic that stopped it, with `code` "" for none.
@@ -24,14 +24,14 @@ end
 ## Runs `main` as the program.
 def run(main: Fn[Void]) -> Void
   words = Process.parent_read_line(NEVER).unwrap_or("").split(" ")
-  Task.spawn(&stop_with_parent)
-  send(words[0], STARTED)
+  Task.spawn(-> { stop_with_parent(words) })
+  _ = send(words[0], STARTED)
   inbox: Channel[TaskDown] = Channel.new(1)
   Task.monitor(Task.spawn(main), inbox) do |down| down end
   ending = ending_of(inbox.recv(NEVER).unwrap!)
   IO.flush()
-  send(words[0], JSON.encode(ending))
-  if words.size > 1
+  sent = send(words[0], JSON.encode(ending))
+  if words.size > 2 and sent.ok?
     Task.sleep(NEVER)
   elsif ending.code != ""
     System.exit(1)
@@ -41,19 +41,28 @@ end
 private
 
 NEVER = 2_000_000_000
+# The most characters of a message that the ending carries.
+MESSAGE_MOST = 4096
+CRASHED = "task crashed: "
 
-def stop_with_parent() -> Void
-  _ = Process.parent_read_line(NEVER)
+# The guest can close the channel, by a call on it that times out. Then nothing tells that the parent has ended,
+# and the
+# time limit does it.
+def stop_with_parent(words: List[String]) -> Void
+  case Process.parent_read_line(NEVER)
+    error(e) if words.size > 1 and !e.is_a?("process.eof") -> Task.sleep(words[1].to_i.unwrap_or(1))
+    _ -> nil
+  end
+
   System.exit(1)
 end
 
-def send(key: String, text: String) -> Void
-  _ = Process.parent_send("#{key} #{text}\n", NEVER)
-end
+# The first line end closes what the guest may have sent of a line.
+def send(key: String, text: String) -> Result[Void] = Process.parent_send("\n#{key} #{text}\n", NEVER)
 
 def ending_of(down: TaskDown) -> Ending
   if down.reason == TaskExit.Crashed
-    return Ending(code: down.code, message: down.message, file: down.file, line: down.line, column: down.column)
+    return Ending(code: down.code, message: cut(down.message), file: down.file, line: down.line, column: down.column)
   end
 
   case Task.unobserved_crash()
@@ -62,16 +71,34 @@ def ending_of(down: TaskDown) -> Ending
   end
 end
 
-# A crash that no task saw, from its text: `task crashed: CODE at FILE:LINE:COLUMN: MESSAGE`.
+# A crash that no task saw, from its text: `task crashed: CODE at FILE:LINE:COLUMN: MESSAGE`, where FILE may hold any
+# character: the place ends at the first `:LINE:COLUMN: `.
 def crash_of(text: String) -> Ending
   words = text.split(" ")
-  place = words[4].split(":")
-  message = words.drop(5).join(" ")
-  Ending(
-    code: words[2],
-    message: message,
-    file: place[0],
-    line: place[1].to_i.unwrap_or(0),
-    column: place[2].to_i.unwrap_or(0),
-  )
+  parts = text.split(":")
+  for at in 2...(parts.size - 1)
+    line = parts[at].to_i
+    column = parts[at + 1].to_i
+    next if !line.ok? or !column.ok? or at + 2 >= parts.size or !parts[at + 2].start_with?(" ") or words.size < 5
+
+    code = words[2]
+    head = "#{CRASHED}#{code} at ".length
+    file = parts.take(at).join(":")
+    message = parts.drop(at + 2).join(":")
+    return Ending(
+      code: code,
+      message: cut(message.slice(1, message.length - 1)),
+      file: file.slice(head, file.length - head),
+      line: line.unwrap!,
+      column: column.unwrap!,
+    )
+  end
+
+  Ending(code: "RUNTIME-TASK-CRASHED", message: cut(text))
+end
+
+def cut(message: String) -> String
+  return message if message.length <= MESSAGE_MOST
+
+  message.slice(0, MESSAGE_MOST)
 end

@@ -2,14 +2,14 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "16adc8d303d0"
+source_hash: "bc7cd4691b75"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
 
-El código se ejecuta en un proceso propio, un segundo `agentica` del mismo binario, y solo vuelve texto. Empieza sin acceso a los archivos, la red, otros programas ni el entorno, y con límites de tiempo, memoria y salida.
+El código se ejecuta en un proceso propio, un segundo `agentica` del mismo binario, y solo vuelve texto. Empieza sin acceso a los archivos, la red, otros programas ni el entorno, y con límites de tiempo, de salida y del heap de Agentica.
 
-**Esto no es un contenedor.** El runtime rechaza las llamadas que `allow` deja fuera y aplica los límites, pero el sistema operativo no aísla el proceso. Ejecuta el código de desconocidos además dentro de un contenedor.
+**Esto no es un contenedor.** El runtime rechaza las llamadas que `allow` deja fuera y aplica los límites, pero el sistema operativo no aísla el proceso, y parte de la memoria no tiene límite (mira `max_heap` más abajo). Ejecuta además el código hostil dentro de un contenedor o de un cgroup con un límite de memoria.
 
 ## Code.check {#codecheck}
 
@@ -49,8 +49,8 @@ Code.run(source: String, timeout_ms: Int = 10000, max_heap: Int = 268435456, max
 Ejecuta `source`, un programa con un `main` público, y espera a que termine.
 
 - `timeout_ms` cubre la compilación y la ejecución.
-- `max_heap` es la memoria máxima que el programa puede usar, en bytes, contada como lo hace [`--max-heap`](/cli/#options). No limita la compilación.
-- `max_output` es el máximo de bytes de salida, como mucho 1048576. El resto se descarta mientras el código se ejecuta, así que la memoria del llamador queda acotada.
+- `max_heap` es el heap de Agentica más grande que el programa puede tener, en bytes, contado como lo hace [`--max-heap`](/cli/#options). Los búferes nativos quedan fuera (sobre todo los de `OpenSSL.KDF.scrypt`, que pueden ocupar gigabytes), y también la compilación. Solo un límite del sistema los acota.
+- `source` tiene como mucho 16777216 bytes, y `max_output`, el máximo de bytes de salida, es como mucho 1048576. El resto se descarta mientras el código se ejecuta, así que la memoria del llamador queda acotada.
 - `allow` indica lo que el código puede usar; mira [Accesos](#access).
 
 La respuesta es un `Code.Outcome`:
@@ -58,15 +58,15 @@ La respuesta es un `Code.Outcome`:
 | Campo | Contiene |
 |---|---|
 | `output: String` | lo que el código escribió en la salida estándar y después lo que escribió en el error estándar |
-| `status: Int` | el código de salida: el de `System.exit`, 0 al final de `main`, 1 tras un fallo y -1 cuando un límite de tiempo o de salida detuvo el código |
+| `status: Int` | el código de salida: el de `System.exit`, 0 al final de `main`, 1 tras un fallo y -1 cuando un límite de tiempo o de salida detuvo el código o cuando el código de salida no se conoce |
 | `problem: Optional[Code.Problem]` | por qué falló: `code`, `message` y `position: Optional[Code.Position]` (`file`, `line`, `column`) |
 
 Un fallo del código es un `problem`, nunca un `error`, y la salida tiene lo que había impreso. Un `error` significa que el código no se pudo iniciar: una opción incorrecta (`argument`), un programa que se ejecuta con `--deny-run` (`denied.run`) o un inicio fallido (`code.failed` o una clase de [Process.spawn](/library/io-and-system/process/#processspawn)). Un `System.exit(3)` del código es un código de salida y no un problema.
 
-- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio.
-- `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer.
+- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio. Un fallo que el `problem` no cuenta, como el de una tarea antes del límite de tiempo o de un `System.exit`, es una línea de JSON en la salida.
+- `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer. El código puede imitar un heap lleno, con el código de salida 70 y la línea que escribe el runtime.
 - La entrada estándar está vacía. Cuando `main` retorna, terminan las tareas que dejó en marcha.
-- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él.
+- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él. Si el programa muere por `SIGKILL`, una compilación, o un código que cerró su canal con el padre, termina en el límite de tiempo.
 
 ```agentica
 import Code from "std/code"
@@ -100,12 +100,12 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 |---|---|
 | `Files` | `File`, `Dir` y `Path`, y los imports de archivos, desde el directorio de trabajo del llamador |
 | `Net` | `TCP`, `UDP`, `TLS`, `DNS` y `std/http` |
-| `Run` | `Process`: los programas que el código inicia no tienen ninguno de estos límites, y uno que deje en marcha puede seguir después de él |
+| `Run` | `Process`: los programas que el código inicia no tienen ninguno de estos límites, y uno que deje en marcha puede seguir después de él. Si ese programa retiene los flujos de salida, se pierde el error estándar, y el código de salida tras un `System.exit` es -1 |
 | `Env` | `System.env`: el entorno del llamador |
 
 - Una llamada no permitida le devuelve al código un `error` de la familia `denied` (mira [Clases de los builtins](/library/errors/error/#builtin-kinds)).
 - Los imports de `std/` funcionan sin ningún acceso. El código nativo se rechaza con cualquier acceso (`RUNTIME-NATIVE-DENIED`).
-- Con `Files` o `Run` y sin `Env`, el proceso del código recibe del entorno solo `PATH`. En Windows recibe el entorno completo, que un programa que inicie puede leer.
+- Con `Files` o `Run` y sin `Env`, el proceso del código recibe del entorno solo `PATH`, así que no se encuentran los imports `pkg/` de la carpeta de bibliotecas del usuario (eso necesita `HOME`). En Windows recibe el entorno completo, que un programa que inicie puede leer.
 - `Files` y `Run` llegan a todo lo que alcanza el usuario del llamador, también a otros procesos. Dáselos solo a código en el que confíes.
 
 ## Una herramienta que ejecuta código {#a-tool-that-runs-code}
