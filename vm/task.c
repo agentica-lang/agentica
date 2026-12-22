@@ -1317,9 +1317,10 @@ static size_t register_bytes(const agc_vm *vm, const agc_task *t) {
   return top * sizeof(agc_value);
 }
 
-/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed. */
+/* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed, and that
+   mark holds while the heap is nearly at --max-heap: a collection frees no chunk of a window. */
 static bool start_due(const agc_vm *vm, const agc_task *t) {
-  return agc_young_due(&t->young, 0) && agc_young_due(&t->young, register_bytes(vm, t));
+  return agc_young_due(&t->young, 0) && (agc_young_due(&t->young, register_bytes(vm, t)) || agc_heap_tight());
 }
 
 /* An evacuation at the end of a turn is due (agc_young_park_due, agc_young_share_due). The tasks are counted only over

@@ -27,8 +27,10 @@
 #define CHUNK_SLACK ((size_t)16)
 /* The check mode maps whole pages; 64 KiB covers the page size of every target. */
 #define CHECK_PAGE ((size_t)65536)
-/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation, or
-   the bytes of its registers when they are more: a window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). */
+/* A task evacuates at the start of the first turn after it has bumped YOUNG_WINDOW bytes since the last evacuation. A
+   window of about 1 MiB copies about a fifth of the front end's bytes, one turn about half (#1695). The bytes of the
+   task's registers take its place when they are more (agc_young_due), but not near --max-heap (start_due in
+   vm/task.c). */
 #ifdef AGC_GC_STRESS
 #define YOUNG_WINDOW ((size_t)1)
 #define YOUNG_PARK ((size_t)1)
@@ -41,9 +43,11 @@
 /* The chunks of the tasks of a runtime that can run, together (agc_young.sum). Over YOUNG_BUDGET a task that ends a
    turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
    go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
-   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. A parked task
-   that kept chunks is not in the sum, which it cannot bring down until it runs, and a task whose park failed is out
-   until its next turn: the sum is then low, and the budget only looser. */
+   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. The exception is a
+   task whose registers are more than its chunks: it keeps them, so tasks deep in a recursion can stay over the budget,
+   each by at most about its registers. A parked task that kept chunks is not in the sum, which it cannot bring down
+   until it runs, and a task whose park failed is out until its next turn: the sum is then low, and the budget only
+   looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the

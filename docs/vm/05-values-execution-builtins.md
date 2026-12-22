@@ -188,7 +188,9 @@ does not make obvious:
 - At the start of a turn, once the task has bumped 1 MiB since the last time, or
   the bytes of the registers up to its top frame when they are more (the
   evacuation reads them all, so a task deep in a recursion pays for that once
-  per as many bytes, and holds up to about that much in chunks), `evacuate`
+  per as many bytes, and holds up to about that much in chunks; once three
+  quarters of `--max-heap` are in use, `agc_heap_tight`, 1 MiB is the mark
+  again, since a collection frees no chunk of a window), `evacuate`
   (`vm/task.c`) copies the young values that the task's frames reach into libgc,
   with a table that keeps their sharing, and points the roots at the copies: the
   registers of its frames and, for a native frame (`agc_native_evac`), its list,

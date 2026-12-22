@@ -97,7 +97,8 @@ def test_blocks_of_builtins_and_many_tasks_recurse_past_the_default(tmp_path, ji
                     timeout=scaled(120))
     assert (result.code, result.stderr) == (0, ""), result
     assert result.stdout == "20000\n20000\n20000\n160000\n", result
-    assert run_vm(bytecode, "--jit", jit, args=["20000"], timeout=scaled(120)).code == 1
+    result = run_vm(bytecode, "--json", "--jit", jit, args=["20000"], timeout=scaled(120))
+    assert (result.code, json.loads(result.stderr)["code"]) == (1, CODE), result
 
 
 # Over 16 registers for each call, so the 2^24 registers of a task end the recursion before the limit.
@@ -134,9 +135,10 @@ def test_calls_reach_the_largest_limit_or_end_at_the_registers_of_a_task(tmp_pat
 
 
 # An evacuation of the young chunks reads every register of the task: at this depth they are over 10 MB, and the 100 MB
-# of strings made there may not have them read once for each MB.
+# of strings made there may not have them read once for each MB. Under a --max-heap that is nearly full they are: a
+# collection frees no chunk that waits for an evacuation.
 @skip_if(OTHER_BUILD, SKIP_BUILD, "needs the young chunks of the default build")
-def test_a_deep_task_that_allocates_is_not_evacuated_once_a_megabyte(tmp_path):
+def test_a_deep_task_that_allocates_is_evacuated_once_a_megabyte_only_near_the_heap_limit(tmp_path):
     source = DOWN.replace("return 0 if", "return burn(1_800_000, 0) if") + """\
 def burn(n: Int, total: Int) -> Int
   return total if n == 0
@@ -148,11 +150,18 @@ def main() -> Void
   puts(down(200000) > 0)
 end
 """
-    trace = tmp_path / "trace"
-    env = vm_environment({"AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": str(trace)})
-    result = run_vm(compile_text(source, "deep_alloc", tmp_path), "--max-depth", "300000", env=env, timeout=scaled(120))
-    assert (result.code, result.stdout) == (0, "true\n"), result
-    assert trace.read_text(encoding="utf-8").count(" evacuate ") < 30
+    bytecode = compile_text(source, "deep_alloc", tmp_path)
+
+    def evacuations(*flags):
+        trace = tmp_path / ("trace%d" % len(flags))
+        env = vm_environment({"AGENTICA_VM_TRACE": "gc", "AGENTICA_VM_TRACE_FILE": str(trace)})
+        result = run_vm(bytecode, "--max-depth", "300000", *flags, env=env, timeout=scaled(120))
+        assert (result.code, result.stdout) == (0, "true\n"), result
+        return trace.read_text(encoding="utf-8").count(" evacuate ")
+
+    free = evacuations()
+    assert 0 < free < 30
+    assert evacuations("--max-heap", "56M") > 1.5 * free
 
 
 # The front end needs a deeper stack than 1 to compile the program, and keeps its own limit.

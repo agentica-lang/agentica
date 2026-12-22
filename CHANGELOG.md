@@ -12,6 +12,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `--max-depth N` for a run, `agentica run`, `agentica test` and `agentica repl`: how deep calls nest in a task before `RUNTIME-STACK-OVERFLOW`, 1 to 1000000 (default 10000) (#2267).
 
+### Changed
+
+- A task deep in a recursion that allocates runs faster (6 times at 900,000 calls); it can hold up to as many more bytes as its registers take, less near `--max-heap` (#2267).
+
 ## [0.47.1] - 2026-12-22
 
 ### Changed
