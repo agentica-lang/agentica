@@ -1226,6 +1226,7 @@ def test(session: Session, words: List[String]) -> Int
   end
 
   driver: List[String] = ["--vm", binary, "--version", session.settings.version, "--style", options.style]
+  driver = driver.concat(["--cores", session.settings.cores.to_s])
 
   if options.seed != ""
     driver = driver.concat(["--seed", options.seed])

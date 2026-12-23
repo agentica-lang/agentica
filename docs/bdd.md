@@ -60,8 +60,8 @@ agentica [--ai|--json] [--seed N] test [PATH...] [--steps FILE] [--only TEXT] [-
   `RUNTIME-BDD-USAGE`) runs up to `N` jobs at the same time, each in its own
   child: a job is one scenario of a feature file (one row of a Scenario
   Outline, with its Background) or one whole test file. The jobs start in the
-  order of the files and of the scenarios in each file. The default is 1, one
-  after another. The tests of one test file never overlap, and the report lists
+  order of the files and of the scenarios in each file. The default is the number
+  of CPU cores, at most 4; `--jobs 1` runs one after another. The tests of one test file never overlap, and the report lists
   the files, and the scenarios of each file, in the same order whatever `N` is.
   The step program is listed once, before any job runs. Scenarios or files that
   share a port, a path or a database need `--jobs 1`, and a high `N` makes
@@ -307,7 +307,10 @@ A step program is a normal program: its `main` builds the list of steps with
   `before_all`. The runner resets nothing between scenarios: they leave the
   feature state as found. In `--isolate` and `--coverage` the hooks run in the
   child of each scenario, so for each scenario. With `--jobs N` a feature runs
-  `before_all` once for each worker that takes one of its scenarios.
+  `before_all` once for each worker that takes one of its scenarios. When no
+  scenario of the feature got past it, the first keeps the failure and the
+  others are `not_executed`, as with one job. When one did, each failure stays
+  and its message names `--jobs 1`.
 - `BDD.read_line(ctx, timeout_ms)` is `Process.read_line` of the program under
   test as a `Result[String]`: the ended output and the timeout are errors the
   step can handle; the output limit and an I/O failure still fail the step. A

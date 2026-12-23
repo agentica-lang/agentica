@@ -27,13 +27,13 @@ struct Feature
 end
 
 ## The hooks of a feature, for `run`. They run in the worker that runs the scenarios (`agentica test` keeps one
-## worker per `--jobs` lane), so once for each feature and each worker, not once for each run: with `--jobs 4` a
-## feature may start up to four times.
+## worker per `--jobs` lane), so once for each feature and each worker, not once for each run: with the default
+## `--jobs` (at most 4) a feature may start up to four times.
 struct Hooks
   ## Runs before the first scenario of the feature that the worker takes, in a task that stays until `after_all`, so
   ## the handles it opens (a server program, a listener) belong to it and outlive the scenarios. What it returns is
   ## what `feature_state` gives every scenario of the feature on that worker. An error, a crash or a time out is
-  ## `RUNTIME-BDD-BEFORE-ALL`: that scenario fails, and the others of the feature on that worker are not executed.
+  ## `RUNTIME-BDD-BEFORE-ALL`: that scenario fails, and the others of the feature that need it are not executed.
   before_all: Fn[Feature, Result[JSON.Value]]
   ## Runs when the worker leaves the feature (the next scenario is of another feature, or the lane has no more),
   ## with what `before_all` returned, in the task that ran `before_all`. A worker that a failed scenario ended runs
@@ -704,15 +704,16 @@ def start(ctx: Context, path: String) -> Context
   )
 end
 
-# The bytecode of the program `file`, compiled once per run for every scenario that starts it: `agentica compile` (with
-# the bytecode cache, so an unchanged program is not compiled again) writes a name of its own, which is then renamed to
-# the name of the program. Scenarios that start at once may each compile it; the rename keeps one. The name counts the
-# real path and text of `file` and the environment that changes what the front end builds (`compile_env_line`), so a
-# step that rewrites the program or sets AGENTICA_PATH gets a new compile, but a change to a file it imports during the
-# run does not. `compile` gets the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox, --max-heap
-# SIZE and --max-depth N): under the --deny-* flags it refuses a native module that needs a build instead of building
-# it. An error means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does
-# not compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the
+# The bytecode of the program `file`, compiled once per run for every scenario that starts it: `agentica
+# compile` (with the bytecode cache, so an unchanged program is not compiled again) writes a name of its own,
+# which is then renamed to the name of the program. One scenario compiles it and those that start meanwhile
+# wait for it (`lock_program`). The name counts the real path and text of `file` and the environment that
+# changes what the front end builds (`compile_env_line`), so a step that rewrites the program or sets
+# AGENTICA_PATH gets a new compile, but a change to a file it imports during the run does not. `compile` gets
+# the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox, --max-heap SIZE and --max-depth
+# N): under the --deny-* flags it refuses a native module that needs a build instead of building it. An error
+# means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does not
+# compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the
 # runner gave no folder.
 def compiled(settings: Settings, file: String, env: Map[String, String], options: Process.Options) -> Result[String]
   return error("no folder for compiled programs", kind: "argument") if settings.programs == ""
@@ -721,6 +722,33 @@ def compiled(settings: Settings, file: String, env: Map[String, String], options
   text = try File.read_text(real, 5000)
   key = OpenSSL.Digest.sha256_hexdigest("#{real}\n#{compile_env_line(env)}\n#{text}".bytes)
   target = try Path.join([settings.programs, "#{key}.agcb"])
+  return ok(target) if File.stat(target, 5000).ok?
+
+  lock = lock_program("#{target}.lock")
+  made = compiled_to(target, real, settings, options)
+  if lock.ok?
+    _ = File.close(lock.unwrap!, 5000)
+  end
+  made
+end
+
+# The lock of a program that is being compiled, taken when nobody else holds it. The
+# system releases it with the process that holds it, so a scenario that is killed or
+# passes its limit leaves the compile to the next one. The waits grow, so a long one costs
+# few steps of the scenario's budget. An error means no lock: the caller compiles without
+# it.
+def lock_program(path: String) -> Result[File.Handle]
+  lock = try File.open(path, "append", 5000)
+  pause = 10
+  while not try File.try_lock(lock, 5000)
+    Task.sleep(pause)
+    pause = [pause * 2, 200].min.unwrap!
+  end
+  ok(lock)
+end
+
+# Compiles `real` to `target`, unless another scenario did or failed while this one waited for the lock.
+def compiled_to(target: String, real: String, settings: Settings, options: Process.Options) -> Result[String]
   return ok(target) if File.stat(target, 5000).ok?
 
   failed = "#{target}.failed"

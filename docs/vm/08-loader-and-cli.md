@@ -294,7 +294,7 @@ stages.
 - **Two runs in one process.** `agentica [--front-end FILE.agcb] WORDS...` loads
   the front end (the carried one, or `FILE`; `--front-end` must be the first
   word and is in no help) and runs it in a first runtime with the arguments
-  `--version V --self PATH [--embedded-bdd] -- WORDS...`, or
+  `--version V --self PATH [--embedded-bdd] [--cores N] -- WORDS...`, or
   `--version V -- WORDS...` for `FILE`. With no `--self` the front end uses no
   bytecode or check cache, whose key names the binary but not the front end
   (#1489), and cannot run `agentica test`. A lone
@@ -329,8 +329,9 @@ stages.
   the entry and found none it could use; C then adds `--cache-missed` to the
   front end's arguments, and the front end compiles without looking again.
   When stderr is a terminal, C also adds `--stderr-tty`, so a run that
-  compiles says so there; only a front end of this build gets it (a binary
-  that carries the BDD programs, not `--front-end FILE`). C
+  compiles says so there. `--cores N` is `agc_sys_parallelism()`, for the
+  default `--jobs` of `agentica test`. Only a front end of this build gets
+  those two (a binary that carries the BDD programs, not `--front-end FILE`). C
   does not start the launcher with `--front-end FILE`, in a binary that carries
   none (the first binary of the bootstrap), when the first word that is no
   option is a command, or when `--no-cache`, `--dump` or `--dump-ir` comes

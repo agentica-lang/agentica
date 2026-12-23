@@ -170,8 +170,8 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   runner resets nothing: scenarios leave the state as found (`Background`,
   `BDD.after`). A failed scenario ends the worker, so the next gets a new
   `before_all`; with `--isolate` they run per scenario. `before_all` failing or
-  taking over 25 s is `RUNTIME-BDD-BEFORE-ALL` (the feature's other scenarios on
-  that lane are `not_executed`); `after_all` failing is `RUNTIME-BDD-AFTER-ALL`
+  taking over 25 s is `RUNTIME-BDD-BEFORE-ALL` (the feature's other scenarios
+  that need it are `not_executed`); `after_all` failing is `RUNTIME-BDD-AFTER-ALL`
   on the file.
 - A worker runs `main` once: state made in `main` before `BDD.run` and captured
   by steps (an `ATS` table, a `Channel`) is shared by its scenarios. Make it in
@@ -200,9 +200,9 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   before `and` before `or`; no parentheses). A scenario has its Feature's tags,
   its own and its `Examples` block's; unit tests have none, so `--tags` leaves
   them out. A bad expression is `RUNTIME-BDD-USAGE`; none kept is
-  `CHECK-BDD-EMPTY`. `--jobs N` (once, 1 to 1024, default 1; else
-  `RUNTIME-BDD-USAGE`) runs up to `N` files at once, never the scenarios of one
-  file; the report keeps the file order. Files that share a port, a path or a
+  `CHECK-BDD-EMPTY`. `--jobs N` (once, 1 to 1024; default: the CPU cores,
+  at most 4; else `RUNTIME-BDD-USAGE`) runs up to `N` test files and scenarios
+  at once; the report keeps the order. Those that share a port, a path or a
   database need `--jobs 1`; a high `N` makes per-test timeouts likelier under
   CPU load. `--format progress` prints a character for each test (`.` `F` `S`
   `N`, `E` for a failed file) then the failures and tests not run; `--format

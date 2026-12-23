@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `agentica test` runs as many test files and scenarios at once as the CPU has cores, at most 4. Use `--jobs 1`, the old behavior, when they share a port, a folder or a database (#2408).
 - `agentica check` after an edit inside a function body checks that file and not the files that import it: under 1 s and not 5 s on a project of 140 files (#2402).
 - **Breaking:** `std/queue` is a queue of any type, `Queue[T]`, with `from` and `to_a`; `push` and `pop` cost the same at any size. `QueueState` is now `Queue.Queue[T]`, `items` is private, and an empty queue needs a type: `q: Queue.Queue[String] = Queue.new()` (#988).
 
@@ -20,6 +21,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `agentica test --jobs N`: a feature whose `before_all` fails has the same report as with one job: one failed scenario, and the others not run (#2408).
+- `agentica test`: a `before_all` that fails is no longer shown as `RUNTIME-BDD-PREMATURE-EXIT` when its worker ends early, and scenarios that start at once compile their program one time, not once each (#2408).
 - `agentica repl`: a codec after a type is declared again, a crash with a long message and a call of `Process.parent_send` no longer end the session. A name written with a type alias is dropped when the alias stands for another type later, and a name that cannot be kept no longer gives its older value (#2395).
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
 - macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.

@@ -136,6 +136,8 @@ for a test function with parameters, type parameters or another result;
   (a file error with the same code). `System.exit`, a step limit or a timeout in
   a test ends the file's run: the rest is not executed. A front-end error in a
   test file is a file error; the other files still run.
+- Files run at once, at most 4 by default: give each port 0 and a folder of its
+  own, or run `agentica test --jobs 1`.
 - A file runs with `--max-steps` 1,000,000 x (the tests it runs + 1), shared by
   its tests (`RUNTIME-STEP-LIMIT` ends the file), so `--only` lowers it:
   measure a heavy test with `System.Profile.steps`. `agentica test --max-steps

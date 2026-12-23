@@ -47,7 +47,7 @@ Exit code `0`: every scenario passes or is skipped (also when all are skipped, s
 
 - `--ai` and `--json` change the report format. `--only TEXT` keeps scenarios and tests whose name contains `TEXT`.
 - `--tags EXPR` keeps the scenarios whose tags match: `@a`, `not @a`, joined with `and` and `or` (`not` binds tighter than `and`, and `and` tighter than `or`; no parentheses), as in `--tags "@db and not @slow"`. A scenario has the tags of its Feature and itself, and a `Scenario Outline` row also those of its `Examples` block. Unit test files have no tags, so they are left out. A bad expression exits with `2`.
-- `--jobs N` and `--isolate` (each scenario in a process of its own, see below): [Test](/cli/#test).
+- Scenarios and files run at the same time, by default as many as the CPU cores and at most 4; `--jobs 1` runs them one after another. `--jobs N` and `--isolate` (each scenario in a process of its own, see below): [Test](/cli/#test).
 - A failed step is reported at its line and column in the feature file.
 - Each row of a `Scenario Outline` is named with the outline name and the row's values in the columns the name does not show, such as `Name (sqlite, 42)`, so `--only "(sqlite, 42)"` selects one row. Identical rows keep one name; `--json` has each row's line in `example`.
 - A scenario runs with 1,000,000 steps for each of its steps plus one (a step that spends them fails with `RUNTIME-STEP-LIMIT`); `--max-steps N` or `--max-steps unlimited` after `test` changes the 1,000,000, with or without `--isolate`. The programs under test have no step limit.
@@ -167,11 +167,11 @@ BDD.feature_state(ctx: BDD.Context) -> JSON.Value
 
 `before_all` starts what a whole feature needs, such as one server for all its scenarios, and `after_all` stops it. They are RSpec's `before(:all)` and `after(:all)`, with `BDD.after` as the per-scenario hook.
 
-- They run in the worker that runs the scenarios, once for each feature and each worker: with `--jobs 4` a feature may start up to four times, so use port 0 and a folder of its own. With `--isolate` every scenario has a process of its own, so they run for each scenario.
+- They run in the worker that runs the scenarios, once for each feature and each worker: by default (at most 4 workers, `--jobs`) a feature may start up to four times, so use port 0 and a folder of its own. With `--isolate` every scenario has a process of its own, so they run for each scenario.
 - `before_all` runs before the first scenario of the feature that the worker takes, in a task that stays until `after_all`. A handle it opens (a program started with `Process.spawn`) belongs to that task, so it outlives the scenarios and closes when the task ends. It returns the state of the feature as JSON (a port, a folder); every scenario reads it with `BDD.feature_state`. Without hooks it is `null`.
-- `after_all` runs, with that state, when the worker leaves the feature (the next scenario is of another feature, or the lane has no more). A worker that a failed scenario ended runs none: its handles close with it, and the next scenario gets a new worker and a new `before_all`.
+- `after_all` runs, with that state, when the worker leaves the feature (the next scenario is of another feature, or the lane has no more). A worker that a failed scenario ended runs none: its handles close with it, and the next scenario gets a new worker and a new `before_all`. So which workers run `after_all` depends on `--jobs`: when a scenario of the feature fails, a failure of `after_all` can show with several jobs and not with one.
 - The runner resets nothing. Each scenario must leave what `before_all` made as it found it: reset it in a `Background` step or a `BDD.after` hook.
-- `before_all` that returns an `error`, crashes or takes more than 25 seconds fails the scenario that needed it with `RUNTIME-BDD-BEFORE-ALL`, at its first step. The other scenarios of that feature on that worker's lane are `not_executed`. `after_all` that returns an `error` or crashes is `RUNTIME-BDD-AFTER-ALL` on the feature file, at its `Feature` line, and the run exits `1`.
+- `before_all` that returns an `error`, crashes or takes more than 25 seconds fails the scenario that needed it with `RUNTIME-BDD-BEFORE-ALL`, at its first step. The other scenarios of that feature that need it are `not_executed`. When it works in one worker and fails in another, each worker shows its failure, and the message names `--jobs 1`: they may share a port or a folder. `after_all` that returns an `error` or crashes is `RUNTIME-BDD-AFTER-ALL` on the feature file, at its `Feature` line, and the run exits `1`.
 
 ```agentica {mode="check"}
 import BDD from "std/bdd"

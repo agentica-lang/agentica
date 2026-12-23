@@ -96,7 +96,8 @@ the programming skill or the site).
   `Tags.compile` (the driver checked it in `Opts.parse`), keeps the scenarios
   `Tags.selects?` and leaves unit test files out; a bad expression is
   `RUNTIME-BDD-USAGE`. `--jobs N` (more than 1) is one more line after it, a
-  JSON integer (a missing line is 1; with no `--tags` the tags line is an empty
+  JSON integer (the default is `--cores` of the front end, at most 4; a missing
+  line is 1; with no `--tags` the tags line is an empty
   string).
 - The seed is `--seed` or one drawn with `Random.int`, passed to every child and
   to the report.
@@ -210,7 +211,8 @@ the programming skill or the site).
   (`programs` in the settings line), named by the SHA-256 of the real path, the
   `COMPILE_ENV` variables the scenario sets and the root file's text, with
   `agentica [--deny-*] compile` (the bytecode cache when no deny flag is given)
-  to a name of its own (`claimed`) and a rename. `COMPILE_ENV` mirrors the
+  to a name of its own (`claimed`) and a rename, under a lock file that the
+  other scenarios wait for (`lock_program`). `COMPILE_ENV` mirrors the
   variables of `inputs_digest` and `compiler_line` in
   `compiler/io/cache_files.agc`, plus PATH, which finds the C compiler when CC
   names no path (the cache keys on the compiler file it finds). A compile that

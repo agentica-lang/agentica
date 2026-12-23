@@ -14,6 +14,7 @@
 #include "embedded.h"
 #include "launch.h"
 #include "services.h"
+#include "sys.h"
 #include "tls.h"
 
 #include <limits.h>
@@ -117,13 +118,17 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
    * the binary, not the front end, so it would get a program that another front end compiled. Without --self it
    * cannot run `agentica test`, which starts the binary again, and the bootstrap does not need that. */
   char version_flag[] = "--version", self_flag[] = "--self", bdd_flag[] = "--embedded-bdd",
-       missed_flag[] = "--cache-missed", tty_flag[] = "--stderr-tty", separator[] = "--", version[] = AGC_VERSION;
+       missed_flag[] = "--cache-missed", tty_flag[] = "--stderr-tty", cores_flag[] = "--cores", separator[] = "--",
+       version[] = AGC_VERSION, cores[16];
   /* The front end comes from this build when the binary carries the BDD programs that it compiled: the first binary
-   * of the bootstrap carries stage0 and none of them. Only such a front end knows --embedded-bdd and --stderr-tty. */
+   * of the bootstrap carries stage0 and none of them. Only such a front end knows --embedded-bdd, --stderr-tty and
+   * --cores. */
   bool this_build = !replacement && agc_embedded_index[3] != 0 && agc_embedded_index[5] != 0;
   bool embedded_bdd = this_build;
   bool tty = this_build && agc_launch_stderr_tty();
-  int input_count = 3 + (replacement ? 0 : 2) + (embedded_bdd ? 1 : 0) + (missed ? 1 : 0) + (tty ? 1 : 0);
+  int input_count =
+    3 + (replacement ? 0 : 2) + (embedded_bdd ? 1 : 0) + (missed ? 1 : 0) + (tty ? 1 : 0) + (this_build ? 2 : 0);
+  snprintf(cores, sizeof cores, "%u", agc_sys_parallelism());
   char **arguments = agc_alloc(agc_size_mul((size_t)count + (size_t)input_count, sizeof *arguments));
   arguments[0] = version_flag;
   arguments[1] = version;
@@ -135,6 +140,10 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
   if (embedded_bdd) arguments[separator_at++] = bdd_flag;
   if (missed) arguments[separator_at++] = missed_flag;
   if (tty) arguments[separator_at++] = tty_flag;
+  if (this_build) {
+    arguments[separator_at++] = cores_flag;
+    arguments[separator_at++] = cores;
+  }
   arguments[separator_at++] = separator;
   for (int k = 0; k < count; k++) arguments[separator_at + k] = words[k];
   agc_launch_options options;
