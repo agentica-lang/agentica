@@ -168,7 +168,8 @@ def main() -> Void
         end
 
         def junk() -> Void
-          text = (1..200000).map { |_| "junk\\n" }.join("")
+          line = (1..250).map { |_| "junk" }.join("")
+          text = (1..1000).map { |_| line }.join("\\n")
           while true
             _ = Process.parent_send(text, 1)
           end
@@ -274,12 +275,14 @@ def main() -> Void
       Code.close(s)
       Test.eq(refusal(Code.enter(s, "x")), "code.closed")
     end,
-    Test.test("a name keeps its type when the alias it was written with is declared again") do
+    Test.test("a name goes with the alias it was written with, and with a value that cannot be kept") do
       s = try Code.open()
-      _ = try Code.enter(s, "type Id = Int\ni: Id = 4\nl: List[Id] = []")
-      try Test.eq(try Code.enter(s, "type Id = String"), Code.Entry(output: ""))
-      try Test.eq(try Code.enter(s, "i"), Code.Entry(value: some("4"), type: some("Int"), output: ""))
-      try Test.eq((try Code.enter(s, "l")).type, some("List[Int]"))
+      _ = try Code.enter(s, "type Id = Int\ni: Id = 4\nj = i\nl: List[Id] = []")
+      try Test.eq((try Code.enter(s, "l.push(i)")).value, some("[4]"))
+      try Test.eq(try Code.enter(s, "type Id = String\nk = 2"), Code.Entry(output: ""))
+      try Test.eq(entry_code(try Code.enter(s, "i.length")), "CHECK-UNKNOWN-NAME")
+      try Test.eq(entry_code(try Code.enter(s, "l")), "CHECK-UNKNOWN-NAME")
+      try Test.eq(try Code.enter(s, "j + k"), Code.Entry(value: some("6"), type: some("Int"), output: ""))
       Code.close(s)
       ok()
     end,

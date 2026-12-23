@@ -20,7 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `agentica repl`: a codec after a type is declared again, a crash with a long message and a call of `Process.parent_send` no longer end the session, and a name keeps its type when the alias it was written with is declared again (#2395).
+- `agentica repl`: a codec after a type is declared again, a crash with a long message and a call of `Process.parent_send` no longer end the session. A name written with a type alias is dropped when the alias stands for another type later, and a name that cannot be kept no longer gives its older value (#2395).
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
 - macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
 

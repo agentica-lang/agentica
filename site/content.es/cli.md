@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "4c40318206de"
+source_hash: "f5e379293e1a"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -36,8 +36,8 @@ agc> total(xs) * 10
 ```
 
 - Un fragmento es una línea, o más mientras las líneas que van hasta ahora lo dejen abierto (un `def` sin su `end`, un corchete abierto, un comentario de documentación `##`); una línea vacía descarta un fragmento a medias. Cuentan todas las líneas, también los comandos, así que un mensaje dice `(repl):12:5`.
-- Una declaración hecha de nuevo sustituye a la anterior: una función que llamaba a la `f` antigua llama a la nueva. Una estructura o enum declarado con otra forma descarta los nombres cuyos valores tienen la forma antigua, o que guardan un tipo así (una estructura con un campo de ese tipo), y la respuesta los lista. Un enum no puede tomar el nombre de una estructura de la sesión (`REPL-KIND-CHANGE`; primero `:reset`).
-- Los nombres que empiezan como el código que la sesión escribe alrededor de un fragmento (`repl_entry_`, `ReplEntry`, `repl_shown_`) dan `REPL-RESERVED-NAME`. Un nombre cuyo tipo es privado de un archivo importado no se guarda, y la respuesta lo dice (`skipped`).
+- Una declaración hecha de nuevo sustituye a la anterior: una función que llamaba a la `f` antigua llama a la nueva. Una estructura o enum declarado con otra forma descarta los nombres cuyos valores tienen la forma antigua, o que guardan un tipo así (una estructura con un campo de ese tipo), y la respuesta los lista. También se descarta un nombre escrito con un alias de tipo cuando el alias representa otro tipo. Un enum no puede tomar el nombre de una estructura de la sesión (`REPL-KIND-CHANGE`; primero `:reset`).
+- Los nombres que empiezan como el código que la sesión escribe alrededor de un fragmento (`repl_entry_`, `ReplEntry`, `repl_shown_`) dan `REPL-RESERVED-NAME`. Un nombre cuyo tipo la sesión no puede escribir (privado de un archivo importado, o de un archivo que la sesión no importa) no se guarda, ni tampoco el valor que tenía antes, y la respuesta lo dice (`skipped`). Un alias que exporta un archivo importado lo guarda: `x: Models.User = ...`.
 - Un nombre conserva su tipo: `x = "s"` después de `x = 1` es `CHECK-TYPE-MISMATCH`. `x: String = "s"` le da un tipo nuevo.
 - Un problema deja la sesión como estaba. Un fallo muestra su diagnóstico, y las tareas que el fragmento inició antes siguen ejecutándose. `System.exit(n)` termina la sesión con el código de salida `n`.
 - Comandos, al principio de un fragmento: `:type EXPR` imprime el tipo y no ejecuta nada, `:load FILE` carga las declaraciones de un archivo como un solo fragmento, `:reset` empieza una sesión nueva, `:quit` la termina (igual que el fin de la entrada estándar), `:help` los lista. Uno incorrecto da `REPL-UNKNOWN-COMMAND` o `REPL-USAGE`. Un archivo que `:load` carga conserva su parte `private`, sus importaciones parten de su carpeta, y un mensaje señala sus líneas; uno que no se puede leer da `QUERY-USAGE`.

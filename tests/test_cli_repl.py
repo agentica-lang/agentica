@@ -187,11 +187,82 @@ def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     assert found[5]["value"] == "P(a: 2, b: 3)"
 
 
-def test_a_name_and_a_codec_outlive_the_alias_and_the_type_declared_again(tmp_path):
-    found = answers(repl(tmp_path, "type Id = Int", "i: Id = 4", "type Id = String", "i", "struct P\n  x: Int\nend",
-                         "struct  P\n  y: Int\nend", 'P.codec.decode("{\\"y\\": 1}")', "P.codec"))
-    assert [(answer["value"], answer["type"]) for answer in (found[3], found[6], found[7])] == [
-        ("4", "Int"), ("ok(P(y: 1))", "Result[P]"), ("Codec[P]", "Codec[P]")]
+INNER = "struct S\n  a: Int\nend\n\ndef make() -> S = S(a: 1)\n"
+OUTER = """\
+import E from "inner"
+
+type A = E.S
+
+type Id = Int
+
+type Pub = Secret
+
+def make() -> A = E.make()
+
+def secret() -> Secret = Secret(v: 9)
+
+private
+
+struct Secret
+  v: Int
+end
+"""
+MAKE = "x: D.A = D.make()"
+OWN = "struct S\n  z: Int\nend"
+UNKNOWN = "CHECK-UNKNOWN-NAME"
+
+
+@pytest.mark.parametrize("entries, wanted", [
+    (["type Id = Int", "i: Id = 4", "type Id = String", "i"], [UNKNOWN]),
+    (["type Id = Int", "i: Id = 4", "type  Id  =  Int", "i"], [("4", "Int")]),
+    (["type Id = Int", "i: Id = 4", "j = i", "type Id = String", "j"], [("4", "Int")]),
+    (["import D from \"outer\"", "x = 1", MAKE, "x"], [("S(a: 1)", "S")]),
+    (["import D from \"outer\"", "r: Result[D.A] = ok(D.make())", "r"], [("ok(S(a: 1))", "Result[S]")]),
+    (["import D from \"outer\"", "type L = D.A", "x: L = D.make()", "x", "type L = Int", "x"],
+     [("S(a: 1)", "S"), None, UNKNOWN]),
+    (["import D from \"outer\"", MAKE, OWN, "x", "S(z: 2)"], [("S(a: 1)", "S"), ("S(z: 2)", "S")]),
+    (["import D from \"outer\"", OWN, "x = 1", "y = D.make()", "y", "x"], [UNKNOWN, ("1", "Int")]),
+    (["import D from \"outer\"", "x: D.Pub = D.secret()", "x.v", "y = D.secret()", "y"],
+     [("9", "Int"), None, UNKNOWN]),
+    (["import D from \"outer\"", "i: D.Id = 1", ("type Id = Int", "type Id = String"), "i + 1", "i"],
+     [UNKNOWN, UNKNOWN]),
+    (["import D from \"outer\"", "i: D.Id = 1", ("type Id = Int\n\n", ""), "i"], [UNKNOWN]),
+    (["import D from \"outer\"", MAKE, ("type Id = Int", "type Id = String"), "x"], [("S(a: 1)", "S")]),
+    pytest.param(["import An from \"std/analysis\"", "s: An.Session = An.open(An.workspace())",
+                  "c: An.Checked = An.check(s, \"inner.agc\")",
+                  "o: Result[An.Outline] = An.outline(s, \"inner.agc\")", "o.unwrap!.version == c.version"],
+                 [("true", "Bool")], marks=pytest.mark.slow),
+])
+def test_a_name_with_a_written_type_gives_a_value_of_that_type_or_is_gone(tmp_path, entries, wanted):
+    (tmp_path / "inner.agc").write_text(INNER, encoding="utf-8")
+    (tmp_path / "outer.agc").write_text(OUTER, encoding="utf-8")
+    session = Interactive(tmp_path)
+    found = []
+    try:
+        for entry in entries:
+            if isinstance(entry, tuple):
+                (tmp_path / "outer.agc").write_text(OUTER.replace(*entry), encoding="utf-8")
+                continue
+            for line in entry.split("\n")[:-1]:
+                session.child.stdin.write(line + "\n")
+            answer = session.ask(entry.split("\n")[-1])
+            found.append(answer["diagnostic"]["code"] if "diagnostic" in answer
+                         else (answer["value"], answer["type"]) if "value" in answer else None)
+    finally:
+        session.close()
+    assert found[-len(wanted):] == wanted
+
+
+def test_an_alias_declared_again_tells_the_names_it_drops(tmp_path):
+    found = answers(repl(tmp_path, "type Id = Int", "x: Id = 2", "type Id = String", ":type x"))
+    assert (found[2]["dropped"], code(found[3])) == (["x"], UNKNOWN)
+
+
+def test_a_codec_outlives_a_type_declared_again(tmp_path):
+    found = answers(repl(tmp_path, "struct P\n  x: Int\nend", "struct  P\n  y: Int\nend",
+                         'P.codec.decode("{\\"y\\": 1}")', "P.codec"))
+    assert [(answer["value"], answer["type"]) for answer in found[2:]] == [
+        ("ok(P(y: 1))", "Result[P]"), ("Codec[P]", "Codec[P]")]
 
 
 def test_an_entry_finds_no_parent_channel(tmp_path):

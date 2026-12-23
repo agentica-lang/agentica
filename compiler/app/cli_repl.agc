@@ -331,7 +331,12 @@ def ran(loop: Loop, text: String, request: Repl.Request, at: Int) -> Step
   after = loop.with(session: Child.after(loop.session, text, request, root))
   refused = Child.refusal(root)
   if refused != ""
-    problem = repl_problem(loop, "REPL-REFUSED", "the session refused the entry: #{refused}", text)
+    message = "the session refused the entry: #{refused}"
+    if Child.flag(root, "over")
+      message = "the entry ran, but #{refused}, and its names are not kept"
+    end
+
+    problem = repl_problem(loop, "REPL-REFUSED", message, text)
     report(loop, problem, text, at)
   elsif loop.style == "json"
     answer(loop, at, json_answer(root, request, passed))
@@ -355,7 +360,7 @@ def shown(root: JSON.Value, request: Repl.Request) -> Void
   end
 
   if request.skipped.size > 0
-    puts("not kept #{request.skipped.join(", ")}: the type of each is private to its file")
+    puts("not kept #{request.skipped.join(", ")}: the session cannot write the type of each")
   end
 end
 

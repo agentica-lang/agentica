@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "0da6461f6d71"
+source_hash: "04b490c2e5ee"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -119,8 +119,9 @@ Una sesión es un proceso que conserva los nombres, las funciones, los tipos y l
 - Un `System.exit` en el propio fragmento termina la sesión sin `problem`. Cuando lo llama otra tarea, incluida una que inició el fragmento, el fragmento que se ejecutaba tiene el problema `RUNTIME-TASK-CANCELLED`, cuyo mensaje tiene el código de salida.
 - En una sesión cerrada o terminada, `enter` es un error de clase `code.closed`, cuyo mensaje dice por qué terminó; también lo recibe un fragmento que se ejecutaba cuando llegó `close`. Un texto demasiado grande es un error `argument`, y la sesión sigue.
 - En una posición, `file` es `code.agc` para el propio fragmento, cuya primera línea es la 1, y `entry 3` para el texto del tercer fragmento que tomó la sesión. Un texto que termina dentro de una declaración o de una expresión es `REPL-INCOMPLETE`.
-- Un tipo o una función que se declara otra vez sustituye al anterior, y se descarta un nombre que guarda un valor del tipo anterior. Un struct no puede pasar a ser un enum (`REPL-KIND-CHANGE`). No se conserva un nombre cuyo tipo es privado de un archivo importado.
-- Un valor con un `Codec`, que no tiene `inspect`, se muestra con su tipo.
+- Un tipo o una función que se declara otra vez sustituye al anterior, y se descarta un nombre que guarda un valor del tipo anterior. También se descarta un nombre escrito con un alias de tipo (`n: Id = 4`) cuando el alias representa después otro tipo. Una estructura no puede pasar a ser un enum (`REPL-KIND-CHANGE`).
+- No se conserva un nombre cuyo tipo la sesión no puede escribir, ni tampoco el valor que tenía antes: un tipo de un archivo que la sesión no importa, o uno privado de un archivo importado. El nombre se conserva cuando se escribe con un alias que exporta un archivo importado (`x: Models.User = ...`).
+- Un valor cuyo tipo nombra `Codec` (`Codec[User]`, `List[Codec[User]]`) no tiene `inspect` y se muestra con su tipo.
 - Los fragmentos de varias tareas se ejecutan uno después de otro, y `timeout_ms` cuenta desde el inicio de cada uno. Cuando se cancela una tarea en `enter`, su fragmento sigue hasta su final o su límite, y el siguiente lo espera.
 - Una tarea que inicia un fragmento sigue después de él. Lo que imprime está en la salida del fragmento que se ejecuta en ese momento, o del siguiente, y cuenta en su `max_output`. Su fallo es allí una línea de JSON, cuyas líneas cuentan desde el inicio de la sesión.
 - La entrada estándar está vacía, y [Process.parent_send](/library/io-and-system/process/#processparent_read_line-and-processparent_send) no encuentra ningún canal.
