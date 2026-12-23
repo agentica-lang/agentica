@@ -73,6 +73,7 @@ import CliQuery from "cli_query"
 import Repl from "cli_repl"
 import Reply from "cli_reply"
 import CliRun from "cli_run"
+import CliSession from "cli_session"
 import Texts from "cli_text"
 import Pipeline from "pipeline"
 
@@ -889,10 +890,15 @@ def with_buffer(session: Session, file: String, then: Fn[Session, Int]) -> Int
   end
 end
 
-# `--guest` (cli_guest.agc): runs the program on the standard input, or with `check` only checks it.
-# The time limit ends the child when its parent was killed: the compile hears nothing of that.
+# `--guest` (cli_guest.agc): runs the program on the standard input, or with `check` only checks it, or with `session`
+# serves the entries of a session (cli_session.agc). The time limit ends the child of a
+# program when its parent was killed: the compile hears nothing of that.
 def guest(session: Session, words: List[String]) -> Int
-  return emit(Reply.failed(2, Texts.usage_text())) if words != [] and words != ["check"]
+  return emit(Reply.failed(2, Texts.usage_text())) if words != [] and words != ["check"] and words != ["session"]
+
+  if words == ["session"]
+    return CliSession.run(CliRun.settings(session.settings, session.options.deny), session.options)
+  end
 
   Task.spawn(-> { expire(session.options.guest.to_i.unwrap_or(0)) })
   case StdinBuffer.take()

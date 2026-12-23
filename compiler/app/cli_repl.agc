@@ -20,7 +20,7 @@ import Repl from "../repl/repl_session"
 import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
 import Options from "cli_options"
-import CliRun from "cli_run"
+import Child from "session_child"
 
 ## Runs the session. `prompts` says to print a prompt before each line, as on a terminal.
 def run(settings: Env.Settings, given: Options.Options, words: List[String], prompts: Bool) -> Int
@@ -40,7 +40,7 @@ def run(settings: Env.Settings, given: Options.Options, words: List[String], pro
     return 2
   end
 
-  flags = child_flags(options)
+  flags = Child.flags(options, FILE)
   case started(settings, flags, options.style)
     Start.Failed(message) ->
       IO.warn("agentica: #{message}")
@@ -53,10 +53,6 @@ private
 
 # The virtual file of the session, in the working folder: imports resolve from there, and messages name it.
 FILE = "(repl)"
-# How long a write to the child or a wait for its answer may take, in milliseconds: an entry may run for long.
-WAIT = 2_000_000_000
-# The hex of at most this many bytes of program goes in one `chunk` line, which the child reads up to 1 MiB.
-CHUNK = 262_144
 COMMANDS = [
   [":type EXPR", "the type of an expression"],
   [":load FILE", "enter the text of a file"],
@@ -92,36 +88,12 @@ def usage() -> Int
   2
 end
 
-# The options of the child: those of a run, without the JIT, the schedulers and coverage, which a session never takes.
-def child_flags(options: Options.Options) -> List[String]
-  flags = CliRun.launch(options, [FILE], "".bytes).flags
-  kept: List[String] = []
-  skip = false
-  for flag in flags
-    if skip
-      skip = false
-    elsif flag == "--jit" or flag == "--schedulers" or flag == "--coverage"
-      skip = true
-    else
-      kept = kept.push(flag)
-    end
-  end
-
-  kept
-end
-
 def started(settings: Env.Settings, flags: List[String], style: String) -> Start
   case Repl.start(FILE, settings)
     Repl.Started.Failed(problem) -> Start.Failed("the session cannot start: #{problem.code} #{problem.message}")
     Repl.Started.Ready(session, bytes) ->
-      child = FrontEnd.spawn_session(settings.self_path, flags, style == "json")
+      child = Child.start(settings.self_path, flags, style == "json", bytes)
       return Start.Failed(child.message) if !child.ok?
-
-      sent = Process.send_bytes(child.unwrap!, bytes, WAIT)
-      return Start.Failed(sent.message) if !sent.ok?
-
-      closed = Process.close_stdin(child.unwrap!, WAIT)
-      return Start.Failed(closed.message) if !closed.ok?
 
       loop = Loop(
         session: session,
@@ -330,7 +302,7 @@ end
 
 # The answer of the child to an entry whose first line is `at`.
 def ran(loop: Loop, text: String, request: Repl.Request, at: Int) -> Step
-  answer = asked(loop.child, request)
+  answer = Child.ask(loop.child, request)
   return lost(loop, text, at, JSON.null()) if !answer.ok?
 
   parsed = JSON.parse(answer.unwrap!)
@@ -341,7 +313,7 @@ def ran(loop: Loop, text: String, request: Repl.Request, at: Int) -> Step
   end
 
   root = parsed.unwrap!
-  return lost(loop, text, at, root) if flag(root, "lost")
+  return lost(loop, text, at, root) if Child.flag(root, "lost")
 
   # System.exit ended the child, which says so: the session ends quietly with its status.
   if JSON.get(root, "exited").ok?
@@ -355,83 +327,32 @@ def ran(loop: Loop, text: String, request: Repl.Request, at: Int) -> Step
     return Step.Done(status)
   end
 
-  passed = flag(root, "ok")
-  session = Repl.typed(loop.session, text)
-  if passed
-    session = request.ran
-  elsif flag(root, "loaded")
-    session = request.loaded
-  end
-
-  after = loop.with(session: session)
-  refused = refusal(root)
+  passed = Child.flag(root, "ok")
+  after = loop.with(session: Child.after(loop.session, text, request, root))
+  refused = Child.refusal(root)
   if refused != ""
-    problem = repl_problem(loop, "REPL-REFUSED", "the session refused the entry: #{refused}", text)
+    message = "the session refused the entry: #{refused}"
+    if Child.flag(root, "over")
+      message = "the entry ran, but #{refused}, and its names are not kept"
+    end
+
+    problem = repl_problem(loop, "REPL-REFUSED", message, text)
     report(loop, problem, text, at)
   elsif loop.style == "json"
     answer(loop, at, json_answer(root, request, passed))
   elsif passed
     shown(root, request)
   else
-    IO.warn(cleaned_text(text_of(root, "text")))
+    IO.warn(cleaned_text(Child.text_of(root, "text")))
   end
 
   IO.flush()
   Step.Next(after, "")
 end
 
-# The child's answer to the request. A child that ended before it took the request (System.exit in a task between
-# entries) may have answered already: its line is read even when the request could not be sent.
-def asked(child: Process, request: Repl.Request) -> Result[String]
-  _ = sent_request(child, request)
-  Process.channel_read_line(child, WAIT)
-end
-
-def sent_request(child: Process, request: Repl.Request) -> Result[Void]
-  hex = OpenSSL.Digest.hexencode(request.bytes)
-  at = 0
-  while at < hex.length
-    size = CHUNK * 2
-    if at + size > hex.length
-      size = hex.length - at
-    end
-
-    try Process.channel_send(child, "chunk #{hex.slice(at, size)}\n", WAIT)
-    at += size
-  end
-
-  reads = numbers(request.reads)
-  writes = numbers(request.writes)
-  Process.channel_send(child, "entry #{request.entry} #{reads} #{writes}\n", WAIT)
-end
-
-def numbers(slots: List[Int]) -> String
-  return "-" if slots.size == 0
-
-  slots.map { |slot: Int| slot.to_s }.join(",")
-end
-
-def flag(root: JSON.Value, key: String) -> Bool
-  found = JSON.get(root, key)
-  return false if !found.ok?
-
-  JSON.bool(found.unwrap!).unwrap_or(false)
-end
-
-def text_of(root: JSON.Value, key: String) -> String
-  found = JSON.get(root, key)
-  return "" if !found.ok?
-
-  JSON.string(found.unwrap!).unwrap_or("")
-end
-
-# Why the child did not run the entry, which only a fault of the front end gives: it refused the request, or the entry
-# gave back no struct of the right size.
-def refusal(root: JSON.Value) -> String = "#{text_of(root, "refused")}#{text_of(root, "invalid")}"
-
 def shown(root: JSON.Value, request: Repl.Request) -> Void
   if request.shown != ""
-    puts("=> #{text_of(root, "value")} : #{request.shown}")
+    puts("=> #{Child.text_of(root, "value")} : #{request.shown}")
   end
 
   if request.dropped.size > 0
@@ -439,7 +360,7 @@ def shown(root: JSON.Value, request: Repl.Request) -> Void
   end
 
   if request.skipped.size > 0
-    puts("not kept #{request.skipped.join(", ")}: the type of each is private to its file")
+    puts("not kept #{request.skipped.join(", ")}: the session cannot write the type of each")
   end
 end
 
@@ -447,7 +368,7 @@ end
 def json_answer(root: JSON.Value, request: Repl.Request, passed: Bool) -> Map[String, JSON.Value]
   fields: Map[String, JSON.Value] = {"ok": JSON.from(passed)}
   if passed and request.shown != ""
-    fields = fields.put("value", JSON.from(text_of(root, "value"))).put("type", JSON.from(request.shown))
+    fields = fields.put("value", JSON.from(Child.text_of(root, "value"))).put("type", JSON.from(request.shown))
   end
 
   bound: Map[String, JSON.Value] = {}
@@ -494,12 +415,12 @@ def cleaned_json(diagnostic: JSON.Value) -> JSON.Value
           empty: List[JSON.Value] = []
           frames = JSON.list(value)
             .unwrap_or(empty)
-            .filter do |frame: JSON.Value| !entry_frame?(text_of(frame, "function")) end
+            .filter do |frame: JSON.Value| !entry_frame?(Child.text_of(frame, "function")) end
 
           if frames.size > 0
             out = out.put(key, JSON.array(frames))
           end
-        elsif key != "spawned_at" or !session_place?(text_of(value, "file"))
+        elsif key != "spawned_at" or !session_place?(Child.text_of(value, "file"))
           out = out.put(key, value)
         end
       end
@@ -610,7 +531,7 @@ def lost(loop: Loop, text: String, at: Int, found: JSON.Value) -> Step
     answer(loop, at, fields)
   else
     if diagnostic.ok?
-      IO.warn(cleaned_text(text_of(found, "text")))
+      IO.warn(cleaned_text(Child.text_of(found, "text")))
     end
 
     report(loop, problem, text, at)
@@ -629,12 +550,12 @@ end
 
 # Ends the session: the end of the channel ends the child, whose status is the session's.
 def finish(loop: Loop) -> Int
-  _ = Process.channel_close(loop.child, WAIT)
+  _ = Process.channel_close(loop.child, Child.WAIT)
   ended(loop)
 end
 
 def finish_quiet(loop: Loop) -> Void
-  _ = Process.channel_close(loop.child, WAIT)
+  _ = Process.channel_close(loop.child, Child.WAIT)
 end
 
-def ended(loop: Loop) -> Int = Process.wait(loop.child, WAIT).unwrap_or(1)
+def ended(loop: Loop) -> Int = Process.wait(loop.child, Child.WAIT).unwrap_or(1)

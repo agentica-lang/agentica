@@ -187,6 +187,90 @@ def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     assert found[5]["value"] == "P(a: 2, b: 3)"
 
 
+INNER = "struct S\n  a: Int\nend\n\ndef make() -> S = S(a: 1)\n"
+OUTER = """\
+import E from "inner"
+
+type A = E.S
+
+type Id = Int
+
+type Pub = Secret
+
+def make() -> A = E.make()
+
+def secret() -> Secret = Secret(v: 9)
+
+private
+
+struct Secret
+  v: Int
+end
+"""
+MAKE = "x: D.A = D.make()"
+OWN = "struct S\n  z: Int\nend"
+UNKNOWN = "CHECK-UNKNOWN-NAME"
+
+
+@pytest.mark.parametrize("entries, wanted", [
+    (["type Id = Int", "i: Id = 4", "type Id = String", "i"], [UNKNOWN]),
+    (["type Id = Int", "i: Id = 4", "type  Id  =  Int", "i"], [("4", "Int")]),
+    (["type Id = Int", "i: Id = 4", "j = i", "type Id = String", "j"], [("4", "Int")]),
+    (["import D from \"outer\"", "x = 1", MAKE, "x"], [("S(a: 1)", "S")]),
+    (["import D from \"outer\"", "r: Result[D.A] = ok(D.make())", "r"], [("ok(S(a: 1))", "Result[S]")]),
+    (["import D from \"outer\"", "type L = D.A", "x: L = D.make()", "x", "type L = Int", "x"],
+     [("S(a: 1)", "S"), None, UNKNOWN]),
+    (["import D from \"outer\"", MAKE, OWN, "x", "S(z: 2)"], [("S(a: 1)", "S"), ("S(z: 2)", "S")]),
+    (["import D from \"outer\"", OWN, "x = 1", "y = D.make()", "y", "x"], [UNKNOWN, ("1", "Int")]),
+    (["import D from \"outer\"", "x: D.Pub = D.secret()", "x.v", "y = D.secret()", "y"],
+     [("9", "Int"), None, UNKNOWN]),
+    (["import D from \"outer\"", "i: D.Id = 1", ("type Id = Int", "type Id = String"), "i + 1", "i"],
+     [UNKNOWN, UNKNOWN]),
+    (["import D from \"outer\"", "i: D.Id = 1", ("type Id = Int\n\n", ""), "i"], [UNKNOWN]),
+    (["import D from \"outer\"", MAKE, ("type Id = Int", "type Id = String"), "x"], [("S(a: 1)", "S")]),
+    pytest.param(["import An from \"std/analysis\"", "s: An.Session = An.open(An.workspace())",
+                  "c: An.Checked = An.check(s, \"inner.agc\")",
+                  "o: Result[An.Outline] = An.outline(s, \"inner.agc\")", "o.unwrap!.version == c.version"],
+                 [("true", "Bool")], marks=pytest.mark.slow),
+])
+def test_a_name_with_a_written_type_gives_a_value_of_that_type_or_is_gone(tmp_path, entries, wanted):
+    (tmp_path / "inner.agc").write_text(INNER, encoding="utf-8")
+    (tmp_path / "outer.agc").write_text(OUTER, encoding="utf-8")
+    session = Interactive(tmp_path)
+    found = []
+    try:
+        for entry in entries:
+            if isinstance(entry, tuple):
+                (tmp_path / "outer.agc").write_text(OUTER.replace(*entry), encoding="utf-8")
+                continue
+            for line in entry.split("\n")[:-1]:
+                session.child.stdin.write(line + "\n")
+            answer = session.ask(entry.split("\n")[-1])
+            found.append(answer["diagnostic"]["code"] if "diagnostic" in answer
+                         else (answer["value"], answer["type"]) if "value" in answer else None)
+    finally:
+        session.close()
+    assert found[-len(wanted):] == wanted
+
+
+def test_an_alias_declared_again_tells_the_names_it_drops(tmp_path):
+    found = answers(repl(tmp_path, "type Id = Int", "x: Id = 2", "type Id = String", ":type x"))
+    assert (found[2]["dropped"], code(found[3])) == (["x"], UNKNOWN)
+
+
+def test_a_codec_outlives_a_type_declared_again(tmp_path):
+    found = answers(repl(tmp_path, "struct P\n  x: Int\nend", "struct  P\n  y: Int\nend",
+                         'P.codec.decode("{\\"y\\": 1}")', "P.codec"))
+    assert [(answer["value"], answer["type"]) for answer in found[2:]] == [
+        ("ok(P(y: 1))", "Result[P]"), ("Codec[P]", "Codec[P]")]
+
+
+def test_an_entry_finds_no_parent_channel(tmp_path):
+    found = answers(repl(tmp_path, 'Process.parent_send("{\\"ok\\":true}\\n", 1000).ok?',
+                         "Process.parent_read_line(1000).ok?", "1"))
+    assert [answer["value"] for answer in found] == ["false", "false", "1"]
+
+
 def test_a_task_of_one_entry_sends_to_a_later_one(tmp_path):
     got = repl(tmp_path, "ch: Channel[Int] = Channel.new(4)",
                "t = Task.spawn do\n  Task.sleep(20)\n  ch.send(41, 5000).unwrap!\nend", "ch.recv(5000).unwrap! + 1")
@@ -671,15 +755,19 @@ def test_the_plain_form(tmp_path):
 
 
 def traced_session(tmp_path, entries):
-    """The work of a piped session of ENTRIES bindings, from the trace (AGENTICA_VM_TRACE): the steps and builtin cost
-    of the front end's turns, and the bytes of each program the child loads after its first."""
-    folder = tmp_path / f"trace-{entries}"
-    folder.mkdir()
+    """The work of a piped session of ENTRIES bindings."""
+    work, loads, found = traced(tmp_path / f"trace-{entries}", [f"x{k} = {k}" for k in range(entries)])
+    assert [answer["ok"] for answer in found] == [True] * entries
+    return work, loads
+
+
+def traced(folder, lines):
+    """The work of a piped session of LINES, from the trace (AGENTICA_VM_TRACE): the steps and builtin cost of the front
+    end's turns, the bytes of each program the child loads after its first, and the answers."""
+    folder.mkdir(parents=True)
     env = vm_environment({"AGENTICA_VM_TRACE": "sched,loader", "AGENTICA_VM_TRACE_FILE": folder / "{pid}.log"})
-    got = run([*cli(), "repl", "--json"], stdin="".join(f"x{k} = {k}\n" for k in range(entries)), cwd=tmp_path,
-              env=env)
+    got = run([*cli(), "repl", "--json"], stdin="".join(line + "\n" for line in lines), cwd=folder, env=env)
     assert got.code == 0, got.stderr
-    assert [answer["ok"] for answer in answers(got)] == [True] * entries
     traces = [path.read_text(encoding="utf-8") for path in folder.iterdir()]
     assert len(traces) == 2
     loads = [[int(size) for size in re.findall(r" loader file bytes=(\d+)", trace)] for trace in traces]
@@ -687,7 +775,31 @@ def traced_session(tmp_path, entries):
     # The front end's first program is the whole compiler; the child's is the session's small start program.
     front = max(range(len(traces)), key=lambda k: loads[k][0])
     turns = re.findall(r" sched turn task=\d+ steps=(\d+) cost=(\d+)", traces[front])
-    return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:]
+    return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:], answers(got)
+
+
+def test_a_failed_entry_costs_one_more_check_however_many_names_have_a_written_type(tmp_path):
+    if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
+    costs = []
+    long = "def long() -> Void\n" + "".join(f"  puts({k})\n" for k in range(200)) + "end"
+    for form in ("v{0} = {1}{2}{3}", "v{0}: {4}Int{3} = {1}{2}{3}"):
+        names = [form.format(k, "[" * k, k, "]" * k, "List[" * k) for k in range(20)] + [long]
+        failing = f"nope({', '.join(f'v{k}' for k in range(20))})"
+        folder = tmp_path / str(len(costs))
+        before, _, _ = traced(folder / "before", names)
+        after, _, found = traced(folder / "after", [*names, failing])
+        assert code(found[-1]) == UNKNOWN
+        costs.append(after - before)
+    # The second is 1.9 times the first. With a check for each name it was 13 times.
+    assert costs[1] < 3 * costs[0]
+
+
+def test_a_type_written_over_several_lines_takes_one_line_of_the_session(tmp_path):
+    found = answers(repl(tmp_path, 'm: Map[ # of names, "]"\n  String,\n  Int # each\n] = {"a": 1}', "i: Int = m",
+                         "m", "if true\n  1\n  m.nope\nend"))
+    assert (code(found[1]), found[2]["type"]) == ("CHECK-TYPE-MISMATCH", "Map[String, Int]")
+    assert (code(found[3]), start(found[3])) == ("CHECK-UNKNOWN-METHOD", {"line": 9, "column": 3})
 
 
 def test_a_session_starts_under_the_profile_trace(tmp_path):

@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "909b623fb56a"
+source_hash: "04b490c2e5ee"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -93,6 +93,66 @@ end
 start
 
 RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
+```
+
+## Code.open, Code.enter y Code.close {#codeopen-codeenter-and-codeclose}
+
+```signature
+Code.open(timeout_ms: Int = 10000, max_heap: Int = 268435456, max_output: Int = 1048576, allow: List[Code.Access] = []) -> Result[Code.Session]
+Code.enter(session: Code.Session, text: String) -> Result[Code.Entry]
+Code.close(session: Code.Session) -> Void
+```
+
+Una sesión es un proceso que conserva los nombres, las funciones, los tipos y los imports de lo que se introdujo en ella. `open` toma las opciones de `Code.run`: `timeout_ms` y `max_output` son para cada fragmento, incluida la compilación, y `max_heap` es para toda la sesión. Los nombres que deja un fragmento cuentan en ese heap, y la compilación queda fuera.
+
+`text` es un fragmento de como mucho 16777216 bytes: declaraciones, sentencias o ambas, sin `main`. La respuesta es un `Code.Entry`:
+
+| Campo | Contiene |
+|---|---|
+| `value: Optional[String]` | lo que da la última expresión, como lo muestra `IO.inspect`; `none` cuando el fragmento termina en una declaración, una sentencia o una llamada `Void`, y cuando falló |
+| `type: Optional[String]` | el tipo de ese valor |
+| `output: String` | lo que la sesión escribió en la salida estándar y en el error estándar desde el fragmento anterior |
+| `problem: Optional[Code.Problem]` | por qué falló el fragmento, con los códigos de `Code.run` |
+
+- Un problema de la comprobación no cambia nada. Un fallo en ejecución conserva los efectos anteriores a él, pero ninguno de los nombres y declaraciones de su fragmento. La sesión sigue después de ambos.
+- Un fragmento que supera un límite de tiempo, de heap o de salida tiene el problema que da `Code.run` y termina la sesión, igual que uno cuyo proceso detuvo el sistema. Un valor de más de `max_output` bytes también supera el límite, y también uno que ocupa más de 1 MiB como JSON, donde una comilla o una barra invertida cuenta hasta cuatro veces; queda cortado o es `none`.
+- Un `System.exit` en el propio fragmento termina la sesión sin `problem`. Cuando lo llama otra tarea, incluida una que inició el fragmento, el fragmento que se ejecutaba tiene el problema `RUNTIME-TASK-CANCELLED`, cuyo mensaje tiene el código de salida.
+- En una sesión cerrada o terminada, `enter` es un error de clase `code.closed`, cuyo mensaje dice por qué terminó; también lo recibe un fragmento que se ejecutaba cuando llegó `close`. Un texto demasiado grande es un error `argument`, y la sesión sigue.
+- En una posición, `file` es `code.agc` para el propio fragmento, cuya primera línea es la 1, y `entry 3` para el texto del tercer fragmento que tomó la sesión. Un texto que termina dentro de una declaración o de una expresión es `REPL-INCOMPLETE`.
+- Un tipo o una función que se declara otra vez sustituye al anterior, y se descarta un nombre que guarda un valor del tipo anterior. También se descarta un nombre escrito con un alias de tipo (`n: Id = 4`) cuando el alias representa después otro tipo. Una estructura no puede pasar a ser un enum (`REPL-KIND-CHANGE`).
+- No se conserva un nombre cuyo tipo la sesión no puede escribir, ni tampoco el valor que tenía antes: un tipo de un archivo que la sesión no importa, o uno privado de un archivo importado. El nombre se conserva cuando se escribe con un alias que exporta un archivo importado (`x: Models.User = ...`).
+- Un valor cuyo tipo nombra `Codec` (`Codec[User]`, `List[Codec[User]]`) no tiene `inspect` y se muestra con su tipo.
+- Los fragmentos de varias tareas se ejecutan uno después de otro, y `timeout_ms` cuenta desde el inicio de cada uno. Cuando se cancela una tarea en `enter`, su fragmento sigue hasta su final o su límite, y el siguiente lo espera.
+- Una tarea que inicia un fragmento sigue después de él. Lo que imprime está en la salida del fragmento que se ejecuta en ese momento, o del siguiente, y cuenta en su `max_output`. Su fallo es allí una línea de JSON, cuyas líneas cuentan desde el inicio de la sesión.
+- La entrada estándar está vacía, y [Process.parent_send](/library/io-and-system/process/#processparent_read_line-and-processparent_send) no encuentra ningún canal.
+- `close` termina la sesión y el fragmento que se ejecuta en ella. Cerrar dos veces no es un problema. Una sesión también termina con la tarea que la abrió, termine como termine, y cuando el programa muere.
+
+```agentica
+import Code from "std/code"
+
+def show(entry: Code.Entry) -> Void
+  case entry.problem
+    some(problem) -> puts("#{entry.output}#{problem.code}: #{problem.message}")
+    none -> puts("#{entry.output}#{entry.value.unwrap_or("-")} : #{entry.type.unwrap_or("-")}")
+  end
+end
+
+def main() -> Void
+  session = Code.open(timeout_ms: 5000).unwrap!
+  for text in ["prices = [3, 4]", "prices.sum", "prices[5]", "puts(prices.size)\nprices.first"]
+    show(Code.enter(session, text).unwrap!)
+  end
+
+  Code.close(session)
+end
+```
+
+```output
+- : -
+7 : Int
+RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
+2
+3 : Int
 ```
 
 ## Accesos {#access}

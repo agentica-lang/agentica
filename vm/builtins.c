@@ -147,7 +147,9 @@ static agc_value builtin_ref_new(agc_vm *vm, agc_value *args, uint32_t span) {
 
 static agc_value builtin_exit(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)span;
-  agc_exit(vm, agc_as_int(vm, args[0]));
+  int64_t code = agc_as_int(vm, args[0]);
+  vm->task->leaving = true;
+  agc_exit(vm, code);
 }
 
 static agc_value builtin_from_int(agc_vm *vm, agc_value *args, uint32_t span) {

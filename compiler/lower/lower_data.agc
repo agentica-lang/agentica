@@ -137,12 +137,12 @@ def gather(fx: State.Fx, count: Int, span: Source.Span, want: Int, fill: Fn[Stat
   State.Out(fx: State.release(fx, saved, want, dst), slot: dst)
 end
 
-## Type.codec: a Codec.Info record of the linked name of the type and the list Type.members gives for its fields. The
+## Type.codec: a Codec.Info record of what the VM finds the type by and the list Type.members gives for its fields. The
 ## `struct` instruction reads the name and the members from the two registers after its own.
 def lower_codec(
   cx: State.Cx,
   fx: State.Fx,
-  name: String,
+  target: Ir.Imm,
   fields: List[Model.Named],
   span: Source.Span,
   want: Int,
@@ -151,7 +151,7 @@ def lower_codec(
   saved = fx.next
   fx = State.alloc(State.alloc(State.alloc(fx)))
   base = fx.next - 3
-  fx = State.emit_const(fx, base + 1, Ir.Imm.Text(name), span)
+  fx = State.emit_const(fx, base + 1, target, span)
   members = try lower_members(cx, fx.with(next: base + 3), fields, span, base + 2)
   fx = State.emit_at(members.fx, "struct", [base, base + 1, cx.structs["Codec.Info"].index], span)
   dst = base

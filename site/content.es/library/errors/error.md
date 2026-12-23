@@ -2,7 +2,7 @@
 title: Error
 weight: 2
 description: El registro que guarda un Result fallido.
-source_hash: "de4d25235d40"
+source_hash: "a40773fd673c"
 ---
 
 Un `Result` fallido guarda un `Error`, un registro integrado. `error("text")` crea uno, `error("text", kind: "db.constraint", code: 19)` fija más de sus campos, y el patrón `error(e)` lo vincula.
@@ -129,7 +129,7 @@ Los módulos `std/` dan estas clases. Una función de `std/` que pasa el error d
 | `std/heap` | `heap.empty` (`pop` y `peek` de un heap vacío) |
 | `std/queue` | `queue.empty` (`pop` y `peek` de una cola vacía) |
 | `std/binary` | `binary.too_large` (una longitud de frame mayor que `max`), `number.range`, `argument` |
-| `std/code` | `code.check` (`check`: el código tiene un problema), `code.failed` (el código no se pudo iniciar, o su comprobación tardó demasiado), `argument` (una opción fuera de rango), y las clases de `Process.spawn` |
+| `std/code` | `code.check` (`check`: el código tiene un problema), `code.failed` (el código no se pudo iniciar, o su comprobación tardó demasiado), `code.closed` (`enter`: la sesión está cerrada o ha terminado), `argument` (una opción fuera de rango), y las clases de `Process.spawn` |
 | `std/uri`, `std/cookie` | `text.encoding`, `argument` |
 | `std/derive` | `argument` (`from_map`: un campo que falta, o un `Bool` que no es `true` ni `false`), `number.parse`, `number.range` |
 | `std/bdd` | `process.eof`, `process.timeout` (`read_line`), `process.failed`, `io.exists`, `json.decode`, `argument` |

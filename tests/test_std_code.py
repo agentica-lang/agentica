@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 
 import pytest
 
@@ -11,6 +12,9 @@ from tests.agentica_test import (TESTS, WINDOWS, Pid, cli, host_only, kill_proce
                                  vm_environment, wait_until)
 
 POSIX = host_only(WINDOWS, "signals, ps, sh and links are POSIX")
+
+RUN = "Code.run(SOURCE, timeout_ms: 60000, allow: [Code.Access.Files])"
+SESSION = """Code.enter(Code.open(timeout_ms: 60000, allow: [Code.Access.Files]).unwrap!, "#{SOURCE}\\nmain()").ok?"""
 
 # The code writes its pid, then loops.
 LOOP = """\
@@ -26,7 +30,7 @@ SOURCE = <<~AGC
 AGC
 
 def main() -> Void
-  task = Task.spawn(-> { Code.run(SOURCE, timeout_ms: 60000, allow: [Code.Access.Files]) })
+  task = Task.spawn(-> { CALL })
   while !File.stat("pid", 1000).ok?
     Task.sleep(20)
   end
@@ -121,19 +125,20 @@ def test_the_std_code_tests_pass():
     report = json.loads(result.stdout)
     failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]
               if scenario["status"] != "passed"]
-    assert (result.code, report["passed"], failed) == (0, 21, []), report["files"][0]["error"]
+    assert (result.code, report["passed"], failed) == (0, 32, []), report["files"][0]["error"]
 
 
 def ended(pid):
     return wait_until(lambda: not process_alive(pid), scaled(15))
 
 
+@pytest.mark.parametrize("call", [RUN, SESSION], ids=["run", "session"])
 @pytest.mark.parametrize("how", ["cancel", pytest.param("term", marks=POSIX), "kill"])
-def test_no_process_and_no_file_outlives_the_caller(tmp_path, how):
+def test_no_process_and_no_file_outlives_the_caller(tmp_path, how, call):
     work, temporary = tmp_path / "work", tmp_path / "tmp"
     work.mkdir()
     temporary.mkdir()
-    (tmp_path / "loop.agc").write_text(LOOP, encoding="utf-8")
+    (tmp_path / "loop.agc").write_text(LOOP.replace("CALL", call), encoding="utf-8")
     command = cli() + ["--no-cache", str(tmp_path / "loop.agc")] + (["cancel"] if how == "cancel" else [])
     env = vm_environment({"TMPDIR": str(temporary)})
     caller = subprocess.Popen(command, cwd=work, env=env, stdout=subprocess.PIPE, text=True)
@@ -161,9 +166,11 @@ def main() -> Void
   source = "struct Pair[A, B]\\n  a: A\\n  b: B\\nend\\n\\ndef main() -> Void\\n  x0 = 1\\n#{lines.join("\\n")}\\n  puts(x34)\\nend\\n"
   puts("ready")
   IO.flush()
-  puts(Code.run(source, timeout_ms: 2000))
+  puts(CALL)
 end
 """
+SLOW_RUN = "Code.run(source, timeout_ms: 2000)"
+SLOW_SESSION = "Code.enter(Code.open(timeout_ms: 60000).unwrap!, source)"
 
 
 def children(pid):
@@ -172,8 +179,9 @@ def children(pid):
 
 
 @POSIX
-def test_a_compile_ends_after_its_caller_was_killed(tmp_path):
-    (tmp_path / "slow.agc").write_text(SLOW, encoding="utf-8")
+@pytest.mark.parametrize("call", [SLOW_RUN, SLOW_SESSION], ids=["run", "session"])
+def test_a_compile_ends_after_its_caller_was_killed(tmp_path, call):
+    (tmp_path / "slow.agc").write_text(SLOW.replace("CALL", call), encoding="utf-8")
     caller = subprocess.Popen(cli() + ["--no-cache", str(tmp_path / "slow.agc")], env=vm_environment(),
                               stdout=subprocess.PIPE, text=True)
     found = []
@@ -181,6 +189,8 @@ def test_a_compile_ends_after_its_caller_was_killed(tmp_path):
         assert caller.stdout.readline() == "ready\n"
         while not found and caller.poll() is None:
             found = children(caller.pid)
+        # Past the start of a session, whose first entry compiles then.
+        time.sleep(1)
         caller.kill()
         assert found and ended(found[0])
     finally:

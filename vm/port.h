@@ -688,6 +688,8 @@ struct agc_task {
   /* An init or entry task of a session (FrontEnd.serve_session, vm/session.c): its crash is the answer to the front
      end, which shows it, so crash() prints nothing. */
   bool session;
+  /* It called System.exit (vm/session.c tells it from the exit of another task and from a stop signal). */
+  bool leaving;
   /* Where the task's values are allocated while it runs (vm/nursery.c); only the thread that runs the task uses it,
      or the sweeper that holds the task in PARKING (young_sweep in vm/task.c). */
   agc_young young;

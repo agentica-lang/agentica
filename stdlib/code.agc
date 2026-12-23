@@ -43,6 +43,29 @@ struct Outcome
   problem: Optional[Problem] = none
 end
 
+## What an entry of a session gave.
+struct Entry
+  ## What the last expression of the entry gives, as `IO.inspect` shows it, and its type. `none` for an entry that ends
+  ## in a declaration, a statement or a `Void` call, and for one that failed.
+  value: Optional[String] = none
+  type: Optional[String] = none
+  ## What the session wrote to its standard output and error since the entry before.
+  output: String
+  ## `none` when the entry ran to its end. In its position, `file` is `code.agc` for this entry, whose first line is 1,
+  ## and `entry N` for the text of the Nth entry that the session took.
+  problem: Optional[Problem] = none
+end
+
+## A session: a process that keeps the names, functions, types and imports of its entries. It belongs to the task that
+## opened it and ends with it; any task can use it.
+struct Session
+  private
+
+  child: Process
+  inbox: Channel[Message]
+  server: Task[Void]
+end
+
 ## Checks `source` as `agentica check` does, and runs nothing. A problem is an error of kind `code.check` whose
 ## `details` hold `code`, `file`, `line` and `column`.
 def check(source: String) -> Result[Void]
@@ -83,12 +106,7 @@ def run(
   max_output: Int = 1_048_576,
   allow: List[Access] = [],
 ) -> Result[Outcome]
-  if timeout_ms < 1 or timeout_ms > TIMEOUT_MOST
-    return error("timeout_ms must be 1..#{TIMEOUT_MOST}", kind: "argument")
-  end
-  return error("max_heap must be 1..#{HEAP_MOST}", kind: "argument") if max_heap < 1 or max_heap > HEAP_MOST
-  return error("max_output must be 1..#{OUTPUT_MOST}", kind: "argument") if max_output < 1 or max_output > OUTPUT_MOST
-
+  try in_range(timeout_ms, max_heap, max_output)
   try sized(source)
   deadline = Time.monotonic_ms() + timeout_ms
   child = try start(["--max-heap", "#{max_heap}", "--guest", "#{timeout_ms + GRACE}"], allow, timeout_ms)
@@ -106,9 +124,80 @@ def run(
   outcome
 end
 
+## Starts a session, with the options of `run`: `timeout_ms` and `max_output` are for each entry, and `max_heap` for
+## the whole session.
+def open(
+  timeout_ms: Int = 10_000,
+  max_heap: Int = 268_435_456,
+  max_output: Int = 1_048_576,
+  allow: List[Access] = [],
+) -> Result[Session]
+  try in_range(timeout_ms, max_heap, max_output)
+  child = try start(["--max-heap", "#{max_heap}", "--guest", "0", "session"], allow, START_TIMEOUT)
+  if !Process.channel_read_line(child, START_TIMEOUT).ok?
+    _ = Process.channel_close(child, GRACE)
+    written = written_by(child, Ending.Gone, Time.monotonic_ms() + GRACE)
+    Process.close(child)
+    return error("the session could not be started: #{Host.short(written.stderr.strip)}", kind: "code.failed")
+  end
+
+  inbox: Channel[Message] = Channel.new(WAITING_MOST)
+  opener = Task.current
+  limits = Limits(timeout_ms: timeout_ms, max_output: max_output)
+  server = Task.spawn(-> { serve(child, inbox, limits, opener) })
+  ok(Session(child: child, inbox: inbox, server: server))
+end
+
+## Runs `text` in the session: declarations, statements, or both. Entries of several tasks run one after the other. A
+## problem of the check or a crash leaves the session as it was. An entry that passes a limit, or that ends the
+## process, ends the session. An error means that the entry was not run, or not to its end, with the kind
+## `code.closed` when the session is closed or has ended.
+def enter(session: Session, text: String) -> Result[Entry]
+  try sized(text)
+  answer: Channel[Result[Entry]] = Channel.new(1)
+  sent = false
+  while !sent
+    case session.inbox.send(Message.Enter(text, answer), ALIVE_WAIT)
+      ok(_) -> sent = true
+      error(e) if e.is_a?("code.closed") -> return error(e)
+      error(e) -> return closed(CLOSED) if !e.is_a?("channel.timeout") or !session.server.alive?
+    end
+  end
+
+  while true
+    alive = session.server.alive?
+    case answer.recv(ALIVE_WAIT)
+      ok(entry) -> return entry
+      error(_) -> return closed(CLOSED) if !alive
+    end
+  end
+
+  closed(CLOSED)
+end
+
+## Ends the session and the entry that runs in it. Closing twice is fine.
+def close(session: Session) -> Void
+  session.inbox.close
+  Process.close(session.child)
+  limit = Time.monotonic_ms() + GRACE
+  while session.server.alive? and Time.monotonic_ms() < limit
+    Task.sleep(1)
+  end
+end
+
 private
 
 CHECK_TIMEOUT = 10_000
+# How long a session may take to start, in milliseconds.
+START_TIMEOUT = 30_000
+NEVER = 2_000_000_000
+# How often a task that waits for an entry looks whether the session is still served, in milliseconds.
+ALIVE_WAIT = 200
+# The entries that can wait for their turn before `enter` waits for room.
+WAITING_MOST = 1024
+CLOSED = "it was closed"
+# The characters of an entry in one line of the channel, which takes 1 MiB: JSON writes one in 6 bytes at most.
+PIECE = 131_072
 # How long a child that was told to stop has to write its last output, in milliseconds.
 GRACE = 2_000
 # About 11 days.
@@ -123,6 +212,7 @@ SOURCE_MOST = 16_777_216
 ENDING_WAIT = 500
 # The status of an outcome with no exit status of its own.
 STOPPED = -1
+TIME_CODE = "RUNTIME-TIME-LIMIT"
 HEAP_STATUS = 70
 HEAP_CODE = "RUNTIME-HEAP-LIMIT"
 # The status of a process that a signal ended is this and the number of the signal.
@@ -155,6 +245,40 @@ struct Diagnostic
   task: Optional[Bool]
 end
 
+struct Limits
+  timeout_ms: Int
+  max_output: Int
+end
+
+enum Message
+  Enter(String, Channel[Result[Entry]])
+  # The task that opened the session has ended.
+  Left
+end
+
+# The answer of the child to an entry (compiler/app/cli_session.agc). `over`: it is too long to send.
+struct Reply
+  value: Optional[String]
+  type: Optional[String]
+  ending: Optional[Host.Ending]
+  over: Bool
+  gone: Optional[Gone]
+end
+
+# How the process that runs the entries ended. `ran` is false when it had ended before the entry, and `exited` true
+# after a System.exit.
+struct Gone
+  status: Int
+  ran: Bool
+  exited: Bool
+end
+
+# What `enter` gives, and why the session ended ("" while it goes on).
+struct Answered
+  entry: Result[Entry]
+  why: String = ""
+end
+
 struct Written
   stdout: String
   stderr: String
@@ -169,6 +293,16 @@ end
 struct Place
   line: Int
   column: Int
+end
+
+def in_range(timeout_ms: Int, max_heap: Int, max_output: Int) -> Result[Void]
+  if timeout_ms < 1 or timeout_ms > TIMEOUT_MOST
+    return error("timeout_ms must be 1..#{TIMEOUT_MOST}", kind: "argument")
+  end
+  return error("max_heap must be 1..#{HEAP_MOST}", kind: "argument") if max_heap < 1 or max_heap > HEAP_MOST
+  return error("max_output must be 1..#{OUTPUT_MOST}", kind: "argument") if max_output < 1 or max_output > OUTPUT_MOST
+
+  ok()
 end
 
 def sized(source: String) -> Result[Void]
@@ -271,7 +405,7 @@ def ended(child: Process, seen: Watched, deadline: Int) -> Watched
 end
 
 def settled(child: Process, seen: Watched, max_output: Int) -> Result[Outcome]
-  late = Problem(code: "RUNTIME-TIME-LIMIT", message: "the code ran past its time limit")
+  late = Problem(code: TIME_CODE, message: "the code ran past its time limit")
   return ok(Outcome(output: "", status: STOPPED, problem: some(late))) if !seen.started and seen.ending == Ending.Late
 
   limit = Time.monotonic_ms() + GRACE
@@ -293,24 +427,30 @@ def settled(child: Process, seen: Watched, max_output: Int) -> Result[Outcome]
   if seen.ending == Ending.Late
     return ok(Outcome(output: output, status: STOPPED, problem: some(late)))
   elsif seen.ending == Ending.Overflow or written.truncated or output.length < printed.length
-    problem = Problem(code: "RUNTIME-OUTPUT-LIMIT", message: "the code wrote more than #{max_output} bytes")
-    return ok(Outcome(output: output, status: STOPPED, problem: some(problem)))
-  elsif heap_full
-    problem = Problem(code: HEAP_CODE, message: "the code needs more memory than max_heap allows")
-    return ok(Outcome(output: output, status: written.status, problem: some(problem)))
+    return ok(Outcome(output: output, status: STOPPED, problem: some(too_much(max_output))))
   end
 
   case seen.ending
     Ending.Said(ending) if ending.code != "" ->
       ok(Outcome(output: output, status: 1, problem: some(problem_at(ending))))
     Ending.Said(_) -> ok(Outcome(output: output, status: 0))
-    Ending.Gone if FATAL.include?(written.status - SIGNALLED) ->
-      signal = written.status - SIGNALLED
-      message = "the system stopped the code (signal #{signal}), perhaps for its memory"
-      problem = Problem(code: "RUNTIME-KILLED", message: message)
-      ok(Outcome(output: output, status: written.status, problem: some(problem)))
-    _ -> ok(Outcome(output: output, status: written.status))
+    _ -> ok(Outcome(output: output, status: written.status, problem: fatal(written.status, heap_full)))
   end
+end
+
+def too_much(max_output: Int) -> Problem
+  Problem(code: "RUNTIME-OUTPUT-LIMIT", message: "the code wrote more than #{max_output} bytes")
+end
+
+# Why a process that said nothing ended with `status`, when a full heap or a signal ended it.
+def fatal(status: Int, heap_full: Bool) -> Optional[Problem]
+  return some(Problem(code: HEAP_CODE, message: "the code needs more memory than max_heap allows")) if heap_full
+
+  signal = status - SIGNALLED
+  return none if !FATAL.include?(signal)
+
+  message = "the system stopped the code (signal #{signal}), perhaps for its memory"
+  some(Problem(code: "RUNTIME-KILLED", message: message))
 end
 
 def problem_at(ending: Host.Ending) -> Problem
@@ -422,6 +562,19 @@ def heap_last?(lines: List[String]) -> Bool
   lines.size > 1 and lines[lines.size - 1] == "" and lines[lines.size - 2].start_with?("{\"code\":\"#{HEAP_CODE}\"")
 end
 
+# The line of a full heap at the end of what a session wrote, or "". Both streams of a session are one pipe, so the
+# line follows output that has no line break at its end.
+def heap_line(text: String) -> String
+  lines = text.split("\n")
+  return "" if lines.size < 2 or lines[lines.size - 1] != ""
+
+  head = "{\"code\":\"#{HEAP_CODE}\""
+  parts = lines[lines.size - 2].split(head)
+  return "" if parts.size < 2
+
+  "#{head}#{parts[parts.size - 1]}\n"
+end
+
 # The first `most` bytes of `text`, without the piece of a character at the end.
 def cut(text: String, most: Int) -> String
   bytes = text.bytes
@@ -439,4 +592,147 @@ def left(deadline: Int) -> Int
   return 1 if remaining < 1
 
   remaining
+end
+
+def closed(why: String) -> Result[Entry] = error("the session has ended: #{why}", kind: "code.closed")
+
+# The task of a session: it takes the entries one at a time, so an entry ends and has its answer even when the task
+# that entered it is cancelled. Once the session has ended, it answers the entries that wait and ends.
+def serve(child: Process, inbox: Channel[Message], limits: Limits, opener: TaskRef) -> Void
+  watching = Task.monitor(opener, inbox) do |_| Message.Left end
+  why = ""
+  while true
+    case inbox.recv(NEVER)
+      ok(Message.Enter(text, answer)) ->
+        entry = closed(why)
+        if why == ""
+          answered = unless_closed(child, entered(child, text, limits))
+          entry = answered.entry
+          why = answered.why
+        end
+
+        case closed(why)
+          error(e) if why != "" ->
+            inbox.close(e)
+            Process.close(child)
+          _ -> nil
+        end
+
+        _ = answer.send(entry, ALIVE_WAIT)
+      ok(Message.Left) -> break
+      error(e) -> break if !e.is_a?("channel.timeout")
+    end
+  end
+
+  inbox.close
+  Process.close(child)
+  Task.demonitor(watching)
+end
+
+# What an entry gave, unless Code.close ended it: then the pieces of its answer say nothing.
+def unless_closed(child: Process, answered: Answered) -> Answered
+  case Process.pid(child)
+    error(e) if e.is_a?("process.closed") and answered.why != "" -> Answered(entry: closed(CLOSED), why: CLOSED)
+    _ -> answered
+  end
+end
+
+def entered(child: Process, text: String, limits: Limits) -> Answered
+  deadline = Time.monotonic_ms() + limits.timeout_ms
+  # A child that is gone shows in the read that follows.
+  _ = say(child, text, deadline)
+  case Process.channel_read_line(child, left(deadline))
+    ok(line) ->
+      case JSON.decode(line, Reply)
+        ok(reply) if reply.over -> stopped(child, Ending.Overflow, limits, deadline)
+        ok(reply) -> replied(child, reply, limits, deadline)
+        error(_) -> Answered(entry: closed("it gave a bad answer"), why: "it gave a bad answer")
+      end
+    error(e) if e.is_a?("process.too_large") -> stopped(child, Ending.Overflow, limits, deadline)
+    error(_) if Time.monotonic_ms() >= deadline -> stopped(child, Ending.Late, limits, deadline)
+    error(_) -> stopped(child, Ending.Gone, limits, deadline)
+  end
+end
+
+# Sends an entry: its text in pieces, each a line of JSON, then a line that ends it.
+def say(child: Process, text: String, deadline: Int) -> Result[Void]
+  at = 0
+  while at < text.length
+    size = [text.length - at, PIECE].min.unwrap_or(0)
+    try Process.channel_send(child, "#{JSON.encode([text.slice(at, size)])}\n", left(deadline))
+    at += size
+  end
+
+  Process.channel_send(child, "\n", left(deadline))
+end
+
+# An entry that a limit stopped, or whose child is gone without an answer.
+def stopped(child: Process, ending: Ending, limits: Limits, deadline: Int) -> Answered
+  seen = ended(child, Watched(started: true, ending: ending), deadline)
+  case settled(child, seen, limits.max_output)
+    ok(outcome) ->
+      case outcome.problem
+        some(problem) -> Answered(entry: ok(Entry(output: outcome.output, problem: some(problem))), why: problem.code)
+        none ->
+          why = "its process ended with status #{outcome.status}: #{Host.short(outcome.output)}"
+          Answered(entry: closed(why), why: why)
+      end
+    error(e) -> Answered(entry: closed(e.message), why: e.message)
+  end
+end
+
+def replied(child: Process, reply: Reply, limits: Limits, deadline: Int) -> Answered
+  case reply.gone
+    some(gone) if !gone.ran ->
+      why = "its code ended it with status #{gone.status}"
+      return Answered(entry: closed(why), why: why)
+    some(gone) -> return last_entry(child, reply.ending, gone, limits)
+    none -> nil
+  end
+
+  printed = Process.read_available(child, GRACE)
+  # A failed read is one that was cut at the most that Process keeps, or a closed session.
+  return stopped(child, Ending.Overflow, limits, deadline) if !printed.ok?
+
+  entry = Entry(value: reply.value, type: reply.type, output: printed.unwrap!, problem: reply.ending.map(&problem_at))
+  value = reply.value.unwrap_or("")
+  most = limits.max_output
+  return Answered(entry: ok(entry)) if entry.output.bytes.size <= most and value.bytes.size <= most
+
+  problem = too_much(most)
+  cut_value = reply.value.map do |text| cut(text, most) end
+  over = entry.with(value: cut_value, output: cut(entry.output, most), problem: some(problem))
+  Answered(entry: ok(over), why: problem.code)
+end
+
+# The entry whose code ended the process that runs the entries.
+def last_entry(child: Process, ending: Optional[Host.Ending], gone: Gone, limits: Limits) -> Answered
+  written = written_by(child, Ending.Gone, Time.monotonic_ms() + GRACE)
+  printed = written.stdout
+  problem = ending.map(&problem_at)
+  if !gone.exited and problem.none?
+    line = ""
+    if gone.status == HEAP_STATUS
+      line = heap_line(printed)
+    end
+
+    printed = printed.slice(0, printed.length - line.length)
+    problem = fatal(gone.status, line != "")
+    if problem.none?
+      message = "the process of the session ended with status #{gone.status}"
+      problem = some(Problem(code: "RUNTIME-KILLED", message: message))
+    end
+  end
+
+  output = cut(printed, limits.max_output)
+  if written.truncated or output.length < printed.length
+    problem = some(too_much(limits.max_output))
+  end
+
+  why = "its code ended it with status #{gone.status}"
+  if !gone.exited
+    why = problem&.code.unwrap_or(why)
+  end
+
+  Answered(entry: ok(Entry(output: output, problem: problem)), why: why)
 end

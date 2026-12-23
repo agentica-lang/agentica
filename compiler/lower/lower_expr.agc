@@ -791,13 +791,16 @@ def lower_type_name(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.TypeName, want: 
 
   fx = Lowering.step(fx, node.span)
   made = Lowering.target(fx, want)
-  value = Ir.Imm.Text(name)
-  if cx.typed_json
-    value = Ir.Imm.Type(json_target(type, name))
-  end
-
-  fx = Lowering.emit_const(made.fx, made.slot, value, node.span)
+  fx = Lowering.emit_const(made.fx, made.slot, json_imm(cx, type, name), node.span)
   ok(Lowering.Out(fx: fx, slot: made.slot))
+end
+
+# What the VM finds the JSON type `type` by: its name, or its entry in the type table where a name may stand for
+# several types (typed_json).
+def json_imm(cx: Lowering.Cx, type: Types.Type, name: String) -> Ir.Imm
+  return Ir.Imm.Text(name) if !cx.typed_json
+
+  Ir.Imm.Type(json_target(type, name))
 end
 
 # The type of a JSON.decode target as the type table names it: a List or Map target by the struct that stands for it.
@@ -1443,7 +1446,8 @@ def lower_resolved(
     State.Resolved.Text(type) -> lower_text(cx, fx, receiver, type, span, want)
     State.Resolved.Inspect(type) -> lower_inspect(cx, fx, receiver, type, span, want)
     State.Resolved.Members(fields) -> Data.lower_members(cx, fx, fields, span, want)
-    State.Resolved.Codec(name, fields) -> Data.lower_codec(cx, fx, name, fields, span, want)
+    State.Resolved.Codec(name, fields) ->
+      Data.lower_codec(cx, fx, json_imm(cx, Types.item(cx.types[id]), name), fields, span, want)
     State.Resolved.Values(name, variants) -> Data.lower_values(cx, fx, name, variants, span, want)
     State.Resolved.FieldName(name) ->
       made = Lowering.target(Lowering.step(fx, span), want)

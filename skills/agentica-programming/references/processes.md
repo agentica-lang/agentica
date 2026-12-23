@@ -300,6 +300,15 @@ Terminal.size() -> Result[Terminal.Size]             # rows, cols of stdout's (e
   it. A crash that `problem` does not tell is a JSON line in `output`. Limits:
   `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT`, `RUNTIME-OUTPUT-LIMIT`;
   `RUNTIME-KILLED` when the system stopped it (status 137, 139 or 134).
+- `s = try Code.open()` (the options of `run`; `timeout_ms` and `max_output` for
+  each entry) starts a session, `Code.enter(s, text)` -> `Result[Code.Entry]`
+  runs declarations or statements in it and keeps its names, and
+  `Code.close(s)` ends it, as does the end of the task that opened it. `Entry`
+  has `value` and `type` (`Optional[String]`, `none` without a value), `output`
+  and `problem`. The session goes on after a problem of the check or a crash; a
+  limit or a `System.exit` ends it, and then `enter` is an error of kind
+  `code.closed`. An entry that another task's `System.exit` cut has the problem
+  `RUNTIME-TASK-CANCELLED`.
 - `allow` takes `Code.Access.Files`, `Net`, `Run` and `Env`; native code never
   runs. It is not a container, and `max_heap` leaves out native buffers
   (`OpenSSL.KDF.scrypt`) and the compile: run hostile code inside a container

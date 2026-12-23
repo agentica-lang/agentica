@@ -34,13 +34,15 @@ import T from "../syntax/types"
 import Image from "repl_image"
 
 ## A name of the session: its type as the session's file writes it, the slot of the child that holds its value, the
-## structs and enums its type names, and their entries in the image when it was bound (Image.entries).
+## structs and enums its type names, and their entries in the image when it was bound (Image.entries). A name bound
+## with a type keeps the text of it, which may name an alias: `stands` is the type it stood for ("" for another name).
 struct Binding
   name: String
   type: String
   slot: Int
   types: List[String] = []
   entries: Map[String, Int] = {}
+  stands: String = ""
 end
 
 ## The parse of a piece at its place in the file of an entry: the offset and line it starts at, its declarations, where
@@ -110,7 +112,7 @@ end
 ## What the child is sent for an entry: the program (empty when the child has it already), the number of the entry
 ## function, the slots it reads and writes, the type of the value it shows ("" for none), the names it binds anew or
 ## with a new type, the names it declares, the names whose struct or enum it declared again, which the session drops,
-## and the names it binds that the session cannot keep, as their type is private to an imported file. `ran` is the
+## and the names it binds that the session cannot keep, as its file cannot write their type. `ran` is the
 ## session after the entry, and `loaded` the one after a failure of it, when the child has the program but not the
 ## declarations and names of the entry.
 struct Request
@@ -209,8 +211,14 @@ def type_of(session: Session, text: String, settings: Env.Settings) -> Typed
     Items.Found(items) ->
       plan = planned(session, text, items, [], session.entries + 1)
       case first_check(session, plan, settings)
-        Checks.Failed(problem) -> Typed.Failed(problem)
+        Checks.Failed(problem) ->
+          moved = moved_names(session, plan, settings)
+          return Typed.Failed(problem) if moved.size == 0
+
+          type_of(without(session, moved), text, settings)
         Checks.Done(found) ->
+          return type_of(without(session, found.moved), text, settings) if found.moved.size > 0
+
           return Typed.Failed(not_expression(session, text)) if !plan.shows
 
           Typed.Type(found.shown)
@@ -232,6 +240,7 @@ ATTRIBUTE_KINDS = Set.new(["type-name", "left-paren", "name", "dot", "comma", "r
 SHOWN = "repl_shown_"
 ENTRY = "repl_entry_"
 RECORD = "ReplEntry"
+NO_RETURN = "an entry gives the value of its last expression, and `return` cannot leave it"
 RESERVED = [SHOWN, ENTRY, RECORD]
 BLANKS = Set.new([" ", "\t", "\n", "\r"])
 
@@ -244,7 +253,8 @@ end
 
 # The plan of an entry's file: the declarations kept and added, the statements, the parameters, which names a struct,
 # enum or alias of the entry drops, and whether its last item is an expression whose value it shows. `next_id` is the
-# first id after those of the pieces, and `placed` whether every piece is parsed at its place (`placed_pieces`).
+# first id after those of the pieces, `placed` whether every piece is parsed at its place (`placed_pieces`), and
+# `returns` where the value of each `return` of the entry itself starts, as `line:column` of the session.
 struct Plan
   number: Int
   pieces: List[Piece]
@@ -256,6 +266,7 @@ struct Plan
   shows: Bool
   next_id: Int
   placed: Bool
+  returns: Set[String]
 end
 
 # The pieces of a plan placed in the file, the first id after theirs, and whether every one of them parsed alone.
@@ -271,11 +282,15 @@ struct Opener
   name: String
 end
 
-# What the first check found: the type of the shown value ("" for none or Void) and the names the entry binds.
+# What the first check found: the type of the shown value ("" for none or Void), the names the entry binds, those it
+# cannot keep, and the names of the session whose written type stands for another one now. `inspected` is true when the
+# file does not reach the type of the shown value, which is then shown by its text.
 struct Found
   shown: String
   bindings: List[Binding]
   skipped: List[String] = []
+  moved: List[String] = []
+  inspected: Bool = false
 end
 
 enum Checks
@@ -295,6 +310,10 @@ end
 struct Gen
   lines: List[String]
   origins: List[Int]
+end
+
+def without(session: Session, names: List[String]) -> Session
+  session.with(bindings: session.bindings.filter do |name: String, _: Binding| !names.include?(name) end)
 end
 
 def over(settings: Env.Settings, file: String, text: String) -> Env.Settings
@@ -534,8 +553,9 @@ def attempt(
   plan = planned(session, text, items, dropped, session.entries + 1)
   # An entry of declarations alone binds no name and shows no value, which is all the first check finds: the second
   # check, which checks the same declarations, serves alone. When it refuses, the first check tells which problem the
-  # entry has (the record of the second can fail first, on a type the entry took from a name).
-  if plan.statements.size == 0
+  # entry has (the record of the second can fail first, on a type the entry took from a name). A name with a written
+  # type needs the first check, which tells whether the type is still the same.
+  if plan.statements.size == 0 and plan.params.all? { |binding: Binding| binding.stands == "" }
     outcome = second(session, text, plan, Found(shown: "", bindings: plan.params), settings)
     case outcome
       Attempt.Refused(_) ->
@@ -549,9 +569,62 @@ def attempt(
   end
 
   case first_check(session, plan, settings)
-    Checks.Failed(problem) -> Attempt.Refused(suggested(session, plan, problem, settings))
-    Checks.Done(found) -> second(session, text, plan, found, settings)
+    Checks.Failed(problem) ->
+      moved = moved_names(session, plan, settings)
+      return Attempt.Stale(moved) if moved.size > 0
+
+      Attempt.Refused(suggested(session, plan, problem, settings))
+    Checks.Done(found) ->
+      return Attempt.Stale(found.moved) if found.moved.size > 0
+
+      second(session, text, plan, found, settings)
   end
+end
+
+# The names of a plan that does not check whose written type stands for another type now, or for none. The entry may
+# fail only for them. One check answers for every name, unless a type stands for none: then the types are looked for by
+# halves, each once however many names have it.
+def moved_names(session: Session, plan: Plan, settings: Env.Settings) -> List[String]
+  by_type: Map[String, List[Binding]] = {}
+  for binding in plan.params
+    if binding.stands != ""
+      key = "#{binding.type} #{binding.stands}"
+      by_type = by_type.put(key, by_type.get(key, []).push(binding))
+    end
+  end
+
+  return [] if by_type.size == 0
+
+  bare = plan.with(statements: [], params: [], shows: false)
+  first = by_type.values.map { |same: List[Binding]| same[0] }
+  moved: List[String] = []
+  case first_check(session, bare.with(params: first), settings)
+    Checks.Done(found) -> moved = found.moved
+    Checks.Failed(_) ->
+      case first_check(session, bare, settings)
+        Checks.Failed(_) -> return []
+        Checks.Done(_) -> moved = moved_by_halves(session, bare, first, settings)
+      end
+  end
+
+  by_type.values
+    .filter { |same: List[Binding]| moved.include?(same[0].name) }
+    .flat_map { |same: List[Binding]| same.map { |binding: Binding| binding.name } }
+end
+
+# The moved names of `held`, which do not check together.
+def moved_by_halves(session: Session, bare: Plan, held: List[Binding], settings: Env.Settings) -> List[String]
+  return held.map { |binding: Binding| binding.name } if held.size == 1
+
+  moved: List[String] = []
+  for half in [held.take(held.size / 2), held.drop(held.size / 2)]
+    case first_check(session, bare.with(params: half), settings)
+      Checks.Done(found) -> moved = moved.concat(found.moved)
+      Checks.Failed(_) -> moved = moved.concat(moved_by_halves(session, bare, half, settings))
+    end
+  end
+
+  moved
 end
 
 # An unknown name, checked again with every name of the session, so its help can name the one it is close to: the
@@ -585,8 +658,21 @@ def type_declared(item: Parser.EntryItem) -> List[String]
   end
 end
 
+def alias_declared?(item: Parser.EntryItem) -> Bool
+  case item.declaration
+    some(decl) ->
+      case Declarations.unwrap(decl)
+        Ast.Decl.TypeAlias(_) -> true
+        _ -> false
+      end
+
+    none -> false
+  end
+end
+
 # The plan of an entry. Its parameters are the names of the session that its text names, so its cost does not grow
-# with names it never uses; `held` has every name it keeps. A name rebound with a type (`x: String = ...`) at the top
+# with names it never uses; `held` has every name it keeps. An entry that declares a type also takes the
+# names with a written type, which may change with it. A name rebound with a type (`x: String = ...`) at the top
 # level of the entry is no parameter: the entry gives it its new type.
 def planned(session: Session, text: String, items: List[Parser.EntryItem], dropped: List[String], number: Int) -> Plan
   first = session.lines
@@ -623,7 +709,10 @@ def planned(session: Session, text: String, items: List[Parser.EntryItem], dropp
   named = words_of(text)
   params = held.values
   if named.size > 0
-    params = named.to_a.filter { |word: String| held.has_key?(word) }.map { |word: String| held[word] }
+    typing = items.any? { |item: Parser.EntryItem| alias_declared?(item) or type_declared(item).size > 0 }
+    params = held.values.filter do |binding: Binding|
+      named.include?(binding.name) or (typing and binding.stands != "")
+    end
   end
 
   shows = false
@@ -653,7 +742,25 @@ def planned(session: Session, text: String, items: List[Parser.EntryItem], dropp
     shows: shows,
     next_id: layout.next_id,
     placed: layout.ok,
+    returns: Set.new(
+      items.flat_map { |item: Parser.EntryItem| item.statement.map { |it| returned(it) }.unwrap_or([]) }
+        .map { |start: Source.Position| "#{first + start.line}:#{start.column}" },
+    ),
   )
+end
+
+# Where the value of each `return` of a statement starts, those of its lambdas and blocks left out.
+def returned(statement: Ast.Stmt) -> List[Source.Position]
+  case statement
+    Ast.Stmt.Return(node) -> node.value.map { |value: Ast.Expr| [Ast.expr_span(value).start] }.unwrap_or([])
+    Ast.Stmt.If(node) ->
+      bodies = node.branches.map { |branch: Ast.IfBranch| branch.body }.push(node.else_body.unwrap_or([]))
+      bodies.flat_map { |body: List[Ast.Stmt]| body.flat_map(&returned) }
+    Ast.Stmt.While(node) -> node.body.flat_map(&returned)
+    Ast.Stmt.For(node) -> node.body.flat_map(&returned)
+    Ast.Stmt.Case(node) -> node.arms.flat_map { |arm: Ast.CaseArm| arm.body.flat_map(&returned) }
+    _ -> []
+  end
 end
 
 # The words of an entry's text, which hold every name of the session it reads or writes; none (all names) when it
@@ -1030,7 +1137,16 @@ def checked_once(session: Session, plan: Plan, settings: Env.Settings, discard: 
 
   gen = add_line(gen, "end", line)
   case or_whole(front_of(session, plan, gen, settings), session, gen, settings)
-    Front.Outcome.Rejected(problem) -> Checks.Failed(mapped_problem(session, problem, gen))
+    Front.Outcome.Rejected(problem) ->
+      if problem.code == "CHECK-TYPE-MISMATCH" and problem.signature.start_with?("#{entry_name(plan)}(")
+        # The value of a `return`, which the function around the entry does not take.
+        start = problem.span.start
+        if plan.returns.include?("#{origin_map(gen).get(start.line, 0)}:#{start.column}")
+          problem = problem.with(message: NO_RETURN, help: Diag.Help.NoHelp)
+        end
+      end
+
+      Checks.Failed(mapped_problem(session, problem, gen))
     Front.Outcome.Done(front) -> Checks.Done(found_in(session, plan, front, gen_text(gen)))
   end
 end
@@ -1044,23 +1160,26 @@ end
 
 # The type of the shown value and the names the entry binds, with their types: a name of the session keeps its type,
 # and a new one, or one rebound with a type, has the type the checker gave its value (or the type written). A name
-# whose type cannot be written (it holds Unknown) is not kept.
+# whose type cannot be written (it holds Unknown, or a type that the file does not reach) is not kept.
 def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -> Found
   written = TypeAt.written_prefixes(front.linked)
   types = front.checked.types
   body = entry_body(front, entry_name(plan))
   shown = ""
+  inspected = false
   if plan.shows and body.size > 0
     value = last_value(body[body.size - 1])
     if value.some?
       type = types[Ast.expr_id(value.unwrap!)]
       if !T.is?(type, "Void") and !T.is?(type, "Unknown")
         shown = T.to_text_as(type, written)
+        inspected = names_in(type).any? { |name: String| !reached?(front.linked.modules[0], name, written) }
       end
     end
   end
 
   bindings = plan.params
+  skipped: List[String] = []
   slot = session.slots
   for statement in body
     case statement
@@ -1074,9 +1193,14 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
           end
 
           type = T.to_text_as(value_type, written)
+          stands = ""
           if node.type.some?
             span = node.type.unwrap!.span
-            type = text.slice(span.start.offset, span.stop.offset - span.start.offset)
+            type = one_line(text.slice(span.start.offset, span.stop.offset - span.start.offset))
+            stands = T.debug_text(value_type)
+          elsif names_in(value_type).any? { |name: String| !reached?(front.linked.modules[0], name, written) }
+            skipped = skipped.push(node.name)
+            next
           end
 
           if !type.include?("Unknown") and !T.debug_text(value_type).include?("Unknown")
@@ -1088,7 +1212,10 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
               slot += 1
             end
 
-            bindings = bindings.push(Binding(name: node.name, type: type, slot: number, types: names_in(value_type)))
+            types_named = names_in(value_type)
+            bindings = bindings.push(
+              Binding(name: node.name, type: type, slot: number, types: types_named, stands: stands),
+            )
           end
         end
 
@@ -1096,19 +1223,62 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
     end
   end
 
-  Found(shown: shown, bindings: bindings)
+  Found(shown: shown, bindings: bindings, skipped: skipped, moved: moved_in(plan, front), inspected: inspected)
+end
+
+# The text of a type on one line, as each name of an entry and its type take one line of the file: its tokens, without
+# its comments and line breaks.
+def one_line(type: String) -> String
+  return type if !type.include?("\n")
+
+  case Lexer.lex(type)
+    Diag.Outcome.Failed(_) -> type
+    Diag.Outcome.Done(tokens) ->
+      kept = tokens.filter { |token: Tokens.Token| !["NL", "DOC", "EOF"].include?(token.kind) }
+      kept.map { |token: Tokens.Token| token.lexeme }.join("").replace(",", ", ")
+  end
+end
+
+# Whether the session's file writes the struct or enum `name` with its text in `written`: a type of its own or of the
+# language, one of a file imported under an alias, or one imported by its name.
+def reached?(root: Linker.LinkedModule, name: String, written: Map[String, String]) -> Bool
+  return true if !name.start_with?("@")
+
+  text = T.to_text_as(T.Type.Struct(name, []), written)
+  text.include?(".") or root.named.get(text, "") == name
+end
+
+# The parameters of the entry whose written type stands for another type than when they were bound.
+def moved_in(plan: Plan, front: Front.Checked) -> List[String]
+  params = entry_function(front, entry_name(plan)).map { |node: Ast.FunctionDecl| node.params }.unwrap_or([])
+  moved: List[String] = []
+  at = 0
+  for binding in plan.params
+    now = front.checked.bound.get(params[at].id, [])
+    if binding.stands != "" and now.map(&T.debug_text) != [binding.stands]
+      moved = moved.push(binding.name)
+    end
+
+    at += 1
+  end
+
+  moved
 end
 
 def entry_body(front: Front.Checked, name: String) -> List[Ast.Stmt]
+  entry_function(front, name).map { |node: Ast.FunctionDecl| node.body }.unwrap_or([])
+end
+
+def entry_function(front: Front.Checked, name: String) -> Optional[Ast.FunctionDecl]
   for decl in front.linked.modules[0].declarations
     case Declarations.unwrap(decl)
-      Ast.Decl.Function(node) -> return node.body if node.name == name
+      Ast.Decl.Function(node) -> return some(node) if node.name == name
 
       _ -> next
     end
   end
 
-  []
+  none
 end
 
 def last_value(statement: Ast.Stmt) -> Optional[Ast.Expr]
@@ -1127,7 +1297,7 @@ end
 # of every name. A new name whose type the session's file cannot write (a type private to an imported file) is not
 # kept, and a value to show of such a type is shown by its text.
 def second(session: Session, text: String, plan: Plan, found: Found, settings: Env.Settings) -> Attempt
-  second_with(session, text, plan, found, settings, false)
+  second_with(session, text, plan, found, settings, found.inspected)
 end
 
 def second_with(
@@ -1147,8 +1317,10 @@ def second_with(
     gen = declarations(gen, plan, [3])
   end
 
+  # A codec has no inspect form, so a value with one is shown by its type.
+  codec = found.shown.replace("[", " ").split(" ").include?("Codec")
   shown_type = found.shown
-  if shown_type == "" or shown_type == "String" or inspected
+  if shown_type == "" or shown_type == "String" or inspected or codec
     shown_type = "String"
   end
 
@@ -1177,7 +1349,10 @@ def second_with(
   at = 0
   for statement in plan.statements
     last = at == plan.statements.size - 1
-    if last and found.shown != ""
+    if last and codec
+      gen = wrapped(gen, "_ = (", statement, ")")
+      value = "\"#{found.shown}\""
+    elsif last and found.shown != ""
       closing = ")"
       if found.shown == "String" or inspected
         closing = ").inspect"
@@ -1216,6 +1391,11 @@ def second_with(
         end
       end
 
+      # Only a `return` meets the struct that the session writes around an entry.
+      if problem.message.include?(record)
+        return Attempt.Refused(mapped_problem(session, problem.with(message: NO_RETURN), gen))
+      end
+
       Attempt.Refused(mapped_problem(session, problem, gen))
     Front.Outcome.Done(front) -> built(session, text, plan, found, front, gen, settings)
   end
@@ -1249,7 +1429,7 @@ def built(
 
       if merged.clash != ""
         name = T.display_name(merged.clash)
-        message = "#{name} was a struct in this session; :reset to declare an enum of that name"
+        message = "#{name} was a struct in this session, and only a new session can declare an enum of that name"
         return Attempt.Refused(session_problem(session, "REPL-KIND-CHANGE", message))
       end
 
@@ -1281,7 +1461,8 @@ def built(
           end
 
           kept = session.bindings
-          for name in plan.dropped
+          # A name that is not kept is bound no more, or it would give the value it had before.
+          for name in plan.dropped.concat(found.skipped)
             kept = kept.delete(name)
           end
 
