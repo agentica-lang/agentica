@@ -22,6 +22,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `agentica test --jobs N`: a feature whose `before_all` fails has the same report as with one job: one failed scenario, and the others not run (#2408).
+- `agentica test`: a `before_all` that fails is no longer shown as `RUNTIME-BDD-PREMATURE-EXIT` when its worker ends early, and scenarios that start at once compile their program one time, not once each (#2408).
 - `agentica repl`: a codec after a type is declared again, a crash with a long message and a call of `Process.parent_send` no longer end the session. A name written with a type alias is dropped when the alias stands for another type later, and a name that cannot be kept no longer gives its older value (#2395).
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
 - macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
