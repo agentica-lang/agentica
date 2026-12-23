@@ -3,11 +3,11 @@
 ## `agentica test` (cli.agc, which calls the driver in its own process) gives the driver `DRIVER_OPTIONS -- ARGUMENTS`.
 ## The driver options say what only the front end knows: `--vm PATH` (the binary, which the driver starts as `agentica
 ## run` for the runner and the tests), `--version V` (the Agentica version the programs it compiles are written for),
-## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json` and
-## `--seed N`. ARGUMENTS are the words the user wrote after `test`: paths, `--steps FILE`, `--only TEXT`,
-## `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`, `--max-heap SIZE`, `--max-depth N`,
-## `--test-timeout-ms N`, `--format NAME`, `--timing`, `--coverage`, `--isolate`, `--json`, `--ai`, `--no-cache`, the
-## `--deny-*` flags and `--sandbox` (cli.agc adds the ones in front of `test`).
+## `--agentica WORD` (once for each word of the command that runs `agentica`), `--style plain|ai|json`,
+## `--cores N` (how many CPU cores the run may use) and `--seed N`. ARGUMENTS are the words the user wrote after
+## `test`: paths, `--steps FILE`, `--only TEXT`, `--tags EXPR`, `--jobs N`, `--max-steps N|unlimited`,
+## `--max-heap SIZE`, `--max-depth N`, `--test-timeout-ms N`, `--format NAME`, `--timing`, `--coverage`, `--isolate`,
+## `--json`, `--ai`, `--no-cache`, the `--deny-*` flags and `--sandbox` (cli.agc adds the ones in front of `test`).
 
 import Tags from "std/bdd/tags"
 
@@ -99,6 +99,9 @@ FORMATS = ["documentation", "progress", "failures"]
 # The most test files that run at once: the `limit` of `Task.map` takes 1 to 1024.
 MAX_JOBS = 1024
 
+# The most test files that run at once without --jobs, on a machine with that many cores or more.
+DEFAULT_JOBS = 4
+
 # The most --test-timeout-ms takes: a day.
 MAX_TEST_TIMEOUT_MS = 86_400_000
 
@@ -129,9 +132,17 @@ def option(options: Options, name: String, value: String) -> Options
     "--version" -> options.with(version: value)
     "--agentica" -> options.with(agentica: options.agentica.push(value))
     "--style" -> options.with(style: value)
+    "--cores" -> options.with(jobs: default_jobs(value.to_i.unwrap_or(1)))
     "--seed" -> options.with(seeded: true, seed: value.to_i.unwrap_or(0))
     _ -> options
   end
+end
+
+def default_jobs(cores: Int) -> Int
+  return 1 if cores < 1
+  return DEFAULT_JOBS if cores > DEFAULT_JOBS
+
+  cores
 end
 
 # VALUE as a whole number from 1 to MOST, or 0 when it is not one.

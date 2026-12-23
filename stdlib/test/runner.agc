@@ -299,8 +299,7 @@ def read_tags(handle: File.Handle) -> Result[String]
   text
 end
 
-# The `--jobs` line, after the tags line: a JSON integer. A missing or unusable line is one job at a time, the
-# behaviour without the flag.
+# The `--jobs` line, after the tags line: a JSON integer. A missing or unusable line is one job at a time.
 def read_jobs(handle: File.Handle) -> Int
   line = File.read_line(handle, 5000)
   return 1 if !line.ok?
@@ -405,7 +404,7 @@ def run_entries(
   # children that run at once never share one.
   plans = (0...entries.size).to_a.map do |at| plan_entry(config, tags, entries[at]) end
   work = jobs_of(plans, lanes.parts)
-  return gathered(entries, plans, work, [], {}) if work.size == 0
+  return gathered(entries, plans, work, [], {}, false) if work.size == 0
 
   queue: Channel[Int] = Channel.new(work.size)
   (0...work.size).to_a.each do |at| _ = queue.send(at, 0) end
@@ -448,7 +447,7 @@ def run_entries(
   end
   ended = (0...work.size).to_a.map do |at| job_result(ran.get(at), lost) end
 
-  gathered(entries, plans, work, ended, closed_files)
+  gathered(entries, plans, work, ended, closed_files, !lanes.isolate and lanes.parts == "")
 end
 
 def job_result(found: Optional[Ran], lost: String) -> Result[Ran]
@@ -547,6 +546,7 @@ def gathered(
   work: List[Job],
   ended: List[Result[Ran]],
   closings: Map[Int, Report.Failure],
+  workers: Bool,
 ) -> List[Report.FileResult]
   results: List[Report.FileResult] = []
   next = 0
@@ -579,7 +579,12 @@ def gathered(
         Plan.Known(result) -> results = results.push(result)
         Plan.Whole -> results = results.push(file.unwrap!)
         Plan.Scenarios(planned) ->
-          shell = planned.shell.with(scenarios: scenarios)
+          kept = scenarios
+          if workers
+            kept = one_set_up_failure(scenarios)
+          end
+
+          shell = planned.shell.with(scenarios: kept)
           if closings.has_key?(at)
             shell = shell.with(verdict: Report.Verdict.Fail(closings[at]))
           end
@@ -590,6 +595,28 @@ def gathered(
   end
 
   results
+end
+
+# The scenarios of a feature with one failure of `before_all`, the first: each lane that takes one of them runs
+# `before_all`, and with one lane the scenarios after the failure would not start. The others that failed before they
+# started are not executed, so the counts do not depend on `--jobs`.
+def one_set_up_failure(scenarios: List[Report.ScenarioResult]) -> List[Report.ScenarioResult]
+  kept: List[Report.ScenarioResult] = []
+  failed = false
+  for item in scenarios
+    broken = failed_with?(item.verdict, "RUNTIME-BDD-BEFORE-ALL")
+    unresolved = failed_with?(item.verdict, "CHECK-BDD-UNDEFINED") or failed_with?(item.verdict, "CHECK-BDD-AMBIGUOUS")
+    if failed and (broken or unresolved)
+      steps = item.steps.map do |step| step.with(status: Report.StepStatus.NotExecuted) end
+      kept = kept.push(item.with(steps: steps, verdict: Report.Verdict.NotExecuted))
+    else
+      kept = kept.push(item)
+    end
+
+    failed = failed or broken
+  end
+
+  kept
 end
 
 # A filter (`--only` or `--tags`) that keeps nothing is an error, not a pass.
@@ -775,7 +802,7 @@ def run_scenario(config: Config, patterns: List[Match.Pattern], job: Job, isolat
     turn = run_worker(config, base, item, found, patterns, started, slot, seen)
     run = turn.run
     kept = turn.slot
-    if hook_failed?(run.verdict, "RUNTIME-BDD-BEFORE-ALL")
+    if failed_with?(run.verdict, "RUNTIME-BDD-BEFORE-ALL")
       kept = kept.with(broken: kept.broken.push(seen.key))
     end
   end
@@ -895,8 +922,8 @@ def run_worker(
   Turn(run: run, slot: Slot(worker: some(p), held: held, broken: slot.broken))
 end
 
-# Whether the verdict is the failure of a hook of the step program (`code`).
-def hook_failed?(verdict: Report.Verdict, code: String) -> Bool
+# Whether the verdict is a failure with that code.
+def failed_with?(verdict: Report.Verdict, code: String) -> Bool
   case verdict
     Report.Verdict.Fail(problem) -> problem.code == code
     _ -> false

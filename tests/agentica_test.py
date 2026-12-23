@@ -436,14 +436,15 @@ def cli():
 STAGE2 = ROOT / "build" / "stage" / "stage2.agcb"
 
 
-def front_end_command(self_path, *words):
+def front_end_command(self_path, *words, cores=1):
     """The command that runs the front end of the binary as an ordinary program, with `self_path` as the binary it
     starts again for `agentica test`: a test can put a script there and see what the driver does with the answers.
+    `cores` is what the binary says of the machine.
 
     Without --front-end the program has no hand-off and no embedded std/ sources: it reads them from stdlib/."""
     require(STAGE2.is_file(), "the front end is not built (%s): run make" % STAGE2)
     return [*vm_command(), "--", STAGE2, "--version", agentica_version(), "--stdlib", ROOT / "stdlib",
-            "--self", self_path, "--", *words]
+            "--self", self_path, "--cores", str(cores), "--", *words]
 
 
 def run(argv, stdin=None, timeout=RUN_TIMEOUT, cwd=None, env=None, stdout_to=None, stderr_to=None):

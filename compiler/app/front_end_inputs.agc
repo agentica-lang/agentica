@@ -2,10 +2,11 @@
 ## where the std/ sources are, and the path of the binary.
 ##
 ## The front end is run as
-## `PROGRAM --version V [--stdlib DIR] [--self PATH] [--embedded-bdd] [--cache-missed] [--stderr-tty] -- ARGUMENTS...`.
-## The binary starts it as `--version V --self PATH [--embedded-bdd] -- ARGUMENTS...`;
-## C passes its version, path and whether it carries compiled BDD programs, and
-## grants the std/ sources that it carries. An ordinary VM run, as `make` does
+## `PROGRAM --version V [--stdlib DIR] [--self PATH] [--embedded-bdd] [--cache-missed] [--stderr-tty] [--cores N] --
+## ARGUMENTS...`.
+## The binary starts it as `--version V --self PATH [--embedded-bdd] [--cores N] -- ARGUMENTS...`;
+## C passes its version, path, whether it carries compiled BDD programs and the
+## cores this process may use, and grants the std/ sources that it carries. An ordinary VM run, as `make` does
 ## for bootstrap stages, adds `--stdlib DIR`, so the front end reads std/ from
 ## that folder (docs/vm/08-loader-and-cli.md §9).
 
@@ -35,6 +36,7 @@ def read(arguments: List[String], workspace: Workspace.Workspace) -> Read
   stdlib = ""
   self_path = ""
   embedded_bdd = false
+  cores = 1
   at = 0
   while at < arguments.size and arguments[at] != "--"
     word = arguments[at]
@@ -52,6 +54,8 @@ def read(arguments: List[String], workspace: Workspace.Workspace) -> Read
       stdlib = arguments[at + 1]
     elsif word == "--self"
       self_path = arguments[at + 1]
+    elsif word == "--cores"
+      cores = arguments[at + 1].to_i.unwrap_or(1)
     else
       return Read.Broken("unknown input #{word}")
     end
@@ -68,10 +72,11 @@ def read(arguments: List[String], workspace: Workspace.Workspace) -> Read
   env = Host.process_env()
   words = arguments.drop(at + 1)
   if stdlib == ""
-    return Read.Ready(Env.embedded_settings(workspace, env, version, embedded_bdd).with(self_path: self_path), words)
+    embedded = Env.embedded_settings(workspace, env, version, embedded_bdd)
+    return Read.Ready(embedded.with(self_path: self_path, cores: cores), words)
   end
 
-  Read.Ready(Env.settings(workspace, stdlib, env).with(version: version, self_path: self_path), words)
+  Read.Ready(Env.settings(workspace, stdlib, env).with(version: version, self_path: self_path, cores: cores), words)
 end
 
 private

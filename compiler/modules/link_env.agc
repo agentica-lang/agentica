@@ -42,7 +42,8 @@ end
 ## environment (`--native-build`, `--native-prebuilt-only` and their variables), in the text of
 ## NativePrebuilt.layers_text ("" for none): the builder puts it before the manifest's, and the bytecode cache key
 ## holds it. std_root is the canonical path of a root file that the front end itself writes, which may import
-## std/internal/ ("" for none).
+## std/internal/ ("" for none). cores is how many CPU cores this process may use (1 when nobody said), which sets how
+## many files `agentica test` runs at once.
 struct Settings
   std: StdProvider
   embedded_bdd: Bool
@@ -56,6 +57,7 @@ struct Settings
   native_denied: Bool
   native_policy: String
   std_root: String
+  cores: Int
 end
 
 ## Settings for a stdlib/ folder and an environment. The version is "": a program that writes .agcb files sets it
@@ -74,6 +76,7 @@ def settings(workspace: Workspace.Workspace, stdlib: String, env: Env) -> Settin
     native_denied: false,
     native_policy: "",
     std_root: "",
+    cores: 1,
   )
 end
 
@@ -93,5 +96,6 @@ def embedded_settings(workspace: Workspace.Workspace, env: Env, version: String,
     native_denied: false,
     native_policy: "",
     std_root: "",
+    cores: 1,
   )
 end

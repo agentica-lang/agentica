@@ -96,7 +96,8 @@ the programming skill or the site).
   `Tags.compile` (the driver checked it in `Opts.parse`), keeps the scenarios
   `Tags.selects?` and leaves unit test files out; a bad expression is
   `RUNTIME-BDD-USAGE`. `--jobs N` (more than 1) is one more line after it, a
-  JSON integer (a missing line is 1; with no `--tags` the tags line is an empty
+  JSON integer (the default is `--cores` of the front end, at most 4; a missing
+  line is 1; with no `--tags` the tags line is an empty
   string).
 - The seed is `--seed` or one drawn with `Random.int`, passed to every child and
   to the report.

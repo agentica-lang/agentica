@@ -2,7 +2,7 @@
 title: BDD
 weight: 2
 description: Programas de prueba con archivos de características Gherkin y el comando agentica test.
-source_hash: "9654788902d7"
+source_hash: "4724917c050f"
 ---
 
 `agentica test` ejecuta archivos Gherkin `.feature`. Cada escenario inicia tu programa como un proceso aparte, le envía una entrada y comprueba su salida.
@@ -48,7 +48,7 @@ Código de salida `0`: todos los escenarios pasan o se omiten (también cuando s
 
 - `--ai` y `--json` cambian el formato del informe. `--only TEXT` conserva los escenarios y las pruebas cuyo nombre contiene `TEXT`.
 - `--tags EXPR` conserva los escenarios cuyas etiquetas coinciden: `@a`, `not @a`, unidos con `and` y `or` (`not` tiene prioridad sobre `and`, y `and` sobre `or`; sin paréntesis), como en `--tags "@db and not @slow"`. Un escenario tiene las etiquetas de su Feature y las suyas, y una fila de `Scenario Outline` también las de su bloque `Examples`. Los archivos de prueba unitaria no tienen etiquetas, así que se dejan fuera. Una expresión incorrecta termina con `2`.
-- `--jobs N` y `--isolate` (cada escenario en un proceso propio, véase más abajo): [Pruebas](/cli/#test).
+- Los escenarios y los archivos se ejecutan a la vez, de forma predeterminada tantos como núcleos de la CPU y como máximo 4; `--jobs 1` los ejecuta uno tras otro. `--jobs N` y `--isolate` (cada escenario en un proceso propio, véase más abajo): [Pruebas](/cli/#test).
 - Un paso fallido se informa en su línea y columna del archivo de características.
 - Cada fila de un `Scenario Outline` recibe el nombre del outline y los valores de la fila en las columnas que el nombre no muestra, como `Name (sqlite, 42)`, así que `--only "(sqlite, 42)"` selecciona una fila. Las filas idénticas conservan un solo nombre; `--json` tiene la línea de cada fila en `example`.
 - Un escenario tiene 1.000.000 de pasos por cada uno de sus pasos, más uno (un paso que los gasta falla con `RUNTIME-STEP-LIMIT`); `--max-steps N` o `--max-steps unlimited` después de `test` cambia el 1.000.000, con o sin `--isolate`. Los programas bajo prueba no tienen límite de pasos.
@@ -168,7 +168,7 @@ BDD.feature_state(ctx: BDD.Context) -> JSON.Value
 
 `before_all` inicia lo que necesita una característica entera, como un servidor para todos sus escenarios, y `after_all` lo detiene. Son `before(:all)` y `after(:all)` de RSpec, y `BDD.after` es el hook de cada escenario.
 
-- Se ejecutan en el trabajador que corre los escenarios, una vez por característica y por trabajador: con `--jobs 4` una característica puede arrancar hasta cuatro veces, así que usa el puerto 0 y una carpeta propia. Con `--isolate` cada escenario tiene un proceso propio, así que se ejecutan en cada escenario.
+- Se ejecutan en el trabajador que corre los escenarios, una vez por característica y por trabajador: de forma predeterminada (como máximo 4 trabajadores, `--jobs`) una característica puede arrancar hasta cuatro veces, así que usa el puerto 0 y una carpeta propia. Con `--isolate` cada escenario tiene un proceso propio, así que se ejecutan en cada escenario.
 - `before_all` se ejecuta antes del primer escenario de la característica que toma el trabajador, en una tarea que queda viva hasta `after_all`. Un handle que abre (un programa iniciado con `Process.spawn`) pertenece a esa tarea, así que sobrevive a los escenarios y se cierra cuando la tarea termina. Devuelve el estado de la característica como JSON (un puerto, una carpeta) y cada escenario lo lee con `BDD.feature_state`. Sin hooks es `null`.
 - `after_all` se ejecuta, con ese estado, cuando el trabajador deja la característica (el siguiente escenario es de otra característica, o el hueco no tiene más). Un trabajador que terminó por un escenario fallido no ejecuta ninguno: sus handles se cierran con él, y el siguiente escenario recibe un trabajador nuevo y un `before_all` nuevo.
 - El ejecutor de pruebas no restablece nada. Cada escenario debe dejar lo que creó `before_all` como lo encontró: restablécelo en un paso `Background` o en un hook `BDD.after`.

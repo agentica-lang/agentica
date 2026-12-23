@@ -810,7 +810,7 @@ def test_a_program_under_test_is_compiled_once_and_every_scenario_starts_its_byt
                  str(TESTS / "fixtures" / "bdd_logged_binary.c"), "-DLOGGED_REAL=%s" % json.dumps(str(binary())),
                  "-DLOGGED_LOG=%s" % json.dumps(str(log))])
     assert built.code == 0, built
-    status, report = bdd.json_test(directory, binary_path=str(stand_in))
+    status, report = bdd.json_test("--jobs", "1", directory, binary_path=str(stand_in))
     assert (status, report["passed"]) == (0, 5), report
     starts = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
 
@@ -914,6 +914,85 @@ def test_jobs_spread_the_scenarios_of_one_file_and_the_report_keeps_their_order(
     assert [(item["name"].split(" (")[0], item["status"]) for item in report_cases(report)] == [
         ("a", "passed"), ("b", "passed"), ("broken", "failed"), ("row 1", "passed"), ("row 2", "passed")]
     assert [file["path"] for file in report["files"]] == [(directory / "one.feature").as_posix()]
+
+
+# Six scenarios that write their pid and wait until `cores` workers have written theirs, so the run needs that many
+# workers, and one worker more would show as one pid more.
+def pids_of_a_run(bdd, command, workers):
+    directory = bdd.suite({})
+    (directory / "pids").mkdir()
+    steps = steps_program(
+        'def gather(ctx: BDD.Context, _args: List[String]) -> BDD.Context\n'
+        '  File.write_text("pids/#{System.pid()}", "here").unwrap!\n'
+        '  waited = 0\n'
+        '  while Dir.list("pids").unwrap!.size < %d and waited < 20000\n'
+        '    Task.sleep(10)\n'
+        '    waited += 10\n'
+        '  end\n'
+        '  BDD.assert(ctx, waited < 20000, "too few workers")\n'
+        'end\n' % workers,
+        main_running('BDD.step("the workers gather", &gather)'))
+    write_files(directory, {"steps.agc": steps, "a.feature": "Feature: A\n" + "".join(
+        "Scenario: s%d\nThen the workers gather\n" % n for n in range(6))})
+    result = run(command("--json", "test", "a.feature"), cwd=directory,
+                 env=vm_environment({"TMPDIR": tempfile.mkdtemp(prefix="agentica-bdd-run-tmp-", dir=bdd.tmp_path)}))
+    assert result.code == 0, result
+    return len(list((directory / "pids").iterdir()))
+
+
+@pytest.mark.parametrize("cores, workers", [(1, 1), (3, 3), (64, 4)])
+def test_without_jobs_a_run_takes_the_cores_and_at_most_four(bdd, cores, workers):
+    assert pids_of_a_run(bdd, lambda *words: front_end_command(binary(), *words, cores=cores), workers) == workers
+
+
+def test_the_binary_gives_the_cores_of_the_process_to_the_default_jobs(bdd):
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    workers = min(cores, 4)
+    assert pids_of_a_run(bdd, lambda *words: [*cli(), *words], workers) == workers
+
+
+def test_the_report_is_the_same_with_one_job_and_with_four(bdd):
+    steps = steps_program(
+        'def set_up(feature: BDD.Feature) -> Result[JSON.Value]\n'
+        '  return error("no server") if feature.name == "Unset"\n\n'
+        '  ok(JSON.null())\n'
+        'end\n\n'
+        'def tear_down(_feature: BDD.Feature, _state: JSON.Value) -> Result[Void] = ok()\n',
+        'def main() -> Void\n'
+        '  BDD.run([\n'
+        '    BDD.step("{int} is one") do |ctx, args| BDD.assert(ctx, args[0] == "1", "it is #{args[0]}") end,\n'
+        '    BDD.step("I divide by {int}") do |ctx, args|\n'
+        '      _ = 1 / args[0].to_i!\n'
+        '      ctx\n'
+        '    end,\n'
+        '  ], hooks: some(BDD.Hooks(before_all: &set_up, after_all: &tear_down)))\n'
+        'end\n')
+    mixed = ("Feature: Mixed\nScenario: passes\nThen 1 is one\nScenario: crashes\nWhen I divide by 0\nThen 1 is one\n"
+             "Scenario: unknown\nThen nothing matches this\n"
+             "Scenario Outline: row\nThen <n> is one\nExamples:\n| n |\n| 1 |\n| 2 |\n")
+    unset = "Feature: Unset\n" + "".join("Scenario: u%d\nThen 1 is one\n" % n for n in range(4))
+    directory = bdd.suite({
+        "steps.agc": steps, "mixed.feature": mixed, "unset.feature": unset + "Scenario: u4\nThen nothing matches this\n",
+        "broken_test.agc": "def test_x() -> Result[Void]\n  1 + \"a\"\nend\n",
+        "crash_test.agc": 'def test_a() -> Result[Void]\n  puts("last words")\n  System.exit(3)\n  ok()\nend\n\n'
+                          "def test_b() -> Result[Void]\n  ok()\nend\n",
+        "fails_test.agc": 'def test_a() -> Result[Void]\n  puts("of a")\n  Test.eq(1, 2)\nend\n\n'
+                          'def test_b() -> Result[Void]\n  puts("of b")\n  Test.eq(Random.int(0, 1000000), -1)\nend\n',
+        "passes_test.agc": QUICK})
+
+    def outcome(*options):
+        text = run(cli() + ["--seed", "7", "test", *options, "."], cwd=directory, env=vm_environment())
+        report = run(cli() + ["--json", "--seed", "7", "test", *options, "."], cwd=directory, env=vm_environment())
+        assert text.stderr + report.stderr == ""
+        return text.code, text.stdout, report.code, without_chance(report.json())
+
+    for more in ([], ["--isolate"]):
+        one = outcome("--jobs", "1", *more)
+        assert outcome("--jobs", "4", *more) == one
+        assert outcome(*more) == one
+        counts = {key: one[3][key] for key in ("passed", "failed", "not_executed", "file_errors")}
+        failed, idle = (11, 1) if more else (7, 5)
+        assert counts == {"passed": 3, "failed": failed, "not_executed": idle, "file_errors": 1}, one[1]
 
 
 # The sleep is longer than the 150 ms the test asserts: the parent's Time.monotonic_ms can read a coarse clock

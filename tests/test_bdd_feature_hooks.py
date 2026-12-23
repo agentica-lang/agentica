@@ -109,7 +109,7 @@ def statuses(report, name):
 def test_a_feature_starts_one_server_for_its_scenarios_resets_it_between_them_and_stops_it_after_them(tmp_path):
     suite = Suite(tmp_path)
     suite.add(one=feature("one", TWO_HITS % "a", ONE_HIT % "b", TWO_HITS % "c"), two=feature("two", ONE_HIT % "d"))
-    code, report = suite.run(names=["one", "two"])
+    code, report = suite.run("--jobs", "1", names=["one", "two"])
     assert code == 0, report
     assert statuses(report, "one.feature") == ["passed"] * 3 and statuses(report, "two.feature") == ["passed"]
     assert suite.marks() == ["before_all one", "after_all one", "before_all two", "after_all two"]
@@ -120,7 +120,7 @@ def test_a_feature_starts_one_server_for_its_scenarios_resets_it_between_them_an
 def test_a_failed_scenario_ends_its_worker_and_the_next_one_gets_a_server_of_its_own(tmp_path):
     suite = Suite(tmp_path)
     suite.add(bad=feature("bad", NO_HIT % "x", ONE_HIT % "y", ONE_HIT % "z"))
-    code, report = suite.run(names=["bad"])
+    code, report = suite.run("--jobs", "1", names=["bad"])
     assert code == 1
     assert statuses(report, "bad.feature") == ["failed", "passed", "passed"]
     assert suite.marks() == ["before_all bad", "before_all bad", "after_all bad"]
@@ -169,7 +169,7 @@ def test_each_job_lane_sets_a_feature_up_and_each_isolated_scenario_does(tmp_pat
     suite.assert_peers_gone()
     isolated = Suite(tmp_path)
     isolated.add(one=feature("one", ONE_HIT % "a", ONE_HIT % "b"))
-    code, report = isolated.run("--isolate", names=["one"])
+    code, report = isolated.run("--isolate", "--jobs", "1", names=["one"])
     assert code == 0, report
     assert isolated.marks() == ["before_all one", "after_all one"] * 2
     isolated.assert_peers_gone()

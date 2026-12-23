@@ -124,7 +124,7 @@ SUMMARY = [
   "                                          --tags EXPR keeps the scenarios whose tags match, as in",
   "                                          \"@db and not @slow\" (not, and, or);",
   "                                          --jobs N runs up to N scenarios or test files at once (1 to 1024,",
-  "                                          default 1);",
+  "                                          default: the CPU cores, at most 4); --jobs 1 runs them one by one;",
   "                                          --max-steps N gives each test (each step of a scenario) N steps and",
   "                                          the start of each file or scenario N more (default 1000000);",
   "                                          unlimited sets no limit;",
