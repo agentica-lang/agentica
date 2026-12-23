@@ -586,6 +586,7 @@ def numbered_imm(imm: Ir.Imm, naming: Naming) -> Ir.Imm
 end
 
 # The immediate of an instruction: a variant id (the first argument of Enum.parse) takes its number in the image.
+# The C types of a native constant keep theirs: a session runs under --deny-native, so none is ever used.
 def instr_imm(instr: Ir.Instr, naming: Naming) -> Ir.Imm
   if instr.op == "const" and instr.name == VARIANT_CONST
     case instr.imm

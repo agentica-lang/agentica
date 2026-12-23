@@ -451,6 +451,13 @@ def cost(trace):
                                                                     trace))
 
 
+def test_the_child_keeps_no_value_in_young_chunks(tmp_path):
+    """The answer of an entry outlives its task, whose young chunks do not (vm/launch.c)."""
+    loop = 't = 0\nfor i in 0...300000\n  t += "item-#{i}-padding-text".size\nend\nt'
+    _, (child, *_) = traced(tmp_path, [loop], "gc,loader")
+    assert " gc evacuate " not in child
+
+
 def test_a_failed_entry_costs_one_more_check_however_many_names_have_a_written_type(tmp_path):
     costs = []
     long = "def long() -> Void\n" + "".join(f"  puts({k})\n" for k in range(200)) + "end"
