@@ -57,6 +57,11 @@ bool agc_proc_groups(void);
    is a real refusal. */
 bool agc_proc_denied_stop_is_exit(void);
 
+/* True where a refused signal to a group (UV_EPERM) can mean that its processes have ended and only wait to be reaped
+   (macOS): kill(2) leaves zombies out there, and gives EPERM when no process of the group was left to signal. Linux
+   signals a zombie, so an EPERM is a real refusal. */
+bool agc_proc_denied_group_may_be_exit(void);
+
 /* True where a child can run on a pseudo-terminal (Linux and macOS). */
 bool agc_proc_ptys(void);
 

@@ -649,6 +649,35 @@ def test_closing_a_child_started_with_pgroup_stops_its_own_children(tmp_path, st
         kill_process(pid)
 
 
+# At one scheduler a native call holds the loop, so nothing reaps the child: the signal and the close meet a zombie.
+ENDED_PROGRAM = """\
+extern "%s"
+  def usleep(us: C.UInt32) -> C.Int32
+end
+
+def main() -> Void
+  met = 0
+  for _ in 1..40
+    p = Process.spawn_captured("true", [], Process.Options(timeout_ms: 5000, pgroup: true)).unwrap!
+    _ = usleep(5000)
+    if Process.pid(p).ok?
+      met += 1
+      Process.signal_group(p, System.Signal.Term).unwrap!
+    end
+    Process.close(p)
+  end
+  puts(met > 0)
+end
+"""
+
+
+@host_only(TARGET_OS == "windows", "Windows has no process groups and no usleep")
+def test_a_group_child_that_has_just_ended_takes_a_signal_and_a_close(tmp_path):
+    library = "libSystem.B.dylib" if TARGET_OS == "darwin" else "libc.so.6"
+    result = cli_run("--schedulers", "1", write(tmp_path, "ended.agc", ENDED_PROGRAM % library))
+    assert (result.code, result.stdout) == (0, "true\n"), result.stderr
+
+
 def stopped_family(tmp_path, ending, *mode):
     """Starts the Python peer in family mode as a captured pgroup child, prints its grandchild's pid and the
     CLOCK_MONOTONIC time in ns, then closes it and returns at once, or just returns: either way the end of the run

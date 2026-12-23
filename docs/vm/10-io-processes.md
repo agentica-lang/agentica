@@ -54,7 +54,9 @@
   refuses (`UV_EPERM`) of a child in the middle of its exit is read as stopped
   too (`agc_proc_denied_stop_is_exit`): `TerminateProcess` gives
   `ERROR_ACCESS_DENIED` once a process has terminated, and libuv's exit callback
-  reaps it.
+  reaps it. On macOS a signal to a group whose processes are all zombies gives
+  `EPERM`; the child alone is signalled then, and only its own `EPERM` is a
+  failure (`agc_proc_denied_group_may_be_exit`).
 - Windows arguments: libuv quotes each argument with the rules of the C runtime
   (`CommandLineToArgvW`), so every word arrives unchanged. The whole command
   line, counting the quotes that libuv adds, may hold 32767 characters; a longer

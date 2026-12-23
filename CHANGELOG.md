@@ -19,6 +19,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
+- macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
 
 ## [0.48.0] - 2026-12-22
 
