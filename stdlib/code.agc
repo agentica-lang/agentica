@@ -52,7 +52,7 @@ struct Entry
   ## What the session wrote to its standard output and error since the entry before.
   output: String
   ## `none` when the entry ran to its end. In its position, `file` is `code.agc` for this entry, whose first line is 1,
-  ## and `entry N` for the text of the Nth `enter` of the session.
+  ## and `entry N` for the text of the Nth entry that the session took.
   problem: Optional[Problem] = none
 end
 
@@ -150,8 +150,8 @@ end
 
 ## Runs `text` in the session: declarations, statements, or both. Entries of several tasks run one after the other. A
 ## problem of the check or a crash leaves the session as it was. An entry that passes a limit, or that ends the
-## process, ends the session. An error means that the entry could not be run, with the kind `code.closed` when the
-## session is closed or has ended.
+## process, ends the session. An error means that the entry was not run, or not to its end, with the kind
+## `code.closed` when the session is closed or has ended.
 def enter(session: Session, text: String) -> Result[Entry]
   try sized(text)
   answer: Channel[Result[Entry]] = Channel.new(1)
@@ -562,6 +562,19 @@ def heap_last?(lines: List[String]) -> Bool
   lines.size > 1 and lines[lines.size - 1] == "" and lines[lines.size - 2].start_with?("{\"code\":\"#{HEAP_CODE}\"")
 end
 
+# The line of a full heap at the end of what a session wrote, or "". Both streams of a session are one pipe, so the
+# line follows output that has no line break at its end.
+def heap_line(text: String) -> String
+  lines = text.split("\n")
+  return "" if lines.size < 2 or lines[lines.size - 1] != ""
+
+  head = "{\"code\":\"#{HEAP_CODE}\""
+  parts = lines[lines.size - 2].split(head)
+  return "" if parts.size < 2
+
+  "#{head}#{parts[parts.size - 1]}\n"
+end
+
 # The first `most` bytes of `text`, without the piece of a character at the end.
 def cut(text: String, most: Int) -> String
   bytes = text.bytes
@@ -593,7 +606,7 @@ def serve(child: Process, inbox: Channel[Message], limits: Limits, opener: TaskR
       ok(Message.Enter(text, answer)) ->
         entry = closed(why)
         if why == ""
-          answered = entered(child, text, limits)
+          answered = unless_closed(child, entered(child, text, limits))
           entry = answered.entry
           why = answered.why
         end
@@ -616,6 +629,14 @@ def serve(child: Process, inbox: Channel[Message], limits: Limits, opener: TaskR
   Task.demonitor(watching)
 end
 
+# What an entry gave, unless Code.close ended it: then the pieces of its answer say nothing.
+def unless_closed(child: Process, answered: Answered) -> Answered
+  case Process.pid(child)
+    error(e) if e.is_a?("process.closed") and answered.why != "" -> Answered(entry: closed(CLOSED), why: CLOSED)
+    _ -> answered
+  end
+end
+
 def entered(child: Process, text: String, limits: Limits) -> Answered
   deadline = Time.monotonic_ms() + limits.timeout_ms
   # A child that is gone shows in the read that follows.
@@ -625,7 +646,7 @@ def entered(child: Process, text: String, limits: Limits) -> Answered
       case JSON.decode(line, Reply)
         ok(reply) if reply.over -> stopped(child, Ending.Overflow, limits, deadline)
         ok(reply) -> replied(child, reply, limits, deadline)
-        error(e) -> Answered(entry: error(e.message, kind: "code.failed"), why: "it gave a bad answer")
+        error(_) -> Answered(entry: closed("it gave a bad answer"), why: "it gave a bad answer")
       end
     error(e) if e.is_a?("process.too_large") -> stopped(child, Ending.Overflow, limits, deadline)
     error(_) if Time.monotonic_ms() >= deadline -> stopped(child, Ending.Late, limits, deadline)
@@ -647,21 +668,16 @@ end
 
 # An entry that a limit stopped, or whose child is gone without an answer.
 def stopped(child: Process, ending: Ending, limits: Limits, deadline: Int) -> Answered
-  case Process.pid(child)
-    error(e) if e.is_a?("process.closed") -> return Answered(entry: closed(CLOSED), why: CLOSED)
-    _ -> nil
-  end
-
   seen = ended(child, Watched(started: true, ending: ending), deadline)
   case settled(child, seen, limits.max_output)
     ok(outcome) ->
       case outcome.problem
         some(problem) -> Answered(entry: ok(Entry(output: outcome.output, problem: some(problem))), why: problem.code)
         none ->
-          why = "its process ended with status #{outcome.status}"
-          Answered(entry: error("#{why}: #{Host.short(outcome.output)}", kind: "code.failed"), why: why)
+          why = "its process ended with status #{outcome.status}: #{Host.short(outcome.output)}"
+          Answered(entry: closed(why), why: why)
       end
-    error(e) -> Answered(entry: error(e), why: e.message)
+    error(e) -> Answered(entry: closed(e.message), why: e.message)
   end
 end
 
@@ -692,23 +708,31 @@ end
 # The entry whose code ended the process that runs the entries.
 def last_entry(child: Process, ending: Optional[Host.Ending], gone: Gone, limits: Limits) -> Answered
   written = written_by(child, Ending.Gone, Time.monotonic_ms() + GRACE)
-  lines = written.stdout.split("\n")
-  heap_full = !gone.exited and gone.status == HEAP_STATUS and heap_last?(lines)
-  if heap_full
-    lines = lines.take(lines.size - 2).push("")
-  end
-
+  printed = written.stdout
   problem = ending.map(&problem_at)
   if !gone.exited and problem.none?
-    problem = fatal(gone.status, heap_full)
+    line = ""
+    if gone.status == HEAP_STATUS
+      line = heap_line(printed)
+    end
+
+    printed = printed.slice(0, printed.length - line.length)
+    problem = fatal(gone.status, line != "")
+    if problem.none?
+      message = "the process of the session ended with status #{gone.status}"
+      problem = some(Problem(code: "RUNTIME-KILLED", message: message))
+    end
   end
 
-  printed = lines.join("\n")
   output = cut(printed, limits.max_output)
   if written.truncated or output.length < printed.length
     problem = some(too_much(limits.max_output))
   end
 
-  why = problem&.code.unwrap_or("its code ended it with status #{gone.status}")
+  why = "its code ended it with status #{gone.status}"
+  if !gone.exited
+    why = problem&.code.unwrap_or(why)
+  end
+
   Answered(entry: ok(Entry(output: output, problem: problem)), why: why)
 end

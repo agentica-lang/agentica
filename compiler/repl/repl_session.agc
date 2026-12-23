@@ -1031,7 +1031,7 @@ def checked_once(session: Session, plan: Plan, settings: Env.Settings, discard: 
   gen = add_line(gen, "end", line)
   case or_whole(front_of(session, plan, gen, settings), session, gen, settings)
     Front.Outcome.Rejected(problem) -> Checks.Failed(mapped_problem(session, problem, gen))
-    Front.Outcome.Done(front) -> Checks.Done(found_in(session, plan, front, gen_text(gen)))
+    Front.Outcome.Done(front) -> Checks.Done(found_in(session, plan, front))
   end
 end
 
@@ -1043,9 +1043,9 @@ def wrapped(gen: Gen, before: String, statement: Piece, after: String) -> Gen
 end
 
 # The type of the shown value and the names the entry binds, with their types: a name of the session keeps its type,
-# and a new one, or one rebound with a type, has the type the checker gave its value (or the type written). A name
-# whose type cannot be written (it holds Unknown) is not kept.
-def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -> Found
+# and a new one, or one rebound with a type, has the type the checker gave it, with no alias, which a later entry can
+# declare again. A name whose type cannot be written (it holds Unknown) is not kept.
+def found_in(session: Session, plan: Plan, front: Front.Checked) -> Found
   written = TypeAt.written_prefixes(front.linked)
   types = front.checked.types
   body = entry_body(front, entry_name(plan))
@@ -1074,11 +1074,6 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
           end
 
           type = T.to_text_as(value_type, written)
-          if node.type.some?
-            span = node.type.unwrap!.span
-            type = text.slice(span.start.offset, span.stop.offset - span.start.offset)
-          end
-
           if !type.include?("Unknown") and !T.debug_text(value_type).include?("Unknown")
             old = session.bindings.get(node.name)
             number = slot
@@ -1147,8 +1142,10 @@ def second_with(
     gen = declarations(gen, plan, [3])
   end
 
+  # A codec has no inspect form, so a value with one is shown by its type.
+  codec = found.shown.replace("[", " ").split(" ").include?("Codec")
   shown_type = found.shown
-  if shown_type == "" or shown_type == "String" or inspected
+  if shown_type == "" or shown_type == "String" or inspected or codec
     shown_type = "String"
   end
 
@@ -1177,7 +1174,10 @@ def second_with(
   at = 0
   for statement in plan.statements
     last = at == plan.statements.size - 1
-    if last and found.shown != ""
+    if last and codec
+      gen = wrapped(gen, "_ = (", statement, ")")
+      value = "\"#{found.shown}\""
+    elsif last and found.shown != ""
       closing = ")"
       if found.shown == "String" or inspected
         closing = ").inspect"
@@ -1216,6 +1216,12 @@ def second_with(
         end
       end
 
+      if problem.message.include?(record)
+        # Only a `return` meets the struct that the session writes around an entry.
+        message = "an entry gives the value of its last expression, and `return` cannot leave it"
+        return Attempt.Refused(mapped_problem(session, problem.with(message: message), gen))
+      end
+
       Attempt.Refused(mapped_problem(session, problem, gen))
     Front.Outcome.Done(front) -> built(session, text, plan, found, front, gen, settings)
   end
@@ -1249,7 +1255,7 @@ def built(
 
       if merged.clash != ""
         name = T.display_name(merged.clash)
-        message = "#{name} was a struct in this session; :reset to declare an enum of that name"
+        message = "#{name} was a struct in this session, and only a new session can declare an enum of that name"
         return Attempt.Refused(session_problem(session, "REPL-KIND-CHANGE", message))
       end
 

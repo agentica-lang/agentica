@@ -1,9 +1,9 @@
 /*
- * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of `agentica repl`. It reads each entry
- * from the parent channel (what the entry adds to the session's program, then the entry function and its slots),
- * loads it over the running program (agc_load_session), runs the program's new init function and then the entry as
- * tasks, keeps the values the entry gives back in the session slots, and answers one JSON line. Tasks that an entry
- * starts live on. Service layer. Design: docs/vm/08-loader-and-cli.md (§8, §9).
+ * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of `agentica repl` and of a session of
+ * std/code. It reads each entry from the parent channel (what the entry adds to the session's program, then the entry
+ * function and its slots), loads it over the running program (agc_load_session), runs the program's new init function
+ * and then the entry as tasks, keeps the values the entry gives back in the session slots, and answers one JSON line.
+ * Tasks that an entry starts live on. Service layer. Design: docs/vm/08-loader-and-cli.md (§8, §9).
  */
 #include "services.h"
 
@@ -14,6 +14,12 @@
 
 /* The most slots a session has, and so the longest list of slots an entry names: as many as a file's Globals. */
 #define SLOTS_MAX 65535
+
+/* The most bytes of a crash message in an answer. The message is in it twice, once inside the JSON text of the
+   diagnostic, and JSON takes up to 13 bytes for the two of one byte, so the line stays under the channel's 1 MiB. */
+#define MESSAGE_MAX 32768
+/* The longest answer: what one line of the channel holds, with its line feed. */
+#define LINE_MAX_BYTES 1048576
 
 /* The session of the runtime (agc_runtime.session): the values of the session's names, the program bytes received so
    far, and the request being served, all in GC memory that the runtime keeps alive. Only the main task reads it. */
@@ -64,7 +70,13 @@ static agc_string *refused(agc_vm *vm, const char *message) {
 
 /* The failure as the front end shows it: the diagnostic's fields, as a --json run prints them, and its text in the
    style of the run (plain, --ai or --json), which the front end prints as it is. LOADED: the entry's program stays. */
-static agc_string *failure(agc_vm *vm, const agc_program *p, const agc_outcome *o, bool loaded, bool lost) {
+static agc_string *failure(agc_vm *vm, const agc_program *p, const agc_outcome *whole, bool loaded, bool lost) {
+  agc_outcome cut = *whole;
+  if (cut.message_len > MESSAGE_MAX) {
+    cut.message_len = MESSAGE_MAX;
+    while (cut.message_len && ((unsigned char)cut.message[cut.message_len] & 0xC0) == 0x80) cut.message_len--;
+  }
+  const agc_outcome *o = &cut;
   const agc_span *at = &p->spans[o->span < p->span_count ? o->span : 0];
   agc_json_member *d = members(7);
   size_t count = 0;
@@ -127,13 +139,15 @@ static agc_string *cancelled(agc_vm *vm, agc_session *s) {
   return failure(vm, p, &o, s->loaded, false);
 }
 
-/* An entry that ran but gave back what no entry gives: its effects stay, so it is not refused. */
-static agc_string *invalid(agc_vm *vm, agc_session *s, const char *message) {
-  agc_json_member *m = members(3);
+/* An entry that ran but gave back what no entry gives, or a value too long for an answer (OVER): its effects stay, so
+   it is not refused. */
+static agc_string *invalid(agc_vm *vm, agc_session *s, const char *message, bool over) {
+  agc_json_member *m = members(4);
   size_t n = 0;
   m[n++] = agc_json_pair("invalid", json_text(lit(message)));
   if (s->loaded) m[n++] = yes("loaded");
   m[n++] = agc_json_pair("ok", agc_json_leaf(AGC_JSON_BOOL, agc_bool(false)));
+  if (over) m[n++] = yes("over");
   return agc_json_line(vm, m, n);
 }
 
@@ -166,13 +180,8 @@ static agc_string *returned(agc_vm *vm, agc_session *s, agc_value result) {
   else if (agc_is(result, AGC_T_STRUCT))
     size = agc_as_struct(vm, result)->n;
   else
-    return invalid(vm, s, "the entry did not return a list or a struct");
-  if (size != (size_t)s->write_count + 1) return invalid(vm, s, "the entry returned a value of another size");
-  uint32_t top = 0;
-  for (uint32_t k = 0; k < s->write_count; k++)
-    if (s->writes[k] + 1 > top) top = s->writes[k] + 1;
-  grow_slots(s, top);
-  for (uint32_t k = 0; k < s->write_count; k++) s->slots[s->writes[k]] = item(vm, result, k + 1);
+    return invalid(vm, s, "the entry did not return a list or a struct", false);
+  if (size != (size_t)s->write_count + 1) return invalid(vm, s, "the entry returned a value of another size", false);
   agc_value shown = item(vm, result, 0);
   agc_json_member *m = members(3);
   size_t n = 0;
@@ -182,7 +191,15 @@ static agc_string *returned(agc_vm *vm, agc_session *s, agc_value result) {
     m[n++] = agc_json_pair("value", json_text(agc_as_string(vm, shown)));
   else if (!agc_is(shown, AGC_T_VOID))
     m[n++] = agc_json_pair("value", json_text(agc_debug(vm, shown)));
-  return agc_json_line(vm, m, n);
+  agc_string *line = agc_json_line(vm, m, n);
+  /* Before the slots are set: the front end keeps no name of an entry that fails. */
+  if (line->bytes > LINE_MAX_BYTES) return invalid(vm, s, "the value is too long to show", true);
+  uint32_t top = 0;
+  for (uint32_t k = 0; k < s->write_count; k++)
+    if (s->writes[k] + 1 > top) top = s->writes[k] + 1;
+  grow_slots(s, top);
+  for (uint32_t k = 0; k < s->write_count; k++) s->slots[s->writes[k]] = item(vm, result, k + 1);
+  return line;
 }
 
 static int hex_digit(char c) {
@@ -333,10 +350,11 @@ static void serve_line(agc_vm *vm, agc_session *s, const agc_string *line, uint3
   if (problem) s->record = refused(vm, problem);
 }
 
-/* The end of the run answers the entry the front end waits for: `exited` with the status of System.exit, or the
-   failure that ended the run marked `lost`, which the front end shows without the names the session wrote around
-   the entry. True when the failure went to the front end, which then shows it instead of the run. An end between
-   entries is read as the answer of the next one; a channel already closed takes nothing. The line is out by BY
+/* The end of the run answers the entry the front end waits for: `exited` with the status, `idle` when no entry was
+   running, and `cut` when something else than System.exit in the task of the entry ended it; or the failure that
+   ended the run marked `lost`, which the front end shows without the names the session wrote around the entry. True
+   when the failure went to the front end, which then shows it instead of the run. An end between entries is read as
+   the answer of the next one; a channel already closed takes nothing. The line is out by BY
    (agc_clock_ms) or a stop signal (STOP_SIGNAL), or not at all. */
 bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int (*stop_signal)(void)) {
   if (!vm->rt->session) return false;
@@ -345,8 +363,14 @@ bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int 
     return agc_parent_send_last(vm, line->data, line->bytes, by, stop_signal);
   }
   if (outcome->kind != AGC_EXITED) return false;
-  char line[48];
-  int n = snprintf(line, sizeof line, "{\"exited\":%" PRId64 "}\n", outcome->exit_code);
+  const agc_session *s = vm->rt->session;
+  const char *how = "";
+  if (!s->current && !s->record)
+    how = ",\"idle\":true";
+  else if (!s->current || !s->current->leaving)
+    how = ",\"cut\":true";
+  char line[64];
+  int n = snprintf(line, sizeof line, "{\"exited\":%" PRId64 "%s}\n", outcome->exit_code, how);
   if (n > 0 && (size_t)n < sizeof line) (void)agc_parent_send_last(vm, line, (size_t)n, by, stop_signal);
   return false;
 }

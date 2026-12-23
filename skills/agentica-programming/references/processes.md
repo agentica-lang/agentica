@@ -307,7 +307,8 @@ Terminal.size() -> Result[Terminal.Size]             # rows, cols of stdout's (e
   has `value` and `type` (`Optional[String]`, `none` without a value), `output`
   and `problem`. The session goes on after a problem of the check or a crash; a
   limit or a `System.exit` ends it, and then `enter` is an error of kind
-  `code.closed`.
+  `code.closed`. An entry that another task's `System.exit` cut has the problem
+  `RUNTIME-TASK-CANCELLED`.
 - `allow` takes `Code.Access.Files`, `Net`, `Run` and `Env`; native code never
   runs. It is not a container, and `max_heap` leaves out native buffers
   (`OpenSSL.KDF.scrypt`) and the compile: run hostile code inside a container

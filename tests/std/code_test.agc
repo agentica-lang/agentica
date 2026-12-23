@@ -274,6 +274,40 @@ def main() -> Void
       Code.close(s)
       Test.eq(refusal(Code.enter(s, "x")), "code.closed")
     end,
+    Test.test("a name keeps its type when the alias it was written with is declared again") do
+      s = try Code.open()
+      _ = try Code.enter(s, "type Id = Int\ni: Id = 4\nl: List[Id] = []")
+      try Test.eq(try Code.enter(s, "type Id = String"), Code.Entry(output: ""))
+      try Test.eq(try Code.enter(s, "i"), Code.Entry(value: some("4"), type: some("Int"), output: ""))
+      try Test.eq((try Code.enter(s, "l")).type, some("List[Int]"))
+      Code.close(s)
+      ok()
+    end,
+    Test.test("an entry that another task ends has a problem, and one that calls System.exit has none") do
+      s = try Code.open()
+      _ = try Code.enter(s, "Task.spawn do\n  Task.sleep(100)\n  puts(\"bye\")\n  System.exit(3)\nend")
+      cut = try Code.enter(s, "Task.sleep(60000)\n5")
+      try Test.eq([entry_code(cut), cut.output, place(cut)], ["RUNTIME-TASK-CANCELLED", "bye\n", ""])
+      try Test.eq(refusal(Code.enter(s, "1")), "code.closed")
+      s = try Code.open()
+      try Test.eq(try Code.enter(s, "puts(1)\nSystem.exit(3)"), Code.Entry(output: "1\n"))
+      Test.eq(refusal(Code.enter(s, "1")), "code.closed")
+    end,
+    Test.test("a session takes a crash with a long message, and a text with a million line ends") do
+      s = try Code.open()
+      long = "def long(n: Int) -> String = (1..n).map { |_| \"\\\"\" }.join(\"\")"
+      _ = try Code.enter(s, "#{long}\n\ndef bad() -> Result[Int] = error(long(600_000))")
+      crash = try Code.enter(s, "bad().unwrap!")
+      try Test.eq([entry_code(crash), crash.output], ["RUNTIME-UNWRAP-ERROR", ""])
+      breaks = "\n"
+      while breaks.length < 1_000_000
+        breaks = breaks + breaks
+      end
+
+      try Test.eq((try Code.enter(s, "7#{breaks}")).value, some("7"))
+      over = try Code.enter(s, "long(600_000)")
+      Test.eq([entry_code(over), over.output], ["RUNTIME-OUTPUT-LIMIT", ""])
+    end,
     Test.test("an entry over a limit ends the session") do
       loop = "\nwhile true\n  _ = 1\nend"
       constant = "TOTAL = (1..100_000).map { |x| (1..100_000).map { |y| (x * y) % 7 }.sum }.sum"
@@ -281,6 +315,7 @@ def main() -> Void
         ["RUNTIME-TIME-LIMIT", "puts(1)#{loop}", "1\n"],
         ["RUNTIME-TIME-LIMIT", "#{constant}\nTOTAL", ""],
         ["RUNTIME-HEAP-LIMIT", "puts(1)\nxs = [1]\nwhile true\n  xs = xs.concat(xs)\nend", "1\n"],
+        ["RUNTIME-HEAP-LIMIT", "IO.print(\"a\")\nxs = [1]\nwhile true\n  xs = xs.concat(xs)\nend", "a"],
         ["RUNTIME-OUTPUT-LIMIT", "while true\n  puts(1234)\nend", "1234\n1234\n"],
         ["RUNTIME-OUTPUT-LIMIT", "(1..9).to_a", ""],
       ]

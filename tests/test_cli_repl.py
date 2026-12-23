@@ -187,6 +187,19 @@ def test_a_redefined_struct_drops_the_names_of_its_old_shape(tmp_path):
     assert found[5]["value"] == "P(a: 2, b: 3)"
 
 
+def test_a_name_and_a_codec_outlive_the_alias_and_the_type_declared_again(tmp_path):
+    found = answers(repl(tmp_path, "type Id = Int", "i: Id = 4", "type Id = String", "i", "struct P\n  x: Int\nend",
+                         "struct  P\n  y: Int\nend", 'P.codec.decode("{\\"y\\": 1}")', "P.codec"))
+    assert [(answer["value"], answer["type"]) for answer in (found[3], found[6], found[7])] == [
+        ("4", "Int"), ("ok(P(y: 1))", "Result[P]"), ("Codec[P]", "Codec[P]")]
+
+
+def test_an_entry_finds_no_parent_channel(tmp_path):
+    found = answers(repl(tmp_path, 'Process.parent_send("{\\"ok\\":true}\\n", 1000).ok?',
+                         "Process.parent_read_line(1000).ok?", "1"))
+    assert [answer["value"] for answer in found] == ["false", "false", "1"]
+
+
 def test_a_task_of_one_entry_sends_to_a_later_one(tmp_path):
     got = repl(tmp_path, "ch: Channel[Int] = Channel.new(4)",
                "t = Task.spawn do\n  Task.sleep(20)\n  ch.send(41, 5000).unwrap!\nend", "ch.recv(5000).unwrap! + 1")

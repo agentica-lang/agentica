@@ -38,6 +38,8 @@ private
 FILE = "(code)"
 # The most bytes of a line of the channel, less its end.
 LINE_MOST = 1_048_575
+LF = 10
+CR = 13
 
 struct State
   session: Repl.Session
@@ -125,10 +127,7 @@ def line_of(answer: Answer) -> String
 end
 
 def entered(state: State, given: String) -> Served
-  text = given
-  while text.end_with?("\n") or text.end_with?("\r")
-    text = text.slice(0, text.length - 1)
-  end
+  text = without_last_breaks(given)
 
   case Repl.load(state.session, name_of(state.count), "", text, state.settings)
     Repl.Compiled.Run(request) -> ran(state, text, request)
@@ -137,6 +136,16 @@ def entered(state: State, given: String) -> Served
       message = "the text ends inside a declaration, a statement or an expression"
       failed(state, text, Ending(code: "REPL-INCOMPLETE", message: message, file: Guest.FILE, line: 1, column: 1))
   end
+end
+
+def without_last_breaks(text: String) -> String
+  bytes = text.bytes
+  kept = bytes.size
+  while kept > 0 and (bytes[kept - 1] == LF or bytes[kept - 1] == CR)
+    kept -= 1
+  end
+
+  text.slice(0, text.length - (bytes.size - kept))
 end
 
 # An entry that did not run.
@@ -156,6 +165,7 @@ def ran(state: State, text: String, request: Repl.Request) -> Served
     ok(line) ->
       root = JSON.parse(line).unwrap_or(JSON.null())
       return ended(state, request, root) if Child.flag(root, "lost") or JSON.get(root, "exited").ok?
+      return Served(state: state, answer: Answer(over: true)) if Child.flag(root, "over")
 
       after = state.with(session: Child.after(state.session, text, request, root))
       refused = Child.refusal(root)
@@ -174,15 +184,19 @@ def ran(state: State, text: String, request: Repl.Request) -> Served
   end
 end
 
-# The entry whose code ended the child.
+# An entry whose answer is the end of the child. It has no problem only when its own task called System.exit.
 def ended(state: State, request: Repl.Request, root: JSON.Value) -> Served
   exited = JSON.get(root, "exited").ok?
+  status = status_of(state)
   ending: Optional[Ending] = none
   if !exited
     ending = some(crash_of(state, request, root))
+  elsif Child.flag(root, "cut")
+    message = "the session ended with status #{status} before the entry did"
+    ending = some(Ending(code: "RUNTIME-TASK-CANCELLED", message: message, file: "", line: 0, column: 0))
   end
 
-  gone = Gone(status: status_of(state), exited: exited)
+  gone = Gone(status: status, ran: !Child.flag(root, "idle"), exited: exited)
   Served(state: state, answer: Answer(ending: ending, gone: some(gone)))
 end
 

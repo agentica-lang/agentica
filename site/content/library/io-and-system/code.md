@@ -114,10 +114,12 @@ A session is a process that keeps the names, functions, types and imports of wha
 | `problem: Optional[Code.Problem]` | why the entry failed, with the codes of `Code.run` |
 
 - A problem of the check changes nothing. A crash keeps the effects that came before it, but none of the names and declarations of its entry. The session goes on after both.
-- An entry over a limit of time, heap or output has the problem that `Code.run` gives and ends the session, and so does one whose process the system stopped. A value of more than `max_output` bytes is over the limit too, and it is cut or `none`. A `System.exit` ends the session with no `problem`.
-- In a closed or ended session `enter` is an error of kind `code.closed`, whose message says why it ended. A text that is too large is an `argument` error, and the session goes on.
-- In a position, `file` is `code.agc` for the entry itself, whose first line is 1, and `entry 3` for the text of the third `enter` of the session. A text that ends inside a declaration or an expression is `REPL-INCOMPLETE`.
-- A type or function declared again replaces the old one, and a name that holds a value of the old type is dropped.
+- An entry over a limit of time, heap or output has the problem that `Code.run` gives and ends the session, and so does one whose process the system stopped. A value of more than `max_output` bytes is over the limit too, and so is one that takes more than 1 MiB as JSON, where a quote or a backslash counts up to four times; it is cut or `none`.
+- A `System.exit` in the entry itself ends the session with no `problem`. When another task calls it, one that the entry started included, the entry that was running has the problem `RUNTIME-TASK-CANCELLED`, whose message has the status.
+- In a closed or ended session `enter` is an error of kind `code.closed`, whose message says why it ended; an entry that was running when `close` came gets it too. A text that is too large is an `argument` error, and the session goes on.
+- In a position, `file` is `code.agc` for the entry itself, whose first line is 1, and `entry 3` for the text of the third entry that the session took. A text that ends inside a declaration or an expression is `REPL-INCOMPLETE`.
+- A type or function declared again replaces the old one, and a name that holds a value of the old type is dropped. A struct cannot become an enum (`REPL-KIND-CHANGE`). A name whose type is private to an imported file is not kept.
+- A value with a `Codec`, which has no `inspect`, is shown by its type.
 - Entries of several tasks run one after the other, and `timeout_ms` counts from the start of each. When a task is cancelled in `enter`, its entry goes on to its end or its limit, and the next one waits for it.
 - A task that an entry starts runs on after it. What it prints is in the output of the entry that runs then, or of the next one, and counts in its `max_output`. Its crash is a line of JSON there, whose lines count from the start of the session.
 - Standard input is empty, and [Process.parent_send](/library/io-and-system/process/#processparent_read_line-and-processparent_send) finds no channel.

@@ -176,14 +176,13 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   child with it. MS is not used.
 - `run --session -` is the child of `agentica repl` and of a session of
   `std/code`, started by `FrontEnd.spawn_session` as
-  `run --driver-pid PID OPTIONS... --session -`, so
-  it ends when the front end does (the driver handoff below). It reads its first
-  program from standard input, always runs on one scheduler without the JIT,
-  the profile or coverage (each sizes its tables by the first program), and
-  refuses `--embedded`, `--coverage` and `--source-root`. It inherits
-  `AGENTICA_VM_TRACE` from the front end, and drops the `profile` category with
-  one trace line (`session ignores profile`), so the front end can be
-  profiled. Its `main` calls
+  `run --driver-pid PID OPTIONS... --session -`, so it ends when the front end
+  does (the driver handoff below). It reads its first program from standard
+  input, always runs on one scheduler without the JIT, the profile or coverage
+  (each sizes its tables by the first program), and refuses `--embedded`,
+  `--coverage` and `--source-root`. It inherits `AGENTICA_VM_TRACE` from the
+  front end, and drops the `profile` category with one trace line (`session
+  ignores profile`), so the front end can be profiled. Its `main` calls
   `FrontEnd.serve_session` (`vm/session.c`), which reads lines on the parent
   channel:
   - `chunk HEX` adds bytes of the next program, in lower-case hex. A line holds
@@ -198,9 +197,11 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   - Each entry gets one JSON line: `ok: true` with `value`, `ok: false` with the
     `diagnostic` of a crash and its `text` in the run's style, `ok: false` with
     `invalid` when FN ran but gave back no List or struct of the right size
-    (its slots are not written), or `ok: false` with `refused`, which changed
-    nothing. The entries cannot use the channel: `Process.parent_send` and
-    `Process.parent_read_line` answer them that there is none. An entry or init that a cancel ended before it returned is
+    (its slots are not written; with `over: true` the value was too long for a
+    line of the channel), or `ok: false` with `refused`, which changed nothing.
+    A crash message is cut at 32 KiB. The entries cannot use the channel:
+    `Process.parent_send` and `Process.parent_read_line` answer them that there
+    is none. An entry or init that a cancel ended before it returned is
     `RUNTIME-TASK-CANCELLED`.
   - `loaded: true` says the entry loaded its program, which stays loaded
     whatever the rest of the answer says: the front end keeps the program, but
@@ -210,10 +211,12 @@ parser is `agc_launch_parse` (`vm/launch.c`).
     that task with `RUNTIME-NO-VALUE` (`vm/task.c`), and the child goes on.
     Any other unset slot is the fatal `RUNTIME-INTERNAL` of a run.
   - The end of the run is the last answer, which the front end reads as the
-    answer of the entry it waits for: `exited` with the status of
-    `System.exit`, or the fatal failure that ended the run with `lost: true`,
-    which the child then does not print (it still ends with 1). A child that
-    dies without either (a signal) answers nothing.
+    answer of the entry it waits for: `exited` with the exit status (`idle:
+    true` when no entry was running, `cut: true` when something else than
+    `System.exit` in the entry's own task ended it), or the fatal failure that
+    ended the run with `lost: true`, which the child then does not print (it
+    still ends with 1). A child that dies without either (a signal) answers
+    nothing.
   - Tasks that an entry starts live on.
 - `agentica file.agc [args...]` runs in one process: the front end compiles in
   memory and hands the bytes to C with `FrontEnd.hand_off`, and C runs them in a
