@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "26255e21ff39"
+source_hash: "60f28062b454"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -149,7 +149,7 @@ end
 7 : Int
 RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 2
-some(3) : Optional[Int]
+3 : Int
 ```
 
 ## Accesos {#access}

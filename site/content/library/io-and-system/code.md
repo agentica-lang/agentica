@@ -148,7 +148,7 @@ end
 7 : Int
 RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 2
-some(3) : Optional[Int]
+3 : Int
 ```
 
 ## Access
