@@ -755,15 +755,19 @@ def test_the_plain_form(tmp_path):
 
 
 def traced_session(tmp_path, entries):
-    """The work of a piped session of ENTRIES bindings, from the trace (AGENTICA_VM_TRACE): the steps and builtin cost
-    of the front end's turns, and the bytes of each program the child loads after its first."""
-    folder = tmp_path / f"trace-{entries}"
-    folder.mkdir()
+    """The work of a piped session of ENTRIES bindings."""
+    work, loads, found = traced(tmp_path / f"trace-{entries}", [f"x{k} = {k}" for k in range(entries)])
+    assert [answer["ok"] for answer in found] == [True] * entries
+    return work, loads
+
+
+def traced(folder, lines):
+    """The work of a piped session of LINES, from the trace (AGENTICA_VM_TRACE): the steps and builtin cost of the front
+    end's turns, the bytes of each program the child loads after its first, and the answers."""
+    folder.mkdir(parents=True)
     env = vm_environment({"AGENTICA_VM_TRACE": "sched,loader", "AGENTICA_VM_TRACE_FILE": folder / "{pid}.log"})
-    got = run([*cli(), "repl", "--json"], stdin="".join(f"x{k} = {k}\n" for k in range(entries)), cwd=tmp_path,
-              env=env)
+    got = run([*cli(), "repl", "--json"], stdin="".join(line + "\n" for line in lines), cwd=folder, env=env)
     assert got.code == 0, got.stderr
-    assert [answer["ok"] for answer in answers(got)] == [True] * entries
     traces = [path.read_text(encoding="utf-8") for path in folder.iterdir()]
     assert len(traces) == 2
     loads = [[int(size) for size in re.findall(r" loader file bytes=(\d+)", trace)] for trace in traces]
@@ -771,7 +775,31 @@ def traced_session(tmp_path, entries):
     # The front end's first program is the whole compiler; the child's is the session's small start program.
     front = max(range(len(traces)), key=lambda k: loads[k][0])
     turns = re.findall(r" sched turn task=\d+ steps=(\d+) cost=(\d+)", traces[front])
-    return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:]
+    return sum(int(steps) + int(cost) for steps, cost in turns), loads[1 - front][1:], answers(got)
+
+
+def test_a_failed_entry_costs_one_more_check_however_many_names_have_a_written_type(tmp_path):
+    if b"trace off" in subprocess.run([*cli(), "--version"], stdout=subprocess.PIPE, timeout=60).stdout:
+        skip(SKIP_BUILD, "the CLI was built with TRACE=0")
+    costs = []
+    long = "def long() -> Void\n" + "".join(f"  puts({k})\n" for k in range(200)) + "end"
+    for form in ("v{0} = {1}{2}{3}", "v{0}: {4}Int{3} = {1}{2}{3}"):
+        names = [form.format(k, "[" * k, k, "]" * k, "List[" * k) for k in range(20)] + [long]
+        failing = f"nope({', '.join(f'v{k}' for k in range(20))})"
+        folder = tmp_path / str(len(costs))
+        before, _, _ = traced(folder / "before", names)
+        after, _, found = traced(folder / "after", [*names, failing])
+        assert code(found[-1]) == UNKNOWN
+        costs.append(after - before)
+    # The second is 1.9 times the first. With a check for each name it was 13 times.
+    assert costs[1] < 3 * costs[0]
+
+
+def test_a_type_written_over_several_lines_takes_one_line_of_the_session(tmp_path):
+    found = answers(repl(tmp_path, 'm: Map[ # of names, "]"\n  String,\n  Int # each\n] = {"a": 1}', "i: Int = m",
+                         "m", "if true\n  1\n  m.nope\nend"))
+    assert (code(found[1]), found[2]["type"]) == ("CHECK-TYPE-MISMATCH", "Map[String, Int]")
+    assert (code(found[3]), start(found[3])) == ("CHECK-UNKNOWN-METHOD", {"line": 9, "column": 3})
 
 
 def test_a_session_starts_under_the_profile_trace(tmp_path):

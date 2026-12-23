@@ -211,12 +211,13 @@ def type_of(session: Session, text: String, settings: Env.Settings) -> Typed
     Items.Found(items) ->
       plan = planned(session, text, items, [], session.entries + 1)
       case first_check(session, plan, settings)
-        Checks.Failed(problem) -> Typed.Failed(problem)
+        Checks.Failed(problem) ->
+          moved = moved_names(session, plan, settings)
+          return Typed.Failed(problem) if moved.size == 0
+
+          type_of(without(session, moved), text, settings)
         Checks.Done(found) ->
-          if found.moved.size > 0
-            kept = session.bindings.filter do |name: String, _: Binding| !found.moved.include?(name) end
-            return type_of(session.with(bindings: kept), text, settings)
-          end
+          return type_of(without(session, found.moved), text, settings) if found.moved.size > 0
 
           return Typed.Failed(not_expression(session, text)) if !plan.shows
 
@@ -252,7 +253,8 @@ end
 
 # The plan of an entry's file: the declarations kept and added, the statements, the parameters, which names a struct,
 # enum or alias of the entry drops, and whether its last item is an expression whose value it shows. `next_id` is the
-# first id after those of the pieces, and `placed` whether every piece is parsed at its place (`placed_pieces`).
+# first id after those of the pieces, `placed` whether every piece is parsed at its place (`placed_pieces`), and
+# `returns` where the value of each `return` of the entry itself starts, as `line:column` of the session.
 struct Plan
   number: Int
   pieces: List[Piece]
@@ -264,6 +266,7 @@ struct Plan
   shows: Bool
   next_id: Int
   placed: Bool
+  returns: Set[String]
 end
 
 # The pieces of a plan placed in the file, the first id after theirs, and whether every one of them parsed alone.
@@ -307,6 +310,10 @@ end
 struct Gen
   lines: List[String]
   origins: List[Int]
+end
+
+def without(session: Session, names: List[String]) -> Session
+  session.with(bindings: session.bindings.filter do |name: String, _: Binding| !names.include?(name) end)
 end
 
 def over(settings: Env.Settings, file: String, text: String) -> Env.Settings
@@ -575,22 +582,45 @@ def attempt(
 end
 
 # The names of a plan that does not check whose written type stands for another type now, or for none. The entry may
-# fail only for them.
+# fail only for them. One check answers for every name, unless a type stands for none: then the types are looked for by
+# halves, each once however many names have it.
 def moved_names(session: Session, plan: Plan, settings: Env.Settings) -> List[String]
-  held = plan.params.filter { |binding: Binding| binding.stands != "" }
-  return [] if held.size == 0
-
-  bare = plan.with(statements: [], params: [], shows: false)
-  case first_check(session, bare, settings)
-    Checks.Failed(_) -> return []
-    Checks.Done(_) -> nil
+  by_type: Map[String, List[Binding]] = {}
+  for binding in plan.params
+    if binding.stands != ""
+      key = "#{binding.type} #{binding.stands}"
+      by_type = by_type.put(key, by_type.get(key, []).push(binding))
+    end
   end
 
+  return [] if by_type.size == 0
+
+  bare = plan.with(statements: [], params: [], shows: false)
+  first = by_type.values.map { |same: List[Binding]| same[0] }
   moved: List[String] = []
-  for binding in held
-    case first_check(session, bare.with(params: [binding]), settings)
-      Checks.Failed(_) -> moved = moved.push(binding.name)
+  case first_check(session, bare.with(params: first), settings)
+    Checks.Done(found) -> moved = found.moved
+    Checks.Failed(_) ->
+      case first_check(session, bare, settings)
+        Checks.Failed(_) -> return []
+        Checks.Done(_) -> moved = moved_by_halves(session, bare, first, settings)
+      end
+  end
+
+  by_type.values
+    .filter { |same: List[Binding]| moved.include?(same[0].name) }
+    .flat_map { |same: List[Binding]| same.map { |binding: Binding| binding.name } }
+end
+
+# The moved names of `held`, which do not check together.
+def moved_by_halves(session: Session, bare: Plan, held: List[Binding], settings: Env.Settings) -> List[String]
+  return held.map { |binding: Binding| binding.name } if held.size == 1
+
+  moved: List[String] = []
+  for half in [held.take(held.size / 2), held.drop(held.size / 2)]
+    case first_check(session, bare.with(params: half), settings)
       Checks.Done(found) -> moved = moved.concat(found.moved)
+      Checks.Failed(_) -> moved = moved.concat(moved_by_halves(session, bare, half, settings))
     end
   end
 
@@ -712,7 +742,25 @@ def planned(session: Session, text: String, items: List[Parser.EntryItem], dropp
     shows: shows,
     next_id: layout.next_id,
     placed: layout.ok,
+    returns: Set.new(
+      items.flat_map { |item: Parser.EntryItem| item.statement.map { |it| returned(it) }.unwrap_or([]) }
+        .map { |start: Source.Position| "#{first + start.line}:#{start.column}" },
+    ),
   )
+end
+
+# Where the value of each `return` of a statement starts, those of its lambdas and blocks left out.
+def returned(statement: Ast.Stmt) -> List[Source.Position]
+  case statement
+    Ast.Stmt.Return(node) -> node.value.map { |value: Ast.Expr| [Ast.expr_span(value).start] }.unwrap_or([])
+    Ast.Stmt.If(node) ->
+      bodies = node.branches.map { |branch: Ast.IfBranch| branch.body }.push(node.else_body.unwrap_or([]))
+      bodies.flat_map { |body: List[Ast.Stmt]| body.flat_map(&returned) }
+    Ast.Stmt.While(node) -> node.body.flat_map(&returned)
+    Ast.Stmt.For(node) -> node.body.flat_map(&returned)
+    Ast.Stmt.Case(node) -> node.arms.flat_map { |arm: Ast.CaseArm| arm.body.flat_map(&returned) }
+    _ -> []
+  end
 end
 
 # The words of an entry's text, which hold every name of the session it reads or writes; none (all names) when it
@@ -1093,7 +1141,7 @@ def checked_once(session: Session, plan: Plan, settings: Env.Settings, discard: 
       if problem.code == "CHECK-TYPE-MISMATCH" and problem.signature.start_with?("#{entry_name(plan)}(")
         # The value of a `return`, which the function around the entry does not take.
         start = problem.span.start
-        if gen.lines[start.line - 1].slice(0, start.column - 1).strip.end_with?("return")
+        if plan.returns.include?("#{origin_map(gen).get(start.line, 0)}:#{start.column}")
           problem = problem.with(message: NO_RETURN, help: Diag.Help.NoHelp)
         end
       end
@@ -1148,7 +1196,7 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
           stands = ""
           if node.type.some?
             span = node.type.unwrap!.span
-            type = text.slice(span.start.offset, span.stop.offset - span.start.offset)
+            type = one_line(text.slice(span.start.offset, span.stop.offset - span.start.offset))
             stands = T.debug_text(value_type)
           elsif names_in(value_type).any? { |name: String| !reached?(front.linked.modules[0], name, written) }
             skipped = skipped.push(node.name)
@@ -1176,6 +1224,19 @@ def found_in(session: Session, plan: Plan, front: Front.Checked, text: String) -
   end
 
   Found(shown: shown, bindings: bindings, skipped: skipped, moved: moved_in(plan, front), inspected: inspected)
+end
+
+# The text of a type on one line, as each name of an entry and its type take one line of the file: its tokens, without
+# its comments and line breaks.
+def one_line(type: String) -> String
+  return type if !type.include?("\n")
+
+  case Lexer.lex(type)
+    Diag.Outcome.Failed(_) -> type
+    Diag.Outcome.Done(tokens) ->
+      kept = tokens.filter { |token: Tokens.Token| !["NL", "DOC", "EOF"].include?(token.kind) }
+      kept.map { |token: Tokens.Token| token.lexeme }.join("").replace(",", ", ")
+  end
 end
 
 # Whether the session's file writes the struct or enum `name` with its text in `written`: a type of its own or of the
