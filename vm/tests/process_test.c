@@ -17,6 +17,7 @@
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -100,6 +101,24 @@ static void stop_rules(void) {
   assert(!agc_proc_denied_stop_is_exit());
 #endif
 }
+
+#ifndef _WIN32
+/* agc_proc_denied_group_may_be_exit against the system: a signal to a group whose only process is a zombie. */
+static void ended_group(void) {
+  pid_t pid = fork();
+  assert(pid >= 0);
+  if (!pid) {
+    setpgid(0, 0);
+    _exit(0);
+  }
+  siginfo_t info;
+  assert(waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) == 0);
+  int rc = kill(-pid, SIGTERM);
+  assert(agc_proc_denied_group_may_be_exit() ? rc == -1 && errno == EPERM : rc == 0);
+  assert(kill(pid, SIGTERM) == 0);
+  assert(waitpid(pid, NULL, 0) == pid);
+}
+#endif
 
 /* The name rules and the path test of process_os.h, on the strings alone: `win` is the answer on Windows, and every
    name is accepted on POSIX. */
@@ -888,6 +907,9 @@ int main(int argc, char **argv) {
   options_shape_tests(self);
   name_rules();
   stop_rules();
+#ifndef _WIN32
+  ended_group();
+#endif
   search_tests(self);
   rest[0] = text("--channel");
   args[0] = text(self);
