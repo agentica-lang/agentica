@@ -170,8 +170,8 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   runner resets nothing: scenarios leave the state as found (`Background`,
   `BDD.after`). A failed scenario ends the worker, so the next gets a new
   `before_all`; with `--isolate` they run per scenario. `before_all` failing or
-  taking over 25 s is `RUNTIME-BDD-BEFORE-ALL` (the feature's other scenarios on
-  that lane are `not_executed`); `after_all` failing is `RUNTIME-BDD-AFTER-ALL`
+  taking over 25 s is `RUNTIME-BDD-BEFORE-ALL` (the feature's other scenarios
+  that need it are `not_executed`); `after_all` failing is `RUNTIME-BDD-AFTER-ALL`
   on the file.
 - A worker runs `main` once: state made in `main` before `BDD.run` and captured
   by steps (an `ATS` table, a `Channel`) is shared by its scenarios. Make it in

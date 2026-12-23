@@ -211,7 +211,8 @@ the programming skill or the site).
   (`programs` in the settings line), named by the SHA-256 of the real path, the
   `COMPILE_ENV` variables the scenario sets and the root file's text, with
   `agentica [--deny-*] compile` (the bytecode cache when no deny flag is given)
-  to a name of its own (`claimed`) and a rename. `COMPILE_ENV` mirrors the
+  to a name of its own (`claimed`) and a rename, under a lock file that the
+  other scenarios wait for (`lock_program`). `COMPILE_ENV` mirrors the
   variables of `inputs_digest` and `compiler_line` in
   `compiler/io/cache_files.agc`, plus PATH, which finds the C compiler when CC
   names no path (the cache keys on the compiler file it finds). A compile that

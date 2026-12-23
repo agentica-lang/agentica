@@ -307,9 +307,10 @@ A step program is a normal program: its `main` builds the list of steps with
   `before_all`. The runner resets nothing between scenarios: they leave the
   feature state as found. In `--isolate` and `--coverage` the hooks run in the
   child of each scenario, so for each scenario. With `--jobs N` a feature runs
-  `before_all` once for each worker that takes one of its scenarios. When it
-  fails in several, the first of those scenarios keeps the failure and the others
-  are `not_executed`, as with one job.
+  `before_all` once for each worker that takes one of its scenarios. When no
+  scenario of the feature got past it, the first keeps the failure and the
+  others are `not_executed`, as with one job. When one did, each failure stays
+  and its message names `--jobs 1`.
 - `BDD.read_line(ctx, timeout_ms)` is `Process.read_line` of the program under
   test as a `Result[String]`: the ended output and the timeout are errors the
   step can handle; the output limit and an I/O failure still fail the step. A

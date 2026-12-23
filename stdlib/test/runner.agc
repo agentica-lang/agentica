@@ -86,6 +86,9 @@ end
 
 private
 
+# What a failure of `before_all` adds when it worked in another worker of the run.
+SHARED_HINT = "it worked for another scenario: if they share a port or a folder, try --jobs 1"
+
 # The budget of no limit: 2^62, so that the steps another scheduler gives back cannot wrap it.
 MAX_BUDGET = 4_611_686_018_427_387_904
 
@@ -404,7 +407,7 @@ def run_entries(
   # children that run at once never share one.
   plans = (0...entries.size).to_a.map do |at| plan_entry(config, tags, entries[at]) end
   work = jobs_of(plans, lanes.parts)
-  return gathered(entries, plans, work, [], {}, false) if work.size == 0
+  return gathered(entries, plans, work, [], {}, lanes) if work.size == 0
 
   queue: Channel[Int] = Channel.new(work.size)
   (0...work.size).to_a.each do |at| _ = queue.send(at, 0) end
@@ -447,7 +450,7 @@ def run_entries(
   end
   ended = (0...work.size).to_a.map do |at| job_result(ran.get(at), lost) end
 
-  gathered(entries, plans, work, ended, closed_files, !lanes.isolate and lanes.parts == "")
+  gathered(entries, plans, work, ended, closed_files, lanes)
 end
 
 def job_result(found: Optional[Ran], lost: String) -> Result[Ran]
@@ -546,7 +549,7 @@ def gathered(
   work: List[Job],
   ended: List[Result[Ran]],
   closings: Map[Int, Report.Failure],
-  workers: Bool,
+  lanes: Lanes,
 ) -> List[Report.FileResult]
   results: List[Report.FileResult] = []
   next = 0
@@ -579,12 +582,7 @@ def gathered(
         Plan.Known(result) -> results = results.push(result)
         Plan.Whole -> results = results.push(file.unwrap!)
         Plan.Scenarios(planned) ->
-          kept = scenarios
-          if workers
-            kept = one_set_up_failure(scenarios)
-          end
-
-          shell = planned.shell.with(scenarios: kept)
+          shell = planned.shell.with(scenarios: settled(scenarios, lanes))
           if closings.has_key?(at)
             shell = shell.with(verdict: Report.Verdict.Fail(closings[at]))
           end
@@ -597,16 +595,19 @@ def gathered(
   results
 end
 
-# The scenarios of a feature with one failure of `before_all`, the first: each lane that takes one of them runs
-# `before_all`, and with one lane the scenarios after the failure would not start. The others that failed before they
-# started are not executed, so the counts do not depend on `--jobs`.
-def one_set_up_failure(scenarios: List[Report.ScenarioResult]) -> List[Report.ScenarioResult]
+# The scenarios of a feature whose `before_all` failed in every worker, with one failure, the first: with one job the
+# scenarios after it would not start, so the counts do not depend on `--jobs`. When a scenario got past `before_all`,
+# the workers may be in each other's way, so each failure stays and says so.
+def settled(scenarios: List[Report.ScenarioResult], lanes: Lanes) -> List[Report.ScenarioResult]
+  set_up = scenarios.any? do |item| not unstarted?(item.verdict) end
   kept: List[Report.ScenarioResult] = []
   failed = false
+  workers = not lanes.isolate and lanes.parts == ""
   for item in scenarios
     broken = failed_with?(item.verdict, "RUNTIME-BDD-BEFORE-ALL")
-    unresolved = failed_with?(item.verdict, "CHECK-BDD-UNDEFINED") or failed_with?(item.verdict, "CHECK-BDD-AMBIGUOUS")
-    if failed and (broken or unresolved)
+    if set_up and broken and lanes.jobs > 1
+      kept = kept.push(item.with(verdict: hinted(item.verdict)))
+    elsif not set_up and failed and workers
       steps = item.steps.map do |step| step.with(status: Report.StepStatus.NotExecuted) end
       kept = kept.push(item.with(steps: steps, verdict: Report.Verdict.NotExecuted))
     else
@@ -617,6 +618,24 @@ def one_set_up_failure(scenarios: List[Report.ScenarioResult]) -> List[Report.Sc
   end
 
   kept
+end
+
+# Whether the scenario ended before its first step ran: `before_all` failed, here or for an earlier scenario of the
+# worker, or a step has no definition.
+def unstarted?(verdict: Report.Verdict) -> Bool
+  case verdict
+    Report.Verdict.Fail(problem) ->
+      ["RUNTIME-BDD-BEFORE-ALL", "CHECK-BDD-UNDEFINED", "CHECK-BDD-AMBIGUOUS"].include?(problem.code)
+    Report.Verdict.NotExecuted -> true
+    _ -> false
+  end
+end
+
+def hinted(verdict: Report.Verdict) -> Report.Verdict
+  case verdict
+    Report.Verdict.Fail(problem) -> Report.Verdict.Fail(problem.with(message: "#{problem.message}; #{SHARED_HINT}"))
+    _ -> verdict
+  end
 end
 
 # A filter (`--only` or `--tags`) that keeps nothing is an error, not a pass.
@@ -790,12 +809,12 @@ def run_scenario(config: Config, patterns: List[Match.Pattern], job: Job, isolat
   ran = failing.size == 0
   run = Run(failed_at: item.steps.size, verdict: Report.Verdict.Pass)
   kept = slot
-  if slot.broken.include?(seen.key)
-    run = Run(failed_at: 0, verdict: Report.Verdict.NotExecuted)
-    ran = false
-  elsif not ran
+  if not ran
     at = failing[0]
     run = Run(failed_at: at, verdict: Report.Verdict.Fail(unresolved(patterns, item.steps[at])))
+  elsif slot.broken.include?(seen.key)
+    run = Run(failed_at: 0, verdict: Report.Verdict.NotExecuted)
+    ran = false
   elsif cover != "" or isolate
     run = run_child(config, base, item, found, patterns, started, cover, seen)
   else
@@ -1209,9 +1228,14 @@ def read_failure(p: Process, message: String, deadline: Int, span: Report.Span) 
   Report.error_at("RUNTIME-BDD-PREMATURE-EXIT", "step exited prematurely (exit code #{code.unwrap_or(-1)})", span)
 end
 
+# A worker that has ended keeps its records in the channel, and a `fail` among them says why it ended.
 def send_failure(p: Process, message: String, deadline: Int, span: Report.Span) -> Report.Failure
   if message == "process: send exceeds 1048576 bytes"
     return Report.error_at("RUNTIME-BDD-IO", "the step line exceeds 1 MiB after JSON escaping", span)
+  end
+  if Child.gone?(message)
+    left = Child.read_records(p, deadline).items.filter do |record| Child.event_of(record) == "fail" end
+    return record_error(left[0], span) if left.size > 0
   end
   read_failure(p, message, deadline, span)
 end

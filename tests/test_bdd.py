@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests.agentica_test import (ROOT, TESTS, UNDER_WINE, Result, binary, cli, front_end_command, report_cases, run,
-                                 tool, vm_environment, write_files, SKIP_HARNESS, skip_if)
+                                 tool, vm_environment, write_files, SKIP_BUILD, SKIP_HARNESS, skip, skip_if)
 
 # Paths are written with "/" on every system, as the driver reports them (it joins and resolves with "/").
 HANDLERS = (TESTS / "bdd" / "handlers.agc").as_posix()
@@ -794,7 +794,8 @@ def fake_binary(directory, script):
 
 @not_wine
 def test_a_program_under_test_is_compiled_once_and_every_scenario_starts_its_bytecode(bdd):
-    """Each scenario starts the program with `agentica run -- BYTECODE`; one `agentica compile` per run made it (#1458).
+    """Each scenario starts the program with `agentica run -- BYTECODE`; one `agentica compile` per run made it (#1458),
+    also for scenarios that start at once.
     A program that does not compile still starts through the front end, which prints its diagnostic. A C stand-in for
     the binary logs how it is started (tests/fixtures/bdd_logged_binary.c), so the case runs on every system."""
     steps = 'Given the Agentica program "%s"\nWhen I close stdin\nThen I receive the line "hi" within 5000 milliseconds\n'
@@ -810,7 +811,7 @@ def test_a_program_under_test_is_compiled_once_and_every_scenario_starts_its_byt
                  str(TESTS / "fixtures" / "bdd_logged_binary.c"), "-DLOGGED_REAL=%s" % json.dumps(str(binary())),
                  "-DLOGGED_LOG=%s" % json.dumps(str(log))])
     assert built.code == 0, built
-    status, report = bdd.json_test("--jobs", "1", directory, binary_path=str(stand_in))
+    status, report = bdd.json_test("--jobs", "4", directory, binary_path=str(stand_in))
     assert (status, report["passed"]) == (0, 5), report
     starts = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
 
@@ -946,8 +947,13 @@ def test_without_jobs_a_run_takes_the_cores_and_at_most_four(bdd, cores, workers
 
 
 def test_the_binary_gives_the_cores_of_the_process_to_the_default_jobs(bdd):
-    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-    workers = min(cores, 4)
+    # The schedulers of a plain run are the cores as the binary counts them (affinity and the quota of a container).
+    hello = bdd.suite({"hello.agc": "def main() -> Void\nend\n"}) / "hello.agc"
+    traced = run(cli() + [hello], env=vm_environment({"AGENTICA_VM_TRACE": "sched", "AGENTICA_SCHEDULERS": None}))
+    counts = re.findall(r"sched run schedulers=(\d+)$", traced.stderr, re.M)
+    if not counts:
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
+    workers = min(int(counts[-1]), 4)
     assert pids_of_a_run(bdd, lambda *words: [*cli(), *words], workers) == workers
 
 

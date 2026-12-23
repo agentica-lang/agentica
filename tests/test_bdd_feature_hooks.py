@@ -145,6 +145,47 @@ def test_a_failing_before_all_fails_its_scenario_at_the_step_and_leaves_the_othe
     suite.assert_peers_gone()
 
 
+@pytest.mark.parametrize("jobs", ["1", "4"])
+def test_a_failing_before_all_is_shown_when_its_worker_ends_before_it_reads_the_first_step(tmp_path, jobs):
+    # The step line does not fit the channel, so the runner is still sending it when the worker ends.
+    suite = Suite(tmp_path, before='return error("no server") if feature.name == "bad"')
+    long_step = 'Scenario: %s\nGiven the server is reset\n"""\n' + "x" * 200_000 + '\n"""\nThen the server counted 1\n'
+    suite.add(bad=feature("bad", *(long_step % name for name in "wxyz")))
+    code, report = suite.run("--jobs", jobs, names=["bad"])
+    assert code == 1
+    assert statuses(report, "bad.feature") == ["failed"] + ["not_executed"] * 3
+    problem = report["files"][0]["scenarios"][0]["error"]
+    assert (problem["code"], problem["message"]) == (
+        "RUNTIME-BDD-BEFORE-ALL", "before_all of the feature failed: no server")
+
+
+def test_a_before_all_that_works_in_one_worker_only_hides_no_other_failure_and_names_jobs(tmp_path):
+    # `first` holds the server until a second worker has failed to get it.
+    before = ('if not File.open("taken", "create_private").ok?\n    File.write_text("refused", "").unwrap!\n'
+              '    return error("the server is taken")\n  end')
+    suite = Suite(tmp_path, before=before)
+    waiting = "Scenario: %s\nGiven another worker was refused\nThen the server counted 0\n"
+    steps = suite.directory / "steps.agc"
+    steps.write_text(steps.read_text(encoding="utf-8").replace("  BDD.run([\n", """  BDD.run([
+    BDD.step("another worker was refused") do |ctx, _args|
+      waited = 0
+      while not File.stat("refused").ok? and waited < 20000
+        Task.sleep(10)
+        waited += 10
+      end
+      ctx
+    end,
+""", 1), encoding="utf-8")
+    suite.add(one=feature("one", waiting % "a", waiting % "b", "Scenario: c\nGiven nothing matches this\n"))
+    code, report = suite.run("--jobs", "2", names=["one"])
+    assert code == 1
+    a, b, c = report["files"][0]["scenarios"]
+    refused, worked = (a, b) if a["status"] == "failed" else (b, a)
+    assert worked["status"] == "passed"
+    assert refused["error"]["code"] == "RUNTIME-BDD-BEFORE-ALL" and "--jobs 1" in refused["error"]["message"]
+    assert c["error"]["code"] == "CHECK-BDD-UNDEFINED"
+
+
 @pytest.mark.parametrize("after", ['return error("cannot clean")', "_boom = 1 / (feature.name.length - 3)"],
                          ids=["an error", "a crash"])
 def test_a_failing_after_all_is_an_error_of_the_feature_file_at_its_feature_line(tmp_path, after):

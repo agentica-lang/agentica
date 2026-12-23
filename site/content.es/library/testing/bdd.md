@@ -2,7 +2,7 @@
 title: BDD
 weight: 2
 description: Programas de prueba con archivos de características Gherkin y el comando agentica test.
-source_hash: "4724917c050f"
+source_hash: "90ff902258bf"
 ---
 
 `agentica test` ejecuta archivos Gherkin `.feature`. Cada escenario inicia tu programa como un proceso aparte, le envía una entrada y comprueba su salida.
@@ -170,9 +170,9 @@ BDD.feature_state(ctx: BDD.Context) -> JSON.Value
 
 - Se ejecutan en el trabajador que corre los escenarios, una vez por característica y por trabajador: de forma predeterminada (como máximo 4 trabajadores, `--jobs`) una característica puede arrancar hasta cuatro veces, así que usa el puerto 0 y una carpeta propia. Con `--isolate` cada escenario tiene un proceso propio, así que se ejecutan en cada escenario.
 - `before_all` se ejecuta antes del primer escenario de la característica que toma el trabajador, en una tarea que queda viva hasta `after_all`. Un handle que abre (un programa iniciado con `Process.spawn`) pertenece a esa tarea, así que sobrevive a los escenarios y se cierra cuando la tarea termina. Devuelve el estado de la característica como JSON (un puerto, una carpeta) y cada escenario lo lee con `BDD.feature_state`. Sin hooks es `null`.
-- `after_all` se ejecuta, con ese estado, cuando el trabajador deja la característica (el siguiente escenario es de otra característica, o el hueco no tiene más). Un trabajador que terminó por un escenario fallido no ejecuta ninguno: sus handles se cierran con él, y el siguiente escenario recibe un trabajador nuevo y un `before_all` nuevo.
+- `after_all` se ejecuta, con ese estado, cuando el trabajador deja la característica (el siguiente escenario es de otra característica, o el hueco no tiene más). Un trabajador que terminó por un escenario fallido no ejecuta ninguno: sus handles se cierran con él, y el siguiente escenario recibe un trabajador nuevo y un `before_all` nuevo. Así que qué trabajadores ejecutan `after_all` depende de `--jobs`: cuando falla un escenario de la característica, un fallo de `after_all` puede aparecer con varios trabajos y no con uno.
 - El ejecutor de pruebas no restablece nada. Cada escenario debe dejar lo que creó `before_all` como lo encontró: restablécelo en un paso `Background` o en un hook `BDD.after`.
-- Un `before_all` que devuelve un `error`, falla o tarda más de 25 segundos hace fallar al escenario que lo necesitaba con `RUNTIME-BDD-BEFORE-ALL`, en su primer paso. Los demás escenarios de esa característica en el hueco de ese trabajador quedan `not_executed`. Un `after_all` que devuelve un `error` o falla es `RUNTIME-BDD-AFTER-ALL` en el archivo de la característica, en su línea `Feature`, y la ejecución termina con `1`.
+- Un `before_all` que devuelve un `error`, falla o tarda más de 25 segundos hace fallar al escenario que lo necesitaba con `RUNTIME-BDD-BEFORE-ALL`, en su primer paso. Los demás escenarios de esa característica que lo necesitan quedan `not_executed`. Cuando funciona en un trabajador y falla en otro, cada trabajador muestra su fallo, y el mensaje nombra `--jobs 1`: puede que compartan un puerto o una carpeta. Un `after_all` que devuelve un `error` o falla es `RUNTIME-BDD-AFTER-ALL` en el archivo de la característica, en su línea `Feature`, y la ejecución termina con `1`.
 
 ```agentica {mode="check"}
 import BDD from "std/bdd"
