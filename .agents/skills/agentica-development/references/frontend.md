@@ -54,6 +54,11 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `Checker` that new entries depend on must be in the tree digest
     (`Modules.shape_of`).
     `test_check_cache.py` compares cold, warm and `--no-cache` runs.
+  - What an importer sees (`modules/interface.agc`): the tree digest holds the
+    interfaces of the imports, not their texts, so an edit of a body leaves
+    the importers alone. A new thing that the check of a file reads of another
+    one must be in `Interface.of_text`, with an edit in `EDITS` of
+    `test_check_interface.py` that fails without it.
   - Several files (`check_group.agc`; `check_batches` in `app/cli.agc`): the
     files of a project are linked and checked as one program, which only ever
     says that a file passes, or that it passes the type check and which style
@@ -66,7 +71,9 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
   - Files that passed (`check_proof.agc`): an entry also holds the digest at
     which its file passed as a root and the files its imports name. The next
     `check` makes that digest from the texts and the entries, with no parse,
-    and resolves every import again; the same digest is `ok`. So whatever can
+    and resolves every import again; the same digest is `ok` when each file
+    below passed with its present text. A file that only waits for one below
+    is looked at again after the changed files were checked. So whatever can
     change the verdict of a root must be in the text, in the tree digest
     (`Modules.shape_of`, `origin_text`), in `CheckCache.root_digest`, in the
     head of the entry (`io/cache_files.agc`), or be looked at again by

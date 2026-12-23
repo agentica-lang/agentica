@@ -122,7 +122,7 @@ end
 # What the group says of the files of `roots`, as they were typed; `none` when a problem is in a file read from a stub,
 # which could come from the stub.
 def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Verdicts]
-  case Together.of(Linker.link_roots(roots, settings))
+  case Together.of(Linker.link_roots(roots, settings), 1)
     some(group) ->
       found = verdicts_by_key(group, roots.loaded, settings)
       return none if found.none?
@@ -176,7 +176,7 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
         checked = Together.without(group, left, broken)
         refused = first_styles(group, checked, style_problems(linked, styled))
         passed = checked.select do |root: String| !refused.has_key?(root) end
-        Entries.enter(sound(linked, loaded, found), passed, loaded, found.checked, settings, styled)
+        Entries.enter(sound(linked, loaded, found, passed), passed, loaded, found.checked, settings, styled)
         return some(Verdicts(passed: Set.new(passed), refused: refused))
       _ -> left = Together.without(group, left, broken)
     end
@@ -256,12 +256,17 @@ def known?(linked: Linker.Linked, files: Set[String]) -> Bool
   files.to_a.all? do |file: String| own.include?(file) end
 end
 
-# The modules that another one imports and that the cache may vouch for: those of the files whose every function was
-# checked in full in this run and passed (Checker.Recovered.passed), wherever its problem would be reported. A body is
-# checked against the declarations of what it imports, so a problem in the body of an imported function is not one of
-# the importer. An instance of a template that failed is a problem of whoever asked for it, so no module that reaches
-# the template is among them.
-def sound(linked: Linker.Linked, loaded: Modules.Loaded, found: Checker.Recovered) -> List[String]
+# The modules that another one imports, and the roots of `passed`, that the cache may vouch for: those of the files
+# whose every function was checked in full in this run and passed (Checker.Recovered.passed), wherever its problem
+# would be reported. A body is checked against the interfaces of what it imports, so a problem in the body of an
+# imported function is not one of the importer. An instance of a template that failed is a problem of whoever asked for
+# it, so no module that reaches the template is among them.
+def sound(
+  linked: Linker.Linked,
+  loaded: Modules.Loaded,
+  found: Checker.Recovered,
+  passed: List[String],
+) -> List[String]
   unproven: Set[String] = NO_KEYS
   unfit: Set[String] = NO_KEYS
   for module in linked.modules
@@ -288,8 +293,9 @@ def sound(linked: Linker.Linked, loaded: Modules.Loaded, found: Checker.Recovere
   end
 
   imported = Set.new(linked.modules.flat_map do |module: Linker.LinkedModule| loaded.modules[module.key].imports end)
+  wanted = imported.union(Set.new(passed))
   proven = linked.modules.select do |module: Linker.LinkedModule|
-    imported.include?(module.key) and !unproven.include?(module.file) and !tainted.include?(module.key)
+    wanted.include?(module.key) and !unproven.include?(module.file) and !tainted.include?(module.key)
   end
 
   proven.map do |module: Linker.LinkedModule| module.key end

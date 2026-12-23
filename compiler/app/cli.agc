@@ -668,24 +668,67 @@ def check_all(session: Session, paths: List[String]) -> Int
   end
 end
 
-# The entry of each file of `roots`. A file that passed before passes when nothing changed. The files that one program
-# may hold are checked together, and each one that has no answer there is then checked alone.
+# The entry of each file of `roots`. A file that passed before passes when nothing that its check reads has changed.
+# The files whose text or imports changed are checked first: those that only reach one of them may then pass with no
+# check of their own.
 def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCheck.Entry]
   paths = roots.map do |root: SymbolPaths.Root| root.typed end
   progress = Progress(entries: {}, parses: Modules.no_parses())
-  project = ""
-  workspace = session.settings.workspace
-  batches: List[List[Int]] = []
-  for places in CheckGroup.projects(workspace, paths)
-    known = Proof.unchanged(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]))
-    same = places.select do |at: Int| known.include?(paths[at]) end
-    progress = check_left(session, paths, same, known, {}, progress)
-    left = places.select do |at: Int| !known.include?(paths[at]) end
-    batches = batches.concat(CheckGroup.batches(workspace, paths, left))
+  changed: List[List[Int]] = []
+  waiting: List[List[Int]] = []
+  lone: Set[Int] = Set.new([])
+  for places in CheckGroup.projects(session.settings.workspace, paths)
+    known = known_of(session, paths, places)
+    progress = check_left(session, paths, places_in(paths, places, known.passed), known.passed, {}, progress)
+    changed = changed.push(
+      places.select do |at: Int| !known.passed.include?(paths[at]) and !known.waiting.include?(paths[at]) end,
+    )
+
+    waiting = waiting.push(places_in(paths, places, known.waiting))
+    if places.size == 1
+      lone = lone.add(places[0])
+    end
   end
 
+  progress = check_places(session, paths, changed, lone, progress)
+  left: List[List[Int]] = []
+  for places in waiting
+    next if places.empty?
+
+    passed = known_of(session, paths, places).passed
+    progress = check_left(session, paths, places_in(paths, places, passed), passed, {}, progress)
+    left = left.push(places.select do |at: Int| !passed.include?(paths[at]) end)
+  end
+
+  progress = check_places(session, paths, left, lone, progress)
+  (0...paths.size).map do |at| progress.entries[at] end
+end
+
+def places_in(paths: List[String], places: List[Int], names: Set[String]) -> List[Int]
+  places.select do |at: Int| names.include?(paths[at]) end
+end
+
+def known_of(session: Session, paths: List[String], places: List[Int]) -> Proof.Known
+  Proof.known(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]))
+end
+
+# Adds the entries of the files of each project of `projects`. The files that one program may hold are
+# checked together, and each one that has no answer there is then checked alone, as those of `lone` are, whose project
+# gave one file.
+def check_places(
+  session: Session,
+  paths: List[String],
+  projects: List[List[Int]],
+  lone: Set[Int],
+  start: Progress,
+) -> Progress
+  progress = start
+  project = ""
+  batches = projects.flat_map do |places: List[Int]| CheckGroup.batches(session.settings.workspace, paths, places) end
+
   for batch in batches
-    if batch.size > 1
+    # A batch of one file goes through the group too, which vouches for the file to those that wait for it.
+    if !lone.include?(batch[0])
       answer = CheckGroup.check(batch.map do |at: Int| paths[at] end, check_settings(session, paths[batch[0]]))
       progress = progress.with(parses: answer.parses)
       progress = check_left(session, paths, batch, answer.passed, answer.refused, progress)
@@ -703,7 +746,7 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
     progress = check_left(session, paths, batch, Set.new([]), {}, progress)
   end
 
-  (0...paths.size).map do |at| progress.entries[at] end
+  progress
 end
 
 # Adds the entries of the files at `places`: those of `passed` pass, those of `refused` have that problem,
@@ -875,7 +918,7 @@ def program(session: Session, verb: String, rest: List[String]) -> Int
   source = rest[0]
   if verb == "check"
     settings = check_settings(session, source)
-    return verdict(session, source, Core.Verdict.Passed) if Proof.unchanged([source], settings).size > 0
+    return verdict(session, source, Core.Verdict.Passed) if Proof.known([source], settings).passed.size > 0
 
     return verdict(session, source, Core.check(Cache.empty(), settings, source))
   end

@@ -216,11 +216,12 @@ def solve(cache: Cache.Cache, reaching: Cache.Cache, loaded: Modules.Loaded, set
   end
 end
 
-# Links and checks the modules of a walk of the check cache, or starts again without it when a problem is in a stub.
+# Links and checks the modules of a walk of the check cache, or starts again without it when a problem is in a stub or
+# the program does not link: the help may name a private function, which a stub leaves out.
 def query_loaded(cache: Cache.Cache, path: String, settings: Env.Settings, loaded: Modules.Loaded) -> Outcome
   case Linker.link_loaded(loaded, settings)
     Linker.Linking.Failed(failure) ->
-      return query_cached(cache, path, settings) if Entries.stand_in?(loaded, failure.file)
+      return query_cached(cache, path, settings) if loaded.stubs > 0
 
       Outcome.Rejected(link_problem(failure))
     Linker.Linking.Done(program) -> skipped(cache, path, settings, loaded, program)

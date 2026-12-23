@@ -31,6 +31,7 @@ import Declarations from "declarations"
 import ImportFile from "import_file"
 import ImportHelp from "import_help"
 import Paths from "import_path"
+import Interface from "interface"
 import Env from "link_env"
 import Failure from "link_failure"
 import Resolve from "resolve_import"
@@ -56,7 +57,8 @@ end
 ## `public` holds the name too, with the kind of the original. imports lists the keys of the files it imports, in the
 ## order of its import lines. The fields from digest to constants are for the cache of checked modules
 ## (check_cache.agc) and are empty or false for a walk that does not use it: digest is the SHA-256 of the text, tree
-## the tree digest of this walk, and the others stay empty or false for the one root of a walk: verified the tree
+## the tree digest of this walk, shown what the text shows to an importer (Interface.of_text), interface that with what
+## it imports, and the others stay empty or false for the one root of a walk: verified the tree
 ## digest that the cache's entry for this text vouches for, styled whether the entry says the text follows the style
 ## rule blank_line_after_end, and held the types of its constants (as type_code.agc writes them), stubbed whether
 ## program is the parse of the stub of that entry rather than of the text, and clean whether tree and verified are the
@@ -90,6 +92,8 @@ struct Module
   tested: Bool
   block: String
   host: Bool = false
+  shown: String = ""
+  interface: String = ""
 end
 
 ## Every module of a program. order lists the keys with the root first, each file before the files its imports read; a
@@ -410,6 +414,7 @@ struct Parsed
   held: Map[String, String]
   stubbed: Bool
   tested: Bool
+  shown: String
 end
 
 struct Collected
@@ -574,6 +579,7 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     held: held(entry),
     stubbed: false,
     tested: settings.test_file,
+    shown: shown(entry),
   )
 
   placed = walk.with(root_dir: root_dir, build: build)
@@ -668,11 +674,12 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
   module = try bind_reexports(done, module)
   if module.digest != ""
     # Every file it imports is done: the stack only finishes a file after the ones it read.
-    below = module.imports.map do |imported: String| done.done[imported].tree end
+    below = module.imports.map do |imported: String| done.done[imported].interface end
     files = import_files(module.key, module.program)
     shape = shape_of(module.key, module.origin, files, module.imports)
     tree = CheckCache.tree_digest(shape, module.digest, below)
-    module = module.with(tree: tree)
+    module = with_shown(module).with(tree: tree)
+    module = module.with(interface: Interface.digest(shape, module.shown, below))
     if module.verified == tree and !root?(walk, module.key)
       module = vouched_clean(done, module)
     end
@@ -680,6 +687,15 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
 
   module = module.with(imports: module.imports.concat(blocks.map do |block| block_key(module.key, block.name) end))
   ok(done.with(seen: done.seen.put(module.key, 0), done: done.done.put(module.key, module)))
+end
+
+# `module` with what its text shows, from the entry of the text or its parse. The tree of a test file may have a `main`
+# that the text has not, so its whole text counts.
+def with_shown(module: Module) -> Module
+  return module if module.shown != ""
+  return module.with(shown: module.digest) if module.tested
+
+  module.with(shown: Interface.of_text(module.text, module.program))
 end
 
 # The module that the linker makes of a module block of `file` (docs/grammar/05b-modules.md): its declarations under a
@@ -1139,6 +1155,7 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     held: held(entry),
     stubbed: taken.stubbed,
     tested: false,
+    shown: shown(entry),
   )
 
   enter(settings, keeping(walk, key, taken, false), parsed, taken.fresh)
@@ -1212,6 +1229,7 @@ def enter(settings: Env.Settings, walk: Walk, parsed: Parsed, fresh: Bool) -> Re
     constants: {},
     tested: parsed.tested,
     block: "",
+    shown: parsed.shown,
   )
 
   frame = Frame(
@@ -1246,6 +1264,14 @@ def held(entry: Optional[CheckCache.Entry]) -> Map[String, String]
   case entry
     some(found) -> found.constants
     none -> {}
+  end
+end
+
+# What an entry says that the text shows to an importer, "" when there is no entry.
+def shown(entry: Optional[CheckCache.Entry]) -> String
+  case entry
+    some(found) -> found.interface
+    none -> ""
   end
 end
 
