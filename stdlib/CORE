@@ -124,6 +124,7 @@ modules/import_file.agc
 modules/import_help.agc
 modules/import_path.agc
 modules/import_use.agc
+modules/interface.agc
 modules/link_env.agc
 modules/link_failure.agc
 modules/linker.agc

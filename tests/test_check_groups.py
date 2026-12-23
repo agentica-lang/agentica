@@ -713,7 +713,7 @@ def test_a_manifest_in_a_folder_that_goes_away_gives_its_files_the_style_of_the_
     assert refused_after(tmp_path, change, "a.agc", "b.agc") == {"CHECK-LINE-TOO-LONG"}
 
 
-@pytest.mark.parametrize("damage", ["import", "root", "imports of the root", "half", "format"])
+@pytest.mark.parametrize("damage", ["import", "root", "interface", "imports of the root", "half", "format"])
 def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
     lay_out(tmp_path, {"low.agc": "def low() -> Int = 1\n", "two.agc": 'def low() -> String = "a"\n',
                        "mid.agc": 'import Low from "low"\n\ndef mid() -> Int = Low.low()\n',
@@ -725,9 +725,10 @@ def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
     changes = {
         "import": lambda text: sealed(text.replace("\nimport low.agc", "").encode()).decode(),
         "root": lambda text: re.sub(r"\nroot .{8}", "\nroot ffffffff", text),
+        "interface": lambda text: re.sub(r"\nface .{8}", "\nface ffffffff", text),
         "imports of the root": lambda text: sealed(text.replace("\nimport mid.agc", "").encode()).decode(),
         "half": lambda text: text[:-len(text) // 3],
-        "format": lambda text: text.replace("agentica-check-5", "agentica-check-4"),
+        "format": lambda text: text.replace("agentica-check-6", "agentica-check-5"),
     }
     entries = list((tmp_path / "kept" / "check").glob("*.chk"))
     changed = 0

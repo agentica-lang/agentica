@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `agentica check` after an edit inside a function body checks that file and not the files that import it: under 1 s and not 5 s on a project of 140 files (#2402).
 - **Breaking:** `std/queue` is a queue of any type, `Queue[T]`, with `from` and `to_a`; `push` and `pop` cost the same at any size. `QueueState` is now `Queue.Queue[T]`, `items` is private, and an empty queue needs a type: `q: Queue.Queue[String] = Queue.new()` (#988).
 
 ### Added

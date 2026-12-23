@@ -3,15 +3,16 @@
 ## again either. The machine keeps one entry for each file of a program (io/check_cache.agc, `Workspace.CheckCache`);
 ## this file decides what an entry says and when it may be used, and does no I/O.
 ##
-## An entry holds seven things about the text of one file: its SHA-256, the tree digest at which the file passed a
-## check (`tree`), the digest at which it passed as a root (`root`), whether the text follows the style rule
-## blank_line_after_end (`styled`), the stub, the files its imports name, and the type of each of its constants
-## (type_code.agc). The tree digest is the SHA-256 of the text, of the shape of the file (what its project or package
-## says of it and the files its imports name and reach, Modules.shape_of) and of the tree digests of the files it
-## imports, so it changes when the file or anything under it changes. A module whose tree digest is the one its entry
+## An entry holds eight things about the text of one file: its SHA-256, the tree digest at which the file passed a
+## check (`tree`), the digest at which it passed as a root (`root`), what it shows to its importers (`interface`,
+## interface.agc), whether the text follows the style rule blank_line_after_end (`styled`), the stub, the files its
+## imports name, and the type of each of its constants (type_code.agc). The tree digest is the SHA-256 of the text, of
+## the shape of the file (what its project or package says of it and the files its imports name and reach,
+## Modules.shape_of) and of the interface digests of the files it imports, so it changes when the file or the interface
+## of anything under it changes, and not when a body under it does. A module whose tree digest is the one its entry
 ## vouches for, and whose constants the entry types, is `clean`: every function body and constant in it passed the
 ## check of that tree, and a new check of the same tree gives the same result, since a body is checked from the text of
-## its module and the declarations and constants of what it imports and nothing else. The checker skips the bodies,
+## its module and the interfaces of what it imports and nothing else. The checker skips the bodies,
 ## constants and field defaults of the clean modules (`Checker.check_query_taking`) and reads the types of their
 ## constants from the entry. `styled` is a fact about the text alone, so it does not need the tree: a text that the
 ## entry says is styled is not lexed again for the style rule (check_style.agc); a text that breaks the rule is never
@@ -20,9 +21,9 @@
 ## An entry speaks for the bodies of its own file only: a file it imports may have a problem in a body, which a check
 ## of several files at once (analysis/check_group.agc) saw. That file has no entry for the tree, so a check finds it.
 ## `root` speaks for the whole program of the file: it is made of the tree digest and how the file is read
-## (`root_digest`), and is kept only when the program had no problem. With `imports`, the next run makes the tree
-## digest from the texts and the entries, with no parse (analysis/check_proof.agc), and a root whose digest is the same
-## passes.
+## (`root_digest`), and is kept only when the program had no problem. With `imports` and `interface`, the next run
+## makes the tree digests from the texts and the entries, with no parse (analysis/check_proof.agc): a root passes when
+## its digest is the same and each file it reaches is vouched for.
 ##
 ## The stub is the text of the file with every private function, the statements of every other function body, and the
 ## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
@@ -48,13 +49,15 @@ import Workspace from "workspace"
 ELIDE_FROM = 24
 
 ## What an entry says about the text whose digest was asked for: `tree` is "" when no check vouches for it, `root` is
-## "" when it did not pass as a root, `styled` is true when the text has no `end` that the style rule
-## blank_line_after_end refuses (false when it breaks the rule, or nobody looked), `stub` is "" when the entry has
-## none, `imports` lists the files that its imports name, as written (Modules.import_files), and `constants` holds the
-## type of each constant of the file by its name, as type_code.agc writes it (all of them, or none).
+## "" when it did not pass as a root, `interface` is what the text shows (Interface.of_text), `styled` is true when the
+## text has no `end` that the style rule blank_line_after_end refuses (false when it has one, or nobody looked), `stub`
+## is "" when the entry has none, `imports` lists the files that its imports name, as written
+## (Modules.import_files), and `constants` holds the type of each constant of the file by its name, as type_code.agc
+## writes it (all of them, or none).
 struct Entry
   tree: String
   root: String
+  interface: String
   styled: Bool
   stub: String
   imports: List[String]
@@ -64,7 +67,7 @@ end
 ## The SHA-256 of `text` as 64 lowercase hex digits.
 def text_digest(text: String) -> String = OpenSSL.Digest.sha256_hexdigest(text.bytes)
 
-## The tree digest of a file: `shape` (what describes it apart from its text), the digest of its text and the tree
+## The tree digest of a file: `shape` (what describes it apart from its text), the digest of its text and the interface
 ## digests of the files it imports, in the order of its import lines.
 def tree_digest(shape: String, digest: String, imported: List[String]) -> String
   pieces = [FORMAT, shape, digest].concat(imported)
@@ -102,8 +105,8 @@ def find(cache: Workspace.CheckCache, key: String, digest: String) -> Optional[E
   decode(raw.unwrap!, digest)
 end
 
-## The text of an entry for the text with `digest`: six lines of head, the stub, then one line for each import and one
-## for each constant.
+## The text of an entry for the text with `digest`: seven lines of head, the stub, then one line for each import and
+## one for each constant.
 def encode(digest: String, entry: Entry) -> String
   imports = entry.imports.map do |file: String| "\n#{IMPORT_START}#{escaped(file)}" end
   constants = entry.constants.keys.sort.map do |name: String|
@@ -116,6 +119,7 @@ def encode(digest: String, entry: Entry) -> String
     "text #{digest}",
     "tree #{written_digest(entry.tree)}",
     "root #{written_digest(entry.root)}",
+    "face #{entry.interface}",
     "style #{styled_digit(entry.styled)}",
     "stub #{entry.stub.length} #{text_digest(entry.stub)} #{text_digest(tail)}",
   ].join("\n")
@@ -155,10 +159,62 @@ def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[S
   none
 end
 
+## The kept functions and every function of the file that one of them calls or names, to a fixed point: a template is
+## checked again for each new instance, with the private functions it uses.
+def with_callees(declarations: List[Ast.Decl], kept: Set[String]) -> Set[String]
+  return kept if kept.size == 0
+
+  bodies: Map[String, List[Ast.Stmt]] = {}
+  for wrapped in declarations
+    case Declarations.unwrap(wrapped)
+      Ast.Decl.Function(node) -> bodies = bodies.put(node.name, node.body)
+      _ -> next
+    end
+  end
+
+  found = kept
+  work = kept.to_a
+  while !work.empty?
+    name = work[work.size - 1]
+    work = work.take(work.size - 1)
+    nodes = bodies.get(name, []).map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
+    at = 0
+    while at < nodes.size
+      named = case nodes[at]
+        Walk.Node.Expr(Ast.Expr.Call(call)) -> call.name
+        Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> ref.name
+        _ -> ""
+      end
+
+      if bodies.has_key?(named) and !found.include?(named)
+        found = found.add(named)
+        work = work.push(named)
+      end
+
+      nodes = nodes.concat(Walk.children(nodes[at]))
+      at += 1
+    end
+  end
+
+  found
+end
+
+## Whether the stub can leave out the whole of a function: a private one, which the importers of its file cannot name
+## and whose body a clean module does not check. An extern one stays, and so does one with a doc or an attribute, so
+## that the doc or `@Derivation(...)` stays on the declaration it is for.
+def droppable?(wrapped: Ast.Decl, node: Ast.FunctionDecl) -> Bool
+  return false if Declarations.exported?(wrapped) or !node.attributes.empty?
+
+  case node.native
+    some(_) -> false
+    none -> node.doc.none?
+  end
+end
+
 private
 
 # The first line of an entry and of every tree digest; change it when the meaning of an entry changes.
-FORMAT = "agentica-check-5"
+FORMAT = "agentica-check-6"
 
 # The digest of a tree and of a text is 64 hex digits; an entry without a vouched tree holds this in its place.
 DIGEST_CHARS = 64
@@ -167,10 +223,12 @@ NO_TREE = "0000000000000000000000000000000000000000000000000000000000000000"
 # `end` closes a function; the stub keeps it and the line break before it.
 END_WORD = "end"
 
-# What stands between the tree digest and the root digest in an entry.
+# What stands before the root digest and before the interface digest in an entry.
 ROOT_LINE = "\nroot "
+FACE_LINE = "\nface "
 
-# What follows the root digest in an entry: the style line and the start of the stub line, which are as long as each
+# What follows the interface digest in an entry: the style line and the start of the stub line, which are as long
+# as each
 # other.
 STYLED_STUB = "\nstyle 1\nstub "
 UNSTYLED_STUB = "\nstyle 0\nstub "
@@ -206,11 +264,11 @@ end
 # is the content of a file that anyone who can write the folder may have changed.
 def decode(raw: String, digest: String) -> Optional[Entry]
   head = "#{FORMAT}\ntext #{digest}\ntree "
-  room = head.length + DIGEST_CHARS + ROOT_LINE.length + DIGEST_CHARS
+  room = head.length + 3 * DIGEST_CHARS + ROOT_LINE.length + FACE_LINE.length
   return none if !raw.start_with?(head) or raw.length < room + 1
 
-  digests = raw.slice(head.length, room - head.length).split(ROOT_LINE)
-  return none if digests.size != 2 or digests[0].length != DIGEST_CHARS
+  digests = raw.slice(head.length, room - head.length).replace(FACE_LINE, ROOT_LINE).split(ROOT_LINE)
+  return none if digests.size != 3 or digests.any? do |found: String| found.length != DIGEST_CHARS end
 
   rest = raw.slice(room, raw.length - room)
   styled = rest.start_with?(STYLED_STUB)
@@ -241,6 +299,7 @@ def decode(raw: String, digest: String) -> Optional[Entry]
     Entry(
       tree: read_digest(digests[0]),
       root: read_digest(digests[1]),
+      interface: digests[2],
       styled: styled,
       stub: stub,
       imports: imports.map do |line: String|
@@ -322,58 +381,6 @@ def cuts_of(text: String, declarations: List[Ast.Decl], kept: Set[String]) -> Re
   end
 
   ok(cuts)
-end
-
-# The kept functions and every function of the file that one of them calls or names, to a fixed point: a template is
-# checked again for each new instance, with the private functions it uses.
-def with_callees(declarations: List[Ast.Decl], kept: Set[String]) -> Set[String]
-  return kept if kept.size == 0
-
-  bodies: Map[String, List[Ast.Stmt]] = {}
-  for wrapped in declarations
-    case Declarations.unwrap(wrapped)
-      Ast.Decl.Function(node) -> bodies = bodies.put(node.name, node.body)
-      _ -> next
-    end
-  end
-
-  found = kept
-  work = kept.to_a
-  while !work.empty?
-    name = work[work.size - 1]
-    work = work.take(work.size - 1)
-    nodes = bodies.get(name, []).map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
-    at = 0
-    while at < nodes.size
-      named = case nodes[at]
-        Walk.Node.Expr(Ast.Expr.Call(call)) -> call.name
-        Walk.Node.Expr(Ast.Expr.FunctionRef(ref)) -> ref.name
-        _ -> ""
-      end
-
-      if bodies.has_key?(named) and !found.include?(named)
-        found = found.add(named)
-        work = work.push(named)
-      end
-
-      nodes = nodes.concat(Walk.children(nodes[at]))
-      at += 1
-    end
-  end
-
-  found
-end
-
-# Whether the stub can leave out the whole of a function: a private one, which the importers of its file cannot name
-# and whose body a clean module does not check. An extern one stays, and so does one with a doc or an attribute, so
-# that the doc or `@Derivation(...)` stays on the declaration it is for.
-def droppable?(wrapped: Ast.Decl, node: Ast.FunctionDecl) -> Bool
-  return false if Declarations.exported?(wrapped) or !node.attributes.empty?
-
-  case node.native
-    some(_) -> false
-    none -> node.doc.none?
-  end
 end
 
 # The cut of a function: the statements of its body, or all of it when `whole`.

@@ -1,13 +1,17 @@
 ## Which files of `agentica check` need no check, because they passed as roots and nothing that their check depends on
 ## has changed (issue #2348). The entry of such a file in the check cache (modules/check_cache.agc) holds the digest at
-## which it passed. This makes that digest again, with no parse: the text of each file is read, its imports come from
-## the entry that is for that text, and each one is resolved as the loader does (Modules.root_build,
-## Resolve.resolve_import), so a file that appeared, went away or moved is seen. Whatever is not the same, or cannot be
-## told here (a file with no entry, a file that is met in two ways, a cycle), is left to the check.
+## which it passed, made of its text and of the interfaces of what it imports. This makes that digest again, with no
+## parse: the text of each file is read, its imports come from the entry that is for that text, and each one is
+## resolved as the loader does (Modules.root_build, Resolve.resolve_import), so a file that appeared, went away or
+## moved is seen. A root passes when its digest is the same and each file it reaches has passed with the text it has
+## now: its entry vouches for its bodies, and it follows the style rules of its project. Whatever cannot be told here
+## (a file with no entry, a file that is met in two ways, a cycle) is left to the check.
 
+import Style from "../check/check_style"
 import CheckCache from "../modules/check_cache"
 import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
+import Interface from "../modules/interface"
 import Modules from "../modules/modules"
 import Paths from "../modules/import_path"
 import Resolve from "../modules/resolve_import"
@@ -19,10 +23,17 @@ import Packages from "../packages/package_import"
 import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
 
-## The files of `paths` that pass. They are of one project (of one folder when they have none) and are read in the same
+## What the entries say of some files: those that pass, and those that may pass once the files that they reach are
+## checked (their text did not change, but a file under them has no entry for its text, or one that does not vouch).
+struct Known
+  passed: Set[String]
+  waiting: Set[String]
+end
+
+## What is known of `paths`. They are of one project (of one folder when they have none) and are read in the same
 ## way, as tests or not (CheckGroup.projects).
-def unchanged(paths: List[String], given: Env.Settings) -> Set[String]
-  found: Set[String] = Set.new([])
+def known(paths: List[String], given: Env.Settings) -> Known
+  found = Known(passed: Set.new([]), waiting: Set.new([]))
   return found if !given.workspace.check_cache.on
 
   settings = TestFiles.for_root(given, paths[0])
@@ -34,13 +45,18 @@ def unchanged(paths: List[String], given: Env.Settings) -> Set[String]
           build = Modules.root_build(settings, Paths.directory_of(root.key))
           return found if !build.ok?
 
-          walk = some(Walk(settings: settings, build: build.unwrap!, trees: {}, libraries: {}, stack: []))
+          walk = some(Walk(settings: settings, build: build.unwrap!, files: {}, libraries: {}, stack: []))
         end
 
         after = proved(walk.unwrap!, root.key, Packages.project_origin(walk.unwrap!.build.scope))
         walk = some(after.walk)
-        if after.tree != "" and CheckCache.root_digest(settings.test_file, after.tree) == root.digest
-          found = found.add(path)
+        file = after.file
+        next if file.tree != "" and CheckCache.root_digest(settings.test_file, file.tree) != root.digest
+
+        if file.tree != "" and file.below
+          found = found.with(passed: found.passed.add(path))
+        else
+          found = found.with(waiting: found.waiting.add(path))
         end
 
       none -> next
@@ -52,22 +68,25 @@ end
 
 private
 
+UNKNOWN = Reading(tree: "", interface: "", below: false, passed: false)
+
 # A file that passed as a root when it had the text it has now, and the digest of that check.
 struct Root
   key: String
   digest: String
 end
 
-# A file whose imports are being followed: the digest of its text, the files its imports name and what they reach.
+# A file whose imports are being followed: its text, the files its imports name and what they reach.
 struct Frame
   name: String
   shape: String
-  digest: String
+  known: Text
+  origin: Packages.Origin
   reached: List[Reached]
 end
 
 # The text that a file has now, its digest, and the entry of the file, which is for that text.
-struct Known
+struct Text
   text: String
   digest: String
   entry: CheckCache.Entry
@@ -79,19 +98,28 @@ struct Reached
   origin: Packages.Origin
 end
 
-# `trees` has the tree digest of each file met, by the name `named` gives it, or "" for one that is on the stack or
-# cannot be proved. `libraries` says of each library with a `build` table looked at whether its sources are there.
+# What the walk found of a file: its tree digest and its interface digest, "" for a file that is on the stack or whose
+# imports cannot be followed, whether every file it imports passes, and whether it passes itself as an import.
+struct Reading
+  tree: String
+  interface: String
+  below: Bool
+  passed: Bool
+end
+
+# `files` has each file met, by the name `named` gives it. `libraries` says of each library with a `build` table looked
+# at whether its sources are there.
 struct Walk
   settings: Env.Settings
   build: Resolve.Build
-  trees: Map[String, String]
+  files: Map[String, Reading]
   libraries: Map[String, Bool]
   stack: List[Frame]
 end
 
 struct Proved
   walk: Walk
-  tree: String
+  file: Reading
 end
 
 def root_of(settings: Env.Settings, path: String) -> Optional[Root]
@@ -105,12 +133,12 @@ def root_of(settings: Env.Settings, path: String) -> Optional[Root]
 end
 
 # `none` when the file `key` has no entry for its text.
-def text_entry(settings: Env.Settings, key: String) -> Optional[Known]
+def text_entry(settings: Env.Settings, key: String) -> Optional[Text]
   case Resolve.read_source(settings, key)
     SourceFile.Read.Text(text) ->
       digest = CheckCache.text_digest(text)
       case CheckCache.find(settings.workspace.check_cache, key, digest)
-        some(entry) -> some(Known(text: text, digest: digest, entry: entry))
+        some(entry) -> some(Text(text: text, digest: digest, entry: entry))
         none -> none
       end
 
@@ -121,34 +149,56 @@ end
 # A file as one of `origin`: the walk of a group can meet it as another one too.
 def named(key: String, origin: Packages.Origin) -> String = CheckCache.piece(key) + Modules.origin_text(origin)
 
-# The tree digest of the file `key` as one of `origin`, "" when it cannot be proved. A loop over a stack, so a long
-# chain of imports uses no call depth.
+# What there is to say of the file `key` as one of `origin`. A loop over a stack, so a long chain of imports uses
+# no call depth.
 def proved(start: Walk, key: String, origin: Packages.Origin) -> Proved
   name = named(key, origin)
-  return Proved(walk: start, tree: start.trees[name]) if start.trees.has_key?(name)
+  return Proved(walk: start, file: start.files[name]) if start.files.has_key?(name)
 
-  walk = open(start.with(stack: []), Reached(name: name, key: key, origin: origin))
+  walk = open(start, Reached(name: name, key: key, origin: origin))
   while walk.stack.size > 0
     frame = walk.stack[walk.stack.size - 1]
-    waiting = frame.reached.find do |file: Reached| !walk.trees.has_key?(file.name) end
+    waiting = frame.reached.find do |file: Reached| !walk.files.has_key?(file.name) end
     case waiting
       ok(file) -> walk = open(walk, file)
       error(_) ->
-        below = frame.reached.map do |file: Reached| walk.trees[file.name] end
-        return Proved(walk: walk, tree: "") if below.include?("")
-
-        tree = CheckCache.tree_digest(frame.shape, frame.digest, below)
-        walk = walk.with(trees: walk.trees.put(frame.name, tree), stack: walk.stack.take(walk.stack.size - 1))
+        below = frame.reached.map do |file: Reached| walk.files[file.name] end
+        walk = walk.with(
+          files: walk.files.put(frame.name, closed(frame, below)),
+          stack: walk.stack.take(walk.stack.size - 1),
+        )
     end
   end
 
-  Proved(walk: walk, tree: walk.trees[name])
+  Proved(walk: walk, file: walk.files[name])
+end
+
+# The file of `frame`, whose imports are `below`.
+def closed(frame: Frame, below: List[Reading]) -> Reading
+  return UNKNOWN if below.any? do |file: Reading| file.interface == "" end
+
+  interfaces = below.map do |file: Reading| file.interface end
+  tree = CheckCache.tree_digest(frame.shape, frame.known.digest, interfaces)
+  sound = below.all? do |file: Reading| file.passed end
+  Reading(
+    tree: tree,
+    interface: Interface.digest(frame.shape, frame.known.entry.interface, interfaces),
+    below: sound,
+    passed: sound and frame.known.entry.tree == tree and styled?(frame.known, frame.origin),
+  )
+end
+
+# Whether a file follows the style rules of its project (Style.first_problem), as far as its entry says.
+def styled?(known: Text, origin: Packages.Origin) -> Bool
+  return false if origin.blank_line_after_end and !known.entry.styled
+
+  origin.max_line_width == 0 or Style.line_too_long("", known.text, origin.max_line_width).none?
 end
 
 # `walk` with `file` on the stack and its imports resolved. A file that has no entry, that uses a library which cannot
-# be built or whose imports do not resolve is not put there, and its tree is "".
+# be built or whose imports do not resolve is not put there, and nothing is known of it.
 def open(walk: Walk, file: Reached) -> Walk
-  marked = walk.with(trees: walk.trees.put(file.name, ""))
+  marked = walk.with(files: walk.files.put(file.name, UNKNOWN))
   known = text_entry(walk.settings, file.key)
   return marked if known.none?
 
@@ -158,7 +208,7 @@ def open(walk: Walk, file: Reached) -> Walk
   framed(looked, file, known.unwrap!).unwrap_or(looked)
 end
 
-def framed(walk: Walk, file: Reached, known: Known) -> Result[Walk]
+def framed(walk: Walk, file: Reached, known: Text) -> Result[Walk]
   start = Source.position(0, 1, 0)
   site = Failure.Site(file: file.key, span: Source.Span(start: start, stop: start))
   importer = Resolve.Importer(key: file.key, origin: file.origin)
@@ -174,7 +224,8 @@ def framed(walk: Walk, file: Reached, known: Known) -> Result[Walk]
   frame = Frame(
     name: file.name,
     shape: Modules.shape_of(file.key, file.origin, known.entry.imports, keys),
-    digest: known.digest,
+    known: known,
+    origin: file.origin,
     reached: reached,
   )
 

@@ -11,12 +11,12 @@ struct Group
   modules: Map[String, Linker.LinkedModule]
 end
 
-## The group of the roots that linked, or `none` when fewer than two did.
-def of(programs: Linker.Programs) -> Optional[Group]
+## The group of the roots that linked, or `none` when fewer than `least` did.
+def of(programs: Linker.Programs, least: Int = 2) -> Optional[Group]
   return none if programs.linked.none?
 
   program = programs.linked.unwrap!
-  return none if program.roots.size < 2
+  return none if program.roots.size < least
 
   modules: Map[String, Linker.LinkedModule] = {}
   for module in program.modules

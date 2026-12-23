@@ -123,6 +123,7 @@ def first_entry(module: Modules.Module) -> CheckCache.Entry
   CheckCache.Entry(
     tree: "",
     root: "",
+    interface: module.shown,
     styled: false,
     stub: "",
     imports: Modules.import_files(module.key, module.program),
@@ -131,7 +132,7 @@ def first_entry(module: Modules.Module) -> CheckCache.Entry
 end
 
 # `entry` with the tree digest of `module`, its stub and the types of its constants. Without the types of all its
-# constants a module is never clean, so the entry stays as it is.
+# constants a module is never clean, and needs no stub.
 def vouching(
   entry: CheckCache.Entry,
   module: Modules.Module,
@@ -139,7 +140,7 @@ def vouching(
   keys: Map[String, String],
 ) -> CheckCache.Entry
   constants = coded_constants(module, checked, keys)
-  return entry if !constants.ok?
+  return entry.with(tree: module.tree, stub: "", constants: {}) if !constants.ok?
 
   stub = CheckCache.stub_of(module.text, module.program, whole_names_of(checked, module.prefix))
   entry.with(tree: module.tree, stub: stub.unwrap_or(""), constants: constants.unwrap!)
