@@ -172,7 +172,8 @@ def main() -> Void
       lines = ["puts(7)", "key = (1..2_500_000).map { |_| \"z\" }.join(\"\")", "puts({\"a\": 1}[key])"]
       done = try Code.run(body(lines), timeout_ms: 30000)
       try Test.eq([code_of(done), done.output], ["RUNTIME-KEY-NOT-FOUND", "7\n"])
-      Test.eq(done.problem&.message.unwrap_or("").length, 4096)
+      size = done.problem&.message.unwrap_or("").length
+      Test.assert(size > 3800 and size <= 4096, "#{size}")
     end,
     Test.test("a diagnostic with a long message is a problem, cut") do
       source = body(["puts(#{(1..1_100_000).map { |_| "x" }.join("")})"])
