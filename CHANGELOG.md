@@ -16,10 +16,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, the document of `JSON.schema(T)`, so a generic function needs only the codec (#1166).
-- `std/code` checks and runs Agentica code held as text: `Code.check` gives the first problem, and `Code.run` runs a program in a process of its own, with limits of time, heap and output and with no files, network, programs or environment unless `allow` names them (#2395).
+- `std/code` checks and runs Agentica code held as text: `Code.check` gives the first problem, and `Code.run` runs a program in a process of its own, with limits of time, heap and output and with no files, network, programs or environment unless `allow` names them. `Code.open` starts a session in such a process: `Code.enter` runs a text in it and gives its value, type, output and problem, and keeps its names for the next one, until `Code.close` (#2395).
 
 ### Fixed
 
+- `agentica repl`: a codec no longer ends the session after a type is declared again (#2395).
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
 - macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
 

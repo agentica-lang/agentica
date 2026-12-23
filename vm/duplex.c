@@ -594,8 +594,10 @@ agc_value agc_duplex_close_write(agc_vm *vm, agc_duplex *d, agc_resource *lock, 
 }
 
 /* The parent channel opens at its first use while one thread plays both roles; with several schedulers it opens at
-   the start of the run (agc_parent_take), on the thread that becomes the I/O thread. */
+   the start of the run (agc_parent_take), on the thread that becomes the I/O thread. The front end, which runs on one
+   scheduler, takes the channel only when it asks for it: otherwise it is the program's, which runs after it. */
 static agc_duplex *parent_of(agc_vm *vm) {
+  if (!vm->rt->parent && vm->rt->front_end) agc_parent_take(vm);
   agc_duplex *d = vm->rt->parent ? vm->rt->parent->native : NULL;
   if (d && !d->attached && !d->closed) attach(d);
   return d;
@@ -731,11 +733,15 @@ bool agc_parent_send_last(agc_vm *vm, const char *text, size_t len, uint64_t by,
   return !sending(d) && d->write_status >= 0;
 }
 
+/* The parent channel for the program's own calls. The code of a session has none: its channel carries the answers of
+   the session itself (vm/session.c), which an entry must not take or write. */
+static agc_duplex *program_parent(agc_vm *vm) { return vm->rt->session ? NULL : parent_of(vm); }
+
 static agc_value builtin_parent_read_line(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)span;
   int64_t timeout = agc_as_int(vm, args[0]);
   if (timeout <= 0) return agc_stream_bad_timeout(vm, AGC_STREAM_PROCESS);
-  agc_duplex *d = parent_of(vm);
+  agc_duplex *d = program_parent(vm);
   if (!d) return agc_error(vm, AGC_KIND_PROCESS_FAILED, "process: no parent channel");
   return agc_duplex_read_line(vm, d, vm->rt->parent_locks.reader, timeout);
 }
@@ -744,7 +750,7 @@ static agc_value builtin_parent_send(agc_vm *vm, agc_value *args, uint32_t span)
   (void)span;
   int64_t timeout = agc_as_int(vm, args[1]);
   if (timeout <= 0) return agc_stream_bad_timeout(vm, AGC_STREAM_PROCESS);
-  agc_duplex *d = parent_of(vm);
+  agc_duplex *d = program_parent(vm);
   if (!d) return agc_error(vm, AGC_KIND_PROCESS_FAILED, "process: no parent channel");
   return agc_duplex_send(vm, d, vm->rt->parent_locks.writer, args[0], timeout);
 }

@@ -83,7 +83,8 @@ struct launch {
   size_t args;
   int files[2];
   /* A session child (FrontEnd.spawn_session): the descriptor of this process that becomes its stdout (1, or 2 so that
-     the front end's stdout keeps only its answers); its stderr is this process's. -1 for any other child. */
+     the front end's stdout keeps only its answers), with its stderr this process's; 0 when both are this process's
+     stdout. -1 for any other child. */
   int session_out;
   bool channel, group, inherit, pty;
 };
@@ -1497,7 +1498,7 @@ static int start_child(guard *g, proc *p, const launch *l) {
       stdio[k].flags = UV_INHERIT_FD;
       stdio[k].data.fd = k > 0 && l->files[k - 1] >= 0 ? l->files[k - 1] : fds[2 * k + (k == 0 ? 0 : 1)];
       if (l->inherit) stdio[k].data.fd = (int)k;
-      if (l->session_out >= 0 && k > 0) stdio[k].data.fd = k == 1 ? l->session_out : 2;
+      if (l->session_out >= 0 && k > 0) stdio[k].data.fd = !l->session_out ? 1 : k == 1 ? l->session_out : 2;
     }
     for (int k = 0; k < link.child_count; k++) {
       stdio[3 + k].flags = UV_INHERIT_FD;
@@ -1892,6 +1893,8 @@ static agc_value builtin_spawn_group(agc_vm *vm, agc_value *args, uint32_t span)
    even killed (vm/launch.c). Its stdin is the pipe the front end writes the first program to; its stdout is the front
    end's (its stderr under json, so the front end's stdout keeps only the answers) and its stderr the front end's, so
    what an entry prints comes out in order before its answer; the parent channel carries the entries and the answers.
+   With the word --one-output among the options, which the child does not get, its stderr is the front end's stdout too:
+   the parent of a session of std/code can read only stdout while its child runs.
    It leads its own process group where the system has them, so a Ctrl-C of the terminal reaches only the front end. */
 agc_value agc_process_spawn_session(agc_vm *vm, const agc_value *args, bool json) {
   const agc_list *options = agc_as_list(vm, args[1]);
@@ -1900,19 +1903,25 @@ agc_value agc_process_spawn_session(agc_vm *vm, const agc_value *args, bool json
   char pid[24];
   int pid_len = snprintf(pid, sizeof pid, "%lld", (long long)uv_os_getpid());
   size_t k = 0;
+  int out = json ? 2 : 1;
   /* --session comes first, so no option can make it a word of the program; an option that ends the options or takes
      the "-" as its value leaves no "-" program, which run --session refuses. */
   words[k++] = agc_string_value(agc_make_string("run", 3, 3));
   words[k++] = agc_string_value(agc_make_string("--session", 9, 9));
   words[k++] = agc_string_value(agc_make_string("--driver-pid", 12, 12));
   words[k++] = agc_string_value(agc_make_string(pid, (size_t)pid_len, (size_t)pid_len));
-  for (size_t i = 0; i < n; i++) words[k++] = agc_list_get(options, i);
+  for (size_t i = 0; i < n; i++) {
+    const agc_string *word = agc_as_string(vm, agc_list_get(options, i));
+    if (word->bytes == 12 && memcmp(word->data, "--one-output", 12) == 0)
+      out = 0;
+    else
+      words[k++] = agc_list_get(options, i);
+  }
   words[k++] = agc_string_value(agc_make_string("-", 1, 1));
   agc_value argv[2] = {args[0], agc_list_value(agc_list_from_array(words, k))};
   const agc_string *none = agc_make_string("", 0, 0);
   const agc_string *here = agc_make_string(".", 1, 1);
-  return spawn_child(vm, argv, here, 30000, false, true, NULL, none, none, agc_proc_groups(), false, false,
-                     json ? 2 : 1);
+  return spawn_child(vm, argv, here, 30000, false, true, NULL, none, none, agc_proc_groups(), false, false, out);
 }
 
 static agc_value builtin_spawn_channel_options(agc_vm *vm, agc_value *args, uint32_t span) {

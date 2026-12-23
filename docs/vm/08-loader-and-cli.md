@@ -166,8 +166,17 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   holds while the program computes its constants, before the host module's
   `main`: if the caller is killed then, nothing ends the child until they are
   done.
-- `run --session -` is the child of `agentica repl`, started by
-  `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
+- `agentica [OPTIONS] --guest MS session` is the child of a session of `std/code`
+  (`compiler/app/cli_session.agc`). It takes the parent channel, which the front
+  end takes only when it asks for it, reads the entries there and answers one
+  JSON line for each. It compiles them and never runs them: they run in a child
+  of its own, `run --session -` below, with both output streams on its standard
+  output. No key is needed, since that child has no descriptor of the channel.
+  The process ends at the end of the channel, also during a compile, and its
+  child with it. MS is not used.
+- `run --session -` is the child of `agentica repl` and of a session of
+  `std/code`, started by `FrontEnd.spawn_session` as
+  `run --driver-pid PID OPTIONS... --session -`, so
   it ends when the front end does (the driver handoff below). It reads its first
   program from standard input, always runs on one scheduler without the JIT,
   the profile or coverage (each sizes its tables by the first program), and
@@ -190,7 +199,8 @@ parser is `agc_launch_parse` (`vm/launch.c`).
     `diagnostic` of a crash and its `text` in the run's style, `ok: false` with
     `invalid` when FN ran but gave back no List or struct of the right size
     (its slots are not written), or `ok: false` with `refused`, which changed
-    nothing. An entry or init that a cancel ended before it returned is
+    nothing. The entries cannot use the channel: `Process.parent_send` and
+    `Process.parent_read_line` answer them that there is none. An entry or init that a cancel ended before it returned is
     `RUNTIME-TASK-CANCELLED`.
   - `loaded: true` says the entry loaded its program, which stays loaded
     whatever the rest of the answer says: the front end keeps the program, but

@@ -27,6 +27,23 @@ def line_of(done: Code.Outcome) -> Int
   end
 end
 
+def entry_code(entry: Code.Entry) -> String = entry.problem&.code.unwrap_or("")
+
+def place(entry: Code.Entry) -> String
+  case entry.problem&.position
+    some(at) -> "#{at.file}:#{at.line}:#{at.column}"
+    none -> ""
+  end
+end
+
+# The kind of the error of an entry that the session does not take.
+def refusal(entry: Result[Code.Entry]) -> String
+  case entry
+    ok(_) -> "taken"
+    error(e) -> e.kind
+  end
+end
+
 def main() -> Void
   Test.run([
     Test.test("check runs nothing, and its error tells the code and the place") do
@@ -221,6 +238,127 @@ def main() -> Void
         end
       end
 
+      ok()
+    end,
+    Test.test("a session keeps names, functions, types and imports") do
+      s = try Code.open()
+      first = (
+        "import HTML from \"std/html\"\n\nstruct P\n  x: Int\nend\n\ndef twice(n: Int) -> Int = n * 2\n\np = P(x: 4)\n"
+      )
+
+      try Test.eq(try Code.enter(s, first), Code.Entry(output: ""))
+      sum = try Code.enter(s, "puts(HTML.escape(\"<\"))\nIO.warn(\"late\")\ntwice(p.x)")
+      try Test.eq(sum, Code.Entry(value: some("8"), type: some("Int"), output: "&lt;\nlate\n"))
+      try Test.eq(try Code.enter(s, "puts(p.x)"), Code.Entry(output: "4\n"))
+      again = "struct P\n  x: Int\n  y: Int\nend\n\nstruct Q\n  a: Int\nend\r\n"
+      try Test.eq(try Code.enter(s, again), Code.Entry(output: ""))
+      try Test.eq((try Code.enter(s, "Q.codec.decode(\"{\\\"a\\\": 1}\")")).value, some("ok(Q(a: 1))"))
+      decoded = try Code.enter(s, "P.codec.decode(\"{\\\"x\\\": 1, \\\"y\\\": 2}\")")
+      try Test.eq([decoded.value, decoded.type], [some("ok(P(x: 1, y: 2))"), some("Result[P]")])
+      Code.close(s)
+      ok()
+    end,
+    Test.test("a problem leaves the session as it was") do
+      s = try Code.open()
+      _ = try Code.enter(s, "x = 1\n\ndef over(n: Int) -> Int = 1 / n")
+      wrong = try Code.enter(s, "y = 2\nx + \"a\"")
+      try Test.eq([entry_code(wrong), place(wrong)], ["CHECK-TYPE-MISMATCH", "code.agc:2:3"])
+      crash = try Code.enter(s, "puts(5)\nx = [2][3]")
+      try Test.eq([entry_code(crash), place(crash)], ["RUNTIME-INDEX-OUT-OF-RANGE", "code.agc:2:9"])
+      try Test.eq(crash.output, "5\n")
+      try Test.eq(place(try Code.enter(s, "over(0)")), "entry 1:3:29")
+      try Test.eq(entry_code(try Code.enter(s, "def open(")), "REPL-INCOMPLETE")
+      try Test.eq(entry_code(try Code.enter(s, "y")), "CHECK-UNKNOWN-NAME")
+      try Test.eq((try Code.enter(s, "x")).value, some("1"))
+      Code.close(s)
+      Code.close(s)
+      Test.eq(refusal(Code.enter(s, "x")), "code.closed")
+    end,
+    Test.test("an entry over a limit ends the session") do
+      loop = "\nwhile true\n  _ = 1\nend"
+      constant = "TOTAL = (1..100_000).map { |x| (1..100_000).map { |y| (x * y) % 7 }.sum }.sum"
+      cases = [
+        ["RUNTIME-TIME-LIMIT", "puts(1)#{loop}", "1\n"],
+        ["RUNTIME-TIME-LIMIT", "#{constant}\nTOTAL", ""],
+        ["RUNTIME-HEAP-LIMIT", "puts(1)\nxs = [1]\nwhile true\n  xs = xs.concat(xs)\nend", "1\n"],
+        ["RUNTIME-OUTPUT-LIMIT", "while true\n  puts(1234)\nend", "1234\n1234\n"],
+        ["RUNTIME-OUTPUT-LIMIT", "(1..9).to_a", ""],
+      ]
+
+      for item in cases
+        s = try Code.open(timeout_ms: 1500, max_heap: 64_000_000, max_output: 10)
+        _ = try Code.enter(s, "before = 1")
+        entry = try Code.enter(s, item[1])
+        try Test.eq([entry_code(entry), entry.output], [item[0], item[2]])
+        try Test.eq(refusal(Code.enter(s, "1")), "code.closed")
+      end
+
+      ok()
+    end,
+    Test.test("an entry has the access that open gives, and never native code") do
+      calls = "[Dir.list(\".\", 1000).ok?, TCP.listen(\"127.0.0.1\", 0).ok?, System.env(\"PATH\").ok?, "
+      calls = "#{calls}Process.spawn(System.executable(), [\"--version\"]).ok?]"
+      s = try Code.open()
+      try Test.eq((try Code.enter(s, calls)).value, some("[false, false, false, false]"))
+      try Test.eq(entry_code(try Code.enter(s, "import A from \"tests/x\"")), "CHECK-IMPORT-IO")
+      Code.close(s)
+      s = try Code.open(allow: [Code.Access.Net])
+      try Test.eq((try Code.enter(s, calls)).value, some("[false, true, false, false]"))
+      Code.close(s)
+      ok()
+    end,
+    Test.test("the code of a session cannot write an answer, nor give its output to another process") do
+      s = try Code.open()
+      fake = "{\\\"ok\\\":true,\\\"value\\\":\\\"9\\\"}\\n"
+      forged = try Code.enter(s, "IO.print(\"#{fake}\")\nProcess.parent_send(\"#{fake}\", 1000).ok?")
+      try Test.eq([forged.value, some(forged.output.length.to_s)], [some("false"), some("24")])
+      try Test.eq((try Code.enter(s, "Process.parent_read_line(1000).ok?")).value, some("false"))
+      _ = try Code.enter(
+        s,
+        "Task.spawn do\n  Task.sleep(30)\n  puts(\"late\")\n  Task.sleep(300)\n  System.exit(4)\nend",
+      )
+
+      late = try Code.enter(s, "Task.sleep(150)\n7")
+      try Test.eq([late.value, some(late.output)], [some("7"), some("late\n")])
+      Task.sleep(1000)
+      Test.eq(refusal(Code.enter(s, "8")), "code.closed")
+    end,
+    Test.test("entries of several tasks run one after the other") do
+      s = try Code.open(timeout_ms: 30000)
+      _ = try Code.enter(s, "n = 0")
+      left = Task.spawn(-> { Code.enter(s, "Task.sleep(300)\nn += 100\nputs(\"left\")\n\"left\"") })
+      Task.sleep(50)
+      Task.cancel(left)
+      values = Task.map((1..8).to_a, limit: 8, timeout_ms: 60000) do |n: Int|
+        entry = try Code.enter(s, "n += 1\nputs(#{n})\n#{n}")
+        ok("#{entry.value.unwrap_or("")} #{entry.output.strip}")
+      end
+
+      wanted = (1..8).map do |n| "#{n} #{n}" end
+      try Test.eq(values.map do |value| value.unwrap_or("").replace("left\n", "") end, wanted)
+      try Test.eq((try Code.enter(s, "n")).value, some("108"))
+      waiting = Task.spawn(-> { Code.enter(s, "Task.sleep(60000)") })
+      Task.sleep(100)
+      queued = Task.spawn(-> { Code.enter(s, "1") })
+      Task.sleep(100)
+      Code.close(s)
+      Test.eq([refusal(Task.await(waiting)), refusal(Task.await(queued))], ["code.closed", "code.closed"])
+    end,
+    Test.test("a session ends with the task that opened it") do
+      s = try Task.await(Task.spawn(-> { Code.open() }))
+      Test.eq(refusal(Code.enter(s, "1")), "code.closed")
+    end,
+    Test.test("open refuses options out of range, and enter a text over 16 MiB") do
+      try Test.eq([Code.open(timeout_ms: 0).ok?, Code.open(max_output: 1_048_577).ok?], [false, false])
+      s = try Code.open()
+      text = "x"
+      while text.length <= 16_777_216
+        text = text + text
+      end
+
+      try Test.eq(refusal(Code.enter(s, text)), "argument")
+      try Test.eq((try Code.enter(s, "1")).value, some("1"))
+      Code.close(s)
       ok()
     end,
   ])

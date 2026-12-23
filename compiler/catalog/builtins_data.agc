@@ -558,6 +558,7 @@ ERROR_KINDS: List[String] = [
   "archive.unsafe",
   "binary.too_large",
   "code.check",
+  "code.closed",
   "code.failed",
   "heap.empty",
   "http.digest",
