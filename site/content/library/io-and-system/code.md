@@ -102,7 +102,7 @@ Code.enter(session: Code.Session, text: String) -> Result[Code.Entry]
 Code.close(session: Code.Session) -> Void
 ```
 
-A session is a process that keeps the names, functions, types and imports of what was entered in it. `open` takes the options of `Code.run`: `timeout_ms` and `max_output` are for each entry, the compile included, and `max_heap` is for the whole session. The names that an entry leaves count in that heap, and the compile is outside it.
+A session is a process that keeps the names, functions, types and imports of what was entered in it. `open` takes the options of `Code.run`: `timeout_ms` and `max_output` are for each entry, the compile included, and `max_heap` is for the whole session. The compile is outside that heap. Every entry adds to it, also one that keeps no name: with the default, a session of small entries ends with `RUNTIME-HEAP-LIMIT` after 1,000 to 2,000 of them, so open a new one now and then, or raise `max_heap`.
 
 `text` is one entry of at most 16777216 bytes: declarations, statements, or both, with no `main`. The answer is a `Code.Entry`:
 

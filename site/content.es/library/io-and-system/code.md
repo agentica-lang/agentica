@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "0548e29aa35c"
+source_hash: "997184fc0eb9"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -103,7 +103,7 @@ Code.enter(session: Code.Session, text: String) -> Result[Code.Entry]
 Code.close(session: Code.Session) -> Void
 ```
 
-Una sesión es un proceso que conserva los nombres, las funciones, los tipos y los imports de lo que se introdujo en ella. `open` toma las opciones de `Code.run`: `timeout_ms` y `max_output` son para cada fragmento, incluida la compilación, y `max_heap` es para toda la sesión. Los nombres que deja un fragmento cuentan en ese heap, y la compilación queda fuera.
+Una sesión es un proceso que conserva los nombres, las funciones, los tipos y los imports de lo que se introdujo en ella. `open` toma las opciones de `Code.run`: `timeout_ms` y `max_output` son para cada fragmento, incluida la compilación, y `max_heap` es para toda la sesión. La compilación queda fuera de ese heap. Cada fragmento lo hace crecer, también uno que no deja nombres: con el valor por defecto, una sesión de fragmentos pequeños termina con `RUNTIME-HEAP-LIMIT` después de entre 1000 y 2000, así que abre una nueva de vez en cuando o sube `max_heap`.
 
 `text` es un fragmento de como mucho 16777216 bytes: declaraciones, sentencias o ambas, sin `main`. La respuesta es un `Code.Entry`:
 
