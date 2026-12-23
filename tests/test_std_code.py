@@ -121,7 +121,7 @@ def test_the_std_code_tests_pass():
     report = json.loads(result.stdout)
     failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]
               if scenario["status"] != "passed"]
-    assert (result.code, report["passed"], failed) == (0, 20, []), report["files"][0]["error"]
+    assert (result.code, report["passed"], failed) == (0, 21, []), report["files"][0]["error"]
 
 
 def ended(pid):

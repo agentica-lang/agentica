@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "43e64ab24ad3"
+source_hash: "909b623fb56a"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -49,7 +49,7 @@ Code.run(source: String, timeout_ms: Int = 10000, max_heap: Int = 268435456, max
 Ejecuta `source`, un programa con un `main` público, y espera a que termine.
 
 - `timeout_ms` cubre la compilación y la ejecución, y es como mucho 1000000000.
-- `max_heap` es el heap de Agentica más grande que el programa puede tener, en bytes (como mucho 1099511627776), contado como lo hace [`--max-heap`](/cli/#options). Los búferes nativos quedan fuera (sobre todo los de `OpenSSL.KDF.scrypt`, que pueden ocupar gigabytes), y también la compilación. Solo un límite del sistema los acota.
+- `max_heap` es el heap de Agentica más grande que el programa puede tener, en bytes (como mucho 1099511627776), contado como lo hace [`--max-heap`](/cli/#options). Los búferes nativos quedan fuera (sobre todo los de `OpenSSL.KDF.scrypt`, que pueden ocupar gigabytes), y también la compilación, que ese límite no detiene pero cuyo heap cuenta en cuanto el programa se ejecuta. Solo un límite del sistema los acota. Por debajo de unos 32 MiB, `max_heap` solo impide que el heap crezca.
 - `source` tiene como mucho 16777216 bytes, y `max_output`, el máximo de bytes de salida, es como mucho 1048576. El resto se descarta mientras el código se ejecuta, así que la memoria del llamador queda acotada.
 - `allow` indica lo que el código puede usar; mira [Accesos](#access).
 
@@ -67,7 +67,7 @@ Un fallo del código es un `problem`, nunca un `error`, y la salida tiene lo que
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer. El código puede imitar un heap lleno, con el código de salida 70 y la línea que escribe el runtime.
 - `RUNTIME-KILLED`, sin posición, significa que el sistema detuvo el código con una señal: el código de salida es 137 (SIGKILL, a menudo por su memoria), 139 (SIGSEGV) o 134 (SIGABRT). Un `System.exit(137)` del código se ve igual.
 - La entrada estándar está vacía. Cuando `main` retorna, terminan las tareas que dejó en marcha.
-- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él. Si el programa muere por `SIGKILL`, una compilación, o un código que cerró su canal con el padre, termina como mucho al cumplirse el límite de tiempo más 2 segundos desde que empezó.
+- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él. Si el programa muere por `SIGKILL`, una compilación, o un código que cerró su canal con el padre, termina como mucho al cumplirse el límite de tiempo más 2 segundos desde que empezó. Un código que en ese momento aún calcula una constante no tiene límite de tiempo: sigue hasta que la constante está calculada.
 
 ```agentica
 import Code from "std/code"

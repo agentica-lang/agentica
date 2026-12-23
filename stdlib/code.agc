@@ -73,8 +73,9 @@ def check(source: String) -> Result[Void]
 end
 
 ## Runs `source`, a program with a `main`, and waits for its end. `timeout_ms` covers its compile and its run,
-## `max_heap` is the Agentica heap in bytes, and `max_output`, in bytes, is at most 1048576. A failure of the
-## code is the `problem` of the outcome; an error means that the code could not be started.
+## `max_heap` is the Agentica heap in bytes (under about 32 MiB it only stops its growth), and `max_output`, in bytes,
+## is at most 1048576. A failure of the code is the `problem` of the outcome; an error means that the code could not
+## be started.
 def run(
   source: String,
   timeout_ms: Int = 10_000,
@@ -187,7 +188,12 @@ def start(words: List[String], allow: List[Access], timeout_ms: Int) -> Result[P
   if reaches and !allow.include?(Access.Env) and System.os() != "windows"
     path = System.env("PATH").unwrap_or("")
     clean = ["-i", "PATH=#{path}", "AGENTICA_CHANNEL=3,4", "/bin/sh", "-c", "exec \"$0\" \"$@\"", binary]
-    return Process.spawn_channel("env", clean.concat(args), options)
+    command = "env"
+    if path == ""
+      command = "/usr/bin/env"
+    end
+
+    return Process.spawn_channel(command, clean.concat(args), options)
   end
 
   Process.spawn_channel(binary, args, options)
@@ -242,6 +248,8 @@ def watch(child: Process, key: String, deadline: Int) -> Watched
         return Watched(started: started, ending: Ending.Overflow) if now - cut_at >= ENDING_WAIT
 
         Task.sleep(10)
+      # The VM closed the channel at a line of the code that is too long, and that ends the child.
+      error(e) if e.is_a?("process.closed") -> return Watched(started: started, ending: Ending.Overflow)
       error(_) -> return Watched(started: started, ending: Ending.Gone)
     end
   end

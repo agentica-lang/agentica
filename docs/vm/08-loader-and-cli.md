@@ -162,7 +162,10 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   What is on stderr is a diagnostic of the front end only when the line that says
   that the program started never came. The end of the channel ends the child once
   the program runs. Before that, the front end ends itself after MS milliseconds:
-  it does not read the channel, whose first line is for the host module.
+  it does not read the channel, whose first line is for the host module. Neither
+  holds while the program computes its constants, before the host module's
+  `main`: if the caller is killed then, nothing ends the child until they are
+  done.
 - `run --session -` is the child of `agentica repl`, started by
   `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
   it ends when the front end does (the driver handoff below). It reads its first

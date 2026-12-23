@@ -163,6 +163,11 @@ def main() -> Void
       try Test.eq(closed.status, 1)
       Test.assert("#{closed}".include?("RUNTIME-INDEX-OUT-OF-RANGE"), "#{closed}")
     end,
+    Test.test("a line that the channel does not take is too much output") do
+      lines = ["text = (1..500_000).map { |_| \"a\" }.join(\"\")", "for _ in 1..5"]
+      done = try Code.run(body(lines.concat(["  _ = Process.parent_send(text, 100)", "end", "Task.sleep(5000)"])))
+      Test.eq([code_of(done), "#{done.status}"], ["RUNTIME-OUTPUT-LIMIT", "-1"])
+    end,
     Test.test("a crash with a message longer than what is kept of stderr") do
       lines = ["puts(7)", "key = (1..2_500_000).map { |_| \"z\" }.join(\"\")", "puts({\"a\": 1}[key])"]
       done = try Code.run(body(lines), timeout_ms: 30000)
