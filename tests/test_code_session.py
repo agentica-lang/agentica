@@ -477,7 +477,8 @@ def test_a_session_starts_under_the_profile_trace(tmp_path):
     found, (child, *others) = traced(tmp_path, ["x = 1", "x + 1"], "profile,loader")
     assert values(found) == ["2"]
     assert "session ignores profile" in child and " profile total " not in child
-    assert all(" profile total " in trace for trace in others)
+    # Windows ends the front end at once when the session closes, before it writes its own.
+    assert any(" profile total " in trace for trace in others)
 
 
 @pytest.mark.slow
