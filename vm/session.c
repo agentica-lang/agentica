@@ -1,6 +1,5 @@
 /*
- * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of `agentica repl` and of a session of
- * std/code. It reads each entry from the parent channel (what the entry adds to the session's program, then the entry
+ * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of a session of std/code. It reads each entry from the parent channel (what the entry adds to the session's program, then the entry
  * function and its slots), loads it over the running program (agc_load_session), runs the program's new init function
  * and then the entry as tasks, keeps the values the entry gives back in the session slots, and answers one JSON line.
  * Tasks that an entry starts live on. Service layer. Design: docs/vm/08-loader-and-cli.md (§8, §9).
@@ -9,14 +8,12 @@
 
 #include <inttypes.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /* The most slots a session has, and so the longest list of slots an entry names: as many as a file's Globals. */
 #define SLOTS_MAX 65535
 
-/* The most bytes of a crash message in an answer. The message is in it twice, once inside the JSON text of the
-   diagnostic, and JSON takes up to 13 bytes for the two of one byte, so the line stays under the channel's 1 MiB. */
+/* The most bytes of a crash message in an answer, so the line stays under the channel's 1 MiB. */
 #define MESSAGE_MAX 32768
 /* The longest answer: what one line of the channel holds, with its line feed. */
 #define LINE_MAX_BYTES 1048576
@@ -68,8 +65,7 @@ static agc_string *refused(agc_vm *vm, const char *message) {
   return agc_json_line(vm, m, 2);
 }
 
-/* The failure as the front end shows it: the diagnostic's fields, as a --json run prints them, and its text in the
-   style of the run (plain, --ai or --json), which the front end prints as it is. LOADED: the entry's program stays. */
+/* The failure as the front end takes it: the code, the message and the place. LOADED: the entry's program stays. */
 static agc_string *failure(agc_vm *vm, const agc_program *p, const agc_outcome *whole, bool loaded, bool lost) {
   agc_outcome cut = *whole;
   if (cut.message_len > MESSAGE_MAX) {
@@ -78,30 +74,19 @@ static agc_string *failure(agc_vm *vm, const agc_program *p, const agc_outcome *
   }
   const agc_outcome *o = &cut;
   const agc_span *at = &p->spans[o->span < p->span_count ? o->span : 0];
-  agc_json_member *d = members(7);
+  agc_json_member *d = members(4);
   size_t count = 0;
   d[count++] = agc_json_pair("code", json_text(lit(o->code)));
   d[count++] = agc_json_pair("file", json_text(p->sources[at->source].name));
   agc_string *message = agc_utf8_decode((const uint8_t *)o->message, o->message_len, "\xEF\xBF\xBD");
   d[count++] = agc_json_pair("message", json_text(message));
   d[count++] = agc_json_pair("range", agc_span_range(at));
-  if (o->stack.shown) count += agc_stack_members(p, &o->stack, d + count);
-  agc_json_member *m = members(5);
+  agc_json_member *m = members(4);
   size_t n = 0;
   m[n++] = agc_json_pair("diagnostic", agc_json_object(d, count));
   if (loaded) m[n++] = yes("loaded");
   if (lost) m[n++] = yes("lost");
   m[n++] = agc_json_pair("ok", agc_json_leaf(AGC_JSON_BOOL, agc_bool(false)));
-  agc_memstream *ms = NULL;
-  FILE *file = agc_memstream_open(&ms);
-  if (file) {
-    agc_print_diagnostic(file, p, o, vm->rt->style, false);
-    char *text = NULL;
-    size_t len = 0;
-    if (agc_memstream_take(file, ms, &text, &len) && text)
-      m[n++] = agc_json_pair("text", json_text(agc_utf8_decode((const uint8_t *)text, len, "\xEF\xBF\xBD")));
-    free(text);
-  }
   return agc_json_line(vm, m, n);
 }
 
@@ -113,7 +98,6 @@ static agc_string *crashed(agc_vm *vm, agc_session *s, agc_task *t) {
   o.message = t->crash_message->data;
   o.message_len = t->crash_message->bytes;
   o.span = t->crash_span;
-  if (t->crash_stack) o.stack = *t->crash_stack;
   agc_task_observe(vm, t);
   return failure(vm, vm->rt->program, &o, s->loaded, false);
 }
@@ -352,8 +336,7 @@ static void serve_line(agc_vm *vm, agc_session *s, const agc_string *line, uint3
 
 /* The end of the run answers the entry the front end waits for: `exited` with the status, `idle` when no entry was
    running, and `cut` when something else than System.exit in the task of the entry ended it; or the failure that
-   ended the run marked `lost`, which the front end shows without the names the session wrote around the entry. True
-   when the failure went to the front end, which then shows it instead of the run. An end between entries is read as
+   ended the run marked `lost`. True when the failure went to the front end, which then shows it instead of the run. An end between entries is read as
    the answer of the next one; a channel already closed takes nothing. The line is out by BY
    (agc_clock_ms) or a stop signal (STOP_SIGNAL), or not at all. */
 bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int (*stop_signal)(void)) {
@@ -387,7 +370,7 @@ agc_value agc_session_serve(agc_vm *vm, agc_value *args, uint32_t span) {
   (void)args;
   agc_session *s = vm->rt->session;
   if (!s)
-    agc_fail(vm, "RUNTIME-FRONT-END-ONLY", "FrontEnd.serve_session is for the session child of agentica repl", span);
+    agc_fail(vm, "RUNTIME-FRONT-END-ONLY", "FrontEnd.serve_session is for the child of a session of std/code", span);
   if (vm->task != vm->rt->main)
     agc_fail(vm, "RUNTIME-FRONT-END-ONLY", "call FrontEnd.serve_session from main", span);
   if (!agc_parent_open(vm)) agc_exit(vm, 1);

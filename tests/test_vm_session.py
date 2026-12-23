@@ -1,4 +1,4 @@
-"""The session child of `agentica repl`: `agentica run --session -` and the FrontEnd session builtins (vm/session.c).
+"""The child of a session of std/code: `agentica run --session -` and the FrontEnd session builtins (vm/session.c).
 
 The test front end of tests/test_single_binary.py (fixtures/single-binary/front.agc) is the parent: it starts the child
 with FrontEnd.spawn_session, writes the first program on its stdin, sends each request line on the parent channel and
@@ -136,14 +136,13 @@ def program(tmp_path):
     return compile_agc(source, tmp_path / "session.agcb")
 
 
-def front_end(front, *words, stdin=None):
-    return run([str(vm_binary()), "--front-end", str(front), *words], env=vm_environment(), timeout=WAIT,
-               stdin=stdin)
+def front_end(front, *words):
+    return run([str(vm_binary()), "--front-end", str(front), *words], env=vm_environment(), timeout=WAIT)
 
 
-def session(front, program, *lines, json_mode=False):
+def session(front, program, *lines):
     """The answers of the child to LINES, its exit status line, and the front end's stderr."""
-    got = front_end(front, "session", str(vm_binary()), str(program), "json" if json_mode else "plain", *lines)
+    got = front_end(front, "session", str(vm_binary()), str(program), *lines)
     assert got.code == 0, got.stderr
     printed = got.stdout.splitlines()
     return [json.loads(line) if line.startswith("{") else line for line in printed], got.stderr
@@ -167,18 +166,14 @@ def test_the_output_of_an_entry_comes_before_its_answer(front, program):
     answers, err = session(front, program, entry(LOUD), entry(SHOW))
     assert answers == ["printed", {"ok": True, "value": "after"}, {"ok": True, "value": "hello"}, "exit 0"]
     assert err == ""
-    answers, err = session(front, program, entry(LOUD), entry(SHOW), json_mode=True)
-    assert answers == [{"ok": True, "value": "after"}, {"ok": True, "value": "hello"}, "exit 0"]
-    assert err == "printed\n"
 
 
 def test_a_crash_is_the_answer_and_the_session_goes_on(front, program):
-    answers, err = session(front, program, entry(CRASH), entry(SHOW), json_mode=True)
+    answers, err = session(front, program, entry(CRASH), entry(SHOW))
     crash = answers[0]
     assert crash["ok"] is False
     assert crash["diagnostic"]["code"] == "RUNTIME-INVALID-NUMBER"
     assert crash["diagnostic"]["range"]["start"]["line"] == 14
-    assert json.loads(crash["text"])["code"] == "RUNTIME-INVALID-NUMBER"
     assert answers[1:] == [{"ok": True, "value": "hello"}, "exit 0"]
     assert err == ""
 
@@ -214,7 +209,7 @@ def test_an_init_that_crashes_leaves_its_program_loaded_and_its_slot_failed(fron
     answers, err = session(front, files["base"], entry(BUILT_SHOW), "@%s" % files["good"], entry(BUILT_USE))
     assert answers == [{"ok": True, "value": "hello"}, {"loaded": True, "ok": True, "value": "42"}, "exit 0"], err
     answers, err = session(front, files["base"], "@%s" % files["bad"], entry(BUILT_SHOW), entry(BUILT_USE),
-                           entry(BUILT_SHOW), json_mode=True)
+                           entry(BUILT_SHOW))
     crashed, failed = answers[0], answers[1]
     assert (crashed["ok"], crashed["loaded"]) == (False, True)
     assert crashed["diagnostic"]["code"] == "RUNTIME-DIVISION-BY-ZERO"
@@ -228,7 +223,7 @@ def test_a_slot_that_no_crash_left_unset_is_a_broken_program(front, tmp_path):
     base, unset = tmp_path / "base.agcb", tmp_path / "unset.agcb"
     base.write_bytes(built())
     unset.write_bytes(built(divisor=1, sets=False))
-    got = front_end(front, "session", str(vm_binary()), str(base), "json", "@%s" % unset, entry(BUILT_USE))
+    got = front_end(front, "session", str(vm_binary()), str(base), "@%s" % unset, entry(BUILT_USE))
     printed = got.stdout.splitlines()
     lost = json.loads(printed[0])
     assert (lost["lost"], lost["ok"], lost["diagnostic"]["code"]) == (True, False, "RUNTIME-INTERNAL")
@@ -241,7 +236,7 @@ def test_an_exit_answers_with_its_status(front, program):
 
 
 def test_the_child_ends_when_the_front_end_is_killed(front, program):
-    words = ["session", str(vm_binary()), str(program), "plain", entry(HANG)]
+    words = ["session", str(vm_binary()), str(program), entry(HANG)]
     parent = subprocess.Popen([str(vm_binary()), "--front-end", str(front), *words], stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=vm_environment(), text=True)
     child = None
@@ -256,11 +251,6 @@ def test_the_child_ends_when_the_front_end_is_killed(front, program):
         parent.stdout.close()
         if child is not None:
             kill_process(child)
-
-
-def test_the_front_end_reads_lines_with_gets(front):
-    got = front_end(front, "lines", stdin="one\ntwo\n")
-    assert (got.code, got.stdout) == (0, "line one\nline two\n"), got.stderr
 
 
 def test_serve_session_runs_only_in_the_session_child_and_the_session_takes_stdin(program):

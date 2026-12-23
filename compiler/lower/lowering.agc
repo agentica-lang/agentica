@@ -44,10 +44,10 @@ def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
 end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
-## the program need not have: an entry of `agentica repl` (compiler/session/). Every struct and enum that JSON.decode can
-## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry. The
-## functions named in `kept` are not lowered: each stands as a function with its name and no body, for one that the
-## caller already holds lowered (an entry keeps the functions it did not change, compiler/session/session_image.agc).
+## the program need not have: an entry of a session (compiler/session/). Every struct and enum that JSON.decode can
+## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry. The functions
+## named in `kept` are not lowered: each stands as a function with its name and no body, for one that the caller
+## already holds lowered (an entry keeps the functions it did not change, compiler/session/session_image.agc).
 ## `defaults` is Builtins.default_enums(), which a session builds once.
 def lower_from(
   linked: Linker.Linked,

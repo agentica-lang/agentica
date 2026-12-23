@@ -29,8 +29,8 @@ ROWS: List[Model.Builtin] = [
     implementation: "FrontEnd.serve_session",
     effects: ["process"],
     description: (
-      "Session child only: the main loop of `agentica run --session`, the child of `agentica repl` and of a " +
-      "session of std/code. It reads each entry on the parent channel, loads the session's program over the " +
+      "Session child only: the main loop of `agentica run --session`, the child of a session of " +
+      "std/code. It reads each entry on the parent channel, loads the session's program over the " +
       "running one, runs the entry as a task and answers one JSON line, until the channel ends. Any other " +
       "program fails with RUNTIME-FRONT-END-ONLY."
     ),
@@ -48,11 +48,11 @@ ROWS: List[Model.Builtin] = [
     implementation: "FrontEnd.spawn_session",
     effects: ["subprocess"],
     description: (
-      "Front end only: start the session child of `agentica repl` or of a session of std/code, `command run " +
-      "--session --driver-pid PID options... -`, with the parent channel; it ends when the front end does. Its " +
-      "stdin is a pipe, its stdout is the front end's (its stderr when json is true) and its stderr the front " +
-      "end's; with the word --one-output among the options both are the front end's stdout. It leads its own " +
-      "process group where the system has them. Any other program fails with RUNTIME-FRONT-END-ONLY."
+      "Front end only: start the child of a session of std/code, `command run --session --driver-pid PID " +
+      "options... -`, with the parent channel; it ends when the front end does. Its stdin is a pipe, and its " +
+      "stdout and stderr are both the front end's stdout. It leads its own process group where the system has " +
+      "them. `json` has no use: the seed of the build (bootstrap/stage0.agcb) knows the builtin with it. Any " +
+      "other program fails with RUNTIME-FRONT-END-ONLY."
     ),
     alternatives: [],
   ),

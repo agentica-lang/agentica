@@ -963,7 +963,7 @@ static void crash(agc_vm *vm, agc_task *t) {
   finish_task(vm, t);
 }
 
-/* In the session child of `agentica repl`, the read of a slot that a crashed init function did not set (marked
+/* In the child of a session of std/code, the read of a slot that a crashed init function did not set (marked
    AGC_GLOBAL_FAILED by vm/session.c) is the error of that entry, not a broken file: it fails the task alone. The
    interpreter (op_global) reports every unset slot as RUNTIME-INTERNAL and leaves frame->pc after the GLOBAL, which
    names the slot; any other unset slot stays the fatal error. */

@@ -10,12 +10,8 @@ CODEC_BUILTINS = Set.new(["Codec.decode", "Codec.encode", "Codec.from", "Codec.m
 ENUM_NAME = "Enum.name"
 ENUM_PARSE = "Enum.parse"
 
-## The name of a `const` that holds a variant id (the first argument of Enum.parse): the REPL renumbers its imm.
+## The name of a `const` that holds a variant id (the first argument of Enum.parse): a session renumbers its imm.
 VARIANT_CONST = "variant"
-
-## The name of a `const` that holds a C layout or signature with the numbers of structs and enums in it
-## ("{N:CODES}", "{S<n>=SHAPE}", lower_native.agc): the REPL renumbers its text.
-NATIVE_CONST = "native"
 
 ## The fewest arms that test a variant for a case to jump through a table on the variant (`jump-variant`) instead of
 ## trying the arms in order.

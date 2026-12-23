@@ -5,9 +5,8 @@
 ## id). The ops are the names of the bytecode instructions (`add-i`, `jump-if-false`, ...). Arguments are registers,
 ## label ids, function, struct, variant and global indexes, counts and builtin arities, in the order the lowering gives
 ## them; `const` takes its value in imm and `call-builtin` its name in name. A `const` named `variant` (VARIANT_CONST)
-## holds a variant id, and one named `native` (NATIVE_CONST) a C layout or signature with struct and enum numbers in
-## its text; the REPL's image renumbers both. `struct-with` takes dst, window and struct, then the positions of the
-## changed fields.
+## holds a variant id, which a session's image renumbers. `struct-with` takes dst, window and struct, then the
+## positions of the changed fields.
 
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"
@@ -16,7 +15,7 @@ import Types from "../syntax/types"
 ## The value of a `const` instruction. Void and Nil are the values of those types; Bytes is the UTF-8 bytes of its
 ## text (`"text".bytes` on a literal), a Bytes constant that the VM makes once when it loads the program. Float32 is
 ## the decimal text of a Float32 literal, which the VM rounds once to binary32 when it loads the program. Type is the
-## target of JSON.decode or JSON.schema in a session of `agentica repl`, which the writer turns into the Int of its
+## target of JSON.decode or JSON.schema in a session of `std/code`, which the writer turns into the Int of its
 ## entry in the type table (a struct, an enum, or an instance of a generic struct), so the call names one entry even
 ## where a name stands for several.
 enum Imm

@@ -1,14 +1,15 @@
-## The session of `agentica repl` on the front end's side: the declarations and the names that the entries so far made,
-## and how each new entry becomes the program the child loads (repl_image.agc) and the request that runs it.
+## A session of `std/code` on the front end's side (app/cli_session.agc): the declarations and the names that the
+## entries so far made, and how each new entry becomes the program the child loads (session_image.agc) and the request
+## that runs it.
 ##
 ## Each entry is compiled from one virtual file, `file`, through the stages as they are: the current declarations of
 ## the session, those of the entry, and a function that runs the entry's statements and takes every name of the
 ## session as a parameter. The checker gives the type of each name (a first check), then the function gives the value
 ## to show and every name back in a struct (a second check), and that program is lowered and merged over the image.
-## The lines of the file map to the lines of the session, which count every line typed, so a message points at what
-## the user typed (`(repl):12:5`). A declaration is lexed once and parsed again only when its place in the file
-## moves (`placed_pieces`); the front end takes the pieces parsed and parses only the lines written for the entry
-## (`front_of`).
+## The lines of the file map to the lines of the session, which count every line entered, and those to the lines of the
+## entry that wrote them, so a message points at the text of an entry. A declaration is lexed once and parsed again
+## only when its place in the file moves (`placed_pieces`); the front end takes the pieces parsed and parses only the
+## lines written for the entry (`front_of`).
 
 import Cache from "../analysis/cache"
 import Front from "../analysis/front"
@@ -18,7 +19,6 @@ import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import Lowering from "../lower/lowering"
 import Declarations from "../modules/declarations"
-import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Linker from "../modules/linker"
 import Modules from "../modules/modules"
@@ -77,17 +77,17 @@ struct Piece
   placed: Optional[Placed] = none
 end
 
-## The lines of the session that `:load` entered from the file `file` (as typed), from line `first` on.
-struct Load
-  file: String
+## The lines of the session that the entry `name` wrote, from line `first` on.
+struct Text
+  name: String
   first: Int
   count: Int
 end
 
-## The session. `file` is the path of its virtual file, `text` every line typed so far, `lines` their number, `slots`
-## the number of slots of the child in use, `image` what the child holds, `loads` the lines that files entered,
-## `folder` the folder that the relative imports of the entry being compiled resolve from ("" for the session's),
-## `next_id` the first node id that no piece holds, and `defaults` the builtin enums of Builtins.default_enums.
+## The session. `file` is the path of its virtual file, `text` every line entered so far, `lines` their number, `slots`
+## the number of slots of the child in use, `image` what the child holds, `texts` the lines of each entry that the
+## child ran, `next_id` the first node id that no piece holds, and `defaults` the builtin enums of
+## Builtins.default_enums.
 struct Session
   file: String
   pieces: List[Piece]
@@ -98,8 +98,7 @@ struct Session
   slots: Int
   image: Image.Image
   defaults: Set[String]
-  loads: List[Load] = []
-  folder: String = ""
+  texts: List[Text] = []
   next_id: Int = 0
 end
 
@@ -110,21 +109,15 @@ enum Started
 end
 
 ## What the child is sent for an entry: the program (empty when the child has it already), the number of the entry
-## function, the slots it reads and writes, the type of the value it shows ("" for none), the names it binds anew or
-## with a new type, the names it declares, the names whose struct or enum it declared again, which the session drops,
-## and the names it binds that the session cannot keep, as its file cannot write their type. `ran` is the
-## session after the entry, and `loaded` the one after a failure of it, when the child has the program but not the
-## declarations and names of the entry.
+## function, the slots it reads and writes, and the type of the value it shows ("" for none). `ran` is the session
+## after the entry, and `loaded` the one after a failure of it, when the child has the program but not the declarations
+## and names of the entry.
 struct Request
   bytes: Bytes
   entry: Int
   reads: List[Int]
   writes: List[Int]
   shown: String
-  bound: List[Binding]
-  declared: List[String]
-  dropped: List[String]
-  skipped: List[String]
   ran: Session
   loaded: Session
 end
@@ -132,13 +125,6 @@ end
 ## An entry compiled: the request, an entry that needs more lines, or the first problem.
 enum Compiled
   Run(Request)
-  Incomplete
-  Failed(Problems.Problem)
-end
-
-## The type of an expression (`:type`), an expression that needs more lines, or the first problem.
-enum Typed
-  Type(String)
   Incomplete
   Failed(Problems.Problem)
 end
@@ -182,47 +168,20 @@ def start(file: String, settings: Env.Settings) -> Started
 end
 
 ## The session with the lines of an entry that did not run, so the lines of the next one count after them.
-def typed(session: Session, text: String) -> Session
-  session.with(text: session.text + text + "\n", lines: session.lines + text.split("\n").size, folder: "")
+def with_lines(session: Session, text: String) -> Session
+  session.with(text: session.text + text + "\n", lines: session.lines + text.split("\n").size)
 end
 
-## Compiles the text of the file `file` as one entry: its `private` line is left out, its relative imports resolve
-## from `folder` (the file's folder, from the working folder), and a problem in its lines names the file.
-def load(session: Session, file: String, folder: String, text: String, settings: Env.Settings) -> Compiled
-  lines = public_text(text).split("\n")
-  load = Load(file: file, first: session.lines + 1, count: lines.size)
-  compile(session.with(loads: session.loads.push(load), folder: folder), lines.join("\n"), settings)
-end
-
-## Compiles an entry, whose first line is the one after the session's.
-def compile(session: Session, text: String, settings: Env.Settings) -> Compiled
-  case items_of(session, text)
+## Compiles `text`, whose first line is the one after the session's, as one entry. Its `private` line is left out, and
+## a problem in its lines names `name` and counts from its first line.
+def compile(session: Session, name: String, text: String, settings: Env.Settings) -> Compiled
+  public = public_text(text)
+  entered = Text(name: name, first: session.lines + 1, count: public.split("\n").size)
+  over = session.with(texts: session.texts.push(entered))
+  case items_of(over, public)
     Items.Incomplete -> Compiled.Incomplete
     Items.Failed(problem) -> Compiled.Failed(problem)
-    Items.Found(items) -> compile_items(session, text, items, settings)
-  end
-end
-
-## The type of the expression `text` in the session, which runs nothing.
-def type_of(session: Session, text: String, settings: Env.Settings) -> Typed
-  case items_of(session, text)
-    Items.Incomplete -> Typed.Incomplete
-    Items.Failed(problem) -> Typed.Failed(problem)
-    Items.Found(items) ->
-      plan = planned(session, text, items, [], session.entries + 1)
-      case first_check(session, plan, settings)
-        Checks.Failed(problem) ->
-          moved = moved_names(session, plan, settings)
-          return Typed.Failed(problem) if moved.size == 0
-
-          type_of(without(session, moved), text, settings)
-        Checks.Done(found) ->
-          return type_of(without(session, found.moved), text, settings) if found.moved.size > 0
-
-          return Typed.Failed(not_expression(session, text)) if !plan.shows
-
-          Typed.Type(found.shown)
-      end
+    Items.Found(items) -> compile_items(over, public, items, settings)
   end
 end
 
@@ -237,9 +196,9 @@ OPEN_CODES = ["LEX-UNCLOSED-DELIMITER", "LEX-UNTERMINATED-HEREDOC"]
 # The tokens of an attribute after its `@` on its line, so an entry that ends in one waits for its struct or def.
 ATTRIBUTE_KINDS = Set.new(["type-name", "left-paren", "name", "dot", "comma", "right-paren"])
 # The field of the value the entry shows, and the start of the names of the function and the struct of an entry.
-SHOWN = "repl_shown_"
-ENTRY = "repl_entry_"
-RECORD = "ReplEntry"
+SHOWN = "agc_shown_"
+ENTRY = "agc_entry_"
+RECORD = "AgcEntry"
 NO_RETURN = "an entry gives the value of its last expression, and `return` cannot leave it"
 RESERVED = [SHOWN, ENTRY, RECORD]
 BLANKS = Set.new([" ", "\t", "\n", "\r"])
@@ -312,10 +271,6 @@ struct Gen
   origins: List[Int]
 end
 
-def without(session: Session, names: List[String]) -> Session
-  session.with(bindings: session.bindings.filter do |name: String, _: Binding| !names.include?(name) end)
-end
-
 def over(settings: Env.Settings, file: String, text: String) -> Env.Settings
   buffer = Overlay.buffer(settings.workspace, settings.env.windows, file, SourceFile.Read.Text(text))
   settings.with(workspace: Overlay.over(settings.workspace, [buffer]), unused: false)
@@ -338,7 +293,8 @@ def items_of(session: Session, text: String) -> Items
       reserved = tokens.filter { |token: Tokens.Token| reserved?(token) }
       if reserved.size > 0
         message = "#{reserved[0].lexeme} is a name that the session keeps for itself"
-        return Items.Failed(entry_problem(session, "REPL-RESERVED-NAME", message, reserved[0].span, Diag.Help.NoHelp))
+        problem = entry_problem(session, "SESSION-RESERVED-NAME", message, reserved[0].span, Diag.Help.NoHelp)
+        return Items.Failed(problem)
       end
 
       case Parser.parse_entry(tokens, 0)
@@ -499,7 +455,7 @@ def compile_items(session: Session, text: String, items: List[Parser.EntryItem],
     end
   end
 
-  Compiled.Failed(session_problem(session, "REPL-INTERNAL", "an entry did not settle its names"))
+  Compiled.Failed(session_problem(session, "SESSION-INTERNAL", "an entry did not settle its names"))
 end
 
 # Whether two spans of the session stand at the same lines and columns (offsets count the code the session writes).
@@ -681,7 +637,7 @@ def planned(session: Session, text: String, items: List[Parser.EntryItem], dropp
   statements: List[Piece] = []
   annotated: Set[String] = Set.new([])
   for item in items
-    piece = piece_of(item, lines, first, session.folder)
+    piece = piece_of(item, lines, first)
     case item.declaration
       some(_) -> added = added.push(piece)
       none ->
@@ -782,37 +738,25 @@ def bare_word(lexeme: String) -> String
   lexeme
 end
 
-# The lines of an item, which starts on line `span.start.line` of the entry, after `before` lines of the session. An
-# import of a file from `folder` names it from the session's folder.
-def piece_of(item: Parser.EntryItem, lines: List[String], before: Int, folder: String) -> Piece
+# The lines of an item, which starts on line `span.start.line` of the entry, after `before` lines of the session.
+def piece_of(item: Parser.EntryItem, lines: List[String], before: Int) -> Piece
   span = item.span
   text = lines.drop(span.start.line - 1).take(span.stop.line - span.start.line + 1).join("\n")
   line = before + span.start.line
   case item.declaration
     some(decl) ->
-      Piece(
-        name: Declarations.name_of(decl),
-        text: imported_from(text, decl, folder),
-        line: line,
-        rank: rank_of(decl),
-        key: import_key(decl, folder, text),
-      )
+      Piece(name: Declarations.name_of(decl), text: text, line: line, rank: rank_of(decl), key: import_key(decl, text))
     none -> Piece(name: "", text: text, line: line)
   end
 end
 
-# What an import imports: its path from the session's folder with the `.` and `..` parts folded, and its alias or
-# names. Any other declaration is its text.
-def import_key(decl: Ast.Decl, folder: String, text: String) -> String
+# What an import imports: its path with the `.` and `..` parts folded, and its alias or names. Any other declaration is
+# its text.
+def import_key(decl: Ast.Decl, text: String) -> String
   case Declarations.unwrap(decl)
     Ast.Decl.Import(node) ->
-      path = node.path
-      if folder != "" and !path.start_with?("std/") and !path.start_with?("pkg/")
-        path = Paths.join(folder, path)
-      end
-
       names = node.names.map { |entry: Ast.ImportName| "#{entry.name} as #{entry.local}" }.join(",")
-      "#{normal_path(path)}|#{Declarations.alias_of(node)}|#{names}"
+      "#{normal_path(node.path)}|#{Declarations.alias_of(node)}|#{names}"
     _ -> text
   end
 end
@@ -828,18 +772,6 @@ def normal_path(path: String) -> String
   end
 
   kept.join("/")
-end
-
-def imported_from(text: String, decl: Ast.Decl, folder: String) -> String
-  return text if folder == ""
-
-  case Declarations.unwrap(decl)
-    Ast.Decl.Import(node) ->
-      return text if node.path.start_with?("std/") or node.path.start_with?("pkg/")
-
-      text.replace("\"#{node.path}\"", "\"#{Paths.join(folder, node.path)}\"")
-    _ -> text
-  end
 end
 
 def entry_name(plan: Plan) -> String = "#{ENTRY}#{plan.number}"
@@ -891,7 +823,7 @@ end
 
 def empty_gen() -> Gen = Gen(lines: [], origins: [])
 
-# Lines that the user typed, from the session's line `line` on.
+# Lines of an entry, from the session's line `line` on.
 def add_text(gen: Gen, text: String, line: Int) -> Gen
   out = gen
   at = line
@@ -1414,7 +1346,7 @@ def built(
   case Lowering.lower_from(front.linked, front.checked, [entry_name(plan)], unchanged, session.defaults)
     Lowering.Lowered.Failed(problem) -> Attempt.Refused(mapped_problem(session, problem, gen))
     Lowering.Lowered.Done(program) ->
-      after = typed(session, text)
+      after = with_lines(session, text)
       merged = Image.merge(
         session.image,
         program,
@@ -1430,7 +1362,7 @@ def built(
       if merged.clash != ""
         name = T.display_name(merged.clash)
         message = "#{name} was a struct in this session, and only a new session can declare an enum of that name"
-        return Attempt.Refused(session_problem(session, "REPL-KIND-CHANGE", message))
+        return Attempt.Refused(session_problem(session, "SESSION-KIND-CHANGE", message))
       end
 
       # The record of the entry before is no longer declared, and no name holds one.
@@ -1478,10 +1410,6 @@ def built(
                 reads: plan.params.map { |binding: Binding| binding.slot },
                 writes: bindings.map { |binding: Binding| binding.slot },
                 shown: found.shown,
-                bound: bindings.drop(plan.params.size),
-                declared: plan.declared,
-                dropped: plan.dropped,
-                skipped: found.skipped,
                 ran: after.with(
                   pieces: plan.pieces,
                   bindings: kept,
@@ -1691,7 +1619,7 @@ def mapped_problem(session: Session, problem: Problems.Problem, gen: Gen) -> Pro
   placed(session, problem.with(span: mapped_span(problem.span, lines, fallback), labels: labels))
 end
 
-# A problem at lines of the session, in the file that `:load` entered them from when it did.
+# A problem at lines of the session, in the entry that wrote them.
 def placed(session: Session, problem: Problems.Problem) -> Problems.Problem
   out = problem
   if out.signature.start_with?(ENTRY)
@@ -1699,11 +1627,11 @@ def placed(session: Session, problem: Problems.Problem) -> Problems.Problem
   end
 
   line = out.span.start.line
-  for load in session.loads
-    if line >= load.first and line < load.first + load.count
-      shift = load.first - 1
+  for entered in session.texts
+    if line >= entered.first and line < entered.first + entered.count
+      shift = entered.first - 1
       labels = out.labels.map { |label: Problems.Label| label.with(span: shifted(label.span, shift)) }
-      return out.with(file: load.file, span: shifted(out.span, shift), labels: labels)
+      return out.with(file: entered.name, span: shifted(out.span, shift), labels: labels)
     end
   end
 
@@ -1731,17 +1659,4 @@ def session_problem(session: Session, code: String, message: String) -> Problems
   start = Source.Position(offset: 0, line: session.lines + 1, column: 1)
   span = Source.Span(start: start, stop: start)
   placed(session, Problems.problem(session.file, "", code, message, span, Diag.Help.NoHelp))
-end
-
-def not_expression(session: Session, text: String) -> Problems.Problem
-  start = Source.Position(offset: 0, line: session.lines + 1, column: 1)
-  stop = Source.Position(offset: text.length, line: session.lines + 1, column: text.split("\n")[0].length + 1)
-  Problems.problem(
-    session.file,
-    "",
-    "REPL-USAGE",
-    ":type takes an expression",
-    Source.Span(start: start, stop: stop),
-    Diag.Help.NoHelp,
-  )
 end

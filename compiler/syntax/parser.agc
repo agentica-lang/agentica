@@ -23,7 +23,7 @@ PIPE_TARGET_HINT = (
 ## The help of a library that is not a name or an absolute path, in an extern block and in Native.load.
 EXTERN_LIBRARY_HELP = "write a library name such as \"libm.so.6\" or an absolute path such as \"/usr/lib/libx.so\""
 
-## One top-level item of an entry of `agentica repl` (compiler/session/): a declaration or an import, or else a statement.
+## One top-level item of an entry of a session (session/session.agc): a declaration or an import, or else a statement.
 ## The span covers its tokens.
 struct EntryItem
   declaration: Optional[Ast.Decl]
@@ -46,7 +46,7 @@ end
 ## until a later phase decides, it is refused.
 def library_name?(name: String) -> Bool = name != "" and (!name.include?("/") or name.start_with?("/"))
 
-## Parses the tokens of an entry of `agentica repl` into its items in order, or gives the first PARSE- diagnostic. Its
+## Parses the tokens of an entry of a session into its items in order, or gives the first PARSE- diagnostic. Its
 ## top level holds what a file holds, without the blank line rule, and statements as a function body does.
 def parse_entry(tokens: List[Tokens.Token], first_id: Int) -> Diag.Outcome[List[EntryItem]]
   case entry_items(Base.make_env(tokens), first_id)

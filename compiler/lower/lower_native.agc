@@ -8,8 +8,7 @@
 ## out parameters gets from Native.call a List of the record's fields, in order (the C result, unless Void, then each
 ## out value), and builds its record from it. A struct passed or returned by value gets the index of its record in the
 ## struct table after its {: "{N:CODES}", so the VM reads and makes the record itself (nested structs too); the parser
-## wrote the field codes in the record's field order. The constants that hold these numbers are marked (NATIVE_CONST),
-## so the REPL renumbers them in its image.
+## wrote the field codes in the record's field order.
 ##
 ## A function of an `extern module "NAME"` block calls a function of a native module (vm/native_module.c) with
 ## "module TYPES(PARAMS) -> RESULT NAME LIBRARY" (module_signature), "compute " in front for a compute def.
@@ -24,7 +23,6 @@ import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Ir from "ir"
 import Lowering from "lower_state"
-import {NATIVE_CONST} from "lower_tables"
 
 ## The function that calls the C function, or LOWER-UNSUPPORTED when it has more parameters than the VM takes. structs
 ## and enums are the program's struct and enum declarations by name, and index is the index of the function's file in
@@ -68,7 +66,7 @@ def lower(
 
   body = [
     Ir.instr("step", [], index, [span]),
-    Ir.Instr(op: "const", args: [count], imm: Ir.Imm.Text(signature), name: NATIVE_CONST, file: index, spans: [span]),
+    Ir.Instr(op: "const", args: [count], imm: Ir.Imm.Text(signature), name: "", file: index, spans: [span]),
     Ir.instr("list", [count + 1, 0, count], index, [span]),
     Ir.Instr(
       op: "call-builtin",

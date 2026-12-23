@@ -366,7 +366,7 @@ static bool named(const agc_string *json_name, const agc_string *text) {
 }
 
 /* The struct, enum or struct instance that JSON.decode and JSON.schema target: an Int is its entry in the type table
-   (a session of `agentica repl` names them so, Ir.Imm.Type), a String its linked name, looked for in the structs,
+   (a session of `std/code` names them so, Ir.Imm.Type), a String its linked name, looked for in the structs,
    then the enums, then the instances. A name is refused where the program repeats one (json_names_repeat). */
 static uint32_t decodable_type(agc_vm *vm, agc_value target, uint32_t span, uint32_t *kind) {
   const agc_program *p = vm->rt->program;

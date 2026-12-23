@@ -408,8 +408,8 @@ typedef struct {
      flush limit after the file flush starts (agc_io_flush_files sets it). */
   uint64_t flush_by;
   agc_front_end *front_end;
-  /* The state of `agentica run --session`, the child of `agentica repl` (vm/session.c); NULL in any other runtime, so
-     FrontEnd.serve_session is refused there. */
+  /* The state of `agentica run --session`, the child of a session of std/code (vm/session.c); NULL in any other
+     runtime, so FrontEnd.serve_session is refused there. */
   struct agc_session *session;
   /* The prepared native calls of the run (vm/ffi.c), made at the first call of each extern function; NULL before. */
   struct agc_ffi_cache *ffi;
