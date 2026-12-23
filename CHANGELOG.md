@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-23
+
 ### Removed
 
 - **Breaking:** `agentica repl`. Write a file and run it; to run entries over a session from a program, use `Code.open` and `Code.enter` of `std/code` (#2392).
@@ -2176,7 +2178,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.48.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.49.0...HEAD
+[0.49.0]: https://github.com/agentica-lang/agentica/compare/0.48.0...0.49.0
 [0.48.0]: https://github.com/agentica-lang/agentica/compare/0.47.1...0.48.0
 [0.47.1]: https://github.com/agentica-lang/agentica/compare/0.47.0...0.47.1
 [0.47.0]: https://github.com/agentica-lang/agentica/compare/0.47.0-beta.1...0.47.0
