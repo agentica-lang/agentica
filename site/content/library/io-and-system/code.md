@@ -16,7 +16,7 @@ The code runs in a process of its own, a second `agentica` of the same binary, a
 Code.check(source: String) -> Result[Void]
 ```
 
-Checks `source` as `agentica check` does, and runs nothing. Code without a `main` passes. A problem is an error of kind `code.check`: its message is the diagnostic with its help, and its `details` hold `code`, `file` (`code.agc`), `line` and `column`.
+Checks `source` as `agentica check` does, and runs nothing. Code without a `main` passes. It reads no file, so only `std/` imports work, and `source` has at most 16777216 bytes. A check that takes more than 10 seconds is an error of kind `code.failed`. A problem is an error of kind `code.check`: its message is the diagnostic with its help, and its `details` hold `code`, `file` (`code.agc`), `line` and `column`.
 
 ```agentica
 import Code from "std/code"
@@ -62,7 +62,7 @@ The answer is a `Code.Outcome`:
 
 A failure of the code is a `problem`, never an `error`, and the output holds what it had printed. An `error` means that the code could not be started: a bad option (`argument`), a program that runs under `--deny-run` (`denied.run`) or a failed start (`code.failed` or a kind of [Process.spawn](/library/io-and-system/process/#processspawn)). A `System.exit(3)` of the code is a status and no problem.
 
-- The problem of code that does not check has the code of its diagnostic, such as `CHECK-TYPE-MISMATCH`, and an empty output. The problem of a crash has its `RUNTIME-` code, also for a crash of a task that no other task saw. A message has at most 4096 characters. A crash that the `problem` does not tell, such as the one of a task before the time limit or a `System.exit`, is a line of JSON in the output.
+- The problem of code that does not check has the code of its diagnostic, such as `CHECK-TYPE-MISMATCH`, and an empty output. The problem of a crash has its `RUNTIME-` code, also for a crash of a task that no other task saw. A message has at most 4096 characters. A crash that `problem` does not report, such as a task's crash before a time limit or a `System.exit`, is a line of JSON in the output.
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` and `RUNTIME-HEAP-LIMIT` have no position. With a full heap, output still in a buffer is lost. Code can imitate a full heap, with the exit status 70 and the line that the runtime writes.
 - `RUNTIME-KILLED`, with no position, means that the system stopped the code with a signal: the status is 137 (SIGKILL, often for its memory), 139 (SIGSEGV) or 134 (SIGABRT). A `System.exit(137)` of the code looks the same.
 - Standard input is empty. When `main` returns, the tasks it left running end.
@@ -165,7 +165,7 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 | `Env` | `System.env`: the environment of the caller |
 
 - A call that is not allowed returns an `error` of the family `denied` to the code (see [Builtin kinds](/library/errors/error/#builtin-kinds)).
-- Imports of `std/` work with no access. Native code is refused with any access (`RUNTIME-NATIVE-DENIED`).
+- Imports of `std/` work with no access. Native code is always refused, whatever `allow` lists (`RUNTIME-NATIVE-DENIED`).
 - With `Files` or `Run` and without `Env`, the code's process gets only `PATH` from the environment, so `pkg/` imports from the library folder of the user are not found (that needs `HOME`). On Windows it gets the whole environment, which a program that it starts can read.
 - `Files` and `Run` reach what the user of the caller can reach, other processes too. Give them only to code you trust.
 

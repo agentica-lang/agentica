@@ -61,8 +61,9 @@ agentica [--ai|--json] [--seed N] test [PATH...] [--steps FILE] [--only TEXT] [-
   child: a job is one scenario of a feature file (one row of a Scenario
   Outline, with its Background) or one whole test file. The jobs start in the
   order of the files and of the scenarios in each file. The default is the number
-  of CPU cores, at most 4; `--jobs 1` runs one after another. The tests of one test file never overlap, and the report lists
-  the files, and the scenarios of each file, in the same order whatever `N` is.
+  of CPU cores, at most 4; `--jobs 1` runs one after another. The tests of one
+  test file never overlap, and the report lists the files, and the scenarios of
+  each file, in the same order whatever `N` is.
   The step program is listed once, before any job runs. Scenarios or files that
   share a port, a path or a database need `--jobs 1`, and a high `N` makes
   per-test timeouts likelier under CPU load.

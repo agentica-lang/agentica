@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "9b23ed725abb"
+source_hash: "0548e29aa35c"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -17,7 +17,7 @@ El código se ejecuta en un proceso propio, un segundo `agentica` del mismo bina
 Code.check(source: String) -> Result[Void]
 ```
 
-Comprueba `source` como lo hace `agentica check`, y no ejecuta nada. El código sin `main` pasa. Un problema es un error de clase `code.check`: su mensaje es el diagnóstico con su ayuda, y sus `details` tienen `code`, `file` (`code.agc`), `line` y `column`.
+Comprueba `source` como lo hace `agentica check`, y no ejecuta nada. El código sin `main` pasa. No lee ningún archivo, así que solo funcionan los imports de `std/`, y `source` tiene como máximo 16777216 bytes. Una comprobación que tarda más de 10 segundos es un error de clase `code.failed`. Un problema es un error de clase `code.check`: su mensaje es el diagnóstico con su ayuda, y sus `details` tienen `code`, `file` (`code.agc`), `line` y `column`.
 
 ```agentica
 import Code from "std/code"
@@ -63,7 +63,7 @@ La respuesta es un `Code.Outcome`:
 
 Un fallo del código es un `problem`, nunca un `error`, y la salida tiene lo que había impreso. Un `error` significa que el código no se pudo iniciar: una opción incorrecta (`argument`), un programa que se ejecuta con `--deny-run` (`denied.run`) o un inicio fallido (`code.failed` o una clase de [Process.spawn](/library/io-and-system/process/#processspawn)). Un `System.exit(3)` del código es un código de salida y no un problema.
 
-- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio. Un mensaje tiene como máximo 4096 caracteres. Un fallo que el `problem` no cuenta, como el de una tarea antes del límite de tiempo o de un `System.exit`, es una línea de JSON en la salida.
+- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio. Un mensaje tiene como máximo 4096 caracteres. Un fallo que `problem` no cuenta, como el de una tarea antes de un límite de tiempo o de un `System.exit`, es una línea de JSON en la salida.
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer. El código puede imitar un heap lleno, con el código de salida 70 y la línea que escribe el runtime.
 - `RUNTIME-KILLED`, sin posición, significa que el sistema detuvo el código con una señal: el código de salida es 137 (SIGKILL, a menudo por su memoria), 139 (SIGSEGV) o 134 (SIGABRT). Un `System.exit(137)` del código se ve igual.
 - La entrada estándar está vacía. Cuando `main` retorna, terminan las tareas que dejó en marcha.
@@ -166,7 +166,7 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 | `Env` | `System.env`: el entorno del llamador |
 
 - Una llamada no permitida le devuelve al código un `error` de la familia `denied` (mira [Clases de los builtins](/library/errors/error/#builtin-kinds)).
-- Los imports de `std/` funcionan sin ningún acceso. El código nativo se rechaza con cualquier acceso (`RUNTIME-NATIVE-DENIED`).
+- Los imports de `std/` funcionan sin ningún acceso. El código nativo se rechaza siempre, ponga lo que ponga `allow` (`RUNTIME-NATIVE-DENIED`).
 - Con `Files` o `Run` y sin `Env`, el proceso del código recibe del entorno solo `PATH`, así que no se encuentran los imports `pkg/` de la carpeta de bibliotecas del usuario (eso necesita `HOME`). En Windows recibe el entorno completo, que un programa que inicie puede leer.
 - `Files` y `Run` llegan a todo lo que alcanza el usuario del llamador, también a otros procesos. Dáselos solo a código en el que confíes.
 

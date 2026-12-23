@@ -10,25 +10,26 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
-- **Breaking:** the command `agentica repl`. To try code, write a file and run it; a program that runs entries over a session uses `Code.open` and `Code.enter` of `std/code` (#2392).
+- **Breaking:** `agentica repl`. Write a file and run it; to run entries over a session from a program, use `Code.open` and `Code.enter` of `std/code` (#2392).
 
 ### Changed
 
-- **Breaking:** `agentica test` runs as many test files and scenarios at once as the CPU has cores, at most 4. Use `--jobs 1`, the old behavior, when they share a port, a folder or a database (#2408).
-- `agentica check` after an edit inside a function body checks that file and not the files that import it: under 1 s and not 5 s on a project of 140 files (#2402).
-- **Breaking:** `std/queue` is a queue of any type, `Queue[T]`, with `from` and `to_a`; `push` and `pop` cost the same at any size. `QueueState` is now `Queue.Queue[T]`, `items` is private, and an empty queue needs a type: `q: Queue.Queue[String] = Queue.new()` (#988).
+- **Breaking:** `agentica test` runs up to 4 test files and scenarios at once, fewer on fewer cores. Use `--jobs 1`, one at a time as before, when they share a port, a folder or a database (#2408).
+- After an edit inside the body of a function that is not generic, `agentica check` checks that file and not its importers: under 1 s, not 5 s, on a project of 140 files (#2402).
+- **Breaking:** `std/queue` holds any type, has `from` and `to_a`, and `push` and `pop` cost about the same at any size. `QueueState` is now `Queue.Queue[T]`, `items` is private, and `Queue.new()` needs a type (#988).
 
 ### Added
 
-- `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, the document of `JSON.schema(T)`, so a generic function needs only the codec (#1166).
-- `std/code` checks and runs Agentica code held as text: `Code.check` gives the first problem, and `Code.run` runs a program in a process of its own, with limits of time, heap and output and with no files, network, programs or environment unless `allow` names them. `Code.open` starts a session in such a process: `Code.enter` runs a text in it and gives its value, type, output and problem, and keeps its names for the next one, until `Code.close` (#2395).
+- `codec.schema` gives the JSON Schema of the type of a `Codec[T]`, so generic code needs only the codec (#1166).
+- `std/code` checks and runs Agentica code held as text, in a process of its own with limits and only the access you allow: `Code.check`, `Code.run`, and sessions with `Code.open` (#2395).
 
 ### Fixed
 
-- `agentica test --jobs N`: a feature whose `before_all` fails has the same report as with one job: one failed scenario, and the others not run (#2408).
-- `agentica test`: a `before_all` that fails is no longer shown as `RUNTIME-BDD-PREMATURE-EXIT` when its worker ends early, and scenarios that start at once compile their program one time, not once each (#2408).
-- `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
-- macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
+- `agentica test --jobs N`: a `before_all` that no worker gets past reports as with one job, as one failed scenario and the others not run (#2408).
+- `agentica test`: a failed `before_all` whose worker ends early is no longer shown as `RUNTIME-BDD-PREMATURE-EXIT` (#2408).
+- `agentica test`: scenarios that start at once compile their program one time, not once each (#2408).
+- The function forms of `Codec.decode`, `encode`, `from` and `members` now refuse at check time a first argument that is no codec (`CHECK-TYPE-MISMATCH`) (#1166).
+- macOS: `Process.close` and `Process.signal_group` no longer fail on a `pgroup: true` child that has just ended.
 
 ## [0.48.0] - 2026-12-22
 

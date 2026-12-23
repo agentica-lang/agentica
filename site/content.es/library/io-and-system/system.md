@@ -2,7 +2,7 @@
 title: System, Time y Random
 weight: 5
 description: Argumentos del programa, variables de entorno, códigos de salida, relojes y números aleatorios.
-source_hash: "0c2eeb933d41"
+source_hash: "ee739b28e557"
 ---
 
 ## System.args {#systemargs}
@@ -261,7 +261,7 @@ false
 
 ## FrontEnd {#frontend}
 
-`FrontEnd.hand_off(program, options, arguments)`, `FrontEnd.std_source(path)` y `FrontEnd.stdin_bytes()` pertenecen al front end del binario `agentica`. Ese binario compila un programa y se lo pasa a la VM: `hand_off` toma el programa compilado (un `Bytes`) y lo ejecuta en un runtime nuevo con las opciones de VM y los argumentos dados, `std_source` lee un código fuente de `std/` incrustado por su ruta en `stdlib/`, y `stdin_bytes` lee la entrada estándar hasta el final como un `Result[Bytes]` (un error si supera los 16 MiB o si la lectura falla; una llamada posterior sigue leyendo desde donde quedó). `FrontEnd.spawn_session(command, options, json)` inicia el hijo que ejecuta los fragmentos de una sesión de `std/code`, que termina cuando termina el front end, y `FrontEnd.serve_session()` es el bucle principal de ese hijo (`agentica run --session`): carga cada fragmento sobre el programa en ejecución y responde por el canal del padre. El hijo siempre corre en un solo planificador, sin JIT, sin perfil ni cobertura. No son para tus programas: un programa que las llame, y cualquier front end que ejecute `agentica run`, se detiene con `RUNTIME-FRONT-END-ONLY`. No necesitan ningún flag.
+`FrontEnd.hand_off(program, options, arguments)`, `FrontEnd.std_source(path)` y `FrontEnd.stdin_bytes()` pertenecen al front end del binario `agentica`. Ese binario compila un programa y se lo pasa a la VM: `hand_off` toma el programa compilado (un `Bytes`) y lo ejecuta en un runtime nuevo con las opciones de VM y los argumentos dados, `std_source` lee un código fuente de `std/` incrustado por su ruta en `stdlib/`, y `stdin_bytes` lee la entrada estándar hasta el final como un `Result[Bytes]` (un error si supera los 16 MiB o si la lectura falla; una llamada posterior sigue leyendo desde donde quedó). `FrontEnd.spawn_session(command, options, json)` y `FrontEnd.serve_session()` inician y sirven el proceso que ejecuta los fragmentos de una sesión de `std/code`. No son para tus programas: un programa que las llame, y cualquier front end que ejecute `agentica run`, se detiene con `RUNTIME-FRONT-END-ONLY`. No necesitan ningún flag.
 
 ## Time.now_ms {#timenow_ms}
 

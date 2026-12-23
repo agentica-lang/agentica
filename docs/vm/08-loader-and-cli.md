@@ -176,14 +176,14 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   child with it. MS is not used.
 - `run --session -` is the child of a session of `std/code`, started by
   `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
-  it ends when the front end does (the driver handoff below). It reads its first program from standard
-  input, always runs on one scheduler without the JIT, the profile or coverage
-  (each sizes its tables by the first program), and refuses `--embedded`,
-  `--coverage` and `--source-root`. It inherits `AGENTICA_VM_TRACE` from the
-  front end, and drops the `profile` category with one trace line (`session
-  ignores profile`), so the front end can be profiled. Its `main` calls
-  `FrontEnd.serve_session` (`vm/session.c`), which reads lines on the parent
-  channel:
+  it ends when the front end does (the driver handoff below). It reads its first
+  program from standard input, always runs on one scheduler without the JIT, the
+  profile or coverage (each sizes its tables by the first program), and refuses
+  `--embedded`, `--coverage` and `--source-root`. It inherits
+  `AGENTICA_VM_TRACE` from the front end, and drops the `profile` category with
+  one trace line (`session ignores profile`), so the front end can be profiled.
+  Its `main` calls `FrontEnd.serve_session` (`vm/session.c`), which reads lines
+  on the parent channel:
   - `chunk HEX` adds bytes of the next program, in lower-case hex. A line holds
     at most 1 MiB, so a chunk carries at most 512 KiB; a longer line, or a last
     line cut off, ends the child with status 1. The end of the channel ends it
