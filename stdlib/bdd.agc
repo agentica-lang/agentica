@@ -704,16 +704,16 @@ def start(ctx: Context, path: String) -> Context
   )
 end
 
-# The bytecode of the program `file`, compiled once per run for every scenario that starts it: `agentica compile` (with
-# the bytecode cache, so an unchanged program is not compiled again) writes a name of its own, which is then renamed to
-# the name of the program. One scenario compiles it and those that start meanwhile wait for it (`lock_program`). The
-# name counts the
-# real path and text of `file` and the environment that changes what the front end builds (`compile_env_line`), so a
-# step that rewrites the program or sets AGENTICA_PATH gets a new compile, but a change to a file it imports during the
-# run does not. `compile` gets the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox, --max-heap
-# SIZE and --max-depth N): under the --deny-* flags it refuses a native module that needs a build instead of building
-# it. An error means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does
-# not compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the
+# The bytecode of the program `file`, compiled once per run for every scenario that starts it: `agentica
+# compile` (with the bytecode cache, so an unchanged program is not compiled again) writes a name of its own,
+# which is then renamed to the name of the program. One scenario compiles it and those that start meanwhile
+# wait for it (`lock_program`). The name counts the real path and text of `file` and the environment that
+# changes what the front end builds (`compile_env_line`), so a step that rewrites the program or sets
+# AGENTICA_PATH gets a new compile, but a change to a file it imports during the run does not. `compile` gets
+# the run's words, as `agentica FILE.agc` did (the --deny-* flags, --sandbox, --max-heap SIZE and --max-depth
+# N): under the --deny-* flags it refuses a native module that needs a build instead of building it. An error
+# means: start through the front end, as `agentica FILE.agc` does. That is the way for a program that does not
+# compile (the front end prints its diagnostic), under `--deny-fs` (no file here can be looked at) and when the
 # runner gave no folder.
 def compiled(settings: Settings, file: String, env: Map[String, String], options: Process.Options) -> Result[String]
   return error("no folder for compiled programs", kind: "argument") if settings.programs == ""
@@ -732,11 +732,11 @@ def compiled(settings: Settings, file: String, env: Map[String, String], options
   made
 end
 
-# The lock of a program that is being compiled, taken when nobody else holds it. The system releases it with
-# the process
-# that holds it, so a scenario that is killed or passes its limit leaves the compile to the next one. The waits
-# grow, so
-# a long one costs few steps of the scenario's budget. An error means no lock: the caller compiles without it.
+# The lock of a program that is being compiled, taken when nobody else holds it. The
+# system releases it with the process that holds it, so a scenario that is killed or
+# passes its limit leaves the compile to the next one. The waits grow, so a long one costs
+# few steps of the scenario's budget. An error means no lock: the caller compiles without
+# it.
 def lock_program(path: String) -> Result[File.Handle]
   lock = try File.open(path, "append", 5000)
   pause = 10
