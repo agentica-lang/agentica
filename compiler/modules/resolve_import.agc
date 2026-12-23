@@ -72,7 +72,7 @@ def resolve_import(
   site: Failure.Site,
 ) -> Result[Resolution]
   if file.start_with?("std/")
-    key = try standard_for(settings, file, site, embedded?(importer.key))
+    key = try standard_for(settings, file, site, embedded?(importer.key) or importer.key == settings.std_root)
     return ok(plain(build, key))
   elsif file.start_with?("pkg/")
     return pkg(settings, build, importer, file, site)

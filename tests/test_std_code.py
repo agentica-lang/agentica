@@ -1,0 +1,228 @@
+"""std/code: tests/std/code_test.agc runs its cases; here are the ones that look from outside: what is left of the
+code's process when the caller ends or cancels it, and the environment of the caller."""
+import json
+import os
+import signal
+import subprocess
+
+import pytest
+
+from tests.agentica_test import (TESTS, WINDOWS, Pid, cli, host_only, kill_process, process_alive, run, scaled,
+                                 vm_environment, wait_until)
+
+POSIX = host_only(WINDOWS, "signals, ps, sh and links are POSIX")
+
+# The code writes its pid, then loops.
+LOOP = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  def main() -> Void
+    File.write_text("pid", System.pid().to_s, 1000).unwrap!
+    while true
+      _ = 1
+    end
+  end
+AGC
+
+def main() -> Void
+  task = Task.spawn(-> { Code.run(SOURCE, timeout_ms: 60000, allow: [Code.Access.Files]) })
+  while !File.stat("pid", 1000).ok?
+    Task.sleep(20)
+  end
+
+  puts("running")
+  IO.flush()
+  if System.args() == ["cancel"]
+    Task.cancel(task)
+    puts("cancelled")
+    IO.flush()
+  end
+
+  Task.sleep(60000)
+end
+"""
+
+ENVIRONMENT = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  def main() -> Void
+    child = Process.spawn_captured("sh", ["-c", "env"]).unwrap!
+    puts(Process.output(child, 5000).unwrap!.stdout)
+  end
+AGC
+
+def main() -> Void
+  puts(Code.run(SOURCE, allow: [Code.Access.Run]).unwrap!.output)
+  puts("--")
+  puts(Code.run(SOURCE, allow: [Code.Access.Run, Code.Access.Env]).unwrap!.output)
+end
+"""
+
+IMPORT = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  import Lib from "my lib/secret"
+
+  def main() -> Void
+    puts(Lib.TEXT)
+    Task.spawn(&Lib.bad)
+    Task.sleep(50)
+  end
+AGC
+
+def main() -> Void
+  done = Code.run(SOURCE).unwrap!
+  puts(done.output == "")
+  puts(done.problem&.code)
+  puts(Code.check(SOURCE).ok?)
+  crashed = Code.run(SOURCE, allow: [Code.Access.Files]).unwrap!
+  puts(crashed.output)
+  puts(crashed.problem&.position&.file)
+end
+"""
+
+
+KILLED = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  def main() -> Void
+    puts("step 1")
+    IO.flush()
+    _ = Process.spawn("kill", ["-KILL", System.pid().to_s])
+    Task.sleep(60000)
+  end
+AGC
+
+def main() -> Void
+  done = Code.run(SOURCE, timeout_ms: 30000, allow: [Code.Access.Run]).unwrap!
+  puts([done.output.strip, "#{done.status}", "#{done.problem&.code}"].join(" "))
+end
+"""
+
+LINKED = """\
+import Code from "std/code"
+
+SOURCE = "def main() -> Void\\n  puts(1)\\nend\\n"
+
+def main() -> Void
+  for allow in [[Code.Access.Files], []]
+    puts("#{Code.run(SOURCE, allow: allow)}".include?("status: 0"))
+  end
+end
+"""
+
+
+def test_the_std_code_tests_pass():
+    result = run(cli() + ["test", "--json", str(TESTS / "std" / "code_test.agc")], env=vm_environment())
+    report = json.loads(result.stdout)
+    failed = [(scenario["name"], scenario["error"]) for file in report["files"] for scenario in file["scenarios"]
+              if scenario["status"] != "passed"]
+    assert (result.code, report["passed"], failed) == (0, 21, []), report["files"][0]["error"]
+
+
+def ended(pid):
+    return wait_until(lambda: not process_alive(pid), scaled(15))
+
+
+@pytest.mark.parametrize("how", ["cancel", pytest.param("term", marks=POSIX), "kill"])
+def test_no_process_and_no_file_outlives_the_caller(tmp_path, how):
+    work, temporary = tmp_path / "work", tmp_path / "tmp"
+    work.mkdir()
+    temporary.mkdir()
+    (tmp_path / "loop.agc").write_text(LOOP, encoding="utf-8")
+    command = cli() + ["--no-cache", str(tmp_path / "loop.agc")] + (["cancel"] if how == "cancel" else [])
+    env = vm_environment({"TMPDIR": str(temporary)})
+    caller = subprocess.Popen(command, cwd=work, env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        assert caller.stdout.readline() == "running\n"
+        pid = Pid((work / "pid").read_text())
+        if how == "cancel":
+            assert caller.stdout.readline() == "cancelled\n"
+        else:
+            caller.send_signal(signal.SIGTERM) if how == "term" else caller.kill()
+        assert ended(pid)
+        assert (os.listdir(work), os.listdir(temporary)) == (["pid"], [])
+    finally:
+        caller.kill()
+        caller.wait()
+        caller.stdout.close()
+
+
+# Its check takes no end: each type is twice as long as the one before.
+SLOW = """\
+import Code from "std/code"
+
+def main() -> Void
+  lines = (1..34).map do |n| "  x#{n} = Pair(a: x#{n - 1}, b: x#{n - 1})" end
+  source = "struct Pair[A, B]\\n  a: A\\n  b: B\\nend\\n\\ndef main() -> Void\\n  x0 = 1\\n#{lines.join("\\n")}\\n  puts(x34)\\nend\\n"
+  puts("ready")
+  IO.flush()
+  puts(Code.run(source, timeout_ms: 2000))
+end
+"""
+
+
+def children(pid):
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    return [Pid(row.split()[0]) for row in listed.splitlines() if int(row.split()[1]) == pid]
+
+
+@POSIX
+def test_a_compile_ends_after_its_caller_was_killed(tmp_path):
+    (tmp_path / "slow.agc").write_text(SLOW, encoding="utf-8")
+    caller = subprocess.Popen(cli() + ["--no-cache", str(tmp_path / "slow.agc")], env=vm_environment(),
+                              stdout=subprocess.PIPE, text=True)
+    found = []
+    try:
+        assert caller.stdout.readline() == "ready\n"
+        while not found and caller.poll() is None:
+            found = children(caller.pid)
+        caller.kill()
+        assert found and ended(found[0])
+    finally:
+        caller.kill()
+        caller.wait()
+        caller.stdout.close()
+        for pid in found:
+            if process_alive(pid):
+                kill_process(pid)
+
+
+@POSIX
+def test_a_program_of_the_code_sees_the_environment_only_with_env(tmp_path):
+    (tmp_path / "env.agc").write_text(ENVIRONMENT, encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "env.agc")], env=vm_environment({"CALLER_SECRET": "hidden"}))
+    bare, whole = result.stdout.split("--\n")
+    assert result.code == 0 and "PATH=" in bare, result.stderr
+    assert "CALLER_SECRET" not in bare and "CALLER_SECRET=hidden" in whole
+
+
+@POSIX
+def test_code_that_the_system_stops_is_a_problem(tmp_path):
+    (tmp_path / "killed.agc").write_text(KILLED, encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "killed.agc")], env=vm_environment())
+    assert result.stdout == 'step 1 137 some("RUNTIME-KILLED")\n', result.stderr
+
+
+@POSIX
+def test_a_link_with_the_name_of_the_code_changes_nothing(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "dep.agc").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "code.agc").symlink_to("sub/dep.agc")
+    (tmp_path / "linked.agc").write_text(LINKED, encoding="utf-8")
+    result = run(cli() + ["linked.agc"], cwd=tmp_path, env=vm_environment())
+    assert result.stdout == "true\ntrue\n", result.stderr
+
+
+def test_the_code_imports_files_of_the_caller_only_with_files(tmp_path):
+    (tmp_path / "my lib").mkdir()
+    (tmp_path / "my lib" / "secret.agc").write_text(
+        'TEXT = "hidden"\n\ndef bad() -> Void\n  puts([1][3])\nend\n', encoding="utf-8")
+    (tmp_path / "import.agc").write_text(IMPORT, encoding="utf-8")
+    result = run(cli() + ["import.agc"], cwd=tmp_path, env=vm_environment())
+    assert result.stdout.split("\n")[:-1] == [
+        "true", 'some("CHECK-IMPORT-IO")', "false", "hidden", "", 'some("my lib/secret.agc")'], result.stderr

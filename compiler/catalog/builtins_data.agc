@@ -557,6 +557,8 @@ ERROR_KINDS: List[String] = [
   "archive.too_large",
   "archive.unsafe",
   "binary.too_large",
+  "code.check",
+  "code.failed",
   "heap.empty",
   "http.digest",
   "option_parser.help",

@@ -26,6 +26,7 @@ struct Options
   dump: Bool
   dump_ir: Bool
   no_cache: Bool
+  guest: String
   steps: List[String]
   words: List[String]
 end
@@ -55,6 +56,7 @@ def parse(arguments: List[String], version: String) -> Parsed
     dump: false,
     dump_ir: false,
     no_cache: false,
+    guest: "",
     steps: [],
     words: [],
   )
@@ -122,6 +124,7 @@ ONCE = {
   "--version": 0, "--deny-run": 0, "--deny-net": 0, "--deny-fs": 0, "--deny-env": 0, "--deny-native": 0,
   "--sandbox": 0, "--max-steps": 1, "--max-heap": 1, "--max-depth": 1, "--seed": 1, "--flush-timeout": 1,
   "--schedulers": 1, "--jit": 1, "--dump": 0, "--dump-ir": 0, "--ai": 0, "--json": 0, "--no-cache": 0, "--coverage": 1,
+  "--guest": 1,
 }
 JIT_MODES: Set[String] = Set.new(["off", "on", "always"])
 DIGITS = "0123456789"
@@ -192,6 +195,7 @@ def apply(options: Options, word: String, value: String) -> Applied
     "--schedulers" -> schedulers(options, value)
     "--jit" -> jit(options, value)
     "--coverage" -> coverage(options, value)
+    "--guest" -> guest(options, value)
     _ -> flush_timeout(options, value)
   end
 end
@@ -255,6 +259,13 @@ def coverage(options: Options, value: String) -> Applied
   return Applied.Refused("--coverage needs a file name") if value == ""
 
   Applied.Changed(options.with(coverage: value))
+end
+
+# The most milliseconds that the front end of a `--guest` child may take.
+def guest(options: Options, value: String) -> Applied
+  return Applied.Refused("--guest needs milliseconds") if !digits?(value) or value.length > 12
+
+  Applied.Changed(options.with(guest: value))
 end
 
 # The flag passes the text as it was typed (a leading zero stays).

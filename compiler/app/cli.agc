@@ -60,6 +60,7 @@ import Add from "cli_add"
 import CliCheck from "cli_check"
 import CliDoc from "cli_doc"
 import CliFmt from "cli_fmt"
+import CliGuest from "cli_guest"
 import CliInit from "cli_init"
 import CliLint from "cli_lint"
 import CliNative from "cli_native"
@@ -165,6 +166,8 @@ end
 # The first word picks the command; a word that is not a command is the source file of a run.
 def dispatch(session: Session) -> Int
   words = session.options.words
+  return guest(session, words) if session.options.guest != ""
+
   first = ""
   if words.size > 0
     first = words[0]
@@ -841,6 +844,30 @@ def with_buffer(session: Session, file: String, then: Fn[Session, Int]) -> Int
         ),
       )
   end
+end
+
+# `--guest` (cli_guest.agc): runs the program on the standard input, or with `check` only checks it.
+# The time limit ends the child when its parent was killed: the compile hears nothing of that.
+def guest(session: Session, words: List[String]) -> Int
+  return emit(Reply.failed(2, Texts.usage_text())) if words != [] and words != ["check"]
+
+  Task.spawn(-> { expire(session.options.guest.to_i.unwrap_or(0)) })
+  case StdinBuffer.take()
+    StdinBuffer.Taken.Failed(message) -> emit(Reply.failed(2, "agentica: #{message}\n"))
+    StdinBuffer.Taken.Got(buffer) ->
+      settings = CliRun.settings(session.settings, session.options.deny)
+      given = session.with(settings: settings, buffer_file: CliGuest.FILE, buffer_shown: buffer.shown)
+      case CliGuest.answer(settings, session.options.deny, buffer, words != [])
+        CliGuest.Answer.Checked -> verdict(given, CliGuest.FILE, Core.Verdict.Passed)
+        CliGuest.Answer.Rejected(problem) -> reject(given, problem, CliGuest.FILE, 1)
+        CliGuest.Answer.Program(bytes) -> start(given, [CliGuest.FILE], bytes)
+      end
+  end
+end
+
+def expire(limit_ms: Int) -> Void
+  Task.sleep(limit_ms)
+  System.exit(2)
 end
 
 # A source file: read, link, check, and then do what the command and the options say.

@@ -41,7 +41,8 @@ end
 ## cache keeps the programs of such runs apart. native_policy is the native policy of the command line and of the
 ## environment (`--native-build`, `--native-prebuilt-only` and their variables), in the text of
 ## NativePrebuilt.layers_text ("" for none): the builder puts it before the manifest's, and the bytecode cache key
-## holds it.
+## holds it. std_root is the canonical path of a root file that the front end itself writes, which may import
+## std/internal/ ("" for none).
 struct Settings
   std: StdProvider
   embedded_bdd: Bool
@@ -54,6 +55,7 @@ struct Settings
   test_build: Bool
   native_denied: Bool
   native_policy: String
+  std_root: String
 end
 
 ## Settings for a stdlib/ folder and an environment. The version is "": a program that writes .agcb files sets it
@@ -71,6 +73,7 @@ def settings(workspace: Workspace.Workspace, stdlib: String, env: Env) -> Settin
     test_build: false,
     native_denied: false,
     native_policy: "",
+    std_root: "",
   )
 end
 
@@ -89,5 +92,6 @@ def embedded_settings(workspace: Workspace.Workspace, env: Env, version: String,
     test_build: false,
     native_denied: false,
     native_policy: "",
+    std_root: "",
   )
 end

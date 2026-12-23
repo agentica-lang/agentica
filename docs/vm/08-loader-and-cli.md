@@ -151,6 +151,21 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   refuses `--schedulers` and `--jit` (exit 2), since the VMs it starts would not
   get them; they read the variables.
 - `--jit MODE` and `AGENTICA_JIT` (§6.4): a bad flag or variable exits 2.
+- `agentica [OPTIONS] --guest MS [check]` is the child of `std/code`; no help text
+  names it. The program comes on standard input (`compiler/app/cli_guest.agc`),
+  so no file holds it and none is left when the caller is killed. With
+  `--deny-fs` the front end reads no file for it: its imports find only `std/`.
+  A run compiles it under `std/internal/code_host.agc`, whose `main` runs the
+  program's `main` in a task and writes how it ended on the parent channel. Each
+  such line starts with a key that the parent sends first on the channel, so
+  the program, which can write to the channel and to stderr, cannot write one.
+  What is on stderr is a diagnostic of the front end only when the line that says
+  that the program started never came. The end of the channel ends the child once
+  the program runs. Before that, the front end ends itself after MS milliseconds:
+  it does not read the channel, whose first line is for the host module. Neither
+  holds while the program computes its constants, before the host module's
+  `main`: if the caller is killed then, nothing ends the child until they are
+  done.
 - `run --session -` is the child of `agentica repl`, started by
   `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
   it ends when the front end does (the driver handoff below). It reads its first

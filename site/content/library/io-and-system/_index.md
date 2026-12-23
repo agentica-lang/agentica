@@ -7,6 +7,7 @@ description: Standard input and output, files, other programs, the network, and 
 - [IO](/library/io-and-system/io/): print to standard output and error, and read standard input.
 - [File, Dir and Path](/library/io-and-system/files/): read and write files, list and create directories, and build paths.
 - [Process](/library/io-and-system/process/): start other programs, talk to them and wait for them.
+- [Code](/library/io-and-system/code/) (`std/code`): check and run Agentica code that arrives as text, with limits.
 - [TCP, UDP, TLS and HTTP](/library/io-and-system/network/): DNS lookups, sockets, an HTTP client and an HTTP server.
 - [Archive](/library/io-and-system/archive/): extract named files from TAR and ZIP archives into a new private directory.
 - [Logger](/library/io-and-system/logger/): levels, named handlers, and text or JSON lines on stderr.

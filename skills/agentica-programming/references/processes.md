@@ -283,3 +283,24 @@ Terminal.size() -> Result[Terminal.Size]             # rows, cols of stdout's (e
 - Not a terminal (a pipe, a file): `raw` and `size` are `io.failed` errors.
 - Resize: `System.subscribe([System.Signal.Winch])`, then `Terminal.size` on
   each value; works on Windows too.
+
+## Running code held as text (`std/code`)
+
+`import Code from "std/code"`, for a tool that runs code it is given:
+
+- `Code.check(source)` -> `Result[Void]` runs nothing; its error has kind
+  `code.check`, and `details` with `code`, `file`, `line` and `column`.
+- `Code.run(source, timeout_ms: 10_000, max_heap: 268_435_456, max_output:
+  1_048_576, allow: [])` -> `Result[Code.Outcome]` runs a program with a `main`
+  in a process of its own. `Outcome` has `output` (stdout, then stderr),
+  `status` and `problem: Optional[Code.Problem]` (`code`, `message`,
+  `position: Optional[Code.Position]`).
+- A failure of the code is in `problem`, with what it printed; `error` means it
+  could not be started. `status` is -1 when a limit of time or output stopped
+  it. A crash that `problem` does not tell is a JSON line in `output`. Limits:
+  `RUNTIME-TIME-LIMIT`, `RUNTIME-HEAP-LIMIT`, `RUNTIME-OUTPUT-LIMIT`;
+  `RUNTIME-KILLED` when the system stopped it (status 137, 139 or 134).
+- `allow` takes `Code.Access.Files`, `Net`, `Run` and `Env`; native code never
+  runs. It is not a container, and `max_heap` leaves out native buffers
+  (`OpenSSL.KDF.scrypt`) and the compile: run hostile code inside a container
+  with a memory limit as well.

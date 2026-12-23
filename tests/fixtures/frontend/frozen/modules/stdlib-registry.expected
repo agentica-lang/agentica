@@ -7,6 +7,7 @@ std/bdd/match.agc
 std/bdd/tags.agc
 std/binary.agc
 std/cache.agc
+std/code.agc
 std/cookie.agc
 std/derive.agc
 std/eag.agc
@@ -14,6 +15,7 @@ std/heap.agc
 std/html.agc
 std/http.agc
 std/internal/archive_zip.agc
+std/internal/code_host.agc
 std/internal/websocket.agc
 std/logger.agc
 std/mime.agc

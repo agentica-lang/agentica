@@ -8,6 +8,7 @@ bdd/match.agc
 bdd/tags.agc
 cache.agc
 binary.agc
+code.agc
 cookie.agc
 derive.agc
 eag.agc
@@ -35,4 +36,5 @@ test/units.agc
 toml.agc
 uri.agc
 internal/archive_zip.agc
+internal/code_host.agc
 internal/websocket.agc

@@ -27,6 +27,7 @@ STD_PAGES = {
   "std/bdd": "testing/bdd",
   "std/binary": "text-and-data/binary",
   "std/cache": "concurrency/cache",
+  "std/code": "io-and-system/code",
   "std/cookie": "text-and-data/cookie",
   "std/derive": "text-and-data/derive",
   "std/eag": "text-and-data/eag",

@@ -89,6 +89,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 # Windows has no check mode of the young chunks (AGENTICA_GC_YOUNG=check), which tests/test_vm_multicore.py and one
 # case of tests/test_cli_repl.py need. Windows writes libgc's GC_PRINT_STATS log to gc.log or the debugger, not to the
 # stderr that the collection bound of tests/test_single_binary.py reads, and macOS has no measured bound for it.
+# tests/test_std_code.py ends a caller with SIGTERM, finds a child with ps, starts env from sh, kills the code and
+# makes a link in five cases.
 # Golden fixtures named -posix or -windows are allowed by name (host_only_fixture).
 _NEEDS_POSIX = frozenset({
     "tests/test_bdd_feature_hooks.py", "tests/test_bdd_integration.py", "tests/test_bdd_posix.py",
@@ -107,7 +109,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_vm_dns.py", "tests/test_error_kinds.py", "tests/test_vm_signals.py", "tests/test_examples.py",
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
     "tests/test_vm_list_float32.py", "tests/test_cli_repl.py", "tests/test_vm_udp.py", "tests/test_unit_test_groups.py",
-    "tests/test_check_groups.py",
+    "tests/test_check_groups.py", "tests/test_std_code.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
@@ -209,7 +211,7 @@ AREAS = {
             "tests/test_std_analysis.py",
             "tests/test_prop_codecs.py",
             "tests/test_std_archive.py", "tests/test_std_archive_zip.py",
-            "tests/test_std_binary.py", "tests/test_std_cookie.py", "tests/test_std_derive.py", "tests/test_std_heap.py", "tests/test_std_html.py", "tests/test_std_mime.py",
+            "tests/test_std_binary.py", "tests/test_std_code.py", "tests/test_std_cookie.py", "tests/test_std_derive.py", "tests/test_std_heap.py", "tests/test_std_html.py", "tests/test_std_mime.py",
             "tests/test_std_option_parser.py", "tests/test_std_queue.py",
             "tests/test_std_regex.py", "tests/test_std_toml.py", "tests/test_std_uri.py",
             "tests/test_stdlib_prelude.py",
