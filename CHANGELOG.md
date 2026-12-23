@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the command `agentica repl`. To try code, write a file and run it; a program that runs entries over a session uses `Code.open` and `Code.enter` of `std/code` (#2392).
+
 ### Changed
 
 - **Breaking:** `agentica test` runs as many test files and scenarios at once as the CPU has cores, at most 4. Use `--jobs 1`, the old behavior, when they share a port, a folder or a database (#2408).
@@ -23,7 +27,6 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `agentica test --jobs N`: a feature whose `before_all` fails has the same report as with one job: one failed scenario, and the others not run (#2408).
 - `agentica test`: a `before_all` that fails is no longer shown as `RUNTIME-BDD-PREMATURE-EXIT` when its worker ends early, and scenarios that start at once compile their program one time, not once each (#2408).
-- `agentica repl`: a codec after a type is declared again, a crash with a long message and a call of `Process.parent_send` no longer end the session. A name written with a type alias is dropped when the alias stands for another type later, and a name that cannot be kept no longer gives its older value (#2395).
 - `Codec.decode`, `encode`, `from` and `members` written as functions refuse a first argument that is no codec (`CHECK-TYPE-MISMATCH`), and not only when the program runs (#1166).
 - macOS: `Process.close` of a child started with `pgroup: true` that has just ended no longer stops the program with `RUNTIME-PROCESS-CLOSE`, and `Process.signal_group` of one is no error.
 

@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "349e544e3d03"
+source_hash: "8907e507c036"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -22,27 +22,6 @@ end
 ```sh
 agentica greet.agc Ana Bob    # prints one greeting per name
 ```
-
-## REPL {#repl}
-
-`agentica repl` lee fragmentos de la entrada estándar y ejecuta cada uno en una sesión: los nombres que vincula un fragmento, las funciones, estructuras y constantes que declara y las tareas que inicia siguen activos para los siguientes fragmentos. Un fragmento que termina en una expresión imprime su valor y su tipo:
-
-```sh
-$ agentica repl
-agc> xs = [1, 2, 3]
-agc> def total(items: List[Int]) -> Int = items.sum()
-agc> total(xs) * 10
-=> 60 : Int
-```
-
-- Un fragmento es una línea, o más mientras las líneas que van hasta ahora lo dejen abierto (un `def` sin su `end`, un corchete abierto, un comentario de documentación `##`); una línea vacía descarta un fragmento a medias. Cuentan todas las líneas, también los comandos, así que un mensaje dice `(repl):12:5`.
-- Una declaración hecha de nuevo sustituye a la anterior: una función que llamaba a la `f` antigua llama a la nueva. Una estructura o enum declarado con otra forma descarta los nombres cuyos valores tienen la forma antigua, o que guardan un tipo así (una estructura con un campo de ese tipo), y la respuesta los lista. También se descarta un nombre escrito con un alias de tipo cuando el alias representa otro tipo. Un enum no puede tomar el nombre de una estructura de la sesión (`REPL-KIND-CHANGE`; primero `:reset`).
-- Los nombres que empiezan como el código que la sesión escribe alrededor de un fragmento (`repl_entry_`, `ReplEntry`, `repl_shown_`) dan `REPL-RESERVED-NAME`. Un nombre cuyo tipo la sesión no puede escribir (privado de un archivo importado, o de un archivo que la sesión no importa) no se guarda, ni tampoco el valor que tenía antes, y la respuesta lo dice (`skipped`). Un alias que exporta un archivo importado lo guarda: `x: Models.User = ...`.
-- Un nombre conserva su tipo: `x = "s"` después de `x = 1` es `CHECK-TYPE-MISMATCH`. `x: String = "s"` le da un tipo nuevo.
-- Un problema deja la sesión como estaba. Un fallo muestra su diagnóstico, y las tareas que el fragmento inició antes siguen ejecutándose. `System.exit(n)` termina la sesión con el código de salida `n`.
-- Comandos, al principio de un fragmento: `:type EXPR` imprime el tipo y no ejecuta nada, `:load FILE` carga las declaraciones de un archivo como un solo fragmento, `:reset` empieza una sesión nueva, `:quit` la termina (igual que el fin de la entrada estándar), `:help` los lista. Uno incorrecto da `REPL-UNKNOWN-COMMAND` o `REPL-USAGE`. Un archivo que `:load` carga conserva su parte `private`, sus importaciones parten de su carpeta, y un mensaje señala sus líneas; uno que no se puede leer da `QUERY-USAGE`.
-- `--json` imprime un objeto por fragmento y por comando en la salida estándar, cada uno con `entry` (su número en la sesión), `line` (su primera línea) y `ok`. Un fragmento que se ejecutó añade `value` y `type` cuando muestra uno, `bound` (los nombres que vinculó, con sus tipos), `declared`, `dropped` y `skipped`, todos vacíos cuando falló; un problema añade `diagnostic`. `:type` añade `type`, `:help` `commands`, `:reset` `"reset":true`, y un fragmento a medias que una línea vacía descarta `"discarded":true`. Lo que imprimen los fragmentos va a la salida de error estándar.
-- Los fragmentos se ejecutan en un proceso hijo, `agentica run --session -`, siempre en un solo planificador y sin el JIT, el perfil ni la cobertura; las opciones de ejecución (`--max-steps`, `--seed`, `--deny-*`) llegan a él. Código de salida: 0 al final de la entrada estándar o después de `:quit`, 1 cuando la entrada estándar termina dentro de un fragmento (`REPL-INCOMPLETE`). `System.exit(n)` en un fragmento termina la sesión en silencio con el código de salida `n` (en `--json`, la respuesta tiene `exited`). Cuando el hijo termina durante un fragmento por un error fatal, como el límite de pasos, la respuesta del fragmento es `REPL-SESSION-LOST`, después de ese error (`cause` en `--json`), y la sesión termina con el código de salida del hijo.
 
 ## Comprobar y errores {#check-and-errors}
 
@@ -225,7 +204,6 @@ Tras un pico de memoria, el recolector devuelve al sistema las páginas del heap
 
 | Comando | Hace |
 |---|---|
-| `repl` | ejecuta los fragmentos uno a uno en una sesión; ver [REPL](#repl) |
 | `check [PATH...]` | comprueba cada archivo `.agc` de los archivos y carpetas indicados, o de la carpeta actual si no hay PATH; ver [Comprobar y errores](#check-and-errors) |
 | `check --stdin FILE` | comprueba el texto de la entrada estándar como si `FILE` lo contuviera, para un búfer de editor que no está guardado. `FILE` no tiene que existir, pero su carpeta es donde se encuentran las importaciones, `agentica.toml` y `agc_libs/`; los demás archivos vienen del disco. Con `--json`, el diagnóstico nombra `FILE` |
 | `lint [PATH...]` | sugiere cambios de estilo; ver [Sugerir cambios de estilo](#suggest-style-changes) |

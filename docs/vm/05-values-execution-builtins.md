@@ -250,8 +250,8 @@ does not make obvious:
   points again what it derived from one (the bytes of a text).
   `agc_task_stepper` refuses a stepper without a hook. The barrier of a native
   callback has none and does not go through it: only the start and the end
-  of a turn evacuate, and the barrier is on no stack then. The session child of
-  `agentica repl` runs without young chunks, whatever the setting: it keeps
+  of a turn evacuate, and the barrier is on no stack then. The child of a
+  session of `std/code` runs without young chunks, whatever the setting: it keeps
   the answer of an entry across a wait.
 - An evacuation also runs at the end of a turn, before the park is published
   or the task is queued again, and then lets every chunk go, the pointer-free

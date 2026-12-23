@@ -174,10 +174,9 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   output. No key is needed, since that child has no descriptor of the channel.
   The process ends at the end of the channel, also during a compile, and its
   child with it. MS is not used.
-- `run --session -` is the child of `agentica repl` and of a session of
-  `std/code`, started by `FrontEnd.spawn_session` as
-  `run --driver-pid PID OPTIONS... --session -`, so it ends when the front end
-  does (the driver handoff below). It reads its first program from standard
+- `run --session -` is the child of a session of `std/code`, started by
+  `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
+  it ends when the front end does (the driver handoff below). It reads its first program from standard
   input, always runs on one scheduler without the JIT, the profile or coverage
   (each sizes its tables by the first program), and refuses `--embedded`,
   `--coverage` and `--source-root`. It inherits `AGENTICA_VM_TRACE` from the
@@ -195,8 +194,8 @@ parser is `agc_launch_parse` (`vm/launch.c`).
     have any types): the value to show (a String, Void for none, or any value,
     shown inspected) and the values of the slots `WRITES`.
   - Each entry gets one JSON line: `ok: true` with `value`, `ok: false` with the
-    `diagnostic` of a crash and its `text` in the run's style, `ok: false` with
-    `invalid` when FN ran but gave back no List or struct of the right size
+    `diagnostic` of a crash (`code`, `file`, `message`, `range`), `ok: false`
+    with `invalid` when FN ran but gave back no List or struct of the right size
     (its slots are not written; with `over: true` the value was too long for a
     line of the channel), or `ok: false` with `refused`, which changed nothing.
     A crash message is cut at 32 KiB. The entries cannot use the channel:

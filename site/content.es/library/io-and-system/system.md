@@ -2,7 +2,7 @@
 title: System, Time y Random
 weight: 5
 description: Argumentos del programa, variables de entorno, códigos de salida, relojes y números aleatorios.
-source_hash: "3d6ebfee2d37"
+source_hash: "0c2eeb933d41"
 ---
 
 ## System.args {#systemargs}
@@ -30,7 +30,7 @@ end
 System.program_name() -> String
 ```
 
-La ruta del programa principal tal como se dio, como `$PROGRAM_NAME` de Ruby: `app/tool.agc` para `agentica app/tool.agc`, y el archivo `.agcb` para `agentica run -- app/tool.agcb`. `System.args` no la incluye. Con `agentica test` es el archivo de prueba (o el archivo de pasos de una ejecución de BDD); en `agentica repl` es `"(repl)"`, y un programa incrustado da `""`. `Path.real` da su ruta completa, a partir de la cual un programa halla los archivos que están junto a él:
+La ruta del programa principal tal como se dio, como `$PROGRAM_NAME` de Ruby: `app/tool.agc` para `agentica app/tool.agc`, y el archivo `.agcb` para `agentica run -- app/tool.agcb`. `System.args` no la incluye. Con `agentica test` es el archivo de prueba (o el archivo de pasos de una ejecución de BDD); en una sesión de [`std/code`](/library/io-and-system/code/#codeopen-codeenter-and-codeclose) es `"(code)"`, y un programa incrustado da `""`. `Path.real` da su ruta completa, a partir de la cual un programa halla los archivos que están junto a él:
 
 ```agentica {mode="check"}
 def main() -> Void
@@ -261,7 +261,7 @@ false
 
 ## FrontEnd {#frontend}
 
-`FrontEnd.hand_off(program, options, arguments)`, `FrontEnd.std_source(path)` y `FrontEnd.stdin_bytes()` pertenecen al front end del binario `agentica`. Ese binario compila un programa y se lo pasa a la VM: `hand_off` toma el programa compilado (un `Bytes`) y lo ejecuta en un runtime nuevo con las opciones de VM y los argumentos dados, `std_source` lee un código fuente de `std/` incrustado por su ruta en `stdlib/`, y `stdin_bytes` lee la entrada estándar hasta el final como un `Result[Bytes]` (un error si supera los 16 MiB o si la lectura falla; una llamada posterior sigue leyendo desde donde quedó). `FrontEnd.spawn_session(command, options, json)` inicia el hijo que mantiene la sesión de `agentica repl`, que termina cuando termina el front end, y `FrontEnd.serve_session()` es el bucle principal de ese hijo (`agentica run --session`): carga cada fragmento sobre el programa en ejecución y responde por el canal del padre. El hijo siempre corre en un solo planificador, sin JIT, sin perfil ni cobertura. No son para tus programas: un programa que las llame, y cualquier front end que ejecute `agentica run`, se detiene con `RUNTIME-FRONT-END-ONLY`. No necesitan ningún flag.
+`FrontEnd.hand_off(program, options, arguments)`, `FrontEnd.std_source(path)` y `FrontEnd.stdin_bytes()` pertenecen al front end del binario `agentica`. Ese binario compila un programa y se lo pasa a la VM: `hand_off` toma el programa compilado (un `Bytes`) y lo ejecuta en un runtime nuevo con las opciones de VM y los argumentos dados, `std_source` lee un código fuente de `std/` incrustado por su ruta en `stdlib/`, y `stdin_bytes` lee la entrada estándar hasta el final como un `Result[Bytes]` (un error si supera los 16 MiB o si la lectura falla; una llamada posterior sigue leyendo desde donde quedó). `FrontEnd.spawn_session(command, options, json)` inicia el hijo que ejecuta los fragmentos de una sesión de `std/code`, que termina cuando termina el front end, y `FrontEnd.serve_session()` es el bucle principal de ese hijo (`agentica run --session`): carga cada fragmento sobre el programa en ejecución y responde por el canal del padre. El hijo siempre corre en un solo planificador, sin JIT, sin perfil ni cobertura. No son para tus programas: un programa que las llame, y cualquier front end que ejecute `agentica run`, se detiene con `RUNTIME-FRONT-END-ONLY`. No necesitan ningún flag.
 
 ## Time.now_ms {#timenow_ms}
 

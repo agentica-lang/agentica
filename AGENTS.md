@@ -131,11 +131,11 @@ broken VM or test runner cannot make its own tests pass.
 - Diagnostic codes are stable, prefixed by stage (`LEX-`, `PARSE-`, `CHECK-`,
   `RUNTIME-`, `LOWER-`, `BYTECODE-`) or by area (`PKG-`: the manifest, the lock
   and the package cache; `QUERY-`: the query commands, exit 2; `LINT-`: the
-  suggestions of `agentica lint`, which are not errors; `REPL-`: the commands
-  and entries of `agentica repl`), and carry a
-  source span. A `PKG-` error about `agentica.toml` or `agentica.lock` carries
-  the file and the key path instead (`key_path` in `--json`; a missing or
-  unreadable file has the file alone). Tests assert the code (and the span, or
+  suggestions of `agentica lint`, which are not errors; `SESSION-`: the
+  entries of a session of `std/code`), and carry a source span. A `PKG-` error
+  about `agentica.toml` or `agentica.lock` carries the file and the key path
+  instead (`key_path` in `--json`; a missing or unreadable file has the file
+  alone). Tests assert the code (and the span, or
   the file and key path, when it matters), never message text.
 - `compiler/` is the front end: every language change (syntax, checker rule,
   builtin row, builtin record or enum entry, message text) goes there, with its

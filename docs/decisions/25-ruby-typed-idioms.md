@@ -27,6 +27,12 @@ one exists.
 - **`eval` and `binding`:** no code from strings inside the running program:
   the checker must know every name and type. Code that arrives as text runs in a
   process of its own with `std/code`, and only text comes back.
+- **An interactive command** (`irb`, `agentica repl`, which 0.34 to 0.48 had):
+  it is not comfortable with static types, where every declaration needs its
+  types and a new version of a struct leaves the old values behind, and every
+  language feature had to work there too. To try something, write a file and run
+  it. A program that needs names to live on between entries uses a session of
+  `std/code` (`site/content/library/io-and-system/code.md`).
 - **Monkey patching and refinements:** builtin types and modules are fixed;
   write a function.
 - **Hooks** (`included`, `inherited`, `method_added`), **mixins** (`include`,
