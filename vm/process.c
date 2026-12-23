@@ -397,6 +397,15 @@ static void finished(proc *p, int64_t status) {
   if (p->linked) unlink_child(p);
 }
 
+/* Signals the group of P. Where a refusal may mean that only zombies are left (macOS), the child alone tells: it takes
+   the signal, as a zombie too, unless the refusal is real. A reaped child's pid may be another process's, so then the
+   group counts as gone. */
+static int signal_group(const proc *p, int sig) {
+  int rc = uv_kill(-p->process.pid, sig);
+  if (rc != UV_EPERM || !agc_proc_denied_group_may_be_exit()) return rc;
+  return p->running ? uv_kill(p->process.pid, sig) : UV_ESRCH;
+}
+
 /* UV_ESRCH means the child has already ended and only its exit callback is still to come, which is the state we wanted:
    it is not a failed stop. The mask is deliberate on every system, with no #ifdef. On Windows, TerminateProcess on an
    ended process fails and libuv maps that to UV_ESRCH. On POSIX a zombie still takes a signal, so ESRCH there means
@@ -409,7 +418,7 @@ static int signal_child(proc *p, int sig) {
   /* The group's id is the child's pid: libuv's spawn returns after the child's setsid, so the group exists while the
      child runs. A group that is gone (ESRCH) leaves the child alone to signal, and only while it is unreaped: a reaped
      pid may already be another process's. A group the end-of-run wait found gone (group_gone) is not signalled. */
-  int rc = p->group && !p->group_gone && p->process.pid > 0 ? uv_kill(-p->process.pid, sig) : UV_ESRCH;
+  int rc = p->group && !p->group_gone && p->process.pid > 0 ? signal_group(p, sig) : UV_ESRCH;
   if (rc == UV_ESRCH && p->running) rc = uv_process_kill(&p->process, sig);
   if (rc == UV_EPERM && agc_proc_denied_stop_is_exit()) rc = UV_ESRCH;
   if (rc == UV_ESRCH) rc = 0;
@@ -570,7 +579,8 @@ static void await_exits(guard *g, bool grace) {
 
 /* True while a group in its grace still has a process. A leader reaped during the grace leaves `first`, not
    `graced`, and its group id stays its own while any member lives (grace_over). A group found empty (ESRCH) is
-   marked gone and skipped from then on; any other failure (EPERM) counts as gone for this probe only. */
+   marked gone and skipped from then on; any other failure counts as gone for this probe only
+   (EPERM: on macOS a group of zombies, elsewhere one of another user). */
 static bool groups_alive(const guard *g) {
   bool alive = false;
   for (proc *p = g->graced; p; p = p->grace_next) {
@@ -816,7 +826,7 @@ static int send_signal(proc *p, int sig, bool to_group) {
   if (p->closed) return SIGNAL_CLOSED;
   if (to_group && !p->group) return SIGNAL_NO_GROUP;
   if (!p->running) return SIGNAL_EXITED;
-  int rc = to_group ? uv_kill(-p->process.pid, sig) : uv_process_kill(&p->process, sig);
+  int rc = to_group ? signal_group(p, sig) : uv_process_kill(&p->process, sig);
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "signal pid=%d sig=%d group=%d rc=%d", (int)p->process.pid, sig,
             to_group ? 1 : 0, rc);
   return rc;

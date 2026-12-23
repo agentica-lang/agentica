@@ -115,6 +115,8 @@ bool agc_proc_groups(void) { return false; }
 
 bool agc_proc_denied_stop_is_exit(void) { return true; }
 
+bool agc_proc_denied_group_may_be_exit(void) { return false; }
+
 bool agc_proc_ptys(void) { return false; }
 
 int agc_proc_pty_resize(intptr_t fd, int rows, int cols) {

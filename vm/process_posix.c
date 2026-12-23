@@ -68,6 +68,14 @@ bool agc_proc_groups(void) { return true; }
 
 bool agc_proc_denied_stop_is_exit(void) { return false; }
 
+bool agc_proc_denied_group_may_be_exit(void) {
+#ifdef __APPLE__
+  return true;
+#else
+  return false;
+#endif
+}
+
 int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len) {
   for (;;) {
     ssize_t n = read((int)fd, buf, len);
