@@ -1,7 +1,7 @@
 /*
- * The FrontEnd builtins (agc_front_end_builtins), which only the front end of the binary may call: hand_off gives
- * the compiled program to the driver and ends the run; std_source reads a std/ source the binary carries; stdin_bytes
- * reads standard input; spawn_session starts the child of a session of std/code. Any other runtime has no agc_front_end and
+ * The FrontEnd builtins (agc_front_end_builtins), which only the front end of the binary may call: hand_off gives the
+ * compiled program to the driver and ends the run; std_source reads a std/ source the binary carries; stdin_bytes reads
+ * standard input; spawn_session starts the child of a session of std/code. Any other runtime has no agc_front_end and
  * fails with RUNTIME-FRONT-END-ONLY; serve_session (vm/session.c) runs only in that child. Std.source
  * (agc_std_builtins) reads the same sources for every program. Service layer.
  * Design: docs/vm/08-loader-and-cli.md.

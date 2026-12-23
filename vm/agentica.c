@@ -352,8 +352,8 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   /* The file is the first word; the arguments of an embedded program start where the file would have been. */
   int first = i + 1;
   if (options.session) {
-    /* The child of a session of std/code (vm/session.c): its first program comes on stdin ("-"), and a session never has
-       the JIT, the coverage or the profile, which size their tables by that program. The child of the front end
+    /* The child of a session of std/code (vm/session.c): its first program comes on stdin ("-"), and a session never
+       has the JIT, the coverage or the profile, which size their tables by that program. The child of the front end
        inherits AGENTICA_VM_TRACE, so a profile of the front end leaves it out of the session and says so. */
     if (options.embedded || options.coverage || options.source_root[0] || strcmp(argv[i], "-") != 0) {
       fprintf(stderr, "%s: --session takes its program on stdin (-), without --embedded, --coverage or --source-root\n",

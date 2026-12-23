@@ -1,8 +1,9 @@
 /*
- * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of a session of std/code. It reads each entry from the parent channel (what the entry adds to the session's program, then the entry
- * function and its slots), loads it over the running program (agc_load_session), runs the program's new init function
- * and then the entry as tasks, keeps the values the entry gives back in the session slots, and answers one JSON line.
- * Tasks that an entry starts live on. Service layer. Design: docs/vm/08-loader-and-cli.md (§8, §9).
+ * FrontEnd.serve_session: the main loop of `agentica run --session`, the child of a session of std/code. It reads each
+ * entry from the parent channel (what the entry adds to the session's program, then the entry function and its slots),
+ * loads it over the running program (agc_load_session), runs the program's new init function and then the entry as
+ * tasks, keeps the values the entry gives back in the session slots, and answers one JSON line. Tasks that an entry
+ * starts live on. Service layer. Design: docs/vm/08-loader-and-cli.md (§8, §9).
  */
 #include "services.h"
 
@@ -335,9 +336,9 @@ static void serve_line(agc_vm *vm, agc_session *s, const agc_string *line, uint3
 }
 
 /* The end of the run answers the entry the front end waits for: `exited` with the status, `idle` when no entry was
-   running, and `cut` when something else than System.exit in the task of the entry ended it; or the failure that
-   ended the run marked `lost`. True when the failure went to the front end, which then shows it instead of the run. An end between entries is read as
-   the answer of the next one; a channel already closed takes nothing. The line is out by BY
+   running, and `cut` when something else than System.exit in the task of the entry ended it; or the failure that ended
+   the run marked `lost`. True when the failure went to the front end, which then shows it instead of the run. An end
+   between entries is read as the answer of the next one; a channel already closed takes nothing. The line is out by BY
    (agc_clock_ms) or a stop signal (STOP_SIGNAL), or not at all. */
 bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int (*stop_signal)(void)) {
   if (!vm->rt->session) return false;
