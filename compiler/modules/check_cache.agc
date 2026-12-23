@@ -228,8 +228,7 @@ ROOT_LINE = "\nroot "
 FACE_LINE = "\nface "
 
 # What follows the interface digest in an entry: the style line and the start of the stub line, which are as long
-# as each
-# other.
+# as each other.
 STYLED_STUB = "\nstyle 1\nstub "
 UNSTYLED_STUB = "\nstyle 0\nstub "
 

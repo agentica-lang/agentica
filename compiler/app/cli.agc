@@ -710,8 +710,8 @@ def known_of(session: Session, paths: List[String], places: List[Int]) -> Proof.
 end
 
 # Adds the entries of the files of each project of `projects`. The files that one program may hold are
-# checked together,
-# and each one that has no answer there is then checked alone, as those of `lone` are, whose project gave one file.
+# checked together, and each one that has no answer there is then checked alone, as those of `lone` are, whose project
+# gave one file.
 def check_places(
   session: Session,
   paths: List[String],

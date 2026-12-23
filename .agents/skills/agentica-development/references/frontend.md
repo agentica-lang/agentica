@@ -53,12 +53,12 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     always the cold one. Anything the core or the CLI adds to `Modules` or
     `Checker` that new entries depend on must be in the tree digest
     (`Modules.shape_of`).
+    `test_check_cache.py` compares cold, warm and `--no-cache` runs.
   - What an importer sees (`modules/interface.agc`): the tree digest holds the
     interfaces of the imports, not their texts, so an edit of a body leaves
     the importers alone. A new thing that the check of a file reads of another
     one must be in `Interface.of_text`, with an edit in `EDITS` of
     `test_check_interface.py` that fails without it.
-    `test_check_cache.py` compares cold, warm and `--no-cache` runs.
   - Several files (`check_group.agc`; `check_batches` in `app/cli.agc`): the
     files of a project are linked and checked as one program, which only ever
     says that a file passes, or that it passes the type check and which style
