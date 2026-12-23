@@ -97,8 +97,7 @@ the programming skill or the site).
   `Tags.selects?` and leaves unit test files out; a bad expression is
   `RUNTIME-BDD-USAGE`. `--jobs N` (more than 1) is one more line after it, a
   JSON integer (the default is `--cores` of the front end, at most 4; a missing
-  line is 1; with no `--tags` the tags line is an empty
-  string).
+  line is 1; with no `--tags` the tags line is an empty string).
 - The seed is `--seed` or one drawn with `Random.int`, passed to every child and
   to the report.
 - `Process.spawn_captured` keeps 1 MiB per stream and a big report is larger,

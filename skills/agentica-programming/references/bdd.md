@@ -200,9 +200,9 @@ BDD.then_stdout_includes(ctx, expected) / then_stderr_includes(ctx, expected)
   before `and` before `or`; no parentheses). A scenario has its Feature's tags,
   its own and its `Examples` block's; unit tests have none, so `--tags` leaves
   them out. A bad expression is `RUNTIME-BDD-USAGE`; none kept is
-  `CHECK-BDD-EMPTY`. `--jobs N` (once, 1 to 1024; default: the CPU cores,
-  at most 4; else `RUNTIME-BDD-USAGE`) runs up to `N` test files and scenarios
-  at once; the report keeps the order. Those that share a port, a path or a
+  `CHECK-BDD-EMPTY`. `--jobs N` (once, 1 to 1024, else `RUNTIME-BDD-USAGE`;
+  default: the CPU cores, at most 4) runs up to `N` test files and scenarios at
+  once; the report keeps the order. Those that share a port, a path or a
   database need `--jobs 1`; a high `N` makes per-test timeouts likelier under
   CPU load. `--format progress` prints a character for each test (`.` `F` `S`
   `N`, `E` for a failed file) then the failures and tests not run; `--format

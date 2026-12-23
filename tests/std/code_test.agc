@@ -268,7 +268,7 @@ def main() -> Void
       try Test.eq([entry_code(crash), place(crash)], ["RUNTIME-INDEX-OUT-OF-RANGE", "code.agc:2:9"])
       try Test.eq(crash.output, "5\n")
       try Test.eq(place(try Code.enter(s, "over(0)")), "entry 1:3:29")
-      try Test.eq(entry_code(try Code.enter(s, "def open(")), "REPL-INCOMPLETE")
+      try Test.eq(entry_code(try Code.enter(s, "def open(")), "SESSION-INCOMPLETE")
       try Test.eq(entry_code(try Code.enter(s, "y")), "CHECK-UNKNOWN-NAME")
       try Test.eq((try Code.enter(s, "x")).value, some("1"))
       Code.close(s)

@@ -7,12 +7,10 @@
 #                        again: the second call reads on from the end
 #   hand-off FILE.agcb [OPTIONS... -- ARGUMENTS...]
 #                        hands the program in FILE to the VM with the options and the arguments
-#   lines                prints each line of standard input, read with IO.gets, until its end
-#   session BINARY FILE.agcb json|plain LINES...
-#                        starts the session child of `agentica repl` with FILE as its first program (json: in --json
-#                        style), sends each line on its channel and prints the answer, then closes the channel and
-#                        prints the exit status; a line "chunk ..." has no answer, and "@FILE.agcb" sends FILE as one
-#                        chunk
+#   session BINARY FILE.agcb LINES...
+#                        starts the child of a session of std/code with FILE as its first program, sends each line on
+#                        its channel and prints the answer, then closes the channel and prints the exit status; a line
+#                        "chunk ..." has no answer, and "@FILE.agcb" sends FILE as one chunk
 #   crash                stops with a runtime error, as the driver of `agentica test` could
 #   bad-word             hands over a program with an argument that has a character 0
 #   too-many-options     hands over more options than the driver takes
@@ -33,14 +31,8 @@ def main() -> Void
     shown_stdin(FrontEnd.stdin_bytes())
   elsif words[0] == "hand-off"
     hand_off(words[1], words.drop(2))
-  elsif words[0] == "lines"
-    line = IO.gets()
-    while line.ok?
-      puts("line #{line.unwrap!}")
-      line = IO.gets()
-    end
   elsif words[0] == "session"
-    session(words[1], words[2], words[3] == "json", words.drop(4))
+    session(words[1], words[2], words.drop(3))
   elsif words[0] == "crash"
     puts(1 / (words.size - 1))
   elsif words[0] == "bad-word"
@@ -72,12 +64,8 @@ def shown_void(result: Result[Void]) -> Void
   puts("error: #{result.message}")
 end
 
-def session(binary: String, file: String, json: Bool, lines: List[String]) -> Void
-  options: List[String] = []
-  if json
-    options = ["--json"]
-  end
-  child = FrontEnd.spawn_session(binary, options, json).unwrap!
+def session(binary: String, file: String, lines: List[String]) -> Void
+  child = FrontEnd.spawn_session(binary, [], false).unwrap!
   Process.send_bytes(child, program(file), 5000).unwrap!
   Process.close_stdin(child, 5000).unwrap!
   for line in lines

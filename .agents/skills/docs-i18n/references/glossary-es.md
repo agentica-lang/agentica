@@ -139,7 +139,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | encoding | codificación | `encode` and `decode` stay in code; prose: codificar, decodificar |
 | entry | par clave-valor | A map entry; entrada is input |
 | entry (cache) | elemento de la caché | entrada is input |
-| entry (REPL) | fragmento | One line or block the REPL reads, or a text entered in a session of `std/code` |
+| entry (session) | fragmento | A text entered in a session of `std/code` |
 | entry (result) | resultado | The result per file or item of check or lint |
 | entry point | punto de entrada |  |
 | enum | stays | The keyword and the type stay |

@@ -396,7 +396,7 @@ void agc_native_forget(agc_runtime *rt);
 /* The session of `agentica run --session` (vm/session.c): made by the launch, served by FrontEnd.serve_session. */
 typedef struct agc_session agc_session;
 agc_session *agc_session_new(bool deny_native);
-agc_value agc_process_spawn_session(agc_vm *vm, const agc_value *args, bool json);
+agc_value agc_process_spawn_session(agc_vm *vm, const agc_value *args);
 agc_value agc_session_serve(agc_vm *vm, agc_value *args, uint32_t span);
 bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int (*stop_signal)(void));
 

@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "04b490c2e5ee"
+source_hash: "997184fc0eb9"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -17,7 +17,7 @@ El código se ejecuta en un proceso propio, un segundo `agentica` del mismo bina
 Code.check(source: String) -> Result[Void]
 ```
 
-Comprueba `source` como lo hace `agentica check`, y no ejecuta nada. El código sin `main` pasa. Un problema es un error de clase `code.check`: su mensaje es el diagnóstico con su ayuda, y sus `details` tienen `code`, `file` (`code.agc`), `line` y `column`.
+Comprueba `source` como lo hace `agentica check`, y no ejecuta nada. El código sin `main` pasa. No lee ningún archivo, así que solo funcionan los imports de `std/`, y `source` tiene como máximo 16777216 bytes. Una comprobación que tarda más de 10 segundos es un error de clase `code.failed`. Un problema es un error de clase `code.check`: su mensaje es el diagnóstico con su ayuda, y sus `details` tienen `code`, `file` (`code.agc`), `line` y `column`.
 
 ```agentica
 import Code from "std/code"
@@ -63,7 +63,7 @@ La respuesta es un `Code.Outcome`:
 
 Un fallo del código es un `problem`, nunca un `error`, y la salida tiene lo que había impreso. Un `error` significa que el código no se pudo iniciar: una opción incorrecta (`argument`), un programa que se ejecuta con `--deny-run` (`denied.run`) o un inicio fallido (`code.failed` o una clase de [Process.spawn](/library/io-and-system/process/#processspawn)). Un `System.exit(3)` del código es un código de salida y no un problema.
 
-- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio. Un mensaje tiene como máximo 4096 caracteres. Un fallo que el `problem` no cuenta, como el de una tarea antes del límite de tiempo o de un `System.exit`, es una línea de JSON en la salida.
+- El problema de un código que no pasa la comprobación tiene el código de su diagnóstico, como `CHECK-TYPE-MISMATCH`, y una salida vacía. El problema de un fallo en ejecución tiene su código `RUNTIME-`, también si es el fallo de una tarea que ninguna otra tarea vio. Un mensaje tiene como máximo 4096 caracteres. Un fallo que `problem` no cuenta, como el de una tarea antes de un límite de tiempo o de un `System.exit`, es una línea de JSON en la salida.
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer. El código puede imitar un heap lleno, con el código de salida 70 y la línea que escribe el runtime.
 - `RUNTIME-KILLED`, sin posición, significa que el sistema detuvo el código con una señal: el código de salida es 137 (SIGKILL, a menudo por su memoria), 139 (SIGSEGV) o 134 (SIGABRT). Un `System.exit(137)` del código se ve igual.
 - La entrada estándar está vacía. Cuando `main` retorna, terminan las tareas que dejó en marcha.
@@ -103,7 +103,7 @@ Code.enter(session: Code.Session, text: String) -> Result[Code.Entry]
 Code.close(session: Code.Session) -> Void
 ```
 
-Una sesión es un proceso que conserva los nombres, las funciones, los tipos y los imports de lo que se introdujo en ella. `open` toma las opciones de `Code.run`: `timeout_ms` y `max_output` son para cada fragmento, incluida la compilación, y `max_heap` es para toda la sesión. Los nombres que deja un fragmento cuentan en ese heap, y la compilación queda fuera.
+Una sesión es un proceso que conserva los nombres, las funciones, los tipos y los imports de lo que se introdujo en ella. `open` toma las opciones de `Code.run`: `timeout_ms` y `max_output` son para cada fragmento, incluida la compilación, y `max_heap` es para toda la sesión. La compilación queda fuera de ese heap. Cada fragmento lo hace crecer, también uno que no deja nombres: con el valor por defecto, una sesión de fragmentos pequeños termina con `RUNTIME-HEAP-LIMIT` después de entre 1000 y 2000, así que abre una nueva de vez en cuando o sube `max_heap`.
 
 `text` es un fragmento de como mucho 16777216 bytes: declaraciones, sentencias o ambas, sin `main`. La respuesta es un `Code.Entry`:
 
@@ -118,8 +118,9 @@ Una sesión es un proceso que conserva los nombres, las funciones, los tipos y l
 - Un fragmento que supera un límite de tiempo, de heap o de salida tiene el problema que da `Code.run` y termina la sesión, igual que uno cuyo proceso detuvo el sistema. Un valor de más de `max_output` bytes también supera el límite, y también uno que ocupa más de 1 MiB como JSON, donde una comilla o una barra invertida cuenta hasta cuatro veces; queda cortado o es `none`.
 - Un `System.exit` en el propio fragmento termina la sesión sin `problem`. Cuando lo llama otra tarea, incluida una que inició el fragmento, el fragmento que se ejecutaba tiene el problema `RUNTIME-TASK-CANCELLED`, cuyo mensaje tiene el código de salida.
 - En una sesión cerrada o terminada, `enter` es un error de clase `code.closed`, cuyo mensaje dice por qué terminó; también lo recibe un fragmento que se ejecutaba cuando llegó `close`. Un texto demasiado grande es un error `argument`, y la sesión sigue.
-- En una posición, `file` es `code.agc` para el propio fragmento, cuya primera línea es la 1, y `entry 3` para el texto del tercer fragmento que tomó la sesión. Un texto que termina dentro de una declaración o de una expresión es `REPL-INCOMPLETE`.
-- Un tipo o una función que se declara otra vez sustituye al anterior, y se descarta un nombre que guarda un valor del tipo anterior. También se descarta un nombre escrito con un alias de tipo (`n: Id = 4`) cuando el alias representa después otro tipo. Una estructura no puede pasar a ser un enum (`REPL-KIND-CHANGE`).
+- En una posición, `file` es `code.agc` para el propio fragmento, cuya primera línea es la 1, y `entry 3` para el texto del tercer fragmento que tomó la sesión. Un texto que termina dentro de una declaración o de una expresión es `SESSION-INCOMPLETE`.
+- Un nombre conserva su tipo, salvo que se escriba uno nuevo: `x: String = "s"` después de `x = 1`. Los nombres que empiezan por `agc_entry_`, `agc_shown_` o `AgcEntry` dan `SESSION-RESERVED-NAME`.
+- Un tipo o una función que se declara otra vez sustituye al anterior, y se descarta un nombre que guarda un valor del tipo anterior. También se descarta un nombre escrito con un alias de tipo (`n: Id = 4`) cuando el alias representa después otro tipo. Una estructura no puede pasar a ser un enum (`SESSION-KIND-CHANGE`).
 - No se conserva un nombre cuyo tipo la sesión no puede escribir, ni tampoco el valor que tenía antes: un tipo de un archivo que la sesión no importa, o uno privado de un archivo importado. El nombre se conserva cuando se escribe con un alias que exporta un archivo importado (`x: Models.User = ...`).
 - Un valor cuyo tipo nombra `Codec` (`Codec[User]`, `List[Codec[User]]`) no tiene `inspect` y se muestra con su tipo.
 - Los fragmentos de varias tareas se ejecutan uno después de otro, y `timeout_ms` cuenta desde el inicio de cada uno. Cuando se cancela una tarea en `enter`, su fragmento sigue hasta su final o su límite, y el siguiente lo espera.
@@ -165,7 +166,7 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 | `Env` | `System.env`: el entorno del llamador |
 
 - Una llamada no permitida le devuelve al código un `error` de la familia `denied` (mira [Clases de los builtins](/library/errors/error/#builtin-kinds)).
-- Los imports de `std/` funcionan sin ningún acceso. El código nativo se rechaza con cualquier acceso (`RUNTIME-NATIVE-DENIED`).
+- Los imports de `std/` funcionan sin ningún acceso. El código nativo se rechaza siempre, ponga lo que ponga `allow` (`RUNTIME-NATIVE-DENIED`).
 - Con `Files` o `Run` y sin `Env`, el proceso del código recibe del entorno solo `PATH`, así que no se encuentran los imports `pkg/` de la carpeta de bibliotecas del usuario (eso necesita `HOME`). En Windows recibe el entorno completo, que un programa que inicie puede leer.
 - `Files` y `Run` llegan a todo lo que alcanza el usuario del llamador, también a otros procesos. Dáselos solo a código en el que confíes.
 

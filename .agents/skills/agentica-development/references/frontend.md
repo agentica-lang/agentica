@@ -123,15 +123,15 @@ copy).
 - Spans and positions: `references/stages.md` ("Conventions"). Node ids follow
   post-order; the writer and lowering rely on the order of the function table,
   registers and first-named sources. Keep them.
-- Code that changes at run time (`agentica repl`, `:load`): a lookup by name (a
+- Code that changes at run time (a session of `std/code`): a lookup by name (a
   type, a JSON name, a function) can find both the old and the new definition,
   so key it by table index, and test a task started before the redefinition. A
   module is its resolved path, not its spelling.
-- A per-item helper that rescans a shared input (every item of a `:load`ed
-  file walking the whole token list) makes a linear pass quadratic: collect
+- A per-item helper that rescans a shared input (every item of an
+  entry walking the whole token list) makes a linear pass quadratic: collect
   what the items need in one pass and hand each its slice. When a change
-  touches per-item code of the REPL, time `:load` of a 1,000 to 4,000 line file
-  against the base binary. A re-parse of a lexer rule (a heredoc end line)
+  touches per-item code of `compiler/session/`, time an entry of 1,000 to 4,000
+  lines against the base binary. A re-parse of a lexer rule (a heredoc end line)
   uses the lexer's exact rule, or reuses the token's own end.
 - A type rule that reuses the walk of JSON (encodable, decodable) checks that
   the walk's stand-ins for a type parameter (`Int`, `Nil`) keep the traits the

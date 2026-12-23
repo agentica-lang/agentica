@@ -6,7 +6,7 @@ import pytest
 from tests.agentica_test import cli, run, vm_environment
 
 COMMANDS = ["test", "help", "doc", "fmt", "lint", "install", "init", "add", "update", "native", "outline", "type-at",
-            "symbol", "refs", "run", "check", "compile", "repl"]
+            "symbol", "refs", "run", "check", "compile"]
 
 
 def usage_error():

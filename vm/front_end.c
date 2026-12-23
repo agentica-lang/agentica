@@ -1,7 +1,7 @@
 /*
- * The FrontEnd builtins (agc_front_end_builtins), which only the front end of the binary may call: hand_off gives
- * the compiled program to the driver and ends the run; std_source reads a std/ source the binary carries; stdin_bytes
- * reads standard input; spawn_session starts the child of `agentica repl`. Any other runtime has no agc_front_end and
+ * The FrontEnd builtins (agc_front_end_builtins), which only the front end of the binary may call: hand_off gives the
+ * compiled program to the driver and ends the run; std_source reads a std/ source the binary carries; stdin_bytes reads
+ * standard input; spawn_session starts the child of a session of std/code. Any other runtime has no agc_front_end and
  * fails with RUNTIME-FRONT-END-ONLY; serve_session (vm/session.c) runs only in that child. Std.source
  * (agc_std_builtins) reads the same sources for every program. Service layer.
  * Design: docs/vm/08-loader-and-cli.md.
@@ -115,10 +115,10 @@ static agc_value builtin_stdin_bytes(agc_vm *vm, agc_value *args, uint32_t span)
   return agc_result_value(true, agc_bytes_value(bytes));
 }
 
-/* The child of `agentica repl`: `command run --driver-pid PID OPTIONS... --session -`, started by vm/process.c. */
+/* The child of a session of std/code: `command run --driver-pid PID OPTIONS... --session -`, started by vm/process.c. */
 static agc_value builtin_spawn_session(agc_vm *vm, agc_value *args, uint32_t span) {
   guarded(vm, span);
-  return agc_process_spawn_session(vm, args, agc_as_bool(vm, args[2]));
+  return agc_process_spawn_session(vm, args);
 }
 
 const agc_builtin agc_front_end_builtins[] = {

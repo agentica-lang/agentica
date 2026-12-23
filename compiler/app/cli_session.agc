@@ -1,6 +1,6 @@
 ## `agentica --guest MS session`, which only Code.open of std/code starts: the entries of a session come on the parent
 ## channel, each as JSON lists of one piece of its text, a line each, and an empty line. Each is compiled over the
-## session (repl/repl_session.agc) and runs in the child of the session (session_child.agc). That child never has this
+## session (session/session.agc) and runs in the child of the session (session_child.agc). That child never has this
 ## channel, so no code of an entry can write an answer; its output goes to the standard output of this process, whole
 ## before the answer. The end of the channel, or of this process, ends the child, also while an entry compiles or runs.
 
@@ -9,7 +9,7 @@ import Problems from "../diagnostics/problem"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Overlay from "../modules/overlay"
-import Repl from "../repl/repl_session"
+import Session from "../session/session"
 import SourceFile from "../syntax/source_file"
 import Guest from "cli_guest"
 import Options from "cli_options"
@@ -42,7 +42,7 @@ LF = 10
 CR = 13
 
 struct State
-  session: Repl.Session
+  session: Session.Session
   child: Process
   settings: Env.Settings
   folder: String
@@ -93,11 +93,11 @@ def listen(entries: Channel[String]) -> Void
 end
 
 def started(settings: Env.Settings, options: Options.Options) -> Result[State]
-  case Repl.start(FILE, settings)
-    Repl.Started.Failed(problem) -> error("#{problem.code} #{problem.message}")
-    Repl.Started.Ready(session, bytes) ->
-      flags = Child.flags(options, FILE).push("--one-output")
-      child = try Child.start(settings.self_path, flags, false, bytes)
+  case Session.start(FILE, settings)
+    Session.Started.Failed(problem) -> error("#{problem.code} #{problem.message}")
+    Session.Started.Ready(session, bytes) ->
+      flags = Child.flags(options, FILE)
+      child = try Child.start(settings.self_path, flags, bytes)
       folder = Paths.directory_of(settings.workspace.real_path.call(FILE).unwrap_or(""))
       ok(State(session: session, child: child, settings: settings, folder: folder))
   end
@@ -129,12 +129,12 @@ end
 def entered(state: State, given: String) -> Served
   text = without_last_breaks(given)
 
-  case Repl.load(state.session, name_of(state.count), "", text, state.settings)
-    Repl.Compiled.Run(request) -> ran(state, text, request)
-    Repl.Compiled.Failed(problem) -> failed(state, text, ending_of(state, problem))
-    Repl.Compiled.Incomplete ->
+  case Session.compile(state.session, name_of(state.count), text, state.settings)
+    Session.Compiled.Run(request) -> ran(state, text, request)
+    Session.Compiled.Failed(problem) -> failed(state, text, ending_of(state, problem))
+    Session.Compiled.Incomplete ->
       message = "the text ends inside a declaration, a statement or an expression"
-      failed(state, text, Ending(code: "REPL-INCOMPLETE", message: message, file: Guest.FILE, line: 1, column: 1))
+      failed(state, text, Ending(code: "SESSION-INCOMPLETE", message: message, file: Guest.FILE, line: 1, column: 1))
   end
 end
 
@@ -150,10 +150,10 @@ end
 
 # An entry that did not run.
 def failed(state: State, text: String, ending: Ending) -> Served
-  Served(state: state.with(session: Repl.typed(state.session, text)), answer: Answer(ending: some(ending)))
+  Served(state: state.with(session: Session.with_lines(state.session, text)), answer: Answer(ending: some(ending)))
 end
 
-def ran(state: State, text: String, request: Repl.Request) -> Served
+def ran(state: State, text: String, request: Session.Request) -> Served
   # The code of an earlier entry may have ended the child since.
   if !Process.pid(state.child).ok?
     return Served(state: state, answer: Answer(gone: some(Gone(status: status_of(state), ran: false))))
@@ -171,7 +171,7 @@ def ran(state: State, text: String, request: Repl.Request) -> Served
       refused = Child.refusal(root)
       if refused != ""
         message = "the session refused the entry: #{refused}"
-        ending = Ending(code: "REPL-REFUSED", message: message, file: Guest.FILE, line: 1, column: 1)
+        ending = Ending(code: "SESSION-REFUSED", message: message, file: Guest.FILE, line: 1, column: 1)
         return Served(state: after, answer: Answer(ending: some(ending)))
       elsif !Child.flag(root, "ok")
         return Served(state: after, answer: Answer(ending: some(crash_of(state, request, root))))
@@ -185,7 +185,7 @@ def ran(state: State, text: String, request: Repl.Request) -> Served
 end
 
 # An entry whose answer is the end of the child. It has no problem only when its own task called System.exit.
-def ended(state: State, request: Repl.Request, root: JSON.Value) -> Served
+def ended(state: State, request: Session.Request, root: JSON.Value) -> Served
   exited = JSON.get(root, "exited").ok?
   status = status_of(state)
   ending: Optional[Ending] = none
@@ -228,17 +228,17 @@ def ending_of(state: State, problem: Problems.Problem) -> Ending
 end
 
 # The crash that the child tells, whose place in the session's file is a line of the entry that wrote it.
-def crash_of(state: State, request: Repl.Request, root: JSON.Value) -> Ending
+def crash_of(state: State, request: Session.Request, root: JSON.Value) -> Ending
   found = JSON.get(root, "diagnostic").unwrap_or(JSON.null())
   range = JSON.get(found, "range").unwrap_or(JSON.null())
   start = JSON.get(range, "start").unwrap_or(JSON.null())
   line = int_of(start, "line")
   column = int_of(start, "column")
   file = Child.text_of(found, "file")
-  if Repl.session_file?(state.session, file)
-    for load in request.loaded.loads
-      if line >= load.first and line < load.first + load.count
-        return crash(state, found, load.file, line - load.first + 1, column)
+  if Session.session_file?(state.session, file)
+    for text in request.loaded.texts
+      if line >= text.first and line < text.first + text.count
+        return crash(state, found, text.name, line - text.first + 1, column)
       end
     end
   end

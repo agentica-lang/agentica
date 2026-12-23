@@ -180,7 +180,7 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
 static bool may_run_a_file(int count, char **words) {
   static const char *const commands[] = {"test",   "help",    "doc",     "fmt",    "lint", "install", "init",
                                          "add",    "update",  "native",  "outline", "type-at", "symbol", "refs",
-                                         "run",    "check",   "compile", "repl"};
+                                         "run",    "check",   "compile"};
   for (int k = 0; k < count; k++) {
     const char *word = words[k];
     if (strcmp(word, "--no-cache") == 0 || strcmp(word, "--dump") == 0 || strcmp(word, "--dump-ir") == 0)
@@ -352,8 +352,8 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   /* The file is the first word; the arguments of an embedded program start where the file would have been. */
   int first = i + 1;
   if (options.session) {
-    /* The child of `agentica repl` (vm/session.c): its first program comes on stdin ("-"), and a session never has
-       the JIT, the coverage or the profile, which size their tables by that program. The child of the front end
+    /* The child of a session of std/code (vm/session.c): its first program comes on stdin ("-"), and a session never
+       has the JIT, the coverage or the profile, which size their tables by that program. The child of the front end
        inherits AGENTICA_VM_TRACE, so a profile of the front end leaves it out of the session and says so. */
     if (options.embedded || options.coverage || options.source_root[0] || strcmp(argv[i], "-") != 0) {
       fprintf(stderr, "%s: --session takes its program on stdin (-), without --embedded, --coverage or --source-root\n",
@@ -400,7 +400,7 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   }
   agc_vm *vm = agc_launch_vm(launch, program, &options, agc_launch_args(argc, argv, first), NULL);
   agc_outcome outcome = agc_vm_run(vm);
-  /* A failure that the front end of `agentica repl` shows is not shown again here; the run still ends with 1. */
+  /* A failure that went to the front end of the session is not shown again here; the run still ends with 1. */
   if (session_ended(vm, &outcome)) outcome = (agc_outcome){.kind = AGC_EXITED, .exit_code = 1};
   agc_launch_end(vm, outcome);
 }

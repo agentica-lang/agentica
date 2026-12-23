@@ -8,6 +8,7 @@ name standing for that field: `field.name` is its name and `value[field]` its va
 import pytest
 
 from tests.agentica_test import cli, run
+from tests.session_support import entries, shown
 from tests.spec_support import Batch, analysis_bodies, assert_rule
 
 TYPES = """struct User
@@ -297,18 +298,16 @@ def test_a_problem_in_a_nested_copy_names_the_field_of_each_loop(checked):
     assert [label["text"].split('"')[1] for label in found["labels"]] == ["x", "name"]
 
 
-def test_a_comptime_loop_runs_in_the_repl(tmp_path):
-    entries = TYPES + 'def show(user: User) -> Void\n  comptime for f in User.members\n    puts("#{f.name}=#{user[f]}")\n' \
+def test_a_comptime_loop_runs_in_a_session(tmp_path):
+    text = TYPES + 'def show(user: User) -> Void\n  comptime for f in User.members\n    puts("#{f.name}=#{user[f]}")\n' \
         '  end\nend\n\nshow(User(name: "a", age: 1))\nshow(User(name: "b", age: 2))\n'
-    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
-    assert result.code == 0, result.stderr
-    assert result.stdout.splitlines()[-4:] == ["name=a", "age=1", "name=b", "age=2"]
+    found = entries(tmp_path, text)[0]
+    assert (found["output"], found["problem"]) == ("name=a\nage=1\nname=b\nage=2\n", None)
 
 
-def test_a_copy_inside_a_compound_assignment_runs_in_the_repl(tmp_path):
-    entries = TYPES + "def count(user: User) -> Int\n  n = 0\n  n += case user.age\n    1 ->\n" \
+def test_a_copy_inside_a_compound_assignment_runs_in_a_session(tmp_path):
+    text = TYPES + "def count(user: User) -> Int\n  n = 0\n  n += case user.age\n    1 ->\n" \
         "      comptime for f in User.members\n        puts(f.name)\n      end\n      1\n    _ -> 2\n  end\n  n\nend\n\n" \
         "count(User(name: \"a\", age: 1))\n"
-    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
-    assert result.code == 0, result.stderr
-    assert result.stdout.splitlines()[-3:] == ["name", "age", "=> 1 : Int"]
+    found = entries(tmp_path, text)[0]
+    assert (found["output"], shown(found)) == ("name\nage\n", ("1", "Int"))

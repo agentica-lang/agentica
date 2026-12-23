@@ -9,6 +9,7 @@ import json
 from pathlib import PureWindowsPath
 
 from tests.agentica_test import cli, run
+from tests.session_support import entries, shown
 from tests.spec_support import Batch, analysis_bodies, assert_rule, check_paths, covered, main_of
 
 TYPES = """struct User
@@ -411,13 +412,10 @@ def test_a_template_of_another_module_runs_for_a_struct_of_the_caller(tmp_path):
     assert (result.code, result.stdout) == (0, '["id=1", "secret=s"]\n'), result.stderr
 
 
-def test_a_template_of_one_entry_runs_in_the_next_in_the_repl(tmp_path):
-    entries = TYPES + CELLS.replace("\n\n  out\n", "\n  out\n") + 'cells(User(name: "a", age: 1))\n' \
-        'cells(Box(label: "b", value: 2))\n'
-    result = run(cli() + ["repl"], stdin=entries, cwd=tmp_path)
-    assert result.code == 0, result.stderr
-    assert result.stdout.splitlines()[-2:] == ['=> ["name=a", "age=1"] : List[String]',
-                                               '=> ["label=b", "value=2"] : List[String]']
+def test_a_template_of_one_entry_runs_in_the_next_in_a_session(tmp_path):
+    found = entries(tmp_path, TYPES + CELLS, 'cells(User(name: "a", age: 1))', 'cells(Box(label: "b", value: 2))')
+    assert [shown(answer) for answer in found[1:]] == [('["name=a", "age=1"]', "List[String]"),
+                                                       ('["label=b", "value=2"]', "List[String]")]
 
 
 def test_analysis_types_a_template_as_its_first_instance(tmp_path):
