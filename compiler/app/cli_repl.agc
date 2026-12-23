@@ -1,4 +1,4 @@
-## `agentica repl`: reads entries from standard input, compiles each over the session (repl/repl_session.agc) and runs
+## `agentica repl`: reads entries from standard input, compiles each over the session (session/session.agc) and runs
 ## it in the session's child, `agentica run --session -` (vm/session.c), which keeps the loaded code, the names and the
 ## tasks between entries. An entry is one line, or more while the lines so far end inside it; an empty line drops a
 ## half entry. A line that starts with `:` at the start of an entry is a command.
@@ -16,7 +16,7 @@ import Problems from "../diagnostics/problem"
 import SourceReader from "../io/source_reader"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
-import Repl from "../repl/repl_session"
+import Repl from "../session/session"
 import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
 import Options from "cli_options"

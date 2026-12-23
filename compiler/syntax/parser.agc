@@ -23,7 +23,7 @@ PIPE_TARGET_HINT = (
 ## The help of a library that is not a name or an absolute path, in an extern block and in Native.load.
 EXTERN_LIBRARY_HELP = "write a library name such as \"libm.so.6\" or an absolute path such as \"/usr/lib/libx.so\""
 
-## One top-level item of an entry of `agentica repl` (compiler/repl/): a declaration or an import, or else a statement.
+## One top-level item of an entry of `agentica repl` (compiler/session/): a declaration or an import, or else a statement.
 ## The span covers its tokens.
 struct EntryItem
   declaration: Optional[Ast.Decl]

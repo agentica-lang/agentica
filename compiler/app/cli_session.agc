@@ -1,6 +1,6 @@
 ## `agentica --guest MS session`, which only Code.open of std/code starts: the entries of a session come on the parent
 ## channel, each as JSON lists of one piece of its text, a line each, and an empty line. Each is compiled over the
-## session (repl/repl_session.agc) and runs in the child of the session (session_child.agc). That child never has this
+## session (session/session.agc) and runs in the child of the session (session_child.agc). That child never has this
 ## channel, so no code of an entry can write an answer; its output goes to the standard output of this process, whole
 ## before the answer. The end of the channel, or of this process, ends the child, also while an entry compiles or runs.
 
@@ -9,7 +9,7 @@ import Problems from "../diagnostics/problem"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Overlay from "../modules/overlay"
-import Repl from "../repl/repl_session"
+import Repl from "../session/session"
 import SourceFile from "../syntax/source_file"
 import Guest from "cli_guest"
 import Options from "cli_options"

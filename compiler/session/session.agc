@@ -31,7 +31,7 @@ import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
 import Tokens from "../syntax/token"
 import T from "../syntax/types"
-import Image from "repl_image"
+import Image from "session_image"
 
 ## A name of the session: its type as the session's file writes it, the slot of the child that holds its value, the
 ## structs and enums its type names, and their entries in the image when it was bound (Image.entries). A name bound

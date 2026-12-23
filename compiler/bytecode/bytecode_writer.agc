@@ -76,7 +76,7 @@ def no_tables() -> Function.Tables
 end
 
 ## Writes the program over `seed`, the tables of an earlier program whose functions and types this one starts with:
-## each entry of those tables keeps its number, as the session of `agentica repl` needs (compiler/repl/). The file
+## each entry of those tables keeps its number, as the session of `agentica repl` needs (compiler/session/). The file
 ## has only the entries after the seed's, and of each source of the seed only the text it gained since, which the
 ## session's child loads over that program (vm/loader.c, a session load). Over no tables, it is the whole file.
 def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> Over
@@ -180,7 +180,7 @@ struct Defaults
 end
 
 # A struct or an enum of a field type is found by its name, or by `#N` for the entry at N, which a session of
-# `agentica repl` writes where a name may stand for several entries (compiler/repl/repl_image.agc).
+# `agentica repl` writes where a name may stand for several entries (compiler/session/session_image.agc).
 # Each Type constant (Ir.Imm.Type) as the Int of the entry of its type in the type table, in the functions after the
 # first `from`.
 def typed_constants(

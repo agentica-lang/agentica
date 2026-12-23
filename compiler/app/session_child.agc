@@ -1,7 +1,7 @@
 ## The child that runs the entries of a session, `agentica run --session -` (vm/session.c): its start, the request of
-## an entry that repl/repl_session.agc compiled, and the reading of its answers.
+## an entry that session/session.agc compiled, and the reading of its answers.
 
-import Repl from "../repl/repl_session"
+import Repl from "../session/session"
 import Options from "cli_options"
 import CliRun from "cli_run"
 
