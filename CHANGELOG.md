@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.50.0-beta.1] - 2026-12-24
+
 ### Changed
 
 - In the bytecode of `a.b.c`, every `field` writes the register of the result, so a VM can see that `a.b` is not read again and skip its copy (#2417).
@@ -2182,7 +2184,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.49.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...HEAD
+[0.50.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.49.0...0.50.0-beta.1
 [0.49.0]: https://github.com/agentica-lang/agentica/compare/0.48.0...0.49.0
 [0.48.0]: https://github.com/agentica-lang/agentica/compare/0.47.1...0.48.0
 [0.47.1]: https://github.com/agentica-lang/agentica/compare/0.47.0...0.47.1
