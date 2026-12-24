@@ -289,6 +289,16 @@ back. `.gitattributes` marks the toml fixture folders `-text` to keep CRLF.
   `agc_scalar_text`), so a printed value shows `HTTP.Request` too, while the
   bytecode and lowering keep `HttpWire.Request`
   (`tests/test_frontend_catalog.py` checks both tables against `stdlib/`).
+- A new error kind of a `std/` module goes in `ERROR_KINDS`
+  (`compiler/catalog/builtins_data.agc`) and in the table of
+  `site/content/library/errors/error.md` and its Spanish page
+  (`tests/test_error_kinds.py`).
+- A `std/` function that calls `Task.spawn` loses that task when its caller is
+  cancelled: decide who owns it.
+- A module that talks to a child over a channel (`std/code`, `std/bdd`): test a
+  partial line, an error of 1 MiB, a child that exits before the next send
+  (read its last records first), and a kill of the caller in each phase,
+  compile included. Native memory (scrypt) is outside `--max-heap`.
 - Not retroactive: existing builtins, JSON included, stay as they are.
 
 ## Comments and style in stdlib/
