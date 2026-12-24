@@ -1,0 +1,15 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 43,
+  "stdout": [
+    "2",
+    "first",
+    "second",
+    "1",
+    "7",
+    "1",
+    ""
+  ],
+  "stderr": []
+}

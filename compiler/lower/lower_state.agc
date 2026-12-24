@@ -177,15 +177,20 @@ def emit_at(fx: Fx, op: String, args: List[Int], span: Source.Span) -> Fx
 end
 
 ## The state with the value of register from also in register to. When from is a temporary (temporary) that the last
-## instruction wrote, that instruction writes to instead: no label follows it, so every path to here ran it.
+## instruction wrote, that instruction writes to instead: no label follows it, so every path to here ran it. In a chain
+## of fields (a.b.c) the reads before it write to as well; the walk back stops at the first instruction that is not a
+## `field` writing from, such as the call in f().members, which keeps its window.
 def move_value(fx: Fx, to: Int, from: Int, temporary: Bool, span: Source.Span) -> Fx
   code = fx.code
   last = code.size - 1
   if temporary and last >= 0
-    instr = code[last]
-    if DESTINATION_OPS.include?(instr.op) and instr.args[0] == from
-      args = instr.args.set(0, to)
-      return fx.with(code: code.set(last, instr.with(args: args)))
+    if DESTINATION_OPS.include?(code[last].op) and code[last].args[0] == from
+      while chained?(code, last, from)
+        code = code.set(last, code[last].with(args: [to, to, code[last].args[2]]))
+        last -= 1
+      end
+
+      return fx.with(code: code.set(last, code[last].with(args: code[last].args.set(0, to))))
     end
   end
 
@@ -334,6 +339,13 @@ def require_type(cx: Cx, expr: Ast.Expr, void: Bool, type: Types.Type) -> Result
 end
 
 private
+
+# True when the instruction at reads a field of slot and the one before it is a `field` that writes slot.
+def chained?(code: List[Ir.Instr], at: Int, slot: Int) -> Bool
+  return false if at == 0 or code[at].op != "field" or code[at].args[1] != slot
+
+  code[at - 1].op == "field" and code[at - 1].args[0] == slot
+end
 
 def fn_type?(cx: Cx, params: List[Types.Type], result: Types.Type) -> Bool
   for param in params

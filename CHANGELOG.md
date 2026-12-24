@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- In the bytecode of `a.b.c`, every `field` writes the register of the result, so a VM can see that `a.b` is not read again and skip its copy (#2417).
+
 ## [0.49.0] - 2026-12-23
 
 ### Removed

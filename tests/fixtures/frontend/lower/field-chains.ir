@@ -1,0 +1,267 @@
+program 0:1:120-75:1 entry=7 globals=0
+source 0 "field-chains.agc" chars=1394
+struct s0 "Point" ["x","y"] types=[Float, Float]
+struct s1 "Tower" ["at","run"]
+struct s2 "World" ["tower"]
+struct s3 "Line" ["from","to"] types=[Struct(Point), Struct(Point)]
+struct s4 "Link" ["next"] types=[Struct(Step)]
+struct s5 "Step" ["point"] types=[Struct(Link)]
+struct s6 "StructMember" ["name","type"] types=[String, String]
+struct s7 "Codec.Info" ["name","members"] types=[String, List(Struct(StructMember))]
+struct s8 "Error" ["kind","message","code","details","cause","location"] types=[String, String, Optional(Int), Map(String, String), Optional(Struct(Error)), String]
+enum "Optional" v0="None"/0 v1="Some"/1
+fn0 "far" params=1 captures=0 slots=4 @ 0:29:1-30:1
+    step @ 0:29:34-29:57
+    step @ 0:29:34-29:57
+    step @ 0:29:34-29:44
+    step @ 0:29:34-29:42
+    step @ 0:29:34-29:39
+    field r2 r0 0 @ 0:29:34-29:42
+    field r2 r2 0 @ 0:29:34-29:44
+    step @ 0:29:47-29:57
+    step @ 0:29:47-29:55
+    step @ 0:29:47-29:52
+    field r3 r0 0 @ 0:29:47-29:55
+    field r3 r3 1 @ 0:29:47-29:57
+    add-f r1 r2 r3 @ 0:29:45-29:46
+    return r1 @ 0:29:34-29:57
+    const r1 void @ 0:29:1-30:1
+    return r1 @ 0:29:1-30:1
+fn1 "kept" params=1 captures=0 slots=5 @ 0:31:1-36:1
+    step @ 0:32:3-33:1
+    step @ 0:32:8-32:16
+    step @ 0:32:8-32:13
+    field r1 r0 0 @ 0:32:8-32:16
+    step @ 0:33:3-34:1
+    step @ 0:33:7-33:11
+    step @ 0:33:7-33:9
+    field r2 r1 0 @ 0:33:7-33:11
+    step @ 0:34:3-34:11
+    step @ 0:34:3-34:11
+    step @ 0:34:3-34:4
+    step @ 0:34:7-34:11
+    step @ 0:34:7-34:9
+    field r4 r1 1 @ 0:34:7-34:11
+    add-f r3 r2 r4 @ 0:34:5-34:6
+    return r3 @ 0:34:3-34:11
+    const r3 void @ 0:31:1-36:1
+    return r3 @ 0:31:1-36:1
+fn2 "three" params=1 captures=0 slots=2 @ 0:37:1-38:1
+    step @ 0:37:36-37:52
+    step @ 0:37:36-37:52
+    step @ 0:37:36-37:50
+    step @ 0:37:36-37:47
+    step @ 0:37:36-37:41
+    field r1 r0 0 @ 0:37:36-37:47
+    field r1 r1 0 @ 0:37:36-37:50
+    field r1 r1 0 @ 0:37:36-37:52
+    return r1 @ 0:37:36-37:52
+    const r1 void @ 0:37:1-38:1
+    return r1 @ 0:37:1-38:1
+fn3 "same_variable" params=1 captures=0 slots=2 @ 0:39:1-43:1
+    step @ 0:40:3-41:1
+    step @ 0:40:7-40:19
+    step @ 0:40:7-40:13
+    step @ 0:40:7-40:8
+    field r0 r0 0 @ 0:40:7-40:13
+    field r0 r0 0 @ 0:40:7-40:19
+    step @ 0:41:3-41:4
+    step @ 0:41:3-41:4
+    return r0 @ 0:41:3-41:4
+    const r1 void @ 0:39:1-43:1
+    return r1 @ 0:39:1-43:1
+fn4 "calls" params=1 captures=0 slots=6 @ 0:44:1-49:1
+    step @ 0:45:3-46:1
+    step @ 0:45:7-45:8
+    const r1 int:1 @ 0:45:7-45:8
+    step @ 0:46:3-47:1
+    step @ 0:46:7-46:25
+    step @ 0:46:7-46:18
+    step @ 0:46:7-46:12
+    field r2 r0 0 @ 0:46:7-46:18
+    field r2 r2 1 @ 0:46:19-46:22
+    step @ 0:46:23-46:24
+    move r3 r1 @ 0:46:23-46:24
+    call-value r2 1 @ 0:46:7-46:25
+    move r1 r2 @ 0:46:3-47:1
+    step @ 0:47:3-47:32
+    step @ 0:47:3-47:32
+    step @ 0:47:3-47:4
+    step @ 0:47:7-47:32
+    step @ 0:47:7-47:27
+    step @ 0:47:8-47:26
+    step @ 0:47:8-47:19
+    step @ 0:47:8-47:13
+    field r4 r0 0 @ 0:47:8-47:19
+    field r4 r4 1 @ 0:47:20-47:23
+    step @ 0:47:24-47:25
+    const r5 int:3 @ 0:47:24-47:25
+    call-value r4 1 @ 0:47:8-47:26
+    list r3 r4 1 @ 0:47:7-47:27
+    call-builtin r3 "List.size" 1 @ 0:47:7-47:32 0:47:7-47:27
+    add-i r2 r1 r3 @ 0:47:5-47:6
+    return r2 @ 0:47:3-47:32
+    const r2 void @ 0:44:1-49:1
+    return r2 @ 0:44:1-49:1
+fn5 "comptime_fields" params=1 captures=0 slots=5 @ 0:50:1-60:1
+    step @ 0:51:3-52:1
+    step @ 0:51:9-51:12
+    const r1 float:bits:0 @ 0:51:9-51:12
+    step @ 0:52:3-53:1
+    step @ 0:52:10-52:13
+    const r2 float:bits:0 @ 0:52:10-52:13
+    step @ 0:54:5-55:1
+    step @ 0:54:12-54:25
+    step @ 0:54:12-54:23
+    step @ 0:54:12-54:16
+    field r2 r0 0 @ 0:54:12-54:23
+    field r2 r2 0 @ 0:54:12-54:25
+    step @ 0:55:5-56:1
+    step @ 0:55:5-56:1
+    step @ 0:55:5-55:8
+    step @ 0:55:12-55:25
+    step @ 0:55:12-55:23
+    step @ 0:55:12-55:16
+    field r4 r0 0 @ 0:55:12-55:23
+    field r4 r4 1 @ 0:55:12-55:25
+    add-f r1 r1 r4 @ 0:55:9-55:11
+    step @ 0:54:5-55:1
+    step @ 0:54:12-54:25
+    step @ 0:54:12-54:23
+    step @ 0:54:12-54:16
+    field r2 r0 1 @ 0:54:12-54:23
+    field r2 r2 0 @ 0:54:12-54:25
+    step @ 0:55:5-56:1
+    step @ 0:55:5-56:1
+    step @ 0:55:5-55:8
+    step @ 0:55:12-55:25
+    step @ 0:55:12-55:23
+    step @ 0:55:12-55:16
+    field r4 r0 1 @ 0:55:12-55:23
+    field r4 r4 1 @ 0:55:12-55:25
+    add-f r1 r1 r4 @ 0:55:9-55:11
+    step @ 0:58:3-58:13
+    step @ 0:58:3-58:13
+    step @ 0:58:3-58:6
+    step @ 0:58:9-58:13
+    add-f r3 r1 r2 @ 0:58:7-58:8
+    return r3 @ 0:58:3-58:13
+    const r3 void @ 0:50:1-60:1
+    return r3 @ 0:50:1-60:1
+fn6 "codec_members" params=1 captures=0 slots=7 @ 0:62:1-67:1
+    step @ 0:63:3-64:1
+    step @ 0:63:12-63:25
+    const r5 "at" @ 0:63:12-63:25
+    const r6 "Point" @ 0:63:12-63:25
+    struct r3 r5 s6 @ 0:63:12-63:25
+    const r5 "run" @ 0:63:12-63:25
+    const r6 "Fn[Int, Int]" @ 0:63:12-63:25
+    struct r4 r5 s6 @ 0:63:12-63:25
+    list r2 r3 2 @ 0:63:12-63:25
+    move r1 r2 @ 0:63:12-63:25
+    step @ 0:64:3-65:1
+    step @ 0:64:12-64:33
+    step @ 0:64:12-64:25
+    step @ 0:64:12-64:18
+    move r2 r0 @ 0:64:12-64:18
+    call-value r2 0 @ 0:64:12-64:25
+    field r1 r2 1 @ 0:64:12-64:33
+    step @ 0:65:3-65:14
+    step @ 0:65:3-65:14
+    step @ 0:65:3-65:9
+    move r2 r1 @ 0:65:3-65:9
+    call-builtin r2 "List.size" 1 @ 0:65:3-65:14 0:65:3-65:9
+    return r2 @ 0:65:3-65:14
+    const r2 void @ 0:62:1-67:1
+    return r2 @ 0:62:1-67:1
+fn7 "main" params=0 captures=0 slots=6 entry @ 0:68:1-75:1
+    step @ 0:69:3-70:1
+    step @ 0:69:11-69:79
+    step @ 0:69:24-69:78
+    step @ 0:69:34-69:55
+    step @ 0:69:43-69:46
+    const r4 float:bits:4607182418800017408 @ 0:69:43-69:46
+    step @ 0:69:51-69:54
+    const r5 float:bits:4611686018427387904 @ 0:69:51-69:54
+    struct r2 r4 s0 @ 0:69:34-69:55
+    step @ 0:69:62-69:77
+    closure r3 fn8 @ 0:69:62-69:77
+    struct r1 r2 s1 @ 0:69:24-69:78
+    struct r0 r1 s2 @ 0:69:11-69:79
+    step @ 0:70:3-71:1
+    step @ 0:70:3-70:60
+    step @ 0:70:8-70:59
+    step @ 0:70:8-70:44
+    step @ 0:70:8-70:24
+    step @ 0:70:12-70:23
+    step @ 0:70:12-70:17
+    field r3 r0 0 @ 0:70:12-70:23
+    call r3 fn0 @ 0:70:8-70:24
+    step @ 0:70:27-70:44
+    step @ 0:70:32-70:43
+    step @ 0:70:32-70:37
+    field r4 r0 0 @ 0:70:32-70:43
+    call r4 fn1 @ 0:70:27-70:44
+    add-f r2 r3 r4 @ 0:70:25-70:26
+    step @ 0:70:47-70:59
+    step @ 0:70:53-70:58
+    move r3 r0 @ 0:70:53-70:58
+    call r3 fn2 @ 0:70:47-70:59
+    add-f r1 r2 r3 @ 0:70:45-70:46
+    call-builtin r1 "puts" 1 @ 0:70:3-70:60 0:70:8-70:59
+    step @ 0:71:3-72:1
+    step @ 0:71:3-71:21
+    step @ 0:71:8-71:20
+    step @ 0:71:14-71:19
+    move r1 r0 @ 0:71:14-71:19
+    call r1 fn4 @ 0:71:8-71:20
+    call-builtin r1 "puts" 1 @ 0:71:3-71:21 0:71:8-71:20
+    step @ 0:72:3-73:1
+    step @ 0:72:3-72:72
+    step @ 0:72:8-72:71
+    step @ 0:72:24-72:70
+    step @ 0:72:35-72:49
+    step @ 0:72:35-72:46
+    step @ 0:72:35-72:40
+    field r2 r0 0 @ 0:72:35-72:46
+    field r2 r2 0 @ 0:72:35-72:49
+    step @ 0:72:55-72:69
+    step @ 0:72:55-72:66
+    step @ 0:72:55-72:60
+    field r3 r0 0 @ 0:72:55-72:66
+    field r3 r3 0 @ 0:72:55-72:69
+    struct r1 r2 s3 @ 0:72:24-72:70
+    call r1 fn5 @ 0:72:8-72:71
+    call-builtin r1 "puts" 1 @ 0:72:3-72:72 0:72:8-72:71
+    step @ 0:73:3-74:1
+    step @ 0:73:3-73:42
+    step @ 0:73:8-73:41
+    step @ 0:73:22-73:40
+    closure r1 fn9 @ 0:73:22-73:40
+    call r1 fn6 @ 0:73:8-73:41
+    call-builtin r1 "puts" 1 @ 0:73:3-73:42 0:73:8-73:41
+    const r1 void @ 0:68:1-75:1
+    return r1 @ 0:68:1-75:1
+fn8 "lambda@field-chains.agc:69:62" params=1 captures=0 slots=3 @ 0:69:62-69:77
+    step @ 0:69:70-69:75
+    step @ 0:69:70-69:75
+    step @ 0:69:70-69:71
+    step @ 0:69:74-69:75
+    const r2 int:1 @ 0:69:74-69:75
+    add-i r1 r0 r2 @ 0:69:72-69:73
+    return r1 @ 0:69:70-69:75
+fn9 "lambda@field-chains.agc:73:22" params=0 captures=0 slots=8 @ 0:73:22-73:40
+    step @ 0:73:27-73:38
+    step @ 0:73:27-73:38
+    const r1 "Point" @ 0:73:27-73:38
+    step @ 0:73:27-73:38
+    const r6 "x" @ 0:73:27-73:38
+    const r7 "Float" @ 0:73:27-73:38
+    struct r4 r6 s6 @ 0:73:27-73:38
+    const r6 "y" @ 0:73:27-73:38
+    const r7 "Float" @ 0:73:27-73:38
+    struct r5 r6 s6 @ 0:73:27-73:38
+    list r3 r4 2 @ 0:73:27-73:38
+    move r2 r3 @ 0:73:27-73:38
+    struct r0 r1 s7 @ 0:73:27-73:38
+    return r0 @ 0:73:27-73:38
