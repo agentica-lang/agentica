@@ -98,9 +98,9 @@ for a test function with parameters, type parameters or another result;
   assertion), an `error(m)` returned by the block (`RUNTIME-TEST-ERROR`), tasks
   it left running (`RUNTIME-TEST-PENDING-TASKS`; they are stopped), or a task it
   spawned that crashed unawaited (`RUNTIME-TASK-CRASHED`). Await every task you
-  spawn in a test, also after `Task.cancel`, and `HTTP.wait` a server after
-  `HTTP.close_server`: both only ask for the end. The next test
-  still runs after a crash.
+  spawn in a test, also after `Task.cancel`, and call `wait` on a `std/http`
+  server after `close_server`: both only ask for the end. The next test still
+  runs after a crash.
 - Each test's `Random` generator is seeded from the run's seed and the test's
   name, so values do not depend on the other tests.
 - Test the functional core in process: feed request bytes to the function the
