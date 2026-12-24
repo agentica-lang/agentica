@@ -249,6 +249,8 @@ The ring, the reservations and the FIFOs of waiters are
 - `Task.map` goldens (`task-map-*`) never race a timeout against work: they
   record step counts and run the `--max-steps` sweep. Their timing cases run
   alone with `make vm-task-map` (`references/vm-tests.md`).
+- A new transition of a task state: `rg` every reader of that state, then
+  stress short timeouts, cancels and wakes with 4 schedulers or more.
 - `make vm-latency` runs `tests/test_vm_latency.py` alone (`PY_ALONE` in
   `mk/test.mk`; CI runs it right after `make test`, and the case that must fail
   without turn costs is slow: `make vm-latency AGENTICA_TEST_SLOW=1` in the slow

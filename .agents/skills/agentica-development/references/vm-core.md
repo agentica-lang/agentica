@@ -301,6 +301,12 @@ Core layer; the design (modes, native calls, exits, helper contract) is
   alone (the control-character pass runs first; the finite check comes after the
   trailing check). yyjson reads numbers as raw text so the VM converts them
   itself: never turn on its `ALLOW_*` flags or its writer.
+- When a copy replaces a value (evacuation), audit every pointer field of the
+  task, the caches of the run (`Native.callback`, profile labels), uses of
+  pointer identity, and C that still reads the original (dirty native calls).
+- Hard inputs for a memory design: a task that parks on every round, one value
+  sent to many tasks, slow readers of stdout, a sum that hovers at the
+  threshold, and a state that grows once and then takes many small turns.
 - `agc_json_encode` is the one JSON writer (for `JSON.encode` and the text
   form of a JSON.Value). `agc_json_finish` keeps an object's members in order,
   drops repeated keys and builds the sorted copy that `agc_json_find` uses.
