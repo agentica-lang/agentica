@@ -391,6 +391,31 @@ product CLI); helpers in `tests/frontend_support.py` and `frontend_cases.py`.
   file `limits.agc` imports, changes a frozen hash. Refreeze and inspect the
   diff.
 
+## Inputs that found real bugs
+
+Run the ones your change touches before the PR.
+
+- **Lowering that matches a shape of instructions** (`move_value`): list every
+  place that emits the opcode (`rg '"field"' compiler/lower`). A codec's
+  `.members` gives `field t t i` after a call, like a chain `a.b.c` (#2419).
+  `make fixed-point` proves only the forms that `compiler/` uses.
+- **Syntax before a declaration**: `fmt` with comments beside it, an entry of a
+  `std/code` session, `definition` and `type-at`, with and without a `##`
+  block before it.
+- **Instantiation caches**: the key holds all that the result depends on, the
+  privacy of the caller included. Test two modules in both orders and a nested
+  type (`Box[Secret]`).
+- **A test on types** refuses or binds a type parameter on every side. A limit
+  bounds size (width, copies of a body), not only depth.
+- **A pass that skips a region** still collects the facts that other checks
+  need from it: test each construct inside and outside the region.
+- **Check cache**: a module enters as passed only when all its bodies were
+  checked in full, and sets are keyed by module key, never by file name. Test
+  with only the importers on the command line, so the edited modules are stubs.
+- **Sessions** (`session/`): declare a type alias again, write a type over
+  several lines, use a type through a file that the session does not import,
+  and time a failing entry with 100 annotated names (#2410).
+
 ## Agentica gotcha
 
 - `==` follows IEEE 754 on Floats (`nan != nan`, `0.0 == -0.0`). Compare types
