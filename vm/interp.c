@@ -1708,8 +1708,7 @@ reload:
     if (profiling) {
       /* The profiling copy runs a fused STEP as a plain STEP, and its next instruction as one of its own, so the
          opcode and pair counts describe the program's bytecode, the same with or without fusing. */
-      if (in.op >= AGC_OP_COUNT && in.op < AGC_FUSED_END)
-        in.op = in.op >= AGC_FUSED_CONST_FIRST ? AGC_OP_CONST : AGC_OP_STEP;
+      in.op = (uint16_t)agc_plain_op(in.op);
       profile_op(profile, &before, in.op);
     }
     uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
@@ -1766,6 +1765,21 @@ reload:
       case AGC_FUSED_STEP_CONST_LE_I: FUSED_STEP(); goto op_const_le_i;
       case AGC_FUSED_STEP_CONST_EQ: FUSED_STEP(); goto op_const_eq;
       case AGC_FUSED_STEP_CONST_NE: FUSED_STEP(); goto op_const_ne;
+      case AGC_FUSED_STEP_FIELD_FIELD: FUSED_STEP(); goto op_field_field;
+      case AGC_FUSED_FIELD_FIELD:
+      op_field_field: {
+        /* `field d a i; field d d j`, without the write of the struct in the middle, which nothing else reads. A
+           failed check runs the two reads alone, so each one fails as it does unfused. */
+        const agc_struct *st = R[in.b].as.p;
+        if (__builtin_expect(R[in.b].tag != AGC_T_STRUCT || in.c >= st->n, 0)) goto op_field;
+        const agc_value *middle = &st->fields[in.c];
+        const agc_struct *inner = middle->as.p;
+        uint32_t index = code[pc].c;
+        if (__builtin_expect(middle->tag != AGC_T_STRUCT || index >= inner->n, 0)) goto op_field;
+        pc++;
+        R[in.a] = inner->fields[index];
+        break;
+      }
       case AGC_FUSED_CONST_ARITH_I:
       op_const_arith_i:
         FUSED_CONST();

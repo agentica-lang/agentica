@@ -429,8 +429,8 @@ stages.
   the whole process, in the second report include the front end's); its fields
   are in that file. The step of each pass of a range `each`, `times`, `upto`,
   `downto` or `File.each_line` loop is `<native>`, while `List.map` and
-  `List.each` add no step beyond their callbacks. A fused `STEP` or `CONST`
-  counts as itself and the instruction after it (§4.2).
+  `List.each` add no step beyond their callbacks. A fused `STEP`, `CONST` or
+  `FIELD` counts as itself and the instruction after it (§4.2).
   `System.Profile.measure` sections are inclusive; with the profile off,
   `System.Profile.measure` only has its block called in its place (one step, no
   native frame), and `System.Profile.steps` is the task's steps either way. The

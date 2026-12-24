@@ -510,22 +510,42 @@ static void object(agc_emitter *e, uint32_t b, agc_tag tag, uint32_t pc) {
 }
 
 /* The 32-bit count at [rcx + AT] must be above INDEX, else the interpreter runs the instruction (and fails with its
-   RUNTIME-INTERNAL on hand-made bytecode); then R[a] = the agc_value at [rcx + FIRST + 16 * INDEX], both words read
-   before either is written, so R[a] may be R[b]. */
-static void item(agc_emitter *e, uint32_t a, size_t at, size_t first, uint32_t index, uint32_t pc) {
+   RUNTIME-INTERNAL on hand-made bytecode). */
+static void count_above(agc_emitter *e, size_t at, uint32_t index, uint32_t pc) {
   op_mem(e, false, 0x81, 7, RCX, (int64_t)at); /* cmp dword [rcx + at], index */
   word32(e, index);
   exit_if(e, CC_BE, AGC_JIT_EXIT_INTERPRET, pc);
+}
+
+/* After count_above, R[a] = the agc_value at [rcx + FIRST + 16 * INDEX], both words read before either is written, so
+   R[a] may be R[b]. */
+static void item(agc_emitter *e, uint32_t a, size_t at, size_t first, uint32_t index, uint32_t pc) {
+  count_above(e, at, index, pc);
   load(e, RAX, RCX, (int64_t)(first + (size_t)index * sizeof(agc_value)));
   load(e, RDX, RCX, (int64_t)(first + (size_t)index * sizeof(agc_value) + 8));
   store(e, REGS, TAG(a), RAX);
   store(e, REGS, WORD(a), RDX);
 }
 
+void agc_emit_struct(agc_emitter *e, uint32_t b, uint32_t pc) { object(e, b, AGC_T_STRUCT, pc); }
+
+/* The struct is in rcx, before and after. */
+void agc_emit_inner_struct(agc_emitter *e, uint32_t index, uint32_t pc) {
+  int64_t at = (int64_t)agc_emit_field_offset(index);
+  count_above(e, offsetof(agc_struct, n), index, pc);
+  compare_imm8(e, false, RCX, at, (int8_t)AGC_T_STRUCT);
+  exit_if(e, CC_NE, AGC_JIT_EXIT_INTERPRET, pc);
+  load(e, RCX, RCX, at + 8);
+}
+
+void agc_emit_field(agc_emitter *e, uint32_t a, uint32_t index, uint32_t pc) {
+  item(e, a, offsetof(agc_struct, n), offsetof(agc_struct, fields), index, pc);
+}
+
 /* The instructions that read a value without a helper, as the interpreter's cases do: NOT (any payload other than 0
-   is true, as agc_as_bool reads it), FIELD and PAYLOAD (with the field count check), IS_VARIANT, IS_OK,
-   RESULT_VALUE, and TRY and TRY_STEP on an ok Result. Any wrong tag or bad index leaves for the interpreter, and so
-   does the error of a TRY, which returns from the frame; R[a] is written last. */
+   is true, as agc_as_bool reads it), PAYLOAD (with the field count check), IS_VARIANT, IS_OK, RESULT_VALUE, and TRY
+   and TRY_STEP on an ok Result. Any wrong tag or bad index leaves for the interpreter, and so does the error of a TRY,
+   which returns from the frame; R[a] is written last. */
 void agc_emit_read(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
   switch (op) {
     case AGC_OP_NOT:
@@ -533,10 +553,6 @@ void agc_emit_read(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
       compare_imm8(e, true, REGS, WORD(in.b), 0);
       set_bool(e, CC_E);
       store_value(e, in.a, AGC_T_BOOL);
-      break;
-    case AGC_OP_FIELD:
-      object(e, in.b, AGC_T_STRUCT, pc);
-      item(e, in.a, offsetof(agc_struct, n), offsetof(agc_struct, fields), in.c, pc);
       break;
     case AGC_OP_PAYLOAD:
       object(e, in.b, AGC_T_ENUM, pc);

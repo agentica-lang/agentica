@@ -1292,6 +1292,39 @@ static AGC_JIT_CALLER void reads(void) {
   }
 }
 
+/* R0 = R1.2.2 writes R0 once: a failed check of either read leaves at the first one with R0 untouched, and an entry at
+   the second leaves there. A jump to the second read keeps its own code. */
+static AGC_JIT_CALLER void joined_reads(void) {
+  one_function f = {0}, g = {0};
+  emit(&f, AGC_FUSED_FIELD_FIELD, 0, 1, 2);
+  emit(&f, AGC_OP_FIELD, 0, 0, 2);
+  emit(&f, AGC_OP_RETURN, 0, 0, 0);
+  agc_jit_code code = compile(&f);
+  agc_struct *inner = agc_new_struct(0, 3), *outer = agc_new_struct(0, 3), *narrow = agc_new_struct(0, 2);
+  for (size_t k = 0; k < 3; k++) inner->fields[k] = outer->fields[k] = agc_int((int64_t)k);
+  narrow->fields[0] = narrow->fields[1] = agc_nil();
+  const agc_value middles[] = {agc_struct_value(inner), agc_struct_value(narrow), agc_int(7)};
+  for (size_t k = 0; k < 3; k++) {
+    outer->fields[2] = middles[k];
+    agc_value R[8] = {agc_nil(), agc_struct_value(outer)};
+    expect_exit(code(&vm, R, f.constants, 0), k ? AGC_JIT_EXIT_INTERPRET : AGC_JIT_EXIT_RETURN, k ? 0 : 2);
+    assert(same_bits(R[0], k ? agc_nil() : agc_int(2)));
+  }
+  agc_value R[8] = {agc_nil(), agc_struct_value(outer)};
+  outer->fields[2] = middles[0];
+  outer->n = 2;
+  expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_INTERPRET, 0);
+  R[0] = middles[0];
+  expect_exit(code(&vm, R, f.constants, 1), AGC_JIT_EXIT_INTERPRET, 1);
+
+  emit(&g, AGC_OP_JUMP, 0, 2, 0);
+  emit(&g, AGC_FUSED_FIELD_FIELD, 0, 1, 2);
+  emit(&g, AGC_OP_FIELD, 0, 0, 2);
+  emit(&g, AGC_OP_RETURN, 0, 0, 0);
+  expect_exit(compile(&g)(&vm, R, g.constants, 0), AGC_JIT_EXIT_RETURN, 3);
+  assert(same_bits(R[0], agc_int(2)));
+}
+
 /* A String compare charges its bytes to the task's turn cost, and the code leaves for the interpreter to apply it. */
 static AGC_JIT_CALLER void string_cost(void) {
   char text[200];
@@ -2288,6 +2321,7 @@ int main(void) {
   int_rules();
   helpers();
   reads();
+  joined_reads();
   variant_jumps();
   string_cost();
   string_build_cost();

@@ -521,20 +521,44 @@ static void object(agc_emitter *e, uint32_t b, agc_tag tag, uint32_t pc) {
 }
 
 /* The 32-bit count at [x11 + AT] must be above INDEX, else the interpreter runs the instruction (and fails with its
-   RUNTIME-INTERNAL on hand-made bytecode); then R[a] = the agc_value at [x11 + FIRST + 16 * INDEX]. */
-static void item(agc_emitter *e, uint32_t a, size_t at, size_t first, uint32_t index, uint32_t pc) {
+   RUNTIME-INTERNAL on hand-made bytecode). */
+static void count_above(agc_emitter *e, size_t at, uint32_t index, uint32_t pc) {
   load32(e, T0, T2, at);
   compare_imm(e, false, T0, index);
   exit_if(e, CC_LS, AGC_JIT_EXIT_INTERPRET, pc);
+}
+
+/* After count_above, R[a] = the agc_value at [x11 + FIRST + 16 * INDEX]. */
+static void item(agc_emitter *e, uint32_t a, size_t at, size_t first, uint32_t index, uint32_t pc) {
+  count_above(e, at, index, pc);
   copy_value(e, a, T2, first + (size_t)index * sizeof(agc_value));
 }
 
+void A64(struct)(agc_emitter *e, uint32_t b, uint32_t pc) { object(e, b, AGC_T_STRUCT, pc); }
+
+/* The struct is in x11, before and after. */
+void A64(inner_struct)(agc_emitter *e, uint32_t index, uint32_t pc) {
+  count_above(e, offsetof(agc_struct, n), index, pc);
+  load32(e, T0, T2, agc_emit_field_offset(index));
+  compare_imm(e, false, T0, AGC_T_STRUCT);
+  exit_if(e, CC_NE, AGC_JIT_EXIT_INTERPRET, pc);
+  load(e, T2, T2, agc_emit_field_offset(index) + 8);
+}
+
+void A64(field)(agc_emitter *e, uint32_t a, uint32_t index, uint32_t pc) {
+  item(e, a, offsetof(agc_struct, n), offsetof(agc_struct, fields), index, pc);
+}
+
 /* The instructions that read a value without a helper, as the interpreter's cases do: NOT (any payload other than 0
-   is true, as agc_as_bool reads it), FIELD and PAYLOAD (with the field count check), IS_VARIANT, IS_OK,
-   RESULT_VALUE, and TRY and TRY_STEP on an ok Result. Any wrong tag or bad index leaves for the interpreter, and so
-   does the error of a TRY, which returns from the frame; R[a] is written last. */
+   is true, as agc_as_bool reads it), PAYLOAD (with the field count check), IS_VARIANT, IS_OK, RESULT_VALUE, and TRY
+   and TRY_STEP on an ok Result. Any wrong tag or bad index leaves for the interpreter, and so does the error of a TRY,
+   which returns from the frame; R[a] is written last. */
 void A64(read)(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
   switch (op) {
+    case AGC_OP_PAYLOAD:
+      object(e, in.b, AGC_T_ENUM, pc);
+      item(e, in.a, offsetof(agc_enum, n), offsetof(agc_enum, payload), in.c, pc);
+      break;
     case AGC_OP_NOT:
       tag_or_interpret(e, in.b, AGC_T_BOOL, pc);
       load(e, T0, REGS, WORD(in.b));
@@ -542,14 +566,6 @@ void A64(read)(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
       set_bool(e, T0, CC_EQ);
       store_value(e, in.a, AGC_T_BOOL, T0);
       break;
-    case AGC_OP_FIELD:
-    case AGC_OP_PAYLOAD: {
-      bool field = op == AGC_OP_FIELD;
-      object(e, in.b, field ? AGC_T_STRUCT : AGC_T_ENUM, pc);
-      size_t count = field ? offsetof(agc_struct, n) : offsetof(agc_enum, n);
-      item(e, in.a, count, field ? offsetof(agc_struct, fields) : offsetof(agc_enum, payload), in.c, pc);
-      break;
-    }
     case AGC_OP_IS_VARIANT:
       object(e, in.b, AGC_T_ENUM, pc);
       load32(e, T0, T2, offsetof(agc_enum, variant));

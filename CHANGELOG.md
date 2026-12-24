@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - In the bytecode of `a.b.c`, every `field` writes the register of the result, so a VM can see that `a.b` is not read again and skip its copy (#2417).
+- Reads of nested fields (`a.b.c`) run faster (#2418).
 
 ## [0.49.0] - 2026-12-23
 

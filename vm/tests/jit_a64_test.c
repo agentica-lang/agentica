@@ -235,7 +235,9 @@ static void every_kind(void) {
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_helper(&e, (uint64_t)(uintptr_t)agc_op_concat, true, true, in, pc);
   agc_a64_emit_label(&e, ++pc);
-  agc_a64_emit_read(&e, AGC_OP_FIELD, in, pc);
+  agc_a64_emit_struct(&e, 2, pc);
+  agc_a64_emit_inner_struct(&e, 40000, pc);
+  agc_a64_emit_field(&e, 1, 3, pc);
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_read(&e, AGC_OP_TRY, in, pc);
   agc_a64_emit_label(&e, ++pc);

@@ -37,9 +37,7 @@ agc_cover *agc_cover_new(const agc_program *program) {
 }
 
 /* A STEP, alone or fused with the instruction after it (the loader's fuse_steps); its `a` is the number of spans. */
-static bool is_step(uint16_t op) {
-  return op == AGC_OP_STEP || (op >= AGC_OP_COUNT && op <= AGC_FUSED_STEP_CONST_NE);
-}
+static bool is_step(uint16_t op) { return agc_plain_op(op) == AGC_OP_STEP; }
 
 /* step_slow calls profile_steps for a STEP of the turn loop, which leaves the frame's pc after it, and for the steps
    that builtins and native loops count, where the instruction before the pc is a call or the frame is native. So the

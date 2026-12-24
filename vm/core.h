@@ -547,4 +547,16 @@ void agc_print_flush_failed(FILE *err, const char *code, const char *message, si
    Returns 0 when the loader refuses the input, 1 after a run, 2 past the allocation limit, -1 without a sink. */
 int agc_fuzz_one(const uint8_t *data, size_t len, int jit_mode, FILE *out, FILE *err);
 
+/* The opcode of a file that OP starts with: OP itself, or the STEP, CONST or FIELD of a fused one. */
+static inline uint32_t agc_plain_op(uint32_t op) {
+  if (op < AGC_OP_COUNT || op >= AGC_FUSED_END) return op;
+  if (op < AGC_FUSED_CONST_FIRST) return AGC_OP_STEP;
+  return op == AGC_FUSED_FIELD_FIELD ? AGC_OP_FIELD : AGC_OP_CONST;
+}
+
+/* Whether NEXT is a FIELD that reads the value the FIELD or fused FIELD before it wrote, into the same register. */
+static inline bool agc_reads_on(agc_instr field, agc_instr next) {
+  return agc_plain_op(next.op) == AGC_OP_FIELD && next.a == field.a && next.b == field.a;
+}
+
 #endif
