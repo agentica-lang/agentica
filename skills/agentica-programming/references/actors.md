@@ -174,7 +174,8 @@ the `Ref`; there are no methods.
   `error("actor: gone")` (kind `actor.gone`, actor ended without answering) and
   `error("address: gone")` (the actor ended before the send). A call to its own
   address from a handler, and two actors calling each other, end with the
-  timeout.
+  timeout. While a handler waits in a `call`, its whole inbox waits: for a
+  shared actor let the other side `cast`, or ask from a task.
 - `stop` closes the inbox, lets the actor handle what is in it, run
   `terminate` and end, and waits at most `timeout_ms`; then it cancels the
   actor and gives `actor: timeout`. A crashed actor gives its `task crashed:

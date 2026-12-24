@@ -328,7 +328,8 @@ end
   is the backpressure. The connection closes after the stream.
 - A slow producer is fine: no timeout runs while the server waits for a piece.
   `request_timeout_ms` bounds each piece's send, so a client that stops
-  reading is cut off. HTTP/1.0 is a 505.
+  reading is cut off. HTTP/1.0 is a 505, so nginx in front needs
+  `proxy_http_version 1.1;` (its default was 1.0 before 1.29.7).
 
 ### WebSocket (RFC 6455) on the server
 
