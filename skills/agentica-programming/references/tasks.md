@@ -460,4 +460,7 @@ fill the table, since their order follows the schedule. In BDD, a table made in
 A lock made of `put_new` and `delete` stays held when its holder is cancelled
 or crashes, so every later taker waits for ever. Store the holder's task id and
 a deadline in the value, and let a taker replace an expired one, or have an
-owner task `Task.monitor` the holder and delete the key.
+owner task `Task.monitor` the holder and delete the key. The same holds for a
+place or count taken before a wait: a line after the wait does not run when the
+task is cancelled. A count added before a `put_new` is given back when it
+answers false.
