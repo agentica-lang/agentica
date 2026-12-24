@@ -47,6 +47,10 @@ code does not show:
   `return` wherever that is (branches, `case` arms, loop bodies). Builtin
   calls, `return 1 + f(n)` and `return try f(...)` are not tail calls. Tail
   calls carry the same `step`s as calls, so step counts do not change.
+- In a chain of field reads (`a.b.c`) every `field` writes the destination of
+  the chain: `field d a i`, then `field d d j`. So a `field` whose source is
+  its own destination shows that nobody reads the struct in the middle again. A
+  struct bound to a name keeps its own slot.
 - Struct fields are evaluated in written order straight into their declared
   slots. `v.with(f: x)` evaluates the receiver once, before the values, into a
   window followed by the new values in field order; one `struct-with`
@@ -92,7 +96,8 @@ code does not show:
 - Assignment to an existing local is lowered into a temporary. When the last
   instruction wrote that temporary, is one of `DESTINATION_OPS`
   (`lower_state.agc`: it reads every operand before it writes R[a]) and no
-  label follows it, that instruction writes the local instead. Otherwise a
+  label follows it, that instruction writes the local instead (a chain of
+  `field` reads moves whole). Otherwise a
   `move` follows: lowering straight into the local would let `x = y and x` read
   the new `x`, and there a label comes last. A new local is lowered straight
   into its slot. A call whose result goes into the last register taken (a new

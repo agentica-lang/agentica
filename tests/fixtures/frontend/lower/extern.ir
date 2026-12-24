@@ -142,7 +142,7 @@ fn16 "cos" params=1 captures=0 slots=3 @ 0:36:3-37:1
     list r2 r0 1 @ 0:36:3-37:1
     call-builtin r1 "Native.call" 2 @ 0:36:3-37:1 0:36:3-37:1 0:36:3-37:1
     return r1 @ 0:36:3-37:1
-fn17 "main" params=0 captures=0 slots=13 entry @ 0:39:1-68:1
+fn17 "main" params=0 captures=0 slots=12 entry @ 0:39:1-68:1
     step @ 0:40:3-41:1
     step @ 0:40:3-40:9
     call r0 fn3 @ 0:40:3-40:9
@@ -366,9 +366,9 @@ fn17 "main" params=0 captures=0 slots=13 entry @ 0:39:1-68:1
     step @ 0:63:21-63:36
     step @ 0:63:21-63:33
     step @ 0:63:21-63:26
-    field r12 r7 0 @ 0:63:21-63:33
-    field r11 r12 0 @ 0:63:21-63:36
-    field r10 r11 1 @ 0:63:21-63:38
+    field r10 r7 0 @ 0:63:21-63:33
+    field r10 r10 0 @ 0:63:21-63:36
+    field r10 r10 1 @ 0:63:21-63:38
     call-builtin r10 "Float.from_int" 1 @ 0:63:21-63:43 0:63:21-63:38
     add-f r8 r9 r10 @ 0:63:19-63:20
     call-builtin r8 "puts" 1 @ 0:63:3-63:44 0:63:8-63:43

@@ -177,15 +177,21 @@ def emit_at(fx: Fx, op: String, args: List[Int], span: Source.Span) -> Fx
 end
 
 ## The state with the value of register from also in register to. When from is a temporary (temporary) that the last
-## instruction wrote, that instruction writes to instead: no label follows it, so every path to here ran it.
+## instruction wrote, that instruction writes to instead: no label follows it, so every path to here ran it. The
+## reads of a chain of fields (a.b.c), which all write from, all write to.
 def move_value(fx: Fx, to: Int, from: Int, temporary: Bool, span: Source.Span) -> Fx
   code = fx.code
   last = code.size - 1
   if temporary and last >= 0
     instr = code[last]
     if DESTINATION_OPS.include?(instr.op) and instr.args[0] == from
-      args = instr.args.set(0, to)
-      return fx.with(code: code.set(last, instr.with(args: args)))
+      while instr.op == "field" and instr.args[1] == from
+        code = code.set(last, instr.with(args: [to, to, instr.args[2]]))
+        last -= 1
+        instr = code[last]
+      end
+
+      return fx.with(code: code.set(last, instr.with(args: instr.args.set(0, to))))
     end
   end
 

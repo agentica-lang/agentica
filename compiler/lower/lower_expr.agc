@@ -1055,10 +1055,43 @@ def lower_field(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FieldAccess, want: I
   fx = Lowering.step(fx, node.span)
   saved = fx.next
   made = Lowering.target(fx, want)
-  source = try lower_expression(cx, made.fx, node.target, -1, false, false)
-  info = cx.structs[Types.name(Lowering.static_type(cx, node.target))]
-  fx = Lowering.emit_at(source.fx, "field", [made.slot, source.slot, info.positions[node.name]], node.span)
+  fx = try lower_field_read(cx, made.fx, node.target, node.name, made.slot, node.span)
   ok(Lowering.Out(fx: Lowering.release(fx, saved, want, made.slot), slot: made.slot))
+end
+
+# Reads a field of target into dst. In a chain (a.b.c) the struct in the middle goes to dst too: the next read
+# overwrites it, which shows a VM that nobody reads it again.
+def lower_field_read(
+  cx: Lowering.Cx,
+  fx: Lowering.Fx,
+  target: Ast.Expr,
+  name: String,
+  dst: Int,
+  span: Source.Span,
+) -> Result[Lowering.Fx]
+  want = -1
+  if field_read?(cx, target)
+    want = dst
+  end
+
+  source = try lower_expression(cx, fx, target, want, false, false)
+  info = cx.structs[Types.name(Lowering.static_type(cx, target))]
+  ok(Lowering.emit_at(source.fx, "field", [dst, source.slot, info.positions[name]], span))
+end
+
+# True for an expression that lower_field lowers. Any other target could write dst before it has read the variable
+# that dst is.
+def field_read?(cx: Lowering.Cx, expr: Ast.Expr) -> Bool
+  case expr
+    Ast.Expr.FieldAccess(node) -> node.safe.none? and cx.resolved.get(node.id).none?
+    Ast.Expr.Index(node) ->
+      case cx.resolved.get(node.id)
+        some(State.Resolved.Field(_)) -> true
+        _ -> false
+      end
+
+    _ -> false
+  end
 end
 
 def lower_index(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.IndexAccess, want: Int) -> Result[Lowering.Out]
@@ -1207,9 +1240,7 @@ def lower_field_call(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.MethodCall, wan
   made = Lowering.window(fx, want)
   fx = made.fx
   base = made.slot
-  source = try lower_expression(cx, fx, node.target, -1, false, false)
-  info = cx.structs[Types.name(Lowering.static_type(cx, node.target))]
-  fx = Lowering.emit_at(source.fx, "field", [base, source.slot, info.positions[node.name]], node.name_span)
+  fx = try lower_field_read(cx, fx, node.target, node.name, base, node.name_span)
   finish_invoke(cx, fx.with(next: base + 1), node.args, node.span, saved, base, want)
 end
 
