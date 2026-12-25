@@ -8,6 +8,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 
 static CFRunLoopSourceRef source;
 static atomic_bool stopping;
@@ -48,7 +49,22 @@ static an_term run(an_env *env, int argc, const an_term *argv) {
   atomic_fetch_add(&loops, 1);
   while (!atomic_load(&stopping)) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, false);
   attached = NULL;
+  fputs("returned\n", stderr);
   return an_void(env);
+}
+
+/* The end of the run waits for the call that holds one. */
+static an_term token(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  an_term out;
+  (void)an_resource_new(env, 0, &out);
+  return out;
+}
+
+static void token_free(void *state) {
+  (void)state;
+  fputs(pthread_main_np() ? "freed\n" : "freed elsewhere\n", stderr);
 }
 
 static an_term dialog(an_env *env, int argc, const an_term *argv) {
@@ -96,7 +112,8 @@ static an_term dialogs_begun(an_env *env, int argc, const an_term *argv) {
 }
 
 static const an_function functions[] = {
-  {"run", "() -> Void", run, AN_MAIN},
+  {"token", "() -> Token", token, AN_MAIN},
+  {"run", "(Token) -> Void", run, AN_MAIN},
   {"dialog", "() -> Void", dialog, AN_MAIN},
   {"end_dialog", "() -> Void", end_dialog, AN_MAIN},
   {"stop_loop", "() -> Void", stop_loop, AN_SHORT},
@@ -105,4 +122,6 @@ static const an_function functions[] = {
   {"dialogs_begun", "() -> Int", dialogs_begun, AN_SHORT},
 };
 
-AN_MODULE("cf_loop", functions, NULL)
+static const an_resource_type resources[] = {{"Token", 0, token_free}};
+
+AN_MODULE_TABLES("cf_loop", functions, AN_COUNT(functions), NULL, 0, resources, AN_COUNT(resources), NULL)
