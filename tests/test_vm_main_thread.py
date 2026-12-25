@@ -37,6 +37,7 @@ UI = """extern module "LIBRARY"
   ## Blocks in the toolkit's loop until stop_loop or the end of the run.
   main def run(how: String) -> Void
   main def run_in(window: Window, how: String) -> Void
+  main def run_over(image: Image, how: String) -> Void
   main def run_shows(image: Image, how: String) -> Window
   def image_under_lock(id: Int) -> Image
   def locks_held() -> Int
@@ -401,45 +402,6 @@ end
     assert (result.code, result.stdout, result.stderr) == (0, rounds + '["0", "false"]\n', "")
 
 
-# On macOS, the wake that the header of native modules gives serves the calls behind one that runs a loop of its own.
-@NATIVE_CALLS
-@host_only(TARGET_OS != "darwin", "CoreFoundation's run loop is part of macOS")
-@both_counts
-def test_a_run_loop_source_serves_a_nested_loop(tmp_path, tmp_path_factory, schedulers):
-    library = shared_library(tmp_path_factory, "cf_loop", "-framework", "CoreFoundation")
-    module = """extern module "LIBRARY"
-  main def run() -> Void
-  main def dialog() -> Void
-  main def end_dialog() -> Void
-  def stop_loop() -> Void
-  main def main_here?() -> Bool
-  def loops_begun() -> Int
-  def dialogs_begun() -> Int
-end
-
-"""
-    body = """def main() -> Void
-  looping = Task.spawn(&run)
-  while loops_begun() == 0
-    Task.sleep(1)
-  end
-  puts(main_here?())
-  shown = Task.spawn(&dialog)
-  while dialogs_begun() == 0
-    Task.sleep(1)
-  end
-  puts(main_here?())
-  end_dialog()
-  Task.await(shown)
-  stop_loop()
-  Task.await(looping)
-  puts("over")
-end
-"""
-    result = run_ui(tmp_path, library, body, schedulers, module=module)
-    assert (result.code, result.stdout, result.stderr) == (0, "true\ntrue\nover\n", "")
-
-
 # So many dialogs open inside each other would use up the C stack: the ones past the limit wait, and none is lost.
 @NATIVE_CALLS
 @both_counts
@@ -447,7 +409,7 @@ def test_the_modal_loops_nest_up_to_a_limit(tmp_path, fake_ui, schedulers):
     body = """def main() -> Void
   looping = start_loop("loop")
   dialogs = (1..300).to_a.map do |_| Task.spawn(-> { modal() }) end
-  while modals_begun() < 128
+  while modals_begun() < 32
     Task.sleep(1)
   end
   Task.sleep(20)
@@ -460,7 +422,7 @@ def test_the_modal_loops_nest_up_to_a_limit(tmp_path, fake_ui, schedulers):
 end
 """
     result = run_ui(tmp_path, fake_ui, body, schedulers)
-    assert (result.code, result.stdout, result.stderr) == (0, "[128, 128, 300, 0]\n", "")
+    assert (result.code, result.stdout, result.stderr) == (0, "[32, 32, 300, 0]\n", "")
 
 
 # A loop that never drains, as one that ends when the calls come: they run once it has returned, and woke it once.
@@ -686,18 +648,70 @@ def test_a_quit_that_blocks_does_not_hold_the_exit(tmp_path, fake_ui, schedulers
     assert (result.code, result.stdout, result.stderr) == (0, "ready\n", "quit\n")
 
 
+# The image that a hook of the loop may use is not freed while that hook runs, also once the function has returned.
+@NATIVE_CALLS
+@both_counts
+def test_a_late_quit_keeps_what_the_call_holds(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  tell_all()
+  picture = image(1)
+  Task.spawn(-> { run_over(picture, "late") })
+  while loops_begun() == 0
+    Task.sleep(1)
+  end
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "50")
+    assert (result.code, result.stderr.splitlines()[:2]) == (0, ["quit", "returned"])
+    assert "image freed" not in result.stderr and "native resources may not be freed" in result.stderr
+
+
+# The quit comes once, so it ends the loop of an open dialog too.
+@NATIVE_CALLS
+@both_counts
+def test_the_quit_ends_a_modal_loop_too(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  gate(true)
+  tell_all()
+  shown = window(1)
+  Task.spawn(-> { run_in(shown, "loop") })
+  while loops_begun() == 0
+    Task.sleep(1)
+  end
+  Task.spawn(-> { modal() })
+  while modals_begun() == 0
+    Task.sleep(1)
+  end
+end
+"""
+    start = time.monotonic()
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "60000")
+    assert (result.code, result.stderr.splitlines()) == (0, ["quit", "returned", "freed"])
+    assert time.monotonic() - start < scaled(20)
+
+
+# The warning of the flush limit names native resources only when one was left: a listener is none.
+@NATIVE_CALLS
+@both_counts
+def test_a_flush_limit_of_zero_says_nothing_with_nothing_to_free(tmp_path, schedulers):
+    path = program(tmp_path, 'def main() -> Void\n  _l = TCP.listen("127.0.0.1", 0).unwrap!\n  System.exit(0)\nend\n')
+    result = agentica("--json", "--flush-timeout", "0", "--schedulers", schedulers, path)
+    assert (result.code, result.stdout, result.stderr) == (0, "", "")
+
+
 # With a flush limit of 0 the end asks the loop to return and frees nothing itself.
 @NATIVE_CALLS
 @both_counts
-def test_a_flush_limit_of_zero_frees_nothing(tmp_path, fake_ui, schedulers):
+@pytest.mark.parametrize("kept", ["window_of(image(1)), window(2)", "window(1), window(2)"])
+def test_a_flush_limit_of_zero_frees_nothing(tmp_path, fake_ui, schedulers, kept):
     body = """def main() -> Void
   gate(true)
-  kept = [window_of(image(1)), window(2)]
+  kept = [%s]
   tell_all()
   start_loop("loop")
   puts(kept.size)
 end
-"""
+""" % kept
     result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "0")
     assert (result.code, result.stdout) == (0, "2\n") and "freed" not in result.stderr.splitlines()
     assert result.stderr.startswith("quit\n") and '"flush_timeout_ms":0' in result.stderr

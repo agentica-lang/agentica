@@ -218,7 +218,7 @@ static struct {
   bool woken, stop, modal_over;
 } loop;
 static atomic_int loops, modals, wakes, quits, holding;
-static atomic_bool deaf, stuck;
+static atomic_bool deaf, stuck, late;
 static an_env *_Atomic loop_env;
 
 static void on_wake(void *ctx) {
@@ -243,6 +243,7 @@ static void on_quit(void *ctx) {
   log_line("quit\n");
   if (atomic_load(&stuck)) wait_for_gate();
   if (!atomic_load(&deaf)) set_flag(&loop.stop);
+  if (atomic_load(&late)) wait_for_gate();
 }
 
 /* An image made under the lock that the wake takes, once a wake has begun. */
@@ -256,10 +257,10 @@ static an_term image_under_lock(an_env *env, int argc, const an_term *argv) {
   return out;
 }
 
-/* Runs until OVER, with a drain for each wake unless it is SLEEPY. */
+/* Runs until OVER or the stop of every loop, with a drain for each wake unless it is SLEEPY. */
 static void pump(an_env *env, const bool *over, bool sleepy) {
   lock_loop();
-  while (!*over) {
+  while (!*over && !loop.stop) {
     if (sleepy || !loop.woken) {
       wait_change();
       continue;
@@ -273,7 +274,7 @@ static void pump(an_env *env, const bool *over, bool sleepy) {
 }
 
 /* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains; "deaf" ignores the quit and "stuck" blocks in
-   it; "twice" attaches twice; "raise" and "badarg" fail once the loop is over. */
+   it, or "late", once the loop is told; "twice" attaches twice; "raise" and "badarg" fail once the loop is over. */
 static an_term run_how(an_env *env, an_term how_term) {
   const char *text = "";
   size_t len = 0;
@@ -285,6 +286,7 @@ static an_term run_how(an_env *env, an_term how_term) {
   unlock_loop();
   atomic_store(&deaf, strcmp(how, "deaf") == 0);
   atomic_store(&stuck, strcmp(how, "stuck") == 0);
+  atomic_store(&late, strcmp(how, "late") == 0);
   if (!an_main_attach(env, on_wake, on_quit, &loop)) return an_void(env);
   if (strcmp(how, "twice") == 0) an_main_attach(env, on_wake, on_quit, &loop);
   atomic_store(&loop_env, env);
@@ -303,6 +305,12 @@ static an_term run(an_env *env, int argc, const an_term *argv) {
 }
 
 static an_term run_in(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  return run_how(env, argv[1]);
+}
+
+/* The loop, whose hooks may use the image as long as they run. */
+static an_term run_over(an_env *env, int argc, const an_term *argv) {
   (void)argc;
   return run_how(env, argv[1]);
 }
@@ -476,6 +484,7 @@ static const an_function functions[] = {
   {"hold_window", "(Window) -> Int", hold_window, AN_MAIN},
   {"run", "(String) -> Void", run, AN_MAIN},
   {"run_in", "(Window, String) -> Void", run_in, AN_MAIN},
+  {"run_over", "(Image, String) -> Void", run_over, AN_MAIN},
   {"run_shows", "(Image, String) -> Window", run_shows, AN_MAIN},
   {"image_under_lock", "(Int) -> Image", image_under_lock, AN_SHORT},
   {"locks_held", "() -> Int", locks_held, AN_SHORT},

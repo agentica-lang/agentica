@@ -69,13 +69,13 @@ typedef struct {
 } held_set;
 
 /* What the steps of agc_ffi_end share: the stop check and the deadline; what a running call holds, or a free that the
-   main thread has not run (BUSY); whether a resource of those was met, which ends the frees; and whether the main
-   thread is STUCK in a call, so that it gets no more frees. */
+   main thread has not run (BUSY); whether a resource of those was met, which ends the frees; whether the main thread is
+   STUCK in a call, so that it gets no more frees; and whether one was LEFT to it. */
 typedef struct {
   stop_check stop;
   uint64_t by;
   held_set busy;
-  bool held, stuck;
+  bool held, stuck, left;
 } end_wait;
 
 /* The frees of one step of agc_ffi_end, copied out of GC memory for the thread that makes them, in order. A
@@ -1414,12 +1414,20 @@ static void add_module_holds(void *data, void *arg) {
   for (uint32_t k = 0; k < j->holds; k++) held_set_add(arg, j->held[k]);
 }
 
+static void add_loop_holds(void *data, void *arg) {
+  const module_job *j = data;
+  if (!j->main || atomic_load(&j->phase) != CALL_FINISHED) return;
+  for (uint32_t k = 0; k < j->holds; k++) held_set_add(arg, j->held[k]);
+}
+
 /* What the compute calls that run now hold. A queued call never runs any more (agc_ffi_stop_queued) and a finished one
-   is done with its pointers, so neither counts. */
+   is done with its pointers, so neither counts, but for the main call whose loop is still attached: a hook runs, which
+   may use them. */
 static held_set running_holds(agc_vm *vm) {
   held_set set = {NULL, 0, 0};
   agc_io_compute_each(vm, &compute_io, add_running_holds, &set);
   agc_io_compute_each(vm, &module_io, add_module_holds, &set);
+  if (agc_io_main_attached(vm)) agc_io_compute_each(vm, &module_io, add_loop_holds, &set);
   return set;
 }
 
@@ -1489,13 +1497,14 @@ static agc_c_resource *native_of(const agc_resource *r) {
 static bool run_frees(agc_vm *vm, end_frees *batch, bool main, end_wait *e) {
   if (!batch) return true;
   if (main && e->stuck) {
+    e->left = true;
     free(batch);
     return true;
   }
   if (main) {
     free_on_main(vm, batch, NULL, NULL, agc_void());
     (void)agc_io_wait_for(vm, main_frees_over, &e->stop, e->by);
-    e->stuck = frees_pending(vm);
+    e->stuck = e->left = frees_pending(vm);
     return true;
   }
   bool done = agc_io_run_aside(vm, make_end_frees, batch, e->by);
@@ -1601,13 +1610,14 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void)) {
      newest of the rest. No call starts any more, so what is busy now is all that will be. With a flush limit of 0
      nothing is freed. */
   (void)agc_io_wait_for(vm, holds_released, &e.stop, e.by);
-  e.stuck = frees_pending(vm) || !vm->rt->flush_timeout;
+  e.left = frees_pending(vm);
+  e.stuck = e.left || !vm->rt->flush_timeout;
   e.busy = running_holds(vm);
   agc_io_compute_each(vm, &frees_io, add_pending_holds, &e.busy);
   bool done = staged_step(vm, true, &e) && staged_step(vm, false, &e) && end_step(vm, items, count, &e);
   free(e.busy.items);
   /* After a stop signal what a running call holds is left on purpose: no timeout to report. */
-  return done && (!(e.held || e.stuck) || stop_signal());
+  return done && (!(e.held || e.left) || stop_signal());
 }
 
 char *agc_ffi_text_copy(const char *data, size_t len) { return text_copy(data, len); }

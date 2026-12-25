@@ -16,8 +16,9 @@
 /* The `kind` of a queue entry that a scheduler submitted (agc_compute_submit_direct); 0 is a loop's item. */
 #define DIRECT 1
 
-/* How deep drains may nest: a program with more modal loops than this open at once would run out of C stack. */
-#define DRAINS_MAX 128
+/* How deep drains may nest, so that modal loops open inside each other do not use up the C stack: 32 KiB each of the
+   1 MiB that a Windows main thread has. */
+#define DRAINS_MAX 32
 
 typedef struct {
   agc_compute *pool;
@@ -332,7 +333,7 @@ void agc_compute_quit(agc_compute *pool) {
 
 bool agc_compute_attached(agc_compute *pool) {
   agc_sys_mutex_lock(&pool->lock);
-  bool attached = pool->attached;
+  bool attached = pool->attached || pool->calling;
   agc_sys_mutex_unlock(&pool->lock);
   return attached;
 }

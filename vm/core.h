@@ -195,7 +195,7 @@ void agc_inbox_watch(agc_inbox *in, bool watch);
  * (serving). Until the item returns, WAKE(CTX) says from any thread that drain has items to run, once until the next
  * drain, and quit calls QUIT(CTX), once in the pool's life; after quit no attach succeeds. A submit to such a pool is
  * followed by wake, which may call WAKE, so with no lock held that WAKE may want. drain, on the worker, runs the items
- * that wait; false when no loop is attached. */
+ * that wait; false when no loop is attached. attached stays true until the last hook has returned. */
 typedef struct agc_compute agc_compute;
 agc_compute *agc_compute_open(struct uv_loop_s *loop, uint32_t size, void (*finished)(void *item),
                               void (*ended)(void *item));
