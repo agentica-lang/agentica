@@ -1076,9 +1076,10 @@ bool agc_io_here(agc_vm *vm);
 int agc_signal_number_of(agc_vm *vm, agc_value signal);
 #define AGC_JOB_FLUSH 1u
 #define AGC_JOB_QUIET 2u
-/* Internal to vm/loop.c: set by agc_io_compute and agc_io_main, never passed to agc_io_detached. */
+/* Internal to vm/loop.c: set by agc_io_compute, agc_io_main and agc_io_main_always, never passed to agc_io_detached. */
 #define AGC_JOB_COMPUTE 4u
 #define AGC_JOB_MAIN 8u
+#define AGC_JOB_ALWAYS 16u
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                              unsigned flags);
 /* agc_io_start for a native call that may run without bound (a `compute def`), a key derivation or an RSA key
@@ -1092,6 +1093,16 @@ agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *da
 /* agc_io_compute on the main thread, for a `main def`: the one worker of the main pool runs the jobs in the order they
    came. RUNTIME-INTERNAL in a run without that pool (only hand-made bytecode asks for it there). */
 agc_io_job *agc_io_main(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
+/* A detached job of the main pool, given to it at once, whose work runs also when the run is over: the free of a
+   resource that a main def made. Only in a run with that pool. */
+void agc_io_main_always(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
+/* The toolkit's loop of a main def (vm/compute.c, agc_compute_attach), in a run with the main pool: here tells the main
+   thread, attach and drain are its own, and attached may be asked on any thread. */
+typedef enum { AGC_ATTACH_OK, AGC_ATTACH_TAKEN, AGC_ATTACH_ENDING } agc_attach_result;
+bool agc_io_main_here(const agc_vm *vm);
+agc_attach_result agc_io_main_attach(const agc_vm *vm, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx);
+bool agc_io_main_drain(const agc_vm *vm);
+bool agc_io_main_attached(const agc_vm *vm);
 /* Gives the pool the compute job that this scheduler's turn started, if any (vm->direct); run_task calls it once the
    turn is over and rt->sync is free. */
 void agc_io_submit_direct(agc_vm *vm);

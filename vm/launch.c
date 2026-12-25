@@ -329,7 +329,8 @@ static void say_goodbye(agc_vm *vm, agc_outcome *outcome) {
     *outcome = *vm->outcome;
 }
 
-/* The one exit path (docs/vm/14-core-invariants.md, 14.4): the queued compute calls are dropped, then the children,
+/* The one exit path (docs/vm/14-core-invariants.md, 14.4): the queued compute calls are dropped and the loop of a UI
+   toolkit on the main thread is asked to return, then the children,
    then standard output (a C stream whose lock a compute call holds is skipped: agc_stdio_flush) and the files, then
    what native code still owns, then the exit. Nothing else is drained: the sockets are closed in goodbye
    (agc_io_goodbye), and the OS frees the other descriptors and the memory. */
@@ -341,6 +342,7 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
      subscription (a second one ends a stuck flush). */
   agc_io_signals_end(vm);
   agc_ffi_stop_queued(vm);
+  agc_io_quit_main(vm);
   agc_processes_stop(vm);
   agc_io_children_stopped();
   /* Before the diagnostic of the outcome, which a reader of --json takes from the last line of stderr. */
