@@ -172,12 +172,14 @@ typedef struct {
   bool slow;
 } window;
 
-/* PATIENT: the loop returns once the free of an image runs, which waits for that of a window to begin. */
-static atomic_bool patient, image_going, window_going;
+/* PATIENT: the loop returns once the free of an image runs, which waits for that of a window to begin, and that one
+   goes on once the image is freed (IMAGE_GONE). */
+static atomic_bool patient, image_going, window_going, image_gone;
 
 static void window_free(void *state) {
   const window *w = state;
   atomic_store(&window_going, true);
+  for (int k = 0; atomic_load(&patient) && !atomic_load(&image_gone) && k < 2000; k++) short_sleep();
   for (int k = 0; (w->slow || atomic_load(&patient)) && k < 20; k++) short_sleep();
   if (w->shows && !atomic_load(w->shows)) log_line("image gone first\n");
   if (first_thread() && (!w->shows || atomic_load(w->shows))) atomic_fetch_add(&freed_right, 1);
@@ -194,6 +196,7 @@ static void image_free(void *state) {
   atomic_store(*(atomic_llong **)state, 0);
   atomic_fetch_add(&images_gone, 1);
   log_line("image freed\n");
+  atomic_store(&image_gone, true);
 }
 
 static an_term image_new(an_env *env, int argc, const an_term *argv) {
@@ -279,8 +282,9 @@ static void pump(an_env *env, const bool *over, bool sleepy) {
   unlock_loop();
 }
 
-/* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains, nor does "patient"; "deaf" ignores the quit and "stuck" blocks in
-   it, or "late", once the loop is told; "twice" attaches twice; "raise" and "badarg" fail once the loop is over. */
+/* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains, nor does "patient"; "deaf" ignores the quit
+   and "stuck" blocks in it, or "late", once the loop is told; "twice" attaches twice; "raise" and "badarg" fail once
+   the loop is over. */
 static an_term run_how(an_env *env, an_term how_term) {
   const char *text = "";
   size_t len = 0;
@@ -295,6 +299,7 @@ static an_term run_how(an_env *env, an_term how_term) {
   atomic_store(&late, strcmp(how, "late") == 0);
   bool waits = strcmp(how, "patient") == 0;
   atomic_store(&window_going, false);
+  atomic_store(&image_gone, false);
   atomic_store(&patient, waits);
   if (!an_main_attach(env, on_wake, on_quit, &loop)) return an_void(env);
   if (strcmp(how, "twice") == 0) an_main_attach(env, on_wake, on_quit, &loop);

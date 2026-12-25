@@ -231,12 +231,14 @@ flush. **When `main` ends, the program ends.** The steps are:
    the flush limit from the start of step 2 (`rt->flush_by`); what is not freed
    by then is left to the exit, and the warning line of the flush limit says so.
    What a `main def` made is freed on the main thread, in its place in that
-   order, and frees already posted there come first. A main call that never
-   returns holds the exit until the deadline when it holds a resource or a free
-   waits behind it. After a stop signal this wait goes on only while a loop is
-   attached, since `quit` asked it to return, or while no main call runs. Then
-   the frees of the main thread are left to the exit, and the pass goes on with
-   the others up to the first resource that one of those was made from.
+   order, and frees already posted there come first. One that is posted while
+   the end runs the loop is waited for too, before each batch of frees and
+   before the pass ends. A main call that never returns holds the exit until the
+   deadline when it holds a resource or a free waits behind it. After a stop
+   signal this wait goes on only while a loop is attached, since `quit` asked it
+   to return, or while no main call runs. Then the frees of the main thread are
+   left to the exit, and the pass goes on with the others up to the first
+   resource that one of those was made from.
    With a limit of 0 nothing is freed. A failure (the loop cannot start) prints
    the flush failure line instead. The end of `main` frees what it owns as any
    task's end does, because a `free` may write data out (`fclose`) that `_exit`
@@ -263,7 +265,8 @@ keep their wait. A second stop signal exits at once without flushing, so a stuck
 flush (a FIFO nobody reads, or a test child that gets the SIGTERM of
 `PR_SET_PDEATHSIG`, `agc_launch_bind` in `vm/launch.c`) need not wait for the
 flush limit. A second signal that comes before the children are stopped waits
-for step 1, so children are never left behind.
+until they are, so children are never left behind, and `quit` is then not
+called.
 
 `agc_launch_settle` in `vm/launch.c` runs this path for every way the run ends
 (§10.2.2, "End of run" and "Stop signals"). In UI mode it runs on the VM

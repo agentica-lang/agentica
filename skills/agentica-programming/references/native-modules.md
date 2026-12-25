@@ -58,18 +58,20 @@ end
   return without looping when it gives false. Both hooks only post to the
   loop, on the main thread: for `wake(ctx)` the callback calls
   `an_main_drain(env)` promptly, for `quit(ctx)`, when the program ends, it
-  stops the loop and any modal one open inside it, since it comes once. On
-  macOS post with a `CFRunLoopSource` in the common modes, not
-  `dispatch_async_f`, or a modal dialog stops the later calls. `quit` runs on
-  another thread and `wake` on any, also inside attach and drain: hold no lock
-  that it takes there, nor while C calls back into Agentica. They return at
-  once and call no API. A posted callback may run after the function has
-  returned: keep `ctx`, the source and the loop object in static memory or in
-  the state of a resource argument that a `main def` made, set the env behind
-  `ctx` to NULL before returning, and skip the drain when it is NULL. The free
-  function of that resource first removes what was posted. The toolkit must
-  not call `exit()` (`[NSApp terminate:]` does: return `NSTerminateCancel` and
-  stop the loop), and a child process started there resets its signal mask.
+  stops the loop and any modal one open inside it, since it comes once. Open
+  no modal loop after `quit`; for a loop that cannot be made to return it may
+  do nothing, if the function holds no resource. On macOS post with a
+  `CFRunLoopSource` in the common modes, not `dispatch_async_f`, or a modal
+  dialog stops the later calls. `quit` runs on another thread and `wake` on
+  any, also inside attach and drain: hold no lock that it takes there, nor
+  while C calls back into Agentica. They return at once and call no API. A
+  posted callback may run after the function has returned: keep `ctx`, the
+  source and the loop object in static memory or in the state of a resource
+  argument that a `main def` made, set the env behind `ctx` to NULL before
+  returning, and skip the drain when it is NULL. The free function of that
+  resource first removes what was posted. The toolkit must not call `exit()`
+  (`[NSApp terminate:]` does: return `NSTerminateCancel` and stop the loop),
+  and a child process started there resets its signal mask.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with
   `RUNTIME-NATIVE-ERROR` at the `def` line.
 - The C side ends with `AN_MODULE_TYPES("stats", functions, types, NULL)`

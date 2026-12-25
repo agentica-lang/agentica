@@ -669,7 +669,7 @@ def main() -> Void
   puts("ready")
 end
 """ % start
-    limit = scaled(700 if waits else 60000)
+    limit = 700 if waits else 60000
     begun = time.monotonic()
     result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", limit)
     took = time.monotonic() - begun
@@ -683,8 +683,36 @@ end
 @both_counts
 def test_a_quit_that_blocks_does_not_hold_the_exit(tmp_path, fake_ui, schedulers):
     body = 'def main() -> Void\n  tell_all()\n  start_loop("stuck")\n  puts("ready")\nend\n'
-    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", scaled(50))
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "50")
     assert (result.code, result.stdout, result.stderr) == (0, "ready\n", "quit\n")
+
+
+# The children are stopped before the quit, so a second stop signal ends the wait for one that blocks at once,
+# not after the 3 seconds that it gives the children.
+@NATIVE_CALLS
+@host_only(WINDOWS, "SIGTERM is a POSIX signal")
+@both_counts
+def test_a_second_stop_signal_ends_a_quit_that_blocks(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  tell_all()
+  start_loop("stuck")
+  puts("ready")
+  IO.flush()
+  Task.sleep(30000)
+end
+"""
+    vm = Child(cli() + ["--schedulers", schedulers, "--flush-timeout", "600000", write_program(tmp_path, fake_ui, body)],
+               env=vm_environment(), capture_stderr=True)
+    try:
+        assert vm.next_line(scaled(20)) == "ready"
+        vm.process.send_signal(signal.SIGTERM)
+        assert vm.next_stderr_line(scaled(20)) == "quit"
+        begun = time.monotonic()
+        vm.process.send_signal(signal.SIGTERM)
+        assert vm.process.wait(scaled(20)) == -signal.SIGTERM
+        assert time.monotonic() - begun < 3
+    finally:
+        vm.stop()
 
 
 # The image that a hook of the loop may use is not freed while that hook runs, also once the function has returned.
@@ -700,7 +728,7 @@ def test_a_late_quit_keeps_what_the_call_holds(tmp_path, fake_ui, schedulers):
   end
 end
 """
-    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", scaled(50))
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "50")
     assert (result.code, result.stderr.splitlines()[:2]) == (0, ["quit", "returned"])
     assert "image freed" not in result.stderr and "native resources may not be freed" in result.stderr
 
