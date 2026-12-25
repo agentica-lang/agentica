@@ -204,6 +204,13 @@ static bool free_natives(agc_vm *vm) {
   return true;
 }
 
+static void quit_loop(agc_vm *vm) {
+  if (AGC_CATCH(vm->fail) == 0)
+    agc_io_quit_main(vm);
+  else
+    flush_failed(vm, true);
+}
+
 static void print_outcome(agc_vm *vm, const agc_outcome *outcome, agc_notice_mode mode) {
   agc_notice notice;
   agc_print_diagnostic(agc_notice_begin(&vm->rt->err, &notice), vm->rt->program, outcome, vm->rt->style, false);
@@ -330,9 +337,10 @@ static void say_goodbye(agc_vm *vm, agc_outcome *outcome) {
 }
 
 /* The one exit path (docs/vm/14-core-invariants.md, 14.4): the queued compute calls are dropped, then the children,
-   then standard output (a C stream whose lock a compute call holds is skipped: agc_stdio_flush) and the files, then
-   what native code still owns, then the exit. Nothing else is drained: the sockets are closed in goodbye
-   (agc_io_goodbye), and the OS frees the other descriptors and the memory. */
+   then the loop of a UI toolkit on the main thread is asked to return, then standard output (a C stream whose lock a
+   compute call holds is skipped: agc_stdio_flush) and the files, then what native code still owns, then the exit.
+   Nothing else is drained: the sockets are closed in goodbye (agc_io_goodbye), and the OS frees the other descriptors
+   and the memory. */
 int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   /* With several schedulers agc_run_over has set it already; at one, nothing has. From here no queued compute job
      starts (run_compute in vm/loop.c). */
@@ -343,6 +351,8 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome) {
   agc_ffi_stop_queued(vm);
   agc_processes_stop(vm);
   agc_io_children_stopped();
+  /* After the children: a second stop signal ends the wait for a hook that blocks, and the process with it. */
+  quit_loop(vm);
   /* Before the diagnostic of the outcome, which a reader of --json takes from the last line of stderr. */
   const char *missing;
   for (size_t k = 0; (missing = agc_ffi_missing(vm, k)); k++) {

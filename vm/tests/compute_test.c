@@ -1,7 +1,7 @@
 /*
  * The compute pool (vm/compute.c): the order, the growth to its size, the ends on the loop's thread or, for direct
  * items, on the pool's, a close with items queued and running, and the spin of an idle thread. An external pool runs
- * its items on the thread that serves it, and on no other.
+ * its items on the thread that serves it, and on no other, also those that a toolkit's loop in one of them drains.
  */
 #include "../core.h"
 #include "test_support.h"
@@ -153,7 +153,10 @@ static void direct_ended(void *item) {
 
 static void submit_many(void *arg) {
   agc_compute *pool = arg;
-  for (int k = 0; k < DIRECT_EACH; k++) assert(agc_compute_submit_direct(pool, direct_work, &numbers[k % ITEMS]));
+  for (int k = 0; k < DIRECT_EACH; k++) {
+    assert(agc_compute_submit_direct(pool, direct_work, &numbers[k % ITEMS]));
+    agc_compute_wake(pool);
+  }
 }
 
 /* Threads that are not the loop's submit at once: every item runs and ends on the pool, none comes back through the
@@ -289,6 +292,179 @@ static void test_an_external_worker_runs_every_item(void) {
   uv_sem_destroy(&gate2);
 }
 
+/* A toolkit: `bell` counts the wakes that its loop has not taken, `wakes` all of them. */
+static agc_compute *looping;
+static uv_sem_t bell;
+static _Atomic int wakes, quits;
+static _Atomic bool may_attach = true, stop_loop, in_loop, slow_hook, left_loop, hook_over;
+
+static void ring(void *ctx) {
+  assert(ctx == &bell);
+  atomic_fetch_add(&wakes, 1);
+  if (atomic_load(&slow_hook)) {
+    while (!atomic_load(&left_loop)) agc_test_yield();
+    for (int k = 0; k < 2000; k++) agc_test_yield();
+    atomic_store(&hook_over, true);
+  }
+  uv_sem_post(&bell);
+}
+
+static void quit_ring(void *ctx) {
+  atomic_fetch_add(&quits, 1);
+  atomic_store(&stop_loop, true);
+  uv_sem_post(ctx);
+}
+
+static void give(void (*work)(void *item), void *item) {
+  assert(agc_compute_submit_direct(looping, work, item));
+  agc_compute_wake(looping);
+}
+
+static void run_loop(void *item) {
+  (void)item;
+  while (!atomic_load(&may_attach)) agc_test_yield();
+  assert(agc_compute_serving(looping));
+  assert(agc_compute_attach(looping, ring, quit_ring, &bell) == AGC_ATTACH_OK);
+  assert(agc_compute_attach(looping, ring, quit_ring, &bell) == AGC_ATTACH_TAKEN);
+  atomic_store(&in_loop, true);
+  for (;;) {
+    uv_sem_wait(&bell);
+    if (atomic_load(&stop_loop)) break;
+    assert(agc_compute_drain(looping));
+  }
+  atomic_store(&in_loop, false);
+}
+
+/* Attached, and gone without one drain, once it was woken. */
+static void run_deaf_loop(void *item) {
+  (void)item;
+  assert(agc_compute_attach(looping, ring, quit_ring, &bell) == AGC_ATTACH_OK);
+  atomic_store(&in_loop, true);
+  while (atomic_load(&wakes) == 0) agc_test_yield();
+  atomic_store(&in_loop, false);
+  atomic_store(&left_loop, true);
+}
+
+static void after_the_hook(void *item) {
+  if (item == &left_loop) assert(atomic_load(&hook_over));
+  direct_ended(item);
+}
+
+static void drain_inside(void *item) {
+  record_on_worker(item);
+  assert(agc_compute_attached(looping) && agc_compute_drain(looping));
+  record_on_worker(item);
+}
+
+static void refused(void *item) {
+  (void)item;
+  assert(!agc_compute_drain(looping));
+  assert(agc_compute_attach(looping, ring, quit_ring, &bell) == AGC_ATTACH_ENDING);
+  atomic_fetch_add(&ran, 1);
+}
+
+static void open_looping(uv_loop_t *loop, uv_thread_t *worker) {
+  assert(uv_loop_init(loop) == 0);
+  assert(uv_sem_init(&bell, 0) == 0);
+  atomic_store(&next_slot, 0);
+  atomic_store(&ended_direct, 0);
+  atomic_store(&wakes, 0);
+  atomic_store(&ran, 0);
+  atomic_store(&stop_loop, false);
+  for (int k = 0; k < ITEMS; k++) numbers[k] = k;
+  looping = agc_compute_open_external(loop, count_finished, after_the_hook);
+  assert(looping && uv_thread_create(worker, serve_external, looping) == 0);
+}
+
+static void close_looping(uv_loop_t *loop, uv_thread_t *worker) {
+  close_pool(loop, looping);
+  assert(uv_thread_join(worker) == 0);
+  uv_sem_destroy(&bell);
+  finished = 0;
+}
+
+/* What came before the attach wakes the loop. Items that come while it is busy wake it once. A drain wakes it again
+   before the first of several, for an inner loop, and an item that drains inside itself runs the ones behind it. A quit
+   runs its hook once, and then no loop attaches. */
+static void test_a_loop_drains_the_pool(void) {
+  uv_loop_t loop;
+  uv_thread_t worker;
+  open_looping(&loop, &worker);
+  atomic_store(&may_attach, false);
+  give(run_loop, NULL);
+  give(record_on_worker, &numbers[0]);
+  atomic_store(&may_attach, true);
+  while (atomic_load(&ended_direct) == 0) agc_test_yield();
+  assert(atomic_load(&wakes) == 1);
+  atomic_store(&wakes, 0);
+  atomic_store(&next_slot, 0);
+  atomic_store(&ended_direct, 0);
+  assert(uv_sem_init(&gate2, 0) == 0);
+  atomic_store(&inside2, 0);
+  give(held2, NULL);
+  while (atomic_load(&inside2) == 0) agc_test_yield();
+  assert(atomic_load(&wakes) == 1);
+  give(drain_inside, &numbers[0]);
+  for (int k = 1; k < SIZE; k++) give(record_on_worker, &numbers[k]);
+  assert(atomic_load(&wakes) == 2);
+  uv_sem_post(&gate2);
+  while (atomic_load(&ended_direct) < SIZE + 1) agc_test_yield();
+  assert(atomic_load(&wakes) == 4 && atomic_load(&next_slot) == SIZE + 1);
+  for (int k = 0; k < SIZE; k++) assert(order[k] == k);
+  assert(order[SIZE] == 0);
+  agc_compute_quit(looping);
+  agc_compute_quit(looping);
+  while (agc_compute_direct_busy(looping)) agc_test_yield();
+  assert(atomic_load(&quits) == 1 && !agc_compute_attached(looping));
+  give(refused, NULL);
+  while (agc_compute_direct_busy(looping)) agc_test_yield();
+  assert(atomic_load(&ran) == 1);
+  close_looping(&loop, &worker);
+  uv_sem_destroy(&gate2);
+}
+
+/* The item that attached ends only after a hook that still runs, since then what the hook uses may go; what came just
+   before the detach, and was never drained, runs after it. */
+static void test_a_detach_waits_for_the_hooks(void) {
+  uv_loop_t loop;
+  uv_thread_t worker;
+  open_looping(&loop, &worker);
+  atomic_store(&slow_hook, true);
+  give(run_deaf_loop, &left_loop);
+  while (!atomic_load(&in_loop)) agc_test_yield();
+  for (int k = 0; k < SIZE; k++) give(record_on_worker, &numbers[k]);
+  while (agc_compute_direct_busy(looping)) agc_test_yield();
+  assert(atomic_load(&next_slot) == SIZE && atomic_load(&wakes) == 1);
+  for (int k = 0; k < SIZE; k++) assert(order[k] == k);
+  atomic_store(&slow_hook, false);
+  close_looping(&loop, &worker);
+}
+
+static void end_loop(void *item) {
+  (void)item;
+  atomic_store(&stop_loop, true);
+  uv_sem_post(&bell);
+}
+
+/* Loops that start and end while other threads submit: every item runs, whether a drain or the pool comes to it. */
+static void test_items_across_the_attach(void) {
+  uv_loop_t loop;
+  uv_thread_t worker, threads[SUBMITTERS];
+  open_looping(&loop, &worker);
+  for (int k = 0; k < SUBMITTERS; k++) assert(uv_thread_create(&threads[k], submit_many, looping) == 0);
+  for (int k = 0; k < 100; k++) {
+    atomic_store(&stop_loop, false);
+    give(run_loop, NULL);
+    while (!atomic_load(&in_loop)) agc_test_yield();
+    give(end_loop, NULL);
+    while (atomic_load(&in_loop)) agc_test_yield();
+  }
+  for (int k = 0; k < SUBMITTERS; k++) assert(uv_thread_join(&threads[k]) == 0);
+  while (agc_compute_direct_busy(looping)) agc_test_yield();
+  assert(atomic_load(&ran) == SUBMITTERS * DIRECT_EACH);
+  close_looping(&loop, &worker);
+}
+
 int main(void) {
   agc_test_deadline(60);
   loop_thread = uv_thread_self();
@@ -300,6 +476,9 @@ int main(void) {
   test_items_across_the_spin();
   test_items_beyond_the_spinners_wake_a_thread();
   test_an_external_worker_runs_every_item();
+  test_a_loop_drains_the_pool();
+  test_a_detach_waits_for_the_hooks();
+  test_items_across_the_attach();
   printf("compute: ok\n");
   return 0;
 }

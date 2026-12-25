@@ -5,7 +5,8 @@
  * in the order they came. A thread never touches GC memory, and an item that ends goes back to the loop's thread
  * through the pool's own inbox, or, for an item that a scheduler gave directly (agc_compute_submit_direct), to the
  * pool's `ended` callback on the pool thread. An external pool starts no thread: the caller of agc_compute_serve is
- * its one worker (the main thread in UI mode). Core layer. Design: docs/vm/16-architecture.md §16.9, "Compute pool".
+ * its one worker (the main thread in UI mode), and one of its items may run a UI toolkit's loop, which then serves the
+ * pool through agc_compute_drain. Core layer. Design: docs/vm/16-architecture.md §16.9, "Compute pool".
  */
 #include "core.h"
 #include "sys.h"
@@ -14,6 +15,10 @@
 
 /* The `kind` of a queue entry that a scheduler submitted (agc_compute_submit_direct); 0 is a loop's item. */
 #define DIRECT 1
+
+/* How deep drains may nest, so that modal loops open inside each other do not use up the C stack: 32 KiB each of the
+   1 MiB that a Windows main thread has. */
+#define DRAINS_MAX 32
 
 typedef struct {
   agc_compute *pool;
@@ -34,7 +39,14 @@ typedef struct {
    the lock) counts them, at most `spin_max`, and a submit signals only when the queue holds more items than threads
    spin. They poll `queued` and `closed`, which change under the lock and are atomic for that read; a spinner takes
    the lock again and tests the queue before it waits, so no item is left behind. `spin_pauses` is 0 when the process
-   may run on one CPU only, where a spin would only delay the thread that submits. */
+   may run on one CPU only, where a spin would only delay the thread that submits.
+   The rest is for an external pool, under the lock but for `server`, the worker's thread, set before it takes an item.
+   `attached`: the item that runs is in a toolkit's loop, with the hooks `wake_loop` and `quit_loop` of `hook_ctx`.
+   `woken`: the loop was woken and has not drained since. Whenever the lock is free and the worker is in the loop, a
+   queue that is not empty means `woken`, or that who submitted is about to call agc_compute_wake. `calling` counts the
+   hooks that run now, outside the lock: the detach waits for them on `wake`, on which only the worker waits. `depth` is
+   how many drains run inside each other, and `refused` that one too deep left its items. `quitting`: the run ends, so
+   no loop may attach any more. */
 struct agc_compute {
   agc_sys_mutex lock;
   agc_sys_cond wake;
@@ -51,6 +63,11 @@ struct agc_compute {
   void (*ended)(void *item);
   uint64_t running;
   _Atomic uint64_t direct;
+  agc_sys_thread server;
+  void (*wake_loop)(void *ctx), (*quit_loop)(void *ctx);
+  void *hook_ctx;
+  uint32_t calling, depth;
+  bool attached, woken, refused, quitting;
 };
 
 static void destroy(agc_compute *pool) {
@@ -97,9 +114,58 @@ static bool spin_for(agc_compute *pool, worker *w) {
   return alone && !found;
 }
 
-/* A pool thread: the next item in order, its work outside the lock, then its end to the loop's thread. The end is
-   posted under the lock, so a post never races agc_compute_close, which closes the inbox only after it set `closed`
-   under the same lock. After the close an item that ends has nobody to take it, so its entry is freed here. */
+/* The first item, off the queue; under the lock. */
+static agc_request *take(agc_compute *pool) {
+  agc_request *item = pool->first;
+  pool->first = item->next;
+  if (!pool->first) pool->last = NULL;
+  pool->queued--;
+  return item;
+}
+
+/* The end of an item whose work is over, to the loop's thread or to `ended`. It is posted under the lock, so a post
+   never races agc_compute_close, which closes the inbox only after it set `closed` under the same lock. After the close
+   an item that ends has nobody to take it, so its entry is freed here. */
+static void finish(agc_compute *pool, agc_request *item) {
+  if (item->kind == DIRECT && pool->ended) {
+    /* Under the lock, like the post: once the close has set `closed`, nobody takes the end any more. The count
+       drops after `ended` has published the end, so a stall check never sees neither. */
+    if (!pool->closed) pool->ended(item->subject);
+    free(item);
+    atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
+    return;
+  }
+  /* A direct item after agc_compute_end_direct ends as the loop's own (its count already moved to `running`). */
+  if (item->kind == DIRECT) atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
+  if (pool->closed)
+    free(item);
+  else
+    agc_inbox_post(pool->done, item);
+}
+
+/* Calls a hook of the attached loop; under the lock, which it lets go meanwhile. */
+static void call_hook(agc_compute *pool, void (*hook)(void *ctx)) {
+  void *ctx = pool->hook_ctx;
+  pool->calling++;
+  agc_sys_mutex_unlock(&pool->lock);
+  hook(ctx);
+  agc_sys_mutex_lock(&pool->lock);
+  if (--pool->calling == 0) agc_sys_cond_signal(&pool->wake);
+}
+
+static void wake_loop(agc_compute *pool) {
+  if (!pool->attached || pool->woken) return;
+  pool->woken = true;
+  call_hook(pool, pool->wake_loop);
+}
+
+/* The item that attached has returned: once no hook runs, what the hooks use is the module's again. */
+static void detach(agc_compute *pool) {
+  pool->attached = false;
+  while (pool->calling) agc_sys_cond_wait(&pool->wake, &pool->lock);
+}
+
+/* A pool thread: the next item in order, its work outside the lock, then its end. */
 static void serve(void *arg) {
   worker *w = arg;
   agc_compute *pool = w->pool;
@@ -115,28 +181,14 @@ static void serve(void *arg) {
     if (missed) adapt(w, pool->first && agc_sys_hrtime_ns() - slept < AGC_SPIN_BUDGET_NS << AGC_SPIN_LEVEL_MAX);
     agc_request *item = pool->first;
     if (pool->closed || !item) break;
-    pool->first = item->next;
-    if (!pool->first) pool->last = NULL;
-    pool->queued--;
+    (void)take(pool);
     w->busy = true;
     agc_sys_mutex_unlock(&pool->lock);
     item->call(item->subject);
     agc_sys_mutex_lock(&pool->lock);
     w->busy = false;
-    if (item->kind == DIRECT && pool->ended) {
-      /* Under the lock, like the post: once the close has set `closed`, nobody takes the end any more. The count
-         drops after `ended` has published the end, so a stall check never sees neither. */
-      if (!pool->closed) pool->ended(item->subject);
-      free(item);
-      atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
-    } else if (pool->closed) {
-      if (item->kind == DIRECT) atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
-      free(item);
-    } else {
-      /* A direct item after agc_compute_end_direct ends as the loop's own (its count already moved to `running`). */
-      if (item->kind == DIRECT) atomic_fetch_sub_explicit(&pool->direct, 1, memory_order_seq_cst);
-      agc_inbox_post(pool->done, item);
-    }
+    detach(pool);
+    finish(pool, item);
   }
   bool last = let_go(pool);
   agc_sys_mutex_unlock(&pool->lock);
@@ -210,7 +262,81 @@ agc_compute *agc_compute_open_external(struct uv_loop_s *loop, void (*finished)(
   return pool;
 }
 
-void agc_compute_serve(agc_compute *pool) { serve(&pool->workers[0]); }
+void agc_compute_serve(agc_compute *pool) {
+  pool->server = agc_sys_thread_self();
+  serve(&pool->workers[0]);
+}
+
+bool agc_compute_serving(const agc_compute *pool) { return agc_sys_thread_equal(pool->server, agc_sys_thread_self()); }
+
+/* The items that came since the worker took this one never woke it: the loop starts with a wake for them. */
+agc_attach_result agc_compute_attach(agc_compute *pool, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx) {
+  agc_sys_mutex_lock(&pool->lock);
+  agc_attach_result result = pool->quitting ? AGC_ATTACH_ENDING : pool->attached ? AGC_ATTACH_TAKEN : AGC_ATTACH_OK;
+  if (result == AGC_ATTACH_OK) {
+    pool->wake_loop = wake;
+    pool->quit_loop = quit;
+    pool->hook_ctx = ctx;
+    pool->attached = true;
+    pool->woken = false;
+    if (pool->first) wake_loop(pool);
+  }
+  agc_sys_mutex_unlock(&pool->lock);
+  return result;
+}
+
+/* Takes one item at a time, so an item that drains inside itself (a modal loop) finds the ones behind it, and wakes
+   the loop for those before it runs one: that inner loop knows of them only through a wake. It ends after as many
+   items as it found, so the toolkit's loop has a turn before the later ones, which have their wake. One too deep runs
+   nothing and stays `woken`, and the drain around it wakes the loop for what is left. */
+bool agc_compute_drain(agc_compute *pool) {
+  agc_sys_mutex_lock(&pool->lock);
+  bool attached = pool->attached;
+  if (attached && pool->depth == DRAINS_MAX) {
+    pool->refused = true;
+    agc_sys_mutex_unlock(&pool->lock);
+    return true;
+  }
+  pool->depth++;
+  pool->woken = false;
+  for (uint32_t left = attached ? pool->queued : 0; left && pool->first; left--) {
+    agc_request *item = take(pool);
+    if (pool->first) wake_loop(pool);
+    agc_sys_mutex_unlock(&pool->lock);
+    item->call(item->subject);
+    agc_sys_mutex_lock(&pool->lock);
+    finish(pool, item);
+  }
+  pool->depth--;
+  if (pool->refused) {
+    pool->refused = pool->woken = false;
+    if (pool->first) wake_loop(pool);
+  }
+  agc_sys_mutex_unlock(&pool->lock);
+  return attached;
+}
+
+/* Apart from the submit, whose caller may hold a lock that the hook must not run under. */
+void agc_compute_wake(agc_compute *pool) {
+  agc_sys_mutex_lock(&pool->lock);
+  if (pool->first) wake_loop(pool);
+  agc_sys_mutex_unlock(&pool->lock);
+}
+
+void agc_compute_quit(agc_compute *pool) {
+  agc_sys_mutex_lock(&pool->lock);
+  bool first = !pool->quitting;
+  pool->quitting = true;
+  if (first && pool->attached) call_hook(pool, pool->quit_loop);
+  agc_sys_mutex_unlock(&pool->lock);
+}
+
+bool agc_compute_attached(agc_compute *pool) {
+  agc_sys_mutex_lock(&pool->lock);
+  bool attached = pool->attached || pool->calling;
+  agc_sys_mutex_unlock(&pool->lock);
+  return attached;
+}
 
 /* Queues ENTRY and starts a thread when it needs one, under the lock, which the caller holds and drops (then calls
    wake_one on success). False, with ENTRY taken back off the queue, when no thread exists and none can start: the

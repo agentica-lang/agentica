@@ -2516,6 +2516,7 @@ NESTED bool agc_task_run_nested(agc_vm *vm, agc_value fn, const agc_value *args,
   if (vm->sync_depth) {
     vm->sync_depth = 0;
     agc_lock_drop_shared(vm->rt->sync);
+    if (vm->wake_owed) agc_io_wake_main(vm);
   }
   if (sync_depth) {
     agc_lock_take_shared(vm->rt->sync);

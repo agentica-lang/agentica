@@ -168,7 +168,9 @@ void agc_sync_take_shared(agc_vm *vm) {
 }
 
 void agc_sync_drop_shared(agc_vm *vm) {
-  if (--vm->sync_depth == 0) agc_lock_drop_shared(vm->rt->sync);
+  if (--vm->sync_depth) return;
+  agc_lock_drop_shared(vm->rt->sync);
+  if (__builtin_expect(vm->wake_owed, 0)) agc_io_wake_main(vm);
 }
 
 /* A mutator of the shared lists ran with rt->sync not held: a bug in the lock placement. It stops the run with a
@@ -187,6 +189,7 @@ void agc_sync_reset(agc_vm *vm) {
   if (!vm->sync_depth) return;
   vm->sync_depth = 0;
   agc_lock_drop_shared(vm->rt->sync);
+  if (vm->wake_owed) agc_io_wake_main(vm);
 }
 
 /* How long a thread spins for rt->sync before it sleeps (agc_lock_take_shared): about a scheduler's idle spin

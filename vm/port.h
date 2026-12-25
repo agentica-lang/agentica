@@ -407,6 +407,8 @@ typedef struct {
   /* The loop clock (ms) at which the end of the run stops waiting for files, output and native frees (agc_ffi_end): one
      flush limit after the file flush starts (agc_io_flush_files sets it). */
   uint64_t flush_by;
+  /* The frees given to the main thread that have not run (vm/ffi.c, free_on_main). */
+  _Atomic uint64_t main_frees;
   agc_front_end *front_end;
   /* The state of `agentica run --session`, the child of a session of std/code (vm/session.c); NULL in any other
      runtime, so FrontEnd.serve_session is refused there. */
@@ -805,6 +807,8 @@ struct agc_vm {
   /* A compute job that this scheduler's turn started, for agc_io_submit_direct to give to the pool once the turn is
      over: the builtin that starts it runs with rt->sync held, and the submit may wake a pool thread. */
   struct agc_io_job *direct;
+  /* A job went to the main pool with rt->sync held: agc_sync_drop wakes the toolkit's loop once the lock is free. */
+  bool wake_owed;
   /* The prepared calls of the native call sites that this scheduler ran (vm/ffi.c, call_entry), by the address of
      their signature String; GC memory, made at the first native call. Only this scheduler's thread touches it. */
   struct agc_ffi_memo *ffi_memo;
@@ -1076,9 +1080,10 @@ bool agc_io_here(agc_vm *vm);
 int agc_signal_number_of(agc_vm *vm, agc_value signal);
 #define AGC_JOB_FLUSH 1u
 #define AGC_JOB_QUIET 2u
-/* Internal to vm/loop.c: set by agc_io_compute and agc_io_main, never passed to agc_io_detached. */
+/* Internal to vm/loop.c: set by agc_io_compute, agc_io_main and agc_io_main_always, never passed to agc_io_detached. */
 #define AGC_JOB_COMPUTE 4u
 #define AGC_JOB_MAIN 8u
+#define AGC_JOB_ALWAYS 16u
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                              unsigned flags);
 /* agc_io_start for a native call that may run without bound (a `compute def`), a key derivation or an RSA key
@@ -1092,9 +1097,23 @@ agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *da
 /* agc_io_compute on the main thread, for a `main def`: the one worker of the main pool runs the jobs in the order they
    came. RUNTIME-INTERNAL in a run without that pool (only hand-made bytecode asks for it there). */
 agc_io_job *agc_io_main(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
+/* A detached job of the main pool, given to it at once, whose work runs also when the run is over: the free of a
+   resource that a main def made. Only in a run with that pool. */
+void agc_io_main_always(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
+/* The toolkit's loop of a main def (vm/compute.c, agc_compute_attach), in a run with the main pool: here tells the main
+   thread, attach and drain are its own, and attached may be asked on any thread. */
+typedef enum { AGC_ATTACH_OK, AGC_ATTACH_TAKEN, AGC_ATTACH_ENDING } agc_attach_result;
+bool agc_io_main_here(const agc_vm *vm);
+agc_attach_result agc_io_main_attach(const agc_vm *vm, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx);
+bool agc_io_main_drain(const agc_vm *vm);
+bool agc_io_main_attached(const agc_vm *vm);
 /* Gives the pool the compute job that this scheduler's turn started, if any (vm->direct); run_task calls it once the
    turn is over and rt->sync is free. */
 void agc_io_submit_direct(agc_vm *vm);
+/* Wakes the loop attached to the main thread for the jobs that wait for it, now, or at the end of rt->sync when this
+   thread holds it: the hook is a module's, which may want a lock that a native call holds while it waits for
+   rt->sync. */
+void agc_io_wake_main(agc_vm *vm);
 #if !defined(_WIN32)
 void agc_io_block_stop(sigset_t *saved);
 #endif

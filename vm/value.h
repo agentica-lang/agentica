@@ -379,7 +379,8 @@ struct agc_ffi_call;
    `seen` marks a resource while a call's arguments are sorted out
    (agc_ffi_cache.walk). A resource of a native module (vm/native_module.c) has `row` set to its row of the module's
    resource table (an_resource_type): `pointer` is its malloc'd state, which agc_native_free_state frees, and `free`
-   is NULL. NULL, 0 and false for the others. Changes under rt->sync, except `calls`: the fast calls
+   is NULL. `main`: a main def made it, so its free runs on the main thread, a moment after `freed` is set. NULL, 0 and
+   false for the others. Changes under rt->sync, except `calls`: the fast calls
    (`def`, not compute) that use it now, pinned without the lock, as `jobs` holds for the others; a close leaves the
    free to the last of them. They read `up`, `ups` and `closed` without the lock too, so those four are atomic. */
 typedef struct agc_c_resource {
@@ -400,7 +401,7 @@ typedef struct agc_c_resource {
   uint32_t jobs;
   _Atomic uint32_t calls;
   _Atomic bool closed;
-  bool freed, buffer, by_ref;
+  bool freed, buffer, by_ref, main;
 } agc_c_resource;
 
 typedef struct {

@@ -426,7 +426,13 @@ int32_t peer_open_fds(void) {
   int32_t n = 0;
   bool piped = fstat(pipe_fds[0], &end) == 0;
   for (struct dirent *entry; piped && (entry = readdir(dir));) {
-    if (entry->d_name[0] == '.' || fstat(atoi(entry->d_name), &info) != 0) continue;
+    if (entry->d_name[0] == '.') continue;
+#ifdef __APPLE__
+    if (fstat(atoi(entry->d_name), &info) != 0) continue;
+#else
+    /* By its path: to TSan an fstat uses the descriptor, which another thread may close at the same time. */
+    if (fstatat(dirfd(dir), entry->d_name, &info, 0) != 0) continue;
+#endif
     n += S_ISFIFO(info.st_mode) && info.st_dev == end.st_dev && info.st_ino == end.st_ino;
   }
   closedir(dir);
