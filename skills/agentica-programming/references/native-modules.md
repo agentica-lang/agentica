@@ -50,8 +50,17 @@ end
   the first thread of the process, as a UI toolkit needs (AppKit on macOS): one
   call at a time, in the order the tasks made them, so one that blocks holds up
   only the other `main def` calls. A program that declares one, called or not,
-  runs its tasks on other threads. Only in an `extern module` block. A
-  resource's free function does not run on the first thread.
+  runs its tasks on other threads. Only in an `extern module` block. The free
+  function of a resource that a `main def` made runs on the first thread too.
+- A toolkit's loop runs inside one blocking `main def run(...)`: spawn it, and
+  the other tasks go on calling. In C it calls
+  `an_main_attach(env, wake, quit, ctx)` before the loop, once at a time.
+  `wake(ctx)` posts to the loop, which then calls `an_main_drain(env)`
+  promptly on the main thread; `quit(ctx)` stops the loop when the program
+  ends. Both hooks run on other threads, return at once and call no API, and
+  `ctx` is static memory or a resource's state, not a local. The toolkit must
+  not call `exit()` (`[NSApp terminate:]` does: return `NSTerminateCancel` and
+  stop the loop), and a child process started there resets its signal mask.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with
   `RUNTIME-NATIVE-ERROR` at the `def` line.
 - The C side ends with `AN_MODULE_TYPES("stats", functions, types, NULL)`

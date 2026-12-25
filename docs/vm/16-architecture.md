@@ -659,7 +659,23 @@ one exit path are as in §16.1 to §16.6. What differs:
     is a compute job with `AGC_JOB_MAIN`: the same dirty call, arguments, cancel
     and stall check, with the other pool. So main calls run one at a time, in
     the order they came.
-  - The main thread never returns. The exit path ends it with the process.
+  - A main call may **attach** the loop of a UI toolkit that it blocks in
+    (`an_main_attach`, `agc_compute_attach`), one at a time. It then serves the
+    pool through the module: a push calls the module's `wake` hook, once until
+    the next `an_main_drain`, outside the pool's lock (a free is posted under
+    `rt->sync`, so a hook never waits). A drain takes one item at a time and
+    wakes the loop again when others are behind it, so an item that runs a modal
+    loop drains them inside itself. The attach ends when the call returns, once
+    no hook runs any more; what came just before is served as with no loop.
+  - The end of the run calls the `quit` hook once (§14.4, step 0). After that no
+    loop attaches.
+  - The free of a resource that a main call made is a detached job of the main
+    pool (`agc_io_main_always`), which is never skipped. The close posts it at
+    once and waits for nothing, so it runs before any later main call. Until it
+    has run, the job holds what the resource comes from, whose free runs on
+    another thread. What a cancelled main call made is freed the same way.
+  - The main thread never returns. The exit path ends it with the process, also
+    inside a toolkit's loop: the exit waits for it only in step 3 of §14.4.
   - `AGENTICA_VM_TEST_MAIN_THREAD=1` (test-only) runs any program this way.
 
 ### 16.10 Decided against

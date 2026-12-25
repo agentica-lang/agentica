@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `main def` in an `extern module` block runs a function of a native module on the first thread of the process, as UI toolkits need (`AN_MAIN`, API 1.7 of native modules) (#1475).
+- A native module can run a UI toolkit's loop inside a `main def` (`an_main_attach`, `an_main_drain`), and what a `main def` made is freed on the first thread (#1475).
 
 ### Changed
 
