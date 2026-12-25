@@ -175,7 +175,7 @@ def main() -> Void
   puts("ready")
   IO.flush()
   n = 0
-  while true
+  while n >= 0
     n = (n + 1) % 1000
   end
 end
