@@ -111,7 +111,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_cli_coverage.py", "tests/test_vm_native.py", "tests/test_vm_http_proxy.py", "tests/test_vm_crypto.py",
     "tests/test_vm_dns.py", "tests/test_error_kinds.py", "tests/test_vm_signals.py", "tests/test_examples.py",
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
-    "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test_groups.py",
+    "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test.py", "tests/test_unit_test_groups.py",
     "tests/test_check_groups.py", "tests/test_std_code.py", "tests/test_vm_main_thread.py",
 })
 _NEEDS_LINUX = frozenset({

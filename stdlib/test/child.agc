@@ -73,6 +73,9 @@ def gone?(message: String) -> Bool
   )
 end
 
+## Returns true when `output` holds all that the child wrote: a program that it left behind may hold its streams.
+def whole?(output: Result[Process.Output]) -> Bool = output.ok? and output.unwrap!.closed
+
 ## Returns the milliseconds left until `deadline`, at most 2000.
 def brief(deadline: Int) -> Int
   remaining = left(deadline)

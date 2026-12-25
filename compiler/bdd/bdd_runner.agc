@@ -110,6 +110,8 @@ def run(options: Opts.Options, program: Program, config_file: String, report_fil
     return Ran.Failed("the BDD runner did not end: #{code.message}")
   elsif !output.ok?
     return Ran.Failed("the BDD runner did not close its output: #{output.message}")
+  elsif !output.unwrap!.closed
+    return Ran.Failed("the BDD runner ended, but a program that it started holds its output")
   end
 
   stderr = output.unwrap!.stderr

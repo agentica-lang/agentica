@@ -878,6 +878,7 @@ end
 def finished(ctx: Context, p: Process) -> Process.Output
   output = Process.output(p, 5000)
   check(ctx, output.ok?, output.message)
+  check(ctx, output.unwrap!.closed, timed_out_text())
   if output.unwrap!.truncated
     halt(ctx, "RUNTIME-BDD-OUTPUT-LIMIT", "program output exceeds 1 MiB")
   end

@@ -114,6 +114,7 @@ SOURCE = <<~AGC
   def main() -> Void
     child = Process.spawn_group("sh", ["-c", "sleep 120 & echo $!"]).unwrap!
     Process.wait(child, 30000).unwrap!
+    IO.warn("late")
     System.exit(4)
   end
 AGC
@@ -236,12 +237,12 @@ def test_code_that_the_system_stops_is_a_problem(tmp_path):
 
 
 @POSIX
-def test_code_that_leaves_a_program_with_its_streams_still_has_its_status(tmp_path):
+def test_code_that_leaves_a_program_with_its_streams_still_has_its_status_and_stderr(tmp_path):
     (tmp_path / "left.agc").write_text(LEFT, encoding="utf-8")
     result = run(cli() + [str(tmp_path / "left.agc")], env=vm_environment())
-    status, pid = result.stdout.split()
+    status, pid, stderr = result.stdout.split()
     kill_process(Pid(pid))
-    assert status == "4", result.stderr
+    assert (status, stderr) == ("4", "late"), result.stderr
 
 
 @POSIX

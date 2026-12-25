@@ -473,7 +473,7 @@ def written_by(child: Process, ending: Ending, limit: Int) -> Written
       truncated = all.truncated and !(cut_crash?(all.stderr, ending) and all.stdout.bytes.size < OUTPUT_MOST)
       Written(stdout: all.stdout, stderr: all.stderr, truncated: truncated, status: status)
     error(_) ->
-      # A program that the code left running holds the streams open: only what came to stdout can be read.
+      # The child still runs: only what came to stdout can be read.
       case Process.read_available(child, GRACE)
         ok(stdout) -> Written(stdout: stdout, stderr: "", truncated: false, status: status)
         error(e) -> Written(stdout: "", stderr: "", truncated: e.is_a?("process.too_large"), status: status)

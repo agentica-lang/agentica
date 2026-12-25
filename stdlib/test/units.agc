@@ -109,7 +109,7 @@ def list(settings: Settings, path: String, bytecode: String) -> Listed
   output = Process.output(p, Child.left(deadline))
   code = Process.wait(p, 5000)
   Process.close(p)
-  if read.problem == "process: operation timed out" or not output.ok?
+  if read.problem == "process: operation timed out" or not Child.whole?(output)
     return broken(
       Report.error_at("RUNTIME-TEST-TIMEOUT", "the test file did not list its tests within 30 seconds", where),
       "",
@@ -311,7 +311,7 @@ end
 def finish(settings: Settings, p: Process, where: Report.Span) -> Ending
   _ = Process.channel_close(p, 5000)
   output = Process.output(p, settings.timeout_ms)
-  if not output.ok?
+  if not Child.whole?(output)
     return Ending(
       verdict: Report.Verdict.Fail(
         Report.error_at("RUNTIME-TEST-TIMEOUT", "the test file did not exit after its last test", where),

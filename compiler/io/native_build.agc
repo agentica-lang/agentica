@@ -305,6 +305,8 @@ def run(request: Workspace.BuildRequest, compiler: List[String], arguments: List
   return error(fail(request, "the C compiler did not finish: #{waited.message}", "")) if !waited.ok?
 
   out = output.unwrap!
+  return error(fail(request, "a program that the C compiler started holds its output", "")) if !out.closed
+
   ok(Ran(status: waited.unwrap!, stdout: out.stdout, stderr: out.stderr))
 end
 

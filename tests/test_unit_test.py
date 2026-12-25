@@ -8,8 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.agentica_test import (FIXTURES, TARGET_OS, TESTS, TestCase, cli, report_cases, run, scaled, slow,
-                                 vm_environment)
+from tests.agentica_test import (FIXTURES, TARGET_OS, TESTS, Pid, TestCase, cli, host_only, kill_process,
+                                 report_cases, run, scaled, slow, vm_environment)
 
 UNIT = FIXTURES / "unit"
 STD_TESTS = str(TESTS / "std")
@@ -249,6 +249,18 @@ class UnitTest(TestCase):
         # The process list is read from /proc, so only where there is one (it ran in the Linux slow tier before).
         if sys.platform.startswith("linux"):
             self.assertEqual(processes_mentioning(temporary), [])
+
+    @host_only(TARGET_OS == "windows", "sh and spawn_group are POSIX")
+    def test_a_program_left_behind_that_holds_the_streams_fails_the_file(self):
+        directory = self.make_temp_dir("agentica-unit-").resolve()
+        path = directory / "left_test.agc"
+        path.write_text(
+            'def test_left() -> Result[Void]\n'
+            '  left = Process.spawn_group("sh", ["-c", "sleep 60 & echo $! > \'%s/pid\'"]).unwrap!\n'
+            '  Test.eq(Process.wait(left, 30000).unwrap!, 0)\nend\n' % directory, encoding="utf-8")
+        status, report = self.json_test("--test-timeout-ms", str(scaled(3000)), path.as_posix())
+        kill_process(Pid((directory / "pid").read_text()))
+        self.assertEqual((status, file_codes(report)), (1, [("tests", "RUNTIME-TEST-TIMEOUT")]))
 
     def test_the_test_timeout_option_sets_the_limit_of_each_test(self):
         # The test waits 1.5 s: under a limit of 0.5 s it times out, under one of 10 s it passes (the default is 30 s).
