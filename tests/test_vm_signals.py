@@ -469,6 +469,9 @@ def main() -> Void
   puts(Process.signal_group(child, System.Signal.Term).message)
   Process.signal(child, System.Signal.Kill).unwrap!
   puts("exit #{Process.wait(child, 10000).unwrap!}")
+  captured = Process.spawn_captured("sleep", ["60"]).unwrap!
+  Process.signal(captured, System.Signal.Term).unwrap!
+  puts("output #{Process.output(captured, 10000).unwrap!.status}")
   puts(Process.signal(child, System.Signal.Term).message)
   Process.close(child)
   puts(Process.signal(child, System.Signal.Term).message)
@@ -493,6 +496,7 @@ def test_a_signal_reaches_a_child_or_a_named_process(tmp_path, adopt, schedulers
         vm = start(adopt, tmp_path, SEND, str(other.pid), schedulers=schedulers, stdin=True)
         assert vm.next_line(WAIT_SECONDS) == "process: the child does not lead a process group"
         assert vm.next_line(WAIT_SECONDS) == "exit 137"
+        assert vm.next_line(WAIT_SECONDS) == "output some(143)"
         assert vm.next_line(WAIT_SECONDS) == "process: the child has exited"
         assert vm.next_line(WAIT_SECONDS) == "process: process is closed"
         if TARGET_OS != "linux":
