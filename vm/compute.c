@@ -285,9 +285,9 @@ agc_attach_result agc_compute_attach(agc_compute *pool, void (*wake)(void *ctx),
   return result;
 }
 
-/* Takes one item at a time, so an item that drains inside itself (a modal loop) finds the ones behind it, and wakes the
-   loop for those before it runs one: that inner loop knows of them only through a wake. It ends after as many items as
-   it found, so items that keep coming do not hold the toolkit's loop; each later one has its wake. One too deep runs
+/* Takes one item at a time, so an item that drains inside itself (a modal loop) finds the ones behind it, and wakes
+   the loop for those before it runs one: that inner loop knows of them only through a wake. It ends after as many
+   items as it found, so the toolkit's loop has a turn before the later ones, which have their wake. One too deep runs
    nothing and stays `woken`, and the drain around it wakes the loop for what is left. */
 bool agc_compute_drain(agc_compute *pool) {
   agc_sys_mutex_lock(&pool->lock);

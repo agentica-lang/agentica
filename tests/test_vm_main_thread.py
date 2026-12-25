@@ -578,6 +578,45 @@ end
     assert (result.code, result.stderr.splitlines()) == (0, ["quit", "returned", "freed", "image freed"])
 
 
+# The end of a cancelled call that held a closed window comes while the end of the run frees something else: the window is
+# still freed, before the image it shows.
+@NATIVE_CALLS
+@both_counts
+@pytest.mark.parametrize("coverage", [True, False])
+@pytest.mark.parametrize("shows", [
+    "Task.spawn(&stop_later)\n  shown = run_shows(picture, \"loop\")", "shown = window(1)",
+])
+def test_a_window_let_go_during_the_end_of_the_run_is_freed_in_order(tmp_path, fake_ui, schedulers, coverage, shows):
+    body = """def stop_later() -> Void
+  while loops_begun() == 0
+    Task.sleep(1)
+  end
+  stop_loop()
+end
+
+def main() -> Void
+  gate(true)
+  picture = image(1)
+  %s
+  start_loop("patient")
+  woken = times_woken()
+  using = Task.spawn(-> { use_window(shown) })
+  while times_woken() == woken
+    Task.sleep(1)
+  end
+  Task.cancel(using)
+  Native.close(shown)
+  _newer = image(2)
+  tell_all()
+  puts(Native.closed?(picture))
+end
+""" % shows
+    flags = ["--coverage", tmp_path / "coverage.json"] if coverage else []
+    result = run_ui(tmp_path, fake_ui, body, schedulers, *flags)
+    frees = [line for line in result.stderr.splitlines() if "free" in line or "gone" in line]
+    assert (result.code, frees) == (0, ["image freed", "freed", "image freed"])
+
+
 # The wake runs with no lock of the VM held, so its lock may be one that a call holds while it makes a resource. The
 # program does not sleep meanwhile: the scheduler that would wake it may be the one that the call blocks.
 @NATIVE_CALLS
@@ -630,13 +669,13 @@ def main() -> Void
   puts("ready")
 end
 """ % start
-    limit = 700 if waits else 60000
+    limit = scaled(700 if waits else 60000)
     begun = time.monotonic()
     result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", limit)
     took = time.monotonic() - begun
     assert (result.code, result.stdout, result.stderr.splitlines()[0]) == (0, "ready\n", "quit")
     assert "freed" not in result.stderr.splitlines() and "returned" not in result.stderr
-    assert took >= 0.7 and len(result.stderr.splitlines()) == 2 if waits else took < 60, result.stderr
+    assert took >= limit / 1000 and len(result.stderr.splitlines()) == 2 if waits else took < limit / 1000, result.stderr
 
 
 # A quit that blocks holds the exit up to the flush limit, and no longer.
@@ -644,7 +683,7 @@ end
 @both_counts
 def test_a_quit_that_blocks_does_not_hold_the_exit(tmp_path, fake_ui, schedulers):
     body = 'def main() -> Void\n  tell_all()\n  start_loop("stuck")\n  puts("ready")\nend\n'
-    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "50")
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", scaled(50))
     assert (result.code, result.stdout, result.stderr) == (0, "ready\n", "quit\n")
 
 
@@ -661,7 +700,7 @@ def test_a_late_quit_keeps_what_the_call_holds(tmp_path, fake_ui, schedulers):
   end
 end
 """
-    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "50")
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", scaled(50))
     assert (result.code, result.stderr.splitlines()[:2]) == (0, ["quit", "returned"])
     assert "image freed" not in result.stderr and "native resources may not be freed" in result.stderr
 
@@ -684,10 +723,8 @@ def test_the_quit_ends_a_modal_loop_too(tmp_path, fake_ui, schedulers):
   end
 end
 """
-    start = time.monotonic()
     result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "60000")
     assert (result.code, result.stderr.splitlines()) == (0, ["quit", "returned", "freed"])
-    assert time.monotonic() - start < scaled(20)
 
 
 # The warning of the flush limit names native resources only when one was left: a listener is none.

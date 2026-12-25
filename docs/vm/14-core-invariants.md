@@ -207,11 +207,11 @@ flush. **When `main` ends, the program ends.** The steps are:
    key generation included (`rt->over`, read by `run_compute` in `vm/loop.c`),
    and drop the compute calls that no pool thread has started
    (`agc_ffi_stop_queued` in `vm/ffi.c`): a call is made in full or never, one CAS on its phase decides;
+1. kill child processes (`close_children`, about 2 seconds at most, driving the
+   loop for their exit callbacks, §10.4 Close);
    then ask the UI toolkit's loop that is attached to the main thread, if any,
    to return (its `quit` hook, once, on a thread apart that the exit waits for
    up to the flush limit, one second at least);
-1. kill child processes (`close_children`, about 2 seconds at most, driving the
-   loop for their exit callbacks, §10.4 Close);
 2. flush stdout, stderr and open files (the file flush within the flush limit);
    the file flush includes a handle's write or close whose deadline passed
    while its pool work had not ended, since that work holds bytes the program

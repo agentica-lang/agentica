@@ -668,13 +668,14 @@ one exit path are as in §16.1 to §16.6. What differs:
     behind it, so an item that runs a modal loop drains them inside itself, up
     to 32 deep. The attach ends when the call returns, once no hook runs any
     more; what came just before is served as with no loop.
-  - The end of the run calls the `quit` hook once (§14.4, step 0). After that no
+  - The end of the run calls the `quit` hook once (§14.4, step 1). After that no
     loop attaches.
   - The free of a resource that a main call made is a detached job of the main
-    pool (`agc_io_main_always`), which is never skipped. The close posts it at
-    once and waits for nothing, so it runs before any later main call. Until it
-    has run, the job holds what the resource comes from, whose free runs on
-    another thread. What a cancelled main call made is freed the same way.
+    pool (`agc_io_main_always`), which is never skipped. It is posted once the
+    resource is closed and no call holds it, and nothing waits for it, so it
+    runs before any main call made after that. Until it has run, the job holds
+    what the resource comes from, whose free runs on another thread. What a
+    cancelled main call made is freed the same way.
   - The main thread never returns. The exit path ends it with the process, also
     inside a toolkit's loop: the exit waits for it only in step 3 of §14.4.
   - `AGENTICA_VM_TEST_MAIN_THREAD=1` (test-only) runs any program this way.
