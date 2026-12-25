@@ -228,4 +228,5 @@ by-name variant for a single global actor: `agentica-programming`,
 ## Speed (only on a hot path)
 
 Profile first and keep a change only when measurement improves; see
-`references/performance.md`.
+`references/performance.md`. Two things need no profile: no search in a list
+inside another loop, and no work for the items that did not change.
