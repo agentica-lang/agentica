@@ -151,7 +151,7 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   refuses `--schedulers` and `--jit` (exit 2), since the VMs it starts would not
   get them; they read the variables.
 - `--jit MODE` and `AGENTICA_JIT` (§6.4): a bad flag or variable exits 2.
-- `agentica [OPTIONS] --guest MS [check]` is the child of `std/code`; no help text
+- `agentica --guest MS [OPTIONS] [check]` is the child of `std/code`; no help text
   names it. The program comes on standard input (`compiler/app/cli_guest.agc`),
   so no file holds it and none is left when the caller is killed. With
   `--deny-fs` the front end reads no file for it: its imports find only `std/`.
@@ -161,19 +161,27 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   the program, which can write to the channel and to stderr, cannot write one.
   What is on stderr is a diagnostic of the front end only when the line that says
   that the program started never came. The end of the channel ends the child once
-  the program runs. Before that, the front end ends itself after MS milliseconds:
-  it does not read the channel, whose first line is for the host module. Neither
-  holds while the program computes its constants, before the host module's
-  `main`: if the caller is killed then, nothing ends the child until they are
-  done.
-- `agentica [OPTIONS] --guest MS session` is the child of a session of `std/code`
+  the program runs, unless the program closed it. Whatever runs, the deadline
+  ends it: `main` in `vm/agentica.c` reads MS, which must be the first words, and
+  starts a thread (`agc_launch_deadline` in `vm/launch.c`) that sleeps until MS
+  milliseconds have passed. One process runs the front end and the program, so
+  the hand-off passes nothing on. The thread takes no lock and no GC memory, and
+  no builtin or option reaches it. Then it sends SIGTERM to the process (to its
+  whole group when it leads it, as `std/code` starts it), so a run ends as in
+  §14.4; 3 seconds later it sends SIGKILL, for a run that a native call, a
+  constant or a handler of the signal holds. The SIGKILL skips the flush, and a
+  program that the code started in a group of its own lives on. Windows ends the
+  process at once, with status 143, and its job object ends the children. The
+  caller stops the child 2 seconds before MS, so the deadline is for a caller
+  that was killed.
+- `agentica --guest MS [OPTIONS] session` is the child of a session of `std/code`
   (`compiler/app/cli_session.agc`). It takes the parent channel, which the front
   end takes only when it asks for it, reads the entries there and answers one
   JSON line for each. It compiles them and never runs them: they run in a child
   of its own, `run --session -` below, with both output streams on its standard
   output. No key is needed, since that child has no descriptor of the channel.
   The process ends at the end of the channel, also during a compile, and its
-  child with it. MS is not used.
+  child with it. MS is 0: no deadline.
 - `run --session -` is the child of a session of `std/code`, started by
   `FrontEnd.spawn_session` as `run --driver-pid PID OPTIONS... --session -`, so
   it ends when the front end does (the driver handoff below). It reads its first

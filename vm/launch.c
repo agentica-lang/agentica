@@ -87,6 +87,13 @@ typedef struct {
 
 #define VM_THREAD_FIX "free memory"
 
+/* The deadline of a process (agc_launch_deadline): how long its clean end may take before it is killed, longer than
+   the end of its children (agc_processes_stop), and the stack of its thread, which only sleeps. */
+#define DEADLINE_GRACE_MS 3000
+#define DEADLINE_STACK ((size_t)256 << 10)
+/* As many digits as the front end takes after --guest. */
+#define DEADLINE_MS_MAX INT64_C(999999999999)
+
 #ifndef _WIN32
 static bool urandom_entropy(uint8_t *out, size_t len) {
   int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -610,6 +617,49 @@ static bool parse_count(const char *text, int64_t *count) {
   if (clamped) value = INT64_MAX;
   *count = value;
   return true;
+}
+
+#ifdef _WIN32
+/* No other thread can raise a stop signal here; the job object ends the children with this process. */
+static _Noreturn void end_late(void) { agc_exit_now(128 + SIGTERM); }
+#else
+/* SIG for this process, and for the programs it started when it leads its process group, as std/code starts it. */
+static void signal_all(int sig) { (void)kill(getpgrp() == getpid() ? 0 : getpid(), sig); }
+
+static _Noreturn void end_late(void) {
+  signal_all(SIGTERM);
+  agc_sys_sleep_ms(DEADLINE_GRACE_MS);
+  signal_all(SIGKILL);
+  _exit(128 + SIGKILL);
+}
+#endif
+
+/* It takes no lock, no turn and no GC memory, and the collector does not know it, so nothing that the program does
+   holds it up. */
+static void deadline_thread(void *arg) {
+  uint64_t by = *(const uint64_t *)arg;
+  for (uint64_t now; (now = agc_sys_hrtime_ns()) < by;) agc_sys_sleep_ms((unsigned)agc_sys_wait_ms(by - now));
+  end_late();
+}
+
+void agc_launch_deadline(const char *text) {
+  static uint64_t by;
+  int64_t ms = 0;
+  if (!parse_count(text, &ms) || ms == 0 || ms > DEADLINE_MS_MAX) return;
+  by = agc_sys_hrtime_ns() + (uint64_t)ms * 1000000u;
+  agc_sys_thread thread;
+#ifdef _WIN32
+  int err = agc_sys_thread_start(&thread, DEADLINE_STACK, deadline_thread, &by);
+#else
+  /* The new thread keeps every signal blocked: the loop's thread handles them. */
+  sigset_t all, saved;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &saved);
+  int err = agc_sys_thread_start(&thread, DEADLINE_STACK, deadline_thread, &by);
+  pthread_sigmask(SIG_SETMASK, &saved, NULL);
+#endif
+  if (err) agc_thread_start_failed("the deadline thread", err, VM_THREAD_FIX);
+  (void)agc_sys_thread_detach(&thread);
 }
 
 /* The sampling period of the folded profile output (AGENTICA_PROFILE_FORMAT=folded), in steps: AGENTICA_PROFILE_SAMPLE

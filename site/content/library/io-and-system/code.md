@@ -66,7 +66,7 @@ A failure of the code is a `problem`, never an `error`, and the output holds wha
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` and `RUNTIME-HEAP-LIMIT` have no position. With a full heap, output still in a buffer is lost. Code can imitate a full heap, with the exit status 70 and the line that the runtime writes.
 - `RUNTIME-KILLED`, with no position, means that the system stopped the code with a signal: the status is 137 (SIGKILL, often for its memory), 139 (SIGSEGV) or 134 (SIGABRT). A `System.exit(137)` of the code looks the same.
 - Standard input is empty. When `main` returns, the tasks it left running end.
-- The code stops when the task that called `Code.run` is cancelled or the program ends, and no file is made for it. After a kill of the program (`SIGKILL`), a compile, or code that closed its channel to the parent, ends at most the time limit plus 2 seconds after it started. Code that is still computing a constant then has no time limit: it goes on until the constant is done.
+- The code stops when the task that called `Code.run` is cancelled or the program ends, and no file is made for it. After a kill of the program (`SIGKILL`), the code ends about 2 seconds after its time limit, and at the latest 5 seconds after it.
 
 ```agentica
 import Code from "std/code"

@@ -5,7 +5,8 @@
  * the binary: it runs in a first runtime, compiles in memory and hands the program over
  * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the
  * options and the heap are the program's alone. `--front-end FILE.agcb` (build-only) loads another front
- * end in place of the carried one. Design: docs/vm/08-loader-and-cli.md.
+ * end in place of the carried one. `--guest MS` (std/code only) as the first words gives the process a deadline.
+ * Design: docs/vm/08-loader-and-cli.md.
  */
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
@@ -174,16 +175,18 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
 
 /* False when the words cannot be a run that the cache serves, the one case of the launcher: there is no word, the
  * first word that is no option is a command, or an option before it turns the cache off (--no-cache, --dump,
- * --dump-ir). This is a hint that saves the launcher's start, not a rule: the launcher reads the words as the front
- * end does and declines what is not its case, so a command missing here only costs time. The list is
- * CliRun.COMMANDS (compiler/app/cli_run.agc; tests/test_bytecode_cache.py compares the two). */
+ * --dump-ir) or gives the program on standard input (--guest). This is a hint that saves the launcher's start, not a
+ * rule: the launcher reads the words as the front end does and declines what is not its case, so a command missing here
+ * only costs time. The list is CliRun.COMMANDS (compiler/app/cli_run.agc; tests/test_bytecode_cache.py compares the
+ * two). */
 static bool may_run_a_file(int count, char **words) {
   static const char *const commands[] = {"test",   "help",    "doc",     "fmt",    "lint", "install", "init",
                                          "add",    "update",  "native",  "outline", "type-at", "symbol", "refs",
                                          "run",    "check",   "compile"};
   for (int k = 0; k < count; k++) {
     const char *word = words[k];
-    if (strcmp(word, "--no-cache") == 0 || strcmp(word, "--dump") == 0 || strcmp(word, "--dump-ir") == 0)
+    if (strcmp(word, "--no-cache") == 0 || strcmp(word, "--dump") == 0 || strcmp(word, "--dump-ir") == 0 ||
+        strcmp(word, "--guest") == 0)
       return false;
     if ((word[0] == '-' || word[0] == '+') && word[1] != '\0') continue;
     for (size_t c = 0; c < sizeof commands / sizeof commands[0]; c++)
@@ -403,6 +406,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: cannot decode command line arguments\n", name);
     return 2;
   }
+  if (argc > 2 && strcmp(argv[1], "--guest") == 0) agc_launch_deadline(argv[2]);
   launch.std = std_sources(&launch.std_count);
   if (argc > 1 && strcmp(argv[1], "run") == 0) return run_command(&launch, argc, argv);
   /* The environment is checked before the trace file is opened and before the front end spends its time compiling;

@@ -261,7 +261,7 @@ def coverage(options: Options, value: String) -> Applied
   Applied.Changed(options.with(coverage: value))
 end
 
-# The most milliseconds that the front end of a `--guest` child may take.
+# The milliseconds that a `--guest` child may take, which the VM reads where they are the first words (vm/agentica.c).
 def guest(options: Options, value: String) -> Applied
   return Applied.Refused("--guest needs milliseconds") if !digits?(value) or value.length > 12
 

@@ -71,7 +71,7 @@ end
 def check(source: String) -> Result[Void]
   deadline = Time.monotonic_ms() + CHECK_TIMEOUT
   try sized(source)
-  child = try start(["--guest", "#{CHECK_TIMEOUT + GRACE}", "check"], [], CHECK_TIMEOUT)
+  child = try start(CHECK_TIMEOUT + GRACE, ["check"], [], CHECK_TIMEOUT)
   give(child, source, deadline)
   written = Process.output(child, left(deadline))
   status = Process.wait(child, left(deadline))
@@ -109,9 +109,9 @@ def run(
   try in_range(timeout_ms, max_heap, max_output)
   try sized(source)
   deadline = Time.monotonic_ms() + timeout_ms
-  child = try start(["--max-heap", "#{max_heap}", "--guest", "#{timeout_ms + GRACE}"], allow, timeout_ms)
+  child = try start(timeout_ms + GRACE, ["--max-heap", "#{max_heap}"], allow, timeout_ms)
   key = OpenSSL.Random.hex()
-  hello = "#{key} #{timeout_ms + GRACE}"
+  hello = key
   if allow.include?(Access.Run)
     hello = "#{hello} #{Host.STAY}"
   end
@@ -133,7 +133,7 @@ def open(
   allow: List[Access] = [],
 ) -> Result[Session]
   try in_range(timeout_ms, max_heap, max_output)
-  child = try start(["--max-heap", "#{max_heap}", "--guest", "0", "session"], allow, START_TIMEOUT)
+  child = try start(0, ["--max-heap", "#{max_heap}", "session"], allow, START_TIMEOUT)
   if !Process.channel_read_line(child, START_TIMEOUT).ok?
     _ = Process.channel_close(child, GRACE)
     written = written_by(child, Ending.Gone, Time.monotonic_ms() + GRACE)
@@ -311,11 +311,12 @@ def sized(source: String) -> Result[Void]
   error("the source is larger than #{SOURCE_MOST} bytes", kind: "argument")
 end
 
-# Starts the binary of this program with `words`, which read the code from the standard input. Without Access.Env, code
+# Starts the binary of this program with `words`, which read the code from the standard input. The VM ends it after
+# `limit_ms` (0: never), later than this module does, for when the caller was killed. Without Access.Env, code
 # that could read the environment in another way (a file of /proc, a program it starts) gets only PATH, where the
 # system has `env`. `env` alone would take a binary with a `=` in its path for a variable, so `sh` starts it.
-def start(words: List[String], allow: List[Access], timeout_ms: Int) -> Result[Process]
-  args = ["--json", "--no-cache", "--deny-native"].concat(denied(allow)).concat(words)
+def start(limit_ms: Int, words: List[String], allow: List[Access], timeout_ms: Int) -> Result[Process]
+  args = ["--guest", "#{limit_ms}", "--json", "--no-cache", "--deny-native"].concat(denied(allow)).concat(words)
   options = Process.Options(timeout_ms: timeout_ms, pgroup: true)
   binary = System.executable()
   reaches = allow.include?(Access.Files) or allow.include?(Access.Run)
