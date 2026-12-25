@@ -2053,9 +2053,7 @@ static bool api_main_attach(an_env *env, void (*wake)(void *ctx), void (*quit)(v
 
 static bool api_main_drain(an_env *env) {
   if (!main_call_here(env, "an_main_drain")) return false;
-  if (agc_io_main_drain(env->vm)) return true;
-  (void)env_refuse(env, "an_main_drain needs an attached loop");
-  return false;
+  return agc_io_main_drain(env->vm);
 }
 
 static const an_api API = {

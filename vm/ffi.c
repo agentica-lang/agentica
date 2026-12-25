@@ -62,18 +62,21 @@ typedef struct {
   int (*signal)(void);
 } stop_check;
 
-/* What the steps of agc_ffi_end share: the stop check, the deadline, and whether a resource was left on purpose. */
-typedef struct {
-  stop_check stop;
-  uint64_t by;
-  bool skipped;
-} end_wait;
-
 /* The resources and owned buffers that running compute calls hold, gathered at the end of the run (running_holds). */
 typedef struct {
   const agc_c_resource **items;
   size_t count, cap;
 } held_set;
+
+/* What the steps of agc_ffi_end share: the stop check and the deadline; what a running call holds, or a free that the
+   main thread has not run (BUSY); whether a resource of those was met, which ends the frees; and whether the main
+   thread is STUCK in a call, so that it gets no more frees. */
+typedef struct {
+  stop_check stop;
+  uint64_t by;
+  held_set busy;
+  bool held, stuck;
+} end_wait;
 
 /* The frees of one step of agc_ffi_end, copied out of GC memory for the thread that makes them, in order. A
    callback is never one of them: its closure is never freed. */
@@ -95,6 +98,7 @@ typedef struct {
   size_t cap;
   /* Whether the walk takes the states of the main calls or of the others. */
   bool main;
+  held_set *busy;
 } staged_frees;
 
 /* A resource kind that a call makes: the prepared call of its free function (void free(void *)) and its name. A kind
@@ -218,6 +222,7 @@ typedef struct {
   module_job *call;
   agc_c_resource *const *held;
   uint32_t holds;
+  _Atomic uint64_t *pending;
   _Atomic bool ran;
 } main_frees;
 
@@ -1169,6 +1174,17 @@ static void hold_parents(agc_c_resource *res) {
   }
 }
 
+/* Counts the call in the `jobs` of each resource of HELD (HOLDS entries, NULL ones skipped) and of each open resource
+   that one comes from (release_held undoes it): a fixed number of links per call, whatever the chain above. */
+static void hold(agc_c_resource *const *held, uint32_t holds) {
+  for (uint32_t k = 0; k < holds; k++) {
+    // cchecker: ignore CC-TIDY-CLANG-ANALYZER-CORE-UNINITIALIZED-BRANCH: every caller fills the first HOLDS entries
+    if (!held[k]) continue;
+    held[k]->jobs++;
+    hold_parents(held[k]);
+  }
+}
+
 static end_free free_of(const agc_c_resource *res) {
   return (end_free){res->free, res->free_at, res->pointer, res->row, res->buffer, res->by_ref};
 }
@@ -1177,6 +1193,8 @@ static end_free free_of(const agc_c_resource *res) {
 static void free_on_main(agc_vm *vm, end_frees *batch, agc_c_resource *one, module_job *call, agc_value context) {
   main_frees *f = malloc(sizeof *f);
   if (!f) agc_out_of_memory();
+  atomic_fetch_add(&vm->rt->main_frees, 1);
+  f->pending = &vm->rt->main_frees;
   f->batch = batch;
   f->one = one;
   f->call = call;
@@ -1411,15 +1429,23 @@ static bool in_held_set(const held_set *set, const agc_c_resource *res) {
   return false;
 }
 
-static void find_pending(void *data, void *arg) {
-  if (!atomic_load(&((main_frees *)data)->ran)) *(bool *)arg = true;
+/* What a free of RES may still use: the resources that it comes from. */
+static void add_parents(agc_c_resource *res, held_set *set) {
+  settle_links(res);
+  for (size_t k = 0, n = up_count(res); k < n; k++)
+    if (up_at(res, k)) held_set_add(set, up_at(res, k));
 }
 
-static bool frees_pending(agc_vm *vm) {
-  bool pending = false;
-  agc_io_compute_each(vm, &frees_io, find_pending, &pending);
-  return pending;
+static void add_pending_holds(void *data, void *arg) {
+  const main_frees *f = data;
+  if (atomic_load(&f->ran)) return;
+  for (uint32_t k = 0; k < f->holds; k++) {
+    held_set_add(arg, f->held[k]);
+    add_parents(f->held[k], arg);
+  }
 }
+
+static bool frees_pending(const agc_vm *vm) { return atomic_load(&vm->rt->main_frees) != 0; }
 
 static void find_main_call(void *data, void *arg) {
   const module_job *j = data;
@@ -1432,17 +1458,24 @@ static bool main_call_runs(agc_vm *vm) {
   return runs;
 }
 
-/* Whether no running compute call holds a resource or owned buffer that is still to free and no free waits for the main
-   thread. After a stop signal (ARG is agc_ffi_end's stop_check) the end waits for no running call, and for no free
-   behind a running main call, except while a toolkit's loop is attached: it was asked to return, so its call ends. */
+/* Whether the end waits for no running call: after a stop signal (STOP), except while a toolkit's loop is attached,
+   which was asked to return, so its call ends. */
+static bool stopped(agc_vm *vm, const stop_check *stop) { return stop->signal() && !agc_io_main_attached(vm); }
+
+/* No free waits for the main thread, or none that the end waits for: behind a running main call after a stop. */
+static bool main_frees_over(agc_vm *vm, void *arg) {
+  return !frees_pending(vm) || (stopped(vm, arg) && main_call_runs(vm));
+}
+
+/* The same, and no running compute call holds a resource or owned buffer that is still to free. */
 static bool holds_released(agc_vm *vm, void *arg) {
-  const stop_check *stop = arg;
-  bool stopped = stop->signal() && !agc_io_main_attached(vm);
-  held_set set = stopped ? (held_set){NULL, 0, 0} : running_holds(vm);
+  if (!main_frees_over(vm, arg)) return false;
+  if (stopped(vm, arg)) return true;
+  held_set set = running_holds(vm);
   bool released = true;
   for (size_t k = 0; k < set.count && released; k++) released = set.items[k]->freed || set.items[k]->callback;
   free(set.items);
-  return released && (!frees_pending(vm) || (stopped && main_call_runs(vm)));
+  return released;
 }
 
 /* The resource or owned buffer of registry entry R, or NULL for another kind of entry or one already let go. */
@@ -1451,20 +1484,18 @@ static agc_c_resource *native_of(const agc_resource *r) {
 }
 
 /* Runs the frees of BATCH (NULL: none), on the main thread (MAIN) or on a thread apart, and waits for them within E->by.
-   *SKIPPED is set when the main thread did not get to them (holds_released): it may never, so they are left to the
+   E->stuck is set when the main thread did not get to them: it may never, so they and the later ones are left to the
    exit. False when a free apart did not end in time. */
 static bool run_frees(agc_vm *vm, end_frees *batch, bool main, end_wait *e) {
   if (!batch) return true;
+  if (main && e->stuck) {
+    free(batch);
+    return true;
+  }
   if (main) {
-    /* With a flush limit of 0 nothing is freed, on either thread. */
-    e->skipped = !vm->rt->flush_timeout;
-    if (e->skipped) {
-      free(batch);
-      return true;
-    }
     free_on_main(vm, batch, NULL, NULL, agc_void());
-    (void)agc_io_wait_for(vm, holds_released, &e->stop, e->by);
-    e->skipped = frees_pending(vm);
+    (void)agc_io_wait_for(vm, main_frees_over, &e->stop, e->by);
+    e->stuck = frees_pending(vm);
     return true;
   }
   bool done = agc_io_run_aside(vm, make_end_frees, batch, e->by);
@@ -1473,13 +1504,11 @@ static bool run_frees(agc_vm *vm, end_frees *batch, bool main, end_wait *e) {
 }
 
 /* The next frees of ITEMS (the registry, newest first) from *AT on that run on one thread (*MAIN), up to the first
-   resource that a running compute call still holds: that one and every older one are left, since an older one may be
-   what it points into (a database under its statement); E->skipped tells whether it stopped so. Each is marked freed
-   here, before its free runs, so the end of a compute call that the loop finishes meanwhile (release_held, discard) does
-   not free it again. NULL when there is none. A view (Native.offset) has no registry entry: its parent stands for
-   it. */
-static end_frees *next_frees(agc_vm *vm, agc_resource **items, size_t count, size_t *at, bool *main, end_wait *e) {
-  held_set busy = running_holds(vm);
+   resource of E->busy: that one and every older one are left, since an older one may be what it points into (a database
+   under its statement). Each is marked freed here, before its free runs, so the end of a compute call that the loop
+   finishes meanwhile (release_held, discard) does not free it again. NULL when there is none. A view (Native.offset)
+   has no registry entry: its parent stands for it. */
+static end_frees *next_frees(agc_resource **items, size_t count, size_t *at, bool *main, end_wait *e) {
   end_frees *batch = malloc(agc_size_add(sizeof *batch, agc_size_mul(count - *at, sizeof(end_free))));
   if (!batch) agc_out_of_memory();
   batch->count = 0;
@@ -1488,8 +1517,8 @@ static end_frees *next_frees(agc_vm *vm, agc_resource **items, size_t count, siz
     /* A callback has nothing to free: its closure is shared and kept (callback_data). */
     if (!res || res->callback || res->freed) continue;
     if (batch->count && res->main != *main) break;
-    if (in_held_set(&busy, res)) {
-      e->skipped = true;
+    if (!(res->main && e->stuck) && in_held_set(&e->busy, res)) {
+      e->held = true;
       break;
     }
     *main = res->main;
@@ -1498,7 +1527,6 @@ static end_frees *next_frees(agc_vm *vm, agc_resource **items, size_t count, siz
     res->closed = res->freed = true;
     batch->items[batch->count++] = free_of(res);
   }
-  free(busy.items);
   if (batch->count) return batch;
   free(batch);
   return NULL;
@@ -1508,11 +1536,17 @@ static end_frees *next_frees(agc_vm *vm, agc_resource **items, size_t count, siz
    apart has run. */
 static bool end_step(agc_vm *vm, agc_resource **items, size_t count, end_wait *e) {
   size_t at = 0;
-  while (!e->skipped) {
+  while (!e->held) {
+    size_t from = at;
     bool main = false;
-    end_frees *batch = next_frees(vm, items, count, &at, &main, e);
+    end_frees *batch = next_frees(items, count, &at, &main, e);
     if (!batch) return true;
     if (!run_frees(vm, batch, main, e)) return false;
+    /* A main free that is left may be what the main thread runs now, or uses in its call. */
+    for (size_t k = from; main && e->stuck && k < at; k++) {
+      agc_c_resource *res = native_of(items[k]);
+      if (res && res->main) add_parents(res, &e->busy);
+    }
   }
   return true;
 }
@@ -1529,20 +1563,29 @@ static void add_staged_free(const void *row, void *state, void *arg) {
   f->batch->items[f->batch->count++] = (end_free){NULL, NULL, state, row, false, false};
 }
 
+/* A state may be made from the arguments of its call, so the call keeps a hold on them that is never dropped: the end
+   of its job, which may come before the free, then frees none of them that was closed. */
 static void add_finished_states(void *data, void *arg) {
   const module_job *j = data;
   staged_frees *f = arg;
-  if (j->main == f->main && atomic_load(&j->phase) == CALL_FINISHED)
-    agc_native_dirty_states(j->call, add_staged_free, f);
+  if (j->main != f->main || atomic_load(&j->phase) != CALL_FINISHED) return;
+  size_t before = f->batch ? f->batch->count : 0;
+  agc_native_dirty_states(j->call, add_staged_free, f);
+  if (!f->batch || f->batch->count == before) return;
+  hold(j->held, j->holds);
+  for (uint32_t k = 0; k < j->holds; k++) held_set_add(f->busy, j->held[k]);
 }
 
 /* The module's free of each state that the finished dirty calls (MAIN: the main calls) staged and no task took (newest
    first within a call), as end_step frees: a resource is freed once, also when its task was still parked at the end of
    the run. The states leave their calls before the frees start, so a later end of the job does not free them again. */
 static bool staged_step(agc_vm *vm, bool main, end_wait *e) {
-  staged_frees f = {NULL, 0, main};
+  size_t busy = e->busy.count;
+  staged_frees f = {NULL, 0, main, &e->busy};
   agc_io_compute_each(vm, &module_io, add_finished_states, &f);
-  return run_frees(vm, f.batch, main, e);
+  if (!run_frees(vm, f.batch, main, e)) return false;
+  if (!main || !e->stuck) e->busy.count = busy;
+  return true;
 }
 
 bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void)) {
@@ -1551,17 +1594,20 @@ bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void)) {
   if (!count) return true;
   qsort(items, count, sizeof *items, newest_first);
   /* agc_io_flush_files, which runs first, set the deadline. */
-  end_wait e = {{stop_signal}, vm->rt->flush_by, false};
+  end_wait e = {.stop = {stop_signal}, .by = vm->rt->flush_by};
   /* One pass, newest first, as at a task's end, after the running calls that hold a resource have returned: an older
      resource that a held one points into (a database under its statement) is never freed while C still uses it. The
      frees that already wait for the main thread come before all, and the states that finished dirty calls staged are the
-     newest of the rest. */
+     newest of the rest. No call starts any more, so what is busy now is all that will be. With a flush limit of 0
+     nothing is freed. */
   (void)agc_io_wait_for(vm, holds_released, &e.stop, e.by);
-  e.skipped = frees_pending(vm);
-  bool done = (e.skipped || staged_step(vm, true, &e)) && (e.skipped || staged_step(vm, false, &e)) &&
-              end_step(vm, items, count, &e);
+  e.stuck = frees_pending(vm) || !vm->rt->flush_timeout;
+  e.busy = running_holds(vm);
+  agc_io_compute_each(vm, &frees_io, add_pending_holds, &e.busy);
+  bool done = staged_step(vm, true, &e) && staged_step(vm, false, &e) && end_step(vm, items, count, &e);
+  free(e.busy.items);
   /* After a stop signal what a running call holds is left on purpose: no timeout to report. */
-  return done && (!e.skipped || stop_signal());
+  return done && (!(e.held || e.stuck) || stop_signal());
 }
 
 char *agc_ffi_text_copy(const char *data, size_t len) { return text_copy(data, len); }
@@ -1705,17 +1751,6 @@ static agc_value resource_result(agc_vm *vm, const ffi_entry *e, void *pointer, 
 }
 
 static uint64_t next_walk(agc_vm *vm) { return ++ffi_cache(vm)->walk; }
-
-/* Counts the call in the `jobs` of each resource of HELD (HOLDS entries, NULL ones skipped) and of each open resource
-   that one comes from (release_held undoes it): a fixed number of links per call, whatever the chain above. */
-static void hold(agc_c_resource *const *held, uint32_t holds) {
-  for (uint32_t k = 0; k < holds; k++) {
-    // cchecker: ignore CC-TIDY-CLANG-ANALYZER-CORE-UNINITIALIZED-BRANCH: every caller fills the first HOLDS entries
-    if (!held[k]) continue;
-    held[k]->jobs++;
-    hold_parents(held[k]);
-  }
-}
 
 /* The calls that held these resources are over: a resource closed meanwhile is freed by the last of them, and then
    lets go of what it carried. The parents are listed before any free, while every held resource is still alive; the
@@ -2374,8 +2409,8 @@ static agc_value module_done(agc_vm *vm, void *data, agc_value context) {
   module_job *j = data;
   bool ran = atomic_load(&j->phase) == CALL_FINISHED;
   agc_native_outcome out = agc_native_dirty_done(vm, j->call, ran && vm->in_turn);
-  staged_frees left = {NULL, 0, true};
-  agc_native_dirty_states(j->call, add_staged_free, &left);
+  staged_frees left = {NULL, 0, true, NULL};
+  if (j->main) agc_native_dirty_states(j->call, add_staged_free, &left);
   agc_sync_take(vm);
   if (!left.batch) release_held(vm, j->held, j->holds);
   agc_mutex_unlease(vm, j->lease);
@@ -2397,10 +2432,12 @@ static void main_frees_work(void *data) {
   main_frees *f = data;
   make_end_frees(f->batch);
   atomic_store(&f->ran, true);
+  atomic_fetch_sub(f->pending, 1);
 }
 
 static void main_frees_drop(void *data) {
   main_frees *f = data;
+  if (!atomic_load(&f->ran)) atomic_fetch_sub(f->pending, 1);
   if (f->call) module_free(f->call);
   free(f->batch);
   free(f);

@@ -318,9 +318,10 @@ const char *agc_ffi_refusal(const agc_program *program, bool deny, const char **
    the compute calls that no pool thread took are never made. end, after the file flush: waits for the running compute
    calls that hold a resource, then frees every resource and owned buffer of native code still open, whatever task owns
    it, newest first (the reverse of opening), on a thread apart, or on the main thread for what a main def made. The
-   wait ends at rt->flush_by, or once STOP_SIGNAL() is nonzero and no toolkit's loop is attached; the frees then stop at the first resource that a running call still holds and never skip past it, so
-   that one and all older ones are not freed. False when the deadline ran out first; the frees not made are left to the
-   exit. */
+   wait ends at rt->flush_by, or once STOP_SIGNAL() is nonzero and no toolkit's loop is attached. The frees then leave
+   out what the main thread has not come to, and stop at the first resource that a running call or such a free may
+   still use: that one and all older ones are not freed. False when the deadline ran out first; the frees not
+   made are left to the exit. */
 void agc_ffi_stop_queued(agc_vm *vm);
 bool agc_ffi_end(agc_vm *vm, int (*stop_signal)(void));
 /* Frees the cache of the run (rt->ffi) and its native modules, and clears the thread's native call, for the fuzz
