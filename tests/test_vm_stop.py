@@ -254,6 +254,8 @@ end
 @pytest.mark.parametrize("driven", [False, True], ids=["alone", "driven"])
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_a_deadlock_ends_the_run(tmp_path, schedulers, driven):
+    if driven and UNDER_WINE:
+        skip(SKIP_HARNESS, "a program under Wine does not see the pid of its Linux parent")
     code = bytecode(DEADLOCK, tmp_path)
     if driven and WINDOWS:
         code = private_copy(code, tmp_path)

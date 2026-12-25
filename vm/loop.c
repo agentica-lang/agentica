@@ -2331,7 +2331,8 @@ bool agc_io_compute_spin(agc_vm *vm) {
 /* The stall check of the I/O thread (docs/vm/16-architecture.md §16.9, "Stall"). Every scheduler waits in an empty
    queue (agc_runq_quiet), so none can make work; then the only producer left is this thread, and the run has stalled
    when this thread has nothing either: no request in the inbox, no ready job, no armed task timer, and nothing alive on
-   the loop but the inbox's own handle and the stop watch. The epoch is read again last: a scheduler that woke in between ends the check. */
+   the loop but the inbox's own handle and the stop watch. The epoch is read again last: a scheduler that woke in between
+   ends the check. */
 static bool stalled(agc_vm *vm) {
   agc_runtime *rt = vm->rt;
   agc_loop *loop = rt->loop;

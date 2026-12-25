@@ -233,7 +233,7 @@ parser is `agc_launch_parse` (`vm/launch.c`).
 
 **The driver handoff.** `--driver-pid PID` is a hidden flag of `agentica run`.
 Only a driver that hands the VM a private one-shot file may pass it: the BDD
-driver of `agentica test`, for the runner and the programs under test.
+driver of `agentica test`, for the runner, or `FrontEnd.spawn_session`.
 
 - Linux: the VM resets `SIGTERM` to its default, sets
   `prctl(PR_SET_PDEATHSIG, SIGTERM)` (so the VM kills its children before it
@@ -267,8 +267,8 @@ driver of `agentica test`, for the runner and the programs under test.
 - `agentica test` (`docs/bdd.md`): the BDD driver
   (`compiler/bdd/bdd_driver.agc`) compiles the test files to a private run
   directory and starts the runner with `agentica run --driver-pid PID --embedded
-  runner -- CONFIG`, and the runner starts one VM per scenario or test file the
-  same way. A front end that reads the `std/` sources from a folder (`--stdlib`,
+  runner -- CONFIG`, and the runner starts one VM per scenario or test file,
+  without that flag. A front end that reads the `std/` sources from a folder (`--stdlib`,
   the first binary of the bootstrap) compiles the runner and the step program
   into the run directory instead. A front end that stops with an error (a bug in
   the driver) ends the process with status 2, never the 1 of a failed test run.

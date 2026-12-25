@@ -20,7 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On Windows a deadlock ends the run with `every task is waiting and nothing can wake them` instead of hanging, also in a program that `agentica test` starts there or on macOS (#1475).
+- On Windows a deadlock ends the run with `every task is waiting and nothing can wake them` instead of hanging (#1475).
 
 ## [0.50.0-beta.1] - 2026-12-24
 
