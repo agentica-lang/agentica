@@ -251,16 +251,27 @@ class UnitTest(TestCase):
             self.assertEqual(processes_mentioning(temporary), [])
 
     @host_only(TARGET_OS == "windows", "sh and spawn_group are POSIX")
-    def test_a_program_left_behind_that_holds_the_streams_fails_the_file(self):
+    def test_a_program_left_behind_that_holds_the_streams_fails_the_file_and_hides_no_exit(self):
         directory = self.make_temp_dir("agentica-unit-").resolve()
-        path = directory / "left_test.agc"
-        path.write_text(
-            'def test_left() -> Result[Void]\n'
-            '  left = Process.spawn_group("sh", ["-c", "sleep 60 & echo $! > \'%s/pid\'"]).unwrap!\n'
-            '  Test.eq(Process.wait(left, 30000).unwrap!, 0)\nend\n' % directory, encoding="utf-8")
-        status, report = self.json_test("--test-timeout-ms", str(scaled(3000)), path.as_posix())
-        kill_process(Pid((directory / "pid").read_text()))
-        self.assertEqual((status, file_codes(report)), (1, [("tests", "RUNTIME-TEST-TIMEOUT")]))
+        path, pid = directory / "left_test.agc", directory / "pid"
+
+        def problems(ending):
+            path.write_text(
+                'def test_left() -> Result[Void]\n'
+                '  left = Process.spawn_group("sh", ["-c", "sleep 60 & echo $! > \'%s\'"]).unwrap!\n'
+                '  Process.wait(left, 30000).unwrap!\n  %s\nend\n' % (pid, ending), encoding="utf-8")
+            try:
+                status, report = self.json_test("--test-timeout-ms", str(scaled(3000)), path.as_posix())
+            finally:
+                if pid.exists():
+                    kill_process(Pid(pid.read_text()))
+                    pid.unlink()
+            self.assertEqual(status, 1)
+            return report
+
+        self.assertEqual(file_codes(problems("ok()")), [("tests", "RUNTIME-TEST-TIMEOUT")])
+        exited = report_cases(problems("System.exit(3)\n  ok()"))
+        self.assertEqual([field(item, "code") for item in exited], ["RUNTIME-BDD-PREMATURE-EXIT"])
 
     def test_the_test_timeout_option_sets_the_limit_of_each_test(self):
         # The test waits 1.5 s: under a limit of 0.5 s it times out, under one of 10 s it passes (the default is 30 s).

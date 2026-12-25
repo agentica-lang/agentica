@@ -730,9 +730,8 @@ def list_steps(config: Config, where: Report.Span) -> Listing
   output = Process.output(p, Child.left(deadline))
   Process.close(p)
   if read.problem == "process: operation timed out" or not Child.whole?(output)
-    return Listing.Broken(
-      Report.error_at("RUNTIME-BDD-TIMEOUT", "the step program did not list its steps within 30 seconds", where),
-    )
+    message = Child.held(output, "the step program did not list its steps within 30 seconds", "the step program")
+    return Listing.Broken(Report.error_at("RUNTIME-BDD-TIMEOUT", message, where))
   end
   if output.unwrap!.truncated
     return Listing.Broken(Report.error_at("RUNTIME-BDD-OUTPUT-LIMIT", "step program output exceeds 1 MiB", where))

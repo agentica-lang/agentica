@@ -93,7 +93,8 @@ MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
 # Windows writes libgc's GC_PRINT_STATS log to gc.log or the debugger, not to the
 # stderr that the collection bound of tests/test_single_binary.py reads, and macOS has no measured bound for it.
 # tests/test_std_code.py ends a caller with SIGTERM, finds a child with ps, starts env from sh, kills the code and
-# makes a link in five cases.
+# makes a link in five cases, and leaves a program behind with sh and spawn_group in two, as one case of
+# tests/test_unit_test.py does.
 # Golden fixtures named -posix or -windows are allowed by name (host_only_fixture).
 _NEEDS_POSIX = frozenset({
     "tests/test_bdd_feature_hooks.py", "tests/test_bdd_integration.py", "tests/test_bdd_posix.py",

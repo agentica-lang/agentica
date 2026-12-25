@@ -112,16 +112,16 @@ import Code from "std/code"
 
 SOURCE = <<~AGC
   def main() -> Void
-    child = Process.spawn_group("sh", ["-c", "sleep 120 & echo $!"]).unwrap!
+    child = Process.spawn_group("sh", ["-c", "sleep 120 & echo $! > 'PID'"]).unwrap!
     Process.wait(child, 30000).unwrap!
-    IO.warn("late")
+    WRITE
     System.exit(4)
   end
 AGC
 
 def main() -> Void
   done = Code.run(SOURCE, timeout_ms: 30000, allow: [Code.Access.Run]).unwrap!
-  puts("#{done.status} #{done.output}")
+  puts("#{done.status} #{done.problem&.code} #{done.output.length}")
 end
 """
 
@@ -237,12 +237,19 @@ def test_code_that_the_system_stops_is_a_problem(tmp_path):
 
 
 @POSIX
-def test_code_that_leaves_a_program_with_its_streams_still_has_its_status_and_stderr(tmp_path):
-    (tmp_path / "left.agc").write_text(LEFT, encoding="utf-8")
-    result = run(cli() + [str(tmp_path / "left.agc")], env=vm_environment())
-    status, pid, stderr = result.stdout.split()
-    kill_process(Pid(pid))
-    assert (status, stderr) == ("4", "late"), result.stderr
+@pytest.mark.parametrize("write, expected", [
+    ('IO.warn("late")', "4 none 5"),
+    ('puts((1..1100).map { |_| "x" * 1000 }.join(""))', '-1 some("RUNTIME-OUTPUT-LIMIT") 1048576'),
+], ids=["stderr", "too much"])
+def test_code_that_leaves_a_program_with_its_streams_keeps_its_status_and_output(tmp_path, write, expected):
+    pid = tmp_path / "pid"
+    (tmp_path / "left.agc").write_text(LEFT.replace("PID", str(pid)).replace("WRITE", write), encoding="utf-8")
+    try:
+        result = run(cli() + [str(tmp_path / "left.agc")], env=vm_environment())
+    finally:
+        if pid.exists():
+            kill_process(Pid(pid.read_text()))
+    assert result.stdout == expected + "\n", result.stderr
 
 
 @POSIX

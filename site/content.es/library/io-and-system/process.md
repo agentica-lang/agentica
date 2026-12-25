@@ -2,7 +2,7 @@
 title: Process
 weight: 3
 description: Inicia otros programas, habla con ellos por su entrada y su salida, y espera a que terminen.
-source_hash: "6a100fe0fb5f"
+source_hash: "f44576640393"
 ---
 
 Un `Process` es un handle opaco, sin constructor, campos, igualdad ni codificación JSON; `IO.inspect` imprime `<Process>`. Un programa puede iniciar otros programas, salvo que se ejecute con `--deny-run` (o `--sandbox`, o `agentica run --deny-run`). Entonces cada inicio devuelve un error que empieza con `denied: --deny-run`, en todas las tareas, y los bloques extern se rechazan como con `--deny-native`. El flag va antes del archivo fuente; los argumentos posteriores llegan a `System.args`. Con `agentica test`, un programa de pasos no puede iniciar un programa bajo prueba:
@@ -300,7 +300,7 @@ Inicia un programa como lo hace `Process.spawn`, en la carpeta `chdir`, y conser
 Process.output(process: Process, timeout_ms: Int) -> Result[Process.Output]
 ```
 
-Espera a que un programa capturado termine y se cierren su salida estándar y su error, y devuelve `Process.Output(stdout: String, stderr: String, truncated: Bool, status: Optional[Int], closed: Bool)`: `stdout` es lo que aún no has leído, `stderr` todo, `truncated` indica si se descartó salida (el UTF-8 no válido en `stderr` pasa a U+FFFD), `status` es el código de salida, como en `Process.wait`, y `closed` indica si los dos flujos habían terminado. Si un programa cerró los dos flujos y sigue en ejecución, da la salida al vencer el tiempo de espera, con el estado `none`. Cuando el programa ha terminado y otro que él inició aún retiene los flujos, da al vencer el tiempo de espera lo que llegó, con `closed` en false. No consume nada, así que llámala otra vez si hace falta. En los demás casos, un tiempo de espera es `error("process: operation timed out")` y mantiene el programa. Un programa de `Process.spawn` da `error("process: output is not captured")`.
+Espera a que un programa capturado termine y se cierren su salida estándar y su error, y devuelve `Process.Output(stdout: String, stderr: String, truncated: Bool, status: Optional[Int], closed: Bool)`: `stdout` es lo que aún no has leído, `stderr` todo, `truncated` indica si se descartó salida (el UTF-8 no válido en `stderr` pasa a U+FFFD), `status` es el código de salida, como en `Process.wait`, y `closed` indica si los dos flujos habían terminado. Si un programa cerró los dos flujos y sigue en ejecución, da la salida al vencer el tiempo de espera, con el estado `none`. Cuando el programa ha terminado y otro que él inició aún retiene los flujos, da al vencer el tiempo de espera lo que llegó, con `closed` en false: puede llegar más, también del propio programa tras un tiempo de espera corto, y una segunda llamada lo da. No consume nada, así que llámala otra vez si hace falta. En los demás casos, un tiempo de espera es `error("process: operation timed out")` y mantiene el programa. Un programa de `Process.spawn` da `error("process: output is not captured")`.
 
 ```agentica {mode="check"}
 def main() -> Void
