@@ -137,11 +137,14 @@ struct proc {
      stopped (paused) and the stream holds forward_wait, with one count in `users`, until it resumes the read. A stream
      left on its blocking FILE gets each chunk from a libuv pool thread instead (err_work, err_len bytes of err_buf),
      with the read paused the same way until the write is over; file_wait keeps the child in line while another
-     child's chunk is being written (agc_output_file_turn). */
+     child's chunk is being written (agc_output_file_turn). err_len is 0 while the read is not paused. */
   agc_output *forward;
   agc_forward_wait forward_wait, file_wait;
   uv_work_t err_work;
   size_t err_len;
+  /* After the exit, the bytes that stderr held at that moment and that are still to be delivered: a wait ends with
+     them, not with the pipe, which another program may hold. */
+  size_t err_left;
   agc_duplex *channel;
   guard *g, *grace_g;
   proc *run_prev, *run_next, *grace_prev, *grace_next;
@@ -264,7 +267,7 @@ static bool line_kind(req_kind kind) { return kind == REQ_LINE || kind == REQ_PO
 /* The kinds that take the child's standard output, and so the reader slot. */
 static bool reads_output(req_kind kind) { return line_kind(kind) || kind == REQ_BYTES || kind == REQ_AVAILABLE; }
 
-static bool wait_over(const proc *p) { return p->closed || (p->exited && p->err_done); }
+static bool wait_over(const proc *p) { return p->closed || (p->exited && (p->err_done || !p->err_left)); }
 
 static bool output_over(const proc *p) {
   return p->closed || ((p->out_buf.eof || p->out_buf.error) && p->err_done);
@@ -388,6 +391,19 @@ static void notify_waits(proc *p) {
   }
 }
 
+/* The stderr that P has not delivered: the chunk whose write pauses the read, and what the pipe holds. */
+static size_t undelivered_err(const proc *p) {
+  uv_os_fd_t fd;
+  if (p->err_done || uv_fileno((const uv_handle_t *)&p->err, &fd) != 0) return 0;
+  return agc_size_add(p->err_len, agc_proc_held((intptr_t)fd));
+}
+
+static void err_delivered(proc *p, size_t n) {
+  if (!p->err_left) return;
+  p->err_left -= n < p->err_left ? n : p->err_left;
+  notify_waits(p);
+}
+
 static void finished(proc *p, int64_t status) {
   p->running = false;
   p->exited = true;
@@ -503,6 +519,7 @@ static void reader_ready(proc *p, request *q) {
 static void exited(uv_process_t *h, int64_t status, int signal) {
   proc *p = OWNER(h, process);
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "exit pid=%d status=%" PRId64 " signal=%d", (int)h->pid, status, signal);
+  p->err_left = undelivered_err(p);
   finished(p, signal ? 128 + signal : status);
   retire(p);
   notify_waits(p);
@@ -1187,18 +1204,22 @@ static void forward_err(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
   }
   if (n == 0) return;
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "stderr pid=%d bytes=%zd", (int)p->process.pid, n);
-  bool more = true;
+  bool more;
+  p->err_len = (size_t)n;
   if (!agc_output_on_file(p->forward)) {
     more = agc_output_forward(p->forward, (const uint8_t *)buf->base, (size_t)n, &p->forward_wait);
   } else {
-    p->err_len = (size_t)n;
     more = false;
     if (agc_output_file_turn(p->forward, &p->file_wait) && !start_err_write(p)) {
       agc_output_file_done(p->forward);
       more = true;
     }
   }
-  if (more) return;
+  if (more) {
+    p->err_len = 0;
+    err_delivered(p, (size_t)n);
+    return;
+  }
   /* resume_err runs on this thread, after this callback at the earliest, so the stop and the count come first even
      when another scheduler has drained the queue already. */
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "stderr_pause pid=%d", (int)p->process.pid);
@@ -1210,6 +1231,9 @@ static void forward_err(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
 static void resume_err(void *data) {
   proc *p = data;
   AGC_TRACE(&p->trace, AGC_TRACE_PROC, "stderr_resume pid=%d", (int)p->process.pid);
+  size_t written = p->err_len;
+  p->err_len = 0;
+  err_delivered(p, written);
   if (!p->err_done && !uv_is_closing((uv_handle_t *)&p->err)) {
     int rc = uv_read_start((uv_stream_t *)&p->err, alloc_err, forward_err);
     if (rc) err_over(p, rc);
@@ -1323,7 +1347,10 @@ static void read_kept_out(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
 
 static void read_kept_err(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
   proc *p = OWNER(s, err);
-  if (!keep(p, &p->err_kept, &p->err_cut, n, buf, "stderr")) return;
+  if (!keep(p, &p->err_kept, &p->err_cut, n, buf, "stderr")) {
+    err_delivered(p, (size_t)n);
+    return;
+  }
   uv_read_stop(s);
   p->err_done = true;
   notify_waits(p);

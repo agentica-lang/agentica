@@ -2,7 +2,7 @@
 title: Process
 weight: 3
 description: Inicia otros programas, habla con ellos por su entrada y su salida, y espera a que terminen.
-source_hash: "758bdbf266c5"
+source_hash: "4aab17469376"
 ---
 
 Un `Process` es un handle opaco, sin constructor, campos, igualdad ni codificación JSON; `IO.inspect` imprime `<Process>`. Un programa puede iniciar otros programas, salvo que se ejecute con `--deny-run` (o `--sandbox`, o `agentica run --deny-run`). Entonces cada inicio devuelve un error que empieza con `denied: --deny-run`, en todas las tareas, y los bloques extern se rechazan como con `--deny-native`. El flag va antes del archivo fuente; los argumentos posteriores llegan a `System.args`. Con `agentica test`, un programa de pasos no puede iniciar un programa bajo prueba:
@@ -168,7 +168,7 @@ end
 Process.wait(process: Process, timeout_ms: Int) -> Result[Int]
 ```
 
-Devuelve el código de salida, también los distintos de cero (`false` da `ok(1)`), y se puede repetir. Un tiempo de espera deja el programa en ejecución. La salida sin leer sigue disponible después de `wait`. Un programa se bloquea cuando su tubería de salida estándar está llena, así que léela en una tarea mientras envías o esperas.
+Devuelve el código de salida, también los distintos de cero (`false` da `ok(1)`), y se puede repetir. Espera a que el programa termine y a que se lea todo lo que escribió en su error estándar, no a otros programas que inició y que aún retienen sus flujos. Un tiempo de espera deja el programa en ejecución. La salida sin leer sigue disponible después de `wait`. Un programa se bloquea cuando su tubería de salida estándar está llena, así que léela en una tarea mientras envías o esperas.
 
 ## Process.close {#processclose}
 
@@ -341,7 +341,7 @@ Process.channel_send(process: Process, text: String, timeout_ms: Int) -> Result[
 Process.channel_close(process: Process, timeout_ms: Int) -> Result[Void]
 ```
 
-- `channel_read_line` lee una línea (como máximo 1 MiB, sin el fin de línea), como lo hace `Process.read_line`. Al final da `error("process: end of input")`; una última línea que la salida del programa cortó, sin fin de línea, no se devuelve como línea: da `error("process: line cut off")`. Si la salida estándar o el error se cortaron (consulta `Process.read_available`) y no hay una línea completa, da `error("process: output exceeds 1048576 bytes")` de inmediato, así que un programa que imprime sin parar se nota sin esperar al tiempo de espera.
+- `channel_read_line` lee una línea (como máximo 1 MiB, sin el fin de línea), como lo hace `Process.read_line`. Al final da `error("process: end of input")`; una última línea que la salida del programa cortó, sin fin de línea, no se devuelve como línea: da `error("process: line cut off")`. Si la salida estándar o el error se cortaron (consulta `Process.read_available`) y no hay una línea completa, da `error("process: output exceeds 1048576 bytes")` de inmediato, así que un programa que imprime sin parar se nota sin esperar al tiempo de espera. Una llamada posterior encuentra las líneas que lleguen después.
 - `channel_send` envía como máximo 1048576 bytes exactamente como se dan: añade tu propio `"\n"`.
 - `channel_close` cierra solo el lado que envía: el programa lee el fin de la entrada, y tú aún puedes leer lo que envía. Cerrarlo dos veces, o después de que el programa termine, no tiene problema.
 - Un tiempo de espera en `channel_read_line` o `channel_send` cierra el canal, no el programa. Las llamadas siguientes dan `error("process: channel is closed")`.

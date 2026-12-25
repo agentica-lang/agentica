@@ -161,7 +161,7 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 |---|---|
 | `Files` | `File`, `Dir` and `Path`, and imports of files, from the working folder of the caller |
 | `Net` | `TCP`, `UDP`, `TLS`, `DNS` and `std/http` |
-| `Run` | `Process`: the programs that the code starts have none of these limits, and one that it leaves behind can go on after it. If that one holds the output streams, the standard error is lost, the status after a `System.exit` or a full heap is -1 with no `problem`, and output over the limit is lost whole |
+| `Run` | `Process`: the programs that the code starts have none of these limits, and one that it leaves behind can go on after it. If that one holds the output streams, the standard error is lost, a full heap is the status 70 with no `problem`, and output over the limit is lost whole |
 | `Env` | `System.env`: the environment of the caller |
 
 - A call that is not allowed returns an `error` of the family `denied` to the code (see [Builtin kinds](/library/errors/error/#builtin-kinds)).

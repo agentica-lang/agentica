@@ -258,14 +258,16 @@ static void stop_reading(agc_duplex *d) {
   d->reading = false;
 }
 
+/* Without a reader the stream is read only once the child's output was cut, up to a whole line: a read then never
+   waits, so what a later read finds must come without one. */
 static void read_in(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
   (void)buf;
   agc_duplex *d = PIPE_OWNER(s);
   agc_inbuf_got(&d->in, n, n == UV_EOF || n == UV_ECONNRESET);
   request *q = d->reader;
-  bool done = q && agc_inbuf_ready(&d->in, true, 0);
-  if (n < 0 || !q || done) stop_reading(d);
-  if (done) reader_ready(d, q);
+  bool ready = (q || d->overflow) && agc_inbuf_ready(&d->in, true, 0);
+  if (n < 0 || ready || (!q && !d->overflow)) stop_reading(d);
+  if (q && ready) reader_ready(d, q);
 }
 
 static void start_reading(agc_duplex *d) {
@@ -462,14 +464,8 @@ static bool begin_read(void *data, agc_io_job *job) {
     return true;
   }
   d->reader = q;
-  if (!agc_inbuf_ready(&d->in, true, 0)) {
-    if (q->posted && d->overflow) {
-      ready(q);
-      return true;
-    }
-    start_reading(d);
-  }
-  if (agc_inbuf_ready(&d->in, true, 0)) reader_ready(d, q);
+  if (!agc_inbuf_ready(&d->in, true, 0)) start_reading(d);
+  if (d->overflow || agc_inbuf_ready(&d->in, true, 0)) reader_ready(d, q);
   return true;
 }
 
@@ -539,7 +535,10 @@ agc_value agc_duplex_read_line(agc_vm *vm, agc_duplex *d, agc_resource *lock, in
   if (agc_io_here(vm)) {
     if (!usable(vm, d, d->reader != NULL, &result)) return result;
     if (agc_inbuf_ready(&d->in, true, 0)) return take_line(vm, d);
-    if (d->overflow) return agc_error(vm, AGC_KIND_PROCESS_TOO_LARGE, d->overflow);
+    if (d->overflow) {
+      start_reading(d);
+      return agc_error(vm, AGC_KIND_PROCESS_TOO_LARGE, d->overflow);
+    }
   }
   start_request(vm, new_request(vm, d, DX_READ, false), agc_handle_value(lock), timeout, begin_read);
   return agc_void();

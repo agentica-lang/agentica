@@ -130,4 +130,9 @@ int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len) {
   (void)len;
   return AGC_PROC_NOTHING;
 }
+
+size_t agc_proc_held(intptr_t fd) {
+  DWORD n = 0;
+  return PeekNamedPipe((HANDLE)fd, NULL, 0, NULL, &n, NULL) ? n : 0;
+}
 #endif

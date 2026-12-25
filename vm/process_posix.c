@@ -86,6 +86,11 @@ int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len) {
   }
 }
 
+size_t agc_proc_held(intptr_t fd) {
+  int n = 0;
+  return ioctl((int)fd, FIONREAD, &n) || n < 0 ? 0 : (size_t)n;
+}
+
 #if defined(__linux__) || defined(__APPLE__)
 bool agc_proc_ptys(void) { return true; }
 

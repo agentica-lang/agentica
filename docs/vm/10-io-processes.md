@@ -82,7 +82,9 @@ systems get none.
   needs more), so the VM reads at most about 4 KiB past what the program asked.
   A child that writes more than the program reads blocks on its pipe. A read
   error after a partial line returns the error, not the partial line. `wait`
-  returns when the child has exited and its stderr is at EOF. A timed-out read
+  returns when the child has exited and the bytes that its stderr pipe held at
+  that moment (`agc_proc_held`: `FIONREAD`, `PeekNamedPipe`) are delivered, or
+  the pipe ended: a grandchild may hold the pipe for ever. A timed-out read
   or write closes the process. A timed-out `wait` leaves the child running.
 - **Stderr** is read all the time and forwarded to the program's stderr in
   order with `IO.warn`, with the stop and resume bounds of §10.2.2 ("A child's
@@ -266,10 +268,11 @@ errors, limits, the half close); this section is the design behind them.
   (more than 1 MiB unread, as in Reading) also wakes a pending
   `channel_read_line`, and every later one that finds no complete line fails;
   lines already in the buffer are still delivered first, and the channel stays
-  open. So a child that prints for ever, and never sends its record, is found at
-  1 MiB and not at the runner's deadline. A reset peer counts as the end of
-  input for `channel_read_line`. The error texts are in `vm/process.c` and
-  `vm/duplex.c`.
+  open. Such a read does not wait, so it leaves the VM reading the channel up
+  to a whole line, which a later read finds. So a child that prints for ever,
+  and never sends its record, is found at 1 MiB and not at the runner's
+  deadline. A reset peer counts as the end of input for `channel_read_line`.
+  The error texts are in `vm/process.c` and `vm/duplex.c`.
 - **Half close.** `channel_close` is the `uv_shutdown` of the first bullet. A
   `uv_shutdown` that fails on the spot (`ENOTCONN` when the peer is gone) is
   ignored, since the write side is closed either way.
