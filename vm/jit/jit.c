@@ -83,13 +83,6 @@ static const plain_leaf plain_leaves[] = {
     {"String.ends_with?", 2, {{AGC_T_STRING, AGC_T_STRING}, false, AGC_JIT_CALL_PLAIN}},
 };
 
-/* The opcode a fused one starts with (vm/value.h): its STEP or CONST, compiled alone like the instruction after it,
-   which the loader left in place. */
-static uint32_t plain_op(uint32_t op) {
-  if (op < AGC_OP_COUNT || op >= AGC_FUSED_END) return op;
-  return op >= AGC_FUSED_CONST_FIRST ? AGC_OP_CONST : AGC_OP_STEP;
-}
-
 /* The case labels of the UInt64 opcodes, which are one helper call each. */
 #define UINT64_OPS \
   case AGC_OP_ADD_U: \
@@ -100,10 +93,10 @@ static uint32_t plain_op(uint32_t op) {
   case AGC_OP_LT_U: \
   case AGC_OP_LE_U:
 
-/* True when OP (a fused one: its STEP or CONST) always has code of its own. CALL, CALL_VALUE, TAIL_CALL and RETURN
+/* True when OP (a fused one: its STEP, CONST or FIELD) always has code of its own. CALL, CALL_VALUE, TAIL_CALL and RETURN
    have code that may exit (op_kind). */
 static bool has_code(uint32_t op) {
-  switch (plain_op(op)) {
+  switch (agc_plain_op(op)) {
     case AGC_OP_MOVE:
     case AGC_OP_CONST:
     case AGC_OP_GLOBAL:
@@ -154,9 +147,9 @@ static bool has_code(uint32_t op) {
   }
 }
 
-/* The kind of OP for settle, from has_code and plain_op. */
+/* The kind of OP for settle, from has_code and agc_plain_op. */
 static uint8_t op_kind(uint32_t op) {
-  uint32_t plain = plain_op(op);
+  uint32_t plain = agc_plain_op(op);
   if (plain == AGC_OP_JUMP || plain == AGC_OP_JUMP_IF_FALSE || plain == AGC_OP_JUMP_IF_TRUE) return KIND_JUMP;
   /* NO_MATCH leaves for the interpreter, which fails there, but only when the checker was wrong: it does not count as a
      trip out, or every function with a case would lose its code. */
@@ -544,8 +537,9 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
   e->tag_count = f->registers;
   e->tags = agc_alloc_atomic(f->registers ? f->registers : 1);
   forget(e);
-  bool *target = agc_alloc_atomic(f->count ? f->count : 1);
+  bool *target = agc_alloc_atomic(f->count ? f->count : 1), *joined = agc_alloc_atomic(f->count ? f->count : 1);
   memset(target, 0, f->count);
+  memset(joined, 0, f->count);
   for (uint32_t pc = 0; pc < f->count; pc++) {
     agc_instr in = f->code[pc];
     uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
@@ -555,7 +549,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
   }
   for (uint32_t pc = 0; pc < f->count && !e->failed; pc++) {
     agc_instr in = f->code[pc];
-    agc_opcode op = (agc_opcode)plain_op(in.op);
+    agc_opcode op = (agc_opcode)agc_plain_op(in.op);
     uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
     bool inline_int = false;
     if (target[pc]) forget(e);
@@ -627,8 +621,19 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
         else
           agc_emit_exit(e, AGC_JIT_EXIT_INTERPRET, pc);
         break;
+      case AGC_OP_FIELD: {
+        /* Each next read of the register that the one before it wrote is joined: only the last value is written. */
+        uint32_t last = pc;
+        agc_emit_struct(e, in.b, pc);
+        while (last + 1 < f->count && !target[last + 1] && agc_reads_on(in, f->code[last + 1])) {
+          agc_emit_inner_struct(e, f->code[last].c, pc);
+          joined[++last] = true;
+        }
+        agc_emit_field(e, in.a, f->code[last].c, pc);
+        pc = last;
+        break;
+      }
       case AGC_OP_NOT:
-      case AGC_OP_FIELD:
       case AGC_OP_IS_VARIANT:
       case AGC_OP_PAYLOAD:
       case AGC_OP_IS_OK:
@@ -693,6 +698,14 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       default: agc_emit_exit(e, AGC_JIT_EXIT_INTERPRET, pc); break;
     }
     track_tags(e, p, op, in, inline_int);
+  }
+  /* The interpreter may enter at a joined read after it ran the one before it alone; the entry leaves again and the
+     interpreter runs the read. */
+  forget(e);
+  for (uint32_t pc = 0; pc < f->count; pc++) {
+    if (!joined[pc]) continue;
+    agc_emit_label(e, pc);
+    agc_emit_exit(e, AGC_JIT_EXIT_INTERPRET, pc);
   }
   return agc_emit_end(e);
 }
@@ -1017,7 +1030,7 @@ agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_tr
       for (uint32_t pc = 0; pc < program->functions[k].count; pc++) {
         agc_instr in = program->functions[k].code[pc];
         uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
-        if (plain_op(in.op) == AGC_OP_CLOSURE && bx < n && program->functions[bx].count >= AGC_JIT_BLOCK_SIZE)
+        if (agc_plain_op(in.op) == AGC_OP_CLOSURE && bx < n && program->functions[bx].count >= AGC_JIT_BLOCK_SIZE)
           valued[bx] = true;
       }
   }
@@ -1152,7 +1165,7 @@ bool agc_jit_turn(agc_jit *jit, agc_vm *vm) {
 }
 
 void agc_jit_count_exit(agc_jit *jit, uint32_t function, uint32_t pc) {
-  uint32_t op = plain_op(jit->program->functions[function].code[pc].op);
+  uint32_t op = agc_plain_op(jit->program->functions[function].code[pc].op);
   if (op < AGC_OP_COUNT) atomic_fetch_add_explicit(&jit->exits[op], 1, memory_order_relaxed);
 }
 

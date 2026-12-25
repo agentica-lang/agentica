@@ -178,12 +178,15 @@ The design (trie, unboxed Int, Float and Float32 leaves, builders, costs) is
   again. `frame->pc` is still written before each instruction (the stack trace,
   a park and a yield read it), and `SPAN` is the span of the running
   instruction.
-- Fused STEP (`docs/vm/03-ir-and-bytecode.md` §4.2): the loader's `fuse_steps`
-  and `fuse_consts` make `AGC_FUSED_STEP_*` and `AGC_FUSED_CONST_*` forms. The
-  CONST forms come last in the enum (`AGC_FUSED_CONST_FIRST`), so the profile
-  maps them back to `CONST`. A new fused form needs the opcode in
-  `agc_fused_opcode`, a `fuse_steps` case, and a case and label in `turn_loop`.
-  The profiling copy runs fused STEPs plain, so the profile is the unfused
+- Fused opcodes (`docs/vm/03-ir-and-bytecode.md` §4.2): the loader's
+  `fuse_consts`, `fuse_fields` and `fuse_steps` make the `AGC_FUSED_CONST_*`,
+  `AGC_FUSED_FIELD_FIELD` and `AGC_FUSED_STEP_*` forms, in that order. The enum
+  has the STEP forms first, then the CONST forms, then `FIELD_FIELD`, and
+  `agc_plain_op` (`vm/core.h`) uses that order to give the file opcode of a
+  fused one to the profile, the coverage and the JIT. A new fused form needs the
+  opcode in `agc_fused_opcode`, `agc_plain_op` when it starts with another
+  opcode, a case in the loader, and a case and label in `turn_loop`. The
+  profiling copy runs fused opcodes plain, so the profile is the unfused
   reference (`tests/test_vm_trace.py`).
 - Shared values: `LIST` and `MAP` with no items return `rt->empty_list` and
   `rt->empty_map`. The runtime also holds `rt->empty_set`, `rt->empty_string`

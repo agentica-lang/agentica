@@ -188,10 +188,14 @@ instruction without a second dispatch. A jump to the next instruction, or a
 resume after the yield, runs it alone. Before it fuses the `STEP`s, the loader
 also fuses a `CONST` whose next instruction is an arithmetic or comparison one
 (`ADD_I` to `MOD_I`, `LT_I`, `LE_I`, `EQ`, `NE`); it still writes the constant's
-register, and the next instruction keeps its checks, error and span. Steps and
-stop points do not change, no file holds a fused opcode (the loader rejects one
-as unknown), and the profile (§9) runs fused opcodes as the plain ones, so its
-counts are those of the file's opcodes.
+register, and the next instruction keeps its checks, error and span. The first
+of two reads `FIELD d a i`, `FIELD d d j` is fused too, also after a `STEP`: the
+pair does not write the struct in the middle, which the second read overwrites,
+and a check that fails runs the two reads alone. Compiled code joins the whole
+chain and leaves for the interpreter at its first read when a check fails. Steps
+and stop points do not change, no file holds a fused opcode (the loader rejects
+one as unknown), and the profile (§9) runs fused opcodes as the plain ones, so
+its counts are those of the file's opcodes.
 
 Details that code and tests rely on:
 

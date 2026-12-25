@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Reads of nested fields (`a.b.c`) run faster (#2418).
+
 ## [0.50.0-beta.1] - 2026-12-24
 
 ### Changed

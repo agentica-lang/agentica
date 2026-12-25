@@ -425,6 +425,7 @@ static void fuse_steps(agc_function *f) {
       case AGC_FUSED_CONST_LE_I: f->code[pc].op = AGC_FUSED_STEP_CONST_LE_I; break;
       case AGC_FUSED_CONST_EQ: f->code[pc].op = AGC_FUSED_STEP_CONST_EQ; break;
       case AGC_FUSED_CONST_NE: f->code[pc].op = AGC_FUSED_STEP_CONST_NE; break;
+      case AGC_FUSED_FIELD_FIELD: f->code[pc].op = AGC_FUSED_STEP_FIELD_FIELD; break;
       case AGC_OP_MOVE: f->code[pc].op = AGC_FUSED_STEP_MOVE; break;
       case AGC_OP_CONST: f->code[pc].op = AGC_FUSED_STEP_CONST; break;
       case AGC_OP_FIELD: f->code[pc].op = AGC_FUSED_STEP_FIELD; break;
@@ -462,6 +463,16 @@ static void fuse_consts(agc_function *f) {
       case AGC_OP_NE: f->code[pc].op = AGC_FUSED_CONST_NE; break;
       default: break;
     }
+  }
+}
+
+/* Turns the first FIELD of `field d a i; field d d j` into AGC_FUSED_FIELD_FIELD, which does not write the struct in
+   the middle, since the second read overwrites it. A chain of three is a pair and a FIELD, one of four two pairs. Like
+   fuse_consts, it runs before fuse_steps, and the second FIELD stays in place. */
+static void fuse_fields(agc_function *f) {
+  for (uint32_t pc = 0; pc + 1 < f->count; pc++) {
+    if (f->code[pc].op != AGC_OP_FIELD || !agc_reads_on(f->code[pc], f->code[pc + 1])) continue;
+    f->code[pc++].op = AGC_FUSED_FIELD_FIELD;
   }
 }
 
@@ -1131,6 +1142,7 @@ static void load(reader *r, agc_program *p) {
   for (uint32_t i = first; i < p->function_count; i++) check_function(r, p, &p->functions[i]);
   for (uint32_t i = first; i < p->function_count; i++) {
     fuse_consts(&p->functions[i]);
+    fuse_fields(&p->functions[i]);
     fuse_steps(&p->functions[i]);
   }
   if (p->native_import != UINT32_MAX) note_native_function(p, first);

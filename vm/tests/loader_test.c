@@ -94,6 +94,15 @@ typedef struct {
   const char *reason;
 } code_case;
 
+typedef enum { PLAIN, FUSED, COMPILED } read_mode;
+
+typedef struct {
+  agc_outcome outcome;
+  uint32_t pc;
+  int64_t left;
+  char text[16];
+} read_run;
+
 static const agc_instr puts_code[] = {
   {AGC_OP_STEP, 2, 0, 0},
   {AGC_OP_CONST, 0, 0, 0},
@@ -2136,6 +2145,114 @@ static void internal_run_tests(void) {
   }
 }
 
+/* One run of S: with the file's opcodes put back in place of the fused ones, as loaded, or in compiled code. */
+static read_run run_reads(spec s, read_mode mode, int64_t max_steps) {
+  static const agc_trace quiet = {0};
+  buffer b = build(s);
+  agc_program *p;
+  char error[160];
+  assert(agc_load(b.data, b.len, &p, error, sizeof error));
+  free(b.data);
+  agc_function *f = &p->functions[p->entry];
+  for (uint32_t pc = 0; mode == PLAIN && pc < f->count; pc++) f->code[pc].op = (uint16_t)agc_plain_op(f->code[pc].op);
+  FILE *out = tmpfile();
+  assert(out);
+  agc_vm vm;
+  agc_vm_init(&vm, p, out, out, max_steps);
+  if (mode == COMPILED) vm.rt->jit = agc_jit_new(p, AGC_JIT_ALWAYS, &quiet);
+  read_run run = {.outcome = agc_vm_run(&vm)};
+  run.left = vm.next_stop;
+  if (run.outcome.kind == AGC_FAILED) run.pc = vm.task->frames[0].pc;
+  rewind(out);
+  size_t got = fread(run.text, 1, sizeof run.text - 1, out);
+  run.text[got] = 0;
+  fclose(out);
+  return run;
+}
+
+/* Chains of FIELD over DEPTH structs of one field around the Int 1, in R1, read into R0: fused and compiled reads
+   print, fail and stop as the plain ones. A row with no output fails with RUNTIME-INTERNAL. */
+static void field_chain_tests(void) {
+  enum { MOVE = AGC_OP_MOVE, FIELD = AGC_OP_FIELD, JUMP = AGC_OP_JUMP };
+  static const struct {
+    const char *name;
+    uint32_t depth, count;
+    agc_instr code[6];
+    const char *text;
+  } rows[] = {
+    {"pair", 2, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}}, "1\n"},
+    {"three", 3, 3, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}}, "1\n"},
+    {"four", 4, 4, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}}, "1\n"},
+    {"over the source", 2, 3, {{FIELD, 1, 1, 0}, {FIELD, 1, 1, 0}, {MOVE, 0, 1, 0}}, "1\n"},
+    {"another target", 2, 3, {{FIELD, 2, 1, 0}, {FIELD, 0, 2, 0}, {FIELD, 0, 2, 0}}, "1\n"},
+    {"another source", 2, 3, {{FIELD, 2, 1, 0}, {FIELD, 2, 1, 0}, {FIELD, 0, 2, 0}}, "1\n"},
+    {"jump to the second", 1, 4, {{MOVE, 0, 1, 0}, {JUMP, 0, 7, 0}, {FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}}, "1\n"},
+    {"first of an Int", 0, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}}, NULL},
+    {"first past the end", 2, 2, {{FIELD, 0, 1, 1}, {FIELD, 0, 0, 0}}, NULL},
+    {"second of an Int", 1, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}}, NULL},
+    {"second past the end", 2, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 1}}, NULL},
+    {"third of an Int", 2, 3, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}}, NULL},
+    {"third past the end", 3, 3, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 1}}, NULL},
+    {"jump into a chain that fails", 3, 6,
+     {{MOVE, 0, 1, 0}, {JUMP, 0, 9, 0}, {FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 1}}, NULL},
+  };
+  buffer tables = make_tables(1);
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    agc_instr code[16] = {{AGC_OP_STEP, 1, 0, 0}, {AGC_OP_CONST, 1, 0, 0}};
+    uint32_t spans[16] = {1}, n = 2;
+    for (uint32_t k = 0; k < rows[i].depth; k++) code[n++] = (agc_instr){AGC_OP_STRUCT, 1, 1, 0};
+    spans[n] = 2;
+    code[n++] = (agc_instr){AGC_OP_STEP, 1, 0, 0};
+    for (uint32_t k = 0; k < rows[i].count; k++) code[n++] = rows[i].code[k];
+    spans[n] = 1;
+    code[n++] = (agc_instr){AGC_OP_CALL_BUILTIN, 0, 0, 0};
+    code[n++] = (agc_instr){AGC_OP_CONST, 0, 1, 0};
+    code[n++] = (agc_instr){AGC_OP_RETURN, 0, 0, 0};
+    spec s = base();
+    s.tables = &tables;
+    s.code = code;
+    s.code_spans = spans;
+    s.count = n;
+    s.registers = 3;
+    for (int64_t steps = 1; steps <= 3; steps++) {
+      read_run want = run_reads(s, PLAIN, steps);
+      if (steps == 3) {
+        assert(want.outcome.kind == (rows[i].text ? AGC_DONE : AGC_FAILED));
+        assert(rows[i].text ? strcmp(want.text, rows[i].text) == 0 : strcmp(want.outcome.code, "RUNTIME-INTERNAL") == 0);
+      }
+      for (read_mode mode = FUSED; mode <= COMPILED; mode++) {
+        read_run got = run_reads(s, mode, steps);
+        bool same = got.outcome.kind == want.outcome.kind && got.outcome.span == want.outcome.span &&
+                    got.pc == want.pc && got.left == want.left && strcmp(got.text, want.text) == 0;
+        if (same && want.outcome.kind == AGC_FAILED)
+          same = strcmp(got.outcome.code, want.outcome.code) == 0 &&
+                 strcmp(got.outcome.message, want.outcome.message) == 0;
+        if (!same) fprintf(stderr, "field chain %s, mode %d, %d steps\n", rows[i].name, (int)mode, (int)steps);
+        assert(same);
+      }
+    }
+  }
+  /* A STEP and four reads run as STEP_FIELD_FIELD and FIELD_FIELD, each second FIELD still in its place. */
+  static const agc_instr four[] = {{AGC_OP_STEP, 1, 0, 0}, {FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0},
+                                   {FIELD, 0, 0, 0},       {AGC_OP_RETURN, 0, 0, 0}};
+  static const uint32_t four_spans[] = {1, 0, 0, 0, 0, 0};
+  static const uint16_t fused[] = {AGC_FUSED_STEP_FIELD_FIELD, AGC_FUSED_FIELD_FIELD, FIELD, AGC_FUSED_FIELD_FIELD,
+                                   FIELD, AGC_OP_RETURN};
+  spec s = base();
+  s.tables = &tables;
+  s.code = four;
+  s.code_spans = four_spans;
+  s.count = 6;
+  s.registers = 2;
+  buffer b = build(s);
+  agc_program *p;
+  char error[160];
+  assert(agc_load(b.data, b.len, &p, error, sizeof error));
+  free(b.data);
+  free(tables.data);
+  for (uint32_t pc = 0; pc < 6; pc++) assert(p->functions[p->entry].code[pc].op == fused[pc]);
+}
+
 int main(void) {
   agc_init();
   buffer b = build(base());
@@ -2868,6 +2985,7 @@ int main(void) {
 
   code_load_tests();
   internal_run_tests();
+  field_chain_tests();
   globals_tests();
   session_tests();
   prelude_tests();

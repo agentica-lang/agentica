@@ -481,6 +481,16 @@ void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc);
 void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
+/* FIELD in up to three steps, which jit.c puts together: the struct in R[b] goes to a machine register, then the struct
+   in its field INDEX takes its place (for each read of a chain but the last), then R[a] = the value of its field INDEX.
+   A failed check leaves for the interpreter at PC, with no register of the frame written. */
+void agc_emit_struct(agc_emitter *e, uint32_t b, uint32_t pc);
+void agc_emit_inner_struct(agc_emitter *e, uint32_t index, uint32_t pc);
+void agc_emit_field(agc_emitter *e, uint32_t a, uint32_t index, uint32_t pc);
+/* The offset of field INDEX in a struct. */
+static inline size_t agc_emit_field_offset(uint32_t index) {
+  return offsetof(agc_struct, fields) + (size_t)index * sizeof(agc_value);
+}
 void agc_emit_read(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 /* R[a] = the length of the list or Bytes (TAG) in R[b]; any other tag leaves with STATUS. Both keep it as a 64-bit
    count at offset AGC_JIT_LIST_LEN of the object. */
