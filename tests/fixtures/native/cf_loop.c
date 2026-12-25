@@ -1,5 +1,5 @@
 /*
- * The main run loop of macOS as a UI toolkit's loop (tests/test_vm_main_thread.py), with CoreFoundation alone and no
+ * The main run loop of macOS as a UI toolkit's loop (tests/test_macos_run_loop.py), with CoreFoundation alone and no
  * window. The hooks signal a version 0 source in the common modes, whose callback drains, also in the loop of a dialog
  * that an earlier drain opened.
  */
@@ -56,7 +56,9 @@ static an_term dialog(an_env *env, int argc, const an_term *argv) {
   (void)argv;
   dialog_over = false;
   atomic_fetch_add(&dialogs, 1);
-  while (!dialog_over) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, false);
+  while (!dialog_over && !atomic_load(&stopping)) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, false);
+  /* The stop ended this loop, so the one around it is told here. */
+  if (atomic_load(&stopping)) CFRunLoopStop(CFRunLoopGetMain());
   return an_void(env);
 }
 

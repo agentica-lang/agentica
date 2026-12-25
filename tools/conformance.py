@@ -69,6 +69,9 @@ WINDOWS_ONLY_MODULES = frozenset({
     "tests/test_windows_process_cleanup.py",
 })
 
+# The modules whose every case needs something that only macOS has.
+MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
+
 # The modules that have some cases a system cannot run because it really lacks the capability. A case of a module that
 # is not listed for its system, as host-only, fails the report. Windows lacks POSIX signals, FIFOs, /dev/stdin, modes,
 # descriptor flags, colon names, symbolic links without a privilege (tests/test_unit_test_groups.py) and ptys
@@ -117,12 +120,11 @@ _NEEDS_LINUX = frozenset({
     "tests/test_vm_list_float32.py", "tests/test_filesystem.py", "tests/test_vm_udp.py",
 })
 _NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_terminal.py"}
-_NEEDS_MACOS = frozenset({"tests/test_vm_main_thread.py"})
 _NEEDS_IPV6 = frozenset({"tests/test_vm_http_connect_to.py"})
 HOST_ONLY_ALLOWED = {
-    "linux-x86_64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
-    "linux-arm64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
-    "windows-x86_64": _NEEDS_POSIX | _NEEDS_MACOS | _NEEDS_IPV6,
+    "linux-x86_64": _NEEDS_WINDOWS | MACOS_ONLY_MODULES | _NEEDS_IPV6,
+    "linux-arm64": _NEEDS_WINDOWS | MACOS_ONLY_MODULES | _NEEDS_IPV6,
+    "windows-x86_64": _NEEDS_POSIX | MACOS_ONLY_MODULES | _NEEDS_IPV6,
     "macos-x86_64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
     "macos-arm64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
 }
@@ -218,7 +220,8 @@ AREAS = {
             "tests/test_stdlib_prelude.py",
             "tests/test_vm_logger.py", "tests/test_vm_monotonic.py", "tests/test_vm_stdout.py",
             "tests/test_vm_crypto.py", "tests/test_vm_bytes.py", "tests/test_vm_text_codecs.py",
-            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_vm_main_thread.py", "tests/test_examples_ffi.py",
+            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_vm_main_thread.py", "tests/test_macos_run_loop.py",
+            "tests/test_examples_ffi.py",
             "tests/test_examples_native_module.py",
         ],
     ),
