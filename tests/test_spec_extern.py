@@ -1203,9 +1203,12 @@ end
     ("def f(n: Int) -> Float32", "CHECK-NATIVE-TYPE", (20, 20), (20, 27)),
     ("def f(o: Optional[Float32]) -> Int", "CHECK-NATIVE-TYPE", (20, 12), (20, 29)),
     ("def f(m: Map[String, Float32]) -> Int", "CHECK-NATIVE-TYPE", (20, 12), (20, 32)),
+    ("def f(w: Native.Waker) -> Int", None, None, None),
+    ("def f(w: List[Native.Waker]) -> Int", "CHECK-NATIVE-TYPE", (20, 12), (20, 30)),
+    ("def f(n: Int) -> Native.Waker", "CHECK-NATIVE-TYPE", (20, 20), (20, 32)),
 ], NATIVE_TYPES)
 def test_only_agentica_values_cross_to_a_native_module(checked, signature, code, start, stop):
-    assert at(checked(NATIVE_TYPES % signature)) == (code, start, stop)
+    assert_checks(checked(NATIVE_TYPES % signature), code, start, stop)
 
 
 # A Float32 crosses only as the item of a List, which the module reads and makes as C floats: in a parameter, in a

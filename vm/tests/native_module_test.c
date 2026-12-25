@@ -294,7 +294,8 @@ static void test_float32_lists(void) {
   const char *bad[] = {"module (Float32) -> Int sum demo", "module (Int) -> Float32 sum demo",
                        "module (Optional[Float32]) -> Int sum demo", "module (Int) -> Result[Float32] sum demo",
                        "module (Map[String, Float32]) -> Int sum demo", "module (List[Float32) -> Int sum demo",
-                       "module (Float32[Int]) -> Int sum demo"};
+                       "module (Float32[Int]) -> Int sum demo", "module (Int) -> Native.Waker sum demo",
+                       "module (List[Native.Waker]) -> Int sum demo"};
   agc_value one = agc_int(1);
   for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) fails(bad[k], &one, 1, "RUNTIME-INTERNAL");
   agc_value ok = call("module (Int) -> Result[List[Float32]] ok32 demo", &fifty, 1);
@@ -1150,6 +1151,35 @@ static void test_float32_lists_on_the_pool(void) {
   assert(agc_list_len(scaled) == 100000 && agc_list_get(scaled, 99999).as.f == 99999.0);
 }
 
+static atomic_bool waking;
+
+static void wake_for_long(void *arg) {
+  an_waker *w = arg;
+  for (int k = 0; k < ROUNDS * 10; k++) {
+    an_waker_wake(w);
+    atomic_store(&waking, true);
+  }
+  an_waker_release(w);
+}
+
+/* A thread wakes a waker that a task waits on while the loop closes and after it, and gives back the last reference. */
+static void test_a_waker_outlives_the_loop(void) {
+  agc_task *task = agc_alloc(sizeof *task);
+  agc_value none = agc_void();
+  agc_test_call made = agc_test_call_of(&vm, task, "Native.waker", 0, none, none, none, none);
+  agc_test_call_builtin(&made);
+  an_waker *w = agc_as_waker(&vm, made.result);
+  agc_test_call wait = agc_test_call_of(&vm, task, "Native.Waker.wait", 2, made.result, agc_int(60000), none, none);
+  agc_test_call_builtin(&wait);
+  assert(wait.parked);
+  an_waker_retain(w);
+  uv_thread_t thread;
+  assert(uv_thread_create(&thread, wake_for_long, w) == 0);
+  while (!atomic_load(&waking)) {}
+  agc_test_settle_loop(&vm);
+  assert(uv_thread_join(&thread) == 0);
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   agc_test_io_vm(&vm);
@@ -1214,6 +1244,6 @@ int main(int argc, char **argv) {
   test_threads();
   test_blocking();
   test_end_of_run();
-  agc_test_settle_loop(&vm);
+  test_a_waker_outlives_the_loop();
   return 0;
 }

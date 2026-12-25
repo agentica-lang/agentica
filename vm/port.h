@@ -428,6 +428,8 @@ typedef struct {
   /* The leases of Native.Mutex locks that running compute calls hold (vm/mutex.c, agc_mutex_lease), so the collector
      sees them from the malloc'd call; under rt->sync. */
   struct agc_mutex_lease *mutex_leases;
+  /* The way from the Native.Wakers of the run to its loop (vm/waker.c), malloc'd; made under rt->sync. */
+  struct agc_waker_hub *wakers;
   /* The std/ sources that the binary carries (Std.source, FrontEnd.std_source); NULL and 0 in a runtime without them,
      such as the C tests. Set before the run starts and never written again, over constant data of the binary, so every
      scheduler reads them without a lock. */

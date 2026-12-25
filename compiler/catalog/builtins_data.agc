@@ -370,10 +370,11 @@ ENUMS: List[Model.EnumDef] = [
 HANDLE_TYPES: List[String] = ["TCP.Socket", "TCP.Listener", "UDP.Socket", "HttpWire.Server", "File.Handle", "Process"]
 
 ## The builtin types with no structure: handles, Test.Case, TLS.Context, C.Pointer (a C pointer of native code),
-## TaskRef (the running task, from Task.current), Native.Mutex (the lock of a native library) and Ref (Ref.new).
+## TaskRef (the running task, from Task.current), Native.Mutex (the lock of a native library), Native.Waker (what
+## native code wakes) and Ref (Ref.new).
 OPAQUE_TYPES: List[String] = [
   "TCP.Socket", "TCP.Listener", "UDP.Socket", "HttpWire.Server", "File.Handle", "Process", "Test.Case", "TLS.Context",
-  "C.Pointer", "TaskRef", "Native.Mutex", "Bytes.Builder", "Ref", "OpenSSL.PKey",
+  "C.Pointer", "TaskRef", "Native.Mutex", "Native.Waker", "Bytes.Builder", "Ref", "OpenSSL.PKey",
 ]
 
 TYPE_DESCRIPTIONS: Map[String, String] = {
@@ -389,6 +390,7 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "JSON.Node": "One level of a JSON.Value, from JSON.node, to match with case.",
   "JSON.Value": "A JSON document of any shape, from JSON.parse; the JSON functions read it.",
   "Native.Mutex": "The lock of a native library, from Native.mutex; synchronize runs a block holding it.",
+  "Native.Waker": "What native code wakes from any thread, from Native.waker; wait parks a task until then.",
   "OpenSSL.PKey": "An asymmetric key handle: Ed25519, ECDSA P-256 and RSA signing, X25519 and ECDH P-256, key export.",
   "Process": "A program started by Process.spawn, spawn_captured, spawn_channel or spawn_group.",
   "Process.Options": "The options of Process.spawn, spawn_captured and spawn_channel; give only the fields you need.",

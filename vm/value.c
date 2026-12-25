@@ -26,6 +26,12 @@ typedef struct {
 } blocking_call;
 #endif
 
+/* The value of a Native.Waker (agc_waker_value). */
+typedef struct {
+  void *waker;
+  void (*release)(void *waker);
+} waker_box;
+
 /* A weak reference (agc_weak_new). Under Boehm it is a pointer-free block, so the collector never reads the word as a
    reference, and the word holds the pointer hidden (GC_HIDE_POINTER) besides; Boehm writes 0 into it once the object is
    unreachable (a disappearing link). */
@@ -1157,6 +1163,12 @@ static void finalize_pkey(void *object, void *data) {
   (void)data;
   release_pkey(object);
 }
+
+static void finalize_waker(void *object, void *data) {
+  (void)data;
+  const waker_box *box = object;
+  box->release(box->waker);
+}
 #endif
 
 agc_value agc_tls_context_value(void *config, void (*release)(void *config), bool server) {
@@ -1170,6 +1182,18 @@ agc_value agc_tls_context_value(void *config, void (*release)(void *config), boo
   agc_value v;
   v.tag = AGC_T_TLS_CONTEXT;
   v.as.p = c;
+  return v;
+}
+
+agc_value agc_waker_value(void *waker, void (*release)(void *waker)) {
+  waker_box *box = agc_alloc_atomic(sizeof *box);
+  *box = (waker_box){waker, release};
+#ifndef AGC_NO_GC
+  GC_REGISTER_FINALIZER_NO_ORDER(box, finalize_waker, NULL, NULL, NULL);
+#endif
+  agc_value v;
+  v.tag = AGC_T_WAKER;
+  v.as.p = box;
   return v;
 }
 
@@ -1510,6 +1534,11 @@ void *agc_as_ats(agc_vm *vm, agc_value v) {
 void *agc_as_mutex(agc_vm *vm, agc_value v) {
   if (v.tag != AGC_T_MUTEX) agc_wrong_tag(vm);
   return v.as.p;
+}
+
+void *agc_as_waker(agc_vm *vm, agc_value v) {
+  if (v.tag != AGC_T_WAKER) agc_wrong_tag(vm);
+  return ((const waker_box *)v.as.p)->waker;
 }
 
 void *agc_as_builder(agc_vm *vm, agc_value v) {

@@ -1023,6 +1023,7 @@ def test_the_api_versions_of_a_block_are_those_of_the_native_header():
     assert constants["API_MINOR_RESOURCES"] == int(re.search(r"resources\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
     assert constants["API_MINOR_FLOAT32"] == int(re.search(r"List\[Float32\][^()]*\(1\.(\d)\)", header).group(1))
     assert constants["API_MINOR_MAIN"] == int(re.search(r"AN_MAIN\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
+    assert constants["API_MINOR_WAKER"] == int(re.search(r"an_waker\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
 
 
 # The bodies of `bodies` (#1159): a little of every node of the first subset, beside the readers of std/binary.

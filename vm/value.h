@@ -44,7 +44,7 @@ _Static_assert(AGC_SCALAR_TEXT >= 44, "range text needs 44 bytes");
 #define AGC_GLOBAL_FAILED 1
 
 typedef enum {
-  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32, AGC_T_PKEY, AGC_T_UDP
+  AGC_T_VOID = 0, AGC_T_NIL, AGC_T_BOOL, AGC_T_INT, AGC_T_FLOAT, AGC_T_STRING, AGC_T_LIST, AGC_T_MAP, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_RESULT, AGC_T_FN, AGC_T_RANGE, AGC_T_JSON, AGC_T_HANDLE, AGC_T_TASK, AGC_T_PROCESS, AGC_T_SOCKET, AGC_T_LISTENER, AGC_T_TEST, AGC_T_HTTP_SERVER, AGC_T_CHANNEL, AGC_T_SET, AGC_T_LAZY, AGC_T_C_POINTER, AGC_T_C_RESOURCE, AGC_T_ATS, AGC_T_BYTES, AGC_T_TLS_CONTEXT, AGC_T_MUTEX, AGC_T_ADDRESS, AGC_T_BUILDER, AGC_T_REF, AGC_T_UINT64, AGC_T_FLOAT32, AGC_T_PKEY, AGC_T_UDP, AGC_T_WAKER
 } agc_tag;
 
 typedef struct {
@@ -980,6 +980,10 @@ agc_value agc_lazy_value(const void *node);
 agc_value agc_ats_value(void *table);
 /* A Native.Mutex (vm/mutex.c, which alone knows its struct). */
 agc_value agc_mutex_value(void *mutex);
+/* A Native.Waker (vm/waker.c): an atomic GC block with one count on WAKER, malloc memory, which RELEASE gives back from
+   a finalizer, as for a TLS.Context. agc_as_waker gives WAKER. */
+agc_value agc_waker_value(void *waker, void (*release)(void *waker));
+void *agc_as_waker(agc_vm *vm, agc_value v);
 agc_value agc_builder_value(void *builder);
 /* An Address[M] (vm/channel.c, which alone knows its struct): one immutable object per channel, so two addresses are
    equal when they are the same object. */

@@ -2728,6 +2728,7 @@ static bool close_all(agc_vm *vm) {
   release_handles(vm);
   if (!vm->rt->loop) return true;
   unwatch_stop(vm->rt->loop);
+  agc_wakers_close(vm);
   if (vm->rt->loop->inbox) {
     /* `closed` first: a post that comes after it aborts loudly instead of reaching an inbox that is going away. */
     atomic_store(&vm->rt->loop->closed, true);
