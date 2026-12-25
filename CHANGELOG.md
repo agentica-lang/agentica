@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.50.0-beta.2] - 2026-12-25
+
 ### Added
 
 - `main def` in an `extern module` block runs a function of a native module on the first thread of the process, as UI toolkits need (`AN_MAIN`, API 1.7 of native modules) (#1475).
@@ -2198,7 +2200,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...HEAD
+[0.50.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...0.50.0-beta.2
 [0.50.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.49.0...0.50.0-beta.1
 [0.49.0]: https://github.com/agentica-lang/agentica/compare/0.48.0...0.49.0
 [0.48.0]: https://github.com/agentica-lang/agentica/compare/0.47.1...0.48.0
