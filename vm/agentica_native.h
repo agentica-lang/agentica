@@ -115,10 +115,11 @@ typedef struct {
    data only, never a term: a per-connection cache of prepared statements lives there, and FREE of the connection
    finalizes them.
    The FREE of a resource that a main function made runs on the main thread, as a main call does: before any main call
-   made after the close, and inside the an_main_drain of an attached loop. The resource arguments that it was made from
-   are not freed before it, unless the row is AN_FRESH. The end of the run waits for these frees up to the flush limit
-   (--flush-timeout), and after a stop signal not behind a main call that has no loop attached; a FREE that the main
-   thread has not come to by then does not run, and nor does that of what its resource was made from. */
+   made once it is closed and no call holds it, and inside the an_main_drain of an attached loop. The resource
+   arguments that it was made from are not freed before it, unless the row is AN_FRESH. The end of the run waits for
+   these frees up to the flush limit (--flush-timeout), and after a stop signal not behind a main call that has no loop
+   attached; a FREE that the main thread has not come to by then does not run, and nor does that of what its resource
+   was made from. */
 typedef struct {
   const char *name;
   size_t size;
@@ -386,18 +387,21 @@ static inline void an_blocking(an_env *env, void (*fn)(void *arg), void *arg) {
    - WAKE(CTX) posts to the loop, whose callback calls an_main_drain soon, on the main thread. One wake stands for all
      the work that comes before the next drain, so it must not be lost, and a drain may find nothing to do. WAKE never
      drains itself, which would run the calls out of order and inside each other.
-   - QUIT(CTX) posts to the loop too, and that callback stops every loop that is open on the main thread, the modal ones
-     too: it sets a flag and stops the innermost, and each function that ran a modal loop stops the next one when the
-     flag is set. The VM calls it once, when the run ends with the loop attached, but not when the run ends for lack of
-     memory (--max-heap). The end waits for the function to return only when it holds a resource or frees wait for the
-     main thread, up to the flush limit.
+   - QUIT(CTX) posts to the loop too, and that callback stops every loop that is open on the main thread, the modal
+     ones too: it sets a flag and stops the innermost, and each function that ran a modal loop stops the next one when
+     the flag is set. After it, open no other modal loop. The VM calls it once, when the run ends with the loop
+     attached, but not when the run ends for lack of memory (--max-heap). The end waits for the function to return only
+     when it holds a resource or frees wait for the main thread, up to the flush limit. A toolkit whose loop cannot be
+     made to return may do nothing in QUIT: its function then holds no resource, and its windows stay inside the
+     module.
    How to post and to stop on each system is on the page of native modules. A wake must also work inside a modal loop
    that a drain runs: on macOS signal a CFRunLoopSource, since the main dispatch queue does not nest.
    WAKE runs on any thread of the VM, also the main one inside an_main_attach and an_main_drain, so hold no lock that
-   it takes while you call either. QUIT runs on another thread. Both return at once, never wait for the main thread,
-   call nothing of this API, and may run before an_main_attach returns or after the loop has ended. CTX and what they
-   use live until the call has ended, not only until the function returns: static memory or the state of a resource
-   argument.
+   it takes while you call either, nor while C calls back into Agentica. QUIT runs on another thread. Both return at
+   once, never wait for the main thread and call nothing of this API. A hook may run before an_main_attach returns and
+   until the call has ended, and what it posted may run even later, in the next loop. So CTX, the event source and the
+   loop object live in static memory or in the state of a resource argument that a main function made, never in a
+   local, and the function does not release them. The FREE of that resource first removes what was posted.
    an_main_drain runs what waits, in order. Call it promptly: tasks wait for these calls, and a cancelled one keeps its
    resources until a drain comes to it. A main call that runs a modal loop gets a wake for the work behind it and
    drains inside itself, with its own env or that of the attached function; past 32 drains inside each other the work

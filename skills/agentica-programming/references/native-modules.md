@@ -53,17 +53,21 @@ end
   runs its tasks on other threads. Only in an `extern module` block. The free
   function of a resource that a `main def` made runs on the first thread too.
 - A toolkit's loop runs inside one blocking `main def run(...)`: spawn it, and
-  the other tasks go on calling. In C it calls
-  `an_main_attach(env, wake, quit, ctx)` before the loop, once at a time.
-  Both hooks only post to the loop, on the main thread: for `wake(ctx)` the
-  callback calls `an_main_drain(env)` promptly (skip it when the function has
-  returned), for `quit(ctx)`, when the program ends, it stops the loop and any
-  modal one open inside it, since it comes once. On
+  the other tasks go on calling. In C, create the event source or window
+  first, then call `an_main_attach(env, wake, quit, ctx)`, once at a time, and
+  return without looping when it gives false. Both hooks only post to the
+  loop, on the main thread: for `wake(ctx)` the callback calls
+  `an_main_drain(env)` promptly, for `quit(ctx)`, when the program ends, it
+  stops the loop and any modal one open inside it, since it comes once. On
   macOS post with a `CFRunLoopSource` in the common modes, not
   `dispatch_async_f`, or a modal dialog stops the later calls. `quit` runs on
   another thread and `wake` on any, also inside attach and drain: hold no lock
-  that it takes there. They return at once and call no API, and `ctx` is
-  static memory or a resource's state, not a local. The toolkit must
+  that it takes there, nor while C calls back into Agentica. They return at
+  once and call no API. A posted callback may run after the function has
+  returned: keep `ctx`, the source and the loop object in static memory or in
+  the state of a resource argument that a `main def` made, set the env behind
+  `ctx` to NULL before returning, and skip the drain when it is NULL. The free
+  function of that resource first removes what was posted. The toolkit must
   not call `exit()` (`[NSApp terminate:]` does: return `NSTerminateCancel` and
   stop the loop), and a child process started there resets its signal mask.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with
