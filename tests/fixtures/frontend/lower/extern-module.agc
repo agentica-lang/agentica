@@ -19,6 +19,7 @@ extern module "/opt/lib/module demo.so"
   def nothing?() -> Void
   compute def crunch(n: Int) -> Int
   def counter(id: Int) -> Counter
+  main def front(id: Int) -> Counter
   compute def counters(n: Int) -> Result[List[Counter]]
 end
 
@@ -27,5 +28,6 @@ def main() -> Void
   puts(points(2, {}).ok?)
   nothing?()
   Native.close(counter(1))
+  Native.close(front(1))
   puts(counters(2).ok?)
 end

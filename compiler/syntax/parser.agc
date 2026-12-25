@@ -2781,8 +2781,8 @@ end
 # (Ast.Native), so the later stages see ordinary functions, resource Name, free: c_name, or struct Name ... end, a C
 # struct passed by value. A resource or a struct names a type that the members below it may use; no def of the block
 # may be the free function of a resource, which the VM alone calls. `extern module "NAME"` declares functions of a
-# native module instead (parse_module_member). module is a plain name: it is a word only between extern and the
-# string.
+# native module instead (parse_module_member), a main def among them. module is a plain name: it is a word only between
+# extern and the string.
 def parse_extern_block(e: Base.Env, pos: Int, ids: Int) -> Result[DeclsAt]
   module = module_word?(e, pos + 1)
   library = pos + 1
@@ -2912,6 +2912,8 @@ def parse_extern_member(e: Base.Env, pos: Int, ids: Int, doc: Optional[String], 
   end
 
   if e.tokens[at].kind != "def"
+    return error(main_def_failure(e, at)) if main_start?(e, at)
+
     return error(Base.found(e, at, "def, compute def, resource, callback, struct or end in an extern block"))
   end
 
@@ -3561,7 +3563,7 @@ def parse_extern_function(
           library: block.library,
           symbol: symbol,
           codes: codes.join(""),
-          compute: start != pos,
+          mode: mode_word(e, start, pos),
           resource: resource,
           free: free,
           outs: outs,
@@ -3581,7 +3583,7 @@ def parse_extern_function(
   ok(ExternAt(decl: decl, symbol: symbol, records: records))
 end
 
-# One member of an `extern module "NAME"` block at pos (after its doc): a resource or a [compute] def. A
+# One member of an `extern module "NAME"` block at pos (after its doc): a resource or a [compute | main] def. A
 # callback or a struct is PARSE-EXTERN-MODULE at its first word: the types that cross are the program's own.
 def parse_module_member(e: Base.Env, pos: Int, ids: Int, doc: Optional[String], block: ExternBlock) -> Result[DeclAt]
   return parse_module_resource(e, pos, ids, doc, block) if resource_start?(e, pos)
@@ -3592,18 +3594,20 @@ def parse_module_member(e: Base.Env, pos: Int, ids: Int, doc: Optional[String], 
         e,
         pos,
         "PARSE-EXTERN-MODULE",
-        "an extern module block declares only resource, def and compute def",
+        "an extern module block declares only resource, def, compute def and main def",
         Base.hint("declare the structs and enums that cross outside the block, as plain declarations"),
       ),
     )
   end
 
   at = pos
-  if compute_start?(e, at)
+  if compute_start?(e, at) or main_start?(e, at)
     at += 1
   end
 
-  return error(Base.found(e, at, "def, compute def or end in an extern module block")) if e.tokens[at].kind != "def"
+  if e.tokens[at].kind != "def"
+    return error(Base.found(e, at, "def, compute def, main def or end in an extern module block"))
+  end
 
   parse_module_function(e, pos, at, ids, doc, block)
 end
@@ -3642,10 +3646,10 @@ def parse_module_resource(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]
   decl_at(node, stop, ids)
 end
 
-# [compute] def name(params) -> Type NL in an extern module block at pos (start is compute or def): a function of the
-# module's table, named as the table names it (`?` and `!` included), with the Agentica types as written; the checker
-# says which cross (CHECK-NATIVE-TYPE). The table gives the C function, so an out parameter, a `...` and a C name
-# after `=` are PARSE-EXTERN-MODULE, a C type anywhere in a type is PARSE-EXTERN-TYPE, a default is
+# [compute | main] def name(params) -> Type NL in an extern module block at pos (start is the first word): a function
+# of the module's table, named as the table names it (`?` and `!` included), with the Agentica types as written; the
+# checker says which cross (CHECK-NATIVE-TYPE). The table gives the C function, so an out parameter, a `...` and a C
+# name after `=` are PARSE-EXTERN-MODULE, a C type anywhere in a type is PARSE-EXTERN-TYPE, a default is
 # PARSE-EXTERN-DEFAULT and a 65th parameter PARSE-EXTERN-ARITY, as in an extern block.
 def parse_module_function(
   e: Base.Env,
@@ -3731,7 +3735,7 @@ def parse_module_function(
     library: block.library,
     symbol: name,
     codes: "",
-    compute: start != pos,
+    mode: mode_word(e, start, pos),
     resource: "",
     free: "",
     outs: [],
@@ -4104,6 +4108,7 @@ def starts_member?(e: Base.Env, pos: Int, member: String) -> Bool
       kind == "struct" or
       kind == "export" or
       compute_start?(e, pos) or
+      main_start?(e, pos) or
       resource_start?(e, pos) or
       callback_start?(e, pos)
     )
@@ -4644,6 +4649,27 @@ end
 # `compute` is a plain name: inside an extern block, before def, it makes the function a compute call.
 def compute_start?(e: Base.Env, at: Int) -> Bool
   e.tokens[at].kind == "name" and e.tokens[at].lexeme == "compute" and Base.kind_at(e, at + 1) == "def"
+end
+
+# `main` is a plain name too: inside an extern module block, before def, it makes the function a main call.
+def main_start?(e: Base.Env, at: Int) -> Bool
+  e.tokens[at].kind == "name" and e.tokens[at].lexeme == "main" and Base.kind_at(e, at + 1) == "def"
+end
+
+# The mode of an extern function (Ast.Native.mode): the word at start, before the def at pos, or "" for none.
+def mode_word(e: Base.Env, start: Int, pos: Int) -> String
+  return "" if start == pos
+
+  e.tokens[start].lexeme
+end
+
+def main_def_failure(e: Base.Env, at: Int) -> String
+  Base.unexpected_help(
+    e,
+    at,
+    "main def declares a function of a native module",
+    "declare it in an extern module \"NAME\" block; for a C function use def or compute def",
+  )
 end
 
 # `host` is a plain name: it starts a host module block only before `module`.

@@ -4,6 +4,8 @@ extern module "sqlite_native"
   ## Opens the database.
   def open(path: String, flags: Int) -> Result[Int]
   compute def query(db: Int, sql: String, params: List[Value]) -> Result[List[Row]]
+  ## Shows the busy cursor.
+  main def busy?(on: Bool) -> Bool
   def autocommit?(db: Int) -> Bool
   def connect(path: String) -> Result[Db]
 end

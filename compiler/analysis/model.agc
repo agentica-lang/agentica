@@ -218,10 +218,10 @@ struct NativeParameter
 end
 
 ## One function of an `extern module` block, named as the block writes it (`empty?` included). `mode` is `short` for a
-## `def` and `dirty` for a `compute def`. `signature` is the canonical text of the module's function table,
-## "(List[Float]) -> Optional[Summary]". `types_in` and `types_out` are the bare names of the structs, enums and
-## resources that the parameters and that the result reach, through the fields and payloads too, each once; the
-## block's `types` and `resources` describe them. Each list is in the order of its own walk, which is not a
+## `def`, `dirty` for a `compute def` and `main` for a `main def`. `signature` is the canonical text of the module's
+## function table, "(List[Float]) -> Optional[Summary]". `types_in` and `types_out` are the bare names of the structs,
+## enums and resources that the parameters and that the result reach, through the fields and payloads too, each once;
+## the block's `types` and `resources` describe them. Each list is in the order of its own walk, which is not a
 ## subsequence of the block's `types` order: for a parameter `A{b: B}`, `B{c: C}` and a result `C` the block lists
 ## A, C, B but `types_in` is A, B, C, so do not merge them by position. A type in `types_out` only is made by the
 ## module and never read, and one in `types_in` only is read and never made. `doc` is the whole `##` text ("" for
@@ -274,7 +274,7 @@ end
 ## overlap. `types` are the structs and enums that cross in its functions, each once, in the order the first function
 ## that reaches them meets them. `api_major` and `api_minor` are the least version of the C API (AN_API_MAJOR and
 ## AN_API_MINOR of vm/agentica_native.h) that has what the block needs: 1.0 for functions of scalars and collections,
-## 1.1 when a struct or enum crosses, 1.2 for a resource, 1.6 for a List of Float32.
+## 1.1 when a struct or enum crosses, 1.2 for a resource, 1.6 for a List of Float32, 1.7 for a `main def`.
 struct NativeBlock
   library: String
   range: Diagnostics.Region

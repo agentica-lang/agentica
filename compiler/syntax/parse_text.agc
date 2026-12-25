@@ -267,8 +267,9 @@ end
 def doc_attr(doc: Optional[String]) -> String = text_attr(" doc=", doc)
 
 # The library and the C type codes of an extern function, its C name when it is not the def's name, compute=true for
-# a compute def, module=true for a function of a native module, the resource and its free function for one that returns
-# a resource, and each out resource with its free function; nothing for an ordinary function.
+# a compute def, main=true for a main def, module=true for a function of a native module, the resource and its free
+# function for one that returns a resource, and each out resource with its free function; nothing for an ordinary
+# function.
 def native_attr(name: String, native: Optional[Ast.Native]) -> String
   case native
     some(link) ->
@@ -277,8 +278,8 @@ def native_attr(name: String, native: Optional[Ast.Native]) -> String
         extra += " symbol=#{Text.quote(link.symbol)}"
       end
 
-      if link.compute
-        extra += " compute=true"
+      if link.mode != ""
+        extra += " #{link.mode}=true"
       end
 
       if link.module

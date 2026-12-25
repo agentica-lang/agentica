@@ -4,6 +4,7 @@ extern module "demo"
   ## The sum.
    def   add(a:Int, b: Int)->Int
   compute def crunch?(n: Int) -> Int # dirty
+  main  def show( n: Int)->Void # ui
 end
 
 def main() -> Void

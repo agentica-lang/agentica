@@ -86,6 +86,10 @@ private
 extern module "pure"
   def pair(value: Pair) -> Int
 end
+
+extern module "ui"
+  main def title(text: String) -> Void
+end
 """
 MISSING_IMPORT = 'import Nowhere from "nowhere"\n\ndef main() -> Void\n  puts("x")\nend\n'
 
@@ -867,8 +871,8 @@ def native_blocks(driver, project, path="natives.agc"):
 def test_native_modules_lists_the_functions_resources_and_types_of_each_block(driver, project):
     write_files(project, {"natives.agc": NATIVE})
     answer, blocks = native_blocks(driver, project)
-    assert [block["library"] for block in answer["blocks"]] == ["stats", "other", "pure"]
-    stats, other, pure = blocks["stats"], blocks["other"], blocks["pure"]
+    assert [block["library"] for block in answer["blocks"]] == ["stats", "other", "pure", "ui"]
+    stats, other, pure, ui = (blocks[name] for name in ("stats", "other", "pure", "ui"))
     assert [function["name"] for function in stats["functions"]] == ["summary", "rows", "empty?", "open", "count", "again"]
     summary = stats["functions"][0]
     assert (summary["mode"], summary["exported"], summary["doc"]) == (
@@ -898,9 +902,10 @@ def test_native_modules_lists_the_functions_resources_and_types_of_each_block(dr
         {"name": "Empty", "types": []}, {"name": "Number", "types": ["Float"]}, {"name": "Text", "types": ["String"]}]
     assert stats["types"][0]["members"] == [
         {"name": "count", "types": ["Int"]}, {"name": "mean", "types": ["Float"]}]
-    # The API: 1.2 for a resource, 1.1 for types alone, 1.0 for scalars alone. The second "stats" block joined the first.
-    assert (stats["api"], pure["api"], other["api"]) == (
-        {"major": 1, "minor": 2}, {"major": 1, "minor": 1}, {"major": 1, "minor": 0})
+    assert ui["functions"][0]["mode"] == "main"
+    # The API: 1.7 for a main def, 1.2 for a resource, 1.1 for types alone, 1.0 for scalars alone. The second "stats" block joined the first.
+    assert [block["api"] for block in (ui, stats, pure, other)] == [
+        {"major": 1, "minor": minor} for minor in (7, 2, 1, 0)]
     assert [(item["name"], item["shape"]) for item in pure["types"]] == [
         ("Pair", "first: Cell, second: Cell"), ("Cell", "Empty | Number(Float) | Text(String)")]
     assert (other["types"], other["resources"]) == ([], [])
@@ -970,7 +975,7 @@ def compiled_signatures(project):
     out = project / "natives.agcb"
     result = run(cli() + ["compile", "natives.agc", "-o", str(out)], cwd=project, env=vm_environment())
     assert (result.code, result.stderr) == (0, "")
-    return [text.decode() for text in re.findall(rb"(?:compute )?module [{(][^\x00-\x1f]*", out.read_bytes())]
+    return [text.decode() for text in re.findall(rb"(?:compute |main )?module [{(][^\x00-\x1f]*", out.read_bytes())]
 
 
 def test_every_shape_and_signature_of_the_query_is_what_the_lowering_writes(driver, project):
@@ -980,7 +985,7 @@ def test_every_shape_and_signature_of_the_query_is_what_the_lowering_writes(driv
     write_files(project, {"natives.agc": NATIVE})
     _answer, blocks = native_blocks(driver, project)
     written = compiled_signatures(project)
-    assert len(written) == 8
+    assert len(written) == 9
     for library, block in blocks.items():
         types = {item["name"]: item for item in block["types"]}
         resources = {item["name"] for item in block["resources"]}
@@ -994,7 +999,7 @@ def test_every_shape_and_signature_of_the_query_is_what_the_lowering_writes(driv
                     item = types[name]
                     wanted.append(("S" if item["kind"] == "struct" else "E", item["shape"]))
             tail = " %s %s" % (function["name"], library)
-            kind = "compute " if function["mode"] == "dirty" else ""
+            kind = {"short": "", "dirty": "compute ", "main": "main "}[function["mode"]]
             matching = [text for text in written if text.startswith(kind + "module ") and text.endswith(function["signature"] + tail)]
             assert len(matching) == 1, (function["name"], written)
             found = re.findall(r"\{([SER])\d*=([^}]*)\}", matching[0])
@@ -1017,6 +1022,7 @@ def test_the_api_versions_of_a_block_are_those_of_the_native_header():
     assert constants["API_MINOR_TYPES"] == int(re.search(r"enums\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
     assert constants["API_MINOR_RESOURCES"] == int(re.search(r"resources\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
     assert constants["API_MINOR_FLOAT32"] == int(re.search(r"List\[Float32\][^()]*\(1\.(\d)\)", header).group(1))
+    assert constants["API_MINOR_MAIN"] == int(re.search(r"AN_MAIN\s+(?:\*\s+)?\(1\.(\d)\)", header).group(1))
 
 
 # The bodies of `bodies` (#1159): a little of every node of the first subset, beside the readers of std/binary.

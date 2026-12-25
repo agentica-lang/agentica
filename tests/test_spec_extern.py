@@ -394,6 +394,23 @@ def test_a_compute_def_belongs_in_an_extern_block(tmp_path):
     assert at(problem_of(check(source(tmp_path, text))))[:2] == ("PARSE-TOP-LEVEL-STATEMENT", (1, 1))
 
 
+# `main def` is a function of an extern module block only: a C function has no mode for the main thread.
+@table("text, code, start", [
+    ('main def show() -> Void\n  return\nend\n', "PARSE-TOP-LEVEL-STATEMENT", (1, 1)),
+    ('extern "libc.so.6"\n  main def abs(n: C.Int32) -> C.Int32\nend\n', "PARSE-UNEXPECTED-TOKEN", (2, 3)),
+    ('extern module "ui"\n  main compute def show() -> Void\nend\n', "PARSE-UNEXPECTED-TOKEN", (2, 3)),
+])
+def test_a_main_def_belongs_in_an_extern_module_block(checked, text, code, start):
+    assert at(checked(text))[:2] == (code, start)
+
+
+def test_main_is_still_a_name_beside_a_main_def(tmp_path):
+    text = 'extern module "ui"\n  main def main_here?() -> Bool\n  def show(main: Int) -> Int\nend\n\n' \
+           'def twice(main: Int) -> Int\n  return main * 2\nend\n\n' \
+           'def main() -> Void\n  main = 1\n  puts(show(twice(main)))\n  puts(main_here?())\nend\n'
+    assert check(source(tmp_path, text)).code == 0
+
+
 WAIT = """def connect(fd: Int) -> Result[Void]
   try Native.wait_readable(fd, 5_000)
   return Native.wait_writable(fd, 5_000)

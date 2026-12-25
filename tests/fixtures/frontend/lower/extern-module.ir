@@ -1,5 +1,5 @@
-program 0:1:1-32:1 entry=7 globals=0
-source 0 "extern-module.agc" chars=629
+program 0:1:1-34:1 entry=8 globals=0
+source 0 "extern-module.agc" chars=691
 struct s0 "Point" ["x","y"]
 struct s1 "Error" ["kind","message","code","details","cause","location"] types=[String, String, Optional(Int), Map(String, String), Optional(Struct(Error)), String]
 enum "Shape" v0="Dot"/0 v1="Circle"/1 v2="Rect"/2
@@ -40,63 +40,76 @@ fn5 "counter" params=1 captures=0 slots=3 @ 0:21:3-22:1
     list r2 r0 1 @ 0:21:3-22:1
     call-builtin r1 "Native.call" 2 @ 0:21:3-22:1 0:21:3-22:1 0:21:3-22:1
     return r1 @ 0:21:3-22:1
-fn6 "counters" params=1 captures=0 slots=3 @ 0:22:3-23:1
+fn6 "front" params=1 captures=0 slots=3 @ 0:22:3-23:1
     step @ 0:22:3-23:1
-    const r1 "compute module {R=Counter}(Int) -> Result[List[Counter]] counters /opt/lib/module demo.so" @ 0:22:3-23:1
+    const r1 "main module {R=Counter}(Int) -> Counter front /opt/lib/module demo.so" @ 0:22:3-23:1
     list r2 r0 1 @ 0:22:3-23:1
-    call-builtin r1 "Native.call" 2 @ 0:22:3-23:1 0:22:3-23:1 0:22:3-23:1
+    call-builtin r1 "Native.call_main" 2 @ 0:22:3-23:1 0:22:3-23:1 0:22:3-23:1
     return r1 @ 0:22:3-23:1
-fn7 "main" params=0 captures=0 slots=4 entry @ 0:25:1-32:1
-    step @ 0:26:3-27:1
-    step @ 0:26:3-26:48
-    step @ 0:26:8-26:47
-    step @ 0:26:8-26:35
-    step @ 0:26:8-26:17
-    step @ 0:26:12-26:13
-    const r2 int:1 @ 0:26:12-26:13
-    step @ 0:26:15-26:16
-    const r3 int:2 @ 0:26:15-26:16
-    call r2 fn0 @ 0:26:8-26:17
-    step @ 0:26:20-26:35
-    step @ 0:26:25-26:34
-    enum r3 r3 v0 @ 0:26:25-26:34
-    call r3 fn1 @ 0:26:20-26:35
-    add-i r1 r2 r3 @ 0:26:18-26:19
-    step @ 0:26:38-26:47
-    step @ 0:26:45-26:46
-    const r2 int:3 @ 0:26:45-26:46
-    call r2 fn4 @ 0:26:38-26:47
-    add-i r0 r1 r2 @ 0:26:36-26:37
-    call-builtin r0 "puts" 1 @ 0:26:3-26:48 0:26:8-26:47
+fn7 "counters" params=1 captures=0 slots=3 @ 0:23:3-24:1
+    step @ 0:23:3-24:1
+    const r1 "compute module {R=Counter}(Int) -> Result[List[Counter]] counters /opt/lib/module demo.so" @ 0:23:3-24:1
+    list r2 r0 1 @ 0:23:3-24:1
+    call-builtin r1 "Native.call" 2 @ 0:23:3-24:1 0:23:3-24:1 0:23:3-24:1
+    return r1 @ 0:23:3-24:1
+fn8 "main" params=0 captures=0 slots=4 entry @ 0:26:1-34:1
     step @ 0:27:3-28:1
-    step @ 0:27:3-27:26
-    step @ 0:27:8-27:25
-    step @ 0:27:8-27:21
+    step @ 0:27:3-27:48
+    step @ 0:27:8-27:47
+    step @ 0:27:8-27:35
+    step @ 0:27:8-27:17
+    step @ 0:27:12-27:13
+    const r2 int:1 @ 0:27:12-27:13
     step @ 0:27:15-27:16
-    const r0 int:2 @ 0:27:15-27:16
-    step @ 0:27:18-27:20
-    map r1 r1 0 @ 0:27:18-27:20
-    call r0 fn2 @ 0:27:8-27:21
-    call-builtin r0 "Result.ok?" 1 @ 0:27:8-27:25 0:27:8-27:21
-    call-builtin r0 "puts" 1 @ 0:27:3-27:26 0:27:8-27:25
+    const r3 int:2 @ 0:27:15-27:16
+    call r2 fn0 @ 0:27:8-27:17
+    step @ 0:27:20-27:35
+    step @ 0:27:25-27:34
+    enum r3 r3 v0 @ 0:27:25-27:34
+    call r3 fn1 @ 0:27:20-27:35
+    add-i r1 r2 r3 @ 0:27:18-27:19
+    step @ 0:27:38-27:47
+    step @ 0:27:45-27:46
+    const r2 int:3 @ 0:27:45-27:46
+    call r2 fn4 @ 0:27:38-27:47
+    add-i r0 r1 r2 @ 0:27:36-27:37
+    call-builtin r0 "puts" 1 @ 0:27:3-27:48 0:27:8-27:47
     step @ 0:28:3-29:1
-    step @ 0:28:3-28:13
-    call r0 fn3 @ 0:28:3-28:13
+    step @ 0:28:3-28:26
+    step @ 0:28:8-28:25
+    step @ 0:28:8-28:21
+    step @ 0:28:15-28:16
+    const r0 int:2 @ 0:28:15-28:16
+    step @ 0:28:18-28:20
+    map r1 r1 0 @ 0:28:18-28:20
+    call r0 fn2 @ 0:28:8-28:21
+    call-builtin r0 "Result.ok?" 1 @ 0:28:8-28:25 0:28:8-28:21
+    call-builtin r0 "puts" 1 @ 0:28:3-28:26 0:28:8-28:25
     step @ 0:29:3-30:1
-    step @ 0:29:3-29:27
-    step @ 0:29:16-29:26
-    step @ 0:29:24-29:25
-    const r0 int:1 @ 0:29:24-29:25
-    call r0 fn5 @ 0:29:16-29:26
-    call-builtin r0 "Native.close" 1 @ 0:29:3-29:27 0:29:16-29:26
+    step @ 0:29:3-29:13
+    call r0 fn3 @ 0:29:3-29:13
     step @ 0:30:3-31:1
-    step @ 0:30:3-30:24
-    step @ 0:30:8-30:23
-    step @ 0:30:8-30:19
-    step @ 0:30:17-30:18
-    const r0 int:2 @ 0:30:17-30:18
-    call r0 fn6 @ 0:30:8-30:19
-    call-builtin r0 "Result.ok?" 1 @ 0:30:8-30:23 0:30:8-30:19
-    call-builtin r0 "puts" 1 @ 0:30:3-30:24 0:30:8-30:23
-    const r0 void @ 0:25:1-32:1
-    return r0 @ 0:25:1-32:1
+    step @ 0:30:3-30:27
+    step @ 0:30:16-30:26
+    step @ 0:30:24-30:25
+    const r0 int:1 @ 0:30:24-30:25
+    call r0 fn5 @ 0:30:16-30:26
+    call-builtin r0 "Native.close" 1 @ 0:30:3-30:27 0:30:16-30:26
+    step @ 0:31:3-32:1
+    step @ 0:31:3-31:25
+    step @ 0:31:16-31:24
+    step @ 0:31:22-31:23
+    const r0 int:1 @ 0:31:22-31:23
+    call r0 fn6 @ 0:31:16-31:24
+    call-builtin r0 "Native.close" 1 @ 0:31:3-31:25 0:31:16-31:24
+    step @ 0:32:3-33:1
+    step @ 0:32:3-32:24
+    step @ 0:32:8-32:23
+    step @ 0:32:8-32:19
+    step @ 0:32:17-32:18
+    const r0 int:2 @ 0:32:17-32:18
+    call r0 fn7 @ 0:32:8-32:19
+    call-builtin r0 "Result.ok?" 1 @ 0:32:8-32:23 0:32:8-32:19
+    call-builtin r0 "puts" 1 @ 0:32:3-32:24 0:32:8-32:23
+    const r0 void @ 0:26:1-34:1
+    return r0 @ 0:26:1-34:1

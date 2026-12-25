@@ -360,7 +360,7 @@ static const char *count_load(void) {
 
 static const an_function bad_rows[] = {{"add", "(Int, Int) -> Int", NULL, AN_SHORT}};
 /* A flag that no API version defines: the row is refused at load, before the mode is compared with the call's. */
-static const an_function bad_flags[] = {{"add", "(Int, Int) -> Int", add, AN_DIRTY | AN_FRESH | 4}};
+static const an_function bad_flags[] = {{"add", "(Int, Int) -> Int", add, AN_DIRTY | AN_FRESH | AN_MAIN | 8}};
 static const an_module v_major = {2, 0, sizeof(an_module), "v", NULL, functions, 1, NULL, 0, NULL, 0};
 static const an_module v_minor = {1, AN_API_MINOR + 1, sizeof(an_module), "v", NULL, functions, 1, NULL, 0, NULL, 0};
 /* The size of an an_module of API 1.0, as vm/native_module.c checks it: one byte less is refused. */

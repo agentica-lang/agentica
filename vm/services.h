@@ -350,7 +350,7 @@ CC_OWNS char *agc_ffi_text_copy(const char *data, size_t len);
    call and compute_work put back the refusing site they found), until agc_ffi_forget clears it. */
 void agc_ffi_refusing_callbacks(void (*run)(void *arg), void *arg);
 /* Native modules (vm/native_module.c, vm/agentica_native.h). A bound function lives in vm/ffi.c's cache of the run:
-   bind makes it from the text after "module " of a Native.call signature (DIRTY for "compute module "), failing with
+   bind makes it from the text after "module " of a Native.call signature (MODE from the word before it), failing with
    RUNTIME-NATIVE-LOAD, -SIGNATURE or -DENIED, under rt->sync. arguments checks ARGS, the List of its arity of
    arguments, before C sees them (bad bytecode fails), copies them to ARGV and gives the resources among them in HELD,
    their count the result. call makes one short call; vm/ffi.c holds HELD around it and raises what it failed with
@@ -361,6 +361,7 @@ void agc_ffi_refusing_callbacks(void (*run)(void *arg), void *arg);
    when the job is dropped. free_state frees the state of a resource of a module with the free function of its ROW,
    then the memory. register adds a module that the binary carries, by its library name (the C tests and the fuzz
    driver); forget frees the modules of the run. */
+typedef enum { AGC_CALL_SHORT, AGC_CALL_COMPUTE, AGC_CALL_MAIN } agc_call_mode;
 typedef struct agc_native_fn agc_native_fn;
 typedef struct agc_native_dirty agc_native_dirty;
 typedef struct {
@@ -371,7 +372,8 @@ typedef struct {
 struct an_api;
 struct an_module;
 typedef const struct an_module *(*agc_native_init)(const struct an_api *api);
-agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, bool dirty, uint32_t span);
+agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, agc_call_mode mode,
+                               uint32_t span);
 uint32_t agc_native_arity(const agc_native_fn *fn);
 uint32_t agc_native_arguments(agc_vm *vm, const agc_native_fn *fn, const agc_list *args, agc_value *argv,
                               agc_c_resource **held, uint32_t span);

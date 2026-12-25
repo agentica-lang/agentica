@@ -179,8 +179,9 @@ end
 ## a C.Function last parameter, the free function of the resource the call makes (or the sole one of a def that returns
 ## such a resource), is e: neither goes to C, and the C name of a call through a pointer is only shown; a struct of the
 ## block, passed or returned by value, is its layout code: { then the code of each field in order (an integer code, d,
-## f, b, p or a nested struct's layout code), then }), and whether it is a `compute def`, which runs on the VM's
-## compute pool while the task waits.
+## f, b, p or a nested struct's layout code), then }), and in `mode` the word written before its def: "" for none,
+## "compute" for a call that runs on the VM's compute pool while the task waits, or "main" (only in a native module's
+## block) for one that runs on the process's main thread meanwhile.
 ## A function that returns a resource has the resource's name as written and the C name of its free function (or
 ## "C.Function"; &NAME for a free_ref: resource); both are "" otherwise. outs holds the same for each out resource,
 ## in order. A function with out parameters has none of them in its params: it returns its record
@@ -193,7 +194,7 @@ struct Native
   library: String
   symbol: String
   codes: String
-  compute: Bool
+  mode: String
   resource: String
   free: String
   outs: List[NativeResource]
