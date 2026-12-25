@@ -486,9 +486,10 @@ allocate. Three things to know:
   `max_bytes`.
 - A native call that knows its memory before it takes it reserves it in the
   same count with `agc_heap_try`, on the scheduler, and gives an error `Result`
-  when it does not fit, after the same collection. The key derivations
-  (`vm/crypto.c`) do so from the call, their time in the pool's queue included,
-  until the job is freed. The heap's own growth is checked against `SIZE`
+  when it does not fit, after the same collection, so each refusal may cost
+  one (none when the counted memory alone reaches the limit). The key
+  derivations (`vm/crypto.c`) do so from the call, their time in the pool's
+  queue included, until the job is freed. The heap's own growth is checked against `SIZE`
   alone, so a heap that grows beside a running call can take the process past
   it: at most `SIZE` of heap and `SIZE` of counted memory.
 - A build without the collector (`AGC_NO_GC`: the sanitizers) frees nothing,

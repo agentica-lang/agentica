@@ -291,11 +291,16 @@ void agc_heap_take(size_t bytes) {
   if (held > SIZE_MAX - bytes || !agc_heap_room(held + bytes)) agc_heap_limit_reached();
 }
 
-/* Added only once they fit, unlike in agc_heap_take: of two calls that do not fit together, one gets the room. */
+/* Added only once they fit, unlike in agc_heap_take: of two calls that do not fit together, one gets the room. A count
+   that dropped while a collection ran is tried again. */
 bool agc_heap_try(size_t bytes) {
   size_t held = atomic_load(&heap_outside);
   do {
-    if (bytes > SIZE_MAX - held || !agc_heap_room(held + bytes)) return false;
+    while (bytes > SIZE_MAX - held || !agc_heap_room(held + bytes)) {
+      size_t before = held;
+      held = atomic_load(&heap_outside);
+      if (held >= before) return false;
+    }
   } while (!atomic_compare_exchange_weak(&heap_outside, &held, held + bytes));
   return true;
 }

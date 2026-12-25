@@ -708,7 +708,9 @@ static agc_value kdf_value(agc_vm *vm, agc_value *args, size_t length_at, const 
   /* At most SCRYPT_MAX_MEMORY and three times KDF_MAX_BYTES, so the sum fits in a 32-bit size_t. */
   size_t held = kdf->memory + password_n + salt_n + (size_t)length;
   if (!agc_heap_try(held))
-    return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "the key derivation needs more memory than --max-heap leaves");
+    return agc_error(vm, AGC_KIND_CRYPTO_FAILED,
+                     held >= agc_heap_limit() ? "the key derivation needs more memory than --max-heap allows"
+                                              : "the key derivation needs more memory than --max-heap leaves now");
   kdf_job *k = calloc(1, sizeof *k);
   if (!k) agc_out_of_memory();
   k->kdf = *kdf;

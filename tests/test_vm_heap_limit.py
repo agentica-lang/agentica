@@ -144,16 +144,28 @@ def main() -> Void
 end
 """
 
-# 20 MB of garbage before each 32 MiB of scrypt: a call finds no room under 64 MiB until a collection frees it.
+# 20 MB of garbage before each 48 MiB of scrypt: a call finds no room under 64 MiB until a collection frees it. Strings
+# that no list holds, so a stray pointer keeps one of them alive and not all (ROUNDS).
 KDF_AFTER_GARBAGE = """\
-def fill(pieces: Int) -> Int = (1..pieces).to_a.map { |i| "x" * (1_000_000 + i) }.size
-
 def main() -> Void
-  fits = (1..10).to_a.map do |_|
-    _ = fill(20)
-    OpenSSL.KDF.scrypt("a".bytes, "b".bytes, 32768, 8, 1, 32).ok?
+  round = 0
+  fit = 0
+  while round < 10
+    n = 0
+    total = 0
+    while n < 1000
+      total += ("x" * (20000 + n)).length
+      n += 1
+    end
+
+    if OpenSSL.KDF.scrypt("a".bytes, "b".bytes, 32768, 12, 1, 32).ok? and total > 0
+      fit += 1
+    end
+
+    round += 1
   end
-  puts(fits.count { |fit| fit })
+
+  puts(fit)
 end
 """
 
