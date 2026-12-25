@@ -242,9 +242,9 @@ does not make obvious:
   window for the job and is evacuated like any parked task: at the end of
   the turn that parks it, at a collection and at the start of the turn
   that takes the result.
-  `start_job` escapes the context. A native `compute def` is the only job
-  that reads VM values in place. `module_call` escapes its argument list
-  before the call, and the context keeps the escaped values.
+  `start_job` escapes the context. A native `compute def` or `main def` is the
+  only job that reads VM values in place. `module_call` escapes its argument
+  list before the call, and the context keeps the escaped values.
   A stepper's state lives in libgc and is a root: its `evac` hook
   (`agc_stepper`, `vm/port.h`) gives the evacuation every value it holds and
   points again what it derived from one (the bytes of a text).

@@ -1,8 +1,7 @@
 /*
- * The compute pool (vm/compute.c): items run in order on one thread, the pool grows to its size, also in a burst, ends
- * come back on the loop's thread, an idle pool lets the loop end, and a close drops what no thread took and leaves a
- * running item to its thread. Direct items end on the pool thread and keep the loop out of it. Items run across the
- * spin of an idle thread, items beyond the spinners wake a waiting one, and a close joins a spinning thread.
+ * The compute pool (vm/compute.c): the order, the growth to its size, the ends on the loop's thread or, for direct
+ * items, on the pool's, a close with items queued and running, and the spin of an idle thread. An external pool runs
+ * its items on the thread that serves it, and on no other.
  */
 #include "../core.h"
 #include "test_support.h"
@@ -242,6 +241,54 @@ static void test_items_beyond_the_spinners_wake_a_thread(void) {
   atomic_store(&ran, 0);
 }
 
+static uv_thread_t worker_thread;
+
+static void serve_external(void *pool) {
+  worker_thread = uv_thread_self();
+  agc_compute_serve(pool);
+}
+
+static void record_on_worker(void *item) {
+  uv_thread_t self = uv_thread_self();
+  assert(uv_thread_equal(&self, &worker_thread));
+  record(item);
+}
+
+/* Items that come before the worker wait for it, a submit and a direct one alike, and run in order on its thread. A
+   close does not wait for the item that the worker runs; the worker comes back after it, and the last one out frees
+   the pool. */
+static void test_an_external_worker_runs_every_item(void) {
+  uv_loop_t loop;
+  uv_thread_t worker;
+  assert(uv_loop_init(&loop) == 0);
+  assert(uv_sem_init(&gate2, 0) == 0);
+  atomic_store(&next_slot, 0);
+  atomic_store(&ended_direct, 0);
+  agc_compute *pool = agc_compute_open_external(&loop, count_finished, direct_ended);
+  assert(pool);
+  for (int k = 0; k < SIZE; k++) numbers[k] = k;
+  assert(agc_compute_submit(pool, record_on_worker, &numbers[0]));
+  assert(agc_compute_submit_direct(pool, record_on_worker, &numbers[1]));
+  assert(agc_compute_submit(pool, record_on_worker, &numbers[2]));
+  uv_sleep(20);
+  assert(atomic_load(&next_slot) == 0 && agc_compute_direct_busy(pool));
+  assert(uv_thread_create(&worker, serve_external, pool) == 0);
+  assert(uv_run(&loop, UV_RUN_DEFAULT) == 0);
+  while (agc_compute_direct_busy(pool)) agc_test_yield();
+  assert(finished == 2 && atomic_load(&ended_direct) == 1 && atomic_load(&next_slot) == SIZE);
+  for (int k = 0; k < SIZE; k++) assert(order[k] == k);
+  assert(agc_compute_submit(pool, held2, NULL));
+  while (atomic_load(&inside2) == 0) agc_test_yield();
+  agc_compute_close(pool);
+  assert(uv_run(&loop, UV_RUN_DEFAULT) == 0);
+  assert(uv_loop_close(&loop) == 0);
+  assert(finished == 2);
+  uv_sem_post(&gate2);
+  assert(uv_thread_join(&worker) == 0);
+  assert(atomic_load(&inside2) == 0);
+  uv_sem_destroy(&gate2);
+}
+
 int main(void) {
   agc_test_deadline(60);
   loop_thread = uv_thread_self();
@@ -252,6 +299,7 @@ int main(void) {
   test_direct_items_end_on_the_pool();
   test_items_across_the_spin();
   test_items_beyond_the_spinners_wake_a_thread();
+  test_an_external_worker_runs_every_item();
   printf("compute: ok\n");
   return 0;
 }

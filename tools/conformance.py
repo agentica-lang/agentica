@@ -109,7 +109,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_vm_dns.py", "tests/test_error_kinds.py", "tests/test_vm_signals.py", "tests/test_examples.py",
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
     "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test_groups.py",
-    "tests/test_check_groups.py", "tests/test_std_code.py",
+    "tests/test_check_groups.py", "tests/test_std_code.py", "tests/test_vm_main_thread.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
@@ -217,7 +217,7 @@ AREAS = {
             "tests/test_stdlib_prelude.py",
             "tests/test_vm_logger.py", "tests/test_vm_monotonic.py", "tests/test_vm_stdout.py",
             "tests/test_vm_crypto.py", "tests/test_vm_bytes.py", "tests/test_vm_text_codecs.py",
-            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_examples_ffi.py",
+            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_vm_main_thread.py", "tests/test_examples_ffi.py",
             "tests/test_examples_native_module.py",
         ],
     ),

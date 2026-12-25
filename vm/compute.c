@@ -4,7 +4,8 @@
  * bounded work (docs/vm/14-core-invariants.md §14.1). At most one thread per scheduler, started on demand; items run
  * in the order they came. A thread never touches GC memory, and an item that ends goes back to the loop's thread
  * through the pool's own inbox, or, for an item that a scheduler gave directly (agc_compute_submit_direct), to the
- * pool's `ended` callback on the pool thread. Core layer. Design: docs/vm/16-architecture.md §16.9, "Compute pool".
+ * pool's `ended` callback on the pool thread. An external pool starts no thread: the caller of agc_compute_serve is
+ * its one worker (the main thread in UI mode). Core layer. Design: docs/vm/16-architecture.md §16.9, "Compute pool".
  */
 #include "core.h"
 #include "sys.h"
@@ -24,7 +25,8 @@ typedef struct {
 
 /* malloc memory, no GC pointer. `lock` guards the queue, the counts, the workers' flags and `closed`; `queued` is the
    length of the queue, `idle` the threads waiting for an item; `refs` counts the loop's hold and one per started
-   thread, and the last one out frees the pool. `running` (items given and not yet
+   thread, and the last one out frees the pool. `external`: the one worker is a thread that the pool did not start, so
+   it is `started` from the open and never joined. `running` (items given and not yet
    finished) belongs to the loop's thread, which alone may ref or unref the inbox's handle. `direct` counts the direct
    items given and not yet ended (any thread), which the loop's thread reads for its stall check instead.
    A thread that ran an item spins for the next one before it waits (spin_for), as an idle scheduler does
@@ -42,6 +44,7 @@ struct agc_compute {
   uint32_t size, started, idle, refs, spinning, spin_max;
   _Atomic uint32_t queued;
   _Atomic bool closed, grown;
+  bool external;
   uint64_t spin_pauses;
   agc_inbox *done;
   void (*finished)(void *item);
@@ -193,6 +196,22 @@ agc_compute *agc_compute_open(struct uv_loop_s *loop, uint32_t size, void (*fini
   return pool;
 }
 
+/* The worker counts as started, with its hold, before it serves: a submit then never starts a thread, and an item that
+   comes first waits for it. */
+agc_compute *agc_compute_open_external(struct uv_loop_s *loop, void (*finished)(void *item),
+                                       void (*ended)(void *item)) {
+  agc_compute *pool = agc_compute_open(loop, 1, finished, ended);
+  if (!pool) return NULL;
+  pool->external = true;
+  pool->started = 1;
+  pool->refs++;
+  pool->workers[0].pool = pool;
+  atomic_store_explicit(&pool->grown, true, memory_order_release);
+  return pool;
+}
+
+void agc_compute_serve(agc_compute *pool) { serve(&pool->workers[0]); }
+
 /* Queues ENTRY and starts a thread when it needs one, under the lock, which the caller holds and drops (then calls
    wake_one on success). False, with ENTRY taken back off the queue, when no thread exists and none can start: the
    caller then drops the lock and frees ENTRY. */
@@ -319,8 +338,8 @@ void agc_compute_close(agc_compute *pool) {
   for (uint32_t k = 0; k < started; k++) pool->workers[k].join = !pool->workers[k].busy;
   agc_sys_mutex_unlock(&pool->lock);
   /* An idle thread ends at once. A thread inside a native call cannot be stopped: it is detached, ends after the call
-     and drops the result, and the last thread out frees the pool. */
-  for (uint32_t k = 0; k < started; k++) {
+     and drops the result, and the last thread out frees the pool. An external worker is not the pool's to join. */
+  for (uint32_t k = 0; k < started && !pool->external; k++) {
     if (pool->workers[k].join)
       agc_thread_join(pool->threads, k);
     else

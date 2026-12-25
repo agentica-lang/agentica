@@ -72,8 +72,8 @@ Analysis.outline_json(found) -> JSON.Value     # also type_at_json, symbols_json
   first problem, as an error.
 - `native_modules` lists the `extern module` blocks of a file for a code
   generator (no command line form): per `NativeBlock` the `library`, `functions`
-  (`mode` `short` or `dirty`, `parameters`, `result`, `signature`, and
-  `types_in`/`types_out`, the types the parameters and the result reach),
+  (`mode` `short`, `dirty` or `main`, `parameters`, `result`, `signature`,
+  and `types_in`/`types_out`, the types the parameters and the result reach),
   `resources`, the `types` that cross (`kind`, bare `name`, `members`, `shape`)
   and `api_major`/`api_minor`. `signature` and `shape` are the exact texts the
   loader compares with the module's tables. A block `range` covers its

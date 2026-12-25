@@ -3946,8 +3946,8 @@ end
     ]
 
 
-# The wait polls a duplicate of the descriptor: a cancel closes the duplicate once (the count of open descriptors goes
-# back), and the peer's own descriptor still works.
+# The wait polls a duplicate of the descriptor: a cancel closes the duplicate once (the count of descriptors open on the
+# pipe goes back), and the peer's own descriptor still works.
 @NATIVE_CALLS
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_a_cancel_stops_a_wait_and_closes_its_duplicate(tmp_path, peer, schedulers):

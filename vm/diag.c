@@ -181,7 +181,9 @@ static bool in_native_call(const agc_program *p, const agc_frame *frame) {
   if (frame->pc == 0 || frame->pc > f->count) return false;
   agc_instr in = f->code[frame->pc - 1];
   uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
-  return in.op == AGC_OP_CALL_BUILTIN && bx < p->builtin_count && strcmp(p->builtins[bx]->name, AGC_NATIVE_CALL) == 0;
+  if (in.op != AGC_OP_CALL_BUILTIN || bx >= p->builtin_count) return false;
+  const char *name = p->builtins[bx]->name;
+  return strcmp(name, AGC_NATIVE_CALL) == 0 || strcmp(name, AGC_NATIVE_CALL_MAIN) == 0;
 }
 
 static bool take_frame(const frame_walk *w, frame_cursor *cursor, bool innermost, agc_stack_line *line) {

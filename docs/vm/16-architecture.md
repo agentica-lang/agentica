@@ -23,7 +23,9 @@ in this model; §16.6 maps each to the component that enforces it.
 - **Global run queue:** the FIFO of ready tasks. Many producers, N consumers
   (§16.3).
 - **I/O thread:** the main thread after start-up. It runs the only libuv loop
-  and has an inbox of requests from the schedulers (§16.4).
+  and has an inbox of requests from the schedulers (§16.4). In UI mode it is
+  the VM thread, and the main thread runs only main calls (§16.9, "The main
+  thread").
 - **Windows stdin reader:** one VM thread that makes the blocking `_read` of
   stdin and wakes the I/O thread with an async handle (§14.1).
 - **libuv thread pool:** bounded blocking work only: regular files and
@@ -70,7 +72,7 @@ in this model; §16.6 maps each to the component that enforces it.
 - **The main thread starts the VM, then becomes the I/O thread.** Start-up and
   the start of the scheduler threads come first. Then the main thread runs the
   only libuv loop and owns the run's life cycle: the stop signals and the one
-  exit path (§14.4).
+  exit path (§14.4). In UI mode the VM thread does all of this in its place.
 - **Only the I/O thread touches libuv.** The one call other threads make is
   `uv_async_send` on the inbox's handle, which libuv allows from any thread.
   Every step that calls libuv is a request to the I/O thread (§16.4). The pool
@@ -281,8 +283,8 @@ The rules of §14 and the component that enforces each:
   - **Enforced by:** `agc_task_cancel` runs on the canceller's scheduler and
     never touches the job; the resumed task detaches it (§16.5, rule 3).
 - **Rule:** §14.4 Ending: one exit path.
-  - **Enforced by:** `agc_launch_end` in `vm/launch.c` runs on the main thread,
-    which is the I/O thread.
+  - **Enforced by:** `agc_launch_run` in `vm/launch.c` runs the VM and then the
+    exit path on one thread, the I/O thread.
 - **Rule:** §14.5 Handles: owned by the task that opened them.
   - **Enforced by:** The owner is recorded in the resource. A close is a request
     to the I/O thread, the only thread that touches handles.
@@ -639,7 +641,26 @@ one exit path are as in §16.1 to §16.6. What differs:
     The mutators check the lock in a shared VM (`assert_locked`).
 - **GC threads.** Boehm's thread support, the helpers in `vm/value.c` and who
   registers are in §10.2.3, GC.
-- **The exit path runs on the I/O thread** (`agc_launch_end`, `vm/launch.c`).
+- **The exit path runs on the I/O thread** (`agc_launch_run`, `vm/launch.c`).
+- **The main thread** (UI mode). A native UI toolkit must be called from the
+  first thread of the process, so a program that imports `Native.call_main` (it
+  declares a `main def`; `agc_program.native_main`) gives that thread away
+  before the run starts. `agc_launch_run` starts a VM thread with a scheduler's
+  stack, which does all that the main thread does otherwise: the only scheduler
+  at N = 1, the I/O thread at N > 1, the stop signals and the exit path. No
+  other program starts one, and the front end never runs this way.
+  - The main thread blocks the stop signals and SIGWINCH before the VM thread
+    exists, and the VM thread puts the old mask back, so none of those is
+    handled on the main thread; it does not block any other signal. It leaves
+    the collector once the VM thread is registered and keeps the `agc_vm` alive,
+    so a collection never stops it. N = 1 needs `agc_gc_allow_threads` here.
+  - It then serves the **main pool**: a compute pool that starts no thread and
+    whose one worker is the thread that calls `agc_compute_serve`. A main call
+    is a compute job with `AGC_JOB_MAIN`: the same dirty call, arguments, cancel
+    and stall check, with the other pool. So main calls run one at a time, in
+    the order they came.
+  - The main thread never returns. The exit path ends it with the process.
+  - `AGENTICA_VM_TEST_MAIN_THREAD=1` (test-only) runs any program this way.
 
 ### 16.10 Decided against
 

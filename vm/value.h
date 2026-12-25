@@ -424,6 +424,8 @@ typedef enum { AGC_COST_NONE, AGC_COST_SIZE } agc_cost_rule;
    Native.pointer and the memory reads and writes) is native code: the loader notes whether a program imports one, so a run
    can refuse native code before it starts (agc_ffi_refusal). */
 #define AGC_NATIVE_CALL "Native.call"
+/* The same for a `main def`. A program that imports it runs in UI mode (agc_launch_run). */
+#define AGC_NATIVE_CALL_MAIN "Native.call_main"
 #define AGC_NATIVE_PREFIX "Native."
 #define AGC_NATIVE_PREFIX_LEN (sizeof AGC_NATIVE_PREFIX - 1)
 
@@ -609,6 +611,8 @@ typedef struct {
   /* The index in builtins of the first native import (a name that starts with AGC_NATIVE_PREFIX), and of the first
      function that calls it, or UINT32_MAX. */
   uint32_t native_import, native_function;
+  /* The program imports AGC_NATIVE_CALL_MAIN. */
+  bool native_main;
   /* The Globals slots (module constants): global_count values in zeroed memory, so an unset slot has tag
      AGC_T_VOID. No module constant has type Void, so tag 0 means "never
      set"; a hand-made CONST of a Void and a GLOBAL_SET can unset a slot again.

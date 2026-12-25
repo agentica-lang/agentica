@@ -103,7 +103,8 @@ Recipes: `references/frontend.md` ("Common tasks"). Homes:
   `tools/conformance.py`. A skip goes through the helpers of
   `tests/agentica_test.py` (`host_only`, `known_issue`, `skip_if`, `skip`),
   whose reason starts with a `SKIP-` code (`references/ci.md`, "Conformance
-  matrix").
+  matrix"). A new module with a `host_only` skip also goes in the set of its
+  system there (`_NEEDS_POSIX` for Windows): Linux runs do not catch it.
 - `.agc` style: `agentica-code-guidelines`.
 
 ## VM rules in short

@@ -4,9 +4,9 @@
  * agentica binary. Values are opaque terms, read through checked getters. Version 1.6: short and dirty calls of
  * scalars, String, Bytes, List, Map, Optional, Result, the program's structs and enums (1.1), the module's resources
  * (1.2), an_blocking, for C libraries that switch stacks (1.3), errors with a kind and details (1.4), functions
- * whose resources do not come from their arguments, AN_FRESH (1.5), and List[Float32] read and made as C floats,
- * with no term per item (1.6). The VM half is vm/native_module.c; this header is the contract, and it includes
- * nothing of the VM.
+ * whose resources do not come from their arguments, AN_FRESH (1.5), List[Float32] read and made as C floats, with
+ * no term per item (1.6), and functions that run on the process's main thread, AN_MAIN (1.7). The VM half is
+ * vm/native_module.c; this header is the contract, and it includes nothing of the VM.
  */
 #ifndef AGENTICA_NATIVE_H
 #define AGENTICA_NATIVE_H
@@ -22,7 +22,7 @@ extern "C" {
 /* The API this header describes. The VM loads a module of the same major version and a minor version up to its own:
    an_api and an_module only grow at their end, which is a minor bump. */
 #define AN_API_MAJOR 1
-#define AN_API_MINOR 6
+#define AN_API_MINOR 7
 
 #if defined(_WIN32)
 #define AN_EXPORT __declspec(dllexport)
@@ -66,13 +66,15 @@ typedef an_term (*an_fn)(an_env *env, int argc, const an_term *argv);
    constructors make (a String, Bytes, List, Map, some, ok, error, struct, variant with a payload or resource) is kept
    apart and becomes a value once it returns, so a getter gives false for it. Keep the C data of a resource that the
    call makes in its state, which an_resource_new gives. A task cancelled during a dirty call does not stop it: it runs
-   to its end and its result is dropped. AN_FRESH, or'd with either mode (API 1.5), says that the resources a call makes
+   to its end and its result is dropped. AN_FRESH, or'd with any mode (API 1.5), says that the resources a call makes
    do not come from its resource arguments, as a tensor that owns its data: a Native.arena that keeps one then keeps it
    alone, not every argument that led to it. With AN_FRESH, the module promises that each resource the function makes
    owns all its memory and never points into an argument's state: the arguments may be freed while the result lives,
    even during a call on the result. Without it a resource made by a call keeps the call's resource arguments alive in
-   an arena. A running call holds its arguments either way. */
-enum { AN_SHORT = 0, AN_DIRTY = 1, AN_FRESH = 2 };
+   an arena. A running call holds its arguments either way. A main function (AN_MAIN, a main def, API 1.7) is a dirty
+   one that runs on the main thread of the process, the thread that a UI toolkit wants: one call at a time, in the order
+   the tasks made them, so a call that blocks holds up the next ones, and no other task. */
+enum { AN_SHORT = 0, AN_DIRTY = 1, AN_FRESH = 2, AN_MAIN = 4 };
 
 /* A row of the module's function table. NAME is the Agentica name (`autocommit?` included), SIGNATURE its canonical
    Agentica type, "(Int, String) -> List[Int]": parameters in parentheses separated by ", ", then " -> " and the

@@ -11,7 +11,9 @@
 ## wrote the field codes in the record's field order.
 ##
 ## A function of an `extern module "NAME"` block calls a function of a native module (vm/native_module.c) with
-## "module TYPES(PARAMS) -> RESULT NAME LIBRARY" (module_signature), "compute " in front for a compute def.
+## "module TYPES(PARAMS) -> RESULT NAME LIBRARY" (module_signature), "compute " in front for a compute def. A main def
+## puts "main " there and is a call of Native.call_main: the VM runs it on the process's main thread, and that import
+## tells it, before the run starts, to keep the main thread free for them.
 ##
 ## Native.callback(Name, &function) gets the signature of its callback as its first argument: "CODES NAME", the codes
 ## of Ast.Callback (the result's first) and the callback's name without its module prefix, which the VM shows for the
@@ -41,9 +43,14 @@ def lower(
     return error(Lowering.unsupported(cx, "extern functions with more than #{MAX_PARAMS} parameters", span))
   end
 
-  kind = ""
-  if native.compute
-    kind = "compute "
+  kind = native.mode
+  if kind != ""
+    kind += " "
+  end
+
+  builtin = NATIVE_CALL
+  if native.mode == "main"
+    builtin = NATIVE_CALL_MAIN
   end
 
   signature = ""
@@ -72,7 +79,7 @@ def lower(
       op: "call-builtin",
       args: [count, 2],
       imm: Ir.Imm.Void,
-      name: NATIVE_CALL,
+      name: builtin,
       file: index,
       spans: [span, span, span],
     ),
@@ -120,13 +127,15 @@ end
 
 private
 
-## The builtin of every native call, and the most parameters the VM takes for one (AGC_FFI_MAX_PARAMS in vm/ffi_os.h).
+## The builtin of every native call, the one of a main def, and the most parameters the VM takes for one
+## (AGC_FFI_MAX_PARAMS in vm/ffi_os.h).
 NATIVE_CALL = "Native.call"
+NATIVE_CALL_MAIN = "Native.call_main"
 MAX_PARAMS = 64
 
-# The signature of a function of a native module, after any "compute ": "module TYPES(PARAMS) -> RESULT NAME LIBRARY".
-# PARAMS and RESULT, and the shape of each user type, come from NativeShape.of_function, which std/analysis lists for
-# code generators too: the module's table must have them byte for byte. TYPES has one {S<index>=SHAPE} or
+# The signature of a function of a native module, after any "compute " or "main ": "module TYPES(PARAMS) -> RESULT NAME
+# LIBRARY". PARAMS and RESULT, and the shape of each user type, come from NativeShape.of_function, which std/analysis
+# lists for code generators too: the module's table must have them byte for byte. TYPES has one {S<index>=SHAPE} or
 # {E<index>=SHAPE} for each struct or enum that crosses, in the order the walk meets them: its index in the table of
 # structs or enums, and its shape; and one {R=Name} for each resource, which the module's resource table must have.
 # NAME is the def's name and LIBRARY the module's name as written (it may hold spaces, so it is last).

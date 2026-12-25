@@ -29,7 +29,10 @@
 /* The word in front of the signature of a compute def (compiler/lower/lower_native.agc). */
 #define COMPUTE_PREFIX "compute "
 #define COMPUTE_PREFIX_LEN (sizeof COMPUTE_PREFIX - 1)
-/* The word, after any "compute ", of the signature of a function of a native module (vm/native_module.c). */
+/* The word in front of the signature of a main def, which only a function of a native module has. */
+#define MAIN_PREFIX "main "
+#define MAIN_PREFIX_LEN (sizeof MAIN_PREFIX - 1)
+/* The word, after any "compute " or "main ", of the signature of a function of a native module (vm/native_module.c). */
 #define MODULE_PREFIX "module "
 #define MODULE_PREFIX_LEN (sizeof MODULE_PREFIX - 1)
 /* The most signatures one run prepares. A program has one per extern function; only hand-made bytecode can build
@@ -125,7 +128,8 @@ typedef struct {
   agc_c_struct *result_struct;
   size_t struct_bytes;
   uint32_t count, inputs, outs, holds;
-  bool compute, by_pointer, free_by_pointer, free_by_ref, layout;
+  agc_call_mode mode;
+  bool by_pointer, free_by_pointer, free_by_ref, layout;
   int32_t free_input;
   agc_ffi_call *free;
   CC_OWNS char *resource, *symbol;
@@ -180,9 +184,9 @@ typedef struct {
   agc_c_value in[];
 } compute_call;
 
-/* One dirty call of a native module (a `compute def` of an `extern module` block), in malloc memory: the call itself
-   (vm/native_module.c, which keeps its arguments and stages what it makes), the resource arguments it holds (`jobs`)
-   until its end on a scheduler, and the Native.Mutex lease of its task, as a compute call keeps them. The job's
+/* One dirty call of a native module (a `compute def` or `main def` of an `extern module` block), in malloc memory: the
+   call itself (vm/native_module.c, which keeps its arguments and stages what it makes), the resource arguments it holds
+   (`jobs`) until its end on a scheduler, and the Native.Mutex lease of its task, as a compute call keeps them. The job's
    context is the List of the arguments, which the registry keeps alive until the job ends, so the pool thread reads
    them in place. `phase` is a compute call's. */
 typedef struct {
@@ -681,22 +685,34 @@ static bool layouts_fit(const agc_c_struct *result_struct, agc_c_struct *const *
   return fit;
 }
 
-/* Where the text after "module " starts in a signature of DATA (LEN bytes), after any "compute " (*COMPUTE), or 0
-   when it is no signature of a native module. */
-static size_t module_start(const char *data, size_t len, bool *compute) {
-  *compute = len >= COMPUTE_PREFIX_LEN && memcmp(data, COMPUTE_PREFIX, COMPUTE_PREFIX_LEN) == 0;
-  size_t at = *compute ? COMPUTE_PREFIX_LEN : 0;
-  if (len - at < MODULE_PREFIX_LEN || memcmp(data + at, MODULE_PREFIX, MODULE_PREFIX_LEN) != 0) return 0;
-  return at + MODULE_PREFIX_LEN;
+static bool starts(const char *data, size_t len, const char *prefix, size_t prefix_len) {
+  return len >= prefix_len && memcmp(data, prefix, prefix_len) == 0;
+}
+
+/* The mode of a signature of DATA (LEN bytes), by its first word, and in *AT where the text after that word starts. */
+static agc_call_mode call_mode(const char *data, size_t len, size_t *at) {
+  bool compute = starts(data, len, COMPUTE_PREFIX, COMPUTE_PREFIX_LEN);
+  bool main = starts(data, len, MAIN_PREFIX, MAIN_PREFIX_LEN);
+  *at = compute ? COMPUTE_PREFIX_LEN : main ? MAIN_PREFIX_LEN : 0;
+  return compute ? AGC_CALL_COMPUTE : main ? AGC_CALL_MAIN : AGC_CALL_SHORT;
+}
+
+/* Where the text after "module " starts in a signature of DATA (LEN bytes), or 0 when it is no signature of a native
+   module. */
+static size_t module_start(const char *data, size_t len) {
+  size_t at;
+  (void)call_mode(data, len, &at);
+  return starts(data + at, len - at, MODULE_PREFIX, MODULE_PREFIX_LEN) ? at + MODULE_PREFIX_LEN : 0;
 }
 
 /* The entry of a function of a native module: the text after "module " of its signature, bound by the module. */
-static ffi_entry *module_entry(agc_vm *vm, const agc_string *text, size_t start, bool compute, uint32_t span) {
-  agc_native_fn *fn = agc_native_bind(vm, text->data + start, text->bytes - start, compute, span);
+static ffi_entry *module_entry(agc_vm *vm, const agc_string *text, size_t start, agc_call_mode mode,
+                               uint32_t span) {
+  agc_native_fn *fn = agc_native_bind(vm, text->data + start, text->bytes - start, mode, span);
   ffi_entry *e = calloc(1, sizeof(ffi_entry));
   if (!e) agc_out_of_memory();
   e->module = fn;
-  e->compute = compute;
+  e->mode = mode;
   e->inputs = agc_native_arity(fn);
   return e;
 }
@@ -714,18 +730,18 @@ static ffi_entry *module_entry(agc_vm *vm, const agc_string *text, size_t start,
    struct passed or returned by value is one code "{N:CODES}": N is its index in the program's struct table and CODES
    has one code per field, in the struct's field order, an integer code, d, f, b, p or a nested struct; it is never an
    out parameter or after the ".". The front end writes it (compiler/lower/lower_native.agc); the bytecode may hold
-   anything, so every part is checked here. A signature whose word after any "compute " is "module " is a function of
-   a native module instead, which vm/native_module.c binds. */
+   anything, so every part is checked here. A signature whose word after any "compute " or "main " is "module " is a
+   function of a native module instead, which vm/native_module.c binds; no other may start with "main ". */
 static ffi_entry *parse_signature(agc_vm *vm, const agc_string *text, uint32_t span) {
   const char *at = text->data;
   size_t left = text->bytes;
-  bool compute;
-  size_t module = module_start(at, left, &compute);
-  if (module) return module_entry(vm, text, module, compute, span);
-  if (compute) {
-    at += COMPUTE_PREFIX_LEN;
-    left -= COMPUTE_PREFIX_LEN;
-  }
+  size_t skipped;
+  agc_call_mode mode = call_mode(at, left, &skipped);
+  size_t module = module_start(at, left);
+  if (module) return module_entry(vm, text, module, mode, span);
+  if (mode == AGC_CALL_MAIN) bad_signature(vm, span);
+  at += skipped;
+  left -= skipped;
   const char *codes, *symbol;
   size_t codes_len, symbol_len;
   if (!next_word(&at, &left, &codes, &codes_len) || !next_word(&at, &left, &symbol, &symbol_len))
@@ -864,7 +880,7 @@ static ffi_entry *parse_signature(agc_vm *vm, const agc_string *text, uint32_t s
   }
   ffi_entry *e = calloc(1, sizeof(ffi_entry));
   if (!e) agc_out_of_memory();
-  e->compute = compute;
+  e->mode = mode;
   e->by_pointer = by_pointer;
   e->free_input = free_input;
   e->call = call;
@@ -2269,19 +2285,19 @@ static void check_held_open(agc_vm *vm, agc_c_resource *const *held, uint32_t ho
 
 /* A call of a function of a native module, with the List of its arguments. The module half checks every argument and
    gives the resources among them (HELD). A dirty call holds them under rt->sync and parks its task on the compute pool,
-   with the List as the job's context (module_io). A short call pins them, or holds them under rt->sync when the pins
-   do not cover them (hold_for_call), runs on this scheduler, and lets go before it raises what the call failed with,
-   so a failure leaves no pin behind. */
+   or the main pool for a main call, with the List as the job's context (module_io). A short call pins them, or holds
+   them under rt->sync when the pins do not cover them (hold_for_call), runs on this scheduler, and lets go before it
+   raises what the call failed with, so a failure leaves no pin behind. */
 static agc_value module_call(agc_vm *vm, const ffi_entry *e, agc_value list, uint32_t span) {
   agc_value argv[AGC_FFI_MAX_PARAMS];
   agc_c_resource *held[AGC_FFI_MAX_PARAMS];
   /* C reads the arguments of a dirty call in place on a pool thread, and goes on after a cancel: they leave the
      task's chunks first, and the job's context keeps these copies. */
-  if (e->compute) list = agc_escape(list);
+  if (e->mode != AGC_CALL_SHORT) list = agc_escape(list);
   uint32_t holds = agc_native_arguments(vm, e->module, agc_as_list(vm, list), argv, held, span);
-  if (e->compute) {
+  if (e->mode != AGC_CALL_SHORT) {
     agc_sync_take(vm);
-    agc_task_check_park(vm, "a callback of native code cannot wait for a compute call", span);
+    agc_task_check_park(vm, "a callback of native code cannot wait for a call on another thread", span);
     check_held_open(vm, held, holds, span);
     module_job *j = calloc(1, sizeof *j);
     if (!j) agc_out_of_memory();
@@ -2292,7 +2308,10 @@ static agc_value module_call(agc_vm *vm, const ffi_entry *e, agc_value list, uin
     j->call = agc_native_dirty_new(vm, e->module, argv, j->held, holds);
     hold(j->held, holds);
     j->lease = agc_mutex_lease(vm);
-    agc_io_compute(vm, &module_io, j, list);
+    if (e->mode == AGC_CALL_MAIN)
+      agc_io_main(vm, &module_io, j, list);
+    else
+      agc_io_compute(vm, &module_io, j, list);
     agc_sync_drop(vm);
     return agc_void();
   }
@@ -2319,21 +2338,20 @@ static agc_value module_call(agc_vm *vm, const ffi_entry *e, agc_value list, uin
 }
 
 /* Native.call(signature, arguments): one call of an extern function, on the scheduler, or for a compute def on the
-   compute pool while the task waits (compute_start). The arguments are a List with one value per parameter, of the
-   Agentica type the checker gave it. Every argument is checked before the first copy is made. A fast call runs C
+   compute pool while the task waits (compute_start). Native.call_main is this function too: the signature has the mode,
+   and the import of that name is what puts the run in UI mode. The arguments are a List with one value per parameter,
+   of the Agentica type the checker gave it. Every argument is checked before the first copy is made. A fast call runs C
    without rt->sync, so calls on several schedulers run at once (a library that is not thread-safe takes a
-   Native.Mutex): it holds its resources first (hold_for_call), so a close by another task, or by a callback, leaves
-   the free to the end of the call, and takes the lock after C returns only for what needs it: a callback that C ran
-   (its nested run is cleared), the resources the call makes (origins, make_resource), the holds of a locked call, and a free that
-   a close left to it. Its value is made while the resources are still held, since a C.String result may point into
-   one (sqlite3_column_text). Not a shared row: the compute half and each of those sections take rt->sync
-   themselves. */
+   Native.Mutex): it holds its resources first (hold_for_call), so a close by another task, or by a callback, leaves the
+   free to the end of the call, and takes the lock after C returns only for what needs it: a callback that C ran (its
+   nested run is cleared), the resources the call makes (origins, make_resource), the holds of a locked call, and a free
+   that a close left to it. Its value is made while the resources are still held, since a C.String result may point into
+   one (sqlite3_column_text). Not a shared row: the compute half and each of those sections take rt->sync themselves. */
 static agc_value builtin_native_call(agc_vm *vm, agc_value *args, uint32_t span) {
   /* The fuzzer runs hand-made bytecode with no_files: it must open no library. A function of a native module is
      checked by the module half, since the modules that the binary carries run there. */
   const agc_string *signature = agc_as_string(vm, args[0]);
-  bool compute;
-  if (vm->rt->no_files && !module_start(signature->data, signature->bytes, &compute))
+  if (vm->rt->no_files && !module_start(signature->data, signature->bytes))
     agc_fail(vm, "RUNTIME-NATIVE-DENIED", "native calls are off in this run", span);
   ffi_entry *e = call_entry(vm, args[0], false, span);
   const agc_list *values = agc_as_list(vm, args[1]);
@@ -2348,7 +2366,7 @@ static agc_value builtin_native_call(agc_vm *vm, agc_value *args, uint32_t span)
     else if (!e->out[k])
       check_argument(vm, e->params[k], e->structs[k], agc_list_get(values, e->arg[k]), span);
   }
-  if (e->compute) return compute_start(vm, e, values, fn, free_at, span);
+  if (e->mode == AGC_CALL_COMPUTE) return compute_start(vm, e, values, fn, free_at, span);
   uint8_t *bytes[AGC_FFI_MAX_PARAMS];
   copy_byte_arguments(vm, e, values, bytes);
   call_holds h;
@@ -3457,6 +3475,7 @@ const agc_builtin agc_ffi_builtins[] = {
   {"Native.callback", 2, builtin_native_callback, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Native.arena", 1, builtin_native_arena, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"Native.load_declared", 1, builtin_native_load_declared, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
+  {AGC_NATIVE_CALL_MAIN, 2, builtin_native_call, AGC_NATIVE_NONE, AGC_COST_SIZE, false, false, false, true},
 };
 
 const size_t agc_ffi_builtin_count = sizeof agc_ffi_builtins / sizeof agc_ffi_builtins[0];

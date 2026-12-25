@@ -1,3 +1,4 @@
 1:1 leading ExportDecl 3:3 "# A native module block is copied as written, like an extern block."
 3:17 trailing ExportDecl 3:3 "# a handle"
 6:38 trailing ExportDecl 6:3 "# dirty"
+7:33 trailing ExportDecl 7:3 "# ui"

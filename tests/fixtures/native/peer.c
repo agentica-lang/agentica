@@ -412,7 +412,9 @@ int32_t peer_pty(void) {
 /* Writes one byte on the slave side, which the master then reads; 1 when it went in. */
 int32_t peer_pty_put(void) { return (int32_t)write(pty_slave, "x", 1); }
 
-/* The number of descriptors the process has open. */
+/* The number of descriptors open on the pipe of peer_pipe (its ends and what was opened again from them). Not every
+   descriptor of the process: another thread may hold one for a moment (glibc reads /sys/devices/system/cpu/online when
+   a thread makes the ninth malloc arena). */
 int32_t peer_open_fds(void) {
 #ifdef __APPLE__
   DIR *dir = opendir("/dev/fd");
@@ -420,8 +422,13 @@ int32_t peer_open_fds(void) {
   DIR *dir = opendir("/proc/self/fd");
 #endif
   if (!dir) return -1;
+  struct stat end, info;
   int32_t n = 0;
-  while (readdir(dir)) n++;
+  bool piped = fstat(pipe_fds[0], &end) == 0;
+  for (struct dirent *entry; piped && (entry = readdir(dir));) {
+    if (entry->d_name[0] == '.' || fstat(atoi(entry->d_name), &info) != 0) continue;
+    n += S_ISFIFO(info.st_mode) && info.st_dev == end.st_dev && info.st_ino == end.st_ino;
+  }
   closedir(dir);
   return n;
 }

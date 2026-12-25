@@ -2661,7 +2661,7 @@ end
 """
 # What a run under a low address space limit may end with: its output, or one line naming the thread or memory it could
 # not get and exit status 70 (#1190: libuv's pool and the scheduler threads used to end with a bare SIGABRT).
-REFUSED = re.compile(r"agentica: (cannot start (a scheduler thread|the I/O thread pool)( \([^)]*\))?: .*"
+REFUSED = re.compile(r"agentica: (cannot start (a scheduler thread|the I/O thread pool|the VM thread)( \([^)]*\))?: .*"
                      r"|out of memory)\n")
 
 

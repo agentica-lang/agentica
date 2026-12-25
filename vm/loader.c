@@ -1067,6 +1067,7 @@ static void load(reader *r, agc_program *p) {
 
   p->native_import = b ? b->native_import : UINT32_MAX;
   p->native_function = b ? b->native_function : UINT32_MAX;
+  p->native_main = b && b->native_main;
   held = HELD(r, builtin_count);
   p->builtin_count = table_count(r, held, 8, "builtin");
   p->builtins = grown(r, b ? b->builtins : NULL, held, p->builtin_count, sizeof(agc_builtin *), false);
@@ -1077,6 +1078,7 @@ static void load(reader *r, agc_program *p) {
     if (!p->builtins[i]) reject(r, "unknown builtin: %.*s/%u", agc_trace_len(name->bytes), name->data, (unsigned)arity);
     if (p->native_import == UINT32_MAX && strncmp(p->builtins[i]->name, AGC_NATIVE_PREFIX, AGC_NATIVE_PREFIX_LEN) == 0)
       p->native_import = i;
+    if (strcmp(p->builtins[i]->name, AGC_NATIVE_CALL_MAIN) == 0) p->native_main = true;
   }
 
   /* The functions of the base were checked and fused when it loaded: only the new ones are. */

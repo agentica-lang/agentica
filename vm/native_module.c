@@ -57,6 +57,10 @@
    for less is not reported. */
 #define STALL_NS 100000000u
 
+/* A function's mode in the profile, and the words that declare it, by agc_call_mode. */
+static const char *const mode_names[] = {"short", "dirty", "main"};
+static const char *const mode_words[] = {"def", "compute def", "main def"};
+
 /* The kinds of type a signature names; KINDS has the names and how many type arguments each takes of all but the last
    two, a struct and an enum of the program, which a signature names by the bare name of a type block. */
 typedef enum {
@@ -83,7 +87,7 @@ typedef enum { B_STRUCT, B_ENUM, B_RESOURCE } block_kind;
 /* A bound function, in malloc memory that lives as long as the cache of the run (vm/ffi.c): the module's row, its
    library, the outer kind of each parameter and of the result (what agc_native_arguments and the call check) with the
    index of a struct or enum kind in the program's table or of a resource kind in the module's resource table, whether
-   the module is one that the binary carries, which a run with no_files may call, and whether the function is dirty.
+   the module is one that the binary carries, which a run with no_files may call, and the function's mode.
    TYPES[k] is the program's index of row k of the module's type table, or UNBOUND when the signature does not reach it
    (NULL when the module has no types); RESOURCES[k] whether it reaches row k of the resource table. HOLDS lists the
    parameters that are resources (`hold_count` of them), RESULT_TYPE is the result's text in the row's signature (the
@@ -93,7 +97,8 @@ struct agc_native_fn {
   const an_function *row;
   struct agc_native_library *lib;
   struct agc_native_fn *next;
-  bool carried, dirty;
+  bool carried;
+  agc_call_mode mode;
   uint32_t arity;
   uint8_t result;
   uint8_t params[AGC_FFI_MAX_PARAMS];
@@ -598,7 +603,7 @@ static const char *module_problem(const an_module *m, char *error, size_t size) 
     return "the module's function table is not valid";
   for (uint32_t k = 0; k < m->function_count; k++) {
     const an_function *row = &m->functions[k];
-    if (!row->name || !row->signature || !row->fn || (row->flags & ~(unsigned)(AN_DIRTY | AN_FRESH))) {
+    if (!row->name || !row->signature || !row->fn || (row->flags & ~(unsigned)(AN_DIRTY | AN_FRESH | AN_MAIN))) {
       snprintf(error, size, "row %u of the module's function table is not valid", (unsigned)k);
       return error;
     }
@@ -785,6 +790,12 @@ static void bind_tables(agc_native_fn *fn, const native_library *lib, const bloc
   if (fn->result == K_RESOURCE) fn->result_id = blocks->items[fn->result_id].index;
 }
 
+/* AN_MAIN with AN_DIRTY is a main function: both say that it may block. */
+static agc_call_mode row_mode(const an_function *row) {
+  if (row->flags & AN_MAIN) return AGC_CALL_MAIN;
+  return row->flags & AN_DIRTY ? AGC_CALL_COMPUTE : AGC_CALL_SHORT;
+}
+
 /* The profile's lines of the functions of native modules that ran (AGENTICA_VM_TRACE=profile), by library and bind:
    the calls, the time in C in microseconds and the mode. */
 static void report_native(const agc_vm *vm) {
@@ -793,14 +804,15 @@ static void report_native(const agc_vm *vm) {
     for (const agc_native_fn *fn = lib->fns; fn; fn = fn->next)
       if (fn->calls)
         AGC_TRACE(tr, AGC_TRACE_PROFILE, "native calls=%" PRIu64 " us=%" PRIu64 " mode=%s name=%s module=%s",
-                  fn->calls, fn->ns / 1000u, fn->dirty ? "dirty" : "short", fn->row->name, lib->name);
+                  fn->calls, fn->ns / 1000u, mode_names[fn->mode], fn->row->name, lib->name);
 }
 
-/* Binds TEXT, the LEN bytes after "module " of a signature ("TYPES CANON SYMBOL LIBRARY", DIRTY for a compute def).
+/* Binds TEXT, the LEN bytes after "module " of a signature ("TYPES CANON SYMBOL LIBRARY").
    The bytecode may hold anything, so the type blocks and the canonical type are parsed with bounds, and each block
    checked against the program, before the module is asked; then the row of SYMBOL must have the same signature, byte
    for byte, and the same mode, and the module the same types and resources. */
-agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, bool dirty, uint32_t span) {
+agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, agc_call_mode mode,
+                               uint32_t span) {
   const char *at = text, *end = text + len;
   block_list blocks = read_blocks(vm, &at, end, span);
   const char *canon = at;
@@ -828,9 +840,9 @@ agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, bool di
   if (strlen(row->signature) != canon_len || memcmp(row->signature, canon, canon_len) != 0)
     fail_with(vm, "RUNTIME-NATIVE-SIGNATURE", span, "%s in native module %s is %s, but the program declares %.*s",
               row->name, lib->name, row->signature, (int)canon_len, canon);
-  if (((row->flags & AN_DIRTY) != 0) != dirty)
-    fail_with(vm, "RUNTIME-NATIVE-SIGNATURE", span, "%s in native module %s is %s, but the program declares a %s",
-              row->name, lib->name, dirty ? "short function" : "dirty function", dirty ? "compute def" : "def");
+  if (row_mode(row) != mode)
+    fail_with(vm, "RUNTIME-NATIVE-SIGNATURE", span, "%s in native module %s is a %s function, not a %s", row->name,
+              lib->name, mode_names[row_mode(row)], mode_words[mode]);
   check_blocks(vm, lib, &blocks, span);
   agc_native_fn *fn = malloc(sizeof *fn);
   if (!fn) agc_out_of_memory();
@@ -838,7 +850,7 @@ agc_native_fn *agc_native_bind(agc_vm *vm, const char *text, size_t len, bool di
   fn->row = row;
   fn->lib = lib;
   fn->carried = lib->carried;
-  fn->dirty = dirty;
+  fn->mode = mode;
   bind_tables(fn, lib, &blocks);
   /* The row's signature is the canonical one, so its result follows the one ") -> " (no type holds a parenthesis). */
   fn->result_type = strstr(row->signature, ") -> ") + 5;
@@ -1039,7 +1051,7 @@ static void note_time(agc_vm *vm, agc_native_fn *fn, uint64_t ns, const uint64_t
     fn->calls++;
     fn->ns += ns;
   }
-  if (!AGC_LEAF_CHECK || fn->dirty || ns <= SLOW_NS) return;
+  if (!AGC_LEAF_CHECK || fn->mode != AGC_CALL_SHORT || ns <= SLOW_NS) return;
   uint64_t cpu_ns;
   if (ns < STALL_NS && cpu_before && agc_thread_cpu_ns(&cpu_ns)) ns = cpu_ns - *cpu_before;
   if (ns > SLOW_NS && !atomic_exchange(&fn->warned, true))
@@ -1063,7 +1075,7 @@ static void check_result(agc_vm *vm, const agc_native_fn *fn, agc_native_outcome
 uint32_t agc_native_arguments(agc_vm *vm, const agc_native_fn *fn, const agc_list *args, agc_value *argv,
                               agc_c_resource **held, uint32_t span) {
   /* The fuzz driver's runs have no compute pool to wait for at their end: only short calls of carried modules. */
-  if (vm->rt->no_files && (!fn->carried || fn->dirty))
+  if (vm->rt->no_files && (!fn->carried || fn->mode != AGC_CALL_SHORT))
     agc_fail(vm, "RUNTIME-NATIVE-DENIED", "native calls are off in this run", span);
   agc_list_cursor cursor;
   agc_list_cursor_begin(&cursor, args, 0);

@@ -181,10 +181,11 @@ def function_in(
   )
 end
 
-# `dirty` for a `compute def`, which runs on the compute pool, else `short`.
+# `dirty` for a `compute def`, which runs on the compute pool, `main` for a `main def`, else `short`.
 def mode_of(node: Ast.FunctionDecl) -> String
   case node.native
-    some(native) if native.compute -> "dirty"
+    some(native) if native.mode == "compute" -> "dirty"
+    some(native) if native.mode == "main" -> "main"
     _ -> "short"
   end
 end
@@ -243,6 +244,10 @@ def block_of(found: Found, library: String) -> Model.NativeBlock
 
   if floats?(functions, types)
     minor = NativeShape.API_MINOR_FLOAT32
+  end
+
+  if functions.any? do |function: Model.NativeFunction| function.mode == "main" end
+    minor = NativeShape.API_MINOR_MAIN
   end
 
   Model.NativeBlock(

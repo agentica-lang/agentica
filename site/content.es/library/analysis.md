@@ -2,7 +2,7 @@
 title: Análisis de código (std)
 weight: 8
 description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol y refs.
-source_hash: "f85615bd5488"
+source_hash: "615c4d5abcd4"
 ---
 
 `std/analysis` responde, dentro de un programa, a las preguntas que responde la línea de comandos: `import Analysis from "std/analysis"`. Las respuestas son estructuras simples. Las funciones `*_json` dan los mismos bytes que la salida `--json` de `agentica outline`, `type-at`, `symbol` y `refs` ([Línea de comandos](/cli/#query-the-code)), y `Analysis.diagnostic_json` da lo que `--json check` escribe en stderr.
@@ -93,10 +93,10 @@ Un archivo se nombra como en la línea de comandos: por su ruta canónica, relat
 Un `NativeModules` tiene los `blocks` del archivo, en el orden del código fuente; dos bloques de una misma biblioteca cuentan como uno. Un `NativeBlock` tiene:
 
 - `library`, el `NAME` tal como se escribió, y el `range` de sus declaraciones, desde la primera hasta la última, sin la línea `extern module` ni el `end` (el árbol de sintaxis no tiene lugar para ellos). Los bloques de una misma biblioteca son un solo bloque, así que su rango puede cubrir las declaraciones de otro bloque, y dos rangos pueden solaparse;
-- `functions`, cada una con su `name` tal como se escribió (`empty?`), su `mode` (`short` para un `def`, `dirty` para un `compute def`), `parameters` (`name` y `type` canónico), `result`, `signature`, `exported`, `doc` y `range`, y `types_in` y `types_out`, los nombres de las estructuras, enums y recursos que alcanzan los parámetros y el que alcanza el resultado, también a través de los campos y de los payloads, cada uno una vez, cada lista en el orden de su propio recorrido, que no es una subsecuencia del orden de `types` del bloque: para un parámetro `A{b: B}`, `B{c: C}` y un resultado `C`, el bloque lista A, C, B pero `types_in` es A, B, C, así que no las juntes por posición (un tipo solo en `types_out` lo crea el módulo y nunca se lee, y uno solo en `types_in` se lee y nunca se crea);
+- `functions`, cada una con su `name` tal como se escribió (`empty?`), su `mode` (`short` para un `def`, `dirty` para un `compute def`, `main` para un `main def`), `parameters` (`name` y `type` canónico), `result`, `signature`, `exported`, `doc` y `range`, y `types_in` y `types_out`, los nombres de las estructuras, enums y recursos que alcanzan los parámetros y el que alcanza el resultado, también a través de los campos y de los payloads, cada uno una vez, cada lista en el orden de su propio recorrido, que no es una subsecuencia del orden de `types` del bloque: para un parámetro `A{b: B}`, `B{c: C}` y un resultado `C`, el bloque lista A, C, B pero `types_in` es A, B, C, así que no las juntes por posición (un tipo solo en `types_out` lo crea el módulo y nunca se lee, y uno solo en `types_in` se lee y nunca se crea);
 - `resources`, las líneas `resource Name`, con `exported`, `doc` y `range`;
 - `types`, las estructuras y los enums que cruzan, cada uno con su `kind` (`struct` o `enum`), su `name` suelto, sus `members` (campos o variantes, con sus `types` canónicos) y su `shape`;
-- `api_major` y `api_minor`, la versión mínima de la API de C (`AN_API_MAJOR` y `AN_API_MINOR` de `agentica_native.h`) que tiene lo que usa el bloque: 1.0 para escalares y colecciones, 1.1 cuando cruza una estructura o un enum, 1.2 para un recurso, 1.6 para una `List[Float32]`.
+- `api_major` y `api_minor`, la versión mínima de la API de C (`AN_API_MAJOR` y `AN_API_MINOR` de `agentica_native.h`) que tiene lo que usa el bloque: 1.0 para escalares y colecciones, 1.1 cuando cruza una estructura o un enum, 1.2 para un recurso, 1.6 para una `List[Float32]`, 1.7 para un `main def`.
 
 Un `doc` es `""` en el registro cuando no hay ninguno, y null en el JSON. Una `signature` es el texto que debe tener la tabla de funciones del módulo, `(List[Float]) -> Optional[Summary]`, y un `shape` es el texto que debe tener su tabla de tipos, `count: Int, mean: Float` o `Empty | Number(Float) | Text(String)`. Los escribe el código con el que el compilador vincula una llamada, así que son los bytes que compara el cargador. Un `shape` es el texto que sigue a `=` en el `{S<index>=...}` o `{E<index>=...}` que escribe el compilador, cuyo `<index>` es el lugar del tipo en el programa y no forma parte de la respuesta.
 

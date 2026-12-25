@@ -54,6 +54,9 @@ joins the pool, and the pool would wait for a FIFO that never writes.
   bits, at most 16384): a cancel skips a queued one and drops the key of a
   running one. What the end of the run does
   with compute calls is in §14.4 (steps 0 and 3).
+- **Native main calls** (`main def`) are compute calls that run on the main
+  thread of the process (§16.9, "The main thread"). All the rules of the item
+  above hold for them.
 
 Known exceptions (the mechanisms are in §10.2.2):
 
@@ -200,10 +203,10 @@ seconds by default, set with
 2026-10-13. At exit, stdout and stderr count as part of the file
 flush. **When `main` ends, the program ends.** The steps are:
 
-0. start no queued compute job any more, a KDF derivation or an RSA key
-   generation included (`rt->over`, read by `run_compute` in `vm/loop.c`), and drop the compute
-   calls that no pool thread has started (`agc_ffi_stop_queued` in
-   `vm/ffi.c`): a call is made in full or never, one CAS on its phase decides;
+0. start no queued compute job any more, a main call, a KDF derivation or an RSA
+   key generation included (`rt->over`, read by `run_compute` in `vm/loop.c`),
+   and drop the compute calls that no pool thread has started
+   (`agc_ffi_stop_queued` in `vm/ffi.c`): a call is made in full or never, one CAS on its phase decides;
 1. kill child processes (`close_children`, about 2 seconds at most, driving the
    loop for their exit callbacks, §10.4 Close);
 2. flush stdout, stderr and open files (the file flush within the flush limit);
@@ -253,7 +256,9 @@ flush limit. A second signal that comes before the children are stopped waits
 for step 1, so children are never left behind.
 
 `agc_launch_settle` in `vm/launch.c` runs this path for every way the run ends
-(§10.2.2, "End of run" and "Stop signals"). `agc_io_close` serves only the
+(§10.2.2, "End of run" and "Stop signals"). In UI mode it runs on the VM
+thread, and `_exit` ends the main thread with the process, in or out of a main
+call (§16.9, "The main thread"). `agc_io_close` serves only the
 in-process harnesses and the single binary, which closes the front end's loop
 before it runs the program in a new runtime. The Windows stdin reader is not
 joined: a read that the close cannot cancel stays in `_read` and takes the next

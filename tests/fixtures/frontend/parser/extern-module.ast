@@ -1,7 +1,7 @@
-program #33 0:1:1-305:10:1
-  declaration: export-decl #28 51:3:3-63:4:1 doc="A connection."
+program #38 0:1:1-368:12:1
+  declaration: export-decl #32 51:3:3-63:4:1 doc="A connection."
     declaration: resource-decl #0 51:3:3-63:4:1 name="Db" free="" module="sqlite_native" doc="A connection."
-  declaration: export-decl #29 90:5:3-140:6:1 doc="Opens the database."
+  declaration: export-decl #33 90:5:3-140:6:1 doc="Opens the database."
     declaration: function-decl #7 90:5:3-140:6:1 name="open" doc="Opens the database." library="sqlite_native" codes="" module=true
       param: param #2 99:5:12-111:5:24 name="path"
         type: type-ref #1 105:5:18-111:5:24 name="String"
@@ -9,7 +9,7 @@ program #33 0:1:1-305:10:1
         type: type-ref #3 120:5:33-123:5:36 name="Int"
       result: type-ref #6 128:5:41-139:5:52 name="Result"
         arg: type-ref #5 135:5:48-138:5:51 name="Int"
-  declaration: export-decl #30 142:6:3-224:7:1
+  declaration: export-decl #34 142:6:3-224:7:1
     declaration: function-decl #18 142:6:3-224:7:1 name="query" library="sqlite_native" codes="" compute=true module=true
       param: param #9 160:6:21-167:6:28 name="db"
         type: type-ref #8 164:6:25-167:6:28 name="Int"
@@ -21,14 +21,19 @@ program #33 0:1:1-305:10:1
       result: type-ref #17 206:6:67-223:6:84 name="Result"
         arg: type-ref #16 213:6:74-222:6:83 name="List"
           arg: type-ref #15 218:6:79-221:6:82 name="Row"
-  declaration: export-decl #31 226:7:3-259:8:1
-    declaration: function-decl #22 226:7:3-259:8:1 name="autocommit?" library="sqlite_native" codes="" module=true
-      param: param #20 242:7:19-249:7:26 name="db"
-        type: type-ref #19 246:7:23-249:7:26 name="Int"
-      result: type-ref #21 254:7:31-258:7:35 name="Bool"
-  declaration: export-decl #32 261:8:3-301:9:1
-    declaration: function-decl #27 261:8:3-301:9:1 name="connect" library="sqlite_native" codes="" module=true
-      param: param #24 273:8:15-285:8:27 name="path"
-        type: type-ref #23 279:8:21-285:8:27 name="String"
-      result: type-ref #26 290:8:32-300:8:42 name="Result"
-        arg: type-ref #25 297:8:39-299:8:41 name="Db"
+  declaration: export-decl #35 254:8:3-287:9:1 doc="Shows the busy cursor."
+    declaration: function-decl #22 254:8:3-287:9:1 name="busy?" doc="Shows the busy cursor." library="sqlite_native" codes="" main=true module=true
+      param: param #20 269:8:18-277:8:26 name="on"
+        type: type-ref #19 273:8:22-277:8:26 name="Bool"
+      result: type-ref #21 282:8:31-286:8:35 name="Bool"
+  declaration: export-decl #36 289:9:3-322:10:1
+    declaration: function-decl #26 289:9:3-322:10:1 name="autocommit?" library="sqlite_native" codes="" module=true
+      param: param #24 305:9:19-312:9:26 name="db"
+        type: type-ref #23 309:9:23-312:9:26 name="Int"
+      result: type-ref #25 317:9:31-321:9:35 name="Bool"
+  declaration: export-decl #37 324:10:3-364:11:1
+    declaration: function-decl #31 324:10:3-364:11:1 name="connect" library="sqlite_native" codes="" module=true
+      param: param #28 336:10:15-348:10:27 name="path"
+        type: type-ref #27 342:10:21-348:10:27 name="String"
+      result: type-ref #30 353:10:32-363:10:42 name="Result"
+        arg: type-ref #29 360:10:39-362:10:41 name="Db"

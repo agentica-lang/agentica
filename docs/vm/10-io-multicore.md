@@ -123,10 +123,12 @@ The multicore model (threads, queues and ownership) is in §16
 - **GC.** The build flags and the thread registration rules are in §11. The
   schedulers register with `agc_gc_thread_enter` and leave with
   `agc_gc_thread_leave`; the main thread calls `agc_gc_allow_threads` once after
-  `agc_init`, which also starts the mark threads (never with N=1). The libuv
+  `agc_init`, which also starts the mark threads (never with N=1, but for UI
+  mode, §16.9, "The main thread"). The libuv
   pool threads and the Windows stdin reader stay unregistered on purpose: they
   touch only `malloc` memory. The runtime struct is GC memory, reached from the
-  `agc_vm` that stays on the main thread's stack for the whole run. Where GC
+  `agc_vm` that stays on the main thread's stack for the whole run (on the VM
+  thread's in UI mode). Where GC
   pointers may live is in §16.5, "GC rule". Collections stop the world; that
   cost is accepted. Boehm stops threads with signals installed with
   `SA_RESTART`. The VM's syscall paths retry on `EINTR`, and libuv signal

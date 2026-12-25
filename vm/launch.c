@@ -74,6 +74,19 @@ typedef struct {
   char data[65536];
 } cover_file;
 
+/* What run_beside_main hands to the VM thread. */
+typedef struct {
+  agc_vm *vm;
+  agc_sys_mutex lock;
+  agc_sys_cond wake;
+  bool scanned;
+#if !defined(_WIN32)
+  sigset_t signals;
+#endif
+} vm_start;
+
+#define VM_THREAD_FIX "free memory"
+
 #ifndef _WIN32
 static bool urandom_entropy(uint8_t *out, size_t len) {
   int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -419,10 +432,79 @@ void agc_launch_exit(int code) {
 #endif
 }
 
-void agc_launch_end(agc_vm *vm, agc_outcome outcome) {
+/* The last answer of the session child (vm/session.c), sent within the flush limit (at least a second), as the other
+   writes at the end of a run, and caught like theirs. A failure that went to the front end of the session is not shown
+   again here; the run still ends with 1. */
+static void session_ended(agc_vm *vm, agc_outcome *outcome) {
+  if (AGC_CATCH(vm->fail) == 0) {
+    uint64_t limit = vm->rt->flush_timeout > 1000 ? (uint64_t)vm->rt->flush_timeout : 1000;
+    if (agc_session_ended(vm, outcome, agc_clock_ms() + limit, agc_io_stop_signal))
+      *outcome = (agc_outcome){.kind = AGC_EXITED, .exit_code = 1};
+    return;
+  }
+  /* As in say_goodbye: a failure on the way is the run's outcome, shown once by agc_launch_settle, unless the run had
+     failed already, whose failure stays. */
+  agc_sync_reset(vm);
+  if (outcome->kind != AGC_FAILED) *outcome = *vm->outcome;
+}
+
+static _Noreturn void run_to_end(agc_vm *vm) {
+  agc_outcome outcome = agc_vm_run(vm);
+  if (vm->rt->session) session_ended(vm, &outcome);
   int code = agc_launch_settle(vm, &outcome);
   agc_output_end(vm);
   agc_launch_exit(code);
+}
+
+/* The VM thread of UI mode owns the run, up to the exit of the process. The stop signals, blocked in the thread that
+   started it, are its own again (`signals`). The collector scans this stack once `scanned` is set. */
+static void vm_thread(void *arg) {
+  vm_start *start = arg;
+#if !defined(_WIN32)
+  pthread_sigmask(SIG_SETMASK, &start->signals, NULL);
+#endif
+  if (!agc_gc_thread_enter()) agc_thread_start_failed("the VM thread", 0, VM_THREAD_FIX);
+  agc_vm *vm = start->vm;
+  agc_sys_mutex_lock(&start->lock);
+  start->scanned = true;
+  agc_sys_cond_signal(&start->wake);
+  agc_sys_mutex_unlock(&start->lock);
+  run_to_end(vm);
+}
+
+/* UI mode (docs/vm/16-architecture.md §16.9, "The main thread"). `start` stays on this stack, which outlives the VM
+   thread's use of it: this thread never returns. It blocks the stop signals before the other thread exists, so none of
+   them is handled here, and leaves the collector for good only once the VM thread keeps `vm` alive. */
+static _Noreturn void run_beside_main(agc_vm *vm) {
+  vm_start start = {.vm = vm};
+  void *thread = agc_threads_new(1);
+  agc_compute *pool = agc_io_open_main(vm);
+  if (!pool) {
+    fputs("agentica: cannot make the pool of the main thread: the system refused an event loop or a lock (ulimit -n)\n",
+          stderr);
+    agc_launch_exit(70);
+  }
+  if (agc_sys_mutex_init(&start.lock) != 0 || agc_sys_cond_init(&start.wake) != 0)
+    agc_thread_start_failed("the VM thread", 0, VM_THREAD_FIX);
+#if !defined(_WIN32)
+  agc_io_block_stop(&start.signals);
+#endif
+  agc_gc_allow_threads();
+  int err = agc_thread_start(thread, 0, vm_thread, &start);
+  if (err) agc_thread_start_failed("the VM thread", err, VM_THREAD_FIX);
+  agc_sys_mutex_lock(&start.lock);
+  while (!start.scanned) agc_sys_cond_wait(&start.wake, &start.lock);
+  agc_sys_mutex_unlock(&start.lock);
+  agc_gc_thread_leave();
+  agc_compute_serve(pool);
+  agc_internal_abort("the main pool closed before the end of the process");
+}
+
+void agc_launch_run(agc_vm *vm) {
+  /* Test-only: AGENTICA_VM_TEST_MAIN_THREAD=1 runs any program in UI mode. */
+  const char *forced = getenv("AGENTICA_VM_TEST_MAIN_THREAD");
+  if (vm->rt->program->native_main || (forced && strcmp(forced, "1") == 0)) run_beside_main(vm);
+  run_to_end(vm);
 }
 
 #ifdef _WIN32

@@ -51,7 +51,7 @@ c_field          = [ DOC, NL ], NAME, ":", ( c_field_type | TYPE_NAME ),
                    [ "=", expression ], NL ;
 c_field_type     = "C", ".", ( "Int32" | "Int64" | "Double" | "Float" | "Bool"
                    | "Pointer" ) ;
-module_member    = [ DOC, NL ], [ "compute" ], "def", NAME,
+module_member    = [ DOC, NL ], [ "compute" | "main" ], "def", NAME,
                    "(", [ parameters ], ")", "->", type, NL ;
 
 struct_decl      = "struct", TYPE_NAME, [ type_parameters ], NL,
@@ -236,7 +236,10 @@ written against the VM's C API (section 6d). `NAME` follows the library rule
 above, `[native.NAME]` of a package included. Each member is a `def` or
 `compute def` with no body, named as the module's table names it (`?` and `!`
 allowed), with Agentica types; the checker says which cross
-(`CHECK-NATIVE-TYPE`, section 6d). A member may also be `resource Name`, a
+(`CHECK-NATIVE-TYPE`, section 6d). A member may be a `main def` too, a function
+that runs on the main thread of the process (section 6d): `main` is a word only
+before `def` in this block, and in an `extern "library"` block it is
+`PARSE-UNEXPECTED-TOKEN` at it. A member may also be `resource Name`, a
 resource of the module's resource table, which frees it. A `callback` or
 `struct` line, an out parameter, a `...` and a C name after `=` are
 `PARSE-EXTERN-MODULE` at the word, the parameter, the `...` or the `=`, and so

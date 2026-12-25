@@ -308,11 +308,11 @@ end
 ## Returns the `extern module "NAME"` blocks of the file `path`, for a tool that generates code for a native module
 ## (the C header, the codecs). The file is linked and checked with what it imports and needs no `main`, as for
 ## `type_at`. Each block gives its `library` as written, its functions (`short` for a `def`, `dirty` for a
-## `compute def`, with the parameters, the result and the `signature` the module's function table must have), its
-## `resources`, the structs and enums that cross (`types`, each with the `shape` the module's type table must have)
-## and the `api_major` and `api_minor` of the C API it needs. The signatures and shapes are written by the code that
-## the compiler binds a call with, so they are the bytes the loader compares. An unreadable or wrong file is an error,
-## as for `type_at`.
+## `compute def`, `main` for a `main def`, with the parameters, the result and the `signature` the module's function
+## table must have), its `resources`, the structs and enums that cross (`types`, each with the `shape` the module's
+## type table must have) and the `api_major` and `api_minor` of the C API it needs. The signatures and shapes are
+## written by the code that the compiler binds a call with, so they are the bytes the loader compares. An unreadable or
+## wrong file is an error, as for `type_at`.
 def native_modules(session: Session, path: String) -> Result[NativeModules]
   settings = Sessions.asking(session.internal)
   case Core.native_modules(session.internal.cache, settings, path)
