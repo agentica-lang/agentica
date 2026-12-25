@@ -155,7 +155,7 @@ in a PR that rewrites the goldens.
   `vm/crypto.c`: a started call cannot be stopped, and it holds a compute pool
   thread), then park the task on a compute job (`agc_io_compute`; refused with
   `RUNTIME-NATIVE-CALLBACK` inside a callback of native code). Password and key
-  copies are wiped.
+  copies are wiped. Their memory counts against `--max-heap` (6.3).
 - `OpenSSL.RSA.public_encrypt_oaep` takes a public `RSA` key from the first PEM
   block of at most 64 KiB (no passphrase callback) of 43 to 2048 bytes, with an
   odd modulus and an odd exponent from 3 to 64 bits, and data of at most the key

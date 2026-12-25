@@ -257,8 +257,9 @@ static size_t heap_in_use(void) {
 #endif
 }
 
-/* Memory outside the collector's heap that --max-heap counts (yyjson's blocks, the mappings of the young check
-   mode), of every thread. The bytes are added first, so two takers cannot both fit in the same room. */
+/* Memory outside the collector's heap that --max-heap counts (yyjson's blocks, the key derivations of vm/crypto.c, the
+   mappings of the young check mode), of every thread. agc_heap_take adds the bytes first, so two takers cannot both fit
+   in the same room. */
 static atomic_size_t heap_outside; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool fits(size_t outside) {
@@ -278,6 +279,7 @@ bool agc_heap_tight(void) {
    garbage. On a thread the collector knows, outside its lock. */
 bool agc_heap_room(size_t outside) {
   if (!heap_limit || fits(outside)) return true;
+  if (outside >= heap_limit) return false;
 #ifndef AGC_NO_GC
   GC_gcollect();
 #endif
@@ -287,6 +289,20 @@ bool agc_heap_room(size_t outside) {
 void agc_heap_take(size_t bytes) {
   size_t held = atomic_fetch_add(&heap_outside, bytes);
   if (held > SIZE_MAX - bytes || !agc_heap_room(held + bytes)) agc_heap_limit_reached();
+}
+
+/* Added only once they fit, unlike in agc_heap_take: of two calls that do not fit together, one gets the room. A count
+   that dropped while a collection ran is tried again. */
+bool agc_heap_try(size_t bytes) {
+  size_t held = atomic_load(&heap_outside);
+  do {
+    while (bytes > SIZE_MAX - held || !agc_heap_room(held + bytes)) {
+      size_t before = held;
+      held = atomic_load(&heap_outside);
+      if (held >= before) return false;
+    }
+  } while (!atomic_compare_exchange_weak(&heap_outside, &held, held + bytes));
+  return true;
 }
 
 void agc_heap_give(size_t bytes) { atomic_fetch_sub(&heap_outside, bytes); }

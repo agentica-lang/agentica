@@ -317,6 +317,6 @@ Terminal.size() -> Result[Terminal.Size]             # rows, cols of stdout's (e
   `code.closed`. An entry that another task's `System.exit` cut has the problem
   `RUNTIME-TASK-CANCELLED`.
 - `allow` takes `Code.Access.Files`, `Net`, `Run` and `Env`; native code never
-  runs. It is not a container, and `max_heap` leaves out native buffers
-  (`OpenSSL.KDF.scrypt`) and the compile: run hostile code inside a container
-  with a memory limit as well.
+  runs. It is not a container, and `max_heap` leaves out native buffers (files,
+  sockets, zlib) and the compile: run hostile code inside a container with a
+  memory limit as well.

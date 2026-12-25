@@ -53,6 +53,8 @@ OpenSSL.KDF.scrypt(password: Bytes, salt: Bytes, n: Int, r: Int, p: Int, length:
   plaintext. `auth_data` is authenticated, not encrypted.
 - KDF: `length` 1 to 1048576, scrypt's `n` a power of 2; values past the
   limits (iterations, scrypt memory about 1 GiB per call) give an `error(...)`.
+  With `--max-heap`, the memory of the calls that run or wait counts, and one
+  that does not fit is an error of kind `crypto.failed`: run fewer at once.
   OWASP advises 600000 iterations for PBKDF2-HMAC-SHA256, and scrypt with
   `n = 131072, r = 8, p = 1`. A call runs on the compute pool: its task waits
   and the other tasks keep running. Compare a derived key with
