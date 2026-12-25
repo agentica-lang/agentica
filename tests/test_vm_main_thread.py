@@ -4,7 +4,9 @@ form of a run that keeps that thread free for them (docs/vm/16-architecture.md Â
 The module is tests/fixtures/native/fake_ui.c, which asks the operating system which thread it runs on. A gate holds a
 main function at will, so no case here depends on how long a call takes. Each case runs at one scheduler and at four.
 """
+import json
 import signal
+import time
 
 import pytest
 
@@ -22,6 +24,7 @@ UI = """extern module "LIBRARY"
   main def held_item(items: List[String], index: Int) -> String
   main def window(id: Int) -> Window
   main def window_id(window: Window) -> Int
+  main def use_window(window: Window) -> Void
   def windows_freed() -> Int
   def gate(on: Bool) -> Void
   def waiting() -> Int
@@ -85,18 +88,29 @@ end
     assert result.code == 0 and "1 passed" in result.stdout, result.stdout + result.stderr
 
 
-# With no main def the only scheduler is the first thread, as before; the test switch moves it.
+# With no main def the only scheduler is the first thread, as before; a main def that nothing calls, or the test switch,
+# moves it.
 @NATIVE_CALLS
-def test_a_program_without_a_main_def_keeps_the_first_thread(tmp_path, fake_ui):
-    module = 'extern module "LIBRARY"\n  def short_here?() -> Bool\nend\n\n'
+@pytest.mark.parametrize("declared, switch, expected", [
+    ("", None, "true\n"), ("  main def main_here?() -> Bool\n", None, "false\n"), ("", "1", "false\n"),
+])
+def test_only_a_program_with_a_main_def_leaves_the_first_thread(tmp_path, fake_ui, declared, switch, expected):
+    module = 'extern module "LIBRARY"\n%s  def short_here?() -> Bool\nend\n\n' % declared
     body = "def main() -> Void\n  puts(short_here?())\nend\n"
-    for switch, expected in ((None, "true\n"), ("1", "false\n")):
-        result = run_ui(tmp_path, fake_ui, body, "1", module=module, env={"AGENTICA_VM_TEST_MAIN_THREAD": switch})
-        assert (result.code, result.stdout, result.stderr) == (0, expected, "")
+    result = run_ui(tmp_path, fake_ui, body, "1", module=module, env={"AGENTICA_VM_TEST_MAIN_THREAD": switch})
+    assert (result.code, result.stdout, result.stderr) == (0, expected, "")
+
+
+@NATIVE_CALLS
+def test_deny_native_refuses_a_block_with_only_a_main_def(tmp_path, fake_ui):
+    module = 'extern module "LIBRARY"\n  main def main_here?() -> Bool\nend\n\n'
+    result = run_ui(tmp_path, fake_ui, "def main() -> Void\n  puts(main_here?())\nend\n", "1", "--deny-native",
+                    module=module)
+    assert (diagnostic(result, 2)[0], result.stdout) == ("RUNTIME-NATIVE-DENIED", "")
 
 
 # While one main function waits, timers, files and other tasks go on; the calls that came meanwhile then run one at a
-# time, in the order they came.
+# time, in the order they came (with several schedulers the order of the tasks' calls is not fixed).
 @NATIVE_CALLS
 @both_counts
 def test_main_calls_run_in_order_beside_the_other_tasks(tmp_path, fake_ui, schedulers):
@@ -116,13 +130,16 @@ def test_main_calls_run_in_order_beside_the_other_tasks(tmp_path, fake_ui, sched
   for t in queued
     Task.await(t)
   end
-  puts([marks(), [most_at_once()]])
+  puts([most_at_once()])
+  puts(marks())
 end
 """
     path = write_program(tmp_path, fake_ui, body)
     result = agentica("--schedulers", schedulers, path, tmp_path / "note.txt", timeout=scaled(60))
-    assert (result.code, result.stdout, result.stderr) == (
-        0, "written\n[0, 5]\ntwo@main\n[[1, 2, 3, 4, 5, 6], [1]]\n", "")
+    *shown, marks = result.stdout.splitlines()
+    assert (result.code, shown, result.stderr) == (0, ["written", "[0, 5]", "two@main", "[1]"], "")
+    order = json.loads(marks)
+    assert (order if schedulers == "1" else sorted(order)) == [1, 2, 3, 4, 5, 6]
 
 
 # A cancelled call that runs goes on alone and its result, a resource, is freed once; one still queued never runs. An
@@ -224,6 +241,28 @@ def test_the_run_ends_while_a_main_call_runs(tmp_path, fake_ui, schedulers, end,
     assert (result.code, result.stdout) == (status, "ready\n"), result.stderr
     if code:
         assert diagnostic(result, status)[0] == code
+
+
+# The run ends while a main call holds a window: it waits for the call, frees the window once after it, and does not
+# wait for the flush limit.
+@NATIVE_CALLS
+@both_counts
+def test_the_end_of_the_run_waits_for_a_main_call_that_holds_a_resource(tmp_path, fake_ui, schedulers):
+    body = """def use(id: Int) -> Void
+  use_window(window(id))
+end
+
+def main() -> Void
+  gate(true)
+  Task.spawn(&use, 1)
+  until_waiting(2)
+  puts("ready")
+end
+"""
+    start = time.monotonic()
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "20000")
+    assert (result.code, result.stdout, result.stderr.splitlines()) == (0, "ready\n", ["freed after the call"])
+    assert time.monotonic() - start < 20
 
 
 @NATIVE_CALLS

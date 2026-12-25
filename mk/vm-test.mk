@@ -333,7 +333,7 @@ test-shared: dist/agentica$(EXE)
 
 # Modules where the thread that runs the VM shows (signals, streams, sockets, processes, native calls), with every VM off
 # the main thread (UI mode, docs/vm/16-architecture.md §16.9, "The main thread"). platforms.yml runs it on each system.
-VM_MAIN_THREAD_MODULES := tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_tcp.py tests/test_process.py tests/test_vm_child_channel.py tests/test_vm_native.py
+VM_MAIN_THREAD_MODULES := tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_tcp.py tests/test_process.py tests/test_vm_child_channel.py tests/test_vm_native.py tests/test_windows_console_stop.py
 test-main-thread: dist/agentica$(EXE)
 	AGENTICA_VM_TEST_MAIN_THREAD=1 $(MAKE) --no-print-directory test-py TESTS="$(VM_MAIN_THREAD_MODULES)"
 

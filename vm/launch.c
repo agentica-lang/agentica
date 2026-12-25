@@ -473,13 +473,18 @@ static void vm_thread(void *arg) {
 }
 
 /* UI mode (docs/vm/16-architecture.md §16.9, "The main thread"). `start` stays on this stack, which outlives the VM
-   thread's use of it: this thread never returns. It blocks the stop signals before the other thread exists, so none is
-   ever handled here, and leaves the collector for good only once the VM thread keeps `vm` alive. */
+   thread's use of it: this thread never returns. It blocks the stop signals before the other thread exists, so none of
+   them is handled here, and leaves the collector for good only once the VM thread keeps `vm` alive. */
 static _Noreturn void run_beside_main(agc_vm *vm) {
   vm_start start = {.vm = vm};
   void *thread = agc_threads_new(1);
   agc_compute *pool = agc_io_open_main(vm);
-  if (!pool || agc_sys_mutex_init(&start.lock) != 0 || agc_sys_cond_init(&start.wake) != 0)
+  if (!pool) {
+    fputs("agentica: cannot make the pool of the main thread: the system refused an event loop or a lock (ulimit -n)\n",
+          stderr);
+    agc_launch_exit(70);
+  }
+  if (agc_sys_mutex_init(&start.lock) != 0 || agc_sys_cond_init(&start.wake) != 0)
     agc_thread_start_failed("the VM thread", 0, VM_THREAD_FIX);
 #if !defined(_WIN32)
   agc_io_block_stop(&start.signals);

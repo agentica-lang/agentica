@@ -649,11 +649,11 @@ one exit path are as in §16.1 to §16.6. What differs:
   stack, which does all that the main thread does otherwise: the only scheduler
   at N = 1, the I/O thread at N > 1, the stop signals and the exit path. No
   other program starts one, and the front end never runs this way.
-  - The main thread blocks the stop signals before the VM thread exists, and
-    the VM thread puts the old mask back, so no signal is ever handled on the
-    main thread. It leaves the collector once the VM thread is registered and
-    keeps the `agc_vm` alive, so a collection never stops it. N = 1 needs
-    `agc_gc_allow_threads` here.
+  - The main thread blocks the stop signals and SIGWINCH before the VM thread
+    exists, and the VM thread puts the old mask back, so none of those is
+    handled on the main thread; it does not block any other signal. It leaves
+    the collector once the VM thread is registered and keeps the `agc_vm` alive,
+    so a collection never stops it. N = 1 needs `agc_gc_allow_threads` here.
   - It then serves the **main pool**: a compute pool that starts no thread and
     whose one worker is the thread that calls `agc_compute_serve`. A main call
     is a compute job with `AGC_JOB_MAIN`: the same dirty call, arguments, cancel

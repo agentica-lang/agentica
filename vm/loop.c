@@ -1236,12 +1236,14 @@ void agc_io_service_reset(agc_vm *vm) {
 void agc_io_hand_off(agc_vm *vm, bool on) {
   agc_loop *loop = vm->rt->loop;
   if (!loop) return;
+  /* The main pool stays, so only the first call counts its direct items. */
+  bool ended = !on && loop->hand_off;
   loop->hand_off = on;
   if (!on && loop->direct) {
     agc_compute_end_direct(loop->direct);
     loop->direct = NULL;
   }
-  if (!on && loop->main) agc_compute_end_direct(loop->main);
+  if (ended && loop->main) agc_compute_end_direct(loop->main);
 }
 
 void agc_io_wake(agc_vm *vm) {

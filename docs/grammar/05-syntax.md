@@ -51,7 +51,7 @@ c_field          = [ DOC, NL ], NAME, ":", ( c_field_type | TYPE_NAME ),
                    [ "=", expression ], NL ;
 c_field_type     = "C", ".", ( "Int32" | "Int64" | "Double" | "Float" | "Bool"
                    | "Pointer" ) ;
-module_member    = [ DOC, NL ], [ "compute" ], "def", NAME,
+module_member    = [ DOC, NL ], [ "compute" | "main" ], "def", NAME,
                    "(", [ parameters ], ")", "->", type, NL ;
 
 struct_decl      = "struct", TYPE_NAME, [ type_parameters ], NL,

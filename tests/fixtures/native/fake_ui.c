@@ -9,6 +9,7 @@
 #include "../../../vm/agentica_native.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -26,9 +27,10 @@
 #define SEEN_MAX 64
 
 /* The gate of the held functions: ENTERED counts the calls that came to it, OPEN lets them go. INSIDE counts the main
-   functions that run now and MOST_INSIDE the most at once; SEEN lists the numbers that `mark` got, in order. */
+   functions that run now and MOST_INSIDE the most at once; SEEN lists the numbers that `mark` got, in order.
+   TELLS_FREE: a window that is freed says so on stderr. */
 static atomic_int entered, inside, most_inside, freed;
-static atomic_bool gate_is_open;
+static atomic_bool gate_is_open, tells_free;
 static atomic_llong seen[SEEN_MAX];
 static atomic_int seen_count;
 
@@ -73,11 +75,12 @@ static void short_sleep(void) {
 #endif
 }
 
-/* Until the gate opens; the 60 seconds only keep a broken test from hanging. */
+/* Until the gate opens. The 600 seconds are longer than any limit of a test, so an exit that waits for the call fails,
+   and only end a process that a broken test left behind. */
 static void wait_for_gate(void) {
   atomic_fetch_add(&entered, 1);
   time_t start = time(NULL);
-  while (!atomic_load(&gate_is_open) && time(NULL) - start < 60) short_sleep();
+  while (!atomic_load(&gate_is_open) && time(NULL) - start < 600) short_sleep();
 }
 
 static void enter(void) {
@@ -142,6 +145,21 @@ static an_term held_item(an_env *env, int argc, const an_term *argv) {
 static void window_free(void *state) {
   (void)state;
   atomic_fetch_add(&freed, 1);
+  if (atomic_load(&tells_free))
+    fputs(atomic_load(&inside) ? "freed during the call\n" : "freed after the call\n", stderr);
+}
+
+/* Holds its window for a while and then returns by itself, with no gate: the run may end meanwhile. */
+static an_term use_window(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  int64_t *state = NULL;
+  if (!an_get_resource(env, argv[0], 0, (void **)&state)) return an_badarg(env, 0);
+  atomic_store(&tells_free, true);
+  enter();
+  atomic_fetch_add(&entered, 1);
+  for (int k = 0; k < 500; k++) short_sleep();
+  leave();
+  return an_void(env);
 }
 
 static an_term window_new(an_env *env, int argc, const an_term *argv) {
@@ -191,6 +209,7 @@ static const an_function functions[] = {
   {"held_item", "(List[String], Int) -> String", held_item, AN_MAIN},
   {"window", "(Int) -> Window", window_new, AN_MAIN | AN_FRESH},
   {"window_id", "(Window) -> Int", window_id, AN_MAIN},
+  {"use_window", "(Window) -> Void", use_window, AN_MAIN},
   {"windows_freed", "() -> Int", windows_freed, AN_SHORT},
   {"gate", "(Bool) -> Void", gate, AN_SHORT},
   {"waiting", "() -> Int", waiting, AN_SHORT},

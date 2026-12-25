@@ -116,8 +116,11 @@ The design (trie, unboxed Int, Float and Float32 leaves, builders, costs) is
   nested run is `cold`, so `plain_turn` keeps its place (`make layout-check`).
 - A signature that starts with `compute ` runs on the compute pool
   (`vm/compute.c`, `agc_io_compute` in `vm/loop.c`), and the task parks.
-- `native_module.c`: a signature whose word after any `compute ` is `module `
-  is a function of a native module (`vm/agentica_native.h`):
+  One that starts with `main ` (only before `module `) is a call of
+  `Native.call_main` and runs on the main pool, which the main thread serves
+  (`agc_io_main`; `docs/vm/16-architecture.md` §16.9, "The main thread").
+- `native_module.c`: a signature whose word after any `compute ` or `main ` is
+  `module ` is a function of a native module (`vm/agentica_native.h`):
   `"module TYPES CANON SYMBOL LIBRARY"`, CANON the canonical Agentica type
   (`(Int, String) -> List[Int]`) and TYPES a `{S<index>=SHAPE}` or
   `{E<index>=SHAPE}` per struct or enum it reaches (`lower_native.agc`), each
