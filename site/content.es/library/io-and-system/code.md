@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "0f8a6ac72069"
+source_hash: "8e4e8b6a893c"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -162,7 +162,7 @@ RUNTIME-INDEX-OUT-OF-RANGE: index 5 is outside a list of length 2
 |---|---|
 | `Files` | `File`, `Dir` y `Path`, y los imports de archivos, desde el directorio de trabajo del llamador |
 | `Net` | `TCP`, `UDP`, `TLS`, `DNS` y `std/http` |
-| `Run` | `Process`: los programas que el código inicia no tienen ninguno de estos límites, y uno que deje en marcha puede seguir después de él. Si ese programa retiene los flujos de salida, se pierde el error estándar, un heap lleno es el código de salida 70 sin `problem`, y la salida que supera el límite se pierde entera |
+| `Run` | `Process`: los programas que el código inicia no tienen ninguno de estos límites, y uno que deje en marcha puede seguir después de él |
 | `Env` | `System.env`: el entorno del llamador |
 
 - Una llamada no permitida le devuelve al código un `error` de la familia `denied` (mira [Clases de los builtins](/library/errors/error/#builtin-kinds)).

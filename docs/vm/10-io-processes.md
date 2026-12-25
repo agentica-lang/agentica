@@ -182,10 +182,13 @@ systems get none.
   blocks. The stdout limit counts unread bytes. Stderr keeps its first 1 MiB.
 - **Output.** `Process.output` is a wait that is ready when the child has
   exited, stdout is at EOF or has a read error, and stderr is at EOF. When only
-  the exit is missing at the deadline, the timer's `pause` ends the wait with
-  the output, whose status is `none`. The record is built from the pending
-  bytes, with U+FFFD for invalid UTF-8, and nothing is consumed. It charges a
-  turn cost by the bytes it copies.
+  one of the two has come at the deadline, the exit or the end of the streams,
+  the timer's `pause` ends the wait with what came: the status is `none`, or
+  `closed` is false (a grandchild holds the pipes). It does not count the bytes
+  that the child left in the pipes, as `wait` does for stderr: with `closed`
+  false more may come, from the child too, and a second `Process.output` gives
+  it. The record is built from the pending bytes, with U+FFFD for invalid UTF-8,
+  and nothing is consumed. It charges a turn cost by the bytes it copies.
 - **Close.** `shut` sends `SIGTERM` to a running captured child and starts a
   1-second grace timer. The pipes close, and the program sees
   `process: process is closed` at once. When the timer fires, `SIGKILL` is sent,

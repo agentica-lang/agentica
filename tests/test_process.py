@@ -891,3 +891,27 @@ def test_output_has_the_status_once_the_program_ended_and_none_while_it_runs(tmp
     kept = 'ok(Process.Output(stdout: "", stderr: "err\\n", truncated: false, status: %s, closed: true))'
     assert result.stdout.splitlines() == [
         'ok("out")', "true", kept % "none", kept % "some(3)"]
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_output_gives_what_came_when_the_program_ended_and_its_child_holds_its_streams(tmp_path, schedulers):
+    child = write(tmp_path, "child.py", LEAVES_ONE_BEHIND)
+    stop = tmp_path / "stop"
+    program = ("def main() -> Void\n"
+               "  p = Process.spawn_captured(%s, [%s, %s]).unwrap!\n"
+               "  puts(Process.wait(p, 30000))\n"
+               "  show(p, 300)\n"
+               "  File.write_text(%s, \"\", 5000).unwrap!\n"
+               "  show(p, 30000)\n"
+               "  Process.close(p)\n"
+               "end\n\n"
+               "def show(p: Process, timeout_ms: Int) -> Void\n"
+               "  out = Process.output(p, timeout_ms).unwrap!\n"
+               "  puts(\"#{out.stderr.length} #{out.truncated} #{out.status} #{out.closed}\")\n"
+               "end\n" % tuple(agc_literal(str(word)) for word in (BASE_PYTHON, child, stop, stop)))
+    try:
+        result = cli_run("--schedulers", schedulers, write(tmp_path, "left.agc", program))
+    finally:
+        stop.touch()
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines() == ["ok(4)", "300000 false some(4) false", "300000 false some(4) true"]

@@ -991,10 +991,12 @@ static void give_back(const request *q) {
    the step that `expired` posts when the task saw the timeout first. The request leaves its slot. A read or a send
    closes the child even when it was finished: its task got the timeout, so the line or the write status it carries
    is lost, and the child must then look closed, as at N = 1. A poll_line keeps the child (give_back). An output whose
-   streams have ended while the child runs on has all there is: its wait ends here with that, before EXPIRED. */
+   child has ended, or closed its streams, ends its wait here with what came, before EXPIRED: another program may hold
+   the streams for ever. */
 static void stop_request(void *data) {
   request *q = data;
-  if (q->kind == REQ_OUTPUT && q->counted && !q->stopped && !q->finished && streams_ended(q->p)) {
+  if (q->kind == REQ_OUTPUT && q->counted && !q->stopped && !q->finished &&
+      (q->p->exited || streams_ended(q->p))) {
     ready(q);
     return;
   }

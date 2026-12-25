@@ -134,7 +134,9 @@ cleanup) with these differences.
   read yet, all of stderr (invalid UTF-8 becomes U+FFFD), whether either stream
   was truncated, the exit code, and whether both streams had ended. It consumes
   nothing and can repeat. A child that closed both streams and runs on gives its
-  output at the timeout, with `status` `none`; another timeout is
+  output at the timeout, with `status` `none`; one that ended while a program
+  it started holds the streams gives what came, with `closed` false (check it
+  when you need all the output); another timeout is
   `error("process: operation timed out")` and keeps the child. A `spawn` process
   gives `error("process: output is not captured")`.
 - Closing a captured child (`close`, a stream timeout, the end of the run) sends

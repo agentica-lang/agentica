@@ -48,6 +48,7 @@ def finish(child: Process) -> Ran
 
   output = Process.output(child, GIT_TIMEOUT_MS)
   return Ran.Broken(output.message) if !output.ok?
+  return Ran.Broken("git ended, but a program that it started holds its output") if !output.unwrap!.closed
 
   waited = Process.wait(child, GIT_TIMEOUT_MS)
   return Ran.Broken(waited.message) if !waited.ok?

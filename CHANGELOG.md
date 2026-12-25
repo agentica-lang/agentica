@@ -14,12 +14,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** when a program has ended but another one that it started holds its streams, `Process.output` gives at the timeout what came, with `closed: false`, not `process.timeout`. Check `closed` when you need all of the output (#2399).
 - **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
 
 ### Fixed
 
 - `Process.wait` gives the exit status when the program has ended, also while another program that it started holds its standard error (#2399).
-- `Code.run` with `Code.Access.Run` gives the exit status of code that leaves behind a program that holds its output, not -1 (#2399).
+- `Code.run` with `Code.Access.Run` gives the exit status, not -1, the standard error and the first 1 MiB of output of code that leaves behind a program that holds its output (#2399).
+- `agentica test` tells how a test that leaves such a program behind ended the file, a crash or an exit code, not `RUNTIME-TEST-TIMEOUT` (#2399).
 - After the standard output or error of a program passed 1 MiB, `Process.channel_read_line` still finds the lines that the program sends later (#2404).
 
 ## [0.50.0-beta.2] - 2026-12-25
