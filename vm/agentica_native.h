@@ -386,9 +386,11 @@ static inline void an_blocking(an_env *env, void (*fn)(void *arg), void *arg) {
    - WAKE(CTX) posts to the loop, whose callback calls an_main_drain soon, on the main thread. One wake stands for all
      the work that comes before the next drain, so it must not be lost, and a drain may find nothing to do. WAKE never
      drains itself, which would run the calls out of order and inside each other.
-   - QUIT(CTX) posts to the loop too, and that callback stops the loop, on the main thread. The VM calls it once, when
-     the run ends with the loop attached, but not when the run ends for lack of memory (--max-heap). The end waits for
-     the function to return only when it holds a resource or frees wait for the main thread, up to the flush limit.
+   - QUIT(CTX) posts to the loop too, and that callback stops every loop that is open on the main thread, the modal ones
+     too: it sets a flag and stops the innermost, and each function that ran a modal loop stops the next one when the
+     flag is set. The VM calls it once, when the run ends with the loop attached, but not when the run ends for lack of
+     memory (--max-heap). The end waits for the function to return only when it holds a resource or frees wait for the
+     main thread, up to the flush limit.
    How to post and to stop on each system is on the page of native modules. A wake must also work inside a modal loop
    that a drain runs: on macOS signal a CFRunLoopSource, since the main dispatch queue does not nest.
    WAKE runs on any thread of the VM, also the main one inside an_main_attach and an_main_drain, so hold no lock that
@@ -398,7 +400,7 @@ static inline void an_blocking(an_env *env, void (*fn)(void *arg), void *arg) {
    argument.
    an_main_drain runs what waits, in order. Call it promptly: tasks wait for these calls, and a cancelled one keeps its
    resources until a drain comes to it. A main call that runs a modal loop gets a wake for the work behind it and
-   drains inside itself, with its own env or that of the attached function; past 128 drains inside each other the work
+   drains inside itself, with its own env or that of the attached function; past 32 drains inside each other the work
    waits for an outer one. A posted wake may come after the loop: keep the env behind CTX, set it to NULL before the
    function returns, and skip the drain when it is NULL. A drain with no loop attached gives false.
    Outside a main function both fail the call; so does an attach with a NULL hook, a second one at a time, or one while

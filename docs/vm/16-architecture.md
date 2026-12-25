@@ -666,7 +666,7 @@ one exit path are as in §16.1 to §16.6. What differs:
     under `rt->sync`, whose release then wakes the loop (`vm->wake_owed`). A
     drain takes one item at a time and wakes the loop again when others are
     behind it, so an item that runs a modal loop drains them inside itself, up
-    to 128 deep. The attach ends when the call returns, once no hook runs any
+    to 32 deep. The attach ends when the call returns, once no hook runs any
     more; what came just before is served as with no loop.
   - The end of the run calls the `quit` hook once (§14.4, step 0). After that no
     loop attaches.

@@ -57,7 +57,8 @@ end
   `an_main_attach(env, wake, quit, ctx)` before the loop, once at a time.
   Both hooks only post to the loop, on the main thread: for `wake(ctx)` the
   callback calls `an_main_drain(env)` promptly (skip it when the function has
-  returned), for `quit(ctx)`, when the program ends, it stops the loop. On
+  returned), for `quit(ctx)`, when the program ends, it stops the loop and any
+  modal one open inside it, since it comes once. On
   macOS post with a `CFRunLoopSource` in the common modes, not
   `dispatch_async_f`, or a modal dialog stops the later calls. `quit` runs on
   another thread and `wake` on any, also inside attach and drain: hold no lock
