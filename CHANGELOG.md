@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `main def` in an `extern module` block runs a function of a native module on the first thread of the process, as UI toolkits need (`AN_MAIN`, API 1.7 of native modules) (#1475).
+
 ### Changed
 
 - Reads of nested fields (`a.b.c`) run faster (#2418).

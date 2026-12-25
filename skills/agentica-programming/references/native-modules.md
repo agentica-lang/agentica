@@ -23,9 +23,9 @@ end
 - `NAME` is a library as in an `extern` block (a name, an absolute path, or
   the package's `[native.NAME]`).
 - Names are the module table's, `?` and `!` allowed. Only `def`,
-  `compute def` and `resource Name` lines; `callback`, `struct`, `out`, `...`,
-  `= "symbol"` and `free:` after a resource are `PARSE-EXTERN-MODULE`; a `C.`
-  type is `PARSE-EXTERN-TYPE`.
+  `compute def`, `main def` and `resource Name` lines; `callback`, `struct`,
+  `out`, `...`, `= "symbol"` and `free:` after a resource are
+  `PARSE-EXTERN-MODULE`; a `C.` type is `PARSE-EXTERN-TYPE`.
 - Types that cross: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` (result),
   `List`, `Optional`, `Result` of them, `Map` with `Int`, `String` or `Bytes`
   keys, and non-generic structs and enums of the program whose fields cross.
@@ -46,6 +46,12 @@ end
   a library that does not load is `RUNTIME-NATIVE-LOAD`. A `compute def` runs
   on the compute pool while the task waits and may block; a cancel drops its
   result but does not stop it.
+- A `main def` (row mode `AN_MAIN`, API 1.7) is a `compute def` that runs on
+  the first thread of the process, as a UI toolkit needs (AppKit on macOS): one
+  call at a time, in the order the tasks made them, so one that blocks holds up
+  only the other `main def` calls. A program that declares one, called or not,
+  runs its tasks on other threads. Only in an `extern module` block. A
+  resource's free function does not run on the first thread.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with
   `RUNTIME-NATIVE-ERROR` at the `def` line.
 - The C side ends with `AN_MODULE_TYPES("stats", functions, types, NULL)`

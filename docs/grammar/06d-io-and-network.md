@@ -86,3 +86,7 @@ systems that run native code) are in those pages. The language fixes these:
   function by name, and a table that does not match its signature is
   `RUNTIME-NATIVE-SIGNATURE` (`RUNTIME-NATIVE-LOAD` if the module does not
   load).
+- A `main def` of that block runs on the first thread of the process, one call
+  at a time in the order the tasks made them, while the task waits as for a
+  `compute def`. A program that declares one, called or not, runs its tasks on
+  other threads.
