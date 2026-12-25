@@ -18,6 +18,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Reads of nested fields (`a.b.c`) run faster (#2418).
 
+### Fixed
+
+- On Windows a deadlock ends the run with `every task is waiting and nothing can wake them` instead of hanging, also in a program that `agentica test` starts there or on macOS (#1475).
+
 ## [0.50.0-beta.1] - 2026-12-24
 
 ### Changed

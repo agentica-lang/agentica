@@ -14,7 +14,7 @@ import time
 import pytest
 
 from tests.agentica_test import (FIFO_FILE_REASON, FIXTURES, PYTHON, UNDER_WINE, WINDOWS, Child, Pid, cli, compile_agc,
-                                 host_only, kill_process, process_alive, run_vm, scaled, start_vm,
+                                 host_only, kill_process, process_alive, run, run_vm, scaled, start_vm,
                                  stop_a_vm_that_fills_its_stdout, vm_command, vm_environment, wait_until,
                                  SKIP_HARNESS, skip, skip_if)
 from tests.windows_console_support import CHILD as WINDOWS_CHILD, run_on_console
@@ -138,18 +138,23 @@ def check_stopped(pid, path, label):
     assert gone_soon(pid), "%s: the child is gone" % label
 
 
-def check_a_driven_vm_with_stuck_standard_output(tmp_path, adopt):
-    """The Windows form of the case below: no file flush waits there, so the flush that a dead driver must not wait for
-    is the one of standard output, a pipe that the test holds and does not read (so it is full, not broken, when the
-    driver dies). The driver is a Python process that starts the VM with --driver-pid, which Windows takes only for a
-    private input: the copy that a VM makes with create_private (an access list that names only its owner)."""
-    if UNDER_WINE:
-        skip(SKIP_HARNESS, "Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
-    public = bytecode(STUCK_STDOUT, tmp_path)
+def private_copy(public, tmp_path):
+    """The copy of PUBLIC that a VM makes with create_private: on Windows, an access list that names only its owner."""
     code = tmp_path / "driven.agcb"
     made = run_vm(bytecode(COPY_PROGRAM, tmp_path, "copy-private"), args=[public, code], env=vm_environment(),
                   cwd=tmp_path)
     assert (made.code, made.stderr) == (0, ""), made
+    return code
+
+
+def check_a_driven_vm_with_stuck_standard_output(tmp_path, adopt):
+    """The Windows form of the case below: no file flush waits there, so the flush that a dead driver must not wait for
+    is the one of standard output, a pipe that the test holds and does not read (so it is full, not broken, when the
+    driver dies). The driver is a Python process that starts the VM with --driver-pid, which Windows takes only for a
+    private input (private_copy)."""
+    if UNDER_WINE:
+        skip(SKIP_HARNESS, "Wine gives the pipe 64 KiB, so the rows fit it and nothing is stuck")
+    code = private_copy(bytecode(STUCK_STDOUT, tmp_path), tmp_path)
     driver = adopt(Child([PYTHON, PEER, "drive-inherited", *vm_command(), "--", code], capture_stderr=True,
                          read_stdout=False))
     # The pid of the driver as the driver reports it: the process of a venv's python.exe may be a launcher with the real
@@ -234,6 +239,29 @@ def test_a_stop_signal_after_a_task_crash_still_stops_the_run(tmp_path, adopt, s
     assert vm.next_line(WAIT_SECONDS) == "ready"
     os.kill(vm.process.pid, signal.SIGTERM)
     assert vm.wait(WAIT_SECONDS) == -signal.SIGTERM
+
+
+DEADLOCK = """\
+def main() -> Void
+  lock = Native.mutex()
+  puts("ready")
+  puts(lock.synchronize do Task.await(Task.spawn(-> { lock.synchronize do 1 end })) end)
+end
+"""
+
+
+# What watches for a stop signal or for the end of the driver is no work, so it does not hide a deadlock.
+@pytest.mark.parametrize("driven", [False, True], ids=["alone", "driven"])
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_a_deadlock_ends_the_run(tmp_path, schedulers, driven):
+    code = bytecode(DEADLOCK, tmp_path)
+    if driven and WINDOWS:
+        code = private_copy(code, tmp_path)
+    driver = ["--driver-pid", str(os.getpid())] if driven else []
+    result = run([*vm_command(), "--schedulers", schedulers, *driver, "--", code], env=vm_environment(),
+                 timeout=WAIT_SECONDS)
+    assert (result.code, result.stdout) == (1, "ready\n"), result.stderr
+    assert result.stderr.count("every task is waiting and nothing can wake them") == 1
 
 
 @host_only(WINDOWS, "SIGALRM does not exist on Windows")

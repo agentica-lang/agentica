@@ -170,6 +170,26 @@ def test_ctrl_break_takes_the_exit_path_the_child_dies_buffered_file_data_is_wri
     assert wait_until(lambda: not alive(pid), WAIT_SECONDS, 0.1), "the child is gone"
 
 
+BUSY = """\
+def main() -> Void
+  puts("ready")
+  IO.flush()
+  n = 0
+  while true
+    n = (n + 1) % 1000
+  end
+end
+"""
+
+
+# The event reaches the VM through its loop, which one scheduler runs only between two turns.
+def test_ctrl_break_ends_a_busy_program_at_one_scheduler(tmp_path, adopt):
+    vm = adopt(start_vm(bytecode(BUSY, tmp_path), flags=("--schedulers", "1"), creationflags=NEW_GROUP))
+    assert vm.next_line(WAIT_SECONDS) == "ready"
+    vm.process.send_signal(signal.CTRL_BREAK_EVENT)
+    assert vm.wait(WAIT_SECONDS) == 128 + SIGBREAK
+
+
 def test_ctrl_break_with_standard_output_stuck_does_not_wait_for_the_flush_limit(tmp_path, adopt):
     vm = adopt(start_vm(bytecode(STUCK_STDOUT, tmp_path), read_stdout=False, creationflags=NEW_GROUP))
     assert vm.next_stderr_line(WAIT_SECONDS) == "ready"
