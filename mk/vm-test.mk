@@ -2,7 +2,7 @@
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
 .PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native vm-tsan-sweep test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
-  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
+  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared test-main-thread vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
 VM_DIFF_TESTS = $(sort $(wildcard tests/test_vm_diff_*.py))
@@ -86,7 +86,7 @@ test-multicore-modules-if-needed: dist/agentica$(EXE)
 # uninstrumented. vm-tsan-run leaves these modules to this target. AGENTICA_TSAN_PEERS=1 makes tests/test_vm_native.py
 # fail at import if its peers would not be built with TSan. TSAN_NATIVE_SCHEDULERS is the counts to run: pull requests run 4,
 # sweep.yml runs 2 (`make vm-tsan-native TSAN_NATIVE_SCHEDULERS="2 4"` runs both).
-VM_TSAN_NATIVE_MODULES := tests/test_vm_native.py tests/test_vm_native_module.py tests/test_examples_ffi.py
+VM_TSAN_NATIVE_MODULES := tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_main_thread.py tests/test_examples_ffi.py
 TSAN_NATIVE_SCHEDULERS ?= 4
 vm-tsan-native: dist/agentica$(EXE)
 	$(MAKE) build/vm/tsan/agentica$(EXE) TSAN=1 SANITIZE=0 GC_STRESS=0
@@ -311,7 +311,7 @@ sweep-jit: vm-diff-build
 
 # The test modules that run against the built binary (make test-py runs them; the ASan job runs them on the sanitizer
 # binary). They need dist/agentica, which make builds first; without it a module skips locally and fails in CI.
-VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_vm_max_depth.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_jit.py
+VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_vm_max_depth.py tests/test_single_binary.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_main_thread.py tests/test_vm_jit.py
 SANITIZE_JOBS ?= 4
 
 # The same modules with young chunks that fault once their task let them go (AGENTICA_GC_YOUNG=check, Linux and macOS),
@@ -330,6 +330,12 @@ sweep-young-check-jit: vm-diff-build
 # (AGENTICA_SWEEP=ends: --max-steps 1, T - 1, T and past T): the full sweep runs in make test and vm-jit-test.
 test-shared: dist/agentica$(EXE)
 	AGENTICA_SWEEP=ends AGENTICA_VM_TEST_SHARED=1 AGENTICA_VM_TEST_MODULE_SCHEDULERS=1 $(MAKE) --no-print-directory test-py TESTS="$(VM_PY_TESTS)" JOBS=$(JOBS)
+
+# Modules where the thread that runs the VM shows (signals, streams, sockets, processes, native calls), with every VM off
+# the main thread (UI mode, docs/vm/16-architecture.md §16.9, "The main thread"). platforms.yml runs it on each system.
+VM_MAIN_THREAD_MODULES := tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_tcp.py tests/test_process.py tests/test_vm_child_channel.py tests/test_vm_native.py
+test-main-thread: dist/agentica$(EXE)
+	AGENTICA_VM_TEST_MAIN_THREAD=1 $(MAKE) --no-print-directory test-py TESTS="$(VM_MAIN_THREAD_MODULES)"
 
 # The goldens with their --max-steps sweeps (stack traces included) and the programs on four schedulers, with each
 # function the JIT can compile compiled at its first entry (AGENTICA_JIT=always,

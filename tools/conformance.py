@@ -217,7 +217,7 @@ AREAS = {
             "tests/test_stdlib_prelude.py",
             "tests/test_vm_logger.py", "tests/test_vm_monotonic.py", "tests/test_vm_stdout.py",
             "tests/test_vm_crypto.py", "tests/test_vm_bytes.py", "tests/test_vm_text_codecs.py",
-            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_examples_ffi.py",
+            "tests/test_vm_native.py", "tests/test_vm_native_module.py", "tests/test_vm_main_thread.py", "tests/test_examples_ffi.py",
             "tests/test_examples_native_module.py",
         ],
     ),

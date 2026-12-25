@@ -211,6 +211,8 @@ proof). These are the rules they do not show.
   `test-multicore-modules-if-needed`, which skips it on a four-core runner,
   where the conformance areas already ran those modules at four),
   `make test-shared` pins one.
+- **UI mode.** `make test-main-thread` runs the modules where the thread of the
+  VM shows with every VM off the main thread; Platforms runs it on each system.
 - The vendored check is the last build step of `checks`: it rebuilds
   `build/vm/release/obj` with other flags, so nothing that builds may run after
   it.
