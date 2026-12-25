@@ -26,6 +26,10 @@ struct Box
   top: Int
 end
 
+struct Job
+  wait: Int
+end
+
 def twice(n: Int) -> Int = n * 2
 
 def make[T](body: Fn[T, Int]) -> Int = 0
@@ -56,6 +60,8 @@ VALID = [
     # A method that only one receiver kind has, a field that only one struct has, a typed parameter.
     '  loud = ->(s) { s.upcase }\n  puts(loud.call("a"))',
     "  edge = ->(p) { p.left_edge }\n  puts(edge.call(Point(left_edge: 1, top: 2)))",
+    # Not the method of a Native.Waker.
+    "  held = ->(j) { j.wait }\n  puts(held.call(Job(wait: 1)))",
     "  double = ->(n) { twice(n) }\n  puts(double.call(2))",
     "  both = ->(a, b) { a and b }\n  puts(both.call(true, false))",
     '  wide = ->(x) {\n    y: Float = x\n    "#{y}"\n  }\n  puts(wide.call(1.5))',

@@ -465,8 +465,8 @@ static block_list read_blocks(agc_vm *vm, const char **at, const char *end, uint
 /* Reads one type at *AT, before END, with no recursion: NEED[d] counts the type arguments still to read at depth d.
    Gives the kind of the outer type, with in *ID the program's index of a struct or enum kind, or the position in
    BLOCKS of a resource's block (agc_native_bind turns it into the row), or -1 when the text is no canonical type. A
-   Float32 is one only as the item of a List, and a Native.Waker only as the outer type. A name that is no kind is the type of a block of BLOCKS. Each turn of the loop reads a name or fails, so the loop
-   ends. */
+   Float32 is one only as the item of a List, and a Native.Waker only as the outer type. A name that is no kind is the
+   type of a block of BLOCKS. Each turn of the loop reads a name or fails, so the loop ends. */
 static int parse_type(const char **at, const char *end, const block_list *blocks, uint32_t *id) {
   uint8_t need[TYPE_MAX_DEPTH], parent[TYPE_MAX_DEPTH];
   size_t depth = 0;

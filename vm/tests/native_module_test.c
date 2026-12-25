@@ -32,6 +32,7 @@
 #define THREADS 4
 #define ROUNDS 2000
 #define PATH_BYTES 4096
+#define WAKERS 1000
 
 #ifdef _WIN32
 #define DEMO_FILE "module_demo.dll"
@@ -55,6 +56,12 @@ typedef struct {
   size_t len;
   uint64_t sum;
 } blocking_work;
+
+/* The wakers that a thread wakes and releases, and whether it has woken the first. */
+typedef struct {
+  an_waker *wakers[WAKERS];
+  atomic_bool begun;
+} wake_round;
 
 static agc_vm vm;
 /* Optional's None and Some, then the variants of enum Shape (Dot, Circle(Int), Rect(Point, Point)). */
@@ -1151,33 +1158,62 @@ static void test_float32_lists_on_the_pool(void) {
   assert(agc_list_len(scaled) == 100000 && agc_list_get(scaled, 99999).as.f == 99999.0);
 }
 
-static atomic_bool waking;
-
-static void wake_for_long(void *arg) {
-  an_waker *w = arg;
-  for (int k = 0; k < ROUNDS * 10; k++) {
-    an_waker_wake(w);
-    atomic_store(&waking, true);
-  }
-  an_waker_release(w);
+static agc_value new_waker(void) {
+  agc_value none = agc_void();
+  agc_test_call made = agc_test_call_of(&vm, agc_alloc(sizeof(agc_task)), "Native.waker", 0, none, none, none, none);
+  agc_test_call_builtin(&made);
+  return made.result;
 }
 
-/* A thread wakes a waker that a task waits on while the loop closes and after it, and gives back the last reference. */
-static void test_a_waker_outlives_the_loop(void) {
-  agc_task *task = agc_alloc(sizeof *task);
+static agc_test_call park_on(agc_value waker) {
   agc_value none = agc_void();
-  agc_test_call made = agc_test_call_of(&vm, task, "Native.waker", 0, none, none, none, none);
-  agc_test_call_builtin(&made);
-  an_waker *w = agc_as_waker(&vm, made.result);
-  agc_test_call wait = agc_test_call_of(&vm, task, "Native.Waker.wait", 2, made.result, agc_int(60000), none, none);
+  agc_test_call wait = agc_test_call_of(&vm, agc_alloc(sizeof(agc_task)), "Native.Waker.wait", 2, waker,
+                                        agc_int(60000), none, none);
   agc_test_call_builtin(&wait);
   assert(wait.parked);
-  an_waker_retain(w);
-  uv_thread_t thread;
-  assert(uv_thread_create(&thread, wake_for_long, w) == 0);
-  while (!atomic_load(&waking)) {}
-  agc_test_settle_loop(&vm);
-  assert(uv_thread_join(&thread) == 0);
+  return wait;
+}
+
+static void test_one_wake_ends_every_wait(void) {
+  agc_value waker = new_waker();
+  agc_test_call waits[3];
+  for (int k = 0; k < 3; k++) waits[k] = park_on(waker);
+  an_waker_wake(agc_as_waker(&vm, waker));
+  for (int k = 0; k < 3; k++) {
+    agc_test_wait_woken(&vm, waits[k].task);
+    agc_test_take_on_thread(&waits[k]);
+    assert(agc_as_result(&vm, waits[k].result)->ok);
+  }
+}
+
+static void wake_all(void *arg) {
+  wake_round *round = arg;
+  for (int k = 0; k < WAKERS; k++) {
+    an_waker_wake(round->wakers[k]);
+    atomic_store(&round->begun, true);
+    an_waker_release(round->wakers[k]);
+  }
+}
+
+/* A thread wakes and releases wakers, a task parked on each, while the loop closes and after it. */
+static void test_wakers_outlive_the_loop(void) {
+  for (int n = 0; n < 10; n++) {
+    wake_round round = {.begun = false};
+    for (int k = 0; k < WAKERS; k++) {
+      agc_value waker = new_waker();
+      (void)park_on(waker);
+      round.wakers[k] = agc_as_waker(&vm, waker);
+      /* No finalizer gives back the count of the value in a build without libgc, so there the thread takes it over. */
+#ifndef AGC_NO_GC
+      an_waker_retain(round.wakers[k]);
+#endif
+    }
+    uv_thread_t thread;
+    assert(uv_thread_create(&thread, wake_all, &round) == 0);
+    while (!atomic_load(&round.begun)) {}
+    agc_test_settle_loop(&vm);
+    assert(uv_thread_join(&thread) == 0);
+  }
 }
 
 int main(int argc, char **argv) {
@@ -1244,6 +1280,7 @@ int main(int argc, char **argv) {
   test_threads();
   test_blocking();
   test_end_of_run();
-  test_a_waker_outlives_the_loop();
+  test_one_wake_ends_every_wait();
+  test_wakers_outlive_the_loop();
   return 0;
 }

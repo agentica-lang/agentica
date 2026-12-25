@@ -5,8 +5,8 @@
  * scalars, String, Bytes, List, Map, Optional, Result, the program's structs and enums (1.1), the module's resources
  * (1.2), an_blocking, for C libraries that switch stacks (1.3), errors with a kind and details (1.4), functions
  * whose resources do not come from their arguments, AN_FRESH (1.5), List[Float32] read and made as C floats, with
- * no term per item (1.6), and functions that run on the process's main thread, AN_MAIN (1.7), also inside a UI
- * toolkit's loop, and an_waker (1.7), which resumes a waiting task from any thread. The VM half is vm/native_module.c; this header is the contract, and it includes nothing of the VM.
+ * no term per item (1.6), main thread functions, AN_MAIN (1.7), also in a UI toolkit's loop, and wakes of a task from
+ * any thread, an_waker (1.7). The VM half is vm/native_module.c; this header, the contract, includes nothing of it.
  */
 #ifndef AGENTICA_NATIVE_H
 #define AGENTICA_NATIVE_H

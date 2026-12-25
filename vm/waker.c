@@ -63,13 +63,17 @@ static void waker_release(an_waker *base) {
 /* Gives a kept wake to every wait there is now. The loop's thread. */
 static void deliver(waker *w) {
   if (!w->waits || !atomic_exchange(&w->woken, false)) return;
-  for (waker_wait *one = w->waits; one; one = one->next) {
+  waker_wait *list = w->waits;
+  w->waits = NULL;
+  atomic_store(&w->waited, false);
+  while (list) {
+    waker_wait *one = list;
+    list = one->next;
+    one->next = NULL;
     one->at = NULL;
     one->took = true;
     agc_io_ready(one->job);
   }
-  w->waits = NULL;
-  atomic_store(&w->waited, false);
 }
 
 static void handle_wakes(void *owner, agc_request *list) {

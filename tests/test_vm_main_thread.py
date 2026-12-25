@@ -867,11 +867,7 @@ end
 @NATIVE_CALLS
 @both_counts
 def test_a_wake_of_a_waker_ends_the_waits(tmp_path, fake_ui, schedulers):
-    body = """def waiter(waker: Native.Waker) -> Result[Void]
-  return waker.wait(20_000)
-end
-
-def main() -> Void
+    body = """def main() -> Void
   waker = Native.waker()
   puts(waker.wait(1))
   keep_waker(waker, 0)
@@ -884,14 +880,14 @@ def main() -> Void
     puts(waker.wait(ms))
   end
   keep_waker_there(waker, 0)
-  waits = [Task.spawn(&waiter, waker), Task.spawn(&waiter, waker), Task.spawn(&waiter, waker)]
-  huge = Task.spawn(-> { waker.wait(9_223_372_036_854_775_807) })
-  Task.sleep(50)
-  notify_there()
+  limits = [20_000, 20_000, 20_000, 9_223_372_036_854_775_807]
+  waits = limits.map do |limit| Task.spawn(-> { waker.wait(limit) }) end
   for one in waits
+    while Task.alive?(one)
+      notify_there()
+    end
     puts(Task.await(one))
   end
-  puts(Task.await(huge))
 end
 """
     result = run_ui(tmp_path, fake_ui, body, schedulers, module=WAKER)
