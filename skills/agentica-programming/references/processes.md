@@ -128,12 +128,15 @@ cleanup) with these differences.
   stderr. Past 1 MiB of unread stdout, or of stderr, that stream is marked
   truncated and more bytes are dropped. Once either stream is truncated, every
   stdout read returns `error("process: output exceeds 1048576 bytes")`.
-- `output` waits until the child's stdout and stderr both end, then returns the
-  builtin record `Process.Output(stdout: String, stderr: String, truncated:
-  Bool)`: the stdout not read yet, all of stderr (invalid UTF-8 becomes U+FFFD)
-  and whether either stream was truncated. It consumes nothing and can repeat. A
-  timeout is `error("process: operation timed out")` and keeps the child; a
-  `spawn` process gives `error("process: output is not captured")`.
+- `output` waits until the child has ended and its stdout and stderr are closed,
+  then returns the builtin record `Process.Output(stdout: String, stderr:
+  String, truncated: Bool, status: Optional[Int], closed: Bool)`: the stdout not
+  read yet, all of stderr (invalid UTF-8 becomes U+FFFD), whether either stream
+  was truncated, the exit code, and whether both streams had ended. It consumes
+  nothing and can repeat. A child that closed both streams and runs on gives its
+  output at the timeout, with `status` `none`; another timeout is
+  `error("process: operation timed out")` and keeps the child. A `spawn` process
+  gives `error("process: output is not captured")`.
 - Closing a captured child (`close`, a stream timeout, the end of the run) sends
   `SIGTERM`, then `SIGKILL` after one second, so a child that is an Agentica
   program can stop its own children first. `close` and a timeout never wait.

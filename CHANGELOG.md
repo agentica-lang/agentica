@@ -8,6 +8,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Process.Output` has the exit `status` (`Optional[Int]`, `none` while the program still runs) and `closed`, whether its output and error had ended (#2399).
+
+### Changed
+
+- **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
+
 ### Fixed
 
 - `Process.wait` gives the exit status when the program has ended, also while another program that it started holds its standard error (#2399).

@@ -180,8 +180,10 @@ systems get none.
   bytes are capped at 1 MiB. A byte that does not fit marks its stream as cut,
   and later chunks of that stream are read and dropped, so the child never
   blocks. The stdout limit counts unread bytes. Stderr keeps its first 1 MiB.
-- **Output.** `Process.output` is a wait that is ready when stdout is at EOF or
-  has a read error, and stderr is at EOF. The record is built from the pending
+- **Output.** `Process.output` is a wait that is ready when the child has
+  exited, stdout is at EOF or has a read error, and stderr is at EOF. When only
+  the exit is missing at the deadline, the timer's `pause` ends the wait with
+  the output, whose status is `none`. The record is built from the pending
   bytes, with U+FFFD for invalid UTF-8, and nothing is consumed. It charges a
   turn cost by the bytes it copies.
 - **Close.** `shut` sends `SIGTERM` to a running captured child and starts a

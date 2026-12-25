@@ -3,7 +3,7 @@
   "code": null,
   "steps": 21,
   "stdout": [
-    "ok(Process.Output(stdout: \"/\\n\", stderr: \"\", truncated: false))",
+    "ok(Process.Output(stdout: \"/\\n\", stderr: \"\", truncated: false, status: some(0), closed: true))",
     ""
   ],
   "stderr": []
