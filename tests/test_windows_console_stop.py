@@ -20,7 +20,7 @@ import pytest
 
 from tests.agentica_test import (PYTHON, binary, compile_agc, scaled, start_vm, stop_a_vm_that_fills_its_stdout,
                                  vm_command, vm_environment, wait_until, host_only)
-from tests.test_vm_main_thread import HELD, UI
+from tests.test_vm_main_thread import HELD, LOOPING, UI, assert_loop_ended
 from tests.test_vm_native import literal, shared_library
 from tests.test_vm_stop import FULL_STDOUT  # the same program that fills the pipe on the POSIX systems
 from tests.windows_console_support import CHILD, ESCAPES, WAIT_SECONDS, kernel32, run_on_console
@@ -187,6 +187,16 @@ def test_ctrl_break_ends_a_run_with_a_main_call_running(tmp_path, tmp_path_facto
     assert vm.next_line(WAIT_SECONDS) == "ready"
     vm.process.send_signal(signal.CTRL_BREAK_EVENT)
     assert vm.wait(WAIT_SECONDS) == 128 + SIGBREAK
+
+
+def test_ctrl_break_ends_the_loop_of_a_toolkit_and_frees_its_windows(tmp_path, tmp_path_factory, adopt):
+    library = literal(shared_library(tmp_path_factory, "fake_ui"))
+    text = (UI + LOOPING % ("loop", "  Task.sleep(30000)")).replace("LIBRARY", library)
+    vm = adopt(start_vm(bytecode(text, tmp_path), flags=["--flush-timeout", "600000"], creationflags=NEW_GROUP))
+    assert vm.next_line(WAIT_SECONDS) == "ready"
+    vm.process.send_signal(signal.CTRL_BREAK_EVENT)
+    assert vm.wait(WAIT_SECONDS) == 128 + SIGBREAK
+    assert_loop_ended(vm.stderr_text().splitlines())
 
 
 def test_standard_output_and_standard_error_on_a_console_arrive_in_order_as_text(tmp_path):

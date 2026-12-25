@@ -117,11 +117,12 @@ _NEEDS_LINUX = frozenset({
     "tests/test_vm_list_float32.py", "tests/test_filesystem.py", "tests/test_vm_udp.py",
 })
 _NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_terminal.py"}
+_NEEDS_MACOS = frozenset({"tests/test_vm_main_thread.py"})
 _NEEDS_IPV6 = frozenset({"tests/test_vm_http_connect_to.py"})
 HOST_ONLY_ALLOWED = {
-    "linux-x86_64": _NEEDS_WINDOWS | _NEEDS_IPV6,
-    "linux-arm64": _NEEDS_WINDOWS | _NEEDS_IPV6,
-    "windows-x86_64": _NEEDS_POSIX | _NEEDS_IPV6,
+    "linux-x86_64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
+    "linux-arm64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
+    "windows-x86_64": _NEEDS_POSIX | _NEEDS_MACOS | _NEEDS_IPV6,
     "macos-x86_64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
     "macos-arm64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
 }

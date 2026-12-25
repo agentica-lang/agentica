@@ -168,10 +168,14 @@ typedef struct {
   int64_t id;
   /* The image that the window shows, or NULL: its number is 0 once it is freed. */
   atomic_llong *shows;
+  /* Its free takes a while before it looks at the image. */
+  bool slow;
 } window;
 
 static void window_free(void *state) {
   const window *w = state;
+  for (int k = 0; w->slow && k < 20; k++) short_sleep();
+  if (w->shows && !atomic_load(w->shows)) log_line("image gone first\n");
   if (first_thread() && (!w->shows || atomic_load(w->shows))) atomic_fetch_add(&freed_right, 1);
   atomic_fetch_add(&freed, 1);
   log_line(!first_thread() ? "freed elsewhere\n" : atomic_load(&inside) ? "freed during a call\n" : "freed\n");
@@ -183,6 +187,7 @@ static atomic_llong images[SEEN_MAX];
 static void image_free(void *state) {
   atomic_store(*(atomic_llong **)state, 0);
   atomic_fetch_add(&images_gone, 1);
+  log_line("image freed\n");
 }
 
 static an_term image_new(an_env *env, int argc, const an_term *argv) {
@@ -199,12 +204,11 @@ static an_term image_new(an_env *env, int argc, const an_term *argv) {
 
 /* A window that shows an image, so it must be freed first. */
 static an_term window_of(an_env *env, int argc, const an_term *argv) {
-  (void)argc;
   atomic_llong **image = NULL;
   if (!an_get_resource(env, argv[0], 1, (void **)&image)) return an_badarg(env, 0);
   an_term out;
   window *w = an_resource_new(env, 0, &out);
-  if (w) w->shows = *image;
+  if (w) *w = (window){.shows = *image, .slow = argc > 1};
   return out;
 }
 
@@ -213,8 +217,8 @@ static an_term window_of(an_env *env, int argc, const an_term *argv) {
 static struct {
   bool woken, stop, modal_over;
 } loop;
-static atomic_int loops, modals, wakes, quits;
-static atomic_bool deaf;
+static atomic_int loops, modals, wakes, quits, holding;
+static atomic_bool deaf, stuck;
 static an_env *_Atomic loop_env;
 
 static void on_wake(void *ctx) {
@@ -237,7 +241,19 @@ static void on_quit(void *ctx) {
   (void)ctx;
   atomic_fetch_add(&quits, 1);
   log_line("quit\n");
+  if (atomic_load(&stuck)) wait_for_gate();
   if (!atomic_load(&deaf)) set_flag(&loop.stop);
+}
+
+/* An image made under the lock that the wake takes, once a wake has begun. */
+static an_term image_under_lock(an_env *env, int argc, const an_term *argv) {
+  lock_loop();
+  int before = atomic_load(&wakes);
+  atomic_fetch_add(&holding, 1);
+  while (atomic_load(&wakes) == before) short_sleep();
+  an_term out = image_new(env, argc, argv);
+  unlock_loop();
+  return out;
 }
 
 /* Runs until OVER, with a drain for each wake unless it is SLEEPY. */
@@ -256,8 +272,8 @@ static void pump(an_env *env, const bool *over, bool sleepy) {
   unlock_loop();
 }
 
-/* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains; "deaf" ignores the quit; "twice" attaches
-   twice; "raise" and "badarg" fail once the loop is over. */
+/* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains; "deaf" ignores the quit and "stuck" blocks in
+   it; "twice" attaches twice; "raise" and "badarg" fail once the loop is over. */
 static an_term run_how(an_env *env, an_term how_term) {
   const char *text = "";
   size_t len = 0;
@@ -268,6 +284,7 @@ static an_term run_how(an_env *env, an_term how_term) {
   loop.stop = false;
   unlock_loop();
   atomic_store(&deaf, strcmp(how, "deaf") == 0);
+  atomic_store(&stuck, strcmp(how, "stuck") == 0);
   if (!an_main_attach(env, on_wake, on_quit, &loop)) return an_void(env);
   if (strcmp(how, "twice") == 0) an_main_attach(env, on_wake, on_quit, &loop);
   atomic_store(&loop_env, env);
@@ -290,21 +307,42 @@ static an_term run_in(an_env *env, int argc, const an_term *argv) {
   return run_how(env, argv[1]);
 }
 
-/* A loop inside a call, as a modal dialog has, until `end_modal`, a main function too. */
+/* The loop, and then a window of the image, whose free is slow. */
+static an_term run_shows(an_env *env, int argc, const an_term *argv) {
+  run_how(env, argv[1]);
+  return window_of(env, argc, argv);
+}
+
+/* The open modal loops and the most at once, on the main thread; ALL_OVER ends them and the later ones. */
+static int depth;
+static atomic_int deepest;
+static bool all_over;
+
+/* A loop inside a call, as a modal dialog has, until `end_modal`, a main function too, or `end_modals`. */
 static an_term modal(an_env *env, int argc, const an_term *argv) {
   (void)argc;
   (void)argv;
   lock_loop();
-  loop.modal_over = false;
+  loop.modal_over = all_over;
   unlock_loop();
+  if (++depth > atomic_load(&deepest)) atomic_store(&deepest, depth);
   atomic_fetch_add(&modals, 1);
   pump(env, &loop.modal_over, false);
+  depth--;
   return an_void(env);
 }
 
 static an_term end_modal(an_env *env, int argc, const an_term *argv) {
   (void)argc;
   (void)argv;
+  set_flag(&loop.modal_over);
+  return an_void(env);
+}
+
+static an_term end_modals(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  set_flag(&all_over);
   set_flag(&loop.modal_over);
   return an_void(env);
 }
@@ -320,6 +358,12 @@ static an_term attach(an_env *env, int argc, const an_term *argv) {
   (void)argc;
   (void)argv;
   return an_bool(env, an_main_attach(env, on_wake, on_quit, &loop));
+}
+
+static an_term attach_none(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  return an_bool(env, an_main_attach(env, on_wake, NULL, &loop));
 }
 
 static an_term drain(an_env *env, int argc, const an_term *argv) {
@@ -410,6 +454,8 @@ COUNTER(loops_begun, loops)
 COUNTER(modals_begun, modals)
 COUNTER(times_woken, wakes)
 COUNTER(times_quit, quits)
+COUNTER(locks_held, holding)
+COUNTER(deepest_modal, deepest)
 
 static const an_function functions[] = {
   {"main_here?", "() -> Bool", on_first_thread, AN_MAIN},
@@ -430,10 +476,16 @@ static const an_function functions[] = {
   {"hold_window", "(Window) -> Int", hold_window, AN_MAIN},
   {"run", "(String) -> Void", run, AN_MAIN},
   {"run_in", "(Window, String) -> Void", run_in, AN_MAIN},
+  {"run_shows", "(Image, String) -> Window", run_shows, AN_MAIN},
+  {"image_under_lock", "(Int) -> Image", image_under_lock, AN_SHORT},
+  {"locks_held", "() -> Int", locks_held, AN_SHORT},
   {"modal", "() -> Void", modal, AN_MAIN},
   {"end_modal", "() -> Void", end_modal, AN_MAIN},
+  {"end_modals", "() -> Void", end_modals, AN_SHORT},
+  {"deepest_modal", "() -> Int", deepest_modal, AN_SHORT},
   {"stop_loop", "() -> Void", stop_loop, AN_SHORT},
   {"attach", "() -> Bool", attach, AN_MAIN},
+  {"attach_none", "() -> Bool", attach_none, AN_MAIN},
   {"attach_pool", "() -> Bool", attach, AN_DIRTY},
   {"attach_short", "() -> Bool", attach, AN_SHORT},
   {"drain", "() -> Bool", drain, AN_MAIN},
