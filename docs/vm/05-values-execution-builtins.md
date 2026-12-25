@@ -99,12 +99,13 @@ does not make obvious:
   `_Thread_local`: Boehm does not scan them. Pointers are never tagged. The
   exception is `handle->data` and `SSL_set_app_data`, which may point to a GC
   object only while the resource registry also roots it (10.2).
-- No GC finalizers for OS resources. Closing is explicit (10.2). The one
-  finalizer is a `TLS.Context`'s, which only gives back its count on a
-  `malloc`'d TLS config (10.3). `GC_set_finalize_on_demand(1)` keeps it out of
-  allocations: it runs at the start of a scheduler's next task. It is
-  registered with `GC_REGISTER_FINALIZER_NO_ORDER`, the macro that matches
-  `GC_MALLOC_ATOMIC` in the GC-debug build.
+- No GC finalizers for OS resources. Closing is explicit (10.2). The finalizers
+  only give back `malloc` memory: a `TLS.Context`'s count on its TLS config
+  (10.3), the key of an `OpenSSL.PKey` and a `Native.Waker`'s count (§16.9).
+  `GC_set_finalize_on_demand(1)` keeps them out of allocations: they run at the
+  start of a scheduler's next task. They are registered with
+  `GC_REGISTER_FINALIZER_NO_ORDER`, the macro that matches `GC_MALLOC_ATOMIC` in
+  the GC-debug build.
 - `agc_free` gives an object back before a collection. It is only for an
   object the VM made with `agc_alloc` and reaches through one owner: the state
   of a block call (`map`, `filter`, `each` and the others, and a stepper) and

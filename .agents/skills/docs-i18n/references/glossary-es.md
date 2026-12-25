@@ -441,6 +441,7 @@ One line per term, sorted. "stays" means the term is not translated.
 | span | tramo | A source span; rango is range |
 | span of time | lapso |  |
 | specification | especificación | The language specification |
+| spurious wake | aviso espurio | Of a `Native.Waker` |
 | stack | pila |  |
 | stack trace | traza de pila |  |
 | stage | etapa |  |
@@ -508,6 +509,8 @@ One line per term, sorted. "stays" means the term is not translated.
 | view | vista | Of a buffer |
 | Visitor | Visitante | The design pattern |
 | VM | VM | Virtual machine; the acronym stays |
+| wake | aviso | Noun, of a `Native.Waker`; the verb is despertar |
+| waker | stays |  |
 | wall time | tiempo de reloj |  |
 | warning | advertencia |  |
 | webhook | stays |  |

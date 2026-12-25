@@ -32,6 +32,7 @@
 #define THREADS 4
 #define ROUNDS 2000
 #define PATH_BYTES 4096
+#define WAKERS 1000
 
 #ifdef _WIN32
 #define DEMO_FILE "module_demo.dll"
@@ -55,6 +56,12 @@ typedef struct {
   size_t len;
   uint64_t sum;
 } blocking_work;
+
+/* The wakers that a thread wakes and releases, and whether it has woken the first. */
+typedef struct {
+  an_waker *wakers[WAKERS];
+  atomic_bool begun;
+} wake_round;
 
 static agc_vm vm;
 /* Optional's None and Some, then the variants of enum Shape (Dot, Circle(Int), Rect(Point, Point)). */
@@ -294,7 +301,8 @@ static void test_float32_lists(void) {
   const char *bad[] = {"module (Float32) -> Int sum demo", "module (Int) -> Float32 sum demo",
                        "module (Optional[Float32]) -> Int sum demo", "module (Int) -> Result[Float32] sum demo",
                        "module (Map[String, Float32]) -> Int sum demo", "module (List[Float32) -> Int sum demo",
-                       "module (Float32[Int]) -> Int sum demo"};
+                       "module (Float32[Int]) -> Int sum demo", "module (Int) -> Native.Waker sum demo",
+                       "module (List[Native.Waker]) -> Int sum demo"};
   agc_value one = agc_int(1);
   for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) fails(bad[k], &one, 1, "RUNTIME-INTERNAL");
   agc_value ok = call("module (Int) -> Result[List[Float32]] ok32 demo", &fifty, 1);
@@ -1150,6 +1158,64 @@ static void test_float32_lists_on_the_pool(void) {
   assert(agc_list_len(scaled) == 100000 && agc_list_get(scaled, 99999).as.f == 99999.0);
 }
 
+static agc_value new_waker(void) {
+  agc_value none = agc_void();
+  agc_test_call made = agc_test_call_of(&vm, agc_alloc(sizeof(agc_task)), "Native.waker", 0, none, none, none, none);
+  agc_test_call_builtin(&made);
+  return made.result;
+}
+
+static agc_test_call park_on(agc_value waker) {
+  agc_value none = agc_void();
+  agc_test_call wait = agc_test_call_of(&vm, agc_alloc(sizeof(agc_task)), "Native.Waker.wait", 2, waker,
+                                        agc_int(60000), none, none);
+  agc_test_call_builtin(&wait);
+  assert(wait.parked);
+  return wait;
+}
+
+static void test_one_wake_ends_every_wait(void) {
+  agc_value waker = new_waker();
+  agc_test_call waits[3];
+  for (int k = 0; k < 3; k++) waits[k] = park_on(waker);
+  an_waker_wake(agc_as_waker(&vm, waker));
+  for (int k = 0; k < 3; k++) {
+    agc_test_wait_woken(&vm, waits[k].task);
+    agc_test_take_on_thread(&waits[k]);
+    assert(agc_as_result(&vm, waits[k].result)->ok);
+  }
+}
+
+static void wake_all(void *arg) {
+  wake_round *round = arg;
+  for (int k = 0; k < WAKERS; k++) {
+    an_waker_wake(round->wakers[k]);
+    atomic_store(&round->begun, true);
+    an_waker_release(round->wakers[k]);
+  }
+}
+
+/* A thread wakes and releases wakers, a task parked on each, while the loop closes and after it. */
+static void test_wakers_outlive_the_loop(void) {
+  for (int n = 0; n < 10; n++) {
+    wake_round round = {.begun = false};
+    for (int k = 0; k < WAKERS; k++) {
+      agc_value waker = new_waker();
+      (void)park_on(waker);
+      round.wakers[k] = agc_as_waker(&vm, waker);
+      /* No finalizer gives back the count of the value in a build without libgc, so there the thread takes it over. */
+#ifndef AGC_NO_GC
+      an_waker_retain(round.wakers[k]);
+#endif
+    }
+    uv_thread_t thread;
+    assert(uv_thread_create(&thread, wake_all, &round) == 0);
+    while (!atomic_load(&round.begun)) {}
+    agc_test_settle_loop(&vm);
+    assert(uv_thread_join(&thread) == 0);
+  }
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   agc_test_io_vm(&vm);
@@ -1214,6 +1280,7 @@ int main(int argc, char **argv) {
   test_threads();
   test_blocking();
   test_end_of_run();
-  agc_test_settle_loop(&vm);
+  test_one_wake_ends_every_wait();
+  test_wakers_outlive_the_loop();
   return 0;
 }

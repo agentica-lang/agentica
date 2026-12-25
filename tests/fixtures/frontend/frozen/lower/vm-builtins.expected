@@ -250,6 +250,7 @@ Math.log10
 Math.sin
 Math.sqrt
 Native.Mutex.synchronize
+Native.Waker.wait
 Native.address
 Native.arena
 Native.callback
@@ -300,6 +301,7 @@ Native.put_struct
 Native.size_of
 Native.wait_readable
 Native.wait_writable
+Native.waker
 OpenSSL.CMAC.aes
 OpenSSL.CMAC.des_ede3
 OpenSSL.Cipher.aes_256_gcm_decrypt

@@ -194,10 +194,12 @@ section says how the scheduler and the loop keep them.
 - **Stall check (N=1).** If the queue is empty, no libuv handle is alive, no
   timer of a task is armed (§16.9, "Timers"), and `main` is not done, the VM
   fails with `RUNTIME-INTERNAL` ("every task is waiting and nothing can wake
-  them"). No program reaches it. Every channel wait and every timed await holds
-  a timer, every other wait holds a libuv request, a timer or a live task, and
-  plain await cycles halt before they park (`Task.await` above). For N>1 see
-  §16.9, "Stall".
+  them"). The handles that watch for the end of the run (the stop signals on
+  Windows, the driver's process there and on macOS) do not count (`work_alive`).
+  The holder of a `Native.mutex()` that awaits a task that wants the same lock
+  reaches it. Every channel wait and every timed await holds a timer, every
+  other wait holds a libuv request, a timer or a live task, and plain await
+  cycles halt before they park (`Task.await` above). For N>1 see §16.9, "Stall".
 - **Multi-task runs.** A runaway multi-task run must stop with
   `RUNTIME-STEP-LIMIT` (§1, §12.1). The task fixtures keep their step counts
   independent of the clock.

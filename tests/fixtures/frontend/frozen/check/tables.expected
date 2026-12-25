@@ -32,6 +32,7 @@ def method_modules() -> Map[String, String]
     "Result": "Result",
     "Set": "Set",
     "String": "String",
+    "Waker": "Native.Waker",
   }
 end
 

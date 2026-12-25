@@ -64,8 +64,8 @@ static const char *const mode_words[] = {"def", "compute def", "main def"};
 /* The kinds of type a signature names; KINDS has the names and how many type arguments each takes of all but the last
    two, a struct and an enum of the program, which a signature names by the bare name of a type block. */
 typedef enum {
-  K_INT, K_FLOAT, K_BOOL, K_STRING, K_BYTES, K_VOID, K_LIST, K_MAP, K_OPTIONAL, K_RESULT, K_FLOAT32, K_STRUCT, K_ENUM,
-  K_RESOURCE
+  K_INT, K_FLOAT, K_BOOL, K_STRING, K_BYTES, K_VOID, K_LIST, K_MAP, K_OPTIONAL, K_RESULT, K_FLOAT32, K_WAKER, K_STRUCT,
+  K_ENUM, K_RESOURCE
 } type_kind;
 
 /* What a node of a dirty call's arena stages (staged.kind). */
@@ -249,10 +249,10 @@ static const struct {
   uint8_t arity;
 } KINDS[] = {{"Int", 3, 0},  {"Float", 5, 0}, {"Bool", 4, 0}, {"String", 6, 0},   {"Bytes", 5, 0},
              {"Void", 4, 0}, {"List", 4, 1},  {"Map", 3, 2},  {"Optional", 8, 1}, {"Result", 6, 1},
-             {"Float32", 7, 0}};
+             {"Float32", 7, 0}, {"Native.Waker", 12, 0}};
 static const uint32_t KIND_TAGS[] = {AGC_T_INT,     AGC_T_FLOAT, AGC_T_BOOL, AGC_T_STRING, AGC_T_BYTES,
                                      AGC_T_VOID,    AGC_T_LIST,  AGC_T_MAP,  AGC_T_ENUM,   AGC_T_RESULT,
-                                     AGC_T_FLOAT32, AGC_T_STRUCT, AGC_T_ENUM, AGC_T_C_RESOURCE};
+                                     AGC_T_FLOAT32, AGC_T_WAKER, AGC_T_STRUCT, AGC_T_ENUM,   AGC_T_C_RESOURCE};
 static const an_api API;
 
 /* Terms and values have the same bytes; memcpy moves them between the two types. */
@@ -465,15 +465,16 @@ static block_list read_blocks(agc_vm *vm, const char **at, const char *end, uint
 /* Reads one type at *AT, before END, with no recursion: NEED[d] counts the type arguments still to read at depth d.
    Gives the kind of the outer type, with in *ID the program's index of a struct or enum kind, or the position in
    BLOCKS of a resource's block (agc_native_bind turns it into the row), or -1 when the text is no canonical type. A
-   Float32 is one only as the item of a List. A name that is no kind is the type of a block of BLOCKS. Each turn of the loop reads a name or fails, so the loop
-   ends. */
+   Float32 is one only as the item of a List, and a Native.Waker only as the outer type. A name that is no kind is the
+   type of a block of BLOCKS. Each turn of the loop reads a name or fails, so the loop ends. */
 static int parse_type(const char **at, const char *end, const block_list *blocks, uint32_t *id) {
   uint8_t need[TYPE_MAX_DEPTH], parent[TYPE_MAX_DEPTH];
   size_t depth = 0;
   int outer = -1;
   for (;;) {
     const char *name = *at;
-    while (*at < end && name_char(**at)) (*at)++;
+    /* Only the name of a builtin type has a dot. */
+    while (*at < end && (name_char(**at) || **at == '.')) (*at)++;
     size_t len = (size_t)(*at - name);
     int kind = kind_named(name, len);
     uint32_t at_block = 0;
@@ -482,6 +483,7 @@ static int parse_type(const char **at, const char *end, const block_list *blocks
       kind = b == B_ENUM ? K_ENUM : b == B_STRUCT ? K_STRUCT : K_RESOURCE;
     }
     if (kind < 0 || (kind == K_FLOAT32 && (depth == 0 || parent[depth - 1] != K_LIST))) return -1;
+    if (kind == K_WAKER && depth) return -1;
     if (outer < 0) {
       outer = kind;
       // cchecker: ignore CC-TIDY-CLANG-ANALYZER-CORE-NULLDEREFERENCE: kinds >= K_STRUCT come from a found block
@@ -519,7 +521,7 @@ static bool parse_canon(const char **at, const char *end, const block_list *bloc
   }
   int result = skip(at, end, " -> ") ? parse_type(at, end, blocks, &fn->result_id) : -1;
   fn->result = (uint8_t)result;
-  return result >= 0;
+  return result >= 0 && result != K_WAKER;
 }
 
 static native_library *library_new(agc_vm *vm, const char *name, size_t len, agc_native_init init) {
@@ -2056,6 +2058,13 @@ static bool api_main_drain(an_env *env) {
   return agc_io_main_drain(env->vm);
 }
 
+static bool api_get_waker(an_env *env, an_term t, an_waker **w) {
+  agc_value v = value_of(t);
+  if (!agc_is(v, AGC_T_WAKER)) return false;
+  *w = agc_as_waker(env->vm, v);
+  return true;
+}
+
 static const an_api API = {
   AN_API_MAJOR,       AN_API_MINOR,     sizeof(an_api),   api_int,          api_get_int,      api_float,
   api_get_float,      api_bool,         api_get_bool,     api_void,         api_string,       api_get_string,
@@ -2065,4 +2074,5 @@ static const an_api API = {
   api_error,          api_get_result,   api_raise,        api_badarg,       api_struct,       api_get_field,
   api_enum,           api_get_variant,  api_get_payload,  api_resource_new, api_get_resource, api_blocking,
   api_error_kind,     api_get_error,    api_float32_run,  api_make_float32s, api_main_attach, api_main_drain,
+  api_get_waker,
 };

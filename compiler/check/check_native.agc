@@ -4,7 +4,8 @@
 ## or enum of the program that is not generic and whose fields or payloads cross. Float32 crosses only as the item of
 ## a List (API 1.6), which a module reads and makes as C floats. A resource of the block crosses as a
 ## whole parameter type, and anywhere in a result but in the fields or payloads of a user type: the module reads only
-## the resources that the call holds, and the shape of a user type names no resource. Anything else is
+## the resources that the call holds, and the shape of a user type names no resource. A Native.Waker crosses as a whole
+## parameter type alone. Anything else is
 ## CHECK-NATIVE-TYPE at the type in the signature, and so is a second user type or resource of the same bare name in
 ## the functions of one block, since the module knows its types by that name. The checker records the type that each
 ## written type stands for, by the node id of the type, for the parameters and results of these functions and for the
@@ -17,6 +18,7 @@ import Ast from "../syntax/ast"
 import T from "../syntax/types"
 import State from "check_state"
 import Types from "check_types"
+import NativeShape from "native_shape"
 
 ## The types written in the fields of a struct or the payloads of an enum, in order, and the file that declares it.
 struct Written
@@ -101,8 +103,8 @@ KEYS = Set.new(["Int", "String", "Bytes"])
 WRAPPERS = Set.new(["List", "Optional", "Result"])
 CROSSING_HELP = (
   "a native module takes and returns Int, Float, Bool, String, Bytes, Void as the result, a List, Optional or " +
-  "Result of them, a List of Float32, a Map with Int, String or Bytes keys, and the structs and enums of the " +
-  "program that are not generic"
+  "Result of them, a List of Float32, a Map with Int, String or Bytes keys, the structs and enums of the program " +
+  "that are not generic, and a Native.Waker as a whole parameter"
 )
 
 RESOURCE_HELP = (
@@ -178,7 +180,7 @@ def check_ref(
     item = pending[at]
     at += 1
     tag = T.tag(item)
-    next if PLAIN.include?(tag)
+    next if PLAIN.include?(tag) or (item == type and !result and T.to_text(item) == NativeShape.WAKER)
 
     if tag == "Opaque" and program.owners.get(T.name(item), "") == library
       if (!result and item != type) or (fields >= 0 and at > fields)

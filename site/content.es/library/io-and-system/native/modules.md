@@ -2,7 +2,7 @@
 title: Módulos nativos
 weight: 6
 description: Llama a código de C escrito para Agentica con tipos de Agentica, y un resultado completo en una sola llamada.
-source_hash: "8d9336332b48"
+source_hash: "6093517b03bd"
 ---
 
 Un módulo nativo es código de C escrito contra la API de C de la VM, la cabecera `agentica_native.h`. Un bloque `extern module "NAME"` declara sus funciones con tipos de Agentica, y el programa las llama como cualquier `def`. Una llamada puede recibir y devolver listas, mapas, opcionales, resultados y las estructuras y enums propios del programa, como todas las filas de una consulta, donde un [bloque `extern`](/library/io-and-system/native/) necesita una llamada por cada valor de C.
@@ -37,7 +37,7 @@ end
 
 - `NAME` es una biblioteca como en un bloque `extern`: un nombre sin `/`, una ruta absoluta, o el `[native.NAME]` del `agentica.toml` del paquete.
 - Cada línea es un `def`, un `compute def` o un `main def` sin cuerpo, con el nombre que le da la tabla del módulo, con `?` y `!` incluidos, o un `resource Name`. La documentación con `##` funciona como en cualquier `def`, y una línea de recurso ocupa el lugar de un `def` en el orden de declaración. El bloque es público como un todo, o privado como un todo después de `private`.
-- Estos tipos cruzan: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` como resultado, una `List`, `Optional` o `Result` de ellos, una `List[Float32]` (API 1.6, abajo), un `Map` con claves `Int`, `String` o `Bytes`, alias de estos, y las estructuras y enums del programa que no son genéricos, cuyos campos y payloads también cruzan. Un recurso del bloque cruza como el tipo completo de un parámetro, y en cualquier lugar de un resultado excepto en un campo o payload. Cualquier otro tipo es `CHECK-NATIVE-TYPE` en ese punto, y lo mismo dos de esos tipos o recursos con un mismo nombre suelto en un bloque (`A.Row` y `B.Row`): el módulo conoce sus tipos por ese nombre.
+- Estos tipos cruzan: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` como resultado, una `List`, `Optional` o `Result` de ellos, una `List[Float32]` (API 1.6, abajo), un `Native.Waker` como parámetro (API 1.7, abajo), un `Map` con claves `Int`, `String` o `Bytes`, alias de estos, y las estructuras y enums del programa que no son genéricos, cuyos campos y payloads también cruzan. Un recurso del bloque cruza como el tipo completo de un parámetro, y en cualquier lugar de un resultado excepto en un campo o payload. Cualquier otro tipo es `CHECK-NATIVE-TYPE` en ese punto, y lo mismo dos de esos tipos o recursos con un mismo nombre suelto en un bloque (`A.Row` y `B.Row`): el módulo conoce sus tipos por ese nombre.
 - La tabla nombra la función de C y sus tipos, así que una línea `callback` o `struct`, un `free:` después de un recurso, un parámetro `out`, un `...` y un nombre de C después de `=` son `PARSE-EXTERN-MODULE`, y un tipo `C.` es `PARSE-EXTERN-TYPE`.
 - Un `def` es una llamada corta. Un `compute def` es una llamada dirty: se ejecuta en el grupo de hilos de cómputo mientras la tarea espera, como un `compute def` de un bloque `extern`, y puede bloquear. Una tarea cancelada durante una no la detiene: la llamada llega hasta su final y su resultado se descarta.
 - Un `main def` (API 1.7) es una llamada dirty que se ejecuta en el primer hilo del proceso, el único donde funciona un toolkit de interfaz gráfica como AppKit. Las llamadas de todas las tareas se ejecutan de una en una, en el orden en que se hicieron, así que una que bloquea retrasa las otras llamadas `main def` y nada más. Un programa que declara un `main def`, lo llame o no, ejecuta sus tareas en otros hilos. La función de liberación de un recurso que creó un `main def` también se ejecuta ahí, poco después de que el recurso se cierre y ninguna llamada lo retenga, y antes de cualquier `main def` que se llame después de eso.
@@ -80,6 +80,38 @@ def ops() -> Ops[Buf] = Ops(make: &make, add: &add)
 ```
 
 Las funciones nativas del backend siguen recibiendo y devolviendo su propio recurso, aquí `Buf`. `Ops[Buf]` las guarda como valores `Fn` normales, y `plus` las llama para cualquier `H`. Una función nativa que recibe o devuelve `Tensor[Buf]`, recibe una estructura con un campo `Buf` o nombra el recurso de otro bloque sigue siendo `CHECK-NATIVE-TYPE`.
+
+## Despertar una tarea desde C {#waking-a-task-from-c}
+
+Un módulo cuyos eventos llegan en un hilo propio, o desde el bucle de un toolkit, avisa al programa con un waker (API 1.7). `Native.waker()` crea uno, una función del bloque lo recibe, y `waker.wait(timeout_ms)` aparca la tarea hasta que C la despierta, mientras las demás tareas siguen. El módulo guarda los eventos en una cola propia, y la tarea los toma todos después de cada espera:
+
+```agentica {mode="check"}
+extern module "mixer"
+  ## Keeps the waker and wakes it after each event.
+  def listen(waker: Native.Waker) -> Void
+  ## The events since the last call, in order.
+  def take_events() -> List[String]
+end
+
+def main() -> Void
+  waker = Native.waker()
+  listen(waker)
+  while true
+    _woken = waker.wait(1_000)
+    for event in take_events()
+      return if event == "quit"
+      puts(event)
+    end
+  end
+end
+```
+
+- `wait` da un `Result[Void]`: `ok` tras un aviso, `error("native: timed out")` tras `timeout_ms`, que debe ser positivo. Solo un aviso, el tiempo de espera o una cancelación terminan una espera: nada le dice a la tarea que el módulo no enviará más eventos, así que haz que eso sea también un evento.
+- Un aviso termina todas las esperas que hay en ese waker. Si no hay ninguna, se guarda para la siguiente espera, y muchos avisos guardados cuentan como uno. Un aviso que llega a la vez que un tiempo de espera o una cancelación no se pierde.
+- Un aviso puede ser espurio, así que mira el estado del módulo después de cada `wait`: tras una cancelación, por ejemplo, el aviso que terminó la espera de la tarea cancelada llega otra vez a las demás tareas.
+- En C, `an_get_waker(env, term, &waker)` da el waker de un argumento durante la llamada. `an_waker_retain(waker)` lo conserva después de la llamada, y `an_waker_release(waker)` lo devuelve, una vez por cada retain.
+- `an_waker_wake(waker)` se ejecuta en cualquier hilo y no necesita `env`. Pon primero el evento en la cola y después avisa. Mientras el programa termina, y después, un aviso no hace nada. Puede tomar un bloqueo breve y reservar memoria, así que no lo llames desde un manejador de señales ni desde un callback de audio en tiempo real.
+- Un `Native.Waker` solo cruza como el tipo completo de un parámetro.
 
 ## El lado de C {#the-c-side}
 
@@ -132,7 +164,7 @@ AN_MODULE_TYPES("stats", functions, types, NULL)
 - `quit(ctx)` hace que el bucle retorne: envía un aviso como `wake`, y el callback de ese aviso detiene el bucle en el hilo principal. En macOS el callback llama a `[NSApp stop:nil]` y envía un evento definido por la aplicación, porque el bucle solo lo comprueba después de un evento; en Windows el procedimiento de la ventana llama a `PostQuitMessage`, que solo funciona en el hilo del bucle; en GTK la función enviada llama a `g_main_loop_quit`, que no tiene efecto antes de que el bucle se ejecute.
 - `quit` llega una sola vez, así que debe terminar todos los bucles abiertos en el hilo principal, también los modales: el callback del aviso activa una marca y detiene el bucle más interno, y cada función que ejecutó un bucle modal detiene el siguiente cuando la marca está activa. En macOS, `stop:` dentro de un bucle modal termina solo ese bucle, así que cuando `runModalForWindow:` retorne con la marca activa llama a `[NSApp stop:nil]` y envía el evento otra vez. En Windows, un bucle modal del módulo que recibe `WM_QUIT` llama otra vez a `PostQuitMessage`. En GTK, detén también el `GMainLoop` interno. Después de `quit`, no abras otro bucle modal.
 - La VM llama a `quit` cuando el programa termina con el bucle conectado (`main` retorna, `System.exit`, un fallo, una señal de parada). La salida espera a la función solo cuando retiene un recurso o cuando quedan por liberar recursos de un `main def`, hasta `--flush-timeout`; lo que no se haya liberado entonces queda para la salida. Cuando un toolkit tiene un bucle que no se puede hacer retornar, `quit` puede no hacer nada: entonces la función no retiene ningún recurso y las ventanas se quedan dentro del módulo, así que la salida no la espera. Cuando el usuario cierra la última ventana, la función retorna y el programa sigue.
-- `wake` se ejecuta en cualquier hilo de la VM, también en el principal dentro de `an_main_attach` y `an_main_drain`, así que no retengas un lock que él tome mientras llamas a una de las dos, ni mientras C llama de vuelta a Agentica; `quit` se ejecuta en otro hilo. Los dos retornan enseguida, nunca esperan al hilo principal y no llaman a nada de la API.
+- `wake` se ejecuta en cualquier hilo de la VM, también en el principal dentro de `an_main_attach` y `an_main_drain`, así que no retengas un bloqueo que él tome mientras llamas a una de las dos, ni mientras C llama de vuelta a Agentica; `quit` se ejecuta en otro hilo. Los dos retornan enseguida, nunca esperan al hilo principal y no llaman a nada de la API.
 - Un hook puede ejecutarse hasta que la llamada haya terminado, y un callback que él envió incluso después, en el siguiente bucle. Por eso `ctx`, el source y el objeto del bucle viven en memoria estática o en el estado de un argumento de tipo recurso que creó un `main def`, nunca en una variable local, y la función no los libera. La función de liberación de ese recurso, que se ejecuta en el hilo principal, primero retira lo que se envió: `CFRunLoopSourceInvalidate` en macOS, `DestroyWindow` de la ventana solo de mensajes en Windows, `g_idle_remove_by_data` en GTK hasta que devuelva `FALSE`.
 - Nunca dejes que el toolkit llame a `exit()`: se saltaría el final del programa. `[NSApp terminate:]`, al que llaman Cmd+Q y el menú Salir, lo hace: devuelve `NSTerminateCancel` desde `applicationShouldTerminate:` y detén ahí el bucle. Esa respuesta también cancela un cierre de sesión o un apagado que pidió a la aplicación que saliera.
 - Un proceso hijo que C arranca en el hilo principal hereda sus señales de parada bloqueadas, así que restablece la máscara de señales en el hijo.

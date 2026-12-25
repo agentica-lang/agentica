@@ -31,10 +31,11 @@ def method_key(name: String) -> String
 end
 
 ## The receiver kind of a builtin whose first parameter has this type: its tag (`String`, `List`, ...), but Mutex for
-## Native.Mutex and Builder for Bytes.Builder, the opaque types with methods, Error for the builtin record Error, and
-## the name of a record of a family with methods (`Time.DateTime`, METHOD_RECORDS).
+## Native.Mutex, Waker for Native.Waker and Builder for Bytes.Builder, the opaque types with methods, Error for the
+## builtin record Error, and the name of a record of a family with methods (`Time.DateTime`, METHOD_RECORDS).
 def parameter_kind(type: Types.Type) -> String
   return "Mutex" if Types.is?(type, "Opaque") and Types.name(type) == "Native.Mutex"
+  return "Waker" if Types.is?(type, "Opaque") and Types.name(type) == "Native.Waker"
   return "Builder" if Types.is?(type, "Opaque") and Types.name(type) == "Bytes.Builder"
   return "Error" if Types.error?(type)
   return Types.name(type) if method_record?(type) or method_opaque?(type)

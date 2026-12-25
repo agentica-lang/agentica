@@ -8,7 +8,8 @@ import T from "../syntax/types"
 import State from "check_state"
 
 ## The receiver kinds: the words of the types whose values have methods in the catalog, and Mutex and Builder
-## (parameter kinds of RubyForm). Infer reads them all to ask which receivers have a method of some name.
+## (parameter kinds of RubyForm). Infer reads them all to ask which receivers have a method of some name, so Waker is
+## not here: its `wait` would hide a field of that name.
 METHOD_KINDS = [
   "String",
   "List",
@@ -48,6 +49,7 @@ def receiver_kind(type: T.Type) -> String
   end
 
   return "Mutex" if RubyForm.parameter_kind(type) == "Mutex"
+  return "Waker" if RubyForm.parameter_kind(type) == "Waker"
   return "Builder" if RubyForm.parameter_kind(type) == "Builder"
   return "Error" if RubyForm.parameter_kind(type) == "Error"
   return T.name(type) if RubyForm.method_record?(type) or RubyForm.method_opaque?(type)

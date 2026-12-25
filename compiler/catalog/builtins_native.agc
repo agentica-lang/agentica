@@ -806,4 +806,33 @@ ROWS: List[Model.Builtin] = [
     ),
     alternatives: [],
   ),
+  Model.Builtin(
+    name: "Native.waker",
+    parameters: [],
+    result: Types.Type.Opaque("Native.Waker"),
+    rule: Model.Rule.Plain,
+    implementation: "Native.waker",
+    effects: ["native"],
+    description: (
+      "A new Native.Waker, which the C code of a native module keeps and wakes from any thread (an_waker_wake) to " +
+      "resume the tasks that wait on it."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
+    name: "Native.Waker.wait",
+    parameters: [
+      Model.Named(name: "waker", type: Types.Type.Opaque("Native.Waker")),
+      Model.Named(name: "timeout_ms", type: Types.Type.Int),
+    ],
+    result: Types.Type.Result(Types.Type.Void),
+    rule: Model.Rule.Plain,
+    implementation: "Native.Waker.wait",
+    effects: ["native"],
+    description: (
+      "Park this task until native code wakes the waker, at most positive timeout_ms (error native: timed out); a " +
+      "wake that came while no task waited ends the next wait at once."
+    ),
+    alternatives: [],
+  ),
 ]

@@ -2171,20 +2171,46 @@ void agc_io_ready(agc_io_job *j) {
   end_wait(j, AGC_JOB_DONE);
 }
 
+/* The handles that watch for the end of the run (the stop signals on Windows, the driver there and on macOS) stay
+   referenced, so that the poll between two turns runs the loop and sees them. Only a stall check leaves them out. */
+static void keep_stop_watch(agc_loop *loop, bool keep) {
+  void (*count)(uv_handle_t *handle) = keep ? uv_ref : uv_unref;
+#if defined(_WIN32)
+  for (size_t k = 0; k < loop->stop_signal_count; k++) count((uv_handle_t *)&loop->stop_signals[k]);
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
+  if (loop->parent_check_init) count((uv_handle_t *)&loop->parent_check);
+#endif
+  (void)loop;
+  (void)count;
+}
+
+/* Whether the loop has anything that can still wake a task. */
+static bool work_alive(agc_loop *loop) {
+  keep_stop_watch(loop, false);
+  bool alive = uv_loop_alive(&loop->uv);
+  keep_stop_watch(loop, true);
+  return alive;
+}
+
+/* With no work alive a waiting poll does not block. It still runs a loop that the stop watch keeps alive, so a stop
+   signal that has come goes before the stall. */
 bool agc_io_poll(agc_vm *vm, bool wait) {
-  if (!vm->rt->loop) return false;
-  if (vm->rt->loop->inbox) (void)agc_inbox_run(vm->rt->loop->inbox);
-  if (uv_loop_alive(&vm->rt->loop->uv)) {
+  agc_loop *loop = vm->rt->loop;
+  if (!loop) return false;
+  if (loop->inbox) (void)agc_inbox_run(loop->inbox);
+  bool alive = uv_loop_alive(&loop->uv);
+  bool working = wait ? work_alive(loop) : alive;
+  if (alive) {
     const agc_trace *tr = &vm->rt->trace;
     uint64_t before = AGC_TRACE_ON(tr, AGC_TRACE_IO) ? agc_trace_now() : 0;
-    bool once = wait && !vm->rt->loop->ready;
-    uv_run(&vm->rt->loop->uv, once ? UV_RUN_ONCE : UV_RUN_NOWAIT);
-    if (once || vm->rt->loop->ready)
+    bool once = wait && working && !loop->ready;
+    uv_run(&loop->uv, once ? UV_RUN_ONCE : UV_RUN_NOWAIT);
+    if (once || loop->ready)
       AGC_TRACE(tr, AGC_TRACE_IO, "poll mode=%s us=%" PRIu64, once ? "once" : "nowait",
                 (agc_trace_now() - before) / 1000u);
-  } else if (!vm->rt->loop->ready) {
-    return false;
   }
+  if (!working && !loop->ready) return false;
   drain(vm);
   return true;
 }
@@ -2305,7 +2331,8 @@ bool agc_io_compute_spin(agc_vm *vm) {
 /* The stall check of the I/O thread (docs/vm/16-architecture.md §16.9, "Stall"). Every scheduler waits in an empty
    queue (agc_runq_quiet), so none can make work; then the only producer left is this thread, and the run has stalled
    when this thread has nothing either: no request in the inbox, no ready job, no armed task timer, and nothing alive on
-   the loop but the inbox's own handle. The epoch is read again last: a scheduler that woke in between ends the check. */
+   the loop but the inbox's own handle and the stop watch. The epoch is read again last: a scheduler that woke in between
+   ends the check. */
 static bool stalled(agc_vm *vm) {
   agc_runtime *rt = vm->rt;
   agc_loop *loop = rt->loop;
@@ -2317,7 +2344,7 @@ static bool stalled(agc_vm *vm) {
   if (loop->main && agc_compute_direct_busy(loop->main)) return false;
   if (agc_timers_armed(vm)) return false;
   agc_inbox_keep(loop->inbox, false);
-  bool alive = uv_loop_alive(&loop->uv);
+  bool alive = work_alive(loop);
   agc_inbox_keep(loop->inbox, true);
   return !alive && agc_runq_still_quiet(rt->runq, epoch);
 }
@@ -2728,6 +2755,7 @@ static bool close_all(agc_vm *vm) {
   release_handles(vm);
   if (!vm->rt->loop) return true;
   unwatch_stop(vm->rt->loop);
+  agc_wakers_close(vm);
   if (vm->rt->loop->inbox) {
     /* `closed` first: a post that comes after it aborts loudly instead of reaching an inbox that is going away. */
     atomic_store(&vm->rt->loop->closed, true);

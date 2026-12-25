@@ -207,9 +207,10 @@ def identity(cx: Context, name: String) -> String = cx.me.prefix + name
 private
 
 # The builtin types with a module name that is no family, which any file may name: C.Pointer, the type of a C pointer
-# (the extern blocks of native code), Native.Mutex, the lock of a native library, Process.Options, the options of the
-# spawns, and Bytes.Builder, the buffer of Bytes.build. The types of a family are family_member's.
-MODULE_TYPES = Set.new(["Bytes.Builder", "C.Pointer", "Native.Mutex", "Process.Options"])
+# (the extern blocks of native code), Native.Mutex, the lock of a native library, Native.Waker, what native code
+# wakes, Process.Options, the options of the spawns, and Bytes.Builder, the buffer of Bytes.build. The types of a
+# family are family_member's.
+MODULE_TYPES = Set.new(["Bytes.Builder", "C.Pointer", "Native.Mutex", "Native.Waker", "Process.Options"])
 
 # How many aliases and re-exports `struct_in?` follows: a bound, though the linker refuses a cycle of either.
 ALIAS_HOPS = 32

@@ -10,6 +10,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -462,6 +463,94 @@ static an_term gate(an_env *env, int argc, const an_term *argv) {
   return an_void(env);
 }
 
+/* The waker that the module keeps, and its queue of events: a count. */
+static _Atomic(an_waker *) kept;
+static atomic_llong events, sightings;
+
+static void drop_kept(void) {
+  an_waker *old = atomic_exchange(&kept, NULL);
+  if (old) an_waker_release(old);
+}
+
+static an_term keep_waker(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  an_waker *w = NULL;
+  if (an_get_waker(env, argv[1], &w) || !an_get_waker(env, argv[0], &w)) return an_badarg(env, 0);
+  an_waker_retain(w);
+  drop_kept();
+  atomic_store(&kept, w);
+  return an_void(env);
+}
+
+static an_term notify(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  atomic_fetch_add(&events, 1);
+  an_waker_wake(atomic_load(&kept));
+  return an_void(env);
+}
+
+static an_term take_events(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  return an_int(env, atomic_exchange(&events, 0));
+}
+
+/* The task goes on after its wait. */
+static an_term see(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  atomic_fetch_add(&sightings, 1);
+  return an_void(env);
+}
+
+/* A thread of the module: TIMES events (0: until the process ends), after a pause of 1 ms when it is SLOW. */
+typedef struct {
+  an_waker *w;
+  int64_t times;
+  bool slow;
+} notifier;
+
+static void notify_all(notifier *n) {
+  if (n->slow) short_sleep();
+  for (int64_t k = 0; n->times == 0 || k < n->times; k++) {
+    atomic_fetch_add(&events, 1);
+    an_waker_wake(n->w);
+  }
+  an_waker_release(n->w);
+  free(n);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI notifier_main(void *n) { return notify_all(n), 0; }
+static void start_notifier(notifier *n) { CloseHandle(CreateThread(NULL, 0, notifier_main, n, 0, NULL)); }
+#else
+static void *notifier_main(void *n) { return notify_all(n), NULL; }
+static void start_notifier(notifier *n) {
+  pthread_t thread;
+  pthread_create(&thread, NULL, notifier_main, n);
+  pthread_detach(thread);
+}
+#endif
+
+static an_term notify_from_thread(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  notifier *n = malloc(sizeof *n);
+  *n = (notifier){.w = atomic_load(&kept)};
+  an_get_int(env, argv[0], &n->times);
+  an_get_bool(env, argv[1], &n->slow);
+  an_waker_retain(n->w);
+  start_notifier(n);
+  return an_void(env);
+}
+
+static an_term drop_waker(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  drop_kept();
+  return an_void(env);
+}
+
 #define COUNTER(NAME, WHAT)                                             \
   static an_term NAME(an_env *env, int argc, const an_term *argv) {     \
     (void)argc;                                                         \
@@ -479,6 +568,7 @@ COUNTER(times_woken, wakes)
 COUNTER(times_quit, quits)
 COUNTER(locks_held, holding)
 COUNTER(deepest_modal, deepest)
+COUNTER(times_seen, sightings)
 
 static const an_function functions[] = {
   {"main_here?", "() -> Bool", on_first_thread, AN_MAIN},
@@ -521,6 +611,15 @@ static const an_function functions[] = {
   {"modals_begun", "() -> Int", modals_begun, AN_SHORT},
   {"times_woken", "() -> Int", times_woken, AN_SHORT},
   {"times_quit", "() -> Int", times_quit, AN_SHORT},
+  {"keep_waker", "(Native.Waker, Int) -> Void", keep_waker, AN_SHORT},
+  {"keep_waker_there", "(Native.Waker, Int) -> Void", keep_waker, AN_MAIN},
+  {"drop_waker", "() -> Void", drop_waker, AN_SHORT},
+  {"notify", "() -> Void", notify, AN_SHORT},
+  {"notify_there", "() -> Void", notify, AN_MAIN},
+  {"notify_from_thread", "(Int, Bool) -> Void", notify_from_thread, AN_SHORT},
+  {"take_events", "() -> Int", take_events, AN_SHORT},
+  {"see", "() -> Void", see, AN_SHORT},
+  {"times_seen", "() -> Int", times_seen, AN_SHORT},
 };
 
 static const an_resource_type resources[] = {

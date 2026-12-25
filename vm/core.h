@@ -51,6 +51,8 @@ extern const agc_builtin agc_channel_builtins[];
 extern const size_t agc_channel_builtin_count;
 extern const agc_builtin agc_mutex_builtins[];
 extern const size_t agc_mutex_builtin_count;
+extern const agc_builtin agc_waker_builtins[];
+extern const size_t agc_waker_builtin_count;
 extern const agc_builtin_table agc_builtin_tables[];
 extern const size_t agc_builtin_table_count;
 const agc_builtin *agc_find_builtin(const uint8_t *name, size_t len, uint32_t arity);
@@ -452,6 +454,8 @@ size_t agc_channel_watch_count(const agc_channel *c);
    mutexes it holds. Under rt->sync. */
 void agc_mutex_leave(agc_vm *vm, agc_task *t);
 void agc_mutex_release_held(agc_vm *vm, agc_task *t);
+/* The loop of the run closes: a wake of a Native.Waker (vm/waker.c) that comes later does nothing. */
+void agc_wakers_close(agc_vm *vm);
 bool agc_channel_offer(agc_vm *vm, agc_channel *c, agc_value v);
 agc_resource *agc_channel_claim(agc_vm *vm, agc_channel *c);
 /* The number that an Address prints with (vm/channel.c). */

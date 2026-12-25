@@ -5,8 +5,8 @@
  * scalars, String, Bytes, List, Map, Optional, Result, the program's structs and enums (1.1), the module's resources
  * (1.2), an_blocking, for C libraries that switch stacks (1.3), errors with a kind and details (1.4), functions
  * whose resources do not come from their arguments, AN_FRESH (1.5), List[Float32] read and made as C floats, with
- * no term per item (1.6), and functions that run on the process's main thread, AN_MAIN (1.7), also inside a UI
- * toolkit's loop. The VM half is vm/native_module.c; this header is the contract, and it includes nothing of the VM.
+ * no term per item (1.6), main thread functions, AN_MAIN (1.7), also in a UI toolkit's loop, and wakes of a task from
+ * any thread, an_waker (1.7). The VM half is vm/native_module.c; this header, the contract, includes nothing of it.
  */
 #ifndef AGENTICA_NATIVE_H
 #define AGENTICA_NATIVE_H
@@ -39,6 +39,18 @@ typedef struct {
 
 /* One call: the VM, the task and the failure of the call. Valid only during the call. */
 typedef struct an_env an_env;
+
+/* What a program makes with Native.waker() and a task waits on (API 1.7). A module knows it only by the functions
+   below, and `ops` is theirs. */
+typedef struct an_waker an_waker;
+typedef struct {
+  void (*retain)(an_waker *w);
+  void (*release)(an_waker *w);
+  void (*wake)(an_waker *w);
+} an_waker_ops;
+struct an_waker {
+  const an_waker_ops *ops;
+};
 
 /* A List built one item at a time (an_list_begin, an_list_push, an_list_end), and a walk over a List or a Map. All
    three are opaque, live on the C stack and hold terms, so the rule of an_term applies to them. */
@@ -191,6 +203,7 @@ typedef struct an_api {
   an_term (*make_float32s)(an_env *env, const float *data, size_t n);
   bool (*main_attach)(an_env *env, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx);
   bool (*main_drain)(an_env *env);
+  bool (*get_waker)(an_env *env, an_term t, an_waker **w);
 } an_api;
 
 /* The one export of a module: the VM calls it once per run (a process runs one program), at the first call, with the
@@ -414,6 +427,20 @@ static inline bool an_main_attach(an_env *env, void (*wake)(void *ctx), void (*q
   return an_api_of(env)->main_attach(env, wake, quit, ctx);
 }
 static inline bool an_main_drain(an_env *env) { return an_api_of(env)->main_drain(env); }
+
+/* Wakers (API 1.7): how C tells tasks that something happened. The module keeps its events in a queue of its own; the
+   task calls waker.wait(timeout_ms), and then a short function that takes all of them. an_get_waker gives the waker
+   of an argument, for the call: false for another term. To keep it, call an_waker_retain in the call, and
+   an_waker_release once when done.
+   These three need no env and run on any thread, a thread of the module included, also while the run ends and after:
+   then a wake does nothing. an_waker_wake ends every wait there is now with ok; with none, it is kept and ends the next
+   one, and many kept wakes count as one, so put the event in the queue first and then wake. A wait may also end with
+   nothing new in the queue. None of them waits for the program, but they may take a short lock and allocate, so not
+   from a signal handler or a real-time audio thread. */
+static inline bool an_get_waker(an_env *env, an_term t, an_waker **w) { return an_api_of(env)->get_waker(env, t, w); }
+static inline void an_waker_retain(an_waker *w) { w->ops->retain(w); }
+static inline void an_waker_release(an_waker *w) { w->ops->release(w); }
+static inline void an_waker_wake(an_waker *w) { w->ops->wake(w); }
 
 /* Failures: the call fails with RUNTIME-NATIVE-ERROR once the function returns, with MESSAGE (copied now; NUL
    terminated) or "argument INDEX + 1 is not valid". The first failure of a call wins. Both return Void, so a function

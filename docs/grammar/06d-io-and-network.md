@@ -90,3 +90,6 @@ systems that run native code) are in those pages. The language fixes these:
   at a time in the order the tasks made them, while the task waits as for a
   `compute def`. A program that declares one, called or not, runs its tasks on
   other threads.
+- `Native.waker()` gives a `Native.Waker`, which such a block takes as a whole
+  parameter type only (elsewhere it is `CHECK-NATIVE-TYPE`).
+  `waker.wait(timeout_ms)` waits until C wakes it and gives a `Result[Void]`.

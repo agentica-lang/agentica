@@ -250,6 +250,10 @@ def block_of(found: Found, library: String) -> Model.NativeBlock
     minor = NativeShape.API_MINOR_MAIN
   end
 
+  if functions.any? do |function: Model.NativeFunction| function.signature.include?(NativeShape.WAKER) end
+    minor = NativeShape.API_MINOR_WAKER
+  end
+
   Model.NativeBlock(
     library: library,
     range: DiagnosticModel.range_of(found.spans[library]),

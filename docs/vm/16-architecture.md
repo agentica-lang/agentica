@@ -490,12 +490,13 @@ one exit path are as in §16.1 to §16.6. What differs:
   (not from `uv_run`'s return value). Every scheduler waits on an empty queue
   (`agc_runq_quiet`, with an epoch that any wake moves), the inbox and the ready
   list are empty, no timer is armed, and the loop has no live handle except the
-  inbox's own, which is unref'd. The I/O thread then reads the epoch again
-  (`agc_runq_still_quiet`). Only the I/O thread makes work in that state, so the
-  run has stalled and ends with the `RUNTIME-INTERNAL` of N = 1. The last
-  scheduler to go idle wakes the I/O thread for the check (`agc_runq_on_idle`),
-  after it drops the queue's lock (wake after publish); it then tests the queue
-  again under the lock before it waits.
+  inbox's own and the stop watch (§10.2.1), unref'd for the question. The I/O
+  thread then reads the epoch again (`agc_runq_still_quiet`). Only the I/O
+  thread makes work in that state, so the run has stalled and ends with the
+  `RUNTIME-INTERNAL` of N = 1. The last scheduler to go idle wakes the I/O
+  thread for the check (`agc_runq_on_idle`), after it drops the queue's lock
+  (wake after publish); it then tests the queue again under the lock before it
+  waits.
 - **Wakes between schedulers.** The run queue stays one global FIFO, with no
   local queues, no stealing and no thread affinity. Three things keep a wake
   cheap (`vm/task.c`, `vm/runq.c`):
@@ -679,6 +680,15 @@ one exit path are as in §16.1 to §16.6. What differs:
   - The main thread never returns. The exit path ends it with the process, also
     inside a toolkit's loop: the exit waits for it only in step 3 of §14.4.
   - `AGENTICA_VM_TEST_MAIN_THREAD=1` (test-only) runs any program this way.
+- **Waker** (`vm/waker.c`). A `Native.Waker` is `malloc` memory counted by its
+  value, its waits and C, so C may wake or release it from any thread, also
+  after the loop has closed. A wake sets one flag, and posts to an inbox of its
+  own only when a task waits; the loop's thread gives the flag to all the waits
+  of that moment. `waker.wait` is a job with a timer, so it is never a stall,
+  whether C holds the waker or not. The loop's thread sees the wake, the timeout
+  and the cancel one at a time: the first one ends the wait. A wake that ended
+  the wait of a task that is cancelled before it goes on is set again, so other
+  waiters of the same wake may get one more.
 
 ### 16.10 Decided against
 

@@ -18,13 +18,17 @@ RESOURCE = "Opaque"
 
 ## The version of the C API of native modules (AN_API_MAJOR of vm/agentica_native.h), and the least minor version that
 ## has what a block uses: 1.0 has functions of scalars and collections, 1.1 adds the program's structs and enums, 1.2
-## the module's resources, 1.6 a List of Float32, 1.7 a main def. tests/test_std_analysis.py checks them against the
-## header.
+## the module's resources, 1.6 a List of Float32, 1.7 a main def and a Native.Waker. tests/test_std_analysis.py checks
+## them against the header.
 API_MAJOR = 1
 API_MINOR_TYPES = 1
 API_MINOR_RESOURCES = 2
 API_MINOR_FLOAT32 = 6
 API_MINOR_MAIN = 7
+API_MINOR_WAKER = 7
+
+## The builtin type that a parameter may have, besides the types of the module.
+WAKER = "Native.Waker"
 
 ## The canonical text of the one type of Float32 that crosses.
 FLOAT32_LIST = "List[Float32]"
@@ -116,7 +120,7 @@ def reach(
     type = pending[at]
     at += 1
     name = Types.name(type)
-    next if seen.include?(name)
+    next if seen.include?(name) or name == WAKER
 
     if Types.is?(type, STRUCT)
       seen = seen.add(name)

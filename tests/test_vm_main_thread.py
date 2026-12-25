@@ -845,3 +845,161 @@ def main() -> Void
 end
 """
     assert_in_each_young_mode(tmp_path, fake_ui, body, schedulers, "[60, 60]\n")
+
+
+WAKER = """extern module "LIBRARY"
+  def keep_waker(waker: Native.Waker, n: Int) -> Void
+  main def keep_waker_there(waker: Native.Waker, n: Int) -> Void
+  def drop_waker() -> Void
+  def notify() -> Void
+  main def notify_there() -> Void
+  ## TIMES events from a thread of the module (0: until the process ends), after 1 ms when it is slow.
+  def notify_from_thread(times: Int, slow: Bool) -> Void
+  def take_events() -> Int
+  def see() -> Void
+  def times_seen() -> Int
+end
+
+"""
+
+
+# A wake is kept while nobody waits, many as one; it wakes every waiter; a timeout loses none.
+@NATIVE_CALLS
+@both_counts
+def test_a_wake_of_a_waker_ends_the_waits(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  waker = Native.waker()
+  puts(waker.wait(1))
+  keep_waker(waker, 0)
+  notify()
+  notify()
+  notify_there()
+  puts(waker.wait(20_000))
+  puts(take_events())
+  for ms in [1, 0, -1]
+    puts(waker.wait(ms))
+  end
+  keep_waker_there(waker, 0)
+  limits = [20_000, 20_000, 20_000, 9_223_372_036_854_775_807]
+  waits = limits.map do |limit| Task.spawn(-> { waker.wait(limit) }) end
+  for one in waits
+    while Task.alive?(one)
+      notify_there()
+    end
+    puts(Task.await(one))
+  end
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers, module=WAKER)
+    late = 'error("native: timed out", kind: "native.timeout")'
+    bad = 'error("native: timeout must be positive milliseconds", kind: "argument")'
+    assert (result.code, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == [late, "ok()", "3", late, bad, bad] + ["ok()"] * 4
+
+
+# Each wait ends by its wake, or leaves it to the next wait: against a timeout, a cancel and the start of the wait.
+@NATIVE_CALLS
+@both_counts
+def test_a_wake_in_a_race_is_not_lost(tmp_path, fake_ui, schedulers):
+    body = """def wait_and_see(waker: Native.Waker) -> Result[Void]
+  ended = waker.wait(20_000)
+  if ended.ok?
+    see()
+  end
+  return ended
+end
+
+def main() -> Void
+  waker = Native.waker()
+  keep_waker(waker, 0)
+  for _k in 0...300
+    notify_from_thread(1, true)
+    if !waker.wait(1).ok?
+      waker.wait(20_000).unwrap!
+    end
+  end
+  cancelled = 0
+  seen = 0
+  for k in 0...300
+    waiting = Task.spawn(&wait_and_see, waker)
+    if k % 3 != 0
+      Task.sleep(1)
+    end
+    notify()
+    Task.cancel(waiting)
+    _ended = Task.await(waiting)
+    if times_seen() == seen
+      cancelled += 1
+      waker.wait(20_000).unwrap!
+    end
+    seen = times_seen()
+  end
+  puts(waker.wait(20).ok?)
+  take_events()
+  for _k in 0...4
+    notify_from_thread(5_000, false)
+  end
+  taken = 0
+  while taken < 20_000
+    waker.wait(20_000).unwrap!
+    taken += take_events()
+  end
+  puts(cancelled > 0)
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers, module=WAKER)
+    assert (result.code, result.stdout, result.stderr) == (0, "false\ntrue\n", "")
+
+
+# Threads of the module that never stop wake a waiting task while the run ends.
+@NATIVE_CALLS
+@both_counts
+def test_wakes_go_on_while_the_run_ends(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  waker = Native.waker()
+  keep_waker(waker, 0)
+  for _k in 0...2
+    notify_from_thread(0, true)
+  end
+  Task.spawn do
+    while true
+      waker.wait(20_000).unwrap!
+    end
+  end
+  Task.sleep(5)
+  puts("done")
+end
+"""
+    for _ in range(5):
+        result = run_ui(tmp_path, fake_ui, body, schedulers, module=WAKER)
+        assert (result.code, result.stdout, result.stderr) == (0, "done\n", "")
+
+
+# C keeps a waker that no value reaches any more. It ends no wait but its own, so a task that waits for something else
+# is still in a deadlock.
+@NATIVE_CALLS
+@both_counts
+def test_a_waker_that_only_c_holds(tmp_path, fake_ui, schedulers):
+    body = """def keep(n: Int) -> Void
+  keep_waker(Native.waker(), n)
+end
+
+def main() -> Void
+  for k in 0...200
+    keep(k)
+    if k % 20 == 0
+      GC.start()
+    end
+    notify_from_thread(3, true)
+    notify()
+  end
+  drop_waker()
+  keep(0)
+  puts("kept")
+  lock = Native.mutex()
+  puts(lock.synchronize do Task.await(Task.spawn(-> { lock.synchronize do 1 end })) end)
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers, module=WAKER)
+    assert (diagnostic(result, 1)[0], result.stdout) == ("RUNTIME-INTERNAL", "kept\n")
+    assert "nothing can wake them" in result.stderr
