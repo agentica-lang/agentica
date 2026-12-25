@@ -77,7 +77,8 @@ Process.resize(process: Process, rows: Int, cols: Int) -> Result[Void]
   task is cancelled takes nothing: later output goes to the next read.
 - `close_stdin` flushes and closes input, idempotently; later sends fail. `wait`
   returns the host exit code (nonzero too), can be repeated, preserves unread
-  stdout and waits for stderr forwarding to finish.
+  stdout and waits until what the child wrote to stderr is forwarded, not for
+  other programs that hold its streams.
 - Stderr streams separately to the program's stderr. A child can block when
   stdout's pipe fills: read in a task concurrently with sending or waiting.
 - `out` and `err` (not empty) send the child's stdout and stderr to files, with
@@ -157,7 +158,8 @@ program inherited it.
   exited.
 - Once stdout or stderr was cut (over 1 MiB unread), a `channel_read_line` with
   no complete line returns `error("process: output exceeds 1048576 bytes")` at
-  once and leaves the channel open. A timeout in `channel_read_line` or
+  once and leaves the channel open: a later call finds the lines that come
+  after. A timeout in `channel_read_line` or
   `channel_send` closes the channel, not the process (later channel calls
   return `error("process: channel is closed")`). On a child from `spawn` or
   `spawn_captured` the channel calls return `error("process: the child has no

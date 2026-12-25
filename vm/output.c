@@ -231,7 +231,8 @@ static void drop_notices(agc_output *s) {
 }
 
 /* The readers that stopped for a full queue read again: a step on their loop, at once where this is the loop's thread.
-   The step only restarts a read (or ends it), so it may run under the stream's lock. */
+   The step restarts a read (or ends it) and readies the waits on the child, which takes no lock, so it may run under
+   the stream's lock. */
 static void resume_forwarders(agc_output *s) {
   agc_forward_wait *w = s->forward_waits;
   s->forward_waits = NULL;

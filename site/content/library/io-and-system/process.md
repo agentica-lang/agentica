@@ -167,7 +167,7 @@ end
 Process.wait(process: Process, timeout_ms: Int) -> Result[Int]
 ```
 
-Gives the exit code, nonzero codes included (`false` gives `ok(1)`), and can be repeated. A timeout leaves the program running. Unread output stays readable after `wait`. A program blocks when its standard output pipe is full, so read it in a task while you send or wait.
+Gives the exit code, nonzero codes included (`false` gives `ok(1)`), and can be repeated. It waits for the end of the program and until all that it wrote to standard error is read, not for other programs that it started and that still hold its streams. A timeout leaves the program running. Unread output stays readable after `wait`. A program blocks when its standard output pipe is full, so read it in a task while you send or wait.
 
 ## Process.close
 
@@ -340,7 +340,7 @@ Process.channel_send(process: Process, text: String, timeout_ms: Int) -> Result[
 Process.channel_close(process: Process, timeout_ms: Int) -> Result[Void]
 ```
 
-- `channel_read_line` reads one line (at most 1 MiB, ending removed), as `Process.read_line` does. At the end it gives `error("process: end of input")`; a last line that the program's exit cut off, with no line ending, is not returned as a line: it gives `error("process: line cut off")`. If standard output or error was cut (see `Process.read_available`) and no complete line is there, it gives `error("process: output exceeds 1048576 bytes")` at once, so a program that prints forever is noticed without the timeout.
+- `channel_read_line` reads one line (at most 1 MiB, ending removed), as `Process.read_line` does. At the end it gives `error("process: end of input")`; a last line that the program's exit cut off, with no line ending, is not returned as a line: it gives `error("process: line cut off")`. If standard output or error was cut (see `Process.read_available`) and no complete line is there, it gives `error("process: output exceeds 1048576 bytes")` at once, so a program that prints forever is noticed without the timeout. A later call finds the lines that come after.
 - `channel_send` sends at most 1048576 bytes exactly as given: add your own `"\n"`.
 - `channel_close` closes only the sending side: the program reads end of input, and you can still read what it sends. Closing twice, or after exit, is fine.
 - A timeout in `channel_read_line` or `channel_send` closes the channel, not the program. Later calls give `error("process: channel is closed")`.

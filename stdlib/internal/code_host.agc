@@ -31,7 +31,7 @@ def run(main: Fn[Void]) -> Void
   Task.monitor(Task.spawn(main), inbox) do |down| down end
   ending = ending_of(inbox.recv(NEVER).unwrap!)
   IO.flush()
-  sent = send(words[0], fitted(ending, LINE_MOST - words[0].length - 3))
+  sent = send(words[0], JSON.encode(ending))
   if words.size > 2 and sent.ok?
     Task.sleep(NEVER)
   elsif ending.code != ""
@@ -51,10 +51,6 @@ private
 NEVER = 2_000_000_000
 MESSAGE_MOST = 4096
 CRASHED = "task crashed: "
-# The most bytes of the line that tells the ending. Once the standard error of the program is cut, the VM of the
-# parent reads only this much more of the channel (READ_AHEAD in vm/stream.c), so the rest of a longer line would
-# never arrive.
-LINE_MOST = 4096
 
 # The guest can close the channel, by a call on it that times out. Then nothing tells that the parent has ended,
 # and the time limit, counted from `start`, does it.
@@ -71,20 +67,6 @@ end
 
 # The first line end closes what the guest may have sent of a line.
 def send(key: String, text: String) -> Result[Void] = Process.parent_send("\n#{key} #{text}\n", NEVER)
-
-# `ending` as JSON of at most `most` bytes: the message gives way, a part at a time, since a character of it may take
-# up to 6 bytes.
-def fitted(ending: Ending, most: Int) -> String
-  text = JSON.encode(ending)
-  message = ending.message
-  while text.bytes.size > most and message != ""
-    fewer = (text.bytes.size - most) / 6 + 1
-    message = message.slice(0, [message.length - fewer, 0].max.unwrap_or(0))
-    text = JSON.encode(ending.with(message: message))
-  end
-
-  text
-end
 
 def ending_of(down: TaskDown) -> Ending
   if down.reason == TaskExit.Crashed

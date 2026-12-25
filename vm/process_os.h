@@ -86,4 +86,8 @@ int agc_proc_pty_resize(intptr_t fd, int rows, int cols);
    there (always on Windows), or the system error number negated. fd is the pipe's descriptor (uv_os_fd_t). */
 int64_t agc_proc_read_now(intptr_t fd, uint8_t *buf, size_t len);
 
+/* The bytes that the pipe holds now, taking none (0 when the system cannot tell). fd as for agc_proc_read_now; on
+   Windows an overlapped one, since a look at another waits for the read in progress. */
+size_t agc_proc_held(intptr_t fd);
+
 #endif

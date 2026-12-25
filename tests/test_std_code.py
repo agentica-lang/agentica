@@ -107,6 +107,23 @@ def main() -> Void
 end
 """
 
+LEFT = """\
+import Code from "std/code"
+
+SOURCE = <<~AGC
+  def main() -> Void
+    child = Process.spawn_group("sh", ["-c", "sleep 120 & echo $!"]).unwrap!
+    Process.wait(child, 30000).unwrap!
+    System.exit(4)
+  end
+AGC
+
+def main() -> Void
+  done = Code.run(SOURCE, timeout_ms: 30000, allow: [Code.Access.Run]).unwrap!
+  puts("#{done.status} #{done.output}")
+end
+"""
+
 LINKED = """\
 import Code from "std/code"
 
@@ -216,6 +233,15 @@ def test_code_that_the_system_stops_is_a_problem(tmp_path):
     (tmp_path / "killed.agc").write_text(KILLED, encoding="utf-8")
     result = run(cli() + [str(tmp_path / "killed.agc")], env=vm_environment())
     assert result.stdout == 'step 1 137 some("RUNTIME-KILLED")\n', result.stderr
+
+
+@POSIX
+def test_code_that_leaves_a_program_with_its_streams_still_has_its_status(tmp_path):
+    (tmp_path / "left.agc").write_text(LEFT, encoding="utf-8")
+    result = run(cli() + [str(tmp_path / "left.agc")], env=vm_environment())
+    status, pid = result.stdout.split()
+    kill_process(Pid(pid))
+    assert status == "4", result.stderr
 
 
 @POSIX

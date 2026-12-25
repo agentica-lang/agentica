@@ -26,6 +26,8 @@ except ImportError:  # the property test skips locally without Hypothesis and fa
 
 PEER = FIXTURES / "process-peer.js"
 PY_PEER = FIXTURES / "process-peer.py"
+# The python.exe of a Windows venv is a launcher that starts the base interpreter as its child.
+BASE_PYTHON = getattr(sys, "_base_executable", PYTHON)
 # The grace of a captured child's stop: GRACE_MS in vm/process.c.
 GRACE_SECONDS = 1.0
 GRACE_SLACK = 0.05
@@ -754,10 +756,8 @@ sys.stdin.readline()
 
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_process_pid_is_the_childs_own_pid_until_it_is_reaped(tmp_path, schedulers):
-    # The python.exe of a Windows venv is a launcher that starts the base interpreter as its child.
-    python = getattr(sys, "_base_executable", PYTHON)
     child = write(tmp_path, "child.py", PID_CHILD)
-    program = PID_PROGRAM % (agc_literal(python), agc_literal(str(child)))
+    program = PID_PROGRAM % (agc_literal(BASE_PYTHON), agc_literal(str(child)))
     result = cli_run("--schedulers", schedulers, write(tmp_path, "pid.agc", program))
     assert result.code == 0, result.stderr
     ours, theirs, status, exited, closed = result.stdout.splitlines()
@@ -765,3 +765,98 @@ def test_process_pid_is_the_childs_own_pid_until_it_is_reaped(tmp_path, schedule
     assert status == "0"
     assert exited == "process.failed: process: the child has exited"
     assert closed == "process.closed"
+
+
+# Its child holds the standard streams until the file STOP exists, also after the peer has ended with status 4.
+LEAVES_ONE_BEHIND = """\
+import subprocess, sys
+code = '''
+import os, sys, time
+end = time.monotonic() + 120
+while not os.path.exists(sys.argv[1]) and time.monotonic() < end:
+    time.sleep(0.05)
+'''
+subprocess.Popen([sys.executable, "-c", code, sys.argv[1]], stdin=subprocess.DEVNULL, stdout=sys.stdout,
+                 stderr=sys.stderr)
+sys.stderr.write("e" * 300000)
+sys.stderr.flush()
+sys.exit(4)
+"""
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_wait_gives_the_status_and_the_stderr_of_a_program_whose_child_holds_its_streams(tmp_path, schedulers):
+    child = write(tmp_path, "child.py", LEAVES_ONE_BEHIND)
+    stop = tmp_path / "stop"
+    program = ("def main() -> Void\n"
+               "  p = Process.spawn(%s, [%s, %s]).unwrap!\n"
+               "  puts(Process.wait(p, 30000))\n"
+               "  Process.close(p)\n"
+               "end\n" % tuple(agc_literal(str(word)) for word in (BASE_PYTHON, child, stop)))
+    try:
+        result = cli_run("--schedulers", schedulers, write(tmp_path, "left.agc", program))
+    finally:
+        stop.touch()
+    assert (result.code, result.stdout) == (0, "ok(4)\n")
+    assert result.stderr == "e" * 300000
+
+
+# The child starts a line on its channel, fills its standard error, and after a word from the parent ends the line. By
+# its exit the line is out, so a few looks find it: each look alone would bring only 4096 bytes of it.
+CUT_CHANNEL = """\
+LINE = 60_000
+LOOKS = 5
+
+def main() -> Void
+  return child() if System.args() == ["child"]
+
+  p = Process.spawn_channel(System.executable(), [System.program_name(), "child"]).unwrap!
+  if System.args() == ["away"]
+    while Process.read_bytes(p, 0, 30000).ok?
+      Task.sleep(5)
+    end
+  end
+
+  puts(read(p))
+  Process.send(p, "go\\n", 30000).unwrap!
+  puts(Process.wait(p, 30000))
+  puts(look(p))
+  puts(look(p))
+  puts(look(p))
+  Process.close(p)
+end
+
+def child() -> Void
+  Process.parent_send("part", 30000).unwrap!
+  IO.warn((1..1100).map { |_| "e" * 1000 }.join(""))
+  _ = IO.gets()
+  Process.parent_send("#{"x" * LINE}\\nlast\\n", 30000).unwrap!
+end
+
+def look(p: Process) -> String
+  for _ in 1...LOOKS
+    line = read(p)
+    return line if line != "process.too_large"
+
+    Task.sleep(300)
+  end
+
+  read(p)
+end
+
+def read(p: Process) -> String
+  case Process.channel_read_line(p, 30000)
+    ok(line) -> "#{line.slice(0, 4)} #{line.length}"
+    error(e) -> e.kind
+  end
+end
+"""
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("reader", ["waiting", "away"])
+def test_the_channel_is_read_on_after_the_standard_error_passed_its_limit(tmp_path, schedulers, reader):
+    program = write(tmp_path, "cut.agc", CUT_CHANNEL)
+    result = cli_run("--schedulers", schedulers, program, reader)
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines() == ["process.too_large", "ok(0)", "part 60004", "last 4", "process.eof"]

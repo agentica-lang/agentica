@@ -462,21 +462,21 @@ end
 
 # What the child wrote until `limit`, and its status when it ended by itself.
 def written_by(child: Process, ending: Ending, limit: Int) -> Written
+  status = STOPPED
+  if ending == Ending.Gone
+    status = Process.wait(child, left(limit)).unwrap_or(STOPPED)
+  end
+
   case Process.output(child, left(limit))
     ok(all) ->
-      status = STOPPED
-      if ending == Ending.Gone
-        status = Process.wait(child, left(limit)).unwrap_or(STOPPED)
-      end
-
       # A crash line that fills stderr alone is no output of the code.
       truncated = all.truncated and !(cut_crash?(all.stderr, ending) and all.stdout.bytes.size < OUTPUT_MOST)
       Written(stdout: all.stdout, stderr: all.stderr, truncated: truncated, status: status)
     error(_) ->
       # A program that the code left running holds the streams open: only what came to stdout can be read.
       case Process.read_available(child, GRACE)
-        ok(stdout) -> Written(stdout: stdout, stderr: "", truncated: false, status: STOPPED)
-        error(e) -> Written(stdout: "", stderr: "", truncated: e.is_a?("process.too_large"), status: STOPPED)
+        ok(stdout) -> Written(stdout: stdout, stderr: "", truncated: false, status: status)
+        error(e) -> Written(stdout: "", stderr: "", truncated: e.is_a?("process.too_large"), status: status)
       end
   end
 end

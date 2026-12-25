@@ -8,6 +8,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Process.wait` gives the exit status when the program has ended, also while another program that it started holds its standard error (#2399).
+- `Code.run` with `Code.Access.Run` gives the exit status of code that leaves behind a program that holds its output, not -1 (#2399).
+- After the standard output or error of a program passed 1 MiB, `Process.channel_read_line` still finds the lines that the program sends later (#2404).
+
 ## [0.50.0-beta.2] - 2026-12-25
 
 ### Added

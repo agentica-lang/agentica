@@ -281,7 +281,14 @@ static void close_must_not_fail(agc_value *args) {
     assert(!"Process.close failed");
 }
 
-/* Waits, for at most five seconds, for the child that wrote its pid to `path` to be gone. */
+/* Waits, for at most five seconds, for `pid` to be gone, without running the loop. */
+static void wait_gone(long pid) {
+  assert(pid > 0);
+  for (int k = 0; k < 500 && !ended(pid); k++) uv_sleep(10);
+  assert(ended(pid));
+}
+
+/* wait_gone for the child that wrote its pid to `path`. */
 static void wait_ended(const char *path) {
   long pid = 0;
   for (int k = 0; k < 500 && pid == 0; k++) {
@@ -293,9 +300,7 @@ static void wait_ended(const char *path) {
     }
     if (pid == 0) uv_sleep(10);
   }
-  assert(pid > 0);
-  for (int k = 0; k < 500 && !ended(pid); k++) uv_sleep(10);
-  assert(ended(pid));
+  wait_gone(pid);
 }
 
 /* The VM side of a channel child: it takes the channel from the descriptors the parent gave it. */
@@ -707,8 +712,9 @@ static size_t fill_pipe(int write_end) {
 
 /* The C tests leave the VM's stderr on its blocking FILE, so a plain child's stderr goes out through a pool thread
    (#1245), one chunk at a time for all children. With that FILE on a full pipe that nobody reads, the loop still
-   runs: a wait times out, since a wait also waits for the child's stderr to end. Once the pipe is read, every byte of
-   both children comes through, each child's in order, and the waits end. */
+   runs: a wait times out, since a wait also waits for what the child wrote to stderr, also when another program holds
+   it (`left`). Once the pipe is read, every byte of the children comes through, each child's in order, and the waits
+   end. */
 static void stuck_stderr_test(const char *self) {
   int fds[2];
   assert(pipe(fds) == 0);
@@ -724,9 +730,20 @@ static void stuck_stderr_test(const char *self) {
   agc_value handle[] = {ok(call("Process.spawn.options", args)), agc_int(300)};
   args[1] = agc_list_value(agc_list_from_array(words, 2));
   agc_value other[] = {ok(call("Process.spawn.options", args)), agc_int(5000)};
+  agc_value script[] = {text("-c"), text("sleep 60 & echo $$ $!; printf z >&2; exit 4")};
+  args[0] = text("sh");
+  args[1] = agc_list_value(agc_list_from_array(script, 2));
+  agc_value left[] = {ok(call("Process.spawn.options", args)), agc_int(5000)};
+  const agc_string *digits = agc_as_string(&vm, ok(call("Process.read_line", left)));
+  char number[64];
+  snprintf(number, sizeof number, "%.*s", (int)digits->bytes, digits->data);
+  char *holder;
+  wait_gone(strtol(number, &holder, 10));
   fails(call("Process.wait", handle), "process: operation timed out");
+  left[1] = agc_int(300);
+  fails(call("Process.wait", left), "process: operation timed out");
   static unsigned char got[1 << 20];
-  size_t total = 0, want = junk + (size_t)2 * STDERR_BYTES;
+  size_t total = 0, want = junk + (size_t)2 * STDERR_BYTES + 1;
   uint64_t deadline = uv_hrtime() + UINT64_C(10000000000);
   while (total < want && uv_hrtime() < deadline) {
     ssize_t n = read(fds[0], got + total, sizeof got - total);
@@ -735,14 +752,20 @@ static void stuck_stderr_test(const char *self) {
     uv_sleep(1);
   }
   assert(total == want);
-  size_t counted = 0, marks = 0;
+  size_t counted = 0, marks = 0, ends = 0;
   for (size_t k = junk; k < want; k++) {
     if (got[k] == 255)
       marks++;
+    else if (got[k] == 'z' && counted % 251 != 'z')
+      ends++;
     else
       assert(got[k] == counted++ % 251);
   }
-  assert(counted == STDERR_BYTES && marks == STDERR_BYTES);
+  assert(counted == STDERR_BYTES && marks == STDERR_BYTES && ends == 1);
+  left[1] = agc_int(5000);
+  assert(agc_as_int(&vm, ok(call("Process.wait", left))) == 4);
+  assert(kill((pid_t)strtol(holder, NULL, 10), SIGKILL) == 0);
+  call("Process.close", left);
   handle[1] = agc_int(5000);
   assert(agc_as_int(&vm, ok(call("Process.wait", handle))) == 0);
   assert(agc_as_int(&vm, ok(call("Process.wait", other))) == 0);
