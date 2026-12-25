@@ -14,7 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout (#2399).
+- **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
 
 ### Fixed
 

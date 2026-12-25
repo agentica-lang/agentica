@@ -271,7 +271,7 @@ static bool wait_over(const proc *p) { return p->closed || (p->exited && (p->err
 
 static bool streams_ended(const proc *p) { return (p->out_buf.eof || p->out_buf.error) && p->err_done; }
 
-/* An output waits for the exit too, so it has the status, which comes just after the end of the streams or before. */
+/* An output waits for the exit too, so it has the status. The exit may come before or after the end of the streams. */
 static bool output_over(const proc *p) { return p->closed || (p->exited && streams_ended(p)); }
 
 static bool waits_over(const proc *p, req_kind kind) {
@@ -994,7 +994,7 @@ static void give_back(const request *q) {
    streams have ended while the child runs on has all there is: its wait ends here with that, before EXPIRED. */
 static void stop_request(void *data) {
   request *q = data;
-  if (q->kind == REQ_OUTPUT && q->counted && !q->finished && streams_ended(q->p)) {
+  if (q->kind == REQ_OUTPUT && q->counted && !q->stopped && !q->finished && streams_ended(q->p)) {
     ready(q);
     return;
   }
