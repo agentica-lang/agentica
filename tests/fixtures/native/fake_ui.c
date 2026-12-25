@@ -1,7 +1,7 @@
 /*
  * A native module that stands for a UI toolkit (tests/test_vm_main_thread.py): each function says which thread it runs
- * on, asked of the operating system and not of the VM, and the main functions can be held at a gate. It has no run
- * loop: a main function that waits at the gate stands for one.
+ * on, asked of the operating system and not of the VM, and the main functions can be held at a gate. Its run loop waits
+ * on a condition variable for the wake and the quit of the VM.
  */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -26,11 +26,29 @@
 
 #define SEEN_MAX 64
 
+/* The lock and the condition variable of the loop. */
+#ifdef _WIN32
+static SRWLOCK lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static void lock_loop(void) { AcquireSRWLockExclusive(&lock); }
+static void unlock_loop(void) { ReleaseSRWLockExclusive(&lock); }
+static void wait_change(void) { SleepConditionVariableSRW(&changed, &lock, INFINITE, 0); }
+static void tell_change(void) { WakeAllConditionVariable(&changed); }
+#else
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static void lock_loop(void) { pthread_mutex_lock(&lock); }
+static void unlock_loop(void) { pthread_mutex_unlock(&lock); }
+static void wait_change(void) { pthread_cond_wait(&changed, &lock); }
+static void tell_change(void) { pthread_cond_broadcast(&changed); }
+#endif
+
 /* The gate of the held functions: ENTERED counts the calls that came to it, OPEN lets them go. INSIDE counts the main
    functions that run now and MOST_INSIDE the most at once; SEEN lists the numbers that `mark` got, in order.
-   TELLS_FREE: a window that is freed says so on stderr. */
-static atomic_int entered, inside, most_inside, freed;
-static atomic_bool gate_is_open, tells_free;
+   TELLS: what happens to the loop and the windows goes to stderr. FREED counts the windows that were freed and
+   FREED_RIGHT those freed on the first thread, before the image they show. */
+static atomic_int entered, inside, most_inside, freed, freed_right, images_gone;
+static atomic_bool gate_is_open, tells;
 static atomic_llong seen[SEEN_MAX];
 static atomic_int seen_count;
 
@@ -142,19 +160,206 @@ static an_term held_item(an_env *env, int argc, const an_term *argv) {
   return an_string(env, out, size + 5);
 }
 
+static void log_line(const char *line) {
+  if (atomic_load(&tells)) fputs(line, stderr);
+}
+
+typedef struct {
+  int64_t id;
+  /* The image that the window shows, or NULL: its number is 0 once it is freed. */
+  atomic_llong *shows;
+} window;
+
 static void window_free(void *state) {
-  (void)state;
+  const window *w = state;
+  if (first_thread() && (!w->shows || atomic_load(w->shows))) atomic_fetch_add(&freed_right, 1);
   atomic_fetch_add(&freed, 1);
-  if (atomic_load(&tells_free))
-    fputs(atomic_load(&inside) ? "freed during the call\n" : "freed after the call\n", stderr);
+  log_line(!first_thread() ? "freed elsewhere\n" : atomic_load(&inside) ? "freed during a call\n" : "freed\n");
+}
+
+/* The images live in static memory, so a window that is freed too late still reads its own. */
+static atomic_llong images[SEEN_MAX];
+
+static void image_free(void *state) {
+  atomic_store(*(atomic_llong **)state, 0);
+  atomic_fetch_add(&images_gone, 1);
+}
+
+static an_term image_new(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  int64_t id = 0;
+  an_get_int(env, argv[0], &id);
+  an_term out;
+  atomic_llong **state = an_resource_new(env, 1, &out);
+  if (!state) return out;
+  *state = &images[id % SEEN_MAX];
+  atomic_store(*state, 1);
+  return out;
+}
+
+/* A window that shows an image, so it must be freed first. */
+static an_term window_of(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  atomic_llong **image = NULL;
+  if (!an_get_resource(env, argv[0], 1, (void **)&image)) return an_badarg(env, 0);
+  an_term out;
+  window *w = an_resource_new(env, 0, &out);
+  if (w) w->shows = *image;
+  return out;
+}
+
+/* The loop: WOKEN by the VM, STOP to return, MODAL_OVER to end an inner loop; all under its lock. LOOPS and MODALS count
+   the loops that began, LOOP_ENV is the env of the one that is attached. */
+static struct {
+  bool woken, stop, modal_over;
+} loop;
+static atomic_int loops, modals, wakes, quits;
+static atomic_bool deaf;
+static an_env *_Atomic loop_env;
+
+static void on_wake(void *ctx) {
+  (void)ctx;
+  atomic_fetch_add(&wakes, 1);
+  lock_loop();
+  loop.woken = true;
+  tell_change();
+  unlock_loop();
+}
+
+static void set_flag(bool *flag) {
+  lock_loop();
+  *flag = true;
+  tell_change();
+  unlock_loop();
+}
+
+static void on_quit(void *ctx) {
+  (void)ctx;
+  atomic_fetch_add(&quits, 1);
+  log_line("quit\n");
+  if (!atomic_load(&deaf)) set_flag(&loop.stop);
+}
+
+/* Runs until OVER, with a drain for each wake unless it is SLEEPY. */
+static void pump(an_env *env, const bool *over, bool sleepy) {
+  lock_loop();
+  while (!*over) {
+    if (sleepy || !loop.woken) {
+      wait_change();
+      continue;
+    }
+    loop.woken = false;
+    unlock_loop();
+    an_main_drain(env);
+    lock_loop();
+  }
+  unlock_loop();
+}
+
+/* The function that blocks in the loop. HOW: "loop"; "sleepy" never drains; "deaf" ignores the quit; "twice" attaches
+   twice; "raise" and "badarg" fail once the loop is over. */
+static an_term run_how(an_env *env, an_term how_term) {
+  const char *text = "";
+  size_t len = 0;
+  char how[16] = "";
+  an_get_string(env, how_term, &text, &len);
+  memcpy(how, text, len < sizeof how ? len : sizeof how - 1);
+  lock_loop();
+  loop.stop = false;
+  unlock_loop();
+  atomic_store(&deaf, strcmp(how, "deaf") == 0);
+  if (!an_main_attach(env, on_wake, on_quit, &loop)) return an_void(env);
+  if (strcmp(how, "twice") == 0) an_main_attach(env, on_wake, on_quit, &loop);
+  atomic_store(&loop_env, env);
+  atomic_fetch_add(&loops, 1);
+  pump(env, &loop.stop, strcmp(how, "sleepy") == 0);
+  atomic_store(&loop_env, NULL);
+  log_line("returned\n");
+  if (strcmp(how, "raise") == 0) return an_raise(env, "the loop failed");
+  if (strcmp(how, "badarg") == 0) return an_badarg(env, 0);
+  return an_void(env);
+}
+
+static an_term run(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  return run_how(env, argv[0]);
+}
+
+static an_term run_in(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  return run_how(env, argv[1]);
+}
+
+/* A loop inside a call, as a modal dialog has, until `end_modal`, a main function too. */
+static an_term modal(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  lock_loop();
+  loop.modal_over = false;
+  unlock_loop();
+  atomic_fetch_add(&modals, 1);
+  pump(env, &loop.modal_over, false);
+  return an_void(env);
+}
+
+static an_term end_modal(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  set_flag(&loop.modal_over);
+  return an_void(env);
+}
+
+static an_term stop_loop(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  set_flag(&loop.stop);
+  return an_void(env);
+}
+
+static an_term attach(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  return an_bool(env, an_main_attach(env, on_wake, on_quit, &loop));
+}
+
+static an_term drain(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  return an_bool(env, an_main_drain(env));
+}
+
+/* The env of the attached call, used on another thread. */
+static an_term drain_elsewhere(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  an_env *other = atomic_load(&loop_env);
+  return an_bool(env, an_main_drain(other) || an_main_attach(other, on_wake, on_quit, &loop));
+}
+
+static an_term tell_all(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  (void)argv;
+  atomic_store(&tells, true);
+  return an_void(env);
+}
+
+/* Holds its window until the gate opens. */
+static an_term hold_window(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  window *w = NULL;
+  if (!an_get_resource(env, argv[0], 0, (void **)&w)) return an_badarg(env, 0);
+  enter();
+  wait_for_gate();
+  leave();
+  return an_int(env, w->id);
 }
 
 /* Holds its window for a while and then returns by itself, with no gate: the run may end meanwhile. */
 static an_term use_window(an_env *env, int argc, const an_term *argv) {
   (void)argc;
-  int64_t *state = NULL;
-  if (!an_get_resource(env, argv[0], 0, (void **)&state)) return an_badarg(env, 0);
-  atomic_store(&tells_free, true);
+  window *w = NULL;
+  if (!an_get_resource(env, argv[0], 0, (void **)&w)) return an_badarg(env, 0);
+  atomic_store(&tells, true);
   enter();
   atomic_fetch_add(&entered, 1);
   for (int k = 0; k < 500; k++) short_sleep();
@@ -169,17 +374,17 @@ static an_term window_new(an_env *env, int argc, const an_term *argv) {
   enter();
   wait_for_gate();
   an_term out;
-  int64_t *state = an_resource_new(env, 0, &out);
-  if (state) *state = id;
+  window *w = an_resource_new(env, 0, &out);
+  if (w) w->id = id;
   leave();
   return out;
 }
 
 static an_term window_id(an_env *env, int argc, const an_term *argv) {
   (void)argc;
-  int64_t *state = NULL;
-  if (!an_get_resource(env, argv[0], 0, (void **)&state)) return an_badarg(env, 0);
-  return an_int(env, *state);
+  window *w = NULL;
+  if (!an_get_resource(env, argv[0], 0, (void **)&w)) return an_badarg(env, 0);
+  return an_int(env, w->id);
 }
 
 static an_term gate(an_env *env, int argc, const an_term *argv) {
@@ -199,6 +404,12 @@ static an_term gate(an_env *env, int argc, const an_term *argv) {
 COUNTER(waiting, entered)
 COUNTER(most_at_once, most_inside)
 COUNTER(windows_freed, freed)
+COUNTER(windows_freed_right, freed_right)
+COUNTER(images_freed, images_gone)
+COUNTER(loops_begun, loops)
+COUNTER(modals_begun, modals)
+COUNTER(times_woken, wakes)
+COUNTER(times_quit, quits)
 
 static const an_function functions[] = {
   {"main_here?", "() -> Bool", on_first_thread, AN_MAIN},
@@ -214,8 +425,31 @@ static const an_function functions[] = {
   {"gate", "(Bool) -> Void", gate, AN_SHORT},
   {"waiting", "() -> Int", waiting, AN_SHORT},
   {"most_at_once", "() -> Int", most_at_once, AN_SHORT},
+  {"image", "(Int) -> Image", image_new, AN_DIRTY},
+  {"window_of", "(Image) -> Window", window_of, AN_MAIN},
+  {"hold_window", "(Window) -> Int", hold_window, AN_MAIN},
+  {"run", "(String) -> Void", run, AN_MAIN},
+  {"run_in", "(Window, String) -> Void", run_in, AN_MAIN},
+  {"modal", "() -> Void", modal, AN_MAIN},
+  {"end_modal", "() -> Void", end_modal, AN_MAIN},
+  {"stop_loop", "() -> Void", stop_loop, AN_SHORT},
+  {"attach", "() -> Bool", attach, AN_MAIN},
+  {"attach_pool", "() -> Bool", attach, AN_DIRTY},
+  {"attach_short", "() -> Bool", attach, AN_SHORT},
+  {"drain", "() -> Bool", drain, AN_MAIN},
+  {"drain_elsewhere", "() -> Bool", drain_elsewhere, AN_DIRTY},
+  {"tell_all", "() -> Void", tell_all, AN_SHORT},
+  {"windows_freed_right", "() -> Int", windows_freed_right, AN_SHORT},
+  {"images_freed", "() -> Int", images_freed, AN_SHORT},
+  {"loops_begun", "() -> Int", loops_begun, AN_SHORT},
+  {"modals_begun", "() -> Int", modals_begun, AN_SHORT},
+  {"times_woken", "() -> Int", times_woken, AN_SHORT},
+  {"times_quit", "() -> Int", times_quit, AN_SHORT},
 };
 
-static const an_resource_type resources[] = {{"Window", sizeof(int64_t), window_free}};
+static const an_resource_type resources[] = {
+  {"Window", sizeof(window), window_free},
+  {"Image", sizeof(atomic_llong *), image_free},
+};
 
 AN_MODULE_TABLES("fake_ui", functions, AN_COUNT(functions), NULL, 0, resources, AN_COUNT(resources), NULL)

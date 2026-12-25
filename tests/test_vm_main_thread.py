@@ -1,8 +1,9 @@
 """The functions of a native module that run on the main thread of the process (`main def`, #1475), and UI mode, the
 form of a run that keeps that thread free for them (docs/vm/16-architecture.md §16.9, "The main thread").
 
-The module is tests/fixtures/native/fake_ui.c, which asks the operating system which thread it runs on. A gate holds a
-main function at will, so no case here depends on how long a call takes. Each case runs at one scheduler and at four.
+The module is tests/fixtures/native/fake_ui.c, which asks the operating system which thread it runs on and has a run
+loop of its own. A gate holds a main function at will, so no case here depends on how long a call takes. Each case runs
+at one scheduler and at four.
 """
 import json
 import signal
@@ -29,10 +30,47 @@ UI = """extern module "LIBRARY"
   def gate(on: Bool) -> Void
   def waiting() -> Int
   def most_at_once() -> Int
+  resource Image
+  compute def image(id: Int) -> Image
+  main def window_of(image: Image) -> Window
+  main def hold_window(window: Window) -> Int
+  ## Blocks in the toolkit's loop until stop_loop or the end of the run.
+  main def run(how: String) -> Void
+  main def run_in(window: Window, how: String) -> Void
+  main def modal() -> Void
+  main def end_modal() -> Void
+  def stop_loop() -> Void
+  main def attach() -> Bool
+  compute def attach_pool() -> Bool
+  def attach_short() -> Bool
+  main def drain() -> Bool
+  compute def drain_elsewhere() -> Bool
+  def tell_all() -> Void
+  def windows_freed_right() -> Int
+  def images_freed() -> Int
+  def loops_begun() -> Int
+  def modals_begun() -> Int
+  def times_woken() -> Int
+  def times_quit() -> Int
 end
 
 def until_waiting(n: Int) -> Void
   while waiting() < n
+    Task.sleep(1)
+  end
+end
+
+def start_loop(how: String) -> Task[Void]
+  begun = loops_begun()
+  looping = Task.spawn(-> { run(how) })
+  while loops_begun() == begun
+    Task.sleep(1)
+  end
+  return looping
+end
+
+def until_freed(n: Int) -> Void
+  while windows_freed() < n
     Task.sleep(1)
   end
 end
@@ -58,6 +96,28 @@ def write_program(tmp_path, fake_ui, body, module=UI, name="ui.agc"):
 def run_ui(tmp_path, fake_ui, body, schedulers, *flags, module=UI, env=None):
     path = write_program(tmp_path, fake_ui, body, module)
     return agentica("--json", "--schedulers", schedulers, *flags, path, env=env, timeout=scaled(60))
+
+
+def assert_in_each_young_mode(tmp_path, fake_ui, body, schedulers, stdout):
+    for young in ("off", "all") + (() if TARGET_OS == "windows" else ("check",)):
+        result = run_ui(tmp_path, fake_ui, body, schedulers, env={"AGENTICA_GC_YOUNG": young})
+        assert (result.code, result.stdout) == (0, stdout), (young, result.stderr)
+
+
+def stopped(tmp_path, fake_ui, body, schedulers, number):
+    """The lines that the program of BODY has on stderr when signal NUMBER ends it once it is ready."""
+    path = write_program(tmp_path, fake_ui, body)
+    log = tmp_path / "stderr.txt"
+    with open(log, "wb") as stderr:
+        vm = Child(cli() + ["--schedulers", schedulers, "--flush-timeout", "600000", str(path)], env=vm_environment(),
+                   stderr=stderr)
+        try:
+            assert vm.next_line(scaled(20)) == "ready"
+            vm.process.send_signal(number)
+            assert vm.process.wait(scaled(20)) == -number
+        finally:
+            vm.stop()
+    return log.read_text().splitlines()
 
 
 # Also from the tasks of Task.map, from a block that a builtin runs, and in each way to start a program. While the lone
@@ -161,15 +221,13 @@ def main() -> Void
   Task.cancel(queued)
   gate(true)
   puts(mark(9))
-  while windows_freed() == 0
-    Task.sleep(1)
-  end
+  until_freed(1)
   Task.sleep(20)
-  puts([marks(), [windows_freed()]])
+  puts([marks(), [windows_freed(), windows_freed_right()]])
 end
 """
     result = run_ui(tmp_path, fake_ui, body, schedulers)
-    assert (result.code, result.stdout, result.stderr) == (0, "Await.TimedOut\n9\n[[9], [1]]\n", "")
+    assert (result.code, result.stdout, result.stderr) == (0, "Await.TimedOut\n9\n[[9], [1, 1]]\n", "")
 
 
 # The arguments of a main call are read in place while other tasks allocate and the collector runs, on a thread the
@@ -206,9 +264,7 @@ def main() -> Void
   puts(Task.await(reading))
 end
 """
-    for young in ("off", "all") + (() if TARGET_OS == "windows" else ("check",)):
-        result = run_ui(tmp_path, fake_ui, body, schedulers, env={"AGENTICA_GC_YOUNG": young})
-        assert (result.code, result.stdout) == (0, "item-299-1690@main\n"), (young, result.stderr)
+    assert_in_each_young_mode(tmp_path, fake_ui, body, schedulers, "item-299-1690@main\n")
 
 
 # The run ends the same way with a main function that never returns, and a call queued behind it.
@@ -261,7 +317,7 @@ end
 """
     start = time.monotonic()
     result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", "20000")
-    assert (result.code, result.stdout, result.stderr.splitlines()) == (0, "ready\n", ["freed after the call"])
+    assert (result.code, result.stdout, result.stderr.splitlines()) == (0, "ready\n", ["freed"])
     assert time.monotonic() - start < 20
 
 
@@ -273,14 +329,7 @@ end
 def test_a_stop_signal_ends_a_run_in_ui_mode(tmp_path, fake_ui, schedulers, number, held):
     body = HELD % "  Task.sleep(30000)\n" if held else \
         'def main() -> Void\n  puts("ready")\n  IO.flush()\n  Task.sleep(30000)\nend\n'
-    path = write_program(tmp_path, fake_ui, body)
-    vm = Child(cli() + ["--schedulers", schedulers, str(path)], env=vm_environment())
-    try:
-        assert vm.next_line(scaled(20)) == "ready"
-        vm.process.send_signal(number)
-        assert vm.process.wait(scaled(20)) == -number
-    finally:
-        vm.stop()
+    assert stopped(tmp_path, fake_ui, body, schedulers, number) == []
 
 
 # The table and the program must agree on the mode, whichever side has the main function.
@@ -315,3 +364,257 @@ def test_a_main_signature_in_bad_bytecode_ends_the_run(tmp_path, fake_ui, declar
     compiled.write_bytes(code.replace(old, new))
     result = agentica("run", "--json", "--", compiled, timeout=scaled(60))
     assert diagnostic(result, 1)[0] == "RUNTIME-INTERNAL"
+
+
+# The loop serves the calls of every task, and those behind a call that runs a loop of its own; it does not use the env of
+# another thread. Once it has returned, the program goes on, and may start it again.
+@NATIVE_CALLS
+@both_counts
+def test_a_loop_serves_the_calls_of_the_other_tasks(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  for round in 1..2
+    looping = start_loop("loop")
+    puts(Task.map((1..40).to_a, 8, 30000, &here).all? do |r| r.unwrap! end)
+    dialog = Task.spawn(-> { modal() })
+    while modals_begun() < round
+      Task.sleep(1)
+    end
+    puts([mark(round), marks().size])
+    end_modal()
+    Task.await(dialog)
+    puts(drain_elsewhere())
+    stop_loop()
+    Task.await(looping)
+    puts(main_here?())
+  end
+  puts(times_quit())
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers)
+    rounds = "".join("true\n[%d, %d]\nfalse\ntrue\n" % (n, n) for n in (1, 2))
+    assert (result.code, result.stdout, result.stderr) == (0, rounds + "0\n", "")
+
+
+# A loop that never drains, as one that ends when the calls come: they run once it has returned, and woke it once.
+@NATIVE_CALLS
+@both_counts
+def test_a_call_just_before_the_loop_returns_still_runs(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  looping = start_loop("sleepy")
+  calls = [1, 2, 3].map do |n| Task.spawn(&mark, n) end
+  while times_woken() == 0
+    Task.sleep(1)
+  end
+  stop_loop()
+  Task.await(looping)
+  puts(calls.map do |t| Task.await(t) end)
+  puts(times_woken())
+end
+"""
+    result = run_ui(tmp_path, fake_ui, body, schedulers)
+    assert (result.code, result.stdout, result.stderr) == (0, "[1, 2, 3]\n1\n", "")
+
+
+@NATIVE_CALLS
+@both_counts
+@pytest.mark.parametrize("call", [
+    "attach_pool()", "attach_short()", "drain()", 'run("twice")', 'run("raise")', 'run("badarg")',
+    'start_loop("loop")\n  attach()',
+])
+def test_a_wrong_attach_or_drain_and_a_failed_loop_fail_the_call(tmp_path, fake_ui, schedulers, call):
+    nested = call.startswith("start")
+    body = """def stop_later() -> Void
+  while loops_begun() == 0
+    Task.sleep(1)
+  end
+  stop_loop()
+end
+
+def main() -> Void
+  tell_all()
+  %s
+end
+""" % (call if nested else "Task.spawn(&stop_later)\n  " + call)
+    result = run_ui(tmp_path, fake_ui, body, schedulers)
+    # The exit does not wait for a loop that holds nothing, whose last line may come after the diagnostic.
+    log = result.stderr.splitlines()
+    codes = [json.loads(line)["code"] for line in log if line.startswith("{")]
+    assert (result.code, codes, log.count("quit")) == (1, ["RUNTIME-NATIVE-ERROR"], nested), result.stderr
+
+
+# However the run ends, the loop is asked to return once, and then the open windows are freed on its thread. A sleepy loop
+# has calls and frees that wait behind it. A loop that returns by itself at that moment may miss the quit.
+LOOPING = """def boom(n: Int) -> Int
+  return [1][n]
+end
+
+def main() -> Void
+  gate(true)
+  windows = [1, 2, 3].map do |n| window(n) end
+  tell_all()
+  start_loop("%s")
+  Task.spawn(&mark, 5)
+  Native.close(windows[0])
+  puts("ready")
+  IO.flush()
+%s
+end
+"""
+
+
+def assert_loop_ended(log, asked=True):
+    # A loop that drains may run the last free itself, and the exit does not wait for its last line.
+    assert [line for line in log if line.startswith("freed")] == ["freed"] * 3, log
+    assert log.count("quit") == 1 or (not asked and "quit" not in log), log
+    assert not asked or "returned" not in log or log.index("quit") < log.index("returned"), log
+
+
+@NATIVE_CALLS
+@both_counts
+@pytest.mark.parametrize("how", ["loop", "sleepy"])
+@pytest.mark.parametrize("end, flags, status, code", [
+    ("", [], 0, None),
+    ("  stop_loop()", [], 0, None),
+    ("  System.exit(3)", [], 3, None),
+    ("  puts(boom(7))", [], 1, "RUNTIME-INDEX-OUT-OF-RANGE"),
+    ("  n = 0\n  while n >= 0\n    n += 1\n  end", ["--max-steps", "300000"], 1, "RUNTIME-STEP-LIMIT"),
+])
+def test_the_end_of_the_run_ends_the_loop(tmp_path, fake_ui, schedulers, how, end, flags, status, code):
+    result = run_ui(tmp_path, fake_ui, LOOPING % (how, end), schedulers, "--flush-timeout", "60000", *flags)
+    assert (result.code, result.stdout) == (status, "ready\n"), result.stderr
+    assert_loop_ended(result.stderr.splitlines(), "stop_loop" not in end)
+    if code:
+        assert code in result.stderr
+
+
+@NATIVE_CALLS
+@host_only(WINDOWS, "SIGTERM and SIGINT are POSIX signals; tests/test_windows_console_stop.py sends Ctrl+Break")
+@both_counts
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_a_stop_signal_ends_the_loop(tmp_path, fake_ui, schedulers, number):
+    log = stopped(tmp_path, fake_ui, LOOPING % ("loop", "  Task.sleep(30000)"), schedulers, number)
+    assert_loop_ended(log)
+
+
+# A main call with no loop cannot be asked to return, so after a stop signal the frees behind it are left to the exit.
+@NATIVE_CALLS
+@host_only(WINDOWS, "SIGTERM is a POSIX signal")
+@both_counts
+def test_a_stop_signal_leaves_the_frees_behind_a_stuck_call(tmp_path, fake_ui, schedulers):
+    body = """def main() -> Void
+  gate(true)
+  windows = [window(1), window(2)]
+  gate(false)
+  tell_all()
+  Task.spawn(-> { held_item(["a"], 0) })
+  until_waiting(3)
+  Native.close(windows[0])
+  puts("ready")
+  IO.flush()
+  Task.sleep(30000)
+end
+"""
+    assert stopped(tmp_path, fake_ui, body, schedulers, signal.SIGTERM) == []
+
+
+# Out of memory ends the process at once, as in any run: no hook runs and nothing is freed.
+@NATIVE_CALLS
+@both_counts
+def test_out_of_memory_ends_a_run_with_a_loop(tmp_path, fake_ui, schedulers):
+    grow = "  all: List[String] = []\n  while all.size >= 0\n    all = all.push(\"row-#{all.size}\")\n  end"
+    result = run_ui(tmp_path, fake_ui, LOOPING % ("sleepy", grow), schedulers, "--max-heap", "64M")
+    assert (result.code, result.stdout) == (70, "ready\n") and "quit" not in result.stderr
+
+
+# A loop that ignores the quit does not hold the exit, unless its call holds a window or a free waits behind it: then the
+# exit waits for the flush limit, says so, and leaves the frees.
+@NATIVE_CALLS
+@both_counts
+@pytest.mark.parametrize("start, waits", [('start_loop("deaf")', False), ('start_in(window(1), "deaf")', True)])
+def test_a_loop_that_ignores_the_quit(tmp_path, fake_ui, schedulers, start, waits):
+    body = """def start_in(window: Window, how: String) -> Void
+  Task.spawn(-> { run_in(window, how) })
+  while loops_begun() == 0
+    Task.sleep(1)
+  end
+end
+
+def main() -> Void
+  gate(true)
+  tell_all()
+  %s
+  puts("ready")
+end
+""" % start
+    limit = 700 if waits else 60000
+    begun = time.monotonic()
+    result = run_ui(tmp_path, fake_ui, body, schedulers, "--flush-timeout", limit)
+    took = time.monotonic() - begun
+    assert (result.code, result.stdout, result.stderr.splitlines()[0]) == (0, "ready\n", "quit")
+    assert "freed" not in result.stderr.splitlines() and "returned" not in result.stderr
+    assert took >= 0.7 and len(result.stderr.splitlines()) == 2 if waits else took < 60, result.stderr
+
+
+# A window is freed once, on the main thread, after the call that uses it; and the image that it shows, which is freed on
+# another thread, only after it. The same at the end of a task and of the run.
+@NATIVE_CALLS
+@both_counts
+@pytest.mark.parametrize("attached", [True, False])
+def test_a_window_is_freed_on_the_main_thread_in_order(tmp_path, fake_ui, schedulers, attached):
+    body = """def show(id: Int) -> Int
+  return window_id(window_of(image(id)))
+end
+
+def main() -> Void
+  %s
+  picture = image(1)
+  shown = window_of(picture)
+  using = Task.spawn(-> { hold_window(shown) })
+  until_waiting(1)
+  Native.close(shown)
+  Native.close(shown)
+  Native.close(picture)
+  puts([windows_freed(), images_freed()])
+  gate(true)
+  Task.await(using)
+  mark(1)
+  puts([windows_freed(), windows_freed_right()])
+  for id in 2..9
+    Task.await(Task.spawn(&show, id))
+  end
+  while images_freed() < 9
+    Task.sleep(1)
+  end
+  puts([windows_freed(), windows_freed_right()])
+  last = window_of(image(10))
+  tell_all()
+  puts(Native.closed?(last))
+end
+""" % ('start_loop("loop")' if attached else "")
+    result = run_ui(tmp_path, fake_ui, body, schedulers)
+    assert (result.code, result.stdout) == (0, "[0, 0]\n[1, 1]\n[9, 9]\nfalse\n"), result.stderr
+    assert [line for line in result.stderr.splitlines() if line.startswith("freed")] == ["freed"]
+
+
+# The collector never frees a resource, which its task owns, so windows that nothing names are freed at the task's end,
+# also with collections all the time and frees that wait for the main thread.
+@NATIVE_CALLS
+@both_counts
+def test_forgotten_windows_are_freed_on_the_main_thread(tmp_path, fake_ui, schedulers):
+    body = """def forget(n: Int) -> Result[Int]
+  for id in 1..20
+    window_of(image(n * 20 + id))
+    GC.start()
+  end
+  return ok(n)
+end
+
+def main() -> Void
+  start_loop("loop")
+  Task.map([0, 1, 2], 3, 60000, &forget)
+  until_freed(60)
+  GC.start()
+  puts([windows_freed(), windows_freed_right()])
+end
+"""
+    assert_in_each_young_mode(tmp_path, fake_ui, body, schedulers, "[60, 60]\n")
