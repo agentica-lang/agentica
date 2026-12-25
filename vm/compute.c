@@ -16,6 +16,9 @@
 /* The `kind` of a queue entry that a scheduler submitted (agc_compute_submit_direct); 0 is a loop's item. */
 #define DIRECT 1
 
+/* How deep drains may nest: a program with more modal loops than this open at once would run out of C stack. */
+#define DRAINS_MAX 128
+
 typedef struct {
   agc_compute *pool;
   /* Under the pool's lock: the thread runs an item now. `join`: it was idle when the pool closed, so the close joins
@@ -39,8 +42,10 @@ typedef struct {
    The rest is for an external pool, under the lock but for `server`, the worker's thread, set before it takes an item.
    `attached`: the item that runs is in a toolkit's loop, with the hooks `wake_loop` and `quit_loop` of `hook_ctx`.
    `woken`: the loop was woken and has not drained since. Whenever the lock is free and the worker is in the loop, a
-   queue that is not empty means `woken`. `calling` counts the hooks that run now, outside the lock: the detach waits
-   for them on `wake`, on which only the worker waits. `quitting`: the run ends, so no loop may attach any more. */
+   queue that is not empty means `woken`, or that who submitted is about to call agc_compute_wake. `calling` counts the
+   hooks that run now, outside the lock: the detach waits for them on `wake`, on which only the worker waits. `depth` is
+   how many drains run inside each other, and `refused` that one too deep left its items. `quitting`: the run ends, so
+   no loop may attach any more. */
 struct agc_compute {
   agc_sys_mutex lock;
   agc_sys_cond wake;
@@ -60,8 +65,8 @@ struct agc_compute {
   agc_sys_thread server;
   void (*wake_loop)(void *ctx), (*quit_loop)(void *ctx);
   void *hook_ctx;
-  uint32_t calling;
-  bool attached, woken, quitting;
+  uint32_t calling, depth;
+  bool attached, woken, refused, quitting;
 };
 
 static void destroy(agc_compute *pool) {
@@ -281,10 +286,17 @@ agc_attach_result agc_compute_attach(agc_compute *pool, void (*wake)(void *ctx),
 
 /* Takes one item at a time, so an item that drains inside itself (a modal loop) finds the ones behind it, and wakes the
    loop for those before it runs one: that inner loop knows of them only through a wake. It ends after as many items as
-   it found, so items that keep coming do not hold the toolkit's loop; each later one has its wake. */
+   it found, so items that keep coming do not hold the toolkit's loop; each later one has its wake. One too deep runs
+   nothing and stays `woken`, and the drain around it wakes the loop for what is left. */
 bool agc_compute_drain(agc_compute *pool) {
   agc_sys_mutex_lock(&pool->lock);
   bool attached = pool->attached;
+  if (attached && pool->depth == DRAINS_MAX) {
+    pool->refused = true;
+    agc_sys_mutex_unlock(&pool->lock);
+    return true;
+  }
+  pool->depth++;
   pool->woken = false;
   for (uint32_t left = attached ? pool->queued : 0; left && pool->first; left--) {
     agc_request *item = take(pool);
@@ -294,8 +306,20 @@ bool agc_compute_drain(agc_compute *pool) {
     agc_sys_mutex_lock(&pool->lock);
     finish(pool, item);
   }
+  pool->depth--;
+  if (pool->refused) {
+    pool->refused = pool->woken = false;
+    if (pool->first) wake_loop(pool);
+  }
   agc_sys_mutex_unlock(&pool->lock);
   return attached;
+}
+
+/* Apart from the submit, whose caller may hold a lock that the hook must not run under. */
+void agc_compute_wake(agc_compute *pool) {
+  agc_sys_mutex_lock(&pool->lock);
+  if (pool->first) wake_loop(pool);
+  agc_sys_mutex_unlock(&pool->lock);
 }
 
 void agc_compute_quit(agc_compute *pool) {
@@ -313,8 +337,8 @@ bool agc_compute_attached(agc_compute *pool) {
   return attached;
 }
 
-/* Queues ENTRY and starts a thread when it needs one, or wakes the attached loop (which lets the lock go for a moment),
-   under the lock, which the caller holds and drops (then calls wake_one on success). False, with ENTRY taken back off the queue, when no thread exists and none can start: the
+/* Queues ENTRY and starts a thread when it needs one, under the lock, which the caller holds and drops (then calls
+   wake_one on success). False, with ENTRY taken back off the queue, when no thread exists and none can start: the
    caller then drops the lock and frees ENTRY. */
 static bool enqueue(agc_compute *pool, agc_request *entry) {
   if (pool->last)
@@ -340,7 +364,6 @@ static bool enqueue(agc_compute *pool, agc_request *entry) {
     pool->queued = 0;
     return false;
   }
-  wake_loop(pool);
   return true;
 }
 

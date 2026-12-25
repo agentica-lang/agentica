@@ -39,6 +39,8 @@ stop = ["agc_trace_emit", "agc_young_stale"]
 # - call_on: runs a loop step inline or queues it; the steps are roots of their own ([roots] above).
 # - agc_compute_submit, agc_compute_submit_direct: pool->lock is held for bounded sections (a queue link, a thread
 #   start, an inbox post, a nudge).
+# - agc_compute_wake: the same lock, and the wake hook of a toolkit's loop outside it, which must return at once
+#   (vm/agentica_native.h).
 # - release_state: the release flush of a handle not closed, one bounded write (docs/vm/14-core-invariants.md §14.1).
 # - agc_register, agc_unregister: reg->lock is held for a swap, a push or a copy; an agc_alloc there may collect, which
 #   stops the loop's thread anyway.
@@ -47,7 +49,7 @@ stop = ["agc_trace_emit", "agc_young_stale"]
 #   holds that lock only around an open.
 # - agc_proc_reap: waitpid with WNOHANG, which never blocks.
 short = ["agc_proc_read_now", "read_once", "agc_fd_reopen", "agc_stdio_try", "call_on", "agc_compute_submit",
-         "agc_compute_submit_direct", "release_state", "agc_register", "agc_unregister", "agc_proc_pty_spawn",
+         "agc_compute_submit_direct", "agc_compute_wake", "release_state", "agc_register", "agc_unregister", "agc_proc_pty_spawn",
          "fork_pty", "agc_proc_reap"]
 
 # No short_locks: the inbox, run-queue and TLS-session locks are taken through helpers marked CC_ACQUIRES and

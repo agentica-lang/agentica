@@ -193,8 +193,9 @@ void agc_inbox_watch(agc_inbox *in, bool watch);
  * makes a pool that starts no thread: the thread that calls serve is its one worker, for as long as the pool is open;
  * close does not wait for it. An item of such a pool that runs a UI toolkit's loop calls attach first, on the worker
  * (serving). Until the item returns, WAKE(CTX) says from any thread that drain has items to run, once until the next
- * drain, and quit calls QUIT(CTX), once in the pool's life; after quit no attach succeeds. drain, on the worker, runs
- * the items that wait; false when no loop is attached. */
+ * drain, and quit calls QUIT(CTX), once in the pool's life; after quit no attach succeeds. A submit to such a pool is
+ * followed by wake, which may call WAKE, so with no lock held that WAKE may want. drain, on the worker, runs the items
+ * that wait; false when no loop is attached. */
 typedef struct agc_compute agc_compute;
 agc_compute *agc_compute_open(struct uv_loop_s *loop, uint32_t size, void (*finished)(void *item),
                               void (*ended)(void *item));
@@ -204,6 +205,7 @@ void agc_compute_serve(agc_compute *pool);
 bool agc_compute_serving(const agc_compute *pool);
 agc_attach_result agc_compute_attach(agc_compute *pool, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx);
 bool agc_compute_drain(agc_compute *pool);
+void agc_compute_wake(agc_compute *pool);
 void agc_compute_quit(agc_compute *pool);
 bool agc_compute_attached(agc_compute *pool);
 bool agc_compute_submit(agc_compute *pool, void (*work)(void *item), void *item);
@@ -394,7 +396,9 @@ void agc_io_serve(agc_vm *vm);
 /* The main pool of a run in UI mode (docs/vm/16-architecture.md §16.9, "The main thread"), which the main thread
  * serves with agc_compute_serve; NULL when it cannot be made. Call it before the thread that runs the VM starts. */
 agc_compute *agc_io_open_main(agc_vm *vm);
-/* The end of the run asks the loop that is attached to the main pool, if any, to return (agc_compute_quit). */
+/* The end of the run asks the loop that is attached to the main pool, if any, to return (agc_compute_quit), on a thread
+ * apart, since a hook that blocks must not hold up the exit, which waits for it up to the flush limit, a second at
+ * least. */
 void agc_io_quit_main(agc_vm *vm);
 /* Wakes the I/O thread from any thread (uv_async_send on the inbox). agc_io_wake_idle is the same, as the run queue's
  * on-idle hook (its argument is the vm). */

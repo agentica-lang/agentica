@@ -153,7 +153,10 @@ static void direct_ended(void *item) {
 
 static void submit_many(void *arg) {
   agc_compute *pool = arg;
-  for (int k = 0; k < DIRECT_EACH; k++) assert(agc_compute_submit_direct(pool, direct_work, &numbers[k % ITEMS]));
+  for (int k = 0; k < DIRECT_EACH; k++) {
+    assert(agc_compute_submit_direct(pool, direct_work, &numbers[k % ITEMS]));
+    agc_compute_wake(pool);
+  }
 }
 
 /* Threads that are not the loop's submit at once: every item runs and ends on the pool, none comes back through the
@@ -312,6 +315,11 @@ static void quit_ring(void *ctx) {
   uv_sem_post(ctx);
 }
 
+static void give(void (*work)(void *item), void *item) {
+  assert(agc_compute_submit_direct(looping, work, item));
+  agc_compute_wake(looping);
+}
+
 static void run_loop(void *item) {
   (void)item;
   while (!atomic_load(&may_attach)) agc_test_yield();
@@ -383,8 +391,8 @@ static void test_a_loop_drains_the_pool(void) {
   uv_thread_t worker;
   open_looping(&loop, &worker);
   atomic_store(&may_attach, false);
-  assert(agc_compute_submit_direct(looping, run_loop, NULL));
-  assert(agc_compute_submit_direct(looping, record_on_worker, &numbers[0]));
+  give(run_loop, NULL);
+  give(record_on_worker, &numbers[0]);
   atomic_store(&may_attach, true);
   while (atomic_load(&ended_direct) == 0) agc_test_yield();
   assert(atomic_load(&wakes) == 1);
@@ -393,11 +401,11 @@ static void test_a_loop_drains_the_pool(void) {
   atomic_store(&ended_direct, 0);
   assert(uv_sem_init(&gate2, 0) == 0);
   atomic_store(&inside2, 0);
-  assert(agc_compute_submit_direct(looping, held2, NULL));
+  give(held2, NULL);
   while (atomic_load(&inside2) == 0) agc_test_yield();
   assert(atomic_load(&wakes) == 1);
-  assert(agc_compute_submit_direct(looping, drain_inside, &numbers[0]));
-  for (int k = 1; k < SIZE; k++) assert(agc_compute_submit_direct(looping, record_on_worker, &numbers[k]));
+  give(drain_inside, &numbers[0]);
+  for (int k = 1; k < SIZE; k++) give(record_on_worker, &numbers[k]);
   assert(atomic_load(&wakes) == 2);
   uv_sem_post(&gate2);
   while (atomic_load(&ended_direct) < SIZE + 1) agc_test_yield();
@@ -408,7 +416,7 @@ static void test_a_loop_drains_the_pool(void) {
   agc_compute_quit(looping);
   while (agc_compute_direct_busy(looping)) agc_test_yield();
   assert(atomic_load(&quits) == 1 && !agc_compute_attached(looping));
-  assert(agc_compute_submit_direct(looping, refused, NULL));
+  give(refused, NULL);
   while (agc_compute_direct_busy(looping)) agc_test_yield();
   assert(atomic_load(&ran) == 1);
   close_looping(&loop, &worker);
@@ -422,9 +430,9 @@ static void test_a_detach_waits_for_the_hooks(void) {
   uv_thread_t worker;
   open_looping(&loop, &worker);
   atomic_store(&slow_hook, true);
-  assert(agc_compute_submit_direct(looping, run_deaf_loop, &left_loop));
+  give(run_deaf_loop, &left_loop);
   while (!atomic_load(&in_loop)) agc_test_yield();
-  for (int k = 0; k < SIZE; k++) assert(agc_compute_submit_direct(looping, record_on_worker, &numbers[k]));
+  for (int k = 0; k < SIZE; k++) give(record_on_worker, &numbers[k]);
   while (agc_compute_direct_busy(looping)) agc_test_yield();
   assert(atomic_load(&next_slot) == SIZE && atomic_load(&wakes) == 1);
   for (int k = 0; k < SIZE; k++) assert(order[k] == k);
@@ -446,9 +454,9 @@ static void test_items_across_the_attach(void) {
   for (int k = 0; k < SUBMITTERS; k++) assert(uv_thread_create(&threads[k], submit_many, looping) == 0);
   for (int k = 0; k < 100; k++) {
     atomic_store(&stop_loop, false);
-    assert(agc_compute_submit_direct(looping, run_loop, NULL));
+    give(run_loop, NULL);
     while (!atomic_load(&in_loop)) agc_test_yield();
-    assert(agc_compute_submit_direct(looping, end_loop, NULL));
+    give(end_loop, NULL);
     while (atomic_load(&in_loop)) agc_test_yield();
   }
   for (int k = 0; k < SUBMITTERS; k++) assert(uv_thread_join(&threads[k]) == 0);

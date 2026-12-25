@@ -656,7 +656,11 @@ static bool open_compute(agc_loop *loop) {
 /* The pool is made at its first job unless agc_io_share made it, and its threads start under pool_enter like the
    libuv pool's, so they keep the stop signals blocked. */
 static int submit_compute(agc_loop *loop, job *j) {
-  if (j->main) return agc_compute_submit(loop->main, run_compute, j) ? 0 : -1;
+  if (j->main) {
+    if (!agc_compute_submit(loop->main, run_compute, j)) return -1;
+    agc_io_wake_main(loop->vm);
+    return 0;
+  }
   if (!open_compute(loop)) return -1;
   if (!agc_compute_may_grow(loop->compute)) return agc_compute_submit(loop->compute, run_compute, j) ? 0 : -1;
   pool_mask saved;
@@ -1972,8 +1976,17 @@ agc_compute *agc_io_open_main(agc_vm *vm) {
   return loop ? loop->main : NULL;
 }
 
+static void quit_main(void *pool) { agc_compute_quit(pool); }
+
 void agc_io_quit_main(agc_vm *vm) {
-  if (vm->rt->loop && vm->rt->loop->main) agc_compute_quit(vm->rt->loop->main);
+  if (!vm->rt->loop || !vm->rt->loop->main) return;
+  uint64_t limit = vm->rt->flush_timeout > 1000 ? (uint64_t)vm->rt->flush_timeout : 1000;
+  (void)agc_io_run_aside(vm, quit_main, vm->rt->loop->main, agc_clock_ms() + limit);
+}
+
+void agc_io_wake_main(agc_vm *vm) {
+  vm->wake_owed = vm->sync_depth != 0;
+  if (!vm->wake_owed) agc_compute_wake(vm->rt->loop->main);
 }
 
 bool agc_io_main_here(const agc_vm *vm) { return agc_compute_serving(vm->rt->loop->main); }
@@ -2017,9 +2030,13 @@ void agc_io_submit_direct(agc_vm *vm) {
   job *j = vm->direct;
   if (!j) return;
   vm->direct = NULL;
+  /* Once it is given, J is not read: it may have ended. */
+  bool main = j->main;
   if (!atomic_load_explicit(&vm->rt->over, memory_order_acquire) &&
-      agc_compute_submit_direct(direct_pool(j), run_compute, j))
+      agc_compute_submit_direct(direct_pool(j), run_compute, j)) {
+    if (main) agc_io_wake_main(vm);
     return;
+  }
   j->direct = false;
   post(j, REQ_START, -1);
 }
@@ -2799,6 +2816,8 @@ agc_compute *agc_io_open_main(agc_vm *vm) {
 }
 
 void agc_io_quit_main(agc_vm *vm) { (void)vm; }
+
+void agc_io_wake_main(agc_vm *vm) { vm->wake_owed = false; }
 
 bool agc_io_main_here(const agc_vm *vm) {
   (void)vm;
