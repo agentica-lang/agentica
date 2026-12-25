@@ -1,14 +1,14 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 62,
+  "steps": 64,
   "stdout": [
     "[1,2]",
     "[<JSON.Value>]",
     "Patch(age: JSON.Field.Value(3))",
     "Patch(age: JSON.Field.Null)",
     "TLS.ClientOptions(ca_file: \"\", cert_file: \"\", key_file: \"\", alpn: [\"h2\"])",
-    "Process.Output(stdout: \"a\", stderr: \"\", truncated: false)",
+    "Process.Output(stdout: \"a\", stderr: \"\", truncated: false, status: none, closed: true)",
     "<TCP.Listener>",
     "true",
     "Json JsonField FileInfo FileHandle ProcessOutput Socket Listener TlsContext TestCase Profile.steps",

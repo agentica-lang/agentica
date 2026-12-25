@@ -860,3 +860,34 @@ def test_the_channel_is_read_on_after_the_standard_error_passed_its_limit(tmp_pa
     result = cli_run("--schedulers", schedulers, program, reader)
     assert result.code == 0, result.stderr
     assert result.stdout.splitlines() == ["process.too_large", "ok(0)", "part 60004", "last 4", "process.eof"]
+
+
+# Closes its streams, then runs until the end of its input.
+CLOSES_ITS_STREAMS = """\
+import os
+os.write(1, b"out\\n")
+os.write(2, b"err\\n")
+os.close(2)
+os.close(1)
+os.read(0, 1)
+os._exit(3)
+"""
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_output_has_the_status_once_the_program_ended_and_none_while_it_runs(tmp_path, schedulers):
+    child = write(tmp_path, "child.py", CLOSES_ITS_STREAMS)
+    program = ("def main() -> Void\n"
+               "  p = Process.spawn_captured(%s, [%s]).unwrap!\n"
+               "  puts(Process.read_line(p, 30000))\n"
+               "  puts(Process.read_bytes(p, 1, 30000).unwrap!.empty?)\n"
+               "  puts(Process.output(p, 300))\n"
+               "  Process.close_stdin(p, 5000).unwrap!\n"
+               "  puts(Process.output(p, 30000))\n"
+               "  Process.close(p)\n"
+               "end\n" % (agc_literal(BASE_PYTHON), agc_literal(str(child))))
+    result = cli_run("--schedulers", schedulers, write(tmp_path, "output.agc", program))
+    assert result.code == 0, result.stderr
+    kept = 'ok(Process.Output(stdout: "", stderr: "err\\n", truncated: false, status: %s, closed: true))'
+    assert result.stdout.splitlines() == [
+        'ok("out")', "true", kept % "none", kept % "some(3)"]

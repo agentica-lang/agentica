@@ -96,7 +96,7 @@ struct request {
   request *next;
   size_t count;
   bool posted, counted, finished, stopped;
-  bool closed, over, stdin_closed;
+  bool closed, over, stdin_closed, exited, streams_ended;
   /* CLOSE: the request holds the count of the resource that the builtin unregistered, until its START gives it back.
      DETACHED: the job lost its task (the cancel half ran), so the done half has no caller to fail. */
   bool holds_resource, detached;
@@ -269,9 +269,10 @@ static bool reads_output(req_kind kind) { return line_kind(kind) || kind == REQ_
 
 static bool wait_over(const proc *p) { return p->closed || (p->exited && (p->err_done || !p->err_left)); }
 
-static bool output_over(const proc *p) {
-  return p->closed || ((p->out_buf.eof || p->out_buf.error) && p->err_done);
-}
+static bool streams_ended(const proc *p) { return (p->out_buf.eof || p->out_buf.error) && p->err_done; }
+
+/* An output waits for the exit too, so it has the status, which comes just after the end of the streams or before. */
+static bool output_over(const proc *p) { return p->closed || (p->exited && streams_ended(p)); }
 
 static bool waits_over(const proc *p, req_kind kind) {
   if (kind == REQ_CLOSE) return !p->running;
@@ -360,6 +361,9 @@ static bool finish(request *q) {
       q->status = p->status;
       break;
     case REQ_OUTPUT:
+      q->status = p->status;
+      q->exited = p->exited;
+      q->streams_ended = streams_ended(p);
       if (!q->closed) {
         copy_bytes(&q->data, &q->len, pending_data(&p->out_buf), agc_inbuf_pending(&p->out_buf));
         copy_bytes(&q->err_data, &q->err_len, pending_data(&p->err_kept), agc_inbuf_pending(&p->err_kept));
@@ -785,23 +789,27 @@ static agc_value take(agc_vm *vm, proc *p, req_kind kind, size_t count) {
 }
 
 static uint32_t output_struct(agc_vm *vm) {
-  static const char *const fields[] = {"stdout", "stderr", "truncated"};
-  return agc_builtin_struct(vm, "Process.Output", fields, 3);
+  static const char *const fields[] = {"stdout", "stderr", "truncated", "status", "closed"};
+  return agc_builtin_struct(vm, "Process.Output", fields, 5);
 }
 
+/* STATUS: NULL while the child runs. */
 static agc_value output_of(agc_vm *vm, const uint8_t *out, size_t out_len, const uint8_t *err, size_t err_len,
-                           bool truncated) {
+                           bool truncated, const int64_t *status, bool closed) {
   agc_charge_bytes(vm, agc_size_add(out_len, err_len));
-  agc_struct *s = agc_new_struct(output_struct(vm), 3);
+  agc_struct *s = agc_new_struct(output_struct(vm), 5);
   s->fields[0] = agc_string_value(agc_utf8_decode(out ? out : (const uint8_t *)"", out_len, "\xEF\xBF\xBD"));
   s->fields[1] = agc_string_value(agc_utf8_decode(err ? err : (const uint8_t *)"", err_len, "\xEF\xBF\xBD"));
   s->fields[2] = agc_bool(truncated);
+  s->fields[3] = agc_optional_value(vm, status != NULL, agc_int(status ? *status : 0), 0);
+  s->fields[4] = agc_bool(closed);
   return agc_result_value(true, agc_struct_value(s));
 }
 
 static agc_value output_value(agc_vm *vm, const proc *p) {
   return output_of(vm, pending_data(&p->out_buf), agc_inbuf_pending(&p->out_buf), pending_data(&p->err_kept),
-                   agc_inbuf_pending(&p->err_kept), p->out_cut || p->err_cut);
+                   agc_inbuf_pending(&p->err_kept), p->out_cut || p->err_cut, p->exited ? &p->status : NULL,
+                   streams_ended(p));
 }
 
 static agc_value waited(agc_vm *vm, const proc *p, req_kind kind) {
@@ -920,7 +928,8 @@ static agc_value posted_result(agc_vm *vm, const request *q, agc_value context) 
       return agc_result_value(true, agc_int(q->status));
     case REQ_OUTPUT:
       if (q->closed) return agc_error(vm, AGC_KIND_PROCESS_CLOSED, closed_text);
-      return output_of(vm, q->data, q->len, q->err_data, q->err_len, q->over);
+      return output_of(vm, q->data, q->len, q->err_data, q->err_len, q->over, q->exited ? &q->status : NULL,
+                       q->streams_ended);
     case REQ_SIGNAL:
       return signal_result(vm, q->rc);
     case REQ_RESIZE:
@@ -981,9 +990,14 @@ static void give_back(const request *q) {
 /* What a deadline does to a posted request, on the I/O thread: the kind's `pause`, before EXPIRED is published, or
    the step that `expired` posts when the task saw the timeout first. The request leaves its slot. A read or a send
    closes the child even when it was finished: its task got the timeout, so the line or the write status it carries
-   is lost, and the child must then look closed, as at N = 1. A poll_line keeps the child (give_back). */
+   is lost, and the child must then look closed, as at N = 1. A poll_line keeps the child (give_back). An output whose
+   streams have ended while the child runs on has all there is: its wait ends here with that, before EXPIRED. */
 static void stop_request(void *data) {
   request *q = data;
+  if (q->kind == REQ_OUTPUT && q->counted && !q->finished && streams_ended(q->p)) {
+    ready(q);
+    return;
+  }
   if (!q->posted || q->stopped || !q->counted) return;
   q->stopped = true;
   unlink_request(q);

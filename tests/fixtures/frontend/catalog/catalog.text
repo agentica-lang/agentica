@@ -1553,7 +1553,7 @@ record HttpWire.ResponseHead status: Int, headers: List(Struct(HttpWire.Header))
 record HttpWire.ServerOptions request_timeout_ms: Int = 30000, idle_timeout_ms: Int = 30000, max_connections: Int = 128, max_body_bytes: Int = 1048576
 record LogRegistry.Event level: Enum(LogRegistry.Level, []), message: String, fields: Map(String, String), time_ms: Int, task: Int
 record Process.Options timeout_ms: Int = 30000, chdir: String = ".", env: Map(String, String) = {}, out: String = "", err: String = "", pgroup: Bool = false, pty: Bool = false
-record Process.Output stdout: String, stderr: String, truncated: Bool
+record Process.Output stdout: String, stderr: String, truncated: Bool, status: Optional(Int) = none, closed: Bool = true
 record StructMember name: String, type: String
 record TLS.ClientOptions ca_file: String = "", cert_file: String = "", key_file: String = "", alpn: List(String) = []
 record TLS.ServerOptions cert_file: String, key_file: String, alpn: List(String) = []

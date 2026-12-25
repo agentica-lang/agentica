@@ -184,6 +184,8 @@ RECORDS: List[Model.Record] = [
       Model.Named(name: "stdout", type: Types.Type.String),
       Model.Named(name: "stderr", type: Types.Type.String),
       Model.Named(name: "truncated", type: Types.Type.Bool),
+      Model.Named(name: "status", type: Types.Type.Optional(Types.Type.Int), default: Model.Default.None),
+      Model.Named(name: "closed", type: Types.Type.Bool, default: Model.Default.Flag(true)),
     ],
   ),
   # Lowering builds it for T.codec (Data.lower_codec): the linked name of the type, then the fields of T.members.
@@ -394,7 +396,7 @@ TYPE_DESCRIPTIONS: Map[String, String] = {
   "OpenSSL.PKey": "An asymmetric key handle: Ed25519, ECDSA P-256 and RSA signing, X25519 and ECDH P-256, key export.",
   "Process": "A program started by Process.spawn, spawn_captured, spawn_channel or spawn_group.",
   "Process.Options": "The options of Process.spawn, spawn_captured and spawn_channel; give only the fields you need.",
-  "Process.Output": "What Process.output returns: the unread stdout, all stderr and whether output was dropped.",
+  "Process.Output": "What Process.output returns: what the program wrote, if some was dropped, and how it ended.",
   "Ref": "A token unique in the run, from Ref.new: equal only to itself, a Map key or a Set element.",
   "StructMember": "A member of a struct as T.codec lists it: its name and its type as written.",
   "System.Signal": "A signal of the operating system, which System.subscribe delivers on a channel.",
