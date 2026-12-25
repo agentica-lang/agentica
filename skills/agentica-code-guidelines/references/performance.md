@@ -1,11 +1,12 @@
 # Performance rules
 
 Clear code comes first: change a function for speed only when a profile shows
-that it is hot, and keep the change only if the measurement improves. The
-costs, the profiler and its report are in `agentica-programming`
-`references/performance.md`; this file adds the bad/good code. Find the work
-done for each item before you change anything: a closure called for each
-character, a table built on each call, a call for each token.
+that it is hot, and keep the change only if the measurement improves; the
+exceptions are in "Repeated work". The costs, the profiler and its report are
+in `agentica-programming` `references/performance.md`; this file adds the
+bad/good code. Find the work done for each item before you change anything: a
+closure called for each character, a table built on each call, a call for each
+token.
 
 ## Tables built once
 
@@ -64,7 +65,8 @@ alive = Set.new(after.map { |b| b.id })
 gone = before.select { |a| not alive.include?(a.id) }
 ```
 
-When few items changed, skip the others first.
+When an unchanged item adds nothing to the result and few items change, skip
+the unchanged ones first.
 
 ```ruby
 # bad

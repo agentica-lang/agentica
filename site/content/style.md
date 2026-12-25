@@ -669,6 +669,8 @@ A `String` that grows by `+` in a loop is copied on every pass, so the loop is q
 
 Use a `List` for order, a `Set` for membership, a `Map` for lookup by key, and a struct for a record with known fields.
 
+Do not search a `List` inside a loop when both grow with the data: build a `Set` or a `Map` once, before the loop. When an unchanged item adds nothing to the result, skip it first.
+
 ## Numbers
 
 Use `Int` and `Float` by default. Use a sized type (`UInt8`, `Int32`, `UInt64`, `Float32`) only where its width is part of the data: a binary format (`std/binary` reads and writes them), a field with a fixed range, a native call. Compute in `Int` and convert once, at the edge.
