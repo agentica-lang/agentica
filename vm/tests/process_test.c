@@ -281,7 +281,14 @@ static void close_must_not_fail(agc_value *args) {
     assert(!"Process.close failed");
 }
 
-/* Waits, for at most five seconds, for the child that wrote its pid to `path` to be gone. */
+/* Waits, for at most five seconds, for `pid` to be gone, without running the loop. */
+static void wait_gone(long pid) {
+  assert(pid > 0);
+  for (int k = 0; k < 500 && !ended(pid); k++) uv_sleep(10);
+  assert(ended(pid));
+}
+
+/* wait_gone for the child that wrote its pid to `path`. */
 static void wait_ended(const char *path) {
   long pid = 0;
   for (int k = 0; k < 500 && pid == 0; k++) {
@@ -293,9 +300,7 @@ static void wait_ended(const char *path) {
     }
     if (pid == 0) uv_sleep(10);
   }
-  assert(pid > 0);
-  for (int k = 0; k < 500 && !ended(pid); k++) uv_sleep(10);
-  assert(ended(pid));
+  wait_gone(pid);
 }
 
 /* The VM side of a channel child: it takes the channel from the descriptors the parent gave it. */
@@ -725,13 +730,15 @@ static void stuck_stderr_test(const char *self) {
   agc_value handle[] = {ok(call("Process.spawn.options", args)), agc_int(300)};
   args[1] = agc_list_value(agc_list_from_array(words, 2));
   agc_value other[] = {ok(call("Process.spawn.options", args)), agc_int(5000)};
-  agc_value script[] = {text("-c"), text("sleep 60 & echo $!; printf z >&2; exit 4")};
+  agc_value script[] = {text("-c"), text("sleep 60 & echo $$ $!; printf z >&2; exit 4")};
   args[0] = text("sh");
   args[1] = agc_list_value(agc_list_from_array(script, 2));
   agc_value left[] = {ok(call("Process.spawn.options", args)), agc_int(5000)};
   const agc_string *digits = agc_as_string(&vm, ok(call("Process.read_line", left)));
-  char number[32];
+  char number[64];
   snprintf(number, sizeof number, "%.*s", (int)digits->bytes, digits->data);
+  char *holder;
+  wait_gone(strtol(number, &holder, 10));
   fails(call("Process.wait", handle), "process: operation timed out");
   left[1] = agc_int(300);
   fails(call("Process.wait", left), "process: operation timed out");
@@ -757,7 +764,7 @@ static void stuck_stderr_test(const char *self) {
   assert(counted == STDERR_BYTES && marks == STDERR_BYTES && ends == 1);
   left[1] = agc_int(5000);
   assert(agc_as_int(&vm, ok(call("Process.wait", left))) == 4);
-  assert(kill((pid_t)strtol(number, NULL, 10), SIGKILL) == 0);
+  assert(kill((pid_t)strtol(holder, NULL, 10), SIGKILL) == 0);
   call("Process.close", left);
   handle[1] = agc_int(5000);
   assert(agc_as_int(&vm, ok(call("Process.wait", handle))) == 0);
