@@ -96,6 +96,8 @@ def parse(arguments: List[String], version: String) -> Parsed
       return mistake("unknown switch: #{word}")
     elsif seen.include?(word) and word != "--steps"
       return mistake("the #{word} option can only be specified once")
+    elsif word == "--guest" and at > 0
+      return mistake("--guest must be the first option")
     elsif at + taken >= arguments.size
       return mistake("the \"#{word}\" option needs 1 argument, but 0 provided")
     end
@@ -261,7 +263,8 @@ def coverage(options: Options, value: String) -> Applied
   Applied.Changed(options.with(coverage: value))
 end
 
-# The milliseconds that a `--guest` child may take, which the VM reads where they are the first words (vm/agentica.c).
+# The milliseconds that a `--guest` child may take. The VM applies them, and reads only the first words
+# (vm/agentica.c), so `parse` refuses the option in another place.
 def guest(options: Options, value: String) -> Applied
   return Applied.Refused("--guest needs milliseconds") if !digits?(value) or value.length > 12
 

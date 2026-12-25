@@ -162,18 +162,20 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   What is on stderr is a diagnostic of the front end only when the line that says
   that the program started never came. The end of the channel ends the child once
   the program runs, unless the program closed it. Whatever runs, the deadline
-  ends it: `main` in `vm/agentica.c` reads MS, which must be the first words, and
-  starts a thread (`agc_launch_deadline` in `vm/launch.c`) that sleeps until MS
-  milliseconds have passed. One process runs the front end and the program, so
-  the hand-off passes nothing on. The thread takes no lock and no GC memory, and
-  no builtin or option reaches it. Then it sends SIGTERM to the process (to its
-  whole group when it leads it, as `std/code` starts it), so a run ends as in
-  §14.4; 3 seconds later it sends SIGKILL, for a run that a native call, a
-  constant or a handler of the signal holds. The SIGKILL skips the flush, and a
-  program that the code started in a group of its own lives on. Windows ends the
-  process at once, with status 143, and its job object ends the children. The
-  caller stops the child 2 seconds before MS, so the deadline is for a caller
-  that was killed.
+  ends it: `main` in `vm/agentica.c` reads `--guest MS`, which the front end
+  refuses in any place but the first, and starts a thread (`agc_launch_deadline`
+  in `vm/launch.c`) that sleeps until MS milliseconds have passed. One process
+  runs the front end and the program, so the hand-off passes nothing on. The
+  thread takes no lock and no GC memory, and no builtin or option reaches it.
+  Then it sends SIGTERM to the process (to its whole group when it leads it, as
+  `std/code` starts it), so a run ends as in §14.4; 3 seconds later it sends
+  SIGKILL, for a run that a native call, a constant or a handler of the signal
+  holds. The SIGKILL skips the flush, and a program that the code started in a
+  group of its own lives on. Windows ends the process at once, with status 143,
+  and its job object ends the children. The caller stops the child 2 seconds
+  before MS, so the deadline is for a caller that was killed. One that was held
+  past both limits can see the deadline's end first (status 143 or 137):
+  `std/code` gives that as its time limit.
 - `agentica --guest MS [OPTIONS] session` is the child of a session of `std/code`
   (`compiler/app/cli_session.agc`). It takes the parent channel, which the front
   end takes only when it asks for it, reads the entries there and answers one

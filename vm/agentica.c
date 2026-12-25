@@ -5,7 +5,7 @@
  * the binary: it runs in a first runtime, compiles in memory and hands the program over
  * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the
  * options and the heap are the program's alone. `--front-end FILE.agcb` (build-only) loads another front
- * end in place of the carried one. `--guest MS` (std/code only) as the first words gives the process a deadline.
+ * end in place of the carried one. `--guest MS` (std/code only) as the first words of the front end gives the process a deadline.
  * Design: docs/vm/08-loader-and-cli.md.
  */
 #ifdef __APPLE__
@@ -406,7 +406,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: cannot decode command line arguments\n", name);
     return 2;
   }
-  if (argc > 2 && strcmp(argv[1], "--guest") == 0) agc_launch_deadline(argv[2]);
   launch.std = std_sources(&launch.std_count);
   if (argc > 1 && strcmp(argv[1], "run") == 0) return run_command(&launch, argc, argv);
   /* The environment is checked before the trace file is opened and before the front end spends its time compiling;
@@ -425,6 +424,7 @@ int main(int argc, char **argv) {
     replacement = argv[2];
     first = 3;
   }
+  if (argc > first + 1 && strcmp(argv[first], "--guest") == 0) agc_launch_deadline(argv[first + 1]);
   agc_front_end fe;
   memset(&fe, 0, sizeof fe);
   char self[32768];

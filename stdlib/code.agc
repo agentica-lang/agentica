@@ -75,14 +75,16 @@ def check(source: String) -> Result[Void]
   give(child, source, deadline)
   written = Process.output(child, left(deadline))
   status = Process.wait(child, left(deadline))
+  late = stopped_by_vm?(child, deadline)
   Process.close(child)
   stderr = ""
   case written
     ok(all) -> stderr = all.stderr
-    error(e) if e.is_a?("process.timeout") ->
-      return error("the check took more than #{CHECK_TIMEOUT} ms", kind: "code.failed")
+    error(e) if e.is_a?("process.timeout") -> return error(CHECK_LATE, kind: "code.failed")
     error(e) -> return error(e.message, kind: e.kind)
   end
+  return error(CHECK_LATE, kind: "code.failed") if late
+
   code = try status
   return ok() if code == 0
 
@@ -118,8 +120,12 @@ def run(
 
   _ = Process.channel_send(child, "#{hello}\n", left(deadline))
   give(child, source, deadline)
-  ending = ended(child, watch(child, key, deadline), deadline)
-  outcome = settled(child, ending, max_output)
+  seen = ended(child, watch(child, key, deadline), deadline)
+  if seen.ending == Ending.Gone and stopped_by_vm?(child, deadline)
+    seen = seen.with(ending: Ending.Late)
+  end
+
+  outcome = settled(child, seen, max_output)
   Process.close(child)
   outcome
 end
@@ -188,6 +194,7 @@ end
 private
 
 CHECK_TIMEOUT = 10_000
+CHECK_LATE = "the check took more than #{CHECK_TIMEOUT} ms"
 # How long a session may take to start, in milliseconds.
 START_TIMEOUT = 30_000
 NEVER = 2_000_000_000
@@ -217,6 +224,8 @@ HEAP_STATUS = 70
 HEAP_CODE = "RUNTIME-HEAP-LIMIT"
 # The status of a process that a signal ended is this and the number of the signal.
 SIGNALLED = 128
+# The statuses of a child that the VM ended at its own limit: SIGTERM, then SIGKILL.
+LIMITED = [143, 137]
 # SIGABRT, SIGKILL and SIGSEGV.
 FATAL = [6, 9, 11]
 
@@ -403,6 +412,14 @@ def ended(child: Process, seen: Watched, deadline: Int) -> Watched
   end
 
   seen
+end
+
+# Whether the VM ended the child at the limit that `start` gave it. This task can see that end before its own limit,
+# which comes first, when something held the program past both.
+def stopped_by_vm?(child: Process, deadline: Int) -> Bool
+  now = Time.monotonic_ms()
+
+  now >= deadline + GRACE and LIMITED.include?(Process.wait(child, 1).unwrap_or(STOPPED))
 end
 
 def settled(child: Process, seen: Watched, max_output: Int) -> Result[Outcome]
