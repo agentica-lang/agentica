@@ -1706,8 +1706,8 @@ reload:
     }
     agc_instr in = code[pc];
     if (profiling) {
-      /* The profiling copy runs a fused STEP as a plain STEP, and its next instruction as one of its own, so the
-         opcode and pair counts describe the program's bytecode, the same with or without fusing. */
+      /* The profiling copy runs a fused STEP, CONST or FIELD as the plain one, and its next instruction as one of its
+         own, so the opcode and pair counts describe the program's bytecode, the same with or without fusing. */
       in.op = (uint16_t)agc_plain_op(in.op);
       profile_op(profile, &before, in.op);
     }

@@ -93,7 +93,7 @@ static const plain_leaf plain_leaves[] = {
   case AGC_OP_LT_U: \
   case AGC_OP_LE_U:
 
-/* True when OP (a fused one: its STEP or CONST) always has code of its own. CALL, CALL_VALUE, TAIL_CALL and RETURN
+/* True when OP (a fused one: its STEP, CONST or FIELD) always has code of its own. CALL, CALL_VALUE, TAIL_CALL and RETURN
    have code that may exit (op_kind). */
 static bool has_code(uint32_t op) {
   switch (agc_plain_op(op)) {
@@ -699,8 +699,8 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
     }
     track_tags(e, p, op, in, inline_int);
   }
-  /* The interpreter enters at a joined read only after it ran the one before it, whose value is no struct with that
-     field: the entry leaves again, and the read fails there. */
+  /* The interpreter may enter at a joined read after it ran the one before it alone; the entry leaves again and the
+     interpreter runs the read. */
   forget(e);
   for (uint32_t pc = 0; pc < f->count; pc++) {
     if (!joined[pc]) continue;

@@ -1323,6 +1323,25 @@ static AGC_JIT_CALLER void joined_reads(void) {
   emit(&g, AGC_OP_RETURN, 0, 0, 0);
   expect_exit(compile(&g)(&vm, R, g.constants, 0), AGC_JIT_EXIT_RETURN, 3);
   assert(same_bits(R[0], agc_int(2)));
+
+  /* An index and an offset past the 12-bit immediates of arm64. */
+  one_function wide = {0};
+  emit(&wide, AGC_FUSED_FIELD_FIELD, 0, 1, 5000);
+  emit(&wide, AGC_OP_FIELD, 0, 0, 5000);
+  emit(&wide, AGC_OP_RETURN, 0, 0, 0);
+  code = compile(&wide);
+  inner = agc_new_struct(0, 5001);
+  outer = agc_new_struct(0, 5001);
+  for (size_t k = 0; k < 5001; k++) inner->fields[k] = outer->fields[k] = agc_int((int64_t)k);
+  outer->fields[5000] = agc_struct_value(inner);
+  R[0] = agc_nil();
+  R[1] = agc_struct_value(outer);
+  expect_exit(code(&vm, R, wide.constants, 0), AGC_JIT_EXIT_RETURN, 2);
+  assert(same_bits(R[0], agc_int(5000)));
+  inner->n = 5000;
+  R[0] = agc_nil();
+  expect_exit(code(&vm, R, wide.constants, 0), AGC_JIT_EXIT_INTERPRET, 0);
+  assert(same_bits(R[0], agc_nil()));
 }
 
 /* A String compare charges its bytes to the task's turn cost, and the code leaves for the interpreter to apply it. */

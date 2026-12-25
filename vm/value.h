@@ -243,6 +243,7 @@ typedef enum {
   AGC_FUSED_CONST_FIRST = AGC_FUSED_CONST_ARITH_I
 } agc_fused_opcode;
 _Static_assert(AGC_FUSED_STEP_FIELD_FIELD < AGC_FUSED_CONST_FIRST, "the STEP forms come before the CONST forms");
+_Static_assert(AGC_FUSED_FIELD_FIELD + 1 == AGC_FUSED_END, "FIELD_FIELD comes last, after the CONST forms");
 
 typedef struct { uint16_t op, a, b, c; } agc_instr;
 

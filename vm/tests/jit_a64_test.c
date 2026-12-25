@@ -199,6 +199,36 @@ static void words(void) {
     0x14000000u,                    /* b to instruction 4, past the table */
   };
   expect_words(&e, start, jump_variant, sizeof jump_variant / sizeof jump_variant[0], "JUMP_VARIANT");
+  /* R0 = R1.1.2: only the last value is stored, and every failed check takes the exit of the first read. */
+  start = e.len;
+  agc_a64_emit_struct(&e, 1, 0);
+  agc_a64_emit_inner_struct(&e, 1, 0);
+  agc_a64_emit_field(&e, 0, 2, 0);
+  static const uint32_t joined[] = {
+    0xB9401289u,                      /* ldr w9, [x20, #16] */
+    0x7100013Fu | AGC_T_STRUCT << 10, /* cmp w9, #STRUCT */
+    0x54000040u,                      /* b.eq over the exit */
+    0x14000000u,                      /* b to the INTERPRET exit */
+    0xF9400E8Bu,                      /* ldr x11, [x20, #24] */
+    0xB9400569u,                      /* ldr w9, [x11, #4] */
+    0x7100053Fu,                      /* cmp w9, #1 */
+    0x54000048u,                      /* b.hi over the exit */
+    0x14000000u,                      /* b to the INTERPRET exit */
+    0xB9401969u,                      /* ldr w9, [x11, #24] */
+    0x7100013Fu | AGC_T_STRUCT << 10, /* cmp w9, #STRUCT */
+    0x54000040u,                      /* b.eq over the exit */
+    0x14000000u,                      /* b to the INTERPRET exit */
+    0xF940116Bu,                      /* ldr x11, [x11, #32] */
+    0xB9400569u,                      /* ldr w9, [x11, #4] */
+    0x7100093Fu,                      /* cmp w9, #2 */
+    0x54000048u,                      /* b.hi over the exit */
+    0x14000000u,                      /* b to the INTERPRET exit */
+    0xF9401569u,                      /* ldr x9, [x11, #40] */
+    0xF940196Au,                      /* ldr x10, [x11, #48] */
+    0xF9000289u,                      /* str x9, [x20] */
+    0xF900068Au,                      /* str x10, [x20, #8] */
+  };
+  expect_words(&e, start, joined, sizeof joined / sizeof joined[0], "joined FIELDs");
   /* A register past the scaled 12-bit offsets takes its address in x13 first. */
   start = e.len;
   agc_a64_emit_move(&e, 0, 5000);

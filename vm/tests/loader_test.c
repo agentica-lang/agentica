@@ -2177,7 +2177,7 @@ static void field_chain_tests(void) {
   static const struct {
     const char *name;
     uint32_t depth, count;
-    agc_instr code[4];
+    agc_instr code[6];
     const char *text;
   } rows[] = {
     {"pair", 2, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}}, "1\n"},
@@ -2193,6 +2193,8 @@ static void field_chain_tests(void) {
     {"second past the end", 2, 2, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 1}}, NULL},
     {"third of an Int", 2, 3, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}}, NULL},
     {"third past the end", 3, 3, {{FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 1}}, NULL},
+    {"jump into a chain that fails", 3, 6,
+     {{MOVE, 0, 1, 0}, {JUMP, 0, 9, 0}, {FIELD, 0, 1, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 0}, {FIELD, 0, 0, 1}}, NULL},
   };
   buffer tables = make_tables(1);
   for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
