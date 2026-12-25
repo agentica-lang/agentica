@@ -225,7 +225,9 @@ An actor is a module named after it, with an exported `Ref` alias and a private
 by-name variant for a single global actor: `agentica-programming`,
 `references/actors.md`.
 
-## Speed (only on a hot path)
+## Speed
 
 Profile first and keep a change only when measurement improves; see
-`references/performance.md`.
+`references/performance.md`. Two things need no profile: do not search a list
+inside a loop when both grow with the data, and do not redo work for unchanged
+items that add nothing to the result.

@@ -2,7 +2,7 @@
 title: Guía de estilo
 weight: 6
 description: Cómo escribir código de Agentica simple y fácil de leer, con un ejemplo para cada regla.
-source_hash: "99133ab2d989"
+source_hash: "b80a3ad1ea81"
 ---
 
 El código se lee mucho más de lo que se escribe. Esta guía mantiene el código de Agentica simple y fácil de leer, con el espíritu de las guías de estilo de Ruby y Elixir. Cuando una regla estorba a un código claro, gana el código claro. Cambia el estilo solo del código que tocas.
@@ -669,6 +669,8 @@ end
 Un `String` que crece con `+` en un bucle se copia en cada iteración, así que el bucle es cuadrático: haz `push` de las piezas en una `List` y luego `join` una vez, después del bucle.
 
 Usa una `List` para el orden, un `Set` para la pertenencia, un `Map` para buscar por clave, y una estructura para un registro con campos conocidos.
+
+No busques en una `List` dentro de un bucle cuando ambos crecen con los datos: construye un `Set` o un `Map` una vez, antes del bucle. Cuando un elemento que no ha cambiado no aporta nada al resultado, sáltalo primero.
 
 ## Números {#numbers}
 
