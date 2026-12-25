@@ -801,26 +801,28 @@ def test_wait_gives_the_status_and_the_stderr_of_a_program_whose_child_holds_its
     assert result.stderr == "e" * 300000
 
 
-# The child starts a line on its channel, fills its standard error, and after a word from the parent ends the line.
+# The child starts a line on its channel, fills its standard error, and after a word from the parent ends the line. By
+# its exit the line is out, so a few looks find it: each look alone would bring only 4096 bytes of it.
 CUT_CHANNEL = """\
-LINE = 20_000
+LINE = 60_000
+LOOKS = 5
 
 def main() -> Void
   return child() if System.args() == ["child"]
 
   p = Process.spawn_channel(System.executable(), [System.program_name(), "child"]).unwrap!
-  if System.args() == ["waiting"]
-    puts(read(p))
-  else
+  if System.args() == ["away"]
     while Process.read_bytes(p, 0, 30000).ok?
       Task.sleep(5)
     end
   end
 
+  puts(read(p))
   Process.send(p, "go\\n", 30000).unwrap!
-  puts(next_line(p))
-  puts(next_line(p))
-  puts(next_line(p))
+  puts(Process.wait(p, 30000))
+  puts(look(p))
+  puts(look(p))
+  puts(look(p))
   Process.close(p)
 end
 
@@ -831,23 +833,22 @@ def child() -> Void
   Process.parent_send("#{"x" * LINE}\\nlast\\n", 30000).unwrap!
 end
 
+def look(p: Process) -> String
+  for _ in 1...LOOKS
+    line = read(p)
+    return line if line != "process.too_large"
+
+    Task.sleep(300)
+  end
+
+  read(p)
+end
+
 def read(p: Process) -> String
   case Process.channel_read_line(p, 30000)
     ok(line) -> "#{line.slice(0, 4)} #{line.length}"
     error(e) -> e.kind
   end
-end
-
-def next_line(p: Process) -> String
-  deadline = Time.monotonic_ms() + 15000
-  while Time.monotonic_ms() < deadline
-    found = read(p)
-    return found if found != "process.too_large"
-
-    Task.sleep(5)
-  end
-
-  "nothing came"
 end
 """
 
@@ -858,5 +859,4 @@ def test_the_channel_is_read_on_after_the_standard_error_passed_its_limit(tmp_pa
     program = write(tmp_path, "cut.agc", CUT_CHANNEL)
     result = cli_run("--schedulers", schedulers, program, reader)
     assert result.code == 0, result.stderr
-    first = ["process.too_large"] if reader == "waiting" else []
-    assert result.stdout.splitlines() == first + ["part 20004", "last 4", "process.eof"]
+    assert result.stdout.splitlines() == ["process.too_large", "ok(0)", "part 60004", "last 4", "process.eof"]
