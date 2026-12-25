@@ -35,7 +35,8 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   (`RUNTIME-STEP-LIMIT`); it is not an I/O timeout.
 - `--max-heap SIZE` (`256M`; bytes, or `K`, `M`, `G`) ends a run whose memory
   would grow past it: one stderr line with `RUNTIME-HEAP-LIMIT`, exit code 70.
-  The heap starts at 32M, so a smaller size only stops it from growing.
+  The heap starts at 32M, so a smaller size only stops it from growing. An
+  `OpenSSL.KDF` call whose memory does not fit gives an error instead.
   `agentica test` takes it too, as it does `--max-depth`.
 - `--max-depth N` (1 to 1000000, default 10000) is how deep calls nest in each
   task before `RUNTIME-STACK-OVERFLOW` (a function of more than 16 registers can

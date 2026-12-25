@@ -111,6 +111,52 @@ def main() -> Void
 end
 """
 
+# A call of scrypt with n = 32768 and r = 8 takes 32 MiB, one with n = 65536 takes 64 MiB. `alone` tries until the memory
+# of the cancelled calls is back: a running one goes on to its end.
+KDF = """\
+def derive(n: Int, p: Int = 1) -> Result[Bytes] = OpenSSL.KDF.scrypt("password".bytes, "salt".bytes, n, 8, p, 32)
+
+# 16 MiB for a while, four lanes of work.
+def busy() -> Bool = derive(16384, 4).ok?
+
+def alone(tries: Int) -> Bool
+  return true if derive(32768).ok?
+  return false if tries == 0
+  Task.sleep(20)
+  alone(tries - 1)
+end
+
+def main() -> Void
+  case derive(65536)
+    error(e) -> puts(e.kind)
+    ok(_) -> puts("fits")
+  end
+
+  puts((1..4).to_a.all? do |_| derive(32768).ok? end)
+  tasks = (1..6).to_a.map do |_| Task.spawn(&busy) end
+  fit = tasks.count { |t| Task.await(t) }
+  puts(fit > 0 and fit < 6)
+  puts(derive(32768).ok?)
+  cancelled = (1..3).to_a.map do |_| Task.spawn(&busy) end
+  Task.sleep(0)
+  cancelled.each do |t| Task.cancel(t) end
+  puts(alone(500))
+end
+"""
+
+# 20 MB of garbage before each 32 MiB of scrypt: a call finds no room under 64 MiB until a collection frees it.
+KDF_AFTER_GARBAGE = """\
+def fill(pieces: Int) -> Int = (1..pieces).to_a.map { |i| "x" * (1_000_000 + i) }.size
+
+def main() -> Void
+  fits = (1..10).to_a.map do |_|
+    _ = fill(20)
+    OpenSSL.KDF.scrypt("a".bytes, "b".bytes, 32768, 8, 1, 32).ok?
+  end
+  puts(fits.count { |fit| fit })
+end
+"""
+
 CODE = "RUNTIME-HEAP-LIMIT"
 
 
@@ -158,6 +204,21 @@ def test_a_limit_under_the_starting_heap_only_stops_its_growth(tmp_path):
 def test_garbage_does_not_count_against_a_json_parse(tmp_path, size):
     result = run_vm(compile_text(ROUNDS, "rounds", tmp_path), "--max-heap", size, timeout=scaled(120))
     assert (result.code, result.stdout, result.stderr) == (0, "12800\n", ""), result
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_scrypt_that_does_not_fit_is_an_error_and_the_program_goes_on(tmp_path, schedulers):
+    bytecode = compile_text(KDF, "kdf", tmp_path)
+    result = run_vm(bytecode, "--schedulers", schedulers, "--max-heap", "64M", timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, "crypto.failed\n" + "true\n" * 4, ""), result
+    result = run_vm(bytecode, "--schedulers", schedulers, timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, "fits\ntrue\nfalse\ntrue\ntrue\n", ""), result
+
+
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
+def test_garbage_does_not_count_against_scrypt(tmp_path):
+    result = run_vm(compile_text(KDF_AFTER_GARBAGE, "after", tmp_path), "--max-heap", "64M", timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, "10\n", ""), result
 
 
 # The other bad sizes are agc_gc_heap_parse's, in vm/tests/gc_thread_test.c. "0" and "1025G" pass the front end and

@@ -29,16 +29,18 @@ typedef struct {
   bool scrypt;
   uint64_t iterations; /* PBKDF2 */
   uint64_t n, r, p;    /* scrypt */
+  size_t memory;       /* what scrypt takes while it runs; 0 for PBKDF2 */
 } kdf_params;
 
 /* One key derivation on the compute pool. The password, the salt and the key are malloc'd, so the pool thread touches
    no GC memory; the done half copies the key into a Bytes. Only the pool work writes `key` and `derived`; the done
    half (or `drop`, for a job dropped unfinished) owns the rest and wipes the password and the key before it frees
-   them. */
+   them. `held` is what the job counts against --max-heap (agc_heap_try) from the call until kdf_free: the memory of
+   the derivation, the copies and the key. */
 typedef struct {
   kdf_params kdf;
   CC_OWNS uint8_t *password, *salt, *key;
-  size_t password_n, salt_n, key_n;
+  size_t password_n, salt_n, key_n, held;
   uint32_t span;
   bool ran, derived;
 } kdf_job;
@@ -631,6 +633,7 @@ static void kdf_free(kdf_job *k) {
   free(k->password);
   free(k->salt);
   free(k->key);
+  agc_heap_give(k->held);
   free(k);
 }
 
@@ -702,10 +705,15 @@ static agc_value kdf_value(agc_vm *vm, agc_value *args, size_t length_at, const 
                      "OpenSSL.KDF.pbkdf2_hmac_sha256 needs iterations * ceil(length / 32) of at most 50000000");
   if (vm->rt->no_files) agc_fail(vm, "RUNTIME-INTERNAL", "the thread pool is off in this run", span);
   agc_task_check_park(vm, "a callback of native code cannot wait for a KDF call", span);
+  /* At most SCRYPT_MAX_MEMORY and three times KDF_MAX_BYTES, so the sum fits in a 32-bit size_t. */
+  size_t held = kdf->memory + password_n + salt_n + (size_t)length;
+  if (!agc_heap_try(held))
+    return agc_error(vm, AGC_KIND_CRYPTO_FAILED, "the key derivation needs more memory than --max-heap leaves");
   kdf_job *k = calloc(1, sizeof *k);
   if (!k) agc_out_of_memory();
   k->kdf = *kdf;
   k->span = span;
+  k->held = held;
   k->key_n = (size_t)length;
   k->key = malloc(k->key_n);
   if (!k->key) agc_out_of_memory();
@@ -752,7 +760,7 @@ static agc_value builtin_scrypt(agc_vm *vm, agc_value *args, uint32_t span) {
   if (big)
     return agc_error(vm, AGC_KIND_ARGUMENT,
                      "OpenSSL.KDF.scrypt needs 128 * r * (n + p + 2) bytes of memory at most 1025 MiB");
-  kdf_params kdf = {.scrypt = true, .n = (uint64_t)n, .r = (uint64_t)r, .p = (uint64_t)p};
+  kdf_params kdf = {.scrypt = true, .n = (uint64_t)n, .r = (uint64_t)r, .p = (uint64_t)p, .memory = (size_t)memory};
   return kdf_value(vm, args, 5, &kdf, span);
 }
 

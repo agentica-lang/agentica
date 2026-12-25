@@ -1,7 +1,8 @@
 /*
  * rt->sync (docs/vm/16-architecture.md §16.9): solo until agc_share, then one mutual exclusion that nests per
  * scheduler and is undone by agc_sync_reset. Threads each hold a copy of the vm, as schedulers do. Also the shared and
- * leaf marks of the builtin rows, and the check that stops a call of a row marked leaf by mistake.
+ * leaf marks of the builtin rows, the check that stops a call of a row marked leaf by mistake, and the count of native
+ * memory against --max-heap (agc_heap_try).
  */
 #include "../core.h"
 #include "../services.h"
@@ -288,6 +289,36 @@ static void relock(void) {
 static void test_relock_aborts(void) { agc_test_aborts_with(relock, "already holds (lock=test"); }
 #endif
 
+#define HEAP_LIMIT ((size_t)1 << 30)
+
+/* A share that always fits, whatever the others ask for and are refused; one so big that only two fit; and one that
+   never does. */
+static void try_heap(void *arg) {
+  atomic_int *big = arg;
+  assert(agc_gc_thread_enter());
+  for (int k = 0; k < ROUNDS; k++) {
+    assert(!agc_heap_try(HEAP_LIMIT + 1) && !agc_heap_try(SIZE_MAX));
+    assert(agc_heap_try(HEAP_LIMIT / 20));
+    agc_heap_give(HEAP_LIMIT / 20);
+    if (!agc_heap_try(HEAP_LIMIT / 5 * 2)) continue;
+    assert(atomic_fetch_add(big, 1) < 2);
+    atomic_fetch_sub(big, 1);
+    agc_heap_give(HEAP_LIMIT / 5 * 2);
+  }
+  agc_gc_thread_leave();
+}
+
+static void test_heap_try(void) {
+  atomic_int big = 0;
+  uv_thread_t threads[THREADS];
+  agc_heap_limit_set(HEAP_LIMIT, false);
+  for (int k = 0; k < THREADS; k++) assert(uv_thread_create(&threads[k], try_heap, &big) == 0);
+  for (int k = 0; k < THREADS; k++) assert(uv_thread_join(&threads[k]) == 0);
+  assert(agc_heap_try(HEAP_LIMIT / 10 * 9));
+  agc_heap_give(HEAP_LIMIT / 10 * 9);
+  agc_heap_limit_set(0, false);
+}
+
 int main(void) {
   agc_test_deadline(120);
   agc_init();
@@ -306,6 +337,7 @@ int main(void) {
   test_exclusion_and_nesting();
   test_reset_frees_the_lock();
   test_assert_and_reset();
+  test_heap_try();
   puts("sync tests passed");
   return 0;
 }

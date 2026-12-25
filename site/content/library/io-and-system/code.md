@@ -48,7 +48,7 @@ Code.run(source: String, timeout_ms: Int = 10000, max_heap: Int = 268435456, max
 Runs `source`, a program with a public `main`, and waits for its end.
 
 - `timeout_ms` covers the compile and the run, and is at most 1000000000.
-- `max_heap` is the largest Agentica heap of the program, in bytes (at most 1099511627776), as [`--max-heap`](/cli/#options) counts it. Native buffers are outside it (above all those of `OpenSSL.KDF.scrypt`, which can take gigabytes), and so is the compile, which it does not stop but whose heap counts once the program runs. Only a limit of the system bounds them. Below about 32 MiB, `max_heap` only stops the heap from growing.
+- `max_heap` is the largest Agentica heap of the program, in bytes (at most 1099511627776), as [`--max-heap`](/cli/#options) counts it. An `OpenSSL.KDF` call that does not fit gives the program an error, but the heap may still grow while such calls run, so the two together can take up to about twice `max_heap`. Other native buffers (files, sockets, zlib) are outside it, and so is the compile, which it does not stop but whose heap counts once the program runs. Only a limit of the system bounds them. Below about 32 MiB, `max_heap` only stops the heap from growing.
 - `source` has at most 16777216 bytes, and `max_output`, the most bytes of output, is at most 1048576. The rest is dropped while the code runs, so the memory of the caller stays bounded.
 - `allow` lists what the code may use; see [Access](#access).
 
