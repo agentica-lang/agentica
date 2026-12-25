@@ -679,6 +679,15 @@ one exit path are as in §16.1 to §16.6. What differs:
   - The main thread never returns. The exit path ends it with the process, also
     inside a toolkit's loop: the exit waits for it only in step 3 of §14.4.
   - `AGENTICA_VM_TEST_MAIN_THREAD=1` (test-only) runs any program this way.
+- **Waker** (`vm/waker.c`). A `Native.Waker` is `malloc` memory counted by its
+  value, its waits and C, so C may wake or release it from any thread, also
+  after the loop has closed. A wake sets one flag, and posts to an inbox of its
+  own only when a task waits; the loop's thread gives the flag to all the waits
+  of that moment. `waker.wait` is a job with a timer, so it is never a stall,
+  whether C holds the waker or not. The loop's thread sees the wake, the timeout
+  and the cancel one at a time: the first one ends the wait. A wake that ended
+  the wait of a task that is cancelled before it goes on is set again, so other
+  waiters of the same wake may get one more.
 
 ### 16.10 Decided against
 

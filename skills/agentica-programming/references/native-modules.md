@@ -30,8 +30,9 @@ end
   `List`, `Optional`, `Result` of them, `Map` with `Int`, `String` or `Bytes`
   keys, and non-generic structs and enums of the program whose fields cross.
   A resource of the block crosses as a whole parameter type, and in a result
-  anywhere but in a field. Anything else, or two crossing types of one bare
-  name in a block, is `CHECK-NATIVE-TYPE`.
+  anywhere but in a field; a `Native.Waker` as a whole parameter. Anything
+  else, or two crossing types of one bare name in a block, is
+  `CHECK-NATIVE-TYPE`.
 - A resource belongs to the task that made it and is freed once: at
   `Native.close`, at the task's end or at the end of the run; a call holding
   it delays the free to its end. A closed one is `RUNTIME-NATIVE-CLOSED`.
@@ -72,6 +73,16 @@ end
   resource first removes what was posted. The toolkit must not call `exit()`
   (`[NSApp terminate:]` does: return `NSTerminateCancel` and stop the loop),
   and a child process started there resets its signal mask.
+- Events from C (API 1.7): `waker = Native.waker()`, pass it to a `def` that
+  takes a `Native.Waker` (only as a whole parameter), then loop over
+  `waker.wait(1_000)` and a short `take_events()` that empties the module's own
+  queue. `wait` gives `ok()` or `error("native: timed out")` (positive ms);
+  only a wake, the timeout or a cancel ends it. A wake with no waiter is kept,
+  many as one, and one may be spurious: look at the queue after each `wait`.
+  C calls `an_get_waker(env, term, &w)` and `an_waker_retain(w)` in the call,
+  then `an_waker_wake(w)` from any thread, after it queued the event, and
+  `an_waker_release(w)` once per retain; these need no env. Not from a signal
+  handler or a real-time audio callback.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with
   `RUNTIME-NATIVE-ERROR` at the `def` line.
 - The C side ends with `AN_MODULE_TYPES("stats", functions, types, NULL)`

@@ -36,7 +36,7 @@ end
 
 - `NAME` is a library as in an `extern` block: a name without `/`, an absolute path, or the `[native.NAME]` of the package's `agentica.toml`.
 - Each line is a `def`, `compute def` or `main def` with no body, named as the module's table names it, `?` and `!` included, or a `resource Name`. `##` docs work as for any `def`, and a resource line takes the place of a `def` in the declaration order. The block is public as a whole, or private as a whole after `private`.
-- These types cross: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` as the result, a `List`, `Optional` or `Result` of them, a `List[Float32]` (API 1.6, below), a `Map` with `Int`, `String` or `Bytes` keys, aliases of these, and the structs and enums of the program that are not generic, whose fields and payloads cross too. A resource of the block crosses as the whole type of a parameter, and anywhere in a result but in a field or payload. Any other type is `CHECK-NATIVE-TYPE` at it, and so are two such types or resources of one bare name in one block (`A.Row` and `B.Row`): the module knows its types by that name.
+- These types cross: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` as the result, a `List`, `Optional` or `Result` of them, a `List[Float32]` (API 1.6, below), a `Native.Waker` as a parameter (API 1.7, below), a `Map` with `Int`, `String` or `Bytes` keys, aliases of these, and the structs and enums of the program that are not generic, whose fields and payloads cross too. A resource of the block crosses as the whole type of a parameter, and anywhere in a result but in a field or payload. Any other type is `CHECK-NATIVE-TYPE` at it, and so are two such types or resources of one bare name in one block (`A.Row` and `B.Row`): the module knows its types by that name.
 - The table names the C function and its types, so a `callback` or `struct` line, a `free:` after a resource, an `out` parameter, a `...` and a C name after `=` are `PARSE-EXTERN-MODULE`, and a `C.` type is `PARSE-EXTERN-TYPE`.
 - A `def` is a short call. A `compute def` is a dirty call: it runs on the compute pool while the task waits, as a `compute def` of an `extern` block does, and may block. A task cancelled during one does not stop it: the call runs to its end and its result is dropped.
 - A `main def` (API 1.7) is a dirty call that runs on the first thread of the process, the only one where a UI toolkit such as AppKit works. The calls of all tasks run one at a time, in the order they were made, so one that blocks holds up the other `main def` calls and nothing else. A program that declares a `main def`, called or not, runs its tasks on other threads. The free function of a resource that a `main def` made runs there too, soon after the resource is closed and no call holds it, and before any `main def` called after that.
@@ -79,6 +79,38 @@ def ops() -> Ops[Buf] = Ops(make: &make, add: &add)
 ```
 
 The native functions of the backend keep taking and returning its own resource, here `Buf`. `Ops[Buf]` holds them as plain `Fn` values, and `plus` calls them for any `H`. A native function that takes or returns `Tensor[Buf]`, takes a struct with a `Buf` field, or names the resource of another block is still `CHECK-NATIVE-TYPE`.
+
+## Waking a task from C
+
+A module whose events come on a thread of its own, or from a toolkit's loop, tells the program with a waker (API 1.7). `Native.waker()` makes one, a function of the block takes it, and `waker.wait(timeout_ms)` parks the task until C wakes it, while the other tasks go on. The module keeps the events in a queue of its own, and the task takes them all after each wait:
+
+```agentica {mode="check"}
+extern module "mixer"
+  ## Keeps the waker and wakes it after each event.
+  def listen(waker: Native.Waker) -> Void
+  ## The events since the last call, in order.
+  def take_events() -> List[String]
+end
+
+def main() -> Void
+  waker = Native.waker()
+  listen(waker)
+  while true
+    _woken = waker.wait(1_000)
+    for event in take_events()
+      return if event == "quit"
+      puts(event)
+    end
+  end
+end
+```
+
+- `wait` gives a `Result[Void]`: `ok` after a wake, `error("native: timed out")` after `timeout_ms`, which must be positive. Only a wake, the timeout or a cancel ends a wait: nothing tells the task that the module will send no more events, so make that an event too.
+- A wake ends every wait there is on that waker. With none it is kept for the next wait, and many kept wakes count as one. A wake that comes with a timeout or a cancel is not lost.
+- A wake may be spurious, so look at the module's state after each `wait`: after a cancel, for example, the wake that ended the wait of the cancelled task goes to the other tasks once more.
+- In C, `an_get_waker(env, term, &waker)` gives the waker of an argument for the call. `an_waker_retain(waker)` keeps it after the call, and `an_waker_release(waker)` gives it back, once for each retain.
+- `an_waker_wake(waker)` runs on any thread and needs no `env`. Put the event in the queue first, then wake. While the program ends, and after it, a wake does nothing. It may take a short lock and allocate, so do not call it from a signal handler or a real-time audio callback.
+- A `Native.Waker` crosses only as the whole type of a parameter.
 
 ## The C side
 
