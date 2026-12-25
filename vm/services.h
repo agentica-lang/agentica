@@ -317,8 +317,8 @@ const char *agc_ffi_refusal(const agc_program *program, bool deny, const char **
 /* The end of the run (docs/vm/14-core-invariants.md §14.4), once the schedulers have joined. stop_queued, first:
    the compute calls that no pool thread took are never made. end, after the file flush: waits for the running compute
    calls that hold a resource, then frees every resource and owned buffer of native code still open, whatever task owns
-   it, newest first (the reverse of opening), on a thread apart. The wait ends at rt->flush_by, or once STOP_SIGNAL()
-   is nonzero; the frees then stop at the first resource that a running call still holds and never skip past it, so
+   it, newest first (the reverse of opening), on a thread apart, or on the main thread for what a main def made. The
+   wait ends at rt->flush_by, or once STOP_SIGNAL() is nonzero and no toolkit's loop is attached; the frees then stop at the first resource that a running call still holds and never skip past it, so
    that one and all older ones are not freed. False when the deadline ran out first; the frees not made are left to the
    exit. */
 void agc_ffi_stop_queued(agc_vm *vm);
@@ -357,7 +357,8 @@ void agc_ffi_refusing_callbacks(void (*run)(void *arg), void *arg);
    (the outcome's CODE and MESSAGE) only after letting go, so call itself never jumps out once C ran. A dirty call
    (dirty_new, under rt->sync, then dirty_run on a pool thread, then dirty_done on a scheduler) reads ARGV in place on
    the pool thread: the caller keeps them alive until dirty_done (the job's context) and holds HELD. done builds the
-   value when TAKE (a task takes it), or frees what the call staged; free frees the call after done, or without it
+   value when TAKE (a task takes it), or frees what the call staged, but leaves what a main call staged and no value took
+   to the caller (dirty_states), who frees it on the main thread; free frees the call after done, or without it
    when the job is dropped. free_state frees the state of a resource of a module with the free function of its ROW,
    then the memory. register adds a module that the binary carries, by its library name (the C tests and the fuzz
    driver); forget frees the modules of the run. */
@@ -389,9 +390,10 @@ void agc_native_free_state(const void *row, void *state);
    may point into an earlier one, as built values are freed), and forgets it: D frees it no more. */
 void agc_native_dirty_states(agc_native_dirty *d, void (*take)(const void *row, void *state, void *arg), void *arg);
 /* A resource of a native module (vm/ffi.c) around STATE, freed by agc_native_free_state with ROW, coming from the
-   resources that the call which makes it holds (HELD, HOLDS entries), and owned by the calling task. Takes rt->sync. */
+   resources that the call which makes it holds (HELD, HOLDS entries), and owned by the calling task; MAIN: the free runs
+   on the main thread. Takes rt->sync. */
 agc_value agc_ffi_module_resource(agc_vm *vm, const void *row, const char *name, void *state,
-                                  agc_c_resource *const *held, uint32_t holds);
+                                  agc_c_resource *const *held, uint32_t holds, bool main);
 void agc_native_unbind(agc_native_fn *fn);
 void agc_native_register(agc_vm *vm, const char *library, agc_native_init init);
 void agc_native_forget(agc_runtime *rt);

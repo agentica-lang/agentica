@@ -1265,7 +1265,8 @@ static agc_value build_node(agc_vm *vm, agc_native_dirty *d, staged *s, const ag
     const an_resource_type *row = &d->fn->resource_rows[s->id];
     void *state = s->data;
     s->data = NULL;
-    return agc_ffi_module_resource(vm, row, row->name, state, d->held, origin_count(d->fn, d->holds));
+    return agc_ffi_module_resource(vm, row, row->name, state, d->held, origin_count(d->fn, d->holds),
+                                   d->fn->mode == AGC_CALL_MAIN);
   }
   }
 }
@@ -1285,8 +1286,11 @@ static void free_state_now(const void *row, void *state, void *arg) {
   agc_native_free_state(row, state);
 }
 
-/* Frees the state of each resource node of D that has no value: the module's free function, on this scheduler. */
-static void drop_staged(agc_native_dirty *d) { agc_native_dirty_states(d, free_state_now, NULL); }
+/* Frees the state of each resource node of D that has no value: the module's free function, on this scheduler. Those of
+   a main call are vm/ffi.c's to free, on the main thread. */
+static void drop_staged(agc_native_dirty *d) {
+  if (d->fn->mode != AGC_CALL_MAIN) agc_native_dirty_states(d, free_state_now, NULL);
+}
 
 /* The value of D's result: each node that it reaches is built, in index order, so the nodes below one are built
    first; the others are not, and the state of a resource among them is freed, newest first. BUILT is GC memory, so a
@@ -1997,7 +2001,8 @@ static void *api_resource_new(an_env *env, uint32_t type, an_term *out) {
     return state;
   }
   agc_charge_bytes(env->vm, sizeof(agc_c_resource));
-  *out = term_of(agc_ffi_module_resource(env->vm, row, row->name, state, env->held, origin_count(fn, env->holds)));
+  *out = term_of(agc_ffi_module_resource(env->vm, row, row->name, state, env->held, origin_count(fn, env->holds),
+                                         false));
   return state;
 }
 
@@ -2022,6 +2027,37 @@ static void api_blocking(an_env *env, void (*fn)(void *arg), void *arg) {
   agc_gc_blocking(fn, arg);
 }
 
+/* Whether ENV is of a main call that runs on this thread, for NAME, an_main_attach or an_main_drain. The env of a main
+   call on another thread is not touched: the call may be writing its failure there now. */
+static bool main_call_here(an_env *env, const char *name) {
+  if (env->fn->mode == AGC_CALL_MAIN) return agc_io_main_here(env->vm);
+  char text[128];
+  snprintf(text, sizeof text, "%s works only in a main def", name);
+  (void)env_refuse(env, text);
+  return false;
+}
+
+static bool api_main_attach(an_env *env, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx) {
+  if (!main_call_here(env, "an_main_attach")) return false;
+  if (!wake || !quit) {
+    (void)env_refuse(env, "an_main_attach needs a wake and a quit function");
+    return false;
+  }
+  switch (agc_io_main_attach(env->vm, wake, quit, ctx)) {
+  case AGC_ATTACH_OK: return true;
+  case AGC_ATTACH_TAKEN: (void)env_refuse(env, "a loop is already attached to the main thread"); break;
+  case AGC_ATTACH_ENDING: (void)env_refuse(env, "no loop can start: the run is ending"); break;
+  }
+  return false;
+}
+
+static bool api_main_drain(an_env *env) {
+  if (!main_call_here(env, "an_main_drain")) return false;
+  if (agc_io_main_drain(env->vm)) return true;
+  (void)env_refuse(env, "an_main_drain needs an attached loop");
+  return false;
+}
+
 static const an_api API = {
   AN_API_MAJOR,       AN_API_MINOR,     sizeof(an_api),   api_int,          api_get_int,      api_float,
   api_get_float,      api_bool,         api_get_bool,     api_void,         api_string,       api_get_string,
@@ -2030,5 +2066,5 @@ static const an_api API = {
   api_map_cursor,     api_map_next,     api_none,         api_some,         api_get_optional, api_ok,
   api_error,          api_get_result,   api_raise,        api_badarg,       api_struct,       api_get_field,
   api_enum,           api_get_variant,  api_get_payload,  api_resource_new, api_get_resource, api_blocking,
-  api_error_kind,     api_get_error,    api_float32_run,  api_make_float32s,
+  api_error_kind,     api_get_error,    api_float32_run,  api_make_float32s, api_main_attach, api_main_drain,
 };
