@@ -267,7 +267,7 @@ static int run_program(agc_launch *launch, const agc_front_end *fe) {
   agc_gc_collect();
   agc_value args = agc_launch_args((int)fe->argument_count, fe->arguments, 0);
   agc_vm *vm = agc_launch_vm(launch, program, &options, args, NULL);
-  agc_launch_end(vm, agc_vm_run(vm));
+  agc_launch_run(vm);
 }
 
 static void print_version(void) {
@@ -304,20 +304,6 @@ static const uint8_t *session_program(size_t *len) {
   if (ferror(stdin) || n > AGC_MAX_FILE_BYTES) return NULL;
   *len = n;
   return data;
-}
-
-/* The last answer of the session child (vm/session.c), sent within the flush limit (at least a second), as the other
-   writes at the end of a run, and caught like theirs (vm/launch.c). */
-static bool session_ended(agc_vm *vm, agc_outcome *outcome) {
-  if (AGC_CATCH(vm->fail) == 0) {
-    uint64_t limit = vm->rt->flush_timeout > 1000 ? (uint64_t)vm->rt->flush_timeout : 1000;
-    return agc_session_ended(vm, outcome, agc_clock_ms() + limit, agc_io_stop_signal);
-  }
-  /* As in say_goodbye (vm/launch.c): a failure on the way is the run's outcome, shown once by agc_launch_settle,
-     unless the run had failed already, whose failure stays. */
-  agc_sync_reset(vm);
-  if (outcome->kind != AGC_FAILED) *outcome = *vm->outcome;
-  return false;
 }
 
 /* `agentica run`: argv[2] and on are the options, then `--` (or the first word that is not an option), the file and
@@ -399,10 +385,7 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
     options.bytecode_file = argv[i];
   }
   agc_vm *vm = agc_launch_vm(launch, program, &options, agc_launch_args(argc, argv, first), NULL);
-  agc_outcome outcome = agc_vm_run(vm);
-  /* A failure that went to the front end of the session is not shown again here; the run still ends with 1. */
-  if (session_ended(vm, &outcome)) outcome = (agc_outcome){.kind = AGC_EXITED, .exit_code = 1};
-  agc_launch_end(vm, outcome);
+  agc_launch_run(vm);
 }
 
 int main(int argc, char **argv) {

@@ -150,6 +150,9 @@ struct agc_loop {
      before the schedulers start and cleared only after they have ended, so they read it to submit directly. */
   agc_compute *_Atomic compute;
   agc_compute *direct;
+  /* The main pool, an external pool that the main thread serves in UI mode (agc_io_open_main), else NULL. Set before
+     the VM thread starts and cleared at the close, so every thread of the run reads it. */
+  agc_compute *main;
   /* agc_io_compute_spin at N = 1: `spin_set` once it has set up the queue's spin (none on one CPU: `spin_off`), and
      `spin_missed`, the agc_sys_hrtime_ns of a spin that found no end, which the next end compares with the longest
      spin. */
@@ -188,6 +191,8 @@ struct agc_io_job {
      the job was given a timeout, so it may have a timer to close. `direct`: a scheduler gave the work to the pool
      itself (start_direct), and its end and its references bypass the I/O thread. All three are set before the start. */
   bool timer_open, timer_live, queued, dead, flush, compute, timed, direct;
+  /* A compute job whose work goes to the main pool (agc_io_main); set before the start. */
+  bool main;
   /* I/O role only: the job has no task for the I/O role any more (started detached, or its DETACH request ran), so the
      drain may end it; until then a ready detached job waits for its DETACH, which reads `data`. */
   bool detach_seen;
@@ -613,6 +618,8 @@ static void compute_finished(void *item) {
   work_finished(&j->work, 0);
 }
 
+static void main_finished(void *item) { work_finished(&((job *)item)->work, 0); }
+
 /* The end of a direct compute job's work, on the pool thread under the pool's lock: the wait ends there (what end_wait
    does, without the ready list, which is the I/O thread's), and the job goes on loop->finished with the wait piece's
    reference for a scheduler, which a nudge wakes (end_finished). The wait piece is cleared and `detached` read by
@@ -648,6 +655,7 @@ static bool open_compute(agc_loop *loop) {
 /* The pool is made at its first job unless agc_io_share made it, and its threads start under pool_enter like the
    libuv pool's, so they keep the stop signals blocked. */
 static int submit_compute(agc_loop *loop, job *j) {
+  if (j->main) return agc_compute_submit(loop->main, run_compute, j) ? 0 : -1;
   if (!open_compute(loop)) return -1;
   if (!agc_compute_may_grow(loop->compute)) return agc_compute_submit(loop->compute, run_compute, j) ? 0 : -1;
   pool_mask saved;
@@ -940,7 +948,7 @@ static agc_loop *new_loop(agc_vm *vm) {
   loop->inbox = NULL;
   loop->shared = false;
   loop->hand_off = false;
-  loop->compute = loop->direct = NULL;
+  loop->compute = loop->direct = loop->main = NULL;
   loop->spin_set = loop->spin_off = false;
   loop->spin_missed = 0;
   loop->waits = NULL;
@@ -1233,6 +1241,7 @@ void agc_io_hand_off(agc_vm *vm, bool on) {
     agc_compute_end_direct(loop->direct);
     loop->direct = NULL;
   }
+  if (!on && loop->main) agc_compute_end_direct(loop->main);
 }
 
 void agc_io_wake(agc_vm *vm) {
@@ -1954,9 +1963,18 @@ bool agc_io_share(agc_vm *vm, bool keep) {
   return true;
 }
 
+agc_compute *agc_io_open_main(agc_vm *vm) {
+  agc_loop *loop = new_loop(vm);
+  if (loop) loop->main = agc_compute_open_external(&loop->uv, main_finished, compute_ended);
+  return loop ? loop->main : NULL;
+}
+
 /* The libuv loop for code on the I/O thread (agc_loop_uv aborts on any other thread, since only the I/O thread may
    call libuv). */
 struct uv_loop_s *agc_io_uv(agc_vm *vm) { return agc_loop_uv(loop_of(vm)); }
+
+/* The pool that a scheduler gives J to itself, or NULL. */
+static agc_compute *direct_pool(const job *j) { return j->main ? j->loop->main : j->loop->direct; }
 
 /* A compute job of a scheduler thread goes to the pool from that thread, with no START (docs/vm/16-architecture.md
    §16.9, "Compute pool"): its wait piece's reference travels with the item, and compute_ended ends the wait on the
@@ -1964,7 +1982,7 @@ struct uv_loop_s *agc_io_uv(agc_vm *vm) { return agc_loop_uv(loop_of(vm)); }
    builtin that starts it holds rt->sync, so the job waits in vm->direct for the end of the turn (agc_io_submit_direct);
    the owner cannot end it before, since it ends a job only at its next turn or from that turn's end. */
 static bool start_direct(agc_vm *vm, agc_loop *loop, job *j) {
-  if (!j->compute || !loop->direct || on_io_thread(loop)) return false;
+  if (!j->compute || !direct_pool(j) || on_io_thread(loop)) return false;
   if (atomic_load_explicit(&loop->vm->rt->over, memory_order_acquire)) return false;
   agc_io_submit_direct(vm);
   j->direct = true;
@@ -1979,7 +1997,7 @@ void agc_io_submit_direct(agc_vm *vm) {
   if (!j) return;
   vm->direct = NULL;
   if (!atomic_load_explicit(&vm->rt->over, memory_order_acquire) &&
-      agc_compute_submit_direct(j->loop->direct, run_compute, j))
+      agc_compute_submit_direct(direct_pool(j), run_compute, j))
     return;
   j->direct = false;
   post(j, REQ_START, -1);
@@ -2024,6 +2042,7 @@ static job *start_job(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, a
   j->detach_seen = task == NULL;
   j->flush = (flags & AGC_JOB_FLUSH) != 0;
   j->compute = (flags & AGC_JOB_COMPUTE) != 0;
+  j->main = (flags & AGC_JOB_MAIN) != 0;
   j->timed = timeout_ms >= 0;
   agc_resource *r = agc_register(vm, j, NULL);
   r->kind = AGC_RESOURCE_JOB;
@@ -2080,13 +2099,23 @@ agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, void *data, agc
 }
 
 // cchecker: ignore CC-OWN-LEAK: job_parking drops data before agc_task_parking could refuse the wait
-agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context) {
+static job *start_compute(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context, unsigned flags) {
   if (!kind->work || kind->external || kind->cancel || agc_is(context, AGC_T_HANDLE))
     job_refused(vm, kind, data, "a compute job needs pool work and nothing else");
   job_parking(vm, kind, data);
-  job *j = start_job(vm, kind, data, context, -1, vm->task, NULL, AGC_JOB_COMPUTE, NULL);
+  job *j = start_job(vm, kind, data, context, -1, vm->task, NULL, AGC_JOB_COMPUTE | flags, NULL);
   agc_task_park(vm, false);
   return j;
+}
+
+agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context) {
+  return start_compute(vm, kind, data, context, 0);
+}
+
+agc_io_job *agc_io_main(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context) {
+  if (!vm->rt->loop || !vm->rt->loop->main)
+    job_refused(vm, kind, data, "invalid bytecode: a main call in a run without a main pool");
+  return start_compute(vm, kind, data, context, AGC_JOB_MAIN);
 }
 
 /* A wait on the loop is over (a service callback): a pool job's work is not, so it is not ended from here. */
@@ -2242,6 +2271,7 @@ static bool stalled(agc_vm *vm) {
   if (agc_inbox_run(loop->inbox) || loop->ready) return false;
   /* A direct compute call keeps no handle alive: the pool counts them, and drops the count only after the nudge. */
   if (loop->direct && agc_compute_direct_busy(loop->direct)) return false;
+  if (loop->main && agc_compute_direct_busy(loop->main)) return false;
   if (agc_timers_armed(vm)) return false;
   agc_inbox_keep(loop->inbox, false);
   bool alive = uv_loop_alive(&loop->uv);
@@ -2646,6 +2676,10 @@ static bool close_all(agc_vm *vm) {
     agc_compute_close(vm->rt->loop->compute);
     vm->rt->loop->compute = vm->rt->loop->direct = NULL;
   }
+  if (vm->rt->loop && vm->rt->loop->main) {
+    agc_compute_close(vm->rt->loop->main);
+    vm->rt->loop->main = NULL;
+  }
   agc_input_close(vm);
   agc_output_close(vm);
   release_handles(vm);
@@ -2721,6 +2755,16 @@ agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, void *data, agc
 agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context) {
   (void)context;
   no_job(vm, kind, data);
+}
+
+agc_io_job *agc_io_main(agc_vm *vm, const agc_io_kind *kind, void *data, agc_value context) {
+  (void)context;
+  no_job(vm, kind, data);
+}
+
+agc_compute *agc_io_open_main(agc_vm *vm) {
+  (void)vm;
+  return NULL;
 }
 
 void agc_io_submit_direct(agc_vm *vm) { (void)vm; }

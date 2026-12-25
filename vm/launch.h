@@ -137,7 +137,9 @@ int agc_launch_settle(agc_vm *vm, agc_outcome *outcome);
 /* The last step of a process: raises the stop signal that ended the run, if any, or exits with CODE. */
 _Noreturn void agc_launch_exit(int code);
 
-/* agc_launch_settle then agc_launch_exit: the one exit path of docs/vm/14-core-invariants.md, 14.4. */
-_Noreturn void agc_launch_end(agc_vm *vm, agc_outcome outcome);
+/* Runs the user's program on VM up to the end of the process: agc_vm_run, agc_launch_settle, then agc_launch_exit, the
+ * one exit path of docs/vm/14-core-invariants.md, 14.4. A program with a `main def` runs in UI mode: the whole VM on a
+ * second thread, and this one, the main thread of the process, serves the main pool. */
+_Noreturn void agc_launch_run(agc_vm *vm);
 
 #endif

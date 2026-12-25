@@ -189,10 +189,15 @@ void agc_inbox_watch(agc_inbox *in, bool watch);
  * on the pool thread, under the pool's lock, unless the pool is closed by then; such items do not keep the loop
  * alive, and direct_busy says whether any is queued or running (false from submit_direct when ENDED is NULL).
  * end_direct (LOOP's thread, once no other thread submits) turns the direct items still queued or running into the
- * loop's own: they end with FINISHED and keep the loop alive, and submit_direct refuses from then on. */
+ * loop's own: they end with FINISHED and keep the loop alive, and submit_direct refuses from then on. open_external
+ * makes a pool that starts no thread: the thread that calls serve is its one worker, for as long as the pool is open;
+ * close does not wait for it. */
 typedef struct agc_compute agc_compute;
 agc_compute *agc_compute_open(struct uv_loop_s *loop, uint32_t size, void (*finished)(void *item),
                               void (*ended)(void *item));
+agc_compute *agc_compute_open_external(struct uv_loop_s *loop, void (*finished)(void *item),
+                                       void (*ended)(void *item));
+void agc_compute_serve(agc_compute *pool);
 bool agc_compute_submit(agc_compute *pool, void (*work)(void *item), void *item);
 bool agc_compute_submit_direct(agc_compute *pool, void (*work)(void *item), void *item);
 void agc_compute_end_direct(agc_compute *pool);
@@ -378,6 +383,9 @@ void agc_io_hand_off(agc_vm *vm, bool on);
 /* The I/O thread of a run with several schedulers (docs/vm/16-architecture.md §16.9, "Threads"): it runs the loop and
  * the inbox until the run is over, and it ends the run on a stop signal or a stall. */
 void agc_io_serve(agc_vm *vm);
+/* The main pool of a run in UI mode (docs/vm/16-architecture.md §16.9, "The main thread"), which the main thread
+ * serves with agc_compute_serve; NULL when it cannot be made. Call it before the thread that runs the VM starts. */
+agc_compute *agc_io_open_main(agc_vm *vm);
 /* Wakes the I/O thread from any thread (uv_async_send on the inbox). agc_io_wake_idle is the same, as the run queue's
  * on-idle hook (its argument is the vm). */
 void agc_io_wake(agc_vm *vm);

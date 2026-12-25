@@ -1076,8 +1076,9 @@ bool agc_io_here(agc_vm *vm);
 int agc_signal_number_of(agc_vm *vm, agc_value signal);
 #define AGC_JOB_FLUSH 1u
 #define AGC_JOB_QUIET 2u
-/* Internal to vm/loop.c: set by agc_io_compute, never passed to agc_io_detached. */
+/* Internal to vm/loop.c: set by agc_io_compute and agc_io_main, never passed to agc_io_detached. */
 #define AGC_JOB_COMPUTE 4u
+#define AGC_JOB_MAIN 8u
 agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context,
                              unsigned flags);
 /* agc_io_start for a native call that may run without bound (a `compute def`), a key derivation or an RSA key
@@ -1088,6 +1089,9 @@ agc_io_job *agc_io_detached(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *d
    until the job ends, also after a cancel detached it, so the work may read the GC values it reaches (a dirty call of a
    native module reads its arguments there). */
 agc_io_job *agc_io_compute(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
+/* agc_io_compute on the main thread, for a `main def`: the one worker of the main pool runs the jobs in the order they
+   came. RUNTIME-INTERNAL in a run without that pool (only hand-made bytecode asks for it there). */
+agc_io_job *agc_io_main(agc_vm *vm, const agc_io_kind *kind, CC_OWNS void *data, agc_value context);
 /* Gives the pool the compute job that this scheduler's turn started, if any (vm->direct); run_task calls it once the
    turn is over and rt->sync is free. */
 void agc_io_submit_direct(agc_vm *vm);
