@@ -208,7 +208,8 @@ flush. **When `main` ends, the program ends.** The steps are:
    and drop the compute calls that no pool thread has started
    (`agc_ffi_stop_queued` in `vm/ffi.c`): a call is made in full or never, one CAS on its phase decides;
    then ask the UI toolkit's loop that is attached to the main thread, if any,
-   to return (its `quit` hook, once);
+   to return (its `quit` hook, once, on a thread apart that the exit waits for
+   up to the flush limit, one second at least);
 1. kill child processes (`close_children`, about 2 seconds at most, driving the
    loop for their exit callbacks, §10.4 Close);
 2. flush stdout, stderr and open files (the file flush within the flush limit);
@@ -232,9 +233,10 @@ flush. **When `main` ends, the program ends.** The steps are:
    What a `main def` made is freed on the main thread, in its place in that
    order, and frees already posted there come first. A main call that never
    returns holds the exit until the deadline when it holds a resource or a free
-   waits behind it, and those frees are left to the exit. After a stop signal
-   this wait goes on only while a loop is attached, since `quit` asked it to
-   return, or while no main call runs.
+   waits behind it. After a stop signal this wait goes on only while a loop is
+   attached, since `quit` asked it to return, or while no main call runs. Then
+   the frees of the main thread are left to the exit, and the pass goes on with
+   the others up to the first resource that one of those was made from.
    With a limit of 0 nothing is freed. A failure (the loop cannot start) prints
    the flush failure line instead. The end of `main` frees what it owns as any
    task's end does, because a `free` may write data out (`fclose`) that `_exit`

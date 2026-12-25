@@ -55,10 +55,14 @@ end
 - A toolkit's loop runs inside one blocking `main def run(...)`: spawn it, and
   the other tasks go on calling. In C it calls
   `an_main_attach(env, wake, quit, ctx)` before the loop, once at a time.
-  `wake(ctx)` posts to the loop, which then calls `an_main_drain(env)`
-  promptly on the main thread; `quit(ctx)` stops the loop when the program
-  ends. Both hooks run on other threads, return at once and call no API, and
-  `ctx` is static memory or a resource's state, not a local. The toolkit must
+  Both hooks only post to the loop, on the main thread: for `wake(ctx)` the
+  callback calls `an_main_drain(env)` promptly (skip it when the function has
+  returned), for `quit(ctx)`, when the program ends, it stops the loop. On
+  macOS post with a `CFRunLoopSource` in the common modes, not
+  `dispatch_async_f`, or a modal dialog stops the later calls. `quit` runs on
+  another thread and `wake` on any, also inside attach and drain: hold no lock
+  that it takes there. They return at once and call no API, and `ctx` is
+  static memory or a resource's state, not a local. The toolkit must
   not call `exit()` (`[NSApp terminate:]` does: return `NSTerminateCancel` and
   stop the loop), and a child process started there resets its signal mask.
 - `an_raise`, `an_badarg` or a bad constructor in C fail the call with

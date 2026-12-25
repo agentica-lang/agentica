@@ -1,12 +1,12 @@
 /*
  * The C API of native modules (#1149): a shared library that exports agentica_native_init and calls the VM only
  * through the table of function pointers (an_api) that every call's env carries, so it links nothing from the
- * agentica binary. Values are opaque terms, read through checked getters. Version 1.6: short and dirty calls of
+ * agentica binary. Values are opaque terms, read through checked getters. Version 1.7: short and dirty calls of
  * scalars, String, Bytes, List, Map, Optional, Result, the program's structs and enums (1.1), the module's resources
  * (1.2), an_blocking, for C libraries that switch stacks (1.3), errors with a kind and details (1.4), functions
  * whose resources do not come from their arguments, AN_FRESH (1.5), List[Float32] read and made as C floats, with
- * no term per item (1.6), and functions that run on the process's main thread, AN_MAIN, with a UI toolkit's loop
- * (1.7). The VM half is vm/native_module.c; this header is the contract, and it includes nothing of the VM.
+ * no term per item (1.6), and functions that run on the process's main thread, AN_MAIN (1.7), also inside a UI
+ * toolkit's loop. The VM half is vm/native_module.c; this header is the contract, and it includes nothing of the VM.
  */
 #ifndef AGENTICA_NATIVE_H
 #define AGENTICA_NATIVE_H
@@ -110,15 +110,15 @@ typedef struct {
    Native.close, at the end of the task that owns it, at the end of the last call that holds it when it was closed
    meanwhile, or at the end of the run. FREE gets only the state (no env, no values), on a thread of the VM, and the
    VM frees the memory after it. FREE may run at the same time as calls of the module on other threads (never one
-   that holds this resource), so what it shares with them must be thread-safe. The FREE of a resource that a main function made
-   runs on the main thread instead, as a main call does: before any main call made after the close, and inside the
-   an_main_drain of an attached loop. What the resource was made from is not freed before it. The end of the run waits
-   for these frees up to the flush limit (--flush-timeout); a FREE that the main thread has not come to by then, since a
-   main call never returned, does not run. After a stop signal it does not wait behind a main call, unless that call has
-   a loop attached, which quit asks to return. The index of the row is the
-   TYPE of an_resource_new and an_get_resource. Two rows of one name refuse the module (RUNTIME-NATIVE-LOAD). The state
-   holds C data only, never a term: a per-connection cache of prepared statements lives there, and FREE of the
-   connection finalizes them. */
+   that holds this resource), so what it shares with them must be thread-safe. The index of the row is the TYPE of
+   an_resource_new and an_get_resource. Two rows of one name refuse the module (RUNTIME-NATIVE-LOAD). The state holds C
+   data only, never a term: a per-connection cache of prepared statements lives there, and FREE of the connection
+   finalizes them.
+   The FREE of a resource that a main function made runs on the main thread, as a main call does: before any main call
+   made after the close, and inside the an_main_drain of an attached loop. The resource arguments that it was made from
+   are not freed before it, unless the row is AN_FRESH. The end of the run waits for these frees up to the flush limit
+   (--flush-timeout), and after a stop signal not behind a main call that has no loop attached; a FREE that the main
+   thread has not come to by then does not run, and nor does that of what its resource was made from. */
 typedef struct {
   const char *name;
   size_t size;
@@ -379,26 +379,31 @@ static inline void an_blocking(an_env *env, void (*fn)(void *arg), void *arg) {
   an_api_of(env)->blocking(env, fn, arg);
 }
 
-/* The loop of a UI toolkit (API 1.7), inside one main function that blocks in it. An attached loop serves the other main
-   calls and the frees of the main thread. an_main_attach comes before the loop, and the loop is attached until the
-   function returns, with a failure too; a later main call may attach again. The hooks:
-   - WAKE(CTX) makes the loop call an_main_drain soon, on the main thread: dispatch_async_f(dispatch_get_main_queue(),
-     ...) on macOS, PostMessageW to a message-only window on Windows, g_idle_add on GTK. One wake stands for all the work
-     that comes before the next drain, so a wake must not be lost, and a drain may find nothing to do.
-   - QUIT(CTX) makes the loop return. The VM calls it once, when the run ends with the loop attached. The end of the run
-     waits for the function to return only when it holds a resource or frees wait for the main thread, up to the flush
-     limit; then the process exits.
-   Both run on a thread of the VM, WAKE on any of them, the main one included, and maybe before an_main_attach returns or
-   after the loop has ended. So they are thread-safe, return at once, never wait for the main thread or run its work, and
-   call nothing of this API. CTX and what they use must live until the call has ended, not only until the function
-   returns: static memory or the state of a resource argument, never a local of the function.
-   an_main_drain runs what waits, in order, on the calling thread. Call it promptly after a wake: tasks wait for these
-   calls, and a cancelled one keeps its resources until a drain comes to it. It may nest: a main call that runs a modal
-   loop gets a wake for the work behind it and drains inside itself, with its own env or that of the attached function.
-   Both give false, and fail the call, outside a main function; so does a second attach at a time, or one while the run
-   ends, and a drain with no loop attached. With the env of a main call on another thread they give false alone.
-   The toolkit must never call exit(): the VM would not end the run. [NSApp terminate:] does, so Cmd+Q and the Quit menu
-   do: return NSTerminateCancel from applicationShouldTerminate: and stop the loop there ([NSApp stop:]). */
+/* The loop of a UI toolkit (API 1.7), inside one main function that blocks in it. Call an_main_attach before the loop,
+   with both hooks; when it gives false, return without running the loop. The loop is attached until the function
+   returns, with a failure too, and serves the other main calls and the frees of the main thread. A later main call may
+   attach again. The hooks:
+   - WAKE(CTX) posts to the loop, whose callback calls an_main_drain soon, on the main thread. One wake stands for all
+     the work that comes before the next drain, so it must not be lost, and a drain may find nothing to do. WAKE never
+     drains itself, which would run the calls out of order and inside each other.
+   - QUIT(CTX) posts to the loop too, and that callback stops the loop, on the main thread. The VM calls it once, when
+     the run ends with the loop attached, but not when the run ends for lack of memory (--max-heap). The end waits for
+     the function to return only when it holds a resource or frees wait for the main thread, up to the flush limit.
+   How to post and to stop on each system is on the page of native modules. A wake must also work inside a modal loop
+   that a drain runs: on macOS signal a CFRunLoopSource, since the main dispatch queue does not nest.
+   WAKE runs on any thread of the VM, also the main one inside an_main_attach and an_main_drain, so hold no lock that
+   it takes while you call either. QUIT runs on another thread. Both return at once, never wait for the main thread,
+   call nothing of this API, and may run before an_main_attach returns or after the loop has ended. CTX and what they
+   use live until the call has ended, not only until the function returns: static memory or the state of a resource
+   argument.
+   an_main_drain runs what waits, in order. Call it promptly: tasks wait for these calls, and a cancelled one keeps its
+   resources until a drain comes to it. A main call that runs a modal loop gets a wake for the work behind it and
+   drains inside itself, with its own env or that of the attached function; past 128 drains inside each other the work
+   waits for an outer one. A posted wake may come after the loop: keep the env behind CTX, set it to NULL before the
+   function returns, and skip the drain when it is NULL. A drain with no loop attached gives false.
+   Outside a main function both fail the call; so does an attach with a NULL hook, a second one at a time, or one while
+   the run ends. With the env of a main call on another thread they give false alone.
+   The toolkit must never call exit(): the VM would not end the run ([NSApp terminate:] does; see the page). */
 static inline bool an_main_attach(an_env *env, void (*wake)(void *ctx), void (*quit)(void *ctx), void *ctx) {
   return an_api_of(env)->main_attach(env, wake, quit, ctx);
 }
