@@ -60,7 +60,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   `build` are fixed in it; all its arguments go to the program. The source text
   is inside; templates and other files are not. Refused: `std/code`, `std/bdd`
   (`BUILD-CODE`), a native library that is a file (`BUILD-NATIVE`), native code
-  with `--deny-*` (`BUILD-NATIVE-DENIED`). Never `strip` the file.
+  with `--deny-*` (`BUILD-NATIVE-DENIED`), a `host module` call (`BUILD-HOST`).
+  An `optional = true` native module is left out with a warning: its
+  `Native.load` gives an error there. Never `strip` the file.
 - `agentica F.agc`, `agentica compile` and `agentica test` keep the compiled
   program of each root file in `_build/bytecode/`, in the folder of the nearest
   `agentica.toml` (else beside F), and read it while F, its imports,

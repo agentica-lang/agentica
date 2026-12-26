@@ -40,6 +40,9 @@ end
 def parse(words: List[String], options: Options.Options, windows: Bool) -> Parsed
   return refused("build does not take --coverage") if options.coverage != ""
   return refused("build does not take --dump or --dump-ir") if options.dump or options.dump_ir
+  if options.native_build != "" or options.native_prebuilt_only != ""
+    return refused("build takes no --native-build or --native-prebuilt-only: a built file holds no native module")
+  end
 
   request = Request(source: "", output: "", style: options.style)
   executable = false
