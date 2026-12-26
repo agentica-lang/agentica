@@ -527,6 +527,7 @@ void agc_evac_end(agc_evac *e) {
   agc_young *y = e->young;
   agc_young_window *w = y->window;
   e->copied = w->used - e->copied;
+  const bool sized = bumped(y, YOUNG_WINDOW);
   /* The pointer-free chunk that stays: the part bumped so far is let go without it, and its rest is the part that
      gives the chunk to a pool, later. */
   uint32_t kept = 0;
@@ -536,6 +537,8 @@ void agc_evac_end(agc_evac *e) {
     y->region[k].pool = 0;
     y->region[k].end = y->atomic.next;
   }
+  /* A window that ended early used little of its chunk: twice that size would be cleared and scanned for nothing. */
+  if (!sized) y->scanned.size = 0;
   let_go(y->region, y->regions, y->owner);
   memset(y->region, 0, y->regions * sizeof *y->region);
   if (mode == AGC_YOUNG_CHECK) y->atomic.next = y->atomic.end = NULL;

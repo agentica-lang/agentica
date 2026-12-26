@@ -75,6 +75,10 @@ static void reuses(void) {
 #else
   (void)missed;
 #endif
+#ifndef AGC_GC_STRESS
+  /* The next chunk doubles only after a full window. */
+  assert(!young.scanned.size);
+#endif
   agc_young_idle(&young);
   assert(pool.chunk[1][0][0] == atomic);
   agc_young_drop(&young);
