@@ -1,11 +1,10 @@
 /*
- * The agentica binary (dist/agentica), the only program of the product. `agentica run [OPTIONS] -- FILE.agcb [ARGS...]` runs a compiled program with the VM flags and
- * starts no front end. Anything else is the command line of the front end, a compiled program carried in
- * the binary: it runs in a first runtime, compiles in memory and hands the program over
- * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the
- * options and the heap are the program's alone. `--front-end FILE.agcb` (build-only) loads another front end;
- * `--guest MS` (std/code only) as the first words of the front end gives the process a deadline. A copy of the
- * binary with a program at its end (carried.h) runs that program and has no command line of its own.
+ * The agentica binary (dist/agentica), the only program of the product. `agentica run [OPTIONS] -- FILE.agcb [ARGS...]`
+ * runs a compiled program with the VM flags and starts no front end. Anything else is the command line of the front end,
+ * a compiled program carried in the binary: it runs in a first runtime, compiles in memory and hands the program over
+ * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the options and the heap
+ * are the program's alone. `--front-end FILE.agcb` (build-only) loads another front end; `--guest MS` (std/code only) as
+ * its first words gives the process a deadline. A copy of the binary with a program at its end (carried.h) runs only it.
  * Design: docs/vm/08-loader-and-cli.md.
  */
 #ifdef __APPLE__
@@ -231,12 +230,13 @@ static void run_front_end(agc_launch *launch, const char *self, const char *repl
   run_stage(launch, program, false, self, replacement != NULL, missed, count, words, fe);
 }
 
-/* The second run: the program that the front end handed over, with the options it passed on. It returns only to
- * report a start that failed. The options are those of `agentica run` (--ai, --json, the --deny-* flags, --sandbox,
+/* The run of a program given in memory with its options: the one that the front end handed over (main), or the one that
+ * the binary carries (run_carried). It returns only to report a start that failed. The options are those of `agentica run` (--ai, --json, the --deny-* flags, --sandbox,
  * --max-steps, --max-heap, --max-depth, --seed, --flush-timeout, --schedulers, --jit, --source-root, --coverage,
- * --program-name), each once. The front end is trusted with them, but --driver-pid is not one: it names the process that
- * started this one, which only that process can say, so the front end cannot. The counts are capped by the hand-off
- * (AGC_FRONT_END_MAX_OPTIONS and _ARGUMENTS), so they fit an int. SHOWN starts each message. */
+ * --program-name), each once. Both callers are trusted with them, but --driver-pid is not one: it names the process that
+ * started this one, which only that process can say. The counts fit an int: the hand-off caps them
+ * (AGC_FRONT_END_MAX_OPTIONS and _ARGUMENTS), and agc_carried_split takes as many options, adds two words, and has the
+ * arguments of argv. SHOWN starts each message. */
 static int run_program(agc_launch *launch, const agc_front_end *fe, const char *shown) {
   agc_launch_options options;
   int at = 0;
@@ -244,17 +244,16 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
   agc_launch_status status = agc_launch_parse(shown, option_count, fe->options, &at, &options);
   if (status == AGC_LAUNCH_BAD) return 2;
   if (status == AGC_LAUNCH_VERSION || status == AGC_LAUNCH_HELP || at != option_count) {
-    fprintf(stderr, "%s: the front end passed %s, which is not an option of a run\n", shown, fe->options[at]);
+    fprintf(stderr, "%s: %s is not an option of a run\n", shown, fe->options[at]);
     return 2;
   }
   if (options.seen_driver) {
-    fprintf(stderr, "%s: the front end passed --driver-pid, which only the process that started %s may name\n", shown,
-            shown);
+    fprintf(stderr, "%s: only the process that started %s may pass --driver-pid\n", shown, shown);
     return 2;
   }
   if (options.embedded || options.session) {
-    fprintf(stderr, "%s: the front end passed %s, which only %s takes\n", shown,
-            options.embedded ? "--embedded" : "--session", run_name);
+    fprintf(stderr, "%s: only %s takes %s\n", shown, run_name,
+            options.embedded ? "--embedded" : "--session");
     return 2;
   }
   if (!agc_launch_env(shown, &options) || !agc_launch_supported(shown, &options)) return 2;
@@ -444,7 +443,7 @@ int main(int argc, char **argv) {
   agc_launch launch;
   agc_launch_init(&launch);
   if (!agc_launch_utf8_args(&argc, &argv)) {
-    fprintf(stderr, "%s: cannot decode command line arguments\n", name);
+    fprintf(stderr, "%s: cannot decode command line arguments\n", carried && argc > 0 && argv[0][0] ? argv[0] : name);
     return 2;
   }
   launch.std = std_sources(&launch.std_count);

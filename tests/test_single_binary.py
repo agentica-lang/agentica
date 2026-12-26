@@ -492,12 +492,12 @@ def test_the_driver_refuses_malformed_handoff_words(tmp_path, words, error):
 @pytest.mark.parametrize("options,message", (
     (["--bogus"], "agentica: unknown option --bogus\n"),
     (["--max-steps", "0"], "agentica: --max-steps needs a positive integer\n"),
-    (["--version"], "agentica: the front end passed --version, which is not an option of a run\n"),
+    (["--version"], "agentica: --version is not an option of a run\n"),
     (["--driver-pid", "1"],
-     "agentica: the front end passed --driver-pid, which only the process that started agentica may name\n"),
+     "agentica: only the process that started agentica may pass --driver-pid\n"),
     (["--embedded", "runner"],
-     "agentica: the front end passed --embedded, which only agentica run takes\n"),
-    (["word"], "agentica: the front end passed word, which is not an option of a run\n"),
+     "agentica: only agentica run takes --embedded\n"),
+    (["word"], "agentica: word is not an option of a run\n"),
 ), ids=("bogus", "max-steps-0", "version", "driver-pid", "embedded", "word"))
 def test_the_driver_refuses_misplaced_run_options(tmp_path, options, message):
     front, program = _hand_off_program(tmp_path)

@@ -1,10 +1,9 @@
 """A copy of the binary that carries a program (docs/vm/08-loader-and-cli.md, "The carried program").
 
 The writer here is an independent peer of the VM's reader: it finds the slot by its magic and puts the options and the
-bytecode at the end of the copy. One copy serves every case, since each is as large as the binary.
+bytecode at the end of the copy. Only the last copy is kept, since each is as large as the binary.
 """
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -31,29 +30,44 @@ carried_program = known_issue(TARGET_OS == "darwin", 2436, "a changed copy of th
 
 
 class Carrier:
-    """A copy of the binary whose program and slot can be written again."""
+    """Writes copies of the binary with a program. Each write makes a new file: Linux may refuse to change one that ran
+    (ETXTBSY) for some milliseconds after its process was waited for, while any other process reads its /proc entry."""
 
-    def __init__(self, path):
-        shutil.copyfile(binary(), path)
-        path.chmod(0o755)
-        self.path = path
-        data = path.read_bytes()
+    def __init__(self, folder):
+        self.folder = folder
+        self.path = None
+        self.count = 0
+        self.written = []
+        data = binary().read_bytes()
         assert data.count(MAGIC) == 1
-        self.slot = data.index(MAGIC) + len(MAGIC)
-        self.offset = (len(data) + 15) // 16 * 16
+        slot = data.index(MAGIC) + len(MAGIC)
+        self.head, self.tail = data[:slot], data[slot + SLOT.size:] + bytes(-len(data) % 16)
+        self.offset = len(self.head) + SLOT.size + len(self.tail)
 
     def write(self, bytecode, *options, **changes):
         """Write the program; `changes` replace a field of the slot (offset, length, crc, format) or the payload."""
         words = b"".join(struct.pack("<I", len(word)) + word for word in (option.encode() for option in options))
         payload = changes.get("payload", struct.pack("<I", len(options)) + words + bytecode.read_bytes())
         slot = {"offset": self.offset, "length": len(payload), "crc": zlib.crc32(payload), "format": 1, **changes}
-        with open(self.path, "r+b") as file:
-            file.seek(self.slot)
-            file.write(SLOT.pack(slot["offset"], slot["length"], slot["crc"], slot["format"]))
-            file.truncate(self.offset)
-            file.seek(self.offset)
+        self.clear()
+        self.count += 1
+        self.path = self.folder / ("app%d%s" % (self.count, ".exe" if TARGET_OS == "windows" else ""))
+        self.written.append(self.path)
+        with open(self.path, "wb") as file:
+            file.write(self.head + SLOT.pack(slot["offset"], slot["length"], slot["crc"], slot["format"]))
+            file.write(self.tail)
             file.write(payload)
+        self.path.chmod(0o755)
         return self.path
+
+    def clear(self):
+        """Remove the files written so far; Windows may hold one that just ran, which the next call removes."""
+        for path in list(self.written):
+            try:
+                path.unlink()
+                self.written.remove(path)
+            except PermissionError:
+                pass
 
     def refused(self, reason):
         """The copy says one line with `reason`, whatever its arguments, and is not the command line of agentica."""
@@ -65,10 +79,9 @@ class Carrier:
 
 @pytest.fixture(scope="module")
 def carrier(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("carried ñ")
-    carrier = Carrier(folder / ("app.exe" if TARGET_OS == "windows" else "app"))
+    carrier = Carrier(tmp_path_factory.mktemp("carried ñ"))
     yield carrier
-    carrier.path.unlink()
+    carrier.clear()
 
 
 @pytest.fixture
@@ -127,6 +140,15 @@ def test_the_fixed_options_apply_and_win_over_their_variables(carrier, compiled)
     four = vm_environment({"AGENTICA_SCHEDULERS": "4", "AGENTICA_VM_TEST_BLOCKING_OUTPUT": "1"})
     assert run([carrier.write(compiled(SEED))], env=four).code == 2
     assert run([carrier.write(compiled(SEED), "--schedulers", "1")], env=four).code == 0
+
+
+@carried_program
+@pytest.mark.parametrize("options", [
+    ["--driver-pid", "1"], ["--embedded", "runner"], ["--session"], ["--program-name", "other"]])
+def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options):
+    got = run([carrier.write(compiled(ECHO), *options)], env=vm_environment())
+    assert (got.code, got.stdout) == (2, "")
+    assert got.stderr.startswith("%s: " % carrier.path) and options[0] in got.stderr
 
 
 @carried_program
