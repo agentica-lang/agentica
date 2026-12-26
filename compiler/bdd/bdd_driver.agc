@@ -14,6 +14,7 @@ import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
+import Modules from "../modules/modules"
 import TestFiles from "../modules/test_files"
 import Compile from "bdd_compile"
 import Discover from "bdd_discover"
@@ -316,10 +317,22 @@ def compile_tests(
   end
 
   problems: Map[Int, Problems.Problem] = {}
-  for file in try Group.compile(missed, tested, write)
-    case Compile.missed(file.path, tested, "cannot read the test file #{file.path}", file.plan)
-      Pipeline.Compiled.Rejected(problem) -> problems = problems.put(file.at, problem)
-      Pipeline.Compiled.Bytes(bytes) -> try write.call(file.at, bytes)
+  parses = Modules.no_parses()
+  for folder in Group.folders(missed, tested)
+    grouped = try Group.compile(folder, tested, parses, write)
+    parses = grouped.parses
+    for file in grouped.left
+      alone = Compile.missed(file.path, tested, "cannot read the test file #{file.path}", file.plan, parses)
+      parses = alone.parses
+      case alone.compiled
+        Pipeline.Compiled.Rejected(problem) -> problems = problems.put(file.at, problem)
+        Pipeline.Compiled.Bytes(bytes) -> try write.call(file.at, bytes)
+      end
+    end
+
+    parses = Modules.used_parses(parses)
+    if Modules.crowded?(parses)
+      parses = Modules.no_parses()
     end
   end
 

@@ -65,15 +65,25 @@ end
 ## room for: the ids of the parser, and as many again when a file declares a constant, because the linker gives the
 ## receiver of a rewritten NAME.method(...) the id of the call plus the number of ids of the program
 ## (Rewrite.rewrite_constant_member). receivers is the first of those extra ids (the highest id of the parser), or -1
-## when no file declares a constant. roots are the keys of the modules that are roots: the first file for `link_file`,
-## each root that linked for `link_programs`. The checker checks the `main` of those and no other.
+## when no file declares a constant. files has the ids of each file (`id_ranges`). roots are the keys of the modules
+## that are roots: the first file for `link_file`, each root that linked for `link_programs`. The checker checks the
+## `main` of those and no other.
 struct Linked
   root: Ast.Program
   root_dir: String
   modules: List[LinkedModule]
   ids: Int
   receivers: Int
+  files: List[IdRange]
   roots: List[String]
+end
+
+## Node ids in use, from `first` to before `next`. place is what `first` is when every file is parsed anew, one after
+## the other from 0: the trees that a walk was given (Modules.Parses) keep the ids they have, with gaps between them.
+struct IdRange
+  first: Int
+  next: Int
+  place: Int
 end
 
 ## The result of linking: the program, or the first failure.
@@ -100,6 +110,26 @@ end
 
 ## Links the file at path, with the std/ sources of settings.std and the environment of settings.env.
 def link_file(path: String, settings: Env.Settings) -> Linking = link_file_with(path, settings, Modules.no_parses())
+
+## Every id below `count` that a node of the program or a copy of one may have: the ids of the files, those of the
+## receivers of each file (Linked.ids), and those of the copies and the prelude, which the checker makes from twice the
+## ids of the parser on.
+def id_ranges(linked: Linked, count: Int) -> List[IdRange]
+  top = linked.ids
+  if linked.receivers >= 0
+    top = linked.receivers
+  end
+
+  last = linked.files[linked.files.size - 1]
+  placed = last.place + last.next - last.first
+  receivers = linked.files.map do |file: IdRange|
+    IdRange(first: top + file.first, next: top + file.next, place: placed + file.place)
+  end
+
+  made = IdRange(first: top * 2, next: count, place: placed * 2)
+  used = linked.files.concat(receivers).push(made).select do |range: IdRange| range.first < count end
+  used.map do |range: IdRange| range.with(next: [range.next, count].min.unwrap!) end
+end
 
 ## The program in the form the checker reads: the declarations of every file in one list, with the id, span and module
 ## doc of the root.
@@ -350,6 +380,7 @@ def link_roots(many: Modules.Roots, settings: Env.Settings) -> Programs
     modules: pool.kept,
     ids: id_count(loaded),
     receivers: receivers_at(loaded),
+    files: files_of(loaded),
     roots: kept.map do |entry: Modules.Entry| entry.key end,
   )
 
@@ -373,6 +404,7 @@ def link_loaded(loaded: Modules.Loaded, settings: Env.Settings) -> Linking
         modules: files.unwrap!,
         ids: id_count(loaded),
         receivers: receivers_at(loaded),
+        files: files_of(loaded),
         roots: [loaded.order[0]],
       ),
     )
@@ -475,6 +507,22 @@ def parser_ids(loaded: Modules.Loaded) -> Int
   end
 
   ids
+end
+
+# The ids of each file, in the order of the walk. A module block has ids of its file.
+def files_of(loaded: Modules.Loaded) -> List[IdRange]
+  files: List[IdRange] = []
+  place = 0
+  for key in loaded.order
+    module = loaded.modules[key]
+    if module.block == ""
+      next_id = Ast.next_free_id(module.program)
+      files = files.push(IdRange(first: module.first_id, next: next_id, place: place))
+      place += next_id - module.first_id
+    end
+  end
+
+  files
 end
 
 def id_count(loaded: Modules.Loaded) -> Int

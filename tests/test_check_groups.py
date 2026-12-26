@@ -823,16 +823,17 @@ def wide(name, count):
                      for i in range(count))
 
 
-def steps(root, build, broken, *names):
-    """The VM steps of a check of `names`, which are the same on every run."""
+def steps(root, build, broken, *names, verb="check"):
+    """The VM steps of `verb` for `names`, which are the same on every run: those of the front end, which takes the most
+    of the processes of the run."""
     if "trace off" in run(cli() + ["--version"], env=vm_environment(), cwd=root).stdout:
         skip(SKIP_BUILD, "the CLI was built with TRACE=0")
     trace = root / "trace"
-    done = ask(root, build, "check", *names, AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=str(trace))
+    done = ask(root, build, verb, *names, AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=str(trace))
     assert done.code == int(bool(broken))
-    found = re.search(r"profile total .*?steps=(\d+)", trace.read_text(encoding="utf-8"))
+    found = re.findall(r"profile total .*?steps=(\d+)", trace.read_text(encoding="utf-8"))
     trace.unlink()
-    return int(found.group(1))
+    return max(map(int, found))
 
 
 @pytest.mark.parametrize("broken", ["", "type", "style"])

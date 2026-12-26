@@ -96,7 +96,9 @@ diagnostics keep their original code and span.
   the linker, `rewrite_regex`, fills in std/regex's `compile` for a file that
   imports it); the checker (`check/check_regex.agc`) runs std/regex on the
   pattern, `check_const` orders std/regex's constants first, and lowering makes
-  each literal a constant `regex#<id>` (`hoisted_regexes`).
+  each literal a constant `regex#<id>` (`hoisted_regexes`). The bytes have the id
+  that the literal gets when no tree is taken from an earlier walk
+  (`regex_names`, `Linker.id_ranges`).
 
 ## Syntax tree (`compiler/syntax/ast.agc`)
 
@@ -172,9 +174,9 @@ name.
   `HttpWire` is also left out of `help`, its JSON and every "did you mean".
 - The linked program carries the root's `docs` and module doc; nothing after the
   parser reads them.
-- `link_programs` (the query commands and `agentica test`) links several roots
-  into one program; a root whose load or rewrite fails is dropped whole
-  (`Linker.Left`), so the others still link.
+- `link_programs` (the query commands; `agentica test` loads the roots itself and
+  calls `link_roots`) links several roots into one program; a root whose load or
+  rewrite fails is dropped whole (`Linker.Left`), so the others still link.
 - `import {a, B as C}` names live in a per-file `named` table (`bind_names`),
   filled once the module is loaded, since the checks need its exports. Per
   entry, in order: `CHECK-IMPORT-NAME` at the original name;

@@ -1,7 +1,8 @@
 ## Compiling the test files of a run together (issue #2361): the files of one folder are linked into one program
 ## (Linker.link_programs), which is checked and lowered once, and each file gets bytes of its own that hold what it has
 ## alone (Ir.Root). The bytes run as those of bdd_compile.agc do and differ only in the numbers of the tables. What
-## does not fit a group is compiled alone, as every file was.
+## does not fit a group is compiled alone, as every file was. Each link reads the files again, but a file whose text is
+## the same is parsed once for the run (Modules.Parses).
 
 import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
@@ -26,22 +27,57 @@ struct Missed
   plan: BytecodeCache.Plan
 end
 
-## Compiles the files that a group fits and hands the bytes of each to `done` with its `at`. The result is the other
-## files, for the caller to compile alone. A group only ever gives a program: any problem is left to the compile alone,
-## which gives the diagnostic.
-def compile(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[List[Missed]]
-  folders: Map[String, List[Missed]] = {}
+## The files of a folder that are left for the caller to compile alone, and the trees after it, which they may take.
+struct Grouped
+  left: List[Missed]
+  parses: Modules.Parses
+end
+
+## The files of each folder: the ones that `compile` takes together.
+def folders(files: List[Missed], settings: Env.Settings) -> List[List[Missed]]
+  found: Map[String, List[Missed]] = {}
   for file in files
     folder = Paths.directory_of(real_path(settings, file.path))
-    folders = folders.put(folder, folders.get(folder, []).push(file))
+    found = found.put(folder, found.get(folder, []).push(file))
   end
 
+  found.values
+end
+
+## Compiles the files of one folder that a group fits, with the trees of `before`, and hands the bytes of each to
+## `done` with its `at`. A group only ever gives a program: any problem is left to the compile alone, which gives the
+## diagnostic.
+def compile(
+  files: List[Missed],
+  settings: Env.Settings,
+  before: Modules.Parses,
+  done: Fn[Int, Bytes, Result[Void]],
+) -> Result[Grouped]
   written: Set[Int] = Set.new([])
-  for folder in folders.keys
-    written = written.union(try compile_folder(folders[folder], settings, done))
+  whole = link(files, settings, before.with(used: []))
+  parses = whole.parses
+  case whole.linked
+    some(folder) ->
+      for group in groups(folder)
+        if group.roots.size == folder.linked.program.roots.size
+          written = written.union(try compile_group(folder, group.roots, settings, done))
+        elsif group.roots.size > 1
+          # Linked again, so that its tables have no place for the nodes of the other files.
+          again = link(group.roots.map do |root: String| folder.files[root] end, settings, parses)
+          parses = again.parses
+          case again.linked
+            some(linked) if fitting(linked).size == group.roots.size ->
+              written = written.union(try compile_group(linked, group.roots, settings, done))
+            _ -> next
+          end
+        end
+      end
+
+    none -> written = written
   end
 
-  ok(files.select do |file: Missed| !written.include?(file.at) end)
+  left = files.select do |file: Missed| !written.include?(file.at) end
+  ok(Grouped(left: left, parses: parses))
 end
 
 private
@@ -61,6 +97,12 @@ struct Linked
   linked: Together.Group
 end
 
+# The files that linked (`none` when fewer than two did), and the trees after the link.
+struct Link
+  linked: Optional[Linked]
+  parses: Modules.Parses
+end
+
 # The roots of a group, the keys of their modules and the size of the text of those.
 struct Group
   roots: List[String]
@@ -68,44 +110,25 @@ struct Group
   size: Int
 end
 
-# The files of one folder in groups. The result is the places of the files written.
-def compile_folder(files: List[Missed], settings: Env.Settings, done: Fn[Int, Bytes, Result[Void]]) -> Result[Set[Int]]
-  written: Set[Int] = Set.new([])
-  case link(files, settings)
-    some(folder) ->
-      for group in groups(folder)
-        if group.roots.size == folder.linked.program.roots.size
-          written = written.union(try compile_group(folder, group.roots, settings, done))
-        elsif group.roots.size > 1
-          # Linked again, so that its tables have no place for the nodes of the other files.
-          case link(group.roots.map do |root: String| folder.files[root] end, settings)
-            some(linked) if fitting(linked).size == group.roots.size ->
-              written = written.union(try compile_group(linked, group.roots, settings, done))
-            _ -> next
-          end
-        end
-      end
-
-    none -> written = written
-  end
-
-  ok(written)
-end
-
-# The files that link, or `none` when fewer than two do. Of two links to one file only one is here.
-def link(files: List[Missed], settings: Env.Settings) -> Optional[Linked]
+# Links the files, with the trees of `parses`, and lets go of those that no link of the folder read: the first reads
+# every file of the folder, so the trees of the folder before do not wait for its check. Of two links to one file only
+# one is here.
+def link(files: List[Missed], settings: Env.Settings, parses: Modules.Parses) -> Link
   by_key: Map[String, Missed] = {}
   for file in files
     by_key = by_key.put(real_path(settings, file.path), file)
   end
 
-  return none if by_key.size < 2
+  return Link(linked: none, parses: parses) if by_key.size < 2
 
   paths = by_key.values.map do |file: Missed| file.path end
-  case Together.of(Linker.link_programs(paths, settings, Modules.no_parses()))
+  loaded = Modules.load_group(paths, settings, false, parses)
+  linked = case Together.of(Linker.link_roots(loaded.roots, settings))
     some(group) -> some(Linked(files: by_key, linked: group))
     none -> none
   end
+
+  Link(linked: linked, parses: Modules.used_parses(loaded.parses))
 end
 
 # The roots that may share a program: those with a `main` that reach no module that `apart?` keeps out, and whose

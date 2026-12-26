@@ -18,6 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** when a program has ended but another one that it started holds its streams, `Process.output` gives at the timeout what came, with `closed: false`, not `process.timeout`. Check `closed` when you need all of the output (#2399).
 - **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
 - **Breaking:** `JSON.schema` and `codec.schema` name a type of another file or `module` block in `$defs` as it is declared (`Leaf`, `Box[Leaf]`), not `@2::Leaf`; a second type of that name in the document is `Leaf-2`. A program that follows `$ref` needs no change (#2393).
+- `agentica test` no longer parses a module again for each group of test files that imports it: compiling the tests of a package with 35 test files takes 26 % fewer VM steps (#2409).
 
 ### Fixed
 

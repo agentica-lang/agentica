@@ -9,11 +9,40 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import Ir from "ir"
 
+## What the bodies of a program say, one list for each function by its index: the functions that it names, and the
+## slots of the constants that it reads. Made once for all the roots.
+struct Facts
+  calls: List[List[Int]]
+  reads: List[List[Int]]
+end
+
+def facts_of(program: Ir.Program) -> Facts
+  calls: List[List[Int]] = []
+  reads: List[List[Int]] = []
+  for function in program.functions
+    called: List[Int] = []
+    read: List[Int] = []
+    for instr in function.body
+      if names_function?(instr)
+        called = called.push(instr.args[1])
+      elsif instr.op == "global"
+        read = read.push(instr.args[1])
+      end
+    end
+
+    calls = calls.push(called.uniq)
+    reads = reads.push(read.uniq)
+  end
+
+  Facts(calls: calls, reads: reads)
+end
+
 ## The root whose modules are `reach`, itself first, with the constants `kept` in their initialization order. by_name
 ## has the index of each declared function. `none` when the root does not fit: it has two instances of a template whose
 ## names print alike, or its start could read a constant that it does not build (`set_before_read?`).
 def root_of(
   program: Ir.Program,
+  facts: Facts,
   reach: List[Linker.LinkedModule],
   kept: List[Ast.ConstDecl],
   by_name: Map[String, Int],
@@ -25,15 +54,15 @@ def root_of(
   start: Optional[Ir.Function] = none
   entry = main
   globals = 0
-  functions = reached_functions(program, declared(reach, by_name))
-  if functions.to_a.any? do |index: Int| program.functions[index].body.any?(&global?) end
+  functions = reached_functions(facts, declared(reach, by_name))
+  if functions.to_a.any? do |index: Int| !facts.reads[index].empty? end
     built = start_of(program, kept, main, file, span)
-    return none if !set_before_read?(program, built)
+    return none if !set_before_read?(facts, built)
 
     start = some(built)
     entry = program.entry
     globals = program.globals
-    functions = functions.union(reached_functions(program, named(built)))
+    functions = functions.union(reached_functions(facts, callees(built.body)))
   end
 
   names = plain_names(program, functions, reach[0].prefix)
@@ -130,8 +159,6 @@ def plain_names(program: Ir.Program, functions: Set[Int], prefix: String) -> Opt
   some(names)
 end
 
-def global?(instr: Ir.Instr) -> Bool = instr.op == "global"
-
 # The `<start>` of the program with the calls of `kept` alone, in that order, and the main of the root.
 def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: Int, span: Source.Span) -> Ir.Function
   shared = program.functions[program.entry]
@@ -156,7 +183,7 @@ end
 
 # Whether every function that `start` runs reads only the slots that `start` set before the call. What a root builds is
 # planned from scans of the whole group, so this is the one check that no constant of another root's code is missing.
-def set_before_read?(program: Ir.Program, start: Ir.Function) -> Bool
+def set_before_read?(facts: Facts, start: Ir.Function) -> Bool
   slots: Set[Int] = Set.new([])
   seen: Set[Int] = Set.new([])
   for instr in start.body
@@ -164,13 +191,9 @@ def set_before_read?(program: Ir.Program, start: Ir.Function) -> Bool
       slots = slots.add(instr.args[1])
     else
       # A function seen before a slot was set reads none that is unset later.
-      fresh = newly_reached(program, seen, callees([instr]))
+      fresh = newly_reached(facts, seen, callees([instr]))
       seen = seen.union(Set.new(fresh))
-      unset = fresh.any? do |index: Int|
-        program.functions[index].body.any? { |read: Ir.Instr| global?(read) and !slots.include?(read.args[1]) }
-      end
-
-      return false if unset
+      return false if fresh.any? do |index: Int| facts.reads[index].any? { |slot: Int| !slots.include?(slot) } end
     end
   end
 
@@ -193,17 +216,15 @@ def nothing(file: Int, span: Source.Span) -> List[Ir.Instr]
 end
 
 # The functions `from` and those that they name, with the blocks inside, to a fixed point.
-def reached_functions(program: Ir.Program, from: List[Int]) -> Set[Int]
-  Set.new(newly_reached(program, Set.new([]), from))
-end
+def reached_functions(facts: Facts, from: List[Int]) -> Set[Int] = Set.new(newly_reached(facts, Set.new([]), from))
 
 # The functions `from` and those that they name, to a fixed point, without the ones in `seen` and past them.
-def newly_reached(program: Ir.Program, seen: Set[Int], from: List[Int]) -> List[Int]
+def newly_reached(facts: Facts, seen: Set[Int], from: List[Int]) -> List[Int]
   pending = from.select do |index: Int| !seen.include?(index) end
   found = seen.union(Set.new(pending))
   at = 0
   while at < pending.size
-    for index in named(program.functions[pending[at]])
+    for index in facts.calls[pending[at]]
       if !found.include?(index)
         found = found.add(index)
         pending = pending.push(index)
@@ -216,15 +237,8 @@ def newly_reached(program: Ir.Program, seen: Set[Int], from: List[Int]) -> List[
   pending
 end
 
-def named(function: Ir.Function) -> List[Int] = callees(function.body)
-
 def callees(body: List[Ir.Instr]) -> List[Int]
-  found: List[Int] = []
-  for instr in body
-    if instr.op == "call" or instr.op == "tail-call" or instr.op == "closure"
-      found = found.push(instr.args[1])
-    end
-  end
-
-  found
+  body.select(&names_function?).map do |instr: Ir.Instr| instr.args[1] end
 end
+
+def names_function?(instr: Ir.Instr) -> Bool = instr.op == "call" or instr.op == "tail-call" or instr.op == "closure"

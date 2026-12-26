@@ -3,9 +3,17 @@
 
 import Front from "../analysis/front"
 import Pipeline from "../app/pipeline"
+import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import Env from "../modules/link_env"
+import Modules from "../modules/modules"
 import Report from "bdd_report"
+
+## The program of one file of several, and the trees that the next one may take.
+struct Shared
+  compiled: Pipeline.Compiled
+  parses: Modules.Parses
+end
 
 ## Compiles the file at `path`, with `settings.version` in the header. A file that cannot be read is RUNTIME-BDD-INFRA
 ## with the message `unreadable`; a file that is not UTF-8 is LEX-INVALID-UTF8, in that file. Every problem names
@@ -16,19 +24,33 @@ def file(path: String, settings: Env.Settings, unreadable: String, cached: Bool)
   plan = BytecodeCache.plan(settings, path, cached)
   case BytecodeCache.lookup(plan, settings)
     BytecodeCache.Lookup.Hit(bytes, _) -> Pipeline.Compiled.Bytes(bytes)
-    BytecodeCache.Lookup.Miss(read) -> missed(path, settings, unreadable, read)
+    BytecodeCache.Lookup.Miss(read) -> missed(path, settings, unreadable, read, Modules.no_parses()).compiled
   end
 end
 
-## `file` after its lookup missed, with the plan of the miss.
-def missed(path: String, settings: Env.Settings, unreadable: String, plan: BytecodeCache.Plan) -> Pipeline.Compiled
+## `file` after its lookup missed, with the plan of the miss, taking and giving back the trees of the run.
+def missed(
+  path: String,
+  settings: Env.Settings,
+  unreadable: String,
+  plan: BytecodeCache.Plan,
+  parses: Modules.Parses,
+) -> Shared
   case Front.read_root(settings.workspace, path)
-    Front.Root.Unreadable(_) -> Pipeline.Compiled.Rejected(Report.located(path, "RUNTIME-BDD-INFRA", unreadable))
-    Front.Root.Invalid(problem) -> Pipeline.Compiled.Rejected(problem)
+    Front.Root.Unreadable(_) -> rejected(Report.located(path, "RUNTIME-BDD-INFRA", unreadable), parses)
+    Front.Root.Invalid(problem) -> rejected(problem, parses)
     Front.Root.Readable ->
-      case Front.check_file(path, settings)
-        Front.Outcome.Rejected(problem) -> Pipeline.Compiled.Rejected(problem)
-        Front.Outcome.Done(front) -> Pipeline.build_cached(front, settings, plan)
+      found = Front.check_sharing(path, settings, parses)
+      case found.outcome
+        Front.Outcome.Rejected(problem) -> rejected(problem, found.parses)
+        Front.Outcome.Done(front) ->
+          Shared(compiled: Pipeline.build_cached(front, settings, plan), parses: found.parses)
       end
   end
+end
+
+private
+
+def rejected(problem: Problems.Problem, parses: Modules.Parses) -> Shared
+  Shared(compiled: Pipeline.Compiled.Rejected(problem), parses: parses)
 end

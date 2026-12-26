@@ -13,6 +13,8 @@ import pytest
 from tests.agentica_test import POSIX_PYTHON, ROOT, host_only
 from tests.package_support import Workspace, dependency
 from tests.test_bytecode_cache import GREETER, agentica, split, stamp
+from tests.test_check_groups import steps, wide
+from tests.test_cli_check import lay_out
 
 STAND_IN = b"<function of another root>"
 SEED = ("--seed", "7")
@@ -525,6 +527,82 @@ def test_t() -> Result[Void] = Test.assert(Shared.texts(Holder(tag: Tag(n1: 1)))
     assert grouped(tmp_path / "cache") == sorted(files)
 
 
+def test_two_groups_over_one_module_parse_it_once(tmp_path):
+    """Counted in VM steps: a folder with two groups costs less than a run for each, which parses the module too."""
+    use = 'import S from "../shared"\n%s\ndef test_t() -> Result[Void] = Test.assert(S.f1(%s, "a") == "a2", "no")\n'
+    lay_out(tmp_path, {
+        "agentica.toml": 'name = "two"\n', "shared.agc": wide("f", 300),
+        "big.agc": "def one() -> Int = 1\n\n" + f"# {'x' * 98}\n" * 1500,
+        **{f"test/{name}_test.agc": use % (('import B from "../big"\n', "B.one()") if "a" in name else ("", "1"))
+           for name in ("a1", "a2", "b1", "b2")}})
+    first, second = (steps(tmp_path, name, False, *(f"test/{name}{at}_test.agc" for at in (1, 2)), verb="test")
+                     for name in "ab")
+    both = steps(tmp_path, "both", False, "test", verb="test")
+    assert both < first + second, (first, second, both)
+    programs = programs_of(tmp_path / "both")
+    assert [b"big.agc" in programs[name] for name in sorted(programs)] == [True, True, False, False]
+    assert all(STAND_IN in program for program in programs.values())
+
+
+WORDS = '''import Regex from "std/regex"
+
+def digits?(text: String) -> Bool = Regex.match?(text, /^[0-9]+$/)
+
+def named[T](value: T) -> Int
+  count = 0
+  comptime for field in T.members
+    if value[field].inspect != "" and Regex.match?(field.name, /^n[a-z]*$/)
+      count += 1
+    end
+  end
+
+  count
+end
+'''
+
+
+def test_a_program_has_the_same_bytes_whatever_was_compiled_before_it(tmp_path):
+    # The name of a regex constant has the id of its node, and the trees of a run keep the ids of their first parse.
+    imports = 'import Regex from "std/regex"\nimport Words from "../src/words"\n'
+    # Two types of one name in a template: the file is compiled alone.
+    twice = 'import Pairs from "../src/pairs"\n' + imports + '''
+struct Pair
+  n: Int
+end
+
+def test_t() -> Result[Void]
+  Test.assert(Words.named(Pair(n: 1)) > Words.named(Pairs.Pair()) and Regex.match?("a", /^a$/), "no")
+end
+'''
+    twin = imports + '''
+struct Own
+  %s: Int = 1
+end
+
+def test_t() -> Result[Void]
+  Test.assert(Words.digits?("1") and Regex.match?("a", /^a+$/) and Words.named(Own()) == 1, "no")
+end
+'''
+    write(tmp_path, {"other": GOOD % 10, "twice": twice, "x": twin % "n", "y": twin % "no"})
+    (tmp_path / "src" / "words.agc").write_text(WORDS, encoding="utf-8")
+    (tmp_path / "more").mkdir()
+    for name in ("x", "y"):
+        text = (tmp_path / "test" / f"{name}_test.agc").read_text(encoding="utf-8")
+        (tmp_path / "more" / f"{name}_more_test.agc").write_text(text, encoding="utf-8")
+    run = {}
+    for name, words in {"all": ["test", "more"], "more": ["more"], "twice": ["test/twice_test.agc"]}.items():
+        assert report(tmp_path, private(tmp_path / f"run-{name}"), *words)[0] == 0
+        run[name] = programs_of(tmp_path / f"run-{name}")
+    assert grouped(tmp_path / "run-all") == ["x", "x_more", "y", "y_more"]
+    assert all(b"regex#" in program for program in {**run["more"], **run["twice"]}.values())
+    assert {**run["more"], **run["twice"]}.items() <= run["all"].items()
+
+
+def programs_of(cache):
+    """{name of the test file: its cached program}."""
+    return {entry.name.split("_test.agc")[0]: split(entry)[1] for entry in (cache / "bytecode").glob("*.agcb")}
+
+
 def functions(program, name):
     """The function records of `program` from the first whose name ends with `name`: (name, offset of its code, count)."""
     end = program.index(name) + len(name)
@@ -556,7 +634,7 @@ def test_a_call_of_a_function_of_another_file_ends_the_run(tmp_path):
 
 
 def test_the_loader_knows_no_other_instruction_that_names_a_function():
-    # A root keeps the functions that its instructions name (`named` in compiler/lower/lower_roots.agc).
+    # A root keeps the functions that its instructions name (`names_function?` in compiler/lower/lower_roots.agc).
     source = (ROOT / "vm" / "loader.c").read_text(encoding="utf-8")
     checks = source.split('"function index out of range"')[:-1]
     names = [re.findall(r"case AGC_OP_(\w+):", part.rsplit("break;", 1)[1]) for part in checks]

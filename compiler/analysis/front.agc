@@ -65,6 +65,17 @@ end
 ## Links the file at `path` and checks it.
 def check_file(path: String, settings: Env.Settings) -> Outcome = front(path, settings, true)
 
+## Like `check_file` for one of several files: `parses` holds the trees that the ones before it left, and the result
+## has those and the ones of the files that this one imports.
+def check_sharing(path: String, settings: Env.Settings, parses: Modules.Parses) -> Shared
+  case Modules.load_sharing(path, settings, parses)
+    error(failure) ->
+      Shared(outcome: Outcome.Rejected(link_problem(Failure.unpack_failure(failure.message))), parses: parses)
+    ok(read) ->
+      Shared(outcome: checked(Linker.link_loaded(read.loaded, settings), settings, true), parses: read.parses)
+  end
+end
+
 ## Links the file at `path` and checks it as `agentica check` and `agentica type-at` do: every rule of `check_file`
 ## except that the program declares a `main`, so a library file passes, and that an unused import or variable of the
 ## root file is not an error when `settings.unused` is false (the files it imports keep the rule). A `main` that is
@@ -172,7 +183,11 @@ private
 NO_STYLED: Set[String] = Set.new([])
 
 def front(path: String, settings: Env.Settings, main_required: Bool) -> Outcome
-  case Linker.link_file(path, settings)
+  checked(Linker.link_file(path, settings), settings, main_required)
+end
+
+def checked(linking: Linker.Linking, settings: Env.Settings, main_required: Bool) -> Outcome
+  case linking
     Linker.Linking.Failed(failure) -> Outcome.Rejected(link_problem(failure))
     Linker.Linking.Done(linked) -> check(linked, settings, main_required)
   end

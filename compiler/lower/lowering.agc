@@ -176,7 +176,8 @@ def run(
   constant_decls = constants.map do |entry: LocatedConst| entry.constant end
   scanned = with_hoisted(scanned, hoisted, watched)
   order = checked.constants.concat(hoisted.map do |entry: LocatedConst| entry.constant.name end)
-  mentioned = mentioned_in(checked.types, scanned.covered, watched)
+  ranges = Linker.id_ranges(linked, checked.types.size)
+  mentioned = mentioned_in(checked.types, ranges, scanned.covered, watched)
   used = Set.new(scanned.written.concat(mentioned).concat(defaults.to_a))
   used = used.union(called_records(scanned.function_scans.concat(scanned.constant_scans)))
   # Any builtin, and error(...), may hand back an Error, which the VM builds only when the table has the record and
@@ -328,10 +329,17 @@ def run(
     end
   end
 
+  # The functions of a session stay from entry to entry, so there the ids of the nodes themselves keep the names apart.
+  names: Map[String, String] = {}
+  if !every_type
+    names = regex_names(hoisted, ranges)
+  end
+
   for entry in plan.kept
     file = files_of[entry.name]
+    name = names.get(entry.name, entry.name)
     body = [Ast.Stmt.Return(Ast.Return(id: entry.id, value: some(entry.value), span: entry.span))]
-    table = try add_function(cx, table, file, index_of[file], entry.name, [], body, entry.span)
+    table = try add_function(cx, table, file, index_of[file], name, [], body, entry.span)
   end
 
   built = table.functions
@@ -367,6 +375,9 @@ def run(
     span: linked.root.span,
   )
 
+  return ok(program) if reaches.empty?
+
+  facts = Roots.facts_of(program)
   own: List[Ir.Root] = []
   for reach in reaches
     # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
@@ -384,7 +395,7 @@ def run(
       checked.types,
     )
 
-    found = Roots.root_of(program, reach, own_plan.kept, by_name, std_aliases(linked.with(modules: reach)))
+    found = Roots.root_of(program, facts, reach, own_plan.kept, by_name, std_aliases(linked.with(modules: reach)))
     case found
       some(root) -> own = own.push(root)
       none -> next
@@ -697,6 +708,24 @@ def hoisted_regexes(functions: List[Located], scans: List[Scans.Scan]) -> List[L
   found
 end
 
+# The name in the program of each hoisted regex constant whose name there is another: with the id that the literal has
+# when every file is parsed anew, so the bytes do not tell which trees the compile was given.
+def regex_names(hoisted: List[LocatedConst], ranges: List[Linker.IdRange]) -> Map[String, String]
+  names: Map[String, String] = {}
+  for range in ranges
+    if range.first != range.place
+      for entry in hoisted
+        id = entry.constant.id
+        if id >= range.first and id < range.next
+          names = names.put(entry.constant.name, Scans.regex_name(range.place + id - range.first))
+        end
+      end
+    end
+  end
+
+  names
+end
+
 # The scan with the scans of the hoisted regex constants after those of the declared constants.
 def with_hoisted(scanned: Scanned, hoisted: List[LocatedConst], watched: Set[String]) -> Scanned
   out = scanned
@@ -768,17 +797,21 @@ end
 # The watched struct and enum names that the type of some expression mentions. The type of a covered expression is
 # not walked below its top: the rest has the names of its child's type, walked at the child's id. Nested some(...),
 # ok(...) or [...] hold one another's types, so walking each of them whole is quadratic in the depth.
-def mentioned_in(types: List[Types.Type], covered: Set[Int], watched: Set[String]) -> List[String]
+def mentioned_in(
+  types: List[Types.Type],
+  ranges: List[Linker.IdRange],
+  covered: Set[Int],
+  watched: Set[String],
+) -> List[String]
   found: Set[String] = Set.new([])
-  id = 0
-  for type in types
-    if covered.include?(id)
-      found = top_names(type, watched, found)
-    else
-      found = names_in(type, watched, found)
+  for range in ranges
+    for id in range.first...range.next
+      if covered.include?(id)
+        found = top_names(types[id], watched, found)
+      else
+        found = names_in(types[id], watched, found)
+      end
     end
-
-    id += 1
   end
 
   found.to_a
