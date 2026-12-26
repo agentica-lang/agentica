@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks of a release binary, in the format of the platform it was built for (release.yml; `make release-check`).
 #
-#   release-check.sh elf   BINARY ARCH GLIBC          Linux: glibc floor, hardening, no libgc or OpenSSL
+#   release-check.sh elf   BINARY ARCH GLIBC [built]  Linux: glibc floor, hardening, no libgc or OpenSSL; `built`: a
+#                                                     file of `build --exe`, which has no --version of its own
 #   release-check.sh macho BINARY ARCH MIN_MACOS      macOS: arch, deployment target, only system libraries
 #   release-check.sh pe    BINARY ARCH                Windows: arch, only Windows DLLs, hardening
 #
@@ -14,7 +15,7 @@ export LC_ALL=C
 
 die() { echo "$1" >&2; exit 1; }
 
-[ "$#" -ge 3 ] || die "usage: release-check.sh elf|macho|pe BINARY ARCH [GLIBC|MIN_MACOS]"
+[ "$#" -ge 3 ] || die "usage: release-check.sh elf|macho|pe BINARY ARCH [GLIBC|MIN_MACOS] [built]"
 kind=$1 binary=$2 arch=$3 floor=${4:-}
 [ -f "$binary" ] || die "no binary at $binary"
 name=$(basename "$binary")
@@ -68,7 +69,7 @@ case "$kind" in
     if grep -qE 'NEEDED.*lib(ssl|crypto)' <<< "$dynamic"; then die "$name links OpenSSL dynamically"; fi
     if grep -qE 'NEEDED.*libgc[.]' <<< "$dynamic"; then die "$name links libgc dynamically"; fi
     if grep -qE 'NEEDED.*libz[.]' <<< "$dynamic"; then die "$name links zlib dynamically"; fi
-    vendored_openssl
+    [ "${5:-}" = built ] || vendored_openssl
     grep -q 'FLAGS_1).*PIE' <<< "$dynamic" || die "$name is not PIE"
     grep -q '(FLAGS).*BIND_NOW' <<< "$dynamic" || die "$name lacks BIND_NOW"
     grep -q 'GNU_RELRO' <<< "$segments" || die "$name lacks RELRO"

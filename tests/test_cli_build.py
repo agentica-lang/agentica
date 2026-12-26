@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 from tests.agentica_test import (FIXTURES, ROOT, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
-                                 host_only, known_issue, run, vm_environment, write_tree)
+                                 host_only, known_issue, run, tool, vm_environment, write_tree)
 from tests.test_vm_native import NATIVE_CALLS
 
 SUFFIX = ".exe" if WINDOWS else ""
@@ -139,6 +139,53 @@ def test_a_library_of_the_system_and_the_own_path_are_warnings(tmp_path):
     assert json.loads(done.stdout)["system_libraries"] == [LIBM, "agentica-no-such-library"]
     lines = got.stdout.splitlines()
     assert (got.code, lines[:2], os.path.samefile(tmp_path, os.path.dirname(lines[2]))) == (0, ["1.0", "false"], True)
+
+
+# The certificate is only in the memory of this PowerShell: no store of the machine gets it, so no signature is trusted.
+# Set-AuthenticodeSignature wants a key that a PFX brought, not the one of the new certificate.
+SIGN = """
+$ErrorActionPreference = 'Stop'
+$x509 = 'Security.Cryptography.X509Certificates.'
+$request = New-Object ($x509 + 'CertificateRequest') 'CN=Agentica test', ([Security.Cryptography.RSA]::Create(2048)),
+  ([Security.Cryptography.HashAlgorithmName]::SHA256), ([Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$usages = New-Object Security.Cryptography.OidCollection
+[void]$usages.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.3'))
+$request.CertificateExtensions.Add((New-Object ($x509 + 'X509EnhancedKeyUsageExtension') $usages, $false))
+$now = [DateTimeOffset]::Now
+$made = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(1))
+$certificate = New-Object ($x509 + 'X509Certificate2') ($made.Export('Pfx', 'x')), 'x'
+[void](Set-AuthenticodeSignature -LiteralPath $env:SIGNED -Certificate $certificate -HashAlgorithm SHA256)
+"""
+STATUS = "(Get-AuthenticodeSignature -LiteralPath $env:SIGNED).Status.ToString()"
+
+
+def powershell(script, signed):
+    # Without PSModulePath, Windows PowerShell does not find the modules of a newer PowerShell in place of its own.
+    done = run([tool("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
+               env=vm_environment({"SIGNED": signed, "PSModulePath": None}))
+    assert done.code == 0, done
+    return done.stdout.strip()
+
+
+@built_file
+@host_only(not WINDOWS, "only Windows has signatures in its executable files")
+def test_a_signed_file_runs_and_its_signature_covers_the_program(built, tmp_path):
+    plain, signed = built[0].read_bytes(), tmp_path / "signed.exe"
+    signed.write_bytes(plain)
+    assert powershell(STATUS, signed) == "NotSigned"
+    powershell(SIGN, signed)
+    data, start = signed.read_bytes(), binary().stat().st_size
+    assert len(data) > len(plain) and data[start:len(plain)] == plain[start:], "the signature moved the program"
+    words = ["echo", "two words"]
+    got = run([signed, *words], stdin="typed\n", env=vm_environment())
+    assert got == run([built[0], *words], stdin="typed\n", env=vm_environment()) and got.code == 3
+    # UnknownError: the bytes are the signed ones, and nobody trusts the certificate.
+    assert powershell(STATUS, signed) == "UnknownError"
+    remove(signed)
+    changed = tmp_path / "changed.exe"
+    middle = (start + len(plain)) // 2
+    changed.write_bytes(data[:middle] + bytes([data[middle] ^ 1]) + data[middle + 1:])
+    assert powershell(STATUS, changed) == "HashMismatch", "the signature does not cover the program"
 
 
 EXTERN = 'extern "demo"\n  def cos(x: C.Double) -> C.Double\nend\n\ndef main() -> Void\n  puts(cos(0.0))\nend\n'

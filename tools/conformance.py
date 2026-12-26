@@ -88,7 +88,8 @@ MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
 # getaddrinfo (tests/test_vm_dns.py) or fdatasync (the File.sync case of tests/test_filesystem.py), and neither
 # connects a UDP socket to the any address or names its loopback interface lo (one case of tests/test_vm_udp.py,
 # which Windows skips too); the other systems
-# lack the Windows-only modules above and the search of NAME.com and NAME.exe in PATH (tests/test_bytecode_cache.py);
+# lack the Windows-only modules above and the search of NAME.com and NAME.exe in PATH (tests/test_bytecode_cache.py)
+# and the file signatures of Windows (tests/test_cli_build.py);
 # Windows and macOS do not drop the SYN of a connect to a full
 # accept queue, so that one case of tests/test_vm_http_timeouts.py skips there (its https case, a server that never
 # speaks, runs everywhere); a system with no IPv6 loopback skips the ::1 case of tests/test_vm_http_connect_to.py.
@@ -124,7 +125,7 @@ _NEEDS_LINUX = frozenset({
     "tests/test_vm_multicore.py", "tests/test_vm_dns.py", "tests/test_vm_http_timeouts.py",
     "tests/test_vm_list_float32.py", "tests/test_filesystem.py", "tests/test_vm_udp.py",
 })
-_NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_terminal.py"}
+_NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_terminal.py", "tests/test_cli_build.py"}
 _NEEDS_IPV6 = frozenset({"tests/test_vm_http_connect_to.py"})
 HOST_ONLY_ALLOWED = {
     "linux-x86_64": _NEEDS_WINDOWS | MACOS_ONLY_MODULES | _NEEDS_IPV6,

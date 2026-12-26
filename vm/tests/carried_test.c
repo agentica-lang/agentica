@@ -35,7 +35,6 @@ static const char *split(const void *bytes, size_t size, int argc, char **argv, 
 static void test_slot(void) {
   agc_carried_slot slot;
   assert(!agc_carried(&slot));
-  assert(memcmp(slot.magic, "AGENTICA-CARRIED", sizeof slot.magic) == 0);
 }
 
 static void test_bounds(void) {

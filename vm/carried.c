@@ -15,8 +15,9 @@ _Static_assert(sizeof(agc_carried_slot) == 40 && offsetof(agc_carried_slot, offs
                  offsetof(agc_carried_slot, crc) == 32,
                "the builder writes this layout");
 
-/* volatile: the builder changes these bytes after the link, so the compiler must read them and keep them whole. */
-static const volatile agc_carried_slot here = {
+/* volatile: the builder changes these bytes after the link, so the compiler must read them. used: it must keep them
+ * whole. */
+__attribute__((used)) static const volatile agc_carried_slot here = {
   .magic = {'A', 'G', 'E', 'N', 'T', 'I', 'C', 'A', '-', 'C', 'A', 'R', 'R', 'I', 'E', 'D'}};
 
 static uint32_t read_u32(const uint8_t *data) {
@@ -24,7 +25,8 @@ static uint32_t read_u32(const uint8_t *data) {
 }
 
 bool agc_carried(agc_carried_slot *slot) {
-  *slot = here;
+  /* Number by number: for a copy of the whole struct, clang takes the zeros that it sees above. */
+  *slot = (agc_carried_slot){.offset = here.offset, .length = here.length, .crc = here.crc, .format = here.format};
   return slot->offset || slot->length || slot->crc || slot->format;
 }
 

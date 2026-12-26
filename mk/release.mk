@@ -20,6 +20,7 @@ release-check: $(PRODUCT)
 release-package: $(PRODUCT)
 	$(PYTHON) tools/release.py package --platform $(RELEASE_PLATFORM) --binary $(PRODUCT) --out dist
 
-# The package, extracted away from the checkout, used with a controlled PATH
+# The package, extracted away from the checkout, used with a controlled PATH; with VM_GLIBC (Linux) the file that its
+# `build --exe` makes also passes the checks of release-check
 release-smoke:
-	$(PYTHON) -I tools/release.py smoke dist/$$($(PYTHON) tools/release.py name --platform $(RELEASE_PLATFORM)) --platform $(RELEASE_PLATFORM) --binary $(PRODUCT)
+	$(PYTHON) -I tools/release.py smoke dist/$$($(PYTHON) tools/release.py name --platform $(RELEASE_PLATFORM)) --platform $(RELEASE_PLATFORM) --binary $(PRODUCT) --floor=$(RELEASE_FLOOR)
