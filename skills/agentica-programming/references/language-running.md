@@ -54,6 +54,13 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   `agentica compile [FILE...]` (no `-o`) fills the bytecode cache for the files,
   or for every `main.agc` under `.` outside `tests/` and `fixtures/`, and prints
   `compiled F` or `fresh F` for each (exit 1 if one fails).
+- `agentica [OPTIONS] build --exe FILE.agc [-o OUT]` writes one executable (about
+  the size of `agentica`) that runs the program where Agentica is not installed,
+  on the same system (Linux or Windows). The limits and `--deny-*` flags before
+  `build` are fixed in it; all its arguments go to the program. The source text
+  is inside; templates and other files are not. Refused: `std/code`, `std/bdd`
+  (`BUILD-CODE`), a native library that is a file (`BUILD-NATIVE`), native code
+  with `--deny-*` (`BUILD-NATIVE-DENIED`). Never `strip` the file.
 - `agentica F.agc`, `agentica compile` and `agentica test` keep the compiled
   program of each root file in `_build/bytecode/`, in the folder of the nearest
   `agentica.toml` (else beside F), and read it while F, its imports,

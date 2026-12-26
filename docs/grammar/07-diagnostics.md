@@ -122,6 +122,9 @@ the style guide, or a likely typo (`LINT-ERROR-KIND`), not an error: the
 program is valid without it, and the command exits 0 unless `--strict` is
 given. A suggestion has a source span and a help that names the form to write.
 
+`BUILD-` is the prefix of what `agentica build --exe` refuses or warns about; the
+codes are in the page of the command line.
+
 `SESSION-` is the prefix of an entry of a session of `std/code`, located in the
 entry: `SESSION-INCOMPLETE` a text that ends inside a declaration, a statement or
 an expression, `SESSION-RESERVED-NAME` a name that starts like the code the

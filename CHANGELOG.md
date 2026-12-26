@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `agentica build --exe FILE.agc [-o OUT]` writes one executable file that runs the program on a machine without Agentica, on Linux and Windows (#2273).
 - `Process.Output` has the exit `status` (`Optional[Int]`, `none` while the program still runs) and `closed`, whether its output and error had ended (#2399).
 
 ### Changed

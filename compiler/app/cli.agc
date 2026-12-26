@@ -57,6 +57,7 @@ import QueryPosition from "../query/query_position"
 import SymbolPaths from "../query/symbol_paths"
 import SourceFile from "../syntax/source_file"
 import Add from "cli_add"
+import CliBuild from "cli_build"
 import CliCheck from "cli_check"
 import CliDoc from "cli_doc"
 import CliFmt from "cli_fmt"
@@ -205,6 +206,8 @@ def dispatch(session: Session) -> Int
     return refs(session, words.drop(1))
   elsif first == "run"
     return emit(Reply.failed(2, Texts.run_first_text()))
+  elsif first == "build"
+    return build(session, words.drop(1))
   end
 
   rest = words
@@ -1119,6 +1122,35 @@ def saved(session: Session, output: String, bytes: Bytes, libraries: List[String
   end
 
   save(output, bytes)
+end
+
+# `build --exe` (cli_build.agc). The --deny-* flags and the limits go into the file; the build itself has none.
+def build(session: Session, words: List[String]) -> Int
+  case CliBuild.parse(words, session.options, session.settings.env.windows)
+    CliBuild.Parsed.Refused(problem) -> failed(session, problem)
+    CliBuild.Parsed.Ready(request) ->
+      styled = session.with(options: session.options.with(style: request.style))
+      case CliBuild.build(request, styled.options, styled.settings)
+        CliBuild.Answer.Refused(problem, _) if problem.code == "QUERY-USAGE" -> failed(styled, problem)
+        CliBuild.Answer.Refused(problem, status) -> reject(styled, problem, request.source, status)
+        CliBuild.Answer.Built(text, warnings) ->
+          for warning in warnings
+            warn_at(styled, warning, request.source)
+          end
+
+          emit(Reply.printed(text))
+      end
+  end
+end
+
+# A warning about a place in the program, which its plain line names.
+def warn_at(session: Session, problem: Problems.Problem, source: String) -> Void
+  shown = Core.named(session.settings, problem, source)
+  case session.options.style
+    "json" -> IO.warn(JSON.encode(DiagnosticJson.warning(shown)))
+    "ai" -> IO.warn(Ai.warning(shown))
+    _ -> IO.warn("warning: #{shown.file}:#{shown.span.start.line}: #{shown.message}")
+  end
 end
 
 def save(output: String, bytes: Bytes) -> Int

@@ -44,7 +44,7 @@ private
 
 # The words that start the usage lines of a command in USAGE, before the command, and the options that may follow them.
 USAGE_MARGIN = "       agentica "
-USAGE_OPTIONS = ["[--ai|--json] ", "[--seed N] [--no-cache] "]
+USAGE_OPTIONS = ["[--ai|--json] ", "[OPTIONS] ", "[--seed N] [--no-cache] "]
 HELP_MORE = "Options that come before the command (--json, --ai, --max-steps, ...): agentica --help"
 
 # What a command line that names no source file gets on stderr (exit code 2), one line each.
@@ -59,6 +59,7 @@ USAGE = [
   "       agentica [--ai|--json] check --stdin <source-file>",
   "       agentica [--ai|--json] compile <source-file> -o <file.agcb>",
   "       agentica [--ai|--json] compile [<source-file>...]",
+  "       agentica [OPTIONS] build --exe <source-file> [-o <file>]",
   "       agentica [--ai|--json] fmt [--check] [PATH...]",
   "       agentica [--ai|--json] fmt -",
   "       agentica [--ai|--json] lint [PATH...] [--strict]",
@@ -164,6 +165,10 @@ SUMMARY = [
   "  agentica compile FILE.agc -o OUT.agcb   write bytecode",
   "  agentica compile [FILE...]              fill the bytecode cache, so the next runs start at once; no FILE:",
   "                                          every main.agc under the working folder, outside tests/ and fixtures/",
+  "  agentica build --exe FILE.agc [-o OUT]  write one executable file that runs the program where no agentica is",
+  "                                          installed (Linux and Windows, for the system it is built on); OUT:",
+  "                                          the name of FILE without .agc, in the working folder; the options",
+  "                                          before build (--max-heap, --deny-net, ...) are fixed in the file",
   "  agentica run [OPTIONS] -- FILE.agcb [ARGS...]",
   "                                          run a compiled program; OPTIONS: --max-steps N, --max-heap SIZE,",
   "                                          --max-depth N, --seed N, --flush-timeout MS, --schedulers N,",

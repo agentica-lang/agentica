@@ -59,7 +59,7 @@ Read only what the task needs.
 
 | File in `references/` | Covers |
 |---|---|
-| `language-running.md` | `agentica` flags, `compile` and `run` of bytecode, the cache, `--sandbox` |
+| `language-running.md` | `agentica` flags, `compile` and `run` of bytecode, `build --exe` (one executable file), the cache, `--sandbox` |
 | `language-program-types.md` | file shape, constants, `def`, `struct`, `enum`, types, `Void`, defaults |
 | `language-statements-expressions.md` | `case`, loops, assignment, literals, heredocs, operators, pipes, foreign forms |
 | `language-blocks-results.md` | blocks and closures, `Fn` values, `Result`, `try`, `Optional`, design patterns |

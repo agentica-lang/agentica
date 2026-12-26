@@ -131,6 +131,10 @@ ONCE = {
 JIT_MODES: Set[String] = Set.new(["off", "on", "always"])
 DIGITS = "0123456789"
 HEAP_UNITS = "KMGkmg"
+HEAP_UNIT_BYTES = {"K": 1024, "M": 1_048_576, "G": 1_073_741_824}
+# The limits of the VM (vm/launch.c), checked here too because `build` fixes the options without starting it.
+MAX_HEAP = 1_099_511_627_776
+MAX_FLUSH_TIMEOUT_MS = 86_400_000
 # The native policy flags, alone (every module) or with `=NAME,...`.
 NATIVE_FLAGS = ["--native-build", "--native-prebuilt-only"]
 
@@ -212,11 +216,14 @@ end
 # The size goes to the VM as typed, which reads it (vm/launch.c): digits, then K, M or G at most.
 def max_heap(options: Options, value: String) -> Applied
   digits = value
+  unit = 1
   if value.length > 1 and HEAP_UNITS.include?(value.slice(value.length - 1, 1))
     digits = value.slice(0, value.length - 1)
+    unit = HEAP_UNIT_BYTES[value.slice(value.length - 1, 1).upcase]
   end
 
-  if !digits?(digits) or without_leading_zeros(digits) == "0"
+  number = without_leading_zeros(digits)
+  if !digits?(digits) or number == "0" or number.length > 13 or number.to_i! > MAX_HEAP / unit
     return Applied.Refused("--max-heap needs a size in bytes, such as 268435456 or 256M (K, M or G), up to 1024G")
   end
 
@@ -274,6 +281,11 @@ end
 # The flag passes the text as it was typed (a leading zero stays).
 def flush_timeout(options: Options, value: String) -> Applied
   return Applied.Refused("--flush-timeout needs a non-negative integer") if !digits?(value)
+
+  digits = without_leading_zeros(value)
+  if digits.length > 8 or digits.to_i! > MAX_FLUSH_TIMEOUT_MS
+    return Applied.Refused("--flush-timeout needs an integer from 0 to #{MAX_FLUSH_TIMEOUT_MS}")
+  end
 
   Applied.Changed(options.with(flush_timeout: value))
 end
