@@ -2,7 +2,7 @@
 title: OpenSSL
 weight: 6
 description: La familia de integrados OpenSSL. OpenSSL.Digest calcula resúmenes de bytes con MD5, SHA-1, SHA-256 y SHA-512; OpenSSL.HMAC firma bytes con una clave y compara MAC en tiempo constante; OpenSSL.Cipher cifra con AES-256-GCM y Triple DES CBC; OpenSSL.KDF calcula hashes de contraseñas con PBKDF2 y scrypt; OpenSSL.CMAC da los MAC de los formatos de pago; OpenSSL.RSA cifra con una clave pública; OpenSSL.PKey gestiona claves opacas para firmas Ed25519, ECDSA P-256 y RSA y para el acuerdo de claves X25519 y ECDH, leídas y escritas como PEM o JWK, y OpenSSL.Random da bytes aleatorios seguros, hexadecimal y UUID.
-source_hash: "d0fca8c3acb4"
+source_hash: "2590246dc4c7"
 ---
 
 La VM calcula estos integrados con OpenSSL, la biblioteca que ya usa para TLS; nada está escrito en Agentica. Son los miembros de la familia `OpenSSL`, que se escriben `OpenSSL.Member.function`, y sus nombres y formas siguen a Ruby:

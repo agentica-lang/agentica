@@ -2,7 +2,7 @@
 title: Módulos nativos
 weight: 6
 description: Llama a código de C escrito para Agentica con tipos de Agentica, y un resultado completo en una sola llamada.
-source_hash: "6093517b03bd"
+source_hash: "e44106f9d284"
 ---
 
 Un módulo nativo es código de C escrito contra la API de C de la VM, la cabecera `agentica_native.h`. Un bloque `extern module "NAME"` declara sus funciones con tipos de Agentica, y el programa las llama como cualquier `def`. Una llamada puede recibir y devolver listas, mapas, opcionales, resultados y las estructuras y enums propios del programa, como todas las filas de una consulta, donde un [bloque `extern`](/library/io-and-system/native/) necesita una llamada por cada valor de C.
@@ -37,7 +37,7 @@ end
 
 - `NAME` es una biblioteca como en un bloque `extern`: un nombre sin `/`, una ruta absoluta, o el `[native.NAME]` del `agentica.toml` del paquete.
 - Cada línea es un `def`, un `compute def` o un `main def` sin cuerpo, con el nombre que le da la tabla del módulo, con `?` y `!` incluidos, o un `resource Name`. La documentación con `##` funciona como en cualquier `def`, y una línea de recurso ocupa el lugar de un `def` en el orden de declaración. El bloque es público como un todo, o privado como un todo después de `private`.
-- Estos tipos cruzan: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` como resultado, una `List`, `Optional` o `Result` de ellos, una `List[Float32]` (API 1.6, abajo), un `Native.Waker` como parámetro (API 1.7, abajo), un `Map` con claves `Int`, `String` o `Bytes`, alias de estos, y las estructuras y enums del programa que no son genéricos, cuyos campos y payloads también cruzan. Un recurso del bloque cruza como el tipo completo de un parámetro, y en cualquier lugar de un resultado excepto en un campo o payload. Cualquier otro tipo es `CHECK-NATIVE-TYPE` en ese punto, y lo mismo dos de esos tipos o recursos con un mismo nombre suelto en un bloque (`A.Row` y `B.Row`): el módulo conoce sus tipos por ese nombre.
+- Estos tipos cruzan: `Int`, `Float`, `Bool`, `String`, `Bytes`, `Void` como resultado, una `List`, `Optional` o `Result` de ellos, una `List[Float32]` (API 1.6, abajo), un `Native.Waker` como el tipo completo de un parámetro (API 1.7, abajo), un `Map` con claves `Int`, `String` o `Bytes`, alias de estos, y las estructuras y enums del programa que no son genéricos, cuyos campos y payloads también cruzan. Un recurso del bloque cruza como el tipo completo de un parámetro, y en cualquier lugar de un resultado excepto en un campo o payload. Cualquier otro tipo es `CHECK-NATIVE-TYPE` en ese punto, y lo mismo dos de esos tipos o recursos con un mismo nombre suelto en un bloque (`A.Row` y `B.Row`): el módulo conoce sus tipos por ese nombre.
 - La tabla nombra la función de C y sus tipos, así que una línea `callback` o `struct`, un `free:` después de un recurso, un parámetro `out`, un `...` y un nombre de C después de `=` son `PARSE-EXTERN-MODULE`, y un tipo `C.` es `PARSE-EXTERN-TYPE`.
 - Un `def` es una llamada corta. Un `compute def` es una llamada dirty: se ejecuta en el grupo de hilos de cómputo mientras la tarea espera, como un `compute def` de un bloque `extern`, y puede bloquear. Una tarea cancelada durante una no la detiene: la llamada llega hasta su final y su resultado se descarta.
 - Un `main def` (API 1.7) es una llamada dirty que se ejecuta en el primer hilo del proceso, el único donde funciona un toolkit de interfaz gráfica como AppKit. Las llamadas de todas las tareas se ejecutan de una en una, en el orden en que se hicieron, así que una que bloquea retrasa las otras llamadas `main def` y nada más. Un programa que declara un `main def`, lo llame o no, ejecuta sus tareas en otros hilos. La función de liberación de un recurso que creó un `main def` también se ejecuta ahí, poco después de que el recurso se cierre y ninguna llamada lo retenga, y antes de cualquier `main def` que se llame después de eso.
@@ -111,7 +111,6 @@ end
 - Un aviso puede ser espurio, así que mira el estado del módulo después de cada `wait`: tras una cancelación, por ejemplo, el aviso que terminó la espera de la tarea cancelada llega otra vez a las demás tareas.
 - En C, `an_get_waker(env, term, &waker)` da el waker de un argumento durante la llamada. `an_waker_retain(waker)` lo conserva después de la llamada, y `an_waker_release(waker)` lo devuelve, una vez por cada retain.
 - `an_waker_wake(waker)` se ejecuta en cualquier hilo y no necesita `env`. Pon primero el evento en la cola y después avisa. Mientras el programa termina, y después, un aviso no hace nada. Puede tomar un bloqueo breve y reservar memoria, así que no lo llames desde un manejador de señales ni desde un callback de audio en tiempo real.
-- Un `Native.Waker` solo cruza como el tipo completo de un parámetro.
 
 ## El lado de C {#the-c-side}
 
