@@ -410,7 +410,7 @@ program #7 0:1:1-71:5:1
       body: if-stmt #401 7823:170:3-8002:173:1
         branch: if-branch #400 7823:170:3-7996:172:1
           condition: method-call #393 7826:170:6-7886:170:66 name="any?"
-            target: const-ref #4030 7826:170:6-7838:170:18 name="@3::VM_ENV_NAMES"
+            target: const-ref #4086 7826:170:6-7838:170:18 name="@3::VM_ENV_NAMES"
             arg: block-lit #392 7844:170:24-7886:170:66
               param: block-param #387 7848:170:28-7853:170:33 name="owned"
               body: expr-stmt #391 7855:170:35-7882:170:62
@@ -2228,7 +2228,7 @@ program #7 0:1:1-71:5:1
       body: return-stmt #2190 30822:747:3-30830:747:11 implicit
         value: call #2189 30822:747:3-30830:747:11 name="ok" piped=false
           arg: name-ref #2188 30825:747:6-30829:747:10 name="lock"
-    declaration: function-decl #2322 30941:751:1-31974:784:1 name="@3::compiled_to"
+    declaration: function-decl #2319 30941:751:1-31948:783:1 name="@3::compiled_to"
       param: param #2193 30957:751:17-30971:751:31 name="target"
         type: type-ref #2192 30965:751:25-30971:751:31 name="String"
       param: param #2195 30973:751:33-30985:751:45 name="real"
@@ -2344,1081 +2344,1137 @@ program #7 0:1:1-71:5:1
               arg: literal #2299 31821:776:18-31851:776:48 value=string:"the program does not compile"
               arg: named-arg #2301 31853:776:50-31875:776:72 name="kind"
                 value: literal #2300 31859:776:56-31875:776:72 value=string:"process.failed"
-      body: binding #2310 31886:779:3-31925:780:1 name="moved"
-        value: call #2309 31894:779:11-31924:779:41 name="Path.rename" piped=false
-          arg: name-ref #2306 31906:779:23-31909:779:26 name="own"
-          arg: name-ref #2307 31911:779:28-31917:779:34 name="target"
-          arg: literal #2308 31919:779:36-31923:779:40 value=int:5000
-      body: if-stmt #2318 31927:780:3-31956:781:1 guard
-        branch: if-branch #2317 31927:780:3-31955:780:31
-          condition: unary #2316 31945:780:21-31955:780:31 op=not op-span=31945:780:21-31946:780:22
-            operand: field-access #2315 31946:780:22-31955:780:31 name="ok?"
-              target: name-ref #2314 31946:780:22-31951:780:27 name="moved"
-          body: return-stmt #2313 31927:780:3-31941:780:17
-            value: call #2312 31934:780:10-31941:780:17 name="ok" piped=false
-              arg: name-ref #2311 31937:780:13-31940:780:16 name="own"
-      body: return-stmt #2321 31959:782:3-31969:782:13 implicit
-        value: call #2320 31959:782:3-31969:782:13 name="ok" piped=false
-          arg: name-ref #2319 31962:782:6-31968:782:12 name="target"
-    declaration: function-decl #2364 32176:787:1-32473:798:1 name="@3::compile_env_line"
-      param: param #2326 32197:787:22-32221:787:46 name="env"
-        type: type-ref #2325 32202:787:27-32221:787:46 name="Map"
-          arg: type-ref #2323 32206:787:31-32212:787:37 name="String"
-          arg: type-ref #2324 32214:787:39-32220:787:45 name="String"
-      result: type-ref #2327 32226:787:51-32232:787:57 name="String"
-      body: binding #2331 32235:788:3-32260:789:1 name="lines"
-        type: type-ref #2329 32242:788:10-32254:788:22 name="List"
-          arg: type-ref #2328 32247:788:15-32253:788:21 name="String"
-        value: list-lit #2330 32257:788:25-32259:788:27
-      body: for-stmt #2359 32262:789:3-32450:795:1 variable="name"
-        iterable: const-ref #2332 32274:789:15-32285:789:26 name="@3::COMPILE_ENV"
-        body: binding #2342 32290:790:5-32351:791:1 name="given"
-          value: method-call #2341 32298:790:13-32350:790:65 name="filter"
-            target: name-ref #2333 32298:790:13-32301:790:16 name="env"
-            arg: block-lit #2340 32309:790:24-32350:790:65
-              param: block-param #2334 32313:790:28-32316:790:31 name="key"
-              param: block-param #2335 32318:790:33-32319:790:34 name="_"
-              body: expr-stmt #2339 32321:790:36-32346:790:61
-                value: call #2338 32321:790:36-32346:790:61 name="@3::same_env_name?" piped=false
-                  arg: name-ref #2336 32336:790:51-32339:790:54 name="key"
-                  arg: name-ref #2337 32341:790:56-32345:790:60 name="name"
-        body: if-stmt #2358 32355:791:5-32444:794:1
-          branch: if-branch #2357 32355:791:5-32436:793:1
-            condition: binary #2346 32358:791:8-32372:791:22 op=greater op-span=32369:791:19-32370:791:20
-              left: field-access #2344 32358:791:8-32368:791:18 name="size"
-                target: name-ref #2343 32358:791:8-32363:791:13 name="given"
-              right: literal #2345 32371:791:21-32372:791:22 value=int:0
-            body: binding #2356 32379:792:7-32436:793:1 name="lines"
-              value: method-call #2355 32387:792:15-32435:792:63 name="push"
-                target: name-ref #2347 32387:792:15-32392:792:20 name="lines"
-                arg: interpolation #2354 32398:792:26-32434:792:62
-                  part: name-ref #2348 32401:792:29-32405:792:33 name="name"
+      body: if-stmt #2315 31886:779:3-31930:780:1 guard
+        branch: if-branch #2314 31886:779:3-31929:779:46
+          condition: unary #2313 31904:779:21-31929:779:46 op=not op-span=31904:779:21-31905:779:22
+            operand: field-access #2312 31905:779:22-31929:779:46 name="ok?"
+              target: call #2311 31905:779:22-31925:779:42 name="@3::publish" piped=false
+                arg: name-ref #2309 31913:779:30-31916:779:33 name="own"
+                arg: name-ref #2310 31918:779:35-31924:779:41 name="target"
+          body: return-stmt #2308 31886:779:3-31900:779:17
+            value: call #2307 31893:779:10-31900:779:17 name="ok" piped=false
+              arg: name-ref #2306 31896:779:13-31899:779:16 name="own"
+      body: return-stmt #2318 31933:781:3-31943:781:13 implicit
+        value: call #2317 31933:781:3-31943:781:13 name="ok" piped=false
+          arg: name-ref #2316 31936:781:6-31942:781:12 name="target"
+    declaration: function-decl #2355 32138:786:1-32390:797:1 name="@3::publish"
+      param: param #2321 32150:786:13-32161:786:24 name="own"
+        type: type-ref #2320 32155:786:18-32161:786:24 name="String"
+      param: param #2323 32163:786:26-32177:786:40 name="target"
+        type: type-ref #2322 32171:786:34-32177:786:40 name="String"
+      result: type-ref #2325 32182:786:45-32194:786:57 name="Result"
+        arg: type-ref #2324 32189:786:52-32193:786:56 name="Void"
+      body: binding #2330 32197:787:3-32236:788:1 name="moved"
+        value: call #2329 32205:787:11-32235:787:41 name="Path.rename" piped=false
+          arg: name-ref #2326 32217:787:23-32220:787:26 name="own"
+          arg: name-ref #2327 32222:787:28-32228:787:34 name="target"
+          arg: literal #2328 32230:787:36-32234:787:40 value=int:5000
+      body: for-stmt #2352 32238:788:3-32377:794:1 variable="_"
+        iterable: binary #2333 32247:788:12-32252:788:17 op=dot-dot-dot op-span=32248:788:13-32251:788:16
+          left: literal #2331 32247:788:12-32248:788:13 value=int:0
+          right: literal #2332 32251:788:16-32252:788:17 value=int:4
+        body: if-stmt #2343 32257:789:5-32308:790:1 guard
+          branch: if-branch #2342 32257:789:5-32307:789:55
+            condition: binary #2341 32266:789:14-32307:789:55 op=or op-span=32291:789:39-32293:789:41
+              left: binary #2337 32266:789:14-32290:789:38 op=not-equal op-span=32278:789:26-32280:789:28
+                left: call #2335 32266:789:14-32277:789:25 name="System.os" piped=false
+                right: literal #2336 32281:789:29-32290:789:38 value=string:"windows"
+              right: unary #2340 32294:789:42-32307:789:55 op=not op-span=32294:789:42-32295:789:43
+                operand: call #2339 32295:789:43-32307:789:55 name="@3::held?" piped=false
+                  arg: name-ref #2338 32301:789:49-32306:789:54 name="moved"
+            body: loop-control #2334 32257:789:5-32262:789:10 kind=break
+        body: expr-stmt #2346 32313:791:5-32328:792:1
+          value: call #2345 32313:791:5-32327:791:19 name="Task.sleep" piped=false
+            arg: literal #2344 32324:791:16-32326:791:18 value=int:30
+        body: binding #2351 32332:792:5-32371:793:1 name="moved"
+          value: call #2350 32340:792:13-32370:792:43 name="Path.rename" piped=false
+            arg: name-ref #2347 32352:792:25-32355:792:28 name="own"
+            arg: name-ref #2348 32357:792:30-32363:792:36 name="target"
+            arg: literal #2349 32365:792:38-32369:792:42 value=int:5000
+      body: return-stmt #2354 32380:795:3-32385:795:8 implicit
+        value: name-ref #2353 32380:795:3-32385:795:8 name="moved"
+    declaration: function-decl #2378 32510:799:1-32665:805:1 name="@3::held?"
+      param: param #2358 32520:799:11-32539:799:30 name="moved"
+        type: type-ref #2357 32527:799:18-32539:799:30 name="Result"
+          arg: type-ref #2356 32534:799:25-32538:799:29 name="Void"
+      result: type-ref #2359 32544:799:35-32548:799:39 name="Bool"
+      body: case-stmt #2377 32551:800:3-32661:804:1
+        value: name-ref #2360 32556:800:8-32561:800:13 name="moved"
+        arm: case-arm #2364 32566:801:5-32581:802:1
+          pattern: variant-pattern #2361 32566:801:5-32571:801:10 enum="Result" variant="Ok" bindings=[-]
+          body: return-stmt #2363 32575:801:14-32580:801:19 implicit
+            value: literal #2362 32575:801:14-32580:801:19 value=bool:false
+        arm: case-arm #2376 32585:802:5-32655:803:1
+          pattern: variant-pattern #2365 32585:802:5-32593:802:13 enum="Result" variant="Err" bindings=["e"]
+          body: return-stmt #2375 32597:802:17-32654:802:74 implicit
+            value: binary #2374 32597:802:17-32654:802:74 op=or op-span=32619:802:39-32621:802:41
+              left: binary #2369 32597:802:17-32618:802:38 op=equal op-span=32604:802:24-32606:802:26
+                left: field-access #2367 32597:802:17-32603:802:23 name="kind"
+                  target: name-ref #2366 32597:802:17-32598:802:18 name="e"
+                right: literal #2368 32607:802:27-32618:802:38 value=string:"io.failed"
+              right: binary #2373 32622:802:42-32654:802:74 op=equal op-span=32629:802:49-32631:802:51
+                left: field-access #2371 32622:802:42-32628:802:48 name="kind"
+                  target: name-ref #2370 32622:802:42-32623:802:43 name="e"
+                right: literal #2372 32632:802:52-32654:802:74 value=string:"io.permission_denied"
+    declaration: function-decl #2420 32867:808:1-33164:819:1 name="@3::compile_env_line"
+      param: param #2382 32888:808:22-32912:808:46 name="env"
+        type: type-ref #2381 32893:808:27-32912:808:46 name="Map"
+          arg: type-ref #2379 32897:808:31-32903:808:37 name="String"
+          arg: type-ref #2380 32905:808:39-32911:808:45 name="String"
+      result: type-ref #2383 32917:808:51-32923:808:57 name="String"
+      body: binding #2387 32926:809:3-32951:810:1 name="lines"
+        type: type-ref #2385 32933:809:10-32945:809:22 name="List"
+          arg: type-ref #2384 32938:809:15-32944:809:21 name="String"
+        value: list-lit #2386 32948:809:25-32950:809:27
+      body: for-stmt #2415 32953:810:3-33141:816:1 variable="name"
+        iterable: const-ref #2388 32965:810:15-32976:810:26 name="@3::COMPILE_ENV"
+        body: binding #2398 32981:811:5-33042:812:1 name="given"
+          value: method-call #2397 32989:811:13-33041:811:65 name="filter"
+            target: name-ref #2389 32989:811:13-32992:811:16 name="env"
+            arg: block-lit #2396 33000:811:24-33041:811:65
+              param: block-param #2390 33004:811:28-33007:811:31 name="key"
+              param: block-param #2391 33009:811:33-33010:811:34 name="_"
+              body: expr-stmt #2395 33012:811:36-33037:811:61
+                value: call #2394 33012:811:36-33037:811:61 name="@3::same_env_name?" piped=false
+                  arg: name-ref #2392 33027:811:51-33030:811:54 name="key"
+                  arg: name-ref #2393 33032:811:56-33036:811:60 name="name"
+        body: if-stmt #2414 33046:812:5-33135:815:1
+          branch: if-branch #2413 33046:812:5-33127:814:1
+            condition: binary #2402 33049:812:8-33063:812:22 op=greater op-span=33060:812:19-33061:812:20
+              left: field-access #2400 33049:812:8-33059:812:18 name="size"
+                target: name-ref #2399 33049:812:8-33054:812:13 name="given"
+              right: literal #2401 33062:812:21-33063:812:22 value=int:0
+            body: binding #2412 33070:813:7-33127:814:1 name="lines"
+              value: method-call #2411 33078:813:15-33126:813:63 name="push"
+                target: name-ref #2403 33078:813:15-33083:813:20 name="lines"
+                arg: interpolation #2410 33089:813:26-33125:813:62
+                  part: name-ref #2404 33092:813:29-33096:813:33 name="name"
                   part: text "="
-                  part: field-access #2353 32409:792:37-32432:792:60 name="inspect"
-                    target: index-access #2352 32409:792:37-32424:792:52
-                      target: field-access #2350 32409:792:37-32421:792:49 name="values"
-                        target: name-ref #2349 32409:792:37-32414:792:42 name="given"
-                      index: literal #2351 32422:792:50-32423:792:51 value=int:0
-      body: return-stmt #2363 32453:796:3-32468:796:18 implicit
-        value: method-call #2362 32453:796:3-32468:796:18 name="join"
-          target: name-ref #2360 32453:796:3-32458:796:8 name="lines"
-          arg: literal #2361 32464:796:14-32467:796:17 value=string:" "
-    declaration: function-decl #2400 32643:801:1-32968:813:1 name="@3::claimed"
-      param: param #2366 32655:801:13-32669:801:27 name="target"
-        type: type-ref #2365 32663:801:21-32669:801:27 name="String"
-      result: type-ref #2368 32674:801:32-32688:801:46 name="Result"
-        arg: type-ref #2367 32681:801:39-32687:801:45 name="String"
-      body: for-stmt #2394 32691:802:3-32895:810:1 variable="n"
-        iterable: binary #2371 32700:802:12-32706:802:18 op=dot-dot-dot op-span=32701:802:13-32704:802:16
-          left: literal #2369 32700:802:12-32701:802:13 value=int:0
-          right: literal #2370 32704:802:16-32706:802:18 value=int:64
-        body: binding #2376 32711:803:5-32751:804:1 name="name"
-          value: interpolation #2375 32718:803:12-32750:803:44
-            part: name-ref #2372 32721:803:15-32727:803:21 name="target"
+                  part: field-access #2409 33100:813:37-33123:813:60 name="inspect"
+                    target: index-access #2408 33100:813:37-33115:813:52
+                      target: field-access #2406 33100:813:37-33112:813:49 name="values"
+                        target: name-ref #2405 33100:813:37-33105:813:42 name="given"
+                      index: literal #2407 33113:813:50-33114:813:51 value=int:0
+      body: return-stmt #2419 33144:817:3-33159:817:18 implicit
+        value: method-call #2418 33144:817:3-33159:817:18 name="join"
+          target: name-ref #2416 33144:817:3-33149:817:8 name="lines"
+          arg: literal #2417 33155:817:14-33158:817:17 value=string:" "
+    declaration: function-decl #2456 33334:822:1-33659:834:1 name="@3::claimed"
+      param: param #2422 33346:822:13-33360:822:27 name="target"
+        type: type-ref #2421 33354:822:21-33360:822:27 name="String"
+      result: type-ref #2424 33365:822:32-33379:822:46 name="Result"
+        arg: type-ref #2423 33372:822:39-33378:822:45 name="String"
+      body: for-stmt #2450 33382:823:3-33586:831:1 variable="n"
+        iterable: binary #2427 33391:823:12-33397:823:18 op=dot-dot-dot op-span=33392:823:13-33395:823:16
+          left: literal #2425 33391:823:12-33392:823:13 value=int:0
+          right: literal #2426 33395:823:16-33397:823:18 value=int:64
+        body: binding #2432 33402:824:5-33442:825:1 name="name"
+          value: interpolation #2431 33409:824:12-33441:824:44
+            part: name-ref #2428 33412:824:15-33418:824:21 name="target"
             part: text "."
-            part: call #2373 32731:803:25-32743:803:37 name="System.pid" piped=false
+            part: call #2429 33422:824:25-33434:824:37 name="System.pid" piped=false
             part: text "-"
-            part: name-ref #2374 32747:803:41-32748:803:42 name="n"
-        body: binding #2381 32755:804:5-32802:805:1 name="made"
-          value: call #2380 32762:804:12-32801:804:51 name="File.open" piped=false
-            arg: name-ref #2377 32772:804:22-32776:804:26 name="name"
-            arg: literal #2378 32778:804:28-32794:804:44 value=string:"create_private"
-            arg: literal #2379 32796:804:46-32800:804:50 value=int:5000
-        body: if-stmt #2393 32806:805:5-32889:809:1
-          branch: if-branch #2392 32806:805:5-32881:808:1
-            condition: field-access #2383 32809:805:8-32817:805:16 name="ok?"
-              target: name-ref #2382 32809:805:8-32813:805:12 name="made"
-            body: binding #2388 32824:806:7-32859:807:1 name="_"
-              value: call #2387 32828:806:11-32858:806:41 name="File.close" piped=false
-                arg: field-access #2385 32839:806:22-32851:806:34 name="unwrap!"
-                  target: name-ref #2384 32839:806:22-32843:806:26 name="made"
-                arg: literal #2386 32853:806:36-32857:806:40 value=int:5000
-            body: return-stmt #2391 32865:807:7-32881:808:1
-              value: call #2390 32872:807:14-32880:807:22 name="ok" piped=false
-                arg: name-ref #2389 32875:807:17-32879:807:21 name="name"
-      body: return-stmt #2399 32898:811:3-32963:811:68 implicit
-        value: call #2398 32898:811:3-32963:811:68 name="error" piped=false
-          arg: literal #2395 32904:811:9-32943:811:48 value=string:"no free name for the compiled program"
-          arg: named-arg #2397 32945:811:50-32962:811:67 name="kind"
-            value: literal #2396 32951:811:56-32962:811:67 value=string:"io.exists"
-    declaration: function-decl #2462 33197:816:1-33539:829:1 name="@3::source_root"
-      param: param #2402 33213:816:17-33225:816:29 name="file"
-        type: type-ref #2401 33219:816:23-33225:816:29 name="String"
-      result: type-ref #2404 33230:816:34-33242:816:46 name="List"
-        arg: type-ref #2403 33235:816:39-33241:816:45 name="String"
-      body: binding #2407 33245:817:3-33268:818:1 name="real"
-        value: call #2406 33252:817:10-33267:817:25 name="Path.real" piped=false
-          arg: name-ref #2405 33262:817:20-33266:817:24 name="file"
-      body: if-stmt #2414 33270:818:3-33293:819:1 guard
-        branch: if-branch #2413 33270:818:3-33292:818:25
-          condition: unary #2412 33283:818:16-33292:818:25 op=not op-span=33283:818:16-33284:818:17
-            operand: field-access #2411 33284:818:17-33292:818:25 name="ok?"
-              target: name-ref #2410 33284:818:17-33288:818:21 name="real"
-          body: return-stmt #2409 33270:818:3-33279:818:12
-            value: list-lit #2408 33277:818:10-33279:818:12
-      body: binding #2417 33296:820:3-33316:821:1 name="path"
-        value: field-access #2416 33303:820:10-33315:820:22 name="unwrap!"
-          target: name-ref #2415 33303:820:10-33307:820:14 name="real"
-      body: binding #2421 33318:821:3-33342:822:1 name="parts"
-        value: method-call #2420 33326:821:11-33341:821:26 name="split"
-          target: name-ref #2418 33326:821:11-33330:821:15 name="path"
-          arg: literal #2419 33337:821:22-33340:821:25 value=string:"/"
-      body: binding #2429 33344:822:3-33380:823:1 name="tail"
-        value: field-access #2428 33351:822:10-33379:822:38 name="length"
-          target: index-access #2427 33351:822:10-33372:822:31
-            target: name-ref #2422 33351:822:10-33356:822:15 name="parts"
-            index: binary #2426 33357:822:16-33371:822:30 op=minus op-span=33368:822:27-33369:822:28
-              left: field-access #2424 33357:822:16-33367:822:26 name="size"
-                target: name-ref #2423 33357:822:16-33362:822:21 name="parts"
-              right: literal #2425 33370:822:29-33371:822:30 value=int:1
-      body: if-stmt #2437 33382:823:3-33415:824:1 guard
-        branch: if-branch #2436 33382:823:3-33414:823:35
-          condition: binary #2435 33395:823:16-33414:823:35 op=equal op-span=33400:823:21-33402:823:23
-            left: name-ref #2432 33395:823:16-33399:823:20 name="tail"
-            right: field-access #2434 33403:823:24-33414:823:35 name="length"
-              target: name-ref #2433 33403:823:24-33407:823:28 name="path"
-          body: return-stmt #2431 33382:823:3-33391:823:12
-            value: list-lit #2430 33389:823:10-33391:823:12
-      body: if-stmt #2449 33418:825:3-33475:826:1 guard
-        branch: if-branch #2448 33418:825:3-33474:825:59
-          condition: binary #2447 33451:825:36-33474:825:59 op=equal op-span=33460:825:45-33462:825:47
-            left: binary #2444 33451:825:36-33459:825:44 op=plus op-span=33456:825:41-33457:825:42
-              left: name-ref #2442 33451:825:36-33455:825:40 name="tail"
-              right: literal #2443 33458:825:43-33459:825:44 value=int:1
-            right: field-access #2446 33463:825:48-33474:825:59 name="length"
-              target: name-ref #2445 33463:825:48-33467:825:52 name="path"
-          body: return-stmt #2441 33418:825:3-33447:825:32
-            value: list-lit #2440 33425:825:10-33447:825:32
-              element: literal #2438 33426:825:11-33441:825:26 value=string:"--source-root"
-              element: literal #2439 33443:825:28-33446:825:31 value=string:"/"
-      body: return-stmt #2461 33478:827:3-33534:827:59 implicit
-        value: list-lit #2460 33478:827:3-33534:827:59
-          element: literal #2450 33479:827:4-33494:827:19 value=string:"--source-root"
-          element: method-call #2459 33496:827:21-33533:827:58 name="slice"
-            target: name-ref #2451 33496:827:21-33500:827:25 name="path"
-            arg: literal #2452 33507:827:32-33508:827:33 value=int:0
-            arg: binary #2458 33510:827:35-33532:827:57 op=minus op-span=33529:827:54-33530:827:55
-              left: binary #2456 33510:827:35-33528:827:53 op=minus op-span=33522:827:47-33523:827:48
-                left: field-access #2454 33510:827:35-33521:827:46 name="length"
-                  target: name-ref #2453 33510:827:35-33514:827:39 name="path"
-                right: name-ref #2455 33524:827:49-33528:827:53 name="tail"
-              right: literal #2457 33531:827:56-33532:827:57 value=int:1
-    declaration: function-decl #2483 33649:831:1-33880:837:1 name="@3::not_started"
-      param: param #2464 33665:831:17-33677:831:29 name="ctx"
-        type: type-ref #2463 33670:831:22-33677:831:29 name="@3::Context"
-      param: param #2466 33679:831:31-33691:831:43 name="what"
-        type: type-ref #2465 33685:831:37-33691:831:43 name="String"
-      result: type-ref #2467 33696:831:48-33700:831:52 name="Void"
-      body: case-stmt #2482 33703:832:3-33876:836:1
-        value: field-access #2470 33708:832:8-33728:832:28 name="program"
-          target: field-access #2469 33708:832:8-33720:832:20 name="scenario"
-            target: name-ref #2468 33708:832:8-33711:832:11 name="ctx"
-        arm: case-arm #2478 33733:833:5-33837:834:1
-          pattern: variant-pattern #2471 33733:833:5-33751:833:23 enum="@3::Program" variant="Running" bindings=[-]
-          body: expr-stmt #2477 33755:833:27-33837:834:1
-            value: call #2476 33755:833:27-33836:833:108 name="@3::halt" piped=false
-              arg: name-ref #2472 33760:833:32-33763:833:35 name="ctx"
-              arg: literal #2473 33765:833:37-33786:833:58 value=string:"RUNTIME-BDD-CONTEXT"
-              arg: interpolation #2475 33788:833:60-33835:833:107
-                part: name-ref #2474 33791:833:63-33795:833:67 name="what"
+            part: name-ref #2430 33438:824:41-33439:824:42 name="n"
+        body: binding #2437 33446:825:5-33493:826:1 name="made"
+          value: call #2436 33453:825:12-33492:825:51 name="File.open" piped=false
+            arg: name-ref #2433 33463:825:22-33467:825:26 name="name"
+            arg: literal #2434 33469:825:28-33485:825:44 value=string:"create_private"
+            arg: literal #2435 33487:825:46-33491:825:50 value=int:5000
+        body: if-stmt #2449 33497:826:5-33580:830:1
+          branch: if-branch #2448 33497:826:5-33572:829:1
+            condition: field-access #2439 33500:826:8-33508:826:16 name="ok?"
+              target: name-ref #2438 33500:826:8-33504:826:12 name="made"
+            body: binding #2444 33515:827:7-33550:828:1 name="_"
+              value: call #2443 33519:827:11-33549:827:41 name="File.close" piped=false
+                arg: field-access #2441 33530:827:22-33542:827:34 name="unwrap!"
+                  target: name-ref #2440 33530:827:22-33534:827:26 name="made"
+                arg: literal #2442 33544:827:36-33548:827:40 value=int:5000
+            body: return-stmt #2447 33556:828:7-33572:829:1
+              value: call #2446 33563:828:14-33571:828:22 name="ok" piped=false
+                arg: name-ref #2445 33566:828:17-33570:828:21 name="name"
+      body: return-stmt #2455 33589:832:3-33654:832:68 implicit
+        value: call #2454 33589:832:3-33654:832:68 name="error" piped=false
+          arg: literal #2451 33595:832:9-33634:832:48 value=string:"no free name for the compiled program"
+          arg: named-arg #2453 33636:832:50-33653:832:67 name="kind"
+            value: literal #2452 33642:832:56-33653:832:67 value=string:"io.exists"
+    declaration: function-decl #2518 33888:837:1-34230:850:1 name="@3::source_root"
+      param: param #2458 33904:837:17-33916:837:29 name="file"
+        type: type-ref #2457 33910:837:23-33916:837:29 name="String"
+      result: type-ref #2460 33921:837:34-33933:837:46 name="List"
+        arg: type-ref #2459 33926:837:39-33932:837:45 name="String"
+      body: binding #2463 33936:838:3-33959:839:1 name="real"
+        value: call #2462 33943:838:10-33958:838:25 name="Path.real" piped=false
+          arg: name-ref #2461 33953:838:20-33957:838:24 name="file"
+      body: if-stmt #2470 33961:839:3-33984:840:1 guard
+        branch: if-branch #2469 33961:839:3-33983:839:25
+          condition: unary #2468 33974:839:16-33983:839:25 op=not op-span=33974:839:16-33975:839:17
+            operand: field-access #2467 33975:839:17-33983:839:25 name="ok?"
+              target: name-ref #2466 33975:839:17-33979:839:21 name="real"
+          body: return-stmt #2465 33961:839:3-33970:839:12
+            value: list-lit #2464 33968:839:10-33970:839:12
+      body: binding #2473 33987:841:3-34007:842:1 name="path"
+        value: field-access #2472 33994:841:10-34006:841:22 name="unwrap!"
+          target: name-ref #2471 33994:841:10-33998:841:14 name="real"
+      body: binding #2477 34009:842:3-34033:843:1 name="parts"
+        value: method-call #2476 34017:842:11-34032:842:26 name="split"
+          target: name-ref #2474 34017:842:11-34021:842:15 name="path"
+          arg: literal #2475 34028:842:22-34031:842:25 value=string:"/"
+      body: binding #2485 34035:843:3-34071:844:1 name="tail"
+        value: field-access #2484 34042:843:10-34070:843:38 name="length"
+          target: index-access #2483 34042:843:10-34063:843:31
+            target: name-ref #2478 34042:843:10-34047:843:15 name="parts"
+            index: binary #2482 34048:843:16-34062:843:30 op=minus op-span=34059:843:27-34060:843:28
+              left: field-access #2480 34048:843:16-34058:843:26 name="size"
+                target: name-ref #2479 34048:843:16-34053:843:21 name="parts"
+              right: literal #2481 34061:843:29-34062:843:30 value=int:1
+      body: if-stmt #2493 34073:844:3-34106:845:1 guard
+        branch: if-branch #2492 34073:844:3-34105:844:35
+          condition: binary #2491 34086:844:16-34105:844:35 op=equal op-span=34091:844:21-34093:844:23
+            left: name-ref #2488 34086:844:16-34090:844:20 name="tail"
+            right: field-access #2490 34094:844:24-34105:844:35 name="length"
+              target: name-ref #2489 34094:844:24-34098:844:28 name="path"
+          body: return-stmt #2487 34073:844:3-34082:844:12
+            value: list-lit #2486 34080:844:10-34082:844:12
+      body: if-stmt #2505 34109:846:3-34166:847:1 guard
+        branch: if-branch #2504 34109:846:3-34165:846:59
+          condition: binary #2503 34142:846:36-34165:846:59 op=equal op-span=34151:846:45-34153:846:47
+            left: binary #2500 34142:846:36-34150:846:44 op=plus op-span=34147:846:41-34148:846:42
+              left: name-ref #2498 34142:846:36-34146:846:40 name="tail"
+              right: literal #2499 34149:846:43-34150:846:44 value=int:1
+            right: field-access #2502 34154:846:48-34165:846:59 name="length"
+              target: name-ref #2501 34154:846:48-34158:846:52 name="path"
+          body: return-stmt #2497 34109:846:3-34138:846:32
+            value: list-lit #2496 34116:846:10-34138:846:32
+              element: literal #2494 34117:846:11-34132:846:26 value=string:"--source-root"
+              element: literal #2495 34134:846:28-34137:846:31 value=string:"/"
+      body: return-stmt #2517 34169:848:3-34225:848:59 implicit
+        value: list-lit #2516 34169:848:3-34225:848:59
+          element: literal #2506 34170:848:4-34185:848:19 value=string:"--source-root"
+          element: method-call #2515 34187:848:21-34224:848:58 name="slice"
+            target: name-ref #2507 34187:848:21-34191:848:25 name="path"
+            arg: literal #2508 34198:848:32-34199:848:33 value=int:0
+            arg: binary #2514 34201:848:35-34223:848:57 op=minus op-span=34220:848:54-34221:848:55
+              left: binary #2512 34201:848:35-34219:848:53 op=minus op-span=34213:848:47-34214:848:48
+                left: field-access #2510 34201:848:35-34212:848:46 name="length"
+                  target: name-ref #2509 34201:848:35-34205:848:39 name="path"
+                right: name-ref #2511 34215:848:49-34219:848:53 name="tail"
+              right: literal #2513 34222:848:56-34223:848:57 value=int:1
+    declaration: function-decl #2539 34340:852:1-34571:858:1 name="@3::not_started"
+      param: param #2520 34356:852:17-34368:852:29 name="ctx"
+        type: type-ref #2519 34361:852:22-34368:852:29 name="@3::Context"
+      param: param #2522 34370:852:31-34382:852:43 name="what"
+        type: type-ref #2521 34376:852:37-34382:852:43 name="String"
+      result: type-ref #2523 34387:852:48-34391:852:52 name="Void"
+      body: case-stmt #2538 34394:853:3-34567:857:1
+        value: field-access #2526 34399:853:8-34419:853:28 name="program"
+          target: field-access #2525 34399:853:8-34411:853:20 name="scenario"
+            target: name-ref #2524 34399:853:8-34402:853:11 name="ctx"
+        arm: case-arm #2534 34424:854:5-34528:855:1
+          pattern: variant-pattern #2527 34424:854:5-34442:854:23 enum="@3::Program" variant="Running" bindings=[-]
+          body: expr-stmt #2533 34446:854:27-34528:855:1
+            value: call #2532 34446:854:27-34527:854:108 name="@3::halt" piped=false
+              arg: name-ref #2528 34451:854:32-34454:854:35 name="ctx"
+              arg: literal #2529 34456:854:37-34477:854:58 value=string:"RUNTIME-BDD-CONTEXT"
+              arg: interpolation #2531 34479:854:60-34526:854:107
+                part: name-ref #2530 34482:854:63-34486:854:67 name="what"
                 part: text " must be set before the program starts"
-        arm: case-arm #2481 33841:834:5-33870:835:1
-          pattern: variant-pattern #2479 33841:834:5-33859:834:23 enum="@3::Program" variant="NotStarted" bindings=[]
-          body: return-stmt #2480 33863:834:27-33870:835:1
-    declaration: function-decl #2512 33881:838:1-34163:846:1 name="@3::program"
-      param: param #2485 33893:838:13-33905:838:25 name="ctx"
-        type: type-ref #2484 33898:838:18-33905:838:25 name="@3::Context"
-      result: type-ref #2486 33910:838:30-33917:838:37 name="Process"
-      body: binding #2491 33920:839:3-33995:840:1 name="found"
-        type: type-ref #2488 33927:839:10-33942:839:25 name="Result"
-          arg: type-ref #2487 33934:839:17-33941:839:24 name="Process"
-        value: call #2490 33945:839:28-33994:839:77 name="error" piped=false
-          arg: literal #2489 33951:839:34-33993:839:76 value=string:"start a program before using its streams"
-      body: case-stmt #2508 33997:840:3-34143:844:1
-        value: field-access #2494 34002:840:8-34022:840:28 name="program"
-          target: field-access #2493 34002:840:8-34014:840:20 name="scenario"
-            target: name-ref #2492 34002:840:8-34005:840:11 name="ctx"
-        arm: case-arm #2499 34027:841:5-34063:842:1
-          pattern: variant-pattern #2495 34027:841:5-34045:841:23 enum="@3::Program" variant="Running" bindings=["p"]
-          body: binding #2498 34049:841:27-34063:842:1 name="found"
-            value: call #2497 34057:841:35-34062:841:40 name="ok" piped=false
-              arg: name-ref #2496 34060:841:38-34061:841:39 name="p"
-        arm: case-arm #2507 34067:842:5-34137:843:1
-          pattern: variant-pattern #2500 34067:842:5-34085:842:23 enum="@3::Program" variant="NotStarted" bindings=[]
-          body: expr-stmt #2506 34089:842:27-34137:843:1
-            value: call #2505 34089:842:27-34136:842:74 name="@3::halt" piped=false
-              arg: name-ref #2501 34094:842:32-34097:842:35 name="ctx"
-              arg: literal #2502 34099:842:37-34120:842:58 value=string:"RUNTIME-BDD-CONTEXT"
-              arg: field-access #2504 34122:842:60-34135:842:73 name="message"
-                target: name-ref #2503 34122:842:60-34127:842:65 name="found"
-      body: return-stmt #2511 34145:844:3-34158:844:16 implicit
-        value: field-access #2510 34145:844:3-34158:844:16 name="unwrap!"
-          target: name-ref #2509 34145:844:3-34150:844:8 name="found"
-    declaration: function-decl #2548 34164:847:1-34442:855:1 name="@3::send"
-      param: param #2514 34173:847:10-34185:847:22 name="ctx"
-        type: type-ref #2513 34178:847:15-34185:847:22 name="@3::Context"
-      param: param #2516 34187:847:24-34199:847:36 name="text"
-        type: type-ref #2515 34193:847:30-34199:847:36 name="String"
-      result: type-ref #2517 34204:847:41-34211:847:48 name="@3::Context"
-      body: binding #2523 34214:848:3-34260:849:1 name="sent"
-        value: call #2522 34221:848:10-34259:848:48 name="Process.send" piped=false
-          arg: call #2519 34234:848:23-34246:848:35 name="@3::program" piped=false
-            arg: name-ref #2518 34242:848:31-34245:848:34 name="ctx"
-          arg: name-ref #2520 34248:848:37-34252:848:41 name="text"
-          arg: literal #2521 34254:848:43-34258:848:47 value=int:5000
-      body: if-stmt #2538 34262:849:3-34395:852:1
-        branch: if-branch #2537 34262:849:3-34389:851:1
-          condition: binary #2531 34265:849:6-34324:849:65 op=and op-span=34278:849:19-34281:849:22
-            left: unary #2526 34265:849:6-34277:849:18 op=not op-span=34265:849:6-34268:849:9
-              operand: field-access #2525 34269:849:10-34277:849:18 name="ok?"
-                target: name-ref #2524 34269:849:10-34273:849:14 name="sent"
-            right: binary #2530 34282:849:23-34324:849:65 op=equal op-span=34295:849:36-34297:849:38
-              left: field-access #2528 34282:849:23-34294:849:35 name="message"
-                target: name-ref #2527 34282:849:23-34286:849:27 name="sent"
-              right: literal #2529 34298:849:39-34324:849:65 value=string:"process: stdin is closed"
-          body: expr-stmt #2536 34329:850:5-34389:851:1
-            value: call #2535 34329:850:5-34388:850:64 name="@3::halt" piped=false
-              arg: name-ref #2532 34334:850:10-34337:850:13 name="ctx"
-              arg: literal #2533 34339:850:15-34360:850:36 value=string:"RUNTIME-BDD-CONTEXT"
-              arg: literal #2534 34362:850:38-34387:850:63 value=string:"stdin is already closed"
-      body: expr-stmt #2545 34397:852:3-34432:853:1
-        value: call #2544 34397:852:3-34431:852:37 name="@3::check" piped=false
-          arg: name-ref #2539 34403:852:9-34406:852:12 name="ctx"
-          arg: field-access #2541 34408:852:14-34416:852:22 name="ok?"
-            target: name-ref #2540 34408:852:14-34412:852:18 name="sent"
-          arg: field-access #2543 34418:852:24-34430:852:36 name="message"
-            target: name-ref #2542 34418:852:24-34422:852:28 name="sent"
-      body: return-stmt #2547 34434:853:3-34437:853:6 implicit
-        value: name-ref #2546 34434:853:3-34437:853:6 name="ctx"
-    declaration: function-decl #2566 34443:856:1-34591:861:1 name="@3::raw_line"
-      param: param #2550 34456:856:14-34468:856:26 name="ctx"
-        type: type-ref #2549 34461:856:19-34468:856:26 name="@3::Context"
-      param: param #2552 34470:856:28-34485:856:43 name="timeout_ms"
-        type: type-ref #2551 34482:856:40-34485:856:43 name="Int"
-      result: type-ref #2554 34490:856:48-34504:856:62 name="Result"
-        arg: type-ref #2553 34497:856:55-34503:856:61 name="String"
-      body: binding #2557 34507:857:3-34524:858:1 name="p"
-        value: call #2556 34511:857:7-34523:857:19 name="@3::program" piped=false
-          arg: name-ref #2555 34519:857:15-34522:857:18 name="ctx"
-      body: expr-stmt #2561 34526:858:3-34552:859:1
-        value: call #2560 34526:858:3-34551:858:28 name="@3::positive" piped=false
-          arg: name-ref #2558 34535:858:12-34538:858:15 name="ctx"
-          arg: name-ref #2559 34540:858:17-34550:858:27 name="timeout_ms"
-      body: return-stmt #2565 34554:859:3-34586:859:35 implicit
-        value: call #2564 34554:859:3-34586:859:35 name="Process.read_line" piped=false
-          arg: name-ref #2562 34572:859:21-34573:859:22 name="p"
-          arg: name-ref #2563 34575:859:24-34585:859:34 name="timeout_ms"
-    declaration: function-decl #2601 34592:862:1-34875:870:1 name="@3::next_line"
-      param: param #2568 34606:862:15-34618:862:27 name="ctx"
-        type: type-ref #2567 34611:862:20-34618:862:27 name="@3::Context"
-      param: param #2570 34620:862:29-34635:862:44 name="timeout_ms"
-        type: type-ref #2569 34632:862:41-34635:862:44 name="Int"
-      result: type-ref #2571 34640:862:49-34646:862:55 name="String"
-      body: binding #2575 34649:863:3-34682:864:1 name="line"
-        value: call #2574 34656:863:10-34681:863:35 name="@3::raw_line" piped=false
-          arg: name-ref #2572 34665:863:19-34668:863:22 name="ctx"
-          arg: name-ref #2573 34670:863:24-34680:863:34 name="timeout_ms"
-      body: if-stmt #2590 34684:864:3-34819:867:1
-        branch: if-branch #2589 34684:864:3-34813:866:1
-          condition: binary #2583 34687:864:6-34732:864:51 op=and op-span=34700:864:19-34703:864:22
-            left: unary #2578 34687:864:6-34699:864:18 op=not op-span=34687:864:6-34690:864:9
-              operand: field-access #2577 34691:864:10-34699:864:18 name="ok?"
-                target: name-ref #2576 34691:864:10-34695:864:14 name="line"
-            right: binary #2582 34704:864:23-34732:864:51 op=equal op-span=34717:864:36-34719:864:38
-              left: field-access #2580 34704:864:23-34716:864:35 name="message"
-                target: name-ref #2579 34704:864:23-34708:864:27 name="line"
-              right: call #2581 34720:864:39-34732:864:51 name="@3::ended_text" piped=false
-          body: expr-stmt #2588 34737:865:5-34813:866:1
-            value: call #2587 34737:865:5-34812:865:80 name="@3::halt" piped=false
-              arg: name-ref #2584 34742:865:10-34745:865:13 name="ctx"
-              arg: literal #2585 34747:865:15-34770:865:38 value=string:"RUNTIME-BDD-ASSERTION"
-              arg: literal #2586 34772:865:40-34811:865:79 value=string:"stdout ended before the expected line"
-      body: expr-stmt #2597 34821:867:3-34856:868:1
-        value: call #2596 34821:867:3-34855:867:37 name="@3::check" piped=false
-          arg: name-ref #2591 34827:867:9-34830:867:12 name="ctx"
-          arg: field-access #2593 34832:867:14-34840:867:22 name="ok?"
-            target: name-ref #2592 34832:867:14-34836:867:18 name="line"
-          arg: field-access #2595 34842:867:24-34854:867:36 name="message"
-            target: name-ref #2594 34842:867:24-34846:867:28 name="line"
-      body: return-stmt #2600 34858:868:3-34870:868:15 implicit
-        value: field-access #2599 34858:868:3-34870:868:15 name="unwrap!"
-          target: name-ref #2598 34858:868:3-34862:868:7 name="line"
-    declaration: function-decl #2621 34876:871:1-35048:877:1 name="@3::exited"
-      param: param #2603 34887:871:12-34899:871:24 name="ctx"
-        type: type-ref #2602 34892:871:17-34899:871:24 name="@3::Context"
-      param: param #2605 34901:871:26-34911:871:36 name="p"
-        type: type-ref #2604 34904:871:29-34911:871:36 name="Process"
-      result: type-ref #2606 34916:871:41-34923:871:48 name="Process"
-      body: if-stmt #2618 34926:872:3-35040:875:1
-        branch: if-branch #2617 34926:872:3-35034:874:1
-          condition: unary #2611 34929:872:6-34955:872:32 op=not op-span=34929:872:6-34932:872:9
-            operand: field-access #2610 34933:872:10-34955:872:32 name="ok?"
-              target: call #2609 34933:872:10-34951:872:28 name="Process.wait" piped=false
-                arg: name-ref #2607 34946:872:23-34947:872:24 name="p"
-                arg: literal #2608 34949:872:26-34950:872:27 value=int:1
-          body: expr-stmt #2616 34960:873:5-35034:874:1
-            value: call #2615 34960:873:5-35033:873:78 name="@3::halt" piped=false
-              arg: name-ref #2612 34965:873:10-34968:873:13 name="ctx"
-              arg: literal #2613 34970:873:15-34991:873:36 value=string:"RUNTIME-BDD-CONTEXT"
-              arg: literal #2614 34993:873:38-35032:873:77 value=string:"complete output requires program exit"
-      body: return-stmt #2620 35042:875:3-35043:875:4 implicit
-        value: name-ref #2619 35042:875:3-35043:875:4 name="p"
-    declaration: function-decl #2658 35049:878:1-35367:887:1 name="@3::finished"
-      param: param #2623 35062:878:14-35074:878:26 name="ctx"
-        type: type-ref #2622 35067:878:19-35074:878:26 name="@3::Context"
-      param: param #2625 35076:878:28-35086:878:38 name="p"
-        type: type-ref #2624 35079:878:31-35086:878:38 name="Process"
-      result: type-ref #2626 35091:878:43-35105:878:57 name="Process.Output"
-      body: binding #2630 35108:879:3-35141:880:1 name="output"
-        value: call #2629 35117:879:12-35140:879:35 name="Process.output" piped=false
-          arg: name-ref #2627 35132:879:27-35133:879:28 name="p"
-          arg: literal #2628 35135:879:30-35139:879:34 value=int:5000
-      body: expr-stmt #2637 35143:880:3-35182:881:1
-        value: call #2636 35143:880:3-35181:880:41 name="@3::check" piped=false
-          arg: name-ref #2631 35149:880:9-35152:880:12 name="ctx"
-          arg: field-access #2633 35154:880:14-35164:880:24 name="ok?"
-            target: name-ref #2632 35154:880:14-35160:880:20 name="output"
-          arg: field-access #2635 35166:880:26-35180:880:40 name="message"
-            target: name-ref #2634 35166:880:26-35172:880:32 name="output"
-      body: expr-stmt #2644 35184:881:3-35236:882:1
-        value: call #2643 35184:881:3-35235:881:54 name="@3::check" piped=false
-          arg: name-ref #2638 35190:881:9-35193:881:12 name="ctx"
-          arg: field-access #2641 35195:881:14-35216:881:35 name="closed"
-            target: field-access #2640 35195:881:14-35209:881:28 name="unwrap!"
-              target: name-ref #2639 35195:881:14-35201:881:20 name="output"
-          arg: call #2642 35218:881:37-35234:881:53 name="@3::timed_out_text" piped=false
-      body: if-stmt #2654 35238:882:3-35346:885:1
-        branch: if-branch #2653 35238:882:3-35340:884:1
-          condition: field-access #2647 35241:882:6-35265:882:30 name="truncated"
-            target: field-access #2646 35241:882:6-35255:882:20 name="unwrap!"
-              target: name-ref #2645 35241:882:6-35247:882:12 name="output"
-          body: expr-stmt #2652 35270:883:5-35340:884:1
-            value: call #2651 35270:883:5-35339:883:74 name="@3::halt" piped=false
-              arg: name-ref #2648 35275:883:10-35278:883:13 name="ctx"
-              arg: literal #2649 35280:883:15-35306:883:41 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
-              arg: literal #2650 35308:883:43-35338:883:73 value=string:"program output exceeds 1 MiB"
-      body: return-stmt #2657 35348:885:3-35362:885:17 implicit
-        value: field-access #2656 35348:885:3-35362:885:17 name="unwrap!"
-          target: name-ref #2655 35348:885:3-35354:885:9 name="output"
-    declaration: function-decl #2674 35368:888:1-35526:893:1 name="@3::positive"
-      param: param #2660 35381:888:14-35393:888:26 name="ctx"
-        type: type-ref #2659 35386:888:19-35393:888:26 name="@3::Context"
-      param: param #2662 35395:888:28-35410:888:43 name="timeout_ms"
-        type: type-ref #2661 35407:888:40-35410:888:43 name="Int"
-      result: type-ref #2663 35415:888:48-35419:888:52 name="Void"
-      body: if-stmt #2673 35422:889:3-35522:892:1
-        branch: if-branch #2672 35422:889:3-35516:891:1
-          condition: binary #2666 35425:889:6-35440:889:21 op=less-equal op-span=35436:889:17-35438:889:19
-            left: name-ref #2664 35425:889:6-35435:889:16 name="timeout_ms"
-            right: literal #2665 35439:889:20-35440:889:21 value=int:0
-          body: expr-stmt #2671 35445:890:5-35516:891:1
-            value: call #2670 35445:890:5-35515:890:75 name="@3::halt" piped=false
-              arg: name-ref #2667 35450:890:10-35453:890:13 name="ctx"
-              arg: literal #2668 35455:890:15-35476:890:36 value=string:"RUNTIME-BDD-TIMEOUT"
-              arg: literal #2669 35478:890:38-35514:890:74 value=string:"timeout must be a positive integer"
-    declaration: function-decl #2714 35603:895:1-35984:904:1 name="@3::check"
-      param: param #2676 35613:895:11-35625:895:23 name="ctx"
-        type: type-ref #2675 35618:895:16-35625:895:23 name="@3::Context"
-      param: param #2678 35627:895:25-35637:895:35 name="fine"
-        type: type-ref #2677 35633:895:31-35637:895:35 name="Bool"
-      param: param #2680 35639:895:37-35654:895:52 name="message"
-        type: type-ref #2679 35648:895:46-35654:895:52 name="String"
-      result: type-ref #2681 35659:895:57-35663:895:61 name="Void"
-      body: if-stmt #2685 35666:896:3-35681:897:1 guard
-        branch: if-branch #2684 35666:896:3-35680:896:17
-          condition: name-ref #2683 35676:896:13-35680:896:17 name="fine"
-          body: return-stmt #2682 35666:896:3-35672:896:9
-      body: if-stmt #2708 35683:897:3-35941:902:1
-        branch: if-branch #2694 35683:897:3-35778:899:1
-          condition: binary #2688 35686:897:6-35713:897:33 op=equal op-span=35694:897:14-35696:897:16
-            left: name-ref #2686 35686:897:6-35693:897:13 name="message"
-            right: call #2687 35697:897:17-35713:897:33 name="@3::timed_out_text" piped=false
-          body: expr-stmt #2693 35718:898:5-35778:899:1
-            value: call #2692 35718:898:5-35777:898:64 name="@3::halt" piped=false
-              arg: name-ref #2689 35723:898:10-35726:898:13 name="ctx"
-              arg: literal #2690 35728:898:15-35749:898:36 value=string:"RUNTIME-BDD-TIMEOUT"
-              arg: literal #2691 35751:898:38-35776:898:63 value=string:"BDD operation timed out"
-        branch: if-branch #2707 35780:899:3-35935:901:1
-          condition: binary #2701 35786:899:9-35860:899:83 op=or op-span=35809:899:32-35811:899:34
-            left: binary #2697 35786:899:9-35808:899:31 op=equal op-span=35794:899:17-35796:899:19
-              left: name-ref #2695 35786:899:9-35793:899:16 name="message"
-              right: call #2696 35797:899:20-35808:899:31 name="@3::over_text" piped=false
-            right: binary #2700 35812:899:35-35860:899:83 op=equal op-span=35820:899:43-35822:899:45
-              left: name-ref #2698 35812:899:35-35819:899:42 name="message"
-              right: literal #2699 35823:899:46-35860:899:83 value=string:"process: line exceeds 1048576 bytes"
-          body: expr-stmt #2706 35865:900:5-35935:901:1
-            value: call #2705 35865:900:5-35934:900:74 name="@3::halt" piped=false
-              arg: name-ref #2702 35870:900:10-35873:900:13 name="ctx"
-              arg: literal #2703 35875:900:15-35901:900:41 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
-              arg: literal #2704 35903:900:43-35933:900:73 value=string:"program output exceeds 1 MiB"
-      body: expr-stmt #2713 35943:902:3-35980:903:1
-        value: call #2712 35943:902:3-35979:902:39 name="@3::halt" piped=false
-          arg: name-ref #2709 35948:902:8-35951:902:11 name="ctx"
-          arg: literal #2710 35953:902:13-35969:902:29 value=string:"RUNTIME-BDD-IO"
-          arg: name-ref #2711 35971:902:31-35978:902:38 name="message"
-    declaration: function-decl #2732 35985:905:1-36141:908:1 name="@3::compare_text"
-      param: param #2716 36002:905:18-36014:905:30 name="ctx"
-        type: type-ref #2715 36007:905:23-36014:905:30 name="@3::Context"
-      param: param #2718 36016:905:32-36030:905:46 name="actual"
-        type: type-ref #2717 36024:905:40-36030:905:46 name="String"
-      param: param #2720 36032:905:48-36048:905:64 name="expected"
-        type: type-ref #2719 36042:905:58-36048:905:64 name="String"
-      result: type-ref #2721 36053:905:69-36060:905:76 name="@3::Context"
-      body: return-stmt #2731 36063:906:3-36136:906:76 implicit
-        value: call #2730 36063:906:3-36136:906:76 name="@3::compare" piped=false
-          arg: name-ref #2722 36071:906:11-36074:906:14 name="ctx"
-          arg: call #2725 36076:906:16-36101:906:41 name="Test.eq" piped=false
-            arg: name-ref #2723 36084:906:24-36090:906:30 name="actual"
-            arg: name-ref #2724 36092:906:32-36100:906:40 name="expected"
-          arg: field-access #2727 36103:906:43-36119:906:59 name="inspect"
-            target: name-ref #2726 36103:906:43-36111:906:51 name="expected"
-          arg: field-access #2729 36121:906:61-36135:906:75 name="inspect"
-            target: name-ref #2728 36121:906:61-36127:906:67 name="actual"
-    declaration: function-decl #2765 36321:911:1-36694:918:1 name="@3::compare_includes"
-      param: param #2734 36342:911:22-36354:911:34 name="ctx"
-        type: type-ref #2733 36347:911:27-36354:911:34 name="@3::Context"
-      param: param #2736 36356:911:36-36370:911:50 name="actual"
-        type: type-ref #2735 36364:911:44-36370:911:50 name="String"
-      param: param #2738 36372:911:52-36388:911:68 name="expected"
-        type: type-ref #2737 36382:911:62-36388:911:68 name="String"
-      result: type-ref #2739 36393:911:73-36400:911:80 name="@3::Context"
-      body: if-stmt #2749 36403:912:3-36521:915:1
-        branch: if-branch #2748 36403:912:3-36515:914:1
-          condition: binary #2742 36406:912:6-36420:912:20 op=equal op-span=36415:912:15-36417:912:17
-            left: name-ref #2740 36406:912:6-36414:912:14 name="expected"
-            right: literal #2741 36418:912:18-36420:912:20 value=string:""
-          body: expr-stmt #2747 36425:913:5-36515:914:1
-            value: call #2746 36425:913:5-36514:913:94 name="@3::halt" piped=false
-              arg: name-ref #2743 36430:913:10-36433:913:13 name="ctx"
-              arg: literal #2744 36435:913:15-36456:913:36 value=string:"RUNTIME-BDD-CONTEXT"
-              arg: literal #2745 36458:913:38-36513:913:93 value=string:"the text an includes step looks for must not be empty"
-      body: binding #2755 36523:915:3-36612:916:1 name="checked"
-        value: call #2754 36533:915:13-36611:915:91 name="Test.assert" piped=false
-          arg: method-call #2752 36545:915:25-36570:915:50 name="include?"
-            target: name-ref #2750 36545:915:25-36551:915:31 name="actual"
-            arg: name-ref #2751 36561:915:41-36569:915:49 name="expected"
-          arg: literal #2753 36572:915:52-36610:915:90 value=string:"the output does not include the text"
-      body: return-stmt #2764 36614:916:3-36689:916:78 implicit
-        value: call #2763 36614:916:3-36689:916:78 name="@3::compare" piped=false
-          arg: name-ref #2756 36622:916:11-36625:916:14 name="ctx"
-          arg: name-ref #2757 36627:916:16-36634:916:23 name="checked"
-          arg: interpolation #2760 36636:916:25-36672:916:61
+        arm: case-arm #2537 34532:855:5-34561:856:1
+          pattern: variant-pattern #2535 34532:855:5-34550:855:23 enum="@3::Program" variant="NotStarted" bindings=[]
+          body: return-stmt #2536 34554:855:27-34561:856:1
+    declaration: function-decl #2568 34572:859:1-34854:867:1 name="@3::program"
+      param: param #2541 34584:859:13-34596:859:25 name="ctx"
+        type: type-ref #2540 34589:859:18-34596:859:25 name="@3::Context"
+      result: type-ref #2542 34601:859:30-34608:859:37 name="Process"
+      body: binding #2547 34611:860:3-34686:861:1 name="found"
+        type: type-ref #2544 34618:860:10-34633:860:25 name="Result"
+          arg: type-ref #2543 34625:860:17-34632:860:24 name="Process"
+        value: call #2546 34636:860:28-34685:860:77 name="error" piped=false
+          arg: literal #2545 34642:860:34-34684:860:76 value=string:"start a program before using its streams"
+      body: case-stmt #2564 34688:861:3-34834:865:1
+        value: field-access #2550 34693:861:8-34713:861:28 name="program"
+          target: field-access #2549 34693:861:8-34705:861:20 name="scenario"
+            target: name-ref #2548 34693:861:8-34696:861:11 name="ctx"
+        arm: case-arm #2555 34718:862:5-34754:863:1
+          pattern: variant-pattern #2551 34718:862:5-34736:862:23 enum="@3::Program" variant="Running" bindings=["p"]
+          body: binding #2554 34740:862:27-34754:863:1 name="found"
+            value: call #2553 34748:862:35-34753:862:40 name="ok" piped=false
+              arg: name-ref #2552 34751:862:38-34752:862:39 name="p"
+        arm: case-arm #2563 34758:863:5-34828:864:1
+          pattern: variant-pattern #2556 34758:863:5-34776:863:23 enum="@3::Program" variant="NotStarted" bindings=[]
+          body: expr-stmt #2562 34780:863:27-34828:864:1
+            value: call #2561 34780:863:27-34827:863:74 name="@3::halt" piped=false
+              arg: name-ref #2557 34785:863:32-34788:863:35 name="ctx"
+              arg: literal #2558 34790:863:37-34811:863:58 value=string:"RUNTIME-BDD-CONTEXT"
+              arg: field-access #2560 34813:863:60-34826:863:73 name="message"
+                target: name-ref #2559 34813:863:60-34818:863:65 name="found"
+      body: return-stmt #2567 34836:865:3-34849:865:16 implicit
+        value: field-access #2566 34836:865:3-34849:865:16 name="unwrap!"
+          target: name-ref #2565 34836:865:3-34841:865:8 name="found"
+    declaration: function-decl #2604 34855:868:1-35133:876:1 name="@3::send"
+      param: param #2570 34864:868:10-34876:868:22 name="ctx"
+        type: type-ref #2569 34869:868:15-34876:868:22 name="@3::Context"
+      param: param #2572 34878:868:24-34890:868:36 name="text"
+        type: type-ref #2571 34884:868:30-34890:868:36 name="String"
+      result: type-ref #2573 34895:868:41-34902:868:48 name="@3::Context"
+      body: binding #2579 34905:869:3-34951:870:1 name="sent"
+        value: call #2578 34912:869:10-34950:869:48 name="Process.send" piped=false
+          arg: call #2575 34925:869:23-34937:869:35 name="@3::program" piped=false
+            arg: name-ref #2574 34933:869:31-34936:869:34 name="ctx"
+          arg: name-ref #2576 34939:869:37-34943:869:41 name="text"
+          arg: literal #2577 34945:869:43-34949:869:47 value=int:5000
+      body: if-stmt #2594 34953:870:3-35086:873:1
+        branch: if-branch #2593 34953:870:3-35080:872:1
+          condition: binary #2587 34956:870:6-35015:870:65 op=and op-span=34969:870:19-34972:870:22
+            left: unary #2582 34956:870:6-34968:870:18 op=not op-span=34956:870:6-34959:870:9
+              operand: field-access #2581 34960:870:10-34968:870:18 name="ok?"
+                target: name-ref #2580 34960:870:10-34964:870:14 name="sent"
+            right: binary #2586 34973:870:23-35015:870:65 op=equal op-span=34986:870:36-34988:870:38
+              left: field-access #2584 34973:870:23-34985:870:35 name="message"
+                target: name-ref #2583 34973:870:23-34977:870:27 name="sent"
+              right: literal #2585 34989:870:39-35015:870:65 value=string:"process: stdin is closed"
+          body: expr-stmt #2592 35020:871:5-35080:872:1
+            value: call #2591 35020:871:5-35079:871:64 name="@3::halt" piped=false
+              arg: name-ref #2588 35025:871:10-35028:871:13 name="ctx"
+              arg: literal #2589 35030:871:15-35051:871:36 value=string:"RUNTIME-BDD-CONTEXT"
+              arg: literal #2590 35053:871:38-35078:871:63 value=string:"stdin is already closed"
+      body: expr-stmt #2601 35088:873:3-35123:874:1
+        value: call #2600 35088:873:3-35122:873:37 name="@3::check" piped=false
+          arg: name-ref #2595 35094:873:9-35097:873:12 name="ctx"
+          arg: field-access #2597 35099:873:14-35107:873:22 name="ok?"
+            target: name-ref #2596 35099:873:14-35103:873:18 name="sent"
+          arg: field-access #2599 35109:873:24-35121:873:36 name="message"
+            target: name-ref #2598 35109:873:24-35113:873:28 name="sent"
+      body: return-stmt #2603 35125:874:3-35128:874:6 implicit
+        value: name-ref #2602 35125:874:3-35128:874:6 name="ctx"
+    declaration: function-decl #2622 35134:877:1-35282:882:1 name="@3::raw_line"
+      param: param #2606 35147:877:14-35159:877:26 name="ctx"
+        type: type-ref #2605 35152:877:19-35159:877:26 name="@3::Context"
+      param: param #2608 35161:877:28-35176:877:43 name="timeout_ms"
+        type: type-ref #2607 35173:877:40-35176:877:43 name="Int"
+      result: type-ref #2610 35181:877:48-35195:877:62 name="Result"
+        arg: type-ref #2609 35188:877:55-35194:877:61 name="String"
+      body: binding #2613 35198:878:3-35215:879:1 name="p"
+        value: call #2612 35202:878:7-35214:878:19 name="@3::program" piped=false
+          arg: name-ref #2611 35210:878:15-35213:878:18 name="ctx"
+      body: expr-stmt #2617 35217:879:3-35243:880:1
+        value: call #2616 35217:879:3-35242:879:28 name="@3::positive" piped=false
+          arg: name-ref #2614 35226:879:12-35229:879:15 name="ctx"
+          arg: name-ref #2615 35231:879:17-35241:879:27 name="timeout_ms"
+      body: return-stmt #2621 35245:880:3-35277:880:35 implicit
+        value: call #2620 35245:880:3-35277:880:35 name="Process.read_line" piped=false
+          arg: name-ref #2618 35263:880:21-35264:880:22 name="p"
+          arg: name-ref #2619 35266:880:24-35276:880:34 name="timeout_ms"
+    declaration: function-decl #2657 35283:883:1-35566:891:1 name="@3::next_line"
+      param: param #2624 35297:883:15-35309:883:27 name="ctx"
+        type: type-ref #2623 35302:883:20-35309:883:27 name="@3::Context"
+      param: param #2626 35311:883:29-35326:883:44 name="timeout_ms"
+        type: type-ref #2625 35323:883:41-35326:883:44 name="Int"
+      result: type-ref #2627 35331:883:49-35337:883:55 name="String"
+      body: binding #2631 35340:884:3-35373:885:1 name="line"
+        value: call #2630 35347:884:10-35372:884:35 name="@3::raw_line" piped=false
+          arg: name-ref #2628 35356:884:19-35359:884:22 name="ctx"
+          arg: name-ref #2629 35361:884:24-35371:884:34 name="timeout_ms"
+      body: if-stmt #2646 35375:885:3-35510:888:1
+        branch: if-branch #2645 35375:885:3-35504:887:1
+          condition: binary #2639 35378:885:6-35423:885:51 op=and op-span=35391:885:19-35394:885:22
+            left: unary #2634 35378:885:6-35390:885:18 op=not op-span=35378:885:6-35381:885:9
+              operand: field-access #2633 35382:885:10-35390:885:18 name="ok?"
+                target: name-ref #2632 35382:885:10-35386:885:14 name="line"
+            right: binary #2638 35395:885:23-35423:885:51 op=equal op-span=35408:885:36-35410:885:38
+              left: field-access #2636 35395:885:23-35407:885:35 name="message"
+                target: name-ref #2635 35395:885:23-35399:885:27 name="line"
+              right: call #2637 35411:885:39-35423:885:51 name="@3::ended_text" piped=false
+          body: expr-stmt #2644 35428:886:5-35504:887:1
+            value: call #2643 35428:886:5-35503:886:80 name="@3::halt" piped=false
+              arg: name-ref #2640 35433:886:10-35436:886:13 name="ctx"
+              arg: literal #2641 35438:886:15-35461:886:38 value=string:"RUNTIME-BDD-ASSERTION"
+              arg: literal #2642 35463:886:40-35502:886:79 value=string:"stdout ended before the expected line"
+      body: expr-stmt #2653 35512:888:3-35547:889:1
+        value: call #2652 35512:888:3-35546:888:37 name="@3::check" piped=false
+          arg: name-ref #2647 35518:888:9-35521:888:12 name="ctx"
+          arg: field-access #2649 35523:888:14-35531:888:22 name="ok?"
+            target: name-ref #2648 35523:888:14-35527:888:18 name="line"
+          arg: field-access #2651 35533:888:24-35545:888:36 name="message"
+            target: name-ref #2650 35533:888:24-35537:888:28 name="line"
+      body: return-stmt #2656 35549:889:3-35561:889:15 implicit
+        value: field-access #2655 35549:889:3-35561:889:15 name="unwrap!"
+          target: name-ref #2654 35549:889:3-35553:889:7 name="line"
+    declaration: function-decl #2677 35567:892:1-35739:898:1 name="@3::exited"
+      param: param #2659 35578:892:12-35590:892:24 name="ctx"
+        type: type-ref #2658 35583:892:17-35590:892:24 name="@3::Context"
+      param: param #2661 35592:892:26-35602:892:36 name="p"
+        type: type-ref #2660 35595:892:29-35602:892:36 name="Process"
+      result: type-ref #2662 35607:892:41-35614:892:48 name="Process"
+      body: if-stmt #2674 35617:893:3-35731:896:1
+        branch: if-branch #2673 35617:893:3-35725:895:1
+          condition: unary #2667 35620:893:6-35646:893:32 op=not op-span=35620:893:6-35623:893:9
+            operand: field-access #2666 35624:893:10-35646:893:32 name="ok?"
+              target: call #2665 35624:893:10-35642:893:28 name="Process.wait" piped=false
+                arg: name-ref #2663 35637:893:23-35638:893:24 name="p"
+                arg: literal #2664 35640:893:26-35641:893:27 value=int:1
+          body: expr-stmt #2672 35651:894:5-35725:895:1
+            value: call #2671 35651:894:5-35724:894:78 name="@3::halt" piped=false
+              arg: name-ref #2668 35656:894:10-35659:894:13 name="ctx"
+              arg: literal #2669 35661:894:15-35682:894:36 value=string:"RUNTIME-BDD-CONTEXT"
+              arg: literal #2670 35684:894:38-35723:894:77 value=string:"complete output requires program exit"
+      body: return-stmt #2676 35733:896:3-35734:896:4 implicit
+        value: name-ref #2675 35733:896:3-35734:896:4 name="p"
+    declaration: function-decl #2714 35740:899:1-36058:908:1 name="@3::finished"
+      param: param #2679 35753:899:14-35765:899:26 name="ctx"
+        type: type-ref #2678 35758:899:19-35765:899:26 name="@3::Context"
+      param: param #2681 35767:899:28-35777:899:38 name="p"
+        type: type-ref #2680 35770:899:31-35777:899:38 name="Process"
+      result: type-ref #2682 35782:899:43-35796:899:57 name="Process.Output"
+      body: binding #2686 35799:900:3-35832:901:1 name="output"
+        value: call #2685 35808:900:12-35831:900:35 name="Process.output" piped=false
+          arg: name-ref #2683 35823:900:27-35824:900:28 name="p"
+          arg: literal #2684 35826:900:30-35830:900:34 value=int:5000
+      body: expr-stmt #2693 35834:901:3-35873:902:1
+        value: call #2692 35834:901:3-35872:901:41 name="@3::check" piped=false
+          arg: name-ref #2687 35840:901:9-35843:901:12 name="ctx"
+          arg: field-access #2689 35845:901:14-35855:901:24 name="ok?"
+            target: name-ref #2688 35845:901:14-35851:901:20 name="output"
+          arg: field-access #2691 35857:901:26-35871:901:40 name="message"
+            target: name-ref #2690 35857:901:26-35863:901:32 name="output"
+      body: expr-stmt #2700 35875:902:3-35927:903:1
+        value: call #2699 35875:902:3-35926:902:54 name="@3::check" piped=false
+          arg: name-ref #2694 35881:902:9-35884:902:12 name="ctx"
+          arg: field-access #2697 35886:902:14-35907:902:35 name="closed"
+            target: field-access #2696 35886:902:14-35900:902:28 name="unwrap!"
+              target: name-ref #2695 35886:902:14-35892:902:20 name="output"
+          arg: call #2698 35909:902:37-35925:902:53 name="@3::timed_out_text" piped=false
+      body: if-stmt #2710 35929:903:3-36037:906:1
+        branch: if-branch #2709 35929:903:3-36031:905:1
+          condition: field-access #2703 35932:903:6-35956:903:30 name="truncated"
+            target: field-access #2702 35932:903:6-35946:903:20 name="unwrap!"
+              target: name-ref #2701 35932:903:6-35938:903:12 name="output"
+          body: expr-stmt #2708 35961:904:5-36031:905:1
+            value: call #2707 35961:904:5-36030:904:74 name="@3::halt" piped=false
+              arg: name-ref #2704 35966:904:10-35969:904:13 name="ctx"
+              arg: literal #2705 35971:904:15-35997:904:41 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
+              arg: literal #2706 35999:904:43-36029:904:73 value=string:"program output exceeds 1 MiB"
+      body: return-stmt #2713 36039:906:3-36053:906:17 implicit
+        value: field-access #2712 36039:906:3-36053:906:17 name="unwrap!"
+          target: name-ref #2711 36039:906:3-36045:906:9 name="output"
+    declaration: function-decl #2730 36059:909:1-36217:914:1 name="@3::positive"
+      param: param #2716 36072:909:14-36084:909:26 name="ctx"
+        type: type-ref #2715 36077:909:19-36084:909:26 name="@3::Context"
+      param: param #2718 36086:909:28-36101:909:43 name="timeout_ms"
+        type: type-ref #2717 36098:909:40-36101:909:43 name="Int"
+      result: type-ref #2719 36106:909:48-36110:909:52 name="Void"
+      body: if-stmt #2729 36113:910:3-36213:913:1
+        branch: if-branch #2728 36113:910:3-36207:912:1
+          condition: binary #2722 36116:910:6-36131:910:21 op=less-equal op-span=36127:910:17-36129:910:19
+            left: name-ref #2720 36116:910:6-36126:910:16 name="timeout_ms"
+            right: literal #2721 36130:910:20-36131:910:21 value=int:0
+          body: expr-stmt #2727 36136:911:5-36207:912:1
+            value: call #2726 36136:911:5-36206:911:75 name="@3::halt" piped=false
+              arg: name-ref #2723 36141:911:10-36144:911:13 name="ctx"
+              arg: literal #2724 36146:911:15-36167:911:36 value=string:"RUNTIME-BDD-TIMEOUT"
+              arg: literal #2725 36169:911:38-36205:911:74 value=string:"timeout must be a positive integer"
+    declaration: function-decl #2770 36294:916:1-36675:925:1 name="@3::check"
+      param: param #2732 36304:916:11-36316:916:23 name="ctx"
+        type: type-ref #2731 36309:916:16-36316:916:23 name="@3::Context"
+      param: param #2734 36318:916:25-36328:916:35 name="fine"
+        type: type-ref #2733 36324:916:31-36328:916:35 name="Bool"
+      param: param #2736 36330:916:37-36345:916:52 name="message"
+        type: type-ref #2735 36339:916:46-36345:916:52 name="String"
+      result: type-ref #2737 36350:916:57-36354:916:61 name="Void"
+      body: if-stmt #2741 36357:917:3-36372:918:1 guard
+        branch: if-branch #2740 36357:917:3-36371:917:17
+          condition: name-ref #2739 36367:917:13-36371:917:17 name="fine"
+          body: return-stmt #2738 36357:917:3-36363:917:9
+      body: if-stmt #2764 36374:918:3-36632:923:1
+        branch: if-branch #2750 36374:918:3-36469:920:1
+          condition: binary #2744 36377:918:6-36404:918:33 op=equal op-span=36385:918:14-36387:918:16
+            left: name-ref #2742 36377:918:6-36384:918:13 name="message"
+            right: call #2743 36388:918:17-36404:918:33 name="@3::timed_out_text" piped=false
+          body: expr-stmt #2749 36409:919:5-36469:920:1
+            value: call #2748 36409:919:5-36468:919:64 name="@3::halt" piped=false
+              arg: name-ref #2745 36414:919:10-36417:919:13 name="ctx"
+              arg: literal #2746 36419:919:15-36440:919:36 value=string:"RUNTIME-BDD-TIMEOUT"
+              arg: literal #2747 36442:919:38-36467:919:63 value=string:"BDD operation timed out"
+        branch: if-branch #2763 36471:920:3-36626:922:1
+          condition: binary #2757 36477:920:9-36551:920:83 op=or op-span=36500:920:32-36502:920:34
+            left: binary #2753 36477:920:9-36499:920:31 op=equal op-span=36485:920:17-36487:920:19
+              left: name-ref #2751 36477:920:9-36484:920:16 name="message"
+              right: call #2752 36488:920:20-36499:920:31 name="@3::over_text" piped=false
+            right: binary #2756 36503:920:35-36551:920:83 op=equal op-span=36511:920:43-36513:920:45
+              left: name-ref #2754 36503:920:35-36510:920:42 name="message"
+              right: literal #2755 36514:920:46-36551:920:83 value=string:"process: line exceeds 1048576 bytes"
+          body: expr-stmt #2762 36556:921:5-36626:922:1
+            value: call #2761 36556:921:5-36625:921:74 name="@3::halt" piped=false
+              arg: name-ref #2758 36561:921:10-36564:921:13 name="ctx"
+              arg: literal #2759 36566:921:15-36592:921:41 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
+              arg: literal #2760 36594:921:43-36624:921:73 value=string:"program output exceeds 1 MiB"
+      body: expr-stmt #2769 36634:923:3-36671:924:1
+        value: call #2768 36634:923:3-36670:923:39 name="@3::halt" piped=false
+          arg: name-ref #2765 36639:923:8-36642:923:11 name="ctx"
+          arg: literal #2766 36644:923:13-36660:923:29 value=string:"RUNTIME-BDD-IO"
+          arg: name-ref #2767 36662:923:31-36669:923:38 name="message"
+    declaration: function-decl #2788 36676:926:1-36832:929:1 name="@3::compare_text"
+      param: param #2772 36693:926:18-36705:926:30 name="ctx"
+        type: type-ref #2771 36698:926:23-36705:926:30 name="@3::Context"
+      param: param #2774 36707:926:32-36721:926:46 name="actual"
+        type: type-ref #2773 36715:926:40-36721:926:46 name="String"
+      param: param #2776 36723:926:48-36739:926:64 name="expected"
+        type: type-ref #2775 36733:926:58-36739:926:64 name="String"
+      result: type-ref #2777 36744:926:69-36751:926:76 name="@3::Context"
+      body: return-stmt #2787 36754:927:3-36827:927:76 implicit
+        value: call #2786 36754:927:3-36827:927:76 name="@3::compare" piped=false
+          arg: name-ref #2778 36762:927:11-36765:927:14 name="ctx"
+          arg: call #2781 36767:927:16-36792:927:41 name="Test.eq" piped=false
+            arg: name-ref #2779 36775:927:24-36781:927:30 name="actual"
+            arg: name-ref #2780 36783:927:32-36791:927:40 name="expected"
+          arg: field-access #2783 36794:927:43-36810:927:59 name="inspect"
+            target: name-ref #2782 36794:927:43-36802:927:51 name="expected"
+          arg: field-access #2785 36812:927:61-36826:927:75 name="inspect"
+            target: name-ref #2784 36812:927:61-36818:927:67 name="actual"
+    declaration: function-decl #2821 37012:932:1-37385:939:1 name="@3::compare_includes"
+      param: param #2790 37033:932:22-37045:932:34 name="ctx"
+        type: type-ref #2789 37038:932:27-37045:932:34 name="@3::Context"
+      param: param #2792 37047:932:36-37061:932:50 name="actual"
+        type: type-ref #2791 37055:932:44-37061:932:50 name="String"
+      param: param #2794 37063:932:52-37079:932:68 name="expected"
+        type: type-ref #2793 37073:932:62-37079:932:68 name="String"
+      result: type-ref #2795 37084:932:73-37091:932:80 name="@3::Context"
+      body: if-stmt #2805 37094:933:3-37212:936:1
+        branch: if-branch #2804 37094:933:3-37206:935:1
+          condition: binary #2798 37097:933:6-37111:933:20 op=equal op-span=37106:933:15-37108:933:17
+            left: name-ref #2796 37097:933:6-37105:933:14 name="expected"
+            right: literal #2797 37109:933:18-37111:933:20 value=string:""
+          body: expr-stmt #2803 37116:934:5-37206:935:1
+            value: call #2802 37116:934:5-37205:934:94 name="@3::halt" piped=false
+              arg: name-ref #2799 37121:934:10-37124:934:13 name="ctx"
+              arg: literal #2800 37126:934:15-37147:934:36 value=string:"RUNTIME-BDD-CONTEXT"
+              arg: literal #2801 37149:934:38-37204:934:93 value=string:"the text an includes step looks for must not be empty"
+      body: binding #2811 37214:936:3-37303:937:1 name="checked"
+        value: call #2810 37224:936:13-37302:936:91 name="Test.assert" piped=false
+          arg: method-call #2808 37236:936:25-37261:936:50 name="include?"
+            target: name-ref #2806 37236:936:25-37242:936:31 name="actual"
+            arg: name-ref #2807 37252:936:41-37260:936:49 name="expected"
+          arg: literal #2809 37263:936:52-37301:936:90 value=string:"the output does not include the text"
+      body: return-stmt #2820 37305:937:3-37380:937:78 implicit
+        value: call #2819 37305:937:3-37380:937:78 name="@3::compare" piped=false
+          arg: name-ref #2812 37313:937:11-37316:937:14 name="ctx"
+          arg: name-ref #2813 37318:937:16-37325:937:23 name="checked"
+          arg: interpolation #2816 37327:937:25-37363:937:61
             part: text "text including "
-            part: field-access #2759 36654:916:43-36670:916:59 name="inspect"
-              target: name-ref #2758 36654:916:43-36662:916:51 name="expected"
-          arg: field-access #2762 36674:916:63-36688:916:77 name="inspect"
-            target: name-ref #2761 36674:916:63-36680:916:69 name="actual"
-    declaration: function-decl #2817 36695:919:1-37136:934:1 name="@3::compare"
-      param: param #2767 36707:919:13-36719:919:25 name="ctx"
-        type: type-ref #2766 36712:919:18-36719:919:25 name="@3::Context"
-      param: param #2770 36721:919:27-36742:919:48 name="checked"
-        type: type-ref #2769 36730:919:36-36742:919:48 name="Result"
-          arg: type-ref #2768 36737:919:43-36741:919:47 name="Void"
-      param: param #2772 36744:919:50-36760:919:66 name="expected"
-        type: type-ref #2771 36754:919:60-36760:919:66 name="String"
-      param: param #2774 36762:919:68-36776:919:82 name="actual"
-        type: type-ref #2773 36770:919:76-36776:919:82 name="String"
-      result: type-ref #2775 36781:919:87-36788:919:94 name="@3::Context"
-      body: expr-stmt #2778 36791:920:3-36806:921:1
-        value: call #2777 36791:920:3-36805:920:17 name="@3::emit" piped=false
-          arg: literal #2776 36796:920:8-36804:920:16 value=string:"assert"
-      body: if-stmt #2814 36808:921:3-37126:932:1
-        branch: if-branch #2813 36808:921:3-37120:931:1
-          condition: unary #2781 36811:921:6-36826:921:21 op=not op-span=36811:921:6-36814:921:9
-            operand: field-access #2780 36815:921:10-36826:921:21 name="ok?"
-              target: name-ref #2779 36815:921:10-36822:921:17 name="checked"
-          body: binding #2808 36831:922:5-37095:929:1 name="fields"
-            type: type-ref #2784 36839:922:13-36862:922:36 name="Map"
-              arg: type-ref #2782 36843:922:17-36849:922:23 name="String"
-              arg: type-ref #2783 36851:922:25-36861:922:35 name="JSON.Value"
-            value: map-lit #2807 36865:922:39-37094:928:6
-              entry: map-entry #2788 36873:923:7-36899:923:33
-                key: literal #2785 36873:923:7-36880:923:14 value=string:"event"
-                value: call #2787 36882:923:16-36899:923:33 name="JSON.from" piped=false
-                  arg: literal #2786 36892:923:26-36898:923:32 value=string:"fail"
-              entry: map-entry #2792 36907:924:7-36949:924:49
-                key: literal #2789 36907:924:7-36913:924:13 value=string:"code"
-                value: call #2791 36915:924:15-36949:924:49 name="JSON.from" piped=false
-                  arg: literal #2790 36925:924:25-36948:924:48 value=string:"RUNTIME-BDD-ASSERTION"
-              entry: map-entry #2796 36957:925:7-37001:925:51
-                key: literal #2793 36957:925:7-36966:925:16 value=string:"message"
-                value: call #2795 36968:925:18-37001:925:51 name="JSON.from" piped=false
-                  arg: literal #2794 36978:925:28-37000:925:50 value=string:"BDD assertion failed"
-              entry: map-entry #2801 37009:926:7-37046:926:44
-                key: literal #2797 37009:926:7-37019:926:17 value=string:"expected"
-                value: call #2800 37021:926:19-37046:926:44 name="JSON.from" piped=false
-                  arg: call #2799 37031:926:29-37045:926:43 name="@3::clip" piped=false
-                    arg: name-ref #2798 37036:926:34-37044:926:42 name="expected"
-              entry: map-entry #2806 37054:927:7-37087:927:40
-                key: literal #2802 37054:927:7-37062:927:15 value=string:"actual"
-                value: call #2805 37064:927:17-37087:927:40 name="JSON.from" piped=false
-                  arg: call #2804 37074:927:27-37086:927:39 name="@3::clip" piped=false
-                    arg: name-ref #2803 37079:927:32-37085:927:38 name="actual"
-          body: expr-stmt #2812 37100:930:5-37120:931:1
-            value: call #2811 37100:930:5-37119:930:24 name="@3::finish" piped=false
-              arg: name-ref #2809 37107:930:12-37110:930:15 name="ctx"
-              arg: name-ref #2810 37112:930:17-37118:930:23 name="fields"
-      body: return-stmt #2816 37128:932:3-37131:932:6 implicit
-        value: name-ref #2815 37128:932:3-37131:932:6 name="ctx"
-    declaration: function-decl #2839 37137:935:1-37284:939:1 name="@3::clip"
-      param: param #2819 37146:935:10-37158:935:22 name="text"
-        type: type-ref #2818 37152:935:16-37158:935:22 name="String"
-      result: type-ref #2820 37163:935:27-37169:935:33 name="String"
-      body: if-stmt #2828 37172:936:3-37208:937:1 guard
-        branch: if-branch #2827 37172:936:3-37207:936:38
-          condition: binary #2826 37187:936:18-37207:936:38 op=less-equal op-span=37199:936:30-37201:936:32
-            left: field-access #2824 37187:936:18-37198:936:29 name="length"
-              target: name-ref #2823 37187:936:18-37191:936:22 name="text"
-            right: literal #2825 37202:936:33-37207:936:38 value=int:65536
-          body: return-stmt #2822 37172:936:3-37183:936:14
-            value: name-ref #2821 37179:936:10-37183:936:14 name="text"
-      body: return-stmt #2838 37210:937:3-37279:937:72 implicit
-        value: interpolation #2837 37210:937:3-37279:937:72
-          part: method-call #2832 37213:937:6-37233:937:26 name="slice"
-            target: name-ref #2829 37213:937:6-37217:937:10 name="text"
-            arg: literal #2830 37224:937:17-37225:937:18 value=int:0
-            arg: literal #2831 37227:937:20-37232:937:25 value=int:65536
+            part: field-access #2815 37345:937:43-37361:937:59 name="inspect"
+              target: name-ref #2814 37345:937:43-37353:937:51 name="expected"
+          arg: field-access #2818 37365:937:63-37379:937:77 name="inspect"
+            target: name-ref #2817 37365:937:63-37371:937:69 name="actual"
+    declaration: function-decl #2873 37386:940:1-37827:955:1 name="@3::compare"
+      param: param #2823 37398:940:13-37410:940:25 name="ctx"
+        type: type-ref #2822 37403:940:18-37410:940:25 name="@3::Context"
+      param: param #2826 37412:940:27-37433:940:48 name="checked"
+        type: type-ref #2825 37421:940:36-37433:940:48 name="Result"
+          arg: type-ref #2824 37428:940:43-37432:940:47 name="Void"
+      param: param #2828 37435:940:50-37451:940:66 name="expected"
+        type: type-ref #2827 37445:940:60-37451:940:66 name="String"
+      param: param #2830 37453:940:68-37467:940:82 name="actual"
+        type: type-ref #2829 37461:940:76-37467:940:82 name="String"
+      result: type-ref #2831 37472:940:87-37479:940:94 name="@3::Context"
+      body: expr-stmt #2834 37482:941:3-37497:942:1
+        value: call #2833 37482:941:3-37496:941:17 name="@3::emit" piped=false
+          arg: literal #2832 37487:941:8-37495:941:16 value=string:"assert"
+      body: if-stmt #2870 37499:942:3-37817:953:1
+        branch: if-branch #2869 37499:942:3-37811:952:1
+          condition: unary #2837 37502:942:6-37517:942:21 op=not op-span=37502:942:6-37505:942:9
+            operand: field-access #2836 37506:942:10-37517:942:21 name="ok?"
+              target: name-ref #2835 37506:942:10-37513:942:17 name="checked"
+          body: binding #2864 37522:943:5-37786:950:1 name="fields"
+            type: type-ref #2840 37530:943:13-37553:943:36 name="Map"
+              arg: type-ref #2838 37534:943:17-37540:943:23 name="String"
+              arg: type-ref #2839 37542:943:25-37552:943:35 name="JSON.Value"
+            value: map-lit #2863 37556:943:39-37785:949:6
+              entry: map-entry #2844 37564:944:7-37590:944:33
+                key: literal #2841 37564:944:7-37571:944:14 value=string:"event"
+                value: call #2843 37573:944:16-37590:944:33 name="JSON.from" piped=false
+                  arg: literal #2842 37583:944:26-37589:944:32 value=string:"fail"
+              entry: map-entry #2848 37598:945:7-37640:945:49
+                key: literal #2845 37598:945:7-37604:945:13 value=string:"code"
+                value: call #2847 37606:945:15-37640:945:49 name="JSON.from" piped=false
+                  arg: literal #2846 37616:945:25-37639:945:48 value=string:"RUNTIME-BDD-ASSERTION"
+              entry: map-entry #2852 37648:946:7-37692:946:51
+                key: literal #2849 37648:946:7-37657:946:16 value=string:"message"
+                value: call #2851 37659:946:18-37692:946:51 name="JSON.from" piped=false
+                  arg: literal #2850 37669:946:28-37691:946:50 value=string:"BDD assertion failed"
+              entry: map-entry #2857 37700:947:7-37737:947:44
+                key: literal #2853 37700:947:7-37710:947:17 value=string:"expected"
+                value: call #2856 37712:947:19-37737:947:44 name="JSON.from" piped=false
+                  arg: call #2855 37722:947:29-37736:947:43 name="@3::clip" piped=false
+                    arg: name-ref #2854 37727:947:34-37735:947:42 name="expected"
+              entry: map-entry #2862 37745:948:7-37778:948:40
+                key: literal #2858 37745:948:7-37753:948:15 value=string:"actual"
+                value: call #2861 37755:948:17-37778:948:40 name="JSON.from" piped=false
+                  arg: call #2860 37765:948:27-37777:948:39 name="@3::clip" piped=false
+                    arg: name-ref #2859 37770:948:32-37776:948:38 name="actual"
+          body: expr-stmt #2868 37791:951:5-37811:952:1
+            value: call #2867 37791:951:5-37810:951:24 name="@3::finish" piped=false
+              arg: name-ref #2865 37798:951:12-37801:951:15 name="ctx"
+              arg: name-ref #2866 37803:951:17-37809:951:23 name="fields"
+      body: return-stmt #2872 37819:953:3-37822:953:6 implicit
+        value: name-ref #2871 37819:953:3-37822:953:6 name="ctx"
+    declaration: function-decl #2895 37828:956:1-37975:960:1 name="@3::clip"
+      param: param #2875 37837:956:10-37849:956:22 name="text"
+        type: type-ref #2874 37843:956:16-37849:956:22 name="String"
+      result: type-ref #2876 37854:956:27-37860:956:33 name="String"
+      body: if-stmt #2884 37863:957:3-37899:958:1 guard
+        branch: if-branch #2883 37863:957:3-37898:957:38
+          condition: binary #2882 37878:957:18-37898:957:38 op=less-equal op-span=37890:957:30-37892:957:32
+            left: field-access #2880 37878:957:18-37889:957:29 name="length"
+              target: name-ref #2879 37878:957:18-37882:957:22 name="text"
+            right: literal #2881 37893:957:33-37898:957:38 value=int:65536
+          body: return-stmt #2878 37863:957:3-37874:957:14
+            value: name-ref #2877 37870:957:10-37874:957:14 name="text"
+      body: return-stmt #2894 37901:958:3-37970:958:72 implicit
+        value: interpolation #2893 37901:958:3-37970:958:72
+          part: method-call #2888 37904:958:6-37924:958:26 name="slice"
+            target: name-ref #2885 37904:958:6-37908:958:10 name="text"
+            arg: literal #2886 37915:958:17-37916:958:18 value=int:0
+            arg: literal #2887 37918:958:20-37923:958:25 value=int:65536
           part: text "... ("
-          part: binary #2836 37241:937:34-37260:937:53 op=minus op-span=37253:937:46-37254:937:47
-            left: field-access #2834 37241:937:34-37252:937:45 name="length"
-              target: name-ref #2833 37241:937:34-37245:937:38 name="text"
-            right: literal #2835 37255:937:48-37260:937:53 value=int:65536
+          part: binary #2892 37932:958:34-37951:958:53 op=minus op-span=37944:958:46-37945:958:47
+            left: field-access #2890 37932:958:34-37943:958:45 name="length"
+              target: name-ref #2889 37932:958:34-37936:958:38 name="text"
+            right: literal #2891 37946:958:48-37951:958:53 value=int:65536
           part: text " more characters)"
-    declaration: function-decl #2885 37285:940:1-37713:955:1 name="@3::with_state"
-      param: param #2841 37300:940:16-37312:940:28 name="ctx"
-        type: type-ref #2840 37305:940:21-37312:940:28 name="@3::Context"
-      param: param #2845 37314:940:30-37344:940:60 name="state"
-        type: type-ref #2844 37321:940:37-37344:940:60 name="Map"
-          arg: type-ref #2842 37325:940:41-37331:940:47 name="String"
-          arg: type-ref #2843 37333:940:49-37343:940:59 name="JSON.Value"
-      result: type-ref #2846 37349:940:65-37356:940:72 name="@3::Context"
-      body: return-stmt #2884 37359:941:3-37708:953:4 implicit
-        value: construct #2883 37359:941:3-37708:953:4 type="@3::Context"
-          arg: named-arg #2882 37372:942:5-37703:952:6 name="scenario"
-            value: construct #2881 37382:942:15-37703:952:6 type="@3::Scenario"
-              arg: named-arg #2850 37398:943:7-37429:943:38 name="settings"
-                value: field-access #2849 37408:943:17-37429:943:38 name="settings"
-                  target: field-access #2848 37408:943:17-37420:943:29 name="scenario"
-                    target: name-ref #2847 37408:943:17-37411:943:20 name="ctx"
-              arg: named-arg #2852 37437:944:7-37449:944:19 name="state"
-                value: name-ref #2851 37444:944:14-37449:944:19 name="state"
-              arg: named-arg #2856 37457:945:7-37488:945:38 name="services"
-                value: field-access #2855 37467:945:17-37488:945:38 name="services"
-                  target: field-access #2854 37467:945:17-37479:945:29 name="scenario"
-                    target: name-ref #2853 37467:945:17-37470:945:20 name="ctx"
-              arg: named-arg #2860 37496:946:7-37519:946:30 name="step"
-                value: field-access #2859 37502:946:13-37519:946:30 name="step"
-                  target: field-access #2858 37502:946:13-37514:946:25 name="scenario"
-                    target: name-ref #2857 37502:946:13-37505:946:16 name="ctx"
-              arg: named-arg #2864 37527:947:7-37556:947:36 name="program"
-                value: field-access #2863 37536:947:16-37556:947:36 name="program"
-                  target: field-access #2862 37536:947:16-37548:947:28 name="scenario"
-                    target: name-ref #2861 37536:947:16-37539:947:19 name="ctx"
-              arg: named-arg #2868 37564:948:7-37585:948:28 name="env"
-                value: field-access #2867 37569:948:12-37585:948:28 name="env"
-                  target: field-access #2866 37569:948:12-37581:948:24 name="scenario"
-                    target: name-ref #2865 37569:948:12-37572:948:15 name="ctx"
-              arg: named-arg #2872 37593:949:7-37626:949:40 name="arguments"
-                value: field-access #2871 37604:949:18-37626:949:40 name="arguments"
-                  target: field-access #2870 37604:949:18-37616:949:30 name="scenario"
-                    target: name-ref #2869 37604:949:18-37607:949:21 name="ctx"
-              arg: named-arg #2876 37634:950:7-37659:950:32 name="after"
-                value: field-access #2875 37641:950:14-37659:950:32 name="after"
-                  target: field-access #2874 37641:950:14-37653:950:26 name="scenario"
-                    target: name-ref #2873 37641:950:14-37644:950:17 name="ctx"
-              arg: named-arg #2880 37667:951:7-37696:951:36 name="closing"
-                value: field-access #2879 37676:951:16-37696:951:36 name="closing"
-                  target: field-access #2878 37676:951:16-37688:951:28 name="scenario"
-                    target: name-ref #2877 37676:951:16-37679:951:19 name="ctx"
-    declaration: function-decl #2934 37714:956:1-38172:971:1 name="@3::with_services"
-      param: param #2887 37732:956:19-37744:956:31 name="ctx"
-        type: type-ref #2886 37737:956:24-37744:956:31 name="@3::Context"
-      param: param #2894 37746:956:33-37803:956:90 name="services"
-        type: type-ref #2893 37756:956:43-37803:956:90 name="Map"
-          arg: type-ref #2888 37760:956:47-37766:956:53 name="String"
-          arg: type-ref #2892 37768:956:55-37802:956:89 name="Fn"
-            arg: type-ref #2889 37771:956:58-37781:956:68 name="JSON.Value"
-            arg: type-ref #2891 37783:956:70-37801:956:88 name="Result"
-              arg: type-ref #2890 37790:956:77-37800:956:87 name="JSON.Value"
-      result: type-ref #2895 37808:956:95-37815:956:102 name="@3::Context"
-      body: return-stmt #2933 37818:957:3-38167:969:4 implicit
-        value: construct #2932 37818:957:3-38167:969:4 type="@3::Context"
-          arg: named-arg #2931 37831:958:5-38162:968:6 name="scenario"
-            value: construct #2930 37841:958:15-38162:968:6 type="@3::Scenario"
-              arg: named-arg #2899 37857:959:7-37888:959:38 name="settings"
-                value: field-access #2898 37867:959:17-37888:959:38 name="settings"
-                  target: field-access #2897 37867:959:17-37879:959:29 name="scenario"
-                    target: name-ref #2896 37867:959:17-37870:959:20 name="ctx"
-              arg: named-arg #2903 37896:960:7-37921:960:32 name="state"
-                value: field-access #2902 37903:960:14-37921:960:32 name="state"
-                  target: field-access #2901 37903:960:14-37915:960:26 name="scenario"
-                    target: name-ref #2900 37903:960:14-37906:960:17 name="ctx"
-              arg: named-arg #2905 37929:961:7-37947:961:25 name="services"
-                value: name-ref #2904 37939:961:17-37947:961:25 name="services"
-              arg: named-arg #2909 37955:962:7-37978:962:30 name="step"
-                value: field-access #2908 37961:962:13-37978:962:30 name="step"
-                  target: field-access #2907 37961:962:13-37973:962:25 name="scenario"
-                    target: name-ref #2906 37961:962:13-37964:962:16 name="ctx"
-              arg: named-arg #2913 37986:963:7-38015:963:36 name="program"
-                value: field-access #2912 37995:963:16-38015:963:36 name="program"
-                  target: field-access #2911 37995:963:16-38007:963:28 name="scenario"
-                    target: name-ref #2910 37995:963:16-37998:963:19 name="ctx"
-              arg: named-arg #2917 38023:964:7-38044:964:28 name="env"
-                value: field-access #2916 38028:964:12-38044:964:28 name="env"
-                  target: field-access #2915 38028:964:12-38040:964:24 name="scenario"
-                    target: name-ref #2914 38028:964:12-38031:964:15 name="ctx"
-              arg: named-arg #2921 38052:965:7-38085:965:40 name="arguments"
-                value: field-access #2920 38063:965:18-38085:965:40 name="arguments"
-                  target: field-access #2919 38063:965:18-38075:965:30 name="scenario"
-                    target: name-ref #2918 38063:965:18-38066:965:21 name="ctx"
-              arg: named-arg #2925 38093:966:7-38118:966:32 name="after"
-                value: field-access #2924 38100:966:14-38118:966:32 name="after"
-                  target: field-access #2923 38100:966:14-38112:966:26 name="scenario"
-                    target: name-ref #2922 38100:966:14-38103:966:17 name="ctx"
-              arg: named-arg #2929 38126:967:7-38155:967:36 name="closing"
-                value: field-access #2928 38135:967:16-38155:967:36 name="closing"
-                  target: field-access #2927 38135:967:16-38147:967:28 name="scenario"
-                    target: name-ref #2926 38135:967:16-38138:967:19 name="ctx"
-    declaration: function-decl #2978 38173:972:1-38590:987:1 name="@3::with_step"
-      param: param #2936 38187:972:15-38199:972:27 name="ctx"
-        type: type-ref #2935 38192:972:20-38199:972:27 name="@3::Context"
-      param: param #2938 38201:972:29-38218:972:46 name="current"
-        type: type-ref #2937 38210:972:38-38218:972:46 name="@3::StepLine"
-      result: type-ref #2939 38223:972:51-38230:972:58 name="@3::Context"
-      body: return-stmt #2977 38233:973:3-38585:985:4 implicit
-        value: construct #2976 38233:973:3-38585:985:4 type="@3::Context"
-          arg: named-arg #2975 38246:974:5-38580:984:6 name="scenario"
-            value: construct #2974 38256:974:15-38580:984:6 type="@3::Scenario"
-              arg: named-arg #2943 38272:975:7-38303:975:38 name="settings"
-                value: field-access #2942 38282:975:17-38303:975:38 name="settings"
-                  target: field-access #2941 38282:975:17-38294:975:29 name="scenario"
-                    target: name-ref #2940 38282:975:17-38285:975:20 name="ctx"
-              arg: named-arg #2947 38311:976:7-38336:976:32 name="state"
-                value: field-access #2946 38318:976:14-38336:976:32 name="state"
-                  target: field-access #2945 38318:976:14-38330:976:26 name="scenario"
-                    target: name-ref #2944 38318:976:14-38321:976:17 name="ctx"
-              arg: named-arg #2951 38344:977:7-38375:977:38 name="services"
-                value: field-access #2950 38354:977:17-38375:977:38 name="services"
-                  target: field-access #2949 38354:977:17-38366:977:29 name="scenario"
-                    target: name-ref #2948 38354:977:17-38357:977:20 name="ctx"
-              arg: named-arg #2953 38383:978:7-38396:978:20 name="step"
-                value: name-ref #2952 38389:978:13-38396:978:20 name="current"
-              arg: named-arg #2957 38404:979:7-38433:979:36 name="program"
-                value: field-access #2956 38413:979:16-38433:979:36 name="program"
-                  target: field-access #2955 38413:979:16-38425:979:28 name="scenario"
-                    target: name-ref #2954 38413:979:16-38416:979:19 name="ctx"
-              arg: named-arg #2961 38441:980:7-38462:980:28 name="env"
-                value: field-access #2960 38446:980:12-38462:980:28 name="env"
-                  target: field-access #2959 38446:980:12-38458:980:24 name="scenario"
-                    target: name-ref #2958 38446:980:12-38449:980:15 name="ctx"
-              arg: named-arg #2965 38470:981:7-38503:981:40 name="arguments"
-                value: field-access #2964 38481:981:18-38503:981:40 name="arguments"
-                  target: field-access #2963 38481:981:18-38493:981:30 name="scenario"
-                    target: name-ref #2962 38481:981:18-38484:981:21 name="ctx"
-              arg: named-arg #2969 38511:982:7-38536:982:32 name="after"
-                value: field-access #2968 38518:982:14-38536:982:32 name="after"
-                  target: field-access #2967 38518:982:14-38530:982:26 name="scenario"
-                    target: name-ref #2966 38518:982:14-38521:982:17 name="ctx"
-              arg: named-arg #2973 38544:983:7-38573:983:36 name="closing"
-                value: field-access #2972 38553:983:16-38573:983:36 name="closing"
-                  target: field-access #2971 38553:983:16-38565:983:28 name="scenario"
-                    target: name-ref #2970 38553:983:16-38556:983:19 name="ctx"
-    declaration: function-decl #3025 38591:988:1-39026:1003:1 name="@3::with_launch"
-      param: param #2980 38607:988:17-38619:988:29 name="ctx"
-        type: type-ref #2979 38612:988:22-38619:988:29 name="@3::Context"
-      param: param #2984 38621:988:31-38645:988:55 name="env"
-        type: type-ref #2983 38626:988:36-38645:988:55 name="Map"
-          arg: type-ref #2981 38630:988:40-38636:988:46 name="String"
-          arg: type-ref #2982 38638:988:48-38644:988:54 name="String"
-      param: param #2987 38647:988:57-38670:988:80 name="arguments"
-        type: type-ref #2986 38658:988:68-38670:988:80 name="List"
-          arg: type-ref #2985 38663:988:73-38669:988:79 name="String"
-      result: type-ref #2988 38675:988:85-38682:988:92 name="@3::Context"
-      body: return-stmt #3024 38685:989:3-39021:1001:4 implicit
-        value: construct #3023 38685:989:3-39021:1001:4 type="@3::Context"
-          arg: named-arg #3022 38698:990:5-39016:1000:6 name="scenario"
-            value: construct #3021 38708:990:15-39016:1000:6 type="@3::Scenario"
-              arg: named-arg #2992 38724:991:7-38755:991:38 name="settings"
-                value: field-access #2991 38734:991:17-38755:991:38 name="settings"
-                  target: field-access #2990 38734:991:17-38746:991:29 name="scenario"
-                    target: name-ref #2989 38734:991:17-38737:991:20 name="ctx"
-              arg: named-arg #2996 38763:992:7-38788:992:32 name="state"
-                value: field-access #2995 38770:992:14-38788:992:32 name="state"
-                  target: field-access #2994 38770:992:14-38782:992:26 name="scenario"
-                    target: name-ref #2993 38770:992:14-38773:992:17 name="ctx"
-              arg: named-arg #3000 38796:993:7-38827:993:38 name="services"
-                value: field-access #2999 38806:993:17-38827:993:38 name="services"
-                  target: field-access #2998 38806:993:17-38818:993:29 name="scenario"
-                    target: name-ref #2997 38806:993:17-38809:993:20 name="ctx"
-              arg: named-arg #3004 38835:994:7-38858:994:30 name="step"
-                value: field-access #3003 38841:994:13-38858:994:30 name="step"
-                  target: field-access #3002 38841:994:13-38853:994:25 name="scenario"
-                    target: name-ref #3001 38841:994:13-38844:994:16 name="ctx"
-              arg: named-arg #3008 38866:995:7-38895:995:36 name="program"
-                value: field-access #3007 38875:995:16-38895:995:36 name="program"
-                  target: field-access #3006 38875:995:16-38887:995:28 name="scenario"
-                    target: name-ref #3005 38875:995:16-38878:995:19 name="ctx"
-              arg: named-arg #3010 38903:996:7-38911:996:15 name="env"
-                value: name-ref #3009 38908:996:12-38911:996:15 name="env"
-              arg: named-arg #3012 38919:997:7-38939:997:27 name="arguments"
-                value: name-ref #3011 38930:997:18-38939:997:27 name="arguments"
-              arg: named-arg #3016 38947:998:7-38972:998:32 name="after"
-                value: field-access #3015 38954:998:14-38972:998:32 name="after"
-                  target: field-access #3014 38954:998:14-38966:998:26 name="scenario"
-                    target: name-ref #3013 38954:998:14-38957:998:17 name="ctx"
-              arg: named-arg #3020 38980:999:7-39009:999:36 name="closing"
-                value: field-access #3019 38989:999:16-39009:999:36 name="closing"
-                  target: field-access #3018 38989:999:16-39001:999:28 name="scenario"
-                    target: name-ref #3017 38989:999:16-38992:999:19 name="ctx"
-    declaration: function-decl #3073 39027:1004:1-39463:1019:1 name="@3::with_after"
-      param: param #3027 39042:1004:16-39054:1004:28 name="ctx"
-        type: type-ref #3026 39047:1004:21-39054:1004:28 name="@3::Context"
-      param: param #3033 39056:1004:30-39094:1004:68 name="after"
-        type: type-ref #3032 39063:1004:37-39094:1004:68 name="List"
-          arg: type-ref #3031 39068:1004:42-39093:1004:67 name="Fn"
-            arg: type-ref #3028 39071:1004:45-39078:1004:52 name="@3::Context"
-            arg: type-ref #3030 39080:1004:54-39092:1004:66 name="Result"
-              arg: type-ref #3029 39087:1004:61-39091:1004:65 name="Void"
-      result: type-ref #3034 39099:1004:73-39106:1004:80 name="@3::Context"
-      body: return-stmt #3072 39109:1005:3-39458:1017:4 implicit
-        value: construct #3071 39109:1005:3-39458:1017:4 type="@3::Context"
-          arg: named-arg #3070 39122:1006:5-39453:1016:6 name="scenario"
-            value: construct #3069 39132:1006:15-39453:1016:6 type="@3::Scenario"
-              arg: named-arg #3038 39148:1007:7-39179:1007:38 name="settings"
-                value: field-access #3037 39158:1007:17-39179:1007:38 name="settings"
-                  target: field-access #3036 39158:1007:17-39170:1007:29 name="scenario"
-                    target: name-ref #3035 39158:1007:17-39161:1007:20 name="ctx"
-              arg: named-arg #3042 39187:1008:7-39212:1008:32 name="state"
-                value: field-access #3041 39194:1008:14-39212:1008:32 name="state"
-                  target: field-access #3040 39194:1008:14-39206:1008:26 name="scenario"
-                    target: name-ref #3039 39194:1008:14-39197:1008:17 name="ctx"
-              arg: named-arg #3046 39220:1009:7-39251:1009:38 name="services"
-                value: field-access #3045 39230:1009:17-39251:1009:38 name="services"
-                  target: field-access #3044 39230:1009:17-39242:1009:29 name="scenario"
-                    target: name-ref #3043 39230:1009:17-39233:1009:20 name="ctx"
-              arg: named-arg #3050 39259:1010:7-39282:1010:30 name="step"
-                value: field-access #3049 39265:1010:13-39282:1010:30 name="step"
-                  target: field-access #3048 39265:1010:13-39277:1010:25 name="scenario"
-                    target: name-ref #3047 39265:1010:13-39268:1010:16 name="ctx"
-              arg: named-arg #3054 39290:1011:7-39319:1011:36 name="program"
-                value: field-access #3053 39299:1011:16-39319:1011:36 name="program"
-                  target: field-access #3052 39299:1011:16-39311:1011:28 name="scenario"
-                    target: name-ref #3051 39299:1011:16-39302:1011:19 name="ctx"
-              arg: named-arg #3058 39327:1012:7-39348:1012:28 name="env"
-                value: field-access #3057 39332:1012:12-39348:1012:28 name="env"
-                  target: field-access #3056 39332:1012:12-39344:1012:24 name="scenario"
-                    target: name-ref #3055 39332:1012:12-39335:1012:15 name="ctx"
-              arg: named-arg #3062 39356:1013:7-39389:1013:40 name="arguments"
-                value: field-access #3061 39367:1013:18-39389:1013:40 name="arguments"
-                  target: field-access #3060 39367:1013:18-39379:1013:30 name="scenario"
-                    target: name-ref #3059 39367:1013:18-39370:1013:21 name="ctx"
-              arg: named-arg #3064 39397:1014:7-39409:1014:19 name="after"
-                value: name-ref #3063 39404:1014:14-39409:1014:19 name="after"
-              arg: named-arg #3068 39417:1015:7-39446:1015:36 name="closing"
-                value: field-access #3067 39426:1015:16-39446:1015:36 name="closing"
-                  target: field-access #3066 39426:1015:16-39438:1015:28 name="scenario"
-                    target: name-ref #3065 39426:1015:16-39429:1015:19 name="ctx"
-    declaration: function-decl #3082 39520:1021:1-39586:1022:1 name="@3::closing?" expression
-      param: param #3075 39533:1021:14-39545:1021:26 name="ctx"
-        type: type-ref #3074 39538:1021:19-39545:1021:26 name="@3::Context"
-      result: type-ref #3076 39550:1021:31-39554:1021:35 name="Bool"
-      body: return-stmt #3081 39557:1021:38-39585:1021:66 implicit
-        value: field-access #3080 39557:1021:38-39585:1021:66 name="closed?"
-          target: field-access #3079 39557:1021:38-39577:1021:58 name="closing"
-            target: field-access #3078 39557:1021:38-39569:1021:50 name="scenario"
-              target: name-ref #3077 39557:1021:38-39560:1021:41 name="ctx"
-    declaration: function-decl #3092 39587:1023:1-39652:1024:1 name="@3::has_nul?" expression
-      param: param #3084 39600:1023:14-39612:1023:26 name="text"
-        type: type-ref #3083 39606:1023:20-39612:1023:26 name="String"
-      result: type-ref #3085 39617:1023:31-39621:1023:35 name="Bool"
-      body: return-stmt #3091 39624:1023:38-39651:1023:65 implicit
-        value: method-call #3090 39624:1023:38-39651:1023:65 name="include?"
-          target: field-access #3088 39624:1023:38-39639:1023:53 name="to_a"
-            target: field-access #3087 39624:1023:38-39634:1023:48 name="bytes"
-              target: name-ref #3086 39624:1023:38-39628:1023:42 name="text"
-          arg: literal #3089 39649:1023:63-39650:1023:64 value=int:0
-    declaration: function-decl #3124 40006:1028:1-40191:1033:1 name="@3::same_env_name?"
-      param: param #3094 40025:1028:20-40034:1028:29 name="a"
-        type: type-ref #3093 40028:1028:23-40034:1028:29 name="String"
-      param: param #3096 40036:1028:31-40045:1028:40 name="b"
-        type: type-ref #3095 40039:1028:34-40045:1028:40 name="String"
-      result: type-ref #3097 40050:1028:45-40054:1028:49 name="Bool"
-      body: if-stmt #3104 40057:1029:3-40079:1030:1 guard
-        branch: if-branch #3103 40057:1029:3-40078:1029:24
-          condition: binary #3102 40072:1029:18-40078:1029:24 op=equal op-span=40074:1029:20-40076:1029:22
-            left: name-ref #3100 40072:1029:18-40073:1029:19 name="a"
-            right: name-ref #3101 40077:1029:23-40078:1029:24 name="b"
-          body: return-stmt #3099 40057:1029:3-40068:1029:14
-            value: literal #3098 40064:1029:10-40068:1029:14 value=bool:true
-      body: if-stmt #3117 40081:1030:3-40150:1031:1 guard
-        branch: if-branch #3116 40081:1030:3-40149:1030:71
-          condition: binary #3115 40097:1030:19-40149:1030:71 op=or op-span=40122:1030:44-40124:1030:46
-            left: binary #3109 40097:1030:19-40121:1030:43 op=not-equal op-span=40109:1030:31-40111:1030:33
-              left: call #3107 40097:1030:19-40108:1030:30 name="System.os" piped=false
-              right: literal #3108 40112:1030:34-40121:1030:43 value=string:"windows"
-            right: binary #3114 40125:1030:47-40149:1030:71 op=not-equal op-span=40136:1030:58-40138:1030:60
-              left: field-access #3111 40125:1030:47-40135:1030:57 name="bytesize"
-                target: name-ref #3110 40125:1030:47-40126:1030:48 name="a"
-              right: field-access #3113 40139:1030:61-40149:1030:71 name="bytesize"
-                target: name-ref #3112 40139:1030:61-40140:1030:62 name="b"
-          body: return-stmt #3106 40081:1030:3-40093:1030:15
-            value: literal #3105 40088:1030:10-40093:1030:15 value=bool:false
-      body: return-stmt #3123 40152:1031:3-40186:1031:37 implicit
-        value: binary #3122 40152:1031:3-40186:1031:37 op=equal op-span=40168:1031:19-40170:1031:21
-          left: call #3119 40152:1031:3-40167:1031:18 name="@3::ascii_folded" piped=false
-            arg: name-ref #3118 40165:1031:16-40166:1031:17 name="a"
-          right: call #3121 40171:1031:22-40186:1031:37 name="@3::ascii_folded" piped=false
-            arg: name-ref #3120 40184:1031:35-40185:1031:36 name="b"
-    declaration: function-decl #3139 40192:1034:1-40290:1035:1 name="@3::ascii_folded" expression
-      param: param #3126 40209:1034:18-40221:1034:30 name="name"
-        type: type-ref #3125 40215:1034:24-40221:1034:30 name="String"
-      result: type-ref #3128 40226:1034:35-40235:1034:44 name="List"
-        arg: type-ref #3127 40231:1034:40-40234:1034:43 name="Int"
-      body: return-stmt #3138 40238:1034:47-40289:1034:98 implicit
-        value: method-call #3137 40238:1034:47-40289:1034:98 name="map"
-          target: field-access #3131 40238:1034:47-40253:1034:62 name="to_a"
-            target: field-access #3130 40238:1034:47-40248:1034:57 name="bytes"
-              target: name-ref #3129 40238:1034:47-40242:1034:51 name="name"
-          arg: block-lit #3136 40258:1034:67-40289:1034:98
-            param: block-param #3132 40262:1034:71-40266:1034:75 name="byte"
-            body: expr-stmt #3135 40268:1034:77-40285:1034:94
-              value: call #3134 40268:1034:77-40285:1034:94 name="@3::ascii_lower" piped=false
-                arg: name-ref #3133 40280:1034:89-40284:1034:93 name="byte"
-    declaration: function-decl #3158 40291:1036:1-40384:1040:1 name="@3::ascii_lower"
-      param: param #3141 40307:1036:17-40316:1036:26 name="byte"
-        type: type-ref #3140 40313:1036:23-40316:1036:26 name="Int"
-      result: type-ref #3142 40321:1036:31-40324:1036:34 name="Int"
-      body: if-stmt #3155 40327:1037:3-40373:1038:1 guard
-        branch: if-branch #3154 40327:1037:3-40372:1037:48
-          condition: binary #3153 40347:1037:23-40372:1037:48 op=and op-span=40358:1037:34-40361:1037:37
-            left: binary #3149 40347:1037:23-40357:1037:33 op=greater-equal op-span=40352:1037:28-40354:1037:30
-              left: name-ref #3147 40347:1037:23-40351:1037:27 name="byte"
-              right: literal #3148 40355:1037:31-40357:1037:33 value=int:65
-            right: binary #3152 40362:1037:38-40372:1037:48 op=less-equal op-span=40367:1037:43-40369:1037:45
-              left: name-ref #3150 40362:1037:38-40366:1037:42 name="byte"
-              right: literal #3151 40370:1037:46-40372:1037:48 value=int:90
-          body: return-stmt #3146 40327:1037:3-40343:1037:19
-            value: binary #3145 40334:1037:10-40343:1037:19 op=plus op-span=40339:1037:15-40340:1037:16
-              left: name-ref #3143 40334:1037:10-40338:1037:14 name="byte"
-              right: literal #3144 40341:1037:17-40343:1037:19 value=int:32
-      body: return-stmt #3157 40375:1038:3-40379:1038:7 implicit
-        value: name-ref #3156 40375:1038:3-40379:1038:7 name="byte"
-    declaration: function-decl #3188 40495:1042:1-40735:1052:1 name="@3::abort"
-      param: param #3160 40505:1042:11-40517:1042:23 name="code"
-        type: type-ref #3159 40511:1042:17-40517:1042:23 name="String"
-      param: param #3162 40519:1042:25-40534:1042:40 name="message"
-        type: type-ref #3161 40528:1042:34-40534:1042:40 name="String"
-      result: type-ref #3163 40539:1042:45-40543:1042:49 name="Void"
-      body: binding #3180 40546:1043:3-40682:1048:1 name="fields"
-        type: type-ref #3166 40554:1043:11-40577:1043:34 name="Map"
-          arg: type-ref #3164 40558:1043:15-40564:1043:21 name="String"
-          arg: type-ref #3165 40566:1043:23-40576:1043:33 name="JSON.Value"
-        value: map-lit #3179 40580:1043:37-40681:1047:4
-          entry: map-entry #3170 40586:1044:5-40612:1044:31
-            key: literal #3167 40586:1044:5-40593:1044:12 value=string:"event"
-            value: call #3169 40595:1044:14-40612:1044:31 name="JSON.from" piped=false
-              arg: literal #3168 40605:1044:24-40611:1044:30 value=string:"fail"
-          entry: map-entry #3174 40618:1045:5-40641:1045:28
-            key: literal #3171 40618:1045:5-40624:1045:11 value=string:"code"
-            value: call #3173 40626:1045:13-40641:1045:28 name="JSON.from" piped=false
-              arg: name-ref #3172 40636:1045:23-40640:1045:27 name="code"
-          entry: map-entry #3178 40647:1046:5-40676:1046:34
-            key: literal #3175 40647:1046:5-40656:1046:14 value=string:"message"
-            value: call #3177 40658:1046:16-40676:1046:34 name="JSON.from" piped=false
-              arg: name-ref #3176 40668:1046:26-40675:1046:33 name="message"
-      body: expr-stmt #3184 40685:1049:3-40714:1050:1
-        value: call #3183 40685:1049:3-40713:1049:31 name="@3::deliver" piped=false
-          arg: call #3182 40693:1049:11-40712:1049:30 name="@3::record_text" piped=false
-            arg: name-ref #3181 40705:1049:23-40711:1049:29 name="fields"
-      body: expr-stmt #3187 40716:1050:3-40731:1051:1
-        value: call #3186 40716:1050:3-40730:1050:17 name="System.exit" piped=false
-          arg: literal #3185 40728:1050:15-40729:1050:16 value=int:1
-    declaration: function-decl #3217 40736:1053:1-40963:1062:1 name="@3::halt"
-      param: param #3190 40745:1053:10-40757:1053:22 name="ctx"
-        type: type-ref #3189 40750:1053:15-40757:1053:22 name="@3::Context"
-      param: param #3192 40759:1053:24-40771:1053:36 name="code"
-        type: type-ref #3191 40765:1053:30-40771:1053:36 name="String"
-      param: param #3194 40773:1053:38-40788:1053:53 name="message"
-        type: type-ref #3193 40782:1053:47-40788:1053:53 name="String"
-      result: type-ref #3195 40793:1053:58-40797:1053:62 name="Void"
-      body: binding #3212 40800:1054:3-40936:1059:1 name="fields"
-        type: type-ref #3198 40808:1054:11-40831:1054:34 name="Map"
-          arg: type-ref #3196 40812:1054:15-40818:1054:21 name="String"
-          arg: type-ref #3197 40820:1054:23-40830:1054:33 name="JSON.Value"
-        value: map-lit #3211 40834:1054:37-40935:1058:4
-          entry: map-entry #3202 40840:1055:5-40866:1055:31
-            key: literal #3199 40840:1055:5-40847:1055:12 value=string:"event"
-            value: call #3201 40849:1055:14-40866:1055:31 name="JSON.from" piped=false
-              arg: literal #3200 40859:1055:24-40865:1055:30 value=string:"fail"
-          entry: map-entry #3206 40872:1056:5-40895:1056:28
-            key: literal #3203 40872:1056:5-40878:1056:11 value=string:"code"
-            value: call #3205 40880:1056:13-40895:1056:28 name="JSON.from" piped=false
-              arg: name-ref #3204 40890:1056:23-40894:1056:27 name="code"
-          entry: map-entry #3210 40901:1057:5-40930:1057:34
-            key: literal #3207 40901:1057:5-40910:1057:14 value=string:"message"
-            value: call #3209 40912:1057:16-40930:1057:34 name="JSON.from" piped=false
-              arg: name-ref #3208 40922:1057:26-40929:1057:33 name="message"
-      body: expr-stmt #3216 40939:1060:3-40959:1061:1
-        value: call #3215 40939:1060:3-40958:1060:22 name="@3::finish" piped=false
-          arg: name-ref #3213 40946:1060:10-40949:1060:13 name="ctx"
-          arg: name-ref #3214 40951:1060:15-40957:1060:21 name="fields"
-    declaration: function-decl #3271 41308:1066:1-41705:1079:1 name="@3::finish"
-      param: param #3219 41319:1066:12-41331:1066:24 name="ctx"
-        type: type-ref #3218 41324:1066:17-41331:1066:24 name="@3::Context"
-      param: param #3223 41333:1066:26-41364:1066:57 name="fields"
-        type: type-ref #3222 41341:1066:34-41364:1066:57 name="Map"
-          arg: type-ref #3220 41345:1066:38-41351:1066:44 name="String"
-          arg: type-ref #3221 41353:1066:46-41363:1066:56 name="JSON.Value"
-      result: type-ref #3224 41369:1066:62-41373:1066:66 name="Void"
-      body: if-stmt #3250 41376:1067:3-41560:1072:1
-        branch: if-branch #3249 41376:1067:3-41554:1071:1
-          condition: call #3226 41379:1067:6-41392:1067:19 name="@3::closing?" piped=false
-            arg: name-ref #3225 41388:1067:15-41391:1067:18 name="ctx"
-          body: binding #3233 41397:1068:5-41446:1069:1 name="code"
-            value: method-call #3232 41404:1068:12-41445:1068:53 name="unwrap_or"
-              target: call #3230 41404:1068:12-41431:1068:39 name="JSON.string" piped=false
-                arg: index-access #3229 41416:1068:24-41430:1068:38
-                  target: name-ref #3227 41416:1068:24-41422:1068:30 name="fields"
-                  index: literal #3228 41423:1068:31-41429:1068:37 value=string:"code"
-              arg: literal #3231 41442:1068:50-41444:1068:52 value=string:""
-          body: binding #3245 41450:1069:5-41537:1070:1 name="gone"
-            type: type-ref #3235 41456:1069:11-41468:1069:23 name="Result"
-              arg: type-ref #3234 41463:1069:18-41467:1069:22 name="Void"
-            value: call #3244 41471:1069:26-41536:1069:91 name="error" piped=false
-              arg: interpolation #3243 41477:1069:32-41535:1069:90
-                part: name-ref #3236 41480:1069:35-41484:1069:39 name="code"
+    declaration: function-decl #2941 37976:961:1-38404:976:1 name="@3::with_state"
+      param: param #2897 37991:961:16-38003:961:28 name="ctx"
+        type: type-ref #2896 37996:961:21-38003:961:28 name="@3::Context"
+      param: param #2901 38005:961:30-38035:961:60 name="state"
+        type: type-ref #2900 38012:961:37-38035:961:60 name="Map"
+          arg: type-ref #2898 38016:961:41-38022:961:47 name="String"
+          arg: type-ref #2899 38024:961:49-38034:961:59 name="JSON.Value"
+      result: type-ref #2902 38040:961:65-38047:961:72 name="@3::Context"
+      body: return-stmt #2940 38050:962:3-38399:974:4 implicit
+        value: construct #2939 38050:962:3-38399:974:4 type="@3::Context"
+          arg: named-arg #2938 38063:963:5-38394:973:6 name="scenario"
+            value: construct #2937 38073:963:15-38394:973:6 type="@3::Scenario"
+              arg: named-arg #2906 38089:964:7-38120:964:38 name="settings"
+                value: field-access #2905 38099:964:17-38120:964:38 name="settings"
+                  target: field-access #2904 38099:964:17-38111:964:29 name="scenario"
+                    target: name-ref #2903 38099:964:17-38102:964:20 name="ctx"
+              arg: named-arg #2908 38128:965:7-38140:965:19 name="state"
+                value: name-ref #2907 38135:965:14-38140:965:19 name="state"
+              arg: named-arg #2912 38148:966:7-38179:966:38 name="services"
+                value: field-access #2911 38158:966:17-38179:966:38 name="services"
+                  target: field-access #2910 38158:966:17-38170:966:29 name="scenario"
+                    target: name-ref #2909 38158:966:17-38161:966:20 name="ctx"
+              arg: named-arg #2916 38187:967:7-38210:967:30 name="step"
+                value: field-access #2915 38193:967:13-38210:967:30 name="step"
+                  target: field-access #2914 38193:967:13-38205:967:25 name="scenario"
+                    target: name-ref #2913 38193:967:13-38196:967:16 name="ctx"
+              arg: named-arg #2920 38218:968:7-38247:968:36 name="program"
+                value: field-access #2919 38227:968:16-38247:968:36 name="program"
+                  target: field-access #2918 38227:968:16-38239:968:28 name="scenario"
+                    target: name-ref #2917 38227:968:16-38230:968:19 name="ctx"
+              arg: named-arg #2924 38255:969:7-38276:969:28 name="env"
+                value: field-access #2923 38260:969:12-38276:969:28 name="env"
+                  target: field-access #2922 38260:969:12-38272:969:24 name="scenario"
+                    target: name-ref #2921 38260:969:12-38263:969:15 name="ctx"
+              arg: named-arg #2928 38284:970:7-38317:970:40 name="arguments"
+                value: field-access #2927 38295:970:18-38317:970:40 name="arguments"
+                  target: field-access #2926 38295:970:18-38307:970:30 name="scenario"
+                    target: name-ref #2925 38295:970:18-38298:970:21 name="ctx"
+              arg: named-arg #2932 38325:971:7-38350:971:32 name="after"
+                value: field-access #2931 38332:971:14-38350:971:32 name="after"
+                  target: field-access #2930 38332:971:14-38344:971:26 name="scenario"
+                    target: name-ref #2929 38332:971:14-38335:971:17 name="ctx"
+              arg: named-arg #2936 38358:972:7-38387:972:36 name="closing"
+                value: field-access #2935 38367:972:16-38387:972:36 name="closing"
+                  target: field-access #2934 38367:972:16-38379:972:28 name="scenario"
+                    target: name-ref #2933 38367:972:16-38370:972:19 name="ctx"
+    declaration: function-decl #2990 38405:977:1-38863:992:1 name="@3::with_services"
+      param: param #2943 38423:977:19-38435:977:31 name="ctx"
+        type: type-ref #2942 38428:977:24-38435:977:31 name="@3::Context"
+      param: param #2950 38437:977:33-38494:977:90 name="services"
+        type: type-ref #2949 38447:977:43-38494:977:90 name="Map"
+          arg: type-ref #2944 38451:977:47-38457:977:53 name="String"
+          arg: type-ref #2948 38459:977:55-38493:977:89 name="Fn"
+            arg: type-ref #2945 38462:977:58-38472:977:68 name="JSON.Value"
+            arg: type-ref #2947 38474:977:70-38492:977:88 name="Result"
+              arg: type-ref #2946 38481:977:77-38491:977:87 name="JSON.Value"
+      result: type-ref #2951 38499:977:95-38506:977:102 name="@3::Context"
+      body: return-stmt #2989 38509:978:3-38858:990:4 implicit
+        value: construct #2988 38509:978:3-38858:990:4 type="@3::Context"
+          arg: named-arg #2987 38522:979:5-38853:989:6 name="scenario"
+            value: construct #2986 38532:979:15-38853:989:6 type="@3::Scenario"
+              arg: named-arg #2955 38548:980:7-38579:980:38 name="settings"
+                value: field-access #2954 38558:980:17-38579:980:38 name="settings"
+                  target: field-access #2953 38558:980:17-38570:980:29 name="scenario"
+                    target: name-ref #2952 38558:980:17-38561:980:20 name="ctx"
+              arg: named-arg #2959 38587:981:7-38612:981:32 name="state"
+                value: field-access #2958 38594:981:14-38612:981:32 name="state"
+                  target: field-access #2957 38594:981:14-38606:981:26 name="scenario"
+                    target: name-ref #2956 38594:981:14-38597:981:17 name="ctx"
+              arg: named-arg #2961 38620:982:7-38638:982:25 name="services"
+                value: name-ref #2960 38630:982:17-38638:982:25 name="services"
+              arg: named-arg #2965 38646:983:7-38669:983:30 name="step"
+                value: field-access #2964 38652:983:13-38669:983:30 name="step"
+                  target: field-access #2963 38652:983:13-38664:983:25 name="scenario"
+                    target: name-ref #2962 38652:983:13-38655:983:16 name="ctx"
+              arg: named-arg #2969 38677:984:7-38706:984:36 name="program"
+                value: field-access #2968 38686:984:16-38706:984:36 name="program"
+                  target: field-access #2967 38686:984:16-38698:984:28 name="scenario"
+                    target: name-ref #2966 38686:984:16-38689:984:19 name="ctx"
+              arg: named-arg #2973 38714:985:7-38735:985:28 name="env"
+                value: field-access #2972 38719:985:12-38735:985:28 name="env"
+                  target: field-access #2971 38719:985:12-38731:985:24 name="scenario"
+                    target: name-ref #2970 38719:985:12-38722:985:15 name="ctx"
+              arg: named-arg #2977 38743:986:7-38776:986:40 name="arguments"
+                value: field-access #2976 38754:986:18-38776:986:40 name="arguments"
+                  target: field-access #2975 38754:986:18-38766:986:30 name="scenario"
+                    target: name-ref #2974 38754:986:18-38757:986:21 name="ctx"
+              arg: named-arg #2981 38784:987:7-38809:987:32 name="after"
+                value: field-access #2980 38791:987:14-38809:987:32 name="after"
+                  target: field-access #2979 38791:987:14-38803:987:26 name="scenario"
+                    target: name-ref #2978 38791:987:14-38794:987:17 name="ctx"
+              arg: named-arg #2985 38817:988:7-38846:988:36 name="closing"
+                value: field-access #2984 38826:988:16-38846:988:36 name="closing"
+                  target: field-access #2983 38826:988:16-38838:988:28 name="scenario"
+                    target: name-ref #2982 38826:988:16-38829:988:19 name="ctx"
+    declaration: function-decl #3034 38864:993:1-39281:1008:1 name="@3::with_step"
+      param: param #2992 38878:993:15-38890:993:27 name="ctx"
+        type: type-ref #2991 38883:993:20-38890:993:27 name="@3::Context"
+      param: param #2994 38892:993:29-38909:993:46 name="current"
+        type: type-ref #2993 38901:993:38-38909:993:46 name="@3::StepLine"
+      result: type-ref #2995 38914:993:51-38921:993:58 name="@3::Context"
+      body: return-stmt #3033 38924:994:3-39276:1006:4 implicit
+        value: construct #3032 38924:994:3-39276:1006:4 type="@3::Context"
+          arg: named-arg #3031 38937:995:5-39271:1005:6 name="scenario"
+            value: construct #3030 38947:995:15-39271:1005:6 type="@3::Scenario"
+              arg: named-arg #2999 38963:996:7-38994:996:38 name="settings"
+                value: field-access #2998 38973:996:17-38994:996:38 name="settings"
+                  target: field-access #2997 38973:996:17-38985:996:29 name="scenario"
+                    target: name-ref #2996 38973:996:17-38976:996:20 name="ctx"
+              arg: named-arg #3003 39002:997:7-39027:997:32 name="state"
+                value: field-access #3002 39009:997:14-39027:997:32 name="state"
+                  target: field-access #3001 39009:997:14-39021:997:26 name="scenario"
+                    target: name-ref #3000 39009:997:14-39012:997:17 name="ctx"
+              arg: named-arg #3007 39035:998:7-39066:998:38 name="services"
+                value: field-access #3006 39045:998:17-39066:998:38 name="services"
+                  target: field-access #3005 39045:998:17-39057:998:29 name="scenario"
+                    target: name-ref #3004 39045:998:17-39048:998:20 name="ctx"
+              arg: named-arg #3009 39074:999:7-39087:999:20 name="step"
+                value: name-ref #3008 39080:999:13-39087:999:20 name="current"
+              arg: named-arg #3013 39095:1000:7-39124:1000:36 name="program"
+                value: field-access #3012 39104:1000:16-39124:1000:36 name="program"
+                  target: field-access #3011 39104:1000:16-39116:1000:28 name="scenario"
+                    target: name-ref #3010 39104:1000:16-39107:1000:19 name="ctx"
+              arg: named-arg #3017 39132:1001:7-39153:1001:28 name="env"
+                value: field-access #3016 39137:1001:12-39153:1001:28 name="env"
+                  target: field-access #3015 39137:1001:12-39149:1001:24 name="scenario"
+                    target: name-ref #3014 39137:1001:12-39140:1001:15 name="ctx"
+              arg: named-arg #3021 39161:1002:7-39194:1002:40 name="arguments"
+                value: field-access #3020 39172:1002:18-39194:1002:40 name="arguments"
+                  target: field-access #3019 39172:1002:18-39184:1002:30 name="scenario"
+                    target: name-ref #3018 39172:1002:18-39175:1002:21 name="ctx"
+              arg: named-arg #3025 39202:1003:7-39227:1003:32 name="after"
+                value: field-access #3024 39209:1003:14-39227:1003:32 name="after"
+                  target: field-access #3023 39209:1003:14-39221:1003:26 name="scenario"
+                    target: name-ref #3022 39209:1003:14-39212:1003:17 name="ctx"
+              arg: named-arg #3029 39235:1004:7-39264:1004:36 name="closing"
+                value: field-access #3028 39244:1004:16-39264:1004:36 name="closing"
+                  target: field-access #3027 39244:1004:16-39256:1004:28 name="scenario"
+                    target: name-ref #3026 39244:1004:16-39247:1004:19 name="ctx"
+    declaration: function-decl #3081 39282:1009:1-39717:1024:1 name="@3::with_launch"
+      param: param #3036 39298:1009:17-39310:1009:29 name="ctx"
+        type: type-ref #3035 39303:1009:22-39310:1009:29 name="@3::Context"
+      param: param #3040 39312:1009:31-39336:1009:55 name="env"
+        type: type-ref #3039 39317:1009:36-39336:1009:55 name="Map"
+          arg: type-ref #3037 39321:1009:40-39327:1009:46 name="String"
+          arg: type-ref #3038 39329:1009:48-39335:1009:54 name="String"
+      param: param #3043 39338:1009:57-39361:1009:80 name="arguments"
+        type: type-ref #3042 39349:1009:68-39361:1009:80 name="List"
+          arg: type-ref #3041 39354:1009:73-39360:1009:79 name="String"
+      result: type-ref #3044 39366:1009:85-39373:1009:92 name="@3::Context"
+      body: return-stmt #3080 39376:1010:3-39712:1022:4 implicit
+        value: construct #3079 39376:1010:3-39712:1022:4 type="@3::Context"
+          arg: named-arg #3078 39389:1011:5-39707:1021:6 name="scenario"
+            value: construct #3077 39399:1011:15-39707:1021:6 type="@3::Scenario"
+              arg: named-arg #3048 39415:1012:7-39446:1012:38 name="settings"
+                value: field-access #3047 39425:1012:17-39446:1012:38 name="settings"
+                  target: field-access #3046 39425:1012:17-39437:1012:29 name="scenario"
+                    target: name-ref #3045 39425:1012:17-39428:1012:20 name="ctx"
+              arg: named-arg #3052 39454:1013:7-39479:1013:32 name="state"
+                value: field-access #3051 39461:1013:14-39479:1013:32 name="state"
+                  target: field-access #3050 39461:1013:14-39473:1013:26 name="scenario"
+                    target: name-ref #3049 39461:1013:14-39464:1013:17 name="ctx"
+              arg: named-arg #3056 39487:1014:7-39518:1014:38 name="services"
+                value: field-access #3055 39497:1014:17-39518:1014:38 name="services"
+                  target: field-access #3054 39497:1014:17-39509:1014:29 name="scenario"
+                    target: name-ref #3053 39497:1014:17-39500:1014:20 name="ctx"
+              arg: named-arg #3060 39526:1015:7-39549:1015:30 name="step"
+                value: field-access #3059 39532:1015:13-39549:1015:30 name="step"
+                  target: field-access #3058 39532:1015:13-39544:1015:25 name="scenario"
+                    target: name-ref #3057 39532:1015:13-39535:1015:16 name="ctx"
+              arg: named-arg #3064 39557:1016:7-39586:1016:36 name="program"
+                value: field-access #3063 39566:1016:16-39586:1016:36 name="program"
+                  target: field-access #3062 39566:1016:16-39578:1016:28 name="scenario"
+                    target: name-ref #3061 39566:1016:16-39569:1016:19 name="ctx"
+              arg: named-arg #3066 39594:1017:7-39602:1017:15 name="env"
+                value: name-ref #3065 39599:1017:12-39602:1017:15 name="env"
+              arg: named-arg #3068 39610:1018:7-39630:1018:27 name="arguments"
+                value: name-ref #3067 39621:1018:18-39630:1018:27 name="arguments"
+              arg: named-arg #3072 39638:1019:7-39663:1019:32 name="after"
+                value: field-access #3071 39645:1019:14-39663:1019:32 name="after"
+                  target: field-access #3070 39645:1019:14-39657:1019:26 name="scenario"
+                    target: name-ref #3069 39645:1019:14-39648:1019:17 name="ctx"
+              arg: named-arg #3076 39671:1020:7-39700:1020:36 name="closing"
+                value: field-access #3075 39680:1020:16-39700:1020:36 name="closing"
+                  target: field-access #3074 39680:1020:16-39692:1020:28 name="scenario"
+                    target: name-ref #3073 39680:1020:16-39683:1020:19 name="ctx"
+    declaration: function-decl #3129 39718:1025:1-40154:1040:1 name="@3::with_after"
+      param: param #3083 39733:1025:16-39745:1025:28 name="ctx"
+        type: type-ref #3082 39738:1025:21-39745:1025:28 name="@3::Context"
+      param: param #3089 39747:1025:30-39785:1025:68 name="after"
+        type: type-ref #3088 39754:1025:37-39785:1025:68 name="List"
+          arg: type-ref #3087 39759:1025:42-39784:1025:67 name="Fn"
+            arg: type-ref #3084 39762:1025:45-39769:1025:52 name="@3::Context"
+            arg: type-ref #3086 39771:1025:54-39783:1025:66 name="Result"
+              arg: type-ref #3085 39778:1025:61-39782:1025:65 name="Void"
+      result: type-ref #3090 39790:1025:73-39797:1025:80 name="@3::Context"
+      body: return-stmt #3128 39800:1026:3-40149:1038:4 implicit
+        value: construct #3127 39800:1026:3-40149:1038:4 type="@3::Context"
+          arg: named-arg #3126 39813:1027:5-40144:1037:6 name="scenario"
+            value: construct #3125 39823:1027:15-40144:1037:6 type="@3::Scenario"
+              arg: named-arg #3094 39839:1028:7-39870:1028:38 name="settings"
+                value: field-access #3093 39849:1028:17-39870:1028:38 name="settings"
+                  target: field-access #3092 39849:1028:17-39861:1028:29 name="scenario"
+                    target: name-ref #3091 39849:1028:17-39852:1028:20 name="ctx"
+              arg: named-arg #3098 39878:1029:7-39903:1029:32 name="state"
+                value: field-access #3097 39885:1029:14-39903:1029:32 name="state"
+                  target: field-access #3096 39885:1029:14-39897:1029:26 name="scenario"
+                    target: name-ref #3095 39885:1029:14-39888:1029:17 name="ctx"
+              arg: named-arg #3102 39911:1030:7-39942:1030:38 name="services"
+                value: field-access #3101 39921:1030:17-39942:1030:38 name="services"
+                  target: field-access #3100 39921:1030:17-39933:1030:29 name="scenario"
+                    target: name-ref #3099 39921:1030:17-39924:1030:20 name="ctx"
+              arg: named-arg #3106 39950:1031:7-39973:1031:30 name="step"
+                value: field-access #3105 39956:1031:13-39973:1031:30 name="step"
+                  target: field-access #3104 39956:1031:13-39968:1031:25 name="scenario"
+                    target: name-ref #3103 39956:1031:13-39959:1031:16 name="ctx"
+              arg: named-arg #3110 39981:1032:7-40010:1032:36 name="program"
+                value: field-access #3109 39990:1032:16-40010:1032:36 name="program"
+                  target: field-access #3108 39990:1032:16-40002:1032:28 name="scenario"
+                    target: name-ref #3107 39990:1032:16-39993:1032:19 name="ctx"
+              arg: named-arg #3114 40018:1033:7-40039:1033:28 name="env"
+                value: field-access #3113 40023:1033:12-40039:1033:28 name="env"
+                  target: field-access #3112 40023:1033:12-40035:1033:24 name="scenario"
+                    target: name-ref #3111 40023:1033:12-40026:1033:15 name="ctx"
+              arg: named-arg #3118 40047:1034:7-40080:1034:40 name="arguments"
+                value: field-access #3117 40058:1034:18-40080:1034:40 name="arguments"
+                  target: field-access #3116 40058:1034:18-40070:1034:30 name="scenario"
+                    target: name-ref #3115 40058:1034:18-40061:1034:21 name="ctx"
+              arg: named-arg #3120 40088:1035:7-40100:1035:19 name="after"
+                value: name-ref #3119 40095:1035:14-40100:1035:19 name="after"
+              arg: named-arg #3124 40108:1036:7-40137:1036:36 name="closing"
+                value: field-access #3123 40117:1036:16-40137:1036:36 name="closing"
+                  target: field-access #3122 40117:1036:16-40129:1036:28 name="scenario"
+                    target: name-ref #3121 40117:1036:16-40120:1036:19 name="ctx"
+    declaration: function-decl #3138 40211:1042:1-40277:1043:1 name="@3::closing?" expression
+      param: param #3131 40224:1042:14-40236:1042:26 name="ctx"
+        type: type-ref #3130 40229:1042:19-40236:1042:26 name="@3::Context"
+      result: type-ref #3132 40241:1042:31-40245:1042:35 name="Bool"
+      body: return-stmt #3137 40248:1042:38-40276:1042:66 implicit
+        value: field-access #3136 40248:1042:38-40276:1042:66 name="closed?"
+          target: field-access #3135 40248:1042:38-40268:1042:58 name="closing"
+            target: field-access #3134 40248:1042:38-40260:1042:50 name="scenario"
+              target: name-ref #3133 40248:1042:38-40251:1042:41 name="ctx"
+    declaration: function-decl #3148 40278:1044:1-40343:1045:1 name="@3::has_nul?" expression
+      param: param #3140 40291:1044:14-40303:1044:26 name="text"
+        type: type-ref #3139 40297:1044:20-40303:1044:26 name="String"
+      result: type-ref #3141 40308:1044:31-40312:1044:35 name="Bool"
+      body: return-stmt #3147 40315:1044:38-40342:1044:65 implicit
+        value: method-call #3146 40315:1044:38-40342:1044:65 name="include?"
+          target: field-access #3144 40315:1044:38-40330:1044:53 name="to_a"
+            target: field-access #3143 40315:1044:38-40325:1044:48 name="bytes"
+              target: name-ref #3142 40315:1044:38-40319:1044:42 name="text"
+          arg: literal #3145 40340:1044:63-40341:1044:64 value=int:0
+    declaration: function-decl #3180 40697:1049:1-40882:1054:1 name="@3::same_env_name?"
+      param: param #3150 40716:1049:20-40725:1049:29 name="a"
+        type: type-ref #3149 40719:1049:23-40725:1049:29 name="String"
+      param: param #3152 40727:1049:31-40736:1049:40 name="b"
+        type: type-ref #3151 40730:1049:34-40736:1049:40 name="String"
+      result: type-ref #3153 40741:1049:45-40745:1049:49 name="Bool"
+      body: if-stmt #3160 40748:1050:3-40770:1051:1 guard
+        branch: if-branch #3159 40748:1050:3-40769:1050:24
+          condition: binary #3158 40763:1050:18-40769:1050:24 op=equal op-span=40765:1050:20-40767:1050:22
+            left: name-ref #3156 40763:1050:18-40764:1050:19 name="a"
+            right: name-ref #3157 40768:1050:23-40769:1050:24 name="b"
+          body: return-stmt #3155 40748:1050:3-40759:1050:14
+            value: literal #3154 40755:1050:10-40759:1050:14 value=bool:true
+      body: if-stmt #3173 40772:1051:3-40841:1052:1 guard
+        branch: if-branch #3172 40772:1051:3-40840:1051:71
+          condition: binary #3171 40788:1051:19-40840:1051:71 op=or op-span=40813:1051:44-40815:1051:46
+            left: binary #3165 40788:1051:19-40812:1051:43 op=not-equal op-span=40800:1051:31-40802:1051:33
+              left: call #3163 40788:1051:19-40799:1051:30 name="System.os" piped=false
+              right: literal #3164 40803:1051:34-40812:1051:43 value=string:"windows"
+            right: binary #3170 40816:1051:47-40840:1051:71 op=not-equal op-span=40827:1051:58-40829:1051:60
+              left: field-access #3167 40816:1051:47-40826:1051:57 name="bytesize"
+                target: name-ref #3166 40816:1051:47-40817:1051:48 name="a"
+              right: field-access #3169 40830:1051:61-40840:1051:71 name="bytesize"
+                target: name-ref #3168 40830:1051:61-40831:1051:62 name="b"
+          body: return-stmt #3162 40772:1051:3-40784:1051:15
+            value: literal #3161 40779:1051:10-40784:1051:15 value=bool:false
+      body: return-stmt #3179 40843:1052:3-40877:1052:37 implicit
+        value: binary #3178 40843:1052:3-40877:1052:37 op=equal op-span=40859:1052:19-40861:1052:21
+          left: call #3175 40843:1052:3-40858:1052:18 name="@3::ascii_folded" piped=false
+            arg: name-ref #3174 40856:1052:16-40857:1052:17 name="a"
+          right: call #3177 40862:1052:22-40877:1052:37 name="@3::ascii_folded" piped=false
+            arg: name-ref #3176 40875:1052:35-40876:1052:36 name="b"
+    declaration: function-decl #3195 40883:1055:1-40981:1056:1 name="@3::ascii_folded" expression
+      param: param #3182 40900:1055:18-40912:1055:30 name="name"
+        type: type-ref #3181 40906:1055:24-40912:1055:30 name="String"
+      result: type-ref #3184 40917:1055:35-40926:1055:44 name="List"
+        arg: type-ref #3183 40922:1055:40-40925:1055:43 name="Int"
+      body: return-stmt #3194 40929:1055:47-40980:1055:98 implicit
+        value: method-call #3193 40929:1055:47-40980:1055:98 name="map"
+          target: field-access #3187 40929:1055:47-40944:1055:62 name="to_a"
+            target: field-access #3186 40929:1055:47-40939:1055:57 name="bytes"
+              target: name-ref #3185 40929:1055:47-40933:1055:51 name="name"
+          arg: block-lit #3192 40949:1055:67-40980:1055:98
+            param: block-param #3188 40953:1055:71-40957:1055:75 name="byte"
+            body: expr-stmt #3191 40959:1055:77-40976:1055:94
+              value: call #3190 40959:1055:77-40976:1055:94 name="@3::ascii_lower" piped=false
+                arg: name-ref #3189 40971:1055:89-40975:1055:93 name="byte"
+    declaration: function-decl #3214 40982:1057:1-41075:1061:1 name="@3::ascii_lower"
+      param: param #3197 40998:1057:17-41007:1057:26 name="byte"
+        type: type-ref #3196 41004:1057:23-41007:1057:26 name="Int"
+      result: type-ref #3198 41012:1057:31-41015:1057:34 name="Int"
+      body: if-stmt #3211 41018:1058:3-41064:1059:1 guard
+        branch: if-branch #3210 41018:1058:3-41063:1058:48
+          condition: binary #3209 41038:1058:23-41063:1058:48 op=and op-span=41049:1058:34-41052:1058:37
+            left: binary #3205 41038:1058:23-41048:1058:33 op=greater-equal op-span=41043:1058:28-41045:1058:30
+              left: name-ref #3203 41038:1058:23-41042:1058:27 name="byte"
+              right: literal #3204 41046:1058:31-41048:1058:33 value=int:65
+            right: binary #3208 41053:1058:38-41063:1058:48 op=less-equal op-span=41058:1058:43-41060:1058:45
+              left: name-ref #3206 41053:1058:38-41057:1058:42 name="byte"
+              right: literal #3207 41061:1058:46-41063:1058:48 value=int:90
+          body: return-stmt #3202 41018:1058:3-41034:1058:19
+            value: binary #3201 41025:1058:10-41034:1058:19 op=plus op-span=41030:1058:15-41031:1058:16
+              left: name-ref #3199 41025:1058:10-41029:1058:14 name="byte"
+              right: literal #3200 41032:1058:17-41034:1058:19 value=int:32
+      body: return-stmt #3213 41066:1059:3-41070:1059:7 implicit
+        value: name-ref #3212 41066:1059:3-41070:1059:7 name="byte"
+    declaration: function-decl #3244 41186:1063:1-41426:1073:1 name="@3::abort"
+      param: param #3216 41196:1063:11-41208:1063:23 name="code"
+        type: type-ref #3215 41202:1063:17-41208:1063:23 name="String"
+      param: param #3218 41210:1063:25-41225:1063:40 name="message"
+        type: type-ref #3217 41219:1063:34-41225:1063:40 name="String"
+      result: type-ref #3219 41230:1063:45-41234:1063:49 name="Void"
+      body: binding #3236 41237:1064:3-41373:1069:1 name="fields"
+        type: type-ref #3222 41245:1064:11-41268:1064:34 name="Map"
+          arg: type-ref #3220 41249:1064:15-41255:1064:21 name="String"
+          arg: type-ref #3221 41257:1064:23-41267:1064:33 name="JSON.Value"
+        value: map-lit #3235 41271:1064:37-41372:1068:4
+          entry: map-entry #3226 41277:1065:5-41303:1065:31
+            key: literal #3223 41277:1065:5-41284:1065:12 value=string:"event"
+            value: call #3225 41286:1065:14-41303:1065:31 name="JSON.from" piped=false
+              arg: literal #3224 41296:1065:24-41302:1065:30 value=string:"fail"
+          entry: map-entry #3230 41309:1066:5-41332:1066:28
+            key: literal #3227 41309:1066:5-41315:1066:11 value=string:"code"
+            value: call #3229 41317:1066:13-41332:1066:28 name="JSON.from" piped=false
+              arg: name-ref #3228 41327:1066:23-41331:1066:27 name="code"
+          entry: map-entry #3234 41338:1067:5-41367:1067:34
+            key: literal #3231 41338:1067:5-41347:1067:14 value=string:"message"
+            value: call #3233 41349:1067:16-41367:1067:34 name="JSON.from" piped=false
+              arg: name-ref #3232 41359:1067:26-41366:1067:33 name="message"
+      body: expr-stmt #3240 41376:1070:3-41405:1071:1
+        value: call #3239 41376:1070:3-41404:1070:31 name="@3::deliver" piped=false
+          arg: call #3238 41384:1070:11-41403:1070:30 name="@3::record_text" piped=false
+            arg: name-ref #3237 41396:1070:23-41402:1070:29 name="fields"
+      body: expr-stmt #3243 41407:1071:3-41422:1072:1
+        value: call #3242 41407:1071:3-41421:1071:17 name="System.exit" piped=false
+          arg: literal #3241 41419:1071:15-41420:1071:16 value=int:1
+    declaration: function-decl #3273 41427:1074:1-41654:1083:1 name="@3::halt"
+      param: param #3246 41436:1074:10-41448:1074:22 name="ctx"
+        type: type-ref #3245 41441:1074:15-41448:1074:22 name="@3::Context"
+      param: param #3248 41450:1074:24-41462:1074:36 name="code"
+        type: type-ref #3247 41456:1074:30-41462:1074:36 name="String"
+      param: param #3250 41464:1074:38-41479:1074:53 name="message"
+        type: type-ref #3249 41473:1074:47-41479:1074:53 name="String"
+      result: type-ref #3251 41484:1074:58-41488:1074:62 name="Void"
+      body: binding #3268 41491:1075:3-41627:1080:1 name="fields"
+        type: type-ref #3254 41499:1075:11-41522:1075:34 name="Map"
+          arg: type-ref #3252 41503:1075:15-41509:1075:21 name="String"
+          arg: type-ref #3253 41511:1075:23-41521:1075:33 name="JSON.Value"
+        value: map-lit #3267 41525:1075:37-41626:1079:4
+          entry: map-entry #3258 41531:1076:5-41557:1076:31
+            key: literal #3255 41531:1076:5-41538:1076:12 value=string:"event"
+            value: call #3257 41540:1076:14-41557:1076:31 name="JSON.from" piped=false
+              arg: literal #3256 41550:1076:24-41556:1076:30 value=string:"fail"
+          entry: map-entry #3262 41563:1077:5-41586:1077:28
+            key: literal #3259 41563:1077:5-41569:1077:11 value=string:"code"
+            value: call #3261 41571:1077:13-41586:1077:28 name="JSON.from" piped=false
+              arg: name-ref #3260 41581:1077:23-41585:1077:27 name="code"
+          entry: map-entry #3266 41592:1078:5-41621:1078:34
+            key: literal #3263 41592:1078:5-41601:1078:14 value=string:"message"
+            value: call #3265 41603:1078:16-41621:1078:34 name="JSON.from" piped=false
+              arg: name-ref #3264 41613:1078:26-41620:1078:33 name="message"
+      body: expr-stmt #3272 41630:1081:3-41650:1082:1
+        value: call #3271 41630:1081:3-41649:1081:22 name="@3::finish" piped=false
+          arg: name-ref #3269 41637:1081:10-41640:1081:13 name="ctx"
+          arg: name-ref #3270 41642:1081:15-41648:1081:21 name="fields"
+    declaration: function-decl #3327 41999:1087:1-42396:1100:1 name="@3::finish"
+      param: param #3275 42010:1087:12-42022:1087:24 name="ctx"
+        type: type-ref #3274 42015:1087:17-42022:1087:24 name="@3::Context"
+      param: param #3279 42024:1087:26-42055:1087:57 name="fields"
+        type: type-ref #3278 42032:1087:34-42055:1087:57 name="Map"
+          arg: type-ref #3276 42036:1087:38-42042:1087:44 name="String"
+          arg: type-ref #3277 42044:1087:46-42054:1087:56 name="JSON.Value"
+      result: type-ref #3280 42060:1087:62-42064:1087:66 name="Void"
+      body: if-stmt #3306 42067:1088:3-42251:1093:1
+        branch: if-branch #3305 42067:1088:3-42245:1092:1
+          condition: call #3282 42070:1088:6-42083:1088:19 name="@3::closing?" piped=false
+            arg: name-ref #3281 42079:1088:15-42082:1088:18 name="ctx"
+          body: binding #3289 42088:1089:5-42137:1090:1 name="code"
+            value: method-call #3288 42095:1089:12-42136:1089:53 name="unwrap_or"
+              target: call #3286 42095:1089:12-42122:1089:39 name="JSON.string" piped=false
+                arg: index-access #3285 42107:1089:24-42121:1089:38
+                  target: name-ref #3283 42107:1089:24-42113:1089:30 name="fields"
+                  index: literal #3284 42114:1089:31-42120:1089:37 value=string:"code"
+              arg: literal #3287 42133:1089:50-42135:1089:52 value=string:""
+          body: binding #3301 42141:1090:5-42228:1091:1 name="gone"
+            type: type-ref #3291 42147:1090:11-42159:1090:23 name="Result"
+              arg: type-ref #3290 42154:1090:18-42158:1090:22 name="Void"
+            value: call #3300 42162:1090:26-42227:1090:91 name="error" piped=false
+              arg: interpolation #3299 42168:1090:32-42226:1090:90
+                part: name-ref #3292 42171:1090:35-42175:1090:39 name="code"
                 part: text ": "
-                part: method-call #3242 41489:1069:44-41533:1069:88 name="unwrap_or"
-                  target: call #3240 41489:1069:44-41519:1069:74 name="JSON.string" piped=false
-                    arg: index-access #3239 41501:1069:56-41518:1069:73
-                      target: name-ref #3237 41501:1069:56-41507:1069:62 name="fields"
-                      index: literal #3238 41508:1069:63-41517:1069:72 value=string:"message"
-                  arg: literal #3241 41530:1069:85-41532:1069:87 value=string:""
-          body: expr-stmt #3248 41541:1070:5-41554:1071:1
-            value: field-access #3247 41541:1070:5-41553:1070:17 name="unwrap!"
-              target: name-ref #3246 41541:1070:5-41545:1070:9 name="gone"
-      body: expr-stmt #3254 41562:1072:3-41591:1073:1
-        value: call #3253 41562:1072:3-41590:1072:31 name="@3::deliver" piped=false
-          arg: call #3252 41570:1072:11-41589:1072:30 name="@3::record_text" piped=false
-            arg: name-ref #3251 41582:1072:23-41588:1072:29 name="fields"
-      body: binding #3257 41593:1073:3-41619:1074:1 name="problems"
-        value: call #3256 41604:1073:14-41618:1073:28 name="@3::run_after" piped=false
-          arg: name-ref #3255 41614:1073:24-41617:1073:27 name="ctx"
-      body: if-stmt #3267 41621:1074:3-41684:1077:1
-        branch: if-branch #3266 41621:1074:3-41678:1076:1
-          condition: binary #3261 41624:1074:6-41641:1074:23 op=greater op-span=41638:1074:20-41639:1074:21
-            left: field-access #3259 41624:1074:6-41637:1074:19 name="size"
-              target: name-ref #3258 41624:1074:6-41632:1074:14 name="problems"
-            right: literal #3260 41640:1074:22-41641:1074:23 value=int:0
-          body: expr-stmt #3265 41646:1075:5-41678:1076:1
-            value: call #3264 41646:1075:5-41677:1075:36 name="@3::deliver" piped=false
-              arg: call #3263 41654:1075:13-41676:1075:35 name="@3::after_record" piped=false
-                arg: name-ref #3262 41667:1075:26-41675:1075:34 name="problems"
-      body: expr-stmt #3270 41686:1077:3-41701:1078:1
-        value: call #3269 41686:1077:3-41700:1077:17 name="System.exit" piped=false
-          arg: literal #3268 41698:1077:15-41699:1077:16 value=int:1
-    declaration: function-decl #3288 41706:1080:1-41837:1084:1 name="@3::emit"
-      param: param #3273 41715:1080:10-41728:1080:23 name="event"
-        type: type-ref #3272 41722:1080:17-41728:1080:23 name="String"
-      result: type-ref #3274 41733:1080:28-41737:1080:32 name="Void"
-      body: binding #3283 41740:1081:3-41802:1082:1 name="fields"
-        type: type-ref #3277 41748:1081:11-41771:1081:34 name="Map"
-          arg: type-ref #3275 41752:1081:15-41758:1081:21 name="String"
-          arg: type-ref #3276 41760:1081:23-41770:1081:33 name="JSON.Value"
-        value: map-lit #3282 41774:1081:37-41801:1081:64
-          entry: map-entry #3281 41775:1081:38-41800:1081:63
-            key: literal #3278 41775:1081:38-41782:1081:45 value=string:"event"
-            value: call #3280 41784:1081:47-41800:1081:63 name="JSON.from" piped=false
-              arg: name-ref #3279 41794:1081:57-41799:1081:62 name="event"
-      body: expr-stmt #3287 41804:1082:3-41833:1083:1
-        value: call #3286 41804:1082:3-41832:1082:31 name="@3::deliver" piped=false
-          arg: call #3285 41812:1082:11-41831:1082:30 name="@3::record_text" piped=false
-            arg: name-ref #3284 41824:1082:23-41830:1082:29 name="fields"
-    declaration: function-decl #3339 41838:1085:1-42398:1103:1 name="@3::deliver"
-      param: param #3290 41850:1085:13-41862:1085:25 name="text"
-        type: type-ref #3289 41856:1085:19-41862:1085:25 name="String"
-      result: type-ref #3291 41867:1085:30-41871:1085:34 name="Void"
-      body: expr-stmt #3293 41874:1086:3-41885:1087:1
-        value: call #3292 41874:1086:3-41884:1086:13 name="IO.flush" piped=false
-      body: binding #3297 41887:1087:3-41931:1088:1 name="sent"
-        value: call #3296 41894:1087:10-41930:1087:46 name="Process.parent_send" piped=false
-          arg: name-ref #3294 41914:1087:30-41918:1087:34 name="text"
-          arg: call #3295 41920:1087:36-41929:1087:45 name="@3::send_ms" piped=false
-      body: if-stmt #3338 41933:1088:3-42394:1102:1
-        branch: if-branch #3337 41933:1088:3-42388:1101:1
-          condition: unary #3300 41936:1088:6-41948:1088:18 op=not op-span=41936:1088:6-41939:1088:9
-            operand: field-access #3299 41940:1088:10-41948:1088:18 name="ok?"
-              target: name-ref #3298 41940:1088:10-41944:1088:14 name="sent"
-          body: if-stmt #3333 41953:1089:5-42369:1100:1
-            branch: if-branch #3327 41953:1089:5-42276:1097:1
-              condition: binary #3304 41956:1089:8-42009:1089:61 op=equal op-span=41969:1089:21-41971:1089:23
-                left: field-access #3302 41956:1089:8-41968:1089:20 name="message"
-                  target: name-ref #3301 41956:1089:8-41960:1089:12 name="sent"
-                right: literal #3303 41972:1089:24-42009:1089:61 value=string:"process: send exceeds 1048576 bytes"
-              body: binding #3321 42016:1090:7-42213:1095:1 name="fields"
-                type: type-ref #3307 42024:1090:15-42047:1090:38 name="Map"
-                  arg: type-ref #3305 42028:1090:19-42034:1090:25 name="String"
-                  arg: type-ref #3306 42036:1090:27-42046:1090:37 name="JSON.Value"
-                value: map-lit #3320 42050:1090:41-42212:1094:8
-                  entry: map-entry #3311 42060:1091:9-42086:1091:35
-                    key: literal #3308 42060:1091:9-42067:1091:16 value=string:"event"
-                    value: call #3310 42069:1091:18-42086:1091:35 name="JSON.from" piped=false
-                      arg: literal #3309 42079:1091:28-42085:1091:34 value=string:"fail"
-                  entry: map-entry #3315 42096:1092:9-42141:1092:54
-                    key: literal #3312 42096:1092:9-42102:1092:15 value=string:"code"
-                    value: call #3314 42104:1092:17-42141:1092:54 name="JSON.from" piped=false
-                      arg: literal #3313 42114:1092:27-42140:1092:53 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
-                  entry: map-entry #3319 42151:1093:9-42203:1093:61
-                    key: literal #3316 42151:1093:9-42160:1093:18 value=string:"message"
-                    value: call #3318 42162:1093:20-42203:1093:61 name="JSON.from" piped=false
-                      arg: literal #3317 42172:1093:30-42202:1093:60 value=string:"handler output exceeds 1 MiB"
-              body: binding #3326 42220:1096:7-42276:1097:1 name="_"
-                value: call #3325 42224:1096:11-42275:1096:62 name="Process.parent_send" piped=false
-                  arg: call #3323 42244:1096:31-42263:1096:50 name="@3::record_text" piped=false
-                    arg: name-ref #3322 42256:1096:43-42262:1096:49 name="fields"
-                  arg: call #3324 42265:1096:52-42274:1096:61 name="@3::send_ms" piped=false
+                part: method-call #3298 42180:1090:44-42224:1090:88 name="unwrap_or"
+                  target: call #3296 42180:1090:44-42210:1090:74 name="JSON.string" piped=false
+                    arg: index-access #3295 42192:1090:56-42209:1090:73
+                      target: name-ref #3293 42192:1090:56-42198:1090:62 name="fields"
+                      index: literal #3294 42199:1090:63-42208:1090:72 value=string:"message"
+                  arg: literal #3297 42221:1090:85-42223:1090:87 value=string:""
+          body: expr-stmt #3304 42232:1091:5-42245:1092:1
+            value: field-access #3303 42232:1091:5-42244:1091:17 name="unwrap!"
+              target: name-ref #3302 42232:1091:5-42236:1091:9 name="gone"
+      body: expr-stmt #3310 42253:1093:3-42282:1094:1
+        value: call #3309 42253:1093:3-42281:1093:31 name="@3::deliver" piped=false
+          arg: call #3308 42261:1093:11-42280:1093:30 name="@3::record_text" piped=false
+            arg: name-ref #3307 42273:1093:23-42279:1093:29 name="fields"
+      body: binding #3313 42284:1094:3-42310:1095:1 name="problems"
+        value: call #3312 42295:1094:14-42309:1094:28 name="@3::run_after" piped=false
+          arg: name-ref #3311 42305:1094:24-42308:1094:27 name="ctx"
+      body: if-stmt #3323 42312:1095:3-42375:1098:1
+        branch: if-branch #3322 42312:1095:3-42369:1097:1
+          condition: binary #3317 42315:1095:6-42332:1095:23 op=greater op-span=42329:1095:20-42330:1095:21
+            left: field-access #3315 42315:1095:6-42328:1095:19 name="size"
+              target: name-ref #3314 42315:1095:6-42323:1095:14 name="problems"
+            right: literal #3316 42331:1095:22-42332:1095:23 value=int:0
+          body: expr-stmt #3321 42337:1096:5-42369:1097:1
+            value: call #3320 42337:1096:5-42368:1096:36 name="@3::deliver" piped=false
+              arg: call #3319 42345:1096:13-42367:1096:35 name="@3::after_record" piped=false
+                arg: name-ref #3318 42358:1096:26-42366:1096:34 name="problems"
+      body: expr-stmt #3326 42377:1098:3-42392:1099:1
+        value: call #3325 42377:1098:3-42391:1098:17 name="System.exit" piped=false
+          arg: literal #3324 42389:1098:15-42390:1098:16 value=int:1
+    declaration: function-decl #3344 42397:1101:1-42528:1105:1 name="@3::emit"
+      param: param #3329 42406:1101:10-42419:1101:23 name="event"
+        type: type-ref #3328 42413:1101:17-42419:1101:23 name="String"
+      result: type-ref #3330 42424:1101:28-42428:1101:32 name="Void"
+      body: binding #3339 42431:1102:3-42493:1103:1 name="fields"
+        type: type-ref #3333 42439:1102:11-42462:1102:34 name="Map"
+          arg: type-ref #3331 42443:1102:15-42449:1102:21 name="String"
+          arg: type-ref #3332 42451:1102:23-42461:1102:33 name="JSON.Value"
+        value: map-lit #3338 42465:1102:37-42492:1102:64
+          entry: map-entry #3337 42466:1102:38-42491:1102:63
+            key: literal #3334 42466:1102:38-42473:1102:45 value=string:"event"
+            value: call #3336 42475:1102:47-42491:1102:63 name="JSON.from" piped=false
+              arg: name-ref #3335 42485:1102:57-42490:1102:62 name="event"
+      body: expr-stmt #3343 42495:1103:3-42524:1104:1
+        value: call #3342 42495:1103:3-42523:1103:31 name="@3::deliver" piped=false
+          arg: call #3341 42503:1103:11-42522:1103:30 name="@3::record_text" piped=false
+            arg: name-ref #3340 42515:1103:23-42521:1103:29 name="fields"
+    declaration: function-decl #3395 42529:1106:1-43089:1124:1 name="@3::deliver"
+      param: param #3346 42541:1106:13-42553:1106:25 name="text"
+        type: type-ref #3345 42547:1106:19-42553:1106:25 name="String"
+      result: type-ref #3347 42558:1106:30-42562:1106:34 name="Void"
+      body: expr-stmt #3349 42565:1107:3-42576:1108:1
+        value: call #3348 42565:1107:3-42575:1107:13 name="IO.flush" piped=false
+      body: binding #3353 42578:1108:3-42622:1109:1 name="sent"
+        value: call #3352 42585:1108:10-42621:1108:46 name="Process.parent_send" piped=false
+          arg: name-ref #3350 42605:1108:30-42609:1108:34 name="text"
+          arg: call #3351 42611:1108:36-42620:1108:45 name="@3::send_ms" piped=false
+      body: if-stmt #3394 42624:1109:3-43085:1123:1
+        branch: if-branch #3393 42624:1109:3-43079:1122:1
+          condition: unary #3356 42627:1109:6-42639:1109:18 op=not op-span=42627:1109:6-42630:1109:9
+            operand: field-access #3355 42631:1109:10-42639:1109:18 name="ok?"
+              target: name-ref #3354 42631:1109:10-42635:1109:14 name="sent"
+          body: if-stmt #3389 42644:1110:5-43060:1121:1
+            branch: if-branch #3383 42644:1110:5-42967:1118:1
+              condition: binary #3360 42647:1110:8-42700:1110:61 op=equal op-span=42660:1110:21-42662:1110:23
+                left: field-access #3358 42647:1110:8-42659:1110:20 name="message"
+                  target: name-ref #3357 42647:1110:8-42651:1110:12 name="sent"
+                right: literal #3359 42663:1110:24-42700:1110:61 value=string:"process: send exceeds 1048576 bytes"
+              body: binding #3377 42707:1111:7-42904:1116:1 name="fields"
+                type: type-ref #3363 42715:1111:15-42738:1111:38 name="Map"
+                  arg: type-ref #3361 42719:1111:19-42725:1111:25 name="String"
+                  arg: type-ref #3362 42727:1111:27-42737:1111:37 name="JSON.Value"
+                value: map-lit #3376 42741:1111:41-42903:1115:8
+                  entry: map-entry #3367 42751:1112:9-42777:1112:35
+                    key: literal #3364 42751:1112:9-42758:1112:16 value=string:"event"
+                    value: call #3366 42760:1112:18-42777:1112:35 name="JSON.from" piped=false
+                      arg: literal #3365 42770:1112:28-42776:1112:34 value=string:"fail"
+                  entry: map-entry #3371 42787:1113:9-42832:1113:54
+                    key: literal #3368 42787:1113:9-42793:1113:15 value=string:"code"
+                    value: call #3370 42795:1113:17-42832:1113:54 name="JSON.from" piped=false
+                      arg: literal #3369 42805:1113:27-42831:1113:53 value=string:"RUNTIME-BDD-OUTPUT-LIMIT"
+                  entry: map-entry #3375 42842:1114:9-42894:1114:61
+                    key: literal #3372 42842:1114:9-42851:1114:18 value=string:"message"
+                    value: call #3374 42853:1114:20-42894:1114:61 name="JSON.from" piped=false
+                      arg: literal #3373 42863:1114:30-42893:1114:60 value=string:"handler output exceeds 1 MiB"
+              body: binding #3382 42911:1117:7-42967:1118:1 name="_"
+                value: call #3381 42915:1117:11-42966:1117:62 name="Process.parent_send" piped=false
+                  arg: call #3379 42935:1117:31-42954:1117:50 name="@3::record_text" piped=false
+                    arg: name-ref #3378 42947:1117:43-42953:1117:49 name="fields"
+                  arg: call #3380 42956:1117:52-42965:1117:61 name="@3::send_ms" piped=false
             else:
-              body: expr-stmt #3332 42291:1098:7-42361:1099:1
-                value: call #3331 42291:1098:7-42360:1098:76 name="IO.warn" piped=false
-                  arg: interpolation #3330 42299:1098:15-42359:1098:75
+              body: expr-stmt #3388 42982:1119:7-43052:1120:1
+                value: call #3387 42982:1119:7-43051:1119:76 name="IO.warn" piped=false
+                  arg: interpolation #3386 42990:1119:15-43050:1119:75
                     part: text "BDD could not send a record to the runner: "
-                    part: field-access #3329 42345:1098:61-42357:1098:73 name="message"
-                      target: name-ref #3328 42345:1098:61-42349:1098:65 name="sent"
-          body: expr-stmt #3336 42373:1100:5-42388:1101:1
-            value: call #3335 42373:1100:5-42387:1100:19 name="System.exit" piped=false
-              arg: literal #3334 42385:1100:17-42386:1100:18 value=int:1
-    declaration: function-decl #3343 42399:1104:1-42431:1105:1 name="@3::idle_ms" expression
-      result: type-ref #3340 42416:1104:18-42419:1104:21 name="Int"
-      body: return-stmt #3342 42422:1104:24-42430:1104:32 implicit
-        value: literal #3341 42422:1104:24-42430:1104:32 value=int:86400000
-    declaration: function-decl #3347 42432:1106:1-42460:1107:1 name="@3::send_ms" expression
-      result: type-ref #3344 42449:1106:18-42452:1106:21 name="Int"
-      body: return-stmt #3346 42455:1106:24-42459:1106:28 implicit
-        value: literal #3345 42455:1106:24-42459:1106:28 value=int:5000
-    declaration: function-decl #3358 42461:1108:1-42562:1109:1 name="@3::record_text" expression
-      param: param #3351 42477:1108:17-42508:1108:48 name="fields"
-        type: type-ref #3350 42485:1108:25-42508:1108:48 name="Map"
-          arg: type-ref #3348 42489:1108:29-42495:1108:35 name="String"
-          arg: type-ref #3349 42497:1108:37-42507:1108:47 name="JSON.Value"
-      result: type-ref #3352 42513:1108:53-42519:1108:59 name="String"
-      body: return-stmt #3357 42522:1108:62-42561:1108:101 implicit
-        value: interpolation #3356 42522:1108:62-42561:1108:101
-          part: call #3355 42525:1108:65-42557:1108:97 name="JSON.encode" piped=false
-            arg: call #3354 42537:1108:77-42556:1108:96 name="JSON.object" piped=false
-              arg: name-ref #3353 42549:1108:89-42555:1108:95 name="fields"
+                    part: field-access #3385 43036:1119:61-43048:1119:73 name="message"
+                      target: name-ref #3384 43036:1119:61-43040:1119:65 name="sent"
+          body: expr-stmt #3392 43064:1121:5-43079:1122:1
+            value: call #3391 43064:1121:5-43078:1121:19 name="System.exit" piped=false
+              arg: literal #3390 43076:1121:17-43077:1121:18 value=int:1
+    declaration: function-decl #3399 43090:1125:1-43122:1126:1 name="@3::idle_ms" expression
+      result: type-ref #3396 43107:1125:18-43110:1125:21 name="Int"
+      body: return-stmt #3398 43113:1125:24-43121:1125:32 implicit
+        value: literal #3397 43113:1125:24-43121:1125:32 value=int:86400000
+    declaration: function-decl #3403 43123:1127:1-43151:1128:1 name="@3::send_ms" expression
+      result: type-ref #3400 43140:1127:18-43143:1127:21 name="Int"
+      body: return-stmt #3402 43146:1127:24-43150:1127:28 implicit
+        value: literal #3401 43146:1127:24-43150:1127:28 value=int:5000
+    declaration: function-decl #3414 43152:1129:1-43253:1130:1 name="@3::record_text" expression
+      param: param #3407 43168:1129:17-43199:1129:48 name="fields"
+        type: type-ref #3406 43176:1129:25-43199:1129:48 name="Map"
+          arg: type-ref #3404 43180:1129:29-43186:1129:35 name="String"
+          arg: type-ref #3405 43188:1129:37-43198:1129:47 name="JSON.Value"
+      result: type-ref #3408 43204:1129:53-43210:1129:59 name="String"
+      body: return-stmt #3413 43213:1129:62-43252:1129:101 implicit
+        value: interpolation #3412 43213:1129:62-43252:1129:101
+          part: call #3411 43216:1129:65-43248:1129:97 name="JSON.encode" piped=false
+            arg: call #3410 43228:1129:77-43247:1129:96 name="JSON.object" piped=false
+              arg: name-ref #3409 43240:1129:89-43246:1129:95 name="fields"
           part: text "\n"
-    declaration: function-decl #3362 42563:1110:1-42616:1111:1 name="@3::ended_text" expression
-      result: type-ref #3359 42583:1110:21-42589:1110:27 name="String"
-      body: return-stmt #3361 42592:1110:30-42615:1110:53 implicit
-        value: literal #3360 42592:1110:30-42615:1110:53 value=string:"process: end of input"
-    declaration: function-decl #3366 42617:1112:1-42681:1113:1 name="@3::timed_out_text" expression
-      result: type-ref #3363 42641:1112:25-42647:1112:31 name="String"
-      body: return-stmt #3365 42650:1112:34-42680:1112:64 implicit
-        value: literal #3364 42650:1112:34-42680:1112:64 value=string:"process: operation timed out"
-    declaration: function-decl #3370 42682:1114:1-42750:1115:1 name="@3::over_text" expression
-      result: type-ref #3367 42701:1114:20-42707:1114:26 name="String"
-      body: return-stmt #3369 42710:1114:29-42749:1114:68 implicit
-        value: literal #3368 42710:1114:29-42749:1114:68 value=string:"process: output exceeds 1048576 bytes"
+    declaration: function-decl #3418 43254:1131:1-43307:1132:1 name="@3::ended_text" expression
+      result: type-ref #3415 43274:1131:21-43280:1131:27 name="String"
+      body: return-stmt #3417 43283:1131:30-43306:1131:53 implicit
+        value: literal #3416 43283:1131:30-43306:1131:53 value=string:"process: end of input"
+    declaration: function-decl #3422 43308:1133:1-43372:1134:1 name="@3::timed_out_text" expression
+      result: type-ref #3419 43332:1133:25-43338:1133:31 name="String"
+      body: return-stmt #3421 43341:1133:34-43371:1133:64 implicit
+        value: literal #3420 43341:1133:34-43371:1133:64 value=string:"process: operation timed out"
+    declaration: function-decl #3426 43373:1135:1-43441:1136:1 name="@3::over_text" expression
+      result: type-ref #3423 43392:1135:20-43398:1135:26 name="String"
+      body: return-stmt #3425 43401:1135:29-43440:1135:68 implicit
+        value: literal #3424 43401:1135:29-43440:1135:68 value=string:"process: output exceeds 1048576 bytes"
   module "assertions.agc"
     declaration: function-decl #21 58:4:1-277:8:1 name="@4::verify"
       param: param #3 69:4:12-86:4:29 name="ctx"
