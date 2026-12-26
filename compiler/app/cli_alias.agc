@@ -4,14 +4,15 @@
 ## mean" help (check_tables.agc), plus every public builtin whose method name (the part after the dot) is the name
 ## asked.
 
-import {FUNCTION_ALIASES, PUBLIC_NAMES} from "../catalog/builtins"
+import {ENTRIES, FUNCTION_ALIASES, PUBLIC_NAMES} from "../catalog/builtins"
 import CatalogJson from "../catalog/catalog_json"
 import RubyForm from "../check/ruby_form"
 import Tables from "../check/check_tables"
 
 ## The public builtins that `name` stands for, sorted, or an empty list. `name` is a method name (`strip`) or a
-## receiver kind and a method name (`String.strip`); with a kind only the builtins of that kind count. A name that is
-## itself a public builtin is not asked here.
+## receiver kind and a method name (`String.strip`); with a kind only the builtins of that kind count. It may also be
+## the form that `help` prints and suggests, a receiver and a method name (`list.select`, `codec.schema`). A name that
+## is itself a public builtin is not asked here.
 def targets(name: String) -> List[String]
   parts = name.split(".")
   modules = Tables.method_modules()
@@ -20,6 +21,8 @@ def targets(name: String) -> List[String]
   if parts.size == 2 and modules.has_key?(parts[0])
     kind = parts[0]
     method = parts[1]
+  elsif parts.size == 2
+    return on_receiver(parts[0], parts[1])
   elsif parts.size != 1
     return []
   end
@@ -52,6 +55,14 @@ private
 # A name that stands for more builtins than this is too vague to list. `to_i` is on Float, String, Time and each
 # integer type, so it stays under.
 MAX_TARGETS = 12
+
+# The builtins written as `receiver.method()`, where `receiver` is the name that their signature gives the value.
+def on_receiver(receiver: String, method: String) -> List[String]
+  PUBLIC_NAMES.sort.select do |name: String|
+    parameters = ENTRIES[name].parameters
+    parameters.size > 0 and parameters[0].name == receiver and RubyForm.written_as?(name, method)
+  end
+end
 
 # `found` with each entry of `hints` whose key is `Kind.name`; none for a name with a dot.
 def ending_with(hints: Map[String, String], name: String, found: Map[String, String]) -> Map[String, String]

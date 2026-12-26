@@ -5,6 +5,7 @@
  */
 #include "services.h"
 
+#include <inttypes.h>
 #include <string.h>
 
 /* One open container of the decode: a List, a Map, a struct, an enum variant with payloads, or a JSON.Field.Value or an
@@ -25,6 +26,15 @@ typedef struct {
   agc_map *map;
   agc_value value;
 } decode_frame;
+
+/* The names of the types of one document. A type has the name its source writes. The second type of that name that the
+   document reaches is Name-2, the third Name-3: no declared name has a `-`, and the order depends on the described
+   type alone, never on the imports of the program. */
+typedef struct {
+  agc_vm *vm;
+  agc_map *shown; /* a linked name (@2::Leaf) to its name in the document */
+  agc_map *uses;  /* a source name (Leaf) to the number of types that have it */
+} def_names;
 
 /* Not a kind of the type table: a JSON.Field or Optional struct field whose key is missing, decoded as JSON.Field.Absent
    or none (arg is the kind of the field's type). */
@@ -48,8 +58,12 @@ static agc_value default_value(const agc_runtime *rt, const agc_field_default *d
   }
 }
 
+static agc_string *utf8_string(const char *text, size_t len) {
+  return agc_make_string(text, len, agc_utf8_count((const uint8_t *)text, len));
+}
+
 static agc_string *buffer_string(const agc_json_buffer *b) {
-  return agc_make_string(b->data, b->len, agc_utf8_count((const uint8_t *)b->data, b->len));
+  return utf8_string(b->data, b->len);
 }
 
 /* The error Result "path: expected what", or "path: what" when expected is false. The path is the keys and indexes of
@@ -574,7 +588,61 @@ static agc_value reference(const agc_string *name) {
   return object_of(1, keys, values);
 }
 
-static agc_value type_schema(const agc_program *p, const agc_type *t, const agc_value *schemas) {
+/* The structs, enums and instances to describe in $defs are numbered together: a struct by its index, an enum by
+   struct_count plus its index and an instance by struct_count plus enum_count plus its index. */
+static size_t def_id(const agc_program *p, uint32_t kind, uint32_t index) {
+  if (kind == AGC_TYPE_STRUCT) return index;
+  if (kind == AGC_TYPE_ENUM) return (size_t)p->struct_count + index;
+  return (size_t)p->struct_count + p->enum_count + index;
+}
+
+static const agc_string *linked_name(const agc_program *p, size_t id) {
+  size_t enums_at = p->struct_count, instances_at = enums_at + p->enum_count;
+  if (id < enums_at) return p->structs[id].json_name;
+  return id < instances_at ? p->enums[id - enums_at].json_name : p->instances[id - instances_at].json_name;
+}
+
+static const agc_string *declared_name(def_names *names, const char *text, size_t len) {
+  agc_value linked = agc_string_value(utf8_string(text, len)), found;
+  if (agc_map_get(names->vm, names->shown, linked, &found)) return agc_as_string(names->vm, found);
+  size_t prefix = agc_link_prefix(text, len);
+  agc_string *name = utf8_string(text + prefix, len - prefix);
+  agc_value key = agc_string_value(name);
+  int64_t uses = 1;
+  if (agc_map_get(names->vm, names->uses, key, &found)) uses += agc_as_int(names->vm, found);
+  names->uses = agc_map_put(names->vm, names->uses, key, agc_int(uses));
+  if (uses > 1) {
+    char number[24];
+    int n = snprintf(number, sizeof number, "-%" PRId64, uses);
+    name = agc_concat(name, agc_json_ascii(number, (size_t)n));
+  }
+  names->shown = agc_map_put(names->vm, names->shown, linked, agc_string_value(name));
+  return name;
+}
+
+/* The name in the document of a linked name, each name of an instance on its own: Box[Leaf-2] for @2::Box[@3::Leaf]. */
+static agc_string *def_name(def_names *names, const agc_string *linked) {
+  agc_json_buffer b;
+  b.cap = agc_size_add(linked->bytes, 16);
+  b.len = 0;
+  b.data = agc_alloc_atomic(b.cap);
+  for (size_t at = 0; at < linked->bytes;) {
+    size_t end = at;
+    while (end < linked->bytes && !strchr("[], ", linked->data[end])) end++;
+    if (end == at) {
+      agc_json_put(&b, linked->data + at++, 1);
+      continue;
+    }
+    const agc_string *name = declared_name(names, linked->data + at, end - at);
+    agc_json_put(&b, name->data, name->bytes);
+    at = end;
+  }
+  return buffer_string(&b);
+}
+
+/* names holds the name of each type of $defs by its def_id. */
+static agc_value type_schema(const agc_program *p, const agc_type *t, const agc_value *schemas,
+                             agc_string *const *names) {
   int64_t least = INT64_MIN, greatest = INT64_MAX;
   if (t->kind == AGC_TYPE_INT || agc_type_narrow(t->kind, &least, &greatest)) {
     static const char *const keys[] = {"type", "minimum", "maximum"};
@@ -592,9 +660,8 @@ static agc_value type_schema(const agc_program *p, const agc_type *t, const agc_
   if (t->kind == AGC_TYPE_BOOL) return typed("boolean");
   if (t->kind == AGC_TYPE_STRING || t->kind == AGC_TYPE_BYTES) return typed("string");
   if (t->kind == AGC_TYPE_NIL) return typed("null");
-  if (t->kind == AGC_TYPE_STRUCT) return reference(p->structs[t->arg].json_name);
-  if (t->kind == AGC_TYPE_ENUM) return reference(p->enums[t->arg].json_name);
-  if (t->kind == AGC_TYPE_INSTANCE) return reference(p->instances[t->arg].json_name);
+  if (t->kind == AGC_TYPE_STRUCT || t->kind == AGC_TYPE_ENUM || t->kind == AGC_TYPE_INSTANCE)
+    return reference(names[def_id(p, t->kind, t->arg)]);
   if (t->kind == AGC_TYPE_JSON_FIELD || t->kind == AGC_TYPE_OPTIONAL) {
     agc_list_builder choices;
     agc_list_builder_sized(&choices, 2);
@@ -648,14 +715,6 @@ static agc_value struct_schema(const agc_program *p, const agc_struct_def *def, 
     values[n++] = defs;
   }
   return object_of(n, keys, values);
-}
-
-/* The structs, enums and instances to describe in $defs are numbered together: a struct by its index, an enum by
-   struct_count plus its index and an instance by struct_count plus enum_count plus its index. */
-static size_t def_id(const agc_program *p, uint32_t kind, uint32_t index) {
-  if (kind == AGC_TYPE_STRUCT) return index;
-  if (kind == AGC_TYPE_ENUM) return (size_t)p->struct_count + index;
-  return (size_t)p->struct_count + p->enum_count + index;
 }
 
 static void mark_type(const agc_program *p, uint32_t t, bool *needed, bool *seen, size_t *queue, size_t *count) {
@@ -772,24 +831,25 @@ agc_value agc_json_schema(agc_vm *vm, uint32_t kind, uint32_t index) {
     }
     if (head == count) break;
   }
+  agc_string **names = agc_alloc(agc_size_mul(total, sizeof(agc_string *)));
+  def_names shown = {vm, agc_new_map(), agc_new_map()};
+  for (size_t i = 0; i < count; i++) names[queue[i]] = def_name(&shown, linked_name(p, queue[i]));
   agc_value *schemas = agc_alloc(agc_size_mul(p->type_count, sizeof(agc_value)));
   for (uint32_t i = 0; i < p->type_count; i++)
-    if (needed[i]) schemas[i] = type_schema(p, &p->types[i], schemas);
+    if (needed[i]) schemas[i] = type_schema(p, &p->types[i], schemas, names);
   agc_value defs = agc_void();
   if (count) {
     agc_json_member *members = agc_alloc(agc_size_mul(count, sizeof(agc_json_member)));
     for (size_t i = 0; i < count; i++) {
       size_t id = queue[i];
+      members[i].key = names[id];
       if (id < enums_at) {
-        members[i].key = p->structs[id].json_name;
         members[i].value = struct_schema(p, &p->structs[id], p->structs[id].field_types, schemas, agc_void());
       } else if (id >= instances_at) {
         const agc_instance_def *instance = &p->instances[id - instances_at];
-        members[i].key = instance->json_name;
         members[i].value =
             struct_schema(p, &p->structs[instance->struct_index], instance->field_types, schemas, agc_void());
       } else {
-        members[i].key = p->enums[id - enums_at].json_name;
         members[i].value = enum_schema(p, &p->enums[id - enums_at], schemas, agc_void());
       }
     }

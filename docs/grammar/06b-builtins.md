@@ -233,7 +233,8 @@ names stay accepted. Effects are informational (I/O, tasks, or
 `test`). An unknown target exits 2, with a hint when the name is a close
 builtin or one from another language that the checker knows (`Hash.new`,
 `int`). A name that other languages use for
-a builtin (`len`, `List.push`, `value!`) is not unknown: it exits 0 with
+a builtin (`len`, `List.push`, `value!`), or the method form that `help` prints
+(`list.select`, `codec.schema`), is not unknown: it exits 0 with
 the builtins it stands for, and `--json` prints
 `{"alias": NAME, "builtins": [...], "hints": {...}}`, `builtins` holding what
 `help NAME --json` prints for each. `agentica help --json` with no NAME prints

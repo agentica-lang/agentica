@@ -83,9 +83,10 @@ functions up by name.
   (`tests/fixtures/vm/constants-error`).
 - Typed JSON: `lower_program.agc` gives each IR struct its JSON field types when
   the struct is decodable (greatest fixpoint, so recursive structs stay in), and
-  the bytecode writer interns them into the Types section. `$defs` names and the
-  type-argument constant are the linked names (`@2::Point`), not display names:
-  `JSON.schema` prints them, and two imported structs can share a display name.
+  the bytecode writer interns them into the Types section. Their names there and
+  the type-argument constant are the linked names (`@2::Point`), not display
+  names, since two imported structs can share a display name; `JSON.schema`
+  makes the names of `$defs` from them (`def_name`, `vm/json_typed.c`).
   A `List[T]` or `Map[String, T]` target of `JSON.decode` is a decodable struct
   of one field named by `json_list_name` (`List[@2::Point]`); the `[` tells the
   loader to set `json_root`, and `builtin_decode` decodes the root as the field.

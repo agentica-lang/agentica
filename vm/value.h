@@ -1302,6 +1302,8 @@ uint32_t agc_utf8_next(const uint8_t *s, size_t len, size_t *at);
 size_t agc_utf8_valid(const uint8_t *s, size_t len);
 size_t agc_utf8_bad_at(const uint8_t *s, size_t len);
 size_t agc_utf8_count(const uint8_t *s, size_t len);
+/* The length of the `@N::` that the linker puts before a name of another module, or 0: the source writes the rest. */
+size_t agc_link_prefix(const char *name, size_t len);
 bool agc_utf8_chars(const uint8_t *data, size_t len, size_t *chars);
 /* The bytes of the UTF-8 in data with the replacement for each bad sequence (one per maximal subpart), written to out
    when it is not NULL; returns their count, with the characters in *chars. */
