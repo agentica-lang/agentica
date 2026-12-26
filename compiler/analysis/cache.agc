@@ -163,7 +163,13 @@ def reaching(cache: Cache, loaded: Modules.Loaded) -> Cache
     module = loaded.modules[key]
     kept = kept.put(
       key,
-      Modules.Kept(text: module.text, first_id: module.first_id, program: module.program, tested: module.tested),
+      Modules.Kept(
+        text: module.text,
+        first_id: module.first_id,
+        program: module.program,
+        tested: module.tested,
+        styled: module.styled,
+      ),
     )
 
     next = Ast.next_free_id(module.program)

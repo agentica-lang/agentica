@@ -21,10 +21,12 @@ import Packages from "../packages/package_import"
 import PackageCache from "../packages/package_cache"
 import Project from "../packages/project"
 import Ast from "../syntax/ast"
+import BareEnd from "../syntax/bare_end"
 import Lexer from "../syntax/lexer"
 import Parser from "../syntax/parser"
 import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
+import Tokens from "../syntax/token"
 import T from "../syntax/types"
 import CheckCache from "check_cache"
 import Declarations from "declarations"
@@ -58,14 +60,15 @@ end
 ## order of its import lines. The fields from digest to constants are for the cache of checked modules
 ## (check_cache.agc) and are empty or false for a walk that does not use it: digest is the SHA-256 of the text, tree
 ## the tree digest of this walk, shown what the text shows to an importer (Interface.of_text), interface that with what
-## it imports, and the others stay empty or false for the one root of a walk: verified the tree
-## digest that the cache's entry for this text vouches for, styled whether the entry says the text follows the style
-## rule blank_line_after_end, and held the types of its constants (as type_code.agc writes them), stubbed whether
+## it imports, and the others stay empty or false for the one root of a walk: verified the tree digest that the cache's
+## entry for this text vouches for, and held the types of its constants (as type_code.agc writes them), stubbed whether
 ## program is the parse of the stub of that entry rather than of the text, and clean whether tree and verified are the
 ## same and the entry types every constant, so the bodies and constants need no check: constants then has the type of
 ## each constant by its linked name. tested says that the file was read as the root of a test file
-## (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). block is the name of
-## the module block this module is (`enter_block`), "" for a file, and host says that it is a `host module`.
+## (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). styled says that the
+## text follows the style rule blank_line_after_end, as its parse or its entry found, with or without that cache; false
+## when it does not or nobody looked. block is the name of the module block this module is (`enter_block`), "" for a
+## file, and host says that it is a `host module`.
 struct Module
   key: String
   file: String
@@ -83,13 +86,13 @@ struct Module
   imports: List[String]
   digest: String
   verified: String
-  styled: Bool
   held: Map[String, String]
   stubbed: Bool
   tree: String
   clean: Bool
   constants: Map[String, T.Type]
   tested: Bool
+  styled: Bool
   block: String
   host: Bool = false
   shown: String = ""
@@ -112,12 +115,13 @@ end
 
 ## A file parsed by an earlier walk: its text, the first id of its tree, the tree, and whether it was read as the root
 ## of a test file (Module.tested). It can stand for the file in a later walk while the file has this text and is read
-## the same way.
+## the same way. styled is what the parse noted of the text (Module.styled).
 struct Kept
   text: String
   first_id: Int
   program: Ast.Program
   tested: Bool
+  styled: Bool = false
 end
 
 ## The files that a walk may take instead of parsing, by key, and top, an id above every id of those files (the ranges
@@ -445,13 +449,20 @@ struct Collected
 end
 
 # A tree for a file, from the Kept files or from the parser, the text it is the parse of, and whether the parser made
-# it now.
+# it now, with the tokens it read then.
 struct Taken
   text: String
   program: Ast.Program
   first_id: Int
   fresh: Bool
   stubbed: Bool
+  styled: Bool
+  tokens: List[Tokens.Token]
+end
+
+struct Tree
+  program: Ast.Program
+  tokens: List[Tokens.Token]
 end
 
 def shared_of(walk: Walk) -> Shared
@@ -569,9 +580,14 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
   key = workspace.real_path.call(root)
   if !key.ok?
     # The error sits at the end of the root's tree, so a file that does not parse is reported first.
-    program = try parse_source(file, text, 0)
+    tree = try parse_source(file, text, 0)
     return error(
-      Failure.fail_at(Failure.Site(file: file, span: program.span), "CHECK-IMPORT-IO", key.message, Diag.Help.NoHelp),
+      Failure.fail_at(
+        Failure.Site(file: file, span: tree.program.span),
+        "CHECK-IMPORT-IO",
+        key.message,
+        Diag.Help.NoHelp,
+      ),
     )
   end
 
@@ -584,6 +600,8 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
 
   root_dir = Paths.directory_of(key.unwrap!)
   build = try root_build(settings, root_dir)
+  origin = Packages.project_origin(build.scope)
+  taken = noted(taken, origin)
   # A root of a group may be a file that another root imports, whose entry the importers need. A test file is not: its
   # tree may have a `main` that the file as an import has not.
   digest = ""
@@ -602,10 +620,10 @@ def enter_root(settings: Env.Settings, walk: Walk, root: String) -> Result[Walk]
     program: taken.program,
     first_id: taken.first_id,
     name: Paths.stored_name(root_dir, key.unwrap!),
-    origin: Packages.project_origin(build.scope),
+    origin: origin,
     digest: digest,
     verified: vouched(entry),
-    styled: styled(entry),
+    styled: taken.styled or styled(entry),
     held: held(entry),
     stubbed: false,
     tested: settings.test_file,
@@ -635,11 +653,39 @@ end
 def take(kept: Map[String, Kept], next_id: Int, key: String, file: String, text: String, tested: Bool) -> Result[Taken]
   if kept.has_key?(key) and kept[key].text == text and kept[key].tested == tested
     found = kept[key]
-    return ok(Taken(text: text, program: found.program, first_id: found.first_id, fresh: false, stubbed: false))
+    return ok(
+      Taken(
+        text: text,
+        program: found.program,
+        first_id: found.first_id,
+        fresh: false,
+        stubbed: false,
+        styled: found.styled,
+        tokens: [],
+      ),
+    )
   end
 
-  program = try parse_source(file, text, next_id)
-  ok(Taken(text: text, program: program, first_id: next_id, fresh: true, stubbed: false))
+  tree = try parse_source(file, text, next_id)
+  ok(
+    Taken(
+      text: text,
+      program: tree.program,
+      first_id: next_id,
+      fresh: true,
+      stubbed: false,
+      styled: false,
+      tokens: tree.tokens,
+    ),
+  )
+end
+
+# `taken` with what its tokens say of the rule blank_line_after_end, for a file of a project that asks for it. A stub
+# says nothing of the text it stands for.
+def noted(taken: Taken, origin: Packages.Origin) -> Taken
+  return taken if !taken.fresh or taken.stubbed or !origin.blank_line_after_end
+
+  taken.with(styled: BareEnd.missing_lines(taken.text, taken.tokens).empty?)
 end
 
 # The tree of an imported file for a walk that uses the check cache: the stub of its entry when the walk takes stubs
@@ -664,13 +710,13 @@ def start_span() -> Source.Span
   Source.Span(start: start, stop: start)
 end
 
-def parse_source(file: String, text: String, first_id: Int) -> Result[Ast.Program]
+def parse_source(file: String, text: String, first_id: Int) -> Result[Tree]
   case Lexer.lex(text)
     Diag.Outcome.Failed(problem) -> error(Failure.from_stage(file, problem))
     Diag.Outcome.Done(tokens) ->
       case Parser.parse(tokens, first_id)
         Diag.Outcome.Failed(problem) -> error(Failure.from_stage(file, problem))
-        Diag.Outcome.Done(program) -> ok(program)
+        Diag.Outcome.Done(program) -> ok(Tree(program: program, tokens: tokens))
       end
   end
 end
@@ -797,7 +843,7 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
     imports: file.imports,
     digest: "",
     verified: "",
-    styled: false,
+    styled: file.styled,
     held: {},
     stubbed: false,
     tree: "",
@@ -1165,7 +1211,7 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     entry = CheckCache.find(settings.workspace.check_cache, key, digest)
   end
 
-  taken = try take_cached(walk, key, text, entry)
+  taken = noted(try take_cached(walk, key, text, entry), found.origin)
   name = found.name
   if name == ""
     name = Paths.stored_name(walk.root_dir, key)
@@ -1181,7 +1227,7 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     origin: found.origin,
     digest: digest,
     verified: vouched(entry),
-    styled: styled(entry),
+    styled: taken.styled or styled(entry),
     held: held(entry),
     stubbed: taken.stubbed,
     tested: false,
@@ -1199,7 +1245,7 @@ def keeping(walk: Walk, key: String, taken: Taken, tested: Bool) -> Walk
   used = walk.used.add(key)
   return walk.with(used: used) if !taken.fresh
 
-  file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: tested)
+  file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: tested, styled: taken.styled)
   walk.with(kept: walk.kept.put(key, file), used: used, top: Ast.next_free_id(taken.program))
 end
 

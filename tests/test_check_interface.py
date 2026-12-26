@@ -36,6 +36,11 @@ struct Box[A]
   a: A
 end
 
+@Derive(key)
+struct Crate[T]
+  value: T
+end
+
 struct Item
   name: String
   count: Int = 1
@@ -56,6 +61,14 @@ def named(id: Id) -> Id = id
 
 def spared() -> Int = spare()
 
+def doubled(n: Int, by: Int = LIMIT) -> Int = tidy(n) * by
+
+def sized[T](value: T) -> Int = [value].size + once(COUNT)
+
+def trimmed(n: Int) -> Int = trim(n) + (n |> trim()) + [n].map(&trim).size
+
+def labelled[T](value: T) -> String = Crate(value: value) |> key()
+
 private
 
 WAIT = 1000
@@ -65,7 +78,20 @@ def tidy(n: Int) -> Int
   n
 end
 
+def key[T](crate: Crate[T]) -> String
+  "crate #{[crate.value].size}"
+end
+
+# Only `trimmed` names it, so no stub has it.
+def trim(n: Int) -> Int
+  n
+end
+
 def last() -> Int = 1
+
+def once(n: Int) -> Int = (
+  tidy(n)
+)
 '''
 
 GENERIC = '''def coded[T](value: T) -> String
@@ -120,6 +146,11 @@ FILES = {
     "use_enum.agc": 'import Low from "low"\n\ndef a(pick: Low.Pick) -> Int\n  case pick\n    Low.Pick.One(n) -> n\n'
                     "    Low.Pick.Two -> 2\n  end\nend\n",
     "use_alias.agc": 'import Low from "low"\n\ndef a() -> Int = Low.named(1)\n',
+    "use_line.agc": 'import Low from "low"\n\ndef a() -> Int = Low.doubled(Low.sized("a"))\n',
+    "secret.agc": "struct Secret\n  id: Int\n\n  private\n\n  code: Int\nend\n\n"
+                  "def make(id: Int) -> Secret = Secret(id: id, code: 2)\n",
+    "use_pipe.agc": 'import Low from "low"\nimport Secret from "secret"\n\n'
+                    "def a() -> String = Low.labelled(Secret.make(1))\n",
     "use_type.agc": 'import Low from "low"\n\ndef a() -> Int = Low.COUNT\n',
     "use_table.agc": 'import Low from "low"\n\ndef a() -> List[Int] = Low.TABLE\n',
     "use_default.agc": 'import Low from "low"\n\ndef a(n: Int = Low.LIMIT) -> Int = n\n',
@@ -179,14 +210,26 @@ EDITS = {
     "private body, further down": ("low.agc", "def tidy(n: Int) -> Int\n  n",
                                    "def added() -> Int\n  1\nend\n\n# x\ndef tidy(n: Int) -> Int\n  added() + 1.5",
                                    "low.agc:CHECK-TYPE-MISMATCH"),
+    "one-line body": ("low.agc", "tidy(n) * by", 'tidy(n) * "a"', "low.agc:CHECK-TYPE-MISMATCH"),
+    "private one-line body": ("low.agc", "(\n  tidy(n)\n)", '(\n  tidy("a")\n)', "low.agc:CHECK-TYPE-MISMATCH"),
+    "private function that a one-line one pipes to": ("low.agc", '"crate #{[crate.value].size}"',
+                                                      "JSON.encode([crate.value])", "use_pipe.agc:CHECK-PRIVATE-FIELD"),
+    "one-line signature": ("low.agc", "def doubled(n: Int", "def doubled(n: String", "use_line.agc:CHECK-TYPE-MISMATCH"),
+    "one line to many": ("low.agc", "= tidy(n) * by\n", "\n  tidy(n) * by * 1.5\nend\n", "low.agc:CHECK-TYPE-MISMATCH"),
     "unread name": ("low.agc", "  tidy(n) + more", "  extra = 1\n  tidy(n) + more", "low.agc:CHECK-UNUSED-VARIABLE"),
     "line too long": ("low.agc", "# Trims nothing.", "# " + "x" * 120, "low.agc:CHECK-LINE-TOO-LONG"),
     "blank line after end": ("deep.agc", "  end\n\n  sum", "  end\n  sum", "deep.agc:CHECK-BLANK-LINE-AFTER-END"),
 }
 # Edits that no importer can see, for the mixed runs.
 UNSEEN = {
-    "good body": ("low.agc", "  n\nend\n\ndef last", "  n + 0\nend\n\ndef last"),
+    "good body": ("low.agc", "  n\nend\n\ndef key", "  n + 0\nend\n\ndef key"),
     "good private function": ("low.agc", "# Trims nothing.\n", "def extra() -> Int = 1\n\n# Trims\n"),
+    "good private function that no generic one calls": ("low.agc", "def trim(n: Int) -> Int\n  n\n",
+                                                       "def trim(n: Int) -> Int\n  n + 0\n"),
+    "good one-line body": ("low.agc", "tidy(n) * by", "last() + tidy(n) * by"),
+    "good private one-line body": ("low.agc", "(\n  tidy(n)\n)", "last()"),
+    "good private function that a one-line one pipes to": ("low.agc", '"crate #{', '"a crate #{'),
+    "importer of a one-line pipe": ("use_pipe.agc", "make(1)", "make(3)"),
     "body of the middle module": ("mid.agc", 'Low.Item(name: "a")', 'Low.Item(name: "b")'),
     "body of a template": ("generic.agc", 'out.join(",")', 'out.join(";")'),
 }
@@ -289,3 +332,12 @@ def test_an_edit_of_a_body_does_not_check_the_importers_again(tmp_path):
     # The importer alone, whose text did not change either.
     lay_out(tmp_path, {"low.agc": (tmp_path / "low.agc").read_text(encoding="utf-8").replace("n + 2", "n + 3")})
     assert steps(tmp_path, "b", False, "low.agc", "u1.agc") < second * 1.5
+
+
+def test_a_large_module_with_a_one_line_function_is_not_parsed_again_for_an_importer(tmp_path):
+    lay_out(tmp_path, {"big.agc": wide("f", 300) + "\ndef one() -> Int = tidy(1)\n\nprivate\n\n"
+                                  "def tidy(n: Int) -> Int\n  n\nend\n",
+                       "main.agc": 'import Big from "big"\n\ndef one() -> Int = Big.one()\n'})
+    first = steps(tmp_path, "b", False, "main.agc")
+    lay_out(tmp_path, {"main.agc": 'import Big from "big"\n\ndef one() -> Int = Big.one() + 1\n'})
+    assert steps(tmp_path, "b", False, "main.agc") * 3 < first
