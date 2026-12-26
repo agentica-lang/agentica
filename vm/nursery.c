@@ -2,11 +2,10 @@
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), on by default with libgc.
  * AGENTICA_GC_YOUNG can select `off` or `check`. Value constructors bump-allocate in chunks that the running task
  * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task
- * has bumped about 1 MiB, the evacuation copies the young values that its frames reach into the collector and lets
- * the chunk go; at the end of a turn it does so from 64 KiB, and lets every chunk go, when the task parks
- * (YOUNG_PARK), and for a task that holds its share while the chunks of the tasks that can run are over their
- * budget (YOUNG_BUDGET). agc_escape copies values before another task or an object without a tracer gets them.
- * With `all` the scheduler's next task takes a chunk let go (agc_young_pool); with `check` it loses its pages. Core layer.
+ * has bumped about 1 MiB or made 8 MiB of big objects, or a collection ran, the evacuation copies the young values
+ * that its frames reach into the collector and lets the chunk go; at the end of a turn it lets every chunk go, when
+ * the task parks (YOUNG_PARK) or holds its share of a budget that is spent (YOUNG_BUDGET). agc_escape copies values
+ * before another task or an object without a tracer gets them. Core layer.
  */
 #include "core.h"
 
@@ -242,10 +241,7 @@ static void add_region(agc_young *y, char *start, char *end, uint32_t row) {
 }
 
 static agc_young_window *window_of(agc_young *y) {
-  if (!y->window) {
-    y->window = agc_alloc(sizeof *y->window);
-    y->window->collection = agc_gc_number();
-  }
+  if (!y->window) y->window = agc_alloc(sizeof *y->window);
   return y->window;
 }
 
@@ -266,8 +262,10 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room, uint32_t
       y->made = made;
     }
   }
+  agc_young_window *w = window_of(y);
+  if (!y->regions) w->collection = agc_gc_number();
   add_region(y, part, part + *room, row);
-  window_of(y)->taken += *room;
+  w->taken += *room;
   atomic_fetch_add_explicit(&held, *room, memory_order_relaxed);
   if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;

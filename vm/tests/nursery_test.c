@@ -237,6 +237,15 @@ int main(void) {
     (void)agc_alloc_young(16);
     agc_gc_collect();
     assert(agc_young_collected(&young) && !agc_young_collected(&young));
+    /* One that ran while the task had no window is no reason for the next window. */
+    agc_evac_begin(&e, &young);
+    agc_evac_end(&e);
+    agc_young_idle(&young);
+    agc_gc_collect();
+    (void)agc_alloc_young(16);
+#ifndef AGC_GC_STRESS
+    assert(young.regions && !agc_young_collected(&young));
+#endif
 #ifndef AGC_GC_STRESS
     /* A park is due from 64 KiB bumped, or from the registers' bytes when they are more, or with 256 KiB in chunks;
        over the budget, a task with its share is due. */
