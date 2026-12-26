@@ -31,11 +31,12 @@
 ## so does a generic function that needs something of its type arguments (its JSON needs are read from its body,
 ## Checker.json_needs). It has the same length, line breaks and offsets, so every span of a declaration is the one the
 ## whole text gives, and it lexes and parses much faster than the text. A private function is left out because an
-## importer cannot name it and the bodies of a clean module are not checked. The loader parses the stub of a file whose
-## text digest an entry holds, in place of the text (Modules.load_checked); the module is then `stubbed`, and is used
-## only while it is `clean`, since its bodies are not there to be checked. A stub is made from a parse of the text and
-## is kept only after it parses again with the same declarations (`stub_of`). An entry that cannot be decoded, or that
-## is for another text, is a miss; nothing here halts or gives a different diagnostic because of what an entry holds.
+## importer cannot name it and the bodies of a clean module are not checked; one that a kept generic function calls
+## stays. The loader parses the stub of a file whose text digest an entry holds, in place of the text
+## (Modules.load_checked); the module is then `stubbed`, and is used only while it is `clean`, since its bodies are not
+## there to be checked. A stub is made from a parse of the text and is kept only after it parses again with the same
+## declarations (`stub_of`). An entry that cannot be decoded, or that is for another text, is a miss; nothing here
+## halts or gives a different diagnostic because of what an entry holds.
 
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
@@ -141,7 +142,7 @@ def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[S
   # A module block of the file is checked with the file's private functions, which a stub leaves out.
   return none if Declarations.modules_of(program.declarations).size > 0
 
-  whole = with_callees(program.declarations, kept)
+  whole = with_callees(program.declarations, kept.union(one_line_generics(program.declarations)))
   cuts = cuts_of(text, program.declarations, whole)
   return none if !cuts.ok? or cuts.unwrap!.size == 0
 
@@ -356,10 +357,25 @@ def escaped(text: String) -> String = text.replace("%", "%25").replace("\n", "%0
 
 def unescaped(text: String) -> String = text.replace("%0A", "\n").replace("%25", "%")
 
+# The generic functions of one line, which stay in the stub, and whose bodies the check of an importer reads
+# (Checker.json_needs, Templates.find). What they call stays too: without the function `f`, `x |> f()` is a
+# method call.
+def one_line_generics(declarations: List[Ast.Decl]) -> Set[String]
+  names = declarations.flat_map do |wrapped: Ast.Decl|
+    case Declarations.unwrap(wrapped)
+      Ast.Decl.Function(node) if node.expression and node.type_parameters.size > 0 -> [node.name]
+      _ -> []
+    end
+  end
+
+  Set.new(names)
+end
+
 # The pieces of the text to blank: the statements of each function body, from the first statement up to the `end` that
 # closes the function (the last statement, a heredoc included, ends before it), and the value of each long constant
 # that is more than one literal. A one-line function (`def f() -> T = value`) has no `end` and little to blank, so it
-# stays whole. A declaration that the cut cannot be trusted for fails the stub.
+# stays whole; nothing reads the body of one that is not generic. A declaration that the cut cannot be trusted for
+# fails the stub.
 def cuts_of(text: String, declarations: List[Ast.Decl], kept: Set[String]) -> Result[List[Cut]]
   cuts: List[Cut] = []
   floor = 0

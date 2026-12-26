@@ -65,10 +65,10 @@ end
 ## program is the parse of the stub of that entry rather than of the text, and clean whether tree and verified are the
 ## same and the entry types every constant, so the bodies and constants need no check: constants then has the type of
 ## each constant by its linked name. tested says that the file was read as the root of a test file
-## (Settings.test_file). styled says that the text follows the style rule blank_line_after_end, as its parse or its
-## entry found; false when it does not or nobody looked. A tested tree may hold the `main` of its test functions
-## (test_main.agc). block is the name of the module block this module is (`enter_block`), "" for a file, and host says
-## that it is a `host module`.
+## (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). styled says that the
+## text follows the style rule blank_line_after_end, as its parse or its entry found, with or without that cache; false
+## when it does not or nobody looked. block is the name of the module block this module is (`enter_block`), "" for a
+## file, and host says that it is a `host module`.
 struct Module
   key: String
   file: String
@@ -86,13 +86,13 @@ struct Module
   imports: List[String]
   digest: String
   verified: String
-  styled: Bool
   held: Map[String, String]
   stubbed: Bool
   tree: String
   clean: Bool
   constants: Map[String, T.Type]
   tested: Bool
+  styled: Bool
   block: String
   host: Bool = false
   shown: String = ""

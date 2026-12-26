@@ -307,6 +307,25 @@ def test_a_one_line_function_stays_whole_in_the_stub_of_its_file(ws):
     assert settled(ws, source=(ws.project / "main.agc").read_text(encoding="utf-8"))[0][0] == 0
 
 
+def test_a_one_line_generic_function_keeps_the_private_function_it_pipes_to(ws):
+    """Without `key`, `|> key()` would be the derived method of Box, which needs the private field of Secret."""
+    project = ws.project
+    (project / "low.agc").write_text(
+        "@Derive(key)\nstruct Box[T]\n  value: T\nend\n\n"
+        "def shown[T](value: T) -> String = Box(value: value) |> key()\n\nprivate\n\n"
+        "def key[T](box: Box[T]) -> String\n  \"box #{[box.value].size}\"\nend\n\n"
+        "def cut() -> Int\n  1\nend\n", encoding="utf-8")
+    (project / "secret.agc").write_text("struct Secret\n  id: Int\n\n  private\n\n  token: String\nend\n\n"
+                                        'def make() -> Secret = Secret(id: 1, token: "t")\n', encoding="utf-8")
+    main = ('import Low from "low"\nimport Secret from "secret"\n\ndef main() -> Void\n'
+            "  puts(Low.shown(Secret.make()))\nend\n")
+    for text in (main, main + "\n# Changed.\n"):
+        (project / "main.agc").write_text(text, encoding="utf-8")
+        assert settled(ws, source=text, needle="Low.shown")[0][0] == 0
+    low, = (raw for raw in (path.read_bytes() for path in entries(ws)) if b"struct Box" in raw)
+    assert b"def key[T]" in low and b"def cut" not in low
+
+
 def test_the_style_rule_is_found_in_a_module_that_has_an_entry(tmp_path):
     ws = build(tmp_path, extra="\n[style]\nblank_line_after_end = true\n")
     assert settled(ws)[0] == (0, '{"ok":true}\n', "")
