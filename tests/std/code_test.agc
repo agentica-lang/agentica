@@ -62,7 +62,9 @@ def main() -> Void
     end,
     Test.test("an exit of its own is a status, not a problem") do
       done = try Code.run(body(["puts(1)", "System.exit(3)"]))
-      Test.eq(done, Code.Outcome(output: "1\n", status: 3))
+      try Test.eq(done, Code.Outcome(output: "1\n", status: 3))
+      # The status of a child that the runtime ended at its limit.
+      Test.eq(try Code.run(body(["System.exit(143)"])), Code.Outcome(output: "", status: 143))
     end,
     Test.test("a crash keeps the output") do
       done = try Code.run(body(["puts(1)", "puts([1][3])"]))

@@ -125,8 +125,10 @@ job timeouts and stay: a captured child's grace period (§10.4), the
 end-of-run flush deadline (§14.4), the
 3-second stop grace timer (`STOP_GRACE_SECONDS` in `vm/loop.c`, §10.2.2, Stop
 signals), and
-the end-of-run wait for the children (`await_exits` in `vm/process.c`, §14.4). A
-new one needs a reason here.
+the end-of-run wait for the children (`await_exits` in `vm/process.c`, §14.4).
+The time limit of a child of `std/code` is a thread that sleeps, not a timer: it
+must fire while the loop and every scheduler are held (`--guest`,
+[08-loader-and-cli.md](08-loader-and-cli.md)). A new one needs a reason here.
 
 ### 14.3 Cancelling
 
@@ -282,7 +284,10 @@ remain unbounded.
 
 Known exceptions, outside the exit path: the out-of-memory and GC abort handlers
 end with `_Exit(70)` and run none of these steps (§6.3), and `SIGKILL` runs none
-either. Both leave children running.
+either. Both leave children running. The time limit of a child of `std/code`
+(`--guest`, [08-loader-and-cli.md](08-loader-and-cli.md)) takes the exit path
+with a SIGTERM, and sends SIGKILL to the process group 3 seconds later; on
+Windows it is `agc_exit_now` at once.
 
 ### 14.5 Handles
 

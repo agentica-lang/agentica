@@ -71,18 +71,20 @@ end
 def check(source: String) -> Result[Void]
   deadline = Time.monotonic_ms() + CHECK_TIMEOUT
   try sized(source)
-  child = try start(["--guest", "#{CHECK_TIMEOUT + GRACE}", "check"], [], CHECK_TIMEOUT)
+  child = try start(CHECK_TIMEOUT + GRACE, ["check"], [], CHECK_TIMEOUT)
   give(child, source, deadline)
   written = Process.output(child, left(deadline))
   status = Process.wait(child, left(deadline))
+  late = stopped_by_vm?(child, deadline)
   Process.close(child)
   stderr = ""
   case written
     ok(all) -> stderr = all.stderr
-    error(e) if e.is_a?("process.timeout") ->
-      return error("the check took more than #{CHECK_TIMEOUT} ms", kind: "code.failed")
+    error(e) if e.is_a?("process.timeout") -> return error(CHECK_LATE, kind: "code.failed")
     error(e) -> return error(e.message, kind: e.kind)
   end
+  return error(CHECK_LATE, kind: "code.failed") if late
+
   code = try status
   return ok() if code == 0
 
@@ -109,17 +111,21 @@ def run(
   try in_range(timeout_ms, max_heap, max_output)
   try sized(source)
   deadline = Time.monotonic_ms() + timeout_ms
-  child = try start(["--max-heap", "#{max_heap}", "--guest", "#{timeout_ms + GRACE}"], allow, timeout_ms)
+  child = try start(timeout_ms + GRACE, ["--max-heap", "#{max_heap}"], allow, timeout_ms)
   key = OpenSSL.Random.hex()
-  hello = "#{key} #{timeout_ms + GRACE}"
+  hello = key
   if allow.include?(Access.Run)
     hello = "#{hello} #{Host.STAY}"
   end
 
   _ = Process.channel_send(child, "#{hello}\n", left(deadline))
   give(child, source, deadline)
-  ending = ended(child, watch(child, key, deadline), deadline)
-  outcome = settled(child, ending, max_output)
+  seen = ended(child, watch(child, key, deadline), deadline)
+  if seen.ending == Ending.Gone and stopped_by_vm?(child, deadline)
+    seen = seen.with(ending: Ending.Late)
+  end
+
+  outcome = settled(child, seen, max_output)
   Process.close(child)
   outcome
 end
@@ -133,7 +139,7 @@ def open(
   allow: List[Access] = [],
 ) -> Result[Session]
   try in_range(timeout_ms, max_heap, max_output)
-  child = try start(["--max-heap", "#{max_heap}", "--guest", "0", "session"], allow, START_TIMEOUT)
+  child = try start(0, ["--max-heap", "#{max_heap}", "session"], allow, START_TIMEOUT)
   if !Process.channel_read_line(child, START_TIMEOUT).ok?
     _ = Process.channel_close(child, GRACE)
     written = written_by(child, Ending.Gone, Time.monotonic_ms() + GRACE)
@@ -188,6 +194,7 @@ end
 private
 
 CHECK_TIMEOUT = 10_000
+CHECK_LATE = "the check took more than #{CHECK_TIMEOUT} ms"
 # How long a session may take to start, in milliseconds.
 START_TIMEOUT = 30_000
 NEVER = 2_000_000_000
@@ -217,6 +224,8 @@ HEAP_STATUS = 70
 HEAP_CODE = "RUNTIME-HEAP-LIMIT"
 # The status of a process that a signal ended is this and the number of the signal.
 SIGNALLED = 128
+# The statuses of a child that the VM ended at its own limit: SIGTERM, then SIGKILL.
+LIMITED = [143, 137]
 # SIGABRT, SIGKILL and SIGSEGV.
 FATAL = [6, 9, 11]
 
@@ -311,11 +320,12 @@ def sized(source: String) -> Result[Void]
   error("the source is larger than #{SOURCE_MOST} bytes", kind: "argument")
 end
 
-# Starts the binary of this program with `words`, which read the code from the standard input. Without Access.Env, code
+# Starts the binary of this program with `words`, which read the code from the standard input. The VM ends it after
+# `limit_ms` (0: never), later than this module does, for when the caller was killed. Without Access.Env, code
 # that could read the environment in another way (a file of /proc, a program it starts) gets only PATH, where the
 # system has `env`. `env` alone would take a binary with a `=` in its path for a variable, so `sh` starts it.
-def start(words: List[String], allow: List[Access], timeout_ms: Int) -> Result[Process]
-  args = ["--json", "--no-cache", "--deny-native"].concat(denied(allow)).concat(words)
+def start(limit_ms: Int, words: List[String], allow: List[Access], timeout_ms: Int) -> Result[Process]
+  args = ["--guest", "#{limit_ms}", "--json", "--no-cache", "--deny-native"].concat(denied(allow)).concat(words)
   options = Process.Options(timeout_ms: timeout_ms, pgroup: true)
   binary = System.executable()
   reaches = allow.include?(Access.Files) or allow.include?(Access.Run)
@@ -402,6 +412,14 @@ def ended(child: Process, seen: Watched, deadline: Int) -> Watched
   end
 
   seen
+end
+
+# Whether the VM ended the child at the limit that `start` gave it. This task can see that end before its own limit,
+# which comes first, when something held the program past both.
+def stopped_by_vm?(child: Process, deadline: Int) -> Bool
+  now = Time.monotonic_ms()
+
+  now >= deadline + GRACE and LIMITED.include?(Process.wait(child, 1).unwrap_or(STOPPED))
 end
 
 def settled(child: Process, seen: Watched, max_output: Int) -> Result[Outcome]

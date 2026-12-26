@@ -888,8 +888,7 @@ def with_buffer(session: Session, file: String, then: Fn[Session, Int]) -> Int
 end
 
 # `--guest` (cli_guest.agc): runs the program on the standard input, or with `check` only checks it, or with `session`
-# serves the entries of a session (cli_session.agc). The time limit ends the child of a
-# program when its parent was killed: the compile hears nothing of that.
+# serves the entries of a session (cli_session.agc). The VM applies the time limit (vm/launch.c).
 def guest(session: Session, words: List[String]) -> Int
   return emit(Reply.failed(2, Texts.usage_text())) if words != [] and words != ["check"] and words != ["session"]
 
@@ -897,7 +896,6 @@ def guest(session: Session, words: List[String]) -> Int
     return CliSession.run(CliRun.settings(session.settings, session.options.deny), session.options)
   end
 
-  Task.spawn(-> { expire(session.options.guest.to_i.unwrap_or(0)) })
   case StdinBuffer.take()
     StdinBuffer.Taken.Failed(message) -> emit(Reply.failed(2, "agentica: #{message}\n"))
     StdinBuffer.Taken.Got(buffer) ->
@@ -909,11 +907,6 @@ def guest(session: Session, words: List[String]) -> Int
         CliGuest.Answer.Program(bytes) -> start(given, [CliGuest.FILE], bytes)
       end
   end
-end
-
-def expire(limit_ms: Int) -> Void
-  Task.sleep(limit_ms)
-  System.exit(2)
 end
 
 # A source file: read, link, check, and then do what the command and the options say.

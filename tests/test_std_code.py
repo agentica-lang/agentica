@@ -270,3 +270,154 @@ def test_the_code_imports_files_of_the_caller_only_with_files(tmp_path):
     result = run(cli() + ["import.agc"], cwd=tmp_path, env=vm_environment())
     assert result.stdout.split("\n")[:-1] == [
         "true", 'some("CHECK-IMPORT-IO")', "false", "hidden", "", 'some("my lib/secret.agc")'], result.stderr
+
+
+LIMITED = """\
+import Code from "std/code"
+
+def main() -> Void
+  source = File.read_text(System.args()[0], 1000).unwrap!
+  puts(Code.run(source, timeout_ms: LIMIT, allow: [Code.Access.Files, Code.Access.Run]))
+end
+"""
+LIMIT = scaled(3)
+
+CONSTANT = """\
+TOTAL = (1..1_000_000_000_000).reduce(0) do |a, b| (a + b) % 7 end
+
+def main() -> Void
+  puts(TOTAL)
+end
+"""
+
+# It closes its channel to the caller, so the end of the caller does not show there.
+LOOP_ON = """\
+def main() -> Void
+  text = (1..2000).map { |_| "x" * 400 }.join("\\n")
+  closed = false
+  while !closed
+    case Process.parent_send(text, 1)
+      error(e) -> closed = e.is_a?("process.closed")
+      _ -> nil
+    end
+  end
+
+  TAKE
+  File.write_text("pids", System.pid().to_s, 1000).unwrap!
+  while true
+    _ = 1
+  end
+end
+"""
+HANDLER = LOOP_ON.replace("TAKE", "_ = System.subscribe([System.Signal.Term]).unwrap!")
+LOOP_ON = LOOP_ON.replace("  TAKE\n", "")
+
+# One call of the runtime that takes no end, beside a program of the code that ignores SIGTERM.
+NATIVE = """\
+enum Tree
+  Leaf
+  Node(Tree, Tree)
+end
+
+def main() -> Void
+  child = Process.spawn_captured("sh", ["-c", "trap '' TERM; echo ready; for _ in $(seq 60); do sleep 1; done"]).unwrap!
+  _ = Process.read_line(child, 10000).unwrap!
+  File.write_text("pids", "#{System.pid()} #{Process.pid(child).unwrap!}", 1000).unwrap!
+  puts(deep() == deep())
+end
+
+def deep() -> Tree
+  tree = Tree.Leaf
+  for _ in 1..60
+    tree = Tree.Node(tree, tree)
+  end
+
+  tree
+end
+"""
+
+
+@POSIX
+@pytest.mark.parametrize("source", [CONSTANT, LOOP_ON, HANDLER, NATIVE],
+                         ids=["constant", "loop", "handler", "native"])
+def test_the_time_limit_ends_the_code_after_its_caller_was_killed(tmp_path, source):
+    (tmp_path / "limited.agc").write_text(LIMITED.replace("LIMIT", str(LIMIT * 1000)), encoding="utf-8")
+    (tmp_path / "source.agc").write_text(source, encoding="utf-8")
+    pids = tmp_path / "pids"
+    caller = subprocess.Popen(cli() + ["--no-cache", "limited.agc", "source.agc"], cwd=tmp_path, env=vm_environment(),
+                              stdout=subprocess.DEVNULL)
+    found = []
+    try:
+        assert wait_until(lambda: found.extend(children(caller.pid)) or found, scaled(15))
+        if source == CONSTANT:
+            # Nothing tells when a constant is computed: the compile takes a small part of this.
+            time.sleep(LIMIT / 2)
+        else:
+            assert wait_until(lambda: pids.exists() and pids.read_text(), scaled(15))
+            found += [Pid(pid) for pid in pids.read_text().split() if int(pid) != found[0]]
+        assert process_alive(found[0]) and caller.poll() is None
+        caller.kill()
+        assert all([ended(pid) for pid in found])
+    finally:
+        caller.kill()
+        caller.wait()
+        for pid in found:
+            kill_process(pid)
+
+
+# `hold` is one call that keeps the only scheduler, so the caller sees nothing until it ends.
+HELD = NATIVE[:NATIVE.index("def main")] + """\
+def main() -> Void
+  source = File.read_text(System.args()[0], 1000).unwrap!
+  task = Task.spawn(-> { Code.run(source, timeout_ms: LIMIT) })
+  Task.sleep(700)
+  puts("held")
+  IO.flush()
+  _ = deep() == deep()
+  done = Task.await(task).unwrap!
+  puts("#{done.status} #{done.problem&.code}")
+end
+
+""" + NATIVE[NATIVE.index("def deep"):].replace("1..60", "1..25")
+
+
+@POSIX
+@pytest.mark.parametrize("source", [CONSTANT, "def main() -> Void\n  Task.sleep(60000)\nend\n"],
+                         ids=["not started", "started"])
+def test_a_caller_held_past_the_deadline_still_sees_the_time_limit(tmp_path, source):
+    held = 'import Code from "std/code"\n\n' + HELD.replace("LIMIT", str(LIMIT * 1000))
+    (tmp_path / "held.agc").write_text(held, encoding="utf-8")
+    (tmp_path / "source.agc").write_text(source, encoding="utf-8")
+    caller = subprocess.Popen(cli() + ["--no-cache", "held.agc", "source.agc"], cwd=tmp_path,
+                              env=vm_environment({"AGENTICA_SCHEDULERS": "1"}), stdout=subprocess.PIPE, text=True)
+    found = []
+    try:
+        assert caller.stdout.readline() == "held\n"
+        caller.send_signal(signal.SIGSTOP)
+        found = children(caller.pid)
+        assert found and ended(found[0])
+        caller.send_signal(signal.SIGCONT)
+        assert caller.stdout.read() == '-1 some("RUNTIME-TIME-LIMIT")\n'
+    finally:
+        caller.kill()
+        caller.wait()
+        caller.stdout.close()
+        for pid in found:
+            kill_process(pid)
+
+
+def test_the_deadline_ends_only_its_process_when_it_leads_no_group():
+    # A signal to the whole group would end this test too.
+    child = subprocess.Popen(cli() + ["--guest", "500"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             env=vm_environment())
+    try:
+        assert child.wait(scaled(15)) == (143 if WINDOWS else -signal.SIGTERM)
+    finally:
+        child.kill()
+        child.wait()
+        child.stdin.close()
+
+
+def test_a_deadline_that_the_runtime_would_not_apply_is_refused():
+    result = run(cli() + ["--json", "--guest", "500"], env=vm_environment())
+    assert (result.code, result.stderr) == (1, "agentica: --guest must be the first option\n")

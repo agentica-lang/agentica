@@ -2,7 +2,7 @@
 title: Code (std)
 weight: 3
 description: El módulo std/code, que comprueba y ejecuta con límites código Agentica que un programa tiene como texto.
-source_hash: "8e4e8b6a893c"
+source_hash: "c3ac3de88b49"
 ---
 
 `std/code` está escrito en Agentica: `import Code from "std/code"`. Comprueba y ejecuta código que llega como texto, como el que un modelo de lenguaje escribe para una herramienta que ejecuta código.
@@ -67,7 +67,7 @@ Un fallo del código es un `problem`, nunca un `error`, y la salida tiene lo que
 - `RUNTIME-TIME-LIMIT`, `RUNTIME-OUTPUT-LIMIT` y `RUNTIME-HEAP-LIMIT` no tienen posición. Con el heap lleno, se pierde la salida que siga en un búfer. El código puede imitar un heap lleno, con el código de salida 70 y la línea que escribe el runtime.
 - `RUNTIME-KILLED`, sin posición, significa que el sistema detuvo el código con una señal: el código de salida es 137 (SIGKILL, a menudo por su memoria), 139 (SIGSEGV) o 134 (SIGABRT). Un `System.exit(137)` del código se ve igual.
 - La entrada estándar está vacía. Cuando `main` retorna, terminan las tareas que dejó en marcha.
-- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él. Si el programa muere por `SIGKILL`, una compilación, o un código que cerró su canal con el padre, termina como mucho al cumplirse el límite de tiempo más 2 segundos desde que empezó. Un código que en ese momento aún calcula una constante no tiene límite de tiempo: sigue hasta que la constante está calculada.
+- El código se detiene cuando se cancela la tarea que llamó a `Code.run` o termina el programa, y no se crea ningún archivo para él. Si el programa muere por `SIGKILL`, el código en ejecución termina de inmediato. Una compilación, una constante, una operación larga del runtime o un código que cerró su canal con el padre terminan unos 2 segundos después del límite de tiempo, y como mucho 5 segundos después.
 
 ```agentica
 import Code from "std/code"
