@@ -141,8 +141,8 @@ def test_a_library_of_the_system_and_the_own_path_are_warnings(tmp_path):
     assert (got.code, lines[:2], os.path.samefile(tmp_path, os.path.dirname(lines[2]))) == (0, ["1.0", "false"], True)
 
 
-# The certificate is only in the memory of this PowerShell: no store of the machine gets it, so no signature is trusted.
-# Set-AuthenticodeSignature wants a key that a PFX brought, not the one of the new certificate.
+# The certificate is in no certificate store, so nobody trusts the signature. Set-AuthenticodeSignature wants a key that
+# a PFX brought, not the one of the new certificate: Windows keeps that key in a file of the profile until Dispose.
 SIGN = """
 $ErrorActionPreference = 'Stop'
 $x509 = 'Security.Cryptography.X509Certificates.'
@@ -155,14 +155,16 @@ $now = [DateTimeOffset]::Now
 $made = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(1))
 $certificate = New-Object ($x509 + 'X509Certificate2') ($made.Export('Pfx', 'x')), 'x'
 [void](Set-AuthenticodeSignature -LiteralPath $env:SIGNED -Certificate $certificate -HashAlgorithm SHA256)
+$certificate.Dispose()
 """
 STATUS = "(Get-AuthenticodeSignature -LiteralPath $env:SIGNED).Status.ToString()"
 
 
 def powershell(script, signed):
-    # Without PSModulePath, Windows PowerShell does not find the modules of a newer PowerShell in place of its own.
+    # Without PSModulePath (os.environ has its names in upper case), Windows PowerShell does not find the modules of a
+    # newer PowerShell in place of its own.
     done = run([tool("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
-               env=vm_environment({"SIGNED": signed, "PSModulePath": None}))
+               env=vm_environment({"SIGNED": signed, "PSMODULEPATH": None}))
     assert done.code == 0, done
     return done.stdout.strip()
 
@@ -185,7 +187,9 @@ def test_a_signed_file_runs_and_its_signature_covers_the_program(built, tmp_path
     changed = tmp_path / "changed.exe"
     middle = (start + len(plain)) // 2
     changed.write_bytes(data[:middle] + bytes([data[middle] ^ 1]) + data[middle + 1:])
-    assert powershell(STATUS, changed) == "HashMismatch", "the signature does not cover the program"
+    status = powershell(STATUS, changed)
+    remove(changed)
+    assert status == "HashMismatch", "the signature does not cover the program"
 
 
 EXTERN = 'extern "demo"\n  def cos(x: C.Double) -> C.Double\nend\n\ndef main() -> Void\n  puts(cos(0.0))\nend\n'

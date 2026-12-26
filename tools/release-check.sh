@@ -15,7 +15,7 @@ export LC_ALL=C
 
 die() { echo "$1" >&2; exit 1; }
 
-[ "$#" -ge 3 ] || die "usage: release-check.sh elf|macho|pe BINARY ARCH [GLIBC|MIN_MACOS] [built]"
+[ "$#" -ge 3 ] || die "usage: release-check.sh elf BINARY ARCH GLIBC [built] | macho BINARY ARCH MIN_MACOS | pe BINARY ARCH"
 kind=$1 binary=$2 arch=$3 floor=${4:-}
 [ -f "$binary" ] || die "no binary at $binary"
 name=$(basename "$binary")

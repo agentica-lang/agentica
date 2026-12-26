@@ -478,9 +478,12 @@ def built_smoke(s: Smoke, platform: str, install: Path, base: Path, floor: str) 
                  (BUILT_COMMENT.encode() in app.read_bytes()) == (not flags))
         apps.append(app)
     move_away(install, base / "moved")
+    (s.cwd / "built.agc").unlink()
+    home = base / "new home"
+    home.mkdir()
     for app in apps:
-        s.exe, s.cwd = app, away
-        proc = s.run(str(away), "dos palabras ✓", "--version", code=None)
+        user = Smoke(app, away, home)
+        proc = user.run(str(away), "dos palabras ✓", "--version", code=None)
         s.expect(f"{app.name} runs without the package: std/, TLS, arguments, exit status",
                  (proc.returncode, proc.stdout, proc.stderr) == (3, "tls ñandú\ndos palabras ✓\n", ""), proc)
         if platform.startswith("linux") and floor:
