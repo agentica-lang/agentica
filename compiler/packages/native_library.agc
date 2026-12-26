@@ -153,6 +153,21 @@ def build_all(
   ok()
 end
 
+## The paths of the libraries of `targets` that are files.
+def files(targets: Map[String, Target]) -> List[String]
+  found: List[String] = []
+  for name in targets.keys
+    case targets[name]
+      Target.File(path) -> found = found.push(path)
+      Target.System(_) -> next
+      Target.Build(_) -> next
+      Target.Unusable(_) -> next
+    end
+  end
+
+  found
+end
+
 private
 
 # The request with the way `policy` (the root manifest's) sends the library and its prebuilt files, if any.
@@ -212,21 +227,6 @@ def pick(workspace: Workspace.Workspace, names: List[String]) -> String
   end
 
   names[0]
-end
-
-# The files that the targets name.
-def files(targets: Map[String, Target]) -> List[String]
-  found: List[String] = []
-  for name in targets.keys
-    case targets[name]
-      Target.File(path) -> found = found.push(path)
-      Target.System(_) -> next
-      Target.Build(_) -> next
-      Target.Unusable(_) -> next
-    end
-  end
-
-  found
 end
 
 def target_of(

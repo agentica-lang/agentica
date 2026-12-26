@@ -76,7 +76,8 @@ MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
 
 # The modules that have some cases a system cannot run because it really lacks the capability. A case of a module that
 # is not listed for its system, as host-only, fails the report. Windows lacks POSIX signals, FIFOs, /dev/stdin, modes,
-# descriptor flags, colon names, symbolic links without a privilege (tests/test_unit_test_groups.py) and ptys
+# descriptor flags, colon names, symbolic links without a privilege (tests/test_unit_test_groups.py,
+# tests/test_cli_build.py) and ptys
 # (tests/test_process_pty.py, tests/test_cli_compile.py,
 # tests/test_terminal.py, whose console case runs on Windows only; and the descriptor flags, FIFOs and ptys of the
 # Native.wait_* cases in tests/test_vm_native.py, where Windows waits only on sockets, and the SIGTERM grace of a
@@ -116,6 +117,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_cli_compile.py", "tests/test_vm_http_timeouts.py", "tests/test_terminal.py",
     "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test.py", "tests/test_unit_test_groups.py",
     "tests/test_check_groups.py", "tests/test_std_code.py", "tests/test_vm_main_thread.py",
+    "tests/test_cli_build.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
@@ -152,7 +154,7 @@ AREAS = {
             "tests/test_vm_diff_8.py",
             "tests/test_single_binary.py", "tests/test_stdlib_distribution.py", "tests/test_bytecode_cache.py",
             "tests/test_prop_cache_compiler.py", "tests/test_check_cache.py", "tests/test_cli_coverage.py",
-            "tests/test_cli_compile.py", "tests/test_vm_carried.py",
+            "tests/test_cli_compile.py", "tests/test_vm_carried.py", "tests/test_cli_build.py",
         ],
     ),
     "spec": (

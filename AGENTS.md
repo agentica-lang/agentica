@@ -129,7 +129,8 @@ broken VM or test runner cannot make its own tests pass.
   `io/host.agc` builds and `app/` passes in. `app/`, `bdd/` and `io/` may do
   I/O. `tests/test_style_core_purity.py` enforces it.
 - Diagnostic codes are stable, prefixed by stage (`LEX-`, `PARSE-`, `CHECK-`,
-  `RUNTIME-`, `LOWER-`, `BYTECODE-`) or by area (`PKG-`: the manifest, the lock
+  `RUNTIME-`, `LOWER-`, `BYTECODE-`) or by area (`BUILD-`: what `build --exe`
+  refuses or warns about; `PKG-`: the manifest, the lock
   and the package cache; `QUERY-`: the query commands, exit 2; `LINT-`: the
   suggestions of `agentica lint`, which are not errors; `SESSION-`: the
   entries of a session of `std/code`), and carry a source span. A `PKG-` error

@@ -1,6 +1,7 @@
 ## The module linker: loads the root file and its imports (modules.agc) and rewrites them into one program
 ## (rewrite.agc).
 
+import NativeLibrary from "../packages/native_library"
 import Ast from "../syntax/ast"
 import T from "../syntax/types"
 import Declarations from "declarations"
@@ -31,6 +32,8 @@ import Rewrite from "rewrite"
 ## `file` and `text` of the file that holds it, its own key (`home_key`) and `parsed` the block alone.
 ## package is the local name of the package the file belongs to, "" for a file of the project.
 ## tested says that the file was read as a test file, and host that the module is a `host module` (Modules.Module).
+## imports has the key of each import line, in order (Modules.Module), and native_files the native libraries of its
+## manifest that are a file, by the path that the program opens.
 struct LinkedModule
   key: String
   file: String
@@ -53,6 +56,8 @@ struct LinkedModule
   package: String = ""
   tested: Bool = false
   host: Bool = false
+  imports: List[String] = []
+  native_files: List[String] = []
 end
 
 ## A linked program: the root file as parsed (its id, span and module doc), the folder of the root file, the files with
@@ -545,6 +550,8 @@ def rewrite_module(
       package: module.origin.package,
       tested: module.tested,
       host: module.host,
+      imports: module.imports,
+      native_files: NativeLibrary.files(module.origin.natives),
     ),
   )
 end

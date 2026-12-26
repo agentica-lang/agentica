@@ -28,6 +28,7 @@ COMMANDS = [
   "run",
   "check",
   "compile",
+  "build",
 ]
 
 ## Whether the words after the options are a run of a source file: a first word that is no command.
@@ -72,14 +73,8 @@ def launch(options: Options.Options, rest: List[String], bytes: Bytes) -> Launch
   Launch.Launch(bytes: bytes, flags: vm_flags(options, rest[0]), arguments: rest.drop(1))
 end
 
-private
-
-# The environment variables of the native policy.
-BUILD_VARIABLE = "AGENTICA_NATIVE_BUILD"
-PREBUILT_ONLY_VARIABLE = "AGENTICA_NATIVE_PREBUILT_ONLY"
-
-# The options the VM gets, in a fixed order.
-def vm_flags(options: Options.Options, source: String) -> List[String]
+## The options that limit a program wherever it runs, for a run and for a file of `build`, in a fixed order.
+def program_flags(options: Options.Options) -> List[String]
   flags: List[String] = []
   if options.max_steps != ""
     flags = flags.concat(["--max-steps", options.max_steps])
@@ -109,11 +104,22 @@ def vm_flags(options: Options.Options, source: String) -> List[String]
     flags = flags.concat(["--jit", options.jit])
   end
 
+  flags.concat(options.deny)
+end
+
+private
+
+# The environment variables of the native policy.
+BUILD_VARIABLE = "AGENTICA_NATIVE_BUILD"
+PREBUILT_ONLY_VARIABLE = "AGENTICA_NATIVE_PREBUILT_ONLY"
+
+# The options the VM gets, in a fixed order.
+def vm_flags(options: Options.Options, source: String) -> List[String]
+  flags = program_flags(options)
   if options.coverage != ""
     flags = flags.concat(["--coverage", options.coverage])
   end
 
-  flags = flags.concat(options.deny)
   root = SourceRoot.option(source)
   if root != ""
     flags = flags.concat(["--source-root", root])
