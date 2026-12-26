@@ -45,8 +45,8 @@ A new `vm/*.c` file goes in one of them.
     `uv_available_parallelism` and `uv_strerror` on POSIX); no VM symbol
 
 - **Layer:** **Driver** (not a layer: it wires them)
-  - **What:** `agentica.c`, `launch.c`, `builtin_tables.c` (§15.6), the
-    fuzz harness and the libFuzzer entry point
+  - **What:** `agentica.c`, `launch.c`, `carried.c`, `builtin_tables.c`
+    (§15.6), the fuzz harness and the libFuzzer entry point
   - **May use:** everything
 
 `vm/tests/*.c` may use everything. `trace.h` is shared by every layer but the

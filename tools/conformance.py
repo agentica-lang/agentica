@@ -60,7 +60,9 @@ SKIP_CLASSES = {
 
 # The open issues that a known-issue skip may name: number -> what is missing. Closing an issue removes its skips and
 # its line here in the same pull request.
-KNOWN_ISSUES: dict[int, str] = {}
+KNOWN_ISSUES: dict[int, str] = {
+    2436: "a copy of the binary that carries a program, on macOS",
+}
 
 # The modules whose every case needs something that only Windows has.
 WINDOWS_ONLY_MODULES = frozenset({
@@ -150,7 +152,7 @@ AREAS = {
             "tests/test_vm_diff_8.py",
             "tests/test_single_binary.py", "tests/test_stdlib_distribution.py", "tests/test_bytecode_cache.py",
             "tests/test_prop_cache_compiler.py", "tests/test_check_cache.py", "tests/test_cli_coverage.py",
-            "tests/test_cli_compile.py",
+            "tests/test_cli_compile.py", "tests/test_vm_carried.py",
         ],
     ),
     "spec": (

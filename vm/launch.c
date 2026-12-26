@@ -184,6 +184,15 @@ const char *agc_launch_self_path(const char *fallback, char *buffer, size_t size
   return buffer;
 }
 
+#ifdef __linux__
+int agc_launch_self_open(const char *path, size_t *size) {
+  (void)path;
+  return agc_fs_bytecode_open("/proc/self/exe", false, SIZE_MAX, size);
+}
+#else
+int agc_launch_self_open(const char *path, size_t *size) { return agc_fs_bytecode_open(path, false, SIZE_MAX, size); }
+#endif
+
 /* A failure of the file flush or of the native frees: the run's outcome is kept, and one line says what may be lost. */
 static void flush_failed(agc_vm *vm, bool natives) {
   agc_sync_reset(vm);
@@ -777,6 +786,14 @@ uint8_t *agc_launch_read(int fd, size_t size) {
   }
   agc_fs_close(fd);
   return done == size ? data : NULL;
+}
+
+uint8_t *agc_launch_read_at(int fd, uint64_t offset, size_t size) {
+  if (offset > INT64_MAX || agc_fs_seek(fd, (int64_t)offset) != 0) {
+    agc_fs_close(fd);
+    return NULL;
+  }
+  return agc_launch_read(fd, size);
 }
 
 bool agc_launch_stderr_tty(void) { return agc_sys_guess_handle(2) == AGC_SYS_HANDLE_TTY; }

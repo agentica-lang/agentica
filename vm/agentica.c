@@ -1,18 +1,19 @@
 /*
- * The agentica binary (dist/agentica), the only program of the
- * product. `agentica run [OPTIONS] -- FILE.agcb [ARGS...]` runs a compiled program with the VM flags and
- * starts no front end. Anything else is the command line of the front end, a compiled program carried in
- * the binary: it runs in a first runtime, compiles in memory and hands the program over
- * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the
- * options and the heap are the program's alone. `--front-end FILE.agcb` (build-only) loads another front
- * end in place of the carried one. `--guest MS` (std/code only) as the first words of the front end gives the process a deadline.
+ * The agentica binary (dist/agentica), the only program of the product. `agentica run [OPTIONS] -- FILE.agcb [ARGS...]`
+ * runs a compiled program with the VM flags and starts no front end. Anything else is the command line of the front end,
+ * a compiled program carried in the binary: it runs in a first runtime, compiles in memory and hands the program over
+ * (FrontEnd.hand_off); this file retires that runtime and runs the program in a second one, so the options and the heap
+ * are the program's alone. `--front-end FILE.agcb` (build-only) loads another front end; `--guest MS` (std/code only) as
+ * its first words gives the process a deadline. A copy of the binary with a program at its end (carried.h) runs only it.
  * Design: docs/vm/08-loader-and-cli.md.
  */
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
+#include "carried.h"
 #include "core.h"
 #include "embedded.h"
+#include "file_io.h"
 #include "launch.h"
 #include "services.h"
 #include "sys.h"
@@ -229,41 +230,41 @@ static void run_front_end(agc_launch *launch, const char *self, const char *repl
   run_stage(launch, program, false, self, replacement != NULL, missed, count, words, fe);
 }
 
-/* The second run: the program that the front end handed over, with the options it passed on. It returns only to
- * report a start that failed. The options are those of `agentica run` (--ai, --json, the --deny-* flags, --sandbox,
+/* The run of a program given in memory with its options: the one that the front end handed over (main), or the one that
+ * the binary carries (run_carried). It returns only to report a start that failed. The options are those of `agentica run` (--ai, --json, the --deny-* flags, --sandbox,
  * --max-steps, --max-heap, --max-depth, --seed, --flush-timeout, --schedulers, --jit, --source-root, --coverage,
- * --program-name), each once. The front end is trusted with them, but --driver-pid is not one: it names the process that
- * started this one, which only that process can say, so the front end cannot. The counts are capped by the hand-off
- * (AGC_FRONT_END_MAX_OPTIONS and _ARGUMENTS), so they fit an int. */
-static int run_program(agc_launch *launch, const agc_front_end *fe) {
+ * --program-name), each once. Both callers are trusted with them, but --driver-pid is not one: it names the process that
+ * started this one, which only that process can say. The counts fit an int: the hand-off caps them
+ * (AGC_FRONT_END_MAX_OPTIONS and _ARGUMENTS), and agc_carried_split takes as many options, adds two words, and has the
+ * arguments of argv. SHOWN starts each message. */
+static int run_program(agc_launch *launch, const agc_front_end *fe, const char *shown) {
   agc_launch_options options;
   int at = 0;
   int option_count = (int)fe->option_count;
-  agc_launch_status status = agc_launch_parse(name, option_count, fe->options, &at, &options);
+  agc_launch_status status = agc_launch_parse(shown, option_count, fe->options, &at, &options);
   if (status == AGC_LAUNCH_BAD) return 2;
   if (status == AGC_LAUNCH_VERSION || status == AGC_LAUNCH_HELP || at != option_count) {
-    fprintf(stderr, "%s: the front end passed %s, which is not an option of a run\n", name, fe->options[at]);
+    fprintf(stderr, "%s: %s is not an option of a run\n", shown, fe->options[at]);
     return 2;
   }
   if (options.seen_driver) {
-    fprintf(stderr, "%s: the front end passed --driver-pid, which only the process that started %s may name\n", name,
-            name);
+    fprintf(stderr, "%s: only the process that started %s may pass --driver-pid\n", shown, shown);
     return 2;
   }
   if (options.embedded || options.session) {
-    fprintf(stderr, "%s: the front end passed %s, which only %s takes\n", name,
-            options.embedded ? "--embedded" : "--session", run_name);
+    fprintf(stderr, "%s: only %s takes %s\n", shown, run_name,
+            options.embedded ? "--embedded" : "--session");
     return 2;
   }
-  if (!agc_launch_env(name, &options) || !agc_launch_supported(name, &options)) return 2;
+  if (!agc_launch_env(shown, &options) || !agc_launch_supported(shown, &options)) return 2;
   agc_program *program = NULL;
   char error[160];
   if (!agc_load_traced(fe->program, fe->program_len, &program, error, sizeof error, &launch->trace)) {
-    fprintf(stderr, "%s: invalid bytecode: %s\n", name, error);
+    fprintf(stderr, "%s: invalid bytecode: %s\n", shown, error);
     return 2;
   }
   if (!agc_program_set_source_root(program, options.source_root, options.source_root_chars)) {
-    fprintf(stderr, "%s: --source-root is too long for this program\n", name);
+    fprintf(stderr, "%s: --source-root is too long for this program\n", shown);
     return 2;
   }
   if (!agc_launch_native(program, &options)) return 2;
@@ -391,22 +392,62 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   agc_launch_run(vm);
 }
 
+/* The program at the end of this file, with the options fixed in it: a run like the front end's hand-off, whose
+ * arguments are all the words after the first. */
+static int run_carried(agc_launch *launch, const agc_carried_slot *slot, int argc, char **argv) {
+  char self[32768];
+  const char *path = agc_launch_self_path(name, self, sizeof self);
+  if (path == self) agc_system_set_executable(self);
+  const char *shown = argc > 0 && argv[0][0] ? argv[0] : path;
+  agc_launch_options environment;
+  agc_launch_defaults(&environment);
+  if (!agc_launch_env(shown, &environment)) return 2;
+  agc_launch_trace(launch);
+  size_t size = 0;
+  int fd = agc_launch_self_open(path, &size);
+  if (fd < 0) {
+    fprintf(stderr, "%s: cannot read its own file\n", shown);
+    return 2;
+  }
+  const char *damage = agc_carried_check(slot, size);
+  if (damage) {
+    agc_fs_close(fd);
+    fprintf(stderr, "%s: damaged program: %s\n", shown, damage);
+    return 2;
+  }
+  const uint8_t *data = agc_launch_read_at(fd, slot->offset, (size_t)slot->length);
+  if (!data) {
+    fprintf(stderr, "%s: cannot read its own file\n", shown);
+    return 2;
+  }
+  agc_front_end fe;
+  damage = agc_carried_split(slot, data, shown, argc, argv, &fe);
+  if (damage) {
+    fprintf(stderr, "%s: damaged program: %s\n", shown, damage);
+    return 2;
+  }
+  return run_program(launch, &fe, shown);
+}
+
 int main(int argc, char **argv) {
   /* Answered here, before the allocator starts or anything is opened: no front end runs and no trace file is
    * created. A closed pipe on the standard output must not end the process with a signal. */
   agc_launch_ignore_sigpipe();
   agc_launch_init_streams();
-  if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+  agc_carried_slot slot;
+  bool carried = agc_carried(&slot);
+  if (!carried && argc == 2 && strcmp(argv[1], "--version") == 0) {
     puts(AGC_VERSION);
     return fflush(stdout) == 0 ? 0 : 1;
   }
   agc_launch launch;
   agc_launch_init(&launch);
   if (!agc_launch_utf8_args(&argc, &argv)) {
-    fprintf(stderr, "%s: cannot decode command line arguments\n", name);
+    fprintf(stderr, "%s: cannot decode command line arguments\n", carried && argc > 0 && argv[0][0] ? argv[0] : name);
     return 2;
   }
   launch.std = std_sources(&launch.std_count);
+  if (carried) return run_carried(&launch, &slot, argc, argv);
   if (argc > 1 && strcmp(argv[1], "run") == 0) return run_command(&launch, argc, argv);
   /* The environment is checked before the trace file is opened and before the front end spends its time compiling;
    * run_program applies the value. */
@@ -434,5 +475,5 @@ int main(int argc, char **argv) {
   if (!replacement) launched = run_launcher(&launch, self_name, argc - first, argv + first, &fe);
   if (launched != LAUNCHER_HANDED)
     run_front_end(&launch, self_name, replacement, launched == LAUNCHER_MISSED, argc - first, argv + first, &fe);
-  return run_program(&launch, &fe);
+  return run_program(&launch, &fe, name);
 }
