@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
+from tests.agentica_test import (FIXTURES, ROOT, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
                                  host_only, known_issue, run, vm_environment, write_tree)
 from tests.test_vm_native import NATIVE_CALLS
 
@@ -175,6 +175,7 @@ def test_a_program_that_could_not_run_alone_is_refused(tmp_path, name):
     ["build", "main.agc"], ["build", "--exe"], ["build", "--exe", "main.agc", "lib.agc"],
     ["build", "--exe", "main.agc", "-o"], ["build", "--exe", "main.agc", "-o", "--json"], ["build", "--exe", "--seed", "1", "main.agc"],
     ["--coverage", "x", "build", "--exe", "main.agc"], ["--dump", "build", "--exe", "main.agc"],
+    ["build", "--no-source", "main.agc"],
     ["--native-build", "build", "--exe", "main.agc"], ["--native-prebuilt-only=x", "build", "--exe", "main.agc"]])
 def test_a_mistake_in_the_words_is_a_usage_error(tmp_path, words):
     write_tree(tmp_path, {"main.agc": OK})
@@ -354,3 +355,53 @@ def test_an_optional_native_module_is_left_out_and_the_package_takes_its_other_w
         # A call with no check before it fails as for a missing library.
         assert (got.code, got.stdout) == (1, "42\n") and "RUNTIME-NATIVE-LOAD" in got.stderr
     assert programs[0] == programs[1] and tmp_path.name.encode() not in programs[0]
+
+
+# The program has a source with no text too: the prelude of `tally`.
+SECRET = {
+    "app/agentica.toml": 'name = "app"\n\n[dependencies]\nstore = { path = "../store" }\n',
+    "app/agentica.lock": 'version = 1\n\n[[package]]\nname = "store"\npath = "../store"\n',
+    "app/main.agc": ('import Store from "pkg/store/store"\nimport Queue from "std/queue"\n\n'
+                     "# a comment of the program\ndef main() -> Void\n  waiting = Queue.from([[3].tally.size])\n"
+                     '  puts("kept constant")\n  puts("ñ😀 #{Store.divide(Queue.size(waiting) - 1)}")\nend\n'),
+    "store/agentica.toml": 'name = "store"\n',
+    "store/store.agc": ("# a comment\tof the package, ñ😀\r\ndef divide(by: Int) -> Int\r\n"
+                        "  found = 1 / by\r\n  found + 1\r\nend\r\n")}
+SOURCE_LINES = ["a comment of the program", "waiting = Queue.from(", "a comment\tof the package", "found = 1 / by"]
+
+
+@built_file
+def test_no_source_takes_the_text_out_and_an_error_keeps_its_place(tmp_path):
+    for name, text in SECRET.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(text.encode())
+    queue = [line.strip() for line in (ROOT / "stdlib" / "queue.agc").read_text(encoding="utf-8").splitlines()]
+    lines = SOURCE_LINES + [max((x for x in queue if x.startswith("#")), key=len),
+                            max((x for x in queue if x and not x.startswith("#")), key=len)]
+    programs, errors = [], []
+    for words in ([], ["--no-source"], ["--no-source"]):
+        done = agentica(tmp_path / "app", "build", "--exe", *words, "main.agc", "-o", "out")
+        assert (done.code, done.stderr) == (0, "")
+        app = tmp_path / "app" / ("out" + SUFFIX)
+        programs.append(app.read_bytes()[binary().stat().st_size:])
+        got = run([app], env=vm_environment())
+        remove(app)
+        assert (got.code, got.stdout) == (1, "kept constant\n")
+        errors.append(got.stderr.splitlines())
+    assert [line.encode() in programs[0] for line in lines] == [True] * len(lines)
+    assert [line.encode() in programs[1] for line in lines] == [False] * len(lines)
+    assert b"kept constant" in programs[1] and programs[1] == programs[2]
+    shown = errors[0].index("3 |   found = 1 / by")
+    assert errors[0][0].startswith("pkg/store@") and ":3:" in errors[0][0]
+    # The same error without the empty line, the source line and its mark.
+    assert errors[1] == errors[0][:shown - 1] + errors[0][shown + 2:]
+
+
+def test_no_source_goes_only_with_build(tmp_path):
+    write_tree(tmp_path, {"main.agc": OK})
+    for words in (["--no-source", "main.agc"], ["--no-source", "build", "--exe", "main.agc"],
+                  ["compile", "--no-source", "main.agc"], ["compile", "main.agc", "-o", "x.agcb", "--no-source"],
+                  ["run", "--no-source", "--", "x.agcb"], ["check", "--no-source", "main.agc"]):
+        done = agentica(tmp_path, *words)
+        assert (done.code, done.stdout) == (2, "") and "--no-source" in done.stderr.splitlines()[0 if words[0] != "check" else 1]
+    assert os.listdir(tmp_path) == ["main.agc"]

@@ -123,7 +123,8 @@ program is valid without it, and the command exits 0 unless `--strict` is
 given. A suggestion has a source span and a help that names the form to write.
 
 `BUILD-` is the prefix of what `agentica build --exe` refuses or warns about; the
-codes are in the page of the command line.
+codes are in the page of the command line. A runtime error of a file built with
+`--no-source` has the same text without the source line and its mark.
 
 `SESSION-` is the prefix of an entry of a session of `std/code`, located in the
 entry: `SESSION-INCOMPLETE` a text that ends inside a declaration, a statement or

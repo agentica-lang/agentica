@@ -1,5 +1,5 @@
-## `agentica build --exe FILE.agc [-o OUT]`: one executable file with the program inside. It compiles the program,
-## checks that it can travel (build_program.agc) and writes a copy of this binary that carries it
+## `agentica build --exe [--no-source] FILE.agc [-o OUT]`: one executable file with the program inside. It compiles
+## the program, checks that it can travel (build_program.agc) and writes a copy of this binary that carries it
 ## (io/carried_write.agc). The options in front of `build` are fixed in the file and limit the program, not the build.
 
 import Core from "../analysis/analysis"
@@ -18,11 +18,13 @@ import BuildProgram from "build_program"
 import CliRun from "cli_run"
 import Options from "cli_options"
 
-## What the words after `build` ask for. `style` is the last one written, there or in front of `build`.
+## What the words after `build` ask for. `style` is the last one written, there or in front of `build`. With `blank`
+## (--no-source) the file has no source text.
 struct Request
   source: String
   output: String
   style: String
+  blank: Bool = false
 end
 
 enum Parsed
@@ -51,6 +53,8 @@ def parse(words: List[String], options: Options.Options, windows: Bool) -> Parse
     word = words[at]
     if word == "--exe"
       executable = true
+    elsif word == Options.NO_SOURCE
+      request = request.with(blank: true)
     elsif word == "--json"
       request = request.with(style: "json")
     elsif word == "--ai"
@@ -102,7 +106,7 @@ end
 
 private
 
-USAGE = "agentica [OPTIONS] build --exe FILE.agc [-o OUT]"
+USAGE = "agentica [OPTIONS] build --exe [--no-source] FILE.agc [-o OUT]"
 OUTPUT_HELP = "name another file with -o OUT"
 STAT_TIMEOUT_MS = 10_000
 MEGABYTE = 1_000_000
@@ -185,6 +189,10 @@ def compiled(
         BuildProgram.Reviewed.Refused(found) -> Answer.Refused(found, 1)
         BuildProgram.Reviewed.Passed(review) ->
           portable = BuildProgram.portable(program, front.linked)
+          if request.blank
+            portable = BuildProgram.without_source(portable)
+          end
+
           case Writer.write(portable, settings.version)
             Writer.Written.Failed(failed) -> Answer.Refused(failed, 1)
             Writer.Written.Done(bytes) -> written(request, options, settings, bytes, review, stamp)
