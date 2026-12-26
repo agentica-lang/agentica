@@ -2,7 +2,8 @@
 """Package, smoke-test and collect the release archives (release.yml; `make release-package`, `make release-smoke`).
 
     release.py package --platform P --binary FILE --out DIR   write DIR/agentica-VERSION-P.(tar.gz|zip)
-    release.py smoke ARCHIVE --platform P [--binary FILE]     extract and use the package away from the checkout
+    release.py smoke ARCHIVE --platform P [--binary FILE] [--floor GLIBC]
+                                                              extract and use the package away from the checkout
     release.py collect --in DIR --out DIR [--macos-arm64 RESULT --macos-arm64-marker DIR] [--notes FILE]
                                                               check the five archives, copy them, write SHA256SUMS
     release.py name --platform P                              print the archive name
@@ -354,6 +355,36 @@ def main() -> Void
   HTTP.close_server(server)
 end
 """
+# What `agentica build --exe` makes one file of. The first argument is the folder of the certificates.
+BUILT_COMMENT = "a comment that only the source text has"
+BUILT = f"""\
+import Queue from "std/queue"
+
+# {BUILT_COMMENT}
+""" + """\
+def client(port: Int, tls: TLS.Context) -> Result[String]
+  socket = try TLS.connect("localhost", port, tls, 10000)
+  try TCP.send(socket, "ñandú\\n", 10000)
+  return TCP.read_line(socket, 10000)
+end
+
+def main() -> Void
+  args = System.args()
+  dir = args[0]
+  server = TLS.server_context(TLS.ServerOptions(cert_file: "#{dir}/server.pem", key_file: "#{dir}/server-key.pem"))
+  listener = TLS.listen("127.0.0.1", 0, server.unwrap!).unwrap!
+  tls = TLS.client_context(TLS.ClientOptions(ca_file: "#{dir}/ca.pem")).unwrap!
+  port = TCP.local_port(listener)
+  task = Task.spawn do client(port, tls) end
+  socket = TCP.accept(listener, 10000).unwrap!
+  TCP.send(socket, "tls " + TCP.read_line(socket, 10000).unwrap! + "\\n", 10000).unwrap!
+  puts(Task.await(task).unwrap!)
+  puts(Queue.peek(Queue.from(args.drop(1))).unwrap!)
+  System.exit(args.length)
+end
+"""
+# The bytecode of BUILT, with the modules of std/ that it uses, is about 16 KB.
+BUILT_MAX_EXTRA = 200_000
 
 
 class Smoke:
@@ -376,10 +407,10 @@ class Smoke:
                                   capture_output=True, input="",
                                   text=True, encoding="utf-8", timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            fail(f"agentica {' '.join(args)}: no exit in {timeout} s\n"
+            fail(f"{self.exe.name} {' '.join(args)}: no exit in {timeout} s\n"
                  f"stdout: {error.stdout or ''}\nstderr: {error.stderr or ''}")
         if code is not None and proc.returncode != code:
-            fail(f"agentica {' '.join(args)}: exit {proc.returncode}, expected {code}\n"
+            fail(f"{self.exe.name} {' '.join(args)}: exit {proc.returncode}, expected {code}\n"
                  f"stdout: {proc.stdout}\nstderr: {proc.stderr}")
         return proc
 
@@ -410,7 +441,59 @@ def network_smoke(s: Smoke, work: Path) -> None:
     s.expect("HTTP loopback client and server", proc.returncode == 0 and proc.stdout == "200 hola ñandú\n404\n", proc)
 
 
-def smoke(archive: Path, platform: str, binary: Path | None) -> None:
+def move_away(folder: Path, target: Path) -> None:
+    """Rename a folder whose program just ran; Windows may hold the file of an ended process for a moment."""
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            folder.rename(target)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
+
+
+def built_smoke(s: Smoke, platform: str, install: Path, base: Path, floor: str) -> None:
+    """`build --exe` with the packaged binary; the files then run in another folder, with the package moved away."""
+    (s.cwd / "built.agc").write_text(BUILT, encoding="utf-8")
+    if platform.startswith("macos"):
+        proc = s.run("--json", "build", "--exe", "built.agc", code=2)
+        s.expect("build --exe is BUILD-SYSTEM on macOS",
+                 '"BUILD-SYSTEM"' in proc.stderr and not (s.cwd / "built").exists(), proc)
+        return
+    size = s.exe.stat().st_size
+    away = base / f"otra máquina {UNICODE_NAME}"
+    away.mkdir()
+    for name in ("ca.pem", "server.pem", "server-key.pem"):
+        shutil.copyfile(ROOT / "tests" / "fixtures" / "tls" / name, away / name)
+    apps = []
+    for name, flags in (("con fuente ñ", []), ("sin fuente ñ", ["--no-source"])):
+        app = away / (name + s.exe.suffix)
+        s.run("build", "--exe", *flags, "built.agc", "-o", str(app))
+        extra = app.stat().st_size - size
+        s.expect(f"{' '.join(['build --exe', *flags])} adds {extra} bytes, at most {BUILT_MAX_EXTRA}",
+                 0 < extra <= BUILT_MAX_EXTRA)
+        s.expect("the file has the source text" if not flags else "the file does not have the source text",
+                 (BUILT_COMMENT.encode() in app.read_bytes()) == (not flags))
+        apps.append(app)
+    move_away(install, base / "moved")
+    (s.cwd / "built.agc").unlink()
+    home = base / "new home"
+    home.mkdir()
+    for app in apps:
+        user = Smoke(app, away, home)
+        proc = user.run(str(away), "dos palabras ✓", "--version", code=None)
+        s.expect(f"{app.name} runs without the package: std/, TLS, arguments, exit status",
+                 (proc.returncode, proc.stdout, proc.stderr) == (3, "tls ñandú\ndos palabras ✓\n", ""), proc)
+        if platform.startswith("linux") and floor:
+            check = subprocess.run([str(ROOT / "tools" / "release-check.sh"), "elf", str(app),
+                                    platform.split("-")[1], floor, "built"], capture_output=True, text=True)
+            s.expect(f"{app.name} needs no more of the system than the package: glibc {floor}, its libraries",
+                     check.returncode == 0, check)
+
+
+def smoke(archive: Path, platform: str, binary: Path | None, floor: str = "") -> None:
     """Extract the archive into a folder with spaces and non-ASCII letters, away from the checkout, and run the
     packaged binary there with a controlled PATH."""
     ver = version()
@@ -495,6 +578,7 @@ def smoke(archive: Path, platform: str, binary: Path | None) -> None:
             out = s.run("--jit", "always", "jit.agc", env={"AGENTICA_VM_TRACE": "jit"})
             s.expect("the JIT compiles in the packaged binary",
                      out.stdout == "500500\n" and " jit compile " in out.stderr, out)
+        built_smoke(s, platform, install, base, floor)
         print(f"smoke passed: {s.checks} checks on {archive.name}")
     finally:
         shutil.rmtree(base, ignore_errors=True)
@@ -567,6 +651,8 @@ def main() -> None:
     p.add_argument("archive", type=Path)
     p.add_argument("--platform", required=True, choices=sorted(PLATFORMS))
     p.add_argument("--binary", type=Path)
+    p.add_argument("--floor", default="", help="the glibc that a file of `build --exe` may need at most (Linux); "
+                                               "empty: not checked")
     p = sub.add_parser("collect")
     p.add_argument("--in", dest="source", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
@@ -582,7 +668,7 @@ def main() -> None:
     if args.command == "package":
         package(args.platform, args.binary, args.out)
     elif args.command == "smoke":
-        smoke(args.archive.resolve(), args.platform, args.binary)
+        smoke(args.archive.resolve(), args.platform, args.binary, args.floor)
     elif args.command == "collect":
         collect(args.source, args.out, args.arm64_result, args.arm64_marker, args.notes)
     else:

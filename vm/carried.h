@@ -23,8 +23,8 @@ typedef struct {
   uint32_t crc, format;
 } agc_carried_slot;
 
-/* Copies the slot of this binary to *SLOT; false when it is empty, as in the normal binary. A slot with any number set
- * is not empty: a damaged one must not turn a program into the command line of agentica. */
+/* Copies the numbers of the slot of this binary to *SLOT; false when it is empty, as in the normal binary. A slot with
+ * any number set is not empty: a damaged one must not turn a program into the command line of agentica. */
 bool agc_carried(agc_carried_slot *slot);
 
 /* Why the program of SLOT cannot be in a file of FILE_SIZE bytes, or NULL. Nothing is read or allocated before it. */

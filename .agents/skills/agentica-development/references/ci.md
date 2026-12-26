@@ -491,8 +491,13 @@ before a release tag); the Linux jobs also run the full golden sweep,
 - `tools/release.py package` writes the reproducible archive (the binary is
   not); a new third-party library adds its license to `LICENSE_FILES` there.
   `tools/release.py smoke` runs the extracted binary from a path with spaces
-  and non-ASCII letters, with a system-only `PATH`. TLS is covered by the
-  OpenSSL version line only.
+  and non-ASCII letters, with a system-only `PATH`. Last, on Linux and
+  Windows, it builds a program with `build --exe` (also with `--no-source`),
+  moves the package away and runs the files from another folder: `std/`,
+  arguments, exit status, TLS on loopback, a limit on the added size and, with
+  `VM_GLIBC`, `release-check.sh` on each file. On macOS it expects
+  `BUILD-SYSTEM`. The signature of a built Windows file is tested in
+  `tests/test_cli_build.py` (Platforms), not here.
 - `publish` runs only for a tag push equal to `VERSION`, after `collect`
   passes, and creates the GitHub Release with empty notes, or with the
   missing-archive line when no runner took `macos-arm64`. `collect` and
