@@ -59,6 +59,8 @@ static void reuses(void) {
   (void)agc_young_enter(&young);
   agc_value kept = record("kept"), missed = record("missed");
   assert(agc_young_bytes() == held + young.window->taken);
+  /* The chunks are no big objects of the task. */
+  assert(!young.made);
   char *scanned = young.window->scanned_start, *atomic = young.window->atomic_start;
   size_t room = (size_t)(young.scanned.end - scanned);
   assert(!pool.chunk[0][0][0] && !pool.chunk[1][0][0]);
@@ -211,6 +213,30 @@ int main(void) {
     assert(!sum && !young.regions && !agc_young_park_due(&young, 0) && !agc_young_share_due(&young, 1 << 20, 0));
     (void)agc_alloc_young(16);
     assert(sum);
+    /* The big objects of a turn count for the window and the sum from its end, and go with the window. */
+    const size_t large = (size_t)5 << 20;
+    taken = young.window->taken;
+    young.made = 0;
+    (void)agc_alloc_atomic(large);
+    agc_young_settle(&young);
+    assert(!young.made && young.window->large == large && sum == taken + large && agc_young_park_due(&young, 0));
+    agc_young_parked(&young);
+    assert(!sum);
+    agc_young_resumed(&young);
+    assert(sum == taken + large);
+#ifndef AGC_GC_STRESS
+    assert(!agc_young_due(&young, 0));
+    (void)agc_alloc_young_atomic(large);
+    agc_young_settle(&young);
+    assert(agc_young_due(&young, 0) && !agc_young_due(&young, (size_t)16 << 20));
+#endif
+    /* A collection makes one evacuation due. */
+    agc_evac_begin(&e, &young);
+    agc_evac_end(&e);
+    assert(!sum && !young.window->large && !agc_young_due(&young, 0));
+    (void)agc_alloc_young(16);
+    agc_gc_collect();
+    assert(agc_young_collected(&young) && !agc_young_collected(&young));
 #ifndef AGC_GC_STRESS
     /* A park is due from 64 KiB bumped, or from the registers' bytes when they are more, or with 256 KiB in chunks;
        over the budget, a task with its share is due. */

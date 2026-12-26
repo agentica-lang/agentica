@@ -1009,6 +1009,7 @@ static __attribute__((noinline)) void *large_block(size_t size, bool atomic) {
   void *p = gc_block(size, atomic);
   if (!p) p = gc_block(size, atomic);
   may_retry = false;
+  if (agc_young_current) agc_young_current->made += size;
   return p;
 }
 #endif

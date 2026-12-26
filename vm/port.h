@@ -492,7 +492,7 @@ typedef struct {
   uint32_t signal_variants[AGC_SIGNAL_COUNT];
   bool signal_found;
   _Atomic int64_t steps_left;
-  /* The bytes of the young chunks of the tasks that can run (agc_young.sum, vm/nursery.c). Every scheduler writes
+  /* The bytes of the young chunks of the tasks that can run and of their big objects (agc_young.sum, vm/nursery.c). Every scheduler writes
      it, so it has a cache line to itself. */
   char young_before[64];
   _Atomic size_t young_taken;

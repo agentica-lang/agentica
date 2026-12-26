@@ -25,6 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - With `--max-heap` (and `max_heap` of `std/code`), the memory of `OpenSSL.KDF.scrypt` and `pbkdf2_hmac_sha256` counts: a call that does not fit gives an error of kind `crypto.failed` (#2398).
 - After the standard output or error of a program passed 1 MiB, `Process.channel_read_line` still finds the lines that the program sends later (#2404).
 - After a kill (`SIGKILL`) of the program that called `Code.run`, the code ends soon after its time limit also while it computes a constant or is inside one long operation of the runtime (#2400).
+- Small lists, maps, structs and closures that a program drops no longer keep the big strings in them: a program that made 2 GB of them peaks at 43 MB, not 570 MB, and does not end with `RUNTIME-HEAP-LIMIT` under `--max-heap` (#2433).
 
 ## [0.50.0-beta.2] - 2026-12-25
 

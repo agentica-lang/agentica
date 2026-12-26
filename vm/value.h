@@ -762,6 +762,11 @@ typedef struct {
      parked task that kept chunks (agc_young_parked), which cannot give them back until it runs. */
   size_t taken;
   bool uncounted;
+  /* The bytes of the big objects that the task made in the collector in the turns of this window, which the window's
+     values may keep alive (agc_young_settle). In the sum of the runtime with `taken`. */
+  size_t large;
+  /* agc_gc_number when the window began, or when a collection last made an evacuation due (agc_young_collected). */
+  uint64_t collection;
   /* The copy of each object that left the window, by an escape or the evacuation. */
   agc_evac_pair *table;
   size_t cap, used;
@@ -778,8 +783,11 @@ typedef struct {
   bool chunks;
   /* The task's id, for the report of the check mode. */
   uint64_t owner;
-  /* The bytes of the chunks of the tasks of this runtime that can run (agc_runtime.young_taken); NULL counts none. */
+  /* The bytes of the chunks, and of the big objects (`large`), of the tasks of this runtime that can run
+     (agc_runtime.young_taken); NULL counts none. */
   _Atomic size_t *sum;
+  /* The bytes of the big objects that the task made in this turn, in the collector (large_block, vm/value.c). */
+  size_t made;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any
    and if SIZE is under AGC_YOUNG_SMALL. The result must never go to agc_free, agc_weak_new or a finalizer. Inline, so
@@ -866,9 +874,15 @@ typedef struct {
   agc_evac_item *todo;
   size_t todo_cap, todo_n, copied;
 } agc_evac;
-/* Whether an evacuation is due at the start of a turn: at a mark that grows with SCAN, the bytes of the registers an
-   evacuation reads, up to a cap and not near --max-heap (0 asks whether any SCAN could make it due). */
+/* Whether an evacuation is due at the start of a turn: at a mark for the window's bytes and one for the big objects,
+   which grow with SCAN, the bytes of the registers an evacuation reads, up to a cap; the first not near --max-heap
+   (0 asks whether any SCAN could make it due). */
 bool agc_young_due(const agc_young *young, size_t scan);
+/* Whether a collection ran since the window began, true once for each: what only dropped values of the window hold
+   stayed in use in it, and the next one frees it once they are evacuated. */
+bool agc_young_collected(agc_young *young);
+/* At the end of a turn, before the marks below: adds the big objects of the turn to the window. */
+void agc_young_settle(agc_young *young);
 /* The same at the end of a turn, after which agc_young_idle lets go what agc_evac_end keeps for the next window. For
    a task that ends it parked: at a lower mark. For any other: while the chunks of the tasks that can run are over
    their budget (agc_young_crowded), when it holds its share of it, the budget by TASKS, and SCAN at least. agc_young_parked takes the
