@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "ef941ca35036"
+source_hash: "388093e2864f"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -233,7 +233,7 @@ agentica --max-heap 512M --deny-run build --exe app.agc -o dist/app     # with f
 
 - **Opciones.** Las opciones antes de `build` que limitan un programa quedan fijas en el archivo: `--max-steps`, `--max-heap`, `--max-depth`, `--seed`, `--flush-timeout`, `--schedulers`, `--jit`, las opciones `--deny-*` y `--sandbox`. No limitan la compilación. Una opción fija tiene prioridad sobre su variable. Las demás variables de [Opciones](#options) actúan como en cualquier ejecución, y también las del recolector (`GC_*`), `SSL_CERT_FILE` y `SSL_CERT_DIR`.
 - **Qué hay dentro.** Una copia del binario `agentica`, las opciones y el bytecode del programa, sus paquetes y `std/`. El bytecode contiene el texto del código fuente, comentarios incluidos, así que un error muestra su línea, y cualquiera que tenga el archivo puede leerlo. Un archivo fuente fuera de la carpeta del programa lleva el nombre que le da su import. El programa lee otros archivos, como plantillas e imágenes, del disco.
-- **`--no-source`.** Quita del bytecode el texto del programa, de sus paquetes y de `std/`, comentarios incluidos; un error conserva su código, archivo, línea, columna y pila, y no muestra la línea del código. No es secreto: los nombres de archivos, funciones y campos y el texto de las constantes de cadena siguen en el archivo, y cualquiera puede leerlos.
+- **`--no-source`.** Quita del bytecode el texto del programa, de sus paquetes y de `std/`, comentarios incluidos; un error conserva su código, archivo, línea, columna y pila, y no muestra la línea del código. No es secreto: los nombres de archivos, funciones, campos y variantes de enum, el texto de las constantes de cadena y la longitud de cada línea siguen en el archivo, y cualquiera puede leerlos.
 - **Dónde se ejecuta.** Un archivo compilado con un binario de release se ejecuta en Linux con glibc 2.28 o posterior (no en Alpine) o en Windows 10 o posterior. Un archivo compilado con un `agentica` que compilaste tú necesita las bibliotecas que tu binario enlaza. TLS usa los certificados del sistema.
 - **No compatible.** `std/code` y `std/bdd` (`BUILD-CODE`), una biblioteca nativa que es un archivo propio, de una entrada `file`, `build`, `prebuilt` o de descarga de `[native]` (`BUILD-NATIVE`), salvo que sea opcional, código nativo con una opción `--deny-*` fija o `--sandbox`, que lo rechazan (`BUILD-NATIVE-DENIED`), y una llamada a un `host module` (`BUILD-HOST`). `--native-build` y `--native-prebuilt-only` son aquí un error de uso.
 - **Módulos nativos opcionales.** Un módulo con `optional = true` se deja fuera, con la advertencia `BUILD-OPTIONAL-NATIVE`, y no se inicia ningún compilador. En el archivo compilado, `Native.load` de ese módulo da un error en todas las máquinas, así que el paquete usa su otro camino, como cuando el módulo no se puede compilar.

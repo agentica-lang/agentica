@@ -266,6 +266,13 @@ def test_a_deadlock_ends_the_run(tmp_path, schedulers, driven):
     assert result.stderr.count("every task is waiting and nothing can wake them") == 1
 
 
+def test_a_deadlock_of_a_file_that_starts_with_a_blank_line_marks_no_line(tmp_path):
+    result = run([*vm_command(), "--", bytecode("\n" + DEADLOCK, tmp_path)], env=vm_environment(), timeout=WAIT_SECONDS)
+    place, *rest = result.stderr.splitlines()
+    assert ":1:1 error[RUNTIME-INTERNAL]" in place
+    assert rest == ["every task is waiting and nothing can wake them"]
+
+
 @host_only(WINDOWS, "SIGALRM does not exist on Windows")
 def test_an_outside_sigalrm_keeps_its_default_action(tmp_path, adopt):
     vm = adopt(start_vm(bytecode(READY_AND_SLEEP, tmp_path)))

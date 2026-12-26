@@ -477,7 +477,8 @@ static void print_plain(FILE *err, const agc_program *p, const agc_outcome *outc
   size_t shown = l.start;
   while (shown < l.end && trimmed(l.text[shown])) shown++;
   if (shown == l.end) {
-    /* A program built with --no-source has blank lines: there is nothing to mark. */
+    /* Nothing to mark: every line of a program built with --no-source is blank, and so may be the first line of any
+       file, where an error of the run as a whole (a deadlock) points. */
     fputc('\n', err);
     put_stack_after(err, p, outcome);
     return;
