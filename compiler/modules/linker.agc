@@ -28,6 +28,7 @@ import Rewrite from "rewrite"
 ## max_line_width is the longest line it allows, 0 for no limit (check_style.agc). stubbed says that
 ## `declarations` come from the stub of the check cache (check_cache.agc), which blanks the value of a long constant
 ## that is more than one literal (`kept_value?`).
+## styled says that the file is known to follow the rule of blank_line_after_end (Modules.Module).
 ## block is the name of the module block this module is, "" for a file: a block is a module of its own, with the
 ## `file` and `text` of the file that holds it, its own key (`home_key`) and `parsed` the block alone.
 ## package is the local name of the package the file belongs to, "" for a file of the project.
@@ -52,6 +53,7 @@ struct LinkedModule
   blank_line_after_end: Bool
   max_line_width: Int
   stubbed: Bool
+  styled: Bool = false
   block: String
   package: String = ""
   tested: Bool = false
@@ -594,6 +596,7 @@ def rewrite_module(
       blank_line_after_end: module.origin.blank_line_after_end,
       max_line_width: module.origin.max_line_width,
       stubbed: module.stubbed,
+      styled: module.styled,
       block: module.block,
       package: module.origin.package,
       tested: module.tested,

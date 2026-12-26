@@ -11,6 +11,8 @@ import pytest
 from tests.agentica_test import WINDOWS, cli, host_only, run, vm_environment
 from tests.package_support import Workspace, dependency
 from tests.spec_support import check_diagnostic
+from tests.test_check_groups import steps, wide as functions
+from tests.test_cli_check import lay_out
 
 ON = "[style]\nblank_line_after_end = true\n"
 
@@ -92,6 +94,9 @@ CASES = [
     ("a bare end after a heredoc",
      "def main() -> Void\n  if true\n    text = <<~T\n      one\n      two\n    T\n    puts(text)\n  end\n  puts(1)\nend\n",
      (8, 3)),
+    ("an end in a module block",
+     "module Raw\n  def one() -> Int\n    if true\n      return 1\n    end\n    2\n  end\nend\n\n"
+     "def main() -> Void\n  puts(Raw.one())\nend\n", (5, 5)),
 ]
 
 
@@ -113,6 +118,17 @@ def test_the_rule_covers_the_files_an_import_reads_and_not_std(tmp_path):
         problem = check(tmp_path, program)
         assert (problem["code"], start(problem)) == ("CHECK-BLANK-LINE-AFTER-END", (4, 3))
         assert problem["file"].endswith("util.agc")
+
+
+def test_the_rule_lexes_no_file_again(tmp_path):
+    block = "module Raw\n  def one() -> Int\n    1\n  end\nend\n\n"
+    files = {"low.agc": block + functions("f", 300), "agentica.toml": "",
+             "main.agc": 'import Low from "low"\n\ndef main() -> Void\n  puts(Low.f1(1, "a"))\n  puts(Low.Raw.one())\nend\n'}
+    lay_out(tmp_path, files)
+    off = steps(tmp_path, "off", False, "main.agc", "-o", "main.agcb", verb="compile")
+    lay_out(tmp_path, {"agentica.toml": ON})
+    on = steps(tmp_path, "on", False, "main.agc", "-o", "main.agcb", verb="compile")
+    assert on < off * 1.05, (off, on)
 
 
 @pytest.mark.parametrize("tail", ["", "\n", "\n\n"], ids=["no line break", "one line break", "an extra empty line"])

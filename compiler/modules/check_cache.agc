@@ -25,17 +25,17 @@
 ## makes the tree digests from the texts and the entries, with no parse (analysis/check_proof.agc): a root passes when
 ## its digest is the same and each file it reaches is vouched for.
 ##
-## The stub is the text of the file with every private function, the statements of every other function body, and the
-## value of every long constant that is more than one literal (`kept_value?`), blanked; a template stays whole, since
-## its body is checked again for each instance that an importer which changed asks for, and so does a generic function
-## that needs something of its type arguments (its JSON needs are read from its body, Checker.json_needs). It has the
-## same length, line breaks and offsets, so every span of a declaration is the one the whole text gives, and it lexes
-## and parses much faster than the text. A private function is left out because an importer cannot name it and the
-## bodies of a clean module are not checked. The loader parses the stub of a file whose text digest an entry holds, in
-## place of the text (Modules.load_checked); the module is then `stubbed`, and is used only while it is `clean`, since
-## its bodies are not there to be checked. A stub is made from a parse of the text and is kept only after it parses
-## again with the same declarations (`stub_of`). An entry that cannot be decoded, or that is for another text, is a
-## miss; nothing here halts or gives a different diagnostic because of what an entry holds.
+## The stub is the text of the file with every private function, but for the one-line ones, the statements of every
+## other function body, and the value of every long constant that is more than one literal (`kept_value?`), blanked; a
+## template stays whole, since its body is checked again for each instance that an importer which changed asks for, and
+## so does a generic function that needs something of its type arguments (its JSON needs are read from its body,
+## Checker.json_needs). It has the same length, line breaks and offsets, so every span of a declaration is the one the
+## whole text gives, and it lexes and parses much faster than the text. A private function is left out because an
+## importer cannot name it and the bodies of a clean module are not checked. The loader parses the stub of a file whose
+## text digest an entry holds, in place of the text (Modules.load_checked); the module is then `stubbed`, and is used
+## only while it is `clean`, since its bodies are not there to be checked. A stub is made from a parse of the text and
+## is kept only after it parses again with the same declarations (`stub_of`). An entry that cannot be decoded, or that
+## is for another text, is a miss; nothing here halts or gives a different diagnostic because of what an entry holds.
 
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
@@ -214,7 +214,7 @@ end
 private
 
 # The first line of an entry and of every tree digest; change it when the meaning of an entry changes.
-FORMAT = "agentica-check-6"
+FORMAT = "agentica-check-7"
 
 # The digest of a tree and of a text is 64 hex digits; an entry without a vouched tree holds this in its place.
 DIGEST_CHARS = 64
@@ -358,14 +358,15 @@ def unescaped(text: String) -> String = text.replace("%0A", "\n").replace("%25",
 
 # The pieces of the text to blank: the statements of each function body, from the first statement up to the `end` that
 # closes the function (the last statement, a heredoc included, ends before it), and the value of each long constant
-# that is more than one literal. A declaration that the cut cannot be trusted for fails the stub.
+# that is more than one literal. A one-line function (`def f() -> T = value`) has no `end` and little to blank, so it
+# stays whole. A declaration that the cut cannot be trusted for fails the stub.
 def cuts_of(text: String, declarations: List[Ast.Decl], kept: Set[String]) -> Result[List[Cut]]
   cuts: List[Cut] = []
   floor = 0
   for wrapped in declarations
     found: List[Cut] = []
     case Declarations.unwrap(wrapped)
-      Ast.Decl.Function(node) if kept.include?(node.name) -> next
+      Ast.Decl.Function(node) if node.expression or kept.include?(node.name) -> next
       Ast.Decl.Function(node) -> found = try function_cut(text, node, droppable?(wrapped, node))
       Ast.Decl.Constant(node) -> found = value_cut(node)
       _ -> next
@@ -583,14 +584,15 @@ def same_declarations?(program: Ast.Program, stub: String, whole: Set[String]) -
   end
 end
 
-# The declarations that a stub keeps: all but the private functions it leaves out, which are not in `whole`.
+# The declarations that a stub keeps: all but the private functions it leaves out, which are not one-line ones or
+# in `whole`.
 def kept_declarations(declarations: List[Ast.Decl], whole: Set[String]) -> List[Ast.Decl]
   declarations.select do |wrapped: Ast.Decl| kept?(wrapped, whole) end
 end
 
 def kept?(wrapped: Ast.Decl, whole: Set[String]) -> Bool
   case wrapped
-    Ast.Decl.Function(node) -> whole.include?(node.name) or !droppable?(wrapped, node)
+    Ast.Decl.Function(node) -> node.expression or whole.include?(node.name) or !droppable?(wrapped, node)
     _ -> true
   end
 end

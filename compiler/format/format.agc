@@ -6,7 +6,7 @@
 ## with the same words of comments in the same order, or the file is refused with FMT-INTERNAL and nothing is written.
 ##
 ## With `blank_line_after_end`, every bare `end` gets the empty line after it that CHECK-BLANK-LINE-AFTER-END asks
-## for (check/check_style.agc), the `end` of a one-line `do ... end` that the layout broke included; the end of the
+## for (syntax/bare_end.agc), the `end` of a one-line `do ... end` that the layout broke included; the end of the
 ## file gets none.
 ##
 ## The normal form (`tree_text`, what `agentica fmt --tree` prints) is the parse text of the tree (parse_text.agc)
@@ -16,9 +16,9 @@
 ## it fits. The `implicit` mark of a `return` goes too: the last expression of a def and its `return` written out are
 ## one tree. Then one line with the words of every comment in order, since a long comment is wrapped into more lines.
 
-import Style from "../check/check_style"
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
+import BareEnd from "../syntax/bare_end"
 import Lexer from "../syntax/lexer"
 import ParseText from "../syntax/parse_text"
 import Parser from "../syntax/parser"
@@ -108,7 +108,7 @@ def with_blank_lines(output: String) -> String
   case Lexer.lex(output)
     Diag.Outcome.Failed(_) -> output
     Diag.Outcome.Done(tokens) ->
-      after = Set.new(Style.missing_lines(output, tokens).map do |token: Tokens.Token| token.span.start.line end)
+      after = Set.new(BareEnd.missing_lines(output, tokens).map do |token: Tokens.Token| token.span.start.line end)
       return output if after.size == 0
 
       lines: List[String] = []

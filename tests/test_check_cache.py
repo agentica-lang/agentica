@@ -293,6 +293,20 @@ def test_a_comment_after_the_end_of_a_function_still_gives_a_stub(ws):
         assert b"tidy" not in stubbed[0]
 
 
+def test_a_one_line_function_stays_whole_in_the_stub_of_its_file(ws):
+    edit(ws, "deep", "\ndef make(", "\ndef tidied(name: String) -> String = tidy(name) + LABELS[0]\n\ndef make(")
+    path = ws.project / "deep.agc"
+    path.write_text(path.read_text(encoding="utf-8") + "\ndef twice(name: String) -> String = <<~TEXT\n"
+                    "  #{tidy(name)}\n  end\nTEXT\n\ndef last(name: String) -> String\n  tidy(name)\nend\n", encoding="utf-8")
+    assert settled(ws)[0][0] == 0
+    entry, = (raw for raw in (path.read_bytes() for path in entries(ws)) if b"struct Item" in raw)
+    assert [name in entry for name in (b"= tidy(name) + LABELS[0]\n", b"def twice", b"  #{tidy(name)}\n  end\nTEXT\n",
+                                       b"def tidy", b"def last", b"alpha")] == [True] * 3 + [False] * 3
+    # Only the root changed, so the others are read from their stubs.
+    edit(ws, "main", "\ndef main", "\n# Changed.\ndef main")
+    assert settled(ws, source=(ws.project / "main.agc").read_text(encoding="utf-8"))[0][0] == 0
+
+
 def test_the_style_rule_is_found_in_a_module_that_has_an_entry(tmp_path):
     ws = build(tmp_path, extra="\n[style]\nblank_line_after_end = true\n")
     assert settled(ws)[0] == (0, '{"ok":true}\n', "")
