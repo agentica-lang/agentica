@@ -150,9 +150,10 @@ REFUSED = {
                 "BUILD-CODE"),
     "file": ([], {"main.agc": EXTERN, "native/demo.bin": "x",
                   "agentica.toml": MODULE + '%s = { file = "native/demo.bin" }\n' % HERE}, "BUILD-NATIVE"),
-    "optional build": ([], {"main.agc": EXTERN, "native/demo.c": "",
-                            "agentica.toml": MODULE + 'build = { sources = ["native/demo.c"] }\noptional = true\n'},
-                       "BUILD-NATIVE"),
+    "build": ([], {"main.agc": EXTERN, "native/demo.c": "",
+                   "agentica.toml": MODULE + 'build = { sources = ["native/demo.c"] }\n'}, "BUILD-NATIVE"),
+    "host module": ([], {"main.agc": 'host module Serial\n  def read() -> Int\nend\n\n'
+                                     + OK.replace('"ok"', "Serial.read()")}, "BUILD-HOST"),
     "denied extern": (["--deny-net"], {"main.agc": EXTERN}, "BUILD-NATIVE-DENIED"),
     "denied builtin": (["--sandbox"], {"main.agc": OK.replace('"ok"', "Native.null?(Native.null())")},
                        "BUILD-NATIVE-DENIED"),
@@ -173,7 +174,8 @@ def test_a_program_that_could_not_run_alone_is_refused(tmp_path, name):
 @pytest.mark.parametrize("words", [
     ["build", "main.agc"], ["build", "--exe"], ["build", "--exe", "main.agc", "lib.agc"],
     ["build", "--exe", "main.agc", "-o"], ["build", "--exe", "main.agc", "-o", "--json"], ["build", "--exe", "--seed", "1", "main.agc"],
-    ["--coverage", "x", "build", "--exe", "main.agc"], ["--dump", "build", "--exe", "main.agc"]])
+    ["--coverage", "x", "build", "--exe", "main.agc"], ["--dump", "build", "--exe", "main.agc"],
+    ["--native-build", "build", "--exe", "main.agc"], ["--native-prebuilt-only=x", "build", "--exe", "main.agc"]])
 def test_a_mistake_in_the_words_is_a_usage_error(tmp_path, words):
     write_tree(tmp_path, {"main.agc": OK})
     done = agentica(tmp_path, "--json", *words)
@@ -312,3 +314,42 @@ def test_a_package_used_in_place_follows_the_same_rules(tmp_path, manifest, code
         assert json.loads(done.stdout)["system_libraries"] == [LIBM]
         assert run([app], env=vm_environment()).stdout == "1.0\n"
         remove(app)
+
+
+# A package that keeps its rows with a native driver when it opens, and else with one written in Agentica.
+STORE = {
+    "agentica.toml": 'name = "store"\n\n[native.store_c]\nbuild = { sources = ["native/store_c.c"] }\noptional = true\n'
+                     '%s = { system = "store_c" }\n' % HERE,
+    "native/store_c.c": "#error no compiler runs\n",
+    "driver.agc": ('extern module "store_c"\n  def total(rows: List[Int]) -> Int\nend\n\n'
+                   'def available?() -> Bool = Native.load("store_c").ok?\n'),
+    "store.agc": ('import Driver from "driver"\n\ndef total(rows: List[Int]) -> Int\n'
+                  "  return Driver.total(rows) if Driver.available?()\n\n  rows.sum\nend\n\n"
+                  "def direct(rows: List[Int]) -> Int = Driver.total(rows)\n")}
+STORE_MAIN = ('import Store from "pkg/store/store"\n\ndef main() -> Void\n  puts(Store.total([40, 2]))\n'
+              "  puts(Store.direct([40, 2]))\nend\n")
+
+
+@built_file
+@NATIVE_CALLS
+def test_an_optional_native_module_is_left_out_and_the_package_takes_its_other_way(tmp_path):
+    programs = []
+    for folder in (tmp_path / "one", tmp_path / "two" / "deeper"):
+        write_tree(folder / "store", STORE)
+        write_tree(folder / "app", {
+            "agentica.toml": 'name = "app"\n\n[dependencies]\nstore = { path = "../store" }\n',
+            "agentica.lock": 'version = 1\n\n[[package]]\nname = "store"\npath = "../store"\n',
+            "main.agc": STORE_MAIN})
+        extra = {"LOCALAPPDATA" if WINDOWS else "XDG_CACHE_HOME": folder / "cache"}
+        done = agentica(folder / "app", "--json", "build", "--exe", "main.agc", "-o", "out" + SUFFIX, **extra)
+        warnings = [json.loads(line) for line in done.stderr.splitlines()]
+        assert (done.code, [(w["code"], w["warning"]) for w in warnings]) == (0, [("BUILD-OPTIONAL-NATIVE", True)])
+        assert "package store " in warnings[0]["message"] and " store_c," in warnings[0]["message"]
+        assert json.loads(done.stdout)["system_libraries"] == [] and not (folder / "cache" / "agentica").exists()
+        app = folder / "app" / ("out" + SUFFIX)
+        programs.append(app.read_bytes()[binary().stat().st_size:])
+        got = run([app, "--json"], cwd=tmp_path, env=vm_environment())
+        remove(app)
+        # A call with no check before it fails as for a missing library.
+        assert (got.code, got.stdout) == (1, "42\n") and "RUNTIME-NATIVE-LOAD" in got.stderr
+    assert programs[0] == programs[1] and tmp_path.name.encode() not in programs[0]

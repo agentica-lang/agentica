@@ -1125,7 +1125,8 @@ import Sqlite from "pkg/sqlite/db"
     `RUNTIME-NATIVE-LOAD`. The bytecode cache stores no program whose module
     block names it, so every run compiles the program again and tries the
     build again, with its warning; a program that `compile` wrote without
-    it never opens it. A missing source,
+    it never opens it. `agentica build --exe` always goes without the module,
+    with the warning `BUILD-OPTIONAL-NATIVE`. A missing source,
     a link in `native/`, a copy that differs from the lock and the `--deny-*`
     flags fail as for a required module. `optional` without `build`, or not
     a boolean, is `PKG-MANIFEST-INVALID` at `native.NAME.optional`.

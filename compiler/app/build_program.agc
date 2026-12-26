@@ -25,12 +25,12 @@ enum Reviewed
   Refused(Problems.Problem)
 end
 
-## The settings that link the program: a native library that the manifest builds or downloads is refused, and nothing
-## is compiled or read from the package cache.
+## The settings that link the program: a native library that the manifest builds or downloads is refused, but an
+## optional one is left out, and nothing is compiled or read from the package cache.
 def settings(settings: Env.Settings) -> Env.Settings
   settings.with(
     workspace: settings.workspace.with(
-      native_build: ->(request) { Workspace.Built.Failed(no_library(request.library, request.file, request.key)) },
+      native_build: &unbuilt,
       native_artifact: ->(request) { error(no_library(request.library, request.file, request.key)) },
     ),
   )
@@ -64,12 +64,16 @@ end
 
 ## What `linked`, lowered to `program`, needs and warns about, or its first problem as a file with the flags `deny`.
 def review(linked: Linker.Linked, program: Ir.Program, deny: List[String]) -> Reviewed
-  uses = extern_uses(linked).concat(call_uses(program))
+  hosts = Set.new(linked.modules.filter { |module| module.host }.map { |module| module.block })
+  uses = extern_uses(linked).concat(call_uses(program, hosts))
   files = Set.new(linked.modules.flat_map { |module: Linker.LinkedModule| module.native_files })
   for use in uses
     next if use.builtin == OWN_PATH
 
-    if files.include?(use.library)
+    if use.host
+      message = "#{use.builtin} is a function of a host module, which only a host program gives"
+      return Reviewed.Refused(at_use("BUILD-HOST", message, use, "run this program in its host, or remove the call"))
+    elsif files.include?(use.library)
       return Reviewed.Refused(at_use("BUILD-NATIVE", carried(Paths.last_part(use.library)), use, NATIVE_HELP))
     elsif !deny.empty?
       message = "the program uses native code, which #{deny[0]} refuses, so it could not start"
@@ -77,7 +81,7 @@ def review(linked: Linker.Linked, program: Ir.Program, deny: List[String]) -> Re
     end
   end
 
-  Reviewed.Passed(needs(uses))
+  Reviewed.Passed(needs(uses, linked.modules))
 end
 
 private
@@ -93,14 +97,24 @@ OWN_PATH = "System.executable"
 LOADS = ["Native.load", "Native.load_declared", "Native.function?"]
 # The calls that lowering writes for an extern function, which extern_uses gives.
 EXTERN_CALLS = ["Native.call", "Native.call_main"]
+# `/left-out-of-the-build/NAME/` stands for an optional module that the file does not have. It names nothing of this
+# machine, and the VM opens no library by a path that ends in `/`.
+LEFT_OUT = "/left-out-of-the-build/"
 NATIVE_HELP = "run this program with agentica; a built file holds no native library yet"
 
-# A use of native code, with the library that it names or "", or a call of OWN_PATH.
+# A use of native code, with the library that it names or "", or a call of OWN_PATH or of a host module.
 struct Use
   builtin: String
   library: String
   file: String
   span: Source.Span
+  host: Bool = false
+end
+
+def unbuilt(request: Workspace.BuildRequest) -> Workspace.Built
+  return Workspace.Built.Library("#{LEFT_OUT}#{request.library}/") if request.optional
+
+  Workspace.Built.Failed(no_library(request.library, request.file, request.key))
 end
 
 def no_library(library: String, file: String, key: String) -> String
@@ -131,12 +145,15 @@ def extern_uses(linked: Linker.Linked) -> List[Use]
   found
 end
 
-def call_uses(program: Ir.Program) -> List[Use]
+def call_uses(program: Ir.Program, hosts: Set[String]) -> List[Use]
   found: List[Use] = []
   for function in program.functions
     for at in 0...function.body.size
       instr = function.body[at]
-      next if instr.op != "call-builtin" or !relevant?(instr.name)
+      next if instr.op != "call-builtin"
+
+      host = hosts.include?(instr.name.split(".")[0])
+      next if !host and !relevant?(instr.name)
 
       library = ""
       if LOADS.include?(instr.name)
@@ -146,7 +163,7 @@ def call_uses(program: Ir.Program) -> List[Use]
       file = program.sources[instr.file].file
       # The std/ module that asks for its own path is refused at its import.
       if instr.name != OWN_PATH or !file.start_with?(STD)
-        found = found.push(Use(builtin: instr.name, library: library, file: file, span: instr.spans[0]))
+        found = found.push(Use(builtin: instr.name, library: library, file: file, span: instr.spans[0], host: host))
       end
     end
   end
@@ -174,11 +191,26 @@ def loaded_library(body: List[Ir.Instr], at: Int) -> String
   ""
 end
 
-def needs(uses: List[Use]) -> Review
+def needs(uses: List[Use], modules: List[Linker.LinkedModule]) -> Review
+  packages: Map[String, String] = {}
+  for module in modules
+    packages = packages.put(module.file, module.package)
+  end
+
+  left: List[String] = []
   libraries: List[String] = []
   warnings: List[Problems.Problem] = []
   for use in uses
     next if use.library == "" or libraries.include?(use.library)
+
+    if use.library.start_with?(LEFT_OUT)
+      package = packages.get(use.file, "")
+      next if left.include?("#{package}#{use.library}")
+
+      left = left.push("#{package}#{use.library}")
+      warnings = warnings.push(left_out(use, package))
+      next
+    end
 
     libraries = libraries.push(use.library)
     message = "the program needs the library #{use.library} on each machine that runs it"
@@ -194,6 +226,17 @@ def needs(uses: List[Use]) -> Review
   end
 
   Review(libraries: libraries, warnings: warnings)
+end
+
+def left_out(use: Use, package: String) -> Problems.Problem
+  owner = "the program"
+  if package != ""
+    owner = "the package #{package}"
+  end
+
+  library = use.library.slice(LEFT_OUT.length, use.library.length - LEFT_OUT.length - 1)
+  message = "#{owner} runs without its optional native module #{library}, which a built file does not hold"
+  at_use("BUILD-OPTIONAL-NATIVE", message, use, "the built program takes the way for when Native.load gives an error")
 end
 
 # The name of each file outside the folder of the program, by its key. The first import of a file comes before the

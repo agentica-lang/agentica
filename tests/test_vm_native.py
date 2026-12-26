@@ -4125,6 +4125,18 @@ def test_native_load_opens_a_library_or_gives_an_error(tmp_path, peer):
         0, "[true, false, false, false]\nmissing\n42\n", "")
 
 
+# A path that ends in a separator stands for a module that a program goes without: it opens nothing, whatever is there.
+@NATIVE_CALLS
+def test_a_path_that_ends_in_a_separator_opens_no_library(tmp_path, peer):
+    for name in ("peer.lib", ".dll"):
+        (tmp_path / name).write_bytes(peer.read_bytes())
+    libraries = [tmp_path.as_posix() + "/" + name for name in ("peer.lib", "", "peer.lib/")]
+    libraries += [str(tmp_path) + "\\"] if WINDOWS else []
+    text = "def main() -> Void\n%send\n" % "".join('  puts(Native.load("%s").ok?)\n' % literal(p) for p in libraries)
+    result = agentica(program(tmp_path, text), cwd=tmp_path)
+    assert (result.code, result.stdout.split()) == (0, ["true"] + ["false"] * (len(libraries) - 1)), result.stderr
+
+
 # Native.load promises that the library stays open, and the loader counts holds: a library that another holder has
 # open must still be held by the load itself, or it unloads when that holder gives its hold back (a probe of
 # Native.function? opens and closes a library for its check, on another scheduler, while a load of it runs). Here

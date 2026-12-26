@@ -146,6 +146,19 @@ static void aggregates_make(agc_ffi_call *call, agc_c_type result, agc_c_struct 
     if (params[k] == AGC_C_STRUCT) call->types[k] = aggregate_make(structs[k], &space);
 }
 
+/* Whether LIBRARY ends in a separator, with the reason in ERROR. It names a folder, never a library: the front end
+   writes such a path for an optional module that a program goes without. The loader is not asked: on Windows it
+   may add ".dll" to a path with no extension, and so open a file that somebody put in that folder. */
+static bool names_folder(const char *library, char *error, size_t size) {
+  size_t len = strlen(library);
+  bool folder = len && library[len - 1] == '/';
+#ifdef _WIN32
+  folder = folder || (len && library[len - 1] == '\\');
+#endif
+  if (folder) snprintf(error, size, "cannot open %s: it is not a library", library);
+  return folder;
+}
+
 #ifdef _WIN32
 /* The text of the Windows error CODE in UTF-8, without its line break, in BUF (SIZE bytes). */
 static const char *windows_error(DWORD code, char *buf, size_t size) {
@@ -177,6 +190,7 @@ static bool absolute_path(const char *path) {
    end refuses "lib/x.so": it would resolve against the working directory. Error dialogs are off for the call, so a
    missing dependency is an error code and not a box that waits for a click. */
 static void *library_open(const char *library, char *error, size_t size) {
+  if (names_folder(library, error, size)) return NULL;
   bool path = strpbrk(library, "/\\:") != NULL;
   if (path && !absolute_path(library)) {
     snprintf(error, size, "cannot open %s: a library is a name or an absolute path", library);
@@ -256,6 +270,7 @@ static const char *loader_path(const char *library, char *buf, char *error, size
 /* RTLD_NOW binds every symbol of the library at once, so a missing dependency is a load error here and not a crash at
    its first use. */
 static void *library_open(const char *library, char *error, size_t size) {
+  if (names_folder(library, error, size)) return NULL;
   char buf[PATH_BUF];
   const char *path = loader_path(library, buf, error, size);
   if (!path) return NULL;
