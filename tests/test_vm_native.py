@@ -4130,11 +4130,14 @@ def test_native_load_opens_a_library_or_gives_an_error(tmp_path, peer):
 def test_a_path_that_ends_in_a_separator_opens_no_library(tmp_path, peer):
     for name in ("peer.lib", ".dll"):
         (tmp_path / name).write_bytes(peer.read_bytes())
-    libraries = [tmp_path.as_posix() + "/" + name for name in ("peer.lib", "", "peer.lib/")]
-    libraries += [str(tmp_path) + "\\"] if WINDOWS else []
-    text = "def main() -> Void\n%send\n" % "".join('  puts(Native.load("%s").ok?)\n' % literal(p) for p in libraries)
+    folders = [str(tmp_path) + os.sep, str(tmp_path / "peer.lib") + os.sep]
+    # A path with "/" has no drive on Windows: the front end takes one that starts with "/".
+    folders += [tmp_path.as_posix()[2:] + "/"] if WINDOWS else []
+    text = 'def main() -> Void\n  puts(Native.load("%s").ok?)\n%send\n' % (
+        literal(tmp_path / "peer.lib"), "".join('  puts(Native.load("%s").message)\n' % literal(p) for p in folders))
     result = agentica(program(tmp_path, text), cwd=tmp_path)
-    assert (result.code, result.stdout.split()) == (0, ["true"] + ["false"] * (len(libraries) - 1)), result.stderr
+    assert (result.code, result.stdout.splitlines()) == (
+        0, ["true"] + ["native: cannot open %s: it is not a library" % path for path in folders]), result.stderr
 
 
 # Native.load promises that the library stays open, and the loader counts holds: a library that another holder has

@@ -326,7 +326,8 @@ STORE = {
     "store.agc": ('import Driver from "driver"\n\ndef total(rows: List[Int]) -> Int\n'
                   "  return Driver.total(rows) if Driver.available?()\n\n  rows.sum\nend\n\n"
                   "def direct(rows: List[Int]) -> Int = Driver.total(rows)\n")}
-STORE_MAIN = ('import Store from "pkg/store/store"\n\ndef main() -> Void\n  puts(Store.total([40, 2]))\n'
+# The host module is only declared, so the program runs without its host.
+STORE_MAIN = ('import Store from "pkg/store/store"\n\nhost module Serial\n  def read() -> Int\nend\n\ndef main() -> Void\n  puts(Store.total([40, 2]))\n'
               "  puts(Store.direct([40, 2]))\nend\n")
 
 
