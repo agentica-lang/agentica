@@ -51,6 +51,11 @@ the programming skill or the site).
   group (`fitting`, `native_files`, `root_of`). So does a test file that
   another file imports, which may have been read as a module.
   `tests/test_unit_test_groups.py` compares both.
+- Each link of a run reads its files again but takes the trees of the links
+  before it for the texts that did not change (`Modules.Parses`), so node ids
+  have gaps: no id may reach the bytes as it is (`regex_names`). The trees that
+  a folder does not use go after its first link, or at its end when it has one
+  file (`Modules.used_parses`).
 - Discovery is in the driver because `File.stat` follows links: `File.lstat`
   sees links, folder links are skipped, and an unreadable folder or entry, a
   broken `.feature` link or a name with U+FFFD (what `Dir.list` leaves for

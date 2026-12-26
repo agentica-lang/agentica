@@ -121,10 +121,12 @@ struct Kept
 end
 
 ## The files that a walk may take instead of parsing, by key, and top, an id above every id of those files (the ranges
-## of the files in `kept` must not overlap). A file that has to be parsed gets ids from top on.
+## of the files in `kept` must not overlap). A file that has to be parsed gets ids from top on. used are the files that
+## the walks took or parsed since the caller emptied it (`used_parses`).
 struct Parses
   kept: Map[String, Kept]
   top: Int
+  used: List[String] = []
 end
 
 ## A walk that used the check cache: its modules, and the files that the walk of another root may take (load_checked).
@@ -187,6 +189,16 @@ def crowded?(parses: Parses) -> Bool
   end
 
   parses.top > live * 2
+end
+
+## `parses` with only the trees of the used files, so a long run does not hold all it ever parsed.
+def used_parses(parses: Parses) -> Parses
+  kept: Map[String, Kept] = {}
+  for key in parses.used
+    kept = kept.put(key, parses.kept[key])
+  end
+
+  parses.with(kept: kept)
 end
 
 ## The name in the linked program of the export `name` of `module`: with the prefix of the file that declares it, which
@@ -323,6 +335,13 @@ def load_with(root: String, settings: Env.Settings, parses: Parses) -> Result[Lo
   ok(loaded_of(finished))
 end
 
+## Like `load_with`, for a walk whose trees the next one takes too: the result has those of `parses` and the tree of
+## each imported file that this walk parsed.
+def load_sharing(root: String, settings: Env.Settings, parses: Parses) -> Result[Shared]
+  finished = try load_root(settings, empty_walk(false, parses).with(keeps: true), root)
+  ok(shared_of(finished))
+end
+
 ## Like `load`, using the check cache of the workspace (check_cache.agc): each file but the root gets its digest and
 ## the tree digest of this walk, and is `clean` when the cache's entry for its text vouches for that tree. With `stubs`
 ## a file whose text has an entry with a stub is parsed from the stub; the caller must then look at every `stubbed`
@@ -332,8 +351,8 @@ end
 ## `stubs`, the tree of each imported file that this walk parsed.
 def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Parses) -> Result[Shared]
   use = settings.workspace.check_cache.on
-  finished = try load_root(settings, empty_walk(false, parses).with(cached: use, stubs: use and stubs), root)
-  ok(Shared(loaded: loaded_of(finished), parses: Parses(kept: finished.kept, top: finished.top)))
+  walk = empty_walk(false, parses).with(cached: use, stubs: use and stubs, keeps: use and stubs)
+  ok(shared_of(try load_root(settings, walk, root)))
 end
 
 ## Loads several roots into one set of modules: a file that two roots reach is read, parsed and entered once, and every
@@ -351,7 +370,7 @@ end
 def load_group(roots: List[String], settings: Env.Settings, stubs: Bool, parses: Parses) -> Group
   use = settings.workspace.check_cache.on
   whole = Set.new(roots.map do |root: String| settings.workspace.real_path.call(root).unwrap_or(root) end)
-  walk = empty_walk(true, parses).with(cached: use, stubs: use and stubs, whole: some(whole))
+  walk = empty_walk(true, parses).with(cached: use, stubs: use and stubs, keeps: true, whole: some(whole))
   load_each(roots, settings, walk)
 end
 
@@ -371,7 +390,8 @@ struct Frame
   pending: String
 end
 
-# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`. whole
+# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`, and
+# keeps says that the files parsed now go there. whole
 # holds the keys of the roots for load_group, and is `none` for the other walks. mixed is Loaded.mixed.
 struct Walk
   stack: List[Frame]
@@ -382,6 +402,8 @@ struct Walk
   parsed: Int
   kept: Map[String, Kept]
   top: Int
+  used: Set[String]
+  keeps: Bool = false
   root_dir: String
   build: Resolve.Build
   prefixed: Bool
@@ -432,6 +454,10 @@ struct Taken
   stubbed: Bool
 end
 
+def shared_of(walk: Walk) -> Shared
+  Shared(loaded: loaded_of(walk), parses: Parses(kept: walk.kept, top: walk.top, used: walk.used.to_a))
+end
+
 # The modules a walk finished, as `Loaded`.
 def loaded_of(walk: Walk) -> Loaded
   Loaded(
@@ -460,7 +486,7 @@ def load_each(roots: List[String], settings: Env.Settings, start: Walk) -> Group
       some(message) ->
         # The modules of the root go; load_group keeps its trees.
         if walk.whole.some?
-          walk = walk.with(kept: ended.walk.kept, next_id: ended.walk.next_id)
+          walk = walk.with(kept: ended.walk.kept, used: ended.walk.used, next_id: ended.walk.next_id)
         end
 
         failure = Failure.unpack_failure(message)
@@ -471,7 +497,10 @@ def load_each(roots: List[String], settings: Env.Settings, start: Walk) -> Group
     end
   end
 
-  Group(roots: Roots(loaded: loaded_of(walk), entries: entries), parses: Parses(kept: walk.kept, top: walk.next_id))
+  Group(
+    roots: Roots(loaded: loaded_of(walk), entries: entries),
+    parses: Parses(kept: walk.kept, top: walk.next_id, used: walk.used.to_a),
+  )
 end
 
 def run_to_end(settings: Env.Settings, start: Walk) -> Ended
@@ -499,6 +528,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     parsed: 0,
     kept: parses.kept,
     top: parses.top,
+    used: Set.new(parses.used),
     root_dir: "",
     build: build,
     prefixed: prefixed,
@@ -1161,13 +1191,16 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
   enter(settings, keeping(walk, key, taken, false), parsed, taken.fresh)
 end
 
-# `walk` with the tree of the file `key` among the kept ones when the parser made it now, for the walks that hand their
-# trees to the next one.
+# `walk` with the file `key` among the used ones, and its tree among the kept ones when the parser made it now, for the
+# walks that hand their trees to the next one.
 def keeping(walk: Walk, key: String, taken: Taken, tested: Bool) -> Walk
-  return walk if !taken.fresh or !(walk.whole.some? or walk.stubs)
+  return walk if !walk.keeps
+
+  used = walk.used.add(key)
+  return walk.with(used: used) if !taken.fresh
 
   file = Kept(text: taken.text, first_id: taken.first_id, program: taken.program, tested: tested)
-  walk.with(kept: walk.kept.put(key, file), top: Ast.next_free_id(taken.program))
+  walk.with(kept: walk.kept.put(key, file), used: used, top: Ast.next_free_id(taken.program))
 end
 
 # The text of the root file: CHECK-IMPORT-IO at its start with the system's message, or LEX-INVALID-UTF8.

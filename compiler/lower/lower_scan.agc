@@ -38,7 +38,9 @@ end
 
 ## The linked name of the constant that holds a regex literal of a function body. `#` keeps it apart from every name a
 ## program can write.
-def regex_constant(node: Ast.RegexLit) -> String = "regex##{node.id}"
+def regex_constant(node: Ast.RegexLit) -> String = regex_name(node.id)
+
+def regex_name(id: Int) -> String = "regex##{id}"
 
 ## The watched names a type annotation writes, nested names included.
 def written_in(ref: Ast.TypeRef, watched: Set[String]) -> List[String]
