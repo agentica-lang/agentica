@@ -241,6 +241,50 @@ def test_the_schema_of_a_codec_from_another_module_is_the_one_of_its_type(worksp
                      "  puts(A.codec().schema == B.codec().schema)\nend\n\n")}) == "true\ntrue\nfalse\n"
 
 
+SCHEMA_TYPES = (
+    "enum Mode\n  On\n  Off\nend\n\nstruct Leaf\n  mode: Mode\nend\n\n"
+    "struct Box[T]\n  value: T\n  next: Optional[Box[T]]\nend\n\n"
+    "struct Tree\n  box: Box[Leaf]\n  kids: List[Tree]\nend\n\n")
+
+
+def test_a_schema_names_its_types_the_same_in_the_root_and_in_an_imported_file(workspace, scratch):
+    show = "def main() -> Void\n  puts(JSON.schema(%s))\nend\n\n"
+    other = "struct Leaf\n  other: Int\nend\n\n"
+    roots = {
+        "itself": {"root.agc": SCHEMA_TYPES + show % "Tree"},
+        "imported": {"types.agc": SCHEMA_TYPES,
+                     "root.agc": 'import Types from "types"\n\n' + show % "Types.Tree"},
+        "after another import": {
+            "types.agc": SCHEMA_TYPES, "other.agc": other,
+            "root.agc": ('import Other from "other"\nimport Types from "types"\n\nstruct Leaf\n  o: Other.Leaf\nend\n\n'
+                         "def unrelated(leaf: Leaf) -> Int = leaf.o.other\n\n" + show % "Types.Tree")},
+        "a module block": {"root.agc": "module Types\n" + SCHEMA_TYPES + "end\n\n" + show % "Types.Tree"},
+    }
+    found = {name: output_of(workspace, scratch, files) for name, files in roots.items()}
+    assert set(found.values()) == {found["itself"]}, found
+    schema = json.loads(found["itself"])
+    assert list(schema["$defs"]) == ["Box[Leaf]", "Tree", "Leaf", "Mode"]
+    assert schema["properties"]["box"] == {"$ref": "#/$defs/Box%5BLeaf%5D"}
+
+
+def test_a_schema_numbers_the_types_of_one_name_in_the_order_it_reaches_them(workspace, scratch):
+    imports = ['import A from "a"\n', 'import B from "b"\n']
+    body = ("struct Both\n  b: B.Leaf\n  a: A.Leaf\n  box: A.Box[A.Leaf]\n  other: B.Box[B.Leaf]\n"
+            "  mixed: A.Box[B.Leaf]\nend\n\ndef main() -> Void\n  puts(JSON.schema(Both))\nend\n\n")
+    types = "struct Leaf\n  %s: Int\nend\n\nstruct Box[T]\n  %s: T\nend\n\n"
+    documents = [
+        output_of(workspace, scratch, {"a.agc": types % ("x", "x"), "b.agc": types % ("y", "y"),
+                                       "root.agc": "".join(order) + "\n" + body})
+        for order in (imports, imports[::-1])]
+    assert documents[0] == documents[1]
+    schema = json.loads(documents[0])
+    fields = {name: list(entry["properties"]) for name, entry in schema["$defs"].items()}
+    assert fields == {"Leaf": ["y"], "Leaf-2": ["x"], "Box[Leaf-2]": ["x"], "Box-2[Leaf]": ["y"], "Box[Leaf]": ["x"]}
+    assert [entry["$ref"] for entry in schema["properties"].values()] == [
+        "#/$defs/Leaf", "#/$defs/Leaf-2", "#/$defs/Box%5BLeaf-2%5D", "#/$defs/Box-2%5BLeaf%5D",
+        "#/$defs/Box%5BLeaf%5D"]
+
+
 def test_import_paths_name_modules_without_an_extension(workspace, scratch):
     assert output_of(workspace, scratch, {
         "lib/util.agc": 'def read() -> String\n  return "util"\nend\n\n',

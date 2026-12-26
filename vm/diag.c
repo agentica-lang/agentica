@@ -139,15 +139,8 @@ static void put_capped_json(FILE *err, const char *text, size_t len) {
 }
 
 static name_view display_name(const agc_string *name) {
-  name_view view = {name->data, name->bytes};
-  if (view.len > 1 && view.text[0] == '@') {
-    size_t digits = 1;
-    while (digits < view.len && view.text[digits] >= '0' && view.text[digits] <= '9') digits++;
-    if (digits > 1 && digits + 2 < view.len && view.text[digits] == ':' && view.text[digits + 1] == ':') {
-      view.text += digits + 2;
-      view.len -= digits + 2;
-    }
-  }
+  size_t prefix = agc_link_prefix(name->data, name->bytes);
+  name_view view = {name->data + prefix, name->bytes - prefix};
   size_t word = agc_block_word(view.text, view.len);
   if (word) view.len = word;
   return view;

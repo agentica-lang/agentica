@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** when a program has ended but another one that it started holds its streams, `Process.output` gives at the timeout what came, with `closed: false`, not `process.timeout`. Check `closed` when you need all of the output (#2399).
 - **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
+- **Breaking:** `JSON.schema` and `codec.schema` name a type of another file or `module` block in `$defs` as it is declared (`Leaf`, `Box[Leaf]`), not `@2::Leaf`; a second type of that name in the document is `Leaf-2`. A program that follows `$ref` needs no change (#2393).
 
 ### Fixed
 
@@ -27,6 +28,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - After the standard output or error of a program passed 1 MiB, `Process.channel_read_line` still finds the lines that the program sends later (#2404).
 - After a kill (`SIGKILL`) of the program that called `Code.run`, the code ends soon after its time limit also while it computes a constant or is inside one long operation of the runtime (#2400).
 - Small lists, maps, structs and closures that a program drops no longer keep the big strings in them that the same task made or received from a channel: a program that made 2 GB of them peaks at about 43 MB, not 570 MB, and does not end with `RUNTIME-HEAP-LIMIT` under `--max-heap` (#2433).
+- `agentica help` accepts the method form that it prints and suggests, a value and its method (`codec.members`, `list.select`), and no longer suggests the name it was given (#2394).
 
 ## [0.50.0-beta.2] - 2026-12-25
 

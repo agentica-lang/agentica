@@ -53,15 +53,9 @@ void agc_cover_step(agc_cover *cover, const agc_function *f, uint32_t pc, int64_
 
 static void put(writer *w, const char *text, size_t size) { w->emit(w->context, text, size); }
 
-/* The name of F as its source writes it: without the `@N::` that the front end puts before a function of an imported
-   module, so that two modules' functions of one name stay apart. */
+/* The name of F as its source writes it. */
 static void put_name(writer *w, const agc_string *name) {
-  size_t at = 0;
-  if (name->bytes > 1 && name->data[0] == '@') {
-    size_t digits = 1;
-    while (digits < name->bytes && name->data[digits] >= '0' && name->data[digits] <= '9') digits++;
-    if (digits > 1 && digits + 2 < name->bytes && memcmp(name->data + digits, "::", 2) == 0) at = digits + 2;
-  }
+  size_t at = agc_link_prefix(name->data, name->bytes);
   put(w, name->data + at, name->bytes - at);
 }
 

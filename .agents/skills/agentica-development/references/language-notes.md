@@ -99,8 +99,9 @@ section for the area you are changing.
   `to_s`/`inspect`, checker messages through the type printer, the VM tables)
   shows `display_name` (`compiler/syntax/types.agc`), so `Point` from any module
   prints `Point`; `did_you_mean` keeps only candidates with the same `@N::`
-  prefix (builtins are shared). Keys stay linked: `JSON.schema` `$defs` keys and
-  `$ref`s keep the `@N::` name so two imported `Point`s never collide.
+  prefix (builtins are shared). `JSON.schema` names the types of `$defs` as
+  declared too, and numbers those of one name (`Point`, `Point-2`;
+  `docs/vm/02-reference-behavior.md` §2.7).
   Alias/declaration collisions and builtin-name redefinitions are rejected
   before renaming. `as` is contextual, `import`/`export` are keywords.
 - CLI check/run/dump/compile and the BDD driver's step program share this

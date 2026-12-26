@@ -83,6 +83,8 @@ OPTIONS = [
     ["help", "std/nope"], ["help", "std"], ["--json", "help", "std/queue."], ["help", "HttpWire.accept"], ["help", "__fail_arg"], ["help", "Native.string_at"],
     ["help", "List.concat"], ["--json", "help", "List.concat"], ["help", "concat"], ["help", "iso8601"],
     ["help", "format_iso8601"],
+    ["help", "codec.members"], ["--json", "help", "codec.schema"], ["help", "codec.schem"], ["help", "list.size"],
+    ["help", "path."],
     ["help", "File.Info"], ["help", "JSON.Field"], ["help", "File.Handle"], ["help", "HttpWire.Request"],
     ["--max-steps"], ["--max-steps", "x", "ok.agc"], ["--max-steps", "0", "ok.agc"], ["--max-steps", "007", "ok.agc"],
     ["--max-steps", "-1", "ok.agc"], ["--max-steps", "1.5", "ok.agc"], ["--max-steps", "#e3", "ok.agc"],

@@ -599,3 +599,10 @@ bool agc_text_checked(agc_vm *vm, agc_value v, agc_string **text) {
 /* The inspect form, except that a Json at any depth is its canonical text and a Bytes is quoted text (most protocol
    bytes are text), for Test.eq's expected and actual. */
 agc_string *agc_test_text(agc_vm *vm, agc_value v) { return debug_text(vm, v, true, NULL); }
+
+size_t agc_link_prefix(const char *name, size_t len) {
+  if (len < 2 || name[0] != '@') return 0;
+  size_t digits = 1;
+  while (digits < len && name[digits] >= '0' && name[digits] <= '9') digits++;
+  return digits > 1 && len - digits > 2 && memcmp(name + digits, "::", 2) == 0 ? digits + 2 : 0;
+}
