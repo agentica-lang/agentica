@@ -215,7 +215,7 @@ does not make obvious:
   after one that bumped.
 - A window's bytes do not say what its values keep alive: in a dropped list a
   string of 20 KB, which is in libgc, takes about 33 bytes of the window, so 1
-  MiB of such lists kept 640 MB (#2433). So the big objects count too:
+  MiB of such lists can keep 640 MB (#2433). So the big objects count too:
   `large_block` (`vm/value.c`, 2 KiB and more) adds each to the task that the
   thread runs, and the end of the turn adds them to its window
   (`agc_young_settle`). An evacuation is also due at the start of a turn after 8

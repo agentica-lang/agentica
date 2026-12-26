@@ -2,7 +2,7 @@
 title: JSON
 weight: 3
 description: Codifica valores como JSON, decodifica JSON en estructuras y lee JSON dinámico.
-source_hash: "5fecb3c29f53"
+source_hash: "adc4b24a7999"
 ---
 
 Dos formas de trabajar con JSON:

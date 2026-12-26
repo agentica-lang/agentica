@@ -184,8 +184,8 @@ systems get none.
   exited, stdout is at EOF or has a read error, and stderr is at EOF. When only
   one of the two has come at the deadline, the exit or the end of the streams,
   the timer's `pause` ends the wait with what came: the status is `none`, or
-  `closed` is false (a grandchild holds the pipes). It does not count the bytes
-  that the child left in the pipes, as `wait` does for stderr: with `closed`
+  `closed` is false (a grandchild holds the pipes). Unlike `wait` with stderr,
+  it does not count the bytes that the child left in the pipes: with `closed`
   false more may come, from the child too, and a second `Process.output` gives
   it. The record is built from the pending bytes, with U+FFFD for invalid UTF-8,
   and nothing is consumed. It charges a turn cost by the bytes it copies.

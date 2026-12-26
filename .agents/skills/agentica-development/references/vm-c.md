@@ -203,13 +203,13 @@ else 0). SIGPIPE is ignored and every write is checked.
   only it holds. It calls `GC_do_blocking` from a noinline frame that saves the
   callee-saved registers first (`references/vm-build.md`, Gotchas).
 - No GC finalizer for an OS resource (a descriptor, a libuv handle, a process):
-  `close` or the owner's end frees it (`references/vm-io.md`). The one
-  finalizer, `TLS.Context`'s (`vm/value.c`), is registered with
+  `close` or the owner's end frees it (`references/vm-io.md`). A finalizer
+  (`vm/value.c`) only gives back `malloc` memory, is registered with
   `GC_REGISTER_FINALIZER_NO_ORDER` (the macro that matches the GC-debug build)
   and runs between turns (`agc_gc_finalize_pending`), never inside an
-  allocation. OOM and abort
-  handlers only `write(2)` and `_Exit(70)`; for the memory exits a later
-  thread waits at most 100 ms for the first one's line, then exits.
+  allocation. OOM and abort handlers only `write(2)` and `_Exit(70)`; for the
+  memory exits a later thread waits at most 100 ms for the first one's line,
+  then exits.
 - `agc_weak` (`vm/value.c`) is the one weak reference: register it with
   `GC_GENERAL_REGISTER_DISAPPEARING_LINK` (the plain
   `GC_general_register_disappearing_link` clears a live object's link in the

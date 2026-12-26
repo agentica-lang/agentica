@@ -242,17 +242,18 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   `EBADF`.
 
 **The driver handoff.** `--driver-pid PID` is a hidden flag of `agentica run`.
-Only a driver that hands the VM a private one-shot file may pass it: the BDD
-driver of `agentica test`, for the runner, or `FrontEnd.spawn_session`.
+Only the process that starts the VM passes it: the BDD driver of `agentica
+test`, for the runner, and `FrontEnd.spawn_session`. An input file of such a run
+is private and used once.
 
 - Linux: the VM resets `SIGTERM` to its default, sets
   `prctl(PR_SET_PDEATHSIG, SIGTERM)` (so the VM kills its children before it
   ends, 10.4) and checks that `getppid()` is `PID`; if not, the driver is
-  already gone and the VM exits 2 without reading the input. It opens the input
-  with `O_NOFOLLOW` and loads it only if it is a regular file owned by the VM's
-  user with one link and no group or other permission bits. It deletes the file
-  after loading, only if the path still names the file it opened (same device
-  and inode). The driver also deletes the file when the VM never ran.
+  already gone and the VM exits 2 without reading the input. It opens an input
+  file with `O_NOFOLLOW` and loads it only if it is a regular file owned by the
+  VM's user with one link and no group or other permission bits. It deletes the
+  file after loading, only if the path still names the file it opened (same
+  device and inode). The driver also deletes the file when the VM never ran.
   `PR_SET_PDEATHSIG` follows the OS thread that forked the VM, so the driver
   must call `subprocess` from the main thread.
 - Windows checks the parent PID through libuv. A private handoff opens the file
