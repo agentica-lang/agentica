@@ -18,7 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** when a program has ended but another one that it started holds its streams, `Process.output` gives at the timeout what came, with `closed: false`, not `process.timeout`. Check `closed` when you need all of the output (#2399).
 - **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
 - **Breaking:** `JSON.schema` and `codec.schema` name a type of another file or `module` block in `$defs` as it is declared (`Leaf`, `Box[Leaf]`), not `@2::Leaf`; a second type of that name in the document is `Leaf-2`. A program that follows `$ref` needs no change (#2393).
-- `agentica test` parses a module once for the groups of test files that import it, and `blank_line_after_end` no longer reads again a file that follows it: compiling the tests of a package with 35 test files takes 26 % fewer VM steps, and 35 % fewer with that rule on (#2409).
+- `agentica test` parses a module once for the groups of test files that import it, and `blank_line_after_end` no longer reads again a file that follows it: compiling the tests of a package with 35 test files that has the rule on takes 35 % fewer VM steps (#2409).
 - `agentica check` after an edit takes the unchanged files with one-line functions (`def f() -> T = value`) from its cache too: 64 % fewer VM steps for a program of 55 files (#2409).
 
 ### Fixed

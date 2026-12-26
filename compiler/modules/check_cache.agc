@@ -161,7 +161,7 @@ def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[S
 end
 
 ## The kept functions and every function of the file that one of them calls or names, to a fixed point: a template is
-## checked again for each new instance, with the private functions it uses.
+## checked again for each new instance, or read for its needs, with the private functions it uses.
 def with_callees(declarations: List[Ast.Decl], kept: Set[String]) -> Set[String]
   return kept if kept.size == 0
 

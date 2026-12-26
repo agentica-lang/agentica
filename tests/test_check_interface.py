@@ -65,6 +65,8 @@ def doubled(n: Int, by: Int = LIMIT) -> Int = tidy(n) * by
 
 def sized[T](value: T) -> Int = [value].size + once(COUNT)
 
+def trimmed(n: Int) -> Int = trim(n) + (n |> trim()) + [n].map(&trim).size
+
 def labelled[T](value: T) -> String = Crate(value: value) |> key()
 
 private
@@ -78,6 +80,11 @@ end
 
 def key[T](crate: Crate[T]) -> String
   "crate #{[crate.value].size}"
+end
+
+# Only `trimmed` names it, so no stub has it.
+def trim(n: Int) -> Int
+  n
 end
 
 def last() -> Int = 1
@@ -217,6 +224,8 @@ EDITS = {
 UNSEEN = {
     "good body": ("low.agc", "  n\nend\n\ndef key", "  n + 0\nend\n\ndef key"),
     "good private function": ("low.agc", "# Trims nothing.\n", "def extra() -> Int = 1\n\n# Trims\n"),
+    "good private function that no generic one calls": ("low.agc", "def trim(n: Int) -> Int\n  n\n",
+                                                       "def trim(n: Int) -> Int\n  n + 0\n"),
     "good one-line body": ("low.agc", "tidy(n) * by", "last() + tidy(n) * by"),
     "good private one-line body": ("low.agc", "(\n  tidy(n)\n)", "last()"),
     "good private function that a one-line one pipes to": ("low.agc", '"crate #{', '"a crate #{'),
