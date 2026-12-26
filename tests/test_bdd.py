@@ -805,7 +805,8 @@ def test_a_program_under_test_is_compiled_once_and_every_scenario_starts_its_byt
         "hello.agc": 'def main() -> Void\n  puts("hi")\nend\n',
         "broken.agc": 'def main() -> Void\n  puts(1 + "a")\nend\n',
         "a.feature": "Feature: A\n" + scenarios + "Scenario: b1\n" + broken + "Scenario: b2\n" + broken})
-    log = directory / "starts.log"
+    log = directory / "starts"
+    log.mkdir()
     stand_in = directory / ("agentica-logged.exe" if os.name == "nt" else "agentica-logged")
     built = run([tool("gcc" if os.name == "nt" else "cc"), "-o", str(stand_in),
                  str(TESTS / "fixtures" / "bdd_logged_binary.c"), "-DLOGGED_REAL=%s" % json.dumps(str(binary())),
@@ -813,18 +814,23 @@ def test_a_program_under_test_is_compiled_once_and_every_scenario_starts_its_byt
     assert built.code == 0, built
     status, report = bdd.json_test("--jobs", "4", directory, binary_path=str(stand_in))
     assert (status, report["passed"]) == (0, 5), report
-    starts = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+    entries = sorted(log.iterdir())
+    starts = [entry.read_text(encoding="utf-8").rstrip("\n").split("\t") for entry in entries]
+    # Time, process and file names of each start. A second compile: a `run` of KEY.agcb.PID-N means that a rename
+    # failed, and compiles that started together mean that the lock did not hold.
+    trace = "\n" + "\n".join(" ".join([entry.name, *(Path(word).name for word in words)])
+                             for entry, words in zip(entries, starts))
 
     def kinds(source):
         return ["compile" if words[0] == "compile" else "front end"
                 for words in starts if source in (Path(word).name for word in words)]
 
-    assert kinds("hello.agc") == ["compile"], starts
+    assert kinds("hello.agc") == ["compile"], trace
     runs = [words for words in starts if words[0] == "run" and words[-1].endswith(".agcb") and "--source-root" in words]
     roots = [os.path.normcase(os.path.realpath(words[words.index("--source-root") + 1])) for words in runs]
-    assert roots == [os.path.normcase(str(directory))] * 3, starts
+    assert roots == [os.path.normcase(str(directory))] * 3, trace
     # The broken program: one compile that fails, then the front end for each of its two scenarios.
-    assert kinds("broken.agc") == ["compile", "front end", "front end"], starts
+    assert kinds("broken.agc") == ["compile", "front end", "front end"], trace
 
 
 @not_wine

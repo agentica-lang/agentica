@@ -1,18 +1,24 @@
-/* A stand-in for the agentica binary (tests/test_bdd.py): it appends its words, separated by tabs, as one line to
-   the file LOGGED_LOG, then runs the binary LOGGED_REAL with the same words and ends with its status. The test builds
+/* A stand-in for the agentica binary (tests/test_bdd.py): it writes its words, separated by tabs, to a new file of
+   the folder LOGGED_LOG, then runs the binary LOGGED_REAL with the same words and ends with its status. The test builds
    it with both paths given as C string literals (-DLOGGED_REAL="..." -DLOGGED_LOG="...").
+
+   One file for each start, because an append of several processes to one file is not atomic on Windows. The name is
+   the time and the process id, so the names sort in the order of the starts.
 
    The real binary is a child of the stand-in, not an exec of it (Windows has no exec), so:
    - `run --driver-pid N` names the stand-in's own process id, the parent that the real binary checks;
    - the child keeps every descriptor: on POSIX fork does, on Windows _spawnv passes the C descriptors (3 and 4 carry
      the channel of Process.spawn_channel) the way the VM gave them to the stand-in;
    - on Windows each word is quoted, since _spawnv joins the words with spaces. */
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 
 #ifdef _WIN32
+#include <io.h>
 #include <process.h>
 #define getpid _getpid
 #else
@@ -50,7 +56,13 @@ static char *quoted(const char *word) {
 #endif
 
 int main(int argc, char **argv) {
-  FILE *log = fopen(LOGGED_LOG, "ab");
+  struct timeval now;
+  char name[4096];
+  if (gettimeofday(&now, NULL) != 0) return 125;
+  snprintf(name, sizeof name, "%s/%012lld.%06ld-%d", LOGGED_LOG, (long long)now.tv_sec, (long)now.tv_usec,
+           (int)getpid());
+  int made = open(name, O_WRONLY | O_CREAT | O_EXCL, 0600);
+  FILE *log = made < 0 ? NULL : fdopen(made, "w");
   if (!log) return 125;
   for (int k = 1; k < argc; k++) fprintf(log, k > 1 ? "\t%s" : "%s", argv[k]);
   fputc('\n', log);

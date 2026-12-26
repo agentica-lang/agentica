@@ -776,10 +776,31 @@ def compiled_to(target: String, real: String, settings: Settings, options: Proce
     return error("the program does not compile", kind: "process.failed")
   end
 
-  moved = Path.rename(own, target, 5000)
-  return ok(own) if !moved.ok?
+  return ok(own) if !publish(own, target).ok?
 
   ok(target)
+end
+
+# Windows can refuse a rename while another process (a scanner, an indexer) holds the file for a moment, so it is tried
+# again there. An error that stays leaves the scenario its own file.
+def publish(own: String, target: String) -> Result[Void]
+  moved = Path.rename(own, target, 5000)
+  for _ in 0...4
+    break if System.os() != "windows" or !held?(moved)
+
+    Task.sleep(30)
+    moved = Path.rename(own, target, 5000)
+  end
+
+  moved
+end
+
+# A sharing violation is `io.failed` and a refused access is `io.permission_denied`. A name that is taken stays taken.
+def held?(moved: Result[Void]) -> Bool
+  case moved
+    ok(_) -> false
+    error(e) -> e.kind == "io.failed" or e.kind == "io.permission_denied"
+  end
 end
 
 # Those of COMPILE_ENV that the scenario sets (`given_env`), with their values. The rest come from the environment of
