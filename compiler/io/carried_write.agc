@@ -13,9 +13,18 @@ enum Written
   Failed(String)
 end
 
-## Writes the copy of the binary `base` with `payload` to `output`. The file is made beside `output` and renamed over
-## it, so `output` is the old file or the whole new one, and a write that fails leaves nothing.
-def write(base: String, output: String, payload: CarriedFile.Payload) -> Written
+## The size and time of the binary `base`, by which `write` sees that it is not the one that compiled the program.
+def stamp(base: String) -> String
+  case File.stat(base, TIMEOUT_MS)
+    ok(found) -> "#{found.size_bytes} #{found.modified_seconds}"
+    error(_) -> ""
+  end
+end
+
+## Writes the copy of the binary `base`, whose stamp was `before`, with `payload` to `output`. The file is made beside
+## `output` and renamed over it, so `output` is the old file or the whole new one, and a write that fails leaves
+## nothing.
+def write(base: String, before: String, output: String, payload: CarriedFile.Payload) -> Written
   opened = File.open(base, "read", TIMEOUT_MS)
   return Written.BadBase(opened.message) if !opened.ok?
 
@@ -23,7 +32,7 @@ def write(base: String, output: String, payload: CarriedFile.Payload) -> Written
   written = Written.Failed("")
   case find_slot(source)
     error(why) -> written = Written.BadBase(why.message)
-    ok(found) -> written = place(source, found, output, payload)
+    ok(found) -> written = place(source, found, base, before, output, payload)
   end
 
   _ = File.close(source, TIMEOUT_MS)
@@ -84,59 +93,86 @@ def read_exactly(source: File.Handle, size: Int) -> Result[Bytes]
   ok(Bytes.concat(parts))
 end
 
-def place(source: File.Handle, slot: Slot, output: String, payload: CarriedFile.Payload) -> Written
+def place(
+  source: File.Handle,
+  slot: Slot,
+  base: String,
+  before: String,
+  output: String,
+  payload: CarriedFile.Payload,
+) -> Written
   suffix = RandomName.hex()
   return Written.Failed(suffix.message) if !suffix.ok?
 
   fresh = "#{output}.new-#{suffix.unwrap!}"
   made = fill(source, slot, fresh, payload)
-  if made.ok?
-    placed = Path.replace(fresh, output, TIMEOUT_MS)
-    return Written.Done(made.unwrap!) if placed.ok?
+  case made
+    Written.Done(_) ->
+      if stamp(base) != before
+        made = Written.BadBase("it changed during the build")
+      else
+        placed = Path.replace(fresh, output, TIMEOUT_MS)
+        return made if placed.ok?
 
-    made = error(placed.message)
+        made = Written.Failed(placed.message)
+      end
+
+    _ -> made = made
   end
 
   _ = Path.remove(fresh, TIMEOUT_MS)
-  Written.Failed(made.message)
+  made
 end
 
-# Makes the file at `path` and gives its size.
-def fill(source: File.Handle, slot: Slot, path: String, payload: CarriedFile.Payload) -> Result[Int]
-  out = try File.open(path, "write", TIMEOUT_MS)
-  filled = copy(source, slot, out, payload)
-  closed = File.close(out, TIMEOUT_MS)
-  return filled if !filled.ok?
+# Makes the file at `path`.
+def fill(source: File.Handle, slot: Slot, path: String, payload: CarriedFile.Payload) -> Written
+  opened = File.open(path, "write", TIMEOUT_MS)
+  return Written.Failed(opened.message) if !opened.ok?
 
-  try closed
-  try File.chmod(path, EXECUTABLE, TIMEOUT_MS)
-  filled
+  copied = copy(source, slot, opened.unwrap!, payload)
+  closed = File.close(opened.unwrap!, TIMEOUT_MS)
+  return Written.Failed(copied.message) if !copied.ok?
+  return Written.BadBase(copied.unwrap!) if copied.unwrap! != ""
+  return Written.Failed(closed.message) if !closed.ok?
+
+  allowed = File.chmod(path, EXECUTABLE, TIMEOUT_MS)
+  return Written.Failed(allowed.message) if !allowed.ok?
+
+  Written.Done(slot.size + CarriedFile.padding(slot.size).size + payload.length)
 end
 
-def copy(source: File.Handle, slot: Slot, out: File.Handle, payload: CarriedFile.Payload) -> Result[Int]
+# Writes the whole file. An error is one of `out`; the text is why the binary could not be read, or "".
+def copy(source: File.Handle, slot: Slot, out: File.Handle, payload: CarriedFile.Payload) -> Result[String]
   padding = CarriedFile.padding(slot.size)
-  offset = slot.size + padding.size
   after = slot.at + CarriedFile.SLOT_SIZE
 
-  try copy_part(source, out, 0, slot.at + CarriedFile.MAGIC_SIZE)
-  try File.write_bytes(out, try CarriedFile.numbers(offset, payload), TIMEOUT_MS)
-  try copy_part(source, out, after, slot.size - after)
+  unread = try copy_part(source, out, 0, slot.at + CarriedFile.MAGIC_SIZE)
+  return ok(unread) if unread != ""
+
+  try File.write_bytes(out, try CarriedFile.numbers(slot.size + padding.size, payload), TIMEOUT_MS)
+  unread = try copy_part(source, out, after, slot.size - after)
+  return ok(unread) if unread != ""
+
   try File.write_bytes(out, padding, TIMEOUT_MS)
   for piece in payload.pieces
     try SaveFile.write_all(out, piece, TIMEOUT_MS)
   end
 
-  ok(offset + payload.length)
+  ok("")
 end
 
-def copy_part(source: File.Handle, out: File.Handle, from: Int, size: Int) -> Result[Void]
-  try File.seek(source, from, TIMEOUT_MS)
+def copy_part(source: File.Handle, out: File.Handle, from: Int, size: Int) -> Result[String]
+  found = File.seek(source, from, TIMEOUT_MS)
+  return ok(found.message) if !found.ok?
+
   left = size
   while left > 0
-    part = try read_exactly(source, left.clamp(0, PIECE))
-    try File.write_bytes(out, part, TIMEOUT_MS)
-    left -= part.size
+    part = read_exactly(source, left.clamp(0, PIECE))
+    return ok(part.message) if !part.ok?
+
+    try File.write_bytes(out, part.unwrap!, TIMEOUT_MS)
+    left -= part.unwrap!.size
   end
 
-  ok()
+  ok("")
 end

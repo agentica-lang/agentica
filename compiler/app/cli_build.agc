@@ -54,7 +54,9 @@ def parse(words: List[String], options: Options.Options, windows: Bool) -> Parse
       request = request.with(style: "ai")
     elsif word == "-o"
       at += 1
-      return refused("-o needs one OUT, once") if request.output != "" or at >= words.size or words[at] == ""
+      if request.output != "" or at >= words.size or !QueryOptions.file_name?(words[at])
+        return refused("-o needs one OUT, once")
+      end
 
       request = request.with(output: words[at])
     elsif QueryOptions.option?(word)
@@ -88,9 +90,10 @@ def build(request: Request, options: Options.Options, settings: Env.Settings) ->
   end
 
   building = BuildProgram.settings(settings)
+  stamp = CarriedWrite.stamp(settings.self_path)
   case Front.check_file(request.source, building)
     Front.Outcome.Rejected(problem) -> Answer.Refused(problem, 1)
-    Front.Outcome.Done(front) -> compiled(request, options, building, front)
+    Front.Outcome.Done(front) -> compiled(request, options, building, front, stamp)
   end
 end
 
@@ -158,7 +161,13 @@ def output_problem(output: String, settings: Env.Settings, sources: List[String]
   some(about(output, "BUILD-OUTPUT", "the output is #{taken}", OUTPUT_HELP))
 end
 
-def compiled(request: Request, options: Options.Options, settings: Env.Settings, front: Front.Checked) -> Answer
+def compiled(
+  request: Request,
+  options: Options.Options,
+  settings: Env.Settings,
+  front: Front.Checked,
+  stamp: String,
+) -> Answer
   problem = BuildProgram.import_problem(front.linked)
   return Answer.Refused(problem.unwrap!, 1) if problem.some?
 
@@ -172,10 +181,10 @@ def compiled(request: Request, options: Options.Options, settings: Env.Settings,
       case BuildProgram.review(front.linked, program, options.deny)
         BuildProgram.Reviewed.Refused(found) -> Answer.Refused(found, 1)
         BuildProgram.Reviewed.Passed(review) ->
-          portable = BuildProgram.portable(program, front.linked.root_dir, settings)
+          portable = BuildProgram.portable(program, front.linked)
           case Writer.write(portable, settings.version)
             Writer.Written.Failed(failed) -> Answer.Refused(failed, 1)
-            Writer.Written.Done(bytes) -> written(request, options, settings, bytes, review)
+            Writer.Written.Done(bytes) -> written(request, options, settings, bytes, review, stamp)
           end
       end
   end
@@ -187,6 +196,7 @@ def written(
   settings: Env.Settings,
   program: Bytes,
   review: BuildProgram.Review,
+  stamp: String,
 ) -> Answer
   payload = CarriedFile.payload(CliRun.program_flags(options), program)
   if !payload.ok?
@@ -195,7 +205,7 @@ def written(
   end
 
   base = settings.self_path
-  case CarriedWrite.write(base, request.output, payload.unwrap!)
+  case CarriedWrite.write(base, stamp, request.output, payload.unwrap!)
     CarriedWrite.Written.BadBase(why) ->
       message = "this agentica cannot be the base of a built program: #{why}"
       Answer.Refused(about(base, "BUILD-BASE", message, "build with the agentica of a release"), 2)

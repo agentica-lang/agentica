@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 from tests.agentica_test import (FIXTURES, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
-                                 known_issue, run, vm_environment, write_tree)
+                                 host_only, known_issue, run, vm_environment, write_tree)
 from tests.test_vm_native import NATIVE_CALLS
 
 SUFFIX = ".exe" if WINDOWS else ""
@@ -172,7 +172,7 @@ def test_a_program_that_could_not_run_alone_is_refused(tmp_path, name):
 
 @pytest.mark.parametrize("words", [
     ["build", "main.agc"], ["build", "--exe"], ["build", "--exe", "main.agc", "lib.agc"],
-    ["build", "--exe", "main.agc", "-o"], ["build", "--exe", "--seed", "1", "main.agc"],
+    ["build", "--exe", "main.agc", "-o"], ["build", "--exe", "main.agc", "-o", "--json"], ["build", "--exe", "--seed", "1", "main.agc"],
     ["--coverage", "x", "build", "--exe", "main.agc"], ["--dump", "build", "--exe", "main.agc"]])
 def test_a_mistake_in_the_words_is_a_usage_error(tmp_path, words):
     write_tree(tmp_path, {"main.agc": OK})
@@ -200,6 +200,8 @@ def test_an_output_that_cannot_be_written_leaves_everything_as_it_was(tmp_path):
     for output in outputs:
         done = agentica(tmp_path, "--json", "build", "--exe", "main.agc", "-o", output)
         assert (done.code, done.stdout, json.loads(done.stderr)["code"]) == (2, "", "BUILD-OUTPUT"), output
+    done = agentica(tmp_path, "build", "--exe", "main.agc", "-o", "folder/", "--ai")
+    assert (done.code, done.stdout) == (2, "") and "BUILD-OUTPUT" in done.stderr
     if os.name == "posix":
         script = 'trap "" XFSZ; ulimit -f 4096; exec "$0" --json build --exe main.agc -o folder/old'
         full = subprocess.run(["sh", "-c", script, *cli()], cwd=tmp_path, env=vm_environment(), capture_output=True)
@@ -215,3 +217,98 @@ def test_only_a_binary_with_one_empty_slot_is_a_base(built, tmp_path):
         done = run(front_end_command(base, "--json", "build", "--exe", "main.agc"), cwd=tmp_path, env=vm_environment())
         assert (done.code, done.stdout, json.loads(done.stderr)["code"]) == (2, "", "BUILD-BASE")
     assert sorted(os.listdir(tmp_path)) == ["main.agc", "text"]
+
+
+@built_file
+@host_only(WINDOWS, "Windows does not change the times of a file that is open")
+def test_a_base_that_changes_during_the_build_is_refused(tmp_path):
+    write_tree(tmp_path, {"main.agc": OK})
+    base = tmp_path / "base"
+    shutil.copy(binary(), base)
+    command = front_end_command(base, "--json", "build", "--exe", "main.agc")
+    with subprocess.Popen(command, cwd=tmp_path, env=vm_environment(), stderr=subprocess.PIPE) as process:
+        seconds = 0
+        while process.poll() is None:
+            seconds += 1
+            os.utime(base, (seconds, seconds))
+        problem = json.loads(process.stderr.read())
+    base.unlink()
+    assert (process.returncode, problem["code"], os.listdir(tmp_path)) == (2, "BUILD-BASE", ["main.agc"])
+
+
+@built_file
+def test_an_output_that_exists_is_replaced(built, tmp_path):
+    write_tree(tmp_path, {"main.agc": 'def main() -> Void\n  puts("up")\n  _ = IO.gets()\n  puts("down")\nend\n'})
+    app = tmp_path / ("app" + SUFFIX)
+    build = ["build", "--exe", "main.agc", "-o", "app"]
+    if os.name == "posix":
+        (tmp_path / "target").write_text("kept")
+        app.symlink_to("target")
+    assert agentica(tmp_path, *build).code == 0
+    assert not app.is_symlink() and (os.name != "posix" or (tmp_path / "target").read_text() == "kept")
+    with subprocess.Popen([app], env=vm_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        assert process.stdout.readline().strip() == b"up"
+        done = agentica(tmp_path, "--json", *build)
+        out, _ = process.communicate(b"\n")
+    # Windows does not replace a file that runs.
+    assert done.code == 0 or (WINDOWS and json.loads(done.stderr)["code"] == "BUILD-OUTPUT"), done
+    assert (process.returncode, out.strip()) == (0, b"down")
+    assert run([app], stdin="\n", env=vm_environment()).stdout == "up\ndown\n"
+    remove(app)
+    assert not list(tmp_path.glob("*.new-*"))
+
+
+@built_file
+@host_only(WINDOWS, "a symbolic link needs a privilege on Windows")
+def test_a_source_reached_through_a_link_has_the_name_of_its_import(tmp_path):
+    write_tree(tmp_path, {
+        "home/libs/far/x.agc": 'import Y from "../near/y"\n\ndef one() -> Int = Y.zero()\n',
+        "home/libs/near/y.agc": "def zero() -> Int = 0\n",
+        "home/other/in/z.agc": 'import W from "../../w"\n\ndef two(by: Int) -> Int = W.divide(by)\n',
+        "home/w.agc": "def divide(by: Int) -> Int = 1 / by\n",
+        "app/agentica.toml": 'name = "app"\n',
+        "app/src/main.agc": ('import X from "pkg/far/x"\nimport {two} from "../linked/in/z"\n\n'
+                             "def main() -> Void\n  puts(two(X.one()))\nend\n")})
+    (tmp_path / "app" / "agc_libs").symlink_to(tmp_path / "home" / "libs")
+    (tmp_path / "app" / "linked").symlink_to(tmp_path / "home" / "other")
+    assert agentica(tmp_path / "app", "build", "--exe", "src/main.agc", "-o", "app").code == 0
+    app = tmp_path / "app" / "app"
+    program = app.read_bytes()[binary().stat().st_size:]
+    got = run([app], env=vm_environment())
+    app.unlink()
+    assert b"home" not in program
+    for name in (b"pkg/far/x.agc", b"pkg/near/y.agc", b"../linked/in/z.agc"):
+        assert name in program
+    assert got.code == 1 and "../w.agc:1:" in got.stderr
+
+
+NATIVE = 'name = "demo"\n\n[native.demo]\n%s = ' % HERE
+DEMO = 'extern "demo"\n  def cos(x: C.Double) -> C.Double\nend\n\ndef go() -> Float = cos(0.0)\n'
+
+
+@built_file
+@NATIVE_CALLS
+@pytest.mark.parametrize("manifest, code, expected", [
+    (NATIVE + '{ system = ["%s"] }\n' % LIBM, DEMO, "BUILD-SYSTEM-LIBRARY"),
+    (NATIVE + '{ file = "native/libdemo.so.1" }\n', DEMO, "BUILD-NATIVE"),
+    ('name = "demo"\n', 'import Code from "std/code"\n\ndef go() -> Bool = Code.check("").ok?\n', "BUILD-CODE")],
+    ids=["system", "file", "std/code"])
+def test_a_package_used_in_place_follows_the_same_rules(tmp_path, manifest, code, expected):
+    write_tree(tmp_path, {
+        "demo/agentica.toml": manifest, "demo/demo.agc": code, "demo/native/libdemo.so.1": "x",
+        "app/agentica.toml": 'name = "app"\n\n[dependencies]\ndemo = { path = "../demo" }\n',
+        "app/agentica.lock": 'version = 1\n\n[[package]]\nname = "demo"\npath = "../demo"\n',
+        "app/main.agc": 'import Demo from "pkg/demo/demo"\n\ndef main() -> Void\n  puts(Demo.go())\nend\n'})
+    if os.name == "posix":
+        # The usual link beside a library, with which the files of native/ cannot be listed.
+        (tmp_path / "demo" / "native" / "libdemo.so").symlink_to("libdemo.so.1")
+    done = agentica(tmp_path / "app", "--json", "build", "--exe", "main.agc", "-o", "out" + SUFFIX)
+    problem = json.loads(done.stderr)
+    assert (done.code, problem["code"]) == (0 if expected == "BUILD-SYSTEM-LIBRARY" else 1, expected)
+    assert problem["file"].replace("\\", "/").endswith("demo/demo.agc")
+    app = tmp_path / "app" / ("out" + SUFFIX)
+    assert app.exists() == (done.code == 0)
+    if app.exists():
+        assert json.loads(done.stdout)["system_libraries"] == [LIBM]
+        assert run([app], env=vm_environment()).stdout == "1.0\n"
+        remove(app)

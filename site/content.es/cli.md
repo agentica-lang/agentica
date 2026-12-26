@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "db680b68d801"
+source_hash: "be7c6dcdb969"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -229,14 +229,14 @@ agentica --max-heap 512M --deny-run build --exe app.agc -o dist/app     # with f
 ./dist/app Ana --version                                                # every word goes to the program
 ```
 
-`build --exe FILE.agc [-o OUT]` escribe un solo archivo que ejecuta el programa en una máquina sin Agentica. Funciona en Linux y Windows y crea un archivo para el sistema en el que se ejecuta; en macOS es `BUILD-SYSTEM`. OUT es por defecto el nombre de FILE sin `.agc`, en la carpeta actual; en Windows se añade `.exe` cuando falta. El comando imprime `built app (29.2 MB)`, o con `--json` un objeto con `ok`, `file`, `size`, `agentica` (la versión) y `system_libraries`. El mismo binario, el mismo programa y las mismas opciones dan los mismos bytes.
+`build --exe FILE.agc [-o OUT]` escribe un solo archivo que ejecuta el programa en una máquina sin Agentica. Funciona en Linux y Windows y crea un archivo para el sistema en el que se ejecuta; en macOS es `BUILD-SYSTEM`. OUT es por defecto el nombre de FILE sin `.agc`, en la carpeta actual; en Windows se añade `.exe` cuando falta. El comando imprime `built app (29.2 MB)`, o con `--json` un objeto con `ok`, `file`, `size`, `agentica` (la versión) y `system_libraries`. El mismo binario, el mismo programa y las mismas opciones dan los mismos bytes. Un OUT que ya existe se reemplaza, en Linux también uno de solo lectura; si OUT es un enlace, se reemplaza el enlace, no el archivo al que lleva.
 
 - **Opciones.** Las opciones antes de `build` que limitan un programa quedan fijas en el archivo: `--max-steps`, `--max-heap`, `--max-depth`, `--seed`, `--flush-timeout`, `--schedulers`, `--jit`, las opciones `--deny-*` y `--sandbox`. No limitan la compilación. Una opción fija tiene prioridad sobre su variable. Las demás variables de [Opciones](#options) actúan como en cualquier ejecución, y también las del recolector (`GC_*`), `SSL_CERT_FILE` y `SSL_CERT_DIR`.
-- **Qué hay dentro.** Una copia del binario `agentica`, las opciones y el bytecode del programa, sus paquetes y `std/`. El bytecode contiene el texto del código fuente, comentarios incluidos, así que un error muestra su línea, y cualquiera que tenga el archivo puede leerlo. El programa lee otros archivos, como plantillas e imágenes, del disco.
+- **Qué hay dentro.** Una copia del binario `agentica`, las opciones y el bytecode del programa, sus paquetes y `std/`. El bytecode contiene el texto del código fuente, comentarios incluidos, así que un error muestra su línea, y cualquiera que tenga el archivo puede leerlo. Un archivo fuente fuera de la carpeta del programa lleva el nombre que le da su import. El programa lee otros archivos, como plantillas e imágenes, del disco.
 - **Dónde se ejecuta.** Un archivo compilado con un binario de release se ejecuta en Linux con glibc 2.28 o posterior (no en Alpine) o en Windows 10 o posterior. Un archivo compilado con un `agentica` que compilaste tú necesita las bibliotecas que tu binario enlaza. TLS usa los certificados del sistema.
 - **No compatible.** `std/code` y `std/bdd` (`BUILD-CODE`), una biblioteca nativa que es un archivo propio, de una entrada `file`, `build`, `prebuilt` o de descarga de `[native]` (`BUILD-NATIVE`), y código nativo con una opción `--deny-*` fija o `--sandbox`, que lo rechazan (`BUILD-NATIVE-DENIED`).
 - **Advertencias.** `BUILD-SYSTEM-LIBRARY` nombra una biblioteca del sistema que el programa abre: cada máquina que ejecuta el archivo la necesita. `BUILD-SELF` marca `System.executable()`, que da el archivo compilado, no `agentica`.
-- **Otros errores.** `BUILD-OUTPUT`: OUT es una carpeta, un archivo fuente del programa o el `agentica` en ejecución, o no se puede escribir; un OUT anterior queda entonces como estaba. `BUILD-SIZE`: el programa ocupa más de 256 MiB. `BUILD-BASE`: el binario en ejecución no se puede copiar. El código de salida es 1 para un problema del programa y 2 para cualquier otro.
+- **Otros errores.** `BUILD-OUTPUT`: OUT es una carpeta, un archivo fuente del programa o el `agentica` en ejecución, o no se puede escribir; un OUT anterior queda entonces como estaba. `BUILD-SIZE`: el programa ocupa más de 256 MiB. `BUILD-BASE`: el binario en ejecución no se puede copiar, o cambió durante la compilación. El código de salida es 1 para un problema del programa y 2 para cualquier otro.
 - **Después de compilar.** No ejecutes `strip`, `objcopy` ni `upx` sobre el archivo: `strip` quita el programa, y el archivo entonces solo imprime un error. Firma un archivo de Windows después de compilarlo. Windows puede advertir sobre un archivo sin firma que no conoce. Distribuye la carpeta `licenses/` de la descarga de Agentica con tu archivo, y compila de nuevo para obtener una corrección de seguridad de una biblioteca incluida, como OpenSSL.
 
 ## Formato {#format}

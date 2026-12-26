@@ -9,9 +9,7 @@ import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
 import Linker from "../modules/linker"
-import Resolve from "../modules/resolve_import"
 import Workspace from "../modules/workspace"
-import PackageHash from "../packages/package_hash"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 
@@ -55,26 +53,23 @@ def import_problem(linked: Linker.Linked) -> Optional[Problems.Problem]
   none
 end
 
-## The program as the file names it: a library of the machine (`pkg/NAME` outside the project) by its import path, not
-## by the path from the program to it.
-def portable(program: Ir.Program, root_dir: String, settings: Env.Settings) -> Ir.Program
-  # The first folder is the one of the project.
-  roots = Resolve.search_roots(settings, root_dir)
-    .unwrap_or([""])
-    .drop(1)
-    .map do |root: String| settings.workspace.real_path.call(root).unwrap_or(root) end
-
-  program.with(sources: program.sources.map { |source: Ir.SourceFile| named(source, roots) })
+## The program as the file names it: a source outside the folder of the program by the import that names it, not by the
+## path to it, which may follow links and hold folders of this machine.
+def portable(program: Ir.Program, linked: Linker.Linked) -> Ir.Program
+  names = outside_names(linked.modules)
+  program.with(
+    sources: program.sources.map { |source: Ir.SourceFile| source.with(name: names.get(source.file, source.name)) },
+  )
 end
 
 ## What `linked`, lowered to `program`, needs and warns about, or its first problem as a file with the flags `deny`.
 def review(linked: Linker.Linked, program: Ir.Program, deny: List[String]) -> Reviewed
   uses = extern_uses(linked).concat(call_uses(program))
-  watched = Set.new(linked.modules.flat_map { |module: Linker.LinkedModule| module.watched }.map(&PackageHash.fold))
+  files = Set.new(linked.modules.flat_map { |module: Linker.LinkedModule| module.native_files })
   for use in uses
     next if use.builtin == OWN_PATH
 
-    if watched.include?(PackageHash.fold(use.library))
+    if files.include?(use.library)
       return Reviewed.Refused(at_use("BUILD-NATIVE", carried(Paths.last_part(use.library)), use, NATIVE_HELP))
     elsif !deny.empty?
       message = "the program uses native code, which #{deny[0]} refuses, so it could not start"
@@ -201,12 +196,39 @@ def needs(uses: List[Use]) -> Review
   Review(libraries: libraries, warnings: warnings)
 end
 
-def named(source: Ir.SourceFile, roots: List[String]) -> Ir.SourceFile
-  for root in roots
-    if source.name.start_with?("../") and source.file.start_with?("#{root}/")
-      return source.with(name: "pkg#{source.file.slice(root.length, source.file.length - root.length)}")
+# The name of each file outside the folder of the program, by its key. The first import of a file comes before the
+# file, so an importer has its own name by then.
+def outside_names(modules: List[Linker.LinkedModule]) -> Map[String, String]
+  outside = Set.new(modules.filter { |module| module.name.start_with?("../") }.map { |module| module.key })
+  names: Map[String, String] = {}
+  for module in modules
+    decls = Declarations.imports_of(module.parsed.declarations)
+    for at in 0...decls.size.clamp(0, module.imports.size)
+      key = module.imports[at]
+      if outside.include?(key) and !names.has_key?(key)
+        names = names.put(key, imported_name(names.get(module.key, module.name), "#{decls[at].path}.agc"))
+      end
     end
   end
 
-  source
+  names
+end
+
+# The name of the file that the file `importer` imports as `path`.
+def imported_name(importer: String, path: String) -> String
+  return path if path.start_with?("pkg/")
+
+  kept: List[String] = []
+  for part in "#{importer}/../#{path}".split("/")
+    if part == ".." and !kept.empty? and kept.last != ".."
+      kept = kept.take(kept.size - 1)
+    elsif part != "." and part != ""
+      kept = kept.push(part)
+    end
+  end
+
+  name = kept.join("/")
+  return "./#{name}" if name.start_with?(STD)
+
+  name
 end
