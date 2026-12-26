@@ -5,11 +5,12 @@ import CarriedFile from "../bytecode/carried_file"
 import RandomName from "random_name"
 import SaveFile from "save_file"
 
-## What the write did: the size of the file, a binary that cannot carry a program, or a file that cannot be written,
-## with the reason.
+## What the write did: the size of the file, a binary that cannot carry a program, one that is not the binary that
+## compiled it, or a file that cannot be written, with the reason.
 enum Written
   Done(Int)
   BadBase(String)
+  Changed
   Failed(String)
 end
 
@@ -109,7 +110,7 @@ def place(
   case made
     Written.Done(_) ->
       if stamp(base) != before
-        made = Written.BadBase("it changed during the build")
+        made = Written.Changed
       else
         placed = Path.replace(fresh, output, TIMEOUT_MS)
         return made if placed.ok?

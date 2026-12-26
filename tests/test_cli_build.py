@@ -220,7 +220,6 @@ def test_only_a_binary_with_one_empty_slot_is_a_base(built, tmp_path):
 
 
 @built_file
-@host_only(WINDOWS, "Windows does not change the times of a file that is open")
 def test_a_base_that_changes_during_the_build_is_refused(tmp_path):
     write_tree(tmp_path, {"main.agc": OK})
     base = tmp_path / "base"
@@ -234,6 +233,7 @@ def test_a_base_that_changes_during_the_build_is_refused(tmp_path):
         problem = json.loads(process.stderr.read())
     base.unlink()
     assert (process.returncode, problem["code"], os.listdir(tmp_path)) == (2, "BUILD-BASE", ["main.agc"])
+    assert "again" in json.dumps(problem)
 
 
 @built_file

@@ -209,6 +209,8 @@ def written(
     CarriedWrite.Written.BadBase(why) ->
       message = "this agentica cannot be the base of a built program: #{why}"
       Answer.Refused(about(base, "BUILD-BASE", message, "build with the agentica of a release"), 2)
+    CarriedWrite.Written.Changed ->
+      Answer.Refused(about(base, "BUILD-BASE", "agentica changed during the build", "run the build again"), 2)
     CarriedWrite.Written.Failed(why) ->
       message = "cannot write the output: #{why}"
       Answer.Refused(about(request.output, "BUILD-OUTPUT", message, OUTPUT_HELP), 2)
