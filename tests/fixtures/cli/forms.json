@@ -1447,6 +1447,12 @@
   "stdout": "result.ok?() -> Bool\nCheck whether a Result succeeded.\n\nTest.ok?(result: Result[T]) -> Result[Void]\nCheck that a Result is ok; a failure is recorded on the test.\n\nOptional.ok?: an Optional has some? and none? (m.get(k) and s.index_of(part) give an Optional)\n",
   "written": []
  },
+ "[[\"help\", \"path.\"], {}]": {
+  "code": 2,
+  "stderr": "agentica: unknown builtin path.\n",
+  "stdout": "",
+  "written": []
+ },
  "[[\"help\", \"push\", \"--json\"], {}]": {
   "code": 0,
   "stderr": "",

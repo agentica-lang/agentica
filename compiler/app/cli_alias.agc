@@ -58,6 +58,8 @@ MAX_TARGETS = 12
 
 # The builtins written as `receiver.method()`, where `receiver` is the name that their signature gives the value.
 def on_receiver(receiver: String, method: String) -> List[String]
+  return [] if method == ""
+
   PUBLIC_NAMES.sort.select do |name: String|
     parameters = ENTRIES[name].parameters
     parameters.size > 0 and parameters[0].name == receiver and RubyForm.written_as?(name, method)

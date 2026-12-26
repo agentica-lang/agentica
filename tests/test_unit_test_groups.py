@@ -224,11 +224,20 @@ def test_regex() -> Result[Void] = Test.assert(Regex.match?("a#{limit()}", /^a[0
 
 def test_regex() -> Result[Void] = Test.assert(Regex.match?("b1", /^a[0-9]+$/), "no match")
 '''),
-    "schema": (1, False, '''import {User} from "../src/shared"
+    "schema": (1, True, '''import Shared from "../src/shared"
 
-def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(User)))
+struct User
+  id: Int
+end
+
+struct Both
+  own: User
+  others: List[Shared.User]
+end
+
+def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(JSON.schema(Both)))
 '''),
-    "codec_schema": (1, False, '''import {User} from "../src/shared"
+    "codec_schema": (1, True, '''import {User} from "../src/shared"
 
 def test_schema() -> Result[Void] = Test.assert(false, JSON.encode(User.codec.schema))
 '''),

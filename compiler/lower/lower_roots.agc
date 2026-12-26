@@ -1,7 +1,7 @@
 ## What the file of one root holds, for a program that several roots share (Ir.Root): the functions, the constants and
 ## the sources the root has when it is compiled alone. The tables of the shared program (types, constants, spans) are
 ## those of all the roots, so only the numbers in the file differ from the ones of a compile alone. A program shows no
-## such number, except in the keys of JSON.schema, in the names of a profile and in the name of a regex constant.
+## such number, except in the names of a profile and in the name of a regex constant.
 
 import Defaults from "../check/defaults"
 import Linker from "../modules/linker"
@@ -10,9 +10,8 @@ import Source from "../syntax/source"
 import Ir from "ir"
 
 ## The root whose modules are `reach`, itself first, with the constants `kept` in their initialization order. by_name
-## has the index of each declared function. `none` when the root does not fit: it calls JSON.schema, which writes the
-## linked names of the types, it has two instances of a template whose names print alike, or its start could read a
-## constant that it does not build (`set_before_read?`).
+## has the index of each declared function. `none` when the root does not fit: it has two instances of a template whose
+## names print alike, or its start could read a constant that it does not build (`set_before_read?`).
 def root_of(
   program: Ir.Program,
   reach: List[Linker.LinkedModule],
@@ -36,8 +35,6 @@ def root_of(
     globals = program.globals
     functions = functions.union(reached_functions(program, named(built)))
   end
-
-  return none if functions.to_a.any? do |index: Int| program.functions[index].body.any?(&schema?) end
 
   names = plain_names(program, functions, reach[0].prefix)
   return none if names.none?
@@ -134,8 +131,6 @@ def plain_names(program: Ir.Program, functions: Set[Int], prefix: String) -> Opt
 end
 
 def global?(instr: Ir.Instr) -> Bool = instr.op == "global"
-
-def schema?(instr: Ir.Instr) -> Bool = instr.op == "call-builtin" and instr.name == "JSON.schema"
 
 # The `<start>` of the program with the calls of `kept` alone, in that order, and the main of the root.
 def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: Int, span: Source.Span) -> Ir.Function

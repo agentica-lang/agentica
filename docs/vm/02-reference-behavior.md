@@ -316,7 +316,9 @@ The user-facing rules (which fields are required, the `JSON.Field` and
   name, the second is `Point-2`, the third `Point-3`, inside a generic name too
   (`Box[Point-2]`). The order is that of the queue: the fields of `T`, then
   those of each type they reach, so it depends on `T` alone and not on the
-  imports. A `$ref` is `"#/$defs/<name>"` with `~` written `~0` and `/` written
+  imports. A type that is only an argument of a generic name counts too: after
+  `Id[User]`, another module's `User` is `User-2`, also when no `User` key is
+  there. A `$ref` is `"#/$defs/<name>"` with `~` written `~0` and `/` written
   `~1`, and every other byte a URI fragment may not hold percent-encoded
   (`Box%5BInt%5D`). Int
   is `{"type": "integer", "minimum": -2^63, "maximum": 2^63-1}`, and a narrow
