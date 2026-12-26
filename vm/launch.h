@@ -118,6 +118,11 @@ agc_value agc_launch_args(int argc, char **argv, int first);
 /* Reads a whole regular file of at most AGC_MAX_FILE_BYTES from an open descriptor of known size. NULL when it
  * cannot be read in full; the descriptor is closed either way. */
 uint8_t *agc_launch_read(int fd, size_t size);
+/* The SIZE bytes at OFFSET of the open file, as agc_launch_read. */
+uint8_t *agc_launch_read_at(int fd, uint64_t offset, size_t size);
+/* Opens the file of the running binary and gives its size; -1 when it cannot be read. PATH is agc_launch_self_path,
+ * which Linux does not need: its /proc/self/exe is the file itself, also after it was moved or removed. */
+int agc_launch_self_open(const char *path, size_t *size);
 uint8_t *agc_launch_file(const char *path, bool driven, size_t *size);
 
 /* Whether standard error is a terminal. */

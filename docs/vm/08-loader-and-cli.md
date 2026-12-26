@@ -366,6 +366,28 @@ stages.
   words (`AGC_FRONT_END_MAX_OPTIONS`, `AGC_FRONT_END_MAX_ARGUMENTS`). The file
   of `--front-end` is opened with `O_NONBLOCK` and must be a regular file of at
   most 256 MiB, so a named pipe is refused at once.
+- **The carried program.** `agentica build --exe` (#2273) makes a copy of the
+  binary with a program at its end and a slot that says where it is
+  (`vm/carried.h`). Everything is little-endian:
+
+  - The slot, 40 bytes: the magic `AGENTICA-CARRIED`, `u64` offset from the
+    start of the file, `u64` length, `u32` CRC-32 of the program's bytes, `u32`
+    format (1). The magic is in the file exactly once, so a source that the
+    binary embeds must not spell it whole.
+  - The program, 16-byte aligned by the writer: a `u32` count of options, each
+    option as a `u32` length and its bytes, then the `.agcb`. At most 256 MiB in
+    all. Bytes after it (a signature) are ignored.
+
+  The numbers are 0 in the normal binary, which reads no file for this. With any
+  of them set, `main` runs the program and nothing else: every word after the
+  first is an argument, `--version` and `run` too. It opens its own file
+  (`/proc/self/exe` on Linux), checks the bounds before it allocates, then the
+  CRC, and goes on as after a hand-off, with the fixed options and
+  `--program-name` with the first word of the command line (the path of the file
+  when there is none). A fixed option wins over its variable; a bad variable is
+  still an error. Damage is one line, `NAME: damaged program: REASON`, and exit
+  2: `strip` drops the program but not the slot, so a stripped file never turns
+  into the `agentica` command line. The CRC finds damage, not an attack.
 - **Shared by the two runs.** `vm/launch.c` holds the option parser, seeds, the
   trace file, the creation of a runtime, the `SIGPIPE` setting and the one exit
   path (`agc_launch_settle`, `agc_launch_exit`). `agc_io_init` runs once per

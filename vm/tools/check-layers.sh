@@ -11,8 +11,8 @@ core="value.c map.c list.c equal.c text.c unicode_data.c json_value.c interp.c t
 services="strings.c bytes.c text_codec.c numbers.c dates.c crypto.c json.c json_typed.c term.c term_decode.c terminal.c files.c zlib.c tree.c stream.c lazy.c ats.c duplex.c process.c system.c tcp.c dns.c udp.c http_fields.c http_server.c http_wire.c tls_context.c logger.c regex.c testing.c session.c front_end.c ffi.c native_module.c"
 adapters="tls_openssl.c tls_trust.c tls_trust_posix.c tls_trust_darwin.c tls_trust_windows.c digest_openssl.c zlib_codec.c http_pico.c http_body.c file_io.c file_windows.c process_posix.c process_windows.c duplex_posix.c duplex_windows.c system_posix.c system_windows.c net_posix.c net_windows.c ffi_libffi.c ffi_none.c"
 sys="sys_posix.c sys_windows.c"
-driver="launch.c agentica.c builtin_tables.c fuzz.c fuzz_libfuzzer.c fuzz_http.c"
-headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h cchecker.h jit/jit.h"
+driver="launch.c agentica.c carried.c builtin_tables.c fuzz.c fuzz_libfuzzer.c fuzz_http.c"
+headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h carried.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h cchecker.h jit/jit.h"
 memory="agc_alloc agc_alloc_atomic agc_size_add agc_size_mul agc_out_of_memory"
 inc='^\s*#\s*include\s*["<](\.\.?/)?'
 found() { s=0; rg "$@" || s=$?; [ "$s" -le 1 ] || { bad "rg failed: $*"; return 1; }; [ "$s" -eq 0 ]; }
@@ -53,6 +53,7 @@ chain trace.h
 chain cchecker.h
 chain launch.h port.h
 chain embedded.h
+chain carried.h port.h
 chain file_io.h cchecker.h
 chain process_os.h
 chain duplex_os.h

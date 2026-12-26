@@ -24,7 +24,7 @@ WINDOWS_CROSS := VM_OS=Windows_NT CC=x86_64-w64-mingw32-gcc AR=llvm-ar RUN_PROGR
 # tests/test_process.py, tests/test_process_lifecycle.py and tests/test_vm_child_channel.py stay out: their peers are
 # host programs that Wine cannot start, and the stop case of the lifecycle module needs a Windows console (it would
 # need a Wine skip, which the native job must not have).
-WINDOWS_TEST_MODULES ?= tests/test_single_binary.py tests/test_source_paths.py tests/test_windows_metadata_and_locks.py \
+WINDOWS_TEST_MODULES ?= tests/test_single_binary.py tests/test_vm_carried.py tests/test_source_paths.py tests/test_windows_metadata_and_locks.py \
   tests/test_vm_stdout.py tests/test_platform_bootstrap.py
 WINDOWS_DOCKER := docker run --rm -v '$(CURDIR):$(CURDIR)' -w '$(CURDIR)' --user "$$(id -u):$$(id -g)" \
   -e HOME=$(WINDOWS_WINE_HOME) -e WINEPREFIX=$(WINDOWS_WINE_HOME)/.wine -e TMPDIR=$(WINDOWS_WINE_HOME)/tmp \

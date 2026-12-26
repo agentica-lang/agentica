@@ -36,6 +36,7 @@ vm/               # the C11 VM; layers and the "Read next" table in references/v
   value.c         # values and memory; the only file that includes gc.h or calls GC_*
   *_os.h          # a system difference sits behind an `_os.h` header, one file per system
   agentica.c      # main: `run`, else the launcher (a bytecode cache hit) or the front end in a first runtime, retired at the hand-off, then the program in a second
+  carried.c       # the slot and the split of a program that a copy of the binary carries (`run_carried` in agentica.c)
   tests/          # C tests (references/vm-tests.md)
 tests/            # pytest modules test_<area>.py
   test_spec_<area>.py   # language rules through the CLI; helpers in spec_support.py
