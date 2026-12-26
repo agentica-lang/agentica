@@ -8,29 +8,32 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-26
+
 ### Added
 
 - `agentica build --exe FILE.agc [-o OUT]` writes one executable file that runs the program on a machine without Agentica, on Linux and Windows; `--no-source` leaves the text of the sources out of it (#2273).
-- `Process.Output` has the exit `status` (`Optional[Int]`, `none` while the program still runs) and `closed`, whether its output and error had ended (#2399).
+- `Process.Output` has the exit `status` (`none` while the program still runs) and `closed`, whether its output and error had ended (#2399).
 
 ### Changed
 
 - **Breaking:** when a program has ended but another one that it started holds its streams, `Process.output` gives at the timeout what came, with `closed: false`, not `process.timeout`. Check `closed` when you need all of the output (#2399).
-- **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout. The JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
-- **Breaking:** `JSON.schema` and `codec.schema` name a type of another file or `module` block in `$defs` as it is declared (`Leaf`, `Box[Leaf]`), not `@2::Leaf`; a second type of that name in the document is `Leaf-2`. A program that follows `$ref` needs no change (#2393).
-- `agentica test` parses a module once for the groups of test files that import it, and `blank_line_after_end` no longer reads again a file that follows it: compiling the tests of a package with 35 test files that has the rule on takes 35 % fewer VM steps (#2409).
-- `agentica check` after an edit takes the unchanged files with one-line functions (`def f() -> T = value`) from its cache too: 64 % fewer VM steps for a program of 55 files (#2409).
+- **Breaking:** `Process.output` waits for the end of the program too; for one that closed its streams and runs on, it gives what came at the timeout, with the status `none` (#2399).
+- **Breaking:** the JSON of a `Process.Output` from an older version has no `closed`, so it no longer decodes (#2399).
+- **Breaking:** `JSON.schema` and `codec.schema` name a type of another file or `module` block in `$defs` as it is declared (`Leaf`, `Box[Leaf]`), not `@2::Leaf`; a second type of that name is `Leaf-2` (#2393).
+- `agentica test` compiles faster when groups of test files import the same modules: 35 % fewer VM steps for a package with 35 test files and `blank_line_after_end` on (#2409).
+- `agentica check` after an edit is faster for programs with one-line functions (`def f() -> T = value`): 64 % fewer VM steps for a program of 55 files (#2409).
 
 ### Fixed
 
 - `Process.wait` gives the exit status when the program has ended, also while another program that it started holds its standard error (#2399).
-- `Code.run` with `Code.Access.Run` gives the exit status, not -1, the standard error and the first 1 MiB of output of code that leaves behind a program that holds its output (#2399).
-- `agentica test` tells how a test that leaves such a program behind ended the file, a crash or an exit code, not `RUNTIME-TEST-TIMEOUT` (#2399).
+- `Code.run` with `Code.Access.Run` gives the exit status, the standard error and the first 1 MiB of output of code that leaves behind a program that holds its output (#2399).
+- `agentica test` tells how a test that leaves such a program behind ended the file, not `RUNTIME-TEST-TIMEOUT` (#2399).
 - With `--max-heap` (and `max_heap` of `std/code`), the memory of `OpenSSL.KDF.scrypt` and `pbkdf2_hmac_sha256` counts: a call that does not fit gives an error of kind `crypto.failed` (#2398).
 - After the standard output or error of a program passed 1 MiB, `Process.channel_read_line` still finds the lines that the program sends later (#2404).
 - After a kill (`SIGKILL`) of the program that called `Code.run`, the code ends soon after its time limit also while it computes a constant or is inside one long operation of the runtime (#2400).
-- Small lists, maps, structs and closures that a program drops no longer keep the big strings in them that the same task made or received from a channel: a program that made 2 GB of them peaks at about 43 MB, not 570 MB, and does not end with `RUNTIME-HEAP-LIMIT` under `--max-heap` (#2433).
-- `agentica help` accepts the method form that it prints and suggests, a value and its method (`codec.members`, `list.select`), and no longer suggests the name it was given (#2394).
+- Small lists, maps, structs and closures that a program drops no longer keep the big strings in them: a program that made 2 GB of them peaks at about 43 MB, not 570 MB, and stays under `--max-heap` (#2433).
+- `agentica help` accepts the method form that it prints and suggests (`codec.members`, `list.select`), and no longer suggests the name it was given (#2394).
 
 ## [0.50.0-beta.2] - 2026-12-25
 
@@ -2224,7 +2227,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0...HEAD
+[0.50.0]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...0.50.0
 [0.50.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...0.50.0-beta.2
 [0.50.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.49.0...0.50.0-beta.1
 [0.49.0]: https://github.com/agentica-lang/agentica/compare/0.48.0...0.49.0
