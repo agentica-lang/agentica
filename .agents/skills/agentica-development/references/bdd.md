@@ -53,8 +53,9 @@ the programming skill or the site).
   `tests/test_unit_test_groups.py` compares both.
 - Each link of a run reads its files again but takes the trees of the links
   before it for the texts that did not change (`Modules.Parses`), so node ids
-  have gaps: no id may reach the bytes. The trees that a folder did not use go
-  when the next one is linked (`Modules.used_parses`).
+  have gaps: no id may reach the bytes as it is (`regex_names`). The trees that
+  a folder does not use go after its first link, or at its end when it has one
+  file (`Modules.used_parses`).
 - Discovery is in the driver because `File.stat` follows links: `File.lstat`
   sees links, folder links are skipped, and an unreadable folder or entry, a
   broken `.feature` link or a name with U+FFFD (what `Dir.list` leaves for

@@ -62,7 +62,8 @@ def compile(
         if group.roots.size == folder.linked.program.roots.size
           written = written.union(try compile_group(folder, group.roots, settings, done))
         elsif group.roots.size > 1
-          # Linked again, so that its tables have no place for the nodes of the other files.
+          # Linked again, so that the numbers of its modules (`@N::`) and nodes (Linker.id_ranges) do not count the
+          # other files, and its bytes stay the same when one of those changes.
           again = link(group.roots.map do |root: String| folder.files[root] end, settings, parses)
           parses = again.parses
           case again.linked
@@ -111,8 +112,8 @@ struct Group
 end
 
 # Links the files, with the trees of `parses`, and lets go of those that no link of the folder read: the first reads
-# every file of the folder, so the trees of the folder before do not wait for its check. Of two links to one file only
-# one is here.
+# every file of the folder, so the trees of the folder before do not wait for its check. One file alone is not linked
+# here, and the trees stay until it is compiled. Of two links to one file only one is here.
 def link(files: List[Missed], settings: Env.Settings, parses: Modules.Parses) -> Link
   by_key: Map[String, Missed] = {}
   for file in files
