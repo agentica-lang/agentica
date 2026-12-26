@@ -1,11 +1,11 @@
 /*
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), on by default with libgc.
  * AGENTICA_GC_YOUNG can select `off` or `check`. Value constructors bump-allocate in chunks that the running task
- * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task
- * has bumped about 1 MiB or made 8 MiB of big objects, or a collection ran, the evacuation copies the young values
- * that its frames reach into the collector and lets the chunk go; at the end of a turn it lets every chunk go, when
- * the task parks (YOUNG_PARK) or holds its share of a budget that is spent (YOUNG_BUDGET). agc_escape copies values
- * before another task or an object without a tracer gets them. Core layer.
+ * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has
+ * bumped about 1 MiB or made or received 8 MiB of big objects, or a collection ran, the evacuation copies the young
+ * values that its frames reach into the collector and lets the chunk go; at the end of a turn it lets every chunk go,
+ * when the task parks (YOUNG_PARK) or holds its share of a budget that is spent (YOUNG_BUDGET). agc_escape copies
+ * values before another task or an object without a tracer gets them. Core layer.
  */
 #include "core.h"
 
@@ -41,16 +41,17 @@
 #define YOUNG_PARK ((size_t)64 * 1024)
 #endif
 /* In a dropped list a string of 20 KB takes about 33 bytes of the window and stays alive in the collector: 1 MiB of
-   such lists kept 640 MB (#2433). So a task also evacuates once it has made this many bytes of big objects there. */
+   such lists kept 640 MB (#2433). So a task also evacuates once it has made or received this many bytes of big
+   objects there. */
 #define YOUNG_LARGE ((size_t)8 * 1024 * 1024)
-/* The chunks of the tasks of a runtime that can run, and the big objects they made, together (agc_young.sum). Over
-   YOUNG_BUDGET a task that ends a turn with its share of the budget or more (the budget by the number of tasks)
-   evacuates and lets them go, so many tasks that run in turns hold about the budget and not a window each. A sum over
-   the budget has a task with its share, so the evacuations bring it down: no task evacuates turn after turn for
-   nothing. The exception is a task whose registers are more than its chunks: it keeps them, so tasks deep in a
-   recursion can stay over the budget, each by at most about YOUNG_DEEP. A parked task that kept chunks is not in the
-   sum, which it cannot bring down until it runs, and a task whose park failed is out until its next turn: the sum is
-   then low, and the budget only looser. */
+/* The chunks of the tasks of a runtime that can run, and the big objects they made or received, together
+   (agc_young.sum). Over YOUNG_BUDGET a task that ends a turn with its share of the budget or more (the budget by the
+   number of tasks) evacuates and lets them go, so many tasks that run in turns hold about the budget and not a window
+   each. A sum over the budget has a task with its share, so the evacuations bring it down: no task evacuates turn
+   after turn for nothing. The exception is a task whose registers are more than its chunks: it keeps them, so tasks
+   deep in a recursion can stay over the budget, each by at most about YOUNG_DEEP. A parked task that kept chunks is
+   not in the sum, which it cannot bring down until it runs, and a task whose park failed is out until its next turn:
+   the sum is then low, and the budget only looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
@@ -350,7 +351,8 @@ bool agc_young_collected(agc_young *y) {
   return true;
 }
 
-/* Without a window nothing young can hold V. One with no chunks counts it, since the turn may still take one. */
+/* A task without a window does not count V: that misses at most the first value, whose Result may open the window. A
+   window with no chunks counts it, since the turn may still take one. */
 void agc_young_received(agc_value v) {
   size_t size = 0;
   if (v.tag == AGC_T_STRING) size = ((const agc_string *)v.as.p)->bytes;

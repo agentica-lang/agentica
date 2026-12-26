@@ -764,8 +764,8 @@ typedef struct {
      parked task that kept chunks (agc_young_parked), which cannot give them back until it runs. */
   size_t taken;
   bool uncounted;
-  /* The bytes of the big objects that the task made in the collector in the turns of this window, which the window's
-     values may keep alive (agc_young_settle). In the sum of the runtime with `taken`. */
+  /* The bytes of the big objects that the task made in the collector or received in the turns of this window, which
+     the window's values may keep alive (agc_young_settle). In the sum of the runtime with `taken`. */
   size_t large;
   /* agc_gc_number when the window began, or when a collection last made an evacuation due (agc_young_collected). */
   uint64_t collection;
@@ -792,7 +792,8 @@ typedef struct {
   /* The bytes of the chunks, and of the big objects (`large`), of the tasks of this runtime that can run
      (agc_runtime.young_taken); NULL counts none. */
   _Atomic size_t *sum;
-  /* The bytes of the big objects that the task made in this turn, in the collector (large_block, vm/value.c). */
+  /* The bytes of the big objects that the task made in the collector (large_block, vm/value.c) or received in this
+     turn. */
   size_t made;
 } agc_young;
 /* agc_alloc and agc_alloc_atomic for an immutable value: in the young space of the task that the thread runs, if any

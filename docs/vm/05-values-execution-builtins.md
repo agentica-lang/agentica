@@ -222,11 +222,11 @@ does not make obvious:
   MiB of them (`YOUNG_LARGE`), or the bytes of the registers when they are more,
   up to 16 MiB; the mark for the chunks of a parked task and the budget below
   take them as bytes of chunks. A String or Bytes of 2 KiB or more that the task
-  receives from a channel counts the same way (`agc_young_received`), one that
-  it receives again and again once between two collections, so passing one big
+  receives from a channel counts the same way (`agc_young_received`), the same
+  value several times in a row once between two collections, so passing one big
   value round causes no evacuation each turn. The count does not see a big value
-  inside a struct or a list that another task made, nor the result of
-  `Task.await`. For those a task with a window also evacuates at the start of
+  inside a struct or a list that another task made, nor one that `Task.await` or
+  `ATS.get` gives. For those a task with a window also evacuates at the start of
   its first turn after a collection (`agc_young_collected`): what the window's
   dropped values held in that collection, the next one frees. Without
   `--max-heap` they can so still keep a few hundred MB, as each collection

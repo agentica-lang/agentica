@@ -210,16 +210,17 @@ def main() -> Void
 end
 """
 
-# The strings of the task that holds them come from others: only a collection tells it that it keeps too much.
+# The strings come from other tasks, each in a list, so they do not count for the task that receives them: only a
+# collection tells it that it keeps too much.
 RECEIVED = """\
-def feed(out: Channel[String]) -> Void
+def feed(out: Channel[List[String]]) -> Void
   for k in 0...500
-    out.send("x" * (200000 + k % 10), 60000).unwrap!
+    out.send(["x" * (200000 + k % 10)], 60000).unwrap!
   end
 end
 
 def main() -> Void
-  texts: Channel[String] = Channel.new(16)
+  texts: Channel[List[String]] = Channel.new(16)
   4.times do |_| Task.spawn { feed(texts) } end
   seen = 0
   while seen < 2000
