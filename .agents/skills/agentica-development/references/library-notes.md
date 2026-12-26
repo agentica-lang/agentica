@@ -298,8 +298,7 @@ back. `.gitattributes` marks the toml fixture folders `-text` to keep CRLF.
 - A module that talks to a child over a channel (`std/code`, `std/bdd`): test a
   partial line, an error of 1 MiB, a child that exits before the next send
   (read its last records first), and a kill of the caller in each phase,
-  compile included. The buffers of files, sockets and zlib do not count
-  against `--max-heap`; the memory of `OpenSSL.KDF` does.
+  compile included.
 - Not retroactive: existing builtins, JSON included, stay as they are.
 
 ## Comments and style in stdlib/

@@ -365,8 +365,8 @@ same rules (owner, holds, pins, the end of the run). A dirty call holds its
 resource arguments as a `compute def` call does, and a resource it makes is
 registered when the `done` half builds the result, owned by the task that takes
 it; a dropped result frees what it made, and the end of the run frees what a
-finished call made for a task that never took it, before the registry. There
-are no GC finalizers.
+finished call made for a task that never took it, before the registry. No GC
+finalizer frees a resource.
 
 A TCP socket at N > 1 has a second send path: the scheduler calls `send()`
 itself, with `rt->sync` dropped and the writer lock held without a job

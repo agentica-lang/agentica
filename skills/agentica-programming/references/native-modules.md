@@ -74,11 +74,11 @@ end
   (`[NSApp terminate:]` does: return `NSTerminateCancel` and stop the loop),
   and a child process started there resets its signal mask.
 - Events from C (API 1.7): `waker = Native.waker()`, pass it to a `def` that
-  takes a `Native.Waker` (only as a whole parameter), then loop over
-  `waker.wait(1_000)` and a short `take_events()` that empties the module's own
-  queue. `wait` gives `ok()` or `error("native: timed out")` (positive ms);
-  only a wake, the timeout or a cancel ends it. A wake with no waiter is kept,
-  many as one, and one may be spurious: look at the queue after each `wait`.
+  takes a `Native.Waker`, then loop over `waker.wait(1_000)` and a short
+  `take_events()` that empties the module's own queue. `wait` gives `ok()` or
+  `error("native: timed out")` (positive ms); only a wake, the timeout or a
+  cancel ends it. A wake with no waiter is kept, many as one, and one may be
+  spurious: look at the queue after each `wait`.
   C calls `an_get_waker(env, term, &w)` and `an_waker_retain(w)` in the call,
   then `an_waker_wake(w)` from any thread, after it queued the event, and
   `an_waker_release(w)` once per retain; these need no env. Not from a signal
