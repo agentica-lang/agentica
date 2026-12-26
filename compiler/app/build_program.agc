@@ -62,6 +62,12 @@ def portable(program: Ir.Program, linked: Linker.Linked) -> Ir.Program
   )
 end
 
+## The program with a space for each character of its source texts, line breaks apart: the lines and columns of the
+## spans stay valid, which the loader checks.
+def without_source(program: Ir.Program) -> Ir.Program
+  program.with(sources: program.sources.map { |source: Ir.SourceFile| source.with(text: blank(source.text)) })
+end
+
 ## What `linked`, lowered to `program`, needs and warns about, or its first problem as a file with the flags `deny`.
 def review(linked: Linker.Linked, program: Ir.Program, deny: List[String]) -> Reviewed
   hosts = Set.new(linked.modules.filter { |module| module.host }.map { |module| module.block })
@@ -226,6 +232,14 @@ def needs(uses: List[Use], modules: List[Linker.LinkedModule]) -> Review
   end
 
   Review(libraries: libraries, warnings: warnings)
+end
+
+def blank(text: String) -> String = text.split("\n").map(&blank_line).join("\n")
+
+def blank_line(line: String) -> String
+  return "#{" " * (line.length - 1)}\r" if line.end_with?("\r")
+
+  " " * line.length
 end
 
 def left_out(use: Use, package: String) -> Problems.Problem

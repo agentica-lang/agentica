@@ -446,6 +446,12 @@ static void print_ai(FILE *err, const agc_program *p, const agc_outcome *outcome
   }
 }
 
+static void put_stack_after(FILE *err, const agc_program *p, const agc_outcome *outcome) {
+  if (!outcome->stack.shown) return;
+  fputs("  = stack, innermost first:\n", err);
+  put_stack_text(err, p, &outcome->stack);
+}
+
 static void print_plain(FILE *err, const agc_program *p, const agc_outcome *outcome, bool task) {
   const agc_span *span = &p->spans[outcome->span];
   const agc_source *source = &p->sources[span->source];
@@ -461,6 +467,15 @@ static void print_plain(FILE *err, const agc_program *p, const agc_outcome *outc
   put_text(err, source->name->data, source->name->bytes);
   fprintf(err, ":%u:%u error[%s]%s\n", (unsigned)line, (unsigned)column, outcome->code, task ? in_task : "");
   put_text(err, outcome->message, outcome->message_len);
+  size_t shown = l.start;
+  while (shown < l.end && trimmed(l.text[shown])) shown++;
+  if (shown == l.end) {
+    /* Nothing to mark: every line of a program built with --no-source is blank, and so may be the first line of any
+       file, where an error of the run as a whole (a deadlock) points. */
+    fputc('\n', err);
+    put_stack_after(err, p, outcome);
+    return;
+  }
   fprintf(err, "\n\n%u | ", (unsigned)line);
   put_text(err, l.text + l.start, l.end - l.start);
   fprintf(err, "\n%*s | ", gutter, "");
@@ -475,10 +490,7 @@ static void print_plain(FILE *err, const agc_program *p, const agc_outcome *outc
   }
   for (size_t i = 0; i < width; i++) fputc('^', err);
   fputc('\n', err);
-  if (outcome->stack.shown) {
-    fputs("  = stack, innermost first:\n", err);
-    put_stack_text(err, p, &outcome->stack);
-  }
+  put_stack_after(err, p, outcome);
 }
 
 void agc_print_diagnostic(FILE *err, const agc_program *p, const agc_outcome *outcome, agc_style style, bool task) {

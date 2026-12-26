@@ -222,7 +222,9 @@ def dispatch(session: Session) -> Int
   end
 
   usable = rest.size >= 1
-  if first == "compile" and !rest.include?("-o")
+  if first == "compile" and rest.include?(Options.NO_SOURCE)
+    return emit(Reply.failed(2, "agentica: #{Options.NO_SOURCE_PLACE}\n"))
+  elsif first == "compile" and !rest.include?("-o")
     return compile_ahead(session, rest)
   elsif first == "compile"
     usable = rest.size == 3 and rest[1] == "-o" and !session.options.dump and !session.options.dump_ir

@@ -9,6 +9,10 @@
 import Reply from "cli_reply"
 import Texts from "cli_text"
 
+## The option of `build --exe` alone, and what any other use of it gives.
+NO_SOURCE = "--no-source"
+NO_SOURCE_PLACE = "--no-source goes after build: agentica build --exe --no-source FILE.agc"
+
 ## What the options said, and the words after them (the command, or the source file, and its arguments).
 struct Options
   style: String
@@ -90,6 +94,8 @@ def parse(arguments: List[String], version: String) -> Parsed
       at += 1
       next
     end
+
+    return Parsed.Answer(Reply.failed(2, "agentica: #{NO_SOURCE_PLACE}\n")) if word == NO_SOURCE
 
     taken = values(word)
     if taken < 0
