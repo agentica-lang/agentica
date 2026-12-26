@@ -1,12 +1,11 @@
 /*
  * The young space of a task (#1695; docs/vm/05-values-execution-builtins.md §5.3), on by default with libgc.
  * AGENTICA_GC_YOUNG can select `off` or `check`. Value constructors bump-allocate in chunks that the running task
- * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task
- * has bumped about 1 MiB, the evacuation copies the young values that its frames reach into the collector and lets
- * the chunk go; at the end of a turn it does so from 64 KiB, and lets every chunk go, when the task parks
- * (YOUNG_PARK), and for a task that holds its share while the chunks of the tasks that can run are over their
- * budget (YOUNG_BUDGET). agc_escape copies values before another task or an object without a tracer gets them.
- * With `all` the scheduler's next task takes a chunk let go (agc_young_pool); with `check` it loses its pages. Core layer.
+ * takes from the collector, so libgc's lock is taken once per chunk (#2175). At the start of a turn, once the task has
+ * bumped about 1 MiB or made or received 8 MiB of big objects, or a collection ran, the evacuation copies the young
+ * values that its frames reach into the collector and lets the chunk go; at the end of a turn it lets every chunk go,
+ * when the task parks (YOUNG_PARK) or holds its share of a budget that is spent (YOUNG_BUDGET). agc_escape copies
+ * values before another task or an object without a tracer gets them. Core layer.
  */
 #include "core.h"
 
@@ -41,14 +40,18 @@
    that parks every few instructions (a ping-pong over a channel) keeps its window. */
 #define YOUNG_PARK ((size_t)64 * 1024)
 #endif
-/* The chunks of the tasks of a runtime that can run, together (agc_young.sum). Over YOUNG_BUDGET a task that ends a
-   turn with its share of the budget or more in chunks (the budget by the number of tasks) evacuates and lets them
-   go, so many tasks that run in turns hold about the budget and not a window each. A sum over the budget has a task
-   with its share, so the evacuations bring it down: no task evacuates turn after turn for nothing. The exception is a
-   task whose registers are more than its chunks: it keeps them, so tasks deep in a recursion can stay over the budget,
-   each by at most about YOUNG_DEEP. A parked task that kept chunks is not in the sum, which it cannot bring down
-   until it runs, and a task whose park failed is out until its next turn: the sum is then low, and the budget only
-   looser. */
+/* In a dropped list a string of 20 KB takes about 33 bytes of the window and stays alive in the collector: 1 MiB of
+   such lists kept 640 MB (#2433). So a task also evacuates once it has made or received this many bytes of big
+   objects there. */
+#define YOUNG_LARGE ((size_t)8 * 1024 * 1024)
+/* The chunks of the tasks of a runtime that can run, and the big objects they made or received, together
+   (agc_young.sum). Over YOUNG_BUDGET a task that ends a turn with its share of the budget or more (the budget by the
+   number of tasks) evacuates and lets them go, so many tasks that run in turns hold about the budget and not a window
+   each. A sum over the budget has a task with its share, so the evacuations bring it down: no task evacuates turn
+   after turn for nothing. The exception is a task whose registers are more than its chunks: it keeps them, so tasks
+   deep in a recursion can stay over the budget, each by at most about YOUNG_DEEP. A parked task that kept chunks is
+   not in the sum, which it cannot bring down until it runs, and a task whose park failed is out until its next turn:
+   the sum is then low, and the budget only looser. */
 #define YOUNG_BUDGET ((size_t)32 * 1024 * 1024)
 /* A task that parks with this many times the mark in chunks gives them back whatever it bumped: the pointer-free
    chunk of up to 1 MiB that an evacuation at the start of a turn left it, which stays whole while its rest is the
@@ -65,8 +68,9 @@ static atomic_size_t held; // NOLINT(cppcoreguidelines-avoid-non-const-global-va
 static void give_back(agc_young *y, size_t kept) {
   agc_young_window *w = y->window;
   atomic_fetch_sub_explicit(&held, w->taken - kept, memory_order_relaxed);
-  if (y->sum && !w->uncounted) atomic_fetch_sub_explicit(y->sum, w->taken - kept, memory_order_relaxed);
+  if (y->sum && !w->uncounted) atomic_fetch_sub_explicit(y->sum, w->taken - kept + w->large, memory_order_relaxed);
   w->taken = kept;
+  w->large = 0;
 }
 /* libgc's granule on 64-bit targets, the alignment agc_alloc gives. */
 #define ALIGN ((size_t)16)
@@ -253,10 +257,16 @@ static char *take(agc_young *y, size_t size, bool atomic, size_t *room, uint32_t
     row = 0;
   } else {
     part = row ? pooled(row) : NULL;
-    if (!part) part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+    if (!part) {
+      size_t made = y->made;
+      part = atomic ? agc_alloc_atomic(size) : agc_alloc(size);
+      y->made = made;
+    }
   }
+  agc_young_window *w = window_of(y);
+  if (!y->regions) w->collection = agc_gc_number();
   add_region(y, part, part + *room, row);
-  window_of(y)->taken += *room;
+  w->taken += *room;
   atomic_fetch_add_explicit(&held, *room, memory_order_relaxed);
   if (y->sum) atomic_fetch_add_explicit(y->sum, *room, memory_order_relaxed);
   return part;
@@ -325,9 +335,47 @@ bool agc_young_due(const agc_young *y, size_t scan) {
   scan = 0;
 #endif
   if (scan > YOUNG_DEEP) scan = YOUNG_DEEP;
+  if (y->regions && y->window->large >= (scan > YOUNG_LARGE ? scan : YOUNG_LARGE)) return true;
   if (scan <= YOUNG_WINDOW) return bumped(y, YOUNG_WINDOW);
   return bumped(y, scan) || (bumped(y, YOUNG_WINDOW) && agc_heap_tight());
 }
+
+/* A collection marks the registers and what they reach, so an evacuation for each one costs no more than that. It
+   bounds what the marks do not see: a value in a list that another task made, and any window near --max-heap, where the
+   collections come after half the room that is left. */
+bool agc_young_collected(agc_young *y) {
+  if (!y->regions) return false;
+  uint64_t ran = agc_gc_number();
+  if (y->window->collection == ran) return false;
+  y->window->collection = ran;
+  return true;
+}
+
+/* A task without a window does not count V: that misses at most the first value, whose Result may open the window. A
+   window with no chunks counts it, since the turn may still take one. */
+void agc_young_received(agc_value v) {
+  size_t size = 0;
+  if (v.tag == AGC_T_STRING) size = ((const agc_string *)v.as.p)->bytes;
+  if (v.tag == AGC_T_BYTES) size = ((const agc_bytes *)v.as.p)->len;
+  if (size < AGC_YOUNG_BIG || !agc_young_current || !agc_young_current->window) return;
+  agc_young_window *w = agc_young_current->window;
+  uint64_t ran = agc_gc_number();
+  if (w->received == ~(uintptr_t)v.as.p && w->received_in == ran) return;
+  w->received = ~(uintptr_t)v.as.p;
+  w->received_in = ran;
+  agc_young_current->made += size;
+}
+
+void agc_young_settle(agc_young *y) {
+  size_t made = y->made;
+  y->made = 0;
+  if (!y->regions || !made) return;
+  y->window->large += made;
+  if (y->sum) atomic_fetch_add_explicit(y->sum, made, memory_order_relaxed);
+}
+
+/* What the window keeps in use: its chunks and the big objects that they may hold. */
+static size_t holds(const agc_young_window *w) { return w->taken + w->large; }
 
 bool agc_young_park_due(const agc_young *y, size_t scan) {
   if (!y->regions) return false;
@@ -336,24 +384,30 @@ bool agc_young_park_due(const agc_young *y, size_t scan) {
   scan = 0;
 #endif
   size_t mark = scan > YOUNG_PARK ? scan : YOUNG_PARK;
-  return bumped(y, mark) || y->window->taken >= YOUNG_REST * mark;
+  return bumped(y, mark) || holds(y->window) >= YOUNG_REST * mark;
+}
+
+/* Under --max-heap at most an eighth of it: a collection frees nothing of the sum. */
+static size_t budget(void) {
+  size_t limit = agc_heap_limit();
+  return limit && limit / 8 < YOUNG_BUDGET ? limit / 8 : YOUNG_BUDGET;
 }
 
 bool agc_young_crowded(const agc_young *y) {
-  return y->regions && y->sum && atomic_load_explicit(y->sum, memory_order_relaxed) >= YOUNG_BUDGET;
+  return y->regions && y->sum && atomic_load_explicit(y->sum, memory_order_relaxed) >= budget();
 }
 
 /* The share has the same floor as the mark of a park: with many tasks it is a few KiB, and a task deep in a
    recursion would read all its registers at every turn. */
 bool agc_young_share_due(const agc_young *y, uint64_t tasks, size_t scan) {
-  size_t share = YOUNG_BUDGET / (tasks ? tasks : 1);
-  return y->regions && y->window->taken >= (share > scan ? share : scan);
+  size_t share = budget() / (tasks ? tasks : 1);
+  return y->regions && holds(y->window) >= (share > scan ? share : scan);
 }
 
 void agc_young_count(agc_young *y, bool counted) {
   agc_young_window *w = y->window;
-  if (y->sum && counted) atomic_fetch_add_explicit(y->sum, w->taken, memory_order_relaxed);
-  if (y->sum && !counted) atomic_fetch_sub_explicit(y->sum, w->taken, memory_order_relaxed);
+  if (y->sum && counted) atomic_fetch_add_explicit(y->sum, holds(w), memory_order_relaxed);
+  if (y->sum && !counted) atomic_fetch_sub_explicit(y->sum, holds(w), memory_order_relaxed);
   w->uncounted = !counted;
 }
 
@@ -489,6 +543,7 @@ void agc_evac_end(agc_evac *e) {
   agc_young *y = e->young;
   agc_young_window *w = y->window;
   e->copied = w->used - e->copied;
+  const bool sized = bumped(y, YOUNG_WINDOW);
   /* The pointer-free chunk that stays: the part bumped so far is let go without it, and its rest is the part that
      gives the chunk to a pool, later. */
   uint32_t kept = 0;
@@ -498,11 +553,14 @@ void agc_evac_end(agc_evac *e) {
     y->region[k].pool = 0;
     y->region[k].end = y->atomic.next;
   }
+  /* A window that ended early used little of its chunk: twice that size would be cleared and scanned for nothing. */
+  if (!sized) y->scanned.size = 0;
   let_go(y->region, y->regions, y->owner);
   memset(y->region, 0, y->regions * sizeof *y->region);
   if (mode == AGC_YOUNG_CHECK) y->atomic.next = y->atomic.end = NULL;
   y->regions = 0;
   w->full = 0;
+  w->collection = agc_gc_number();
   w->table = NULL;
   w->cap = w->used = 0;
   y->scanned.next = y->scanned.end = w->scanned_start = NULL;

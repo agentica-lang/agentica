@@ -1009,6 +1009,7 @@ static __attribute__((noinline)) void *large_block(size_t size, bool atomic) {
   void *p = gc_block(size, atomic);
   if (!p) p = gc_block(size, atomic);
   may_retry = false;
+  if (agc_young_current) agc_young_current->made += size;
   return p;
 }
 #endif
@@ -1017,7 +1018,7 @@ static inline void *scanned_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, false) : GC_MALLOC(size ? size : 1);
+  void *p = __builtin_expect(size >= AGC_YOUNG_BIG, 0) ? large_block(size, false) : GC_MALLOC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;
@@ -1027,7 +1028,7 @@ static inline void *atomic_block(size_t size) {
 #ifdef AGC_NO_GC
   void *p = own(size ? size : 1);
 #else
-  void *p = __builtin_expect(size >= 2048, 0) ? large_block(size, true) : GC_MALLOC_ATOMIC(size ? size : 1);
+  void *p = __builtin_expect(size >= AGC_YOUNG_BIG, 0) ? large_block(size, true) : GC_MALLOC_ATOMIC(size ? size : 1);
 #endif
   if (!p) agc_out_of_memory();
   return p;

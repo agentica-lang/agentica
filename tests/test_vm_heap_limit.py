@@ -169,6 +169,100 @@ def main() -> Void
 end
 """
 
+# 200 MB of strings of 20 KB, each in a small value that is dropped at once. The holder is in a young chunk of its task
+# (vm/nursery.c), where it takes 100 bytes or so; the string is in the collector.
+HOLDERS = """\
+struct Box
+  text: String
+end
+
+def text(k: Int) -> String = "x" * (20000 + k % 10)
+
+def in_list(k: Int) -> Int = [text(k)].size
+
+def in_map(k: Int) -> Int
+  map: Map[Int, String] = {}
+  map.put(k, text(k)).size
+end
+
+def in_struct(k: Int) -> Int
+  box = Box(text: text(k))
+  box.text.size - 19999
+end
+
+def in_closure(k: Int) -> Int
+  held = text(k)
+  less: Fn[Int, Int] = ->(n) { held.size - n }
+  less.call(19999)
+end
+
+def rounds(hold: Fn[Int, Int]) -> Int
+  total = 0
+  for k in 0...10000
+    total += hold.call(k)
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(rounds(&HOLD) > 0)
+end
+"""
+
+# The strings come from other tasks, each in a list, so they do not count for the task that receives them: only a
+# collection tells it that it keeps too much.
+RECEIVED = """\
+def feed(out: Channel[List[String]]) -> Void
+  for k in 0...500
+    out.send(["x" * (200000 + k % 10)], 60000).unwrap!
+  end
+end
+
+def main() -> Void
+  texts: Channel[List[String]] = Channel.new(16)
+  4.times do |_| Task.spawn { feed(texts) } end
+  seen = 0
+  while seen < 2000
+    seen += [texts.recv(60000).unwrap!].size
+  end
+
+  puts(seen)
+end
+"""
+
+# 100 tasks that take turns, each with a window of its own.
+MANY_HOLD = """\
+def work(id: Int) -> Int
+  total = 0
+  for k in 0...1000
+    total += ["x" * (20000 + k + id)].size
+  end
+
+  total
+end
+
+def main() -> Void
+  tasks = (1..100).to_a.map { |id| Task.spawn { work(id) } }
+  puts(tasks.map { |t| Task.await(t) }.sum)
+end
+"""
+
+# Each delete of a map that has as many dead keys as live ones copies its list of keys, 64 KB here.
+MAP_KEYS = """\
+def main() -> Void
+  empty: Map[Int, Int] = {}
+  full = (0...4000).to_a.reduce(empty) do |map, k| map.put(k, k) end
+  half = (0...2000).to_a.reduce(full) do |map, k| map.delete(k) end
+  total = 0
+  for k in 0...4000
+    total += half.delete(2000 + k % 2000).size
+  end
+
+  puts(total)
+end
+"""
+
 CODE = "RUNTIME-HEAP-LIMIT"
 
 
@@ -202,6 +296,18 @@ def test_the_flag_reaches_a_program_run_from_its_source(tmp_path):
 def test_garbage_does_not_count(tmp_path):
     result = run_vm(compile_text(CHURNS, "churns", tmp_path), "--max-heap", "48M", timeout=scaled(120))
     assert (result.code, result.stdout, result.stderr) == (0, "142888890\n", ""), result
+
+
+@skip_if(OTHER_BUILD, SKIP_BUILD, "needs the collector of the default build")
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("name, text, out", [
+    *((hold, HOLDERS.replace("HOLD)", hold + ")"), "true") for hold in ("in_list", "in_map", "in_struct", "in_closure")),
+    ("received", RECEIVED, "2000"), ("many", MANY_HOLD, "100000"),
+    ("map_keys", MAP_KEYS, "7996000")])
+def test_what_dropped_values_hold_does_not_count(tmp_path, name, text, out, schedulers):
+    result = run_vm(compile_text(text, name, tmp_path), "--schedulers", schedulers, "--max-heap", "64M",
+                    timeout=scaled(120))
+    assert (result.code, result.stdout, result.stderr) == (0, out + "\n", ""), result
 
 
 def test_a_limit_under_the_starting_heap_only_stops_its_growth(tmp_path):

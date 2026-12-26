@@ -1327,7 +1327,9 @@ static size_t register_bytes(const agc_vm *vm, const agc_task *t) {
 }
 
 /* An evacuation at the start of a turn is due. The registers are looked at only once the fixed mark is passed. */
-static bool start_due(const agc_vm *vm, const agc_task *t) {
+static bool start_due(const agc_vm *vm, agc_task *t) {
+  if (!t->young.regions) return false;
+  if (agc_young_collected(&t->young)) return true;
   return agc_young_due(&t->young, 0) && agc_young_due(&t->young, register_bytes(vm, t));
 }
 
@@ -1363,6 +1365,7 @@ static bool run_task(agc_vm *vm, agc_task *t) {
   /* The result of a task that returned, before its chunks go and another task reads it. */
   if (young && agc_young_on && !t->frame_count) t->result = agc_escape(t->result);
   if (young) agc_young_leave(outer);
+  if (young && agc_young_on && t->young.made) agc_young_settle(&t->young);
   /* A task that waits gives its window back first, and so does every task while all of them hold too much: it is
      still this scheduler's until agc_task_end_turn publishes the park or queues it, as at the start of a turn. */
   if (young && agc_young_on && ran && r != AGC_TURN_DONE && end_due(vm, t, r == AGC_TURN_PARKED))

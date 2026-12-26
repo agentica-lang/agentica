@@ -213,6 +213,26 @@ does not make obvious:
   task's register file after it and the copies that it made itself (not the
   escapes before it). The GC stress build evacuates at the start of every turn
   after one that bumped.
+- A window's bytes do not say what its values keep alive: in a dropped list a
+  string of 20 KB, which is in libgc, takes about 33 bytes of the window, so 1
+  MiB of such lists kept 640 MB (#2433). So the big objects count too:
+  `large_block` (`vm/value.c`, 2 KiB and more) adds each to the task that the
+  thread runs, and the end of the turn adds them to its window
+  (`agc_young_settle`). An evacuation is also due at the start of a turn after 8
+  MiB of them (`YOUNG_LARGE`), or the bytes of the registers when they are more,
+  up to 16 MiB; the mark for the chunks of a parked task and the budget below
+  take them as bytes of chunks. A String or Bytes of 2 KiB or more that the task
+  receives from a channel counts the same way (`agc_young_received`), the same
+  value several times in a row once between two collections, so passing one big
+  value round causes no evacuation each turn. The count does not see a big value
+  inside a struct or a list that another task made, nor one that `Task.await` or
+  `ATS.get` gives. For those a task with a window also evacuates at the start of
+  its first turn after a collection (`agc_young_collected`): what the window's
+  dropped values held in that collection, the next one frees. Without
+  `--max-heap` they can so still keep a few hundred MB, as each collection
+  counts them as live and sizes the next interval from them. After an evacuation
+  that came before 1 MiB was bumped, the next chunk with pointers starts at 32
+  KiB again: the next size would be cleared and scanned mostly empty.
 - The escape barrier: `agc_escape(v)` returns `v` with what it reaches in the
   running task's chunks copied into libgc. A store of a value where another
   task can read it, or in an object that no evacuation follows, stores the
@@ -263,15 +283,15 @@ does not make obvious:
   frame when they are more: the evacuation reads them all, so a task that
   parks deep in a recursion does not pay for that at every park. A task parked
   under both marks keeps its chunks, usually about 64 KiB, under 256 KiB.
-  When the task yields: while the chunks of the tasks that can run are over
-  32 MiB together
-  (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a task
-  that holds its share, the budget by the number of tasks, and at least the
+  When the task yields: while the chunks of the tasks that can run, with their
+  big objects, are over 32 MiB together, or an eighth of `--max-heap` when that
+  is less (`agc_runtime.young_taken`, `YOUNG_BUDGET` in `vm/nursery.c`), for a
+  task that holds its share, the budget by the number of tasks, and at least the
   bytes of its registers. A sum over the budget has a task with its share, so
-  those evacuations bring it down (but for a task whose registers are more
-  than its chunks); a parked task that kept chunks is not in the sum
-  (`agc_young_parked`), which it could only pin. So many tasks that run in
-  turns hold about the budget, not a window each.
+  those evacuations bring it down (but for a task whose registers are more than
+  its chunks); a parked task that kept chunks is not in the sum
+  (`agc_young_parked`), which it could only pin. So many tasks that run in turns
+  hold about the budget, not a window each.
 - A collection takes the chunks of every task that is parked with some. A task
   cannot know when it parks whether it waits for long, so the marks above keep a
   short wait cheap, and the collection decides later, as a collector retires the
