@@ -177,6 +177,30 @@ static void test_unbounded(void) {
   assert(failed(recv(main_task, full, 0), "channel: closed"));
 }
 
+static agc_value text(size_t bytes) { return agc_string_value(agc_new_string(bytes, bytes)); }
+
+/* A big String counts for the window of the task that receives it, buffered or handed over at a wake, and not for its
+   sender's or for one whose wait timed out. */
+static void test_received_bytes(void) {
+  agc_young_window window = {0}, other = {0};
+  agc_young receiver = {.window = &window}, sender = {.window = &other};
+  agc_young *outer = agc_young_current;
+  agc_value ch = make_channel(2), first = text(5000), second = text(3000);
+  agc_task *t = agc_test_task();
+  agc_young_current = &sender;
+  now(main_task, SEND, (agc_value[]){ch, first, agc_int(0)});
+  assert(!sender.made);
+  agc_young_current = &receiver;
+  assert(agc_as_result(&vm, recv(t, ch, 0))->ok && receiver.made == 5000);
+  wait_recv(t, ch, 60000);
+  now(main_task, SEND, (agc_value[]){ch, second, agc_int(0)});
+  assert(receiver.made == 5000 && next_ready() == t);
+  assert(agc_as_result(&vm, recv(t, ch, 60000))->ok && receiver.made == 8000);
+  assert(!agc_as_result(&vm, recv(t, ch, 0))->ok && receiver.made == 8000);
+  settle();
+  agc_young_current = outer;
+}
+
 static void test_receiver_order(void) {
   agc_value ch = make_channel(2);
   agc_task *a = agc_test_task(), *b = agc_test_task(), *c = agc_test_task();
@@ -956,6 +980,7 @@ static void test_plain_channel_not_kept_alive(void) {
 static void all(void) {
   test_ring();
   test_unbounded();
+  test_received_bytes();
   test_receiver_order();
   test_sender_order();
   test_cancelled_receiver();

@@ -232,6 +232,23 @@ int main(void) {
     assert(!agc_young_due(&young, 0));
     (void)agc_alloc_young_atomic(large);
     agc_young_settle(&young);
+    /* A big value received counts, once between two collections; a small one does not. */
+    char *text = agc_alloc_atomic(3000);
+    memset(text, 'x', 3000);
+    agc_value big_text = agc_string_value(agc_make_string(text, 3000, 3000));
+    agc_value other = agc_string_value(agc_make_string(text, 3000, 3000));
+    young.made = 0;
+    agc_young_received(agc_string_value(agc_make_string("small", 5, 5)));
+    assert(!young.made);
+    agc_young_received(big_text);
+    agc_young_received(big_text);
+    assert(young.made == 3000);
+    agc_young_received(other);
+    assert(young.made == 6000);
+    agc_gc_collect();
+    agc_young_received(other);
+    assert(young.made == 9000);
+    young.made = 0;
     assert(agc_young_due(&young, 0) && !agc_young_due(&young, (size_t)16 << 20));
 #endif
     /* A collection makes one evacuation due. */

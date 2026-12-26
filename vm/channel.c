@@ -411,7 +411,7 @@ agc_recv_status agc_channel_receive(agc_vm *vm, agc_channel *c, int64_t timeout,
   agc_value reason = c->reason;
   unlock(vm, c);
   switch (s) {
-    case DONE: return AGC_RECV_VALUE;
+    case DONE: agc_young_received(*out); return AGC_RECV_VALUE;
     case CLOSED:
       if (agc_is(reason, AGC_T_VOID)) return AGC_RECV_CLOSED;
       *out = agc_result_value(false, reason);

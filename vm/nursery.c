@@ -340,7 +340,7 @@ bool agc_young_due(const agc_young *y, size_t scan) {
 }
 
 /* A collection marks the registers and what they reach, so an evacuation for each one costs no more than that. It
-   bounds what the marks do not see: a value that another task made, and any window near --max-heap, where the
+   bounds what the marks do not see: a value in a list that another task made, and any window near --max-heap, where the
    collections come after half the room that is left. */
 bool agc_young_collected(agc_young *y) {
   if (!y->regions) return false;
@@ -348,6 +348,20 @@ bool agc_young_collected(agc_young *y) {
   if (y->window->collection == ran) return false;
   y->window->collection = ran;
   return true;
+}
+
+/* Without a window nothing young can hold V. One with no chunks counts it, since the turn may still take one. */
+void agc_young_received(agc_value v) {
+  size_t size = 0;
+  if (v.tag == AGC_T_STRING) size = ((const agc_string *)v.as.p)->bytes;
+  if (v.tag == AGC_T_BYTES) size = ((const agc_bytes *)v.as.p)->len;
+  if (size < AGC_YOUNG_BIG || !agc_young_current || !agc_young_current->window) return;
+  agc_young_window *w = agc_young_current->window;
+  uint64_t ran = agc_gc_number();
+  if (w->received == ~(uintptr_t)v.as.p && w->received_in == ran) return;
+  w->received = ~(uintptr_t)v.as.p;
+  w->received_in = ran;
+  agc_young_current->made += size;
 }
 
 void agc_young_settle(agc_young *y) {
