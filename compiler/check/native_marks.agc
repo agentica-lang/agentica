@@ -41,6 +41,14 @@ def check(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], clean:
   ok(true)
 end
 
+## Whether a mark means the function: its own, or that of its file (`file_marked`), which means every function with a
+## body but `main` and the derivations.
+def marked?(node: Ast.FunctionDecl, file_marked: Bool) -> Bool
+  return covered?(node) if file_marked
+
+  node.attributes.any? do |attribute: Ast.Attribute| attribute.name == Ast.NATIVE_MARK end
+end
+
 private
 
 PURE = "pure"
@@ -63,11 +71,16 @@ def markable?(declarations: List[Ast.Decl]) -> Bool
     case decl
       Ast.Decl.Export(node) -> markable?([node.declaration])
       Ast.Decl.Module(node) -> markable?(node.declarations)
-      Ast.Decl.Function(node) ->
-        node.native.none? and node.host.none? and node.name != "main" and !Derivations.derivation?(node)
+      Ast.Decl.Function(node) -> covered?(node)
       _ -> false
     end
   end
+end
+
+def covered?(node: Ast.FunctionDecl) -> Bool
+  return false if node.native.some? or node.host.some?
+
+  T.display_name(node.name) != "main" and !Derivations.derivation?(node)
 end
 
 def check_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, file_marked: Bool) -> Result[Bool]

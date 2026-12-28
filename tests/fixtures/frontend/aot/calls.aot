@@ -1,0 +1,12 @@
+fits fn0 "gcd"
+fits fn2 "fib"
+fits fn3 "coprime?"
+fits fn4 "even?"
+fits fn5 "odd?"
+fits fn10 "ticks"
+refused fn6 "down" at calls.agc:38:3: calls up, which stays bytecode: shown builds a String
+refused fn7 "up" at calls.agc:42:34: calls shown, which stays bytecode: shown builds a String
+refused fn9 "far" at calls.agc:47:26: calls down, which stays bytecode: shown builds a String
+refused fn11 "ticks_in_the_middle" at calls.agc:62:3: calls ticks_in_the_middle, which calls Task.pass
+refused fn12 "calls_ticks" at calls.agc:66:34: calls ticks, which calls Task.pass
+refused fn13 "calls_calls_ticks" at calls.agc:69:40: calls calls_ticks, which stays bytecode: calls_ticks calls ticks, which calls Task.pass

@@ -1,0 +1,19 @@
+refused fn0 "constant" at refused.agc:14:35: reads a module constant that is not one literal
+refused fn1 "text" at refused.agc:16:27: builds a String
+refused fn2 "takes_text" at refused.agc:18:1: has a parameter that is not an Int, a Float or a Bool: s
+refused fn3 "takes_int8" at refused.agc:20:1: has a parameter that is not an Int, a Float or a Bool: n
+refused fn4 "generic" at refused.agc:22:1: has a parameter that is not an Int, a Float or a Bool: x
+refused fn5 "list" at refused.agc:24:27: uses a List
+refused fn6 "struct_of" at refused.agc:26:32: uses a struct
+refused fn7 "optional" at refused.agc:28:32: uses an enum or an Optional
+refused fn8 "result" at refused.agc:30:37: calls a builtin that has no C
+refused fn9 "block" at refused.agc:33:7: uses a function value
+refused fn10 "range" at refused.agc:38:8: uses a Range value
+refused fn11 "prints" at refused.agc:48:3: calls a builtin that has no C
+refused fn12 "map" at refused.agc:51:26: uses a Map
+refused fn13 "none_of" at refused.agc:54:26: uses an enum or an Optional
+refused fn14 "literal" at refused.agc:59:10: uses a String
+refused fn15 "wide" at refused.agc:63:30: uses a UInt64
+refused fn16 "narrow" at refused.agc:65:33: uses a Float32
+refused fn17 "two_reasons" at refused.agc:67:34: uses a List
+refused fn19 "inner" at refused.agc:11:30: builds a String

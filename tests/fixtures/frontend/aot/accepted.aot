@@ -1,0 +1,8 @@
+fits fn0 "ints"
+fits fn1 "floats"
+fits fn2 "mixed"
+fits fn3 "compared"
+fits fn4 "branches"
+fits fn5 "cases"
+fits fn6 "loops"
+fits fn7 "passes"

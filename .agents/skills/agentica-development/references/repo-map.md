@@ -24,6 +24,7 @@ compiler/         # the front end: one folder per context (placement and imports
   catalog/        # the builtin catalog (imports only syntax/): builtins_data.agc (records, enums), builtins_<module>.agc (rows) and prelude_data.agc (by hand)
   lower/          # the IR and lowering; lower_tables.agc holds VM_BUILTINS
   bytecode/       # the writer; bytecode_tables.agc holds the format and OPCODES (same order as agc_opcode in vm/value.h)
+  aot/            # which functions marked `@Native(pure)` can be C, and why the others cannot (stages.md)
   docs/           # `agentica doc`
   query/          # the printers of the query commands (frontend.md)
   diagnostics/    # the diagnostic model and its printers; problem.agc: how a stage packs a failure (`Problem`)
