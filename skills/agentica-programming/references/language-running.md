@@ -46,6 +46,22 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   files, not `std/` or fetched packages), a failed run too; the JIT is off for
   that run. `agentica test --coverage` (no file) writes the coverage of the
   sources a test run ran to `coverage/lcov.info` (`bdd.md`).
+- `@Native(pure)` above a `def` (or `@Native(pure, file)` as the first lines of
+  a file) has a run, `test` and `compile` build it as C with the system C
+  compiler (`CC`); `check` does not. Results and errors are the same, only
+  faster. Mark long loops and deep recursions whose parameters are `Int`,
+  `Float` or `Bool`, and that use only those, control flow, `Int.to_f`,
+  `Task.pass` and functions that fit too: no String, List, Map, struct, enum,
+  Result, closure or other builtin. One that does not fit warns
+  `AOT-UNSUPPORTED` with the reason and runs as bytecode. A tiny function that
+  other code calls millions of times gains nothing.
+- A long marked loop keeps its scheduler, and when every scheduler is in such a
+  loop, timeouts, cancels and the end of `main` wait: count turns and pass,
+  `Task.pass() if i % 10000 == 0`.
+- `compile -o OUT.agcb` puts the library beside as `OUT.agcb.aot.so` (`.aot.dll`,
+  `.aot.dylib`); copy the two together. No C compiler is the warning
+  `AOT-UNBUILT`, and the program runs as bytecode. `--aot=off` turns all of it
+  off; `--deny-native` and `--sandbox` too. `build --exe` carries bytecode only.
 - `agentica compile FILE.agc -o OUT.agcb` writes bytecode;
   `agentica run [FLAGS] -- OUT.agcb [ARGS...]` runs it, on the same Agentica
   version only. Flags go before `--` (`--max-steps`, `--max-heap`,

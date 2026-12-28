@@ -3,6 +3,7 @@
 ## for a run and for `compile`; they import no stage of the front end.
 
 import SourceRoot from "../bdd/bdd_source_root"
+import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import Env from "../modules/link_env"
 import NativePrebuilt from "../packages/native_prebuilt"
@@ -42,6 +43,16 @@ def settings(settings: Env.Settings, deny: List[String]) -> Env.Settings
   settings.with(native_denied: true)
 end
 
+## What a run, `test` or `compile` does about the C of marked functions. `off` says --aot=off or --coverage, whose
+## counts are those of the interpreter. `warned` prints a warning about that C, and `summed` adds the count of
+## `compile`.
+def aot(off: Bool, deny: List[String], warned: Fn[Problems.Problem, Void], summed: Bool) -> Env.Aot
+  return Env.Aot.Off if off
+  return Env.Aot.Denied(warned) if deny.size > 0
+
+  Env.Aot.Build(warned, summed)
+end
+
 ## The settings with the native policy of the command line (`--native-build`, `--native-prebuilt-only`) and of the
 ## environment (AGENTICA_NATIVE_BUILD, AGENTICA_NATIVE_PREBUILT_ONLY: `all` or `NAME,...`), the flags first. A bad
 ## name, or a module that one of them both builds and does not, is the text of the usage error.
@@ -67,10 +78,15 @@ def cache_plan(options: Options.Options, settings: Env.Settings, verb: String, s
   BytecodeCache.plan(settings, source, wanted)
 end
 
-## The hand-off of the program `bytes` of the file `rest[0]`: the VM gets the options in a fixed order, and the
-## program the words after the file as its arguments.
-def launch(options: Options.Options, rest: List[String], bytes: Bytes) -> Launch.Launch
-  Launch.Launch(bytes: bytes, flags: vm_flags(options, rest[0]), arguments: rest.drop(1))
+## The hand-off of the program `bytes` of the file `rest[0]`, with the library of its kernels ("" without one): the VM
+## gets the options in a fixed order, and the program the words after the file as its arguments.
+def launch(options: Options.Options, rest: List[String], bytes: Bytes, kernels: String) -> Launch.Launch
+  flags = vm_flags(options, rest[0])
+  if kernels != ""
+    flags = flags.concat(["--aot-library", kernels])
+  end
+
+  Launch.Launch(bytes: bytes, flags: flags, arguments: rest.drop(1))
 end
 
 ## The options that limit a program wherever it runs, for a run and for a file of `build`, in a fixed order.

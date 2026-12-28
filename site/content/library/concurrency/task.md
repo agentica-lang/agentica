@@ -461,7 +461,7 @@ Task.pass() -> Void
 
 Gives the turn to the other tasks. The caller goes to the back of the run queue, behind the tasks that are ready, and goes on at once when none is; with `--schedulers 1` all of them run before it goes on. A cancelled task ends at the call. In a [callback that C calls](/library/io-and-system/native/types/#callbacks) no other task of its scheduler runs at the call, as with `Task.sleep(0)`, so a loop there that waits for one may never end.
 
-The VM ends turns by itself, so most programs never call it. Call it where another task must not wait for the turn to end, as in a long loop, and every so many turns of the loop, not at each one: each call costs a switch.
+The VM ends turns by itself, so most programs never call it; a [compiled function](/cli/#compiled-functions) keeps its turn until it returns or calls it. Call it where another task must not wait for the turn to end, as in a long loop, and every so many turns of the loop, not at each one: each call costs a switch.
 
 ```agentica
 def sum(n: Int) -> Int

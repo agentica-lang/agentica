@@ -8,6 +8,7 @@
 ## user asked for. A failure to compile a test file or the step program is not: it goes to the runner, which reports it
 ## as the error of that file.
 
+import Kernels from "../app/kernels"
 import Pipeline from "../app/pipeline"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
 import Problems from "../diagnostics/problem"
@@ -93,7 +94,7 @@ def inside(directory: String, options: Opts.Options, settings: Env.Settings, tem
     Pipeline.Compiled.Rejected(problem) ->
       message = "the BDD runner does not compile: #{problem.message}"
       Report.infrastructure(message, options.vm, options)
-    Pipeline.Compiled.Bytes(bytes) ->
+    Pipeline.Compiled.Bytes(bytes, _) ->
       file = "#{directory}/runner.agcb"
       written = write_bytes(file, bytes)
       return Report.infrastructure(written.message, temporary, options) if !written.ok?
@@ -266,7 +267,7 @@ def compile_steps(directory: String, options: Opts.Options, given_settings: Env.
   settings = given_settings.with(test_build: true)
   source = "#{directory}/steps.agc"
   root = ""
-  compiled = Pipeline.Compiled.Bytes("".bytes)
+  compiled = Pipeline.Compiled.Bytes("".bytes, "")
   if options.steps.size == 0 and embedded?(settings)
     return ok(Steps(bytecode: "", source: EMBEDDED_STEPS_SOURCE, root: root, failure: "", given: false))
   elsif options.steps.size == 0
@@ -284,8 +285,10 @@ def compile_steps(directory: String, options: Opts.Options, given_settings: Env.
     Pipeline.Compiled.Rejected(problem) ->
       error_text = JSON.encode(DiagnosticJson.json(problem))
       ok(Steps(bytecode: bytecode, source: source, root: root, failure: error_text, given: given))
-    Pipeline.Compiled.Bytes(bytes) ->
+    Pipeline.Compiled.Bytes(bytes, kernels) ->
       try write_bytes(bytecode, bytes)
+      # Without its kernels the program runs as bytecode.
+      _ = Kernels.place(kernels, bytecode, settings)
       ok(Steps(bytecode: bytecode, source: source, root: root, failure: "", given: given))
   end
 end
@@ -302,13 +305,23 @@ def compile_tests(
 ) -> Result[List[Discover.Entry]]
   tested = settings.with(test_file: true)
   write = ->(at: Int, bytes: Bytes) { write_bytes(test_bytecode(directory, at), bytes) }
+  place = ->(at: Int, kernels: String) {
+    # Without its kernels the test file runs as bytecode.
+    if kernels != ""
+      _ = Kernels.place(kernels, test_bytecode(directory, at), tested)
+    end
+  }
+
   missed: List[Group.Missed] = []
   at = 0
   for entry in entries
     if entry.kind == "tests" and entry.problem == ""
       plan = BytecodeCache.plan(tested, entry.path, cached)
       case BytecodeCache.lookup(plan, tested)
-        BytecodeCache.Lookup.Hit(bytes, _) -> try write.call(at, bytes)
+        BytecodeCache.Lookup.Hit(bytes, _, kernels) ->
+          try write.call(at, bytes)
+          place.call(at, BytecodeCache.library_of(kernels))
+
         BytecodeCache.Lookup.Miss(read) -> missed = missed.push(Group.Missed(at: at, path: entry.path, plan: read))
       end
     end
@@ -326,7 +339,9 @@ def compile_tests(
       parses = alone.parses
       case alone.compiled
         Pipeline.Compiled.Rejected(problem) -> problems = problems.put(file.at, problem)
-        Pipeline.Compiled.Bytes(bytes) -> try write.call(file.at, bytes)
+        Pipeline.Compiled.Bytes(bytes, kernels) ->
+          try write.call(file.at, bytes)
+          place.call(file.at, kernels)
       end
     end
 

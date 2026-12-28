@@ -38,7 +38,7 @@ static const char run_name[] = "agentica run";
 
 static const char usage[] =
   "usage: agentica run [--version] [--max-steps N] [--max-heap SIZE] [--max-depth N] [--seed N] [--flush-timeout MS] "
-  "[--schedulers N] [--jit MODE] [--deny-run] "
+  "[--schedulers N] [--jit MODE] [--aot=off] [--deny-run] "
   "[--deny-net] [--deny-fs] [--deny-env] [--deny-native] [--sandbox] [--ai|--json] [--source-root DIR] "
   "[--coverage FILE] [--program-name PATH] -- <file.agcb> [args...]\n"
   "  --program-name PATH is System.program_name (the file by default)\n"
@@ -48,7 +48,8 @@ static const char usage[] =
   "wins); --schedulers 1 runs one task at a time, in a fixed order\n"
   "  --jit MODE (off, on or always; or AGENTICA_JIT, the flag wins) compiles hot functions to machine code: "
   "on by default, x86-64 and arm64\n"
-  "  --coverage FILE writes the LCOV of the lines that ran to FILE at the end of the run (with the JIT off)\n";
+  "  --coverage FILE writes the LCOV of the lines that ran to FILE at the end of the run (with the JIT off)\n"
+  "  --aot=off does not load the C of the functions marked @Native(pure) that compile -o put beside the file\n";
 
 /* The release target of this binary, which picks the prebuilt native modules it downloads; none on another system or
  * C library, which then builds them from source. */
@@ -268,6 +269,8 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
     return 2;
   }
   if (!agc_launch_native(program, &options)) return 2;
+  options.bytecode = fe->program;
+  options.bytecode_bytes = fe->program_len;
   agc_gc_collect();
   agc_value args = agc_launch_args((int)fe->argument_count, fe->arguments, 0);
   agc_vm *vm = agc_launch_vm(launch, program, &options, args, NULL);
@@ -327,6 +330,10 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
     return fflush(stdout) == 0 ? 0 : 1;
   }
   if (status == AGC_LAUNCH_BAD) return 2;
+  if (options.aot_library) {
+    fprintf(stderr, "%s: unknown option --aot-library\n", run_name);
+    return 2;
+  }
   if (i >= argc && !options.embedded) {
     fputs(usage, stderr);
     return 2;

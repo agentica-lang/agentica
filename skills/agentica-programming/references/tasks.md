@@ -56,8 +56,9 @@ own `Random` generator split from its parent at spawn, so `--seed N` repeats
 each task's values but not the interleaving: do not depend on cross-task order.
 
 `Task.pass()` gives the turn to the ready tasks, and goes on at once with none.
-The VM ends turns by itself, so call it only in a long loop where another task
-must not wait, every so many turns (`if i % 10000 == 0`), never at each one.
+The VM ends turns by itself (not in a function compiled for `@Native(pure)`,
+`language-running.md`), so call it only in a long loop where another task must
+not wait, every so many turns (`if i % 10000 == 0`), never at each one.
 `Task.sleep` takes nonnegative milliseconds (0 yields); a negative value is
 `RUNTIME-INVALID-DURATION` at the argument (`CHECK-INVALID-DURATION` for a
 literal or a constant of one). `pending_count` counts tasks of this run that

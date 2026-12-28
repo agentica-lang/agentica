@@ -51,8 +51,8 @@ HELP_MORE = "Options that come before the command (--json, --ai, --max-steps, ..
 USAGE = [
   [
     "usage: agentica [--version] [--dump] [--dump-ir] [--ai|--json] [--max-steps N] [--max-heap SIZE] ",
-    "[--max-depth N] [--seed N] [--flush-timeout MS] [--schedulers N] [--jit MODE] [--deny-run] [--deny-net] ",
-    "[--deny-fs] [--deny-env] [--deny-native] [--sandbox] [--native-build[=NAMES]] ",
+    "[--max-depth N] [--seed N] [--flush-timeout MS] [--schedulers N] [--jit MODE] [--aot=off] [--deny-run] ",
+    "[--deny-net] [--deny-fs] [--deny-env] [--deny-native] [--sandbox] [--native-build[=NAMES]] ",
     "[--native-prebuilt-only[=NAMES]] [--no-cache] [--coverage FILE] <source-file> [args...]",
   ].join(""),
   "       agentica [--ai|--json] check [PATH...]",
@@ -173,8 +173,8 @@ SUMMARY = [
   "  agentica run [OPTIONS] -- FILE.agcb [ARGS...]",
   "                                          run a compiled program; OPTIONS: --max-steps N, --max-heap SIZE,",
   "                                          --max-depth N, --seed N, --flush-timeout MS, --schedulers N,",
-  "                                          --jit MODE, the --deny-* flags, --sandbox, --source-root DIR,",
-  "                                          --coverage FILE, --ai, --json",
+  "                                          --jit MODE, --aot=off, the --deny-* flags, --sandbox,",
+  "                                          --source-root DIR, --coverage FILE, --ai, --json",
   "  agentica doc PATH [--json]              exported API of a file or a std/ module, with its ## docs",
   "  agentica doc DIR [-o OUT]               a Markdown page for each module of DIR and an index.md, in OUT (doc/)",
   "  agentica outline FILE [--json]          declarations of a file or a std/ module, private ones too, with docs",
@@ -264,6 +264,11 @@ OPTIONS = [
   [
     "     off, on or always: compile hot functions to machine code (on by default, x86-64 and arm64; ",
     "AGENTICA_JIT sets it too, the flag wins); always compiles each function at its first call",
+  ].join(""),
+  "  --aot=<mode>",
+  [
+    "     off or on (the default): run, test and compile build the functions marked @Native(pure) as C with the ",
+    "system C compiler (CC)",
   ].join(""),
   "  --coverage <file>",
   [

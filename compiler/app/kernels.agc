@@ -1,0 +1,159 @@
+## The C of the marked functions of a compiled program (compiler/aot): built when `run`, `test` or `compile` compiles
+## it, with what the user is told about it, and put beside the .agcb that `compile -o` writes. Marks in std/ and in
+## fetched packages are their author's to fix, so what of them has no C is only in the `aot` trace.
+
+import Emit from "../aot/emit"
+import Marks from "../aot/marks"
+import Front from "../analysis/front"
+import Diag from "../diagnostics/diagnostic"
+import Problems from "../diagnostics/problem"
+import BytecodeCache from "../io/bytecode_cache"
+import CacheFiles from "../io/cache_files"
+import NativeBuild from "../io/native_build"
+import SaveFile from "../io/save_file"
+import Ir from "../lower/ir"
+import Env from "../modules/link_env"
+import Failure from "../modules/link_failure"
+import PackageCache from "../packages/package_cache"
+import {PRELUDE_PREFIX} from "../syntax/prelude_name"
+
+## What `program`, whose .agcb file is `bytecode`, has of kernels, as `settings.aot` says. A program without marks is
+## told apart first, and nothing else is done for it.
+def build(front: Front.Checked, program: Ir.Program, bytecode: Bytes, settings: Env.Settings) -> BytecodeCache.Kernels
+  marks = Marks.of(front.checked)
+  return BytecodeCache.Kernels.Unmarked if marks.marked.empty?
+
+  case settings.aot
+    Env.Aot.Off -> BytecodeCache.Kernels.Unbuilt
+    Env.Aot.Denied(warned) ->
+      message = "native code is denied, so the functions marked @Native(pure) run as bytecode"
+      warned.call(about(program.sources[0].file, "AOT-DENIED", message))
+      BytecodeCache.Kernels.Unbuilt
+
+    Env.Aot.Build(warned, summed) ->
+      output = Emit.emit(program, marks, bytecode)
+      marked = program.functions.count do |function: Ir.Function| marks.marked.include?(function.name) end
+      made(program, output, marked, settings, warned, summed)
+  end
+end
+
+## Puts the library of kernels beside the .agcb file `bytecode`, where `agentica run` looks for it (vm/launch.c), in
+## place of one of an earlier compile: the file of a link's target. With no library, the old one is only removed.
+def place(library: String, bytecode: String, settings: Env.Settings) -> Result[Void]
+  beside = "#{Path.real(bytecode).unwrap_or(bytecode)}.aot#{suffix(settings.env.os)}"
+  CacheFiles.remove_file(beside)
+  return ok() if library == ""
+
+  data = try settings.workspace.read_bytes.call(library)
+  SaveFile.replace(beside, data, false, IO_TIMEOUT_MS)
+end
+
+private
+
+IO_TIMEOUT_MS = 10_000
+
+def made(
+  program: Ir.Program,
+  output: Emit.Output,
+  marked: Int,
+  settings: Env.Settings,
+  warned: Fn[Problems.Problem, Void],
+  summed: Bool,
+) -> BytecodeCache.Kernels
+  for refusal in output.refused
+    source = program.sources[refusal.file]
+    trace("refused #{source.name}:#{refusal.span.start.line} #{refusal.root}")
+    next if library_source?(source.name)
+
+    message = "not compiled to C: #{refusal.name} #{refusal.reason}"
+    problem = Problems.problem(source.file, "", "AOT-UNSUPPORTED", message, refusal.span, Diag.Help.NoHelp)
+    warned.call(problem)
+  end
+
+  for index in output.idle
+    trace("idle #{program.functions[index].name}: no loop or recursion, so C would gain nothing")
+  end
+
+  compiled = marked - output.refused.size - output.idle.size
+  kernels = BytecodeCache.Kernels.Missing
+  if output.c != ""
+    cache = PackageCache.root(settings.env)
+    built = NativeBuild.kernels(output.c, settings.env.os, cache) do |path: String| trace("built #{path}") end
+    case built
+      ok(path) ->
+        trace("library #{path}")
+        kernels = BytecodeCache.Kernels.Library(path)
+
+      error(reason) ->
+        compiled = 0
+        unbuilt(program.sources[0].file, "#{reason}", warned)
+    end
+  end
+
+  trace("marked=#{marked} compiled=#{compiled} idle=#{output.idle.size} refused=#{output.refused.size}")
+  if summed
+    count = "native: #{compiled} of #{marked} marked functions compiled"
+    if output.idle.size > 0
+      count = "#{count} (#{output.idle.size} with no loop or recursion, where C would gain nothing)"
+    end
+
+    IO.warn(count)
+  end
+
+  kernels
+end
+
+# One notice with the first line of why there is no library; the trace has the rest, what the compiler said.
+def unbuilt(file: String, reason: String, warned: Fn[Problems.Problem, Void]) -> Void
+  lines = reason.split("\n")
+  for line in lines
+    trace("unbuilt #{line}")
+  end
+
+  why = lines[0]
+  if lines.size > 1
+    why = "#{why.slice(0, why.length - 1)} (AGENTICA_VM_TRACE=aot shows what it said)"
+  end
+
+  message = "the functions marked @Native(pure) run as bytecode: #{why}"
+  warned.call(about(file, "AOT-UNBUILT", message))
+end
+
+# A problem of the program as a whole, with no line.
+def about(file: String, code: String, message: String) -> Problems.Problem
+  Front.link_problem(Failure.unpack_failure(Failure.fail_file(file, code, message, Diag.Help.NoHelp)))
+end
+
+# Whether a source, by the name the program has for it, is one of std/ or of a fetched package: the rule of
+# `--coverage` (vm/loader.c, library_source).
+def library_source?(name: String) -> Bool
+  return true if name.start_with?("std/") or name.start_with?(PRELUDE_PREFIX)
+  return false if !name.start_with?("pkg/")
+
+  label = name.split("/")[1]
+  !label.end_with?("@path") and !label.end_with?("@workspace")
+end
+
+# A line of the `aot` trace of the VM, which this program writes itself: to AGENTICA_VM_TRACE_FILE, else to stderr.
+def trace(line: String) -> Void
+  names = System.env("AGENTICA_VM_TRACE").unwrap_or("").split(",")
+  return if !names.include?("aot") and !names.include?("all")
+
+  text = "agc-trace aot #{line}"
+  path = System.env("AGENTICA_VM_TRACE_FILE").unwrap_or("")
+  return IO.warn(text) if path == ""
+
+  out = File.open(path.replace("{pid}", System.pid().to_s), "append", IO_TIMEOUT_MS)
+  return if !out.ok?
+
+  _ = SaveFile.write_all(out.unwrap!, "#{text}\n".bytes, IO_TIMEOUT_MS)
+  _ = File.close(out.unwrap!, IO_TIMEOUT_MS)
+end
+
+# The end of the name of a library on the system `os`.
+def suffix(os: String) -> String
+  return ".dll" if os == "windows"
+  return ".dylib" if os == "macos"
+
+  ".so"
+end

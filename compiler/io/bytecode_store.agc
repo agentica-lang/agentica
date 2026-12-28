@@ -15,10 +15,17 @@ import BytecodeCache from "bytecode_cache"
 import CacheFiles from "cache_files"
 import RandomName from "random_name"
 
-## Keeps `program`, which was compiled from `modules`, as the entry of the plan. It gives false when it could not (a
+## Keeps `program`, which was compiled from `modules`, and what it has of kernels as the entry of the plan. It gives
+## false when it could not (a
 ## folder that is not safe or not writable); the run goes on either way. The probes are taken here, after the compile,
 ## so a file that appears between the two is the one gap: it is seen as present, not as absent.
-def store(plan: BytecodeCache.Plan, settings: Env.Settings, modules: List[Linker.LinkedModule], program: Bytes) -> Bool
+def store(
+  plan: BytecodeCache.Plan,
+  settings: Env.Settings,
+  modules: List[Linker.LinkedModule],
+  program: Bytes,
+  kernels: BytecodeCache.Kernels,
+) -> Bool
   case plan
     BytecodeCache.Plan.Off -> false
     BytecodeCache.Plan.On(entry) ->
@@ -44,7 +51,12 @@ def store(plan: BytecodeCache.Plan, settings: Env.Settings, modules: List[Linker
       end
 
       lines = lines.concat(libraries.unwrap!)
-      if built.size > 0
+      kept = kernel_line(kernels)
+      return false if !kept.ok?
+
+      lines = lines.concat(kept.unwrap!)
+      tried = kept.unwrap!.size > 0 and kept.unwrap![0] != "#{BytecodeCache.KERNELS_WORD}off"
+      if built.size > 0 or tried
         lines = lines.push(compiler_of(entry, settings))
       end
 
@@ -104,6 +116,21 @@ def library_lines(
   end
 
   ok(lines)
+end
+
+# The line of the kernels, none for a program without marks. A library whose path cannot be a line keeps no entry.
+def kernel_line(kernels: BytecodeCache.Kernels) -> Result[List[String]]
+  text = ""
+  case kernels
+    BytecodeCache.Kernels.Unmarked -> return ok([])
+    BytecodeCache.Kernels.Unbuilt -> text = "off"
+    BytecodeCache.Kernels.Missing -> text = "none"
+    BytecodeCache.Kernels.Library(path) -> text = "library #{path}"
+  end
+
+  return error("the path has a line feed, a tab or a NUL") if !plain?(text)
+
+  ok(["#{BytecodeCache.KERNELS_WORD}#{text}"])
 end
 
 # The digest of the `source` line of `path` among `lines` (library_lines writes one for each library).

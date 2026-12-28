@@ -49,20 +49,43 @@ def builder(noted: Bool, warned: Fn[String, Void], policy: String) -> Fn[Workspa
   ->(request) { remembered(memo, with_mode(request, layers), noted, warned) }
 end
 
+## The library of the kernels in the C text `c` (compiler/aot), under `aot-build/<key>/` by the rules of a native
+## module: the same compiler words, lock, private folder and receipt. An entry that is not trusted is built again. An
+## error says why there is no library, with what the compiler said. `built` gets the path of a new one.
+def kernels(c: String, system: String, cache_root: String, built: Fn[String, Void]) -> Result[String]
+  sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
+  asked = NativeBuild.request("kernels", sources, ".", system, "kernels.c", cache_root, "kernels", false)
+  recipe = Recipe(
+    folder: "aot-build",
+    header: "internal/native/agentica_aot.h",
+    arguments: &kernel_arguments,
+    keyed: ["flags #{KERNEL_FLAGS.join(" ")}"],
+    built: built,
+    rebuilds: true,
+  )
+
+  made = make(recipe, asked.with(files: asked.sources, contents: [c.bytes]), false)
+  return made if made.ok?
+
+  error(Failure.unpack_failure(made.message).diagnostic.message)
+end
+
 ## The builder of `compile` under `flag` (a --deny-* flag or --sandbox), whose program may not open native code: it
 ## starts no compiler and fails at the build table, so nothing names a module that was not built.
 def refusing(flag: String) -> Fn[Workspace.BuildRequest, Workspace.Built] = ->(request) { refused(request, flag) }
 
 private
 
-# The folder of the package cache that holds the builds, and the names inside an entry.
+# The folder of the package cache that holds the builds of native modules, and the names inside an entry.
 BUILD_FOLDER = "native-build"
+# What the C of kernels needs besides the flags of a module: the results of the bytecode, with no contracted
+# arithmetic.
+KERNEL_FLAGS = ["-ffp-contract=off"]
 INCLUDE_FOLDER = "include"
 # The folder of the private build folder that holds the copy of a fetched package.
 COPY_FOLDER = "package"
-# The std/ source name of the header the binary carries (vm/tools/gen-embedded.sh), and its file name.
+# The std/ source name of the header the binary carries for a module (vm/tools/gen-embedded.sh).
 HEADER = "internal/native/agentica_native.h"
-HEADER_NAME = "agentica_native.h"
 # Deadlines, in milliseconds: the start of a compiler, a question to it, a whole build, and file work.
 START_TIMEOUT_MS = 10_000
 QUERY_TIMEOUT_MS = 30_000
@@ -77,6 +100,18 @@ TEMP_TRIES = 5
 MAX_SHOWN = 8000
 # The variables that change which headers and libraries the compiler finds; their values are in the key.
 SEARCH_VARIABLES = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"]
+
+# How one kind of build differs: its folder in the package cache, the header of the binary that it compiles against,
+# the compiler's arguments and the lines that they add to the key, what hears of a new library, and whether an entry
+# that is not trusted is built again (C that this program wrote) or refused (the files of a package).
+struct Recipe
+  folder: String
+  header: String
+  arguments: Fn[Workspace.BuildRequest, String, String, List[String]]
+  keyed: List[String]
+  built: Fn[String, Void]
+  rebuilds: Bool
+end
 
 # What one run of the compiler gave.
 struct Ran
@@ -165,13 +200,32 @@ def attempt(request: Workspace.BuildRequest, noted: Bool) -> Result[String]
     end
   end
 
-  built = build(request, noted)
+  built = make(module_recipe(request, noted), request, noted)
   return built if built.ok? or !downloadable
 
   error(Failure.add_help(built.message, "or run `agentica install` to download its prebuilt file"))
 end
 
-def build(request: Workspace.BuildRequest, noted: Bool) -> Result[String]
+def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
+  Recipe(
+    folder: BUILD_FOLDER,
+    header: HEADER,
+    arguments: &NativeBuild.arguments,
+    keyed: [],
+    built: ->(library) {
+      if noted
+        IO.warn("built native #{request.library}: #{library}")
+      end
+    },
+    rebuilds: false,
+  )
+end
+
+def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String) -> List[String]
+  KERNEL_FLAGS.concat(NativeBuild.arguments(request, include, output))
+end
+
+def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result[String]
   if request.cache_root == ""
     return error(fail(request, "there is no place for the build cache", "set HOME or XDG_CACHE_HOME"))
   end
@@ -179,7 +233,7 @@ def build(request: Workspace.BuildRequest, noted: Bool) -> Result[String]
   compiler = CacheFiles.compiler_words(request.system)
   version = try first_line(request, compiler, "--version")
   target = try first_line(request, compiler, "-dumpmachine")
-  header = try header_text(request)
+  header = try header_text(request, recipe.header)
   digests = try key_digests(request)
   lines = [
     NativeBuild.key_text(request, digests),
@@ -189,21 +243,29 @@ def build(request: Workspace.BuildRequest, noted: Bool) -> Result[String]
     "header #{OpenSSL.Digest.sha256_hexdigest(header.bytes)}",
   ]
 
-  key = lines.concat(search_lines()).join("\n")
+  key = lines.concat(recipe.keyed).concat(search_lines()).join("\n")
 
-  base = Paths.join(request.cache_root, BUILD_FOLDER)
+  base = Paths.join(request.cache_root, recipe.folder)
   user = try private_base(request, base)
   CacheFiles.sweep_folders(base)
   entry = Paths.join(base, OpenSSL.Digest.sha256_hexdigest(key.bytes))
   name = NativeBuild.output_name(request.library, request.system)
-  return verified(request, entry, name, user) if File.lstat(entry, FILE_TIMEOUT_MS).ok?
+  if File.lstat(entry, FILE_TIMEOUT_MS).ok?
+    found = verified(request, entry, name, user)
+    return found if found.ok? or !recipe.rebuilds
+  end
 
   lock = try locked(request, "#{entry}.lock", user)
-  built = ok("")
+  built: Result[String] = error("")
   if File.lstat(entry, FILE_TIMEOUT_MS).ok?
     built = verified(request, entry, name, user)
-  else
-    built = compile(request, compiler, header, base, entry, name, user, noted, digests)
+    if !built.ok? and recipe.rebuilds
+      _ = Path.remove(entry, FILE_TIMEOUT_MS)
+    end
+  end
+
+  if !File.lstat(entry, FILE_TIMEOUT_MS).ok?
+    built = compile(recipe, request, compiler, header, base, entry, name, user, noted, digests)
   end
 
   _ = File.close(lock, FILE_TIMEOUT_MS)
@@ -310,10 +372,10 @@ def run(request: Workspace.BuildRequest, compiler: List[String], arguments: List
   ok(Ran(status: waited.unwrap!, stdout: out.stdout, stderr: out.stderr))
 end
 
-def header_text(request: Workspace.BuildRequest) -> Result[String]
-  case FrontEnd.std_source(HEADER)
+def header_text(request: Workspace.BuildRequest, header: String) -> Result[String]
+  case FrontEnd.std_source(header)
     ok(text) -> ok(text)
-    error(_) -> error(fail(request, "this agentica binary carries no #{HEADER_NAME}", ""))
+    error(_) -> error(fail(request, "this agentica binary carries no #{Paths.last_part(header)}", ""))
   end
 end
 
@@ -370,6 +432,7 @@ end
 # Builds in a new private folder and renames it into place. A concurrent build of the same key that renamed first is
 # kept (and verified), and this one is removed.
 def compile(
+  recipe: Recipe,
   request: Workspace.BuildRequest,
   compiler: List[String],
   header: String,
@@ -381,7 +444,7 @@ def compile(
   digests: List[String],
 ) -> Result[String]
   temporary = try make_temp(request, base)
-  made = compile_in(request, compiler, header, temporary, name, noted, digests)
+  made = compile_in(recipe, request, compiler, header, temporary, name, noted, digests)
   if !made.ok?
     _ = Path.remove(temporary, FILE_TIMEOUT_MS)
     return error(made.message)
@@ -393,15 +456,13 @@ def compile(
   end
 
   library = Paths.join(entry, name)
-  if noted
-    IO.warn("built native #{request.library}: #{library}")
-  end
-
+  recipe.built.call(library)
   ok(library)
 end
 
 # The header, the compiler run and the receipt, all in `folder`.
 def compile_in(
+  recipe: Recipe,
   request: Workspace.BuildRequest,
   compiler: List[String],
   header: String,
@@ -413,13 +474,13 @@ def compile_in(
   include = Paths.join(folder, INCLUDE_FOLDER)
   return error(fail(request, "cannot write the build cache", "")) if !Dir.mkdir_private(include, FILE_TIMEOUT_MS).ok?
 
-  if !CacheFiles.write_private(Paths.join(include, HEADER_NAME), header.bytes).ok?
+  if !CacheFiles.write_private(Paths.join(include, Paths.last_part(recipe.header)), header.bytes).ok?
     return error(fail(request, "cannot write the build cache", ""))
   end
 
   output = Paths.join(folder, name)
   source = try source_of(request, folder)
-  ran = try run(source, compiler, NativeBuild.arguments(source, include, output), BUILD_TIMEOUT_MS)
+  ran = try run(source, compiler, recipe.arguments.call(source, include, output), BUILD_TIMEOUT_MS)
   said = in_package(ran.stderr, source.root, request.root)
   if noted and said != ""
     IO.warn(without_line_end(said))

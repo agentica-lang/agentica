@@ -1,6 +1,8 @@
 ## What a program must be to travel in one file (`agentica build --exe`, cli_build.agc): what it may not use, what
 ## works only on some machines, and how the file names its sources.
 
+import Marks from "../aot/marks"
+import Checker from "../check/checker"
 import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import Ir from "../lower/ir"
@@ -66,6 +68,17 @@ end
 ## spans stay valid, which the loader checks.
 def without_source(program: Ir.Program) -> Ir.Program
   program.with(sources: program.sources.map { |source: Ir.SourceFile| source.with(text: blank(source.text)) })
+end
+
+## The notice of a program with marked functions, at the first one: a built file carries bytecode alone.
+def uncompiled(checked: Checker.Checked, program: Ir.Program) -> List[Problems.Problem]
+  marks = Marks.of(checked)
+  marked = program.functions.select do |function: Ir.Function| marks.marked.include?(function.name) end
+  return [] if marked.empty?
+
+  message = "a built file carries only bytecode, so the functions marked @Native(pure) are not compiled"
+  file = program.sources[marked[0].file].file
+  [Problems.problem(file, "", "BUILD-AOT", message, marked[0].span, Diag.Help.NoHelp)]
 end
 
 ## What `linked`, lowered to `program`, needs and warns about, or its first problem as a file with the flags `deny`.

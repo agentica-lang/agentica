@@ -151,6 +151,7 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   refuses `--schedulers` and `--jit` (exit 2), since the VMs it starts would not
   get them; they read the variables.
 - `--jit MODE` and `AGENTICA_JIT` (§6.4): a bad flag or variable exits 2.
+- `--aot=off` and `--aot=on` (§6.5): written as one word; another form exits 2.
 - `agentica --guest MS [OPTIONS] [check]` is the child of `std/code`; no help text
   names it. The program comes on standard input (`compiler/app/cli_guest.agc`),
   so no file holds it and none is left when the caller is killed. With
@@ -358,7 +359,8 @@ stages.
   standing as the binary itself. The options it may pass are exactly `--ai`,
   `--json`, the `--deny-*` flags, `--sandbox`, `--max-steps N`,
   `--max-heap SIZE`, `--max-depth N`, `--seed N`, `--flush-timeout MS`,
-  `--schedulers N`, `--jit MODE`, `--source-root DIR`, `--coverage FILE` and
+  `--schedulers N`, `--jit MODE`, `--aot=MODE`, `--aot-library FILE` (§6.5),
+  `--source-root DIR`, `--coverage FILE` and
   `--program-name PATH` (`System.program_name`, the `.agc` file), each once; no
   positional word, no `--version`.
   `--driver-pid` and `--embedded` are refused (exit 2): only the process that

@@ -39,6 +39,10 @@ typedef struct {
   /* The bytes of that file, to which a library of kernels is tied (vm/aot.h); NULL in the same cases. */
   const uint8_t *bytecode;
   size_t bytecode_bytes;
+  /* --aot-library, which only the front end's hand-off takes: the library of kernels that it built for the program.
+     Without it, `agentica run` looks beside its .agcb file, unless --aot=off. */
+  const char *aot_library;
+  bool seen_aot, no_aot;
   /* The file of --coverage, where the run writes the LCOV of its lines at the end (vm/cover.c); NULL without it. */
   const char *coverage;
   size_t source_root_chars;

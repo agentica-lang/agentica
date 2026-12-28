@@ -8,6 +8,7 @@ import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
+import Marks from "../aot/marks"
 import Writer from "../bytecode/bytecode_writer"
 import BytecodeCache from "../io/bytecode_cache"
 import BytecodeStore from "../io/bytecode_store"
@@ -239,10 +240,10 @@ def compile_group(
         case Lowering.lower_roots(linked, front.checked, group.linked.reached)
           Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
           Lowering.Lowered.Done(program) ->
-            native = native_files(program)
-            return write(group, program, settings, done) if native.empty?
+            alone = native_files(program).union(marked_files(program, front))
+            return write(group, program, settings, done) if alone.empty?
 
-            left = Together.without(group.linked, left, native)
+            left = Together.without(group.linked, left, alone)
         end
     end
   end
@@ -255,6 +256,14 @@ end
 def native_files(program: Ir.Program) -> Set[String]
   calling = program.functions.select do |function: Ir.Function| function.body.any?(&native?) end
   Set.new(calling.map do |function: Ir.Function| program.sources[function.file].file end)
+end
+
+# The files with a function marked @Native(pure): each file that reaches one is compiled alone, as its library is of
+# its own bytecode.
+def marked_files(program: Ir.Program, front: Front.Checked) -> Set[String]
+  marks = Marks.of(front.checked)
+  marked = program.functions.select do |function: Ir.Function| marks.marked.include?(function.name) end
+  Set.new(marked.map do |function: Ir.Function| program.sources[function.file].file end)
 end
 
 def native?(instr: Ir.Instr) -> Bool = instr.op == "call-builtin" and instr.name.start_with?("Native.")
@@ -284,7 +293,7 @@ def write(
           Writer.Written.Done(bytes) ->
             key = program.roots[at].key
             own = group.linked.reached[key].map do |name: String| group.linked.modules[name] end
-            BytecodeStore.store(group.files[key].plan, settings, own, bytes)
+            BytecodeStore.store(group.files[key].plan, settings, own, bytes, BytecodeCache.Kernels.Unmarked)
             try done.call(group.files[key].at, bytes)
             written = written.add(group.files[key].at)
         end
