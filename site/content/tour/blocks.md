@@ -20,7 +20,7 @@ end
 [2, 4, 6]
 ```
 
-The last expression is the block's value. A short block fits on one line:
+The last expression is the block's value. When the last statement is an `if` with an `else`, or a `case`, the value is the last expression of the branch or arm that runs, as in a function. A short block fits on one line:
 
 ```agentica
 def main() -> Void

@@ -36,6 +36,19 @@ def case_value_of(arms):
     return main_with("  shape = Shape.Dot\n  x = case shape\n" + lines + "  end\n  puts(x)\n")
 
 
+def tail_if(call, yes, no=None):
+    """A program whose main() calls `CALL do |n|` with a block that is one `if n > 1`; no `else` when NO is None."""
+    other = "    else\n      " + no + "\n" if no is not None else ""
+    return main_with("  " + call + " do |n|\n    if n > 1\n      " + yes + "\n" + other + "    end\n  end\n")
+
+
+def tail_if_task(kind, yes, no):
+    """A program that gives a Task whose block is one `if` where a KIND is wanted."""
+    return main_with("  start(1)\n", "def compute() -> Int = 5\n\ndef start(n: Int) -> " + kind + "\n"
+                     "  t = Task.spawn do\n    if n > 1\n      " + yes + "\n    else\n      " + no + "\n    end\n"
+                     "  end\n  t\nend\n\n")
+
+
 # (title, program, code, text the range covers): code None means the program checks clean.
 SINGLE_FILE = [
     # Guards.
@@ -232,6 +245,23 @@ SINGLE_FILE = [
     ("the arms of a case on the last line of a block have one type",
      main_with("  xs = [1, 2].map do |n|\n    case n\n      1 -> \"a\"\n      _ -> 2\n    end\n  end\n  puts(xs)\n"),
      "CHECK-TYPE-MISMATCH", "2"),
+    # An if with else on the last line of a block.
+    ("an if with else that ends a block of unknown result gives its value",
+     tail_if_task("Task[Int]", "compute()", "2"), None, None),
+    ("the same if stays a statement where only a Task[Void] fits, whatever its branches give",
+     tail_if_task("Task[Void]", "compute()", '"s"'), None, None),
+    ("an if that ends a block of unknown result stays a statement when a branch is Void",
+     tail_if_task("Task[Void]", "compute()", "puts(1)"), None, None),
+    ("an if that ends a block with no value is a statement, so a value there is not used",
+     tail_if("[1].each", '"a".upcase', "puts(n)"), "CHECK-UNUSED-VALUE", '"a".upcase'),
+    ("the branches of an if that ends a block have one type",
+     tail_if("_ = [1].map", '"a"', "7"), "CHECK-TYPE-MISMATCH", "7"),
+    ("a branch gives the result that the call wants",
+     tail_if("_ = [1].select", "true", "puts(2)"), "CHECK-TYPE-MISMATCH", "puts(2)"),
+    ("an if without else gives no value to its block",
+     tail_if("_ = [1].select", "true"), "CHECK-MISSING-RETURN", Starts("do |n|")),
+    ("a branch that ends in a statement gives no value to its block",
+     tail_if("_ = [1].select", "true", "m = n\n      _ = m"), "CHECK-MISSING-RETURN", Starts("do |n|")),
     ("a case that gives a value must be exhaustive",
      case_value_of(["Shape.Dot -> 1", "Shape.Circle(_) -> 2"]), "CHECK-NON-EXHAUSTIVE-CASE", Starts("case shape")),
     ("an arm of a case that gives a value ends with an expression",
