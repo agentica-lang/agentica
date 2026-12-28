@@ -96,6 +96,22 @@ def test_a_circle_and_the_places_that_save_have_a_limit_too(stage):
                      flags=re.MULTILINE), outputs
 
 
+def test_the_saved_registers_of_a_circle_are_those_that_its_c_writes(stage):
+    def ring(loops):
+        return "@Native(pure, file)\n\n" + "".join(
+            "def %s(n: Int) -> Int\n  return n if n <= 0\n\n%s\n%s\n  %s(%s)\nend\n\n"
+            % (name, "\n".join("  v%d = n + %d" % (at, at) for at in range(60)),
+               "  while n > 5\n    n -= 1\n  end\n\n" * loops, other, " + ".join("v%d" % at for at in range(60)))
+            for name, other in [("a", "b"), ("b", "a")]) + "def main() -> Void\n  puts(a(1))\nend\n"
+
+    outputs = stage.run_cases({"fits": ring(19), "refused": ring(20)}, "--version=any", "--c")
+    # 120 registers at each loop and at the start of both.
+    assert len(re.findall(r"frame\[\d+\] = r", outputs["fits"])) == 2 * 120 * 20
+    assert names(outputs["refused"], "entered") == []
+    outputs = stage.run_cases({"refused": ring(20)})
+    assert outputs["refused"].count(" together have %d registers to save " % (2 * 120 * 21)) == 2, outputs
+
+
 def test_only_the_marked_member_of_a_circle_is_entered(stage):
     outputs = stage.run_cases({"circle": """\
 @Native(pure)

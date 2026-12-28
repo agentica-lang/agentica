@@ -18,10 +18,9 @@ import Marks from "marks"
 
 private
 
-# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c --version=X] ROOT...` prints, for each root file, `== ROOT`, what
-# became of
-# its marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of bytecode.agc). With
-# --c, the functions that bytecode enters, those with nothing to save, and the C (emit.agc).
+# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c --version=X] ROOT...` prints, for each root file, `== ROOT`,
+# what became of its marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of
+# bytecode.agc). With --c, the functions that bytecode enters, those with nothing to save, and the C (emit.agc).
 def main() -> Void
   stdlib = "stdlib"
   c = false

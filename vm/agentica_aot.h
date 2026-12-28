@@ -30,6 +30,8 @@
      - It does not know the translator but by the release. Between two releases, a change of the C that is written for the
        same program, in the emitter or in an operator below, needs a new AGC_AOT_VERSION, or a cache that has the C, this
        file, the compiler and its flags in the key of the library.
+     - It does not have the marks, and the VM cannot see them: the bytecode of a program is the same without one. So the
+       cache key of a library must have its C, or a function that lost its mark would still be entered.
      - If a later format puts the library or this hash in the .agcb, its section is the last one, and the hash ends where
        that section starts: `emit` gets the bytes written before it, and the VM leaves it out.
    No library is taken in a session (`rt->session`): agc_load_session loads a longer program over the running one.
@@ -43,8 +45,9 @@
        never allocates.
      - The registers stay where they are: no collection moves them and nothing grows the register stack.
      - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
-       run on the main thread, whose size the system sets, so the VM asks for it once. In a callback of native code
-       (`callbacks` of the task is not 0) C frames of others are below, and the VM enters none.
+       run on the main thread, whose size the system sets, so the VM asks for it once (unlimited is enough); only in UI
+       mode (run_beside_main in vm/launch.c) they have a thread of their own with 8 MiB or more. In a callback of native
+       code (`callbacks` of the task is not 0) C frames of others are below, and the VM enters none.
    Then, by the result:
      AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
                       as RETURN does. The registers of the frame are stale.
@@ -60,7 +63,9 @@
    Steps. The VM takes steps from the budget of the run and gives them in `left`, up to AGC_AOT_WINDOW, and the kernel
    subtracts what each STEP counts. When they are used up it calls `more`: at a loop head, before a return and before a
    pass. So `left` is 0 or more in a result other than AGC_AOT_GIVE_UP, and the kernel spent exactly what the bytecode
-   would have. At a saved point it copies `left` to `kept`.
+   would have. At a saved point it copies `left` to `kept`. With more than one scheduler and a finite budget the VM
+   fills `left` only up to AGC_TURN_STEPS, as steps that a kernel holds are missing to the others ("Quotas" in
+   docs/vm/10-io-scheduler.md).
 
    Calls. Calls between compiled functions are C calls, with no frame, and `depth` limits how many nest. Functions that
    tail-call each other in a circle are one C function: such a call takes no depth, as in the bytecode. When a callee
@@ -110,7 +115,8 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
    kept    in: the same number. out: those not used at the last saved point.
    pc      in: the frame's. out: the last saved point.
    depth   the C calls that may nest: the least of AGC_AOT_DEPTH, the calls that --max-depth still allows above this
-           frame, and the registers that the task can still hold over AGC_AOT_REGISTERS.
+           frame, and (AGC_MAX_REGISTERS - base - AGC_AOT_REGISTERS) / AGC_AOT_REGISTERS with the frame's `base`, 0 when
+           that is negative: each call may need AGC_AOT_REGISTERS more, and push_frame fails past AGC_MAX_REGISTERS.
    tail    in and out: the frame's `tail` flag, for the stack trace.
    due     false. The kernel's own: a window ended since the last saved point.
    result  out: the value of AGC_AOT_RETURN.
