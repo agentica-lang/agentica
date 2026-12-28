@@ -8,6 +8,7 @@ import Lowering from "../lower/lowering"
 import Env from "../modules/link_env"
 import LinkText from "../modules/link_text"
 import Linker from "../modules/linker"
+import TestFiles from "../modules/test_files"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
 import Fit from "fit"
@@ -25,7 +26,7 @@ def main() -> Void
     else
       settings = Env.settings(NativeWorkspace.workspace(), stdlib, Host.process_env())
       puts("== #{argument}")
-      puts(shown(argument, settings))
+      puts(shown(argument, TestFiles.for_root(settings, argument)))
     end
   end
 end

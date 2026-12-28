@@ -66,9 +66,19 @@ def passes(n: Int) -> Void
   end
 end
 
+# A narrow integer is an Int in a register: only what can leave its range is refused.
+def narrow(n: Int) -> Int8
+  low: Int8 = -128
+  high: Int8 = 127
+  return high if n > 0 and low < high
+
+  low
+end
+
 def main() -> Void
   puts(ints(1, 2) + branches(3, false) + cases(4) + loops(5))
   puts(floats(1.0, 2.0) + mixed(3, 4.0))
   puts(compared(1, 2.0, true))
   passes(1)
+  puts(narrow(1))
 end

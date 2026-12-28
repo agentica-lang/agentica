@@ -200,6 +200,21 @@ def function_name(name: String) -> String = FUNCTION_ALIASES.get(name, name)
 ## The builtin of that name, or none when there is none (builtin-ref without an arity).
 def lookup(name: String) -> Optional[Model.Builtin] = ENTRIES.get(name)
 
+## The builtin that the VM knows as `implementation`, or none for one that only the lowering writes. Several may share
+## one (`Int.bit_and`, also that of Int8): the one of the same name is first.
+def by_implementation(implementation: String) -> Optional[Model.Builtin]
+  same = lookup(implementation)
+  return same if same.some?
+
+  for row in BUILTIN_ROWS
+    for form in [row].concat(row.alternatives)
+      return some(row) if form.implementation == implementation
+    end
+  end
+
+  none
+end
+
 ## The form of a builtin that takes that many arguments, or an error when none does. A form with defaults takes every
 ## count from its required parameters to all of them; a form that takes exactly that many wins.
 def form_for(entry: Model.Builtin, arity: Int) -> Result[Model.Builtin]

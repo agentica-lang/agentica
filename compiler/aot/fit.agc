@@ -1,6 +1,8 @@
 ## Which marked functions of a lowered program have only what the translation to C takes: numbers, Bools, control flow,
 ## Task.pass and calls between such functions. The others stay bytecode, each with its reason.
 
+import Builtins from "../catalog/builtins"
+import RubyForm from "../check/ruby_form"
 import Ir from "../lower/ir"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
@@ -9,9 +11,10 @@ import Marks from "marks"
 ## The most registers that a function in C has: they are its C locals, on the stack of the thread that runs it.
 MAX_REGISTERS = 128
 
-## Why a function stays bytecode: its index and name as written, the index of its file in Program.sources, the place in
-## that file and the reason, the end of a sentence that starts with the name. root is the whole sentence of the
-## function that the reason comes from: this one, or one that it calls, at any depth.
+## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
+## Program.sources, which for a default value is where the default is declared) and the reason, the end of a sentence
+## that starts with the name. root is the whole sentence of the function that the reason comes from: this one, or one
+## that it calls, at any depth.
 struct Refusal
   function: Int
   name: String
@@ -58,6 +61,18 @@ REASONS = {
 
 OTHER_REASON = "uses an operation that has no C"
 
+RESULT_REASON = "uses a Result"
+
+# The builtins that make a Result. The others take one, so they come after one of these or after a refused call.
+RESULTS = Set.new(["ok", "error"])
+
+# The number types that the name of a builtin may have in it, in small letters. The unsigned ones are first: `uint8`
+# has `int8` in it.
+SIZED = {
+  "uint8": "a UInt8", "uint16": "a UInt16", "uint32": "a UInt32", "uint64": "a UInt64", "int8": "an Int8",
+  "int16": "an Int16", "int32": "an Int32", "float32": "a Float32",
+}
+
 COMPILED = Set.new([
   "label", "step", "move", "add-i", "sub-i", "mul-i", "div-i", "mod-i", "neg-i", "lt-i", "le-i", "add-f", "sub-f",
   "mul-f", "div-f", "neg-f", "lt-f", "le-f", "eq", "ne", "same", "not", "jump", "jump-if-false", "jump-if-true",
@@ -80,6 +95,7 @@ end
 
 struct Call
   function: Int
+  file: Int
   span: Source.Span
 end
 
@@ -132,7 +148,7 @@ def callers_of(found: Map[Int, Verdict]) -> Map[Int, List[Call]]
   callers: Map[Int, List[Call]] = {}
   for index in found.keys
     for call in calls_of(found[index])
-      callers = callers.put(call.function, callers.get(call.function, []).push(Call(function: index, span: call.span)))
+      callers = callers.put(call.function, callers.get(call.function, []).push(call.with(function: index)))
     end
   end
 
@@ -164,10 +180,16 @@ def call_refusal(program: Ir.Program, caller: Call, callee: Int, verdict: Verdic
   name = Types.display_name(program.functions[callee].name)
   function = program.functions[caller.function]
   case verdict
-    Verdict.Fits(_) -> refusal(caller.function, function, caller.span, "calls #{name}, which calls Task.pass")
     Verdict.Refused(why) ->
       reason = "calls #{name}, which stays bytecode: #{why.root}"
-      refusal(caller.function, function, caller.span, reason).with(root: why.root)
+      refusal(caller.function, function, caller.file, caller.span, reason).with(root: why.root)
+    Verdict.Fits(_) ->
+      reason = "calls #{name}, which calls Task.pass"
+      if caller.function == callee
+        reason = "calls Task.pass, so it can call itself only as the last thing it does: return #{name}(...)"
+      end
+
+      refusal(caller.function, function, caller.file, caller.span, reason)
   end
 end
 
@@ -191,18 +213,38 @@ end
 def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
   function = program.functions[index]
   reason = signature_reason(marks, function)
-  return Verdict.Refused(refusal(index, function, function.span, reason.unwrap!)) if reason.some?
+  return Verdict.Refused(refusal(index, function, function.file, function.span, reason.unwrap!)) if reason.some?
 
   for instr in function.body
     bad = instr_reason(instr)
-    return Verdict.Refused(refusal(index, function, instr.spans[0], bad.unwrap!)) if bad.some?
+    next if bad.none?
+
+    result = result_around(function.body, instr)
+    return Verdict.Refused(refusal(index, function, instr.file, result.unwrap!, RESULT_REASON)) if result.some?
+
+    return Verdict.Refused(refusal(index, function, instr.file, instr.spans[0], bad.unwrap!))
   end
 
   Verdict.Fits(candidate_of(index, function))
 end
 
+# The place of the `ok(...)` or `error(...)` that the instruction is an argument of: the message of an error is
+# a String,
+# but the Result is what cannot be.
+def result_around(body: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span]
+  inner = instr.spans[0]
+  for other in body
+    next if other.op != "call-builtin" or !RESULTS.include?(other.name) or other.file != instr.file
+
+    outer = other.spans[0]
+    return some(outer) if outer.start.offset <= inner.start.offset and inner.stop.offset <= outer.stop.offset
+  end
+
+  none
+end
+
 def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[String]
-  return some("is not a function of the program") if !marks.params.has_key?(function.name)
+  return some("is a native or a builtin function") if !marks.params.has_key?(function.name)
 
   for param in marks.params[function.name]
     if !SCALARS.include?(Types.tag(param.type))
@@ -225,10 +267,29 @@ def instr_reason(instr: Ir.Instr) -> Optional[String]
   if op == "call-builtin"
     return none if instr.name == PASS or instr.name == TO_FLOAT
 
-    return some("calls a builtin that has no C")
+    return some(builtin_reason(instr.name))
   end
 
   some(REASONS.get(op, OTHER_REASON))
+end
+
+# The lowering writes some builtins where the program has no call: `ok` at the end of a function, and the check of a
+# narrow integer after each operator. Those are told by their type.
+def builtin_reason(name: String) -> String
+  return RESULT_REASON if RESULTS.include?(name)
+  return "builds a String" if name == "String.interpolated.bytes"
+
+  lower = name.downcase
+  for type in SIZED.keys
+    return "uses #{SIZED[type]}" if lower.include?(type)
+  end
+
+  return "uses a narrow integer" if name.end_with?(".from_narrow")
+
+  case Builtins.by_implementation(name)
+    some(row) -> "calls #{RubyForm.shown(row.name)}, which has no C"
+    none -> OTHER_REASON
+  end
 end
 
 def const_reason(imm: Ir.Imm) -> Optional[String]
@@ -251,7 +312,7 @@ def candidate_of(index: Int, function: Ir.Function) -> Candidate
   passes = false
   for instr in function.body
     if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
-      calls = calls.push(Call(function: instr.args[1], span: instr.spans[0]))
+      calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
     elsif instr.name == PASS
       passes = true
     end
@@ -260,9 +321,9 @@ def candidate_of(index: Int, function: Ir.Function) -> Candidate
   Candidate(calls: calls, passes: passes)
 end
 
-def refusal(index: Int, function: Ir.Function, span: Source.Span, reason: String) -> Refusal
+def refusal(index: Int, function: Ir.Function, file: Int, span: Source.Span, reason: String) -> Refusal
   name = Types.display_name(function.name)
-  Refusal(function: index, name: name, file: function.file, span: span, reason: reason, root: "#{name} #{reason}")
+  Refusal(function: index, name: name, file: file, span: span, reason: reason, root: "#{name} #{reason}")
 end
 
 def refusals_of(verdict: Verdict) -> List[Refusal]

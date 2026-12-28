@@ -63,6 +63,22 @@ def ticks_in_the_middle(n: Int) -> Int
 end
 
 @Native(pure)
+def spins(n: Int) -> Void
+  if n > 0
+    Task.pass()
+    return spins(n - 1)
+  end
+end
+
+@Native(pure)
+def spins_without_return(n: Int) -> Void
+  if n > 0
+    Task.pass()
+    spins_without_return(n - 1)
+  end
+end
+
+@Native(pure)
 def calls_ticks(n: Int) -> Int = ticks(n)
 
 @Native(pure)
@@ -70,5 +86,7 @@ def calls_calls_ticks(n: Int) -> Int = calls_ticks(n) + 1
 
 def main() -> Void
   puts(fib(3) + far(2) + ticks(1) + ticks_in_the_middle(1) + calls_calls_ticks(1))
+  spins(1)
+  spins_without_return(1)
   puts(coprime?(1, 2) and even?(2))
 end

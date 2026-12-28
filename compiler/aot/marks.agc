@@ -13,8 +13,8 @@ struct Param
   type: Types.Type
 end
 
-## The linked names of the marked functions, and the parameters of the functions by linked name: none when nothing is
-## marked.
+## The linked names of the marked functions, and the parameters of the functions with a body by linked name: none when
+## nothing is marked.
 struct Marks
   marked: Set[String]
   params: Map[String, List[Param]]
@@ -35,7 +35,7 @@ def of(checked: Checker.Checked) -> Marks
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
-          if NativeMarks.marked?(node, whole)
+          if NativeMarks.marked?(module, node, whole)
             marked = marked.add(node.name)
           end
 
@@ -56,7 +56,10 @@ def params_of(checked: Checker.Checked) -> Map[String, List[Param]]
   for module in checked.program
     for decl in module.declarations
       case decl
-        Ast.Decl.Function(node) -> found = found.put(node.name, node.params.map do |param| typed(checked, param) end)
+        Ast.Decl.Function(node) ->
+          next if node.native.some? or node.host.some?
+
+          found = found.put(node.name, node.params.map do |param| typed(checked, param) end)
         _ -> next
       end
     end

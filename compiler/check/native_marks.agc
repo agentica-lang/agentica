@@ -7,6 +7,7 @@
 ## (modules/test_main.agc).
 
 import Linker from "../modules/linker"
+import TestMain from "../modules/test_main"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import T from "../syntax/types"
@@ -26,7 +27,7 @@ def check(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], clean:
 
     here = State.within(cx, module.file, module.prefix)
     case module.parsed.file_mark
-      some(mark) -> try check_file(here, st, mark, module.parsed.declarations)
+      some(mark) -> try check_file(here, st, mark, module)
       none -> here = here
     end
 
@@ -41,10 +42,10 @@ def check(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], clean:
   ok(true)
 end
 
-## Whether a mark means the function: its own, or that of its file (`file_marked`), which means every function with a
-## body but `main` and the derivations.
-def marked?(node: Ast.FunctionDecl, file_marked: Bool) -> Bool
-  return covered?(node) if file_marked
+## Whether a mark means the function of `module`: its own, or that of its file (`file_marked`), which means every
+## function that could take a mark.
+def marked?(module: Linker.LinkedModule, node: Ast.FunctionDecl, file_marked: Bool) -> Bool
+  return covered?(node, module.tested) if file_marked
 
   node.attributes.any? do |attribute: Ast.Attribute| attribute.name == Ast.NATIVE_MARK end
 end
@@ -55,30 +56,31 @@ PURE = "pure"
 
 SHAPE_HELP = "write @Native(pure) above a def, or @Native(pure, file) as the first lines of a file"
 
-def check_file(cx: State.Cx, st: State.St, mark: Ast.Attribute, declarations: List[Ast.Decl]) -> Result[Bool]
+def check_file(cx: State.Cx, st: State.St, mark: Ast.Attribute, module: Linker.LinkedModule) -> Result[Bool]
   try check_words(cx, st, mark, [PURE, "file"])
-  return ok(true) if markable?(declarations)
+  return ok(true) if markable?(module.parsed.declarations, module.tested)
 
   message = "the mark of the file marks no function"
-  help = "remove it, or add a function other than main"
+  help = "remove it, or add a function other than main and the tests"
   error(refusal(cx, st, message, mark.name_span, help))
 end
 
 # Whether a declaration of the file, or of one of its module blocks, is a function that the mark of the file can mean:
-# one with a body, not main and not a derivation.
-def markable?(declarations: List[Ast.Decl]) -> Bool
+# one with a body, not main, not a derivation and not a test. tests says that the `test_*` functions of the list are
+# tests.
+def markable?(declarations: List[Ast.Decl], tests: Bool) -> Bool
   declarations.any? do |decl: Ast.Decl|
     case decl
-      Ast.Decl.Export(node) -> markable?([node.declaration])
-      Ast.Decl.Module(node) -> markable?(node.declarations)
-      Ast.Decl.Function(node) -> covered?(node)
+      Ast.Decl.Export(node) -> markable?([node.declaration], tests)
+      Ast.Decl.Module(node) -> markable?(node.declarations, false)
+      Ast.Decl.Function(node) -> covered?(node, tests)
       _ -> false
     end
   end
 end
 
-def covered?(node: Ast.FunctionDecl) -> Bool
-  return false if node.native.some? or node.host.some?
+def covered?(node: Ast.FunctionDecl, tests: Bool) -> Bool
+  return false if node.native.some? or node.host.some? or (tests and TestMain.test_function?(node))
 
   T.display_name(node.name) != "main" and !Derivations.derivation?(node)
 end

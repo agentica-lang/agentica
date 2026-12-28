@@ -6,6 +6,7 @@
 import Diag from "../diagnostics/diagnostic"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
+import Types from "../syntax/types"
 import Declarations from "declarations"
 import Failure from "link_failure"
 
@@ -23,12 +24,10 @@ def add_main(file: String, program: Ast.Program) -> Result[Ast.Program]
   for decl in program.declarations
     case Declarations.unwrap(decl)
       Ast.Decl.Function(function) ->
-        if !function.native.some?
-          if function.name == "main"
-            main = some(function)
-          elsif function.name.start_with?(TEST_PREFIX)
-            tests = tests.push(function)
-          end
+        if function.name == "main" and function.native.none?
+          main = some(function)
+        elsif test_function?(function)
+          tests = tests.push(function)
         end
 
       _ -> next
@@ -43,6 +42,11 @@ def add_main(file: String, program: Ast.Program) -> Result[Ast.Program]
   end
 
   ok(with_main(program, tests))
+end
+
+## Whether a top-level function of a test file is one of its tests. The file has no `main` of its own then (no_main).
+def test_function?(function: Ast.FunctionDecl) -> Bool
+  function.native.none? and Types.display_name(function.name).start_with?(TEST_PREFIX)
 end
 
 private

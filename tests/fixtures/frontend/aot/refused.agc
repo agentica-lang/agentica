@@ -29,6 +29,50 @@ def optional(n: Int) -> Bool = some(n).some?
 
 def result(n: Int) -> Result[Int] = ok(n)
 
+def failed(n: Int) -> Result[Int] = error("no #{n}")
+
+def nothing() -> Result[Void] = ok()
+
+def power(n: Int) -> Int = n.pow(2)
+
+def rounded(x: Float) -> Int = x.floor + 1
+
+def shown(x: Float) -> String = x.to_s
+
+def packed(n: Int) -> Int = "#{n}".bytes.size
+
+def small(n: Int) -> Bool
+  a: Int8 = 100
+  a + a > 0
+end
+
+def small_result(n: Int) -> Int8
+  a: Int8 = 100
+  -a
+end
+
+def small_unsigned(n: Int) -> Bool
+  a: UInt8 = 3
+  a - 4 > 0
+end
+
+def small_product(n: Int) -> UInt32
+  a: UInt32 = 3
+  a * a
+end
+
+def small_shift(n: Int) -> Int16
+  a: Int16 = 3
+  a.shift_left(2)
+end
+
+def widened(n: Int) -> Int
+  a: Int32 = 3
+  a.to_i + n
+end
+
+def narrowed(n: Int) -> UInt16 = n.to_uint16!
+
 def block(n: Int) -> Int
   f = ->(x: Int) { x + n }
   f.call(1)

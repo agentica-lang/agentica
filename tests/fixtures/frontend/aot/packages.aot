@@ -1,8 +1,10 @@
 fits fn0 "same"
-fits fn4 "same"
 fits fn7 "same"
-fits fn9 "same"
+fits fn10 "same"
+fits fn12 "same"
 refused fn1 "calls_text" at root.agc:11:50: calls text, which stays bytecode: text builds a String
 refused fn2 "calls_helper" at root.agc:14:35: calls text, which stays bytecode: text builds a String
-refused fn8 "text" at pkg/mine@path/mine.agc:7:27: builds a String
-refused fn10 "text" at pkg/theirs@v1.0.0/theirs.agc:7:27: builds a String
+refused fn3 "default_of_helper" at helper.agc:8:35: uses a String
+refused fn4 "default_of_field" at helper.agc:5:18: uses a String
+refused fn11 "text" at pkg/mine@path/mine.agc:7:27: builds a String
+refused fn13 "text" at pkg/theirs@v1.0.0/theirs.agc:7:27: builds a String
