@@ -27,7 +27,17 @@ typedef struct agc_aot {
   int64_t stops;
   _Atomic uint64_t tested, entries, passes, give_ups, polls, longest_ns;
   _Atomic uint32_t longest;
+#ifdef AGC_ASMJIT
+  bool tier;
+#endif
 } agc_aot;
+
+#ifdef AGC_ASMJIT
+/* Spike (vm/jit/asmjit_tier.h). */
+void agc_tier_use(agc_runtime *rt);
+bool agc_tier_pending(const agc_aot_function *k);
+const agc_aot_function *agc_tier_compile(agc_vm *vm, const agc_aot_function *waiting, const agc_value *R);
+#endif
 
 /* The library of PROGRAM when its table is that of the program with this FINGERPRINT (AGC_AOT_FINGERPRINT bytes), else
    NULL with the reason in WHY (AGC_AOT_WHY bytes). */

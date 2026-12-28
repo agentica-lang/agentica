@@ -172,6 +172,12 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
 #if AGC_LEAF_CHECK
   vm->in_code = false;
 #endif
+#ifdef AGC_ASMJIT
+  /* The tier passes at a loop head when the turn may not hold the steps up to the next one. Near the end of the
+     budget the interpreter counts them one by one. */
+  if (aot->tier && status == AGC_AOT_PASS && atomic_load(&vm->rt->steps_left) + e.call.left < 1000)
+    status = AGC_AOT_GIVE_UP;
+#endif
   if (tracing) count(aot, kernel, status, e.polls, agc_trace_now() - began);
   vm->batch = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
   /* The time that the kernel took, also of the steps that a give-up gives back. */
@@ -197,6 +203,9 @@ compiled_result agc_aot_enter(agc_vm *vm) {
   const agc_frame *frame = &t->frames[t->frame_count - 1];
   const agc_aot_function *kernel = agc_aot_at(vm->rt->aot, frame->function);
   if (!kernel || t->callbacks || !is_point(kernel, frame->pc)) return COMPILED_NONE;
+#ifdef AGC_ASMJIT
+  if (agc_tier_pending(kernel) && !(kernel = agc_tier_compile(vm, kernel, t->regs + frame->base))) return COMPILED_NONE;
+#endif
   return agc_aot_turn(vm, kernel);
 }
 

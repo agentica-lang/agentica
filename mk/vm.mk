@@ -102,6 +102,12 @@ UV_NAMES := fs-poll idna inet random strscpy strtok thread-common threadpool tim
   unix/process unix/random-devurandom unix/signal unix/stream unix/tcp unix/thread unix/tty unix/udp \
   unix/proctitle unix/bsd-ifaddrs unix/kqueue unix/random-getentropy unix/darwin-proctitle unix/darwin unix/fsevents
 endif
+# Spike: AGENTICA_TIER=asmjit adds the tier of vm/jit/asmjit_tier.h (x86-64 Linux); AGENTICA_ASMJIT=1 at run time turns it on.
+# It is not AGENTICA_JIT, which the binary reads as the mode of its JIT and make exports.
+ASMJIT := $(filter asmjit,$(AGENTICA_TIER))
+ifneq ($(ASMJIT),)
+VM_SRC += vm/jit/asmjit_tier.c
+endif
 AGENTICA_GC ?= $(AGENTICA_GC_DEFAULT)
 AGENTICA_ZLIB ?= $(AGENTICA_ZLIB_DEFAULT)
 PKG_CONFIG ?= pkg-config
@@ -566,4 +572,23 @@ $(OSSL_BUILD)/libssl.a: $(OSSL_BUILD)/libcrypto.a
 	@test -f $@ || { echo "$@ is missing: remove $(OSSL_BUILD) and rebuild" >&2; exit 1; }
 
 VM_LINK_LIBS = $(VM_GC) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI)
+ifneq ($(ASMJIT),)
+ASMJIT_DIR := vm/third_party/asmjit
+ASMJIT_FLAGS := -std=c++20 -O2 $(VM_PIC) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fmerge-all-constants \
+  -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG -DASMJIT_STATIC -DASMJIT_NO_FOREIGN \
+  -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING
+ASMJIT_OBJS := $(patsubst $(ASMJIT_DIR)/asmjit/%.cpp,$(VM_BUILD)/asmjit/%.o,$(filter-out %_test.cpp,\
+  $(foreach d,axl core x86,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
+VM_CFLAGS += -DAGC_ASMJIT
+VM_LINK_LIBS += $(VM_BUILD)/asmjit_emit.o $(VM_BUILD)/libasmjit.a
+VM_LDFLAGS += -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic
+$(VM_BUILD)/asmjit/%.o: $(ASMJIT_DIR)/asmjit/%.cpp
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -I $(ASMJIT_DIR) -c $< -o $@
+$(VM_BUILD)/libasmjit.a: $(ASMJIT_OBJS)
+	@rm -f $@
+	$(AR) rcs $@ $^
+$(VM_BUILD)/asmjit_emit.o: vm/jit/asmjit_emit.cc vm/jit/asmjit_tier.h
+	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -Wall -Wextra -I $(ASMJIT_DIR) -c $< -o $@
+endif
 VM_LINK = $(VM_CC) -o $@ $(filter-out $(VM_LINK_LIBS),$(filter %.o,$^)) $(VM_LINK_LIBS) $(OSSL_LINK) $(GC_LINK) $(ZLIB_LINK) $(VM_LDFLAGS)

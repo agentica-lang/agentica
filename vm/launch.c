@@ -1247,6 +1247,9 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   int64_t units = 0;
   if (rt->jit && budget && parse_count(budget, &units)) rt->jit->budget = (uint64_t)units;
   take_kernels(rt, options);
+#ifdef AGC_ASMJIT
+  if (getenv("AGENTICA_ASMJIT") && !rt->aot && mode != AGC_JIT_OFF && !rt->session) agc_tier_use(rt);
+#endif
   /* AGENTICA_PERF_MAP=1 names each compiled function in /tmp/perf-PID.map, so `perf report` shows the names. */
   const char *perf_map = getenv("AGENTICA_PERF_MAP");
   if (rt->jit && perf_map && strcmp(perf_map, "1") == 0) {
