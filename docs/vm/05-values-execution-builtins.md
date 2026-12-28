@@ -663,6 +663,42 @@ returns.
     code that runs only inside turns compiles later. That copy interprets slower
     than the plain copy (it tests the resume pc at each instruction).
 
+### 6.5 Kernels
+
+A kernel is the C of a function marked `@Native(pure)`, compiled ahead of time
+(`compiler/aot/`). `vm/agentica_aot.h` is the contract between the two; this
+section says how the VM keeps its side. No command gives a run a library yet:
+only the tests do, with `AGENTICA_VM_TEST_AOT=FILE` (#2434).
+
+- **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
+  the program was loaded from; `vm/aot.c` checks the table and keeps the kernels
+  by function index (`rt->aot`). Any failure leaves the program as bytecode,
+  with a reason in the `aot` trace. None is taken by the front end, in a
+  session, with `--deny-native` (`--sandbox` too), or when one scheduler runs on
+  a main thread with less stack than `AGC_AOT_STACK` and a bit more.
+- **Entry.** Every place where a kernel can be entered (a call, a tail call, the
+  turn after a `Task.pass`) goes through the reload of the turn loop. A run with
+  a library has its own copy of that loop, which looks there; the other copies
+  have no test for it, so a run without a library pays one test per turn.
+- **Steps.** A kernel starts with the steps that its turn holds, so a short call
+  writes no shared memory. `more` takes the next ones from the budget, after it
+  looked for the end of the run, a stop signal and a cancel.
+- **Several schedulers.** `more` also fires the due timers of its scheduler and
+  gives the task that waits in its slot to the others, as a callback of native
+  code does. With one scheduler nothing else runs until the kernel ends or
+  passes, so a `Task.map` timeout does not stop it.
+- **After a give-up** the task enters no kernel until that frame has returned
+  (`aot_off` of the task). A callback of native code enters none either.
+- **With the JIT.** A function that has a kernel never gets JIT code, so
+  compiled code leaves at each call of it, and the turn loop enters the kernel.
+  That exit costs more than a call between two compiled functions: a kernel that
+  does only a few steps is slower than its JIT code.
+- **Trace and tests.** `AGENTICA_VM_TRACE=aot` writes whether the library was
+  taken, and at the end the entries, passes, give-ups, calls of `more` and the
+  longest time that a kernel held its scheduler. `tests/test_vm_aot.py` compares
+  runs with and without a library; `AGENTICA_VM_TEST_AOT_STOPS=N` makes kernels
+  ask for steps at every loop head and give up at each question in turn.
+
 ## 7. Builtins in C
 
 ### 7.1 Calling convention

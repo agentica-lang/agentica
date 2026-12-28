@@ -36,6 +36,10 @@ typedef struct {
   /* The .agcb file of `agentica run`, whose folder holds its native libraries (agc_runtime.native_dir); NULL for
      the front end's hand-off, an embedded program and a session. */
   const char *bytecode_file;
+  /* The bytes that the program was loaded from, which a library of kernels is tied to (vm/aot.h); NULL for a run that
+     takes none. */
+  const uint8_t *bytecode;
+  size_t bytecode_bytes;
   /* The file of --coverage, where the run writes the LCOV of its lines at the end (vm/cover.c); NULL without it. */
   const char *coverage;
   size_t source_root_chars;

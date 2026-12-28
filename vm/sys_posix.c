@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/param.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
@@ -196,6 +197,14 @@ void agc_sys_sleep_ms(unsigned ms) {
 }
 
 unsigned agc_sys_parallelism(void) { return uv_available_parallelism(); }
+
+/* The arguments and the environment lie at the top of the same stack, at most a quarter of the limit (execve). */
+size_t agc_sys_main_stack(void) {
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_STACK, &limit) != 0) return 0;
+  if (limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur > SIZE_MAX) return SIZE_MAX;
+  return (size_t)limit.rlim_cur - (size_t)limit.rlim_cur / 4;
+}
 
 const char *agc_sys_strerror(int err) { return uv_strerror(err); }
 

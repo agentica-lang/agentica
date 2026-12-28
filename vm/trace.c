@@ -21,7 +21,7 @@
 typedef enum { LEN_INT, LEN_CHAR, LEN_SHORT, LEN_LONG, LEN_LLONG, LEN_SIZE, LEN_MAX, LEN_PTRDIFF } length_kind;
 
 static const char *const category_names[] = {
-  "sched", "io", "proc", "tls", "loader", "gc", "profile", "jit", "gc_survival",
+  "sched", "io", "proc", "tls", "loader", "gc", "profile", "jit", "gc_survival", "aot",
 };
 static const char hex_digits[] = "0123456789abcdef";
 

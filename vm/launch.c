@@ -13,6 +13,7 @@
 #endif
 #include "launch.h"
 
+#include "aot.h"
 #include "core.h"
 #include "services.h"
 #include "file_io.h"
@@ -526,10 +527,14 @@ static _Noreturn void run_beside_main(agc_vm *vm) {
   agc_internal_abort("the main pool closed before the end of the process");
 }
 
-void agc_launch_run(agc_vm *vm) {
+static bool ui_mode(const agc_program *program) {
   /* Test-only: AGENTICA_VM_TEST_MAIN_THREAD=1 runs any program in UI mode. */
   const char *forced = getenv("AGENTICA_VM_TEST_MAIN_THREAD");
-  if (vm->rt->program->native_main || (forced && strcmp(forced, "1") == 0)) run_beside_main(vm);
+  return program->native_main || (forced && strcmp(forced, "1") == 0);
+}
+
+void agc_launch_run(agc_vm *vm) {
+  if (ui_mode(vm->rt->program)) run_beside_main(vm);
   run_to_end(vm);
 }
 
@@ -1094,6 +1099,42 @@ bool agc_launch_native(const agc_program *program, const agc_launch_options *opt
   return false;
 }
 
+/* What a kernel may use of the C stack, and as much as the VM has below it in a turn. */
+#define AOT_STACK_NEEDED (AGC_AOT_STACK + (AGC_AOT_STACK >> 3))
+
+/* The library of kernels at PATH for the run of PROGRAM, NULL with the reason in WHY: without one the program runs as
+   bytecode. Native code is what --deny-native turns off, also when the C is the compiler's own. */
+static agc_aot *open_kernels(const agc_program *program, const agc_launch_options *options, const agc_trace *trace,
+                             const char *path, char *why) {
+  if (options->deny_native) {
+    snprintf(why, AGC_AOT_WHY, "native code is denied");
+    return NULL;
+  }
+  if (options->schedulers == 1 && !ui_mode(program) && agc_sys_main_stack() < AOT_STACK_NEEDED) {
+    snprintf(why, AGC_AOT_WHY, "the stack of the main thread is too small (ulimit -s)");
+    return NULL;
+  }
+  return agc_aot_open(program, options->bytecode, options->bytecode_bytes, path, trace, why);
+}
+
+/* Test-only: AGENTICA_VM_TEST_AOT=FILE names the library of kernels of the program, and AGENTICA_VM_TEST_AOT_STOPS=N
+   makes each kernel ask for steps at every loop head and give up at question 0 to N - 1 in turn (0: at none). */
+static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
+  const char *path = getenv("AGENTICA_VM_TEST_AOT"), *stops = getenv("AGENTICA_VM_TEST_AOT_STOPS");
+  if (!path || !*path || options->session || !options->bytecode) return;
+  char why[AGC_AOT_WHY];
+  agc_aot *aot = open_kernels(rt->program, options, &rt->trace, path, why);
+  if (!aot) {
+    AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library refused why=%s", why);
+    return;
+  }
+  AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library taken");
+  aot->testing = stops && parse_count(stops, &aot->stops);
+  rt->aot = aot;
+  for (uint32_t k = 0; rt->jit && k < rt->program->function_count; k++)
+    if (aot->kernels[k]) agc_jit_leave_out(rt->jit, k);
+}
+
 agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_launch_options *options,
                       agc_value args, agc_front_end *front_end) {
   if (!launch->io_started) {
@@ -1154,6 +1195,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   const char *budget = getenv("AGENTICA_VM_TEST_JIT_BUDGET");
   int64_t units = 0;
   if (rt->jit && budget && parse_count(budget, &units)) rt->jit->budget = (uint64_t)units;
+  take_kernels(rt, options);
   /* AGENTICA_PERF_MAP=1 names each compiled function in /tmp/perf-PID.map, so `perf report` shows the names. */
   const char *perf_map = getenv("AGENTICA_PERF_MAP");
   if (rt->jit && perf_map && strcmp(perf_map, "1") == 0) {

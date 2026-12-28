@@ -1,0 +1,188 @@
+"""The library of kernels of a program: compiler/aot writes the C of its marked functions, and a C compiler builds it.
+
+tests/test_aot.py runs the kernels in a C driver, tests/test_vm_aot.py in the VM.
+"""
+import re
+
+from tests.agentica_test import ROOT, compile_agc, run
+from tests.frontend_support import PytestStageCase
+
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+FLAGS = ["-std=c11", "-ffp-contract=off", "-fvisibility=hidden", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror"]
+
+
+class AotStage(PytestStageCase):
+    ENTRY = "aot/aot.agc"
+    STDLIB = True
+
+
+def program(*functions, main="  puts(1)\n"):
+    return "@Native(pure, file)\n\n" + "\n".join(functions) + "\ndef main() -> Void\n%send\n" % main
+
+
+class Library:
+    """The bytecode of a program and the library of its kernels, with `edit` (old, new) made in the C."""
+
+    def __init__(self, stage, folder, source, cc, flags, edit, version):
+        path = folder / "program.agc"
+        path.write_text(source, encoding="utf-8")
+        output = stage.run_sections([str(path)], "--stdlib=%s" % (ROOT / "stdlib"), "--version=%s" % version, "--c",
+                                    cwd=ROOT)[str(path)]
+        assert "#define AGC_AOT_GENERATED" in output, output
+        self.entered = {name: int(index) for index, name in re.findall(r'^entered fn(\d+) "(.*)"$', output, re.M)}
+        text = output[output.index("#define"):]
+        assert edit[0] in text, text
+        (folder / "program.c").write_text(text.replace(*edit), encoding="utf-8")
+        self.bytecode = compile_agc(path, folder / "program.agcb")
+        self.library = folder / "program.so"
+        made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c"])
+        assert made.code == 0, made.stderr
+
+
+GIVES_UP = program("""\
+def ratio(a: Int, b: Int) -> Int
+  total = 0
+  for i in 0...a
+    total += i / (b - i)
+  end
+
+  total
+end
+""", """\
+def nested(n: Int, bad: Int) -> Int
+  total = 0
+  for i in 0...n
+    for j in 0..i
+      total += j * i / (bad - i)
+    end
+  end
+
+  total
+end
+""", """\
+def callee(n: Int, bad: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += ratio(i, bad) + deep(i % 5)
+  end
+
+  total
+end
+""", """\
+def deep(n: Int) -> Int
+  return 1 if n <= 0
+
+  deep(n - 1) + 1
+end
+""", """\
+def passes(n: Int, bad: Int) -> Int
+  total = 0
+  for i in 0...n
+    Task.pass()
+    for j in 0..i
+      total += j * i / (bad - i)
+      if j % 3 == 1
+        Task.pass()
+      end
+    end
+  end
+
+  total
+end
+""", """\
+def ticks(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  Task.pass()
+  ticks(n - 1, total % 1000 * 7 + n)
+end
+""", """\
+def even?(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  odd?(n - 1, total + 1)
+end
+""", """\
+def odd?(n: Int, total: Int) -> Int
+  left = n - 1
+  return -total if n == 0
+
+  even?(left, total + 9223372036854775807 / (total + 1) / 1000)
+end
+""", """\
+def fails_last(n: Int, by: Int) -> Int
+  return 1 / by if n == 0
+
+  fails_last(n - 1, by)
+end
+""", """\
+def fails_here(n: Int, by: Int) -> Int
+  return 1 / by if n == 0
+
+  fails_there(n - 1, by)
+end
+""", """\
+def fails_there(n: Int, by: Int) -> Int
+  return 2 / by if n == 0
+
+  fails_here(n - 1, by)
+end
+""", """\
+def enters_circle(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += even?(i, 0) % 10
+  end
+
+  total
+end
+""", """\
+def simple(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i % 7
+  end
+
+  total
+end
+""", """\
+def then_call(n: Int) -> Int
+  total = 0
+  for i in 0...3
+    total += i
+  end
+
+  total + simple(n)
+end
+""", """\
+def then_tail(n: Int) -> Int
+  total = 0
+  for i in 0...3
+    total += i
+  end
+
+  simple(n + total)
+end
+""", """\
+def only_calls(n: Int) -> Int = simple(n) + 1
+""", """\
+def ca(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  cb(n, total)
+end
+""", """\
+def cb(n: Int, total: Int) -> Int
+  for i in 0...n
+    total += i % 7
+  end
+
+  ca(0, total)
+end
+""")
+
+
+def many_locals():
+    lines = ["  v%d = n + %d" % (at, at) for at in range(120)] + ["  if d > 0", "    v0 = locals(n, d - 1)", "  end", ""]
+    lines += ["  total = 0"] + ["  total += v%d" % at for at in range(120)] + ["  total % 1000"]
+    return "def locals(n: Int, d: Int) -> Int\n%s\nend\n" % "\n".join(lines)

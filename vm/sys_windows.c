@@ -62,6 +62,13 @@ bool agc_sys_thread_equal(agc_sys_thread a, agc_sys_thread b) { return uv_thread
 uint64_t agc_sys_hrtime_ns(void) { return uv_hrtime(); }
 void agc_sys_sleep_ms(unsigned ms) { uv_sleep(ms); }
 unsigned agc_sys_parallelism(void) { return uv_available_parallelism(); }
+
+/* The whole stack of a thread is one reservation, which grows down to its base. */
+size_t agc_sys_main_stack(void) {
+  MEMORY_BASIC_INFORMATION here;
+  if (!VirtualQuery(&here, &here, sizeof here)) return 0;
+  return (size_t)((uintptr_t)&here - (uintptr_t)here.AllocationBase);
+}
 const char *agc_sys_strerror(int err) { return uv_strerror(err); }
 
 agc_sys_handle_kind agc_sys_guess_handle(int fd) {

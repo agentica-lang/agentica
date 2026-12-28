@@ -268,6 +268,8 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
     return 2;
   }
   if (!agc_launch_native(program, &options)) return 2;
+  options.bytecode = fe->program;
+  options.bytecode_bytes = fe->program_len;
   agc_gc_collect();
   agc_value args = agc_launch_args((int)fe->argument_count, fe->arguments, 0);
   agc_vm *vm = agc_launch_vm(launch, program, &options, args, NULL);
@@ -384,6 +386,8 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
     return 2;
   }
   if (!agc_launch_native(program, &options)) return 2;
+  options.bytecode = data;
+  options.bytecode_bytes = len;
   if (!options.embedded && !options.session) {
     if (!options.program_name[0]) options.program_name = argv[i];
     options.bytecode_file = argv[i];

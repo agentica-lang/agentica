@@ -42,7 +42,8 @@ enum {
   AGC_TRACE_PROFILE = 1u << 6,
   AGC_TRACE_JIT = 1u << 7,
   AGC_TRACE_GC_SURVIVAL = 1u << 8,
-  AGC_TRACE_ALL = ((1u << 6) - 1) | AGC_TRACE_JIT
+  AGC_TRACE_AOT = 1u << 9,
+  AGC_TRACE_ALL = ((1u << 6) - 1) | AGC_TRACE_JIT | AGC_TRACE_AOT
 };
 
 /* `profile_every`: the profile writes folded stacks sampled every that many steps instead of its report

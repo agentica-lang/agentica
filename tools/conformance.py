@@ -299,6 +299,7 @@ EXCLUDED = {
         "pages.yml runs the tool, and this module tests it",
     "tests/test_bytecode_format_doc.py": "a check of the docs against vm/ sources, the same on every system",
     "tests/test_aot.py": "the C of compiler/aot, which no command builds yet; Linux `make test` runs it",
+    "tests/test_vm_aot.py": "the VM with a library of compiler/aot, which no command gives it yet; Linux `make test` runs it",
     "tests/test_frontend_aot.py": "what compiler/aot takes, pure Agentica, the same on every system",
     "tests/test_frontend_bytecode.py": "frozen goldens of the front end stages; the spec and golden areas run it live",
     "tests/test_frontend_catalog.py": "frozen goldens of the front end stages; the spec and golden areas run it live",

@@ -45,9 +45,10 @@
        never allocates.
      - The registers stay where they are: no collection moves them and nothing grows the register stack.
      - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
-       run on the main thread, whose size the system sets, so the VM asks for it once (unlimited is enough); only in UI
-       mode (run_beside_main in vm/launch.c) they have a thread of their own with 8 MiB or more. In a callback of native
-       code (`callbacks` of the task is not 0) C frames of others are below, and the VM enters none.
+       run on the main thread, whose size the system sets, so the VM asks for it once and takes no library when it is too
+       small (unlimited is enough); only in UI mode (run_beside_main in vm/launch.c) they have a thread of their own with
+       8 MiB or more. In a callback of native code (`callbacks` of the task is not 0) C frames of others are below, and
+       the VM enters none.
    Then, by the result:
      AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
                       as RETURN does. The registers of the frame are stale.
@@ -122,7 +123,9 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
    result  out: the value of AGC_AOT_RETURN.
    more    asks for steps. The VM returns false when the run is over, a stop signal came, the task was cancelled, or
            the budget cannot bring `left` to 0 or more. Else it fills `left` up to a window, or as far as the budget
-           goes, and adds the same number to `kept`. */
+           goes, and adds the same number to `kept`. With several schedulers it first fires the timers that are due on
+           this one and gives the task in its slot to the others: they would wait for the kernel, and the timeout of a
+           Task.map is one of them. */
 typedef struct agc_aot_call agc_aot_call;
 struct agc_aot_call {
   int64_t left, kept;

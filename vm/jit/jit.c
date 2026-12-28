@@ -728,6 +728,11 @@ static agc_jit_code skip(agc_jit *jit, uint32_t function) {
   return NULL;
 }
 
+void agc_jit_leave_out(agc_jit *jit, uint32_t function) {
+  atomic_store_explicit(&jit->claimed[function], true, memory_order_relaxed);
+  skip(jit, function);
+}
+
 /* Code memory is sealed by whole pages, and a sealed page is read-execute for good (another scheduler may be running
    its code), so no later function can be written into it. To share pages, the code of a function without a loop that
    `on` compiles for native calls waits in the batch, a buffer of ordinary memory, and is sealed with the functions

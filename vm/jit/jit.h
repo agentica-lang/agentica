@@ -187,6 +187,9 @@ static inline bool agc_jit_may_run(agc_jit *jit, uint32_t function) {
 #define AGC_JIT_SAMPLE 16
 #define AGC_JIT_SAMPLE_MAX 256
 bool agc_jit_turn(agc_jit *jit, agc_vm *vm);
+/* Before the run: FUNCTION, which has a kernel (vm/aot.h), never gets code, so compiled code leaves at each call of it
+   and the turn loop enters the kernel. */
+void agc_jit_leave_out(agc_jit *jit, uint32_t function);
 /* The code of FUNCTION for the frame a CALL, TAIL_CALL or CALL_VALUE exit just made (BLOCK false), or for the block a
    block call started from compiled code just called (BLOCK set): its code, or, for a function without a loop that
    `on` compiles only to be called from compiled code, its code compiled now if this exit makes it hot; NULL to

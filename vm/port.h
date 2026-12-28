@@ -526,6 +526,8 @@ typedef struct {
      removes it or its notice is offered. Under rt->sync. */
   struct agc_monitor **monitor_slots;
   size_t monitor_cap, monitor_count;
+  /* The kernels of the run (vm/aot.h), NULL without a library: set before the run starts. */
+  struct agc_aot *aot;
 } agc_runtime;
 
 /* The life of a task (docs/vm/10-io-multicore.md §10.2.3, "Park and wake protocol"). READY: in the run queue, from a
@@ -699,6 +701,9 @@ struct agc_task {
   agc_young young;
   /* In agc_runtime.young_parked: set by the scheduler that parks the task, cleared by the one that sweeps. */
   _Atomic bool young_listed;
+  /* The frame, counted from 1, whose kernel gave up: until it has returned, this task enters no kernel
+     (agc_aot_enter in vm/interp.c). 0 for none. */
+  uint32_t aot_off;
 };
 
 /* Where agc_fail and agc_exit jump while compiled code calls a builtin (agc_jit_call_builtin, vm/jit/jit.c) in a run

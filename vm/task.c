@@ -4,6 +4,7 @@
  * first). It also reports unobserved crashes. Core layer. Design:
  * docs/vm/10-io-scheduler.md §10.2.1 and docs/vm/14-core-invariants.md.
  */
+#include "aot.h"
 #include "core.h"
 #include "jit/jit.h"
 
@@ -864,6 +865,7 @@ static void trace_end(agc_vm *vm) {
   trace_survival(vm);
   trace_pauses(vm);
   if (vm->rt->jit && AGC_TRACE_ON(tr, AGC_TRACE_JIT)) agc_jit_report(vm->rt->jit);
+  if (vm->rt->aot && AGC_TRACE_ON(tr, AGC_TRACE_AOT)) agc_aot_report(vm->rt->aot);
   agc_profile_report(vm);
 }
 
