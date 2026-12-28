@@ -987,6 +987,24 @@ end
   (`p: Result[Point] = from_row(row)` checks); otherwise it is
   `CHECK-ENUM-TYPE-INFERENCE`, with `User.row_schema` as help.
 
+### Compiled code
+
+`@Native(pure)` above a `def` marks the function as code to compile ahead of
+time, and `@Native(pure, file)`, the mark of a file, marks every function of
+the file and of its module blocks that can take a mark. No code is compiled yet
+(issue #2434): a mark changes nothing in what a program does.
+
+- The words are `pure`, or `pure, file` for a file, in that order
+  (`CHECK-NATIVE-MARK` at the word). `@Native` binds no name and reserves none.
+- A function takes one mark, and none in a marked file
+  (`CHECK-DUPLICATE-ATTRIBUTE` at the second one). `@Native` above a `struct`
+  is `CHECK-UNKNOWN-ATTRIBUTE`.
+- A mark that says nothing is `CHECK-NATIVE-MARK` at it: above `main`, above a
+  test function of a test file, above a template (a generic function that is
+  checked again for each type, for its `comptime` forms) or a function of a
+  derivation, and the mark of a file with no function other than `main` and
+  derivations.
+
 ### Private fields
 
 The fields after the `private` line of a struct body are private to the module

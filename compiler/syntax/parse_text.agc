@@ -96,6 +96,11 @@ def print_program_with(program: Ast.Program, places: Bool) -> List[String]
     ),
   ]
 
+  case program.file_mark
+    some(mark) -> lines = lines.push(attribute_line(Margin(indent: "  ", base: 0, notes: {}, places: places), mark))
+    none -> lines = lines
+  end
+
   for decl in program.declarations
     lines = print_decl(lines, Margin(indent: "  ", base: 0, notes: {}, places: places), "declaration", decl)
   end

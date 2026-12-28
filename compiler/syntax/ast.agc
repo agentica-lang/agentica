@@ -24,6 +24,10 @@ EAG_PIECES = "eag#t"
 EAG_SEED = "eag#n"
 EAG_ESCAPER = "eag#e"
 
+## The attribute that marks code as pure, to be compiled ahead of time: `@Native(pure)` above a def, and
+## `@Native(pure, file)` as the first lines of a file (Program.file_mark).
+NATIVE_MARK = "Native"
+
 ## The value of a literal or of a literal pattern. Huge keeps an integer that does not fit an Int as its decimal digits
 ## (a hex, binary or octal literal far past 2^64 keeps its prefix and digits instead, `0x1ff...`), with a leading -
 ## when a pattern negates it. Real keeps the Float and the decimal text it was written as (no `_`, a leading - when a
@@ -45,13 +49,15 @@ struct TypeRef
   span: Source.Span
 end
 
-## The root of a parsed file. It has the last id of the tree. private_mark is the file's `private` line, if any.
+## The root of a parsed file. It has the last id of the tree. private_mark is the file's `private` line, if any, and
+## file_mark the `@Native(pure, file)` line that starts the file; the checker checks its name and words.
 struct Program
   id: Int
   declarations: List[Decl]
   module_doc: Optional[String]
   span: Source.Span
   private_mark: Optional[PrivateMark] = none
+  file_mark: Optional[Attribute] = none
 end
 
 ## The `private` line of a file or a module block (docs/grammar/05b-modules.md): index is the number of declarations
@@ -244,8 +250,8 @@ struct StructDecl
   attributes: List[Attribute] = []
 end
 
-## An attribute above a struct, `@Derive(to_map, key)`: its name and the names in its parentheses. The linker sets the
-## linked name of each argument of a `Derive` (the std/derive function of that name); it is "" before.
+## An attribute above a struct or a def, `@Derive(to_map, key)`: its name and the names in its parentheses. The linker
+## sets the linked name of each argument of a `Derive` (the std/derive function of that name); it is "" before.
 struct Attribute
   name: String
   name_span: Source.Span

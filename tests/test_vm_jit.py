@@ -991,6 +991,33 @@ end
     assert turns["off"] > 300 and turns["on"] == turns["off"] and turns["always"] == turns["off"], turns
 
 
+def test_on_compiles_a_loop_that_passes_now_and_then(tmp_path):
+    # Task.pass() leaves compiled code, but a loop that counts its turns calls it rarely: it counts no trip, so the
+    # loop stays compiled, as a call that parks would not.
+    bytecode = compile_text("""def work(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i
+    if i % 1000 == 0
+      Task.pass()
+    end
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(work(100000))
+  puts("steps #{System.Profile.steps()}")
+end
+""", "pass_loop", tmp_path)
+    on = compiled(bytecode, tmp_path, "on")
+    assert "work" in on if jit_host() else on == [], on
+    code, stdout, _ = assert_same(bytecode)
+    assert code == 0 and stdout.startswith("4999950000\n"), stdout
+    assert_max_steps_sweep(bytecode, int(stdout.split("steps ")[1]))
+
+
 def test_on_compiles_a_function_without_a_loop_only_for_compiled_callers(tmp_path):
     bytecode = compile_text(LOOP_FREE, "loop_free", tmp_path)
     # twice is called from main's compiled loop; thrice only from noisy, whose loop prints, so both stay interpreted.

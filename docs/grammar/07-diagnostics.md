@@ -176,6 +176,9 @@ code that is not obvious from its section:
   (`CHECK-DERIVE-CLASH`), `User.from_map(map)` on a struct without
   `@Derive(from_map)` (`CHECK-UNKNOWN-METHOD`), and `struct Derive`,
   `struct Derivation` or `import Derive from "other"` (`CHECK-REDEFINED-NAME`)
+- `@Native(pur)` (`CHECK-NATIVE-MARK`), `@Native(pure)` above `main` (the
+  same), twice or in a marked file (`CHECK-DUPLICATE-ATTRIBUTE`), and
+  `@Native(pure, file)` below the first lines (`PARSE-ATTRIBUTE-PLACE`)
 - `@Derivation(yaml)` above `def to_yaml(value: Int)`, `def to_yaml[T](value:
   T, indent: Int)` or `def f[T, U](value: T)`, and a derivation with both
   public and private functions (`CHECK-DERIVATION-SHAPE`),

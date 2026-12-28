@@ -216,7 +216,8 @@ def groups_of(declarations: List[Ast.Decl], public: Bool) -> Set[String]
   Set.new(names)
 end
 
-## The import of std/derive that a file with an attribute (`@Derive` above a struct, `@Derivation` above a def) has
+## The import of std/derive that a file with a derivation attribute (`@Derive` above a struct, `@Derivation` above a
+## def, and not `@Native`) has
 ## without writing it: none in std/derive itself and when the file imports std/derive. It binds no name, so
 ## `Derive.key(u)` still needs a written import. A file of derivations links it too, so its group names are checked
 ## against those of std/derive.
@@ -234,8 +235,13 @@ end
 def derive_span(declarations: List[Ast.Decl]) -> Optional[Source.Span]
   for decl in declarations
     case unwrap(decl)
-      Ast.Decl.Struct(node) -> return some(node.attributes[0].name_span) if !node.attributes.empty?
-      Ast.Decl.Function(node) -> return some(node.attributes[0].name_span) if !node.attributes.empty?
+      Ast.Decl.Struct(node) ->
+        found = derive_named(node.attributes)
+        return found if found.some?
+
+      Ast.Decl.Function(node) ->
+        found = derive_named(node.attributes)
+        return found if found.some?
 
       Ast.Decl.Module(node) ->
         inner = derive_span(node.declarations)
@@ -246,6 +252,14 @@ def derive_span(declarations: List[Ast.Decl]) -> Optional[Source.Span]
   end
 
   none
+end
+
+# The first attribute that std/derive serves; a `@Native` mark is none.
+def derive_named(attributes: List[Ast.Attribute]) -> Optional[Source.Span]
+  served = attributes.filter do |attribute: Ast.Attribute| attribute.name != Ast.NATIVE_MARK end
+  return none if served.empty?
+
+  some(served[0].name_span)
 end
 
 ## The imports of a file, in order.

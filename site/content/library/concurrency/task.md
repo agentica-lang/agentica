@@ -417,7 +417,7 @@ Tips:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pauses the current task. `0` lets other tasks run; a negative literal (or a constant of one) is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`.
+Pauses the current task. `0` lets other tasks run, as [Task.pass](#taskpass) does; a negative literal (or a constant of one) is `CHECK-INVALID-DURATION`, and another negative value `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String
@@ -451,6 +451,38 @@ end
 
 ```output
 21
+```
+
+## Task.pass
+
+```signature
+Task.pass() -> Void
+```
+
+Gives the turn to the other tasks. The caller goes to the back of the run queue, behind the tasks that are ready, and goes on at once when none is; with `--schedulers 1` all of them run before it goes on. A cancelled task ends at the call.
+
+The VM ends turns by itself, so most programs never call it. Call it where another task must not wait for the turn to end, as in a long loop, and every so many turns of the loop, not at each one: each call costs a switch.
+
+```agentica
+def sum(n: Int) -> Int
+  total = 0
+  for i in 1..n
+    total += i
+    if i % 10000 == 0
+      Task.pass()
+    end
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(sum(100000))
+end
+```
+
+```output
+5000050000
 ```
 
 ## Task.cancel

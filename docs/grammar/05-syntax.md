@@ -7,13 +7,14 @@ uppercase names are lexical tokens.
 ### File and declarations
 
 ```ebnf
-program          = [ NL ], [ module_doc ], { declaration },
+program          = [ NL ], [ file_mark, NL ], [ module_doc ], { declaration },
                    [ private_line, { declaration } ], EOF ;
 private_line     = "private", NL ;
 module_doc       = DOC, NL, NL ;
 declaration      = import_decl | reexport_decl | extern_decl | host_module_decl
-                 | [ DOC, NL ], ( constant_decl | function_decl
+                 | [ DOC, NL ], ( constant_decl | { attribute }, function_decl
                  | { attribute }, struct_decl | enum_decl | alias_decl ) ;
+file_mark        = "@", "Native", "(", "pure", ",", "file", ")", NL ;
 attribute        = "@", TYPE_NAME, "(", attribute_arg, { ",", attribute_arg },
                    [ "," ], ")", NL ;
 attribute_arg    = [ TYPE_NAME, "." ], NAME ;
@@ -99,9 +100,13 @@ second `private` is `PARSE-SECOND-PRIVATE`. `private` is a plain name, so a
 field may be called `private` (`private: Int`). A C struct of an extern block
 has no `private` line.
 
-An attribute, `@Derive(to_map, key)` or `@Derivation(to_yaml)`, is a line
-directly above a `struct` or a `def`, after its doc block, at the top level of
-a file or of a module block. It is the one use of `@`. Anything other than
+An attribute, `@Derive(to_map, key)`, `@Derivation(to_yaml)` or
+`@Native(pure)`, is a line directly above a `struct` or a `def`, after its doc
+block, at the top level of a file or of a module block. The one `@` line with
+another place is the mark of a whole file, `@Native(pure, file)`: the first
+lines of the file, above the module doc, with a blank line after it
+(`PARSE-MISSING-BLANK-LINE` without it, `PARSE-ATTRIBUTE-PLACE` anywhere else).
+Anything other than
 `struct` or `def` after the attribute lines (a blank line, a doc block, a
 comment, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the first attribute. An `@`
 anywhere else (a struct body, an extern block, a function body) is
@@ -109,7 +114,8 @@ anywhere else (a struct body, an extern block, a function body) is
 names, anything but lowercase names in them (each may follow an import alias
 and a dot, `@Derive(Orm.row)`), or a name or `)` on a later line than its
 `@`: an attribute is one line. The names that an attribute may have
-and what it means are in section 6 ("Derived methods" and "Derivations");
+and what it means are in section 6 ("Derived methods", "Derivations" and
+"Compiled code");
 `agentica fmt` writes it without a trailing comma.
 
 An `extern` block declares functions of a native library (section 6d, "Native

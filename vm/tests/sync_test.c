@@ -29,8 +29,9 @@ static long counter;
 static _Atomic int inside;
 static _Atomic int reset_taken;
 
-/* The rows whose mark differs from their table's, checked one by one. Task.spawn_owning walks its argument without
-   rt->sync and takes the lock itself to hand the handles over. LogRegistry.level, .floor and .lowest are leaves that
+/* The rows whose mark differs from their table's, checked one by one. Task.pass only ends the turn of its own
+   scheduler. Task.spawn_owning walks its argument without rt->sync and takes the lock itself to hand the handles
+   over. LogRegistry.level, .floor and .lowest are leaves that
    read atomics, which the writers change under it. A send, a receive and the reads of a channel take the channel's
    lock, not rt->sync. */
 static const struct {
@@ -41,6 +42,7 @@ static const struct {
     {"IO.gets", 0, true},          {"IO.read", 0, true},     {"File.read_line", 2, true}, {"File.close", 2, true},
     {"puts", 1, false},            {"File.read_text", 2, false}, {"File.write_text", 3, false},
     {"File.stat", 2, false},       {"Path.join", 1, false},  {"Task.spawn_owning", 2, false},
+    {"Task.pass", 0, false},
     {"LogRegistry.level", 0, false}, {"LogRegistry.floor", 0, false}, {"LogRegistry.lowest", 0, false},
     {"Channel.new", 0, false},     {"Channel.new", 1, false},  {"Channel.send", 3, false},
     {"Channel.recv", 2, false},    {"Channel.closed?", 1, false}, {"Channel.empty?", 1, false},

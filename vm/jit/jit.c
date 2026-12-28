@@ -183,16 +183,18 @@ static bool backward(const agc_program *p, agc_instr in, uint32_t kind, uint32_t
 }
 
 /* The trips out of compiled code that the `on` heuristic counts for a CALL_BUILTIN of row BX of P: none, one, or
-   AGC_JIT_PARK_WEIGHT for a builtin that leaves and may park (`parks`). Compiled code calls a direct builtin
-   itself, which leaves only when the call ends the turn or fails, and so is a leaf below a native call (at native depth
-   0 it leaves, but unwinds nothing); it starts a block call (a row with a native kind, such as `filter`) itself too
-   (agc_jit_block_start) and calls the block natively. ROWS[BX] keeps the answer of each row, which is the same at each
-   of its call sites: bit 0 once known, bit 1 when it leaves, bit 2 when it may park. */
+   AGC_JIT_PARK_WEIGHT for a builtin that leaves and may park (`parks`). Task.pass leaves and counts none: a long loop
+   calls it once in many of its turns, and the switch costs far more than the trip, so it keeps no loop out. Compiled
+   code calls a direct builtin itself, which leaves only when the call ends the turn or fails, and so is a leaf below a
+   native call (at native depth 0 it leaves, but unwinds nothing); it starts a block call (a row with a native kind,
+   such as `filter`) itself too (agc_jit_block_start) and calls the block natively. ROWS[BX] keeps the answer of each
+   row, which is the same at each of its call sites: bit 0 once known, bit 1 when it leaves, bit 2 when it may park. */
 static uint32_t builtin_trips(const agc_program *p, uint8_t *rows, uint32_t bx) {
   uint8_t row = rows[bx];
   if (!row) {
     const agc_builtin *b = p->builtins[bx];
-    bool leaves = !(b->direct || b->leaf || b->native);
+    bool passes = b->name && strcmp(b->name, "Task.pass") == 0; /* the rows of vm/tests have no name */
+    bool leaves = !(b->direct || b->leaf || b->native || passes);
     row = (uint8_t)(1u | (unsigned)leaves << 1 | (unsigned)(leaves && b->parks) << 2);
     rows[bx] = row;
   }

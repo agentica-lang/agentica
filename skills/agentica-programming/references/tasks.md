@@ -13,6 +13,7 @@ Task.await(task: Task[R]) -> R
 Task.await(task: Task[R], timeout_ms: Int) -> Await[R]
 Task.map(items: List[A], limit: Int, timeout_ms: Int, block: Fn[A, Result[R]]) -> List[Result[R]]
 Task.sleep(milliseconds: Int) -> Void
+Task.pass() -> Void
 Task.cancel(task: Task[R]) -> Void
 Task.pending_count() -> Int
 Task.unobserved_crash() -> Result[String]
@@ -54,6 +55,9 @@ Tasks run in parallel on one scheduler per logical core (`--schedulers N` or
 own `Random` generator split from its parent at spawn, so `--seed N` repeats
 each task's values but not the interleaving: do not depend on cross-task order.
 
+`Task.pass()` gives the turn to the ready tasks, and goes on at once with none.
+The VM ends turns by itself, so call it only in a long loop where another task
+must not wait, every so many turns (`if i % 10000 == 0`), never at each one.
 `Task.sleep` takes nonnegative milliseconds (0 yields); a negative value is
 `RUNTIME-INVALID-DURATION` at the argument (`CHECK-INVALID-DURATION` for a
 literal or a constant of one). `pending_count` counts tasks of this run that
