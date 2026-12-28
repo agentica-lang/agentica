@@ -564,7 +564,10 @@ returns.
   itself, for 8-byte and 16-byte items (§17.12); an item of the trie, or of a
   `List[Float32]`, goes through `agc_op_list_get`. It reads `Bytes.length` and
   the byte of `Bytes.at` itself too; an index outside the bytes takes the
-  `INTERPRET` exit, and the interpreter fails as it does. `Bytes.at` fails
+  `INTERPRET` exit, and the interpreter fails as it does. A Float operator or
+  `<` and `<=` on two Floats is inline, with the result bits of the interpreter;
+  two `Float32`s, a zero divisor and a wrong tag go through the opcode's helper
+  (`agc_op_add_f` and the others). `Bytes.at` fails
   after its checks, so it is in `plain_leaves` only to run inline, and is never
   called from compiled code.
   Compiled code returns `{status, pc}` at its first exit, and `run_compiled` (`vm/interp.c`) handles it as the
@@ -599,7 +602,8 @@ returns.
   is one helper call and one without code. The inline rows (`List.size`,
   `Bytes.length`, `Bytes.at`), a `STEP` (its slow exit included) and an inline
   instruction whose failed check sends that one instruction to the interpreter
-  keep them. On x86-64 the code of an
+  keep them, and so does a Float instruction, whose helper writes only its
+  result. On x86-64 the code of an
   Int instruction, a `MOVE` or a `CONST` also leaves its result in `rax` for
   the next instruction. The frame's register always holds the value too: the
   entry table has every pc, and an entry at an instruction that reads `rax`
