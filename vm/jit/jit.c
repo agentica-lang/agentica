@@ -449,6 +449,40 @@ static void forget(agc_emitter *e) {
   if (e->tag_count) memset(e->tags, AGC_JIT_TAG_UNKNOWN, e->tag_count);
 }
 
+/* Spike, step 2: the instructions that write R[a] alone, whose other tags stay, and a call, which leaves the registers
+   below its window. The next instruction finds no payload in the scratch register. */
+static bool keep_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_instr in) {
+  uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
+  switch (op) {
+    case AGC_OP_EQ:
+    case AGC_OP_NE:
+      if (agc_emit_ints(e, in)) return false;
+      know(e, in.a, AGC_T_BOOL);
+      break;
+    case AGC_OP_LIST_GET:
+      know(e, in.b, AGC_T_LIST);
+      know(e, in.c, AGC_T_INT);
+      know(e, in.a, AGC_JIT_TAG_UNKNOWN);
+      break;
+    case AGC_OP_NEG_F: know(e, in.a, agc_emit_known(e, in.b, AGC_T_FLOAT) ? AGC_T_FLOAT : AGC_JIT_TAG_UNKNOWN); break;
+    case AGC_OP_CONCAT: case AGC_OP_TO_TEXT: case AGC_OP_SAME: case AGC_OP_MAP_GET: case AGC_OP_MAP:
+    case AGC_OP_LIST: case AGC_OP_STRUCT: case AGC_OP_STRUCT_WITH: case AGC_OP_ENUM: case AGC_OP_CLOSURE:
+      know(e, in.a, AGC_JIT_TAG_UNKNOWN);
+      break;
+    case AGC_OP_CALL:
+    case AGC_OP_CALL_VALUE:
+    case AGC_OP_CALL_BUILTIN:
+      for (uint32_t r = in.a; r < e->tag_count; r++) e->tags[r] = AGC_JIT_TAG_UNKNOWN;
+      if (op == AGC_OP_CALL_BUILTIN && bx < p->builtin_count && p->builtins[bx]->name &&
+          strcmp(p->builtins[bx]->name, "Float.from_int") == 0)
+        know(e, in.a, AGC_T_FLOAT);
+      break;
+    default: return false;
+  }
+  e->next_held = AGC_JIT_NO_REGISTER;
+  return true;
+}
+
 /* The known tags (agc_emitter.tags) after instruction IN, whose code was just written with the tags before it: what
    that code checked or wrote inline, which the interpreter checks and writes the same way when it runs the
    instruction after an exit. A tag holds from the instruction that made it to the end of its block: emit_function
@@ -467,6 +501,7 @@ static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_
     know(e, in.a, AGC_T_INT);
     return;
   }
+  if (e->step >= 2 && keep_tags(e, p, op, in)) return;
   if (inline_float(e, op)) {
     /* The slow path is for a Float32 too, whose result is one: only two known Floats make a known Float. */
     bool floats = agc_emit_known(e, in.b, AGC_T_FLOAT) && agc_emit_known(e, in.c, AGC_T_FLOAT);
@@ -544,6 +579,65 @@ static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_
   }
 }
 
+/* Spike, step 2: the tags known at each jump target on every path from instruction 0, where a frame may hold anything.
+   The code writes every tag that is not in the frame yet, as the interpreter does, so what holds on the paths holds in
+   the frame, also at an entry after an exit. STATES[SLOT[pc]] are the tags at target PC; NULL when they are too many. */
+#define TAG_UNSEEN 0xFE
+
+static bool meet(uint8_t *state, const uint8_t *tags, uint32_t n) {
+  bool changed = false;
+  for (uint32_t r = 0; r < n; r++) {
+    uint8_t tag = state[r] == TAG_UNSEEN || state[r] == tags[r] ? tags[r] : AGC_JIT_TAG_UNKNOWN;
+    changed |= tag != state[r];
+    state[r] = tag;
+  }
+  return changed;
+}
+
+static uint8_t *flow_tags(agc_emitter *e, const agc_program *p, const agc_function *f, const bool *target,
+                          uint32_t *slot) {
+  size_t n = f->registers, targets = 0;
+  for (uint32_t pc = 0; pc < f->count; pc++)
+    if (target[pc]) slot[pc] = (uint32_t)targets++;
+  if (!targets || !n || agc_size_mul(targets, n) > (1u << 20)) return NULL;
+  uint8_t *states = agc_alloc_atomic(targets * n);
+  memset(states, TAG_UNSEEN, targets * n);
+  if (target[0]) memset(states, AGC_JIT_TAG_UNKNOWN, n);
+#define AT(pc) (states + slot[pc] * n)
+  for (bool changed = true; changed;) {
+    changed = false;
+    bool live = true;
+    forget(e);
+    for (uint32_t pc = 0; pc < f->count; pc++) {
+      agc_instr in = f->code[pc];
+      agc_opcode op = (agc_opcode)agc_plain_op(in.op);
+      uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
+      if (target[pc]) {
+        if (live) changed |= meet(AT(pc), e->tags, f->registers);
+        live = AT(pc)[0] != TAG_UNSEEN;
+        memcpy(e->tags, AT(pc), n);
+      }
+      if (!live) continue;
+      const agc_jit_plain *plain = op == AGC_OP_CALL_BUILTIN && bx < p->builtin_count ? agc_jit_plain_of(p->builtins[bx]) : NULL;
+      track_tags(e, p, op, in, plain && plain->inline_kind != AGC_JIT_CALL_PLAIN);
+      if ((op == AGC_OP_JUMP || op == AGC_OP_JUMP_IF_FALSE || op == AGC_OP_JUMP_IF_TRUE) && bx < f->count)
+        changed |= meet(AT(bx), e->tags, f->registers);
+      for (uint32_t k = 1; op == AGC_OP_JUMP_VARIANT && k <= (uint32_t)in.c + 1 && pc + k < f->count; k++) {
+        agc_instr jump = f->code[pc + k];
+        uint32_t to = k > in.c ? pc + k : (uint32_t)jump.b | ((uint32_t)jump.c << 16);
+        if (to < f->count && target[to]) changed |= meet(AT(to), e->tags, f->registers);
+      }
+      live = op != AGC_OP_JUMP && op != AGC_OP_RETURN && op != AGC_OP_TAIL_CALL && op != AGC_OP_NO_MATCH &&
+             op != AGC_OP_JUMP_VARIANT;
+    }
+  }
+#undef AT
+  for (size_t k = 0; k < targets * n; k++)
+    if (states[k] == TAG_UNSEEN) states[k] = AGC_JIT_TAG_UNKNOWN;
+  forget(e);
+  return states;
+}
+
 /* The size of F's code, or 0 when an operand or the code did not fit. Its cases are the set of has_code, CALL,
    CALL_VALUE and RETURN; other instructions leave for the interpreter. */
 static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_function *f) {
@@ -567,12 +661,15 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       target[bx] = true;
     if (in.op == AGC_OP_JUMP_VARIANT && (uint64_t)pc + 1 + in.c < f->count) target[pc + 1 + in.c] = true;
   }
+  uint32_t *slot = agc_alloc_atomic(agc_size_mul(f->count ? f->count : 1, sizeof *slot));
+  const uint8_t *states = e->step >= 2 ? flow_tags(e, p, f, target, slot) : NULL;
   for (uint32_t pc = 0; pc < f->count && !e->failed; pc++) {
     agc_instr in = f->code[pc];
     agc_opcode op = (agc_opcode)agc_plain_op(in.op);
     uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
     bool inline_int = false;
     if (target[pc]) forget(e);
+    if (target[pc] && states) memcpy(e->tags, states + (size_t)slot[pc] * f->registers, f->registers);
     agc_emit_label(e, pc);
     switch (op) {
       case AGC_OP_MOVE: agc_emit_move(e, in.a, in.b); break;
