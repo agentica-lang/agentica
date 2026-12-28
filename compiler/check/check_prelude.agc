@@ -31,7 +31,7 @@ def check_prelude_call(cx: State.Cx, st: State.St, site: State.Site) -> Result[S
     param = Defaults.param_of(shape, site.node.slots, count, index)
     template = form.parameters[param].type
     settled = block_result(cx, bound.st, form, template, site)
-    bound = try check_argument(cx, bound, site.args[index], template, settled, row.module == "lazy")
+    bound = try check_argument(cx, bound, site.args[index], template, settled, row)
     index += 1
   end
 
@@ -52,15 +52,14 @@ end
 
 # One argument: a block is checked with the parameter types known so far and the result the parameter says, any other
 # expression with its parameter type when that is known. Then the type found is matched against the parameter, which
-# binds the variables not seen yet. settled is the result an open block must give (block_result). step is true for a
-# method of Lazy: a `try` in its block ends the pipeline.
+# binds the variables not seen yet. settled is the result an open block must give (block_result).
 def check_argument(
   cx: State.Cx,
   bound: Bound,
   arg: Ast.Expr,
   template: T.Type,
   settled: T.Type,
-  step: Bool,
+  row: Model.PreludeRow,
 ) -> Result[Bound]
   wanted = CheckTypes.substitute(template, bound.types)
   span = Ast.expr_span(arg)
@@ -68,7 +67,7 @@ def check_argument(
   case arg
     Ast.Expr.BlockLit(block) ->
       if T.is?(template, "Fn")
-        checked = try check_block(cx, bound, block, template, settled, step)
+        checked = try check_block(cx, bound, block, template, settled, row)
       else
         checked = try State.expr(cx, bound.st, arg, T.Type.Unknown)
       end
@@ -95,14 +94,15 @@ end
 # A block given for a parameter of type Fn[...]: its parameters are the types the Fn has, all known by now (the
 # receiver comes first), and the result is the one the Fn has when that is known, else settled. "Known" is judged on
 # the variables of the row (template), not on the types they stand for: in a generic function the type found may be
-# the function's own type parameter.
+# the function's own type parameter. A `try` in the block of a method of Lazy ends the pipeline. The block must give a
+# value unless its result is a variable that can be Void, one with no limit.
 def check_block(
   cx: State.Cx,
   bound: Bound,
   block: Ast.BlockLit,
   template: T.Type,
   settled: T.Type,
-  step: Bool,
+  row: Model.PreludeRow,
 ) -> Result[State.Out]
   params = CheckTypes.substitute_all(T.params(template), bound.types)
   if T.params(template).any? do |param: T.Type| CheckTypes.open_variables?(param, bound.types) end
@@ -116,7 +116,9 @@ def check_block(
     result = settled
   end
 
-  Stmt.check_block_in(cx, bound.st, block, some(params), result, none, step)
+  given = T.result(template)
+  required = !T.is?(given, "Var") or row.limits.any? do |limit: Model.Limit| limit.variable == T.name(given) end
+  Stmt.check_block_in(cx, bound.st, block, some(params), result, none, row.module == "lazy", required)
 end
 
 # The result a block gives when its Fn's result still has an open variable. A Result there is one the body decides,

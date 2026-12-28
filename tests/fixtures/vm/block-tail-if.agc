@@ -7,7 +7,7 @@ enum Shape
   Circle(Int)
 end
 
-def twice[T](f: Fn[Int, T]) -> List[T] = [f.call(1), f.call(2)]
+def twice(f: Fn[Int, Int]) -> List[Int] = [f.call(1), f.call(2)]
 
 def checked(n: Int) -> Result[Int]
   if n > 2
@@ -42,7 +42,7 @@ def nested(shapes: List[Shape], limit: Int) -> List[String]
 end
 
 def countdown(n: Int) -> Int
-  step = ->(left: Int) {
+  step: Fn[Int, Int] = ->(left) {
     if left == 0
       0
     else
@@ -107,7 +107,7 @@ def main() -> Void
 
   puts(tasks.map { |r| r.unwrap_or(-1) })
 
-  lazy = [1, 2].lazy.map { |n|
+  lazy: Lazy[Int] = [1, 2].lazy.map { |n|
     if n == 1
       try checked(n)
     else
@@ -129,7 +129,7 @@ def main() -> Void
 
   puts(rule.apply(-1))
   puts(
-    twice do |n|
+    [1, 2].map do |n|
       if n == 1
         return "first"
       else
@@ -156,17 +156,6 @@ def main() -> Void
 
   puts(found)
   puts(countdown(3))
-
-  spawned = Task.spawn {
-    if sum > 5
-      noisy(1)
-    else
-      noisy(2)
-    end
-  }
-
-  value: Int = Task.await(spawned)
-  puts(value)
 
   Task.await(silent(3))
   [1, 2].each do |n|

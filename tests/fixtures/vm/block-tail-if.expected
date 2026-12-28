@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 533,
+  "steps": 506,
   "stdout": [
     "[\"A\", \"b\"]",
     "[3, 1, 2]",
@@ -13,8 +13,6 @@
     "[\"first\", \"later\"]",
     "[1, 200]",
     "0",
-    "noisy 1",
-    "1",
     "noisy 4",
     "noisy 1",
     "each 2",

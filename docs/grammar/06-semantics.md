@@ -502,10 +502,10 @@ type the context expects when it has one, else the type of the first arm:
 `x: Result[Int] = case ...` when the first arm is `error(...)`, `[]` or `none`.
 The case must be exhaustive by the rules above.
 
-On the last line of a block an arm may also end with a `return`, a nested
-`case` or an `if` with `else` (the rule of "Blocks", **Result**). The case stays
-a statement there when the block's result is `Void` (the block of `each`) or
-when an arm ends with another statement. When
+On the last line of a block the case stays a statement when the block's result
+is `Void` (the block of `each`) or when an arm ends with another statement; in a
+block that must give a value ("Blocks", **Result**) an arm may also end with a
+`return`, a nested `case` or an `if` with `else`. When
 the block's result is not known from its context (the block of `Task.spawn`),
 a case whose arms are `Void` or of one other type, with at least one `Void`, is
 a statement and the block gives no value; otherwise it gives the value. Arms of
@@ -1450,17 +1450,16 @@ total = xs.reduce(0) do |sum, x| sum + x end
   parameter, with the annotation in its help. The body is then checked as if
   annotated. A wrong number of parameters is `CHECK-ARITY`.
 - **Result.** `return` leaves the block, not the function. Without `return`, the
-  last expression statement is the value; when the last statement is an `if`
-  with an `else`, or a `case`, that is the one of each branch and each arm, at
-  any depth. For `map` and `sort_by` the result type comes from the body, where
-  every `return` and every last expression must agree (`CHECK-TYPE-MISMATCH` at
-  the one that differs). A non-`Void` block must return on every path
-  (`CHECK-MISSING-RETURN`). In a block whose result is `Void` a last `if` is a
-  statement. So it is in a block whose result is not known from its context
-  (`Task.spawn`) when a branch gives no value, and also when the function has a
-  type error with the value and none without it, so
-  `t: Task[Void] = Task.spawn { if ... end }` is valid with branches that end in
-  a call that gives an `Int`.
+  last expression statement is the value. In a block that must give a value, a
+  last `if` with an `else` gives the one of the branch that runs, as at the end
+  of a function, at any depth and mixed with `case`. That is a block whose
+  result is known and not `Void`, one that must give a `Result`, and one whose
+  call refuses `Void` (`map`, `sort_by`). For `map` and `sort_by` the result type comes from the body, where
+  every `return` and every last expression must agree (`CHECK-TYPE-MISMATCH`). A non-`Void` block must return on every path
+  (`CHECK-MISSING-RETURN`). In a block that may be `Void` a last `if` is a
+  statement and gives no value: `Task.spawn { if ... else ... end }` is a
+  `Task[Void]`, and so for a lambda with no expected type and for `Fn[..., T]`
+  with `T` open. Write `return` in each branch, or a `case`, to give one there.
 - **`try`** in a block returns the error from the block, so the block's result
   must be a `Result` (`CHECK-TRY-CONTEXT` otherwise). The result type must come
   from the call, so `try` is not available in `map` and `sort_by` blocks. The

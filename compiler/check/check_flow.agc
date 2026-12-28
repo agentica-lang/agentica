@@ -39,15 +39,17 @@ end
 
 ## True when the statements give an error(...) call or none as the value of a return (also inside an if, a loop or a
 ## case arm) or as the last expression. The call has no type of its own, so a block with such a value may need its
-## result type from another path (Stmt.check_block_in).
-def gives_error?(statements: List[Ast.Stmt]) -> Bool
+## result type from another path (Stmt.check_block_in). required: the block must give a value, so the branches of a
+## last `if` give one.
+def gives_error?(statements: List[Ast.Stmt], required: Bool) -> Bool
   return false if statements.size == 0
 
   last = statements[statements.size - 1]
   case last
     Ast.Stmt.Expression(node) -> error_call?(node.value) or error_returns?(statements)
     Ast.Stmt.Case(node) if Ast.arms_end_with_values?(node) -> error_returns?(statements)
-    _ -> error_returns?(Ast.tail_returns(statements, true))
+    _ if required -> error_returns?(Ast.tail_returns(statements, true))
+    _ -> error_returns?(statements)
   end
 end
 
