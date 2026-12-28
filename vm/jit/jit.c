@@ -1198,7 +1198,8 @@ static bool sample(agc_jit *jit, agc_vm *vm) {
 bool agc_jit_turn(agc_jit *jit, agc_vm *vm) {
   const agc_task *t = vm->task;
   /* The flag only picks the loop, and the jit copy loads each code pointer with acquire, so the acquire here (a plain
-     load on x86-64) only keeps "live" meaning "some code is visible" on every scheduler. */
+     load on x86-64) only keeps "live" meaning "some code is visible" on every scheduler. A run with kernels sets it
+     from the start (agc_jit_leave_out): the plain copy enters none. */
   bool jit_copy = atomic_load_explicit(&jit->live, memory_order_acquire);
   uint32_t n = t->frame_count, low = n > AGC_JIT_TOP_FRAMES ? n - AGC_JIT_TOP_FRAMES : 0;
   /* The sample: a per-scheduler draw; only a sampled turn writes the shared interval. */

@@ -108,7 +108,7 @@ tests/test_timeout_guard.py 5 0 0 0
 tests/test_unit_test.py 7 33 0 0
 tests/test_vm_ats.py 2 4 0 0
 tests/test_vm_bits.py 1 0 0 0
-tests/test_vm_aot.py 17 0 40 0
+tests/test_vm_aot.py 25 0 40 90
 tests/test_vm_child_channel.py 2 0 2 0
 tests/test_vm_child_channel_posix.py 1 0 0 0
 tests/test_vm_compile_commands.py 10 0 0 0

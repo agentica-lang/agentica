@@ -162,6 +162,30 @@ def test_a_kernel_that_gives_up_is_left_to_the_bytecode_and_the_jit(build, jit):
         assert "compile function=chain" in text and "compile function=deep" in text, text
 
 
+# Every second task goes deeper than a kernel can, while the others are in the same kernel or stopped at its pass.
+@pytest.mark.parametrize("jit", ["always", "on", "off"])
+def test_a_kernel_is_dropped_while_other_tasks_are_in_it(build, jit):
+    built = build(program(DEEP, """\
+def mixed(n: Int, d: Int) -> Int
+  total = 0
+  for i in 0...n
+    Task.pass()
+    total += deep(d + i % 2)
+  end
+
+  total
+end
+""", main="  puts(Task.map((0...64).to_a, 64, 60000) do |k| ok(mixed(200, 10 + k % 2 * 600)) end)\n"))
+    flags = ("--schedulers", "4", "--jit", jit)
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
+    want = "[%s]\n" % ", ".join(["ok(2300)", "ok(122300)"] * 32)
+    assert (got.code, got.stdout, got.stderr) == (0, want, "")
+    assert built.bytecode_only(flags=flags).stdout == want
+    assert counters["passes"] > 0 and counters["give_ups"] >= 1, counters
+    if jit == "always":
+        assert "compile function=mixed" in text, text
+
+
 # before_tail tail-calls a function that has JIT code and no kernel, so its frame ends in compiled code.
 @pytest.mark.parametrize("jit", ["always", "on", "off"])
 def test_the_other_kernels_stay_after_one_gives_up(build, jit):
@@ -256,7 +280,7 @@ end
 """
 
 
-SOON = scaled(50)
+SOON = scaled(200)
 
 
 def spinning(main):
@@ -421,8 +445,8 @@ def test_no_kernel_runs_in_a_callback_from_c(build):
 
 def test_coverage_and_denied_native_code_run_the_bytecode(build, tmp_path):
     built = build(with_main(program(BUSY), "", "  puts(busy(5000))\n"))
-    covered, counters, _ = built.vm(flags=("--coverage", tmp_path / "out.lcov"))
-    assert covered.stdout == "500\n" and not counters
+    covered, counters, text = built.vm(flags=("--coverage", tmp_path / "out.lcov"), env={"AGENTICA_SCHEDULERS": 4})
+    assert covered.stdout == "500\n" and not counters and "library taken" in text, text
     assert re.search(r"^DA:\d+,5000$", (tmp_path / "out.lcov").read_text(encoding="utf-8"), re.M)
     for flag in ["--deny-native", "--sandbox"]:
         denied, counters, text = built.vm(flags=(flag,))
