@@ -1422,6 +1422,35 @@ end
 """
 
 
+LAST_IF = """def pick() -> Void
+  xs = [1].map do |n|
+    if n > 1
+      "a"
+    else
+      "b"
+    end
+  end
+  puts(xs)
+  [1].each do |n|
+    if n > 1
+      puts("a")
+    else
+      puts("b")
+    end
+  end
+end
+"""
+
+
+def test_bodies_give_a_type_to_an_if_that_gives_the_value_of_its_block(driver, project):
+    def ifs(node):
+        return [type_text(node["type"])] * (node["kind"] == "if") + [t for child in node["children"] for t in ifs(child)]
+
+    write_files(project, {"last_if.agc": LAST_IF})
+    _answer, functions = bodies_of(driver, project, "last_if.agc")
+    assert [found for node in functions["pick"]["body"] for found in ifs(node)] == ["String", "-"]
+
+
 def test_bodies_describe_the_rest_of_the_tree(driver, project):
     write_files(project, {"rest.agc": REST})
     answer, functions = bodies_of(driver, project, "rest.agc")

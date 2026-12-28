@@ -2661,8 +2661,9 @@ def parse_function_decl(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) 
   close = try expect_end(e, body.pos)
   stop = try expect_statement_end(e, close, "a newline after end")
   statements = body.nodes
+  # The written name decides: the checker ignores the value of a def whose result is an alias of Void.
   if result.node.name != "Void" or result.node.args.size != 0
-    statements = tail_returns(statements)
+    statements = Ast.tail_returns(statements, false)
   end
 
   node = Ast.Decl.Function(
@@ -2684,47 +2685,8 @@ def parse_function_decl(e: Base.Env, pos: Int, ids: Int, doc: Optional[String]) 
   decl_at(node, stop, body.ids)
 end
 
-# The body of a def whose result is not written `Void`, with its last expression made the value: an expression
-# statement at the end becomes a `return` marked implicit, which checks and lowers as the `return` written out. The
-# rule goes into the branches of a last `if` that has an `else` and into the arms of a last `case`, at any depth. An
-# `if` without `else` gives no value on one path, and a `try` gives the ok value and not the Result the def returns,
-# so both stay statements: the def then fails with CHECK-MISSING-RETURN as when nothing gives the value. The test of
-# `Void` reads the written name, so a def whose result is an alias of Void is not one (the checker ignores the value
-# there).
-def tail_returns(statements: List[Ast.Stmt]) -> List[Ast.Stmt]
-  return statements if statements.size == 0
-
-  last = statements.size - 1
-  statements.set(last, tail_return(statements[last]))
-end
-
-def tail_return(statement: Ast.Stmt) -> Ast.Stmt
-  case statement
-    Ast.Stmt.Expression(node) ->
-      case node.value
-        Ast.Expr.Try(_) -> statement
-        _ ->
-          span = Ast.expr_span(node.value)
-          Ast.Stmt.Return(Ast.Return(id: node.id, value: some(node.value), span: span, implicit: true))
-      end
-
-    Ast.Stmt.If(node) ->
-      case node.else_body
-        some(body) ->
-          branches = node.branches.map do |branch: Ast.IfBranch| branch.with(body: tail_returns(branch.body)) end
-          Ast.Stmt.If(node.with(branches: branches, else_body: some(tail_returns(body))))
-        none -> statement
-      end
-
-    Ast.Stmt.Case(node) ->
-      arms = node.arms.map do |arm: Ast.CaseArm| arm.with(body: tail_returns(arm.body)) end
-      Ast.Stmt.Case(node.with(arms: arms))
-    _ -> statement
-  end
-end
-
-# def name(params) -> Type = value NL: a function whose body is the value, an implicit `return` (tail_returns), marked
-# `expression` so that the formatter keeps the form. The value starts on the line of `=` and may go on as any
+# def name(params) -> Type = value NL: a function whose body is the value, an implicit `return` (Ast.tail_returns),
+# marked `expression` so that the formatter keeps the form. The value starts on the line of `=` and may go on as any
 # expression does. A Void function has no value to return, and a `case` or an `if` is a statement: both are written
 # in a def with a body. The signature ends at the `=`.
 def parse_one_line_def(e: Base.Env, pos: Int, shape: FunctionShape, doc: Optional[String]) -> Result[DeclAt]

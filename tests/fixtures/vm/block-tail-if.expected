@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 506,
+  "stdout": [
+    "[\"A\", \"b\"]",
+    "[3, 1, 2]",
+    "6",
+    "[\"dot\", \"small 1\", \"limit\", \"big even\", \"big odd\"]",
+    "[-1, 21, -1]",
+    "ok([10, 2])",
+    "minus",
+    "[\"first\", \"later\"]",
+    "[1, 200]",
+    "0",
+    "noisy 4",
+    "noisy 1",
+    "each 2",
+    ""
+  ],
+  "stderr": []
+}

@@ -267,8 +267,9 @@ def statement(walk: Purity.Program, stmt: Ast.Stmt) -> Model.Node
   end
 end
 
-# The children of each branch are [condition, block], for a guard (`return x if c`) too, whose block is its one
-# statement, written before the condition: the block then takes the statement's span.
+# An if statement; one that gives the value of its block has a type. The children of each branch are
+# [condition, block], for a guard (`return x if c`) too, whose block is its one statement, written before the
+# condition: the block then takes the statement's span.
 def if_node(walk: Purity.Program, node: Ast.IfStmt) -> Model.Node
   children = node.branches.map do |branch: Ast.IfBranch|
     owner = branch.span
@@ -291,7 +292,7 @@ def if_node(walk: Purity.Program, node: Ast.IfStmt) -> Model.Node
     kind = "comptime-if"
   end
 
-  leaf(kind, Types.Type.Unknown, node.span).with(children: children)
+  leaf(kind, Types.Type.Unknown, node.span).with(type: type_of(walk, node.id), children: children)
 end
 
 # A case statement, or a case that gives a value (its type is then the case's own).

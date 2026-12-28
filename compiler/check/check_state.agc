@@ -57,11 +57,13 @@ enum Slot
 end
 
 ## The block being checked and the scope depth at its start, for CHECK-CAPTURED-ASSIGNMENT. each_receiver is the list
-## of a List.each call, which the help text names.
+## of a List.each call, which the help text names. required is true when the call refuses a block that gives no value
+## (List.map), which matters while the result is not known (Slot.Infer).
 struct Capture
   boundary: Int
   params: List[Ast.BlockParam]
   each_receiver: Optional[Ast.Expr]
+  required: Bool
 end
 
 ## What a method call, or a field access that names a method, resolved to: the receiver stays as it is (Self, for to_s

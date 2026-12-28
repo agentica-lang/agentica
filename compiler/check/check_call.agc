@@ -574,7 +574,8 @@ def check_generic_block(
 
   case node
     Ast.Expr.BlockLit(block) ->
-      out = try Stmt.check_block_in(cx, st, block, some(params), result, none, false)
+      required = !T.is?(T.result(template), "Var")
+      out = try Stmt.check_block_in(cx, st, block, some(params), result, none, false, required)
       learned = try Types.unify(cx, out.st, template, out.type, found, block.span)
       ok(Inferred(st: out.st, substitutions: learned))
     _ -> error(State.fail(cx, st, "CHECK-INTERNAL", "a block argument is not a block", Ast.expr_span(node)))

@@ -71,7 +71,7 @@ end
 def sort_by_block(cx: State.Cx, st: State.St, site: State.Site, block: Ast.BlockLit) -> Result[State.Out]
   annotated = try annotated_parameter(cx, st, block, 0)
   target = try Args.list_argument(cx, st, site, T.list_of(annotated))
-  key = try Stmt.check_block_body(cx, target.st, block, some([T.item(target.type)]), T.Type.Unknown, none)
+  key = try Stmt.check_block_body(cx, target.st, block, some([T.item(target.type)]), T.Type.Unknown, none, true)
   try check_sort_key(cx, key.st, key.type, block.span)
   ok(State.Out(st: key.st, type: target.type))
 end
@@ -248,7 +248,7 @@ def block_callback(
 
   return reduce_block(cx, list.st, site, block, element) if reduces?(rule)
 
-  Stmt.check_block_body(cx, list.st, block, some([element]), block_result(rule, site.expected), receiver)
+  Stmt.check_block_body(cx, list.st, block, some([element]), block_result(rule, site.expected), receiver, true)
 end
 
 def reduce_block(
@@ -375,7 +375,10 @@ def plain_result(
 end
 
 def map_result(cx: State.Cx, st: State.St, span: Source.Span, result: T.Type) -> Result[State.Out]
-  return error(State.fail(cx, st, "CHECK-VOID-VALUE", "map callbacks must return data", span)) if T.is?(result, "Void")
+  if T.is?(result, "Void")
+    help = "the callback must end with a value; a last if in a block gives one when it has an else"
+    return error(State.fail_help(cx, st, "CHECK-VOID-VALUE", "map callbacks must return data", span, help))
+  end
 
   ok(State.Out(st: st, type: T.Type.List(result)))
 end

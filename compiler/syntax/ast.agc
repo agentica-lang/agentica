@@ -359,7 +359,7 @@ struct Binding
 end
 
 ## return with an optional value. `implicit` is true for the last expression of a def that gives its value, written
-## with no `return` (the parser's tail_returns); its span is the expression's.
+## with no `return` (tail_returns); its span is the expression's.
 struct Return
   id: Int
   value: Optional[Expr]
@@ -877,6 +877,24 @@ def binds?(pattern: Pattern) -> Bool
   end
 end
 
+## The body of a def or a block with its last expression made the value: an expression statement at the end becomes a
+## `return` marked implicit, which checks and lowers as the `return` written out. The rule goes into the branches of a
+## last `if` that has an `else` and into the arms of a last `case`, at any depth. An `if` without `else` gives no value
+## on one path, so it stays a statement: a def then fails with CHECK-MISSING-RETURN as when nothing gives the value.
+## So does a `try` at the end of a def, which gives the ok value and not the Result the def returns; at the end of a
+## block (`block`) its value is the block's.
+def tail_returns(statements: List[Stmt], block: Bool) -> List[Stmt]
+  return statements if statements.empty?
+
+  last = statements.size - 1
+  statements.set(last, tail_return(statements[last], block))
+end
+
+## Whether every arm of the case ends with an expression, so the case can be a value.
+def arms_end_with_values?(node: CaseStmt) -> Bool
+  node.arms.all? do |arm: CaseArm| !arm.body.empty? and expression?(arm.body[arm.body.size - 1]) end
+end
+
 ## The span of a statement node.
 def stmt_span(stmt: Stmt) -> Source.Span
   case stmt
@@ -960,6 +978,38 @@ def block_call?(call: Call) -> Bool
 end
 
 private
+
+def expression?(statement: Stmt) -> Bool
+  case statement
+    Stmt.Expression(_) -> true
+    _ -> false
+  end
+end
+
+def tail_return(statement: Stmt, block: Bool) -> Stmt
+  case statement
+    Stmt.Expression(node) ->
+      case node.value
+        Expr.Try(_) if !block -> statement
+        _ ->
+          span = expr_span(node.value)
+          Stmt.Return(Return(id: node.id, value: some(node.value), span: span, implicit: true))
+      end
+
+    Stmt.If(node) ->
+      case node.else_body
+        some(body) ->
+          branches = node.branches.map do |branch: IfBranch| branch.with(body: tail_returns(branch.body, block)) end
+          Stmt.If(node.with(branches: branches, else_body: some(tail_returns(body, block))))
+        none -> statement
+      end
+
+    Stmt.Case(node) ->
+      arms = node.arms.map do |arm: CaseArm| arm.with(body: tail_returns(arm.body, block)) end
+      Stmt.Case(node.with(arms: arms))
+    _ -> statement
+  end
+end
 
 def slot_binds?(slot: Slot) -> Bool
   case slot
