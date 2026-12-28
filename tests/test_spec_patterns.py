@@ -267,6 +267,17 @@ SINGLE_FILE = [
      tail_if("[1].each", "compute()", "compute()", "def compute() -> Int = 5\n\n"), None, None),
     ("a Result dropped in an each block is not used",
      tail_if("[1].each", "ok(1)", "ok(2)"), "CHECK-UNUSED-RESULT", "ok(1)"),
+    ("every branch returns the value of a map block",
+     tail_if("xs: List[Int] = [1].map", "return 1", "return 2", "", "  _ = xs\n"), None, None),
+    ("none and some(...) in the branches of a map block",
+     tail_if("xs: List[Optional[Int]] = [1].map", "none", "some(n)", "", "  _ = xs\n"), None, None),
+    ("the block of a generic function that takes a list of any type gives its value",
+     tail_if("xs: List[Int] = lists", "[n]", "[0]", "def lists[T](f: Fn[Int, List[T]]) -> List[T] = f.call(1)\n\n",
+             "  _ = xs\n"), None, None),
+    ("map of a range takes a Void block, so a last if is a statement",
+     tail_if("_ = (1..2).map", "puts(1)", "puts(2)"), None, None),
+    ("map of an Optional takes a Void block, so a last if is a statement",
+     tail_if("_ = some(1).map", "puts(1)", "puts(2)"), None, None),
     ("a branch without a value in a map block",
      tail_if("_ = [1].map", "puts(1)", "2"), "CHECK-VOID-VALUE", "puts(1)"),
     ("an if that ends a block with no value is a statement, so a value there is not used",
@@ -432,9 +443,15 @@ def test_programs_print_what_the_rules_say(title, program, lines, tmp_path):
     assert (result.code, result.stdout.splitlines()) == (0, lines), result.stderr
 
 
+def test_the_help_of_a_block_that_may_be_void_and_returns_in_one_branch(agentica_check):
+    found = agentica_check(tail_if_task("Task[Int]", "return 1", "2"))
+    assert found["code"] == "CHECK-MISSING-RETURN"
+    assert "return with a value in every branch" in found["help"]
+
+
 @pytest.mark.parametrize(("program", "hint"), [
     (tail_if("_ = [1].select", '"a".start_with?("a")'), "else"),
-    (tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "return in each branch.*case"),
+    (tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "return with a value in every branch"),
     (tail_if("[1].each", '"a".upcase', "puts(n)"), "assign or use the result"),
 ])
 def test_the_help_of_a_value_dropped_at_the_end_of_a_branch(agentica_check, program, hint):

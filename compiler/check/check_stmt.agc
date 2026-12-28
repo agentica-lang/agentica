@@ -1705,7 +1705,7 @@ def unused_branch(st: State.St, problem: String, statement: Ast.Stmt) -> String
   help = "a last if gives the value of the block when it has an else and every branch ends with a value"
   if !value_required?(st)
     case st.result
-      State.Slot.Infer -> help = "to give the block this value, write return in each branch, or use a case"
+      State.Slot.Infer -> help = "to give the block this value, write return with a value in every branch"
       _ -> return problem
     end
   end

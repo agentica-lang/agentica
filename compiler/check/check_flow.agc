@@ -72,10 +72,15 @@ def missing_return_help(body: List[Ast.Stmt], type_name: String) -> String
   end
 end
 
-## The help of CHECK-MISSING-RETURN for a block: what its last `if` lacks, when it ends with one.
+## The help of CHECK-MISSING-RETURN for a block: what its last `if` lacks, when it ends with one. When every path ends
+## with a value already, the block could be Void, where the last `if` or `case` is a statement.
 def block_return_help(body: List[Ast.Stmt], type_name: String) -> String
   general = "end the block with an expression, or return a value on every path"
   return general if body.empty?
+
+  if block_returns?(Ast.tail_returns(body, true))
+    return "write return with a value in every branch: this block may give none, so only a return gives its value here"
+  end
 
   case body[body.size - 1]
     Ast.Stmt.If(node) -> if_help(node, type_name)
