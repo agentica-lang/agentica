@@ -7,6 +7,7 @@ import Ir from "../lower/ir"
 import {prelude_name} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
+import Graph from "graph"
 import Kernel from "kernel"
 import Marks from "marks"
 
@@ -14,9 +15,12 @@ import Marks from "marks"
 ## stack of the thread that runs it.
 MAX_REGISTERS = 128
 
-# The time of a C compiler grows faster than the function: gcc -O1 takes 8 s for 5,500 instructions and 42 s
-# for 11,000.
+# The time of a C compiler grows faster than the C function. gcc -O1 takes 8 s for 5,500 instructions and 42 s
+# for 11,000,
+# and as long for the saved registers alone: 5 to 8 s for 5,300, 18 s for 10,400 and 46 s for 41,300.
 MAX_INSTRUCTIONS = 4000
+
+MAX_STORES = 5000
 
 ## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
 ## Program.sources, which for a default value is where the default is declared) and the reason, the end of a sentence
@@ -43,7 +47,7 @@ def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
 
   marked = (0...program.functions.size).to_a.select do |index| marks.marked.include?(program.functions[index].name) end
 
-  found = without_bad_calls(program, reached(program, marks, marked))
+  found = without_bad_calls(program, without_large_ones(program, reached(program, marks, marked)))
   refused = marked.flat_map do |index| refusals_of(found[index]) end
   Fit(fits: fitting(found, marked), refused: refused)
 end
@@ -121,6 +125,56 @@ def reached(program: Ir.Program, marks: Marks.Marks, marked: List[Int]) -> Map[I
   end
 
   found
+end
+
+# The verdicts with every function refused whose C function would keep a C compiler busy for too long. The
+# functions that
+# tail-call each other in a circle are one C function, so their sum counts.
+def without_large_ones(program: Ir.Program, first: Map[Int, Verdict]) -> Map[Int, Verdict]
+  kernels: Map[Int, Kernel.Kernel] = {}
+  for index in first.keys
+    next if refused?(first[index])
+
+    kernels = kernels.put(index, Kernel.of(program, index))
+  end
+
+  edges: Map[Int, List[Int]] = {}
+  for index in kernels.keys
+    edges = edges.put(index, kernels[index].tail_calls.select do |callee| kernels.has_key?(callee) end)
+  end
+
+  group = Graph.groups(kernels.keys, edges)
+  circles = kernels.keys.group_by do |index| group[index] end
+  found = first
+  for circle in circles.values
+    reason = size_reason(circle.map do |index| kernels[index] end)
+    next if reason.none?
+
+    for index in circle
+      function = program.functions[index]
+      why = refusal(index, function, function.file, function.span, reason.unwrap!)
+      found = found.put(index, Verdict.Refused(why))
+    end
+  end
+
+  found
+end
+
+def size_reason(circle: List[Kernel.Kernel]) -> Optional[String]
+  has = "has"
+  if circle.size > 1
+    has = "is one of #{circle.size} functions that tail-call each other and together have"
+  end
+
+  size = circle.map { |kernel| kernel.code.size }.sum
+  if size > MAX_INSTRUCTIONS
+    return some("#{has} #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
+  end
+
+  stores = circle.map { |kernel| Kernel.stores(kernel) }.sum
+  return none if stores <= MAX_STORES
+
+  some("#{has} #{stores} registers to save at its loops and passes, more than the #{MAX_STORES} of C code")
 end
 
 # The verdicts with every function refused that calls one that is refused or passes, at any depth. A pass gives the
@@ -260,13 +314,7 @@ def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[Stri
     return some("needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have")
   end
 
-  # Never less than the bytecode has.
-  return none if function.body.size <= MAX_INSTRUCTIONS
-
-  size = Kernel.instructions(function.body)
-  return none if size <= MAX_INSTRUCTIONS
-
-  some("has #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
+  none
 end
 
 def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]

@@ -207,15 +207,16 @@ static size_t u32_at(const uint8_t *data, size_t at) {
   return (size_t)data[at] | (size_t)data[at + 1] << 8 | (size_t)data[at + 2] << 16 | (size_t)data[at + 3] << 24;
 }
 
-/* The fingerprint of a file that agc_load took, as the header of the contract says it. */
-static void fingerprint_of(const uint8_t *data, size_t size, unsigned char out[AGC_DIGEST_MAX_BYTES]) {
-  size_t at = 8 + 4 + u32_at(data, 8);
+/* The fingerprint of a file that agc_load took, as the contract says it. Moves the tables of data over the sources. */
+static void fingerprint_of(uint8_t *data, size_t size, unsigned char out[AGC_DIGEST_MAX_BYTES]) {
+  size_t header = 8 + 4 + u32_at(data, 8), at = header;
   size_t texts = 2 * u32_at(data, at);
   at += 4;
   for (size_t k = 0; k < texts; k++) at += 4 + u32_at(data, at);
   at += 4 + 20 * u32_at(data, at);
   assert(at < size);
-  assert(agc_digest(AGC_DIGEST_SHA256, data + at, size - at, out) == AGC_AOT_FINGERPRINT);
+  memmove(data + header, data + at, size - at);
+  assert(agc_digest(AGC_DIGEST_SHA256, data, header + size - at, out) == AGC_AOT_FINGERPRINT);
 }
 
 static agc_program *load(const char *path, unsigned char fingerprint[AGC_DIGEST_MAX_BYTES]) {

@@ -329,8 +329,8 @@ function. No command calls it yet (#2434).
   that bytecode enters (a loop or a recursion, their own or of a callee) and of
   what they call. `bytecode` is the written `.agcb`, whose fingerprint the
   library holds (`fingerprint.agc`). The contract with the VM is
-  `vm/agentica_aot.h`; a change that a built library can see is a new
-  `AGC_AOT_VERSION`, there and in `emit.agc`.
+  `vm/agentica_aot.h`. A change that a built library can see, or of the C that
+  the same program gets, is a new `AGC_AOT_VERSION`, there and in `emit.agc`.
 - The C numbers instructions with `gather_steps` and `label_pcs` of
   `bytecode_function.agc`, as the writer does, so its places are those of the
   bytecode. An opcode that fails in a new way needs the same in its operator of

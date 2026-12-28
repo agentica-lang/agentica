@@ -1,16 +1,17 @@
-## What ties the C of a program to its bytecode: the SHA-256 of all bytes of the .agcb file after the spans section.
-## That is the constants, the builtins, the functions and the tables between them, so an edit of a comment changes
-## nothing. vm/agentica_aot.h says the same to the VM. The layout is docs/vm/18-bytecode-format.md §18.3.
+## What ties the C of a program to its bytecode: the SHA-256 of the .agcb file without its sources and spans. So an
+## edit of a comment changes nothing, and a new version of Agentica, whose translator may write other C, changes it.
+## vm/agentica_aot.h says the same to the VM. The layout is docs/vm/18-bytecode-format.md §18.3.
 
 def of(bytecode: Bytes) -> Bytes
-  at = after_text(bytecode, 8)
-  sources = u32(bytecode, at)
-  at += 4
+  header = after_text(bytecode, 8)
+  sources = u32(bytecode, header)
+  at = header + 4
   for _ in 0...(sources * 2)
     at = after_text(bytecode, at)
   end
 
-  OpenSSL.Digest.sha256(bytecode.drop(at + 4 + u32(bytecode, at) * SPAN_BYTES))
+  tables = at + 4 + u32(bytecode, at) * SPAN_BYTES
+  OpenSSL.Digest.sha256(Bytes.concat([bytecode.take(header), bytecode.drop(tables)]))
 end
 
 private

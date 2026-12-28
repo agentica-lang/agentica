@@ -27,7 +27,7 @@ def fitted(stage, *roots, stdlib=ROOT / "stdlib"):
 
 
 def written_c(stage, *roots):
-    return stage.run_sections(roots, "--stdlib=%s" % (ROOT / "stdlib"), "--c", cwd=ROOT)
+    return stage.run_sections(roots, "--stdlib=%s" % (ROOT / "stdlib"), "--version=any", "--c", cwd=ROOT)
 
 
 def names(output, kind):
@@ -75,6 +75,50 @@ def test_a_function_has_at_most_4000_instructions(stage):
     assert " has 4003 instructions, more than the 4000 that C code can have\n" in outputs["refused"], outputs
 
 
+def test_a_circle_and_the_places_that_save_have_a_limit_too(stage):
+    def ring(lines):
+        return "@Native(pure, file)\n\n" + "".join(
+            "def %s(n: Int) -> Int\n  return n if n <= 0\n\n%s\n  %s(n - 1)\nend\n\n"
+            % (name, "\n".join(["  n = n - 1"] * lines), other) for name, other in [("a", "b"), ("b", "a")]
+        ) + "def main() -> Void\n  puts(a(1))\nend\n"
+
+    def passing(places):
+        return ("@Native(pure)\ndef f(n: Int) -> Int\n%s\n%s\n  %s\nend\n\ndef main() -> Void\n  puts(f(1))\nend\n"
+                % ("\n".join("  v%d = n + %d" % (at, at) for at in range(60)), "\n".join(["  Task.pass()"] * places),
+                   " + ".join("v%d" % at for at in range(60))))
+
+    outputs = stage.run_cases({"ring": ring(600), "rings": ring(800), "few": passing(40), "many": passing(60)})
+    assert names(outputs["ring"], "fits") == ["a", "b"] and names(outputs["few"], "fits") == ["f"]
+    assert names(outputs["rings"], "refused") == ["a", "b"] and names(outputs["many"], "refused") == ["f"]
+    assert len(re.findall(r": is one of 2 functions that tail-call each other and together have \d+ instructions, more than "
+                          r"the 4000 that C code can have$", outputs["rings"], flags=re.MULTILINE)) == 2, outputs
+    assert re.search(r": has \d+ registers to save at its loops and passes, more than the 5000 of C code$", outputs["many"],
+                     flags=re.MULTILINE), outputs
+
+
+def test_only_the_marked_member_of_a_circle_is_entered(stage):
+    outputs = stage.run_cases({"circle": """\
+@Native(pure)
+def a(n: Int) -> Int
+  return 1 if n <= 0
+
+  b(n - 1)
+end
+
+def b(n: Int) -> Int
+  return 2 if n <= 0
+
+  a(n - 1)
+end
+
+def main() -> Void
+  puts(a(1))
+end
+"""}, "--version=any", "--c")
+    assert names(outputs["circle"], "entered") == ["a"] and names(outputs["circle"], "idle") == []
+    assert re.search(r"^L0_0:;", outputs["circle"], re.M) and re.search(r"^L1_0:;", outputs["circle"], re.M), outputs
+
+
 def test_only_a_marked_function_is_entered_and_also_for_the_loop_of_a_callee(stage):
     outputs = stage.run_cases({"entered": """\
 def spin(n: Int) -> Int
@@ -100,7 +144,7 @@ def plain(n: Int) -> Int = n + 1
 def main() -> Void
   puts(calls(1) + far(1) + plain(1))
 end
-"""}, "--c")
+"""}, "--version=any", "--c")
     output = outputs["entered"]
     assert names(output, "entered") == ["calls", "far"] and names(output, "idle") == ["plain"]
     assert "functions, 2,\n" in output

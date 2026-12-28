@@ -18,19 +18,23 @@ import Marks from "marks"
 
 private
 
-# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c] ROOT...` prints, for each root file, `== ROOT`, what became of
+# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c --version=X] ROOT...` prints, for each root file, `== ROOT`, what
+# became of
 # its marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of bytecode.agc). With
 # --c, the functions that bytecode enters, those with nothing to save, and the C (emit.agc).
 def main() -> Void
   stdlib = "stdlib"
   c = false
+  version = ""
   for argument in System.args()
     if argument.start_with?("--stdlib=")
       stdlib = argument.slice(9, argument.length - 9)
+    elsif argument.start_with?("--version=")
+      version = argument.slice(10, argument.length - 10)
     elsif argument == "--c"
       c = true
     else
-      settings = Env.settings(NativeWorkspace.workspace(), stdlib, Host.process_env())
+      settings = Env.settings(NativeWorkspace.workspace(), stdlib, Host.process_env()).with(version: version)
       puts("== #{argument}")
       puts(shown(argument, TestFiles.for_root(settings, argument), c))
     end
@@ -55,8 +59,7 @@ def emitted(linked: Linker.Linked, checked: Checker.Checked, settings: Env.Setti
       marks = Marks.of(checked)
       return fit_text(program, Fit.fit(program, marks)) if !c
 
-      # The version is in the header of the file, which the fingerprint leaves out.
-      case Writer.write(program, "any")
+      case Writer.write(program, settings.version)
         Writer.Written.Failed(problem) -> LowerText.problem_text(settings.workspace, linked.root_dir, problem)
         Writer.Written.Done(bytecode) -> c_text(program, Emit.emit(program, marks, bytecode))
       end

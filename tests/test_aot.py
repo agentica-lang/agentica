@@ -21,6 +21,7 @@ require(find_spec("hypothesis") is not None, "hypothesis is required (poetry ins
 
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 DRIVER = ROOT / "build" / "vm" / "release" / "aot-test"
 FLAGS = ["-std=c11", "-ffp-contract=off", "-fvisibility=hidden", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror"]
 TRAP = ["-fsanitize=undefined", "-fsanitize-undefined-trap-on-error"]
@@ -42,15 +43,16 @@ _aot_stage_class, stage = pytest_stage_fixtures(AotStage, pytest)
 @pytest.fixture(scope="module")
 def build(stage_class, tmp_path_factory):
     require(DRIVER.is_file(), "the C driver is not built: run make build/vm/release/aot-test")
-    sources = [ROOT / "vm" / "agentica_aot.h", ROOT / "vm" / "tests" / "aot_test.c"]
+    # The driver has the interpreter in it.
+    sources = [ROOT / "vm" / "tests" / "aot_test.c", *(ROOT / "vm").glob("*.[ch]"), *(ROOT / "vm" / "jit").glob("*.[ch]")]
     require(DRIVER.stat().st_mtime >= max(path.stat().st_mtime for path in sources),
             "the C driver is older than its sources: run make build/vm/release/aot-test")
     made = {}
 
-    def built(source, cc="cc", flags=("-O2",), edit=("", "")):
-        key = (source, cc, tuple(flags), edit)
+    def built(source, cc="cc", flags=("-O2",), edit=("", ""), version=VERSION):
+        key = (source, cc, tuple(flags), edit, version)
         if key not in made:
-            made[key] = Program(stage_class(), tmp_path_factory.mktemp("aot"), source, tool(cc), flags, edit)
+            made[key] = Program(stage_class(), tmp_path_factory.mktemp("aot"), source, tool(cc), flags, edit, version)
         return made[key]
 
     return built
@@ -59,10 +61,11 @@ def build(stage_class, tmp_path_factory):
 class Program:
     """The bytecode of a program and the library of its kernels, with `edit` (old, new) made in the C."""
 
-    def __init__(self, stage, folder, source, cc, flags, edit):
+    def __init__(self, stage, folder, source, cc, flags, edit, version):
         path = folder / "program.agc"
         path.write_text(source, encoding="utf-8")
-        output = stage.run_sections([str(path)], "--stdlib=%s" % (ROOT / "stdlib"), "--c", cwd=ROOT)[str(path)]
+        output = stage.run_sections([str(path)], "--stdlib=%s" % (ROOT / "stdlib"), "--version=%s" % version, "--c",
+                                    cwd=ROOT)[str(path)]
         assert "#define AGC_AOT_GENERATED" in output, output
         self.entered = {name: int(index) for index, name in re.findall(r'^entered fn(\d+) "(.*)"$', output, re.M)}
         text = output[output.index("#define"):]
@@ -236,14 +239,21 @@ def sum(n: Int) -> Int
 end
 """, """\
 def scaled(i: Int) -> Int = i * 3
+""", """\
+def first(n: Int) -> Int
+  n + 1
+end
+""", """\
+def second(n: Int) -> Int
+  n + 2
+end
 """)
 
 
 def test_a_library_of_another_program_is_not_taken(build, tmp_path):
-    library = build(SUM).library
     cases = case_line(build(SUM).entered, *case("sum", 10)).encode()
 
-    def ran(old, new):
+    def ran(old, new, library=build(SUM).library):
         assert old in SUM
         path = tmp_path / "other.agc"
         path.write_text(SUM.replace(old, new), encoding="utf-8")
@@ -251,7 +261,12 @@ def test_a_library_of_another_program_is_not_taken(build, tmp_path):
 
     same = ran("def sum", "# A comment.\ndef sum")
     assert same.code == 0 and same.stdout.count("3:135 ") == 2, same
-    for change in [("total + scaled", "total - scaled"), ("i < n", "i <= n"), ("i * 3", "i * 4"), ("total = 0", "total = 1")]:
+    first, second = ("def %s(n: Int) -> Int\n  n + %d\nend\n" % row for row in [("first", 1), ("second", 2)])
+    changes = [("total + scaled", "total - scaled"), ("i < n", "i <= n"), ("i * 3", "i * 4"), ("total = 0", "total = 1"),
+               (first + "\n" + second, second + "\n" + first), ("def first(n: Int)", "def first(n: Int, unused: Int)")]
+    # The library of another release: its translator may have a bug that this one does not have.
+    old = build(SUM, version=VERSION + "-old").library
+    for change in [*changes, ("def sum", "def sum", old)]:
         other = ran(*change)
         assert other.code == 3 and "another program" in other.stderr, (change, other)
 
@@ -546,13 +561,21 @@ def many_parameters():
     return "\n".join(lines)
 
 
+def many_locals_in_a_circle():
+    lines = ["  v%d = n + %d" % (at, at) for at in range(110)] + ["  if d > 0", "    v0 = ring(n, d - 1)", "  end", ""]
+    lines += ["  total = 0"] + ["  total += v%d" % at for at in range(110)]
+    return ("def ring(n: Int, d: Int) -> Int\n  return d if n < 0\n\n%s\n  back(n - 1, total %% 1000)\nend\n\n"
+            "def back(n: Int, d: Int) -> Int\n  return d if n < 0\n\n  ring(n - 1, 0)\nend\n" % "\n".join(lines))
+
+
 @pytest.mark.parametrize("cc", ["gcc", "clang"])
 @pytest.mark.parametrize("level", ["-O1", "-O2"])
 def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
     header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
     megabytes = int(re.search(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)[1])
-    built = build(program(many_locals(), many_parameters()), cc, [level])
-    ran = built.compare([case("locals", 1, 511, window=1), case("parameters", 511, *[1] * 61, window=1)])
+    built = build(program(many_locals(), many_parameters(), many_locals_in_a_circle()), cc, [level])
+    ran = built.compare([case("locals", 1, 511, window=1), case("parameters", 511, *[1] * 61, window=1),
+                         case("ring", 1, 511, window=1)])
     # A poll at the deepest return measures it. Twice the measure leaves room for another compiler.
     assert all(one.gave_up == 0 and 300_000 < one.c_stack < (megabytes << 20) // 2 for one in ran), ran
 

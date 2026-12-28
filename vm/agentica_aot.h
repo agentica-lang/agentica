@@ -20,26 +20,41 @@
      - the instruction after a CALL_BUILTIN of Task.pass, with its Void result written.
 
    Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value and
-   `fingerprint` is that of the program: the SHA-256 of the .agcb file from the first byte after its spans section (18.3
-   of docs/vm/18-bytecode-format.md) to its end. So it covers the constants, the builtins and the code as the file has
-   them, before the loader fuses any, and not the text, the lines and the spans of the sources. Nothing less will do: a
-   changed operator or constant leaves every count the same. After that, `function`, `params`, `registers` and
-   `instructions` of each kernel are those of the program, and a difference is a bug, not a reason to go on. A library
-   that does not match is of another program: the VM runs the bytecode.
+   `fingerprint` is that of the program: the SHA-256 of the .agcb file without its sources and spans, which is its bytes
+   from the first to the end of the Agentica version, and then those from the end of the spans section to the end of the
+   file (18.3 of docs/vm/18-bytecode-format.md). Any other library is of another program or another release, and the VM
+   runs the bytecode. The kernels of a library that it takes are those of the program: if `params`, `registers` or
+   `instructions` of one is not, that is a bug.
+     - The hash has the code as the file has it, before the loader fuses instructions, so the VM takes it from the file.
+       It has no source text and no line, so an edit of a comment keeps the library.
+     - It does not know the translator but by the release. Between two releases, a change of the C that is written for the
+       same program, in the emitter or in an operator below, needs a new AGC_AOT_VERSION, or a cache that has the C, this
+       file, the compiler and its flags in the key of the library.
+     - If a later format puts the library or this hash in the .agcb, its section is the last one, and the hash ends where
+       that section starts: `emit` gets the bytes written before it, and the VM leaves it out.
+   No library is taken in a session (`rt->session`): agc_load_session loads a longer program over the running one.
 
    Entering. Only functions with the mark have a kernel here: in one without it that they call, a direct call must still
-   give turns. At a frame of a kernel's function whose pc is one of `points`, the VM fills an agc_aot_call and calls `enter`
-   with the registers of the frame. It does so outside every catch of the VM, with AGC_AOT_STACK free on the C stack, and
-   no collection may move the registers meanwhile. Then, by the result:
+   give turns. At a frame of a kernel's function whose pc is one of `points`, the VM fills an agc_aot_call and calls
+   `enter` with the registers of the frame. It enters none with the profile on (AGC_PROFILE_ON, also --coverage), which
+   counts at each STEP. What must be true meanwhile:
+     - No failure jumps over the kernel, which would leave its steps out of the budget. The kernel itself never fails and
+       allocates nothing, so this is up to `more`: it returns false, and never calls agc_fail, agc_stop or step_slow and
+       never allocates.
+     - The registers stay where they are: no collection moves them and nothing grows the register stack.
+     - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
+       run on the main thread, whose size the system sets, so the VM asks for it once. In a callback of native code
+       (`callbacks` of the task is not 0) C frames of others are below, and the VM enters none.
+   Then, by the result:
      AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
                       as RETURN does. The registers of the frame are stale.
      AGC_AOT_PASS     The function called Task.pass. Give `left` back, copy `pc` and `tail` to the frame and end the turn
                       as the builtin does. The next turn enters again at that pc.
      AGC_AOT_GIVE_UP  The bytecode goes on. Give `kept` back, not `left`, copy `pc` and `tail` to the frame, and run the
                       interpreter from there. It meets what stopped the kernel and reports it: an error with its place, no
-                      steps left, a stop, a cancel. Enter no kernel, of this function or another, until this frame has
-                      returned: the reason would come again, and each frame of a deep recursion would run the work under
-                      it once more.
+                      steps left, and at the end of a turn a stop or a cancel. Enter no kernel, of this function or
+                      another, until this frame has returned: the reason would come again, and each frame of a deep
+                      recursion would run the work under it once more.
    A kernel gives no turn to other tasks but at AGC_AOT_PASS, so the VM ends the turn after one that used it up.
 
    Steps. The VM takes steps from the budget of the run and gives them in `left`, up to AGC_AOT_WINDOW, and the kernel
@@ -65,7 +80,7 @@
 #define AGC_AOT_WINDOW 100000
 
 /* The C calls that nest in one kernel, the most registers of a compiled function, and the C stack that a kernel may use
-   with both: the most measured is 1.7 MiB (tests/test_aot.py). A scheduler has 8 MiB. */
+   with both: the most measured is 1.7 MiB (tests/test_aot.py). */
 #define AGC_AOT_DEPTH 512
 #define AGC_AOT_REGISTERS 128
 #define AGC_AOT_STACK (4 << 20)
@@ -112,9 +127,8 @@ struct agc_aot_call {
 };
 
 /* A kernel. `function` is its index in the function table, and `params`, `registers` and `instructions` are those of
-   the bytecode function. `points` are the pcs that `enter` takes, 0 first and
-   rising; any other pc is AGC_AOT_GIVE_UP with nothing changed. The kernel writes only registers below `registers`,
-   only at a saved point. */
+   the bytecode function. `points` are the pcs that `enter` takes, 0 first and rising; any other pc is AGC_AOT_GIVE_UP
+   with nothing changed. The kernel writes only registers below `registers`, only at a saved point. */
 typedef struct {
   uint32_t function, params, registers, instructions;
   const uint32_t *points;
