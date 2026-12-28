@@ -208,6 +208,11 @@ static bool find_bounds(tier_instr *code, int32_t *bound, uint32_t count) {
   return true;
 }
 
+bool agc_tier_mode(const char *name) {
+  const char *mode = getenv("AGENTICA_ASMJIT");
+  return mode && strcmp(mode, name) == 0;
+}
+
 static agc_aot_status pending(agc_aot_call *call, agc_aot_value *registers) {
   (void)call;
   (void)registers;
@@ -240,7 +245,7 @@ static agc_aot_function *compile(const agc_program *p, uint32_t function, const 
   code[0].types = types;
   if (find_types(code, types, needs, f->count, f->registers) && find_lives(code, f->count, f->registers) &&
       find_bounds(code, bound, f->count)) {
-    tier_function t = {code, bound, f->count, f->registers, offsetof(agc_aot_call, left), offsetof(agc_aot_call, kept),
+    tier_function t = {code, bound, agc_tier_mode("memory"), agc_tier_mode("idiv"), f->count, f->registers, offsetof(agc_aot_call, left), offsetof(agc_aot_call, kept),
                        offsetof(agc_aot_call, pc), offsetof(agc_aot_call, result)};
     *size = agc_tier_emit(&t, &emitted);
     size_t page = agc_jit_mem_page(), room = (*size + page - 1) / page * page;
@@ -271,10 +276,16 @@ const agc_aot_function *agc_tier_compile(agc_vm *vm, const agc_aot_function *wai
   uint64_t began = agc_trace_now();
   size_t size = 0;
   const agc_aot_function *k = compile(aot->program, function, R, &size);
+  uint64_t ended = agc_trace_now();
+  const char *repeat = getenv("AGENTICA_ASMJIT_REPEAT");
+  int times = k && repeat ? atoi(repeat) : 0;
+  for (int n = 0; n < times; n++) compile(aot->program, function, R, &size);
+  uint64_t warm = times ? (agc_trace_now() - ended) / (uint64_t)times : 0;
   const agc_string *name = aot->program->functions[function].name;
-  AGC_TRACE(aot->trace, AGC_TRACE_AOT, "asmjit compile function=%.*s instructions=%" PRIu32 " bytes=%zu ns=%" PRIu64,
+  AGC_TRACE(aot->trace, AGC_TRACE_AOT, "asmjit compile function=%.*s instructions=%" PRIu32 " bytes=%zu ns=%" PRIu64
+            " warm_ns=%" PRIu64,
             agc_trace_len(name->bytes), name->data, aot->program->functions[function].count, k ? size : 0,
-            agc_trace_now() - began);
+            ended - began, warm);
   if (k)
     atomic_store(&aot->kernels[function], k);
   else
@@ -289,6 +300,7 @@ void agc_tier_use(agc_runtime *rt) {
   aot->program = p;
   aot->trace = &rt->trace;
   aot->tier = true;
+  aot->long_turns = agc_tier_mode("long");
   bool any = false, loops;
   for (uint32_t k = 0; k < p->function_count; k++) {
     bool fits = k != p->entry && reads_all(p, &p->functions[k], &loops) && loops;

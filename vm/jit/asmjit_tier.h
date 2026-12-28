@@ -33,6 +33,8 @@ typedef struct {
 typedef struct {
   const tier_instr *code;
   const int32_t *bound;
+  bool in_memory; /* for the measure: every register of the bytecode stays in the frame, as in our JIT */
+  bool only_idiv; /* for the measure: no shifts for a divisor that is a power of two */
   uint32_t count, registers, call_left, call_kept, call_pc, call_result;
 } tier_function;
 

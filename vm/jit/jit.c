@@ -961,7 +961,20 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
     return skip(jit, function);
   }
   agc_emitter e;
+#ifdef AGC_ASMJIT
+  uint64_t began = agc_trace_now();
+#endif
   size_t size = emit_function(&e, jit, f);
+#ifdef AGC_ASMJIT
+  uint64_t ended = agc_trace_now();
+  const char *repeat = getenv("AGENTICA_ASMJIT_REPEAT");
+  int times = repeat ? atoi(repeat) : 0;
+  agc_emitter again;
+  for (int n = 0; n < times; n++) emit_function(&again, jit, f);
+  if (times)
+    AGC_TRACE(jit->trace, AGC_TRACE_JIT, "time function=%.*s ns=%" PRIu64 " warm_ns=%" PRIu64,
+              agc_trace_len(f->name->bytes), f->name->data, ended - began, (agc_trace_now() - ended) / (uint64_t)times);
+#endif
   if (!size) {
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "skip function=%.*s size", agc_trace_len(f->name->bytes), f->name->data);
     return skip(jit, function);

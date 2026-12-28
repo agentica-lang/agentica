@@ -45,11 +45,17 @@ struct Tier {
   Tier(const tier_function &function, CodeHolder *code) : f(function), cc(code), ints(f.registers), floats(f.registers) {}
 
   x86::Gp &gp(uint32_t r) {
-    if (!ints[r].is_valid()) ints[r] = cc.new_gp64();
+    if (!ints[r].is_valid()) {
+      ints[r] = cc.new_gp64();
+      if (f.in_memory) cc.mov(ints[r], slot(r, 8));
+    }
     return ints[r];
   }
   x86::Vec &xmm(uint32_t r) {
-    if (!floats[r].is_valid()) floats[r] = cc.new_xmm_sd();
+    if (!floats[r].is_valid()) {
+      floats[r] = cc.new_xmm_sd();
+      if (f.in_memory) cc.movsd(floats[r], slot(r, 8));
+    }
     return floats[r];
   }
   x86::Mem slot(uint32_t r, int at) { return x86::qword_ptr(frame, int32_t(r * 16) + at); }
@@ -70,6 +76,7 @@ struct Tier {
       if (!(t.live_in >> r & 1)) continue;
       cc.cmp(x86::dword_ptr(frame, int32_t(r * 16)), t.types[r]);
       cc.jne(wrong);
+      if (f.in_memory) continue;
       if (t.types[r] == TIER_FLOAT) cc.movsd(xmm(r), slot(r, 8));
       else if (t.types[r] == TIER_BOOL) cc.movzx(gp(r).r32(), x86::byte_ptr(frame, int32_t(r * 16 + 8)));
       else cc.mov(gp(r), slot(r, 8));
@@ -78,13 +85,14 @@ struct Tier {
 
   void store(const Exit &e) {
     cc.bind(e.label);
-    if (e.redo) {
+    if (e.redo && !f.in_memory) {
       cc.emit(e.redo->op == TIER_ADD ? x86::Inst::kIdSub : x86::Inst::kIdAdd, gp(e.redo->d), operand(*e.redo));
     }
     const tier_instr &t = f.code[e.pc];
     for (uint32_t r = 0; r < f.registers; r++) {
       if (!(t.live_in >> r & 1)) continue;
       cc.mov(slot(r, 0), int(t.types[r]));
+      if (f.in_memory) continue;
       if (t.types[r] == TIER_FLOAT) cc.movsd(slot(r, 8), xmm(r));
       else cc.mov(slot(r, 8), gp(r));
     }
@@ -165,8 +173,29 @@ struct Tier {
   void divide(const tier_instr &t, uint32_t pc) {
     const tier_instr *k = pc && f.code[pc - 1].op == TIER_CONST && !t.target && f.code[pc - 1].d == t.b ? &t - 1 : nullptr;
     bool plain = k && int64_t(k->imm) != 0 && int64_t(k->imm) != -1;
+    if (plain && !f.only_idiv && int64_t(k->imm) > 1 && !(k->imm & (k->imm - 1))) {
+      int shift = __builtin_ctzll(k->imm);
+      x86::Gp r = cc.new_gp64();
+      cc.mov(r, gp(t.a));
+      cc.sar(r, 63);
+      cc.shr(r, 64 - shift);
+      cc.add(r, gp(t.a));
+      if (t.op == TIER_DIV) {
+        cc.sar(r, shift);
+        cc.mov(gp(t.d), r);
+      } else {
+        x86::Gp rest = cc.new_gp64();
+        cc.shr(r, shift);
+        cc.shl(r, shift);
+        cc.mov(rest, gp(t.a));
+        cc.sub(rest, r);
+        cc.mov(gp(t.d), rest);
+      }
+      return;
+    }
     Label done = cc.new_label(), minus = cc.new_label();
     x86::Gp low = cc.new_gp64(), high = cc.new_gp64();
+    gp(t.a); /* loaded before the paths part, with `in_memory` */
     if (!plain) {
       cc.test(gp(t.b), gp(t.b));
       cc.jz(exit(pc, STATUS_GIVE_UP));
@@ -241,6 +270,17 @@ struct Tier {
       else cc.or_(r.r8(), p.r8());
     }
     cc.movzx(gp(t.d).r32(), r.r8());
+  }
+
+  /* Writes the result of T to the frame, and forgets which virtual registers hold what. */
+  void spill(const tier_instr &t) {
+    bool real = floats[t.d].is_valid() && (t.op == TIER_TO_FLOAT || (t.type == TIER_FLOAT && t.op < TIER_NOT));
+    if (t.op >= TIER_MOVE && t.op < TIER_JUMP && t.op != TIER_STEP) {
+      if (real) cc.movsd(slot(t.d, 8), floats[t.d]);
+      else if (ints[t.d].is_valid()) cc.mov(slot(t.d, 8), ints[t.d]);
+    }
+    for (x86::Gp &r : ints) r.reset();
+    for (x86::Vec &r : floats) r.reset();
   }
 
   /* The instruction at PC; answers how many it took. */
@@ -364,7 +404,10 @@ struct Tier {
         cc.jl(exit(pc, STATUS_PASS));
       }
       bool holding = held;
-      pc += instruction(pc);
+      uint32_t took = instruction(pc);
+      if (f.in_memory && took == 1 && !(held && t.op == TIER_CONST)) spill(t);
+      else if (f.in_memory) spill(f.code[pc + 1]);
+      pc += took;
       if (holding) held = nullptr;
     }
     for (uint32_t pc = 1; pc < f.count; pc++) {

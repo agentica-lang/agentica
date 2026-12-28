@@ -164,6 +164,10 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   /* A short call runs on the steps that the turn holds and writes no shared line. */
   e.given = e.call.left = e.call.kept = vm->batch;
   bool tracing = AGC_TRACE_ON(aot->trace, AGC_TRACE_AOT);
+#ifdef AGC_ASMJIT
+  /* For the measure: the window of the kernels of @Native(pure) in place of a turn. */
+  if (aot->tier && aot->long_turns) more(&e.call);
+#endif
   uint64_t began = tracing ? agc_trace_now() : 0;
 #if AGC_LEAF_CHECK
   vm->in_code = true;
