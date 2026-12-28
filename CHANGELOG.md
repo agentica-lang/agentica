@@ -13,6 +13,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
 - `@Native(pure)` functions of numbers and Bools are compiled to machine code with the system C compiler by `run`, `test` and `compile`; `--aot=off` turns it off (#2434).
 
+### Changed
+
+- Loops of `Float` operators run faster in compiled code: `+`, `-`, `*`, `/`, negation, `<`, `<=`, `>` and `>=` no longer call a function (#2462).
+
 ## [0.50.1] - 2026-12-28
 
 ### Fixed

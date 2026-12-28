@@ -155,10 +155,11 @@ static void program_of(one_function *f) {
   f->fn.spans = f->spans;
   f->constants[0] = agc_int(0);
   f->constants[1] = agc_int(1);
+  f->constants[2] = agc_float(2.0);
   f->program.functions = &f->fn;
   f->program.function_count = 1;
   f->program.constants = f->constants;
-  f->program.constant_count = 2;
+  f->program.constant_count = 3;
 }
 
 static agc_jit_code compile(one_function *f) {
@@ -174,6 +175,40 @@ static void expect_exit(agc_jit_exit got, uint32_t status, uint32_t pc) {
     fprintf(stderr, "jit-test: exit got status=%" PRIu32 " pc=%" PRIu32 ", want status=%" PRIu32 " pc=%" PRIu32 "\n",
             got.status, got.pc, status, pc);
   assert(got.status == status && got.pc == pc);
+}
+
+/* The Float instructions R3 = R1 op R2 on known Floats: no tag check and no call. */
+static void float_bytes(void) {
+  uint8_t tags[4] = {AGC_T_FLOAT, AGC_T_FLOAT, AGC_T_FLOAT, AGC_T_FLOAT};
+  agc_emitter e;
+  agc_emit_begin(&e, 1);
+  e.tags = tags;
+  e.tag_count = 4;
+  size_t start = e.len;
+  static const agc_opcode ops[] = {AGC_OP_ADD_F, AGC_OP_SUB_F, AGC_OP_MUL_F, AGC_OP_LT_F, AGC_OP_LE_F, AGC_OP_NEG_F};
+  for (size_t k = 0; k < sizeof ops / sizeof ops[0]; k++)
+    agc_emit_float(&e, ops[k], 0, (agc_instr){0, 3, 1, 2}, 0);
+#define ARITHMETIC(op)                                                                       \
+  0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 0x18, 0, 0, 0,     /* movsd xmm0, [r12 + 24] */        \
+    0xf2, 0x41, 0x0f, op, 0x84, 0x24, 0x28, 0, 0, 0,     /* OP xmm0, [r12 + 40] */           \
+    0xf2, 0x41, 0x0f, 0x11, 0x84, 0x24, 0x38, 0, 0, 0 /* movsd [r12 + 56], xmm0 */
+#define COMPARE(setcc)                                                                       \
+  0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 0x28, 0, 0, 0,     /* movsd xmm0, [r12 + 40] */        \
+    0x66, 0x41, 0x0f, 0x2e, 0x84, 0x24, 0x18, 0, 0, 0,   /* ucomisd xmm0, [r12 + 24] */      \
+    0x0f, setcc, 0xc0, 0x0f, 0xb6, 0xc0,                 /* SETCC al; movzx eax, al */       \
+    0x49, 0xc7, 0x84, 0x24, 0x30, 0, 0, 0, 2, 0, 0, 0,   /* mov qword [r12 + 48], 2 */       \
+    0x49, 0x89, 0x84, 0x24, 0x38, 0, 0, 0             /* mov [r12 + 56], rax */
+  static const uint8_t want[] = {
+    ARITHMETIC(0x58), ARITHMETIC(0x5c), ARITHMETIC(0x59), /* addsd, subsd, mulsd */
+    COMPARE(0x97), COMPARE(0x93),                         /* seta, setae */
+    0x49, 0x8b, 0x84, 0x24, 0x18, 0, 0, 0,                /* mov rax, [r12 + 24] */
+    0x48, 0x0f, 0xba, 0xf8, 63,                           /* btc rax, 63 */
+    0x49, 0x89, 0x84, 0x24, 0x38, 0, 0, 0,                /* mov [r12 + 56], rax */
+  };
+#undef ARITHMETIC
+#undef COMPARE
+  _Static_assert(AGC_T_BOOL == 2, "the tag in the bytes above");
+  assert(e.len - start == sizeof want && memcmp(e.code + start, want, sizeof want) == 0);
 }
 
 /* The encodings, checked against an assembler (objdump -D -b binary -mi386:x86-64). */
@@ -214,6 +249,7 @@ static void bytes(void) {
   /* A constant whose offset does not fit 32 bits keeps the function interpreted. */
   agc_emit_const(&e, 0, UINT32_MAX);
   assert(agc_emit_end(&e) == 0);
+  float_bytes();
   /* R4 = R3 + R1 right after R3 = R1 + R2, with R1 and R3 known Ints: no tag check, and R3 comes from rax. An entry
      at that instruction goes through a stub that loads R3 first. */
   uint8_t tags[8];
@@ -1090,26 +1126,94 @@ static AGC_JIT_CALLER void int_rules(void) {
   assert(same_bits(R[3], agc_int(-5)));
 }
 
-/* The instructions that call their opcode helper: the C code's results (NaN compares false, -0.0 keeps its sign) and
-   statuses (a Float division by zero, a wrong tag); then the list reads. */
+/* The Float operators and compares on registers of unknown tags: two Floats inline; two Float32s, a zero divisor and a
+   wrong tag through the helper, with its status. */
+static AGC_JIT_CALLER void float_rules(void) {
+  agc_value nan = agc_float(NAN), two = agc_float(2.0), any = agc_nil(), narrow = agc_float32(1.5);
+  binary(AGC_OP_ADD_F, agc_float(0.5), two, AGC_STATUS_OK, agc_float(2.5));
+  binary(AGC_OP_MUL_F, agc_float(-0.0), two, AGC_STATUS_OK, agc_float(-0.0));
+  binary(AGC_OP_DIV_F, agc_float(1.0), agc_float(1e-310), AGC_STATUS_OK, agc_float(1.0 / 1e-310));
+  binary(AGC_OP_NEG_F, two, any, AGC_STATUS_OK, agc_float(-2.0));
+  binary(AGC_OP_LT_F, nan, two, AGC_STATUS_OK, agc_bool(false));
+  binary(AGC_OP_LE_F, two, two, AGC_STATUS_OK, agc_bool(true));
+  binary(AGC_OP_SUB_F, narrow, narrow, AGC_STATUS_OK, agc_float32(0));
+  binary(AGC_OP_NEG_F, narrow, any, AGC_STATUS_OK, agc_float32(-1.5F));
+  binary(AGC_OP_LE_F, narrow, narrow, AGC_STATUS_OK, agc_bool(true));
+  binary(AGC_OP_DIV_F, agc_float(1.0), agc_float(-0.0), AGC_STATUS_DIVISION_BY_ZERO, any);
+  binary(AGC_OP_DIV_F, agc_int(1), agc_float(0.0), AGC_STATUS_DIVISION_BY_ZERO, any);
+  binary(AGC_OP_ADD_F, two, agc_int(1), AGC_STATUS_WRONG_TAG, any);
+  binary(AGC_OP_LT_F, narrow, two, AGC_STATUS_WRONG_TAG, any);
+  binary(AGC_OP_NEG_F, agc_int(1), any, AGC_STATUS_WRONG_TAG, any);
+  /* A result of the helper is a Float32, which the next instruction may not take for a Float. */
+  one_function f;
+  memset(&f, 0, sizeof f);
+  emit(&f, AGC_OP_NEG_F, 3, 1, 0);
+  emit(&f, AGC_OP_ADD_F, 4, 3, 3);
+  emit(&f, AGC_OP_ADD_F, 5, 4, 4);
+  emit(&f, AGC_OP_RETURN, 5, 0, 0);
+  agc_value R[8] = {any, narrow};
+  expect_exit(compile(&f)(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 3);
+  assert(same_bits(R[5], agc_float32(-6.0F)));
+}
+
+/* Float instructions in a block, from R1 and R2 at pc 0: the exit, and the value of one register then. The result may
+   go to an operand, the operand may be in a machine register, and the tag known for a register may be stale. */
+static AGC_JIT_CALLER void float_blocks(void) {
+  agc_value x = agc_float(1.5), y = agc_float(4.0), nil = agc_nil(), seven = agc_int(7);
+  const struct {
+    agc_instr code[3];
+    agc_value first, second;
+    uint32_t status, pc, r;
+    agc_value want;
+  } cases[] = {
+    {{{AGC_OP_NEG_F, 1, 1, 0}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_float(-1.5)},
+    {{{AGC_OP_ADD_F, 1, 1, 2}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_float(5.5)},
+    {{{AGC_OP_SUB_F, 2, 1, 2}, {AGC_OP_RETURN, 2, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 2, agc_float(-2.5)},
+    {{{AGC_OP_LT_F, 1, 1, 2}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_bool(true)},
+    {{{AGC_OP_MOVE, 3, 1, 0}, {AGC_OP_NEG_F, 4, 3, 0}, {AGC_OP_RETURN, 4, 0, 0}},
+     x, y, AGC_JIT_EXIT_RETURN, 2, 4, agc_float(-1.5)},
+    {{{AGC_OP_ADD_I, 3, 1, 1}, {AGC_OP_ADD_F, 1, 2, 2}, {AGC_OP_ADD_I, 3, 1, 1}},
+     seven, y, AGC_STATUS_WRONG_TAG, 2, 3, agc_int(14)},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_NEG_F, 3, 1, 0}, {AGC_OP_RETURN, 3, 0, 0}},
+     x, y, AGC_JIT_EXIT_RETURN, 2, 3, agc_float(-2.0)},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_ADD_F, 3, 1, 2}}, x, seven, AGC_STATUS_WRONG_TAG, 1, 3, nil},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_DIV_F, 3, 1, 2}}, x, agc_float(-0.0), AGC_STATUS_DIVISION_BY_ZERO, 1, 3, nil},
+  };
+  one_function f;
+  for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+    memset(&f, 0, sizeof f);
+    for (int i = 0; i < 3; i++) {
+      agc_instr in = cases[k].code[i];
+      emit(&f, in.op, in.a, in.b, in.c);
+    }
+    agc_value R[8] = {nil, cases[k].first, cases[k].second, nil, nil};
+    expect_exit(compile(&f)(&vm, R, f.constants, 0), cases[k].status, cases[k].pc);
+    assert(same_bits(R[cases[k].r], cases[k].want));
+  }
+  /* LT_F of known Floats leaves its Bool in a machine register for the jump, where the code may also be entered. */
+  memset(&f, 0, sizeof f);
+  emit(&f, AGC_OP_CONST, 1, 2, 0);
+  emit(&f, AGC_OP_ADD_F, 2, 2, 1);
+  emit(&f, AGC_OP_LT_F, 3, 1, 2);
+  emit(&f, AGC_OP_JUMP_IF_FALSE, 3, 5, 0);
+  emit(&f, AGC_OP_RETURN, 3, 0, 0);
+  emit(&f, AGC_OP_RETURN, 1, 0, 0);
+  agc_jit_code code = compile(&f);
+  agc_value R[8] = {nil, nil, y, nil};
+  expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 4);
+  R[3] = agc_bool(false);
+  expect_exit(code(&vm, R, f.constants, 3), AGC_JIT_EXIT_RETURN, 5);
+}
+
+/* The instructions that call their opcode helper: the C code's results and statuses; then the list reads. */
 static AGC_JIT_CALLER void helpers(void) {
-  agc_value nan = agc_float(NAN), two = agc_float(2.0), any = agc_nil();
+  agc_value two = agc_float(2.0), any = agc_nil();
   agc_value items[3] = {agc_int(7), agc_int(8), agc_int(9)};
   agc_value list = agc_list_value(agc_list_from_array(items, 3));
   agc_value hello = agc_string_value(agc_make_string("hello, ", 7, 7));
   agc_value world = agc_string_value(agc_make_string("world", 5, 5));
   agc_value pair[2] = {agc_int(7), agc_int(8)};
   agc_value list_of_two = agc_list_value(agc_list_from_array(pair, 2));
-  binary(AGC_OP_ADD_F, agc_float(0.5), two, AGC_STATUS_OK, agc_float(2.5));
-  binary(AGC_OP_SUB_F, agc_float(0.0), agc_float(0.0), AGC_STATUS_OK, agc_float(0.0));
-  binary(AGC_OP_MUL_F, agc_float(-0.0), two, AGC_STATUS_OK, agc_float(-0.0));
-  binary(AGC_OP_DIV_F, agc_float(1.0), agc_float(-0.0), AGC_STATUS_DIVISION_BY_ZERO, any);
-  binary(AGC_OP_DIV_F, agc_float(1.0), agc_float(1e-310), AGC_STATUS_OK, agc_float(1.0 / 1e-310));
-  binary(AGC_OP_NEG_F, two, any, AGC_STATUS_OK, agc_float(-2.0));
-  binary(AGC_OP_LT_F, nan, two, AGC_STATUS_OK, agc_bool(false));
-  binary(AGC_OP_LE_F, two, nan, AGC_STATUS_OK, agc_bool(false));
-  binary(AGC_OP_LE_F, two, two, AGC_STATUS_OK, agc_bool(true));
-  binary(AGC_OP_ADD_F, two, agc_int(1), AGC_STATUS_WRONG_TAG, any);
   binary(AGC_OP_SAME, agc_int(1), agc_int(1), AGC_STATUS_OK, agc_bool(true));
   /* UInt64: values above 2^63 stay unsigned, overflow and a zero divisor keep their statuses, and an Int operand is a
      wrong tag. */
@@ -1632,7 +1736,7 @@ static void cap_inside_an_offset(void) {
 }
 
 /* The values that Test.record saw, in order. */
-static agc_value recorded[4];
+static agc_value recorded[8];
 static size_t record_count;
 
 static agc_value record(agc_vm *v, agc_value *args, uint32_t span) {
@@ -1807,6 +1911,73 @@ static AGC_JIT_CALLER void counting_steps_at_the_limit(void) {
     assert(on.kind == off.kind && left_jit == left_off);
     if (off.kind == AGC_FAILED) assert(strcmp(on.code, off.code) == 0 && on.span == off.span);
   }
+}
+
+static bool is_nan(agc_value v) { return agc_is(v, AGC_T_FLOAT) && isnan(agc_as_float(&vm, v)); }
+
+/* Every Float opcode on every pair of hard inputs, in the interpreter's turn loop and in compiled code: the same bits,
+   a NaN's sign and payload included, or the same failure. Only ADD_F and MUL_F of two NaNs may give either one, since
+   a C compiler may exchange the operands of + and *. The first opcode knows its tags from the CONSTs; the others check
+   them, after a call. */
+static AGC_JIT_CALLER void float_bits(void) {
+  static const uint64_t inputs[] = {
+    0,                  0x8000000000000000, 0x3FF0000000000000, 0xBFF8000000000000, /* 0.0, -0.0, 1.0, -1.5 */
+    1,                  0x800FFFFFFFFFFFFF, 0x0010000000000000, 0x7FEFFFFFFFFFFFFF, /* subnormals, the limits */
+    0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000, 0xFFF8000000000123, /* infinities, quiet NaNs */
+    0x7FF0000000000456, 0x3FB999999999999A,                                         /* a signaling NaN, 0.1 */
+  };
+  static const agc_opcode ops[] = {AGC_OP_ADD_F, AGC_OP_SUB_F, AGC_OP_MUL_F, AGC_OP_NEG_F, AGC_OP_LT_F, AGC_OP_LE_F,
+                                   AGC_OP_DIV_F};
+  static const agc_builtin row = {"Test.record", 1, record, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false};
+  static const agc_trace silent = {0};
+  enum { OPS = sizeof ops / sizeof ops[0], INPUTS = sizeof inputs / sizeof inputs[0] };
+  FILE *quiet = tmpfile();
+  assert(quiet);
+  one_function f;
+  agc_span span_table[4];
+  agc_test_source source;
+  const agc_builtin *rows[1] = {&row};
+  memset(&f, 0, sizeof f);
+  agc_test_program(&f.program, &source, span_table, 4, f.constants, rows, 1, &f.fn, 1, f.code, f.spans, MAX_CODE, 0);
+  f.program.constant_count = 2;
+  agc_test_emit(&f.fn, MAX_CODE, AGC_OP_STEP, 1, 0, 1);
+  agc_test_emit(&f.fn, MAX_CODE, AGC_OP_CONST, 1, 0, 1);
+  agc_test_emit(&f.fn, MAX_CODE, AGC_OP_CONST, 2, 1, 1);
+  for (uint32_t k = 0; k < OPS; k++) {
+    emit(&f, ops[k], 3, 1, ops[k] == AGC_OP_NEG_F ? 0 : 2);
+    emit(&f, AGC_OP_CALL_BUILTIN, 3, 0, 0);
+  }
+  emit(&f, AGC_OP_RETURN, 3, 0, 0);
+  for (size_t pair = 0; pair < (size_t)INPUTS * INPUTS; pair++) {
+    f.constants[0] = agc_word_value(AGC_T_FLOAT, inputs[pair / INPUTS]);
+    f.constants[1] = agc_word_value(AGC_T_FLOAT, inputs[pair % INPUTS]);
+    bool zero = inputs[pair % INPUTS] << 1 == 0;
+    agc_value interpreted[OPS];
+    for (int compiled = 0; compiled < 2; compiled++) {
+      agc_vm run;
+      agc_vm_init(&run, &f.program, stdout, quiet, 1000);
+      if (compiled) {
+        run.rt->jit = agc_jit_new(&f.program, AGC_JIT_ALWAYS, &silent);
+        assert(run.rt->jit && agc_jit_code_of(run.rt->jit, 0, 0));
+      }
+      record_count = 0;
+      agc_outcome outcome = agc_vm_run(&run);
+      assert(record_count == OPS - (zero ? 1 : 0) && outcome.kind == (zero ? AGC_FAILED : AGC_DONE));
+      assert(!zero || strcmp(outcome.code, "RUNTIME-DIVISION-BY-ZERO") == 0);
+      if (!compiled) memcpy(interpreted, recorded, sizeof interpreted);
+      for (size_t k = 0; k < record_count; k++) {
+        if (same_bits(recorded[k], interpreted[k])) continue;
+        if ((ops[k] == AGC_OP_ADD_F || ops[k] == AGC_OP_MUL_F) && is_nan(f.constants[0]) && is_nan(f.constants[1]) &&
+            is_nan(recorded[k]) && is_nan(interpreted[k]))
+          continue;
+        fprintf(stderr, "jit-test: %s of %016" PRIx64 " and %016" PRIx64 ": got %016" PRIx64 ", want %016" PRIx64 "\n",
+                agc_opcode_name(ops[k]), inputs[pair / INPUTS], inputs[pair % INPUTS], agc_value_word(recorded[k]),
+                agc_value_word(interpreted[k]));
+        assert(0);
+      }
+    }
+  }
+  fclose(quiet);
 }
 
 /* One run of the code_program of TEXT with no JIT or with `always` (its trace on, so it counts the leaves that
@@ -2338,6 +2509,9 @@ int main(void) {
   known_tags();
   entries_inside_a_block();
   int_rules();
+  float_rules();
+  float_blocks();
+  float_bits();
   helpers();
   reads();
   joined_reads();
