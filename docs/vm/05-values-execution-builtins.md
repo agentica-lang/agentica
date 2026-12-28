@@ -718,11 +718,22 @@ section says how the VM keeps its side.
   costs more than a call between two compiled functions: a kernel that does only
   a few steps is slower than its JIT code. When its kernel is dropped, the JIT
   may compile it (`agc_jit_let_in`). A callback of native code enters no kernel.
+- **Tiny functions.** The VM weighs what the entries of a kernel cost against
+  the steps that they did (`weigh` in `vm/aot.c`), and drops one that lost
+  about 1.5 ms in all. The work of large calls pays for small ones, on any
+  scheduler. Each scheduler counts in memory of its own and adds to the shared
+  sum rarely. A kernel stays, and its count starts again, when its function would
+  run in the interpreter: the JIT does not compile it, or it has no loop of its
+  own (a recursion) and the caller at that moment has no JIT code or made a tail
+  call; as a block that the JIT compiles it is dropped too. So a function without
+  a loop, of less than about 20 steps, is still slower for its mark when
+  interpreted code calls it.
 - **Trace and tests.** `AGENTICA_VM_TRACE=aot` writes whether the library was
-  taken, and at the end the entries, passes, give-ups, calls of `more` and the
-  longest time that a kernel held its scheduler. `tests/test_vm_aot.py` compares
-  runs with and without a library; `AGENTICA_VM_TEST_AOT_STOPS=N` makes kernels
-  ask for steps at every loop head and give up at each question in turn.
+  taken, each kernel dropped for too few steps, and at the end the entries,
+  passes, give-ups, calls of `more` and the longest time that a kernel held its
+  scheduler. `tests/test_vm_aot.py` compares runs with and without a library;
+  `AGENTICA_VM_TEST_AOT_STOPS=N` makes kernels ask for steps at every loop head
+  and give up at each question in turn.
 
 ## 7. Builtins in C
 

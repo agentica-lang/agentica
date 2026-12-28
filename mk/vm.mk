@@ -69,7 +69,9 @@ endif
 EXE := .exe
 VM_PIC :=
 VM_PIE :=
-VM_HARDEN_LDFLAGS := -Wl,--dynamicbase,--nxcompat,--high-entropy-va
+# The main thread gets the stack of a scheduler thread (vm/sync.c), as with one scheduler it runs kernels, which need
+# more than the usual 2 MiB (AGC_AOT_STACK). It is reserved, and takes memory only as it is used.
+VM_HARDEN_LDFLAGS := -Wl,--dynamicbase,--nxcompat,--high-entropy-va -Wl,--stack,8388608
 VM_LIBS :=
 else ifeq ($(shell uname -s),Darwin)
 VM_PIE :=

@@ -76,6 +76,9 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
   aot->kernels = kernels;
   aot->program = program;
   aot->trace = trace;
+  aot->table = library->functions;
+  /* At least 64 bytes between the numbers of two schedulers. */
+  aot->stride = (size_t)library->count + 8;
   return aot;
 }
 
@@ -83,17 +86,77 @@ void agc_aot_use(agc_runtime *rt, agc_aot *aot) {
   rt->aot = aot;
   if (!rt->jit) rt->jit = agc_jit_idle(aot->program, aot->trace);
   aot->left_out = agc_alloc_atomic(agc_size_mul(aot->program->function_count, sizeof *aot->left_out));
-  for (uint32_t k = 0; k < aot->program->function_count; k++)
+  aot->owed = agc_alloc_atomic(agc_size_mul(aot->program->function_count, sizeof *aot->owed));
+  for (uint32_t k = 0; k < aot->program->function_count; k++) {
+    atomic_init(&aot->owed[k], 0);
     if (agc_aot_at(aot, k)) aot->left_out[k] = agc_jit_leave_out(rt->jit, k);
+  }
+  size_t debts = agc_size_mul((size_t)rt->schedulers, aot->stride);
+  aot->debts = agc_alloc_atomic(agc_size_mul(debts, sizeof *aot->debts));
+  memset(aot->debts, 0, debts * sizeof *aot->debts);
 }
 
 /* What stopped a kernel would mostly stop it again, and each frame of a deep recursion would then do the work under it
    once more: so a function gives up once. A scheduler that is in the kernel goes on, and one that comes back after a
    pass finds none and interprets. */
-static void drop(agc_runtime *rt, uint32_t function) {
+static bool drop(agc_runtime *rt, uint32_t function) {
   agc_aot *aot = rt->aot;
-  if (!atomic_exchange_explicit(&aot->kernels[function], NULL, memory_order_relaxed)) return;
+  if (!atomic_exchange_explicit(&aot->kernels[function], NULL, memory_order_relaxed)) return false;
   agc_jit_let_in(rt->jit, function, aot->left_out[function]);
+  return true;
+}
+
+/* Entering a kernel costs some 70 ns more than entering JIT code, and its C wins them back in 75 to 100 steps (x86-64,
+   loops and recursions of Int and Float). So an entry owes ENTRY_STEPS less the steps that it did, and a function that
+   owes DEBT_LIMIT, 20000 entries that did nothing, lost about 1.5 ms: time enough for one whose work grows. */
+#define ENTRY_STEPS 80
+#define DEBT_LIMIT ((int64_t)20000 * ENTRY_STEPS)
+
+/* Whether FUNCTION, whose frame is on top of T, would run as JIT code without its kernel. `on` compiles one without a
+   loop of its own, such as a recursion, only for a caller that has code. A native frame below is a call of it as a
+   block, which the caller under that frame started; a tail call took the frame of its caller, which is then unknown.
+   A guess that only the speed depends on: a caller that has code may still run in the interpreter this time. */
+static bool jit_takes(const agc_runtime *rt, const agc_task *t, uint32_t function) {
+  const agc_jit *jit = rt->jit;
+  agc_jit_left_out was = rt->aot->left_out[function];
+  if (atomic_load_explicit(&jit->spent, memory_order_relaxed)) return false;
+  if (!was.native_only) return !was.skip;
+  if (t->frames[t->frame_count - 1].tail) return false;
+  size_t below = t->frame_count - 1;
+  if (below && t->frames[below - 1].native) {
+    if (!was.skip) return true;
+    below--;
+  }
+  if (!below || t->frames[below - 1].native) return false;
+  return atomic_load_explicit(&jit->code[t->frames[below - 1].function], memory_order_relaxed) != NULL;
+}
+
+/* Adds what this scheduler counted for KERNEL, of the frame on top, to the sum of all. Large entries pay for small
+   ones, so a function is dropped only when all its entries together were slower than the JIT's. One that would go to
+   the interpreter, which is slower from some 20 steps on, keeps its kernel and starts again with no debt. */
+static __attribute__((noinline)) void settle(agc_vm *vm, const agc_aot_function *kernel, int64_t *debt) {
+  agc_runtime *rt = vm->rt;
+  agc_aot *aot = rt->aot;
+  uint32_t function = kernel->function;
+  int64_t owed = atomic_fetch_add_explicit(&aot->owed[function], *debt, memory_order_relaxed) + *debt;
+  *debt = 0;
+  if (owed < DEBT_LIMIT) return;
+  if (!jit_takes(rt, vm->task, function)) {
+    atomic_store_explicit(&aot->owed[function], 0, memory_order_relaxed);
+    return;
+  }
+  if (!drop(rt, function)) return;
+  const agc_string *name = aot->program->functions[function].name;
+  AGC_TRACE(aot->trace, AGC_TRACE_AOT, "kernel dropped function=%.*s why=few steps an entry",
+            agc_trace_len(name->bytes), name->data);
+}
+
+/* One entry that did STEPS. One that ended at a Task.pass costs nothing: the turn costs more. */
+static inline void weigh(agc_vm *vm, const agc_aot_function *kernel, bool returned, int64_t steps) {
+  const agc_aot *aot = vm->rt->aot;
+  int64_t *debt = &aot->debts[vm->index * aot->stride + (size_t)(kernel - aot->table)];
+  *debt += (returned ? ENTRY_STEPS : 0) - steps;
+  if (*debt <= -DEBT_LIMIT || *debt >= DEBT_LIMIT) settle(vm, kernel, debt);
 }
 
 /* `more` of the contract. The timers of this scheduler fire here, and a task that it woke goes to another one, as while
@@ -176,6 +239,7 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   vm->batch = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
   /* The time that the kernel took, also of the steps that a give-up gives back. */
   vm->turn_left = e.ended ? 0 : vm->turn_left - (e.given - e.call.left);
+  if (status != AGC_AOT_GIVE_UP && !aot->testing) weigh(vm, kernel, status == AGC_AOT_RETURN, e.given - e.call.left);
   if (status == AGC_AOT_RETURN) {
     *result = agc_word_value(e.call.result.tag, (uint64_t)e.call.result.as.i);
     return status;

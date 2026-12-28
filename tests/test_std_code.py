@@ -31,7 +31,7 @@ AGC
 
 def main() -> Void
   task = Task.spawn(-> { CALL })
-  while !File.stat("pid", 1000).ok?
+  while File.read_text("pid", 1000).unwrap_or("") == ""
     Task.sleep(20)
   end
 

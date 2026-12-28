@@ -16,10 +16,6 @@ from tests.agentica_test import (TARGET_OS, WINDOWS, compile_agc, host_only, run
                                  vm_environment)
 from tests.aot_support import GIVES_UP, SUFFIX, VERSION, Library, compile_translator, many_locals, program
 
-# With one scheduler a kernel runs on the main thread, whose stack is too small for it on Windows.
-ONE = "4" if WINDOWS else "1"
-one_scheduler = host_only(WINDOWS, "one scheduler takes no library on the stack of the main thread of Windows")
-
 
 class Runs(Library):
     """Runs of one program with its library and without it."""
@@ -114,7 +110,7 @@ def args_of(name, dive=0):
 
 
 @pytest.mark.parametrize("jit", ["on", "off", "always"])
-@pytest.mark.parametrize("schedulers", sorted({ONE, "4"}))
+@pytest.mark.parametrize("schedulers", ["1", "4"])
 def test_a_run_gives_what_it_gives_as_bytecode(calls, jit, schedulers):
     flags = ("--jit", jit, "--schedulers", schedulers)
     total, codes = calls.compare([(args, flags, stops) for args in args_of("") + args_of("callee", 300)
@@ -125,8 +121,8 @@ def test_a_run_gives_what_it_gives_as_bytecode(calls, jit, schedulers):
 
 def test_the_step_budget_ends_a_run_at_the_same_step(calls):
     cases = [(args, ("--schedulers", schedulers, "--max-steps", str(steps)), stops)
-             for name, schedulers, stops in [("nested", ONE, None), ("callee", "4", None), ("passes", ONE, 3), ("ticks", "4", 0),
-                                             ("fails_here", ONE, 0), ("even?", ONE, None)]
+             for name, schedulers, stops in [("nested", "1", None), ("callee", "4", None), ("passes", "1", 3), ("ticks", "4", 0),
+                                             ("fails_here", "1", 0), ("even?", "1", None)]
              for args in args_of(name)[:1] for steps in [*range(40, 700, 23), 2050, 9001, 20000]]
     total, codes = calls.compare(cases)
     assert codes >= {"RUNTIME-STEP-LIMIT", "RUNTIME-DIVISION-BY-ZERO"} and total["give_ups"] > 50, (codes, total)
@@ -255,14 +251,6 @@ end
     assert (counters["entries"], counters["give_ups"]) == (300 + 300 + 1 + 50, 1), counters
 
 
-@host_only(not WINDOWS, "the stack of the main thread of Windows")
-def test_one_scheduler_takes_no_library_on_windows(build):
-    built = build(with_main(program(BUSY), "", "  puts(busy(5000))\n"))
-    got, counters, text = built.vm(flags=("--schedulers", "1"))
-    assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), got
-    assert "library refused" in text and "stack of the main thread" in text, text
-
-
 # spin never passes; step_by gives turns.
 SPINS = """\
 def spin(n: Int) -> Int
@@ -297,6 +285,118 @@ def busy(n: Int) -> Int
   total
 end
 """
+
+
+# rounds calls busy, whose loop does n turns, k times, and gives the steps that this took.
+ROUNDS = """\
+def rounds(k: Int, n: Int) -> Int
+  before = System.Profile.steps()
+  total = 0
+  for _ in 0...k
+    total += busy(n)
+  end
+
+  total + System.Profile.steps() - before
+end
+
+def in_tasks(k: Int, n: Int) -> List[Result[Int]] = Task.map([k, k], 2, 60000) do |each| ok(rounds(each, n)) end
+"""
+TINY, LARGE = "  puts(in_tasks(40000, 1))\n", "  puts(in_tasks(60, 20000))\n"
+FEW = "kernel dropped function=busy "
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("jit", ["on", "always", "off"])
+def test_a_function_of_few_steps_goes_back_to_the_jit(build, schedulers, jit):
+    built = build(with_main(program(BUSY), ROUNDS, TINY * 2))
+    flags = ("--schedulers", schedulers, "--jit", jit)
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
+    assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert ("compile function=busy " in text) == (jit != "off"), text
+    if jit == "off":
+        assert (counters["entries"], text.count(FEW)) == (160_000, 0), counters
+    else:
+        # Each scheduler counts on its own up to the limit.
+        assert 20_000 < counters["entries"] < 120_000 and text.count(FEW) == 1, (counters, text)
+    assert counters["give_ups"] == 0
+
+
+# Alone the small calls are enough to lose the kernel.
+@pytest.mark.parametrize("main, entries", [("  puts(in_tasks(8000, 1))\n" + LARGE + TINY, 96_120),
+                                           (LARGE + TINY, 80_120), ("  puts(rounds(60000, 20))\n", 60_000)],
+                         ids=["grows", "large first", "medium"])
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_a_function_with_work_keeps_its_kernel(build, schedulers, main, entries):
+    built = build(with_main(program(BUSY), ROUNDS, main))
+    flags = ("--schedulers", schedulers)
+    got, counters, text = built.vm(flags=flags)
+    assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert (counters["entries"], FEW in text) == (entries, False), counters
+
+
+# `on` compiles a recursion only for a compiled caller: the loop of from_a_loop is one, the block given to map is not
+# (it must stay below AGC_JIT_BLOCK_SIZE), and neither is report, which a builtin keeps out and whose frame fib takes.
+@pytest.mark.parametrize("called, dropped", [("(0...200000).to_a.map { |n| fib(2 + n % 2) }.sum", False),
+                                             ("from_a_loop(200000)", True), ("driver(200000)", False)],
+                         ids=["interpreted", "compiled", "tail call"])
+def test_a_recursion_goes_back_to_the_jit_only_from_a_compiled_caller(build, called, dropped):
+    built = build(with_main(program("""\
+def fib(n: Int) -> Int
+  return n if n < 2
+
+  fib(n - 1) + fib(n - 2)
+end
+"""), """\
+def from_a_loop(k: Int) -> Int
+  before = System.Profile.steps()
+  total = 0
+  for n in 0...k
+    total += fib(2 + n %% 2)
+  end
+
+  total + System.Profile.steps() - before
+end
+
+def report(n: Int) -> Int
+  return 0 if System.Profile.steps() < 0
+
+  fib(n)
+end
+
+def driver(k: Int) -> Int
+  before = System.Profile.steps()
+  total = 0
+  for n in 0...k
+%s    total += report(2 + n %% 2)
+  end
+
+  total + System.Profile.steps() - before
+end
+""" % ("    total = (total + n) % 1000\n" * 40), "  puts(from_a_loop(1000))\n  puts(driver(1000))\n  puts(%s)\n  puts(System.Profile.steps())\n" % called))
+    flags = ("--schedulers", "1", "--jit", "on")
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
+    assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert "compile function=from_a_loop " in text, text
+    assert ("kernel dropped function=fib " in text, "compile function=fib " in text) == (dropped, dropped), text
+    assert "compile function=driver " in text and "compile function=report " not in text, text
+    assert (counters["entries"] < 202_000) == dropped, counters
+
+
+def test_the_turns_of_a_function_that_passes_do_not_count_as_entries(build):
+    built = build(with_main(program("""\
+def gives_way(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i % 7
+    Task.pass()
+  end
+
+  total
+end
+"""), "", "  puts(gives_way(50000))\n"))
+    got, counters, text = built.vm(flags=("--schedulers", "1"))
+    assert (got.code, got.stdout) == (0, built.bytecode_only().stdout)
+    assert (counters["passes"], "kernel dropped" in text) == (50_000, False), counters
 
 
 SOON = scaled(200)
@@ -374,7 +474,6 @@ def test_sigint_ends_a_kernel_that_never_passes(build, tmp_path, schedulers, tim
         vm.stop()
 
 
-@one_scheduler
 def test_a_ticker_runs_beside_a_kernel_that_passes(build):
     built = build(with_main(program(STEP_BY), "", """\
   ticker = Task.spawn do
@@ -392,7 +491,6 @@ def test_a_ticker_runs_beside_a_kernel_that_passes(build):
     assert counters["passes"] == 40_000 and counters["give_ups"] == 0
 
 
-@one_scheduler
 def test_the_steps_of_a_kernel_end_the_turn_that_called_it(build):
     built = build(with_main(program(BUSY), "", """\
   other = Task.spawn do
