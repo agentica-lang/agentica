@@ -348,7 +348,7 @@ STALE_TEMP_SECONDS = 3600
 UNUSED_SECONDS = 2_592_000
 
 # How often, and how far apart, a removal or a rename that Windows refuses for a moment is tried there.
-BUSY_TRIES = 5
+BUSY_TRIES = 10
 BUSY_PAUSE_MS = 30
 
 def busy_tries() -> Int
@@ -359,7 +359,8 @@ end
 
 # On Windows a rename into a folder is refused while a Path.remove of another run holds that folder, and while a
 # removed `target` that a reader has open still has its name; either can leave no entry. There it is tried again, until
-# something that stays is at `target`.
+# something that stays is at `target`. An old entry that could not be removed ends the tries too: it is stale, and the
+# next run writes it again.
 def rename_into_place(temporary: String, target: String) -> Bool
   tries = busy_tries()
   for attempt in 0...tries
