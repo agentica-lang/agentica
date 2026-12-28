@@ -454,6 +454,12 @@ typedef struct {
   uint8_t *tags;
   uint32_t tag_count;
   uint32_t held, next_held, *held_at;
+  /* Spike, step 3: `ints[r]` and `floats[r]` name the general or xmm register that also holds the payload of register
+     r, or AGC_JIT_TAG_UNKNOWN; NULL without them. The frame always has the value too, so an exit needs nothing, and an
+     entry, or a call of C, loads them again. `fresh`: this instruction's code set the copy of R[a] itself. */
+  uint8_t *ints, *floats;
+  size_t restart;
+  bool fresh;
   int step; /* spike: AGENTICA_JIT_STEP, how many of the improvements to emit */
 } agc_emitter;
 
@@ -500,6 +506,9 @@ void agc_emit_global(agc_emitter *e, uint32_t a, uint64_t slot, uint32_t pc);
 void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc);
 void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
+/* Right after agc_emit_begin: the copies of INTS and FLOATS, and agc_emit_reload loads that of R[a], or all from R[a]. */
+void agc_emit_copies(agc_emitter *e, uint8_t *ints, uint8_t *floats);
+void agc_emit_reload(agc_emitter *e, uint32_t a, bool all);
 void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
 /* FIELD in up to three steps, which jit.c puts together: the struct in R[b] goes to a machine register, then the struct

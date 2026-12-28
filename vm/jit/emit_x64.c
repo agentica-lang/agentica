@@ -192,16 +192,67 @@ static void need_tag(agc_emitter *e, uint32_t r, agc_tag tag, uint32_t pc) {
   exit_if(e, CC_NE, AGC_STATUS_WRONG_TAG, pc);
 }
 
+/* Spike, step 3: the copies of registers of the frame in machine registers (agc_emitter.ints and floats): r11 has
+   vm->next_stop, and nothing else of the code of an instruction that calls nothing uses those of the pools. */
+#define NEXT_STOP R11
+static int int_copy(const agc_emitter *e, uint32_t r) { return e->ints && e->ints[r] != 0xFF ? e->ints[r] : -1; }
+static int float_copy(const agc_emitter *e, uint32_t r) { return e->floats && e->floats[r] != 0xFF ? e->floats[r] : -1; }
+
+/* PREFIX (none for 0) OP reg, rm between two registers. */
+static void op_reg(agc_emitter *e, uint8_t prefix, bool w, uint32_t opcode, int reg, int rm) {
+  if (prefix) byte(e, prefix);
+  rex(e, w, reg, rm);
+  if (opcode > 0xFF) byte(e, (uint8_t)(opcode >> 8));
+  byte(e, (uint8_t)opcode);
+  byte(e, (uint8_t)(0xC0 | ((reg & 7) << 3) | (rm & 7)));
+}
+
+/* OP reg, the payload of R[r], from its copy when it has one. */
+static void op_word(agc_emitter *e, uint32_t opcode, int reg, uint32_t r) {
+  int copy = int_copy(e, r);
+  if (copy >= 0) op_reg(e, 0, true, opcode, reg, copy);
+  else op_mem(e, true, opcode, reg, REGS, WORD(r));
+}
+static void op_float(agc_emitter *e, uint8_t prefix, uint32_t opcode, int reg, uint32_t r) {
+  int copy = float_copy(e, r);
+  if (copy >= 0) {
+    op_reg(e, prefix, false, opcode, reg, copy);
+    return;
+  }
+  byte(e, prefix);
+  op_mem(e, false, opcode, reg, REGS, WORD(r));
+}
+
+/* RAX was just stored as the payload of R[a]. */
+static void copy_rax(agc_emitter *e, uint32_t a) {
+  if (int_copy(e, a) >= 0) move_reg(e, true, int_copy(e, a), RAX);
+  if (float_copy(e, a) >= 0) op_reg(e, 0x66, true, 0x0F6E, float_copy(e, a), RAX); /* movq xmm, rax */
+  e->fresh = true;
+}
+
+void agc_emit_reload(agc_emitter *e, uint32_t a, bool all) {
+  if (!e->ints) return;
+  for (uint32_t r = a; r < (all ? e->tag_count : a + 1); r++) {
+    if (int_copy(e, r) >= 0) load(e, int_copy(e, r), REGS, WORD(r));
+    if (float_copy(e, r) >= 0) {
+      byte(e, 0xF2); /* movsd xmm, [r] */
+      op_mem(e, false, 0x0F10, float_copy(e, r), REGS, WORD(r));
+    }
+  }
+  if (all) load(e, NEXT_STOP, VM, (int64_t)offsetof(agc_vm, next_stop));
+}
+
 /* R[a] = RAX with TAG: the full tag word, then the payload. */
 static void store_value(agc_emitter *e, uint32_t a, agc_tag tag) {
   if (!agc_emit_known(e, a, tag)) store_imm(e, REGS, TAG(a), (int32_t)tag);
   store(e, REGS, WORD(a), RAX);
+  if (e->ints) copy_rax(e, a);
   e->next_held = a;
 }
 
 /* rax = the payload of R[r], which it already is when the instruction before left it there. */
 static void load_word(agc_emitter *e, uint32_t r) {
-  if (e->held != r) load(e, RAX, REGS, WORD(r));
+  if (e->held != r) op_word(e, 0x8B, RAX, r);
 }
 
 /* setcc al; movzx eax, al: RAX is 0 or 1, the payload of agc_bool. */
@@ -251,6 +302,28 @@ void agc_emit_begin(agc_emitter *e, uint32_t count) {
   BYTES(e, 0xFF, 0xE0);                   /* jmp rax */
 }
 
+void agc_emit_copies(agc_emitter *e, uint8_t *ints, uint8_t *floats) {
+  if (e->failed) return;
+  e->ints = ints;
+  e->floats = floats;
+  e->len -= 2; /* before the jmp rax of the entry from C */
+  agc_emit_reload(e, 0, true);
+  BYTES(e, 0xFF, 0xE0);
+  /* The jumps of the other two entries to instruction 0, the only patches so far, come here first. */
+  e->restart = e->len;
+  for (size_t k = 0; k < e->patch_count; k++) land(e, e->patches[k].at);
+  e->patch_count = 0;
+  agc_emit_reload(e, 0, true);
+  agc_emit_patch(e, jump_to_patch(e, -1), AGC_JIT_PATCH_LABEL, 0);
+}
+
+/* To instruction 0 with other registers in the frame. */
+static void start_over(agc_emitter *e) {
+  size_t at = jump_to_patch(e, -1);
+  if (e->ints) put32_at(e, at, (uint32_t)(int32_t)((int64_t)e->restart - (int64_t)(at + 4)));
+  else agc_emit_patch(e, at, AGC_JIT_PATCH_LABEL, 0);
+}
+
 void agc_emit_label(agc_emitter *e, uint32_t pc) {
   e->held = e->next_held;
   e->next_held = AGC_JIT_NO_REGISTER;
@@ -268,6 +341,14 @@ static void copy(agc_emitter *e, uint32_t a, uint32_t b) {
 }
 
 void agc_emit_move(agc_emitter *e, uint32_t a, uint32_t b) {
+  if (float_copy(e, a) >= 0 && float_copy(e, b) >= 0 && agc_emit_known(e, b, AGC_T_FLOAT)) {
+    if (!agc_emit_known(e, a, AGC_T_FLOAT)) store_imm(e, REGS, TAG(a), AGC_T_FLOAT);
+    op_reg(e, 0x66, false, 0x0F28, float_copy(e, a), float_copy(e, b)); /* movapd */
+    byte(e, 0xF2); /* movsd [a], xmm */
+    op_mem(e, false, 0x0F11, float_copy(e, b), REGS, WORD(a));
+    e->fresh = true;
+    return;
+  }
   uint8_t tag = b < e->tag_count ? e->tags[b] : AGC_JIT_TAG_UNKNOWN;
   if (tag == AGC_JIT_TAG_UNKNOWN) {
     load(e, RDX, REGS, TAG(b));
@@ -277,14 +358,17 @@ void agc_emit_move(agc_emitter *e, uint32_t a, uint32_t b) {
   }
   load_word(e, b);
   store(e, REGS, WORD(a), RAX);
+  if (e->ints) copy_rax(e, a);
   e->next_held = a;
 }
 
 void agc_emit_const(agc_emitter *e, uint32_t a, uint32_t k) {
   load(e, RDX, CONSTS, TAG(k));
   load(e, RAX, CONSTS, WORD(k));
+  if (e->ints) copy_rax(e, a);
   store(e, REGS, TAG(a), RDX);
   store(e, REGS, WORD(a), RAX);
+  if (e->ints) copy_rax(e, a);
   e->next_held = a;
 }
 
@@ -303,6 +387,15 @@ void agc_emit_global(agc_emitter *e, uint32_t a, uint64_t slot, uint32_t pc) {
 /* The STEP's fast path, as the interpreter's: while vm->next_stop > n, take n from it; else exit for the slow path
    (step_slow), which may stop the run, end the turn or take a new batch. next_stop is read from memory each time. */
 void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc) {
+  if (e->ints) {
+    BYTES(e, 0x49, 0x81, 0xFB); /* cmp r11, n */
+    word32(e, n);
+    exit_if(e, CC_LE, AGC_JIT_EXIT_STEP, pc);
+    BYTES(e, 0x49, 0x81, 0xEB); /* sub r11, n */
+    word32(e, n);
+    store(e, VM, (int64_t)offsetof(agc_vm, next_stop), NEXT_STOP);
+    return;
+  }
   load(e, RAX, VM, (int64_t)offsetof(agc_vm, next_stop));
   BYTES(e, 0x48, 0x3D); /* cmp rax, n */
   word32(e, n);
@@ -315,7 +408,7 @@ void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc) {
 /* DIV_I and MOD_I: the divisor in rcx is checked for 0 and for -1, where idiv would trap on INT64_MIN: the quotient
    is then the negation (overflow for INT64_MIN) and the remainder 0, as agc_op_div_i and agc_op_mod_i say. */
 static void divide(agc_emitter *e, bool mod, agc_instr in, uint32_t pc) {
-  load(e, RCX, REGS, WORD(in.c));
+  op_word(e, 0x8B, RCX, in.c);
   BYTES(e, 0x48, 0x85, 0xC9); /* test rcx, rcx */
   exit_if(e, CC_E, AGC_STATUS_DIVISION_BY_ZERO, pc);
   load_word(e, in.b);
@@ -353,7 +446,7 @@ void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
     case AGC_OP_LT_I:
     case AGC_OP_LE_I:
       load_word(e, in.b);
-      op_mem(e, true, 0x3B, RAX, REGS, WORD(in.c)); /* cmp rax, [c] */
+      op_word(e, 0x3B, RAX, in.c); /* cmp rax, [c] */
       set_bool(e, op == AGC_OP_LT_I ? CC_L : CC_LE);
       store_value(e, in.a, AGC_T_BOOL);
       return;
@@ -361,8 +454,7 @@ void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
       /* add, sub or imul rax, [c]; or with [b] when rax already holds R[c] and the order does not matter */
       bool swap = op != AGC_OP_SUB_I && e->held == in.c;
       load_word(e, swap ? in.c : in.b);
-      op_mem(e, true, op == AGC_OP_ADD_I ? 0x03 : op == AGC_OP_SUB_I ? 0x2B : 0x0FAF, RAX, REGS,
-             WORD(swap ? in.b : in.c));
+      op_word(e, op == AGC_OP_ADD_I ? 0x03 : op == AGC_OP_SUB_I ? 0x2B : 0x0FAF, RAX, swap ? in.b : in.c);
       exit_if(e, CC_O, AGC_STATUS_OVERFLOW, pc);
       break;
     }
@@ -374,6 +466,7 @@ void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
 static void call_fn(agc_emitter *e, uint64_t fn) {
   move_imm64(e, RAX, fn);
   BYTES(e, 0xFF, 0xD0); /* call rax */
+  agc_emit_reload(e, 0, true);
 }
 
 /* Calls FN, whose arguments are in place, and leaves with its status at PC when it is not 0. */
@@ -425,7 +518,7 @@ void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
     slows = other_tag(e, in.c, AGC_T_INT, slow, slows);
   }
   load_word(e, in.b);
-  op_mem(e, true, 0x3B, RAX, REGS, WORD(in.c)); /* cmp rax, [c] */
+  op_word(e, 0x3B, RAX, in.c); /* cmp rax, [c] */
   set_bool(e, op == AGC_OP_EQ ? CC_E : CC_NE);
   store_value(e, in.a, AGC_T_BOOL);
   if (slows) {
@@ -452,10 +545,10 @@ void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in
     slow[slows++] = jump_to_patch(e, CC_E);
   }
   uint32_t opcode = op == AGC_OP_ADD_F ? 0x0F58 : op == AGC_OP_SUB_F ? 0x0F5C : op == AGC_OP_MUL_F ? 0x0F59 : 0x0F5E;
-  byte(e, 0xF2); /* movsd xmm0, [first] */
-  op_mem(e, false, 0x0F10, 0, REGS, WORD(first));
-  byte(e, compare ? 0x66 : 0xF2); /* ucomisd, addsd, subsd, mulsd or divsd xmm0, [second] */
-  op_mem(e, false, compare ? 0x0F2E : opcode, 0, REGS, WORD(second));
+  bool held = float_copy(e, first) >= 0;
+  op_float(e, held ? 0x66 : 0xF2, held ? 0x0F28 : 0x0F10, 0, first); /* movapd or movsd xmm0, [first] */
+  /* ucomisd, addsd, subsd, mulsd or divsd xmm0, [second] */
+  op_float(e, compare ? 0x66 : 0xF2, compare ? 0x0F2E : opcode, 0, second);
   if (compare) {
     set_bool(e, op == AGC_OP_LT_F ? CC_A : CC_AE);
     store_value(e, in.a, AGC_T_BOOL);
@@ -463,6 +556,8 @@ void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in
     if (!agc_emit_known(e, in.a, AGC_T_FLOAT)) store_imm(e, REGS, TAG(in.a), AGC_T_FLOAT);
     byte(e, 0xF2); /* movsd [a], xmm0 */
     op_mem(e, false, 0x0F11, 0, REGS, WORD(in.a));
+    if (float_copy(e, in.a) >= 0) op_reg(e, 0x66, false, 0x0F28, float_copy(e, in.a), 0);
+    e->fresh = int_copy(e, in.a) < 0;
   }
   if (!slows) return;
   e->next_held = AGC_JIT_NO_REGISTER;
@@ -821,6 +916,7 @@ void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uin
   lea(e, ARG1, REGS, TAG(in.a));
   BYTES(e, 0x49, 0x83, 0xC3, AGC_JIT_NATIVE_ENTRY); /* add r11, native entry */
   BYTES(e, 0x41, 0xFF, 0xD3);                       /* call r11 */
+  agc_emit_reload(e, 0, true);
   BYTES(e, 0x83, 0xF8, AGC_JIT_EXIT_RETURNED);      /* cmp eax, RETURNED */
   agc_emit_patch(e, jump_to_patch(e, CC_NE), AGC_JIT_PATCH_EPILOGUE, 0);
   store_returned(e, in.a);
@@ -890,7 +986,7 @@ void agc_emit_tail_call(agc_emitter *e, agc_instr in, uint32_t pc, bool self, ui
   op_mem(e, false, 0xC6, 0, RAX, FRAME_FIELD(tail) - 32); /* mov byte [rax - 32 + tail], 1 */
   byte(e, 1);
   if (self) {
-    agc_emit_jump(e, 0);
+    start_over(e);
     return;
   }
   BYTES(e, 0x49, 0x83, 0xC3, AGC_JIT_TAIL_ENTRY); /* add r11, tail entry */
@@ -903,6 +999,7 @@ static void call_window(agc_emitter *e, uint32_t a) {
   lea(e, ARG1, REGS, TAG((uint64_t)a + 1));
   BYTES(e, 0x48, 0x83, 0xC0, AGC_JIT_NATIVE_ENTRY); /* add rax, native entry */
   BYTES(e, 0xFF, 0xD0);                             /* call rax */
+  agc_emit_reload(e, 0, true);
   BYTES(e, 0x83, 0xF8, AGC_JIT_EXIT_RETURNED);      /* cmp eax, RETURNED */
   agc_emit_patch(e, jump_to_patch(e, CC_NE), AGC_JIT_PATCH_EPILOGUE, 0);
   store_returned(e, a);
@@ -976,7 +1073,7 @@ void agc_emit_return(agc_emitter *e, uint32_t a, uint32_t pc) {
   op_mem(e, false, 0x80, 7, VM, (int64_t)offsetof(agc_vm, yield)); /* cmp byte [rbx + yield], 0 */
   byte(e, 0);
   exit_if(e, CC_NE, AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
-  agc_emit_jump(e, 0);
+  start_over(e);
   land(e, native);
   load(e, RETURNED_TAG, REGS, TAG(a));
   load(e, RDX, REGS, WORD(a));

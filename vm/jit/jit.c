@@ -638,6 +638,76 @@ static uint8_t *flow_tags(agc_emitter *e, const agc_program *p, const agc_functi
   return states;
 }
 
+/* Spike, step 3: whether the code of IN calls no C and no other code on its usual path. */
+static bool calls_nothing(const agc_emitter *e, const agc_program *p, agc_opcode op, agc_instr in) {
+  uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
+  const agc_jit_plain *plain = op == AGC_OP_CALL_BUILTIN && bx < p->builtin_count ? agc_jit_plain_of(p->builtins[bx]) : NULL;
+  if (plain) return plain->inline_kind != AGC_JIT_CALL_PLAIN;
+  return op <= AGC_OP_JUMP_IF_TRUE || inline_float(e, op) || op == AGC_OP_RETURN || op == AGC_OP_LIST_LEN ||
+         op == AGC_OP_LIST_GET || op == AGC_OP_FIELD || op == AGC_OP_IS_VARIANT || op == AGC_OP_PAYLOAD || op == AGC_OP_GLOBAL;
+}
+
+static void take_best(uint32_t *weights, uint32_t n, const uint8_t *pool, size_t size, uint8_t *copies) {
+  memset(copies, 0xFF, n);
+  for (size_t k = 0; k < size; k++) {
+    uint32_t best = 0;
+    for (uint32_t r = 1; r < n; r++)
+      if (weights[r] > weights[best]) best = r;
+    if (!weights[best]) return;
+    copies[best] = pool[k];
+    weights[best] = 0;
+  }
+}
+
+/* The registers used most by Int and by Float instructions get a copy in a machine register for the whole function,
+   when it has a loop and none of its innermost loops calls. A use in an innermost loop counts 16 times. */
+static void copy_registers(agc_emitter *e, const agc_program *p, const agc_function *f) {
+#if defined(__x86_64__) && !defined(_WIN32)
+  static const uint8_t general[] = {6, 7, 8, 9, 10}, xmm[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  uint32_t n = f->registers, latest = 0;
+  bool loops = false;
+  if (!n || n > UINT16_MAX / 2) return;
+  uint32_t *ints = agc_alloc_atomic(n * sizeof *ints), *floats = agc_alloc_atomic(n * sizeof *floats);
+  bool *inner = agc_alloc_atomic(f->count);
+  memset(ints, 0, n * sizeof *ints);
+  memset(floats, 0, n * sizeof *floats);
+  memset(inner, 0, f->count);
+  for (uint32_t pc = 0; pc < f->count; pc++) {
+    agc_instr in = f->code[pc];
+    uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
+    if (in.op < AGC_OP_JUMP || in.op > AGC_OP_JUMP_IF_TRUE || bx > pc) continue;
+    for (uint32_t k = bx; (!loops || bx > latest) && k <= pc; k++) {
+      inner[k] = true;
+      if (!calls_nothing(e, p, (agc_opcode)agc_plain_op(f->code[k].op), f->code[k])) return;
+    }
+    latest = pc;
+    loops = true;
+  }
+  if (!loops) return;
+  for (uint32_t pc = 0; pc < f->count; pc++) {
+    agc_instr in = f->code[pc];
+    agc_opcode op = (agc_opcode)agc_plain_op(in.op);
+    uint32_t weight = inner[pc] ? 16 : 1;
+    if ((op >= AGC_OP_ADD_I && op <= AGC_OP_MOD_I) || (op >= AGC_OP_LT_I && op <= AGC_OP_NE)) {
+      ints[in.b] += weight;
+      ints[in.c] += weight;
+      if (op <= AGC_OP_MOD_I) ints[in.a] += weight;
+    } else if (inline_float(e, op)) {
+      floats[in.b] += weight;
+      floats[in.c] += weight;
+      if (op <= AGC_OP_DIV_F) floats[in.a] += weight;
+    }
+  }
+  for (uint32_t r = 0; r < n; r++) *(ints[r] > floats[r] ? &floats[r] : &ints[r]) = 0;
+  uint8_t *copies = agc_alloc_atomic(2 * (size_t)n);
+  take_best(ints, n, general, sizeof general, copies);
+  take_best(floats, n, xmm, sizeof xmm, copies + n);
+  agc_emit_copies(e, copies, copies + n);
+#else
+  (void)e, (void)p, (void)f;
+#endif
+}
+
 /* The size of F's code, or 0 when an operand or the code did not fit. Its cases are the set of has_code, CALL,
    CALL_VALUE and RETURN; other instructions leave for the interpreter. */
 static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_function *f) {
@@ -662,6 +732,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
     if (in.op == AGC_OP_JUMP_VARIANT && (uint64_t)pc + 1 + in.c < f->count) target[pc + 1 + in.c] = true;
   }
   uint32_t *slot = agc_alloc_atomic(agc_size_mul(f->count ? f->count : 1, sizeof *slot));
+  if (e->step >= 3) copy_registers(e, p, f);
   const uint8_t *states = e->step >= 2 ? flow_tags(e, p, f, target, slot) : NULL;
   for (uint32_t pc = 0; pc < f->count && !e->failed; pc++) {
     agc_instr in = f->code[pc];
@@ -671,6 +742,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
     if (target[pc]) forget(e);
     if (target[pc] && states) memcpy(e->tags, states + (size_t)slot[pc] * f->registers, f->registers);
     agc_emit_label(e, pc);
+    e->fresh = false;
     switch (op) {
       case AGC_OP_MOVE: agc_emit_move(e, in.a, in.b); break;
       case AGC_OP_CONST: agc_emit_const(e, in.a, bx); break;
@@ -818,6 +890,9 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       }
       default: agc_emit_exit(e, AGC_JIT_EXIT_INTERPRET, pc); break;
     }
+    if (e->ints && !e->fresh && op != AGC_OP_STEP && (op < AGC_OP_JUMP || op > AGC_OP_JUMP_IF_TRUE) &&
+        in.a < f->registers)
+      agc_emit_reload(e, in.a, false);
     track_tags(e, p, op, in, inline_int);
   }
   /* The interpreter may enter at a joined read after it ran the one before it alone; the entry leaves again and the
