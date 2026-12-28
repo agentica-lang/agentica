@@ -603,6 +603,11 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
     spend(jit, function, "work");
     return skip(jit, function);
   }
+  /* Two schedulers may both look: they find the same. */
+  if (!atomic_load_explicit(&jit->leftovers, memory_order_relaxed))
+    atomic_store_explicit(&jit->leftovers,
+                          agc_jit_reads_leftovers(jit->program) ? AGC_JIT_READS_LEFTOVERS : AGC_JIT_NO_LEFTOVERS,
+                          memory_order_relaxed);
   finished code = {0};
   size_t size = agc_jit_lower(jit, f, place, &code);
   if (!size) {

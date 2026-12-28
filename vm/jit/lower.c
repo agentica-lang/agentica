@@ -48,6 +48,13 @@ typedef struct {
   agc_emit_function *out;
 } lowering;
 
+/* The walk of section 5. */
+typedef struct {
+  uint64_t *set; /* the registers that hold a leftover */
+  uint32_t registers;
+  bool read;
+} leftovers;
+
 static uint32_t bx_of(agc_instr in) { return (uint32_t)in.b | ((uint32_t)in.c << 16); }
 
 static uint64_t address(const void *p) { return (uint64_t)(uintptr_t)p; }
@@ -584,7 +591,141 @@ static void find_tags(lowering *w) {
   walk(w, true);
 }
 
-/* 5. Loops and the tracked registers. */
+/* 5. Leftovers. A call leaves in the caller's registers above its window what the callee had in them, and a frame starts
+   with what an earlier one left in its registers. The front end never reads one, but hand-made bytecode may, and gets
+   what the interpreter's frame holds (#807). */
+
+static void sees(leftovers *l, uint32_t first, uint32_t n) {
+  for (uint32_t r = first; r < l->registers && r - first < n; r++) l->read |= l->set[r / 64] >> (r % 64) & 1;
+}
+static void sets(leftovers *l, uint32_t first, uint32_t n) {
+  for (uint32_t r = first; r < l->registers && r - first < n; r++) l->set[r / 64] &= ~((uint64_t)1 << (r % 64));
+}
+static void leaves_from(leftovers *l, uint32_t first) {
+  for (uint32_t r = first; r < l->registers; r++) l->set[r / 64] |= (uint64_t)1 << (r % 64);
+}
+
+/* What the instruction IN reads and writes, as the loader checks its operands. */
+static void run_over(leftovers *l, const agc_program *p, agc_instr in) {
+  uint32_t bx = bx_of(in);
+  const agc_builtin *b = NULL;
+  switch (agc_plain_op(in.op)) {
+    case AGC_OP_STEP:
+    case AGC_OP_JUMP: return;
+    case AGC_OP_CONST:
+    case AGC_OP_GLOBAL: break;
+    case AGC_OP_GLOBAL_SET:
+    case AGC_OP_JUMP_IF_FALSE:
+    case AGC_OP_JUMP_IF_TRUE:
+    case AGC_OP_JUMP_VARIANT:
+    case AGC_OP_RETURN:
+    case AGC_OP_NO_MATCH: sees(l, in.a, 1); return;
+    case AGC_OP_MOVE:
+    case AGC_OP_NEG_I:
+    case AGC_OP_NEG_F:
+    case AGC_OP_NOT:
+    case AGC_OP_TO_TEXT:
+    case AGC_OP_INSPECT:
+    case AGC_OP_LIST_LEN:
+    case AGC_OP_TRY:
+    case AGC_OP_TRY_STEP:
+    case AGC_OP_IS_OK:
+    case AGC_OP_RESULT_VALUE:
+    case AGC_OP_FIELD:
+    case AGC_OP_PAYLOAD:
+    case AGC_OP_IS_VARIANT: sees(l, in.b, 1); break;
+    case AGC_OP_LIST: sees(l, in.b, in.c); break;
+    case AGC_OP_MAP: sees(l, in.b, 2 * (uint32_t)in.c); break;
+    case AGC_OP_STRUCT: sees(l, in.b, in.c < p->struct_count ? p->structs[in.c].count : 0); break;
+    case AGC_OP_ENUM: sees(l, in.b, in.c < p->variant_count ? p->variants[in.c].arity : 0); break;
+    case AGC_OP_STRUCT_WITH: sees(l, in.b, in.c < p->update_count ? 1 + p->updates[in.c].count : 0); break;
+    case AGC_OP_CLOSURE: sees(l, in.a, bx < p->function_count ? p->functions[bx].captures : 0); break;
+    case AGC_OP_RANGE: sees(l, in.b, 2); break;
+    case AGC_OP_RANGE_BOUNDS:
+      sees(l, in.b, 1);
+      sets(l, in.a, 3);
+      return;
+    case AGC_OP_CALL_VALUE:
+      sees(l, in.a, (uint32_t)in.b + 1);
+      leaves_from(l, in.a);
+      break;
+    case AGC_OP_CALL:
+    case AGC_OP_TAIL_CALL:
+      sees(l, in.a, bx < p->function_count ? p->functions[bx].params : 0);
+      leaves_from(l, in.a);
+      break;
+    case AGC_OP_CALL_BUILTIN:
+      b = bx < p->builtin_count ? p->builtins[bx] : NULL;
+      if (!b) break;
+      sees(l, in.a, b->arity);
+      if (b->native) leaves_from(l, in.a);
+      break;
+    default:
+      sees(l, in.b, 1);
+      sees(l, in.c, 1);
+      break;
+  }
+  sets(l, in.a, 1);
+}
+
+/* Whether some path through F reads a leftover: a forward walk with the leftovers of every path to each jump target, again
+   while a backward jump brings more. */
+static bool reads_leftover(const agc_program *p, const agc_function *f) {
+  size_t words = f->registers / 64 + 1, rows = 1;
+  uint32_t *row = agc_alloc_atomic(agc_size_mul(f->count, sizeof *row));
+  memset(row, 0, f->count * sizeof *row);
+  for (uint32_t pc = 0; pc < f->count; pc++) {
+    agc_instr in = f->code[pc];
+    if (in.op >= AGC_OP_JUMP && in.op <= AGC_OP_JUMP_IF_TRUE && bx_of(in) < f->count && !row[bx_of(in)])
+      row[bx_of(in)] = (uint32_t)rows++;
+  }
+  if (agc_size_mul(rows, words) > MAX_STATES / 8) return true;
+  uint64_t *at = agc_alloc_atomic(rows * words * sizeof *at); /* row 0: the walk's own */
+  bool *reached = agc_alloc_atomic(rows);
+  memset(at, 0, rows * words * sizeof *at);
+  memset(reached, 0, rows);
+  leftovers l = {.set = at, .registers = f->registers};
+  for (bool again = true; again && !l.read;) {
+    uint32_t table = 0;
+    bool live = true;
+    again = false;
+    memset(at, 0, words * sizeof *at);
+    leaves_from(&l, f->params + f->captures);
+    for (uint32_t pc = 0; pc < f->count; pc++) {
+      agc_instr in = f->code[pc];
+      if (row[pc]) {
+        uint64_t *here = at + row[pc] * words;
+        for (size_t k = 0; k < words; k++) at[k] = here[k] |= live ? at[k] : 0;
+        reached[row[pc]] |= live;
+        live = reached[row[pc]];
+      }
+      if (!live) continue;
+      run_over(&l, p, in);
+      if (in.op >= AGC_OP_JUMP && in.op <= AGC_OP_JUMP_IF_TRUE && bx_of(in) < f->count) {
+        uint32_t to = row[bx_of(in)];
+        for (size_t k = 0; k < words; k++) {
+          again |= bx_of(in) <= pc && (at[k] & ~at[to * words + k]);
+          at[to * words + k] |= at[k];
+        }
+        again |= bx_of(in) <= pc && !reached[to];
+        reached[to] = true;
+      }
+      /* The JUMPs of a variant table each run with the same registers, and so does what follows the table. */
+      if (in.op == AGC_OP_JUMP_VARIANT) table = pc + in.c;
+      live = (in.op != AGC_OP_JUMP || pc <= table) && in.op != AGC_OP_RETURN && in.op != AGC_OP_TAIL_CALL &&
+             in.op != AGC_OP_NO_MATCH;
+    }
+  }
+  return l.read;
+}
+
+bool agc_jit_reads_leftovers(const agc_program *p) {
+  for (uint32_t k = 0; k < p->function_count; k++)
+    if (p->functions[k].count && reads_leftover(p, &p->functions[k])) return true;
+  return false;
+}
+
+/* 6. Loops and the tracked registers. */
 
 /* LOOPS[pc]: 1 inside a loop, 2 inside one of the innermost. */
 static void find_loops(lowering *w, uint8_t *loops) {
@@ -697,6 +838,7 @@ size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place
   w.targets = agc_alloc_atomic(agc_size_mul(f->count, sizeof *w.targets));
   uint8_t *loops = agc_alloc_atomic(f->count);
   out.floats = !has_float32(w.p);
+  out.exact = atomic_load_explicit(&jit->leftovers, memory_order_relaxed) == AGC_JIT_READS_LEFTOVERS;
   out.counter = AGC_TRACE_ON(jit->trace, AGC_TRACE_JIT) ? address(jit) : 0;
   for (uint32_t pc = 0; pc < f->count; pc++) lower_one(&w, jit, pc);
   for (uint32_t pc = 0; pc < f->count; pc++)
@@ -709,6 +851,8 @@ size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place
   find_loops(&w, loops);
   choose_tracked(&w, loops);
   find_lives(&w);
+  if (out.exact)
+    for (uint32_t pc = 0; pc <= f->count; pc++) w.facts[pc].live = ~(uint64_t)0;
   find_tags(&w);
   out.code = w.code;
   out.facts = w.facts;
@@ -716,6 +860,10 @@ size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place
   return agc_emit(&out, &offsets, place, to);
 }
 #else
+bool agc_jit_reads_leftovers(const agc_program *p) {
+  (void)p;
+  return false;
+}
 size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place)(void *to, size_t size), void *to) {
   (void)jit, (void)f, (void)place, (void)to;
   return 0;

@@ -112,6 +112,7 @@ typedef struct {
   uint16_t registers[AGC_EMIT_TRACKED]; /* the tracked ones, in order */
   const uint8_t *slots;                 /* of each register, its place there or AGC_EMIT_TRACKED */
   bool floats;    /* no value of the program is a Float32: a Float operator needs Floats, else it leaves */
+  bool exact;     /* the program reads leftovers of calls: a frame that ends holds each value as the interpreter's */
   bool counted;   /* a loop without calls: next_stop stays in a machine register */
   uint64_t counter; /* the JIT, when its trace counts tail calls; else 0 */
 } agc_emit_function;

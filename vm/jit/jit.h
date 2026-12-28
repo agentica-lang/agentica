@@ -150,7 +150,11 @@ typedef struct agc_jit {
   bool (*sync_cores)(void);
   int perf_map;
   uint32_t max_depth;
+  /* AGC_JIT_NO_LEFTOVERS or AGC_JIT_READS_LEFTOVERS (agc_jit_reads_leftovers), 0 before the first compile. */
+  _Atomic uint8_t leftovers;
 } agc_jit;
+#define AGC_JIT_NO_LEFTOVERS 1
+#define AGC_JIT_READS_LEFTOVERS 2
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
    PROGRAM (then the run has the interpreter of AGC_JIT_OFF). TRACE gets the jit category's lines. */
@@ -375,6 +379,10 @@ _Static_assert((int)AGC_STATUS_COUNT <= (int)AGC_JIT_EXIT_STEP, "an agc_status v
 _Static_assert(AGC_JIT_EXIT_RESUME < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_RESTART < AGC_JIT_BLOCK_CODE,
                "a block call's answers are below any code address");
 
+/* Whether a function of P reads a register that only a call that ended wrote (bytecode that the front end never makes).
+   The code of its functions then keeps every register for the frame, as the interpreter does; else a value that nothing
+   reads may never get there. */
+bool agc_jit_reads_leftovers(const agc_program *p);
 /* Compiles F (lower.c): the machine code goes to the memory that PLACE gives for its size (emit.h). Returns that size, or
    0 when the function stays interpreted. */
 size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place)(void *to, size_t size), void *to);

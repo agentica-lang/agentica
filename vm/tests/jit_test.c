@@ -559,6 +559,11 @@ static AGC_JIT_CALLER void native_tail_calls(void) {
   vm.next_stop = 1000;
 }
 
+static uint8_t *keep_code(void *to, size_t size) {
+  (void)to;
+  return agc_alloc_atomic(size);
+}
+
 /* A TAIL_CALL of a callee with more than AGC_JIT_TAIL_PARAMS arguments takes the TAIL_CALL exit, even a self one with
    room for its registers; a self TAIL_CALL like that is no loop for `on`. */
 static AGC_JIT_CALLER void wide_tail_calls(void) {
@@ -585,9 +590,62 @@ static AGC_JIT_CALLER void wide_tail_calls(void) {
   expect_exit(code(&vm, regs, constants, 0), AGC_JIT_EXIT_TAIL_CALL, 1);
   assert(t->frame_count == 1 && frames[0].function == 0 && !frames[0].tail && same_bits(regs[0], agc_int(99)));
   *t = saved;
+  /* The code of the most arguments that the loader allows is no bigger. */
+  fns[0].params = 65534;
+  fns[0].registers = 65535;
+  size_t size = agc_jit_lower(jit, &fns[0], keep_code, NULL);
+  assert(size && size < 2048);
+  fns[0].params = many;
+  fns[0].registers = many + 1;
   bool callable[1], looped[1], calling[1];
   agc_jit_settle(&program, callable, looped, calling);
   assert(!looped[0]);
+}
+
+/* A caller that reads what a call left above its result (#807): a number that the callee
+   made and nothing there needs any more, in R3, which held a number of the caller's before (after a CALL_VALUE: the
+   callee's R0), or in R4 (after a CALL: its R1). The last CALL is of a function that tail-calls function 1. */
+static AGC_JIT_CALLER void leftovers_of_calls(void) {
+  static const agc_trace quiet = {0};
+  static agc_instr callee[] = {{AGC_OP_STEP, 1, 0, 0}, {AGC_OP_ADD_I, 1, 0, 0}, {AGC_OP_ADD_I, 0, 1, 1}, {AGC_OP_RETURN, 1, 0, 0}};
+  static agc_instr passes_on[] = {{AGC_OP_STEP, 1, 0, 0}, {AGC_OP_ADD_I, 1, 0, 0}, {AGC_OP_TAIL_CALL, 1, 1, 0}, {AGC_OP_RETURN, 0, 0, 0}};
+  static uint32_t spans[5] = {0};
+  agc_value constants[1] = {agc_int(0)};
+  static const struct {
+    agc_instr call;
+    int64_t want; /* the result plus the leftover: 80 + 160, 80 + 80 and 160 + 160 */
+  } cases[] = {{{AGC_OP_CALL_VALUE, 2, 1, 0}, 240}, {{AGC_OP_CALL, 3, 1, 0}, 160}, {{AGC_OP_CALL, 3, 2, 0}, 320}};
+  const agc_program *saved_program = vm.rt->program;
+  agc_jit *saved_jit = vm.rt->jit;
+  agc_task *t = vm.task, saved = *vm.task;
+  for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+    bool value = cases[k].call.op == AGC_OP_CALL_VALUE;
+    uint16_t result = value ? 2 : 3, left = value ? 3 : 4;
+    agc_instr caller[] = {{AGC_OP_ADD_I, 3, 0, 0}, cases[k].call, {AGC_OP_ADD_I, 1, result, left}, {AGC_OP_RETURN, 1, 0, 0}};
+    agc_function fns[3] = {
+      {.name = agc_make_string("caller", 6, 6), .registers = 5, .params = 1, .code = caller, .spans = spans, .count = 4},
+      {.name = agc_make_string("callee", 6, 6), .registers = 2, .params = 1, .code = callee, .spans = spans, .count = 4},
+      {.name = agc_make_string("passes", 6, 6), .registers = 2, .params = 1, .code = passes_on, .spans = spans, .count = 4},
+    };
+    agc_program program = {.functions = fns, .function_count = 3, .constants = constants, .constant_count = 1};
+    assert(agc_jit_reads_leftovers(&program));
+    agc_jit *jit = agc_jit_new(&program, AGC_JIT_ALWAYS, &quiet);
+    assert(jit);
+    agc_jit_code code = agc_jit_code_of(jit, 0, 0);
+    assert(code && agc_jit_code_of(jit, 1, 0) && agc_jit_code_of(jit, 2, 0));
+    vm.rt->program = &program;
+    vm.rt->jit = jit;
+    agc_frame frames[2] = {{.function = 0}};
+    agc_value regs[8] = {agc_int(20), agc_int(0), agc_fn_value(agc_new_fn(1, 0))};
+    run_on(t, frames, regs);
+    vm.next_stop = 1000;
+    expect_exit(code(&vm, regs, constants, 0), AGC_JIT_EXIT_RETURN, 3);
+    assert(same_bits(regs[1], agc_int(cases[k].want)));
+  }
+  *t = saved;
+  vm.rt->program = saved_program;
+  vm.rt->jit = saved_jit;
+  vm.next_stop = 1000;
 }
 
 /* Function 0 calls the function value in R2 with R3 as its argument: function 1, which adds its capture to it into its
@@ -2197,6 +2255,7 @@ int main(void) {
   string_code_calls();
   native_tail_calls();
   wide_tail_calls();
+  leftovers_of_calls();
   call_values();
   direct_calls();
   loops_and_steps();

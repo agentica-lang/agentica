@@ -1152,6 +1152,7 @@ struct Generator {
       cc.jmp(tail_exit(t, pc));
       return;
     }
+    if (f.exact) flush(~uint64_t(0));
     if (self) flush(live(0) & from(t.n));
     else {
       Label wrong = tail_exit(t, pc);
@@ -1179,6 +1180,7 @@ struct Generator {
   void return_value(const agc_emit_instr &t, uint32_t pc) {
     Label outer = cc.new_label(), over = cc.new_label(), yields = cc.new_label();
     reachable = false;
+    if (f.exact) flush(~uint64_t(0));
     if (f.counted) cc.mov(next_stop(), left);
     cc.test(depth, depth);
     cc.jz(outer);
