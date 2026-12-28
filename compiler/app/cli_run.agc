@@ -51,12 +51,12 @@ def aot(
   deny: List[String],
   warned: Fn[Problems.Problem, Void],
   summed: Optional[String],
-  unable: ATS[String, String],
+  memo: ATS[String, String],
 ) -> Env.Aot
   return Env.Aot.Off if off
   return Env.Aot.Denied(warned) if deny.size > 0
 
-  Env.Aot.Build(warned, summed, unable)
+  Env.Aot.Build(warned, summed, memo)
 end
 
 ## The settings with the native policy of the command line (`--native-build`, `--native-prebuilt-only`) and of the

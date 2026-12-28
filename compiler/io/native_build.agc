@@ -52,16 +52,16 @@ end
 ## The library of the kernels in the C text `c` (compiler/aot), under `aot-build/<key>/` by the rules of a native
 ## module: the same compiler words, lock, private folder and receipt. An entry that is not trusted is built again, and
 ## one that no build took for a month is removed. An error says why there is no library, with what the compiler said.
-## `built` gets the path of a new one. `unable` keeps why a compiler could not start or answer, so that the next
-## program of the run does not ask it again.
+## `built` gets the path of a new one. `memo` is what one process keeps between programs: why a compiler could not
+## start or answer, so that it is not asked again, and that the old entries are already removed.
 def kernels(
   c: String,
   system: String,
   cache_root: String,
-  unable: ATS[String, String],
+  memo: ATS[String, String],
   built: Fn[String, Void],
 ) -> Result[String]
-  known = ATS.get(unable, "")
+  known = ATS.get(memo, "")
   return error(Failure.unpack_failure(known.unwrap!).diagnostic.message) if known.ok?
 
   sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
@@ -72,13 +72,21 @@ def kernels(
     arguments: &kernel_arguments,
     keyed: ["flags #{KERNEL_FLAGS.join(" ")}"],
     built: built,
-    unanswered: ->(reason) { ATS.put(unable, "", reason) },
+    unanswered: ->(reason) { ATS.put(memo, "", reason) },
     limit_ms: KERNEL_TIMEOUT_MS,
     rebuilds: true,
   )
 
   made = make(recipe, asked.with(files: asked.sources, contents: [c.bytes]), false)
-  return made if made.ok?
+  if made.ok?
+    # Once, and after this library has the time of now.
+    if !ATS.get(memo, "swept").ok?
+      ATS.put(memo, "swept", "")
+      CacheFiles.sweep_unused(Paths.join(cache_root, recipe.folder))
+    end
+
+    return made
+  end
 
   error(Failure.unpack_failure(made.message).diagnostic.message)
 end
@@ -274,10 +282,6 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
   CacheFiles.sweep_folders(base)
   entry = Paths.join(base, OpenSSL.Digest.sha256_hexdigest(key.bytes))
   name = NativeBuild.output_name(request.library, request.system)
-  if recipe.rebuilds
-    CacheFiles.sweep_unused(base, entry)
-  end
-
   if File.lstat(entry, FILE_TIMEOUT_MS).ok?
     found = verified(request, entry, name, user)
     if found.ok? and recipe.rebuilds

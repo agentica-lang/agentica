@@ -26,9 +26,9 @@ def build(front: Front.Checked, program: Ir.Program, bytecode: Bytes, settings: 
   case settings.aot
     Env.Aot.Off -> BytecodeCache.Kernels.Unbuilt
     Env.Aot.Denied(_) -> not_built(program, marked(program, marks), program.sources[0].file, settings)
-    Env.Aot.Build(warned, summed, unable) ->
+    Env.Aot.Build(warned, summed, memo) ->
       output = Emit.emit(program, marks, bytecode)
-      made(program, output, marked(program, marks), settings, warned, summed, unable)
+      made(program, output, marked(program, marks), settings, warned, summed, memo)
   end
 end
 
@@ -69,12 +69,20 @@ end
 def place(library: String, bytecode: String, settings: Env.Settings) -> Result[Void]
   beside = "#{Path.real(bytecode).unwrap_or(bytecode)}.aot#{suffix(settings.env.os)}"
   CacheFiles.remove_file(beside)
-  return ok() if library == ""
+  if library == ""
+    old = File.lstat(beside, IO_TIMEOUT_MS)
+    return error("cannot remove the library of an earlier compile") if old.ok? and old.unwrap!.kind == "file"
+
+    return ok()
+  end
 
   data = try settings.workspace.read_bytes.call(library)
   placed = SaveFile.replace(beside, data, false, IO_TIMEOUT_MS)
-  # Another `compile` to the same file put its library there first.
-  return ok() if !placed.ok? and File.lstat(beside, IO_TIMEOUT_MS).ok?
+  return ok() if placed.ok?
+
+  # Another `compile` to the same file put the same library there first.
+  there = settings.workspace.read_bytes.call(beside)
+  return ok() if there.ok? and there.unwrap! == data
 
   placed
 end
@@ -90,7 +98,7 @@ def made(
   settings: Env.Settings,
   warned: Fn[Problems.Problem, Void],
   summed: Optional[String],
-  unable: ATS[String, String],
+  memo: ATS[String, String],
 ) -> BytecodeCache.Kernels
   for refusal in output.refused
     source = program.sources[refusal.file]
@@ -111,7 +119,7 @@ def made(
   kernels = BytecodeCache.Kernels.Missing
   if output.c != ""
     cache = PackageCache.root(settings.env)
-    built = NativeBuild.kernels(output.c, settings.env.os, cache, unable) do |path: String| trace("built #{path}") end
+    built = NativeBuild.kernels(output.c, settings.env.os, cache, memo) do |path: String| trace("built #{path}") end
     case built
       ok(path) ->
         trace("library #{path}")
@@ -119,12 +127,14 @@ def made(
 
       error(reason) ->
         compiled = 0
-        # Only the lack of any compiler is kept: its appearance changes the `compiler` line of the entry.
-        if CacheFiles.compiler_path(settings.env.os) != ""
+        # Only the lack of any compiler is kept: its appearance changes the `compiler` line of the entry. A compiler
+        # that fails costs a build at each start, so that is said also for marks that are not the user's.
+        failed = CacheFiles.compiler_path(settings.env.os) != ""
+        if failed
           kernels = BytecodeCache.Kernels.Failed
         end
 
-        unbuilt(program.sources[0].file, "#{reason}", told, warned)
+        unbuilt(program.sources[0].file, "#{reason}", told or failed, warned)
     end
   end
 

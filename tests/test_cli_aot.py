@@ -349,6 +349,9 @@ def test_marks_of_a_fetched_package_alone_give_no_notice(tmp_path):
                               (["--no-cache", "main.agc"], OUTPUT, missing), (compile_words, "", missing)]:
         result, trace = project.ok(*words, output=output, cc=cc)
         assert result.stderr == "", (words, trace)
+    # A compiler that fails costs a build at each start, so that is said.
+    result, _ = project.ok("--json", "--no-cache", "main.agc", cc=project.compiler("fails"))
+    assert codes(result) == ["AOT-UNBUILT"]
     if TARGET_OS != "darwin":
         result, _ = project.run("build", "--exe", "main.agc", "-o", "built")
         assert (result.code, result.stderr) == (0, ""), result
@@ -373,6 +376,34 @@ def test_a_built_file_says_that_it_carries_bytecode(tmp_path):
     project.write(NATIVE.sub("", HEAD) + MAIN)
     result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "built")
     assert (result.code, result.stderr) == (0, "")
+
+
+def test_compile_of_several_files_names_each_in_a_notice_of_the_program(tmp_path):
+    project = Project(tmp_path)
+    project.write(HEAD + MAIN, "other.agc")
+    result, _ = project.run("--json", "compile", "main.agc", "other.agc", cc=project.compiler("fails"))
+    found = [(notice["code"], os.path.basename(notice["file"])) for notice in notices(result)]
+    assert (result.code, found) == (0, [("AOT-UNBUILT", "main.agc"), ("AOT-UNBUILT", "other.agc")]), result
+
+
+@host_only(WINDOWS or os.geteuid() == 0, "needs a folder that takes no new file")
+def test_compile_says_that_the_library_of_an_earlier_one_stays(tmp_path):
+    project = Project(tmp_path)
+    (tmp_path / "out").mkdir()
+    words = ["--json", "compile", "main.agc", "-o", "out/main.agcb"]
+    project.ok(*words, output="")
+    (tmp_path / "out").chmod(0o555)
+    try:
+        # The library that stays is that of this program.
+        result, _ = project.ok(*words, output="")
+        assert result.stderr == ""
+        result, _ = project.ok("--aot=off", *words, output="")
+        assert codes(result) == ["AOT-UNBUILT"]
+        project.write(HEAD.replace("% 7", "% 5") + MAIN)
+        result, _ = project.ok(*words, output="")
+        assert codes(result) == ["AOT-UNBUILT"]
+    finally:
+        (tmp_path / "out").chmod(0o755)
 
 
 @host_only(WINDOWS, "a symbolic link")

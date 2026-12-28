@@ -266,9 +266,8 @@ def used(entry: String) -> Void
   _ = write_private(mark, "".bytes)
 end
 
-## Removes the entries of the cache `base`, with their lock files, that were neither made nor used for UNUSED_SECONDS;
-## not `kept`, which is about to be used.
-def sweep_unused(base: String, kept: String) -> Void
+## Removes the entries of the cache `base`, with their lock files, that were neither made nor used for UNUSED_SECONDS.
+def sweep_unused(base: String) -> Void
   names = Dir.list(base, IO_TIMEOUT_MS)
   return if !names.ok?
 
@@ -276,7 +275,7 @@ def sweep_unused(base: String, kept: String) -> Void
   for name in names.unwrap!
     path = Paths.join(base, name)
     info = File.lstat(path, IO_TIMEOUT_MS)
-    next if path == kept or !info.ok? or info.unwrap!.kind != "directory"
+    next if !info.ok? or info.unwrap!.kind != "directory"
 
     if now - info.unwrap!.modified_seconds > UNUSED_SECONDS
       _ = Path.remove(path, IO_TIMEOUT_MS)

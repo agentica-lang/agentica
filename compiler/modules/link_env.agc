@@ -30,7 +30,8 @@ end
 ## What a compile does with the C of the marked functions of a program (app/kernels.agc). Off: --aot=off, --coverage
 ## and whatever writes no program. Denied: a --deny-* flag or --sandbox. Build: `run`, `test` and `compile`. The
 ## function prints a warning. `compile` also says how many functions it compiled, with the name of the file when it
-## compiles several (some("") without one). The table keeps, for one run, why a compiler could not start or answer.
+## compiles several (some("") without one). The table is the build's memo between programs
+## (io/native_build.agc).
 enum Aot
   Off
   Denied(Fn[Problems.Problem, Void])

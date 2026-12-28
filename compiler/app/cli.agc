@@ -106,7 +106,7 @@ def run(
           stderr_tty: stderr_tty,
           compiling_since: -1,
           said: ATS.new(),
-          unable: ATS.new(),
+          memo: ATS.new(),
         ),
       )
   end
@@ -156,7 +156,8 @@ end
 # What one run is given besides the words of the user: the options read in front of them, the settings and the
 # hand-off. `buffer_file` is the file whose text came from standard input ("" for none), and `buffer_shown` that text
 # for the lines of a message. `compiling_since` is the monotonic time a run's notice started (-1 for none). `said`
-# holds the warnings about compiled functions that were printed, and `unable` why a C compiler could not answer.
+# holds the warnings about compiled functions that were printed, and `memo` what native_build.agc keeps of the
+# C compiler.
 struct Session
   options: Options.Options
   settings: Env.Settings
@@ -167,7 +168,7 @@ struct Session
   stderr_tty: Bool
   compiling_since: Int
   said: ATS[String, Bool]
-  unable: ATS[String, String]
+  memo: ATS[String, String]
 end
 
 # The first word picks the command; a word that is not a command is the source file of a run.
@@ -269,7 +270,7 @@ def building(session: Session, verb: String, source: String, summed: Optional[St
   settings = builder_settings(session.settings, options.deny, options.style, verb)
   off = options.aot == "off" or options.coverage != ""
   warned = aot_warner(session, options.style, source)
-  aot = CliRun.aot(off, options.deny, warned, summed, session.unable)
+  aot = CliRun.aot(off, options.deny, warned, summed, session.memo)
   session.with(settings: settings.with(aot: aot))
 end
 
@@ -281,15 +282,18 @@ def counted(session: Session, file: String) -> Optional[String]
 end
 
 # What prints a warning about compiled functions, once each in a run, with the root file `source` named as typed. A
-# warning about no place in a file is one for the whole run, whatever the program.
+# warning about no place in a file is one for each file that `compile` was given, and one for all the test files of
+# `test`, whose `source` is "".
 def aot_warner(session: Session, style: String, source: String) -> Fn[Problems.Problem, Void]
   said = session.said
   settings = session.settings
   ->(problem: Problems.Problem) {
-    key = "#{problem.code} #{problem.message}"
+    place = source
     if Problems.at_source?(problem)
-      key = "#{key} #{problem.file} #{problem.span.start.offset}"
+      place = "#{problem.file} #{problem.span.start.offset}"
     end
+
+    key = "#{problem.code} #{problem.message} #{place}"
 
     if !ATS.get(said, key).ok?
       ATS.put(said, key, true)
@@ -1173,7 +1177,7 @@ def saved(session: Session, output: String, bytes: Bytes, libraries: List[String
 
   placed = Kernels.place(kernels, output, session.settings)
   if !placed.ok?
-    message = "cannot put the compiled functions beside #{output}, so they run as bytecode: #{placed.message}"
+    message = "the compiled functions beside #{output} are not those of this compile: #{placed.message}"
     warned.call(Failure.fail_file(output, "AOT-UNBUILT", message, Diag.Help.NoHelp))
   end
 
@@ -1343,7 +1347,7 @@ def test(session: Session, words: List[String]) -> Int
       # style: the builder follows them, as for `agentica --deny-native test`.
       settings = builder_settings(session.settings, ready.deny, ready.style, "test")
       off = session.options.aot == "off" or ready.coverage
-      aot = CliRun.aot(off, ready.deny, aot_warner(session, ready.style, ""), none, session.unable)
+      aot = CliRun.aot(off, ready.deny, aot_warner(session, ready.style, ""), none, session.memo)
       finish(Driver.run(ready, settings.with(aot: aot)))
   end
 end
