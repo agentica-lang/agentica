@@ -861,6 +861,7 @@ void agc_emit_plain_leaf(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t bui
 static void store_returned(agc_emitter *e, uint32_t a) {
   store(e, REGS, TAG(a), RETURNED_TAG);
   store(e, REGS, WORD(a), RDX);
+  agc_emit_reload(e, 0, true); /* only now: r10 has the tag */
 }
 
 /* CALL of function bx with the window at R[a], as a native call when it can be one: the callee has code (its slot in
@@ -916,7 +917,6 @@ void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uin
   lea(e, ARG1, REGS, TAG(in.a));
   BYTES(e, 0x49, 0x83, 0xC3, AGC_JIT_NATIVE_ENTRY); /* add r11, native entry */
   BYTES(e, 0x41, 0xFF, 0xD3);                       /* call r11 */
-  agc_emit_reload(e, 0, true);
   BYTES(e, 0x83, 0xF8, AGC_JIT_EXIT_RETURNED);      /* cmp eax, RETURNED */
   agc_emit_patch(e, jump_to_patch(e, CC_NE), AGC_JIT_PATCH_EPILOGUE, 0);
   store_returned(e, in.a);
@@ -999,7 +999,6 @@ static void call_window(agc_emitter *e, uint32_t a) {
   lea(e, ARG1, REGS, TAG((uint64_t)a + 1));
   BYTES(e, 0x48, 0x83, 0xC0, AGC_JIT_NATIVE_ENTRY); /* add rax, native entry */
   BYTES(e, 0xFF, 0xD0);                             /* call rax */
-  agc_emit_reload(e, 0, true);
   BYTES(e, 0x83, 0xF8, AGC_JIT_EXIT_RETURNED);      /* cmp eax, RETURNED */
   agc_emit_patch(e, jump_to_patch(e, CC_NE), AGC_JIT_PATCH_EPILOGUE, 0);
   store_returned(e, a);
