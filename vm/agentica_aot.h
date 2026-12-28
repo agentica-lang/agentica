@@ -45,10 +45,10 @@
        may allocate and collect (a timer that it fires), but never fails by a jump.
      - The registers stay where they are: no collection moves them and nothing grows the register stack.
      - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
-       run on the main thread, whose size the system sets, so the VM asks for it once and takes no library when it is too
-       small (unlimited is enough); only in UI mode (run_beside_main in vm/launch.c) they have a thread of their own with
-       8 MiB or more. In a callback of native code (`callbacks` of the task is not 0) C frames of others are below, and
-       the VM enters none.
+       run on the main thread, whose size the system sets (on Windows the link, mk/vm.mk), so the VM asks for it once and
+       takes no library when it is too small (unlimited is enough); only in UI mode (run_beside_main in vm/launch.c) they
+       have a thread of their own with 8 MiB or more. In a callback of native code (`callbacks` of the task
+       is not 0) C frames of others are below, and the VM enters none.
    Then, by the result:
      AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
                       as RETURN does. The registers of the frame are stale.

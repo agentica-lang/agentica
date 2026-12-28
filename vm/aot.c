@@ -76,6 +76,9 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
   aot->kernels = kernels;
   aot->program = program;
   aot->trace = trace;
+  aot->table = library->functions;
+  /* At least 64 bytes between the numbers of two schedulers. */
+  aot->stride = (size_t)library->count + 8;
   return aot;
 }
 
@@ -83,17 +86,55 @@ void agc_aot_use(agc_runtime *rt, agc_aot *aot) {
   rt->aot = aot;
   if (!rt->jit) rt->jit = agc_jit_idle(aot->program, aot->trace);
   aot->left_out = agc_alloc_atomic(agc_size_mul(aot->program->function_count, sizeof *aot->left_out));
-  for (uint32_t k = 0; k < aot->program->function_count; k++)
+  aot->owed = agc_alloc_atomic(agc_size_mul(aot->program->function_count, sizeof *aot->owed));
+  for (uint32_t k = 0; k < aot->program->function_count; k++) {
+    atomic_init(&aot->owed[k], 0);
     if (agc_aot_at(aot, k)) aot->left_out[k] = agc_jit_leave_out(rt->jit, k);
+  }
+  size_t debts = agc_size_mul((size_t)rt->schedulers, aot->stride);
+  aot->debts = agc_alloc_atomic(agc_size_mul(debts, sizeof *aot->debts));
+  memset(aot->debts, 0, debts * sizeof *aot->debts);
 }
 
 /* What stopped a kernel would mostly stop it again, and each frame of a deep recursion would then do the work under it
    once more: so a function gives up once. A scheduler that is in the kernel goes on, and one that comes back after a
    pass finds none and interprets. */
-static void drop(agc_runtime *rt, uint32_t function) {
+static bool drop(agc_runtime *rt, uint32_t function) {
   agc_aot *aot = rt->aot;
-  if (!atomic_exchange_explicit(&aot->kernels[function], NULL, memory_order_relaxed)) return;
+  if (!atomic_exchange_explicit(&aot->kernels[function], NULL, memory_order_relaxed)) return false;
   agc_jit_let_in(rt->jit, function, aot->left_out[function]);
+  return true;
+}
+
+/* Entering a kernel costs some 70 ns more than entering JIT code, and its C wins them back in 75 to 100 steps (x86-64,
+   loops and recursions of Int and Float). So an entry owes ENTRY_STEPS less the steps that it did, and a function that
+   owes DEBT_LIMIT, 20000 entries that did nothing, lost about 1.5 ms: time enough for one whose work grows. */
+#define ENTRY_STEPS 80
+#define DEBT_LIMIT ((int64_t)20000 * ENTRY_STEPS)
+
+/* Adds what this scheduler counted for KERNEL to the sum of all. Large entries pay for small ones, so a function is
+   dropped only when all its entries together were slower than the JIT's. One that the JIT will not compile keeps its
+   kernel, as the interpreter is slower from some 20 steps on. */
+static __attribute__((noinline)) void settle(agc_runtime *rt, const agc_aot_function *kernel, int64_t *debt) {
+  agc_aot *aot = rt->aot;
+  uint32_t function = kernel->function;
+  int64_t owed = atomic_fetch_add_explicit(&aot->owed[function], *debt, memory_order_relaxed) + *debt;
+  *debt = 0;
+  agc_jit_left_out was = aot->left_out[function];
+  if (owed < DEBT_LIMIT || (was.skip && !was.native_only) ||
+      atomic_load_explicit(&rt->jit->spent, memory_order_relaxed) || !drop(rt, function))
+    return;
+  const agc_string *name = aot->program->functions[function].name;
+  AGC_TRACE(aot->trace, AGC_TRACE_AOT, "kernel dropped function=%.*s why=few steps an entry",
+            agc_trace_len(name->bytes), name->data);
+}
+
+/* One entry that did STEPS. One that ended at a Task.pass costs nothing: the turn costs more. */
+static inline void weigh(agc_vm *vm, const agc_aot_function *kernel, bool returned, int64_t steps) {
+  const agc_aot *aot = vm->rt->aot;
+  int64_t *debt = &aot->debts[vm->index * aot->stride + (size_t)(kernel - aot->table)];
+  *debt += (returned ? ENTRY_STEPS : 0) - steps;
+  if (*debt <= -DEBT_LIMIT || *debt >= DEBT_LIMIT) settle(vm->rt, kernel, debt);
 }
 
 /* `more` of the contract. The timers of this scheduler fire here, and a task that it woke goes to another one, as while
@@ -176,6 +217,7 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   vm->batch = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
   /* The time that the kernel took, also of the steps that a give-up gives back. */
   vm->turn_left = e.ended ? 0 : vm->turn_left - (e.given - e.call.left);
+  if (status != AGC_AOT_GIVE_UP && !aot->testing) weigh(vm, kernel, status == AGC_AOT_RETURN, e.given - e.call.left);
   if (status == AGC_AOT_RETURN) {
     *result = agc_word_value(e.call.result.tag, (uint64_t)e.call.result.as.i);
     return status;
