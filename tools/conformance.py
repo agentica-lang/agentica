@@ -172,7 +172,7 @@ AREAS = {
             "tests/test_spec_lexer.py", "tests/test_spec_main.py", "tests/test_spec_modules.py", "tests/test_spec_private.py",
             "tests/test_spec_private_fields.py", "tests/test_spec_ref.py", "tests/test_spec_sized.py",
             "tests/test_spec_float32.py", "tests/test_spec_regex_literal.py", "tests/test_spec_task_monitor.py",
-            "tests/test_spec_derive_attribute.py",
+            "tests/test_spec_derive_attribute.py", "tests/test_spec_native_mark.py",
             "tests/test_spec_eag.py", "tests/test_spec_implicit_return.py", "tests/test_spec_lambdas.py",
             "tests/test_spec_format.py",
             "tests/test_spec_block_inference.py", "tests/test_spec_block_chain.py", "tests/test_spec_pipe_methods.py",
@@ -255,8 +255,8 @@ AREAS = {
     ),
     "tasks": (
         "tasks, channels, shared tables and timers",
-        ["tests/test_vm_channel.py", "tests/test_vm_task_map.py", "tests/test_vm_latency.py", "tests/test_vm_shared.py",
-         "tests/test_vm_ats.py"],
+        ["tests/test_spec_task_pass.py", "tests/test_vm_channel.py", "tests/test_vm_task_map.py",
+         "tests/test_vm_latency.py", "tests/test_vm_shared.py", "tests/test_vm_ats.py"],
     ),
     "network": (
         "TCP, UDP, TLS and HTTP, client and server, against independent peers",

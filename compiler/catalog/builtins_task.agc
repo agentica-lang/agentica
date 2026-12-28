@@ -109,6 +109,16 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "Task.pass",
+    parameters: [],
+    result: Types.Type.Void,
+    rule: Model.Rule.Plain,
+    implementation: "Task.pass",
+    effects: ["concurrency"],
+    description: "Give the turn to the other ready tasks, and go on at once when none is ready; VM only.",
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "Task.pending_count",
     parameters: [],
     result: Types.Type.Int,

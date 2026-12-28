@@ -2,7 +2,7 @@
 title: Tipos y recursos
 weight: 1
 description: Los tipos de C de un bloque extern, funciones variádicas, lectura de memoria que devuelve C, búferes propios y memoria tipada, recursos que son propietarios de un puntero de C y arenas que los cierran, parámetros out, llamadas a través de punteros a función de C, callbacks que llama C, y estructuras de C pasadas por valor o por puntero.
-source_hash: "004bb37a9d12"
+source_hash: "98d774605e99"
 ---
 
 ## Tipos {#types}
@@ -329,7 +329,7 @@ end
 - El callback es un recurso de su tipo: `Native.close`, `Native.closed?` y `Task.spawn_owning` lo reciben, y no se convierte a ni desde un `C.Pointer`.
 - Un `def` del bloque recibe el callback como parámetro de su tipo, también en la parte variádica. No es un resultado ni un parámetro `out`. Para un puntero a función que puede ser NULL, como la función step de una función escalar de SQLite, declara el parámetro `Optional[Name]` y pasa `none` para NULL o `some(cb)`.
 - C llama al callback durante una llamada nativa: la función se ejecuta entonces, en la tarea que hizo la llamada, y C espera su valor. Un argumento `C.String` se copia, y NULL se lee como `""`. Un resultado fuera de su tipo de C es `RUNTIME-INTEGER-OVERFLOW`.
-- La función no puede esperar mientras C espera por ella: `Task.sleep`, un canal, una llamada a archivo o red, una llamada `compute def`, o una impresión que debe esperar tras la impresión de otra tarea es `RUNTIME-NATIVE-CALLBACK`. Una impresión que solo espera a que se vacíe el búfer de salida espera en su sitio.
+- La función no puede esperar mientras C espera por ella: `Task.sleep`, un canal, una llamada a archivo o red, una llamada `compute def`, o una impresión que debe esperar tras la impresión de otra tarea es `RUNTIME-NATIVE-CALLBACK`. Una impresión que solo espera a que se vacíe el búfer de salida espera en su sitio. `Task.pass` y `Task.sleep(0)` no son un error ahí, pero ninguna otra tarea del planificador se ejecuta: la función sigue.
 - Cuando la función falla o termina, C recibe cero de ella, y cero de los callbacks posteriores de esa llamada nativa, que no se ejecutan; la llamada nativa entonces falla o termina del mismo modo cuando C devuelve.
 - Un callback que C llama desde un hilo propio, o desde la función de liberación de un recurso (`xDestroy` de SQLite cuando se ejecuta `sqlite3_close_v2`), no ejecuta nada y da cero. Un `compute def` se ejecuta en el grupo de hilos de cómputo, donde un callback también da cero, y esa llamada falla entonces con `RUNTIME-NATIVE-CALLBACK`.
 - Un callback que tarda mucho se detiene cuando su tarea se cancela o termina la ejecución: C recibe cero, y la tarea termina después de la llamada nativa. Los callbacks se anidan como mucho 128 niveles; el siguiente es `RUNTIME-STACK-OVERFLOW`.

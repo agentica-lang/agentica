@@ -102,8 +102,14 @@ end
 def program_doc(c: Context, program: Ast.Program) -> Docs.Doc
   c = c.with(void_aliases: void_aliases(program.declarations))
   items: List[Item] = []
-  if program.module_doc.some? and c.tokens.size > 0 and c.tokens[0].kind == "DOC"
-    token = c.tokens[0]
+  case program.file_mark
+    some(mark) -> items = items.concat(file_mark_items(c, mark))
+    none -> items = items
+  end
+
+  doc_at = Comments.module_doc_token(program, c.tokens)
+  if doc_at >= 0
+    token = c.tokens[doc_at]
     key = Comments.key_of("ModuleDoc", token.span)
     first = token.span.start.line
     # The module doc is an item of its own: its lines without the break after the last one.
@@ -580,6 +586,17 @@ def struct_doc(c: Context, node: Ast.StructDecl) -> Docs.Doc
   attributed(c, node.attributes, Docs.Doc.Concat([head, body(c, items), Docs.Doc.HardLine, text("end")]))
 end
 
+# The mark of the file, an item of its own with the comments around it.
+def file_mark_items(c: Context, mark: Ast.Attribute) -> List[Item]
+  key = Comments.key_of("Attribute", mark.span)
+  node_items(c, key, mark.span.start.line, mark.span.stop.line, attribute_head(mark))
+end
+
+def attribute_head(attribute: Ast.Attribute) -> Docs.Doc
+  names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
+  text("@#{attribute.name}(#{names.join(", ")})")
+end
+
 # The attribute lines above a struct or a def, then the declaration.
 def attributed(c: Context, attributes: List[Ast.Attribute], decl: Docs.Doc) -> Docs.Doc
   lines = attributes.flat_map do |attribute: Ast.Attribute| [attribute_doc(c, attribute), Docs.Doc.HardLine] end
@@ -590,10 +607,9 @@ end
 # touch an attribute: it is one line (PARSE-UNEXPECTED-TOKEN otherwise), and a comment line between it and the struct
 # or def is PARSE-ATTRIBUTE-PLACE.
 def attribute_doc(c: Context, attribute: Ast.Attribute) -> Docs.Doc
-  names = attribute.args.map do |arg: Ast.AttributeArg| arg.name end
   comments = c.trailing.get(Comments.key_of("Attribute", attribute.span), [])
   suffixes = comments.map do |comment: Tokens.Comment| Docs.Doc.LineSuffix(" " + comment.text) end
-  Docs.Doc.Concat([text("@#{attribute.name}(#{names.join(", ")})")].concat(suffixes))
+  Docs.Doc.Concat([attribute_head(attribute)].concat(suffixes))
 end
 
 def field_items(c: Context, field: Ast.FieldDecl) -> List[Item]

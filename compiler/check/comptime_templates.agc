@@ -83,9 +83,9 @@ def find(modules: List[Linker.LinkedModule], groups: Map[String, Map[String, Sta
   found
 end
 
-## True when the body of a generic function holds a comptime form, `T.build`, `T.codec` or `JSON.schema(T)` of its own,
-## not only calls of templates or derived methods.
-def own_forms?(decl: Ast.FunctionDecl) -> Bool = uses?(decl, {}, {}, true)
+## True when the body of a generic function holds a comptime form or `T.build` of its own, not only calls of templates
+## or derived methods; with `reads`, as for the function of a derivation, `T.codec` or `JSON.schema(T)` too.
+def own_forms?(decl: Ast.FunctionDecl, reads: Bool = true) -> Bool = uses?(decl, {}, {}, reads)
 
 ## Asks for the instance of the template `callee` that a call or a reference binds (`found`, by type parameter):
 ## CHECK-COMPTIME-STRUCT when a type parameter that the template iterates is not bound to a struct with fields, at the

@@ -70,6 +70,26 @@ def attach(program: Ast.Program, tokens: List[Tokens.Token], comments: List[Toke
   Attachment(nodes: outline.nodes, comments: placed)
 end
 
+## The index in `tokens` of the DOC token of the module doc, -1 for a file with none: the first token of the file, or
+## the first one after the mark of the file.
+def module_doc_token(program: Ast.Program, tokens: List[Tokens.Token]) -> Int
+  return -1 if program.module_doc.none?
+
+  at = 0
+  case program.file_mark
+    some(mark) ->
+      while at < tokens.size and (tokens[at].span.start.offset < mark.span.stop.offset or tokens[at].kind == "NL")
+        at += 1
+      end
+
+    none -> at = 0
+  end
+
+  return at if at < tokens.size and tokens[at].kind == "DOC"
+
+  -1
+end
+
 ## The key of a tree node of kind `kind` (as `Node.kind` names it) with the span `span` as the parser gave it. Two
 ## nodes of one tree never share a key: a node and its child of the same kind never have the same span.
 def key_of(kind: String, span: Source.Span) -> String = "#{kind}:#{span.start.offset}:#{span.stop.offset}"
@@ -571,7 +591,9 @@ end
 # The children of a part, in source order.
 def children_of(part: Part, marks: Marks) -> List[Part]
   case part
-    Part.Program(node) -> module_doc(node, marks).concat(scope(node.declarations, node.private_mark))
+    Part.Program(node) ->
+      mark = node.file_mark.to_a.map { |attribute: Ast.Attribute| Part.Attribute(attribute) }
+      mark.concat(module_doc(node, marks)).concat(scope(node.declarations, node.private_mark))
     Part.Decl(decl) -> decl_children(decl)
     Part.Param(node) -> [Part.Type(node.type)].concat(optional_expr(node.default))
     Part.Field(node) -> [Part.Type(node.type)].concat(optional_expr(node.default))
@@ -590,13 +612,11 @@ def children_of(part: Part, marks: Marks) -> List[Part]
   end
 end
 
-# The module doc is the DOC token that starts a file that has one.
 def module_doc(program: Ast.Program, marks: Marks) -> List[Part]
-  if program.module_doc.some? and marks.tokens.size > 0 and marks.tokens[0].kind == "DOC"
-    return [Part.ModuleDoc(marks.tokens[0])]
-  end
+  at = module_doc_token(program, marks.tokens)
+  return [] if at < 0
 
-  []
+  [Part.ModuleDoc(marks.tokens[at])]
 end
 
 def decl_children(decl: Ast.Decl) -> List[Part]

@@ -1,0 +1,20 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 223,
+  "stdout": [
+    "alone 15",
+    "a1",
+    "b1",
+    "main",
+    "a2",
+    "b2",
+    "a3",
+    "b3",
+    "cancelled true",
+    "2 4 6",
+    "2 3",
+    ""
+  ],
+  "stderr": []
+}

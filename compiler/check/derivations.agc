@@ -85,6 +85,11 @@ def register(cx: State.Cx, modules: List[Linker.LinkedModule]) -> Result[State.C
   ok(cx.with(groups: groups))
 end
 
+## Whether the function declares a derivation.
+def derivation?(node: Ast.FunctionDecl) -> Bool
+  node.attributes.any? do |attribute: Ast.Attribute| attribute.name == "Derivation" end
+end
+
 ## The methods that the attributes of a struct derive, by name, from the groups that its `@Derive(...)` names: a known
 ## attribute (CHECK-UNKNOWN-ATTRIBUTE), once (CHECK-DUPLICATE-ATTRIBUTE, as for a derivation named twice), a known
 ## group (CHECK-UNKNOWN-DERIVATION), and no method that a field (for a method of a value) or another derivation of the
@@ -235,21 +240,23 @@ UNLINKED_TYPE_CALLS = ["from_map"]
 
 RENAME = "rename the function"
 
-# The `@Derivation` argument of a function, or none for a function without attributes.
+# The `@Derivation` argument of a function, or none for a function without one. `@Native` marks are not its matter
+# (native_marks.agc).
 def of_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl) -> Result[Optional[Ast.AttributeArg]]
-  return ok(none) if node.attributes.empty?
+  attributes = node.attributes.filter do |attribute: Ast.Attribute| attribute.name != Ast.NATIVE_MARK end
+  return ok(none) if attributes.empty?
 
-  for attribute in node.attributes
+  for attribute in attributes
     try known_attribute(cx, st, attribute, "Derivation", "a def")
   end
 
-  if node.attributes.size > 1
+  if attributes.size > 1
     message = "a second @Derivation on #{T.display_name(node.name)}"
     help = "a function belongs to one derivation"
-    return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, node.attributes[1].name_span, help))
+    return error(State.fail_help(cx, st, "CHECK-DUPLICATE-ATTRIBUTE", message, attributes[1].name_span, help))
   end
 
-  args = node.attributes[0].args
+  args = attributes[0].args
   if args.size > 1
     help = "a function belongs to one derivation; remove this name"
     return error(shape_failure(cx, st, "@Derivation takes one name, the derivation", args[1].span, help))
@@ -274,8 +281,13 @@ def known_attribute(
   return ok(true) if attribute.name == expected
 
   message = "unknown attribute \"#{attribute.name}\""
-  help = Help.near(attribute.name, [expected], [])
-  if ATTRIBUTE_NAMES.include?(attribute.name)
+  marks: List[String] = []
+  if place == "a def"
+    marks = [Ast.NATIVE_MARK]
+  end
+
+  help = Help.near(attribute.name, [expected].concat(marks), [])
+  if ATTRIBUTE_NAMES.include?(attribute.name) or attribute.name == Ast.NATIVE_MARK
     message = "@#{attribute.name} does not go above #{place}"
     help = "above #{place}, the attribute is @#{expected}(...)"
   end
@@ -381,8 +393,7 @@ def derive_functions(modules: List[Linker.LinkedModule]) -> List[Ast.FunctionDec
 
     for decl in module.declarations
       case decl
-        Ast.Decl.Function(node) if !node.attributes.empty? and !node.attributes[0].args.empty? ->
-          found = found.push(node)
+        Ast.Decl.Function(node) if derivation?(node) and !node.attributes[0].args.empty? -> found = found.push(node)
         _ -> next
       end
     end

@@ -321,6 +321,11 @@ struct AttributesAt
   pos: Int
 end
 
+struct FileMarkAt
+  node: Optional[Ast.Attribute]
+  pos: Int
+end
+
 struct AttributeAt
   node: Ast.Attribute
   pos: Int
@@ -4493,10 +4498,22 @@ def parse_attributes(e: Base.Env, pos: Int) -> Result[AttributesAt]
     cursor = parsed.pos
   end
 
+  for node in nodes
+    next if !file_mark?(node)
+
+    message = "@#{node.name}(pure, file) marks a whole file, so it is the first lines of the file"
+    help = Base.hint("move it above the module doc and the imports, with a blank line after it, and write it once")
+    return error(Base.bail_span("PARSE-ATTRIBUTE-PLACE", message, node.span, help))
+  end
+
   if nodes.size > 0 and e.tokens[cursor].kind != "struct" and e.tokens[cursor].kind != "def"
     message = "an attribute goes directly above a struct or a def"
-    help = Base.hint("write @#{nodes[0].name}(...) on the line above struct or def, after its doc block")
-    return error(Base.bail_span("PARSE-ATTRIBUTE-PLACE", message, nodes[0].span, help))
+    help = "write @#{nodes[0].name}(...) on the line above struct or def, after its doc block"
+    if nodes[0].name == Ast.NATIVE_MARK
+      help = "write @Native(pure) on the line above def, or @Native(pure, file) as the first lines of the file"
+    end
+
+    return error(Base.bail_span("PARSE-ATTRIBUTE-PLACE", message, nodes[0].span, Base.hint(help)))
   end
 
   ok(AttributesAt(nodes: nodes, pos: cursor))
@@ -5125,7 +5142,8 @@ end
 # import or a doc block (PARSE-MISSING-BLANK-LINE), before the newlines are skipped. A constant may follow a constant,
 # and a one-line def a one-line def. The first doc block of a file, followed by a blank line, is the module doc.
 def parse_program(e: Base.Env, first_id: Int) -> Result[Ast.Program]
-  body = try parse_body(e, 0, first_id, false)
+  mark = try parse_file_mark(e)
+  body = try parse_body(e, mark.pos, first_id, false)
   span = Base.span_from(e, 0, body.pos)
   ok(
     Ast.Program(
@@ -5134,8 +5152,33 @@ def parse_program(e: Base.Env, first_id: Int) -> Result[Ast.Program]
       module_doc: body.module_doc,
       span: span,
       private_mark: body.private_mark,
+      file_mark: mark.node,
     ),
   )
+end
+
+# `@Native(pure, file)` as the first lines of the file, with a blank line after it, or no node and the position of the
+# first token. An attribute with no `file` there belongs to the declaration below it, as anywhere else.
+def parse_file_mark(e: Base.Env) -> Result[FileMarkAt]
+  start = Base.skip_newlines(e, 0)
+  unmarked = FileMarkAt(node: none, pos: 0)
+  return ok(unmarked) if e.tokens[start].kind != "at" or e.tokens[start + 1].lexeme != Ast.NATIVE_MARK
+
+  parsed = try parse_attribute(e, start)
+  return ok(unmarked) if !file_mark?(parsed.node)
+
+  kind = e.tokens[parsed.pos].kind
+  if kind != "NL" and kind != "EOF"
+    message = "expected a blank line after the mark of the file"
+    return error(Base.bail(e, parsed.pos, "PARSE-MISSING-BLANK-LINE", message, Diag.Help.NoHelp))
+  end
+
+  ok(FileMarkAt(node: some(parsed.node), pos: parsed.pos))
+end
+
+# Whether an attribute is the mark of a whole file.
+def file_mark?(attribute: Ast.Attribute) -> Bool
+  attribute.name == Ast.NATIVE_MARK and attribute.args.any? do |arg: Ast.AttributeArg| arg.name == "file" end
 end
 
 # The declarations from `start` to the end of the file, or for a module block (`nested`) to the `end` that closes it,

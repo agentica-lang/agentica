@@ -69,6 +69,14 @@ end
 
 # CHECK-TEST-NAME or CHECK-TEST-SIGNATURE for a test function that cannot be a test.
 def check_test(file: String, function: Ast.FunctionDecl) -> Result[Void]
+  for attribute in function.attributes
+    if attribute.name == Ast.NATIVE_MARK
+      message = "a test function takes no @Native mark"
+      help = "mark the function that the test calls"
+      return error(fail(file, attribute.name_span, "CHECK-NATIVE-MARK", message, help))
+    end
+  end
+
   if function.name == TEST_PREFIX
     return error(
       fail(

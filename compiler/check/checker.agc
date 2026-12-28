@@ -17,6 +17,7 @@ import Expr from "check_expr"
 import Help from "check_help"
 import Hosts from "check_host"
 import Natives from "check_native"
+import Marks from "native_marks"
 import Register from "check_register"
 import State from "check_state"
 import Statements from "check_stmt"
@@ -460,6 +461,8 @@ def check_all(
   for name in templates.keys
     cx = cx.with(templates: cx.templates.put(name, templates[name].decl))
   end
+
+  try Marks.check(cx, st, linked.modules, taken.clean)
 
   needs = json_needs(cx, st, linked.modules)
   cx = cx.with(json_needs: needs.json, field_needs: needs.fields)

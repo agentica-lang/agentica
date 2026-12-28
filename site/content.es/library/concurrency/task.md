@@ -2,7 +2,7 @@
 title: Tarea
 weight: 1
 description: Inicia, enlaza, espera (con o sin tiempo de espera), pausa, cancela, vigila y cuenta tareas ligeras; pregunta si una ha terminado; aplica un bloque a cada elemento de una lista con concurrencia acotada; transfiere un handle a una tarea, y encuentra sus fallos.
-source_hash: "7693340165f6"
+source_hash: "7fc73209631d"
 ---
 
 Las tareas ejecutan funciones al mismo tiempo. Consulta la página del tour [Tareas](/tour/tasks/).
@@ -418,7 +418,7 @@ Consejos:
 Task.sleep(milliseconds: Int) -> Void
 ```
 
-Pausa la tarea actual. `0` deja que otras tareas se ejecuten; un literal negativo (o una constante de uno) es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`.
+Pausa la tarea actual. `0` deja que otras tareas se ejecuten, como hace [Task.pass](#taskpass); un literal negativo (o una constante de uno) es `CHECK-INVALID-DURATION`, y otro valor negativo `RUNTIME-INVALID-DURATION`.
 
 ```agentica
 def late(label: String) -> String
@@ -452,6 +452,38 @@ end
 
 ```output
 21
+```
+
+## Task.pass {#taskpass}
+
+```signature
+Task.pass() -> Void
+```
+
+Cede el turno a las demás tareas. La que llama pasa al final de la cola de ejecución, detrás de las tareas que están listas, y sigue de inmediato cuando no hay ninguna; con `--schedulers 1` todas ellas se ejecutan antes de que siga. Una tarea cancelada termina en la llamada. En un [callback que C llama](/library/io-and-system/native/types/#callbacks) ninguna otra tarea de su planificador se ejecuta en la llamada, como con `Task.sleep(0)`, así que un bucle ahí que espere a una puede no terminar nunca.
+
+La VM termina los turnos por sí sola, así que la mayoría de los programas nunca la llaman. Llámala donde otra tarea no deba esperar a que acabe el turno, como en un bucle largo, y cada cierto número de vueltas del bucle, no en cada una: cada llamada cuesta un cambio de tarea.
+
+```agentica
+def sum(n: Int) -> Int
+  total = 0
+  for i in 1..n
+    total += i
+    if i % 10000 == 0
+      Task.pass()
+    end
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(sum(100000))
+end
+```
+
+```output
+5000050000
 ```
 
 ## Task.cancel {#taskcancel}

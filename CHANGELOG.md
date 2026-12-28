@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Task.pass()` gives the turn to the other ready tasks (#2434).
+
 ## [0.50.0] - 2026-12-26
 
 ### Added

@@ -183,16 +183,18 @@ static bool backward(const agc_program *p, agc_instr in, uint32_t kind, uint32_t
 }
 
 /* The trips out of compiled code that the `on` heuristic counts for a CALL_BUILTIN of row BX of P: none, one, or
-   AGC_JIT_PARK_WEIGHT for a builtin that leaves and may park (`parks`). Compiled code calls a direct builtin
-   itself, which leaves only when the call ends the turn or fails, and so is a leaf below a native call (at native depth
-   0 it leaves, but unwinds nothing); it starts a block call (a row with a native kind, such as `filter`) itself too
-   (agc_jit_block_start) and calls the block natively. ROWS[BX] keeps the answer of each row, which is the same at each
-   of its call sites: bit 0 once known, bit 1 when it leaves, bit 2 when it may park. */
+   AGC_JIT_PARK_WEIGHT for a builtin that leaves and may park (`parks`). Task.pass leaves and counts none: a long loop
+   calls it once in many of its turns, and the switch costs far more than the trip, so it keeps no loop out. Compiled
+   code calls a direct builtin itself, which leaves only when the call ends the turn or fails, and so is a leaf below a
+   native call (at native depth 0 it leaves, but unwinds nothing); it starts a block call (a row with a native kind,
+   such as `filter`) itself too (agc_jit_block_start) and calls the block natively. ROWS[BX] keeps the answer of each
+   row, which is the same at each of its call sites: bit 0 once known, bit 1 when it leaves, bit 2 when it may park. */
 static uint32_t builtin_trips(const agc_program *p, uint8_t *rows, uint32_t bx) {
   uint8_t row = rows[bx];
   if (!row) {
     const agc_builtin *b = p->builtins[bx];
-    bool leaves = !(b->direct || b->leaf || b->native);
+    bool passes = b->name && strcmp(b->name, "Task.pass") == 0; /* the rows of vm/tests have no name */
+    bool leaves = !(b->direct || b->leaf || b->native || passes);
     row = (uint8_t)(1u | (unsigned)leaves << 1 | (unsigned)(leaves && b->parks) << 2);
     rows[bx] = row;
   }
@@ -213,11 +215,12 @@ static void *grow(void *items, size_t *cap, size_t count, size_t need, size_t si
 /* Why `on` keeps a function out:
    - A function without a loop runs each instruction at most once per entry, and an entry from the interpreter, the
      exit and the RETURN there cost more than the few instructions it saves; it gets code only to be called natively
-     from compiled code, and only when none of its own instructions leaves ("none" otherwise). A call of a callee
-     without code does not keep it out: when it runs, it costs a CALL exit and then a RETURN exit back to the caller,
-     two trips where the function without code took one, but a call on a rare path (a disabled Logger.debug) costs
-     nothing on the common one; a probe that took such a call 300,000 times kept its time. The call still leaves for
-     the loops that call the function, as the callee's exit unwinds them.
+     from compiled code, and only when none of its own instructions leaves ("none" otherwise; a call of Task.pass does
+     not count as one, see builtin_trips). A call of a callee without code does not keep it out: when it runs, it costs
+     a CALL exit and then a RETURN exit back to the caller, two trips where the function without code took one, but a
+     call on a rare path (a disabled Logger.debug) costs nothing on the common one; a probe that took such a call
+     300,000 times kept its time. The call still leaves for the loops that call the function, as the callee's exit
+     unwinds them.
    - A function with an innermost loop that goes back to the turn loop more than once in AGC_JIT_SPACING instructions
      stays out ("exits"): each round trip costs about as much as interpreting that many instructions, so such a loop
      ran slower compiled. A builtin that may park counts AGC_JIT_PARK_WEIGHT round trips (builtin_trips).

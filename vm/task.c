@@ -2019,6 +2019,15 @@ static agc_value builtin_await_timeout_result(agc_vm *vm, agc_value *args, uint3
   return await_timeout(vm, args, span, true);
 }
 
+/* Task.pass: ends the turn, as Task.sleep(0) does, and the task goes to the back of the run queue. It reads and writes
+   no state that schedulers share. */
+static agc_value builtin_pass(agc_vm *vm, agc_value *args, uint32_t span) {
+  (void)args;
+  (void)span;
+  vm->yield = true;
+  return agc_void();
+}
+
 static agc_value builtin_sleep(agc_vm *vm, agc_value *args, uint32_t span) {
   int64_t ms = agc_as_int(vm, args[0]);
   if (ms < 0) agc_fail(vm, "RUNTIME-INVALID-DURATION", "sleep duration must be nonnegative", span + 1);
@@ -2218,6 +2227,7 @@ const agc_builtin agc_task_builtins[] = {
   {"Task.await", 1, builtin_await, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"Task.await", 2, builtin_await_timeout, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"Task.sleep", 1, builtin_sleep, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
+  {"Task.pass", 0, builtin_pass, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false},
   {"Task.pending_count", 0, builtin_pending_count, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, false},
   {"Task.await_result", 1, builtin_await_result, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"Task.await_result", 2, builtin_await_timeout_result, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
