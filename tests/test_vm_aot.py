@@ -334,9 +334,11 @@ def test_a_function_with_work_keeps_its_kernel(build, schedulers, main, entries)
     assert (counters["entries"], FEW in text) == (entries, False), counters
 
 
-# `on` compiles a recursion only for a compiled caller: the loop of from_a_loop is one, the block given to map is not.
+# `on` compiles a recursion only for a compiled caller: the loop of from_a_loop is one, the block given to map is not
+# (it must stay below AGC_JIT_BLOCK_SIZE), and neither is report, which a builtin keeps out and whose frame fib takes.
 @pytest.mark.parametrize("called, dropped", [("(0...200000).to_a.map { |n| fib(2 + n % 2) }.sum", False),
-                                             ("from_a_loop(200000)", True)], ids=["interpreted", "compiled"])
+                                             ("from_a_loop(200000)", True), ("driver(200000)", False)],
+                         ids=["interpreted", "compiled", "tail call"])
 def test_a_recursion_goes_back_to_the_jit_only_from_a_compiled_caller(build, called, dropped):
     built = build(with_main(program("""\
 def fib(n: Int) -> Int
@@ -349,18 +351,35 @@ def from_a_loop(k: Int) -> Int
   before = System.Profile.steps()
   total = 0
   for n in 0...k
-    total += fib(2 + n % 2)
+    total += fib(2 + n %% 2)
   end
 
   total + System.Profile.steps() - before
 end
-""", "  puts(from_a_loop(1000))\n  puts(%s)\n  puts(System.Profile.steps())\n" % called))
+
+def report(n: Int) -> Int
+  return 0 if System.Profile.steps() < 0
+
+  fib(n)
+end
+
+def driver(k: Int) -> Int
+  before = System.Profile.steps()
+  total = 0
+  for n in 0...k
+%s    total += report(2 + n %% 2)
+  end
+
+  total + System.Profile.steps() - before
+end
+""" % ("    total = (total + n) % 1000\n" * 40), "  puts(from_a_loop(1000))\n  puts(driver(1000))\n  puts(%s)\n  puts(System.Profile.steps())\n" % called))
     flags = ("--schedulers", "1", "--jit", "on")
     got, counters, text = built.vm(flags=flags, trace="aot,jit")
     assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
     assert "compile function=from_a_loop " in text, text
     assert ("kernel dropped function=fib " in text, "compile function=fib " in text) == (dropped, dropped), text
-    assert (counters["entries"] < 201_000) == dropped, counters
+    assert "compile function=driver " in text and "compile function=report " not in text, text
+    assert (counters["entries"] < 202_000) == dropped, counters
 
 
 def test_the_turns_of_a_function_that_passes_do_not_count_as_entries(build):

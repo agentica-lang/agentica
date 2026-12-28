@@ -114,12 +114,14 @@ static bool drop(agc_runtime *rt, uint32_t function) {
 
 /* Whether FUNCTION, whose frame is on top of T, would run as JIT code without its kernel. `on` compiles one without a
    loop of its own, such as a recursion, only for a caller that has code. A native frame below is a call of it as a
-   block, which the caller under that frame started. */
+   block, which the caller under that frame started; a tail call took the frame of its caller, which is then unknown.
+   A guess that only the speed depends on: a caller that has code may still run in the interpreter this time. */
 static bool jit_takes(const agc_runtime *rt, const agc_task *t, uint32_t function) {
   const agc_jit *jit = rt->jit;
   agc_jit_left_out was = rt->aot->left_out[function];
   if (atomic_load_explicit(&jit->spent, memory_order_relaxed)) return false;
   if (!was.native_only) return !was.skip;
+  if (t->frames[t->frame_count - 1].tail) return false;
   size_t below = t->frame_count - 1;
   if (below && t->frames[below - 1].native) {
     if (!was.skip) return true;

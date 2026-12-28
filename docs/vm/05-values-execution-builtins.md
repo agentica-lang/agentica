@@ -724,7 +724,10 @@ section says how the VM keeps its side.
   scheduler. Each scheduler counts in memory of its own and adds to the shared
   sum rarely. A kernel stays, and its count starts again, when its function would
   run in the interpreter: the JIT does not compile it, or it has no loop of its
-  own (a recursion) and the caller at that moment has no JIT code.
+  own (a recursion) and the caller at that moment has no JIT code or made a tail
+  call; as a block that the JIT compiles it is dropped too. So a function without
+  a loop, of less than about 20 steps, is still slower for its mark when
+  interpreted code calls it.
 - **Trace and tests.** `AGENTICA_VM_TRACE=aot` writes whether the library was
   taken, each kernel dropped for too few steps, and at the end the entries,
   passes, give-ups, calls of `more` and the longest time that a kernel held its
