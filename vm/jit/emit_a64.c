@@ -32,7 +32,7 @@ _Static_assert(A64_TAIL_ENTRY == AGC_JIT_TAIL_ENTRY && A64_NATIVE_ENTRY == AGC_J
 enum { X0, X1, X2, X3, T0 = 9, T1, T2, T3, AT = 13, TAGS = 14, CALLEE = 15, VM = 19, REGS, CONSTS, DEPTH, ZR = 31 };
 
 /* The condition codes. The low bit inverts a condition (EQ and NE, LT and GE, ...). */
-enum { CC_EQ, CC_NE, CC_HS, CC_LO, CC_VS = 6, CC_HI = 8, CC_LS, CC_GE, CC_LT, CC_GT, CC_LE };
+enum { CC_EQ, CC_NE, CC_HS, CC_LO, CC_MI, CC_VS = 6, CC_HI = 8, CC_LS, CC_GE, CC_LT, CC_GT, CC_LE };
 
 /* A register's tag and payload: registers are 16-byte agc_values, tag at 0 (the full first word is written, as
    agc_word_value builds it) and payload at 8. */
@@ -457,6 +457,54 @@ void A64(equal)(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
   cost_exit(e, pc);
 }
 
+/* A branch to the slow path, added to SLOW, when the tag of register R is not TAG; nothing when it is known to be. */
+static size_t other_tag(agc_emitter *e, uint32_t r, agc_tag tag, size_t *slow, size_t slows) {
+  if (agc_emit_known(e, r, tag)) return slows;
+  compare_tag(e, r, tag);
+  slow[slows] = skip_if(e, CC_NE);
+  return slows + 1;
+}
+
+/* The Float operators and compares, inline on two Floats, as on x86-64, in d0 and d1. MI and LS are false after an
+   fcmp with a NaN. */
+void A64(float)(agc_emitter *e, agc_opcode op, uint64_t helper, bool swap, agc_instr in, uint32_t pc) {
+  bool negate = op == AGC_OP_NEG_F, compare_floats = op == AGC_OP_LT_F || op == AGC_OP_LE_F;
+  size_t slow[3], slows = other_tag(e, in.b, AGC_T_FLOAT, slow, 0);
+  if (!negate) slows = other_tag(e, in.c, AGC_T_FLOAT, slow, slows);
+  if (negate) {
+    load(e, T0, REGS, WORD(in.b));
+    put32(e, 0xD2410129u); /* eor x9, x9, #0x8000000000000000 */
+    store_value(e, in.a, AGC_T_FLOAT, T0);
+  } else {
+    memory(e, 0xFD400000u, 8, 0, REGS, WORD(swap ? in.c : in.b)); /* ldr d0, [b] */
+    memory(e, 0xFD400000u, 8, 1, REGS, WORD(swap ? in.b : in.c)); /* ldr d1, [c] */
+    if (op == AGC_OP_DIV_F) {
+      put32(e, 0x1E602028u); /* fcmp d1, #0.0 */
+      slow[slows++] = skip_if(e, CC_EQ);
+    }
+    if (compare_floats) {
+      put32(e, 0x1E612000u); /* fcmp d0, d1 */
+      set_bool(e, T0, op == AGC_OP_LT_F ? CC_MI : CC_LS);
+      store_value(e, in.a, AGC_T_BOOL, T0);
+    } else {
+      put32(e, op == AGC_OP_ADD_F   ? 0x1E612800u /* fadd d0, d0, d1 */
+               : op == AGC_OP_SUB_F ? 0x1E613800u /* fsub */
+               : op == AGC_OP_MUL_F ? 0x1E610800u /* fmul */
+                                    : 0x1E611800u /* fdiv */);
+      if (!agc_emit_known(e, in.a, AGC_T_FLOAT)) {
+        move_imm32(e, TAGS, AGC_T_FLOAT);
+        store(e, REGS, TAG(in.a), TAGS);
+      }
+      memory(e, 0xFD000000u, 8, 0, REGS, WORD(in.a)); /* str d0, [a] */
+    }
+  }
+  if (!slows) return;
+  size_t done = skip(e);
+  while (slows) land(e, slow[--slows]);
+  call_helper(e, helper, in, !negate, pc);
+  land(e, done);
+}
+
 /* MAP_GET: a call of agc_op_map_get, which fails with its status on a missing key or a wrong tag; a String key's
    charge leaves to be applied, as the interpreter applies it after the instruction. */
 void A64(map_get)(agc_emitter *e, agc_instr in, uint32_t pc) {
@@ -507,7 +555,7 @@ void A64(map)(agc_emitter *e, agc_instr in, uint32_t pc) {
   window_call(e, in, pc, (uint64_t)(uintptr_t)agc_jit_map, in.c);
 }
 
-/* One call of an opcode HELPER (with R[c] when TWO): a Float or UInt64 operator or compare, SAME, CONCAT or TO_TEXT.
+/* One call of an opcode HELPER (with R[c] when TWO): a UInt64 operator or compare, SAME, CONCAT or TO_TEXT.
    Then the cost exit when CHARGED, as on x86-64. */
 void A64(helper)(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc) {
   call_helper(e, helper, in, two, pc);
@@ -615,14 +663,6 @@ void A64(bytes_at)(agc_emitter *e, uint32_t a, uint32_t pc) {
 }
 
 _Static_assert(AGC_JIT_LIST_MASK == 31, "the and below clears the low 5 bits");
-
-/* A branch to the slow path, added to SLOW, when the tag of register R is not TAG; nothing when it is known to be. */
-static size_t other_tag(agc_emitter *e, uint32_t r, agc_tag tag, size_t *slow, size_t slows) {
-  if (agc_emit_known(e, r, tag)) return slows;
-  compare_tag(e, r, tag);
-  slow[slows] = skip_if(e, CC_NE);
-  return slows + 1;
-}
 
 /* x11 = the list, x9 = the index, then x9 = the index in the tail, as on x86-64 (a list of Float32s takes the helper
    too). */

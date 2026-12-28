@@ -431,6 +431,16 @@ static uint64_t opcode_helper(agc_opcode op, bool *two_operands, bool *charged) 
   return one ? (uint64_t)(uintptr_t)one : (uint64_t)(uintptr_t)two;
 }
 
+/* Of two NaNs the machine gives the first operand's bits, and a C compiler may exchange the operands of + and *: clang
+   does, gcc does not. True when it did in the C code of OP, whose results the inline code must repeat. */
+static bool operands_swapped(agc_opcode op) {
+  if (op != AGC_OP_ADD_F && op != AGC_OP_MUL_F) return false;
+  const uint64_t quiet = 0x7FF8000000000000;
+  agc_value first = agc_word_value(AGC_T_FLOAT, quiet | 1), second = agc_word_value(AGC_T_FLOAT, quiet | 2), out;
+  if ((op == AGC_OP_ADD_F ? agc_op_add_f : agc_op_mul_f)(NULL, &out, &first, &second) != AGC_STATUS_OK) return false;
+  return agc_value_word(out) == agc_value_word(second);
+}
+
 static void know(agc_emitter *e, uint32_t r, uint8_t tag) {
   if (r < e->tag_count) e->tags[r] = tag;
 }
@@ -446,9 +456,9 @@ static void forget(agc_emitter *e) {
    forgets every tag at a jump target, and every tag goes here at an instruction without a case below (a call, a
    CALL_BUILTIN other than an inline row (agc_jit_inline), an instruction that is one helper call, one without
    code), since any of them may write registers; LIST_GET and a slow EQ or NE keep only what the instruction itself checked or
-   wrote. The tags stay across a STEP, its slow exit included, and across an inline instruction whose failed check
-   leaves for the interpreter to run that one instruction: neither writes a register the code does not. The operands
-   come before R[a], which may be one of them.
+   wrote. The tags stay across a Float instruction, whose helper writes R[a] only, across a STEP, its slow exit
+   included, and across an inline instruction whose failed check leaves for the interpreter to run that one instruction:
+   none writes a register the code does not. The operands come before R[a], which may be one of them.
    forget also drops the payload the emitter holds in a machine register (agc_emitter.next_held). */
 static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_instr in, bool inline_int) {
   uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
@@ -481,6 +491,22 @@ static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_
       know(e, in.c, AGC_T_INT);
       know(e, in.a, op == AGC_OP_LT_I || op == AGC_OP_LE_I ? AGC_T_BOOL : AGC_T_INT);
       break;
+    case AGC_OP_NEG_F: know(e, in.a, moved == AGC_T_FLOAT ? AGC_T_FLOAT : AGC_JIT_TAG_UNKNOWN); break;
+    case AGC_OP_ADD_F:
+    case AGC_OP_SUB_F:
+    case AGC_OP_MUL_F:
+    case AGC_OP_DIV_F:
+    case AGC_OP_LT_F:
+    case AGC_OP_LE_F: {
+      /* The helper takes two Float32s too, but fails on a Float with anything else. */
+      bool floats = agc_emit_known(e, in.b, AGC_T_FLOAT) || agc_emit_known(e, in.c, AGC_T_FLOAT);
+      if (floats) {
+        know(e, in.b, AGC_T_FLOAT);
+        know(e, in.c, AGC_T_FLOAT);
+      }
+      know(e, in.a, op == AGC_OP_LT_F || op == AGC_OP_LE_F ? AGC_T_BOOL : floats ? AGC_T_FLOAT : AGC_JIT_TAG_UNKNOWN);
+      break;
+    }
     case AGC_OP_EQ:
     case AGC_OP_NE:
       if (!ints) forget(e);
@@ -584,7 +610,11 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       case AGC_OP_DIV_F:
       case AGC_OP_NEG_F:
       case AGC_OP_LT_F:
-      case AGC_OP_LE_F:
+      case AGC_OP_LE_F: {
+        bool two, charged;
+        agc_emit_float(e, op, opcode_helper(op, &two, &charged), operands_swapped(op), in, pc);
+        break;
+      }
       UINT64_OPS
       case AGC_OP_SAME:
       case AGC_OP_CONCAT:

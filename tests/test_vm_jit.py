@@ -17,6 +17,7 @@ are the interpreter's, which must still match.
 import functools
 import os
 import platform
+import struct
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -1855,6 +1856,58 @@ def test_list_reads_of_every_layout_and_length_run_in_compiled_code(tmp_path):
     code, stdout, stderr = assert_same(bytecode)
     assert code == 0 and stdout.startswith("19125.0\n18675.0\n543000.0\n"), (stdout, stderr)
     assert_max_steps_sweep(bytecode, int(stdout.split("steps ")[1]))
+
+
+# Zeros, subnormals, the limits, infinities and a NaN, as bits: apply runs every Float operator on each pair of them in
+# compiled code, where the operators are inline. A zero divisor fails, so the row then holds the dividend.
+HARD_FLOATS = [0, 1 << 63, 1, 0x800F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x3FB9_9999_9999_999A, 0x3FF0_0000_0000_0000,
+               0xBFF8_0000_0000_0000, 0x4340_0000_0000_0001, 0x7FEF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000,
+               0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000]
+FLOAT_OPERATORS = """def apply(values: List[Float]) -> List[String]
+  rows: List[String] = []
+  i = 0
+  while i < values.size * values.size
+    a = values[i / values.size]
+    b = values[i % values.size]
+    quotient = a
+    if b != 0.0
+      quotient = a / b
+    end
+    bits = [a + b, a - b, a * b, quotient, -a].map { |x| x.to_bits }
+    tests = [a < b, a <= b, a > b, a >= b, a == b, a != b]
+    rows = rows.push("#{bits} #{tests}")
+    i += 1
+  end
+  return rows
+end
+
+def main() -> Void
+  values = VALUES.map { |n| Float.from_bits(n.wrap_uint64) }
+  puts(apply(values).join("\\n"))
+end
+"""
+
+
+def float_bits(x):
+    """The 64 bits of X as Float.to_bits gives them: one form for every NaN."""
+    return 0x7FF8 << 48 if x != x else struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def test_float_operators_on_hard_values_give_the_bits_of_ieee_754_in_every_mode(tmp_path):
+    values = [struct.unpack("<d", struct.pack("<Q", n))[0] for n in HARD_FLOATS]
+    want = []
+    for a in values:
+        for b in values:
+            bits = [float_bits(x) for x in (a + b, a - b, a * b, a / b if b else a, -a)]
+            tests = [str(x).lower() for x in (a < b, a <= b, a > b, a >= b, a == b, a != b)]
+            want.append(f"{bits} [{', '.join(tests)}]")
+    signed = [n - (1 << 64) if n >> 63 else n for n in HARD_FLOATS]
+    bytecode = compile_text(FLOAT_OPERATORS.replace("VALUES", str(signed)), "float_operators", tmp_path)
+    lines = jit_trace(bytecode, tmp_path, "always")
+    assert ("apply" in compiled_in(lines)) == jit_host(), lines
+    assert not [line for line in lines if " jit exit op=" in line and line.split("op=")[1].split()[0].endswith("_f")]
+    code, stdout, stderr = assert_same(bytecode)
+    assert code == 0 and stdout.splitlines() == want, stderr
 
 
 # mix runs every UInt64 operator in its loop beside the Int counter (to_uint64! turns it into a UInt64 each round), so

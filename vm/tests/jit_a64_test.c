@@ -121,6 +121,49 @@ static void words(void) {
     0x54000121u, /* b.ne to the call of agc_op_eq */
   };
   expect_words(&e, start, equal, 5, "EQ");
+  /* DIV_F: other tags and a zero divisor take the call, before R[a] is written. */
+  start = e.len;
+  agc_a64_emit_float(&e, AGC_OP_DIV_F, 0, false, (agc_instr){0, 1, 2, 3}, 0);
+  static const uint32_t divide_floats[] = {
+    0xB9402289u, /* ldr w9, [x20, #32] */
+    0x7100113Fu, /* cmp w9, #4 */
+    0x540001A1u, /* b.ne to the call of agc_op_div_f */
+    0xB9403289u, /* ldr w9, [x20, #48] */
+    0x7100113Fu, /* cmp w9, #4 */
+    0x54000141u, /* b.ne to the call */
+    0xFD401680u, /* ldr d0, [x20, #40] */
+    0xFD401E81u, /* ldr d1, [x20, #56] */
+    0x1E602028u, /* fcmp d1, #0.0 */
+    0x540000C0u, /* b.eq to the call */
+    0x1E611800u, /* fdiv d0, d0, d1 */
+    0xD280008Eu, /* movz x14, #4 */
+    0xF9000A8Eu, /* str x14, [x20, #16] */
+    0xFD000E80u, /* str d0, [x20, #24] */
+    0x1400000Cu, /* b past the call */
+  };
+  _Static_assert(AGC_T_FLOAT == 4, "the tag in the words above");
+  expect_words(&e, start, divide_floats, sizeof divide_floats / sizeof divide_floats[0], "DIV_F");
+  uint8_t floats[4] = {AGC_T_FLOAT, AGC_T_FLOAT, AGC_T_FLOAT, AGC_T_FLOAT};
+  e.tags = floats;
+  e.tag_count = 4;
+  start = e.len;
+  static const agc_opcode float_ops[] = {AGC_OP_ADD_F, AGC_OP_SUB_F, AGC_OP_MUL_F,
+                                         AGC_OP_LT_F,  AGC_OP_LE_F,  AGC_OP_NEG_F};
+  for (size_t k = 0; k < sizeof float_ops / sizeof float_ops[0]; k++)
+    agc_a64_emit_float(&e, float_ops[k], 0, false, (agc_instr){0, 1, 2, 3}, 0);
+  static const uint32_t known_floats[] = {
+    0xFD401680u, 0xFD401E81u, 0x1E612800u, 0xFD000E80u, /* ldr d0, ldr d1, fadd d0, d0, d1, str d0 */
+    0xFD401680u, 0xFD401E81u, 0x1E613800u, 0xFD000E80u, /* fsub */
+    0xFD401680u, 0xFD401E81u, 0x1E610800u, 0xFD000E80u, /* fmul */
+    0xFD401680u, 0xFD401E81u, 0x1E612000u,              /* fcmp d0, d1 */
+    0x1A9F57E9u, 0xD280004Eu, 0xF9000A8Eu, 0xF9000E89u, /* cset w9, mi; the tag 2 and the Bool */
+    0xFD401680u, 0xFD401E81u, 0x1E612000u,              /* fcmp d0, d1 */
+    0x1A9F87E9u, 0xD280004Eu, 0xF9000A8Eu, 0xF9000E89u, /* cset w9, ls */
+    0xF9401689u, 0xD2410129u, 0xF9000E89u,              /* ldr x9, eor x9, x9, #1 << 63, str x9 */
+  };
+  expect_words(&e, start, known_floats, sizeof known_floats / sizeof known_floats[0], "Floats of known tags");
+  e.tags = NULL;
+  e.tag_count = 0;
   /* Bytes.at reads the byte inline: a wrong tag or an index at or past the length leaves for the interpreter. */
   start = e.len;
   agc_a64_emit_bytes_at(&e, 1, 0);
@@ -243,7 +286,7 @@ static void words(void) {
    left a b to offset 0 (a patch not written). AGENTICA_A64_DUMP=FILE writes the code for a disassembler. */
 static void every_kind(void) {
   agc_emitter e;
-  enum { COUNT = 32 };
+  enum { COUNT = 33 };
   agc_a64_emit_begin(&e, COUNT);
   uint32_t pc = 0;
   agc_instr in = {0, 1, 2, 3};
@@ -262,6 +305,8 @@ static void every_kind(void) {
   }
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_equal(&e, AGC_OP_EQ, in, pc);
+  agc_a64_emit_label(&e, ++pc);
+  agc_a64_emit_float(&e, AGC_OP_DIV_F, (uint64_t)(uintptr_t)agc_op_div_f, false, in, pc);
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_helper(&e, (uint64_t)(uintptr_t)agc_op_concat, true, true, in, pc);
   agc_a64_emit_label(&e, ++pc);
