@@ -88,8 +88,9 @@ need of the machine is a new `Workspace` field, built in `io/host.agc`.
 
 The entry programs (`syntax/lex.agc`, `syntax/parse.agc`, `modules/link.agc`,
 `check/check.agc`, `lower/lower.agc`, `bytecode/bytecode.agc`,
-`catalog/catalog.agc`) may call `System.args`, print with `puts` and import the
-`io/` adapters. A new entry program needs a line in `ENTRY_PROGRAMS`.
+`catalog/catalog.agc`, `aot/aot.agc`) may call `System.args`, print with `puts`
+and import the `io/` adapters. A new entry program needs a line in
+`ENTRY_PROGRAMS`.
 `tests/test_style_core_purity.py` fails on a call or an import. The linker
 (`modules/`, `packages/`) imports no later stage. `catalog/` imports only
 `syntax/` and itself, so every later stage reads it.
@@ -108,6 +109,7 @@ dist/agentica compiler/modules/link.agc --stdlib=$PWD/stdlib dir/root.agc   # --
 dist/agentica compiler/check/check.agc --stdlib=$PWD/stdlib file.agc      # types and resolutions
 dist/agentica compiler/lower/lower.agc --stdlib=$PWD/stdlib file.agc      # IR; --burn=N starts N calls deeper
 dist/agentica compiler/bytecode/bytecode.agc --stdlib=$PWD/stdlib file.agc -o out.agcb  # several `FILE -o OUT` pairs allowed
+dist/agentica compiler/aot/aot.agc --stdlib=$PWD/stdlib file.agc          # what fits C and what is refused
 ```
 
 Goldens: `tests/fixtures/frontend/<stage>/` (`ls` shows the file kinds). They
@@ -358,7 +360,8 @@ unified diff for a text golden) and freezes whatever the stage prints, so read
 `git diff` and judge each change. Other assertions still fail. A manifest keeps
 only hashes; to see an output, run the stage by hand.
 
-- Default stage order: lexer, parser, modules, check, lower, catalog, bytecode.
+- Default stage order: lexer, parser, modules, check, lower, catalog, bytecode,
+  aot.
   With a new opcode, run refreeze twice, or run `bytecode` first (`--stage
   bytecode`); `lower` reads the frozen opcode table. Use `--jobs 1` so stages
   run in dependency order. The second run must print `nothing changed` for every

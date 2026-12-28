@@ -1,0 +1,5 @@
+refused fn1 "same" at templates.agc:26:1: has a parameter that is not an Int, a Float or a Bool: value
+refused fn2 "calls_same" at templates.agc:28:33: calls same, which stays bytecode: same has a parameter that is not an Int, a Float or a Bool: value
+refused fn3 "calls_abs" at templates.agc:30:32: calls abs, which stays bytecode: abs is a native function
+refused fn20 "twice[Dot]" at templates.agc:24:1: has a parameter that is not an Int, a Float or a Bool: value
+refused fn22 "fields[Dot]" at templates.agc:14:1: has a parameter that is not an Int, a Float or a Bool: value

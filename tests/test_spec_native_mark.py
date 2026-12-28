@@ -136,6 +136,7 @@ def test_a_mark_of_a_file_with_crlf_line_ends(tmp_path):
 @pytest.mark.parametrize("text, code, needle", [
     ("@Native(pure)\ndef test_one() -> Result[Void] = ok()\n", "CHECK-NATIVE-MARK", "Native"),
     (FILE + "def twice() -> Int = 2\n\ndef test_one() -> Result[Void] = ok()\n", None, None),
+    (FILE + "def test_one() -> Result[Void] = ok()\n", "CHECK-NATIVE-MARK", "Native"),
 ])
 def test_a_test_function_takes_no_mark(tmp_path, text, code, needle):
     path = tmp_path / "one_test.agc"

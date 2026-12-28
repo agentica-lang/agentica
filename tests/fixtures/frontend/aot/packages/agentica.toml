@@ -1,0 +1,5 @@
+name = "app"
+
+[dependencies]
+mine = { path = "mine" }
+theirs = { git = "https://github.com/owner/theirs.git", tag = "v1.0.0" }

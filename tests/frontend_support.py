@@ -363,6 +363,8 @@ def fixture_roots(folder):
     roots = {}
     for path in sorted(Path(folder).iterdir()):
         relative = path.relative_to(ROOT).as_posix()
+        if path.name == "_build":
+            continue
         if path.is_dir():
             roots[path.name] = relative + "/root.agc"
         elif path.suffix == ".agc":

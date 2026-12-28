@@ -85,6 +85,7 @@ ENTRY_PROGRAMS = {
     "compiler/check/check.agc": {"System.args"},
     "compiler/lower/lower.agc": {"System.args"},
     "compiler/bytecode/bytecode.agc": {"System.args"},
+    "compiler/aot/aot.agc": {"System.args"},
     "compiler/catalog/catalog.agc": {"System.args"},
 }
 

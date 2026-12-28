@@ -1,0 +1,12 @@
+version = 1
+
+[[package]]
+name = "mine"
+path = "mine"
+
+[[package]]
+name = "theirs"
+git = "https://github.com/owner/theirs.git"
+tag = "v1.0.0"
+commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+hash = "sha256:a94759992b72dcaa0c8d3a8dc6d9c80c7cb83adf4d1162bb293c5fff1fcb872f"

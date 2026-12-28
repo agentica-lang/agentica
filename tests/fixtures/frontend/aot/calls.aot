@@ -1,0 +1,18 @@
+fits fn0 "gcd"
+fits fn2 "fib"
+fits fn3 "coprime?"
+fits fn4 "even?"
+fits fn5 "odd?"
+fits fn10 "ticks"
+fits fn12 "spins"
+refused fn6 "down" at calls.agc:38:3: calls up, which stays bytecode: shown builds a String
+refused fn7 "up" at calls.agc:42:34: calls shown, which stays bytecode: shown builds a String
+refused fn9 "far" at calls.agc:47:26: calls down, which stays bytecode: shown builds a String
+refused fn11 "ticks_in_the_middle" at calls.agc:62:3: calls Task.pass, so it can call itself only as the last thing it does: return ticks_in_the_middle(...)
+refused fn13 "spins_without_return" at calls.agc:77:5: calls Task.pass, so it can call itself only as the last thing it does: return spins_without_return(...)
+refused fn14 "calls_ticks" at calls.agc:82:34: calls ticks, which calls Task.pass
+refused fn15 "calls_calls_ticks" at calls.agc:85:40: calls calls_ticks, which stays bytecode: calls_ticks calls ticks, which calls Task.pass
+refused fn19 "calls_prelude" at calls.agc:94:37: calls list.include?, which has no C
+refused fn20 "compares_unsigned" at calls.agc:97:48: uses a UInt64
+refused fn21 "compares_optionals" at calls.agc:100:50: compares two values that are not an Int, a Float or a Bool
+refused fn22 "compares_lists" at calls.agc:103:47: compares two values that are not an Int, a Float or a Bool

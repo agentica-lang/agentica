@@ -1005,8 +1005,8 @@ the file and of its module blocks that can take a mark. No code is compiled yet
   named `main`, in any file, above a test function of a test file, above a
   generic function with a `comptime for`, `comptime if` or `T.build` of its own
   or a function of a derivation, and the mark of a file with no function other
-  than `main` and derivations. A generic function that is a template only for
-  what it calls takes a mark.
+  than `main`, derivations and the tests of a test file. A generic function that
+  is a template only for what it calls takes a mark.
 
 ### Private fields
 

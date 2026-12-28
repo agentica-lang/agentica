@@ -1,6 +1,7 @@
 ## The builtin functions and tables the linker, checker, and lowering read. The tables are module constants derived
 ## from builtins_data.agc, the builtins_<module>.agc rows and prelude_data.agc.
 
+import {prelude_name} from "../syntax/prelude_name"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
 import Model from "builtin_model"
@@ -199,6 +200,31 @@ def function_name(name: String) -> String = FUNCTION_ALIASES.get(name, name)
 
 ## The builtin of that name, or none when there is none (builtin-ref without an arity).
 def lookup(name: String) -> Optional[Model.Builtin] = ENTRIES.get(name)
+
+## The builtin that the VM knows as `implementation`, or none for one that only the lowering writes. Several may share
+## one (`Int.bit_and`, also that of Int8): the one of the same name is first.
+def by_implementation(implementation: String) -> Optional[Model.Builtin]
+  same = lookup(implementation)
+  return same if same.some?
+
+  for row in BUILTIN_ROWS
+    for form in [row].concat(row.alternatives)
+      return some(row) if form.implementation == implementation
+    end
+  end
+
+  none
+end
+
+## The builtin whose body is the prelude function with this name in the lowered program (prelude_name), or none for a
+## helper of the prelude.
+def by_prelude_function(function: String) -> Optional[String]
+  for row in PRELUDE_ROWS
+    return some(row.name) if row.bodies.values.any? do |body| prelude_name("#{row.module}::#{body}") == function end
+  end
+
+  none
+end
 
 ## The form of a builtin that takes that many arguments, or an error when none does. A form with defaults takes every
 ## count from its required parameters to all of them; a form that takes exactly that many wins.
