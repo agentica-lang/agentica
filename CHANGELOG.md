@@ -12,6 +12,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
 
+### Fixed
+
+- An `if` with an `else` that ends a block gives the block its value, as a `case` does (#2451).
+
 ## [0.50.0] - 2026-12-26
 
 ### Added

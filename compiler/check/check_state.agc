@@ -206,7 +206,8 @@ end
 ## checked, "" in a function of the program. derived holds the methods of each struct with a `@Derive(...)`, by name,
 ## and groups the methods of each `@Derivation(name)` group of the program, by its linked name (derivations.agc).
 ## needs_only is true while a body is read only for its needs (Checker.json_needs), where the value of a constant that
-## the check cache blanked is no failure: the body passed its check, or is checked again after.
+## the check cache blanked is no failure: the body passed its check, or is checked again after. tail_values is false
+## while a function that failed is checked again as before 0.50.1 (Stmt.check_function).
 struct Cx
   help: Help.Tables
   structs: Map[String, List[Model.Named]]
@@ -246,6 +247,7 @@ struct Cx
   derived: Map[String, Map[String, Derived]] = {}
   groups: Map[String, Map[String, Derived]] = {}
   needs_only: Bool = false
+  tail_values: Bool = true
 end
 
 ## A field of the struct that a `T.build` makes: its name, the statements of its checked copy of the block, the last

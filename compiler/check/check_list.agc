@@ -375,7 +375,10 @@ def plain_result(
 end
 
 def map_result(cx: State.Cx, st: State.St, span: Source.Span, result: T.Type) -> Result[State.Out]
-  return error(State.fail(cx, st, "CHECK-VOID-VALUE", "map callbacks must return data", span)) if T.is?(result, "Void")
+  if T.is?(result, "Void")
+    help = "end the block with a value; a last if gives one when it has an else and every branch ends with a value"
+    return error(State.fail_help(cx, st, "CHECK-VOID-VALUE", "map callbacks must return data", span, help))
+  end
 
   ok(State.Out(st: st, type: T.Type.List(result)))
 end

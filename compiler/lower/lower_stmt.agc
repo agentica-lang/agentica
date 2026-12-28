@@ -20,7 +20,7 @@ end
 
 ## Lowers a function. fx is fresh (Lowering.fresh) for the file of the function; the parameters take the first
 ## registers and the captured names of a block the ones after them. A block gives its last expression statement as its
-## value, or its last case when the checker made that case a value (it recorded a type for it); any other function ends
+## value, or its last case or if when the checker made it a value (it recorded a type for it); any other function ends
 ## with a Void return.
 def lower_function(
   cx: Lowering.Cx,
@@ -61,6 +61,10 @@ def lower_function(
     out = try lower_case_value(cx, fx, valued.unwrap!, -1)
     fx = Lowering.emit_at(out.fx, "return", [out.slot], final_span)
   else
+    if block and valued_branches?(cx, statements)
+      statements = Ast.tail_returns(statements, true)
+    end
+
     fx = try lower_block(cx, fx, statements)
     fx = Lowering.alloc(fx)
     slot = fx.next - 1
@@ -918,11 +922,23 @@ def final_case(cx: Lowering.Cx, statements: List[Ast.Stmt]) -> Optional[Ast.Case
   return none if statements.size == 0
 
   case statements[statements.size - 1]
-    Ast.Stmt.Case(node) ->
+    Ast.Stmt.Case(node) if Ast.arms_end_with_values?(node) ->
       return none if Types.unknown?(cx.types[node.id])
 
       some(node)
     _ -> none
+  end
+end
+
+# Whether the last statement of a block is an if, or a case that final_case leaves, that the checker made a value: each
+# branch then returns its value, as at the end of a def.
+def valued_branches?(cx: Lowering.Cx, statements: List[Ast.Stmt]) -> Bool
+  return false if statements.empty?
+
+  case statements[statements.size - 1]
+    Ast.Stmt.If(node) -> !Types.unknown?(cx.types[node.id])
+    Ast.Stmt.Case(node) -> !Types.unknown?(cx.types[node.id])
+    _ -> false
   end
 end
 

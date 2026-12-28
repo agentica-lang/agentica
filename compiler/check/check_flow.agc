@@ -2,6 +2,7 @@
 ## the shape of the code.
 
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import State from "check_state"
 
 ## True when every path of the statements ends in a return. A terminator is always the last statement of its block
@@ -45,7 +46,8 @@ def gives_error?(statements: List[Ast.Stmt]) -> Bool
   last = statements[statements.size - 1]
   case last
     Ast.Stmt.Expression(node) -> error_call?(node.value) or error_returns?(statements)
-    _ -> error_returns?(statements)
+    Ast.Stmt.Case(node) if Ast.arms_end_with_values?(node) -> error_returns?(statements)
+    _ -> error_returns?(Ast.tail_returns(statements, true))
   end
 end
 
@@ -65,6 +67,31 @@ def missing_return_help(body: List[Ast.Stmt], type_name: String) -> String
     Ast.Stmt.Case(_) ->
       "every arm of the last \"case\" must end with a value or a return, or give #{type_name} after it"
     _ -> ""
+  end
+end
+
+## The help of CHECK-MISSING-RETURN for a block: what its last `if` lacks, when it ends with one.
+def block_return_help(body: List[Ast.Stmt], type_name: String) -> String
+  general = "end the block with an expression, or return a value on every path"
+  return general if body.empty?
+
+  case body[body.size - 1]
+    Ast.Stmt.If(node) -> if_help(node, type_name)
+    _ -> general
+  end
+end
+
+## The spans of the expressions at the end of each path of the statements.
+def last_values(statements: List[Ast.Stmt]) -> List[Source.Span]
+  return [] if statements.empty?
+
+  case statements[statements.size - 1]
+    Ast.Stmt.Expression(node) -> [Ast.expr_span(node.value)]
+    Ast.Stmt.If(node) ->
+      bodies = node.branches.map { |branch: Ast.IfBranch| branch.body }.push(node.else_body.unwrap_or([]))
+      bodies.flat_map(&last_values)
+    Ast.Stmt.Case(node) -> node.arms.flat_map { |arm: Ast.CaseArm| last_values(arm.body) }
+    _ -> []
   end
 end
 
