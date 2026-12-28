@@ -41,9 +41,8 @@ Builtin methods and `to_s`: `builtins.md`.
   another statement (`return`, `next`, `break`, a nested `case`) is
   `CHECK-CASE-ARM-VALUE`, except on the last line of a block that must give a
   value, where a `return`, a nested `case` or an `if` with `else` is valid. In a
-  block whose result is not known (`Task.spawn`)
-  a last-line case whose arms are `Void` or of one other type, with at least
-  one `Void`, is a statement and the block gives no value; arms of two
+  block whose result is not known (`Task.spawn`) a last-line case whose arms are
+  `Void` or of one other type, with at least one `Void`, is a statement and the block gives no value; arms of two
   different non-`Void` types are `CHECK-TYPE-MISMATCH`, even beside a `Void`
   arm.
   Elsewhere (`puts(case ...)`, `1 + case ...`) it is `PARSE-UNEXPECTED-TOKEN`.

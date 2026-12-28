@@ -20,7 +20,7 @@ end
 [2, 4, 6]
 ```
 
-The last expression is the block's value. Where the block must give a value, as in `map`, a last `if` with an `else` gives the last expression of the branch that runs, as in a function. In a block that may give none, such as the one of `Task.spawn`, use a `case` or a `return` in each branch. A short block fits on one line:
+The last expression is the block's value. Where the block must give a value, as in `map` of a list, a last `if` with an `else` gives the last expression of the branch that runs, as in a function. In a block that may give none, such as the one of `Task.spawn` or of `map` of a range, write `return` with a value in every branch. A short block fits on one line:
 
 ```agentica
 def main() -> Void

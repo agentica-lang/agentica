@@ -1302,8 +1302,8 @@ def alias_of(decl: Ast.Decl) -> List[Ast.TypeAliasDecl]
   end
 end
 
-# A `try` value: a one-line def can give it, but a `try` at the end of a body is a statement and gives no value (the
-# parser's tail_returns), so a body written for that def keeps `return`.
+# A `try` value: a one-line def can give it, but a `try` at the end of a body is a statement and gives no value
+# (Ast.tail_returns), so a body written for that def keeps `return`.
 def try?(value: Ast.Expr) -> Bool
   case value
     Ast.Expr.Try(_) -> true
