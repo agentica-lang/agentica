@@ -1148,12 +1148,12 @@ static AGC_JIT_CALLER void float_rules(void) {
   one_function f;
   memset(&f, 0, sizeof f);
   emit(&f, AGC_OP_NEG_F, 3, 1, 0);
-  emit(&f, AGC_OP_ADD_F, 3, 3, 3);
-  emit(&f, AGC_OP_SUB_F, 3, 3, 1);
-  emit(&f, AGC_OP_RETURN, 3, 0, 0);
+  emit(&f, AGC_OP_ADD_F, 4, 3, 3);
+  emit(&f, AGC_OP_ADD_F, 5, 4, 4);
+  emit(&f, AGC_OP_RETURN, 5, 0, 0);
   agc_value R[8] = {any, narrow};
   expect_exit(compile(&f)(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 3);
-  assert(same_bits(R[3], agc_float32(-4.5F)));
+  assert(same_bits(R[5], agc_float32(-6.0F)));
 }
 
 /* Float instructions in a block, from R1 and R2 at pc 0: the exit, and the value of one register then. The result may
@@ -1174,6 +1174,8 @@ static AGC_JIT_CALLER void float_blocks(void) {
      x, y, AGC_JIT_EXIT_RETURN, 2, 4, agc_float(-1.5)},
     {{{AGC_OP_ADD_I, 3, 1, 1}, {AGC_OP_ADD_F, 1, 2, 2}, {AGC_OP_ADD_I, 3, 1, 1}},
      seven, y, AGC_STATUS_WRONG_TAG, 2, 3, agc_int(14)},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_NEG_F, 3, 1, 0}, {AGC_OP_RETURN, 3, 0, 0}},
+     x, y, AGC_JIT_EXIT_RETURN, 2, 3, agc_float(-2.0)},
     {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_ADD_F, 3, 1, 2}}, x, seven, AGC_STATUS_WRONG_TAG, 1, 3, nil},
     {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_DIV_F, 3, 1, 2}}, x, agc_float(-0.0), AGC_STATUS_DIVISION_BY_ZERO, 1, 3, nil},
   };

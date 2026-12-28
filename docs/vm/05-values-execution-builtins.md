@@ -605,12 +605,13 @@ returns.
   `Bytes.length`, `Bytes.at`), a `STEP` (its slow exit included) and an inline
   instruction whose failed check sends that one instruction to the interpreter
   keep them, and so does a Float instruction, whose helper writes only its
-  result. On x86-64 the code of an
-  Int instruction, a `MOVE`, a `CONST`, or a Float negation or compare on
-  known tags also leaves its result in `rax` for the next instruction. The
-  frame's register always holds the value too: the entry table has every pc, and an entry at an instruction that reads `rax`
-  goes through a stub that loads it first. On arm64 the thread that runs compiled code first
-  runs `isb` (`agc_jit_sync`), as the code may come from another thread. On
+  result. On x86-64 the code of an Int instruction, a `MOVE`, a `CONST`, or a
+  Float negation or compare on known tags also leaves its result in `rax` for
+  the next instruction. The frame's register always holds the value too: the
+  entry table has every pc, and an entry at an instruction that reads `rax` goes
+  through a stub that loads it first. On arm64 the thread that runs compiled
+  code first runs `isb` (`agc_jit_sync`), as the code may come from another
+  thread. On
   Linux each seal runs membarrier's `SYNC_CORE`, registered by the launch before
   any other thread starts, so a native call branches without `isb`; where that
   fails (an old kernel, seccomp) and on macOS, a native call runs `isb` first
