@@ -25,7 +25,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import SWEEP_WORKERS, compile_text, run_vm, vm_environment
+from tests.agentica_test import SLOW, SWEEP_WORKERS, compile_text, require, run_vm, vm_environment
+
+try:
+    from hypothesis import example, given, settings, strategies as st
+except ImportError:  # the property test skips locally without Hypothesis and fails in CI (require)
+    example = given = settings = st = None
 
 MODES = ("off", "on", "always")
 # The machines whose binary has an emitter (platform.machine(), lowercased): arm64 except on Windows, which has none.
@@ -1858,56 +1863,69 @@ def test_list_reads_of_every_layout_and_length_run_in_compiled_code(tmp_path):
     assert_max_steps_sweep(bytecode, int(stdout.split("steps ")[1]))
 
 
-# Zeros, subnormals, the limits, infinities and a NaN, as bits: apply runs every Float operator on each pair of them in
-# compiled code, where the operators are inline. A zero divisor fails, so the row then holds the dividend.
-HARD_FLOATS = [0, 1 << 63, 1, 0x800F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x3FB9_9999_9999_999A, 0x3FF0_0000_0000_0000,
-               0xBFF8_0000_0000_0000, 0x4340_0000_0000_0001, 0x7FEF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000,
-               0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000]
+# apply runs every Float operator on each pair of stdin (two Floats as signed Ints of their bits) in compiled code. A zero
+# divisor fails, so the row then holds the dividend.
 FLOAT_OPERATORS = """def apply(values: List[Float]) -> List[String]
   rows: List[String] = []
   i = 0
-  while i < values.size * values.size
-    a = values[i / values.size]
-    b = values[i % values.size]
+  while i < values.size
+    a = values[i]
+    b = values[i + 1]
     quotient = a
     if b != 0.0
       quotient = a / b
     end
-    bits = [a + b, a - b, a * b, quotient, -a].map { |x| x.to_bits }
+    bits = [a + b, a - b, a * b, quotient, -a, a * b + a].map { |x| x.to_bits }
     tests = [a < b, a <= b, a > b, a >= b, a == b, a != b]
     rows = rows.push("#{bits} #{tests}")
-    i += 1
+    i += 2
   end
   return rows
 end
 
 def main() -> Void
-  values = VALUES.map { |n| Float.from_bits(n.wrap_uint64) }
-  puts(apply(values).join("\\n"))
+  puts(apply(gets!.split(" ").map { |n| Float.from_bits(n.to_i!.wrap_uint64) }).join("\\n"))
 end
 """
+# Zeros, subnormals, the limits, infinities and NaNs with a sign or a payload, as bits.
+HARD_FLOATS = [0, 1 << 63, 1, 0x800F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x3FB9_9999_9999_999A, 0x3FF0_0000_0000_0000,
+               0xBFF8_0000_0000_0000, 0x4340_0000_0000_0001, 0x7FEF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000,
+               0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000, 0xFFF8_0000_0000_0123, 0x7FF0_0000_0000_0456]
 
 
-def float_bits(x):
-    """The 64 bits of X as Float.to_bits gives them: one form for every NaN."""
-    return 0x7FF8 << 48 if x != x else struct.unpack("<Q", struct.pack("<d", x))[0]
+def float_pairs(test):
+    """TEST for lists of pairs of Floats as bits: any 64 bits, ordinary Floats and the hard ones."""
+    if given is None:
+        return lambda tmp_path_factory: require(False, "hypothesis is required (poetry install --only test --no-root)")
+    bits = st.one_of(st.integers(0, 2**64 - 1), st.sampled_from(HARD_FLOATS),
+                     st.floats().map(lambda x: struct.unpack("<Q", struct.pack("<d", x))[0]))
+    hard = [(a, b) for a in HARD_FLOATS for b in HARD_FLOATS]
+    return settings(max_examples=100 if SLOW else 10)(
+        given(pairs=st.lists(st.tuples(bits, bits), min_size=1, max_size=100))(example(pairs=hard)(test)))
 
 
-def test_float_operators_on_hard_values_give_the_bits_of_ieee_754_in_every_mode(tmp_path):
-    values = [struct.unpack("<d", struct.pack("<Q", n))[0] for n in HARD_FLOATS]
-    want = []
-    for a in values:
-        for b in values:
-            bits = [float_bits(x) for x in (a + b, a - b, a * b, a / b if b else a, -a)]
-            tests = [str(x).lower() for x in (a < b, a <= b, a > b, a >= b, a == b, a != b)]
-            want.append(f"{bits} [{', '.join(tests)}]")
-    signed = [n - (1 << 64) if n >> 63 else n for n in HARD_FLOATS]
-    bytecode = compile_text(FLOAT_OPERATORS.replace("VALUES", str(signed)), "float_operators", tmp_path)
-    lines = jit_trace(bytecode, tmp_path, "always")
+@pytest.fixture(scope="module")
+def float_operators(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("float_operators")
+    return compile_text(FLOAT_OPERATORS, "float_operators", folder), folder / "jit.trace"
+
+
+@float_pairs
+def test_float_operators_give_the_interpreters_bits_in_compiled_code(float_operators, pairs):
+    bytecode, trace = float_operators
+    trace.unlink(missing_ok=True)
+    stdin = (" ".join(str(n - (1 << 64) if n >> 63 else n) for pair in pairs for n in pair) + "\n").encode("ascii")
+    off = run_vm(bytecode, "--jit", "off", stdin=stdin)
+    always = run_vm(bytecode, "--jit", "always", "--schedulers", "1", stdin=stdin,
+                    env=vm_environment({"AGENTICA_VM_TRACE": "jit", "AGENTICA_VM_TRACE_FILE": trace}))
+    lines = trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
     assert ("apply" in compiled_in(lines)) == jit_host(), lines
     assert not [line for line in lines if " jit exit op=" in line and line.split("op=")[1].split()[0].endswith("_f")]
-    code, stdout, stderr = assert_same(bytecode)
-    assert code == 0 and stdout.splitlines() == want, stderr
+    assert off.code == always.code == 0, (off.stderr, always.stderr)
+    rows = off.stdout.splitlines()
+    assert len(rows) == len(pairs)
+    for pair, want, got in zip(pairs, rows, always.stdout.splitlines(), strict=True):
+        assert got == want, [hex(n) for n in pair]
 
 
 # mix runs every UInt64 operator in its loop beside the Int counter (to_uint64! turns it into a UInt64 each round), so
