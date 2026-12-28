@@ -1,6 +1,7 @@
 ## The builtin functions and tables the linker, checker, and lowering read. The tables are module constants derived
 ## from builtins_data.agc, the builtins_<module>.agc rows and prelude_data.agc.
 
+import {prelude_name} from "../syntax/prelude_name"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
 import Model from "builtin_model"
@@ -210,6 +211,16 @@ def by_implementation(implementation: String) -> Optional[Model.Builtin]
     for form in [row].concat(row.alternatives)
       return some(row) if form.implementation == implementation
     end
+  end
+
+  none
+end
+
+## The builtin whose body is the prelude function with this name in the lowered program (prelude_name), or none for a
+## helper of the prelude.
+def by_prelude_function(function: String) -> Optional[String]
+  for row in PRELUDE_ROWS
+    return some(row.name) if row.bodies.values.any? do |body| prelude_name("#{row.module}::#{body}") == function end
   end
 
   none

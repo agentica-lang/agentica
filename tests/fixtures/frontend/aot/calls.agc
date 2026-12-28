@@ -84,9 +84,28 @@ def calls_ticks(n: Int) -> Int = ticks(n)
 @Native(pure)
 def calls_calls_ticks(n: Int) -> Int = calls_ticks(n) + 1
 
+def items(n: Int) -> List[Int] = [n]
+
+def big(n: Int) -> UInt64 = n.to_uint64!
+
+def pair(n: Int) -> Optional[Int] = some(n)
+
+@Native(pure)
+def calls_prelude(n: Int) -> Bool = items(n).include?(1)
+
+@Native(pure)
+def compares_unsigned(n: Int) -> Bool = big(n) < big(n)
+
+@Native(pure)
+def compares_optionals(n: Int) -> Bool = pair(n) == pair(n + 1)
+
+@Native(pure)
+def compares_lists(n: Int) -> Bool = items(n) != items(n + 1)
+
 def main() -> Void
   puts(fib(3) + far(2) + ticks(1) + ticks_in_the_middle(1) + calls_calls_ticks(1))
   spins(1)
+  puts(calls_prelude(1) and compares_unsigned(1) and compares_optionals(1) and compares_lists(1))
   spins_without_return(1)
   puts(coprime?(1, 2) and even?(2))
 end

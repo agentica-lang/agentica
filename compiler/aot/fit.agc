@@ -4,6 +4,7 @@
 import Builtins from "../catalog/builtins"
 import RubyForm from "../check/ruby_form"
 import Ir from "../lower/ir"
+import {prelude_name} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Marks from "marks"
@@ -57,6 +58,8 @@ REASONS = {
   "jump-variant": "uses an enum or an Optional", "try": "uses a Result", "try-step": "uses a Result",
   "is-ok": "uses a Result", "result-value": "uses a Result", "closure": "uses a function value",
   "call-value": "uses a function value", "range": "uses a Range value", "range-bounds": "uses a Range value",
+  "add-u": "uses a UInt64", "sub-u": "uses a UInt64", "mul-u": "uses a UInt64", "div-u": "uses a UInt64",
+  "mod-u": "uses a UInt64", "lt-u": "uses a UInt64", "le-u": "uses a UInt64",
 }
 
 OTHER_REASON = "uses an operation that has no C"
@@ -216,7 +219,7 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
   return Verdict.Refused(refusal(index, function, function.file, function.span, reason.unwrap!)) if reason.some?
 
   for instr in function.body
-    bad = instr_reason(instr)
+    bad = instr_reason(program, instr)
     next if bad.none?
 
     result = result_around(function.body, instr)
@@ -229,8 +232,7 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
 end
 
 # The place of the `ok(...)` or `error(...)` that the instruction is an argument of: the message of an error is
-# a String,
-# but the Result is what cannot be.
+# a String, but the Result is what cannot be.
 def result_around(body: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span]
   inner = instr.spans[0]
   for other in body
@@ -244,7 +246,7 @@ def result_around(body: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span
 end
 
 def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[String]
-  return some("is a native or a builtin function") if !marks.params.has_key?(function.name)
+  return some("is a native function") if !marks.params.has_key?(function.name)
 
   for param in marks.params[function.name]
     if !SCALARS.include?(Types.tag(param.type))
@@ -259,8 +261,9 @@ def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[Stri
   none
 end
 
-def instr_reason(instr: Ir.Instr) -> Optional[String]
+def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
   op = instr.op
+  return prelude_reason(program.functions[instr.args[1]].name) if op == "call" or op == "tail-call"
   return none if COMPILED.include?(op)
   return const_reason(instr.imm) if op == "const"
 
@@ -273,11 +276,24 @@ def instr_reason(instr: Ir.Instr) -> Optional[String]
   some(REASONS.get(op, OTHER_REASON))
 end
 
+# A builtin of the prelude is a function of the program with an internal name, so it is told as the builtin it is.
+def prelude_reason(function: String) -> Optional[String]
+  return none if !function.start_with?(prelude_name(""))
+
+  case Builtins.by_prelude_function(function)
+    some(name) -> some(no_c(name))
+    none -> some(OTHER_REASON)
+  end
+end
+
+def no_c(builtin: String) -> String = "calls #{RubyForm.shown(builtin)}, which has no C"
+
 # The lowering writes some builtins where the program has no call: `ok` at the end of a function, and the check of a
 # narrow integer after each operator. Those are told by their type.
 def builtin_reason(name: String) -> String
   return RESULT_REASON if RESULTS.include?(name)
   return "builds a String" if name == "String.interpolated.bytes"
+  return "compares two values that are not an Int, a Float or a Bool" if name.end_with?(".equal")
 
   lower = name.downcase
   for type in SIZED.keys
@@ -287,7 +303,7 @@ def builtin_reason(name: String) -> String
   return "uses a narrow integer" if name.end_with?(".from_narrow")
 
   case Builtins.by_implementation(name)
-    some(row) -> "calls #{RubyForm.shown(row.name)}, which has no C"
+    some(row) -> no_c(row.name)
     none -> OTHER_REASON
   end
 end
