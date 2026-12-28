@@ -430,7 +430,7 @@ stages.
 **VM tracing.**
 
 - `AGENTICA_VM_TRACE` lists the categories to trace: `sched`, `io`, `proc`,
-  `tls`, `loader`, `gc` and `jit`. Trace lines go to stderr, or to
+  `tls`, `loader`, `gc`, `jit` and `aot`. Trace lines go to stderr, or to
   `AGENTICA_VM_TRACE_FILE` when set (an `unknown category` warning follows them
   there; if the file cannot be opened, tracing is off). Each `{pid}` of the
   file name is replaced by the process id (`trace_file_name` in

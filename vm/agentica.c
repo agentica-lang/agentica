@@ -387,6 +387,8 @@ static int run_command(agc_launch *launch, int argc, char **argv) {
   if (!options.embedded && !options.session) {
     if (!options.program_name[0]) options.program_name = argv[i];
     options.bytecode_file = argv[i];
+    options.bytecode = data;
+    options.bytecode_bytes = len;
   }
   agc_vm *vm = agc_launch_vm(launch, program, &options, agc_launch_args(argc, argv, first), NULL);
   agc_launch_run(vm);

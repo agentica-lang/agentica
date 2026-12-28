@@ -4,6 +4,7 @@
  * registers, calls, TAIL_CALL, TRY, Int rules, closures and the List callback
  * builtins. Core layer. Design: docs/vm/05-values-execution-builtins.md §6.
  */
+#include "aot.h"
 #include "core.h"
 #include "jit/jit.h"
 #include "list_impl.h"
@@ -78,11 +79,6 @@
 
 /* SORT_INT also sorts Refs, by their numbers (below 2^63, so in the Int order), and UInt64 values, as unsigned. */
 typedef enum { SORT_INT, SORT_FLOAT, SORT_TEXT } sort_kind;
-
-/* The result of one run_compiled call: no code ran, the turn yields or parks/done, an unsupported instruction is left
-   for the opcode switch, or the new top frame (after a CALL, TAIL_CALL, CALL_VALUE or RETURN exit, or an exit from a
-   native call) reloads. */
-typedef enum { COMPILED_NONE, COMPILED_YIELD, COMPILED_PARKED, COMPILED_ONE, COMPILED_RELOAD, COMPILED_DONE } compiled_result;
 
 typedef struct {
   uint64_t key;
@@ -1474,13 +1470,16 @@ static __attribute__((noinline)) uint32_t call_exit(agc_vm *vm, agc_jit *jit, co
    the block, whose frames go on in the block's code, and each RETURN of the block resumes the native frame. A function
    that `on` compiled for native calls only is entered here only to resume it, or at its first instruction when a
    native frame called it (a block whose call began in a turn that ended). Only the jit copy of the turn loop calls
-   it; nothing here changes that loop, whose plain copy's machine code follows every edit of it. */
+   it; nothing here changes that loop, whose plain copy's machine code follows every edit of it. A function with a
+   kernel (vm/aot.h) comes here too, at each reload (agc_jit_leave_out). */
 static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc_vm *vm, agc_jit *jit,
                                                                              agc_frame *frame) {
   agc_task *t = vm->task;
-  if (!frame->pc && agc_jit_native_only(jit, frame->function) && (frame == t->frames || !frame[-1].native))
-    return COMPILED_NONE;
-  agc_jit_code code = agc_jit_code_of(jit, frame->function, frame->pc);
+  if (vm->rt->aot) {
+    compiled_result ran = agc_aot_enter(vm);
+    if (ran != COMPILED_NONE) return ran;
+  }
+  agc_jit_code code = agc_jit_frame_code(jit, t);
   const agc_program *p = vm->rt->program;
   const agc_function *f = &p->functions[frame->function];
   if (!code || frame->pc >= f->count) return COMPILED_NONE;
@@ -2348,6 +2347,23 @@ uint64_t agc_jit_block_next(agc_vm *vm) {
   return block_answer(vm, n, code);
 }
 
+/* agc_aot_enter for the frame on top once it takes its pc: enters KERNEL and does with the result what the interpreter
+   does at a RETURN or a Task.pass. Called from vm/aot.c, so that nothing before plain_turn grows. */
+compiled_result agc_aot_turn(agc_vm *vm, const agc_aot_function *kernel) {
+  sync_budget(vm);
+  agc_value result;
+  agc_aot_status status = agc_aot_run(vm, kernel, &result);
+  if (status == AGC_AOT_PASS) {
+    end_turn_now(vm);
+    return COMPILED_YIELD;
+  }
+  set_counter(vm);
+  if (status == AGC_AOT_GIVE_UP) return COMPILED_NONE;
+  if (!return_value(vm, result)) return COMPILED_DONE;
+  if (vm->task->parking) return COMPILED_PARKED;
+  return vm->yield ? COMPILED_YIELD : COMPILED_RELOAD;
+}
+
 /* The most callbacks of native code that run one inside the other in a task: each holds C's frames and a turn loop on
    the thread's stack, which --max-depth does not bound. */
 #define MAX_NESTED_CALLBACKS 128
@@ -2589,7 +2605,8 @@ void agc_fail_again(agc_vm *vm, const char *code, const agc_string *message, uin
 }
 
 /* BddScenario.budget: the run has `steps` left from here, the steps this turn holds included, as a run started with
-   --max-steps has. Other schedulers' turns may give back a few they held (at most a turn each). */
+   --max-steps has. Other schedulers' turns may give back a few they held (at most a turn each, or the window
+   of a kernel, vm/agentica_aot.h). */
 void agc_steps_reset(agc_vm *vm, int64_t steps) {
   sync_budget(vm);
   atomic_store(&vm->rt->steps_left, steps > vm->batch ? steps - vm->batch : 0);

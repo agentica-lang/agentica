@@ -2,9 +2,7 @@
    and the library of its kernels (tests/test_aot.py builds both) it runs each case of stdin (read_case) in the
    interpreter alone and in the kernel with a small VM around it, and prints a line for each: the outcome and the steps.
    Where the kernel gives up, the real interpreter goes on from the frame that it left. */
-#include "../agentica_aot.h"
-#include "../core.h"
-#include "../digest.h"
+#include "../aot.h"
 #include "test_support.h"
 
 #include <assert.h>
@@ -12,14 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <uv.h>
-
-_Static_assert(sizeof(agc_aot_value) == sizeof(agc_value) && offsetof(agc_aot_value, tag) == offsetof(agc_value, tag) &&
-                 offsetof(agc_aot_value, as) == offsetof(agc_value, as),
-               "agc_aot_value is agc_value");
-_Static_assert((int)AGC_AOT_VOID == (int)AGC_T_VOID && (int)AGC_AOT_BOOL == (int)AGC_T_BOOL &&
-                 (int)AGC_AOT_INT == (int)AGC_T_INT && (int)AGC_AOT_FLOAT == (int)AGC_T_FLOAT,
-               "the tags are those of agc_tag");
 
 #define MAX_ARGUMENTS AGC_AOT_REGISTERS
 
@@ -101,21 +91,6 @@ static bool at_pass(const agc_program *p, const agc_task *t) {
   agc_instr in = p->functions[frame->function].code[frame->pc - 1];
   return in.op == AGC_OP_CALL_BUILTIN &&
          strcmp(p->builtins[(uint32_t)in.b | ((uint32_t)in.c << 16)]->name, "Task.pass") == 0;
-}
-
-static const agc_aot_function *kernel_of(const agc_aot_library *library, uint32_t function) {
-  for (uint32_t k = 0; k < library->count; k++)
-    if (library->functions[k].function == function) return &library->functions[k];
-  return NULL;
-}
-
-static void check_kernel(const agc_program *p, const agc_aot_function *kernel) {
-  assert(kernel->function < p->function_count);
-  const agc_function *f = &p->functions[kernel->function];
-  assert(kernel->params == f->params && kernel->registers == f->registers && kernel->instructions == f->count);
-  assert(kernel->point_count > 0 && kernel->points[0] == 0);
-  for (uint32_t k = 1; k < kernel->point_count; k++)
-    assert(kernel->points[k] > kernel->points[k - 1] && kernel->points[k] < f->count);
 }
 
 /* A pc where the interpreter can go on: one where bytecode enters, or the STEP of a loop head. */
@@ -203,40 +178,17 @@ static bool read_case(char *line, aot_case *c) {
   return true;
 }
 
-static size_t u32_at(const uint8_t *data, size_t at) {
-  return (size_t)data[at] | (size_t)data[at + 1] << 8 | (size_t)data[at + 2] << 16 | (size_t)data[at + 3] << 24;
-}
-
-/* The fingerprint of a file that agc_load took, as the contract says it. Moves the tables of data over the sources. */
-static void fingerprint_of(uint8_t *data, size_t size, unsigned char out[AGC_DIGEST_MAX_BYTES]) {
-  size_t header = 8 + 4 + u32_at(data, 8), at = header;
-  size_t texts = 2 * u32_at(data, at);
-  at += 4;
-  for (size_t k = 0; k < texts; k++) at += 4 + u32_at(data, at);
-  at += 4 + 20 * u32_at(data, at);
-  assert(at < size);
-  memmove(data + header, data + at, size - at);
-  assert(agc_digest(AGC_DIGEST_SHA256, data, header + size - at, out) == AGC_AOT_FINGERPRINT);
-}
-
-static agc_program *load(const char *path, unsigned char fingerprint[AGC_DIGEST_MAX_BYTES]) {
+static uint8_t *read_file(const char *path, size_t *size) {
   FILE *f = fopen(path, "rb");
   assert(f && fseek(f, 0, SEEK_END) == 0);
-  long size = ftell(f);
-  assert(size > 0);
+  long end = ftell(f);
+  assert(end > 0);
   rewind(f);
-  uint8_t *data = malloc((size_t)size);
-  assert(data && fread(data, 1, (size_t)size, f) == (size_t)size);
+  uint8_t *data = malloc((size_t)end);
+  assert(data && fread(data, 1, (size_t)end, f) == (size_t)end);
   fclose(f);
-  agc_program *p = NULL;
-  char error[256] = "";
-  if (!agc_load(data, (size_t)size, &p, error, sizeof error)) {
-    fprintf(stderr, "%s: %s\n", path, error);
-    exit(2);
-  }
-  fingerprint_of(data, (size_t)size, fingerprint);
-  free(data);
-  return p;
+  *size = (size_t)end;
+  return data;
 }
 
 int main(int argc, char **argv) {
@@ -249,24 +201,22 @@ int main(int argc, char **argv) {
     fputs("usage: aot-test [PROGRAM.agcb LIBRARY] < CASES\n", stderr);
     return 2;
   }
+  size_t size = 0;
+  uint8_t *data = read_file(argv[1], &size);
   /* The collector scans static data; the program must outlive every case. */
   static agc_program *program;
-  unsigned char fingerprint[AGC_DIGEST_MAX_BYTES];
-  program = load(argv[1], fingerprint);
-  uv_lib_t shared;
-  if (uv_dlopen(argv[2], &shared) != 0) {
-    fprintf(stderr, "%s\n", uv_dlerror(&shared));
+  static agc_aot *aot;
+  char why[AGC_AOT_WHY] = "";
+  if (!agc_load(data, size, &program, why, sizeof why)) {
+    fprintf(stderr, "%s: %s\n", argv[1], why);
     return 2;
   }
-  void *symbol = NULL;
-  if (uv_dlsym(&shared, "agentica_aot", &symbol) != 0) return 2;
-  const agc_aot_library *library = symbol;
-  assert(library->version == AGC_AOT_VERSION && library->value_size == sizeof(agc_value));
-  if (memcmp(library->fingerprint, fingerprint, AGC_AOT_FINGERPRINT) != 0) {
-    fputs("the library is of another program\n", stderr);
+  aot = agc_aot_open(program, data, size, argv[2], NULL, why);
+  free(data);
+  if (!aot) {
+    fprintf(stderr, "%s\n", why);
     return 3;
   }
-  for (uint32_t k = 0; k < library->count; k++) check_kernel(program, &library->functions[k]);
   static char line[8192];
   while (fgets(line, sizeof line, stdin)) {
     aot_case c;
@@ -275,8 +225,7 @@ int main(int argc, char **argv) {
       return 2;
     }
     run_bytecode(program, &c);
-    run_kernel(program, kernel_of(library, c.function), &c);
+    run_kernel(program, aot->kernels[c.function], &c);
   }
-  uv_dlclose(&shared);
   return 0;
 }

@@ -728,6 +728,27 @@ static agc_jit_code skip(agc_jit *jit, uint32_t function) {
   return NULL;
 }
 
+agc_jit_left_out agc_jit_leave_out(agc_jit *jit, uint32_t function) {
+  agc_jit_left_out was = {atomic_load_explicit(&jit->skip[function], memory_order_relaxed),
+                          atomic_load_explicit(&jit->native_only[function], memory_order_relaxed)};
+  atomic_store_explicit(&jit->claimed[function], true, memory_order_relaxed);
+  atomic_store_explicit(&jit->native_only[function], false, memory_order_relaxed);
+  atomic_store_explicit(&jit->skip[function], false, memory_order_relaxed);
+  atomic_store_explicit(&jit->live, true, memory_order_relaxed);
+  return was;
+}
+
+/* The claim is given back last: who compiles the function then writes the other two after this. */
+void agc_jit_let_in(agc_jit *jit, uint32_t function, agc_jit_left_out was) {
+  if (atomic_load_explicit(&jit->spent, memory_order_relaxed)) {
+    skip(jit, function);
+    return;
+  }
+  atomic_store_explicit(&jit->native_only[function], was.native_only, memory_order_relaxed);
+  atomic_store_explicit(&jit->skip[function], was.skip, memory_order_relaxed);
+  atomic_store_explicit(&jit->claimed[function], false, memory_order_release);
+}
+
 /* Code memory is sealed by whole pages, and a sealed page is read-execute for good (another scheduler may be running
    its code), so no later function can be written into it. To share pages, the code of a function without a loop that
    `on` compiles for native calls waits in the batch, a buffer of ordinary memory, and is sealed with the functions
@@ -985,6 +1006,12 @@ agc_jit_code agc_jit_code_of(agc_jit *jit, uint32_t function, uint32_t pc) {
   return compile(jit, function, true);
 }
 
+agc_jit_code agc_jit_frame_code(agc_jit *jit, const agc_task *t) {
+  const agc_frame *frame = &t->frames[t->frame_count - 1];
+  if (!frame->pc && agc_jit_native_only(jit, frame->function) && (frame == t->frames || !frame[-1].native)) return NULL;
+  return agc_jit_code_of(jit, frame->function, frame->pc);
+}
+
 agc_jit_code agc_jit_callee_code(agc_jit *jit, uint32_t function, bool block) {
   agc_jit_code code = atomic_load_explicit(&jit->code[function], memory_order_acquire);
   /* A function the interpreter enters gets its code (and its entries counted) at the reload. */
@@ -1014,46 +1041,9 @@ void agc_jit_use_sync(agc_jit *jit, bool (*registered)(void), bool (*sync_cores)
   jit->sync_cores = registered() ? sync_cores : NULL;
 }
 
-agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_trace *trace) {
-  if (mode == AGC_JIT_OFF || !AGC_JIT_HOST) return NULL;
-  /* Each function is decided once, here: a function kept out is never counted or walked again, and a run where every
-     function is kept out has no JIT (nothing is allocated), so it runs the plain copy of the turn loop, the code of
-     --jit off, as most turns of a run with a JIT do while no code is published (agc_jit_turn). */
+static agc_jit *new_jit(const agc_program *program, agc_jit_mode mode, const agc_trace *trace, _Atomic bool *skip,
+                        _Atomic bool *native_only, const bool *calling) {
   size_t n = program->function_count;
-  _Atomic bool *skip = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *skip));
-  _Atomic bool *native_only = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *native_only));
-  bool *callable = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *callable));
-  bool *looped = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *looped));
-  bool *calling = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *calling));
-  bool *valued = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *valued));
-  memset(valued, 0, (n ? n : 1) * sizeof *valued);
-  if (mode == AGC_JIT_ON) {
-    agc_jit_settle(program, callable, looped, calling);
-    for (uint32_t k = 0; k < n; k++)
-      for (uint32_t pc = 0; pc < program->functions[k].count; pc++) {
-        agc_instr in = program->functions[k].code[pc];
-        uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
-        if (agc_plain_op(in.op) == AGC_OP_CLOSURE && bx < n && program->functions[bx].count >= AGC_JIT_BLOCK_SIZE)
-          valued[bx] = true;
-      }
-  }
-  bool any = false;
-  for (uint32_t k = 0; k < n; k++) {
-    const agc_function *f = &program->functions[k];
-    bool on = mode == AGC_JIT_ON;
-    const char *why = !on || callable[k] ? NULL : looped[k] ? "exits" : "none";
-    /* With `on`, a function without a loop that may get code is entered only by native calls, and, when it is made a
-       function value of AGC_JIT_BLOCK_SIZE instructions or more, at its first instruction as the block of a native
-       frame (run_compiled), such as a Lazy terminal's that the interpreter runs. */
-    bool native = !why && on && !looped[k], entered = !why && (!native || valued[k]);
-    atomic_init(&skip[k], !entered);
-    atomic_init(&native_only[k], native);
-    if (entered)
-      any = true;
-    else if (why)
-      AGC_TRACE(trace, AGC_TRACE_JIT, "skip function=%.*s loop=%s", agc_trace_len(f->name->bytes), f->name->data, why);
-  }
-  if (!any) return NULL;
   agc_jit *jit = agc_alloc(sizeof *jit);
   jit->program = program;
   jit->mode = mode;
@@ -1108,6 +1098,64 @@ agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_tr
   return jit;
 }
 
+agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_trace *trace) {
+  if (mode == AGC_JIT_OFF || !AGC_JIT_HOST) return NULL;
+  /* Each function is decided once, here: a function kept out is never counted or walked again, and a run where every
+     function is kept out has no JIT (nothing is allocated), so it runs the plain copy of the turn loop, the code of
+     --jit off, as most turns of a run with a JIT do while no code is published (agc_jit_turn). */
+  size_t n = program->function_count;
+  _Atomic bool *skip = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *skip));
+  _Atomic bool *native_only = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *native_only));
+  bool *callable = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *callable));
+  bool *looped = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *looped));
+  bool *calling = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *calling));
+  bool *valued = agc_alloc_atomic(agc_size_mul(n ? n : 1, sizeof *valued));
+  memset(valued, 0, (n ? n : 1) * sizeof *valued);
+  if (mode == AGC_JIT_ON) {
+    agc_jit_settle(program, callable, looped, calling);
+    for (uint32_t k = 0; k < n; k++)
+      for (uint32_t pc = 0; pc < program->functions[k].count; pc++) {
+        agc_instr in = program->functions[k].code[pc];
+        uint32_t bx = (uint32_t)in.b | ((uint32_t)in.c << 16);
+        if (agc_plain_op(in.op) == AGC_OP_CLOSURE && bx < n && program->functions[bx].count >= AGC_JIT_BLOCK_SIZE)
+          valued[bx] = true;
+      }
+  }
+  bool any = false;
+  for (uint32_t k = 0; k < n; k++) {
+    const agc_function *f = &program->functions[k];
+    bool on = mode == AGC_JIT_ON;
+    const char *why = !on || callable[k] ? NULL : looped[k] ? "exits" : "none";
+    /* With `on`, a function without a loop that may get code is entered only by native calls, and, when it is made a
+       function value of AGC_JIT_BLOCK_SIZE instructions or more, at its first instruction as the block of a native
+       frame (run_compiled), such as a Lazy terminal's that the interpreter runs. */
+    bool native = !why && on && !looped[k], entered = !why && (!native || valued[k]);
+    atomic_init(&skip[k], !entered);
+    atomic_init(&native_only[k], native);
+    if (entered)
+      any = true;
+    else if (why)
+      AGC_TRACE(trace, AGC_TRACE_JIT, "skip function=%.*s loop=%s", agc_trace_len(f->name->bytes), f->name->data, why);
+  }
+  if (!any) return NULL;
+  return new_jit(program, mode, trace, skip, native_only, calling);
+}
+
+agc_jit *agc_jit_idle(const agc_program *program, const agc_trace *trace) {
+  size_t n = program->function_count;
+  _Atomic bool *skip = agc_alloc_atomic(agc_size_mul(n, sizeof *skip));
+  _Atomic bool *native_only = agc_alloc_atomic(agc_size_mul(n, sizeof *native_only));
+  bool *calling = agc_alloc_atomic(agc_size_mul(n, sizeof *calling));
+  for (size_t k = 0; k < n; k++) {
+    atomic_init(&skip[k], true);
+    atomic_init(&native_only[k], false);
+    calling[k] = false;
+  }
+  agc_jit *jit = new_jit(program, AGC_JIT_ALWAYS, trace, skip, native_only, calling);
+  atomic_init(&jit->spent, true);
+  return jit;
+}
+
 /* True for a turn drawn at random, one in 2^BITS on average: a xorshift16 with the shifts 7, 9, 8, whose period is all
    65535 non-zero states, seeded with an odd number made of the scheduler's index. A counter would sample every 16th
    turn, and two tasks that take turns could then put every sample on the one that idles. */
@@ -1150,7 +1198,8 @@ static bool sample(agc_jit *jit, agc_vm *vm) {
 bool agc_jit_turn(agc_jit *jit, agc_vm *vm) {
   const agc_task *t = vm->task;
   /* The flag only picks the loop, and the jit copy loads each code pointer with acquire, so the acquire here (a plain
-     load on x86-64) only keeps "live" meaning "some code is visible" on every scheduler. */
+     load on x86-64) only keeps "live" meaning "some code is visible" on every scheduler. A run with kernels sets it
+     from the start (agc_jit_leave_out): the plain copy enters none. */
   bool jit_copy = atomic_load_explicit(&jit->live, memory_order_acquire);
   uint32_t n = t->frame_count, low = n > AGC_JIT_TOP_FRAMES ? n - AGC_JIT_TOP_FRAMES : 0;
   /* The sample: a per-scheduler draw; only a sampled turn writes the shared interval. */

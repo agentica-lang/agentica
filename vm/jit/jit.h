@@ -67,6 +67,11 @@ enum {
   AGC_JIT_EXIT_RESUME
 };
 
+/* The result of one run_compiled call: no code ran, the turn yields or parks/done, an unsupported instruction is left
+   for the opcode switch, or the new top frame (after a CALL, TAIL_CALL, CALL_VALUE or RETURN exit, or an exit from a
+   native call) reloads. */
+typedef enum { COMPILED_NONE, COMPILED_YIELD, COMPILED_PARKED, COMPILED_ONE, COMPILED_RELOAD, COMPILED_DONE } compiled_result;
+
 /* An exit: 8 bytes, so both calling conventions return it in one register (rax), status in the low half. */
 typedef struct {
   uint32_t status, pc;
@@ -167,6 +172,9 @@ void agc_jit_use_sync(agc_jit *jit, bool (*registered)(void), bool (*sync_cores)
 /* The code of FUNCTION, entered at instruction PC, compiled now if this entry makes it hot, or NULL to interpret it.
    Any scheduler may call it. */
 agc_jit_code agc_jit_code_of(agc_jit *jit, uint32_t function, uint32_t pc);
+/* agc_jit_code_of for the frame on top of T, or NULL when its function has code for native calls only and the frame
+   does not take it (agc_jit_native_only). */
+agc_jit_code agc_jit_frame_code(agc_jit *jit, const agc_task *t);
 /* False once FUNCTION stays interpreted: the test the interpreter makes before it asks agc_jit_code_of. */
 static inline bool agc_jit_may_run(agc_jit *jit, uint32_t function) {
   return !atomic_load_explicit(&jit->skip[function], memory_order_relaxed);
@@ -187,6 +195,17 @@ static inline bool agc_jit_may_run(agc_jit *jit, uint32_t function) {
 #define AGC_JIT_SAMPLE 16
 #define AGC_JIT_SAMPLE_MAX 256
 bool agc_jit_turn(agc_jit *jit, agc_vm *vm);
+/* A JIT that compiles nothing, on any host: with it run_compiled still gets the functions left out below. */
+agc_jit *agc_jit_idle(const agc_program *program, const agc_trace *trace);
+/* Before the run: FUNCTION, which has a kernel (vm/aot.h), gets no code until agc_jit_let_in, so compiled code leaves
+   at each call of it. Every turn runs the jit copy of the turn loop from now on, and each reload of FUNCTION goes to
+   run_compiled. Gives what agc_jit_new had decided for it. */
+typedef struct {
+  bool skip, native_only;
+} agc_jit_left_out;
+agc_jit_left_out agc_jit_leave_out(agc_jit *jit, uint32_t function);
+/* FUNCTION, left out as WAS, may get code from now on. Once for each function; any scheduler may do it. */
+void agc_jit_let_in(agc_jit *jit, uint32_t function, agc_jit_left_out was);
 /* The code of FUNCTION for the frame a CALL, TAIL_CALL or CALL_VALUE exit just made (BLOCK false), or for the block a
    block call started from compiled code just called (BLOCK set): its code, or, for a function without a loop that
    `on` compiles only to be called from compiled code, its code compiled now if this exit makes it hot; NULL to

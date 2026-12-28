@@ -99,7 +99,8 @@ vm-tsan-native: dist/agentica$(EXE)
 
 # SHARD=I/N runs shard I of N of these modules (tools/shard_tests.py, the tsan column of tests/shard_weights.txt: the CI
 # shards), the two runs below together being one list. The inner make gets SHARD= so that it does not split its list again.
-TSAN_RUN_ALONE := tests/test_vm_multicore.py
+# These two run only the VM on the TSan binary, not the command line.
+TSAN_RUN_ALONE := tests/test_vm_multicore.py tests/test_vm_aot.py
 TSAN_SWEEP_MODULES := tests/test_bdd.py tests/test_cli_coverage.py
 TSAN_RUN_MODULES := $(filter-out $(VM_TSAN_NATIVE_MODULES) $(TSAN_SWEEP_MODULES),$(VM_MULTICORE_MODULES))
 # The modules (argument 1) with every VM and the command line on the TSan binary, on four schedulers.
@@ -114,7 +115,7 @@ vm-tsan-run: dist/agentica$(EXE)
 	fi
 	$(MAKE) build/vm/tsan/agentica$(EXE) TSAN=1 SANITIZE=0 GC_STRESS=0
 	$(if $(filter $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED)),AGENTICA_VM_BINARY=build/vm/tsan/agentica$(EXE) AGENTICA_REQUIRE_VM=1 TSAN_OPTIONS="$(VM_TSAN_OPTIONS)" \
-	  $(MAKE) --no-print-directory test-py SHARD= TESTS="$(TSAN_RUN_ALONE)")
+	  $(MAKE) --no-print-directory test-py SHARD= TESTS="$(filter $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED))")
 	$(if $(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED)),$(call TSAN_MODULES_RUN,$(filter-out $(TSAN_RUN_ALONE),$(TSAN_RUN_PICKED))))
 
 # The BDD and coverage modules, which vm-tsan-run leaves to the weekly sweep (sweep.yml).
@@ -311,7 +312,7 @@ sweep-jit: vm-diff-build
 
 # The test modules that run against the built binary (make test-py runs them; the ASan job runs them on the sanitizer
 # binary). They need dist/agentica, which make builds first; without it a module skips locally and fails in CI.
-VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_vm_max_depth.py tests/test_single_binary.py tests/test_vm_carried.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_main_thread.py tests/test_vm_jit.py
+VM_PY_TESTS = $(VM_DIFF_TESTS) tests/test_vm_heap_limit.py tests/test_vm_max_depth.py tests/test_single_binary.py tests/test_vm_carried.py tests/test_std_analysis.py tests/test_vm_stop.py tests/test_vm_signals.py tests/test_vm_stdout.py tests/test_vm_file_lines.py tests/test_vm_os.py tests/test_vm_tcp.py tests/test_vm_dns.py tests/test_vm_udp.py tests/test_vm_tls.py tests/test_vm_http.py tests/test_vm_websocket.py tests/test_vm_http_proxy.py tests/test_vm_test_protocol.py tests/test_vm_child_channel.py tests/test_vm_child_channel_posix.py tests/test_vm_channel.py tests/test_vm_trace.py tests/test_vm_multicore.py tests/test_vm_native.py tests/test_vm_native_module.py tests/test_vm_main_thread.py tests/test_vm_jit.py tests/test_vm_aot.py
 SANITIZE_JOBS ?= 4
 
 # The same modules with young chunks that fault once their task let them go (AGENTICA_GC_YOUNG=check, Linux and macOS),

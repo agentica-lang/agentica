@@ -526,6 +526,8 @@ typedef struct {
      removes it or its notice is offered. Under rt->sync. */
   struct agc_monitor **monitor_slots;
   size_t monitor_cap, monitor_count;
+  /* The kernels of the run (vm/aot.h), NULL without a library: set before the run starts. */
+  struct agc_aot *aot;
 } agc_runtime;
 
 /* The life of a task (docs/vm/10-io-multicore.md §10.2.3, "Park and wake protocol"). READY: in the run queue, from a

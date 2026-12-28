@@ -1,0 +1,488 @@
+"""The VM with a library of kernels (vm/aot.h): a run gives what it gives as bytecode, and ends as soon.
+
+The library is given with AGENTICA_VM_TEST_AOT, which only the tests set. tests/test_aot.py has the kernels alone.
+"""
+import itertools
+import re
+import signal
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from tests.agentica_test import (TARGET_OS, WINDOWS, compile_agc, host_only, run, scaled, start_vm, tool, vm_command,
+                                 vm_environment)
+from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
+
+# With one scheduler a kernel runs on the main thread, whose stack is too small for it on Windows.
+ONE = "4" if WINDOWS else "1"
+one_scheduler = host_only(WINDOWS, "one scheduler takes no library on the stack of the main thread of Windows")
+
+
+class Runs(Library):
+    """Runs of one program with its library and without it."""
+
+    logs = itertools.count()
+
+    def vm(self, *args, flags=(), stops=None, library=None, trace="aot", shell="", env=None):
+        """One run with a library, and the counters of its trace ({} when it entered no kernel)."""
+        log = self.bytecode.parent / ("%d.trace" % next(self.logs))
+        env = vm_environment({"AGENTICA_VM_TEST_AOT": library or self.library, "AGENTICA_VM_TEST_AOT_STOPS": stops,
+                              "AGENTICA_VM_TRACE": trace, "AGENTICA_VM_TRACE_FILE": log, **(env or {})})
+        wrapper = ["sh", "-c", shell + 'exec "$@"', "sh"] if shell else []
+        result = run([*wrapper, *vm_command(), *flags, "--", self.bytecode, *args], env=env, timeout=scaled(60))
+        text = log.read_text(encoding="utf-8")
+        log.unlink()
+        counters = re.search(r"aot run (.*)", text)
+        return result, {key: int(value) for key, value in re.findall(r"(\w+)=(\d+)", counters[1] if counters else "")}, text
+
+    def bytecode_only(self, *args, flags=()):
+        return run([*vm_command(), *flags, "--", self.bytecode, *args], env=vm_environment(), timeout=scaled(60))
+
+    def compare(self, cases, taken=True):
+        """Each case is (args, flags, stops). Gives the sums of the counters and the errors that the runs ended with."""
+        alone = list(dict.fromkeys(case[:2] for case in cases))
+        with ThreadPoolExecutor(4) as pool:
+            results = dict(zip(alone, pool.map(lambda case: self.bytecode_only(*case[0], flags=case[1]), alone)))
+            ran = list(pool.map(lambda case: self.vm(*case[0], flags=case[1], stops=case[2]), cases))
+        total, codes = {}, set()
+        for case, want, (got, counters, text) in zip(cases, (results[case[:2]] for case in cases), ran, strict=True):
+            assert (got.code, got.stdout, got.stderr) == (want.code, want.stdout, want.stderr), case
+            assert ("library taken" in text) == taken, text
+            codes |= set(re.findall(r"RUNTIME-[A-Z-]+", want.stderr))
+            total = {key: total.get(key, 0) + value for key, value in counters.items()}
+        return total, codes
+
+
+@pytest.fixture(scope="module")
+def build(tmp_path_factory):
+    made = {}
+    translator = compile_translator(tmp_path_factory.mktemp("translator"))
+
+    def built(source, edit=("", ""), version=VERSION):
+        key = (source, edit, version)
+        if key not in made:
+            made[key] = Runs(translator, tmp_path_factory.mktemp("aot"), source, tool("cc"), ["-O2"], edit, version)
+        return made[key]
+
+    return built
+
+
+# Each line has the steps so far, so a step that is counted twice or lost shows.
+CALLS = [("nested", 40, 100), ("nested", 9, 7), ("callee", 30, 100), ("callee", 9, 5), ("deep", 30), ("deep", 1500),
+         ("passes", 30, 100), ("passes", 7, 5), ("ticks", 60, 1), ("even?", 3000, 0), ("odd?", 61, 0),
+         ("fails_last", 6, 0), ("fails_here", 7, 0), ("fails_there", 6, 0), ("enters_circle", 40), ("simple", 5000)]
+
+
+def calls_main(calls):
+    lines = ["  dive(System.args()[1].to_i.unwrap!, System.args()[0].to_i.unwrap!)"]
+    dive = ["def dive(n: Int, which: Int) -> Void", "  IO.flush()", "  if n > 0", "    dive(n - 1, which)", '    puts("back #{n}")', "    return", "  end", "", "  for _ in 0...3", "    case which"]
+    dive += ["      %d -> puts(%s(%s))" % (at, name, ", ".join(map(str, args))) for at, (name, *args) in enumerate(calls)]
+    dive += ["      _ -> puts(0)", "    end", "    puts(System.Profile.steps())", "  end", "end", ""]
+    return "\n".join(dive) + "\n", "\n".join(lines) + "\n"
+
+
+def with_main(source, helpers, main):
+    head, _, _ = source.rpartition("def main() -> Void")
+    return "%s%s\ndef main() -> Void\n%send\n" % (head, helpers, main)
+
+
+@pytest.fixture(scope="module")
+def calls(build):
+    return build(with_main(GIVES_UP, *calls_main(CALLS)))
+
+
+def args_of(name, dive=0):
+    return [(str(at), str(dive)) for at, call in enumerate(CALLS) if name in ("", call[0])]
+
+
+@pytest.mark.parametrize("jit", ["on", "off", "always"])
+@pytest.mark.parametrize("schedulers", sorted({ONE, "4"}))
+def test_a_run_gives_what_it_gives_as_bytecode(calls, jit, schedulers):
+    flags = ("--jit", jit, "--schedulers", schedulers)
+    total, codes = calls.compare([(args, flags, stops) for args in args_of("") + args_of("callee", 300)
+                                  for stops in [None, 0, 1, 2, 7]])
+    assert codes == {"RUNTIME-DIVISION-BY-ZERO"}
+    assert total["entries"] > 1000 and total["passes"] > 1000 and total["give_ups"] > 1000, total
+
+
+def test_the_step_budget_ends_a_run_at_the_same_step(calls):
+    cases = [(args, ("--schedulers", schedulers, "--max-steps", str(steps)), stops)
+             for name, schedulers, stops in [("nested", ONE, None), ("callee", "4", None), ("passes", ONE, 3), ("ticks", "4", 0),
+                                             ("fails_here", ONE, 0), ("even?", ONE, None)]
+             for args in args_of(name)[:1] for steps in [*range(40, 700, 23), 2050, 9001, 20000]]
+    total, codes = calls.compare(cases)
+    assert codes >= {"RUNTIME-STEP-LIMIT", "RUNTIME-DIVISION-BY-ZERO"} and total["give_ups"] > 50, (codes, total)
+
+
+def test_the_depth_ends_a_run_at_the_same_call(calls):
+    cases = [(args, ("--max-depth", str(depth), "--jit", jit, "--schedulers", "4"), stops) for jit in ["on", "off"] for stops in [None, 2]
+             for args in args_of("deep") + args_of("callee", 20) for depth in [3, 21, 24, 27, 32, 33, 34, 700, 1501, 1502, 1503]]
+    total, codes = calls.compare(cases)
+    assert codes >= {"RUNTIME-STACK-OVERFLOW"} and total["entries"] > 100, (codes, total)
+
+
+@host_only(not TARGET_OS.startswith("linux"), "the stack of the main thread is set with ulimit -s")
+@pytest.mark.parametrize("stack, schedulers, taken", [("1024", "1", False), ("1024", "4", True), ("unlimited", "1", True)])
+def test_a_deep_recursion_under_a_small_or_unlimited_stack(build, stack, schedulers, taken):
+    main = "  puts(locals(1, 511))\n  puts(locals(2, 3000))\n"
+    built = build(program(many_locals(), main=main))
+    flags = ("--schedulers", schedulers)
+    got, counters, text = built.vm(flags=flags, shell="ulimit -s %s; " % stack)
+    want = built.bytecode_only(flags=flags)
+    assert (got.code, got.stdout, got.stderr) == (0, want.stdout, "")
+    assert ("library taken" in text, "stack of the main thread" in text) == (taken, not taken), text
+    assert counters.get("give_ups", 0) == taken
+
+
+CHAIN = """\
+def chain(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  chain(n - 1, deep(600) + total)
+end
+"""
+DEEP = """\
+def deep(n: Int) -> Int
+  return 1 if n <= 0
+
+  deep(n - 1) + 1
+end
+"""
+
+
+@pytest.mark.parametrize("jit", ["always", "on", "off"])
+def test_a_kernel_that_gives_up_is_left_to_the_bytecode_and_the_jit(build, jit):
+    main = "  for _ in 0...20\n    puts(chain(9, 0) + deep(100))\n  end\n"
+    got, counters, text = build(program(CHAIN, DEEP, main=main)).vm(flags=("--jit", jit), trace="aot,jit")
+    assert (got.code, got.stdout) == (0, "5510\n" * 20)
+    # One for chain, with the deep that is inside its kernel, and one for the kernel of deep itself.
+    assert (counters["entries"], counters["give_ups"]) == (2, 2), counters
+    if jit == "always":
+        assert "compile function=chain" in text and "compile function=deep" in text, text
+
+
+# Every second task goes deeper than a kernel can, while the others are in the same kernel or stopped at its pass.
+@pytest.mark.parametrize("jit", ["always", "on", "off"])
+def test_a_kernel_is_dropped_while_other_tasks_are_in_it(build, jit):
+    built = build(program(DEEP, """\
+def mixed(n: Int, d: Int) -> Int
+  total = 0
+  for i in 0...n
+    Task.pass()
+    total += deep(d + i % 2)
+  end
+
+  total
+end
+""", main="  puts(Task.map((0...64).to_a, 64, 60000) do |k| ok(mixed(200, 10 + k % 2 * 600)) end)\n"))
+    flags = ("--schedulers", "4", "--jit", jit)
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
+    want = "[%s]\n" % ", ".join(["ok(2300)", "ok(122300)"] * 32)
+    assert (got.code, got.stdout, got.stderr) == (0, want, "")
+    assert built.bytecode_only(flags=flags).stdout == want
+    assert counters["passes"] > 0 and counters["give_ups"] >= 1, counters
+    if jit == "always":
+        assert "compile function=mixed" in text, text
+
+
+# before_tail tail-calls a function that has JIT code and no kernel, so its frame ends in compiled code.
+@pytest.mark.parametrize("jit", ["always", "on", "off"])
+def test_the_other_kernels_stay_after_one_gives_up(build, jit):
+    built = build("""\
+@Native(pure)
+def busy(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total = (total + i) % 1000
+  end
+
+  total
+end
+
+@Native(pure)
+def before_tail(n: Int) -> Int
+  return n if n <= 0
+
+  falls(n, 0)
+end
+
+def falls(n: Int, sum: Int) -> Int
+  for i in 0...3
+    sum = (sum + i) % 7
+  end
+  return sum if n <= 0
+
+  falls(n - 1, sum) + 1
+end
+
+def rounds(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += busy(100 + i % 3) + before_tail(3)
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(rounds(300) + before_tail(2000))
+  puts(rounds(50))
+end
+""")
+    flags = ("--jit", jit)
+    got, counters, _ = built.vm(flags=flags)
+    assert (got.code, got.stdout) == (0, built.bytecode_only(flags=flags).stdout)
+    assert (counters["entries"], counters["give_ups"]) == (300 + 300 + 1 + 50, 1), counters
+
+
+@host_only(not WINDOWS, "the stack of the main thread of Windows")
+def test_one_scheduler_takes_no_library_on_windows(build):
+    built = build(with_main(program(BUSY), "", "  puts(busy(5000))\n"))
+    got, counters, text = built.vm(flags=("--schedulers", "1"))
+    assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), got
+    assert "library refused" in text and "stack of the main thread" in text, text
+
+
+# spin never passes; step_by gives turns.
+SPINS = """\
+def spin(n: Int) -> Int
+  total = n
+  while total >= 0
+    total = (total * 3 + 1) % 1000
+  end
+
+  total
+end
+"""
+STEP_BY = """\
+def step_by(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i % 7
+    if i % 500 == 0
+      Task.pass()
+    end
+  end
+
+  total
+end
+"""
+BUSY = """\
+def busy(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total = (total + i) % 1000
+  end
+
+  total
+end
+"""
+
+
+SOON = scaled(200)
+
+
+def spinning(main):
+    """main with a kernel running in another task, which spins since SOON milliseconds."""
+    return with_main(program(SPINS), "", """\
+  starts: Channel[Int] = Channel.new(1)
+  Task.spawn do
+    _ = Channel.send(starts, 1, 1000)
+    spin(1)
+  end
+  _ = Channel.recv(starts, 10000)
+  Task.sleep(%d)
+""" % SOON + main)
+
+
+FOUR = ("--schedulers", "4")
+ENDS = {
+    "main ends": (spinning("  return\n"), FOUR, 0, ""),
+    # Each spinner that lives on would hold one of the two schedulers.
+    "cancel": (with_main(program(SPINS), "", """\
+  for n in 0...4
+    spinner = Task.spawn do spin(n) end
+    Task.sleep(%d)
+    Task.cancel(spinner)
+    puts("cancelled #{n}")
+  end
+""" % SOON), ("--schedulers", "2"), 0, ""),
+    "timeout": (with_main(program(SPINS), "", '  puts(Task.map([1, 2, 3, 4, 5, 6], 3, %d) do |n| ok(spin(n)) end)\n' % (2 * SOON)), FOUR, 0, ""),
+    "crash of a linked task": (with_main(program(SPINS), "", """\
+  Task.spawn_link do
+    Task.sleep(%d)
+    puts(1 / System.args().size)
+  end
+  puts(spin(1))
+""" % SOON), FOUR, 1, "RUNTIME-DIVISION-BY-ZERO"),
+    "steps of another task": (spinning("  Task.sleep(20000)\n"), (*FOUR, "--max-steps", "30000000"), 1, "RUNTIME-STEP-LIMIT"),
+    "failure of another task": (spinning('  puts([1][System.args().size + 5])\n'), FOUR, 1, "RUNTIME-"),
+}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_a_kernel_that_never_passes_ends_with_what_ends_it(build, name):
+    source, flags, code, error = ENDS[name]
+    built = build(source)
+    start = time.monotonic()
+    got, counters, _ = built.vm(flags=flags)
+    took = time.monotonic() - start
+    assert (got.code, error in got.stderr) == (code, True), got
+    assert counters["give_ups"] >= 1 and took < scaled(5), (counters, took)
+    if code == 0:
+        assert got.stdout == built.bytecode_only(flags=flags).stdout
+
+
+@host_only(WINDOWS, "a POSIX signal")
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("times", [1, 2])
+def test_sigint_ends_a_kernel_that_never_passes(build, tmp_path, schedulers, times):
+    built = build(with_main(program(SPINS), "", '  puts("ready")\n  IO.flush()\n  puts(spin(1))\n'))
+    log = tmp_path / "trace"
+    vm = start_vm(built.bytecode, flags=("--schedulers", schedulers), env={
+        "AGENTICA_VM_TEST_AOT": built.library, "AGENTICA_VM_TRACE": "aot", "AGENTICA_VM_TRACE_FILE": log})
+    try:
+        assert vm.next_line() == "ready"
+        time.sleep(SOON / 1000)
+        start = time.monotonic()
+        for _ in range(times):
+            vm.process.send_signal(signal.SIGINT)
+        assert vm.process.wait(scaled(10)) == -signal.SIGINT
+        assert time.monotonic() - start < scaled(3)
+        assert "aot run entries=1 " in log.read_text(encoding="utf-8")
+    finally:
+        vm.stop()
+
+
+@one_scheduler
+def test_a_ticker_runs_beside_a_kernel_that_passes(build):
+    built = build(with_main(program(STEP_BY), "", """\
+  ticker = Task.spawn do
+    for n in 1..5
+      Task.sleep(2)
+      puts("tick #{n}")
+    end
+  end
+  puts(step_by(20_000_000))
+  Task.await(ticker)
+"""))
+    got, counters, _ = built.vm(flags=("--schedulers", "1"))
+    lines = got.stdout.splitlines()
+    assert lines[:5] == ["tick %d" % n for n in range(1, 6)] and len(lines) == 6, got
+    assert counters["passes"] == 40_000 and counters["give_ups"] == 0
+
+
+@one_scheduler
+def test_the_steps_of_a_kernel_end_the_turn_that_called_it(build):
+    built = build(with_main(program(BUSY), "", """\
+  other = Task.spawn do
+    for _ in 0...8
+      puts("other #{busy(3000)}")
+    end
+  end
+  for _ in 0...8
+    puts("main #{busy(3000)}")
+  end
+  Task.await(other)
+"""))
+    got, counters, _ = built.vm(flags=("--schedulers", "1"))
+    assert got.stdout == built.bytecode_only(flags=("--schedulers", "1")).stdout == "main 500\nother 500\n" * 8
+    assert counters["entries"] == 16
+
+
+# The registers below a kernel's frame hold lists, which the collections that the others start must keep.
+LISTS = """\
+  sums = Task.map((0...8).to_a, 8, 60000) do |seed|
+    words = ["seed #{seed}"]
+    for round in 0...40
+      words = words.append("word #{round} #{busy(3000) + step_by(1200)}")
+      junk = (0...200).to_a.map { |n| "junk #{n} #{seed}" }
+      words = words.append(junk[round])
+    end
+    ok(words.join(",").size + busy(words.size))
+  end
+  puts(sums)
+"""
+
+
+@pytest.mark.parametrize("stops", [None, 0, 3])
+def test_tasks_that_collect_and_move_beside_kernels_keep_their_values(build, stops):
+    built = build(with_main(program(BUSY, STEP_BY), "", LISTS))
+    for young in ["off", "all"]:
+        got, counters, _ = built.vm(flags=("--schedulers", "4"), stops=stops, env={"AGENTICA_GC_YOUNG": young})
+        assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only().stdout, "")
+        assert counters["entries"] >= 640 and (stops == 3 or counters["passes"] >= 900), counters
+
+
+EXTERN = """\
+extern "libc.so.6"
+  callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
+  def qsort(base: C.Pointer, n: C.Long, size: C.Long, cmp: Cmp) -> Void
+end
+
+"""
+CALLBACK = with_main(program(EXTERN + BUSY), """\
+def by_value(a: C.Pointer, b: C.Pointer) -> Int
+  Native.get_int32(a, 0) - Native.get_int32(b, 0) + busy(1000) - busy(1000)
+end
+""", """\
+  buf = Native.memory_pointer(4 * 8)
+  for i in 0...8
+    Native.put_int32(buf, i * 4, i * 7 % 11)
+  end
+  qsort(buf, 8, 4, Native.callback(Cmp, &by_value))
+  puts((0...8).to_a.map { |i| Native.get_int32(buf, i * 4) })
+""")
+
+
+@host_only(not TARGET_OS.startswith("linux"), "the program names the C library by glibc's file, libc.so.6")
+def test_no_kernel_runs_in_a_callback_from_c(build):
+    got, counters, text = build(CALLBACK).vm()
+    assert (got.code, got.stdout, got.stderr) == (0, "[0, 2, 3, 5, 6, 7, 9, 10]\n", "")
+    assert "library taken" in text and not counters
+
+
+def test_coverage_and_denied_native_code_run_the_bytecode(build, tmp_path):
+    built = build(with_main(program(BUSY), "", "  puts(busy(5000))\n"))
+    covered, counters, text = built.vm(flags=("--coverage", tmp_path / "out.lcov"), env={"AGENTICA_SCHEDULERS": 4})
+    assert covered.stdout == "500\n" and not counters and "library taken" in text, text
+    assert re.search(r"^DA:\d+,5000$", (tmp_path / "out.lcov").read_text(encoding="utf-8"), re.M)
+    for flag in ["--deny-native", "--sandbox"]:
+        denied, counters, text = built.vm(flags=(flag,))
+        assert denied.stdout == "500\n" and not counters and "native code is denied" in text
+
+
+def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_path):
+    source = with_main(program(BUSY), "", "  puts(busy(5000))\n")
+    good = build(source)
+    row = re.search(r"\{0, 1, (\d+), (\d+), points0, 1, enter0\}", (good.bytecode.parent / "program.c").read_text())
+    registers, instructions = row.groups()
+
+    def table(new):
+        return build(source, edit=(row[0], new)).library
+
+    whole = good.library.read_bytes()
+    files = {"text": b"not a library", "empty": b"", **{"cut-%d" % size: whole[:size] for size in
+             ([] if WINDOWS else [3, 40, 100, 3000, 5000, len(whole) // 2])}}
+    for name, content in files.items():
+        (tmp_path / name).write_bytes(content)
+    (tmp_path / "folder").mkdir()
+    refused = [
+        ("of contract 2 ", build(source, edit=("  AGC_AOT_VERSION, sizeof", "  2, sizeof")).library),
+        ("values of 8 bytes", build(source, edit=("AGC_AOT_VERSION, sizeof(agc_aot_value)", "AGC_AOT_VERSION, 8")).library),
+        ("another program", build(source, version="0.0.1").library),
+        ("not of function 0 ", table("{0, 2, %s, %s, points0, 1, enter0}" % (registers, instructions))),
+        ("not of function 1 ", table("{1, 1, %s, %s, points0, 1, enter0}" % (registers, instructions))),
+        ("not of function 99 ", table("{99, 1, %s, %s, points0, 1, enter0}" % (registers, instructions))),
+        ("not of function 0 ", table("{0, 1, 127, %s, points0, 1, enter0}" % instructions)),
+        ("not of function 0 ", table("{0, 1, %s, 999, points0, 1, enter0}" % registers)),
+        ("not of function 0 ", table("{0, 1, %s, %s, points0, 0, enter0}" % (registers, instructions))),
+        ("not of function 0 ", table("{0, 1, %s, %s, points0, 1, 0 ? enter0 : 0}" % (registers, instructions))),
+        ("agentica_aot", build(source, edit=("agc_aot_library agentica_aot =", "agc_aot_library other_name =")).library),
+        ("", tmp_path / "missing"), ("", tmp_path / "folder"), *(("", tmp_path / name) for name in files)]
+    for reason, library in refused:
+        got, counters, log = good.vm(library=library)
+        assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), (reason, got)
+        why = re.search(r'aot library refused why="?(.+)', log)
+        assert why and reason in why[1], (reason, library, log)
