@@ -13,8 +13,9 @@
 #define AGC_AOT_WHY 512
 
 /* The library of a run. `kernels` is by function index, NULL for a function without one; it points into the library,
-   which stays open until the process ends. `left_out` is what the JIT had decided for a function with a kernel. The counters are those of the aot trace, and `longest` the function of the
-   entry that held its scheduler for `longest_ns`. */
+   which stays open until the process ends. `left_out` is what the JIT had decided for a function with a kernel.
+   The counters are those of the aot trace, and `longest` the function of the entry that held its scheduler for
+   `longest_ns`. */
 typedef struct agc_aot {
   _Atomic(const agc_aot_function *) *kernels;
   agc_jit_left_out *left_out;

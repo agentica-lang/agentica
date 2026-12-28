@@ -455,7 +455,7 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         ("not of function 0 ", table("{0, 1, %s, 999, points0, 1, enter0}" % registers)),
         ("not of function 0 ", table("{0, 1, %s, %s, points0, 0, enter0}" % (registers, instructions))),
         ("not of function 0 ", table("{0, 1, %s, %s, points0, 1, 0 ? enter0 : 0}" % (registers, instructions))),
-        ("symbol", build(source, edit=("agc_aot_library agentica_aot =", "agc_aot_library other_name =")).library),
+        ("agentica_aot", build(source, edit=("agc_aot_library agentica_aot =", "agc_aot_library other_name =")).library),
         ("", tmp_path / "missing"), ("", tmp_path / "folder"), *(("", tmp_path / name) for name in files)]
     for reason, library in refused:
         got, counters, log = good.vm(library=library)

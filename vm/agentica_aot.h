@@ -124,10 +124,10 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
    result  out: the value of AGC_AOT_RETURN.
    more    asks for steps. The VM returns false when the run is over, a stop signal came, the task was cancelled, a
            task linked to it crashed, or the budget cannot bring `left` to 0 or more. Else it fills `left` up to a
-           window, or as far as the budget goes, and adds the same number to `kept`. With several schedulers it first fires the timers that are due on
-           this one and gives the task in its slot to the others: the timeout of a Task.map is one of them. When every
-           scheduler is in a kernel nobody is left to run a task: only what `more` looks at then ends one, and Task.pass
-           is the way out. */
+           window, or as far as the budget goes, and adds the same number to `kept`. With several schedulers it
+           first fires the timers that are due on this one and gives the task in its slot to the others: the timeout of
+           a Task.map is one of them. When every scheduler is in a kernel nobody is left to run a task: only what `more`
+           looks at then ends one, and Task.pass is the way out. */
 typedef struct agc_aot_call agc_aot_call;
 struct agc_aot_call {
   int64_t left, kept;
