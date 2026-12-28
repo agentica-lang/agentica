@@ -14,7 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- An `if` with an `else` that ends a block gives the block its value, as a `case` does (#2451).
+- An `if` with an `else` that ends a block gives its value where the block must give one, as in `map` (#2451).
 
 ## [0.50.0] - 2026-12-26
 

@@ -234,9 +234,10 @@ section for the area you are changing.
   with an expression and the block's result is not `Void`, and records its type
   by node id, which is how lowering (`final_case`) tells the two apart. A last
   `if` with `else`, and a `case` with an arm that ends otherwise, go through
-  `final_branches`: `Ast.tail_returns` puts an implicit `return` in each branch,
-  as the parser does for a def, and lowering does the same when the node has a
-  type. Lowering
+  `final_branches`: where the block must give a value (`value_required?`; a call
+  that refuses a `Void` block passes `required`), `Ast.tail_returns` puts an
+  implicit `return` in each branch, as the parser does for a def, and lowering
+  does the same when the node has a type. Lowering
   reaches a value `case` through `Cx.case_value`.
 
 ## Enums and pattern matching
