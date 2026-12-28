@@ -58,7 +58,7 @@ static inline const agc_aot_function *agc_aot_at(const agc_aot *aot, uint32_t fu
    vm->turn_left are right, the counter is not used until the caller sets it again). AGC_AOT_RETURN writes *RESULT and
    leaves the frame; after the other two the frame is where the interpreter goes on. A kernel that gave up is dropped for
    the rest of the run, unless the turn has to end: its function runs as if the library had none. So is one whose entries
-   do too few steps to pay for themselves, once the JIT can have its function. Never fails. */
+   do too few steps to pay for themselves, when its function would run as JIT code. Never fails. */
 agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value *result);
 
 /* The top frame at a reload of the turn loop: enters its kernel when it has one that takes its pc. COMPILED_NONE: go on

@@ -112,18 +112,38 @@ static bool drop(agc_runtime *rt, uint32_t function) {
 #define ENTRY_STEPS 80
 #define DEBT_LIMIT ((int64_t)20000 * ENTRY_STEPS)
 
-/* Adds what this scheduler counted for KERNEL to the sum of all. Large entries pay for small ones, so a function is
-   dropped only when all its entries together were slower than the JIT's. One that the JIT will not compile keeps its
-   kernel, as the interpreter is slower from some 20 steps on. */
-static __attribute__((noinline)) void settle(agc_runtime *rt, const agc_aot_function *kernel, int64_t *debt) {
+/* Whether FUNCTION, whose frame is on top of T, would run as JIT code without its kernel. `on` compiles one without a
+   loop of its own, such as a recursion, only for a caller that has code. A native frame below is a call of it as a
+   block, which the caller under that frame started. */
+static bool jit_takes(const agc_runtime *rt, const agc_task *t, uint32_t function) {
+  const agc_jit *jit = rt->jit;
+  agc_jit_left_out was = rt->aot->left_out[function];
+  if (atomic_load_explicit(&jit->spent, memory_order_relaxed)) return false;
+  if (!was.native_only) return !was.skip;
+  size_t below = t->frame_count - 1;
+  if (below && t->frames[below - 1].native) {
+    if (!was.skip) return true;
+    below--;
+  }
+  if (!below || t->frames[below - 1].native) return false;
+  return atomic_load_explicit(&jit->code[t->frames[below - 1].function], memory_order_relaxed) != NULL;
+}
+
+/* Adds what this scheduler counted for KERNEL, of the frame on top, to the sum of all. Large entries pay for small
+   ones, so a function is dropped only when all its entries together were slower than the JIT's. One that would go to
+   the interpreter, which is slower from some 20 steps on, keeps its kernel and starts again with no debt. */
+static __attribute__((noinline)) void settle(agc_vm *vm, const agc_aot_function *kernel, int64_t *debt) {
+  agc_runtime *rt = vm->rt;
   agc_aot *aot = rt->aot;
   uint32_t function = kernel->function;
   int64_t owed = atomic_fetch_add_explicit(&aot->owed[function], *debt, memory_order_relaxed) + *debt;
   *debt = 0;
-  agc_jit_left_out was = aot->left_out[function];
-  if (owed < DEBT_LIMIT || (was.skip && !was.native_only) ||
-      atomic_load_explicit(&rt->jit->spent, memory_order_relaxed) || !drop(rt, function))
+  if (owed < DEBT_LIMIT) return;
+  if (!jit_takes(rt, vm->task, function)) {
+    atomic_store_explicit(&aot->owed[function], 0, memory_order_relaxed);
     return;
+  }
+  if (!drop(rt, function)) return;
   const agc_string *name = aot->program->functions[function].name;
   AGC_TRACE(aot->trace, AGC_TRACE_AOT, "kernel dropped function=%.*s why=few steps an entry",
             agc_trace_len(name->bytes), name->data);
@@ -134,7 +154,7 @@ static inline void weigh(agc_vm *vm, const agc_aot_function *kernel, bool return
   const agc_aot *aot = vm->rt->aot;
   int64_t *debt = &aot->debts[vm->index * aot->stride + (size_t)(kernel - aot->table)];
   *debt += (returned ? ENTRY_STEPS : 0) - steps;
-  if (*debt <= -DEBT_LIMIT || *debt >= DEBT_LIMIT) settle(vm->rt, kernel, debt);
+  if (*debt <= -DEBT_LIMIT || *debt >= DEBT_LIMIT) settle(vm, kernel, debt);
 }
 
 /* `more` of the contract. The timers of this scheduler fire here, and a task that it woke goes to another one, as while

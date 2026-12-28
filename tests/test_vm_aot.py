@@ -310,8 +310,9 @@ FEW = "kernel dropped function=busy "
 def test_a_function_of_few_steps_goes_back_to_the_jit(build, schedulers, jit):
     built = build(with_main(program(BUSY), ROUNDS, TINY * 2))
     flags = ("--schedulers", schedulers, "--jit", jit)
-    got, counters, text = built.vm(flags=flags)
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
     assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert ("compile function=busy " in text) == (jit != "off"), text
     if jit == "off":
         assert (counters["entries"], text.count(FEW)) == (160_000, 0), counters
     else:
@@ -331,6 +332,35 @@ def test_a_function_with_work_keeps_its_kernel(build, schedulers, main, entries)
     got, counters, text = built.vm(flags=flags)
     assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
     assert (counters["entries"], FEW in text) == (entries, False), counters
+
+
+# `on` compiles a recursion only for a compiled caller: the loop of from_a_loop is one, the block given to map is not.
+@pytest.mark.parametrize("called, dropped", [("(0...200000).to_a.map { |n| fib(2 + n % 2) }.sum", False),
+                                             ("from_a_loop(200000)", True)], ids=["interpreted", "compiled"])
+def test_a_recursion_goes_back_to_the_jit_only_from_a_compiled_caller(build, called, dropped):
+    built = build(with_main(program("""\
+def fib(n: Int) -> Int
+  return n if n < 2
+
+  fib(n - 1) + fib(n - 2)
+end
+"""), """\
+def from_a_loop(k: Int) -> Int
+  before = System.Profile.steps()
+  total = 0
+  for n in 0...k
+    total += fib(2 + n % 2)
+  end
+
+  total + System.Profile.steps() - before
+end
+""", "  puts(from_a_loop(1000))\n  puts(%s)\n  puts(System.Profile.steps())\n" % called))
+    flags = ("--schedulers", "1", "--jit", "on")
+    got, counters, text = built.vm(flags=flags, trace="aot,jit")
+    assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert "compile function=from_a_loop " in text, text
+    assert ("kernel dropped function=fib " in text, "compile function=fib " in text) == (dropped, dropped), text
+    assert (counters["entries"] < 201_000) == dropped, counters
 
 
 def test_the_turns_of_a_function_that_passes_do_not_count_as_entries(build):
