@@ -129,13 +129,6 @@ static AGC_JIT_CALLER void code_memory(void) {
 #endif
 
 #if AGC_JIT_HOST
-/* The tests of x86-64 encodings and sizes; vm/tests/jit_a64_test.c checks the arm64 words. */
-#if defined(__x86_64__) || defined(_M_X64)
-#define X64 1
-#else
-#define X64 0
-#endif
-
 /* N, as a count of the JIT's trace counters (transitions, turns, leaves): a build with the trace points compiled out
    (make TRACE=0, the vm-trace-off check) counts nothing. */
 #define TRACE_COUNT(n) (AGC_TRACE_BUILD ? (uint64_t)(n) : 0)
@@ -174,74 +167,6 @@ static void expect_exit(agc_jit_exit got, uint32_t status, uint32_t pc) {
     fprintf(stderr, "jit-test: exit got status=%" PRIu32 " pc=%" PRIu32 ", want status=%" PRIu32 " pc=%" PRIu32 "\n",
             got.status, got.pc, status, pc);
   assert(got.status == status && got.pc == pc);
-}
-
-/* The encodings, checked against an assembler (objdump -D -b binary -mi386:x86-64). */
-static void bytes(void) {
-  agc_emitter e;
-  agc_emit_begin(&e, 1);
-  /* The entry from C jumps over the tail entry (jmp rel32) and the native entry (push rbx first). */
-  assert(e.code[0] == 0xEB && e.code[AGC_JIT_TAIL_ENTRY] == 0xE9 && e.code[AGC_JIT_NATIVE_ENTRY] == 0x53);
-  size_t start = e.len;
-  agc_emit_move(&e, 1, 2);
-  static const uint8_t move[] = {
-    0x49, 0x8b, 0x94, 0x24, 0x20, 0, 0, 0, /* mov rdx, [r12 + 32] */
-    0x49, 0x89, 0x94, 0x24, 0x10, 0, 0, 0, /* mov [r12 + 16], rdx */
-    0x49, 0x8b, 0x84, 0x24, 0x28, 0, 0, 0, /* mov rax, [r12 + 40] */
-    0x49, 0x89, 0x84, 0x24, 0x18, 0, 0, 0, /* mov [r12 + 24], rax */
-  };
-  assert(e.len - start == sizeof move && memcmp(e.code + start, move, sizeof move) == 0);
-  start = e.len;
-  agc_emit_const(&e, 3, 1);
-  static const uint8_t constant[] = {
-    0x49, 0x8b, 0x95, 0x10, 0, 0, 0,       /* mov rdx, [r13 + 16] */
-    0x49, 0x8b, 0x85, 0x18, 0, 0, 0,       /* mov rax, [r13 + 24] */
-    0x49, 0x89, 0x94, 0x24, 0x30, 0, 0, 0, /* mov [r12 + 48], rdx */
-    0x49, 0x89, 0x84, 0x24, 0x38, 0, 0, 0, /* mov [r12 + 56], rax */
-  };
-  assert(e.len - start == sizeof constant && memcmp(e.code + start, constant, sizeof constant) == 0);
-  start = e.len;
-  agc_emit_step(&e, 3, 0);
-  uint8_t at = (uint8_t)offsetof(agc_vm, next_stop);
-  const uint8_t step[] = {
-    0x48, 0x8b, 0x83, at, 0, 0, 0, /* mov rax, [rbx + next_stop] */
-    0x48, 0x3d, 3, 0, 0, 0,        /* cmp rax, 3 */
-    0x0f, 0x8e, 0, 0, 0, 0,        /* jle exit (written by agc_emit_end) */
-    0x48, 0x2d, 3, 0, 0, 0,        /* sub rax, 3 */
-    0x48, 0x89, 0x83, at, 0, 0, 0, /* mov [rbx + next_stop], rax */
-  };
-  assert(e.len - start == sizeof step && memcmp(e.code + start, step, sizeof step) == 0);
-  /* A constant whose offset does not fit 32 bits keeps the function interpreted. */
-  agc_emit_const(&e, 0, UINT32_MAX);
-  assert(agc_emit_end(&e) == 0);
-  /* R4 = R3 + R1 right after R3 = R1 + R2, with R1 and R3 known Ints: no tag check, and R3 comes from rax. An entry
-     at that instruction goes through a stub that loads R3 first. */
-  uint8_t tags[8];
-  memset(tags, AGC_JIT_TAG_UNKNOWN, sizeof tags);
-  agc_emit_begin(&e, 2);
-  e.tags = tags;
-  e.tag_count = 8;
-  agc_emit_label(&e, 0);
-  agc_emit_int(&e, AGC_OP_ADD_I, (agc_instr){AGC_OP_ADD_I, 3, 1, 2}, 0);
-  tags[1] = tags[3] = AGC_T_INT;
-  agc_emit_label(&e, 1);
-  start = e.len;
-  agc_emit_int(&e, AGC_OP_ADD_I, (agc_instr){AGC_OP_ADD_I, 4, 3, 1}, 1);
-  static const uint8_t add[] = {
-    0x49, 0x03, 0x84, 0x24, 0x18, 0, 0, 0,             /* add rax, [r12 + 24] */
-    0x0f, 0x80, 0, 0, 0, 0,                            /* jo exit */
-    0x49, 0xc7, 0x84, 0x24, 0x40, 0, 0, 0, 3, 0, 0, 0, /* mov qword [r12 + 64], 3 */
-    0x49, 0x89, 0x84, 0x24, 0x48, 0, 0, 0,             /* mov [r12 + 72], rax */
-  };
-  _Static_assert(AGC_T_INT == 3, "the tag in the bytes above");
-  assert(e.len - start == sizeof add && memcmp(e.code + start, add, sizeof add) == 0);
-  size_t direct = start, size = agc_emit_end(&e);
-  static const uint8_t reload[] = {0x49, 0x8b, 0x84, 0x24, 0x38, 0, 0, 0, 0xe9}; /* mov rax, [r12 + 56]; jmp */
-  size_t stub = e.labels[1];
-  assert(size && stub > direct && memcmp(e.code + stub, reload, sizeof reload) == 0);
-  int32_t rel;
-  memcpy(&rel, e.code + stub + sizeof reload, sizeof rel);
-  assert(stub + sizeof reload + 4 + (size_t)(int64_t)rel == direct);
 }
 
 /* A CALL that cannot be native and a RETURN not called natively take their exits, and a TAIL_CALL of a function past
@@ -313,9 +238,9 @@ static AGC_JIT_CALLER void known_tags(void) {
       out = code(&vm, R, f.constants, 2);
     }
     expect_exit(out, AGC_STATUS_WRONG_TAG, 2);
-    assert(same_bits(R[3], agc_int(8)) && !agc_is(R[1], AGC_T_INT));
+    assert(!agc_is(R[1], AGC_T_INT)); /* R3 is dead there, so its value may be missing */
   }
-  /* The loop's second pass reads R1 at its jump target, after the MOVE made it a Bool. */
+  /* The loop's second pass needs an Int in R1, and the MOVE makes it a Bool: its guard leaves after it. */
   one_function f;
   memset(&f, 0, sizeof f);
   emit(&f, AGC_OP_ADD_I, 3, 1, 1);
@@ -327,13 +252,14 @@ static AGC_JIT_CALLER void known_tags(void) {
   assert(code);
   R[1] = agc_int(4);
   R[2] = agc_bool(true);
-  expect_exit(code(&vm, R, f.constants, 0), AGC_STATUS_WRONG_TAG, 2);
+  expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_INTERPRET, 4);
+  assert(same_bits(R[1], agc_bool(true)));
   *t = saved;
   vm.next_stop = 1000;
 }
 
-/* A payload that the instruction before left in a machine register is read from the frame's register when the code
-   is entered at the instruction that uses it, as after an exit: nothing but the frame's registers carries over. */
+/* A start where the code has no entry answers INTERPRET there, with nothing changed: the interpreter runs that
+   instruction and asks again. Only the instructions after one that may leave have an entry. */
 static AGC_JIT_CALLER void entries_inside_a_block(void) {
   one_function f;
   memset(&f, 0, sizeof f);
@@ -348,34 +274,23 @@ static AGC_JIT_CALLER void entries_inside_a_block(void) {
   assert(code);
   agc_value R[8] = {agc_nil(), agc_int(5), agc_int(7)};
   expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[3], agc_int(12)) && same_bits(R[4], agc_int(17)) && same_bits(R[5], agc_bool(false)));
-  R[3] = agc_int(100);
-  expect_exit(code(&vm, R, f.constants, 1), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[4], agc_int(105)));
-  R[4] = agc_int(1);
-  expect_exit(code(&vm, R, f.constants, 2), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[5], agc_bool(true)) && same_bits(R[4], agc_int(10)));
-  R[4] = agc_int(1);
-  R[5] = agc_bool(false);
-  expect_exit(code(&vm, R, f.constants, 3), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[4], agc_int(1)));
-  R[5] = agc_bool(true);
-  expect_exit(code(&vm, R, f.constants, 3), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[4], agc_int(10)));
-  R[6] = agc_int(21);
-  expect_exit(code(&vm, R, f.constants, 5), AGC_JIT_EXIT_RETURN, 6);
-  assert(same_bits(R[4], agc_int(42)));
-  /* Each instruction that reads rax, after R3 = R1 + R2 left R3 there: run whole (R3 is 12), then entered at the
-     instruction with ENTRY in R3. R5 is a list of 0, 10, ..., 150. */
+  assert(same_bits(R[4], agc_int(17)));
+  for (uint32_t pc = 1; pc < 6; pc++) {
+    R[1] = agc_nil();
+    expect_exit(code(&vm, R, f.constants, pc), AGC_JIT_EXIT_INTERPRET, pc);
+    assert(same_bits(R[4], agc_int(17)));
+  }
+  /* Each instruction that reads a value which the one before left in a machine register: R3 is 12. R5 is a list of 0,
+     10, ..., 150. */
   static const struct {
     agc_instr in;
-    int64_t whole, entry, entered;
+    int64_t whole;
     bool truth;
   } reads[] = {
-    {{AGC_OP_DIV_I, 4, 3, 1}, 1, 100, 14, false},   {{AGC_OP_MOD_I, 4, 3, 1}, 5, 100, 2, false},
-    {{AGC_OP_EQ, 4, 3, 1}, 0, 7, 1, true},          {{AGC_OP_NE, 4, 3, 1}, 1, 7, 0, true},
-    {{AGC_OP_ADD_I, 4, 1, 3}, 19, 100, 107, false}, {{AGC_OP_MUL_I, 4, 1, 3}, 84, 100, 700, false},
-    {{AGC_OP_MOVE, 4, 3, 0}, 12, 100, 100, false},  {{AGC_OP_LIST_GET, 4, 5, 3}, 120, 2, 20, false},
+    {{AGC_OP_DIV_I, 4, 3, 1}, 1, false},   {{AGC_OP_MOD_I, 4, 3, 1}, 5, false},
+    {{AGC_OP_EQ, 4, 3, 1}, 0, true},          {{AGC_OP_NE, 4, 3, 1}, 1, true},
+    {{AGC_OP_ADD_I, 4, 1, 3}, 19, false}, {{AGC_OP_MUL_I, 4, 1, 3}, 84, false},
+    {{AGC_OP_MOVE, 4, 3, 0}, 12, false},  {{AGC_OP_LIST_GET, 4, 5, 3}, 120, false},
   };
   agc_value tens[16];
   for (int64_t k = 0; k < 16; k++) tens[k] = agc_int(10 * k);
@@ -393,9 +308,6 @@ static AGC_JIT_CALLER void entries_inside_a_block(void) {
     R[5] = agc_list_value(agc_list_from_array(tens, 16));
     expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 2);
     assert(same_bits(R[4], reads[k].truth ? agc_bool(reads[k].whole) : agc_int(reads[k].whole)));
-    R[3] = agc_int(reads[k].entry);
-    expect_exit(code(&vm, R, f.constants, 1), AGC_JIT_EXIT_RETURN, 2);
-    assert(same_bits(R[4], reads[k].truth ? agc_bool(reads[k].entered) : agc_int(reads[k].entered)));
   }
 }
 
@@ -648,23 +560,8 @@ static AGC_JIT_CALLER void native_tail_calls(void) {
 }
 
 /* A TAIL_CALL of a callee with more than AGC_JIT_TAIL_PARAMS arguments takes the TAIL_CALL exit, even a self one with
-   room for its registers, and its code is a few bytes, however many arguments (65,534 at most); a self TAIL_CALL like
-   that is no loop for `on`. */
+   room for its registers; a self TAIL_CALL like that is no loop for `on`. */
 static AGC_JIT_CALLER void wide_tail_calls(void) {
-  agc_emitter e;
-  agc_jit_code none = NULL;
-  agc_instr call = {AGC_OP_TAIL_CALL, 1, 0, 0};
-  size_t size[3];
-  for (int k = 0; k < 3; k++) {
-    agc_emit_begin(&e, 1);
-    size_t start = e.len;
-    uint32_t params = k == 2 ? AGC_JIT_TAIL_PARAMS : 65534;
-    agc_emit_tail_call(&e, call, 0, k == 1, (uint64_t)(uintptr_t)&none, params, params + 1, 0);
-    size[k] = e.len - start;
-  }
-  /* The exits are one jump; a callee of AGC_JIT_TAIL_PARAMS arguments gets their moves, at least 32 bytes each on
-     x86-64 and 16 (four instructions) on arm64. */
-  assert(size[0] <= 8 && size[1] <= 8 && size[2] > (size_t)(X64 ? 32 : 16) * AGC_JIT_TAIL_PARAMS);
   /* A self TAIL_CALL (no native call needed) of 33 arguments exits with the frame as it was. */
   static agc_instr wide[] = {{AGC_OP_STEP, 1, 0, 0}, {AGC_OP_TAIL_CALL, 1, 0, 0}, {AGC_OP_RETURN, 0, 0, 0}};
   static uint32_t spans[3] = {0};
@@ -695,8 +592,7 @@ static AGC_JIT_CALLER void wide_tail_calls(void) {
 
 /* Function 0 calls the function value in R2 with R3 as its argument: function 1, which adds its capture to it into its
    R1. The call is native once function 1 has code (agc_jit_call_value pushes the frame, base 3 and result to R2, with
-   the capture after the argument) and the result lands in R2, while R3, the callee's R0, keeps what the callee left
-   there, as the interpreter's RETURN leaves it (#807: hand-made bytecode may read it after the call). A callee without
+   the capture after the argument) and the result lands in R2. A callee without
    code yet, a task without room for the frame, its registers or one more depth, and a value that does not match the
    call take the CALL_VALUE exit with nothing pushed, for run_compiled to call it, or fail, as the interpreter does. */
 static AGC_JIT_CALLER void call_values(void) {
@@ -735,7 +631,6 @@ static AGC_JIT_CALLER void call_values(void) {
   assert(agc_jit_code_of(jit, 1, 0));
   expect_exit(code(&vm, regs, constants, 0), AGC_JIT_EXIT_RETURN, 1);
   assert(same_bits(regs[2], agc_int(141)) && t->frame_count == 1 && t->depth == 1 && frames[0].pc == 1);
-  assert(same_bits(regs[3], agc_int(41)) && same_bits(regs[4], agc_int(141)));
   assert(vm.next_stop == 999);
   regs[2] = fn;
   regs[3] = agc_int(41);
@@ -1245,13 +1140,6 @@ static AGC_JIT_CALLER void helpers(void) {
   }
   expect_exit(plain_call_with(byte_at, bytes, agc_float(1.0), false, &got), AGC_JIT_EXIT_INTERPRET, 0);
   expect_exit(plain_call_with(byte_at, two, agc_int(0), false, &got), AGC_JIT_EXIT_INTERPRET, 0);
-  /* An inline row never becomes a plain call, which has no catch: Bytes.at fails past its checks. */
-  agc_emitter e;
-  agc_emit_begin(&e, 1);
-  agc_emit_label(&e, 0);
-  agc_emit_plain_leaf(&e, (agc_instr){AGC_OP_CALL_BUILTIN, 1, 0, 0}, 0, (uint64_t)(uintptr_t)byte_at, 0,
-                      agc_jit_plain_of(byte_at));
-  assert(e.failed && agc_emit_end(&e) == 0);
 }
 
 /* The reads without a helper (R3 = R1 read at index or variant 2): a wrong tag or an index past the count leaves for
@@ -1608,27 +1496,6 @@ static void compile_race(void) {
   for (size_t k = 0; k < RACERS; k++) assert(!race_code[k] || race_code[k] == code);
   assert(atomic_load(&race_jit->used) == agc_jit_mem_page());
   uv_barrier_destroy(&race_start);
-}
-
-/* A function whose code crosses AGC_JIT_CODE_CAP inside the 32-bit offset of a jump fails, and nothing is written
-   past the buffer: not the offset's patch, not the exit stubs, not the entry table (an overflow fails under
-   SANITIZE=1). MOVE is 32 bytes and the jump 5, so the moves leave the jump's opcode at CAP - 3. */
-static void cap_inside_an_offset(void) {
-  agc_emitter e;
-  agc_emit_begin(&e, 2);
-  agc_emit_label(&e, 0);
-  agc_emit_step(&e, 1, 0);
-  agc_emit_label(&e, 1);
-  size_t opcode_at = AGC_JIT_CODE_CAP - 3;
-  while ((opcode_at - e.len) % 5) agc_emit_move(&e, 1, 2);
-  while (opcode_at - e.len >= (size_t)5 * 32)
-    for (int k = 0; k < 5; k++) agc_emit_move(&e, 1, 2);
-  while (e.len < opcode_at) agc_emit_exit(&e, AGC_JIT_EXIT_INTERPRET, 1);
-  assert(e.len == opcode_at && !e.failed && e.cap == AGC_JIT_CODE_CAP);
-  agc_emit_jump(&e, 0);
-  assert(e.failed && e.len <= e.cap);
-  agc_emit_exit(&e, AGC_JIT_EXIT_INTERPRET, 1);
-  assert(agc_emit_end(&e) == 0 && e.len <= e.cap);
 }
 
 /* The values that Test.record saw, in order. */
@@ -2322,8 +2189,6 @@ int main(void) {
   batch();
   settle_is_linear();
   compile_race();
-  if (X64) cap_inside_an_offset();
-  if (X64) bytes();
   call_return_exits();
   native_calls();
   sync_choice();

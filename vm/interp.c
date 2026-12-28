@@ -1519,6 +1519,7 @@ static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc
         step_slow(vm, f->code[out.pc].a, f->spans[out.pc]);
         if (vm->yield) return COMPILED_YIELD;
         break;
+      case AGC_JIT_EXIT_TAILED: break; /* the callee's frame took the place of its caller's, and `code` is its own */
       case AGC_JIT_EXIT_COST:
         if (apply_cost(vm)) return COMPILED_YIELD;
         break;

@@ -7,12 +7,12 @@ bad() { printf 'vm layers: %s\n' "$*" >&2; fail=1; }
 for tool in rg nm; do command -v "$tool" >/dev/null || { bad "$tool is not installed"; exit 1; }; done
 obj="$(cd "${1:?usage: check-layers.sh OBJECT_DIR}" && pwd)"
 cd "$(dirname "$0")/.."
-core="value.c map.c list.c equal.c text.c unicode_data.c json_value.c interp.c aot.c task.c runq.c inbox.c compute.c sync.c timers.c task_map.c channel.c mutex.c waker.c loop.c input.c output.c stdio_posix.c stdio_windows.c poll_posix.c poll_windows.c clock_posix.c clock_windows.c random.c loader.c builtins.c diag.c trace.c profile.c cover.c gc_survival.c nursery.c nursery_posix.c nursery_windows.c jit/jit.c jit/emit_x64.c jit/emit_a64.c jit/mem_posix.c jit/mem_windows.c"
+core="value.c map.c list.c equal.c text.c unicode_data.c json_value.c interp.c aot.c task.c runq.c inbox.c compute.c sync.c timers.c task_map.c channel.c mutex.c waker.c loop.c input.c output.c stdio_posix.c stdio_windows.c poll_posix.c poll_windows.c clock_posix.c clock_windows.c random.c loader.c builtins.c diag.c trace.c profile.c cover.c gc_survival.c nursery.c nursery_posix.c nursery_windows.c jit/jit.c jit/lower.c jit/mem_posix.c jit/mem_windows.c"
 services="strings.c bytes.c text_codec.c numbers.c dates.c crypto.c json.c json_typed.c term.c term_decode.c terminal.c files.c zlib.c tree.c stream.c lazy.c ats.c duplex.c process.c system.c tcp.c dns.c udp.c http_fields.c http_server.c http_wire.c tls_context.c logger.c regex.c testing.c session.c front_end.c ffi.c native_module.c"
 adapters="tls_openssl.c tls_trust.c tls_trust_posix.c tls_trust_darwin.c tls_trust_windows.c digest_openssl.c zlib_codec.c http_pico.c http_body.c file_io.c file_windows.c process_posix.c process_windows.c duplex_posix.c duplex_windows.c system_posix.c system_windows.c net_posix.c net_windows.c ffi_libffi.c ffi_none.c"
 sys="sys_posix.c sys_windows.c"
 driver="launch.c agentica.c carried.c builtin_tables.c aot_library.c fuzz.c fuzz_libfuzzer.c fuzz_http.c"
-headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h carried.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h agentica_aot.h aot.h cchecker.h jit/jit.h"
+headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h carried.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h agentica_aot.h aot.h cchecker.h jit/jit.h jit/emit.h"
 memory="agc_alloc agc_alloc_atomic agc_size_add agc_size_mul agc_out_of_memory"
 inc='^\s*#\s*include\s*["<](\.\.?/)?'
 found() { s=0; rg "$@" || s=$?; [ "$s" -le 1 ] || { bad "rg failed: $*"; return 1; }; [ "$s" -eq 0 ]; }
@@ -63,8 +63,10 @@ chain ffi_os.h
 chain agentica_native.h
 chain agentica_aot.h
 chain aot.h agentica_aot.h core.h jit/jit.h
-# The JIT is core (docs/vm/05-values-execution-builtins.md §6.4): jit.h is its one header, and it includes only core.h.
-chain jit/jit.h ../core.h
+# The JIT is core (docs/vm/05-values-execution-builtins.md §6.4): jit.h is its header, over core.h and emit.h, the boundary of
+# its one C++ file.
+chain jit/emit.h
+chain jit/jit.h ../core.h emit.h
 for f in jit/*.c; do chain "$f" jit.h; done
 if found -n "$inc(services|net|tls|digest|zlib_codec|http_parse|http_fields|file_io|process_os|duplex_os|system_os|net_os|ffi_os)\.h" $core; then bad "a core file includes a service or adapter header"; fi
 if found -n "${inc}core\.h" $services $adapters; then bad "a service or adapter includes core.h"; fi

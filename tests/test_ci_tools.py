@@ -91,7 +91,7 @@ def test_the_platforms_command_reads_event_needed_and_tested_from_the_environmen
 
 
 def test_the_files_that_need_platforms_run_all_five(capsys):
-    for path in ("vm/interp.c", "vm/jit/emit_a64.c", "vm/third_party/libuv", "tests/fixtures/native/peer.c",
+    for path in ("vm/interp.c", "vm/jit/emit.cc", "vm/third_party/libuv", "tests/fixtures/native/peer.c",
                  "examples/ffi/main.agc", "examples/native_module/agentica.toml", "Makefile", "mk/release.mk",
                  ".gitmodules", "bootstrap/stage0.agcb", "VERSION", "tools/release.py", "tools/release-check.sh",
                  ".github/workflows/release.yml", ".github/workflows/platforms.yml", ".github/actions/msys2/action.yml",

@@ -1,12 +1,13 @@
 /*
  * The JIT's boundary (docs/vm/05-values-execution-builtins.md §6.4): the interpreter compiles a function, enters its
- * code and handles the exit. The rest is private to vm/jit/, the C tests and the libFuzzer entry point: the emitter of
- * each architecture and the code memory. Core layer.
+ * code and handles the exit. The rest is private to vm/jit/, the C tests and the libFuzzer entry point: the generator of
+ * the machine code and the code memory. Core layer.
  */
 #ifndef AGC_JIT_H
 #define AGC_JIT_H
 
 #include "../core.h"
+#include "emit.h"
 
 /* --jit and AGENTICA_JIT: off, on (a function with a loop, a backward jump or a TAIL_CALL of itself with at most
    AGC_JIT_TAIL_PARAMS arguments, is compiled at its AGC_JIT_THRESHOLD-th entry once AGC_JIT_PASSES of its entries
@@ -51,22 +52,10 @@ typedef enum { AGC_JIT_OFF, AGC_JIT_ON, AGC_JIT_ALWAYS } agc_jit_mode;
    come from a builtin that compiled code called (agc_jit_call_builtin): it returned and the turn ends, or it failed or
    exited, and run_compiled jumps to the turn's target. RESUME comes from a block call that compiled code started
    (agc_jit_block_next): its native frame is on top, with the block's value in its register, and run_compiled resumes
-   it. An exit from a natively called function goes up through its callers' code unchanged, so run_compiled finds that
-   function's frame on top. */
-enum {
-  AGC_JIT_EXIT_STEP = 16,
-  AGC_JIT_EXIT_COST,
-  AGC_JIT_EXIT_INTERPRET,
-  AGC_JIT_EXIT_CALL,
-  AGC_JIT_EXIT_RETURN,
-  AGC_JIT_EXIT_RETURNED,
-  AGC_JIT_EXIT_YIELD,
-  AGC_JIT_EXIT_RAISE,
-  AGC_JIT_EXIT_TAIL_CALL,
-  AGC_JIT_EXIT_CALL_VALUE,
-  AGC_JIT_EXIT_RESUME
-};
-
+   it. TAILED: compiled code replaced the top frame for a tail call, and the callee's code is in the second return
+   register for the native call that takes it; run_compiled goes on at its instruction 0. An exit from a natively called
+   function goes up through its callers' code unchanged, so run_compiled finds that function's frame on top. The names
+   are in emit.h. */
 /* The result of one run_compiled call: no code ran, the turn yields or parks/done, an unsupported instruction is left
    for the opcode switch, or the new top frame (after a CALL, TAIL_CALL, CALL_VALUE or RETURN exit, or an exit from a
    native call) reloads. */
@@ -83,12 +72,13 @@ typedef struct {
    builtin only through agc_jit_call_builtin or agc_jit_call_leaf, which catch its failure, or through
    agc_jit_call_plain, the one call with no catch, only for a row of plain_leaves (jit.c) once its checks passed. A
    CALL of a function that has code, and a CALL_VALUE of a function value whose function has code (agc_jit_call_value),
-   push its frame in room the task already has and call that code natively (at AGC_JIT_NATIVE_ENTRY), up to
+   push its frame in room the task already has and call that code natively, up to
    AGC_JIT_NATIVE_DEPTH calls deep; its RETURN pops it. A TAIL_CALL of a function that has code replaces the top frame
-   in place, sets its tail flag and jumps to that code (at AGC_JIT_TAIL_ENTRY), or to instruction 0 for a call of
-   itself, so the code that runs may belong to another function than the one entered: after an exit, run_compiled reads
-   the top frame again when the frame count changed or the tail flag is set. */
-typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *K, uint32_t pc);
+   in place, sets its tail flag and answers TAILED, or jumps to instruction 0 for a call of itself, so the code that
+   runs may belong to another function than the one entered: after an exit, run_compiled reads the top frame again when
+   the frame count changed or the tail flag is set. The high half of `at` is the depth of native calls, 0 from C; the
+   code may start at any pc, and answers INTERPRET at once where it has no entry. */
+typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *K, uint64_t at);
 
 /* On a function that calls compiled code: clang's -fsanitize=function reads a type word before each indirect call
    target, which compiled code does not have. */
@@ -233,7 +223,7 @@ void agc_jit_count_block(agc_jit *jit);
 void agc_jit_count_transition(agc_jit *jit);
 /* Counts a TAIL_CALL exit in `tails`, and in `tails_compiled` when the callee's code slot SLOT holds code (the register
    file had to grow, or it takes more than AGC_JIT_TAIL_PARAMS arguments). Compiled code calls it before the exit, and
-   only code compiled while the jit trace is on (agc_emit_tail_call). */
+   only code compiled while the jit trace is on (emit.cc). */
 void agc_jit_count_tail(agc_jit *jit, _Atomic(agc_jit_code) *slot);
 /* At the end of a run, the jit trace's `exit op=OP count=N` lines, one for each opcode that compiled code left to the
    turn loop at, `leaf count=N`, the leaf builtins called between two runs of compiled code (at native depth 0, or a
@@ -273,7 +263,7 @@ typedef struct {
   uint8_t inline_kind; /* an agc_jit_inline */
 } agc_jit_plain;
 /* The checks of B, or NULL when B is not one of the leaf rows that cannot fail once those checks pass (plain_leaves
-   in jit.c), or of the rows that compiled code runs inline (INLINE_KIND), which agc_emit_plain_leaf refuses. */
+   in jit.c), or of the rows that compiled code runs inline (INLINE_KIND), which need no call. */
 const agc_jit_plain *agc_jit_plain_of(const agc_builtin *b);
 /* The CALL_BUILTIN of such a row in compiled code, once its checks passed: a plain call that writes ARGS[0], with no
    catch, as nothing can fail. WHERE is as for agc_jit_call_builtin; only the checked builds read it, which call
@@ -304,9 +294,6 @@ agc_jit_code agc_jit_call_value(agc_vm *vm, agc_value *window, uint32_t argc, ui
    another function, a frame that a native tail call reached) answers NULL with nothing changed, and the code takes
    the RETURN exit. It never fails or parks; it may allocate. */
 agc_value *agc_jit_block_return(agc_vm *vm, const agc_value *result);
-/* The pc of an exit taken by a frame that starts over at instruction 0 (agc_jit_block_return): run_compiled sets the
-   top frame's pc to the exit's pc + 1, which wraps to 0. */
-#define AGC_JIT_PC_RESTART UINT32_MAX
 /* CALL_BUILTIN of a row with a native kind (`map`, `filter`, `times` and the others but a stepper) in compiled code,
    the start of a block call whose block compiled code calls natively, as run_compiled starts it after the INTERPRET
    exit (start_native): ARGS is the window R + a and WHERE is as for agc_jit_call_builtin. When the arguments have the
@@ -328,46 +315,24 @@ uint64_t agc_jit_block_start(agc_vm *vm, agc_value *args, const agc_builtin *b, 
    changes nothing and answers AGC_JIT_EXIT_RESUME, whose exit at the call's pc makes run_compiled take the step. It
    never fails or parks; it may allocate. */
 uint64_t agc_jit_block_next(agc_vm *vm);
-#define AGC_JIT_BLOCK_RESTART 255
-#define AGC_JIT_BLOCK_CODE 4096
 /* "off", "on" or "always" in *MODE; false for any other word. */
 bool agc_jit_mode_parse(const char *word, agc_jit_mode *mode);
 
 /* Private to vm/jit/, the C tests and the libFuzzer entry point (vm/fuzz_libfuzzer.c) from here. */
 
-/* The architectures that have an emitter: x86-64 (emit_x64.c), and little-endian arm64 on Linux and macOS
-   (emit_a64.c, which writes its words little-endian). Elsewhere (Windows on arm64, big-endian arm64, 32-bit machines)
-   the JIT compiles nothing. */
-#if defined(__x86_64__) || defined(_M_X64)
-#define AGC_JIT_HOST 1
-#elif defined(__aarch64__) && defined(__AARCH64EL__) && !defined(_WIN32)
+/* The hosts that have a generator (emit.cc): x86-64 with the System V calling convention. Elsewhere the JIT compiles
+   nothing. */
+#if defined(__x86_64__) && !defined(_WIN32)
 #define AGC_JIT_HOST 1
 #else
 #define AGC_JIT_HOST 0
 #endif
 
-/* The offsets of the tail entry and of the native entry in a function's code: on x86-64 after the 2-byte jump of the
-   entry from C and the 5-byte jump of the tail entry, on arm64 after one branch each. And the most native calls nested
-   on the C stack: about 80 bytes each. A deeper CALL exits, which unwinds them all; a native TAIL_CALL nests
-   nothing. */
-#if defined(__aarch64__)
-#define AGC_JIT_TAIL_ENTRY 4
-#define AGC_JIT_NATIVE_ENTRY 8
-#else
-#define AGC_JIT_TAIL_ENTRY 2
-#define AGC_JIT_NATIVE_ENTRY 7
-#endif
-#define AGC_JIT_NATIVE_DEPTH 256
-
-/* Both emitters' native CALL writes a frame as four dwords, a byte and a qword at these offsets, and indexes the
+/* The native CALL writes a frame as four dwords, a byte and a qword at these offsets, and indexes the
    frames by a shift of 5; it reads frame_count, frame_capacity and depth as dwords and reg_capacity as a qword. */
 #if AGC_JIT_HOST
 #define AGC_JIT_FIELD_SIZE(type, name) sizeof(((type *)0)->name)
 _Static_assert(sizeof(agc_frame) == 32, "the native CALL indexes frames by a shift of 5");
-_Static_assert(offsetof(agc_frame, function) == 0 && offsetof(agc_frame, pc) == 4 && offsetof(agc_frame, base) == 8 &&
-                 offsetof(agc_frame, ret) == 12 && offsetof(agc_frame, tail) == 16 &&
-                 offsetof(agc_frame, native) == 24,
-               "the native CALL writes the frame at these offsets");
 _Static_assert(AGC_JIT_FIELD_SIZE(agc_frame, pc) == 4 && AGC_JIT_FIELD_SIZE(agc_frame, base) == 4 &&
                  AGC_JIT_FIELD_SIZE(agc_frame, ret) == 4 && AGC_JIT_FIELD_SIZE(agc_frame, function) == 4 &&
                  AGC_JIT_FIELD_SIZE(agc_frame, tail) == 1 && sizeof(agc_native *) == 8,
@@ -390,11 +355,6 @@ static inline void agc_jit_sync(void) {
 #endif
 }
 
-/* The most arguments of a native TAIL_CALL: its code moves each one, so a callee with more (the loader allows 65,534)
-   takes the TAIL_CALL exit instead, and the code of one TAIL_CALL stays small, as the compile budget counts it as one
-   instruction. */
-#define AGC_JIT_TAIL_PARAMS 32
-
 /* The most code memory a run takes, counted in bytes, and so the most one function takes; past it, functions stay
    interpreted. It is reserved in chunks as it fills, and each seal takes the next whole pages of a chunk, which the
    functions sealed together share. */
@@ -415,163 +375,9 @@ _Static_assert((int)AGC_STATUS_COUNT <= (int)AGC_JIT_EXIT_STEP, "an agc_status v
 _Static_assert(AGC_JIT_EXIT_RESUME < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_RESTART < AGC_JIT_BLOCK_CODE,
                "a block call's answers are below any code address");
 
-/* A 32-bit offset written once the function is laid out: to the code of instruction `value` (LABEL), or to the exit
-   stub that returns the exit word `value` (EXIT), or the status in eax with the pc in the high half of `value`
-   (EXIT_STATUS, after a helper call), or to the epilogue with rax as it is (EPILOGUE). */
-typedef enum {
-  AGC_JIT_PATCH_LABEL,
-  AGC_JIT_PATCH_EXIT,
-  AGC_JIT_PATCH_EXIT_STATUS,
-  AGC_JIT_PATCH_EPILOGUE
-} agc_jit_patch_kind;
-typedef struct {
-  uint32_t at;
-  agc_jit_patch_kind kind;
-  uint64_t value;
-} agc_jit_patch;
-
-/* The machine code of one function as it is written: `labels[pc]` is where instruction pc starts, `entry` the offset
-   that the entry table's address goes to. `failed` is set when an operand does not fit the encoding or the code
-   passes AGC_JIT_CODE_CAP; from then on nothing is written, and the function stays interpreted. `call_isb` (true
-   unless the JIT's seals synchronize every core, agc_jit_use_sync) makes the arm64 emitter put isb before the branch
-   of a native call. `tags[r]` is the tag that register r is known to hold where the code being written runs, or
-   AGC_JIT_TAG_UNKNOWN: the walk (emit_function) sets it after each instruction and the emitter only reads it
-   (agc_emit_known), to leave out a tag check that an earlier instruction of the same block already made. NULL in the
-   C tests that call an emitter directly. `held` is the register whose payload the code of the instruction before
-   left in the emitter's scratch register (rax on x86-64; the arm64 emitter holds none), or AGC_JIT_NO_REGISTER: the
-   value is always in the frame's register too, so an exit needs nothing. agc_emit_label takes it from `next_held`,
-   which the code of an instruction sets when every path through it ends with the payload there, and the walk clears
-   at a jump target and with the tags. `held_at[pc]` is `held` at instruction pc: the entry table has every pc, and an
-   entry there runs a stub that loads the register first (agc_emit_end); a jump to such an instruction keeps the
-   function interpreted (agc_emit_patches). The buffers are GC memory without pointers. */
-typedef struct {
-  uint8_t *code;
-  size_t len, cap;
-  uint32_t *labels, count, entry;
-  agc_jit_patch *patches;
-  size_t patch_count, patch_cap;
-  bool failed, call_isb;
-  uint8_t *tags;
-  uint32_t tag_count;
-  uint32_t held, next_held, *held_at;
-  /* Spike, step 3: `ints[r]` and `floats[r]` name the general or xmm register that also holds the payload of register
-     r, or AGC_JIT_TAG_UNKNOWN; NULL without them. The frame always has the value too, so an exit needs nothing, and an
-     entry, or a call of C, loads them again. `fresh`: this instruction's code set the copy of R[a] itself. */
-  uint8_t *ints, *floats;
-  size_t restart;
-  bool fresh;
-  int step; /* spike: AGENTICA_JIT_STEP, how many of the improvements to emit */
-} agc_emitter;
-
-#define AGC_JIT_TAG_UNKNOWN 0xFF
-#define AGC_JIT_NO_REGISTER UINT32_MAX
-static inline bool agc_emit_known(const agc_emitter *e, uint32_t r, agc_tag tag) {
-  return r < e->tag_count && e->tags[r] == tag;
-}
-/* True when both operands of IN are known Ints: the code of EQ and NE then has no slow path, and the walk keeps the
-   tags after it. */
-static inline bool agc_emit_ints(const agc_emitter *e, agc_instr in) {
-  return agc_emit_known(e, in.b, AGC_T_INT) && agc_emit_known(e, in.c, AGC_T_INT);
-}
-
-/* The byte of the host's code that fills a gap no code runs (before the entry table, between two functions sealed
-   together): int3 on x86-64; on arm64 four of them make udf #0, which is always undefined. */
-#if defined(__aarch64__)
-#define AGC_EMIT_PAD 0x00
-#else
-#define AGC_EMIT_PAD 0xCC
-#endif
-
-/* What the two emitters share (jit.c). agc_emit_start empties E for a function of COUNT instructions;
-   agc_emit_patch records an offset to write once the function is laid out. agc_emit_patches, in agc_emit_end once
-   the epilogue is written, links every patch with LINK (the jump at AT to TO): to its label, to the epilogue, or to
-   the exit stub of its run of patches with the same exit word, which STUB lays out at the end of the code first. It
-   is false on a label past the function. */
-typedef void (*agc_emit_stub)(agc_emitter *e, agc_jit_patch p, size_t epilogue);
-typedef void (*agc_emit_link)(agc_emitter *e, size_t at, size_t to);
-void agc_emit_start(agc_emitter *e, uint32_t count);
-void agc_emit_patch(agc_emitter *e, size_t at, agc_jit_patch_kind kind, uint64_t value);
-bool agc_emit_patches(agc_emitter *e, size_t epilogue, agc_emit_stub stub, agc_emit_link link);
-/* The exit word of STATUS at PC, as compiled code returns it in one register. */
-static inline uint64_t agc_emit_exit_word(uint32_t status, uint32_t pc) { return ((uint64_t)pc << 32) | status; }
-
-/* The emitter of the host (emit_x64.c or emit_a64.c), one call for each kind of instruction. agc_emit_end lays out
-   the epilogue, the exit stubs and the entry table, and returns the size of the finished code, or 0 when it failed. */
-void agc_emit_begin(agc_emitter *e, uint32_t count);
-void agc_emit_label(agc_emitter *e, uint32_t pc);
-void agc_emit_move(agc_emitter *e, uint32_t a, uint32_t b);
-void agc_emit_const(agc_emitter *e, uint32_t a, uint32_t k);
-/* GLOBAL into R[a] from the slot at SLOT: an unset slot (tag Void) leaves for the interpreter. */
-void agc_emit_global(agc_emitter *e, uint32_t a, uint64_t slot, uint32_t pc);
-void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc);
-void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
-void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
-/* Right after agc_emit_begin: the copies of INTS and FLOATS, and agc_emit_reload loads that of R[a], or all from R[a]. */
-void agc_emit_copies(agc_emitter *e, uint8_t *ints, uint8_t *floats);
-void agc_emit_reload(agc_emitter *e, uint32_t a, bool all);
-void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in, uint32_t pc);
-void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
-/* FIELD in up to three steps, which jit.c puts together: the struct in R[b] goes to a machine register, then the struct
-   in its field INDEX takes its place (for each read of a chain but the last), then R[a] = the value of its field INDEX.
-   A failed check leaves for the interpreter at PC, with no register of the frame written. */
-void agc_emit_struct(agc_emitter *e, uint32_t b, uint32_t pc);
-void agc_emit_inner_struct(agc_emitter *e, uint32_t index, uint32_t pc);
-void agc_emit_field(agc_emitter *e, uint32_t a, uint32_t index, uint32_t pc);
-/* The offset of field INDEX in a struct. */
-static inline size_t agc_emit_field_offset(uint32_t index) {
-  return offsetof(agc_struct, fields) + (size_t)index * sizeof(agc_value);
-}
-void agc_emit_read(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
-/* R[a] = the length of the list or Bytes (TAG) in R[b]; any other tag leaves with STATUS. Both keep it as a 64-bit
-   count at offset AGC_JIT_LIST_LEN of the object. */
-void agc_emit_length(agc_emitter *e, uint32_t a, uint32_t b, agc_tag tag, uint32_t status, uint32_t pc);
-/* Bytes.at: R[a] = the byte of the Bytes in R[a] at the Int in R[a + 1]; a wrong tag or an index outside the bytes
-   leaves for the interpreter. */
-void agc_emit_bytes_at(agc_emitter *e, uint32_t a, uint32_t pc);
-/* LIST_GET: an item of the tail inline (every item of a list of up to 32), for both item layouts; an item of the
-   trie, a wrong tag and an index outside the list go through agc_op_list_get. */
-void agc_emit_list_get(agc_emitter *e, agc_instr in, uint32_t pc);
-void agc_emit_map_get(agc_emitter *e, agc_instr in, uint32_t pc);
-void agc_emit_list(agc_emitter *e, agc_instr in);
-/* CLOSURE of function bx, which holds CAPTURES values: a call of agc_op_closure. */
-void agc_emit_closure(agc_emitter *e, agc_instr in, uint32_t captures);
-/* STRUCT or ENUM: a call of FN(&R[a], &R[b], X, Y) (agc_op_struct, agc_op_enum), which never fails. */
-void agc_emit_new(agc_emitter *e, agc_instr in, uint64_t fn, uint64_t x, uint64_t y);
-/* STRUCT_WITH of the update definition at UPDATE: a call of agc_jit_struct_with, which may leave. */
-void agc_emit_struct_with(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t update);
-/* MAP of c pairs at R[b]: a call of agc_jit_map, which may leave. */
-void agc_emit_map(agc_emitter *e, agc_instr in, uint32_t pc);
-void agc_emit_jump(agc_emitter *e, uint32_t target);
-/* JUMP_VARIANT: to TARGETS[variant - IN.b] for the enum in R[a], or to the instruction after its IN.c table entries
-   (pc + 1 + IN.c) for any other variant; a wrong tag leaves for the interpreter. */
-void agc_emit_jump_variant(agc_emitter *e, agc_instr in, const uint32_t *targets, uint32_t pc);
-void agc_emit_branch(agc_emitter *e, uint32_t a, bool when, uint32_t target, uint32_t pc);
-void agc_emit_exit(agc_emitter *e, uint32_t status, uint32_t pc);
-/* CALL_BUILTIN of the direct row at BUILTIN, whose span is SPAN: a call of agc_jit_call_builtin, or of
-   agc_jit_call_leaf when the row is a LEAF. */
-void agc_emit_builtin(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span, bool leaf);
-/* CALL_BUILTIN of the leaf row at BUILTIN that agc_jit_plain_of gave PLAIN: its checks (a failed one takes the
-   INTERPRET exit, for the interpreter to fail as it does) and a call of agc_jit_call_plain, at any native depth. */
-void agc_emit_plain_leaf(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span,
-                         const agc_jit_plain *plain);
-/* CALL with SLOT the address of the callee's entry in the code table and REGISTERS the callee's register count.
-   MAX_DEPTH is the most calls that nest (agc_runtime.max_depth). */
-void agc_emit_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t slot, uint32_t registers,
-                   uint32_t max_depth);
-/* TAIL_CALL with SLOT the address of the callee's entry in the code table, PARAMS and REGISTERS the callee's counts,
-   and SELF set when the callee is the function itself: a jump to instruction 0. Past AGC_JIT_TAIL_PARAMS, the
-   TAIL_CALL exit. COUNTER, the JIT when its trace is on (else
-   0), gets each exit counted (agc_jit_count_tail). */
-void agc_emit_tail_call(agc_emitter *e, agc_instr in, uint32_t pc, bool self, uint64_t slot, uint32_t params,
-                        uint32_t registers, uint64_t counter);
-/* CALL_VALUE: a native call when agc_jit_call_value pushed the frame, else the CALL_VALUE exit. */
-void agc_emit_call_value(agc_emitter *e, agc_instr in, uint32_t pc);
-/* CALL_BUILTIN of the row at BUILTIN with a native kind, whose span is SPAN: agc_jit_block_start, then a native call
-   of the block for each of its calls, with agc_jit_block_next after each; below AGC_JIT_NATIVE_DEPTH only, else the
-   INTERPRET exit. */
-void agc_emit_block_call(agc_emitter *e, agc_instr in, uint32_t pc, uint64_t builtin, uint32_t span);
-void agc_emit_return(agc_emitter *e, uint32_t a, uint32_t pc);
-size_t agc_emit_end(agc_emitter *e);
+/* Compiles F (lower.c): the machine code goes to the memory that PLACE gives for its size (emit.h). Returns that size, or
+   0 when the function stays interpreted. */
+size_t agc_jit_lower(const agc_jit *jit, const agc_function *f, uint8_t *(*place)(void *to, size_t size), void *to);
 
 /* Code memory (mem_posix.c, mem_windows.c): a range of pages is reserved without access, then each part of it is
    opened writable, filled and sealed read and execute, once; never writable and executable at once, and never

@@ -56,7 +56,7 @@ YY_DEFS := -DYYJSON_DISABLE_WRITER=1 -DYYJSON_DISABLE_INCR_READER=1 -DYYJSON_DIS
 # The vendored zlib build is codec-only (no configure, no gz* I/O): the eight sources deflate and inflate need.
 ZLIB_NAMES := adler32 crc32 deflate inffast inflate inftrees trees zutil
 VM_SRC := vm/value.c vm/text.c vm/map.c vm/list.c vm/unicode_data.c vm/loader.c vm/builtins.c vm/builtin_tables.c vm/strings.c vm/numbers.c vm/dates.c vm/crypto.c vm/random.c vm/input.c vm/output.c vm/stdio_posix.c vm/stdio_windows.c vm/poll_posix.c vm/poll_windows.c vm/clock_posix.c vm/clock_windows.c vm/json.c vm/json_value.c vm/json_typed.c vm/term.c vm/term_decode.c vm/terminal.c vm/loop.c vm/file_io.c vm/file_windows.c vm/files.c vm/zlib.c vm/zlib_codec.c vm/tree.c vm/stream.c vm/lazy.c vm/ats.c vm/duplex.c vm/process.c vm/process_posix.c vm/process_windows.c vm/duplex_posix.c vm/duplex_windows.c vm/system.c vm/system_posix.c vm/system_windows.c vm/sys_posix.c vm/sys_windows.c vm/net_posix.c vm/net_windows.c vm/tcp.c vm/dns.c vm/udp.c vm/tls_openssl.c vm/tls_trust.c vm/tls_trust_posix.c vm/tls_trust_darwin.c vm/tls_trust_windows.c vm/digest_openssl.c vm/http_pico.c vm/http_body.c vm/http_fields.c vm/tls_context.c vm/http_server.c vm/http_wire.c vm/logger.c vm/front_end.c vm/interp.c vm/aot.c vm/aot_library.c vm/task.c vm/runq.c vm/inbox.c vm/compute.c vm/sync.c vm/timers.c vm/task_map.c vm/channel.c vm/mutex.c vm/waker.c vm/equal.c vm/testing.c vm/session.c vm/diag.c vm/trace.c vm/profile.c vm/cover.c vm/gc_survival.c vm/nursery.c vm/nursery_posix.c vm/nursery_windows.c vm/ffi.c vm/native_module.c vm/ffi_libffi.c vm/ffi_none.c vm/bytes.c vm/text_codec.c \
-  vm/jit/jit.c vm/jit/emit_x64.c vm/jit/emit_a64.c vm/jit/mem_posix.c vm/jit/mem_windows.c vm/regex.c
+  vm/jit/jit.c vm/jit/lower.c vm/jit/mem_posix.c vm/jit/mem_windows.c vm/regex.c
 EXE :=
 VM_PIC := -fPIE
 VM_PIE := -pie
@@ -102,12 +102,8 @@ UV_NAMES := fs-poll idna inet random strscpy strtok thread-common threadpool tim
   unix/process unix/random-devurandom unix/signal unix/stream unix/tcp unix/thread unix/tty unix/udp \
   unix/proctitle unix/bsd-ifaddrs unix/kqueue unix/random-getentropy unix/darwin-proctitle unix/darwin unix/fsevents
 endif
-# Spike: AGENTICA_TIER=asmjit adds the tier of vm/jit/asmjit_tier.h (x86-64 Linux); AGENTICA_ASMJIT=1 at run time turns it on.
-# It is not AGENTICA_JIT, which the binary reads as the mode of its JIT and make exports.
-ASMJIT := $(filter asmjit,$(AGENTICA_TIER))
-ifneq ($(ASMJIT),)
-VM_SRC += vm/jit/asmjit_tier.c
-endif
+# AsmJit, the machine code of the JIT (vm/jit/emit.cc): the hosts of AGC_JIT_HOST (vm/jit/jit.h).
+ASMJIT := $(if $(filter Windows_NT,$(VM_OS)),,$(filter x86_64,$(shell uname -m)))
 AGENTICA_GC ?= $(AGENTICA_GC_DEFAULT)
 AGENTICA_ZLIB ?= $(AGENTICA_ZLIB_DEFAULT)
 PKG_CONFIG ?= pkg-config
@@ -574,21 +570,21 @@ $(OSSL_BUILD)/libssl.a: $(OSSL_BUILD)/libcrypto.a
 VM_LINK_LIBS = $(VM_GC) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI)
 ifneq ($(ASMJIT),)
 ASMJIT_DIR := vm/third_party/asmjit
+# No C++ runtime is linked: no exceptions, RTTI, static initializers with guards, `new` or containers of the C++ library.
 ASMJIT_FLAGS := -std=c++20 -O2 $(VM_PIC) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fmerge-all-constants \
   -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG -DASMJIT_STATIC -DASMJIT_NO_FOREIGN \
   -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING
 ASMJIT_OBJS := $(patsubst $(ASMJIT_DIR)/asmjit/%.cpp,$(VM_BUILD)/asmjit/%.o,$(filter-out %_test.cpp,\
   $(foreach d,axl core x86,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
-VM_CFLAGS += -DAGC_ASMJIT
-VM_LINK_LIBS += $(VM_BUILD)/asmjit_emit.o $(VM_BUILD)/libasmjit.a
-VM_LDFLAGS += -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic
+VM_LINK_LIBS += $(VM_BUILD)/jit_emit.o $(VM_BUILD)/libasmjit.a
+VM_LDFLAGS += -Wl,--gc-sections
 $(VM_BUILD)/asmjit/%.o: $(ASMJIT_DIR)/asmjit/%.cpp
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -I $(ASMJIT_DIR) -c $< -o $@
 $(VM_BUILD)/libasmjit.a: $(ASMJIT_OBJS)
 	@rm -f $@
 	$(AR) rcs $@ $^
-$(VM_BUILD)/asmjit_emit.o: vm/jit/asmjit_emit.cc vm/jit/asmjit_tier.h
+$(VM_BUILD)/jit_emit.o: vm/jit/emit.cc vm/jit/emit.h
 	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -Wall -Wextra -I $(ASMJIT_DIR) -c $< -o $@
 endif
 VM_LINK = $(VM_CC) -o $@ $(filter-out $(VM_LINK_LIBS),$(filter %.o,$^)) $(VM_LINK_LIBS) $(OSSL_LINK) $(GC_LINK) $(ZLIB_LINK) $(VM_LDFLAGS)
