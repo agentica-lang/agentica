@@ -4,6 +4,7 @@
    Where the kernel gives up, the real interpreter goes on from the frame that it left. */
 #include "../agentica_aot.h"
 #include "../core.h"
+#include "../digest.h"
 #include "test_support.h"
 
 #include <assert.h>
@@ -202,7 +203,22 @@ static bool read_case(char *line, aot_case *c) {
   return true;
 }
 
-static agc_program *load(const char *path) {
+static size_t u32_at(const uint8_t *data, size_t at) {
+  return (size_t)data[at] | (size_t)data[at + 1] << 8 | (size_t)data[at + 2] << 16 | (size_t)data[at + 3] << 24;
+}
+
+/* The fingerprint of a file that agc_load took, as the header of the contract says it. */
+static void fingerprint_of(const uint8_t *data, size_t size, unsigned char out[AGC_DIGEST_MAX_BYTES]) {
+  size_t at = 8 + 4 + u32_at(data, 8);
+  size_t texts = 2 * u32_at(data, at);
+  at += 4;
+  for (size_t k = 0; k < texts; k++) at += 4 + u32_at(data, at);
+  at += 4 + 20 * u32_at(data, at);
+  assert(at < size);
+  assert(agc_digest(AGC_DIGEST_SHA256, data + at, size - at, out) == AGC_AOT_FINGERPRINT);
+}
+
+static agc_program *load(const char *path, unsigned char fingerprint[AGC_DIGEST_MAX_BYTES]) {
   FILE *f = fopen(path, "rb");
   assert(f && fseek(f, 0, SEEK_END) == 0);
   long size = ftell(f);
@@ -217,6 +233,7 @@ static agc_program *load(const char *path) {
     fprintf(stderr, "%s: %s\n", path, error);
     exit(2);
   }
+  fingerprint_of(data, (size_t)size, fingerprint);
   free(data);
   return p;
 }
@@ -233,7 +250,8 @@ int main(int argc, char **argv) {
   }
   /* The collector scans static data; the program must outlive every case. */
   static agc_program *program;
-  program = load(argv[1]);
+  unsigned char fingerprint[AGC_DIGEST_MAX_BYTES];
+  program = load(argv[1], fingerprint);
   uv_lib_t shared;
   if (uv_dlopen(argv[2], &shared) != 0) {
     fprintf(stderr, "%s\n", uv_dlerror(&shared));
@@ -243,6 +261,10 @@ int main(int argc, char **argv) {
   if (uv_dlsym(&shared, "agentica_aot", &symbol) != 0) return 2;
   const agc_aot_library *library = symbol;
   assert(library->version == AGC_AOT_VERSION && library->value_size == sizeof(agc_value));
+  if (memcmp(library->fingerprint, fingerprint, AGC_AOT_FINGERPRINT) != 0) {
+    fputs("the library is of another program\n", stderr);
+    return 3;
+  }
   for (uint32_t k = 0; k < library->count; k++) check_kernel(program, &library->functions[k]);
   static char line[8192];
   while (fgets(line, sizeof line, stdin)) {

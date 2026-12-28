@@ -325,6 +325,7 @@ static const agc_aot_function functions[] = {
 };
 
 AGC_AOT_EXPORT const agc_aot_library agentica_aot = {
-  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 4
+  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 4,
+  {FINGERPRINT},
 };
 

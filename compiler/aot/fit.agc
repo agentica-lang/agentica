@@ -14,6 +14,10 @@ import Marks from "marks"
 ## stack of the thread that runs it.
 MAX_REGISTERS = 128
 
+# The time of a C compiler grows faster than the function: gcc -O1 takes 8 s for 5,500 instructions and 42 s
+# for 11,000.
+MAX_INSTRUCTIONS = 4000
+
 ## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
 ## Program.sources, which for a default value is where the default is declared) and the reason, the end of a sentence
 ## that starts with the name. root is the whole sentence of the function that the reason comes from: this one, or one
@@ -256,7 +260,13 @@ def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[Stri
     return some("needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have")
   end
 
-  none
+  # Never less than the bytecode has.
+  return none if function.body.size <= MAX_INSTRUCTIONS
+
+  size = Kernel.instructions(function.body)
+  return none if size <= MAX_INSTRUCTIONS
+
+  some("has #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
 end
 
 def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]

@@ -10,14 +10,15 @@
 
 import Ir from "../lower/ir"
 import Types from "../syntax/types"
+import Fingerprint from "fingerprint"
 import Fit from "fit"
 import Graph from "graph"
 import Kernel from "kernel"
 import Marks from "marks"
 
 ## The C of a program, "" when there is nothing to build. All lists are in the order of the function table. entered has
-## the functions that bytecode enters: those with a loop or a recursion of their own. idle has the marked ones that fit
-## but have neither, and that no entered one calls, so C would save nothing.
+## the marked functions that bytecode enters: those with a loop or a recursion, their own or of what they call. idle
+## has the other marked ones that fit, when no entered one calls them: C would save nothing.
 struct Output
   c: String
   entered: List[Int]
@@ -25,23 +26,25 @@ struct Output
   refused: List[Fit.Refusal]
 end
 
-def emit(program: Ir.Program, marks: Marks.Marks) -> Output
+## bytecode is the .agcb file of the same program.
+def emit(program: Ir.Program, marks: Marks.Marks, bytecode: Bytes) -> Output
   found = Fit.fit(program, marks)
-  return Output(c: "", entered: [], idle: [], refused: found.refused) if found.fits.empty?
-
   kernels: Map[Int, Kernel.Kernel] = {}
+  edges: Map[Int, List[Int]] = {}
   for index in found.fits
-    kernels = kernels.put(index, Kernel.of(program, index))
+    kernel = Kernel.of(program, index)
+    kernels = kernels.put(index, kernel)
+    edges = edges.put(index, callees(kernel))
   end
 
-  entered = entered_of(found.fits, kernels)
-  used = called_from(kernels, entered)
-  idle = found.fits.select do |index|
-    !used.include?(index) and marks.marked.include?(program.functions[index].name)
-  end
+  marked = found.fits.select do |index| marks.marked.include?(program.functions[index].name) end
+  entered = entered_of(marked, edges, kernels)
+  used = Graph.reached(edges, entered)
+  idle = marked.select do |index| !used.include?(index) end
+  return Output(c: "", entered: [], idle: idle, refused: found.refused) if entered.empty?
 
   units = units_of(found.fits.select do |index| used.include?(index) end, kernels)
-  Output(c: file_text(units, entered), entered: entered, idle: idle, refused: found.refused)
+  Output(c: file_text(units, entered, bytecode), entered: entered, idle: idle, refused: found.refused)
 end
 
 private
@@ -74,9 +77,8 @@ C
 # Before a result that keeps what the C did: the steps must be paid.
 SETTLE = "  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;"
 
-# One C function: the functions that tail-call each other in a circle, nearly always one alone. slots and params
-# are the
-# most of any member.
+# One C function: the functions that tail-call each other in a circle, nearly always one alone. slots and params are
+# the most of any member.
 struct Unit
   name: String
   members: List[Kernel.Kernel]
@@ -84,38 +86,21 @@ struct Unit
   params: Int
 end
 
-def entered_of(indexes: List[Int], kernels: Map[Int, Kernel.Kernel]) -> List[Int]
-  edges: Map[Int, List[Int]] = {}
-  for index in indexes
-    edges = edges.put(index, callees(kernels[index]))
-  end
-
-  group = Graph.groups(indexes, edges)
+# The marked functions that have a loop or a recursion, or call one that has. A direct call of a function without a
+# mark stays bytecode, which gives turns to other tasks.
+def entered_of(marked: List[Int], edges: Map[Int, List[Int]], kernels: Map[Int, Kernel.Kernel]) -> List[Int]
+  group = Graph.groups(kernels.keys, edges)
   sizes = group.values.tally
-  indexes.select do |index|
+  repeating = kernels.keys.select do |index|
     kernel = kernels[index]
     kernel.heads.size > 0 or kernel.calls.include?(index) or sizes[group[index]] > 1
   end
+
+  worth = Graph.reached(Graph.reversed(kernels.keys, edges), repeating)
+  marked.select do |index| worth.include?(index) end
 end
 
 def callees(kernel: Kernel.Kernel) -> List[Int] = kernel.calls.concat(kernel.tail_calls)
-
-# The functions of `first` and those that they call, at any depth.
-def called_from(kernels: Map[Int, Kernel.Kernel], first: List[Int]) -> Set[Int]
-  found: Set[Int] = Set.new([])
-  waiting = first
-  at = 0
-  while at < waiting.size
-    index = waiting[at]
-    at += 1
-    next if found.include?(index)
-
-    found = found.add(index)
-    waiting = waiting.concat(callees(kernels[index]))
-  end
-
-  found
-end
 
 # The C function of each function. The start of a member of a circle is a loop head.
 def units_of(indexes: List[Int], kernels: Map[Int, Kernel.Kernel]) -> Map[Int, Unit]
@@ -148,9 +133,7 @@ def units_of(indexes: List[Int], kernels: Map[Int, Kernel.Kernel]) -> Map[Int, U
   units
 end
 
-def file_text(units: Map[Int, Unit], entered: List[Int]) -> String
-  return "" if entered.empty?
-
+def file_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> String
   own = units.keys.sort.select do |index| units[index].members[0].index == index end
   declared = own.map do |index| "#{signature(units[index])};\n" end
   parts = [HEAD, declared.join("")]
@@ -162,7 +145,7 @@ def file_text(units: Map[Int, Unit], entered: List[Int]) -> String
     parts = parts.push(entry_text(units[index], index))
   end
 
-  parts.push(table_text(units, entered)).join("\n")
+  parts.push(table_text(units, entered, bytecode)).join("\n")
 end
 
 # The C name of a function: its index makes it one of a kind, and the start of its name is for a person who reads it.
@@ -345,8 +328,11 @@ def tail_lines(units: Map[Int, Unit], unit: Unit, index: Int, window: Int) -> Li
   callee = units[index]
   args = arguments(callee, index, window)
   if callee.name == unit.name
-    # Upwards, as the window is above the parameters.
-    moves = (0...args.size).to_a.map do |at| "r#{at} = #{args[at]};" end
+    # Upwards, as the window is above the parameters. In a member without parameters it starts at the first register,
+    # so all is in place.
+    moved = (0...args.size).to_a.select do |at| args[at] != "r#{at}" end
+    moves = moved.map do |at| "r#{at} = #{args[at]};" end
+
     return ["  #{moves.push("tail = true;").join(" ")}", "  goto L#{index}_0;"]
   end
 
@@ -414,7 +400,7 @@ end
 
 def member(unit: Unit, index: Int) -> Kernel.Kernel = unit.members.select { |kernel| kernel.index == index }.first
 
-def table_text(units: Map[Int, Unit], entered: List[Int]) -> String
+def table_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> String
   lines = ["static const agc_aot_function functions[] = {"]
   for index in entered
     kernel = member(units[index], index)
@@ -424,5 +410,14 @@ def table_text(units: Map[Int, Unit], entered: List[Int]) -> String
   end
 
   lines = lines.concat(["};", "", "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {"])
-  lines.concat(["  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, #{entered.size}", "};", ""]).join("\n")
+  fingerprint = Fingerprint.of(bytecode).to_a.map do |byte| "#{byte}" end
+  (
+    lines.concat([
+      "  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, #{entered.size},",
+      "  {#{fingerprint.join(", ")}},",
+      "};",
+      "",
+    ])
+      .join("\n")
+  )
 end

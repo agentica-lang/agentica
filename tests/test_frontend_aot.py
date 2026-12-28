@@ -64,6 +64,48 @@ def test_a_function_has_at_most_128_registers(stage):
     assert re.search(reason, outputs[sorted(outputs)[edge]], flags=re.MULTILINE), outputs
 
 
+def test_a_function_has_at_most_4000_instructions(stage):
+    def program(count):
+        return ("@Native(pure)\ndef f(n: Int) -> Int\n%s\n  n\nend\n\ndef main() -> Void\n  puts(f(1))\nend\n"
+                % "\n".join(["  n = n + 1"] * count))
+
+    # Three instructions a line and four more.
+    outputs = stage.run_cases({"fits": program(1332), "refused": program(1333)})
+    assert names(outputs["fits"], "fits") == ["f"]
+    assert " has 4003 instructions, more than the 4000 that C code can have\n" in outputs["refused"], outputs
+
+
+def test_only_a_marked_function_is_entered_and_also_for_the_loop_of_a_callee(stage):
+    outputs = stage.run_cases({"entered": """\
+def spin(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i
+  end
+
+  total
+end
+
+def between(n: Int) -> Int = spin(n)
+
+@Native(pure)
+def calls(n: Int) -> Int = spin(n) + 1
+
+@Native(pure)
+def far(n: Int) -> Int = between(n) + 1
+
+@Native(pure)
+def plain(n: Int) -> Int = n + 1
+
+def main() -> Void
+  puts(calls(1) + far(1) + plain(1))
+end
+"""}, "--c")
+    output = outputs["entered"]
+    assert names(output, "entered") == ["calls", "far"] and names(output, "idle") == ["plain"]
+    assert "functions, 2,\n" in output
+
+
 def test_a_program_with_no_mark_gives_nothing(stage):
     outputs = stage.run_cases({"none": "def f(n: Int) -> Int = n\n\ndef main() -> Void\n  puts(f(3))\nend\n"})
     assert outputs["none"] == "\n"
@@ -85,8 +127,10 @@ def test_the_c_matches_its_golden_and_is_the_same_twice(stage):
     folder = FIXTURES.with_name("aot_c")
     roots = fixture_roots(folder)
     outputs = written_c(stage, *roots.values())
-    assert_goldens({name: outputs[path] for name, path in roots.items()}, fixture_goldens(folder, list(roots), ".aot"),
-                   "C fixtures")
+    # The fingerprint changes with every change of the bytecode; tests/test_aot.py checks it.
+    shown = {name: re.sub(r"^  \{\d+(, \d+){31}\},$", "  {FINGERPRINT},", outputs[path], flags=re.MULTILINE)
+             for name, path in roots.items()}
+    assert_goldens(shown, fixture_goldens(folder, list(roots), ".aot"), "C fixtures")
     assert written_c(stage, *roots.values()) == outputs
 
 

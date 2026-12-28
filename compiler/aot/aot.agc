@@ -1,3 +1,4 @@
+import Writer from "../bytecode/bytecode_writer"
 import Checker from "../check/checker"
 import CheckText from "../check/check_text"
 import Host from "../io/host"
@@ -17,10 +18,9 @@ import Marks from "marks"
 
 private
 
-# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c] ROOT...` prints, for each root file, `== ROOT`, what became
-# of its
-# marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of lower.agc). With --c, the
-# functions that bytecode enters, those with nothing to save, and the C (emit.agc).
+# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c] ROOT...` prints, for each root file, `== ROOT`, what became of
+# its marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of bytecode.agc). With
+# --c, the functions that bytecode enters, those with nothing to save, and the C (emit.agc).
 def main() -> Void
   stdlib = "stdlib"
   c = false
@@ -52,9 +52,14 @@ def emitted(linked: Linker.Linked, checked: Checker.Checked, settings: Env.Setti
   case Lowering.lower(linked, checked)
     Lowering.Lowered.Failed(problem) -> LowerText.problem_text(settings.workspace, linked.root_dir, problem)
     Lowering.Lowered.Done(program) ->
-      return c_text(program, Emit.emit(program, Marks.of(checked))) if c
+      marks = Marks.of(checked)
+      return fit_text(program, Fit.fit(program, marks)) if !c
 
-      fit_text(program, Fit.fit(program, Marks.of(checked)))
+      # The version is in the header of the file, which the fingerprint leaves out.
+      case Writer.write(program, "any")
+        Writer.Written.Failed(problem) -> LowerText.problem_text(settings.workspace, linked.root_dir, problem)
+        Writer.Written.Done(bytecode) -> c_text(program, Emit.emit(program, marks, bytecode))
+      end
   end
 end
 

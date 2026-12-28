@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import ROOT, SLOW, compile_agc, optional_tool, require, run, tool
+from tests.agentica_test import ROOT, SLOW, compile_agc, require, run, tool
 from tests.frontend_support import PytestStageCase, pytest_stage_fixtures
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
@@ -42,27 +42,32 @@ _aot_stage_class, stage = pytest_stage_fixtures(AotStage, pytest)
 @pytest.fixture(scope="module")
 def build(stage_class, tmp_path_factory):
     require(DRIVER.is_file(), "the C driver is not built: run make build/vm/release/aot-test")
+    sources = [ROOT / "vm" / "agentica_aot.h", ROOT / "vm" / "tests" / "aot_test.c"]
+    require(DRIVER.stat().st_mtime >= max(path.stat().st_mtime for path in sources),
+            "the C driver is older than its sources: run make build/vm/release/aot-test")
     made = {}
 
-    def built(source, cc="cc", flags=("-O2",)):
-        key = (source, cc, tuple(flags))
+    def built(source, cc="cc", flags=("-O2",), edit=("", "")):
+        key = (source, cc, tuple(flags), edit)
         if key not in made:
-            made[key] = Program(stage_class(), tmp_path_factory.mktemp("aot"), source, tool(cc), flags)
+            made[key] = Program(stage_class(), tmp_path_factory.mktemp("aot"), source, tool(cc), flags, edit)
         return made[key]
 
     return built
 
 
 class Program:
-    """The bytecode of a program and the library of its kernels."""
+    """The bytecode of a program and the library of its kernels, with `edit` (old, new) made in the C."""
 
-    def __init__(self, stage, folder, source, cc, flags):
+    def __init__(self, stage, folder, source, cc, flags, edit):
         path = folder / "program.agc"
         path.write_text(source, encoding="utf-8")
         output = stage.run_sections([str(path)], "--stdlib=%s" % (ROOT / "stdlib"), "--c", cwd=ROOT)[str(path)]
         assert "#define AGC_AOT_GENERATED" in output, output
         self.entered = {name: int(index) for index, name in re.findall(r'^entered fn(\d+) "(.*)"$', output, re.M)}
-        (folder / "program.c").write_text(output[output.index("#define"):], encoding="utf-8")
+        text = output[output.index("#define"):]
+        assert edit[0] in text, text
+        (folder / "program.c").write_text(text.replace(*edit), encoding="utf-8")
         self.bytecode = compile_agc(path, folder / "program.agcb")
         self.library = folder / "program.so"
         made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c"])
@@ -218,6 +223,39 @@ def test_ranges_cases_and_narrow_integers_give_what_the_bytecode_gives(build):
     assert all(one.outcome.startswith("RUNTIME-STEP-LIMIT") for one in ran if one.gave_up)
 
 
+SUM = program("""\
+def sum(n: Int) -> Int
+  total = 0
+  i = 0
+  while i < n
+    total = total + scaled(i)
+    i += 1
+  end
+
+  total
+end
+""", """\
+def scaled(i: Int) -> Int = i * 3
+""")
+
+
+def test_a_library_of_another_program_is_not_taken(build, tmp_path):
+    library = build(SUM).library
+    cases = case_line(build(SUM).entered, *case("sum", 10)).encode()
+
+    def ran(old, new):
+        assert old in SUM
+        path = tmp_path / "other.agc"
+        path.write_text(SUM.replace(old, new), encoding="utf-8")
+        return run([DRIVER, compile_agc(path, tmp_path / "other.agcb"), library], stdin=cases)
+
+    same = ran("def sum", "# A comment.\ndef sum")
+    assert same.code == 0 and same.stdout.count("3:135 ") == 2, same
+    for change in [("total + scaled", "total - scaled"), ("i < n", "i <= n"), ("i * 3", "i * 4"), ("total = 0", "total = 1")]:
+        other = ran(*change)
+        assert other.code == 3 and "another program" in other.stderr, (change, other)
+
+
 GIVES_UP = program("""\
 def ratio(a: Int, b: Int) -> Int
   total = 0
@@ -315,7 +353,108 @@ def enters_circle(n: Int) -> Int
 
   total
 end
+""", """\
+def simple(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i % 7
+  end
+
+  total
+end
+""", """\
+def then_call(n: Int) -> Int
+  total = 0
+  for i in 0...3
+    total += i
+  end
+
+  total + simple(n)
+end
+""", """\
+def then_tail(n: Int) -> Int
+  total = 0
+  for i in 0...3
+    total += i
+  end
+
+  simple(n + total)
+end
+""", """\
+def only_calls(n: Int) -> Int = simple(n) + 1
+""", """\
+def ca(n: Int, total: Int) -> Int
+  return total if n == 0
+
+  cb(n, total)
+end
+""", """\
+def cb(n: Int, total: Int) -> Int
+  for i in 0...n
+    total += i % 7
+  end
+
+  ca(0, total)
+end
 """)
+
+CIRCLES = program("""\
+def left(n: Int, t: Int, by: Int) -> Int
+  return t / by if n <= 0
+
+  for i in 0..n % 5
+    t = t * 3 % 1009 + i
+  end
+
+  right(n - 1, t + left(n / 3, 1, 1), by)
+end
+""", """\
+def right(n: Int, t: Int, by: Int) -> Int
+  return t / by if n <= 0
+
+  left(n - 1, t + 1, by)
+end
+""", """\
+def again() -> Int
+  total = 1
+  for i in 0...5
+    total = total * 2 + i
+  end
+
+  until_ten(total % 8)
+end
+""", """\
+def until_ten(n: Int) -> Int
+  return n if n > 10
+
+  again()
+end
+""", """\
+def five() -> Int = down(5)
+""", """\
+def down(n: Int) -> Int
+  return n if n > 10
+
+  five()
+end
+""")
+
+
+@pytest.mark.parametrize("cc", ["gcc", "clang"])
+def test_a_circle_gives_what_the_bytecode_gives_wherever_it_stops(build, cc):
+    calls = [(name, n, 5, by) for name in ["left", "right"] for n in [0, 1, 8, 13] for by in [0, 1]]
+    # These two never end: the budget does it.
+    calls += [("again",), ("five",), ("until_ten", 3), ("until_ten", 11), ("down", 3), ("down", 11)]
+    cases = [case(*call, window=window, stop=stop, budget=700)
+             for call in calls for window in [1, 7, 40] for stop in range(-1, 60)]
+    ran = build(CIRCLES, cc, ["-O1"]).compare(cases)
+    points = collections.defaultdict(set)
+    for one, (name, *_) in zip(ran, cases):
+        if one.gave_up:
+            points[name].add(one.pc)
+    least = {"left": 2, "right": 1, "again": 2, "until_ten": 1, "five": 1, "down": 1}
+    assert {name: len(seen) for name, seen in points.items()} == least, dict(points)
+    assert any("DIVISION" in one.outcome and "tail=1" in one.outcome and one.bytecode < 10 for one in ran)
 
 
 def test_a_kernel_that_gives_up_leaves_a_state_that_the_bytecode_goes_on_from(build):
@@ -368,6 +507,15 @@ def test_what_a_give_up_does_again_is_a_window_and_one_turn(build, call):
     assert one.bytecode <= 1000 + turn
 
 
+@pytest.mark.parametrize("call", [("then_call", 10**7), ("then_tail", 10**7), ("only_calls", 10**7), ("ca", 10**7, 0)],
+                         ids=lambda call: call[0])
+def test_a_give_up_after_the_last_loop_does_again_all_since_it(build, call):
+    one, = build(GIVES_UP).compare([case(*call, budget=2_000_000, window=1000)])
+    assert one.outcome.startswith("RUNTIME-STEP-LIMIT") and one.gave_up == 1
+    # The header says so: a saved point there would make this smaller.
+    assert one.pc == 0 and one.bytecode == one.steps > 1_999_900
+
+
 def test_a_deep_recursion_goes_on_in_the_bytecode(build):
     ran = build(GIVES_UP).compare([case("deep", n, depth=depth, max_depth=limit)
                                    for n in [1, 5, 40, 511, 512, 600] for depth in [0, 1, 6, 512] for limit in [3, 41, 10000]])
@@ -415,7 +563,10 @@ def test_float_arithmetic_is_not_contracted(build):
     cases = [case("fused", 1.0 + 2**-30, 1.0 - 2**-30, -1.0)]
     for cc in ["gcc", "clang"]:
         assert build(source, cc, ["-O3", "-mfma"]).compare(cases)[0].outcome == word(0.0)
-    broken = build(source, "gcc", ["-O3", "-mfma", "-ffp-contract=fast"]).lines(cases)
+    # Not with -ffp-contract=fast: gcc 13 keeps the check of a tag between the two operators, and then it fuses nothing.
+    fused = ("if (!agc_aot_mul_f(&r4, r0, r1)) goto give_up;\n  if (!agc_aot_add_f(&r3, r4, r2)) goto give_up;",
+             "r3 = agc_aot_float(__builtin_fma(r0.as.f, r1.as.f, r2.as.f));")
+    broken = build(source, "gcc", ["-O3", "-mfma"], fused).lines(cases)
     assert broken[1].split()[0] == word(-2**-60), "the case must tell a fused result"
 
 

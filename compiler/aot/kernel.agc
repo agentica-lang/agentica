@@ -83,6 +83,23 @@ def of(program: Ir.Program, index: Int) -> Kernel
   )
 end
 
+## How many instructions the bytecode of the body has.
+def instructions(body: List[Ir.Instr]) -> Int
+  gathered = Coding.gather_steps(body)
+  count = 0
+  at = 0
+  while at < gathered.size
+    op = gathered[at].op
+    if op != "label"
+      count += 1
+    end
+
+    at = [at + 1, Coding.step_run_end(gathered, at)].max.unwrap!
+  end
+
+  count
+end
+
 ## The pcs where bytecode enters the kernel: the start and the place after each pass.
 def points(kernel: Kernel) -> List[Int]
   found = [0]

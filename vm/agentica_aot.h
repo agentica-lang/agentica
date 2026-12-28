@@ -19,11 +19,16 @@
        back to the function, its own or one through other functions;
      - the instruction after a CALL_BUILTIN of Task.pass, with its Void result written.
 
-   Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value, and for
-   each kernel `function` is below the function count and `params`, `registers` and `instructions` are those of that
-   function. Anything else is a library of another program: the VM runs the bytecode.
+   Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value and
+   `fingerprint` is that of the program: the SHA-256 of the .agcb file from the first byte after its spans section (18.3
+   of docs/vm/18-bytecode-format.md) to its end. So it covers the constants, the builtins and the code as the file has
+   them, before the loader fuses any, and not the text, the lines and the spans of the sources. Nothing less will do: a
+   changed operator or constant leaves every count the same. After that, `function`, `params`, `registers` and
+   `instructions` of each kernel are those of the program, and a difference is a bug, not a reason to go on. A library
+   that does not match is of another program: the VM runs the bytecode.
 
-   Entering. At a frame of a kernel's function whose pc is one of `points`, the VM fills an agc_aot_call and calls `enter`
+   Entering. Only functions with the mark have a kernel here: in one without it that they call, a direct call must still
+   give turns. At a frame of a kernel's function whose pc is one of `points`, the VM fills an agc_aot_call and calls `enter`
    with the registers of the frame. It does so outside every catch of the VM, with AGC_AOT_STACK free on the C stack, and
    no collection may move the registers meanwhile. Then, by the result:
      AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
@@ -45,9 +50,13 @@
    Calls. Calls between compiled functions are C calls, with no frame, and `depth` limits how many nest. Functions that
    tail-call each other in a circle are one C function: such a call takes no depth, as in the bytecode. When a callee
    gives up, all give up, down to the kernel that the VM entered, and the bytecode does the call again from that kernel's
-   saved point. The code is pure, so nothing happens twice. A kernel saves at its first loop head after a window ended,
-   in a callee too, so what is done twice is at most a window and one turn of its loop. A recursion that is not a tail
-   call and has no loop around it has only pc 0, so all of the call is done again. */
+   saved point. The code is pure, so nothing happens twice that anyone can see but the time.
+
+   How much is done again. Only the entered function saves, at its first loop head after a window ended, in a callee too.
+   In a loop of that function it is at most a window and one turn of the loop with all that the turn calls. After its
+   last loop head, or without one, it is everything since then or since the call, with no bound but the budget: a long
+   callee after a short loop, a tail call to another function, a loop in another function of its circle, a recursion
+   that is not a tail call. */
 
 /* Any change of this file that a built library can see is a new version. The VM loads only its own. */
 #define AGC_AOT_VERSION 1
@@ -60,6 +69,9 @@
 #define AGC_AOT_DEPTH 512
 #define AGC_AOT_REGISTERS 128
 #define AGC_AOT_STACK (4 << 20)
+
+/* The bytes of a SHA-256. */
+#define AGC_AOT_FINGERPRINT 32
 
 #if defined(_WIN32)
 #define AGC_AOT_EXPORT __declspec(dllexport)
@@ -100,7 +112,7 @@ struct agc_aot_call {
 };
 
 /* A kernel. `function` is its index in the function table, and `params`, `registers` and `instructions` are those of
-   the bytecode function: the VM refuses a library that differs. `points` are the pcs that `enter` takes, 0 first and
+   the bytecode function. `points` are the pcs that `enter` takes, 0 first and
    rising; any other pc is AGC_AOT_GIVE_UP with nothing changed. The kernel writes only registers below `registers`,
    only at a saved point. */
 typedef struct {
@@ -115,6 +127,7 @@ typedef struct {
   uint32_t version, value_size;
   const agc_aot_function *functions;
   uint32_t count;
+  uint8_t fingerprint[AGC_AOT_FINGERPRINT];
 } agc_aot_library;
 
 /* The rest is for the generated C. Each operator does what its opcode does in vm/interp.c, and is false where the
