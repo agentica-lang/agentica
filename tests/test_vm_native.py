@@ -2158,10 +2158,13 @@ end
 
 
 # Under --max-heap a buffer that does not fit crashes the task that asks for it, as a size the system cannot give does,
-# so the program can go on. Without the flag it is given.
+# so the program can go on. Without the flag it is given. Run from bytecode: compiling first may leave a heap over 40M,
+# which is then the limit.
 @NATIVE_CALLS
 def test_a_buffer_over_the_heap_limit_is_an_error_the_program_can_handle(tmp_path):
-    source = program(tmp_path, """def ask(size: Int) -> Result[Bool] = ok(Native.closed?(Native.memory_pointer(size)))
+    bytecode = compile_text("""def ask(size: Int) -> Result[Bool] = ok(Native.closed?(Native.memory_pointer(size)))
+
+def ask_texts(text: String) -> Result[Int] = ok((1..5).to_a.map { |_| Native.from_string(text) }.size)
 
 def main() -> Void
   case Task.await(Task.spawn(&ask, 100_000_000))
@@ -2169,12 +2172,13 @@ def main() -> Void
     error(e) -> puts([e.kind, e.message.include?("RUNTIME-INVALID-COUNT").to_s, e.message.include?("--max-heap").to_s])
   end
   puts(Task.await(Task.spawn(&ask, 1_000_000)))
+  puts(Task.await(Task.spawn(&ask_texts, "x" * 8_000_000)).ok?)
 end
-""")
-    result = agentica("--max-heap", "40M", source)
-    assert (result.code, result.stdout) == (0, '["task.crashed", "true", "true"]\nok(false)\n'), result
-    result = agentica(source)
-    assert (result.code, result.stdout, result.stderr) == (0, "given\nok(false)\n", ""), result
+""", "asks", tmp_path)
+    result = run_vm(bytecode, "--max-heap", "40M")
+    assert (result.code, result.stdout) == (0, '["task.crashed", "true", "true"]\nok(false)\nfalse\n'), result
+    result = run_vm(bytecode)
+    assert (result.code, result.stdout, result.stderr) == (0, "given\nok(false)\ntrue\n", ""), result
 
 
 # Each holder task takes a buffer of N units of 32 MiB, says so, and ends it in its WAY once told to. The monitor's
@@ -2292,6 +2296,38 @@ def test_a_freed_buffer_gives_back_what_it_counted(tmp_path, peer, schedulers):
         assert (result.code, result.stdout.splitlines()) == (0, expected), (words, result)
 
     check()
+
+
+# A buffer closed while C reads it counts until C returns, since its memory is freed only then.
+@NATIVE_CALLS
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_a_closed_buffer_counts_while_a_compute_call_holds_it(tmp_path, peer, schedulers):
+    main = """def ask(size: Int) -> Result[Bool] = ok(Native.closed?(Native.memory_pointer(size)))
+
+def sum_later(buf: C.Pointer) -> Float = peer_floats_hold(buf, 1, 20_000)
+
+def main() -> Void
+  size = 7 * 33_554_432
+  buf = Native.memory_pointer(size)
+  reader = Task.spawn(&sum_later, buf)
+  n = 0
+  while peer_res_holding() == 0 and n < 2000
+    Task.sleep(1)
+    n += 1
+  end
+  Native.free(buf)
+  case Task.await(Task.spawn(&ask, size))
+    ok(_) -> puts("given")
+    error(e) -> puts(e.message.include?("RUNTIME-INVALID-COUNT"))
+  end
+  peer_set_flag()
+  puts(Task.await(reader))
+  puts(Task.await(Task.spawn(&ask, size)))
+end
+"""
+    bytecode = compile_text(BUFFER_EXTERN.format(library=literal(peer)) + main, "holds", tmp_path)
+    result = run_vm(bytecode, "--schedulers", schedulers, "--max-heap", "256M")
+    assert (result.code, result.stdout) == (0, "true\n0.0\nok(false)\n"), result
 
 
 # The task that opened a resource owns it: its end frees what it did not close, and Task.spawn_owning hands it on.
