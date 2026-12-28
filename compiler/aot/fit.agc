@@ -7,9 +7,11 @@ import Ir from "../lower/ir"
 import {prelude_name} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
+import Kernel from "kernel"
 import Marks from "marks"
 
-## The most registers that a function in C has: they are its C locals, on the stack of the thread that runs it.
+## The most registers that a function in C has (AGC_AOT_REGISTERS in vm/agentica_aot.h): they are its C locals, on the
+## stack of the thread that runs it.
 MAX_REGISTERS = 128
 
 ## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
@@ -43,10 +45,6 @@ def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
 end
 
 private
-
-PASS = "Task.pass"
-
-TO_FLOAT = "Float.from_int"
 
 # Why an instruction has no C, by its op. The ops in neither this table nor COMPILED get OTHER_REASON.
 REASONS = {
@@ -268,7 +266,7 @@ def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
   return const_reason(instr.imm) if op == "const"
 
   if op == "call-builtin"
-    return none if instr.name == PASS or instr.name == TO_FLOAT
+    return none if instr.name == Kernel.PASS or instr.name == Kernel.TO_FLOAT
 
     return some(builtin_reason(instr.name))
   end
@@ -329,7 +327,7 @@ def candidate_of(index: Int, function: Ir.Function) -> Candidate
   for instr in function.body
     if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
       calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
-    elsif instr.name == PASS
+    elsif instr.name == Kernel.PASS
       passes = true
     end
   end

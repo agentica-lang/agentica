@@ -109,7 +109,7 @@ dist/agentica compiler/modules/link.agc --stdlib=$PWD/stdlib dir/root.agc   # --
 dist/agentica compiler/check/check.agc --stdlib=$PWD/stdlib file.agc      # types and resolutions
 dist/agentica compiler/lower/lower.agc --stdlib=$PWD/stdlib file.agc      # IR; --burn=N starts N calls deeper
 dist/agentica compiler/bytecode/bytecode.agc --stdlib=$PWD/stdlib file.agc -o out.agcb  # several `FILE -o OUT` pairs allowed
-dist/agentica compiler/aot/aot.agc --stdlib=$PWD/stdlib file.agc          # what fits C and what is refused
+dist/agentica compiler/aot/aot.agc --stdlib=$PWD/stdlib file.agc          # what fits C and what is refused; --c: the C
 ```
 
 Goldens: `tests/fixtures/frontend/<stage>/` (`ls` shows the file kinds). They

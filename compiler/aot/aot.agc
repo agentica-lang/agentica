@@ -11,51 +11,66 @@ import Linker from "../modules/linker"
 import TestFiles from "../modules/test_files"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
+import Emit from "emit"
 import Fit from "fit"
 import Marks from "marks"
 
 private
 
-# `agentica compiler/aot/aot.agc [--stdlib=DIR] ROOT...` prints, for each root file, `== ROOT`, what became of its
-# marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of lower.agc).
+# `agentica compiler/aot/aot.agc [--stdlib=DIR] [--c] ROOT...` prints, for each root file, `== ROOT`, what became
+# of its
+# marked functions, one line each (fit.agc), or the ERROR line of the first failure (those of lower.agc). With --c, the
+# functions that bytecode enters, those with nothing to save, and the C (emit.agc).
 def main() -> Void
   stdlib = "stdlib"
+  c = false
   for argument in System.args()
     if argument.start_with?("--stdlib=")
       stdlib = argument.slice(9, argument.length - 9)
+    elsif argument == "--c"
+      c = true
     else
       settings = Env.settings(NativeWorkspace.workspace(), stdlib, Host.process_env())
       puts("== #{argument}")
-      puts(shown(argument, TestFiles.for_root(settings, argument)))
+      puts(shown(argument, TestFiles.for_root(settings, argument), c))
     end
   end
 end
 
-def shown(path: String, settings: Env.Settings) -> String
+def shown(path: String, settings: Env.Settings, c: Bool) -> String
   case Linker.link_file(path, settings)
     Linker.Linking.Failed(failure) -> LinkText.root_failure_text(settings.workspace, path, failure)
     Linker.Linking.Done(linked) ->
       case Checker.check(linked, settings)
         Checker.Checking.Failed(problem) -> CheckText.problem_text(settings.workspace, linked.root_dir, problem)
-        Checker.Checking.Done(checked) -> emitted(linked, checked, settings)
+        Checker.Checking.Done(checked) -> emitted(linked, checked, settings, c)
       end
   end
 end
 
-def emitted(linked: Linker.Linked, checked: Checker.Checked, settings: Env.Settings) -> String
+def emitted(linked: Linker.Linked, checked: Checker.Checked, settings: Env.Settings, c: Bool) -> String
   case Lowering.lower(linked, checked)
     Lowering.Lowered.Failed(problem) -> LowerText.problem_text(settings.workspace, linked.root_dir, problem)
-    Lowering.Lowered.Done(program) -> fit_text(program, Fit.fit(program, Marks.of(checked)))
+    Lowering.Lowered.Done(program) ->
+      return c_text(program, Emit.emit(program, Marks.of(checked))) if c
+
+      fit_text(program, Fit.fit(program, Marks.of(checked)))
   end
 end
 
 def fit_text(program: Ir.Program, found: Fit.Fit) -> String
-  fits = found.fits.map do |index|
-    "fits fn#{index} #{Text.quote(Types.display_name(program.functions[index].name))}"
-  end
-
+  fits = function_lines(program, "fits", found.fits)
   refused = found.refused.map do |refusal| refusal_text(program, refusal) end
   fits.concat(refused).join("\n")
+end
+
+def c_text(program: Ir.Program, output: Emit.Output) -> String
+  lines = function_lines(program, "entered", output.entered)
+  lines.concat(function_lines(program, "idle", output.idle)).push(output.c).join("\n")
+end
+
+def function_lines(program: Ir.Program, kind: String, indexes: List[Int]) -> List[String]
+  indexes.map do |index| "#{kind} fn#{index} #{Text.quote(Types.display_name(program.functions[index].name))}" end
 end
 
 def refusal_text(program: Ir.Program, refusal: Fit.Refusal) -> String

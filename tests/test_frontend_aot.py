@@ -1,4 +1,5 @@
-"""Which functions marked @Native(pure) can be C (compiler/aot): those that fit, and the refusals with place and reason.
+"""Which functions marked @Native(pure) can be C (compiler/aot): those that fit, and the refusals with place and reason;
+and the C itself, as text (tests/test_aot.py runs it).
 
 compiler/aot/aot.agc prints both. The goldens are in tests/fixtures/frontend/aot/ (tools/refreeze.py rewrites them).
 """
@@ -23,6 +24,10 @@ _aot_stage_class, stage = pytest_stage_fixtures(AotStage, pytest)
 
 def fitted(stage, *roots, stdlib=ROOT / "stdlib"):
     return stage.run_sections(roots, "--stdlib=%s" % stdlib, cwd=ROOT)
+
+
+def written_c(stage, *roots):
+    return stage.run_sections(roots, "--stdlib=%s" % (ROOT / "stdlib"), "--c", cwd=ROOT)
 
 
 def names(output, kind):
@@ -74,3 +79,31 @@ def test_a_marked_std_module_is_told_by_its_file(stage, tmp_path):
     output = fitted(stage, str(root), stdlib=tmp_path / "stdlib")[str(root)]
     assert names(output, "fits") == ["twice"]
     assert re.search(r'^refused fn\d+ "text" at std/marked\.agc:5:27: builds a String$', output, flags=re.MULTILINE), output
+
+
+def test_the_c_matches_its_golden_and_is_the_same_twice(stage):
+    folder = FIXTURES.with_name("aot_c")
+    roots = fixture_roots(folder)
+    outputs = written_c(stage, *roots.values())
+    assert_goldens({name: outputs[path] for name, path in roots.items()}, fixture_goldens(folder, list(roots), ".aot"),
+                   "C fixtures")
+    assert written_c(stage, *roots.values()) == outputs
+
+
+def test_every_function_has_a_c_name_of_its_own_made_of_ascii_letters_and_digits(stage):
+    root = "tests/fixtures/frontend/aot/names/root.agc"
+    declared = re.findall(r"^static agc_aot_status (\S+)\(.*\);$", written_c(stage, root)[root], flags=re.MULTILINE)
+    assert len(set(declared)) == len(declared) == 7, declared
+    assert all(re.fullmatch(r"f[0-9]+_[A-Za-z0-9_]{1,40}", name) for name in declared), declared
+
+
+def test_no_text_of_the_program_is_in_the_c(stage, tmp_path):
+    (tmp_path / "evil #x.agc").write_text(
+        "# */ #error comment\n@Native(pure, file)\n\n## */ #error doc\ndef int(static: Int) -> Int\n"
+        "  return 1 if static <= 0\n\n  int(static - 1)\nend\n\n"
+        'def text(n: Int) -> String = "*/ #error \\" \\\\ ??/"\n\ndef main() -> Void\n  puts(int(1))\n  puts(text(1))\nend\n')
+    root = str(tmp_path / "evil #x.agc")
+    output = written_c(stage, root)[root]
+    assert names(output, "entered") == ["int"]
+    text = output[output.index("#define"):]
+    assert not re.search(r"\*/|#error|\?\?|evil|\bstatic -|\bint\(", text), text

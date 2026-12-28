@@ -118,6 +118,62 @@ def constant_key(imm: Ir.Imm) -> String
   end
 end
 
+## The body with each `step` of a straight-line run moved up to the step before it, past the instructions of
+## STEP_PASSES, so the run is written as one `STEP n`.
+def gather_steps(body: List[Ir.Instr]) -> List[Ir.Instr]
+  out: List[Ir.Instr] = []
+  held: List[Ir.Instr] = []
+  gathering = false
+  for instr in body
+    if instr.op == "step"
+      out = out.push(instr)
+      gathering = true
+    elsif gathering and STEP_PASSES.include?(instr.op)
+      held = held.push(instr)
+    else
+      out = out.concat(held).push(instr)
+      held = []
+      gathering = false
+    end
+  end
+
+  out.concat(held)
+end
+
+## The place after the run of `step` instructions that starts at `at`. A run is cut at 65,535, the most one instruction
+## counts.
+def step_run_end(body: List[Ir.Instr], at: Int) -> Int
+  stop = at
+  while stop < body.size and stop - at < MAX_U16 and body[stop].op == "step"
+    stop += 1
+  end
+
+  stop
+end
+
+## The number of the instruction each label stands before, counting a run of steps as one instruction.
+def label_pcs(body: List[Ir.Instr]) -> Map[Int, Int]
+  labels: Map[Int, Int] = {}
+  pc = 0
+  at = 0
+  while at < body.size
+    op = body[at].op
+    if op == "label"
+      labels = labels.put(body[at].args[0], pc)
+      at += 1
+    else
+      pc += 1
+      if op == "step"
+        at = step_run_end(body, at)
+      else
+        at += 1
+      end
+    end
+  end
+
+  labels
+end
+
 private
 
 # The operands an instruction is written with, and the tables after naming what it needs. The instruction is written
@@ -284,62 +340,6 @@ def instr_words(program: Ir.Program, instr: Ir.Instr, found: Operands) -> Result
   end
 
   ok([OPCODES[op], 0, a % 256, a / 256, b % 256, b / 256, c % 256, c / 256])
-end
-
-# The body with each `step` of a straight-line run moved up to the step before it, past the instructions of
-# STEP_PASSES, so the run is written as one `STEP n`.
-def gather_steps(body: List[Ir.Instr]) -> List[Ir.Instr]
-  out: List[Ir.Instr] = []
-  held: List[Ir.Instr] = []
-  gathering = false
-  for instr in body
-    if instr.op == "step"
-      out = out.push(instr)
-      gathering = true
-    elsif gathering and STEP_PASSES.include?(instr.op)
-      held = held.push(instr)
-    else
-      out = out.concat(held).push(instr)
-      held = []
-      gathering = false
-    end
-  end
-
-  out.concat(held)
-end
-
-# The place after the run of `step` instructions that starts at `at`. A run is cut at 65,535, the most one instruction
-# counts.
-def step_run_end(body: List[Ir.Instr], at: Int) -> Int
-  stop = at
-  while stop < body.size and stop - at < MAX_U16 and body[stop].op == "step"
-    stop += 1
-  end
-
-  stop
-end
-
-# The number of the instruction each label stands before, counting a run of steps as one instruction.
-def label_pcs(body: List[Ir.Instr]) -> Map[Int, Int]
-  labels: Map[Int, Int] = {}
-  pc = 0
-  at = 0
-  while at < body.size
-    op = body[at].op
-    if op == "label"
-      labels = labels.put(body[at].args[0], pc)
-      at += 1
-    else
-      pc += 1
-      if op == "step"
-        at = step_run_end(body, at)
-      else
-        at += 1
-      end
-    end
-  end
-
-  labels
 end
 
 # A constant in the file: a tag (0 void, 1 nil, 2 false, 3 true, 4 Int, 5 Float, 6 String, 7 Bytes, 8 UInt64, 9

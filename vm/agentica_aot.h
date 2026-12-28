@@ -1,0 +1,256 @@
+/* The contract between the VM and the C that compiler/aot writes for the functions marked @Native(pure): the types, what
+   each side does (below, from "Saved points"), and the operators of the generated C.
+   A library has one kernel for each function worth entering. A kernel runs one call of its function on the registers of
+   the call's bytecode frame. It raises nothing, allocates nothing and calls the VM only through `more`: what it cannot
+   do, the bytecode does, from the last saved point. */
+#ifndef AGENTICA_AOT_H
+#define AGENTICA_AOT_H
+
+#include <float.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Saved points. A saved point is a place where the interpreter can go on: `pc` is the number of the next instruction to
+   run and the frame holds every register that the bytecode has there. The numbers are those of the .agcb file: a run of
+   steps is one STEP, and the loader fuses instructions in place, so a pc stays valid. There are three kinds:
+     - pc 0, the call itself, with the arguments in the first registers;
+     - a loop head: the STEP that a backward jump goes to, not charged yet, or pc 0 again after a tail call that comes
+       back to the function, its own or one through other functions;
+     - the instruction after a CALL_BUILTIN of Task.pass, with its Void result written.
+
+   Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value, and for
+   each kernel `function` is below the function count and `params`, `registers` and `instructions` are those of that
+   function. Anything else is a library of another program: the VM runs the bytecode.
+
+   Entering. At a frame of a kernel's function whose pc is one of `points`, the VM fills an agc_aot_call and calls `enter`
+   with the registers of the frame. It does so outside every catch of the VM, with AGC_AOT_STACK free on the C stack, and
+   no collection may move the registers meanwhile. Then, by the result:
+     AGC_AOT_RETURN   The function returned `result`. Give `left` back to the budget and return `result` from the frame
+                      as RETURN does. The registers of the frame are stale.
+     AGC_AOT_PASS     The function called Task.pass. Give `left` back, copy `pc` and `tail` to the frame and end the turn
+                      as the builtin does. The next turn enters again at that pc.
+     AGC_AOT_GIVE_UP  The bytecode goes on. Give `kept` back, not `left`, copy `pc` and `tail` to the frame, and run the
+                      interpreter from there. It meets what stopped the kernel and reports it: an error with its place, no
+                      steps left, a stop, a cancel. Enter no kernel, of this function or another, until this frame has
+                      returned: the reason would come again, and each frame of a deep recursion would run the work under
+                      it once more.
+   A kernel gives no turn to other tasks but at AGC_AOT_PASS, so the VM ends the turn after one that used it up.
+
+   Steps. The VM takes steps from the budget of the run and gives them in `left`, up to AGC_AOT_WINDOW, and the kernel
+   subtracts what each STEP counts. When they are used up it calls `more`: at a loop head, before a return and before a
+   pass. So `left` is 0 or more in a result other than AGC_AOT_GIVE_UP, and the kernel spent exactly what the bytecode
+   would have. At a saved point it copies `left` to `kept`.
+
+   Calls. Calls between compiled functions are C calls, with no frame, and `depth` limits how many nest. Functions that
+   tail-call each other in a circle are one C function: such a call takes no depth, as in the bytecode. When a callee
+   gives up, all give up, down to the kernel that the VM entered, and the bytecode does the call again from that kernel's
+   saved point. The code is pure, so nothing happens twice. A kernel saves at its first loop head after a window ended,
+   in a callee too, so what is done twice is at most a window and one turn of its loop. A recursion that is not a tail
+   call and has no loop around it has only pc 0, so all of the call is done again. */
+
+/* Any change of this file that a built library can see is a new version. The VM loads only its own. */
+#define AGC_AOT_VERSION 1
+
+/* The steps between two calls of `more`. */
+#define AGC_AOT_WINDOW 100000
+
+/* The C calls that nest in one kernel, the most registers of a compiled function, and the C stack that a kernel may use
+   with both: the most measured is 1.7 MiB (tests/test_aot.py). A scheduler has 8 MiB. */
+#define AGC_AOT_DEPTH 512
+#define AGC_AOT_REGISTERS 128
+#define AGC_AOT_STACK (4 << 20)
+
+#if defined(_WIN32)
+#define AGC_AOT_EXPORT __declspec(dllexport)
+#else
+#define AGC_AOT_EXPORT __attribute__((visibility("default")))
+#endif
+
+/* The members, names and types of agc_value (vm/value.h), in its order, so both name the same objects. The VM asserts
+   the size, the offsets and the tags. */
+typedef struct {
+  uint32_t tag;
+  union { bool b; int64_t i; double f; void *p; } as;
+} agc_aot_value;
+
+enum { AGC_AOT_VOID = 0, AGC_AOT_BOOL = 2, AGC_AOT_INT = 3, AGC_AOT_FLOAT = 4 };
+
+typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
+
+/* One entry into a kernel. The VM puts it first in a struct of its own, which `more` gets back.
+   left    in: the steps given, 0 or more. out: those not used.
+   kept    in: the same number. out: those not used at the last saved point.
+   pc      in: the frame's. out: the last saved point.
+   depth   the C calls that may nest: the least of AGC_AOT_DEPTH, the calls that --max-depth still allows above this
+           frame, and the registers that the task can still hold over AGC_AOT_REGISTERS.
+   tail    in and out: the frame's `tail` flag, for the stack trace.
+   due     false. The kernel's own: a window ended since the last saved point.
+   result  out: the value of AGC_AOT_RETURN.
+   more    asks for steps. The VM returns false when the run is over, a stop signal came, the task was cancelled, or
+           the budget cannot bring `left` to 0 or more. Else it fills `left` up to a window, or as far as the budget
+           goes, and adds the same number to `kept`. */
+typedef struct agc_aot_call agc_aot_call;
+struct agc_aot_call {
+  int64_t left, kept;
+  uint32_t pc, depth;
+  bool tail, due;
+  agc_aot_value result;
+  bool (*more)(agc_aot_call *call);
+};
+
+/* A kernel. `function` is its index in the function table, and `params`, `registers` and `instructions` are those of
+   the bytecode function: the VM refuses a library that differs. `points` are the pcs that `enter` takes, 0 first and
+   rising; any other pc is AGC_AOT_GIVE_UP with nothing changed. The kernel writes only registers below `registers`,
+   only at a saved point. */
+typedef struct {
+  uint32_t function, params, registers, instructions;
+  const uint32_t *points;
+  uint32_t point_count;
+  agc_aot_status (*enter)(agc_aot_call *call, agc_aot_value *registers);
+} agc_aot_function;
+
+/* What a library exports, as `agentica_aot`: its kernels by rising function index. */
+typedef struct {
+  uint32_t version, value_size;
+  const agc_aot_function *functions;
+  uint32_t count;
+} agc_aot_library;
+
+/* The rest is for the generated C. Each operator does what its opcode does in vm/interp.c, and is false where the
+   opcode fails. Results must not depend on the compiler: no wider or contracted arithmetic, no fast math. */
+#ifdef AGC_AOT_GENERATED
+
+#ifndef __OPTIMIZE__
+#error "compile with -O1 or more: without it a frame is some 40 KiB, too much for AGC_AOT_DEPTH calls"
+#endif
+#if FLT_EVAL_METHOD != 0 || defined(__FAST_MATH__)
+#error "compile with IEEE double arithmetic"
+#endif
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif !defined(__STRICT_ANSI__)
+#error "compile with -std=c11, which turns off contracted arithmetic in gcc"
+#endif
+
+#define AGC_AOT_RARE(x) __builtin_expect(!!(x), 0)
+#define AGC_AOT_OP static inline __attribute__((always_inline))
+
+AGC_AOT_OP agc_aot_value agc_aot_void(void) { return (agc_aot_value){AGC_AOT_VOID, {.i = 0}}; }
+AGC_AOT_OP agc_aot_value agc_aot_bool(bool b) { return (agc_aot_value){AGC_AOT_BOOL, {.i = b}}; }
+AGC_AOT_OP agc_aot_value agc_aot_int(int64_t i) { return (agc_aot_value){AGC_AOT_INT, {.i = i}}; }
+AGC_AOT_OP agc_aot_value agc_aot_float(double f) { return (agc_aot_value){AGC_AOT_FLOAT, {.f = f}}; }
+/* The Float with these bits. */
+AGC_AOT_OP agc_aot_value agc_aot_float_bits(uint64_t bits) {
+  union { uint64_t bits; double f; } image = {bits};
+  return agc_aot_float(image.f);
+}
+
+AGC_AOT_OP bool agc_aot_are(agc_aot_value a, agc_aot_value b, uint32_t tag) { return a.tag == tag && b.tag == tag; }
+
+#define AGC_AOT_CHECKED(name, builtin)                                                  \
+  AGC_AOT_OP bool name(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {           \
+    int64_t x;                                                                          \
+    if (AGC_AOT_RARE(!agc_aot_are(a, b, AGC_AOT_INT) || builtin(a.as.i, b.as.i, &x))) return false; \
+    *to = agc_aot_int(x);                                                               \
+    return true;                                                                        \
+  }
+AGC_AOT_CHECKED(agc_aot_add_i, __builtin_add_overflow)
+AGC_AOT_CHECKED(agc_aot_sub_i, __builtin_sub_overflow)
+AGC_AOT_CHECKED(agc_aot_mul_i, __builtin_mul_overflow)
+
+#define AGC_AOT_BINARY(name, type, member, make, expression)                  \
+  AGC_AOT_OP bool name(agc_aot_value *to, agc_aot_value a, agc_aot_value b) { \
+    if (AGC_AOT_RARE(!agc_aot_are(a, b, type))) return false;                 \
+    *to = make(a.as.member expression b.as.member);                           \
+    return true;                                                              \
+  }
+AGC_AOT_BINARY(agc_aot_lt_i, AGC_AOT_INT, i, agc_aot_bool, <)
+AGC_AOT_BINARY(agc_aot_le_i, AGC_AOT_INT, i, agc_aot_bool, <=)
+AGC_AOT_BINARY(agc_aot_add_f, AGC_AOT_FLOAT, f, agc_aot_float, +)
+AGC_AOT_BINARY(agc_aot_sub_f, AGC_AOT_FLOAT, f, agc_aot_float, -)
+AGC_AOT_BINARY(agc_aot_mul_f, AGC_AOT_FLOAT, f, agc_aot_float, *)
+AGC_AOT_BINARY(agc_aot_lt_f, AGC_AOT_FLOAT, f, agc_aot_bool, <)
+AGC_AOT_BINARY(agc_aot_le_f, AGC_AOT_FLOAT, f, agc_aot_bool, <=)
+
+AGC_AOT_OP bool agc_aot_div_i(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  if (AGC_AOT_RARE(!agc_aot_are(a, b, AGC_AOT_INT) || b.as.i == 0 || (a.as.i == INT64_MIN && b.as.i == -1))) return false;
+  *to = agc_aot_int(a.as.i / b.as.i);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_mod_i(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  if (AGC_AOT_RARE(!agc_aot_are(a, b, AGC_AOT_INT) || b.as.i == 0)) return false;
+  *to = agc_aot_int(b.as.i == -1 ? 0 : a.as.i % b.as.i);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_neg_i(agc_aot_value *to, agc_aot_value a) {
+  if (AGC_AOT_RARE(a.tag != AGC_AOT_INT || a.as.i == INT64_MIN)) return false;
+  *to = agc_aot_int(-a.as.i);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_div_f(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  if (AGC_AOT_RARE(!agc_aot_are(a, b, AGC_AOT_FLOAT) || b.as.f == 0)) return false;
+  *to = agc_aot_float(a.as.f / b.as.f);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_neg_f(agc_aot_value *to, agc_aot_value a) {
+  if (AGC_AOT_RARE(a.tag != AGC_AOT_FLOAT)) return false;
+  *to = agc_aot_float(-a.as.f);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_to_f(agc_aot_value *to, agc_aot_value a) {
+  if (AGC_AOT_RARE(a.tag != AGC_AOT_INT)) return false;
+  *to = agc_aot_float((double)a.as.i);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_not(agc_aot_value *to, agc_aot_value a) {
+  if (AGC_AOT_RARE(a.tag != AGC_AOT_BOOL)) return false;
+  *to = agc_aot_bool(!a.as.b);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_eq(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  if (agc_aot_are(a, b, AGC_AOT_INT)) *to = agc_aot_bool(a.as.i == b.as.i);
+  else if (agc_aot_are(a, b, AGC_AOT_FLOAT)) *to = agc_aot_bool(a.as.f == b.as.f);
+  else if (agc_aot_are(a, b, AGC_AOT_BOOL)) *to = agc_aot_bool(a.as.b == b.as.b);
+  else return false;
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_ne(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  return agc_aot_eq(to, a, b) && agc_aot_not(to, *to);
+}
+
+/* Whether a value is a literal pattern of a `case`: 0.0 is not -0.0. A literal is never a NaN. */
+AGC_AOT_OP bool agc_aot_same(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
+  if (!agc_aot_are(a, b, AGC_AOT_FLOAT)) return agc_aot_eq(to, a, b);
+  *to = agc_aot_bool(a.as.f == b.as.f && !__builtin_signbit(a.as.f) == !__builtin_signbit(b.as.f));
+  return true;
+}
+
+/* Brings LEFT back to 0 or more. */
+AGC_AOT_OP bool agc_aot_more(agc_aot_call *call, int64_t *left) {
+  if (*left > 0) return true;
+  call->left = *left;
+  call->due = true;
+  if (!call->more(call)) return false;
+  *left = call->left;
+  return true;
+}
+
+/* Makes PC the last saved point, after the registers were written. */
+AGC_AOT_OP void agc_aot_save(agc_aot_call *call, uint32_t pc, int64_t left, bool tail) {
+  call->pc = pc;
+  call->kept = left;
+  call->tail = tail;
+  call->due = false;
+}
+
+#endif
+#endif

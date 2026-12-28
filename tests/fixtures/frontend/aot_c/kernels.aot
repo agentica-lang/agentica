@@ -1,0 +1,330 @@
+entered fn0 "grid"
+entered fn1 "fib"
+entered fn3 "even?"
+entered fn4 "odd?"
+idle fn5 "alone"
+#define AGC_AOT_GENERATED
+#include "agentica_aot.h"
+
+_Static_assert(AGC_AOT_VERSION == 1 && AGC_AOT_REGISTERS == 128, "another contract");
+
+static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1, agc_aot_value r2);
+static agc_aot_status f1_fib(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0);
+static agc_aot_status f2_settle(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0);
+static agc_aot_status f3_even_(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, uint32_t entry, agc_aot_value r0);
+
+static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1, agc_aot_value r2) {
+  int64_t left = call->left;
+  agc_aot_value r3 = agc_aot_void();
+  agc_aot_value r4 = agc_aot_void();
+  agc_aot_value r5 = agc_aot_void();
+  agc_aot_value r6 = agc_aot_void();
+  agc_aot_value r7 = agc_aot_void();
+  agc_aot_value r8 = agc_aot_void();
+  agc_aot_value r9 = agc_aot_void();
+  agc_aot_value r10 = agc_aot_void();
+  agc_aot_value r11 = agc_aot_void();
+  (void)depth; (void)frame; (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)r5; (void)r6; (void)r7; (void)r8; (void)r9; (void)r10; (void)r11;
+  if (call->pc != 0) {
+    r0 = frame[0]; r1 = frame[1]; r2 = frame[2]; r3 = frame[3]; r4 = frame[4]; r5 = frame[5]; r6 = frame[6]; r7 = frame[7]; r8 = frame[8]; r9 = frame[9]; r10 = frame[10]; r11 = frame[11];
+    switch (call->pc) {
+      case 57: goto P57;
+      default: goto give_up;
+    }
+  }
+  left -= 7;
+  r4 = agc_aot_float_bits(UINT64_C(0));
+  if (!agc_aot_neg_f(&r3, r4)) goto give_up;
+  r4 = agc_aot_int(INT64_C(1));
+  r5 = r0;
+  if (!agc_aot_le_i(&r6, r4, r5)) goto give_up;
+  if (!r6.as.b) goto L0_68;
+  r7 = agc_aot_int(INT64_C(1));
+L0_8:;
+  if (AGC_AOT_RARE(left <= 0)) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; agc_aot_save(call, 8, left, call->tail);
+    }
+  }
+  left -= 6;
+  r11 = agc_aot_int(INT64_C(3));
+  if (!agc_aot_mod_i(&r10, r4, r11)) goto give_up;
+  left -= 1;
+  r11 = agc_aot_int(INT64_C(0));
+  if (!agc_aot_eq(&r9, r10, r11)) goto give_up;
+  if (!r9.as.b) goto L0_17;
+  left -= 1;
+  goto L0_64;
+L0_17:;
+  left -= 3;
+  r9 = agc_aot_int(INT64_C(0));
+L0_19:;
+  if (AGC_AOT_RARE(left <= 0)) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; agc_aot_save(call, 19, left, call->tail);
+    }
+  }
+  left -= 3;
+  if (!agc_aot_lt_i(&r10, r9, r4)) goto give_up;
+  if (!r10.as.b) goto L0_58;
+  left -= 4;
+  r11 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_add_i(&r9, r9, r11)) goto give_up;
+  left -= 2;
+  r10 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_same(&r10, r9, r10)) goto give_up;
+  if (!r10.as.b) goto L0_32;
+  left -= 4;
+  if (!agc_aot_add_f(&r3, r3, r1)) goto give_up;
+  goto L0_47;
+L0_32:;
+  r10 = agc_aot_int(INT64_MIN);
+  if (!agc_aot_same(&r10, r9, r10)) goto give_up;
+  if (!r10.as.b) goto L0_36;
+  goto L0_39;
+L0_36:;
+  r10 = agc_aot_int(INT64_C(2));
+  if (!agc_aot_same(&r10, r9, r10)) goto give_up;
+  if (!r10.as.b) goto L0_43;
+L0_39:;
+  left -= 4;
+  r11 = agc_aot_float_bits(UINT64_C(4609434218613702656));
+  if (!agc_aot_sub_f(&r3, r3, r11)) goto give_up;
+  goto L0_47;
+L0_43:;
+  left -= 5;
+  r11 = r9;
+  if (!agc_aot_to_f(&r11, r11)) goto give_up;
+  if (!agc_aot_mul_f(&r3, r3, r11)) goto give_up;
+L0_47:;
+  left -= 4;
+  if (!r2.as.b) goto L0_53;
+  left -= 3;
+  r11 = agc_aot_int(INT64_C(2));
+  if (!agc_aot_lt_i(&r10, r11, r9)) goto give_up;
+  if (r10.as.b) goto L0_55;
+L0_53:;
+  left -= 2;
+  if (r2.as.b) goto L0_57;
+L0_55:;
+  left -= 2;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  r10 = agc_aot_void();
+  frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; agc_aot_save(call, 57, left, call->tail);
+  call->left = left;
+  return AGC_AOT_PASS;
+P57:;
+L0_57:;
+  goto L0_19;
+L0_58:;
+  left -= 4;
+  r11 = agc_aot_float_bits(UINT64_C(9094988921128908188));
+  if (!agc_aot_lt_f(&r10, r11, r3)) goto give_up;
+  if (!r10.as.b) goto L0_64;
+  left -= 1;
+  goto L0_68;
+L0_64:;
+  if (!agc_aot_eq(&r8, r4, r5)) goto give_up;
+  if (r8.as.b) goto L0_68;
+  if (!agc_aot_add_i(&r4, r4, r7)) goto give_up;
+  goto L0_8;
+L0_68:;
+  left -= 2;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r3;
+  return AGC_AOT_RETURN;
+  r4 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r4;
+  return AGC_AOT_RETURN;
+give_up:
+  return AGC_AOT_GIVE_UP;
+}
+
+static agc_aot_status f1_fib(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0) {
+  int64_t left = call->left;
+  agc_aot_value r1 = agc_aot_void();
+  agc_aot_value r2 = agc_aot_void();
+  agc_aot_value r3 = agc_aot_void();
+  agc_aot_value r4 = agc_aot_void();
+  (void)depth; (void)frame; (void)r0; (void)r1; (void)r2; (void)r3; (void)r4;
+  left -= 4;
+  r2 = agc_aot_int(INT64_C(2));
+  if (!agc_aot_lt_i(&r1, r0, r2)) goto give_up;
+  if (!r1.as.b) goto L1_7;
+  left -= 3;
+  r1 = r0;
+  if (depth == 0) goto give_up;
+  call->left = left;
+  return f2_settle(call, depth - 1, NULL, result, r1);
+L1_7:;
+  left -= 6;
+  r3 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_sub_i(&r2, r0, r3)) goto give_up;
+  if (depth == 0) goto give_up;
+  call->left = left;
+  {
+    agc_aot_value value = agc_aot_void();
+    if (f1_fib(call, depth - 1, NULL, &value, r2) != AGC_AOT_RETURN) goto give_up;
+    r2 = value;
+  }
+  left = call->left;
+  left -= 4;
+  r4 = agc_aot_int(INT64_C(2));
+  if (!agc_aot_sub_i(&r3, r0, r4)) goto give_up;
+  if (depth == 0) goto give_up;
+  call->left = left;
+  {
+    agc_aot_value value = agc_aot_void();
+    if (f1_fib(call, depth - 1, NULL, &value, r3) != AGC_AOT_RETURN) goto give_up;
+    r3 = value;
+  }
+  left = call->left;
+  if (!agc_aot_add_i(&r1, r2, r3)) goto give_up;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+  r1 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+give_up:
+  return AGC_AOT_GIVE_UP;
+}
+
+static agc_aot_status f2_settle(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0) {
+  int64_t left = call->left;
+  agc_aot_value r1 = agc_aot_void();
+  agc_aot_value r2 = agc_aot_void();
+  (void)depth; (void)frame; (void)r0; (void)r1; (void)r2;
+  left -= 4;
+  r2 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_mul_i(&r1, r0, r2)) goto give_up;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+  r1 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+give_up:
+  return AGC_AOT_GIVE_UP;
+}
+
+static agc_aot_status f3_even_(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, uint32_t entry, agc_aot_value r0) {
+  int64_t left = call->left;
+  agc_aot_value r1 = agc_aot_void();
+  agc_aot_value r2 = agc_aot_void();
+  bool tail = call->tail;
+  (void)depth; (void)frame; (void)r0; (void)r1; (void)r2;
+  switch (entry) {
+    case 3: goto L3_0;
+    case 4: goto L4_0;
+    default: goto give_up;
+  }
+L3_0:;
+  if (AGC_AOT_RARE(left <= 0 || (frame && entry == 3 && call->due))) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame && entry == 3) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; agc_aot_save(call, 0, left, tail);
+    }
+  }
+  left -= 4;
+  r2 = agc_aot_int(INT64_C(0));
+  if (!agc_aot_eq(&r1, r0, r2)) goto give_up;
+  if (!r1.as.b) goto L3_7;
+  left -= 2;
+  r1 = agc_aot_bool(true);
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+L3_7:;
+  left -= 5;
+  r2 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_sub_i(&r1, r0, r2)) goto give_up;
+  r0 = r1; tail = true;
+  goto L4_0;
+  r1 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+L4_0:;
+  if (AGC_AOT_RARE(left <= 0 || (frame && entry == 4 && call->due))) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame && entry == 4) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; agc_aot_save(call, 0, left, tail);
+    }
+  }
+  left -= 4;
+  r2 = agc_aot_int(INT64_C(0));
+  if (!agc_aot_eq(&r1, r0, r2)) goto give_up;
+  if (!r1.as.b) goto L4_7;
+  left -= 2;
+  r1 = agc_aot_bool(false);
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+L4_7:;
+  left -= 5;
+  r2 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_sub_i(&r1, r0, r2)) goto give_up;
+  r0 = r1; tail = true;
+  goto L3_0;
+  r1 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r1;
+  return AGC_AOT_RETURN;
+give_up:
+  return AGC_AOT_GIVE_UP;
+}
+
+static agc_aot_status enter0(agc_aot_call *call, agc_aot_value *frame) {
+  return f0_grid(call, call->depth, frame, &call->result, frame[0], frame[1], frame[2]);
+}
+
+static const uint32_t points0[] = {0, 57};
+
+static agc_aot_status enter1(agc_aot_call *call, agc_aot_value *frame) {
+  if (call->pc != 0) return AGC_AOT_GIVE_UP;
+  return f1_fib(call, call->depth, frame, &call->result, frame[0]);
+}
+
+static const uint32_t points1[] = {0};
+
+static agc_aot_status enter3(agc_aot_call *call, agc_aot_value *frame) {
+  if (call->pc != 0) return AGC_AOT_GIVE_UP;
+  return f3_even_(call, call->depth, frame, &call->result, 3, frame[0]);
+}
+
+static const uint32_t points3[] = {0};
+
+static agc_aot_status enter4(agc_aot_call *call, agc_aot_value *frame) {
+  if (call->pc != 0) return AGC_AOT_GIVE_UP;
+  return f3_even_(call, call->depth, frame, &call->result, 4, frame[0]);
+}
+
+static const uint32_t points4[] = {0};
+
+static const agc_aot_function functions[] = {
+  {0, 3, 12, 72, points0, 2, enter0},
+  {1, 1, 5, 19, points1, 1, enter1},
+  {3, 1, 3, 13, points3, 1, enter3},
+  {4, 1, 3, 13, points4, 1, enter4},
+};
+
+AGC_AOT_EXPORT const agc_aot_library agentica_aot = {
+  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 4
+};
+
