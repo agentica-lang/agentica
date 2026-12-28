@@ -8,9 +8,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
-
-- `Task.pass()` gives the turn to the other ready tasks (#2434).
+## [0.50.1] - 2026-12-28
 
 ### Fixed
 
@@ -2235,7 +2233,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.1...HEAD
+[0.50.1]: https://github.com/agentica-lang/agentica/compare/0.50.0...0.50.1
 [0.50.0]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...0.50.0
 [0.50.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...0.50.0-beta.2
 [0.50.0-beta.1]: https://github.com/agentica-lang/agentica/compare/0.49.0...0.50.0-beta.1
