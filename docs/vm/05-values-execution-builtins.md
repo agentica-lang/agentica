@@ -672,13 +672,17 @@ section says how the VM keeps its side.
 - **Building.** The front end writes the C when it compiles a program
   (`compiler/app/kernels.agc`) and builds it as a native module is built
   (`compiler/io/native_build.agc`), so the key of the library has the C, the
-  header, the compiler and its flags. The header is embedded in the binary. The
-  bytecode cache keeps the path of the library, or that there is none.
+  header, the compiler and its flags. The header is embedded in the binary. A
+  build of kernels is given up after 60 s, and an entry that no compile built
+  or used for 30 days is removed. The bytecode cache keeps the path of the
+  library, or that there was nothing to build or no compiler at all; after a
+  failed build it keeps no entry, so each run tries again.
 - **Where the VM finds it.** The front end hands the path over with the program
   (`--aot-library`, which `agentica run` does not take). `compile -o F.agcb`
   puts it beside, as `F.agcb.aot.so`, and `run -- F.agcb` looks there, after
-  links, and refuses one of another user than `F.agcb`. It is a file of its own,
-  not a section of the bytecode: a `.agcb` runs on any system, a library on one.
+  links, and takes only a regular file (a link is refused) of the user of
+  `F.agcb`; Windows gives no owner. It is a file of its own, not a section of
+  the bytecode: a `.agcb` runs on any system, a library on one.
 
 - **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
   the program was loaded from; `vm/aot.c` checks the table and keeps the kernels

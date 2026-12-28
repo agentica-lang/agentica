@@ -106,6 +106,7 @@ def run(
           stderr_tty: stderr_tty,
           compiling_since: -1,
           said: ATS.new(),
+          unable: ATS.new(),
         ),
       )
   end
@@ -155,7 +156,7 @@ end
 # What one run is given besides the words of the user: the options read in front of them, the settings and the
 # hand-off. `buffer_file` is the file whose text came from standard input ("" for none), and `buffer_shown` that text
 # for the lines of a message. `compiling_since` is the monotonic time a run's notice started (-1 for none). `said`
-# holds the warnings about compiled functions that were printed.
+# holds the warnings about compiled functions that were printed, and `unable` why a C compiler could not answer.
 struct Session
   options: Options.Options
   settings: Env.Settings
@@ -166,6 +167,7 @@ struct Session
   stderr_tty: Bool
   compiling_since: Int
   said: ATS[String, Bool]
+  unable: ATS[String, String]
 end
 
 # The first word picks the command; a word that is not a command is the source file of a run.
@@ -178,7 +180,7 @@ def dispatch(session: Session) -> Int
     first = words[0]
   end
 
-  return program(building(session, first, first, false), first, words) if CliRun.file_run?(words)
+  return program(building(session, first, first, none), first, words) if CliRun.file_run?(words)
   return emit(Reply.printed(Texts.command_help_text(first))) if asked_for_help?(words)
 
   if first == "test"
@@ -192,7 +194,7 @@ def dispatch(session: Session) -> Int
   elsif first == "lint"
     return lint(session, words.drop(1))
   elsif first == "install"
-    return install(building(session, "install", "", false), words.drop(1))
+    return install(building(session, "install", "", none), words.drop(1))
   elsif first == "init"
     return answered(session, CliInit.init(session.settings, session.options.style, words.drop(1)), "")
   elsif first == "add"
@@ -236,7 +238,7 @@ def dispatch(session: Session) -> Int
 
   return emit(Reply.failed(2, Texts.usage_text())) if !usable
 
-  program(building(session, first, rest[0], session.options.style == "plain"), first, rest)
+  program(building(session, first, rest[0], counted(session, "")), first, rest)
 end
 
 # Whether the command line is a command (not `run`, which the binary answers itself) with `--help` or `-h` after it: as
@@ -261,21 +263,34 @@ end
 # The session whose workspace builds the native modules of the project and its packages from their C sources
 # (io/native_build.agc): a run, `compile`, `test` and `install` do, so the program they run or write opens the library;
 # `check`, the queries and the other commands never start a compiler. They also build the C of the marked functions of
-# the program they compile (kernels.agc); `source` is its file as typed, and `summed` says the count of them.
-def building(session: Session, verb: String, source: String, summed: Bool) -> Session
+# the program they compile (kernels.agc); `source` is its file as typed, and `summed` is for the count of them.
+def building(session: Session, verb: String, source: String, summed: Optional[String]) -> Session
   options = session.options
   settings = builder_settings(session.settings, options.deny, options.style, verb)
   off = options.aot == "off" or options.coverage != ""
   warned = aot_warner(session, options.style, source)
-  session.with(settings: settings.with(aot: CliRun.aot(off, options.deny, warned, summed)))
+  aot = CliRun.aot(off, options.deny, warned, summed, session.unable)
+  session.with(settings: settings.with(aot: aot))
 end
 
-# What prints a warning about compiled functions, once each in a run, with the root file `source` named as typed.
+# The count of compiled functions that `compile` says, in plain text only, with `file` when it compiles several.
+def counted(session: Session, file: String) -> Optional[String]
+  return none if session.options.style != "plain"
+
+  some(file)
+end
+
+# What prints a warning about compiled functions, once each in a run, with the root file `source` named as typed. A
+# warning about no place in a file is one for the whole run, whatever the program.
 def aot_warner(session: Session, style: String, source: String) -> Fn[Problems.Problem, Void]
   said = session.said
   settings = session.settings
   ->(problem: Problems.Problem) {
-    key = "#{problem.code} #{problem.file} #{problem.span.start.offset} #{problem.message}"
+    key = "#{problem.code} #{problem.message}"
+    if Problems.at_source?(problem)
+      key = "#{key} #{problem.file} #{problem.span.start.offset}"
+    end
+
     if !ATS.get(said, key).ok?
       ATS.put(said, key, true)
       warn_problem(style, Core.named(settings, problem, source))
@@ -1031,7 +1046,7 @@ def skipped?(path: String) -> Bool = path.split("/").any? do |part: String| SKIP
 def ahead_each(session: Session, files: List[String]) -> Int
   worst = 0
   for file in files
-    status = ahead(building(session, file, file, session.options.style == "plain"), file)
+    status = ahead(building(session, file, file, counted(session, file)), file)
     if status > worst
       worst = status
     end
@@ -1328,7 +1343,7 @@ def test(session: Session, words: List[String]) -> Int
       # style: the builder follows them, as for `agentica --deny-native test`.
       settings = builder_settings(session.settings, ready.deny, ready.style, "test")
       off = session.options.aot == "off" or ready.coverage
-      aot = CliRun.aot(off, ready.deny, aot_warner(session, ready.style, ""), false)
+      aot = CliRun.aot(off, ready.deny, aot_warner(session, ready.style, ""), none, session.unable)
       finish(Driver.run(ready, settings.with(aot: aot)))
   end
 end

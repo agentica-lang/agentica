@@ -14,6 +14,7 @@ import Linker from "../modules/linker"
 import Workspace from "../modules/workspace"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
+import Kernels from "kernels"
 
 ## What a program that can be built needs from the machine that runs it: the libraries of the system it opens, and the
 ## warnings about it.
@@ -72,8 +73,7 @@ end
 
 ## The notice of a program with marked functions, at the first one: a built file carries bytecode alone.
 def uncompiled(checked: Checker.Checked, program: Ir.Program) -> List[Problems.Problem]
-  marks = Marks.of(checked)
-  marked = program.functions.select do |function: Ir.Function| marks.marked.include?(function.name) end
+  marked = Kernels.own(program, Kernels.marked(program, Marks.of(checked)))
   return [] if marked.empty?
 
   message = "a built file carries only bytecode, so the functions marked @Native(pure) are not compiled"

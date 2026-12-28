@@ -1139,9 +1139,10 @@ static agc_aot *open_kernels(const agc_program *program, const agc_launch_option
 #define AOT_SUFFIX ".aot.so"
 #endif
 
-/* The library beside FILE (by FILE's real path, as native_dir), malloc'd, NULL when there is none. *OWN says that it
-   has the owner of FILE: in a folder that others can write, as /tmp, one of another user is not loaded. */
-static char *kernels_beside(const char *file, bool *own) {
+/* The library beside FILE (by FILE's real path, as native_dir), malloc'd, NULL when there is none. *REFUSED says why
+   one there is not loaded: only a regular file, not followed when it is a link, and of the owner of FILE, since others
+   can write a folder such as /tmp. Windows gives no owner, so only the kind is checked there. */
+static char *kernels_beside(const char *file, const char **refused) {
   char *real = agc_fs_realpath(file);
   if (!real) return NULL;
   size_t size = strlen(real) + sizeof AOT_SUFFIX;
@@ -1149,8 +1150,11 @@ static char *kernels_beside(const char *file, bool *own) {
   if (!path) agc_out_of_memory();
   snprintf(path, size, "%s%s", real, AOT_SUFFIX);
   agc_fs_info program, library;
-  bool found = agc_fs_stat(path, &library, true) == 0;
-  *own = found && agc_fs_stat(real, &program, true) == 0 && program.uid == library.uid;
+  bool found = agc_fs_stat(path, &library, false) == 0;
+  if (found && !AGC_FS_ISREG(library.mode))
+    *refused = "it is not a regular file";
+  else if (found && (agc_fs_stat(real, &program, true) != 0 || program.uid != library.uid))
+    *refused = "it is of another user than the program";
   free(real);
   if (found) return path;
   free(path);
@@ -1163,13 +1167,14 @@ static char *kernels_beside(const char *file, bool *own) {
 static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   if (!options->bytecode || agc_sys_privileged()) return;
   char *beside = NULL;
-  bool own = true;
+  const char *refused = NULL;
   if (!options->aot_library && !options->no_aot && options->bytecode_file)
-    beside = kernels_beside(options->bytecode_file, &own);
+    beside = kernels_beside(options->bytecode_file, &refused);
   const char *path = beside ? beside : options->aot_library;
   if (!path) return;
-  char why[AGC_AOT_WHY] = "it is of another user than the program";
-  agc_aot *aot = own ? open_kernels(rt->program, options, &rt->trace, path, why) : NULL;
+  char why[AGC_AOT_WHY];
+  if (refused) snprintf(why, sizeof why, "%s", refused);
+  agc_aot *aot = refused ? NULL : open_kernels(rt->program, options, &rt->trace, path, why);
   free(beside);
   if (!aot) {
     AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library refused why=%s", why);

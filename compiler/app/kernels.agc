@@ -25,16 +25,43 @@ def build(front: Front.Checked, program: Ir.Program, bytecode: Bytes, settings: 
 
   case settings.aot
     Env.Aot.Off -> BytecodeCache.Kernels.Unbuilt
+    Env.Aot.Denied(_) -> not_built(program, marked(program, marks), program.sources[0].file, settings)
+    Env.Aot.Build(warned, summed, unable) ->
+      output = Emit.emit(program, marks, bytecode)
+      made(program, output, marked(program, marks), settings, warned, summed, unable)
+  end
+end
+
+## What a program with the functions `marked` has of kernels when no C is built, with the notice of a deny flag about
+## `file`.
+def not_built(
+  program: Ir.Program,
+  marked: List[Ir.Function],
+  file: String,
+  settings: Env.Settings,
+) -> BytecodeCache.Kernels
+  case settings.aot
     Env.Aot.Denied(warned) ->
-      message = "native code is denied, so the functions marked @Native(pure) run as bytecode"
-      warned.call(about(program.sources[0].file, "AOT-DENIED", message))
+      trace("denied")
+      if own(program, marked).size > 0
+        message = "native code is denied, so the functions marked @Native(pure) run as bytecode"
+        warned.call(about(file, "AOT-DENIED", message))
+      end
+
       BytecodeCache.Kernels.Unbuilt
 
-    Env.Aot.Build(warned, summed) ->
-      output = Emit.emit(program, marks, bytecode)
-      marked = program.functions.count do |function: Ir.Function| marks.marked.include?(function.name) end
-      made(program, output, marked, settings, warned, summed)
+    _ -> BytecodeCache.Kernels.Unbuilt
   end
+end
+
+## The functions of `program` that are marked.
+def marked(program: Ir.Program, marks: Marks.Marks) -> List[Ir.Function]
+  program.functions.select do |function: Ir.Function| marks.marked.include?(function.name) end
+end
+
+## Those of `marked` that are the user's to fix, not of std/ or of a fetched package. Only they are worth a notice.
+def own(program: Ir.Program, marked: List[Ir.Function]) -> List[Ir.Function]
+  marked.select do |function: Ir.Function| !library_source?(program.sources[function.file].name) end
 end
 
 ## Puts the library of kernels beside the .agcb file `bytecode`, where `agentica run` looks for it (vm/launch.c), in
@@ -45,7 +72,11 @@ def place(library: String, bytecode: String, settings: Env.Settings) -> Result[V
   return ok() if library == ""
 
   data = try settings.workspace.read_bytes.call(library)
-  SaveFile.replace(beside, data, false, IO_TIMEOUT_MS)
+  placed = SaveFile.replace(beside, data, false, IO_TIMEOUT_MS)
+  # Another `compile` to the same file put its library there first.
+  return ok() if !placed.ok? and File.lstat(beside, IO_TIMEOUT_MS).ok?
+
+  placed
 end
 
 private
@@ -55,10 +86,11 @@ IO_TIMEOUT_MS = 10_000
 def made(
   program: Ir.Program,
   output: Emit.Output,
-  marked: Int,
+  marked: List[Ir.Function],
   settings: Env.Settings,
   warned: Fn[Problems.Problem, Void],
-  summed: Bool,
+  summed: Optional[String],
+  unable: ATS[String, String],
 ) -> BytecodeCache.Kernels
   for refusal in output.refused
     source = program.sources[refusal.file]
@@ -74,11 +106,12 @@ def made(
     trace("idle #{program.functions[index].name}: no loop or recursion, so C would gain nothing")
   end
 
-  compiled = marked - output.refused.size - output.idle.size
+  told = own(program, marked).size > 0
+  compiled = marked.size - output.refused.size - output.idle.size
   kernels = BytecodeCache.Kernels.Missing
   if output.c != ""
     cache = PackageCache.root(settings.env)
-    built = NativeBuild.kernels(output.c, settings.env.os, cache) do |path: String| trace("built #{path}") end
+    built = NativeBuild.kernels(output.c, settings.env.os, cache, unable) do |path: String| trace("built #{path}") end
     case built
       ok(path) ->
         trace("library #{path}")
@@ -86,13 +119,23 @@ def made(
 
       error(reason) ->
         compiled = 0
-        unbuilt(program.sources[0].file, "#{reason}", warned)
+        # Only the lack of any compiler is kept: its appearance changes the `compiler` line of the entry.
+        if CacheFiles.compiler_path(settings.env.os) != ""
+          kernels = BytecodeCache.Kernels.Failed
+        end
+
+        unbuilt(program.sources[0].file, "#{reason}", told, warned)
     end
   end
 
-  trace("marked=#{marked} compiled=#{compiled} idle=#{output.idle.size} refused=#{output.refused.size}")
-  if summed
-    count = "native: #{compiled} of #{marked} marked functions compiled"
+  trace("marked=#{marked.size} compiled=#{compiled} idle=#{output.idle.size} refused=#{output.refused.size}")
+  if summed.some? and told
+    name = summed.unwrap!
+    if name != ""
+      name = "#{name}: "
+    end
+
+    count = "native: #{name}#{compiled} of #{marked.size} marked functions compiled"
     if output.idle.size > 0
       count = "#{count} (#{output.idle.size} with no loop or recursion, where C would gain nothing)"
     end
@@ -103,12 +146,15 @@ def made(
   kernels
 end
 
-# One notice with the first line of why there is no library; the trace has the rest, what the compiler said.
-def unbuilt(file: String, reason: String, warned: Fn[Problems.Problem, Void]) -> Void
+# One notice, when `told`, with the first line of why there is no library; the trace has the rest, what the compiler
+# said.
+def unbuilt(file: String, reason: String, told: Bool, warned: Fn[Problems.Problem, Void]) -> Void
   lines = reason.split("\n")
   for line in lines
     trace("unbuilt #{line}")
   end
+
+  return if !told
 
   why = lines[0]
   if lines.size > 1

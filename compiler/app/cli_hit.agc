@@ -29,7 +29,7 @@ def run(settings: Env.Settings, words: List[String]) -> Void
       # A hit compiles nothing, so there is nothing to warn about.
       off = options.aot == "off" or options.coverage != ""
       silent: Fn[Problems.Problem, Void] = ->(_problem) { return }
-      aot = CliRun.aot(off, options.deny, silent, false)
+      aot = CliRun.aot(off, options.deny, silent, none, ATS.new())
       denied = CliRun.settings(native.unwrap!, options.deny).with(aot: aot)
       plan = CliRun.cache_plan(options, denied, options.words[0], options.words[0])
       case BytecodeCache.kept(plan, denied)

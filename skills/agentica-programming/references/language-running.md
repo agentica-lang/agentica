@@ -60,8 +60,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   `Task.pass() if i % 10000 == 0`.
 - `compile -o OUT.agcb` puts the library beside as `OUT.agcb.aot.so` (`.aot.dll`,
   `.aot.dylib`); copy the two together. No C compiler is the warning
-  `AOT-UNBUILT`, and the program runs as bytecode. `--aot=off` turns all of it
-  off; `--deny-native` and `--sandbox` too. `build --exe` carries bytecode only.
+  `AOT-UNBUILT`, and the program runs as bytecode; a failed build is tried again
+  on each run. `--aot=off` turns all of it off; every `--deny-*` flag and
+  `--sandbox` too. `build --exe` carries bytecode only.
 - `agentica compile FILE.agc -o OUT.agcb` writes bytecode;
   `agentica run [FLAGS] -- OUT.agcb [ARGS...]` runs it, on the same Agentica
   version only. Flags go before `--` (`--max-steps`, `--max-heap`,

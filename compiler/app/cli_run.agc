@@ -45,12 +45,18 @@ end
 
 ## What a run, `test` or `compile` does about the C of marked functions. `off` says --aot=off or --coverage, whose
 ## counts are those of the interpreter. `warned` prints a warning about that C, and `summed` adds the count of
-## `compile`.
-def aot(off: Bool, deny: List[String], warned: Fn[Problems.Problem, Void], summed: Bool) -> Env.Aot
+## `compile` (link_env.agc).
+def aot(
+  off: Bool,
+  deny: List[String],
+  warned: Fn[Problems.Problem, Void],
+  summed: Optional[String],
+  unable: ATS[String, String],
+) -> Env.Aot
   return Env.Aot.Off if off
   return Env.Aot.Denied(warned) if deny.size > 0
 
-  Env.Aot.Build(warned, summed)
+  Env.Aot.Build(warned, summed, unable)
 end
 
 ## The settings with the native policy of the command line (`--native-build`, `--native-prebuilt-only`) and of the

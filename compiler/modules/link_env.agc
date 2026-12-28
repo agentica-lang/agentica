@@ -27,13 +27,14 @@ enum StdProvider
   Embedded
 end
 
-## What a compile does with the C of the marked functions of a program (app/aot.agc). Off: --aot=off, --coverage and
-## whatever writes no program. Denied: a --deny-* flag or --sandbox. Build: `run`, `test` and `compile`; `summed` is
-## the last one, which also says how many functions were compiled. The function prints a warning.
+## What a compile does with the C of the marked functions of a program (app/kernels.agc). Off: --aot=off, --coverage
+## and whatever writes no program. Denied: a --deny-* flag or --sandbox. Build: `run`, `test` and `compile`. The
+## function prints a warning. `compile` also says how many functions it compiled, with the name of the file when it
+## compiles several (some("") without one). The table keeps, for one run, why a compiler could not start or answer.
 enum Aot
   Off
   Denied(Fn[Problems.Problem, Void])
-  Build(Fn[Problems.Problem, Void], Bool)
+  Build(Fn[Problems.Problem, Void], Optional[String], ATS[String, String])
 end
 
 ## The inputs of one compile: where the std/ sources are, whether this binary carries compiled BDD programs, the

@@ -67,11 +67,13 @@ LIBRARY_WORD = "library "
 KERNELS_WORD = "kernels "
 
 ## What a program has of the C of its marked functions: no marks; marks with no build asked (--aot=off, a deny flag);
-## a build that gave no library; or the library of its kernels.
+## nothing that C can be built for, or no C compiler at all; a build that failed, so that no entry is kept and the next
+## run tries again; or the library of its kernels.
 enum Kernels
   Unmarked
   Unbuilt
   Missing
+  Failed
   Library(String)
 end
 
@@ -354,7 +356,7 @@ end
 # `off`, `none` or `library PATH`. A run that does not build takes no library, so it does not look at one.
 def check_kernels(settings: Env.Settings, rest: String, user: Int) -> Result[Kernels]
   builds = case settings.aot
-    Env.Aot.Build(_, _) -> true
+    Env.Aot.Build(_, _, _) -> true
     _ -> false
   end
 

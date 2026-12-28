@@ -259,6 +259,32 @@ def sweep_folders(base: String) -> Void
   end
 end
 
+## Marks the entry of a cache as used now: a file that goes and comes moves the time of its folder.
+def used(entry: String) -> Void
+  mark = Paths.join(entry, "used")
+  remove_file(mark)
+  _ = write_private(mark, "".bytes)
+end
+
+## Removes the entries of the cache `base`, with their lock files, that were neither made nor used for UNUSED_SECONDS;
+## not `kept`, which is about to be used.
+def sweep_unused(base: String, kept: String) -> Void
+  names = Dir.list(base, IO_TIMEOUT_MS)
+  return if !names.ok?
+
+  now = Time.now_ms() / 1000
+  for name in names.unwrap!
+    path = Paths.join(base, name)
+    info = File.lstat(path, IO_TIMEOUT_MS)
+    next if path == kept or !info.ok? or info.unwrap!.kind != "directory"
+
+    if now - info.unwrap!.modified_seconds > UNUSED_SECONDS
+      _ = Path.remove(path, IO_TIMEOUT_MS)
+      remove_file("#{path}.lock")
+    end
+  end
+end
+
 def digest(data: Bytes) -> String = OpenSSL.Digest.sha256_hexdigest(data)
 
 ## The words of CC, else the system's compiler: the command a native build runs (io/native_build.agc).
@@ -326,6 +352,7 @@ PROJECT_FILES = [MANIFEST_FILE, "agentica.lock"]
 GROUP_OTHER_WRITE = 18
 
 STALE_TEMP_SECONDS = 3600
+UNUSED_SECONDS = 2_592_000
 
 # How often, and how far apart, discard tries on Windows to remove a temporary file that cannot be removed yet.
 DISCARD_TRIES = 5

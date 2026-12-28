@@ -125,6 +125,7 @@ def kernel_line(kernels: BytecodeCache.Kernels) -> Result[List[String]]
     BytecodeCache.Kernels.Unmarked -> return ok([])
     BytecodeCache.Kernels.Unbuilt -> text = "off"
     BytecodeCache.Kernels.Missing -> text = "none"
+    BytecodeCache.Kernels.Failed -> return error("a failed build is tried again, so no entry is kept")
     BytecodeCache.Kernels.Library(path) -> text = "library #{path}"
   end
 

@@ -50,9 +50,20 @@ def builder(noted: Bool, warned: Fn[String, Void], policy: String) -> Fn[Workspa
 end
 
 ## The library of the kernels in the C text `c` (compiler/aot), under `aot-build/<key>/` by the rules of a native
-## module: the same compiler words, lock, private folder and receipt. An entry that is not trusted is built again. An
-## error says why there is no library, with what the compiler said. `built` gets the path of a new one.
-def kernels(c: String, system: String, cache_root: String, built: Fn[String, Void]) -> Result[String]
+## module: the same compiler words, lock, private folder and receipt. An entry that is not trusted is built again, and
+## one that no build took for a month is removed. An error says why there is no library, with what the compiler said.
+## `built` gets the path of a new one. `unable` keeps why a compiler could not start or answer, so that the next
+## program of the run does not ask it again.
+def kernels(
+  c: String,
+  system: String,
+  cache_root: String,
+  unable: ATS[String, String],
+  built: Fn[String, Void],
+) -> Result[String]
+  known = ATS.get(unable, "")
+  return error(Failure.unpack_failure(known.unwrap!).diagnostic.message) if known.ok?
+
   sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
   asked = NativeBuild.request("kernels", sources, ".", system, "kernels.c", cache_root, "kernels", false)
   recipe = Recipe(
@@ -61,6 +72,8 @@ def kernels(c: String, system: String, cache_root: String, built: Fn[String, Voi
     arguments: &kernel_arguments,
     keyed: ["flags #{KERNEL_FLAGS.join(" ")}"],
     built: built,
+    unanswered: ->(reason) { ATS.put(unable, "", reason) },
+    limit_ms: KERNEL_TIMEOUT_MS,
     rebuilds: true,
   )
 
@@ -90,10 +103,10 @@ HEADER = "internal/native/agentica_native.h"
 START_TIMEOUT_MS = 10_000
 QUERY_TIMEOUT_MS = 30_000
 BUILD_TIMEOUT_MS = 600_000
+# The C of kernels only makes a program faster, so its build is given up much sooner.
+KERNEL_TIMEOUT_MS = 60_000
 FILE_TIMEOUT_MS = 30_000
 LOCK_PAUSE_MS = 50
-# How long a run waits for the lock of a key: a whole build, then a minute more for its file work.
-LOCK_WAIT_MS = BUILD_TIMEOUT_MS + 60_000
 TEMP_TRIES = 5
 # The most characters of the compiler's standard error that a quiet failure keeps (its start, where the first error
 # is).
@@ -102,14 +115,17 @@ MAX_SHOWN = 8000
 SEARCH_VARIABLES = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"]
 
 # How one kind of build differs: its folder in the package cache, the header of the binary that it compiles against,
-# the compiler's arguments and the lines that they add to the key, what hears of a new library, and whether an entry
-# that is not trusted is built again (C that this program wrote) or refused (the files of a package).
+# the compiler's arguments and the lines that they add to the key, what hears of a new library and of a compiler that
+# could not answer, how long a build may take, and whether the entries are of C that this program wrote: then one that
+# is not trusted is built again, and an unused one removed. An entry of the files of a package is refused.
 struct Recipe
   folder: String
   header: String
   arguments: Fn[Workspace.BuildRequest, String, String, List[String]]
   keyed: List[String]
   built: Fn[String, Void]
+  unanswered: Fn[String, Void]
+  limit_ms: Int
   rebuilds: Bool
 end
 
@@ -217,6 +233,8 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
         IO.warn("built native #{request.library}: #{library}")
       end
     },
+    unanswered: ->(_reason) { return },
+    limit_ms: BUILD_TIMEOUT_MS,
     rebuilds: false,
   )
 end
@@ -231,8 +249,14 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
   end
 
   compiler = CacheFiles.compiler_words(request.system)
-  version = try first_line(request, compiler, "--version")
-  target = try first_line(request, compiler, "-dumpmachine")
+  asked = identity(request, compiler)
+  if !asked.ok?
+    recipe.unanswered.call(asked.message)
+    return error(asked.message)
+  end
+
+  version = asked.unwrap![0]
+  target = asked.unwrap![1]
   header = try header_text(request, recipe.header)
   digests = try key_digests(request)
   lines = [
@@ -250,12 +274,22 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
   CacheFiles.sweep_folders(base)
   entry = Paths.join(base, OpenSSL.Digest.sha256_hexdigest(key.bytes))
   name = NativeBuild.output_name(request.library, request.system)
+  if recipe.rebuilds
+    CacheFiles.sweep_unused(base, entry)
+  end
+
   if File.lstat(entry, FILE_TIMEOUT_MS).ok?
     found = verified(request, entry, name, user)
+    if found.ok? and recipe.rebuilds
+      CacheFiles.used(entry)
+    end
+
     return found if found.ok? or !recipe.rebuilds
   end
 
-  lock = try locked(request, "#{entry}.lock", user)
+  # A little longer than the build that holds the lock may take, for its file work.
+  wait_ms = recipe.limit_ms + recipe.limit_ms / 10
+  lock = try locked(request, "#{entry}.lock", user, wait_ms)
   built: Result[String] = error("")
   if File.lstat(entry, FILE_TIMEOUT_MS).ok?
     built = verified(request, entry, name, user)
@@ -274,11 +308,11 @@ end
 
 # The handle of the lock file of one key, locked: one build of a key runs at a time, and the others wait for it and
 # then find its entry. The lock ends when the handle closes or the process dies, so a killed build never leaves it
-# held. File.try_lock does not wait, so it is tried again every LOCK_PAUSE_MS for a little longer than a build may take
-# (LOCK_WAIT_MS), so a run that starts waiting just after a build began does not give up before that build ends. The
-# file is made private like the rest of the cache, or must already be (private_kind): another user that could open it
-# could hold its lock and stall every first build.
-def locked(request: Workspace.BuildRequest, path: String, user: Int) -> Result[File.Handle]
+# held. File.try_lock does not wait, so it is tried again every LOCK_PAUSE_MS for `wait_ms`, so a run that starts
+# waiting just after a build began does not give up before that build ends. The file is made private like the rest of
+# the cache, or must already be (private_kind): another user that could open it could hold its lock and stall every
+# first build.
+def locked(request: Workspace.BuildRequest, path: String, user: Int, wait_ms: Int) -> Result[File.Handle]
   help = "remove the file #{path}"
   opened = File.open(path, "create_private", FILE_TIMEOUT_MS)
   if !opened.ok?
@@ -293,7 +327,7 @@ def locked(request: Workspace.BuildRequest, path: String, user: Int) -> Result[F
   end
 
   handle = opened.unwrap!
-  deadline = Time.monotonic_ms() + LOCK_WAIT_MS
+  deadline = Time.monotonic_ms() + wait_ms
   while true
     taken = File.try_lock(handle, FILE_TIMEOUT_MS)
     if !taken.ok?
@@ -312,6 +346,13 @@ def locked(request: Workspace.BuildRequest, path: String, user: Int) -> Result[F
   end
 
   error(fail(request, "cannot lock #{path}", ""))
+end
+
+# What names the compiler in the key: what it says of its version and of its target.
+def identity(request: Workspace.BuildRequest, compiler: List[String]) -> Result[List[String]]
+  version = try first_line(request, compiler, "--version")
+  target = try first_line(request, compiler, "-dumpmachine")
+  ok([version, target])
 end
 
 # One line of the key for each search variable that is set.
@@ -480,7 +521,7 @@ def compile_in(
 
   output = Paths.join(folder, name)
   source = try source_of(request, folder)
-  ran = try run(source, compiler, recipe.arguments.call(source, include, output), BUILD_TIMEOUT_MS)
+  ran = try run(source, compiler, recipe.arguments.call(source, include, output), recipe.limit_ms)
   said = in_package(ran.stderr, source.root, request.root)
   if noted and said != ""
     IO.warn(without_line_end(said))
