@@ -454,6 +454,7 @@ typedef struct {
   uint8_t *tags;
   uint32_t tag_count;
   uint32_t held, next_held, *held_at;
+  int step; /* spike: AGENTICA_JIT_STEP, how many of the improvements to emit */
 } agc_emitter;
 
 #define AGC_JIT_TAG_UNKNOWN 0xFF
@@ -499,6 +500,7 @@ void agc_emit_global(agc_emitter *e, uint32_t a, uint64_t slot, uint32_t pc);
 void agc_emit_step(agc_emitter *e, uint32_t n, uint32_t pc);
 void agc_emit_int(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
+void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in, uint32_t pc);
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
 /* FIELD in up to three steps, which jit.c puts together: the struct in R[b] goes to a machine register, then the struct
    in its field INDEX takes its place (for each read of a chain but the last), then R[a] = the value of its field INDEX.

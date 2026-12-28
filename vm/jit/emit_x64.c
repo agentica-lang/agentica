@@ -438,6 +438,40 @@ void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
   cost_exit(e, pc);
 }
 
+/* Spike: the Float operators and compares inline: two loads, the operation and a store. Another tag (a Float32) and a
+   zero divisor go through HELPER. A NaN sets CF, so a < b and a <= b are asked as b > a and b >= a. */
+void agc_emit_float(agc_emitter *e, uint64_t helper, agc_opcode op, agc_instr in, uint32_t pc) {
+  bool compare = op == AGC_OP_LT_F || op == AGC_OP_LE_F;
+  uint32_t first = compare ? in.c : in.b, second = compare ? in.b : in.c;
+  size_t slow[3], slows = 0;
+  slows = other_tag(e, in.b, AGC_T_FLOAT, slow, slows);
+  slows = other_tag(e, in.c, AGC_T_FLOAT, slow, slows);
+  if (op == AGC_OP_DIV_F) {
+    load(e, RAX, REGS, WORD(in.c));
+    BYTES(e, 0x48, 0x01, 0xC0); /* add rax, rax */
+    slow[slows++] = jump_to_patch(e, CC_E);
+  }
+  uint32_t opcode = op == AGC_OP_ADD_F ? 0x0F58 : op == AGC_OP_SUB_F ? 0x0F5C : op == AGC_OP_MUL_F ? 0x0F59 : 0x0F5E;
+  byte(e, 0xF2); /* movsd xmm0, [first] */
+  op_mem(e, false, 0x0F10, 0, REGS, WORD(first));
+  byte(e, compare ? 0x66 : 0xF2); /* ucomisd, addsd, subsd, mulsd or divsd xmm0, [second] */
+  op_mem(e, false, compare ? 0x0F2E : opcode, 0, REGS, WORD(second));
+  if (compare) {
+    set_bool(e, op == AGC_OP_LT_F ? CC_A : CC_AE);
+    store_value(e, in.a, AGC_T_BOOL);
+  } else {
+    if (!agc_emit_known(e, in.a, AGC_T_FLOAT)) store_imm(e, REGS, TAG(in.a), AGC_T_FLOAT);
+    byte(e, 0xF2); /* movsd [a], xmm0 */
+    op_mem(e, false, 0x0F11, 0, REGS, WORD(in.a));
+  }
+  if (!slows) return;
+  e->next_held = AGC_JIT_NO_REGISTER;
+  size_t done = jump_to_patch(e, -1);
+  while (slows) land(e, slow[--slows]);
+  call_helper(e, helper, in, true, pc);
+  land(e, done);
+}
+
 /* MAP_GET: a call of agc_op_map_get, which fails with its status on a missing key or a wrong tag; a String key's
    charge leaves to be applied, as the interpreter applies it after the instruction. */
 void agc_emit_map_get(agc_emitter *e, agc_instr in, uint32_t pc) {

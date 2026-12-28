@@ -431,6 +431,15 @@ static uint64_t opcode_helper(agc_opcode op, bool *two_operands, bool *charged) 
   return one ? (uint64_t)(uintptr_t)one : (uint64_t)(uintptr_t)two;
 }
 
+/* Spike, step 1: the Float operators inline (agc_emit_float, x86-64 only). */
+static bool inline_float(const agc_emitter *e, agc_opcode op) {
+#if defined(__x86_64__)
+  return e->step >= 1 && op >= AGC_OP_ADD_F && op <= AGC_OP_LE_F && op != AGC_OP_NEG_F;
+#else
+  return false;
+#endif
+}
+
 static void know(agc_emitter *e, uint32_t r, uint8_t tag) {
   if (r < e->tag_count) e->tags[r] = tag;
 }
@@ -456,6 +465,12 @@ static void track_tags(agc_emitter *e, const agc_program *p, agc_opcode op, agc_
   bool ints = agc_emit_ints(e, in);
   if (inline_int) {
     know(e, in.a, AGC_T_INT);
+    return;
+  }
+  if (inline_float(e, op)) {
+    /* The slow path is for a Float32 too, whose result is one: only two known Floats make a known Float. */
+    bool floats = agc_emit_known(e, in.b, AGC_T_FLOAT) && agc_emit_known(e, in.c, AGC_T_FLOAT);
+    know(e, in.a, op == AGC_OP_LT_F || op == AGC_OP_LE_F ? AGC_T_BOOL : floats ? AGC_T_FLOAT : AGC_JIT_TAG_UNKNOWN);
     return;
   }
   switch (op) {
@@ -537,6 +552,8 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
   uint64_t counter = AGC_TRACE_ON(jit->trace, AGC_TRACE_JIT) ? (uint64_t)(uintptr_t)jit : 0;
   agc_emit_begin(e, f->count);
   e->call_isb = !jit->sync_cores;
+  const char *step = getenv("AGENTICA_JIT_STEP");
+  e->step = step ? atoi(step) : 0;
   e->tag_count = f->registers;
   e->tags = agc_alloc_atomic(f->registers ? f->registers : 1);
   forget(e);
@@ -591,6 +608,10 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       case AGC_OP_TO_TEXT: {
         bool two, charged;
         uint64_t helper = opcode_helper(op, &two, &charged);
+        if (inline_float(e, op)) {
+          agc_emit_float(e, helper, op, in, pc);
+          break;
+        }
         agc_emit_helper(e, helper, two, charged, in, pc);
         break;
       }
