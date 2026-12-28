@@ -195,7 +195,9 @@ def compiled(
 
           case Writer.write(portable, settings.version)
             Writer.Written.Failed(failed) -> Answer.Refused(failed, 1)
-            Writer.Written.Done(bytes) -> written(request, options, settings, bytes, review, stamp)
+            Writer.Written.Done(bytes) ->
+              warned = review.with(warnings: review.warnings.concat(BuildProgram.uncompiled(front.checked, program)))
+              written(request, options, settings, bytes, warned, stamp)
           end
       end
   end

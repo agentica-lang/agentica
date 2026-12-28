@@ -1,9 +1,11 @@
 """The VM with a library of kernels (vm/aot.h): a run gives what it gives as bytecode, and ends as soon.
 
-The library is given with AGENTICA_VM_TEST_AOT, which only the tests set. tests/test_aot.py has the kernels alone.
+The library is beside the .agcb file, where `agentica run` looks for it. tests/test_aot.py has the kernels alone, and
+tests/test_cli_aot.py the commands that build the library.
 """
 import itertools
 import re
+import shutil
 import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +14,7 @@ import pytest
 
 from tests.agentica_test import (TARGET_OS, WINDOWS, compile_agc, host_only, run, scaled, start_vm, tool, vm_command,
                                  vm_environment)
-from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
+from tests.aot_support import GIVES_UP, SUFFIX, VERSION, Library, compile_translator, many_locals, program
 
 # With one scheduler a kernel runs on the main thread, whose stack is too small for it on Windows.
 ONE = "4" if WINDOWS else "1"
@@ -24,20 +26,35 @@ class Runs(Library):
 
     logs = itertools.count()
 
+    def beside(self, library):
+        """A copy of the program with `library`, a file or a folder, in place of its own."""
+        folder = self.bytecode.parent / ("other-%d" % next(self.logs))
+        folder.mkdir()
+        copy = folder / self.bytecode.name
+        shutil.copy(self.bytecode, copy)
+        target = folder / (copy.name + SUFFIX)
+        if library.is_dir():
+            target.mkdir()
+        else:
+            shutil.copy(library, target)
+        return copy
+
     def vm(self, *args, flags=(), stops=None, library=None, trace="aot", shell="", env=None):
         """One run with a library, and the counters of its trace ({} when it entered no kernel)."""
+        bytecode = self.beside(library) if library else self.bytecode
         log = self.bytecode.parent / ("%d.trace" % next(self.logs))
-        env = vm_environment({"AGENTICA_VM_TEST_AOT": library or self.library, "AGENTICA_VM_TEST_AOT_STOPS": stops,
-                              "AGENTICA_VM_TRACE": trace, "AGENTICA_VM_TRACE_FILE": log, **(env or {})})
+        env = vm_environment({"AGENTICA_VM_TEST_AOT_STOPS": stops, "AGENTICA_VM_TRACE": trace,
+                              "AGENTICA_VM_TRACE_FILE": log, **(env or {})})
         wrapper = ["sh", "-c", shell + 'exec "$@"', "sh"] if shell else []
-        result = run([*wrapper, *vm_command(), *flags, "--", self.bytecode, *args], env=env, timeout=scaled(60))
+        result = run([*wrapper, *vm_command(), *flags, "--", bytecode, *args], env=env, timeout=scaled(60))
         text = log.read_text(encoding="utf-8")
         log.unlink()
         counters = re.search(r"aot run (.*)", text)
         return result, {key: int(value) for key, value in re.findall(r"(\w+)=(\d+)", counters[1] if counters else "")}, text
 
     def bytecode_only(self, *args, flags=()):
-        return run([*vm_command(), *flags, "--", self.bytecode, *args], env=vm_environment(), timeout=scaled(60))
+        return run([*vm_command(), "--aot=off", *flags, "--", self.bytecode, *args], env=vm_environment(),
+                   timeout=scaled(60))
 
     def compare(self, cases, taken=True):
         """Each case is (args, flags, stops). Gives the sums of the counters and the errors that the runs ended with."""
@@ -123,7 +140,9 @@ def test_the_depth_ends_a_run_at_the_same_call(calls):
 
 
 @host_only(not TARGET_OS.startswith("linux"), "the stack of the main thread is set with ulimit -s")
-@pytest.mark.parametrize("stack, schedulers, taken", [("1024", "1", False), ("1024", "4", True), ("unlimited", "1", True)])
+# 8192 KiB is the usual limit.
+@pytest.mark.parametrize("stack, schedulers, taken", [("1024", "1", False), ("1024", "4", True), ("8192", "1", True),
+                                                      ("unlimited", "1", True)])
 def test_a_deep_recursion_under_a_small_or_unlimited_stack(build, stack, schedulers, taken):
     main = "  puts(locals(1, 511))\n  puts(locals(2, 3000))\n"
     built = build(program(many_locals(), main=main))
@@ -341,7 +360,7 @@ def test_sigint_ends_a_kernel_that_never_passes(build, tmp_path, schedulers, tim
     built = build(with_main(program(SPINS), "", '  puts("ready")\n  IO.flush()\n  puts(spin(1))\n'))
     log = tmp_path / "trace"
     vm = start_vm(built.bytecode, flags=("--schedulers", schedulers), env={
-        "AGENTICA_VM_TEST_AOT": built.library, "AGENTICA_VM_TRACE": "aot", "AGENTICA_VM_TRACE_FILE": log})
+        "AGENTICA_VM_TRACE": "aot", "AGENTICA_VM_TRACE_FILE": log})
     try:
         assert vm.next_line() == "ready"
         time.sleep(SOON / 1000)
@@ -480,7 +499,7 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         ("not of function 0 ", table("{0, 1, %s, %s, points0, 0, enter0}" % (registers, instructions))),
         ("not of function 0 ", table("{0, 1, %s, %s, points0, 1, 0 ? enter0 : 0}" % (registers, instructions))),
         ("agentica_aot", build(source, edit=("agc_aot_library agentica_aot =", "agc_aot_library other_name =")).library),
-        ("", tmp_path / "missing"), ("", tmp_path / "folder"), *(("", tmp_path / name) for name in files)]
+        ("", tmp_path / "folder"), *(("", tmp_path / name) for name in files)]
     for reason, library in refused:
         got, counters, log = good.vm(library=library)
         assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), (reason, got)

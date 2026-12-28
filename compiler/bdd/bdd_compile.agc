@@ -23,7 +23,7 @@ end
 def file(path: String, settings: Env.Settings, unreadable: String, cached: Bool) -> Pipeline.Compiled
   plan = BytecodeCache.plan(settings, path, cached)
   case BytecodeCache.lookup(plan, settings)
-    BytecodeCache.Lookup.Hit(bytes, _) -> Pipeline.Compiled.Bytes(bytes)
+    BytecodeCache.Lookup.Hit(bytes, _, kernels) -> Pipeline.Compiled.Bytes(bytes, BytecodeCache.library_of(kernels))
     BytecodeCache.Lookup.Miss(read) -> missed(path, settings, unreadable, read, Modules.no_parses()).compiled
   end
 end

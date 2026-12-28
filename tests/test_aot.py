@@ -14,14 +14,17 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import ROOT, SLOW, compile_agc, require, run, tool
+from tests.agentica_test import ROOT, SLOW, WINDOWS, compile_agc, require, run, tool
 from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
 
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
-DRIVER = ROOT / "build" / "vm" / "release" / "aot-test"
+DRIVER = ROOT / "build" / "vm" / "release" / ("aot-test.exe" if WINDOWS else "aot-test")
+# Windows has the gcc of MSYS2 alone. On macOS both names are the clang of Apple.
+COMPILERS = ["gcc"] if WINDOWS else ["gcc", "clang"]
+X86_64 = platform.machine().lower() in ("x86_64", "amd64")
 TRAP = ["-fsanitize=undefined", "-fsanitize-undefined-trap-on-error"]
 LEAST, MOST = -2**63, 2**63 - 1
 INTS = [LEAST, LEAST + 1, -3037000500, -7, -2, -1, 0, 1, 2, 7, 63, 2**53 + 1, MOST - 1, MOST]
@@ -106,7 +109,7 @@ OPERATORS = [("%s%d" % (kind.lower(), at), "a: %s, b: %s" % (left, right), resul
 OPERATORS += [("negative", "a: Int, b: Int", "Int", "-a"), ("opposite", "a: Float, b: Float", "Float", "-a"),
               ("order", "a: Int, b: Int", "Bool", "(a > 0 and 1 / b > 0) or (b == 0 and 1 % a == 0)")]
 VALUES = {"Int": INTS, "Float": FLOATS}
-WARNED = [("gcc", ["-O1"]), ("gcc", ["-O3"]), ("clang", ["-O1"]), ("clang", ["-O3"]), ("gcc", ["-O2", *TRAP])]
+WARNED = [*((cc, [level]) for cc in COMPILERS for level in ["-O1", "-O3"]), ("gcc", ["-O2", *TRAP])]
 
 
 @pytest.mark.parametrize("cc, flags", WARNED, ids=[" ".join([cc, *flags[:2]]) for cc, flags in WARNED])
@@ -285,7 +288,7 @@ end
 """)
 
 
-@pytest.mark.parametrize("cc", ["gcc", "clang"])
+@pytest.mark.parametrize("cc", COMPILERS)
 def test_a_circle_gives_what_the_bytecode_gives_wherever_it_stops(build, cc):
     calls = [(name, n, 5, by) for name in ["left", "right"] for n in [0, 1, 8, 13] for by in [0, 1]]
     # These two never end: the budget does it.
@@ -392,11 +395,12 @@ def many_locals_in_a_circle():
             "def back(n: Int, d: Int) -> Int\n  return d if n < 0\n\n  ring(n - 1, 0)\nend\n" % "\n".join(lines))
 
 
-@pytest.mark.parametrize("cc", ["gcc", "clang"])
+@pytest.mark.parametrize("cc", COMPILERS)
 @pytest.mark.parametrize("level", ["-O1", "-O2"])
 def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
     header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
-    megabytes = int(re.search(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)[1])
+    windows, others = re.findall(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)
+    megabytes = int(windows if WINDOWS else others)
     built = build(program(many_locals(), many_parameters(), many_locals_in_a_circle()), cc, [level])
     ran = built.compare([case("locals", 1, 511, window=1), case("parameters", 511, *[1] * 61, window=1),
                          case("ring", 1, 511, window=1)])
@@ -405,15 +409,18 @@ def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
 
 
 def test_float_arithmetic_is_not_contracted(build):
-    require(platform.machine() == "x86_64" and " fma " in Path("/proc/cpuinfo").read_text(), "a CPU with FMA is required")
+    # arm64 always has a fused multiply-add; x86-64 needs a CPU with FMA, which only Linux can be asked about here.
+    cpu = Path("/proc/cpuinfo")
+    require(not (X86_64 and cpu.is_file()) or " fma " in cpu.read_text(), "a CPU with FMA is required")
+    flags = ["-O3", *(["-mfma"] if X86_64 else [])]
     source = program(looped("fused", "a: Float, b: Float, c: Float", "Float", "a * b + c"))
     cases = [case("fused", 1.0 + 2**-30, 1.0 - 2**-30, -1.0)]
-    for cc in ["gcc", "clang"]:
-        assert build(source, cc, ["-O3", "-mfma"]).compare(cases)[0].outcome == word(0.0)
+    for cc in COMPILERS:
+        assert build(source, cc, flags).compare(cases)[0].outcome == word(0.0)
     # Not with -ffp-contract=fast: gcc 13 keeps the check of a tag between the two operators, and then it fuses nothing.
     fused = ("if (!agc_aot_mul_f(&r4, r0, r1)) goto give_up;\n  if (!agc_aot_add_f(&r3, r4, r2)) goto give_up;",
              "r3 = agc_aot_float(__builtin_fma(r0.as.f, r1.as.f, r2.as.f));")
-    broken = build(source, "gcc", ["-O3", "-mfma"], fused).lines(cases)
+    broken = build(source, "gcc", flags, fused).lines(cases)
     assert broken[1].split()[0] == word(-2**-60), "the case must tell a fused result"
 
 
@@ -508,7 +515,7 @@ def random_cases(draw, count):
 
 def check_random_program(build, seed):
     draw = random.Random(seed)
-    built = build(program(*(text for k in range(6) for text in random_functions(draw, k))), draw.choice(["gcc", "clang"]))
+    built = build(program(*(text for k in range(6) for text in random_functions(draw, k))), draw.choice(COMPILERS))
     ran = built.compare([case("%s%d" % (name, draw.randrange(6)), *args, **numbers)
                          for name, args, numbers in random_cases(draw, 1500)])
     assert any(one.gave_up for one in ran) and any(one.bytecode == 0 for one in ran)

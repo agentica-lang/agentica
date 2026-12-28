@@ -3,6 +3,7 @@
 ## running binary, and the Workspace (workspace.agc) that reads files. Nothing here reads the machine: io/host.agc does
 ## and passes it in.
 
+import Problems from "../diagnostics/problem"
 import Workspace from "workspace"
 
 ## The environment variables the pkg/ search and the package cache read, and the system: whether the host is Windows,
@@ -24,6 +25,17 @@ end
 enum StdProvider
   Folder(String)
   Embedded
+end
+
+## What a compile does with the C of the marked functions of a program (app/kernels.agc). Off: --aot=off, --coverage
+## and whatever writes no program. Denied: a --deny-* flag or --sandbox. Build: `run`, `test` and `compile`. The
+## function prints a warning. `compile` also says how many functions it compiled, with the name of the file when it
+## compiles several (some("") without one). The table is the build's memo between programs
+## (io/native_build.agc).
+enum Aot
+  Off
+  Denied(Fn[Problems.Problem, Void])
+  Build(Fn[Problems.Problem, Void], Optional[String], ATS[String, String])
 end
 
 ## The inputs of one compile: where the std/ sources are, whether this binary carries compiled BDD programs, the
@@ -58,6 +70,7 @@ struct Settings
   native_policy: String
   std_root: String
   cores: Int
+  aot: Aot = Aot.Off
 end
 
 ## Settings for a stdlib/ folder and an environment. The version is "": a program that writes .agcb files sets it

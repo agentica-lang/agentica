@@ -23,6 +23,7 @@ struct Options
   flush_timeout: String
   schedulers: String
   jit: String
+  aot: String
   coverage: String
   deny: List[String]
   native_build: String
@@ -53,6 +54,7 @@ def parse(arguments: List[String], version: String) -> Parsed
     flush_timeout: "",
     schedulers: "",
     jit: "",
+    aot: "",
     coverage: "",
     deny: [],
     native_build: "",
@@ -91,6 +93,16 @@ def parse(arguments: List[String], version: String) -> Parsed
         Applied.Refused(message) -> return Parsed.Answer(Reply.failed(2, "agentica: #{message}\n"))
       end
 
+      at += 1
+      next
+    end
+
+    if word == "--aot" or word.start_with?("--aot=")
+      return mistake("the --aot option can only be specified once") if seen.include?("--aot")
+      return Parsed.Answer(Reply.failed(2, "agentica: #{AOT_FORMS}\n")) if !AOT_WORDS.include?(word)
+
+      seen = seen.add("--aot")
+      options = options.with(aot: word.slice(6, word.length - 6))
       at += 1
       next
     end
@@ -135,6 +147,8 @@ ONCE = {
   "--guest": 1,
 }
 JIT_MODES: Set[String] = Set.new(["off", "on", "always"])
+AOT_WORDS: Set[String] = Set.new(["--aot=off", "--aot=on"])
+AOT_FORMS = "--aot is written --aot=off or --aot=on"
 DIGITS = "0123456789"
 HEAP_UNITS = "KMGkmg"
 HEAP_UNIT_BYTES = {"K": 1024, "M": 1_048_576, "G": 1_073_741_824}

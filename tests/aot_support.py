@@ -4,9 +4,11 @@ tests/test_aot.py runs the kernels in a C driver, tests/test_vm_aot.py in the VM
 """
 import re
 
-from tests.agentica_test import ROOT, WINDOWS, compile_agc, run, run_vm
+from tests.agentica_test import ROOT, TARGET_OS, WINDOWS, compile_agc, run, run_vm
 
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+# What `compile -o FILE.agcb` adds to the name of the file for its library.
+SUFFIX = ".aot.dll" if WINDOWS else ".aot.dylib" if TARGET_OS == "darwin" else ".aot.so"
 FLAGS = ["-std=c11", "-ffp-contract=off", "-shared", "-Wall", "-Wextra", "-Werror",
          *([] if WINDOWS else ["-fvisibility=hidden", "-fPIC"])]
 
@@ -33,7 +35,8 @@ class Library:
         assert edit[0] in text, text
         (folder / "program.c").write_text(text.replace(*edit), encoding="utf-8", newline="\n")
         self.bytecode = compile_agc(path, folder / "program.agcb")
-        self.library = folder / ("program.dll" if WINDOWS else "program.so")
+        # Beside the .agcb, where `agentica run` looks for it.
+        self.library = folder / ("program.agcb" + SUFFIX)
         made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c"])
         assert made.code == 0, made.stderr
 

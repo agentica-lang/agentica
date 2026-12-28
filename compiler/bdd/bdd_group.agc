@@ -8,6 +8,8 @@ import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
+import Marks from "../aot/marks"
+import Kernels from "../app/kernels"
 import Writer from "../bytecode/bytecode_writer"
 import BytecodeCache from "../io/bytecode_cache"
 import BytecodeStore from "../io/bytecode_store"
@@ -239,10 +241,11 @@ def compile_group(
         case Lowering.lower_roots(linked, front.checked, group.linked.reached)
           Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
           Lowering.Lowered.Done(program) ->
-            native = native_files(program)
-            return write(group, program, settings, done) if native.empty?
+            marked = Kernels.marked(program, Marks.of(front.checked))
+            alone = native_files(program).union(built_alone(program, marked, settings))
+            return write(group, program, marked, settings, done) if alone.empty?
 
-            left = Together.without(group.linked, left, native)
+            left = Together.without(group.linked, left, alone)
         end
     end
   end
@@ -255,6 +258,14 @@ end
 def native_files(program: Ir.Program) -> Set[String]
   calling = program.functions.select do |function: Ir.Function| function.body.any?(&native?) end
   Set.new(calling.map do |function: Ir.Function| program.sources[function.file].file end)
+end
+
+# The files that are compiled alone to build their C, as a library is of the bytecode of one program.
+def built_alone(program: Ir.Program, marked: List[Ir.Function], settings: Env.Settings) -> Set[String]
+  case settings.aot
+    Env.Aot.Build(_, _, _) -> Set.new(marked.map do |function: Ir.Function| program.sources[function.file].file end)
+    _ -> Set.new([])
+  end
 end
 
 def native?(instr: Ir.Instr) -> Bool = instr.op == "call-builtin" and instr.name.start_with?("Native.")
@@ -271,6 +282,7 @@ end
 def write(
   group: Linked,
   program: Ir.Program,
+  marked: List[Ir.Function],
   settings: Env.Settings,
   done: Fn[Int, Bytes, Result[Void]],
 ) -> Result[Set[Int]]
@@ -284,7 +296,15 @@ def write(
           Writer.Written.Done(bytes) ->
             key = program.roots[at].key
             own = group.linked.reached[key].map do |name: String| group.linked.modules[name] end
-            BytecodeStore.store(group.files[key].plan, settings, own, bytes)
+            kernels = BytecodeCache.Kernels.Unmarked
+            # With no C to build, a file that reaches a marked function is written here, and its entry says so.
+            files = Set.new(own.map do |module: Linker.LinkedModule| module.file end)
+            reached = marked.select do |function: Ir.Function| files.include?(program.sources[function.file].file) end
+            if reached.size > 0
+              kernels = Kernels.not_built(program, reached, group.files[key].path, settings)
+            end
+
+            BytecodeStore.store(group.files[key].plan, settings, own, bytes, kernels)
             try done.call(group.files[key].at, bytes)
             written = written.add(group.files[key].at)
         end

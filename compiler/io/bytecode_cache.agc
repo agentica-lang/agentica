@@ -9,7 +9,10 @@
 ## read, then `compiler SHA256` (the C compiler and its search variables) when the program has a native module, so
 ## only such a program looks for the compiler at a start, then the probes of the resolver: `absent PATH` for a place
 ## an import looked at and found nothing, and `present PATH<TAB>REAL` for a place that held a file, with the real
-## path it led to. A lookup compares the key, hashes the files again, checks the probes (`file_exists` and
+## path it led to. A program with marked functions (`@Native(pure)`) has a line for their C (`Kernels`): `kernels off`,
+## `kernels none` or `kernels library PATH`, the last two with the `compiler` line. An entry made with no build asked
+## is a miss for a run that builds, and so is a library that is not trusted any more. A lookup compares
+## the key, hashes the files again, checks the probes (`file_exists` and
 ## `real_path`, a few `stat`s) and hashes the program, and any difference is a miss, so the entry is rebuilt. The
 ## probes cover a file that appears in an earlier folder of the `pkg/` search and a link that is retargeted (the files
 ## of a package in `deps/` are sources, so an edit there is a miss); a program with no `pkg/` import records one probe
@@ -60,6 +63,26 @@ PRESENT_WORD = "present "
 ## its `source` line, which the hit checks the bytes against, so the receipt is compared with it and the library is
 ## read once.
 LIBRARY_WORD = "library "
+## The line of the C of the marked functions.
+KERNELS_WORD = "kernels "
+
+## What a program has of the C of its marked functions: no marks; marks with no build asked (--aot=off, a deny flag);
+## nothing that C can be built for, or no C compiler at all; a build that failed, so that no entry is kept and the next
+## run tries again; or the library of its kernels.
+enum Kernels
+  Unmarked
+  Unbuilt
+  Missing
+  Failed
+  Library(String)
+end
+
+## The program of an entry, the paths of its `library` lines and what it has of kernels.
+struct Kept
+  program: Bytes
+  libraries: List[String]
+  kernels: Kernels
+end
 
 ## Where the entry of one root file is and what it must match. `build` is the `_build/` folder and `folder` the
 ## `bytecode/` folder in it. `beside` is true for `_build/` of the project, false for the folder of AGENTICA_BUILD_DIR.
@@ -83,11 +106,20 @@ enum Plan
 end
 
 ## What a lookup found: the bytes of the program with the paths of its `library` lines (the native libraries in the
-## package cache that it names), or nothing usable, with the plan to store the compiled program with. That plan holds
+## package cache that it names) and its kernels, or nothing usable, with the plan to store the compiled program with.
+## That plan holds
 ## the compiler line, read now, so a compiler that changes while the front end works makes the next lookup miss.
 enum Lookup
-  Hit(Bytes, List[String])
+  Hit(Bytes, List[String], Kernels)
   Miss(Plan)
+end
+
+## The path of the library of kernels, "" without one.
+def library_of(kernels: Kernels) -> String
+  case kernels
+    Kernels.Library(path) -> path
+    _ -> ""
+  end
 end
 
 ## The plan for the root file `root` (as typed). `wanted` is false for `--no-cache`. The cache is off for a front end
@@ -112,7 +144,10 @@ def lookup(plan: Plan, settings: Env.Settings) -> Lookup
     Plan.Off -> Lookup.Miss(plan)
     Plan.On(entry) ->
       found = read_entry(entry, settings)
-      return Lookup.Hit(found.unwrap!.program, found.unwrap!.libraries) if found.ok?
+      if found.ok?
+        kept = found.unwrap!
+        return Lookup.Hit(kept.program, kept.libraries, kept.kernels)
+      end
 
       Lookup.Miss(missed(plan, settings))
   end
@@ -128,12 +163,12 @@ end
 
 ## The program of a hit, as `lookup` finds it, and nothing more: a miss here reads no compiler line, so the launcher
 ## (app/cli_hit.agc) can leave the miss to the front end.
-def kept(plan: Plan, settings: Env.Settings) -> Optional[Bytes]
+def kept(plan: Plan, settings: Env.Settings) -> Optional[Kept]
   case plan
     Plan.Off -> none
     Plan.On(entry) ->
       found = read_entry(entry, settings)
-      return some(found.unwrap!.program) if found.ok?
+      return some(found.unwrap!) if found.ok?
 
       none
   end
@@ -188,12 +223,6 @@ DIGEST_CHARS = 64
 # (4 bytes, little endian) and the version.
 MAGIC = "AGCB"
 VERSION_AT = 12
-
-# The program of an entry and the paths of its `library` lines.
-struct Kept
-  program: Bytes
-  libraries: List[String]
-end
 
 # The place of the entry and the key it must match. The inputs are read now, before the compile, so a file that changes
 # while the front end works makes the next lookup miss instead of keeping the old program under the new key.
@@ -266,7 +295,7 @@ def read_whole(handle: File.Handle, entry: Entry, settings: Env.Settings, user: 
 
   # The key has no line feed inside a line, so its lines are the first ones of the text, then the program line.
   lines = text.split("\n").drop(entry.key.split("\n").size)
-  try check_lines(settings, lines.drop(1), user)
+  kernels = try check_lines(settings, lines.drop(1), user)
   program = try read_rest(handle)
   if lines[0] != "program #{CacheFiles.digest(program)}" or !made_by?(program, settings.version)
     return error("the program of the entry is damaged")
@@ -275,7 +304,8 @@ def read_whole(handle: File.Handle, entry: Entry, settings: Env.Settings, user: 
   # `library K DIGEST PATH`: the path starts after the kind, the digest and their spaces.
   at = LIBRARY_WORD.length + 2 + DIGEST_CHARS + 1
   stored = lines.select do |line: String| line.start_with?(LIBRARY_WORD) and line.length > at end
-  ok(Kept(program: program, libraries: stored.map do |line: String| line.slice(at, line.length - at) end))
+  libraries = stored.map do |line: String| line.slice(at, line.length - at) end
+  ok(Kept(program: program, libraries: libraries, kernels: kernels))
 end
 
 # The length that the head of an entry gives.
@@ -293,12 +323,15 @@ def text_size(head: Bytes) -> Result[Int]
 end
 
 # Every source file must still have the digest the entry holds, and every probe must still answer as it did. `user` is
-# the user of this process (CacheFiles.own_user).
-def check_lines(settings: Env.Settings, lines: List[String], user: Int) -> Result[Void]
+# the user of this process (CacheFiles.own_user). Gives what the entry has of kernels.
+def check_lines(settings: Env.Settings, lines: List[String], user: Int) -> Result[Kernels]
   workspace = settings.workspace
+  kernels = Kernels.Unmarked
   for line in lines
     if line.start_with?(LIBRARY_WORD)
       try check_library(line.slice(LIBRARY_WORD.length, line.length - LIBRARY_WORD.length), user)
+    elsif line.start_with?(KERNELS_WORD)
+      kernels = try check_kernels(settings, line.slice(KERNELS_WORD.length, line.length - KERNELS_WORD.length), user)
     elsif line.start_with?(COMPILER_WORD)
       return error("the C compiler changed") if line != CacheFiles.compiler_line(settings.env.os)
     elsif line.start_with?(SOURCE_WORD)
@@ -315,6 +348,39 @@ def check_lines(settings: Env.Settings, lines: List[String], user: Int) -> Resul
     else
       return error("a line of the entry is wrong")
     end
+  end
+
+  ok(kernels)
+end
+
+# `off`, `none` or `library PATH`. A run that does not build takes no library, so it does not look at one.
+def check_kernels(settings: Env.Settings, rest: String, user: Int) -> Result[Kernels]
+  builds = case settings.aot
+    Env.Aot.Build(_, _, _) -> true
+    _ -> false
+  end
+
+  return ok(Kernels.Unbuilt) if !builds
+  return error("the kernels of the program were not built") if rest == "off"
+  return ok(Kernels.Missing) if rest == "none"
+
+  word = "library "
+  if !rest.start_with?(word) or rest.length == word.length or rest.include?(String.from_code(0))
+    return error("a line of the entry is wrong")
+  end
+
+  library = rest.slice(word.length, rest.length - word.length)
+  try check_private_entry(library, user, false, "")
+  ok(Kernels.Library(library))
+end
+
+# The library of a package cache entry that a run would trust: the cache folder, the entry and the library are private,
+# and the receipt names its bytes (`digest`, "" to read them).
+def check_private_entry(library: String, user: Int, private_library: Bool, digest: String) -> Result[Void]
+  entry = Paths.directory_of(library)
+  try CacheFiles.private_kind(Paths.directory_of(entry), "directory", user)
+  if CacheFiles.entry_problem(entry, library, user, private_library, digest) != ""
+    return error("the cache entry of #{library} is not trusted")
   end
 
   ok()
@@ -358,13 +424,7 @@ def check_library(rest: String, user: Int) -> Result[Void]
   end
 
   library = rest.slice(start, rest.length - start)
-  entry = Paths.directory_of(library)
-  try CacheFiles.private_kind(Paths.directory_of(entry), "directory", user)
-  if CacheFiles.entry_problem(entry, library, user, rest.start_with?("1"), rest.slice(2, DIGEST_CHARS)) != ""
-    return error("the cache entry of #{library} is not trusted")
-  end
-
-  ok()
+  check_private_entry(library, user, rest.start_with?("1"), rest.slice(2, DIGEST_CHARS))
 end
 
 # `PATH<TAB>REAL`: the path must still lead to the same file.

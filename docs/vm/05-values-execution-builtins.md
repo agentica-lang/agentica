@@ -667,14 +667,29 @@ returns.
 
 A kernel is the C of a function marked `@Native(pure)`, compiled ahead of time
 (`compiler/aot/`). `vm/agentica_aot.h` is the contract between the two; this
-section says how the VM keeps its side. No command gives a run a library yet:
-only the tests do, with `AGENTICA_VM_TEST_AOT=FILE` (#2434).
+section says how the VM keeps its side.
+
+- **Building.** The front end writes the C when it compiles a program
+  (`compiler/app/kernels.agc`) and builds it as a native module is built
+  (`compiler/io/native_build.agc`), so the key of the library has the C, the
+  header, the compiler and its flags. The header is embedded in the binary. A
+  build of kernels is given up after 60 s, and an entry that no compile built
+  or used for 30 days is removed. The bytecode cache keeps the path of the
+  library, or that there was nothing to build or no compiler at all; after a
+  failed build it keeps no entry, so each run tries again.
+- **Where the VM finds it.** The front end hands the path over with the program
+  (`--aot-library`, which `agentica run` does not take). `compile -o F.agcb`
+  puts it beside, as `F.agcb.aot.so`, and `run -- F.agcb` looks there, after
+  links, and takes only a regular file (a link is refused) of the user of
+  `F.agcb`; Windows gives no owner. It is a file of its own, not a section of
+  the bytecode: a `.agcb` runs on any system, a library on one.
 
 - **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
   the program was loaded from; `vm/aot.c` checks the table and keeps the kernels
   by function index (`rt->aot`). Any failure leaves the program as bytecode,
   with a reason in the `aot` trace. None is taken by the front end, in a
-  session, with `--deny-native` (`--sandbox` too), or when one scheduler runs on
+  session, with `--aot=off`, `--deny-native` (`--sandbox` too), or when one
+  scheduler runs on
   a main thread with less stack than `AGC_AOT_STACK` and a bit more.
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
   turn after a `Task.pass`) is a reload of the turn loop, and `run_compiled`

@@ -75,6 +75,7 @@ import Reply from "cli_reply"
 import CliRun from "cli_run"
 import CliSession from "cli_session"
 import Texts from "cli_text"
+import Kernels from "kernels"
 import Pipeline from "pipeline"
 
 ## Runs the command line `args` (the words after the program name) and gives the exit status. Everything it writes goes
@@ -104,6 +105,8 @@ def run(
           cache_missed: cache_missed,
           stderr_tty: stderr_tty,
           compiling_since: -1,
+          said: ATS.new(),
+          memo: ATS.new(),
         ),
       )
   end
@@ -152,7 +155,9 @@ end
 
 # What one run is given besides the words of the user: the options read in front of them, the settings and the
 # hand-off. `buffer_file` is the file whose text came from standard input ("" for none), and `buffer_shown` that text
-# for the lines of a message. `compiling_since` is the monotonic time a run's notice started (-1 for none).
+# for the lines of a message. `compiling_since` is the monotonic time a run's notice started (-1 for none). `said`
+# holds the warnings about compiled functions that were printed, and `memo` what native_build.agc keeps of the
+# C compiler.
 struct Session
   options: Options.Options
   settings: Env.Settings
@@ -162,6 +167,8 @@ struct Session
   cache_missed: Bool
   stderr_tty: Bool
   compiling_since: Int
+  said: ATS[String, Bool]
+  memo: ATS[String, String]
 end
 
 # The first word picks the command; a word that is not a command is the source file of a run.
@@ -174,7 +181,7 @@ def dispatch(session: Session) -> Int
     first = words[0]
   end
 
-  return program(building(session, first), first, words) if CliRun.file_run?(words)
+  return program(building(session, first, first, none), first, words) if CliRun.file_run?(words)
   return emit(Reply.printed(Texts.command_help_text(first))) if asked_for_help?(words)
 
   if first == "test"
@@ -188,7 +195,7 @@ def dispatch(session: Session) -> Int
   elsif first == "lint"
     return lint(session, words.drop(1))
   elsif first == "install"
-    return install(building(session, "install"), words.drop(1))
+    return install(building(session, "install", "", none), words.drop(1))
   elsif first == "init"
     return answered(session, CliInit.init(session.settings, session.options.style, words.drop(1)), "")
   elsif first == "add"
@@ -232,7 +239,7 @@ def dispatch(session: Session) -> Int
 
   return emit(Reply.failed(2, Texts.usage_text())) if !usable
 
-  program(building(session, first), first, rest)
+  program(building(session, first, rest[0], counted(session, "")), first, rest)
 end
 
 # Whether the command line is a command (not `run`, which the binary answers itself) with `--help` or `-h` after it: as
@@ -256,10 +263,43 @@ end
 
 # The session whose workspace builds the native modules of the project and its packages from their C sources
 # (io/native_build.agc): a run, `compile`, `test` and `install` do, so the program they run or write opens the library;
-# `check`, the queries and the other commands never start a compiler.
-def building(session: Session, verb: String) -> Session
-  settings = builder_settings(session.settings, session.options.deny, session.options.style, verb)
-  session.with(settings: settings)
+# `check`, the queries and the other commands never start a compiler. They also build the C of the marked functions of
+# the program they compile (kernels.agc); `source` is its file as typed, and `summed` is for the count of them.
+def building(session: Session, verb: String, source: String, summed: Optional[String]) -> Session
+  options = session.options
+  settings = builder_settings(session.settings, options.deny, options.style, verb)
+  off = options.aot == "off" or options.coverage != ""
+  warned = aot_warner(session, options.style, source)
+  aot = CliRun.aot(off, options.deny, warned, summed, session.memo)
+  session.with(settings: settings.with(aot: aot))
+end
+
+# The count of compiled functions that `compile` says, in plain text only, with `file` when it compiles several.
+def counted(session: Session, file: String) -> Optional[String]
+  return none if session.options.style != "plain"
+
+  some(file)
+end
+
+# What prints a warning about compiled functions, once each in a run, with the root file `source` named as typed. A
+# warning about no place in a file is one for each file that `compile` was given, and one for all the test files of
+# `test`, whose `source` is "".
+def aot_warner(session: Session, style: String, source: String) -> Fn[Problems.Problem, Void]
+  said = session.said
+  settings = session.settings
+  ->(problem: Problems.Problem) {
+    place = source
+    if Problems.at_source?(problem)
+      place = "#{problem.file} #{problem.span.start.offset}"
+    end
+
+    key = "#{problem.code} #{problem.message} #{place}"
+
+    if !ATS.get(said, key).ok?
+      ATS.put(said, key, true)
+      warn_problem(style, Core.named(settings, problem, source))
+    end
+  }
 end
 
 # The settings with the builder of `verb`. Under any --deny-* flag or --sandbox the VM refuses native code, so nothing
@@ -909,7 +949,7 @@ def guest(session: Session, words: List[String]) -> Int
       case CliGuest.answer(settings, session.options.deny, buffer, words != [])
         CliGuest.Answer.Checked -> verdict(given, CliGuest.FILE, Core.Verdict.Passed)
         CliGuest.Answer.Rejected(problem) -> reject(given, problem, CliGuest.FILE, 1)
-        CliGuest.Answer.Program(bytes) -> start(given, [CliGuest.FILE], bytes)
+        CliGuest.Answer.Program(bytes) -> start(given, [CliGuest.FILE], bytes, "")
       end
   end
 end
@@ -930,10 +970,17 @@ def program(session: Session, verb: String, rest: List[String]) -> Int
   end
 
   case BytecodeCache.lookup(plan, session.settings)
-    BytecodeCache.Lookup.Hit(bytes, libraries) ->
-      return saved(session, rest[2], bytes, libraries) if verb == "compile"
+    BytecodeCache.Lookup.Hit(bytes, libraries, kernels) ->
+      library = BytecodeCache.library_of(kernels)
+      return start(session, rest, bytes, library) if verb != "compile"
 
-      start(session, rest, bytes)
+      case kernels
+        BytecodeCache.Kernels.Unmarked -> saved(session, rest[2], bytes, libraries, library)
+        BytecodeCache.Kernels.Unbuilt -> saved(session, rest[2], bytes, libraries, library)
+        # `compile` says what it compiled, so a program with marks is compiled again; its library is already built.
+        _ -> read(session, verb, rest, BytecodeCache.missed(plan, session.settings))
+      end
+
     BytecodeCache.Lookup.Miss(seen) -> read(session, verb, rest, seen)
   end
 end
@@ -1003,7 +1050,7 @@ def skipped?(path: String) -> Bool = path.split("/").any? do |part: String| SKIP
 def ahead_each(session: Session, files: List[String]) -> Int
   worst = 0
   for file in files
-    status = ahead(building(session, file), file)
+    status = ahead(building(session, file, file, counted(session, file)), file)
     if status > worst
       worst = status
     end
@@ -1021,7 +1068,7 @@ end
 def ahead(session: Session, file: String) -> Int
   plan = CliRun.cache_plan(session.options, session.settings, file, file)
   case BytecodeCache.lookup(plan, session.settings)
-    BytecodeCache.Lookup.Hit(_, _) -> ahead_done(session, file, "fresh")
+    BytecodeCache.Lookup.Hit(_, _, _) -> ahead_done(session, file, "fresh")
     BytecodeCache.Lookup.Miss(seen) -> read(session, AHEAD, [file], seen)
   end
 end
@@ -1083,21 +1130,22 @@ def checked(session: Session, verb: String, rest: List[String], front: Front.Che
 
   case Pipeline.build_cached(front, session.settings, plan)
     Pipeline.Compiled.Rejected(problem) -> reject(session, problem, source, 1)
-    Pipeline.Compiled.Bytes(bytes) ->
+    Pipeline.Compiled.Bytes(bytes, kernels) ->
       if verb == "compile"
-        return saved(session, rest[2], bytes, BytecodeStore.cached_libraries(session.settings, front.linked.modules))
+        libraries = BytecodeStore.cached_libraries(session.settings, front.linked.modules)
+        return saved(session, rest[2], bytes, libraries, kernels)
       end
 
       return ahead_done(session, source, "compiled") if verb == AHEAD
 
       compiled(session, source, front.linked.modules.size)
-      start(session, rest, bytes)
+      start(session, rest, bytes, kernels)
   end
 end
 
-# Runs the program `bytes`.
-def start(session: Session, rest: List[String], bytes: Bytes) -> Int
-  session.hand_off.call(CliRun.launch(session.options, rest, bytes))
+# Runs the program `bytes` with the library of its kernels ("" without one).
+def start(session: Session, rest: List[String], bytes: Bytes, kernels: String) -> Int
+  session.hand_off.call(CliRun.launch(session.options, rest, bytes, kernels))
 end
 
 # `--dump-ir`: the lowered program in the text form of lower_text.agc. It is not the `format-ir` of the former front
@@ -1114,8 +1162,9 @@ end
 # `compile`: the bytes to the file, which is created or emptied first.
 # `compile FILE -o OUT`: writes the program, after a warning (PKG-NATIVE-STORED) for each native library that it names
 # by its path in the package cache (a build, a prebuilt file): another machine lacks that path, so the library must
-# travel beside the .agcb, where `agentica run -- OUT` looks first.
-def saved(session: Session, output: String, bytes: Bytes, libraries: List[String]) -> Int
+# travel beside the .agcb, where `agentica run -- OUT` looks first. The library of kernels `kernels` is copied beside
+# OUT, and one of an earlier compile is removed (kernels.agc).
+def saved(session: Session, output: String, bytes: Bytes, libraries: List[String], kernels: String) -> Int
   warned = warner(session.options.style)
   for path in libraries.uniq
     message = "the program names the native library #{path} by its path in the package cache"
@@ -1123,7 +1172,16 @@ def saved(session: Session, output: String, bytes: Bytes, libraries: List[String
     warned.call(Failure.fail_file(path, "PKG-NATIVE-STORED", message, Failure.hint(help)))
   end
 
-  save(output, bytes)
+  status = save(output, bytes)
+  return status if status != 0
+
+  placed = Kernels.place(kernels, output, session.settings)
+  if !placed.ok?
+    message = "the compiled functions beside #{output} are not those of this compile: #{placed.message}"
+    warned.call(Failure.fail_file(output, "AOT-UNBUILT", message, Diag.Help.NoHelp))
+  end
+
+  status
 end
 
 # `build --exe` (cli_build.agc). The --deny-* flags and the limits go into the file; the build itself has none.
@@ -1147,11 +1205,18 @@ end
 
 # A warning about a place in the program, which its plain line names.
 def warn_at(session: Session, problem: Problems.Problem, source: String) -> Void
-  shown = Core.named(session.settings, problem, source)
-  case session.options.style
+  warn_problem(session.options.style, Core.named(session.settings, problem, source))
+end
+
+# `warning: FILE:LINE: MESSAGE` in plain text, without the place for a problem with no line.
+def warn_problem(style: String, shown: Problems.Problem) -> Void
+  case style
     "json" -> IO.warn(JSON.encode(DiagnosticJson.warning(shown)))
     "ai" -> IO.warn(Ai.warning(shown))
-    _ -> IO.warn("warning: #{shown.file}:#{shown.span.start.line}: #{shown.message}")
+    _ ->
+      return IO.warn("warning: #{shown.message}") if !Problems.at_source?(shown)
+
+      IO.warn("warning: #{shown.file}:#{shown.span.start.line}: #{shown.message}")
   end
 end
 
@@ -1281,7 +1346,9 @@ def test(session: Session, words: List[String]) -> Int
       # The --deny-* flags after `test` are the driver's (ready.deny holds those in front of it too), and so is the
       # style: the builder follows them, as for `agentica --deny-native test`.
       settings = builder_settings(session.settings, ready.deny, ready.style, "test")
-      finish(Driver.run(ready, settings))
+      off = session.options.aot == "off" or ready.coverage
+      aot = CliRun.aot(off, ready.deny, aot_warner(session, ready.style, ""), none, session.memo)
+      finish(Driver.run(ready, settings.with(aot: aot)))
   end
 end
 

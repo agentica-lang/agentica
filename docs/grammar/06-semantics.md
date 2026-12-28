@@ -993,8 +993,25 @@ end
 
 `@Native(pure)` above a `def` marks the function as code to compile ahead of
 time, and `@Native(pure, file)`, the mark of a file, marks every function of
-the file and of its module blocks that can take a mark. No code is compiled yet
-(issue #2434): a mark changes nothing in what a program does.
+the file and of its module blocks that can take a mark. A run, `test` and
+`compile` build the marked functions as C with the system C compiler (the CLI
+page has the rules); `check` does not. A mark changes no result, error or step
+count, only the time.
+
+A function is compiled when its parameters are `Int`, `Float` or `Bool`, and it
+and the functions that it calls use only those types, control flow,
+`Task.pass`, `Int.to_f` and calls of functions that are compiled too. It cannot
+call a function that calls `Task.pass`, and one that calls `Task.pass` calls
+itself only as the last thing it does. A marked function that does not fit runs
+as bytecode, with the warning `AOT-UNSUPPORTED` (none for `std/` and fetched
+packages). One with no loop or recursion is not compiled, as C would gain
+nothing.
+
+Compiled code keeps its scheduler until it returns or calls `Task.pass`. When
+every scheduler is in such a function, no other task runs: timeouts,
+`Task.cancel`, `System.subscribe` and the end of `main` wait for it. So a long
+loop calls `Task.pass` every so many turns
+(`Task.pass() if i % 10000 == 0`).
 
 - The words are `pure`, or `pure, file` for a file, in that order
   (`CHECK-NATIVE-MARK` at the word). `@Native` binds no name and reserves none.

@@ -21,6 +21,12 @@ $(VM_BUILD)/windows_remove-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_O
 $(VM_BUILD)/udp-test$(EXE): $(OSSL_DEP) $(GC_DEP) $(filter-out $(VM_OBJ)/udp.o,$(VM_OBJS)) $(VM_OBJ)/fuzz.o $(VM_OBJ)/tests/udp_test.o $(VM_LINK_LIBS) $(VM_STAMP)
 	$(VM_LINK)
 
+# tests/test_aot.py runs kernels on the main thread of aot-test, which needs the stack that vm/agentica_aot.h asks for
+# (AGC_AOT_STACK); the main thread of Windows has 2 MiB.
+ifeq ($(VM_OS),Windows_NT)
+$(VM_BUILD)/aot-test$(EXE): private VM_LDFLAGS += -Wl,--stack,16777216
+endif
+
 # The native module that native_module-test opens as a shared library, next to it: tests/fixtures/native/module_demo.c
 # built like a module of a package, with no symbol of the VM to link against (-z defs on Linux finds any).
 NATIVE_DEMO := $(VM_BUILD)/$(if $(filter Windows_NT,$(VM_OS)),module_demo.dll,$(if $(filter Darwin,$(shell uname -s)),libmodule_demo.dylib,libmodule_demo.so))

@@ -4,6 +4,7 @@
 ## (cli_options.agc, cli_run.agc, io/bytecode_cache.agc). Everything else it declines: it returns, having printed
 ## nothing, and C runs the front end, which does the whole work as if the launcher had not run.
 
+import Problems from "../diagnostics/problem"
 import BytecodeCache from "../io/bytecode_cache"
 import Env from "../modules/link_env"
 import Options from "cli_options"
@@ -25,7 +26,11 @@ def run(settings: Env.Settings, words: List[String]) -> Void
       native = CliRun.native_settings(settings, options)
       return if !native.ok?
 
-      denied = CliRun.settings(native.unwrap!, options.deny)
+      # A hit compiles nothing, so there is nothing to warn about.
+      off = options.aot == "off" or options.coverage != ""
+      silent: Fn[Problems.Problem, Void] = ->(_problem) { return }
+      aot = CliRun.aot(off, options.deny, silent, none, ATS.new())
+      denied = CliRun.settings(native.unwrap!, options.deny).with(aot: aot)
       plan = CliRun.cache_plan(options, denied, options.words[0], options.words[0])
       case BytecodeCache.kept(plan, denied)
         none ->
@@ -34,8 +39,8 @@ def run(settings: Env.Settings, words: List[String]) -> Void
             BytecodeCache.Plan.On(_) -> System.exit(MISSED_STATUS)
           end
 
-        some(bytes) ->
-          launch = CliRun.launch(options, options.words, bytes)
+        some(kept) ->
+          launch = CliRun.launch(options, options.words, kept.program, BytecodeCache.library_of(kept.kernels))
           _ = FrontEnd.hand_off(launch.bytes, launch.flags, launch.arguments)
       end
   end

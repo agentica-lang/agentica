@@ -1018,6 +1018,18 @@ agc_launch_status agc_launch_parse(const char *name, int argc, char **argv, int 
       if (!value || !agc_jit_mode_parse(value, &mode)) return refuse(name, "--jit needs off, on or always");
       options->jit = (int)mode;
       i += 2;
+    } else if (strncmp(arg, "--aot=", 6) == 0 || strcmp(arg, "--aot") == 0) {
+      if (!once(name, &options->seen_aot, "--aot")) return AGC_LAUNCH_BAD;
+      if (strcmp(arg, "--aot=off") != 0 && strcmp(arg, "--aot=on") != 0)
+        return refuse(name, "--aot is written --aot=off or --aot=on");
+      options->no_aot = arg[7] == 'f';
+      i++;
+    } else if (strcmp(arg, "--aot-library") == 0) {
+      bool seen = options->aot_library != NULL;
+      if (!once(name, &seen, arg)) return AGC_LAUNCH_BAD;
+      if (!value) return refuse(name, "--aot-library needs a file");
+      options->aot_library = value;
+      i += 2;
     } else if (strcmp(arg, "--source-root") == 0) {
       if (!once(name, &seen_root, arg)) return AGC_LAUNCH_BAD;
       if (!value || strcmp(value, "--") == 0 ||
@@ -1117,18 +1129,59 @@ static agc_aot *open_kernels(const agc_program *program, const agc_launch_option
   return agc_aot_open(program, options->bytecode, options->bytecode_bytes, path, trace, why);
 }
 
-/* Test-only: AGENTICA_VM_TEST_AOT=FILE names the library of kernels of the program, and AGENTICA_VM_TEST_AOT_STOPS=N
-   makes each kernel ask for steps at every loop head and give up at question 0 to N - 1 in turn (0: at none). */
+/* The end of the name of the library of kernels of FILE.agcb, which `compile -o` puts beside it
+   (compiler/app/kernels.agc). */
+#ifdef _WIN32
+#define AOT_SUFFIX ".aot.dll"
+#elif defined(__APPLE__)
+#define AOT_SUFFIX ".aot.dylib"
+#else
+#define AOT_SUFFIX ".aot.so"
+#endif
+
+/* The library beside FILE (by FILE's real path, as native_dir), malloc'd, NULL when there is none. *REFUSED says why
+   one there is not loaded: only a regular file, not followed when it is a link, and of the owner of FILE, since others
+   can write a folder such as /tmp. Windows gives no owner, so only the kind is checked there. */
+static char *kernels_beside(const char *file, const char **refused) {
+  char *real = agc_fs_realpath(file);
+  if (!real) return NULL;
+  size_t size = strlen(real) + sizeof AOT_SUFFIX;
+  char *path = malloc(size);
+  if (!path) agc_out_of_memory();
+  snprintf(path, size, "%s%s", real, AOT_SUFFIX);
+  agc_fs_info program, library;
+  bool found = agc_fs_stat(path, &library, false) == 0;
+  if (found && !AGC_FS_ISREG(library.mode))
+    *refused = "it is not a regular file";
+  else if (found && (agc_fs_stat(real, &program, true) != 0 || program.uid != library.uid))
+    *refused = "it is of another user than the program";
+  free(real);
+  if (found) return path;
+  free(path);
+  return NULL;
+}
+
+/* The library of kernels of the run, which the front end names or `agentica run` finds beside its .agcb. A process
+   with more rights than its user takes none. Test-only: AGENTICA_VM_TEST_AOT_STOPS=N makes each kernel ask for steps
+   at every loop head and give up at question 0 to N - 1 in turn (0: at none). */
 static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
-  const char *path = getenv("AGENTICA_VM_TEST_AOT"), *stops = getenv("AGENTICA_VM_TEST_AOT_STOPS");
-  if (!path || !*path || !options->bytecode || agc_sys_privileged()) return;
+  if (!options->bytecode || agc_sys_privileged()) return;
+  char *beside = NULL;
+  const char *refused = NULL;
+  if (!options->aot_library && !options->no_aot && options->bytecode_file)
+    beside = kernels_beside(options->bytecode_file, &refused);
+  const char *path = beside ? beside : options->aot_library;
+  if (!path) return;
   char why[AGC_AOT_WHY];
-  agc_aot *aot = open_kernels(rt->program, options, &rt->trace, path, why);
+  if (refused) snprintf(why, sizeof why, "%s", refused);
+  agc_aot *aot = refused ? NULL : open_kernels(rt->program, options, &rt->trace, path, why);
+  free(beside);
   if (!aot) {
     AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library refused why=%s", why);
     return;
   }
   AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library taken");
+  const char *stops = getenv("AGENTICA_VM_TEST_AOT_STOPS");
   aot->testing = stops && parse_count(stops, &aot->stops);
   agc_aot_use(rt, aot);
 }

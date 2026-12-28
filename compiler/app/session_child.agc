@@ -11,7 +11,7 @@ WAIT = 2_000_000_000
 ## The options of the child of a session whose virtual file is `file`: those of a run, without the JIT, the schedulers,
 ## coverage and a source root, which a session never takes.
 def flags(options: Options.Options, file: String) -> List[String]
-  given = CliRun.launch(options, [file], "".bytes).flags
+  given = CliRun.launch(options, [file], "".bytes, "").flags
   kept: List[String] = []
   skip = false
   for flag in given

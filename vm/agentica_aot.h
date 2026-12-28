@@ -87,10 +87,15 @@
 #define AGC_AOT_WINDOW 100000
 
 /* The C calls that nest in one kernel, the most registers of a compiled function, and the C stack that a kernel may use
-   with both: the most measured is 1.7 MiB (tests/test_aot.py). */
+   with both (tests/test_aot.py): the most measured is 2.8 MiB on Windows, whose frames are larger, and 1.8 elsewhere,
+   where more than 4 MiB would refuse the usual main thread of 8. */
 #define AGC_AOT_DEPTH 512
 #define AGC_AOT_REGISTERS 128
+#ifdef _WIN32
+#define AGC_AOT_STACK (6 << 20)
+#else
 #define AGC_AOT_STACK (4 << 20)
+#endif
 
 /* The bytes of a SHA-256. */
 #define AGC_AOT_FINGERPRINT 32

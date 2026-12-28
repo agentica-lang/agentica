@@ -133,7 +133,7 @@ end
 
 def compiled(settings: Env.Settings, front: Front.Checked) -> Answer
   case Pipeline.build_cached(front, settings, BytecodeCache.Plan.Off)
-    Pipeline.Compiled.Bytes(bytes) -> Answer.Program(bytes)
+    Pipeline.Compiled.Bytes(bytes, _) -> Answer.Program(bytes)
     Pipeline.Compiled.Rejected(problem) -> Answer.Rejected(problem)
   end
 end
