@@ -7,10 +7,19 @@ import Ir from "../lower/ir"
 import {prelude_name} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
+import Graph from "graph"
+import Kernel from "kernel"
 import Marks from "marks"
 
-## The most registers that a function in C has: they are its C locals, on the stack of the thread that runs it.
+## The most registers that a function in C has (AGC_AOT_REGISTERS in vm/agentica_aot.h): they are its C locals, on the
+## stack of the thread that runs it.
 MAX_REGISTERS = 128
+
+# The time of a C compiler grows faster than the C function. gcc -O1 takes 8 s for 5,500 instructions and
+# 42 s for 11,000, and as long for the saved registers alone: 5 to 8 s for 5,300, 18 s for 10,400 and 46 s for 41,300.
+MAX_INSTRUCTIONS = 4000
+
+MAX_STORES = 5000
 
 ## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
 ## Program.sources, which for a default value is where the default is declared) and the reason, the end of a sentence
@@ -37,16 +46,12 @@ def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
 
   marked = (0...program.functions.size).to_a.select do |index| marks.marked.include?(program.functions[index].name) end
 
-  found = without_bad_calls(program, reached(program, marks, marked))
+  found = without_bad_calls(program, without_large_ones(program, reached(program, marks, marked)))
   refused = marked.flat_map do |index| refusals_of(found[index]) end
   Fit(fits: fitting(found, marked), refused: refused)
 end
 
 private
-
-PASS = "Task.pass"
-
-TO_FLOAT = "Float.from_int"
 
 # Why an instruction has no C, by its op. The ops in neither this table nor COMPILED get OTHER_REASON.
 REASONS = {
@@ -119,6 +124,57 @@ def reached(program: Ir.Program, marks: Marks.Marks, marked: List[Int]) -> Map[I
   end
 
   found
+end
+
+# The verdicts with every function refused whose C function would keep a C compiler busy for too long.
+# The functions that tail-call each other in a circle are one C function, so their sum counts.
+def without_large_ones(program: Ir.Program, first: Map[Int, Verdict]) -> Map[Int, Verdict]
+  kernels: Map[Int, Kernel.Kernel] = {}
+  for index in first.keys
+    next if refused?(first[index])
+
+    kernels = kernels.put(index, Kernel.of(program, index))
+  end
+
+  edges: Map[Int, List[Int]] = {}
+  for index in kernels.keys
+    edges = edges.put(index, kernels[index].tail_calls.select do |callee| kernels.has_key?(callee) end)
+  end
+
+  group = Graph.groups(kernels.keys, edges)
+  circles = kernels.keys.group_by do |index| group[index] end
+  found = first
+  for circle in circles.values
+    reason = size_reason(circle.map do |index| kernels[index] end)
+    next if reason.none?
+
+    for index in circle
+      function = program.functions[index]
+      why = refusal(index, function, function.file, function.span, reason.unwrap!)
+      found = found.put(index, Verdict.Refused(why))
+    end
+  end
+
+  found
+end
+
+def size_reason(circle: List[Kernel.Kernel]) -> Optional[String]
+  has = "has"
+  if circle.size > 1
+    has = "is one of #{circle.size} functions that tail-call each other and together have"
+    # The start of a member is a loop head (units_of in emit.agc).
+    circle = circle.map do |kernel| kernel.with(heads: kernel.heads.add(0)) end
+  end
+
+  size = circle.map { |kernel| kernel.code.size }.sum
+  if size > MAX_INSTRUCTIONS
+    return some("#{has} #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
+  end
+
+  stores = circle.map { |kernel| Kernel.stores(kernel) }.sum
+  return none if stores <= MAX_STORES
+
+  some("#{has} #{stores} registers to save at its loops and passes, more than the #{MAX_STORES} of C code")
 end
 
 # The verdicts with every function refused that calls one that is refused or passes, at any depth. A pass gives the
@@ -268,7 +324,7 @@ def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
   return const_reason(instr.imm) if op == "const"
 
   if op == "call-builtin"
-    return none if instr.name == PASS or instr.name == TO_FLOAT
+    return none if instr.name == Kernel.PASS or instr.name == Kernel.TO_FLOAT
 
     return some(builtin_reason(instr.name))
   end
@@ -329,7 +385,7 @@ def candidate_of(index: Int, function: Ir.Function) -> Candidate
   for instr in function.body
     if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
       calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
-    elsif instr.name == PASS
+    elsif instr.name == Kernel.PASS
       passes = true
     end
   end

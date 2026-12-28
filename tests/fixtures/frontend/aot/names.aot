@@ -1,0 +1,7 @@
+fits fn0 "int"
+fits fn1 "odd?"
+fits fn2 "main!"
+fits fn3 "a_name_with_more_than_forty_characters_in_1"
+fits fn4 "a_name_with_more_than_forty_characters_in_2"
+fits fn6 "int"
+fits fn7 "down"

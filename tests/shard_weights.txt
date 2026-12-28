@@ -2,6 +2,7 @@
 # make vm-sanitize-test (sanitize), make vm-tsan-run (tsan). tools/shard_tests.py balances shards with them; a module that is
 # not listed counts as 1 s, so refresh this file when a module gets slow (references/ci.md, 'Shards').
 # module fast slow sanitize tsan
+tests/test_aot.py 22 71 0 0
 tests/test_bdd.py 19 0 0 231
 tests/test_bdd_integration.py 5 92 0 0
 tests/test_bdd_posix.py 2 0 0 0
@@ -20,6 +21,7 @@ tests/test_examples.py 13 2 0 0
 tests/test_examples_ffi.py 1 0 0 0
 tests/test_examples_native_module.py 1 0 0 0
 tests/test_filesystem.py 8 0 0 0
+tests/test_frontend_aot.py 8 0 0 0
 tests/test_frontend_bytecode.py 16 16 0 0
 tests/test_frontend_catalog.py 12 0 0 0
 tests/test_frontend_check.py 8 17 0 0

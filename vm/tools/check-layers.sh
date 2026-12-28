@@ -12,7 +12,7 @@ services="strings.c bytes.c text_codec.c numbers.c dates.c crypto.c json.c json_
 adapters="tls_openssl.c tls_trust.c tls_trust_posix.c tls_trust_darwin.c tls_trust_windows.c digest_openssl.c zlib_codec.c http_pico.c http_body.c file_io.c file_windows.c process_posix.c process_windows.c duplex_posix.c duplex_windows.c system_posix.c system_windows.c net_posix.c net_windows.c ffi_libffi.c ffi_none.c"
 sys="sys_posix.c sys_windows.c"
 driver="launch.c agentica.c carried.c builtin_tables.c fuzz.c fuzz_libfuzzer.c fuzz_http.c"
-headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h carried.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h cchecker.h jit/jit.h"
+headers="value.h error_kinds.h sys.h port.h core.h services.h net.h http_fields.h tls.h tls_trust.h digest.h zlib_codec.h http_parse.h trace.h list_impl.h launch.h embedded.h carried.h file_io.h process_os.h duplex_os.h system_os.h net_os.h ffi_os.h agentica_native.h agentica_aot.h cchecker.h jit/jit.h"
 memory="agc_alloc agc_alloc_atomic agc_size_add agc_size_mul agc_out_of_memory"
 inc='^\s*#\s*include\s*["<](\.\.?/)?'
 found() { s=0; rg "$@" || s=$?; [ "$s" -le 1 ] || { bad "rg failed: $*"; return 1; }; [ "$s" -eq 0 ]; }
@@ -61,6 +61,7 @@ chain system_os.h
 chain net_os.h
 chain ffi_os.h
 chain agentica_native.h
+chain agentica_aot.h
 # The JIT is core (docs/vm/05-values-execution-builtins.md §6.4): jit.h is its one header, and it includes only core.h.
 chain jit/jit.h ../core.h
 for f in jit/*.c; do chain "$f" jit.h; done
