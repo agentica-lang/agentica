@@ -13,6 +13,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
 - `@Native(pure)` functions of numbers and Bools are compiled to machine code with the system C compiler by `run`, `test` and `compile`; `--aot=off` turns it off (#2434).
 
+### Changed
+
+- With `--max-heap`, the memory of `Native.memory_pointer` and `Native.from_string` counts until it is freed: a buffer that does not fit fails with `RUNTIME-INVALID-COUNT` (#2432).
+
 ## [0.50.1] - 2026-12-28
 
 ### Fixed
