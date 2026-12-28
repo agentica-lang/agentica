@@ -399,7 +399,8 @@ def many_locals_in_a_circle():
 @pytest.mark.parametrize("level", ["-O1", "-O2"])
 def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
     header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
-    megabytes = int(re.search(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)[1])
+    windows, others = re.findall(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)
+    megabytes = int(windows if WINDOWS else others)
     built = build(program(many_locals(), many_parameters(), many_locals_in_a_circle()), cc, [level])
     ran = built.compare([case("locals", 1, 511, window=1), case("parameters", 511, *[1] * 61, window=1),
                          case("ring", 1, 511, window=1)])

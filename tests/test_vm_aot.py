@@ -140,7 +140,9 @@ def test_the_depth_ends_a_run_at_the_same_call(calls):
 
 
 @host_only(not TARGET_OS.startswith("linux"), "the stack of the main thread is set with ulimit -s")
-@pytest.mark.parametrize("stack, schedulers, taken", [("1024", "1", False), ("1024", "4", True), ("unlimited", "1", True)])
+# 8192 KiB is the usual limit.
+@pytest.mark.parametrize("stack, schedulers, taken", [("1024", "1", False), ("1024", "4", True), ("8192", "1", True),
+                                                      ("unlimited", "1", True)])
 def test_a_deep_recursion_under_a_small_or_unlimited_stack(build, stack, schedulers, taken):
     main = "  puts(locals(1, 511))\n  puts(locals(2, 3000))\n"
     built = build(program(many_locals(), main=main))
