@@ -7,12 +7,14 @@ something false about a constant, and only a run that read the entry shows it. T
 compiler/modules/check_cache.agc.
 """
 import copy
+import ctypes
 import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -20,6 +22,7 @@ import pytest
 from tests.agentica_test import POSIX_PYTHON, cli, host_only, run, vm_environment, wait_until
 from tests.package_support import Workspace, dependency
 from tests.span_support import where
+from tests.windows_support import kernel32_file_api
 
 # No AGENTICA_PATH roots and no user data folder, so only what a case builds resolves.
 HERMETIC = {"AGENTICA_PATH": "", "XDG_DATA_HOME": "/nonexistent-agentica-xdg",
@@ -549,6 +552,38 @@ def test_a_write_that_cannot_rename_into_place_leaves_no_temporary_file(ws):
     assert answers(ws) == expected
     assert all(path.is_dir() for path in taken)
     assert not list((folder_of(ws) / "check").glob("*tmp*"))
+
+
+@host_only(os.name != "nt", "only Windows keeps the name of an open removed file and locks a folder against a rename")
+@pytest.mark.parametrize("held", ["entry", "folder"])
+def test_a_write_tries_again_while_a_handle_stops_the_rename(ws, held):
+    settled(ws)
+    folder = folder_of(ws) / "check"
+    before, kept = entries(ws), stamps(ws)
+    kernel32 = kernel32_file_api()
+    if held == "entry":
+        # A reader that shares everything (GENERIC_READ, share 7): a removed entry keeps its name until it closes.
+        opened = [(path, 0x80000000, 7, 0) for path in before]
+    else:
+        # What a Path.remove of another run holds: FILE_TRAVERSE on the folder, sharing reads only.
+        opened = [(folder, 0x20, 1, 0x02000000)]
+    handles = [kernel32.CreateFileW(str(path), access, share, None, 3, flags, None)
+               for path, access, share, flags in opened]
+    assert ctypes.c_void_p(-1).value not in handles
+    checked_again(ws)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        check = pool.submit(ask, ws, ["check", "main.agc"])
+        try:
+            # The rename follows the temporary file at once; the handles close while it is being tried again.
+            assert wait_until(lambda: check.done() or any(folder.glob("*tmp*")), interval=0.001)
+            time.sleep(0.02)
+        finally:
+            for handle in handles:
+                kernel32.CloseHandle(handle)
+        assert check.result().code == 0
+    # The entry of main.agc was written again, and none is missing.
+    assert entries(ws) == before
+    assert stamps(ws) != kept
 
 
 # A facade that passes on a function, a type and a constant of deep.agc (`export Alias.name`), and a root that uses them
