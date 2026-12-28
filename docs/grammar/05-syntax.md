@@ -104,9 +104,9 @@ An attribute, `@Derive(to_map, key)`, `@Derivation(to_yaml)` or
 `@Native(pure)`, is a line directly above a `struct` or a `def`, after its doc
 block, at the top level of a file or of a module block. The one `@` line with
 another place is the mark of a whole file, `@Native(pure, file)`: the first
-lines of the file, above the module doc, with a blank line after it
-(`PARSE-MISSING-BLANK-LINE` without it, `PARSE-ATTRIBUTE-PLACE` anywhere else).
-Anything other than
+lines of the file, above the module doc, with a blank line or a line with only
+a comment after it (`PARSE-MISSING-BLANK-LINE` without one,
+`PARSE-ATTRIBUTE-PLACE` anywhere else). Anything other than
 `struct` or `def` after the attribute lines (a blank line, a doc block, a
 comment, `enum`) is `PARSE-ATTRIBUTE-PLACE` at the first attribute. An `@`
 anywhere else (a struct body, an extern block, a function body) is

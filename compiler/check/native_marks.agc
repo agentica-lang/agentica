@@ -1,9 +1,10 @@
 ## The `@Native` marks of the program (docs/grammar/06-semantics.md, "Compiled code"): `@Native(pure)` above a def and
 ## `@Native(pure, file)` as the first lines of a file, which the parser gives as Program.file_mark. A mark changes
 ## nothing else, so the checker only refuses one that says nothing. CHECK-NATIVE-MARK is for words that are not the
-## mark's, a mark on `main`, on a template or on a function of a derivation, and a file mark in a file with no function
-## to mark; CHECK-DUPLICATE-ATTRIBUTE for a second mark of a function, a function of a marked file included. A struct
-## takes none (derivations.agc), and a test function of a test file none (modules/test_main.agc).
+## mark's, a mark on `main`, on a template with a comptime form of its own or on a function of a derivation, and a file
+## mark in a file with no function to mark; CHECK-DUPLICATE-ATTRIBUTE for a second mark of a function, a function of a
+## marked file included. A struct takes none (derivations.agc), and a test function of a test file none
+## (modules/test_main.agc).
 
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
@@ -11,6 +12,7 @@ import Source from "../syntax/source"
 import T from "../syntax/types"
 import Derivations from "derivations"
 import State from "check_state"
+import Templates from "comptime_templates"
 
 ## The first mark that says nothing. The modules of `clean` passed before.
 def check(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], clean: Set[String]) -> Result[Bool]
@@ -90,7 +92,9 @@ def check_function(cx: State.Cx, st: State.St, node: Ast.FunctionDecl, file_mark
     return error(refusal(cx, st, "main runs as bytecode, so it takes no @Native mark", mark.name_span, help))
   end
 
-  return ok(true) if !Derivations.derivation?(node) and !cx.templates.has_key?(node.name)
+  # A template only for what it calls takes a mark: a change in another file could make it one.
+  template = cx.templates.has_key?(node.name) and Templates.own_forms?(node, reads: false)
+  return ok(true) if !template and !Derivations.derivation?(node)
 
   message = "#{name} is a template, which never runs as written, so it takes no @Native mark"
   error(refusal(cx, st, message, mark.name_span, "mark a function that calls it"))

@@ -5,6 +5,8 @@ The rows check programs with `--json check` and assert the code and the source t
 when that text is not unique), never the message.
 """
 
+import re
+
 import pytest
 
 from tests.agentica_test import cli, run, vm_environment
@@ -16,6 +18,11 @@ FILE = "@Native(pure, file)\n\n"
 DOUBLE = "def double(x: Int) -> Int = x * 2\n\n"
 MAIN = "def main() -> Void\n  puts(double(2))\nend\n"
 PROGRAM = DOUBLE + MAIN
+# A marked generic function that calls one of another file, which is a template when its body has a comptime form.
+TWICE = ('import H from "helper"\n\nstruct Dot\n  x: Int\nend\n\n' + MARK +
+         "def twice[T](x: T) -> Int = H.show(x) * 2\n\ndef main() -> Void\n  puts(twice(Dot(x: 1)))\nend\n")
+SHOW = "def show[T](x: T) -> Int = 1\n"
+SHOW_FIELDS = "def show[T](x: T) -> Int\n  n = 0\n  comptime for field in T.members\n    n += 1\n  end\n\n  n\nend\n"
 
 
 def imported(helper):
@@ -30,6 +37,7 @@ ROWS = [
     ("a marked file", FILE + PROGRAM, None, None, None),
     ("a module doc after the mark of a file", FILE + "## The doubling.\n\n" + PROGRAM, None, None, None),
     ("comments above the mark of a file", "# generated\n\n" + FILE + PROGRAM, None, None, None),
+    ("a #! line above the mark of a file", "#!/usr/bin/env agentica\n" + FILE + PROGRAM, None, None, None),
     ("a marked function in a module block",
      "module M\n  @Native(pure)\n  def one() -> Int = 1\nend\n\n" + PROGRAM, None, None, None),
     ("a marked file whose functions are in a module block",
@@ -37,6 +45,10 @@ ROWS = [
      None, None, None),
     ("a marked generic function", MARK + "def same[T](x: T) -> T = x\n\ndef main() -> Void\n  puts(same(1))\nend\n",
      None, None, None),
+    ("a marked function that calls another file's generic", {"main.agc": TWICE, "helper.agc": SHOW},
+     None, None, None),
+    ("a marked function that another file's comptime makes a template",
+     {"main.agc": TWICE, "helper.agc": SHOW_FIELDS}, None, None, None),
     ("a marked function that reads and prints", MARK + "def shout() -> Void\n  puts(1)\nend\n\n" + PROGRAM,
      None, None, None),
     ("a marked imported file", imported(FILE + "def double(x: Int) -> Int = x * 2\n"), None, None, None),
@@ -114,6 +126,13 @@ def test_rules(checked, name, program, code, text, start):
         assert (found["range"]["start"]["line"], found["range"]["start"]["column"]) == start, found
 
 
+def test_a_mark_of_a_file_with_crlf_line_ends(tmp_path):
+    path = tmp_path / "program.agc"
+    path.write_bytes((FILE + PROGRAM).replace("\n", "\r\n").encode())
+    result = run(cli() + ["--json", "check", str(path)])
+    assert result.code == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("text, code, needle", [
     ("@Native(pure)\ndef test_one() -> Result[Void] = ok()\n", "CHECK-NATIVE-MARK", "Native"),
     (FILE + "def twice() -> Int = 2\n\ndef test_one() -> Result[Void] = ok()\n", None, None),
@@ -131,8 +150,8 @@ def test_a_test_function_takes_no_mark(tmp_path, text, code, needle):
 
 
 def test_the_mark_of_a_file_is_checked_in_an_imported_file_on_a_warm_cache(tmp_path):
-    """A warm check reads a clean module from a stub, which leaves private bodies out: the mark must still see the
-    functions of its file."""
+    """A warm check reads a clean module from a stub, which leaves private bodies out: that must not refuse the mark of
+    a file, which needs a function to mark."""
     helper = tmp_path / "helper.agc"
     main = tmp_path / "main.agc"
     helper.write_text(FILE + "def double(x: Int) -> Int = x * 2\n\nprivate\n\ndef unused(x: Int) -> Int\n  x\nend\n",
@@ -143,12 +162,13 @@ def test_the_mark_of_a_file_is_checked_in_an_imported_file_on_a_warm_cache(tmp_p
                     "def two() -> Int\n  one()\nend\n", encoding="utf-8")
     root = tmp_path / "root.agc"
     root.write_text('import O from "only"\n\ndef main() -> Void\n  puts(O.Tag(n: 1).n)\nend\n', encoding="utf-8")
-    cache = str(tmp_path / "cache")
-    env = vm_environment({"XDG_CACHE_HOME": cache, "LOCALAPPDATA": cache})
+    env = vm_environment({"AGENTICA_BUILD_DIR": str(tmp_path / "build")})
     for path in (main, main, root, root):
         result = run(cli() + ["--json", "check", str(path)], env=env)
         assert result.code == 0, (path.name, result.stderr)
         path.write_text(path.read_text(encoding="utf-8") + "\n# again\n", encoding="utf-8")
+    entries = [entry.read_bytes() for entry in (tmp_path / "build" / "check").glob("*.chk")]
+    assert any(b"@Native(pure, file)" in entry and re.search(rb"\nstub [1-9]", entry) for entry in entries), "no stub"
 
 
 def test_a_mark_adds_nothing_to_the_bytecode(tmp_path):

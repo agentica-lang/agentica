@@ -999,11 +999,12 @@ the file and of its module blocks that can take a mark. No code is compiled yet
 - A function takes one mark, and none in a marked file
   (`CHECK-DUPLICATE-ATTRIBUTE` at the second one). `@Native` above a `struct`
   is `CHECK-UNKNOWN-ATTRIBUTE`.
-- A mark that says nothing is `CHECK-NATIVE-MARK` at it: above `main`, above a
-  test function of a test file, above a template (a generic function that is
-  checked again for each type, for its `comptime` forms) or a function of a
-  derivation, and the mark of a file with no function other than `main` and
-  derivations.
+- A mark that says nothing is `CHECK-NATIVE-MARK` at it: above a function
+  named `main`, in any file, above a test function of a test file, above a
+  generic function with a `comptime for`, `comptime if` or `T.build` of its own
+  or a function of a derivation, and the mark of a file with no function other
+  than `main` and derivations. A generic function that is a template only for
+  what it calls takes a mark.
 
 ### Private fields
 

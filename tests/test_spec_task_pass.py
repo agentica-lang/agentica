@@ -1,5 +1,5 @@
-"""`Task.pass()` (docs/grammar/06b-builtins.md): the checker's rules and the step limit, through the CLI. What it does at
-run time is the VM golden tests/fixtures/vm/task-pass.agc."""
+"""`Task.pass()` (site/content/library/concurrency/task.md): the checker's rules and the step limit, through the CLI.
+What it does at run time is the VM golden tests/fixtures/vm/task-pass.agc."""
 
 import pytest
 

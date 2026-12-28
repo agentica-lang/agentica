@@ -72,10 +72,10 @@ section says how the scheduler and the loop keep them.
   - There are no per-task step quotas. Per-task memory quotas are out of scope,
     since the Boehm heap is shared. The heap limit is global: `--max-heap`
     (6.3).
-- **Retry.** `Task.sleep(0)` yields; `Task.sleep(n)` is a timer of the task
-  (§16.9). Under `no_files` (the fuzzer) every sleep yields, and a channel,
-  `Task.await` or `Task.map` timeout lasts 0 ms (`agc_timeout_length`). Stdin
-  EOF is delivered once to every task that waited for the read, so a TTY reader
+- **Retry.** `Task.pass()` and `Task.sleep(0)` yield; `Task.sleep(n)` is a timer
+  of the task (§16.9). Under `no_files` (the fuzzer) every sleep yields, and a
+  channel, `Task.await` or `Task.map` timeout lasts 0 ms (`agc_timeout_length`).
+  Stdin EOF is delivered once to every task that waited for the read, so a TTY reader
   never waits for a second Ctrl-D. `Task.await` and stdin reads park the caller
   with *retry*: on a wake (only a hint, 10.2.3) the waiter re-runs its builtin
   and gets the cached result.

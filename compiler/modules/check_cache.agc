@@ -139,9 +139,8 @@ end
 ## a module block in the file, or the text does not have the shape the cut relies on, or the stub does not parse to the
 ## same declarations.
 def stub_of(text: String, program: Ast.Program, kept: Set[String]) -> Optional[String]
-  # A module block of the file is checked with the file's private functions, which a stub leaves out, and so is the
-  # mark of the file, which needs a function to mark.
-  return none if Declarations.modules_of(program.declarations).size > 0 or program.file_mark.some?
+  # A module block of the file is checked with the file's private functions, which a stub leaves out.
+  return none if Declarations.modules_of(program.declarations).size > 0
 
   whole = with_callees(program.declarations, kept.union(one_line_generics(program.declarations)))
   cuts = cuts_of(text, program.declarations, whole)
