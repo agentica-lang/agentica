@@ -185,12 +185,10 @@ def install(temporary: String, data: Bytes, target: String) -> Bool
   end
 
   remove_file(target)
-  if !Path.rename(temporary, target, IO_TIMEOUT_MS).ok?
-    discard(temporary)
-    return false
-  end
+  return true if rename_into_place(temporary, target)
 
-  true
+  discard(temporary)
+  false
 end
 
 # Removes a temporary file of this run. Only this run opens it, but on Windows a scanner (an antivirus or an indexer)
@@ -199,16 +197,12 @@ end
 # for deletion lets the removal succeed and keeps the name in the folder until it lets go, which no retry shortens.
 # A file that cannot be removed is left for the sweep.
 def discard(path: String) -> Void
-  tries = 1
-  if System.os() == "windows"
-    tries = DISCARD_TRIES
-  end
-
+  tries = busy_tries()
   for attempt in 0...tries
     return if Path.remove(path, IO_TIMEOUT_MS).ok?
 
     if attempt + 1 < tries
-      Task.sleep(DISCARD_PAUSE_MS)
+      Task.sleep(BUSY_PAUSE_MS)
     end
   end
 end
@@ -353,9 +347,43 @@ GROUP_OTHER_WRITE = 18
 STALE_TEMP_SECONDS = 3600
 UNUSED_SECONDS = 2_592_000
 
-# How often, and how far apart, discard tries on Windows to remove a temporary file that cannot be removed yet.
-DISCARD_TRIES = 5
-DISCARD_PAUSE_MS = 30
+# How often, and how far apart, a removal or a rename that Windows refuses for a moment is tried there.
+BUSY_TRIES = 10
+BUSY_PAUSE_MS = 30
+
+def busy_tries() -> Int
+  return BUSY_TRIES if System.os() == "windows"
+
+  1
+end
+
+# On Windows a rename into a folder is refused while a Path.remove of another run holds that folder, and while a
+# removed `target` that a reader has open still has its name; either can leave no entry. There it is tried again, until
+# something that stays is at `target`. An old entry that could not be removed ends the tries too: it is stale, and the
+# next run writes it again.
+def rename_into_place(temporary: String, target: String) -> Bool
+  tries = busy_tries()
+  for attempt in 0...tries
+    return true if Path.rename(temporary, target, IO_TIMEOUT_MS).ok?
+    return false if attempt + 1 == tries or stays?(target)
+
+    Task.sleep(BUSY_PAUSE_MS)
+  end
+
+  false
+end
+
+# Whether `path` is a folder, or a file that opens: a removed file that still has its name does not.
+def stays?(path: String) -> Bool
+  info = File.lstat(path, IO_TIMEOUT_MS)
+  return true if info.ok? and info.unwrap!.kind == "directory"
+
+  handle = File.open(path, "read", IO_TIMEOUT_MS)
+  return false if !handle.ok?
+
+  _ = File.close(handle.unwrap!, IO_TIMEOUT_MS)
+  true
+end
 
 # What, besides the files an import reads, changes what a build makes of the root: the environment that places
 # libraries and packages, and the project (the manifest the build finds and its lock). The C compiler is not here: it
