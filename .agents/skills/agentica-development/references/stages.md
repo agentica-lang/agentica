@@ -339,7 +339,7 @@ function. No command calls it yet (#2434).
   `build/vm/release/aot-test` (`make build/vm/release/aot-test`).
   `tests/test_vm_aot.py` compares whole runs, with the library given by
   `AGENTICA_VM_TEST_AOT`. The VM's side is `vm/aot.c`, `vm/aot_library.c` and
-  `agc_aot_enter` in `vm/interp.c` (docs/vm/05-values-execution-builtins.md
+  `agc_aot_turn` in `vm/interp.c` (docs/vm/05-values-execution-builtins.md
   §6.5).
 
 ## Bytecode writer implementation

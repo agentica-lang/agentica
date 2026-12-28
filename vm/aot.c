@@ -54,8 +54,13 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
     snprintf(why, AGC_AOT_WHY, "it is of another program or release");
     return NULL;
   }
-  const agc_aot_function **kernels = agc_alloc_atomic(agc_size_mul(program->function_count, sizeof *kernels));
-  memset(kernels, 0, program->function_count * sizeof *kernels);
+  _Atomic(const agc_aot_function *) *kernels =
+    agc_alloc_atomic(agc_size_mul(program->function_count, sizeof *kernels));
+  for (uint32_t k = 0; k < program->function_count; k++) atomic_init(&kernels[k], NULL);
+  if (library->count && !library->functions) {
+    snprintf(why, AGC_AOT_WHY, "it has no table");
+    return NULL;
+  }
   uint32_t next = 0;
   for (uint32_t j = 0; j < library->count; j++) {
     const agc_aot_function *k = &library->functions[j];
@@ -64,7 +69,7 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
                k->function);
       return NULL;
     }
-    kernels[k->function] = k;
+    atomic_init(&kernels[k->function], k);
     next = k->function + 1;
   }
   agc_aot *aot = agc_alloc(sizeof *aot);
@@ -72,6 +77,23 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
   aot->program = program;
   aot->trace = trace;
   return aot;
+}
+
+void agc_aot_use(agc_runtime *rt, agc_aot *aot) {
+  rt->aot = aot;
+  if (!rt->jit) rt->jit = agc_jit_idle(aot->program, aot->trace);
+  aot->left_out = agc_alloc_atomic(agc_size_mul(aot->program->function_count, sizeof *aot->left_out));
+  for (uint32_t k = 0; k < aot->program->function_count; k++)
+    if (agc_aot_at(aot, k)) aot->left_out[k] = agc_jit_leave_out(rt->jit, k);
+}
+
+/* What stopped a kernel would mostly stop it again, and each frame of a deep recursion would then do the work under it
+   once more: so a function gives up once. A scheduler that is in the kernel goes on, and one that comes back after a
+   pass finds none and interprets. */
+static void drop(agc_runtime *rt, uint32_t function) {
+  agc_aot *aot = rt->aot;
+  if (!atomic_exchange_explicit(&aot->kernels[function], NULL, memory_order_relaxed)) return;
+  agc_jit_let_in(rt->jit, function, aot->left_out[function]);
 }
 
 /* `more` of the contract. The timers of this scheduler fire here, and a task that it woke goes to another one, as while
@@ -83,7 +105,8 @@ static bool more(agc_aot_call *call) {
   if (e->polls++ == e->stop) return false;
   if (rt->schedulers > 1) agc_task_nested_boundary(vm);
   e->ended = atomic_load_explicit(&rt->over, memory_order_acquire) || agc_io_stop_signal() ||
-             atomic_load_explicit(&vm->task->cancelled, memory_order_acquire);
+             atomic_load_explicit(&vm->task->cancelled, memory_order_acquire) ||
+             atomic_load_explicit(&vm->task->link_origin, memory_order_acquire);
   if (e->ended) return false;
   int64_t left = atomic_load(&rt->steps_left), want = e->window - call->left, got;
   do {
@@ -159,8 +182,22 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   }
   frame->pc = e.call.pc;
   frame->tail = e.call.tail;
-  if (status == AGC_AOT_GIVE_UP && !aot->testing) t->aot_off = t->frame_count;
+  if (status == AGC_AOT_GIVE_UP && !e.ended && !aot->testing) drop(vm->rt, kernel->function);
   return status;
+}
+
+static bool is_point(const agc_aot_function *kernel, uint32_t pc) {
+  uint32_t k = 0;
+  while (k < kernel->point_count && kernel->points[k] < pc) k++;
+  return k < kernel->point_count && kernel->points[k] == pc;
+}
+
+compiled_result agc_aot_enter(agc_vm *vm) {
+  const agc_task *t = vm->task;
+  const agc_frame *frame = &t->frames[t->frame_count - 1];
+  const agc_aot_function *kernel = agc_aot_at(vm->rt->aot, frame->function);
+  if (!kernel || t->callbacks || !is_point(kernel, frame->pc)) return COMPILED_NONE;
+  return agc_aot_turn(vm, kernel);
 }
 
 void agc_aot_report(const agc_aot *aot) {

@@ -41,8 +41,8 @@
    `enter` with the registers of the frame. It enters none with the profile on (AGC_PROFILE_ON, also --coverage), which
    counts at each STEP. What must be true meanwhile:
      - No failure jumps over the kernel, which would leave its steps out of the budget. The kernel itself never fails and
-       allocates nothing, so this is up to `more`: it returns false, and never calls agc_fail, agc_stop or step_slow and
-       never allocates.
+       allocates nothing, so this is up to `more`: it returns false, and never calls agc_fail, agc_stop or step_slow. It
+       may allocate and collect (a timer that it fires), but never fails by a jump.
      - The registers stay where they are: no collection moves them and nothing grows the register stack.
      - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
        run on the main thread, whose size the system sets, so the VM asks for it once and takes no library when it is too
@@ -56,9 +56,10 @@
                       as the builtin does. The next turn enters again at that pc.
      AGC_AOT_GIVE_UP  The bytecode goes on. Give `kept` back, not `left`, copy `pc` and `tail` to the frame, and run the
                       interpreter from there. It meets what stopped the kernel and reports it: an error with its place, no
-                      steps left, and at the end of a turn a stop or a cancel. Enter no kernel, of this function or
-                      another, until this frame has returned: the reason would come again, and each frame of a deep
-                      recursion would run the work under it once more.
+                      steps left, and at the end of a turn a stop, a cancel or the crash of a linked task. The VM drops
+                      the kernel of this function for the rest of the run, unless `more` ended the turn: the reason
+                      would mostly come again, and each frame of a deep recursion would run the work under it once more.
+                      So each function gives up once, and then runs as if the library had none.
    A kernel gives no turn to other tasks but at AGC_AOT_PASS, so the VM ends the turn after one that used it up.
 
    Steps. The VM takes steps from the budget of the run and gives them in `left`, up to AGC_AOT_WINDOW, and the kernel
@@ -121,11 +122,12 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
    tail    in and out: the frame's `tail` flag, for the stack trace.
    due     false. The kernel's own: a window ended since the last saved point.
    result  out: the value of AGC_AOT_RETURN.
-   more    asks for steps. The VM returns false when the run is over, a stop signal came, the task was cancelled, or
-           the budget cannot bring `left` to 0 or more. Else it fills `left` up to a window, or as far as the budget
-           goes, and adds the same number to `kept`. With several schedulers it first fires the timers that are due on
-           this one and gives the task in its slot to the others: they would wait for the kernel, and the timeout of a
-           Task.map is one of them. */
+   more    asks for steps. The VM returns false when the run is over, a stop signal came, the task was cancelled, a
+           task linked to it crashed, or the budget cannot bring `left` to 0 or more. Else it fills `left` up to a
+           window, or as far as the budget goes, and adds the same number to `kept`. With several schedulers it first fires the timers that are due on
+           this one and gives the task in its slot to the others: the timeout of a Task.map is one of them. When every
+           scheduler is in a kernel nobody is left to run a task: only what `more` looks at then ends one, and Task.pass
+           is the way out. */
 typedef struct agc_aot_call agc_aot_call;
 struct agc_aot_call {
   int64_t left, kept;

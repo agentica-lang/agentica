@@ -80,11 +80,6 @@
 /* SORT_INT also sorts Refs, by their numbers (below 2^63, so in the Int order), and UInt64 values, as unsigned. */
 typedef enum { SORT_INT, SORT_FLOAT, SORT_TEXT } sort_kind;
 
-/* The result of one run_compiled call: no code ran, the turn yields or parks/done, an unsupported instruction is left
-   for the opcode switch, or the new top frame (after a CALL, TAIL_CALL, CALL_VALUE or RETURN exit, or an exit from a
-   native call) reloads. */
-typedef enum { COMPILED_NONE, COMPILED_YIELD, COMPILED_PARKED, COMPILED_ONE, COMPILED_RELOAD, COMPILED_DONE } compiled_result;
-
 typedef struct {
   uint64_t key;
   uint64_t item;
@@ -1475,13 +1470,16 @@ static __attribute__((noinline)) uint32_t call_exit(agc_vm *vm, agc_jit *jit, co
    the block, whose frames go on in the block's code, and each RETURN of the block resumes the native frame. A function
    that `on` compiled for native calls only is entered here only to resume it, or at its first instruction when a
    native frame called it (a block whose call began in a turn that ended). Only the jit copy of the turn loop calls
-   it; nothing here changes that loop, whose plain copy's machine code follows every edit of it. */
+   it; nothing here changes that loop, whose plain copy's machine code follows every edit of it. A function with a
+   kernel (vm/aot.h) comes here too, at each reload (agc_jit_leave_out). */
 static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc_vm *vm, agc_jit *jit,
                                                                              agc_frame *frame) {
   agc_task *t = vm->task;
-  if (!frame->pc && agc_jit_native_only(jit, frame->function) && (frame == t->frames || !frame[-1].native))
-    return COMPILED_NONE;
-  agc_jit_code code = agc_jit_code_of(jit, frame->function, frame->pc);
+  if (vm->rt->aot) {
+    compiled_result ran = agc_aot_enter(vm);
+    if (ran != COMPILED_NONE) return ran;
+  }
+  agc_jit_code code = agc_jit_frame_code(jit, t);
   const agc_program *p = vm->rt->program;
   const agc_function *f = &p->functions[frame->function];
   if (!code || frame->pc >= f->count) return COMPILED_NONE;
@@ -1653,10 +1651,8 @@ static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc
  * file, on the task that runs, and a builtin never pushes a frame of the running task (Task.spawn pushes the
  * child's). frame->pc is still written before each instruction runs, as the stack trace of a failure, a park and a
  * yield read it. The plain copy, the profiling copy and the jit copy (--jit on or always; it enters compiled code at
- * each reload) are three copies of this loop, so the plain copy has no test of the JIT at all. A run with a library of
- * kernels (vm/aot.h) has the fourth, which looks for a kernel at each reload: a call, a return, the start of a turn. */
-static inline __attribute__((always_inline)) agc_turn_result turn_loop(agc_vm *vm, bool profiling, bool jitting,
-                                                                       bool kernels) {
+ * each reload) are three copies of this loop, so the plain copy has no test of the JIT at all. */
+static inline __attribute__((always_inline)) agc_turn_result turn_loop(agc_vm *vm, bool profiling, bool jitting) {
   const agc_program *p = vm->rt->program;
   agc_task *t = vm->task;
   if (t->frame_count == 0) return AGC_TURN_DONE;
@@ -1683,16 +1679,9 @@ reload:
     before = AGC_OP_COUNT;
   }
   frame = &t->frames[t->frame_count - 1];
-  if (kernels && agc_aot_looks(vm->rt->aot, t, frame->function)) {
-    agc_aot_next next = agc_aot_enter(vm);
-    if (next == AGC_AOT_RELOAD) goto reload;
-    if (next == AGC_AOT_YIELD) return AGC_TURN_YIELD;
-    if (next == AGC_AOT_PARKED) return park_task(t);
-    if (next == AGC_AOT_DONE) return AGC_TURN_DONE;
-  }
   if (jitting) {
     resume = UINT32_MAX;
-    if ((!kernels || vm->rt->jit) && agc_jit_may_run(vm->rt->jit, frame->function)) {
+    if (agc_jit_may_run(vm->rt->jit, frame->function)) {
       compiled_result ran = run_compiled(vm, vm->rt->jit, frame);
       if (ran == COMPILED_YIELD) return AGC_TURN_YIELD;
       if (ran == COMPILED_PARKED) return park_task(t);
@@ -2058,21 +2047,18 @@ reload:
 #undef FUSED_NEXT
 #undef SPAN
 
-/* The copies of the turn loop are functions of their own: the compiler lays out blocks and allocates registers
+/* The three copies of the turn loop are functions of their own: the compiler lays out blocks and allocates registers
    for each function apart, so a change to the JIT's copy, or to the choice in agc_run_turn, does not reshape the plain
    one. With the three copies in agc_run_turn, a change to the jit copy alone made case 7% slower with --jit off, and
    with the plain copy inline there, one more test before it changed a third of its instructions. */
-static __attribute__((noinline)) agc_turn_result jit_turn(agc_vm *vm) { return turn_loop(vm, false, true, false); }
-static __attribute__((noinline)) agc_turn_result profile_turn(agc_vm *vm) { return turn_loop(vm, true, false, false); }
-static __attribute__((noinline)) agc_turn_result plain_turn(agc_vm *vm) { return turn_loop(vm, false, false, false); }
-
-static __attribute__((noinline)) agc_turn_result kernel_turn(agc_vm *vm) { return turn_loop(vm, false, true, true); }
+static __attribute__((noinline)) agc_turn_result jit_turn(agc_vm *vm) { return turn_loop(vm, false, true); }
+static __attribute__((noinline)) agc_turn_result profile_turn(agc_vm *vm) { return turn_loop(vm, true, false); }
+static __attribute__((noinline)) agc_turn_result plain_turn(agc_vm *vm) { return turn_loop(vm, false, false); }
 
 /* The profile counts the bytecode's instructions, so a profiled run never runs compiled code. A run with a JIT runs
    the plain copy, the one of --jit off, for the turns agc_jit_turn turns down while no code is published. */
 agc_turn_result agc_run_turn(agc_vm *vm) {
   if (AGC_PROFILE_ON(vm)) return profile_turn(vm);
-  if (vm->rt->aot) return kernel_turn(vm);
   if (vm->rt->jit && agc_jit_turn(vm->rt->jit, vm)) return jit_turn(vm);
   return plain_turn(vm);
 }
@@ -2361,40 +2347,21 @@ uint64_t agc_jit_block_next(agc_vm *vm) {
   return block_answer(vm, n, code);
 }
 
-/* Whether the frame whose kernel gave up (t->aot_off) has returned. The function of a kernel has no compiled code, so its
-   return reloads. A frame at its place is another one only at the start of a call: a frame starts over with its tail
-   flag set, and a turn never ends before its first instruction, a STEP. */
-static bool gave_up_returned(const agc_task *t, const agc_frame *top) {
-  return t->frame_count < t->aot_off || (t->frame_count == t->aot_off && top->pc == 0 && !top->tail);
-}
-
-static bool is_point(const agc_aot_function *kernel, uint32_t pc) {
-  uint32_t k = 0;
-  while (k < kernel->point_count && kernel->points[k] < pc) k++;
-  return k < kernel->point_count && kernel->points[k] == pc;
-}
-
-/* The top frame at a reload of the turn loop: enters its kernel when it has one that takes its pc, and does with the
-   result what the interpreter does at a RETURN or a Task.pass. Below plain_turn, as agc_jit_block_return. */
-__attribute__((noinline)) agc_aot_next agc_aot_enter(agc_vm *vm) {
-  agc_task *t = vm->task;
-  const agc_frame *frame = &t->frames[t->frame_count - 1];
-  const agc_aot_function *kernel = vm->rt->aot->kernels[frame->function];
-  if (t->callbacks) return AGC_AOT_INTERPRET;
-  if (t->aot_off && gave_up_returned(t, frame)) t->aot_off = 0;
-  if (t->aot_off || !kernel || !is_point(kernel, frame->pc)) return AGC_AOT_INTERPRET;
+/* agc_aot_enter for the frame on top once it takes its pc: enters KERNEL and does with the result what the interpreter
+   does at a RETURN or a Task.pass. Called from vm/aot.c, so that nothing before plain_turn grows. */
+compiled_result agc_aot_turn(agc_vm *vm, const agc_aot_function *kernel) {
   sync_budget(vm);
   agc_value result;
   agc_aot_status status = agc_aot_run(vm, kernel, &result);
   if (status == AGC_AOT_PASS) {
     end_turn_now(vm);
-    return AGC_AOT_YIELD;
+    return COMPILED_YIELD;
   }
   set_counter(vm);
-  if (status == AGC_AOT_GIVE_UP) return AGC_AOT_INTERPRET;
-  if (!return_value(vm, result)) return AGC_AOT_DONE;
-  if (t->parking) return AGC_AOT_PARKED;
-  return vm->yield ? AGC_AOT_YIELD : AGC_AOT_RELOAD;
+  if (status == AGC_AOT_GIVE_UP) return COMPILED_NONE;
+  if (!return_value(vm, result)) return COMPILED_DONE;
+  if (vm->task->parking) return COMPILED_PARKED;
+  return vm->yield ? COMPILED_YIELD : COMPILED_RELOAD;
 }
 
 /* The most callbacks of native code that run one inside the other in a task: each holds C's frames and a turn loop on

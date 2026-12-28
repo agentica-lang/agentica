@@ -4,16 +4,16 @@ tests/test_aot.py runs the kernels in a C driver, tests/test_vm_aot.py in the VM
 """
 import re
 
-from tests.agentica_test import ROOT, compile_agc, run
-from tests.frontend_support import PytestStageCase
+from tests.agentica_test import ROOT, WINDOWS, compile_agc, run, run_vm
 
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-FLAGS = ["-std=c11", "-ffp-contract=off", "-fvisibility=hidden", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror"]
+FLAGS = ["-std=c11", "-ffp-contract=off", "-shared", "-Wall", "-Wextra", "-Werror",
+         *([] if WINDOWS else ["-fvisibility=hidden", "-fPIC"])]
 
 
-class AotStage(PytestStageCase):
-    ENTRY = "aot/aot.agc"
-    STDLIB = True
+def compile_translator(folder):
+    """The bytecode of compiler/aot, which writes the C."""
+    return compile_agc(ROOT / "compiler" / "aot" / "aot.agc", folder / "aot.agcb")
 
 
 def program(*functions, main="  puts(1)\n"):
@@ -23,18 +23,17 @@ def program(*functions, main="  puts(1)\n"):
 class Library:
     """The bytecode of a program and the library of its kernels, with `edit` (old, new) made in the C."""
 
-    def __init__(self, stage, folder, source, cc, flags, edit, version):
+    def __init__(self, translator, folder, source, cc, flags, edit, version):
         path = folder / "program.agc"
-        path.write_text(source, encoding="utf-8")
-        output = stage.run_sections([str(path)], "--stdlib=%s" % (ROOT / "stdlib"), "--version=%s" % version, "--c",
-                                    cwd=ROOT)[str(path)]
+        path.write_text(source, encoding="utf-8", newline="\n")
+        output = run_vm(translator, args=["--stdlib=%s" % (ROOT / "stdlib"), "--version=%s" % version, "--c", path]).stdout
         assert "#define AGC_AOT_GENERATED" in output, output
         self.entered = {name: int(index) for index, name in re.findall(r'^entered fn(\d+) "(.*)"$', output, re.M)}
         text = output[output.index("#define"):]
         assert edit[0] in text, text
-        (folder / "program.c").write_text(text.replace(*edit), encoding="utf-8")
+        (folder / "program.c").write_text(text.replace(*edit), encoding="utf-8", newline="\n")
         self.bytecode = compile_agc(path, folder / "program.agcb")
-        self.library = folder / "program.so"
+        self.library = folder / ("program.dll" if WINDOWS else "program.so")
         made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c"])
         assert made.code == 0, made.stderr
 

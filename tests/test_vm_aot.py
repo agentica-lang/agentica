@@ -2,8 +2,8 @@
 
 The library is given with AGENTICA_VM_TEST_AOT, which only the tests set. tests/test_aot.py has the kernels alone.
 """
+import itertools
 import re
-import shutil
 import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,24 +12,25 @@ import pytest
 
 from tests.agentica_test import (TARGET_OS, WINDOWS, compile_agc, host_only, run, scaled, start_vm, tool, vm_command,
                                  vm_environment)
-from tests.aot_support import GIVES_UP, VERSION, AotStage, Library, many_locals, program
-from tests.frontend_support import pytest_stage_fixtures
+from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
 
-pytestmark = host_only(WINDOWS, "a C compiler with the flags of the POSIX systems builds the library")
-
-_aot_stage_class, stage = pytest_stage_fixtures(AotStage, pytest)
+# With one scheduler a kernel runs on the main thread, whose stack is too small for it on Windows.
+ONE = "4" if WINDOWS else "1"
+one_scheduler = host_only(WINDOWS, "one scheduler takes no library on the stack of the main thread of Windows")
 
 
 class Runs(Library):
     """Runs of one program with its library and without it."""
 
+    logs = itertools.count()
+
     def vm(self, *args, flags=(), stops=None, library=None, trace="aot", shell="", env=None):
         """One run with a library, and the counters of its trace ({} when it entered no kernel)."""
-        log = self.bytecode.parent / ("%d.trace" % time.monotonic_ns())
+        log = self.bytecode.parent / ("%d.trace" % next(self.logs))
         env = vm_environment({"AGENTICA_VM_TEST_AOT": library or self.library, "AGENTICA_VM_TEST_AOT_STOPS": stops,
                               "AGENTICA_VM_TRACE": trace, "AGENTICA_VM_TRACE_FILE": log, **(env or {})})
-        result = run(["sh", "-c", shell + 'exec "$@"', "sh", *vm_command(), *flags, "--", self.bytecode, *args],
-                     env=env, timeout=scaled(60))
+        wrapper = ["sh", "-c", shell + 'exec "$@"', "sh"] if shell else []
+        result = run([*wrapper, *vm_command(), *flags, "--", self.bytecode, *args], env=env, timeout=scaled(60))
         text = log.read_text(encoding="utf-8")
         log.unlink()
         counters = re.search(r"aot run (.*)", text)
@@ -40,11 +41,12 @@ class Runs(Library):
 
     def compare(self, cases, taken=True):
         """Each case is (args, flags, stops). Gives the sums of the counters and the errors that the runs ended with."""
-        with ThreadPoolExecutor(8) as pool:
-            expected = list(pool.map(lambda case: self.bytecode_only(*case[0], flags=case[1]), cases))
+        alone = list(dict.fromkeys(case[:2] for case in cases))
+        with ThreadPoolExecutor(4) as pool:
+            results = dict(zip(alone, pool.map(lambda case: self.bytecode_only(*case[0], flags=case[1]), alone)))
             ran = list(pool.map(lambda case: self.vm(*case[0], flags=case[1], stops=case[2]), cases))
         total, codes = {}, set()
-        for case, want, (got, counters, text) in zip(cases, expected, ran, strict=True):
+        for case, want, (got, counters, text) in zip(cases, (results[case[:2]] for case in cases), ran, strict=True):
             assert (got.code, got.stdout, got.stderr) == (want.code, want.stdout, want.stderr), case
             assert ("library taken" in text) == taken, text
             codes |= set(re.findall(r"RUNTIME-[A-Z-]+", want.stderr))
@@ -53,13 +55,14 @@ class Runs(Library):
 
 
 @pytest.fixture(scope="module")
-def build(stage_class, tmp_path_factory):
+def build(tmp_path_factory):
     made = {}
+    translator = compile_translator(tmp_path_factory.mktemp("translator"))
 
     def built(source, edit=("", ""), version=VERSION):
         key = (source, edit, version)
         if key not in made:
-            made[key] = Runs(stage_class(), tmp_path_factory.mktemp("aot"), source, tool("cc"), ["-O2"], edit, version)
+            made[key] = Runs(translator, tmp_path_factory.mktemp("aot"), source, tool("cc"), ["-O2"], edit, version)
         return made[key]
 
     return built
@@ -94,7 +97,7 @@ def args_of(name, dive=0):
 
 
 @pytest.mark.parametrize("jit", ["on", "off", "always"])
-@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("schedulers", sorted({ONE, "4"}))
 def test_a_run_gives_what_it_gives_as_bytecode(calls, jit, schedulers):
     flags = ("--jit", jit, "--schedulers", schedulers)
     total, codes = calls.compare([(args, flags, stops) for args in args_of("") + args_of("callee", 300)
@@ -105,15 +108,15 @@ def test_a_run_gives_what_it_gives_as_bytecode(calls, jit, schedulers):
 
 def test_the_step_budget_ends_a_run_at_the_same_step(calls):
     cases = [(args, ("--schedulers", schedulers, "--max-steps", str(steps)), stops)
-             for name, schedulers, stops in [("nested", "1", None), ("callee", "4", None), ("passes", "1", 3), ("ticks", "4", 0),
-                                             ("fails_here", "1", 0), ("even?", "1", None)]
+             for name, schedulers, stops in [("nested", ONE, None), ("callee", "4", None), ("passes", ONE, 3), ("ticks", "4", 0),
+                                             ("fails_here", ONE, 0), ("even?", ONE, None)]
              for args in args_of(name)[:1] for steps in [*range(40, 700, 23), 2050, 9001, 20000]]
     total, codes = calls.compare(cases)
     assert codes >= {"RUNTIME-STEP-LIMIT", "RUNTIME-DIVISION-BY-ZERO"} and total["give_ups"] > 50, (codes, total)
 
 
 def test_the_depth_ends_a_run_at_the_same_call(calls):
-    cases = [(args, ("--max-depth", str(depth), "--jit", jit), stops) for jit in ["on", "off"] for stops in [None, 2]
+    cases = [(args, ("--max-depth", str(depth), "--jit", jit, "--schedulers", "4"), stops) for jit in ["on", "off"] for stops in [None, 2]
              for args in args_of("deep") + args_of("callee", 20) for depth in [3, 21, 24, 27, 32, 33, 34, 700, 1501, 1502, 1503]]
     total, codes = calls.compare(cases)
     assert codes >= {"RUNTIME-STACK-OVERFLOW"} and total["entries"] > 100, (codes, total)
@@ -149,11 +152,72 @@ end
 
 
 @pytest.mark.parametrize("jit", ["always", "on", "off"])
-def test_after_a_give_up_no_kernel_is_entered_until_its_frame_returned(build, jit):
+def test_a_kernel_that_gives_up_is_left_to_the_bytecode_and_the_jit(build, jit):
     main = "  for _ in 0...20\n    puts(chain(9, 0) + deep(100))\n  end\n"
-    got, counters, _ = build(program(CHAIN, DEEP, main=main)).vm(flags=("--jit", jit))
+    got, counters, text = build(program(CHAIN, DEEP, main=main)).vm(flags=("--jit", jit), trace="aot,jit")
     assert (got.code, got.stdout) == (0, "5510\n" * 20)
-    assert (counters["entries"], counters["give_ups"]) == (40, 20), counters
+    # One for chain, with the deep that is inside its kernel, and one for the kernel of deep itself.
+    assert (counters["entries"], counters["give_ups"]) == (2, 2), counters
+    if jit == "always":
+        assert "compile function=chain" in text and "compile function=deep" in text, text
+
+
+# before_tail tail-calls a function that has JIT code and no kernel, so its frame ends in compiled code.
+@pytest.mark.parametrize("jit", ["always", "on", "off"])
+def test_the_other_kernels_stay_after_one_gives_up(build, jit):
+    built = build("""\
+@Native(pure)
+def busy(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total = (total + i) % 1000
+  end
+
+  total
+end
+
+@Native(pure)
+def before_tail(n: Int) -> Int
+  return n if n <= 0
+
+  falls(n, 0)
+end
+
+def falls(n: Int, sum: Int) -> Int
+  for i in 0...3
+    sum = (sum + i) % 7
+  end
+  return sum if n <= 0
+
+  falls(n - 1, sum) + 1
+end
+
+def rounds(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += busy(100 + i % 3) + before_tail(3)
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(rounds(300) + before_tail(2000))
+  puts(rounds(50))
+end
+""")
+    flags = ("--jit", jit)
+    got, counters, _ = built.vm(flags=flags)
+    assert (got.code, got.stdout) == (0, built.bytecode_only(flags=flags).stdout)
+    assert (counters["entries"], counters["give_ups"]) == (300 + 300 + 1 + 50, 1), counters
+
+
+@host_only(not WINDOWS, "the stack of the main thread of Windows")
+def test_one_scheduler_takes_no_library_on_windows(build):
+    built = build(with_main(program(BUSY), "", "  puts(busy(5000))\n"))
+    got, counters, text = built.vm(flags=("--schedulers", "1"))
+    assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), got
+    assert "library refused" in text and "stack of the main thread" in text, text
 
 
 # spin never passes; step_by gives turns.
@@ -192,8 +256,20 @@ end
 """
 
 
+SOON = scaled(50)
+
+
 def spinning(main):
-    return with_main(program(SPINS), "", '  Task.spawn do spin(1) end\n  Task.sleep(30)\n  puts("ready")\n  IO.flush()\n' + main)
+    """main with a kernel running in another task, which spins since SOON milliseconds."""
+    return with_main(program(SPINS), "", """\
+  starts: Channel[Int] = Channel.new(1)
+  Task.spawn do
+    _ = Channel.send(starts, 1, 1000)
+    spin(1)
+  end
+  _ = Channel.recv(starts, 10000)
+  Task.sleep(%d)
+""" % SOON + main)
 
 
 FOUR = ("--schedulers", "4")
@@ -203,12 +279,19 @@ ENDS = {
     "cancel": (with_main(program(SPINS), "", """\
   for n in 0...4
     spinner = Task.spawn do spin(n) end
-    Task.sleep(30)
+    Task.sleep(%d)
     Task.cancel(spinner)
     puts("cancelled #{n}")
   end
-"""), ("--schedulers", "2"), 0, ""),
-    "timeout": (with_main(program(SPINS), "", '  puts(Task.map([1, 2, 3, 4, 5, 6], 3, 100) do |n| ok(spin(n)) end)\n'), FOUR, 0, ""),
+""" % SOON), ("--schedulers", "2"), 0, ""),
+    "timeout": (with_main(program(SPINS), "", '  puts(Task.map([1, 2, 3, 4, 5, 6], 3, %d) do |n| ok(spin(n)) end)\n' % (2 * SOON)), FOUR, 0, ""),
+    "crash of a linked task": (with_main(program(SPINS), "", """\
+  Task.spawn_link do
+    Task.sleep(%d)
+    puts(1 / System.args().size)
+  end
+  puts(spin(1))
+""" % SOON), FOUR, 1, "RUNTIME-DIVISION-BY-ZERO"),
     "steps of another task": (spinning("  Task.sleep(20000)\n"), (*FOUR, "--max-steps", "30000000"), 1, "RUNTIME-STEP-LIMIT"),
     "failure of another task": (spinning('  puts([1][System.args().size + 5])\n'), FOUR, 1, "RUNTIME-"),
 }
@@ -227,23 +310,28 @@ def test_a_kernel_that_never_passes_ends_with_what_ends_it(build, name):
         assert got.stdout == built.bytecode_only(flags=flags).stdout
 
 
+@host_only(WINDOWS, "a POSIX signal")
 @pytest.mark.parametrize("schedulers", ["1", "4"])
 @pytest.mark.parametrize("times", [1, 2])
-def test_sigint_ends_a_kernel_that_never_passes(build, schedulers, times):
+def test_sigint_ends_a_kernel_that_never_passes(build, tmp_path, schedulers, times):
     built = build(with_main(program(SPINS), "", '  puts("ready")\n  IO.flush()\n  puts(spin(1))\n'))
-    vm = start_vm(built.bytecode, flags=("--schedulers", schedulers), env={"AGENTICA_VM_TEST_AOT": built.library})
+    log = tmp_path / "trace"
+    vm = start_vm(built.bytecode, flags=("--schedulers", schedulers), env={
+        "AGENTICA_VM_TEST_AOT": built.library, "AGENTICA_VM_TRACE": "aot", "AGENTICA_VM_TRACE_FILE": log})
     try:
         assert vm.next_line() == "ready"
-        time.sleep(0.1)
+        time.sleep(SOON / 1000)
         start = time.monotonic()
         for _ in range(times):
             vm.process.send_signal(signal.SIGINT)
         assert vm.process.wait(scaled(10)) == -signal.SIGINT
         assert time.monotonic() - start < scaled(3)
+        assert "aot run entries=1 " in log.read_text(encoding="utf-8")
     finally:
         vm.stop()
 
 
+@one_scheduler
 def test_a_ticker_runs_beside_a_kernel_that_passes(build):
     built = build(with_main(program(STEP_BY), "", """\
   ticker = Task.spawn do
@@ -261,6 +349,7 @@ def test_a_ticker_runs_beside_a_kernel_that_passes(build):
     assert counters["passes"] == 40_000 and counters["give_ups"] == 0
 
 
+@one_scheduler
 def test_the_steps_of_a_kernel_end_the_turn_that_called_it(build):
     built = build(with_main(program(BUSY), "", """\
   other = Task.spawn do
@@ -351,7 +440,7 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
 
     whole = good.library.read_bytes()
     files = {"text": b"not a library", "empty": b"", **{"cut-%d" % size: whole[:size] for size in
-             [3, 40, 100, 3000, 5000, len(whole) // 2]}}
+             ([] if WINDOWS else [3, 40, 100, 3000, 5000, len(whole) // 2])}}
     for name, content in files.items():
         (tmp_path / name).write_bytes(content)
     (tmp_path / "folder").mkdir()

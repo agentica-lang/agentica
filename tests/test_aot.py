@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.agentica_test import ROOT, SLOW, compile_agc, require, run, tool
-from tests.aot_support import GIVES_UP, VERSION, AotStage, Library, many_locals, program
-from tests.frontend_support import pytest_stage_fixtures
+from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
 
@@ -31,22 +30,20 @@ FLOATS = [0.0, -0.0, 1.0, -1.5, 0.1, 1e308, -1e308, 5e-324, float("inf"), float(
 Ran = collections.namedtuple("Ran", "outcome steps passes polls gave_up pc bytecode c_stack")
 
 
-_aot_stage_class, stage = pytest_stage_fixtures(AotStage, pytest)
-
-
 @pytest.fixture(scope="module")
-def build(stage_class, tmp_path_factory):
+def build(tmp_path_factory):
     require(DRIVER.is_file(), "the C driver is not built: run make build/vm/release/aot-test")
     # The driver has the interpreter in it.
     sources = [ROOT / "vm" / "tests" / "aot_test.c", *(ROOT / "vm").glob("*.[ch]"), *(ROOT / "vm" / "jit").glob("*.[ch]")]
     require(DRIVER.stat().st_mtime >= max(path.stat().st_mtime for path in sources),
             "the C driver is older than its sources: run make build/vm/release/aot-test")
     made = {}
+    translator = compile_translator(tmp_path_factory.mktemp("translator"))
 
     def built(source, cc="cc", flags=("-O2",), edit=("", ""), version=VERSION):
         key = (source, cc, tuple(flags), edit, version)
         if key not in made:
-            made[key] = Program(stage_class(), tmp_path_factory.mktemp("aot"), source, tool(cc), flags, edit, version)
+            made[key] = Program(translator, tmp_path_factory.mktemp("aot"), source, tool(cc), flags, edit, version)
         return made[key]
 
     return built

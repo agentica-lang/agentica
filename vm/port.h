@@ -701,9 +701,6 @@ struct agc_task {
   agc_young young;
   /* In agc_runtime.young_parked: set by the scheduler that parks the task, cleared by the one that sweeps. */
   _Atomic bool young_listed;
-  /* The frame, counted from 1, whose kernel gave up: until it has returned, this task enters no kernel
-     (agc_aot_enter in vm/interp.c). 0 for none. */
-  uint32_t aot_off;
 };
 
 /* Where agc_fail and agc_exit jump while compiled code calls a builtin (agc_jit_call_builtin, vm/jit/jit.c) in a run

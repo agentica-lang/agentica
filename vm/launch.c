@@ -1121,7 +1121,7 @@ static agc_aot *open_kernels(const agc_program *program, const agc_launch_option
    makes each kernel ask for steps at every loop head and give up at question 0 to N - 1 in turn (0: at none). */
 static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   const char *path = getenv("AGENTICA_VM_TEST_AOT"), *stops = getenv("AGENTICA_VM_TEST_AOT_STOPS");
-  if (!path || !*path || options->session || !options->bytecode) return;
+  if (!path || !*path || !options->bytecode || agc_sys_privileged()) return;
   char why[AGC_AOT_WHY];
   agc_aot *aot = open_kernels(rt->program, options, &rt->trace, path, why);
   if (!aot) {
@@ -1130,9 +1130,7 @@ static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   }
   AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library taken");
   aot->testing = stops && parse_count(stops, &aot->stops);
-  rt->aot = aot;
-  for (uint32_t k = 0; rt->jit && k < rt->program->function_count; k++)
-    if (aot->kernels[k]) agc_jit_leave_out(rt->jit, k);
+  agc_aot_use(rt, aot);
 }
 
 agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_launch_options *options,

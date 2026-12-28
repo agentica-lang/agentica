@@ -74,6 +74,9 @@ unsigned agc_sys_parallelism(void);
 
 /* The bytes of C stack that the main thread, which calls it near its start, may still use; SIZE_MAX without a limit. */
 size_t agc_sys_main_stack(void);
+/* Whether the process has more rights than who started it (a setuid or setgid program), so it cannot trust what the
+   environment names. */
+bool agc_sys_privileged(void);
 agc_sys_handle_kind agc_sys_guess_handle(int fd);
 int64_t agc_sys_getpid(void);
 /* Windows: it makes and closes a libuv loop (libuv loads the call it needs then), and gives -1 when that fails. */

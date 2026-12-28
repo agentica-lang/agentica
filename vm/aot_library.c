@@ -62,6 +62,7 @@ agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_
     snprintf(why, AGC_AOT_WHY, "no SHA-256 of the program");
     return NULL;
   }
+  /* A library that is then refused stays open: nothing closes one that agc_ffi_symbol opened. */
   const agc_aot_library *library = agc_ffi_symbol(path, "agentica_aot", why, AGC_AOT_WHY);
   return library ? agc_aot_new(program, library, own, trace, why) : NULL;
 }

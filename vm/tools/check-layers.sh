@@ -62,7 +62,7 @@ chain net_os.h
 chain ffi_os.h
 chain agentica_native.h
 chain agentica_aot.h
-chain aot.h agentica_aot.h core.h
+chain aot.h agentica_aot.h core.h jit/jit.h
 # The JIT is core (docs/vm/05-values-execution-builtins.md §6.4): jit.h is its one header, and it includes only core.h.
 chain jit/jit.h ../core.h
 for f in jit/*.c; do chain "$f" jit.h; done

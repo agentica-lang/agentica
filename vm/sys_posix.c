@@ -21,6 +21,8 @@
 #include <mach/kern_return.h>
 #include <mach/mach_time.h>
 #include <stdatomic.h>
+#else
+#include <sys/auxv.h>
 #endif
 
 #ifdef MAXHOSTNAMELEN
@@ -197,6 +199,14 @@ void agc_sys_sleep_ms(unsigned ms) {
 }
 
 unsigned agc_sys_parallelism(void) { return uv_available_parallelism(); }
+
+bool agc_sys_privileged(void) {
+#ifdef __APPLE__
+  return issetugid() != 0;
+#else
+  return getauxval(AT_SECURE) != 0;
+#endif
+}
 
 /* The arguments and the environment lie at the top of the same stack, at most a quarter of the limit (execve). */
 size_t agc_sys_main_stack(void) {
