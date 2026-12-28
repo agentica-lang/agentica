@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
-#include <vector>
 
 using namespace asmjit;
 using x86::CondCode;
@@ -17,8 +16,30 @@ namespace {
 
 enum : uint32_t { STATUS_RETURN, STATUS_PASS, STATUS_GIVE_UP };
 
+/* An array on malloc in place of std::vector, so that the binary needs no C++ runtime. The items are plain data. */
+template<typename T> struct Array {
+  T *items = nullptr;
+  size_t count = 0, room = 0;
+  explicit Array(size_t n = 0) { while (count < n) push_back(T()); }
+  Array(const Array &) = delete;
+  ~Array() { free(items); }
+  void push_back(const T &item) {
+    if (count == room) {
+      room = room ? 2 * room : 32;
+      items = static_cast<T *>(realloc(static_cast<void *>(items), room * sizeof(T)));
+      if (!items) abort();
+    }
+    new (&items[count++]) T(item);
+  }
+  T &operator[](size_t k) { return items[k]; }
+  T &back() { return items[count - 1]; }
+  T *begin() { return items; }
+  T *end() { return items + count; }
+};
+
 struct Failed : ErrorHandler {
   bool any = false;
+  static void operator delete(void *) {} /* never on the heap */
   void handle_error(Error, const char *, BaseEmitter *) override { any = true; }
 };
 
@@ -34,10 +55,10 @@ struct Tier {
   const tier_function &f;
   x86::Compiler cc;
   x86::Gp call, frame, left, status, at;
-  std::vector<x86::Gp> ints;
-  std::vector<x86::Vec> floats;
-  std::vector<Label> labels;
-  std::vector<Exit> exits;
+  Array<x86::Gp> ints;
+  Array<x86::Vec> floats;
+  Array<Label> labels;
+  Array<Exit> exits;
   Label leave;
   int32_t steps = 0;       /* counted by the STEPs of this block and not yet taken from `left` */
   const tier_instr *held = nullptr; /* the CONST before this instruction, when it is an operand and nothing more */
@@ -381,7 +402,7 @@ struct Tier {
     node->set_arg(1, frame);
     leave = cc.new_label();
     Label wrong = cc.new_label();
-    std::vector<Label> heads(f.count);
+    Array<Label> heads(f.count);
     for (uint32_t pc = 0; pc < f.count; pc++) labels.push_back(cc.new_label());
     cc.mov(left, x86::qword_ptr(call, int32_t(f.call_left)));
     for (uint32_t pc = 1; pc < f.count; pc++) {
@@ -430,10 +451,17 @@ struct Tier {
   }
 };
 
+void release(CodeHolder *code) {
+  code->~CodeHolder();
+  free(code);
+}
+
 }  // namespace
 
 size_t agc_tier_emit(const tier_function *f, void **emitted) {
-  auto *code = new CodeHolder;
+  void *memory = malloc(sizeof(CodeHolder));
+  if (!memory) return 0;
+  auto *code = new (memory) CodeHolder;
   Failed failed;
   size_t size = 0;
   if (code->init(Environment::host(), CpuInfo::host().features()) == Error::kOk) {
@@ -446,7 +474,7 @@ size_t agc_tier_emit(const tier_function *f, void **emitted) {
   }
   code->set_error_handler(nullptr);
   *emitted = code;
-  if (!size) delete code;
+  if (!size) release(code);
   return size;
 }
 
@@ -454,7 +482,7 @@ bool agc_tier_copy(void *emitted, void *place, size_t size) {
   auto *code = static_cast<CodeHolder *>(emitted);
   bool done = code->relocate_to_base(uint64_t(uintptr_t(place))) == Error::kOk &&
               code->copy_flattened_data(place, size) == Error::kOk;
-  delete code;
+  release(code);
   if (const char *path = getenv("AGENTICA_ASMJIT_DUMP"))
     if (FILE *out = fopen(path, "ab")) {
       fwrite(place, 1, size, out);

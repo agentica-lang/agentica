@@ -574,14 +574,18 @@ $(OSSL_BUILD)/libssl.a: $(OSSL_BUILD)/libcrypto.a
 VM_LINK_LIBS = $(VM_GC) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI)
 ifneq ($(ASMJIT),)
 ASMJIT_DIR := vm/third_party/asmjit
+# What to measure the size with: the features left out, the optimization and what the link adds. ASMJIT_CUT= has every feature.
+ASMJIT_CUT ?= -DASMJIT_NO_FOREIGN -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING
+ASMJIT_OPT ?= -O2
+ASMJIT_LINK ?= -Wl,--gc-sections
 ASMJIT_FLAGS := -std=c++20 -O2 $(VM_PIC) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fmerge-all-constants \
-  -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG -DASMJIT_STATIC -DASMJIT_NO_FOREIGN \
-  -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING
+  -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG -DASMJIT_STATIC $(ASMJIT_CUT) \
+  $(ASMJIT_OPT)
 ASMJIT_OBJS := $(patsubst $(ASMJIT_DIR)/asmjit/%.cpp,$(VM_BUILD)/asmjit/%.o,$(filter-out %_test.cpp,\
-  $(foreach d,axl core x86,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
+  $(foreach d,axl core x86 arm ujit,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
 VM_CFLAGS += -DAGC_ASMJIT
 VM_LINK_LIBS += $(VM_BUILD)/asmjit_emit.o $(VM_BUILD)/libasmjit.a
-VM_LDFLAGS += -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic
+VM_LDFLAGS += $(ASMJIT_LINK)
 $(VM_BUILD)/asmjit/%.o: $(ASMJIT_DIR)/asmjit/%.cpp
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -I $(ASMJIT_DIR) -c $< -o $@
