@@ -503,7 +503,9 @@ type the context expects when it has one, else the type of the first arm:
 The case must be exhaustive by the rules above.
 
 On the last line of a block the case stays a statement when the block's result
-is `Void` (the block of `each`) or when an arm ends with another statement. When
+is `Void` (the block of `each`) or when an arm ends with another statement; in a
+block that must give a value ("Blocks", **Result**) an arm may also end with a
+`return`, a nested `case` or an `if` with `else`. When
 the block's result is not known from its context (the block of `Task.spawn`),
 a case whose arms are `Void` or of one other type, with at least one `Void`, is
 a statement and the block gives no value; otherwise it gives the value. Arms of
@@ -1467,10 +1469,20 @@ total = xs.reduce(0) do |sum, x| sum + x end
   parameter, with the annotation in its help. The body is then checked as if
   annotated. A wrong number of parameters is `CHECK-ARITY`.
 - **Result.** `return` leaves the block, not the function. Without `return`, the
-  last expression statement is the value. For `map` and `sort_by` the result
-  type comes from the body, where every `return` and the last expression must
-  agree (`CHECK-TYPE-MISMATCH`). A non-`Void` block must return on every path
-  (`CHECK-MISSING-RETURN`).
+  last expression statement is the value. In a block that must give a value, a
+  last `if` with an `else` gives the one of the branch that runs, as at the end
+  of a function, at any depth and mixed with `case`. That is a block whose
+  result is known and not `Void`, one that must give a `Result`, and one whose
+  call refuses `Void` (`map` of a list, `sort_by`). An earlier `return` with a
+  value makes the result known, so a last `if` after it gives the value. For
+  `map` of a list and `sort_by` the result type comes from the body, where every
+  `return` and every last expression must agree (`CHECK-TYPE-MISMATCH`). A
+  non-`Void` block must return on every path (`CHECK-MISSING-RETURN`). In a
+  block that may be `Void` a last `if` is a statement and gives no value:
+  `Task.spawn { if ... else ... end }` is a `Task[Void]`. So it is for `map` of
+  a range, a `Lazy` or an `Optional`, for a lambda with no expected type and for
+  `Fn[..., T]` with `T` open. Write `return` with a value in every branch to
+  give one there.
 - **`try`** in a block returns the error from the block, so the block's result
   must be a `Result` (`CHECK-TRY-CONTEXT` otherwise). The result type must come
   from the call, so `try` is not available in `map` and `sort_by` blocks. The

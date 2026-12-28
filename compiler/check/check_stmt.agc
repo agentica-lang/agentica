@@ -3,6 +3,7 @@
 
 import Model from "../catalog/builtin_model"
 import Builtins from "../catalog/builtins"
+import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstCopy from "../syntax/ast_copy"
@@ -43,7 +44,8 @@ end
 ## Checks the body of a block literal (do |x| ... end) against the parameter types and result type its context knows
 ## (`none` and Unknown when it knows none). A known_result of Result[Unknown] says the block must give a Result whose
 ## type the body decides (Slot.InferResult). The block's type is Fn(parameters, result), and it is recorded for the
-## block's id. each_receiver is the list of a List.each call, for the help of CHECK-CAPTURED-ASSIGNMENT.
+## block's id. each_receiver is the list of a List.each call, for the help of CHECK-CAPTURED-ASSIGNMENT. required is
+## true when the call refuses a block that gives no value, whatever its type (State.Capture).
 def check_block_body(
   cx: State.Cx,
   st: State.St,
@@ -51,8 +53,9 @@ def check_block_body(
   known_params: Optional[List[T.Type]],
   known_result: T.Type,
   each_receiver: Optional[Ast.Expr],
+  required: Bool = false,
 ) -> Result[State.Out]
-  check_block_in(cx, st, block, known_params, known_result, each_receiver, false)
+  check_block_in(cx, st, block, known_params, known_result, each_receiver, false, required)
 end
 
 ## check_block_body for the block of a Lazy method when step is true: a `try` in it (not in a block nested in it) ends
@@ -70,21 +73,33 @@ def check_block_in(
   known_result: T.Type,
   each_receiver: Optional[Ast.Expr],
   step: Bool,
+  required: Bool,
 ) -> Result[State.Out]
-  if !st.probe and (T.unknown?(known_result) or settling?(known_result)) and Flow.gives_error?(block.body)
-    probed = check_block_run(cx, st.with(probe: true), block, known_params, known_result, each_receiver, step)
+  open = T.unknown?(known_result) or settling?(known_result)
+  if !st.probe and open and Flow.gives_error?(block.body, required or settling?(known_result))
+    probed = check_block_run(
+      cx,
+      st.with(probe: true),
+      block,
+      known_params,
+      known_result,
+      each_receiver,
+      step,
+      required,
+    )
+
     case probed
       ok(out) ->
         learned = T.result(out.type)
         if (T.is?(learned, "Result") or T.is?(learned, "Optional")) and !T.unknown?(T.item(learned))
-          return check_block_run(cx, st, block, known_params, learned, each_receiver, step)
+          return check_block_run(cx, st, block, known_params, learned, each_receiver, step, required)
         end
 
       error(problem) -> return error(problem)
     end
   end
 
-  check_block_run(cx, st, block, known_params, known_result, each_receiver, step)
+  check_block_run(cx, st, block, known_params, known_result, each_receiver, step, required)
 end
 
 ## Checks a case that gives a value (the right side of an assignment, or after `return`): every arm ends with an
@@ -289,6 +304,7 @@ def check_block_run(
   known_result: T.Type,
   each_receiver: Optional[Ast.Expr],
   step: Bool,
+  required: Bool,
 ) -> Result[State.Out]
   types = try block_parameter_types(cx, st, block, known_params)
   slot = State.Slot.Infer
@@ -302,7 +318,9 @@ def check_block_run(
     loops: 0,
     result: slot,
     step: step,
-    capture: some(State.Capture(boundary: st.depth, params: block.params, each_receiver: each_receiver)),
+    capture: some(
+      State.Capture(boundary: st.depth, params: block.params, each_receiver: each_receiver, required: required),
+    ),
   )
 
   inside = State.enter(inside)
@@ -335,7 +353,7 @@ def check_block_run(
         "CHECK-MISSING-RETURN",
         "this block must give #{T.to_text(result)} on every path",
         block.span,
-        "end the block with an expression, or return a value on every path",
+        Flow.block_return_help(block.body, T.to_text(result)),
       ),
     )
   end
@@ -505,11 +523,12 @@ def check_return(cx: State.Cx, st: State.St, node: Ast.Return) -> Result[State.S
   end
 end
 
-# A return in a block whose result is not known yet gives it.
+# A return in a block whose result is not known yet gives it. An implicit one (final_branches) must have a value:
+# CHECK-VOID-VALUE.
 def return_inferred(cx: State.Cx, st: State.St, node: Ast.Return) -> Result[State.St]
   case node.value
     some(value) ->
-      out = try State.expr_completion(cx, st, value, T.Type.Unknown)
+      out = try State.expr_completion_if(cx, st, value, T.Type.Unknown, !node.implicit)
       return ok(out.st) if unsettled?(out)
 
       ok(out.st.with(result: State.Slot.Known(out.type)))
@@ -558,7 +577,8 @@ end
 # Void, the value is dropped as the value of any statement is: the return gets the type Void at its id, which tells the
 # lowering to lower it as the statement it is in a def written `Void`. A value of the wrong type is CHECK-TYPE-MISMATCH
 # at the expression; one that gives no value at all (a Void call) is CHECK-MISSING-RETURN there, as when the def has
-# no value on that path, since the user wrote a statement and not a value.
+# no value on that path, since the user wrote a statement and not a value. In a block (final_branches) both are
+# CHECK-TYPE-MISMATCH.
 def implicit_return(
   cx: State.Cx,
   st: State.St,
@@ -569,6 +589,9 @@ def implicit_return(
   if T.is?(expected, "Void")
     done = try check_expression_statement(cx, st, Ast.ExprStmt(id: node.id, value: value, span: node.span))
     return ok(State.record_type(done, node.id, T.Type.Void))
+  elsif st.capture.some?
+    out = try State.expr_completion(cx, st, value, expected)
+    return ok(out.st)
   end
 
   case State.expr(cx, st, value, expected)
@@ -1575,10 +1598,10 @@ def block_statements(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> 
   final = statements[statements.size - 1]
   case final
     Ast.Stmt.Expression(node) -> final_expression(cx, current, node.value)
-    Ast.Stmt.Case(node) -> final_case(cx, current, node)
-    _ ->
-      done = try check_statement(cx, current, final)
-      ok(State.Out(st: done, type: T.Type.Unknown))
+    Ast.Stmt.Case(node) if Ast.arms_end_with_values?(node) -> final_case(cx, current, node)
+    Ast.Stmt.Case(node) -> final_branches(cx, current, node.id, final)
+    Ast.Stmt.If(node) -> final_branches(cx, current, node.id, final)
+    _ -> final_statement(cx, current, final)
   end
 end
 
@@ -1602,14 +1625,12 @@ def final_case(cx: State.Cx, st: State.St, node: Ast.CaseStmt) -> Result[State.O
     State.Slot.Infer -> inferred = true
   end
 
-  if T.is?(start, "Void") or !node.arms.all? do |arm: Ast.CaseArm| ends_with_expression?(arm.body) end
-    return final_statement(cx, st, node)
-  end
+  return final_statement(cx, st, Ast.Stmt.Case(node)) if T.is?(start, "Void")
 
   checked = case_arms(cx, st, node, valued_arms(start, completion))
   case checked
     ok(done) ->
-      return final_statement(cx, st, node) if inferred and T.is?(done.type, "Void")
+      return final_statement(cx, st, Ast.Stmt.Case(node)) if inferred and T.is?(done.type, "Void")
 
       if gives_result
         try require_result(cx, done.st, done.type, node.span)
@@ -1617,7 +1638,7 @@ def final_case(cx: State.Cx, st: State.St, node: Ast.CaseStmt) -> Result[State.O
 
       ok(State.Out(st: State.record_type(done.st, node.id, done.type), type: done.type))
     error(problem) ->
-      return final_statement(cx, st, node) if inferred and void_mismatch?("#{problem}")
+      return final_statement(cx, st, Ast.Stmt.Case(node)) if inferred and void_mismatch?("#{problem}")
 
       error(problem)
   end
@@ -1629,17 +1650,40 @@ def void_mismatch?(problem: String) -> Bool
   found.code == "CHECK-TYPE-MISMATCH" and (found.expected == "Void" or found.actual == "Void")
 end
 
-def final_statement(cx: State.Cx, st: State.St, node: Ast.CaseStmt) -> Result[State.Out]
-  done = try check_statement(cx, st, Ast.Stmt.Case(node))
+def final_statement(cx: State.Cx, st: State.St, statement: Ast.Stmt) -> Result[State.Out]
+  done = try check_statement(cx, st, statement)
   ok(State.Out(st: done, type: T.Type.Unknown))
 end
 
-def ends_with_expression?(body: List[Ast.Stmt]) -> Bool
-  return false if body.size == 0
+# An `if` on the last line of a block, or a `case` with an arm that ends with one, a nested `case` or a `return`. In a
+# block that must give a value each branch gives it, as the last expression of a def's branch does (Ast.tail_returns),
+# and the type is recorded for the node `id`, which is how lowering knows. Elsewhere it is a statement.
+def final_branches(cx: State.Cx, st: State.St, id: Int, statement: Ast.Stmt) -> Result[State.Out]
+  required = value_required?(st)
+  body = [statement]
+  if required
+    body = Ast.tail_returns(body, true)
+  end
 
-  case body[body.size - 1]
-    Ast.Stmt.Expression(_) -> true
-    _ -> false
+  checked = check_statement(cx, st, body[0])
+  return error(unused_branch(st, checked.message, statement)) if !checked.ok?
+
+  done = checked.unwrap!
+  if !required or !Flow.block_returns?(body) or Flow.block_returns?([statement])
+    return ok(State.Out(st: done, type: T.Type.Unknown))
+  end
+
+  type = block_result(done.result, T.Type.Unknown)
+  ok(State.Out(st: State.record_type(done, id, type), type: type))
+end
+
+# Whether the block being checked must give a value: its result is known and not Void, it is a Result of a type not
+# known yet, or its call refuses a block with none.
+def value_required?(st: State.St) -> Bool
+  case st.result
+    State.Slot.Known(type) -> !T.is?(type, "Void")
+    State.Slot.InferResult -> true
+    State.Slot.Infer -> st.capture.some? and st.capture.unwrap!.required
   end
 end
 
@@ -1649,6 +1693,24 @@ def final_expression(cx: State.Cx, st: State.St, value: Ast.Expr) -> Result[Stat
     State.Slot.InferResult -> final_inferred_result(cx, st, value)
     State.Slot.Known(expected) -> final_known(cx, st, value, expected)
   end
+end
+
+# The problem of a last `if` or `case` of a block: when a value is dropped at the end of a branch, the help says what
+# would make it the value of the block. A block that is Void (List.each) has none, and a dropped Result keeps its help,
+# which is about the lost error.
+def unused_branch(st: State.St, problem: String, statement: Ast.Stmt) -> String
+  found = Failure.unpack(problem)
+  return problem if found.code != "CHECK-UNUSED-VALUE" or !Flow.last_values([statement]).include?(found.span)
+
+  help = "a last if gives the value of the block when it has an else and every branch ends with a value"
+  if !value_required?(st)
+    case st.result
+      State.Slot.Infer -> help = "to give the block this value, write return with a value in every branch"
+      _ -> return problem
+    end
+  end
+
+  Failure.pack(found.with(help: Diag.Help.Hint(help)))
 end
 
 # The last expression of a block that must give a Result of a type not known yet: a Void value reaches the check, so

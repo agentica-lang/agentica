@@ -5,6 +5,7 @@ A rejected program is asserted by its diagnostic code and the source text its ra
 prints what the rule says. Message and help texts are not asserted (AGENTS.md).
 """
 import json
+import re
 import time
 from collections import namedtuple
 
@@ -34,6 +35,20 @@ def case_value_of(arms):
     """A program whose main() assigns `case shape` over the arm lines (each indented by four spaces)."""
     lines = "".join("    " + arm + "\n" for arm in arms)
     return main_with("  shape = Shape.Dot\n  x = case shape\n" + lines + "  end\n  puts(x)\n")
+
+
+def tail_if(call, yes, no=None, helpers="", after=""):
+    """A program whose main() calls `CALL do |n|` with a block that is one `if n > 1`; no `else` when NO is None."""
+    other = "    else\n      " + no + "\n" if no is not None else ""
+    return main_with("  " + call + " do |n|\n    if n > 1\n      " + yes + "\n" + other + "    end\n  end\n" + after,
+                     helpers)
+
+
+def tail_if_task(kind, yes, no):
+    """A program that gives a Task whose block is one `if` where a KIND is wanted."""
+    return main_with("  start(1)\n", "def compute() -> Int = 5\n\ndef start(n: Int) -> " + kind + "\n"
+                     "  t = Task.spawn do\n    if n > 1\n      " + yes + "\n    else\n      " + no + "\n    end\n"
+                     "  end\n  t\nend\n\n")
 
 
 # (title, program, code, text the range covers): code None means the program checks clean.
@@ -232,6 +247,49 @@ SINGLE_FILE = [
     ("the arms of a case on the last line of a block have one type",
      main_with("  xs = [1, 2].map do |n|\n    case n\n      1 -> \"a\"\n      _ -> 2\n    end\n  end\n  puts(xs)\n"),
      "CHECK-TYPE-MISMATCH", "2"),
+    # An if with else on the last line of a block: a value where the block must give one, else a statement.
+    ("an if with else that ends a map block gives its value (#2451)",
+     main_with('  xs = ["a", "b"].map do |w|\n    if w == "a"\n      w.upcase\n    else\n      w\n    end\n  end\n'
+               '  puts(xs.join(","))\n'), None, None),
+    ("an if that ends a block that may be Void is a statement, so the task is a Task[Void]",
+     tail_if_task("Task[Void]", "compute()", "compute()"), None, None),
+    ("its branches may have different types",
+     tail_if_task("Task[Void]", "compute()", '"s"'), None, None),
+    ("the same in the block of a generic function that takes any result",
+     tail_if("t: Task[Void] = start", "compute()", "compute()",
+             "def compute() -> Int = 5\n\ndef start[T](f: Fn[Int, T]) -> Task[T]\n  Task.spawn do f.call(1) end\nend\n\n",
+             "  _ = t\n"), None, None),
+    ("a dropped value there is not used",
+     tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "CHECK-UNUSED-VALUE", '"a".upcase'),
+    ("a dropped Result there is not used",
+     tail_if_task("Task[Void]", "ok(1)", "ok(2)"), "CHECK-UNUSED-RESULT", "ok(1)"),
+    ("an if that ends an each block drops the values of its branches",
+     tail_if("[1].each", "compute()", "compute()", "def compute() -> Int = 5\n\n"), None, None),
+    ("a Result dropped in an each block is not used",
+     tail_if("[1].each", "ok(1)", "ok(2)"), "CHECK-UNUSED-RESULT", "ok(1)"),
+    ("every branch returns the value of a map block",
+     tail_if("xs: List[Int] = [1].map", "return 1", "return 2", "", "  _ = xs\n"), None, None),
+    ("none and some(...) in the branches of a map block",
+     tail_if("xs: List[Optional[Int]] = [1].map", "none", "some(n)", "", "  _ = xs\n"), None, None),
+    ("the block of a generic function that takes a list of any type gives its value",
+     tail_if("xs: List[Int] = lists", "[n]", "[0]", "def lists[T](f: Fn[Int, List[T]]) -> List[T] = f.call(1)\n\n",
+             "  _ = xs\n"), None, None),
+    ("map of a range takes a Void block, so a last if is a statement",
+     tail_if("_ = (1..2).map", "puts(1)", "puts(2)"), None, None),
+    ("map of an Optional takes a Void block, so a last if is a statement",
+     tail_if("_ = some(1).map", "puts(1)", "puts(2)"), None, None),
+    ("a branch without a value in a map block",
+     tail_if("_ = [1].map", "puts(1)", "2"), "CHECK-VOID-VALUE", "puts(1)"),
+    ("an if that ends a block with no value is a statement, so a value there is not used",
+     tail_if("[1].each", '"a".upcase', "puts(n)"), "CHECK-UNUSED-VALUE", '"a".upcase'),
+    ("the branches of an if that ends a block have one type",
+     tail_if("_ = [1].map", '"a"', "7"), "CHECK-TYPE-MISMATCH", "7"),
+    ("a branch gives the result that the call wants",
+     tail_if("_ = [1].select", "true", "puts(2)"), "CHECK-TYPE-MISMATCH", "puts(2)"),
+    ("an if without else gives no value to its block",
+     tail_if("_ = [1].select", "true"), "CHECK-MISSING-RETURN", Starts("do |n|")),
+    ("a branch that ends in a statement gives no value to its block",
+     tail_if("_ = [1].select", "true", "m = n\n      _ = m"), "CHECK-MISSING-RETURN", Starts("do |n|")),
     ("a case that gives a value must be exhaustive",
      case_value_of(["Shape.Dot -> 1", "Shape.Circle(_) -> 2"]), "CHECK-NON-EXHAUSTIVE-CASE", Starts("case shape")),
     ("an arm of a case that gives a value ends with an expression",
@@ -383,6 +441,23 @@ def test_programs_print_what_the_rules_say(title, program, lines, tmp_path):
     path.write_text(program, encoding="utf-8")
     result = run(cli() + [str(path)])
     assert (result.code, result.stdout.splitlines()) == (0, lines), result.stderr
+
+
+def test_the_help_of_a_block_that_may_be_void_and_returns_in_one_branch(agentica_check):
+    found = agentica_check(tail_if_task("Task[Int]", "return 1", "2"))
+    assert found["code"] == "CHECK-MISSING-RETURN"
+    assert "return with a value in every branch" in found["help"]
+
+
+@pytest.mark.parametrize(("program", "hint"), [
+    (tail_if("_ = [1].select", '"a".start_with?("a")'), "else"),
+    (tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "return with a value in every branch"),
+    (tail_if("[1].each", '"a".upcase', "puts(n)"), "assign or use the result"),
+])
+def test_the_help_of_a_value_dropped_at_the_end_of_a_branch(agentica_check, program, hint):
+    found = agentica_check(program)
+    assert found["code"] == "CHECK-UNUSED-VALUE"
+    assert re.search(hint, found["help"]), found["help"]
 
 
 def test_nesting_depth_is_bounded_like_expressions(agentica_check):
