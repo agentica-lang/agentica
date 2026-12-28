@@ -401,9 +401,9 @@ bool agc_emit_patches(agc_emitter *e, size_t epilogue, agc_emit_stub stub, agc_e
 }
 
 #if AGC_JIT_HOST
-/* The opcode helper of an instruction that is one helper call (agc_emit_helper), with *TWO_OPERANDS for the shape
-   with R[c], and *CHARGED when a charge then leaves to be applied, as the interpreter applies it after the
-   instruction. */
+/* The opcode helper of an instruction that is one helper call (agc_emit_helper), or the slow path of a Float
+   instruction (agc_emit_float), with *TWO_OPERANDS for the shape with R[c], and *CHARGED when a charge then leaves to be
+   applied, as the interpreter applies it after the instruction. */
 static uint64_t opcode_helper(agc_opcode op, bool *two_operands, bool *charged) {
   *two_operands = !(op == AGC_OP_NEG_F || op == AGC_OP_TO_TEXT);
   *charged = op == AGC_OP_TO_TEXT || op == AGC_OP_SAME || op == AGC_OP_CONCAT;
@@ -429,16 +429,6 @@ static uint64_t opcode_helper(agc_opcode op, bool *two_operands, bool *charged) 
     default: two = agc_op_concat; break;
   }
   return one ? (uint64_t)(uintptr_t)one : (uint64_t)(uintptr_t)two;
-}
-
-/* Of two NaNs the machine gives the first operand's bits, and a C compiler may exchange the operands of + and *: clang
-   does, gcc does not. True when it did in the C code of OP, whose results the inline code must repeat. */
-static bool operands_swapped(agc_opcode op) {
-  if (op != AGC_OP_ADD_F && op != AGC_OP_MUL_F) return false;
-  const uint64_t quiet = 0x7FF8000000000000;
-  agc_value first = agc_word_value(AGC_T_FLOAT, quiet | 1), second = agc_word_value(AGC_T_FLOAT, quiet | 2), out;
-  if ((op == AGC_OP_ADD_F ? agc_op_add_f : agc_op_mul_f)(NULL, &out, &first, &second) != AGC_STATUS_OK) return false;
-  return agc_value_word(out) == agc_value_word(second);
 }
 
 static void know(agc_emitter *e, uint32_t r, uint8_t tag) {
@@ -612,7 +602,7 @@ static size_t emit_function(agc_emitter *e, const agc_jit *jit, const agc_functi
       case AGC_OP_LT_F:
       case AGC_OP_LE_F: {
         bool two, charged;
-        agc_emit_float(e, op, opcode_helper(op, &two, &charged), operands_swapped(op), in, pc);
+        agc_emit_float(e, op, opcode_helper(op, &two, &charged), in, pc);
         break;
       }
       UINT64_OPS

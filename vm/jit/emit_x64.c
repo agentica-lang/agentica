@@ -440,7 +440,7 @@ void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc) {
 
 /* The Float operators and compares, inline on two Floats, in xmm0, which is caller-saved in both conventions. Any other
    tag and a zero divisor go through HELPER. ucomisd sets CF for a NaN, so a < b is asked as b > a. */
-void agc_emit_float(agc_emitter *e, agc_opcode op, uint64_t helper, bool swap, agc_instr in, uint32_t pc) {
+void agc_emit_float(agc_emitter *e, agc_opcode op, uint64_t helper, agc_instr in, uint32_t pc) {
   bool negate = op == AGC_OP_NEG_F, compare = op == AGC_OP_LT_F || op == AGC_OP_LE_F;
   size_t slow[3], slows = other_tag(e, in.b, AGC_T_FLOAT, slow, 0);
   if (!negate) slows = other_tag(e, in.c, AGC_T_FLOAT, slow, slows);
@@ -462,10 +462,10 @@ void agc_emit_float(agc_emitter *e, agc_opcode op, uint64_t helper, bool swap, a
       slow[slows++] = jump_to_patch(e, CC_E);
     }
     byte(e, 0xF2); /* movsd xmm0, [b] */
-    op_mem(e, false, 0x0F10, 0, REGS, WORD(swap ? in.c : in.b));
+    op_mem(e, false, 0x0F10, 0, REGS, WORD(in.b));
     byte(e, 0xF2); /* addsd, subsd, mulsd or divsd xmm0, [c] */
     op_mem(e, false, op == AGC_OP_ADD_F ? 0x0F58 : op == AGC_OP_SUB_F ? 0x0F5C : op == AGC_OP_MUL_F ? 0x0F59 : 0x0F5E,
-           0, REGS, WORD(swap ? in.b : in.c));
+           0, REGS, WORD(in.c));
     if (!agc_emit_known(e, in.a, AGC_T_FLOAT)) store_imm(e, REGS, TAG(in.a), AGC_T_FLOAT);
     byte(e, 0xF2); /* movsd [a], xmm0 */
     op_mem(e, false, 0x0F11, 0, REGS, WORD(in.a));
@@ -529,8 +529,8 @@ void agc_emit_map(agc_emitter *e, agc_instr in, uint32_t pc) {
 }
 
 /* The instructions that are one call of their opcode HELPER (with R[c] when TWO), the interpreter's own code: the
-   Float and UInt64 operators and compares (so NaN, rounding, overflow and the result's bits are the C code's), SAME,
-   CONCAT and TO_TEXT (CHARGED: the cost_exit applies their charges, as the interpreter does). */
+   UInt64 operators and compares, SAME, CONCAT and TO_TEXT (CHARGED: the cost_exit applies their charges, as the
+   interpreter does). */
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc) {
   call_helper(e, helper, in, two, pc);
   if (charged) cost_exit(e, pc);

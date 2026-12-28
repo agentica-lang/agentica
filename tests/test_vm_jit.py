@@ -1920,7 +1920,8 @@ def test_float_operators_give_the_interpreters_bits_in_compiled_code(float_opera
                     env=vm_environment({"AGENTICA_VM_TRACE": "jit", "AGENTICA_VM_TRACE_FILE": trace}))
     lines = trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
     assert ("apply" in compiled_in(lines)) == jit_host(), lines
-    assert not [line for line in lines if " jit exit op=" in line and line.split("op=")[1].split()[0].endswith("_f")]
+    exits = {line.split("op=")[1].split()[0] for line in lines if " jit exit op=" in line}
+    assert exits == ({"call-builtin"} if jit_host() else set())  # main reads stdin; no Float opcode leaves
     assert off.code == always.code == 0, (off.stderr, always.stderr)
     rows = off.stdout.splitlines()
     assert len(rows) == len(pairs)
@@ -1983,7 +1984,7 @@ end
 def test_uint64_operators_run_in_compiled_code(tmp_path):
     bytecode = compile_text(UINT64S.replace("KIND", "-1"), "uint64s", tmp_path)
     assert_compiled_without_exits(bytecode, tmp_path, {"on": ["mix"], "always": ["fail", "main", "mix"]},
-                                  lambda op: op.endswith("_u"))
+                                  lambda op: op.endswith("-u"))
     code, stdout, stderr = assert_same(bytecode)
     assert code == 0 and stdout.startswith("342451935\n774578041\n"), (stdout, stderr)
     assert_max_steps_sweep(bytecode, int(stdout.split("steps ")[1].split()[0]))

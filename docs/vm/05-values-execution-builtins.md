@@ -565,7 +565,9 @@ returns.
   `List[Float32]`, goes through `agc_op_list_get`. It reads `Bytes.length` and
   the byte of `Bytes.at` itself too; an index outside the bytes takes the
   `INTERPRET` exit, and the interpreter fails as it does. A Float operator or
-  `<` and `<=` on two Floats is inline, with the result bits of the interpreter;
+  `<` and `<=` on two Floats is inline, with the result bits of the interpreter
+  (of two NaNs in `+` or `*` either one may be the result: a C compiler may
+  exchange those operands, so the VM does not promise which);
   two `Float32`s, a zero divisor and a wrong tag go through the opcode's helper
   (`agc_op_add_f` and the others). `Bytes.at` fails
   after its checks, so it is in `plain_leaves` only to run inline, and is never
@@ -604,9 +606,9 @@ returns.
   instruction whose failed check sends that one instruction to the interpreter
   keep them, and so does a Float instruction, whose helper writes only its
   result. On x86-64 the code of an
-  Int instruction, a `MOVE` or a `CONST` also leaves its result in `rax` for
-  the next instruction. The frame's register always holds the value too: the
-  entry table has every pc, and an entry at an instruction that reads `rax`
+  Int instruction, a `MOVE`, a `CONST`, or a Float negation or compare on
+  known tags also leaves its result in `rax` for the next instruction. The
+  frame's register always holds the value too: the entry table has every pc, and an entry at an instruction that reads `rax`
   goes through a stub that loads it first. On arm64 the thread that runs compiled code first
   runs `isb` (`agc_jit_sync`), as the code may come from another thread. On
   Linux each seal runs membarrier's `SYNC_CORE`, registered by the launch before

@@ -155,10 +155,11 @@ static void program_of(one_function *f) {
   f->fn.spans = f->spans;
   f->constants[0] = agc_int(0);
   f->constants[1] = agc_int(1);
+  f->constants[2] = agc_float(2.0);
   f->program.functions = &f->fn;
   f->program.function_count = 1;
   f->program.constants = f->constants;
-  f->program.constant_count = 2;
+  f->program.constant_count = 3;
 }
 
 static agc_jit_code compile(one_function *f) {
@@ -186,7 +187,7 @@ static void float_bytes(void) {
   size_t start = e.len;
   static const agc_opcode ops[] = {AGC_OP_ADD_F, AGC_OP_SUB_F, AGC_OP_MUL_F, AGC_OP_LT_F, AGC_OP_LE_F, AGC_OP_NEG_F};
   for (size_t k = 0; k < sizeof ops / sizeof ops[0]; k++)
-    agc_emit_float(&e, ops[k], 0, false, (agc_instr){0, 3, 1, 2}, 0);
+    agc_emit_float(&e, ops[k], 0, (agc_instr){0, 3, 1, 2}, 0);
 #define ARITHMETIC(op)                                                                       \
   0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 0x18, 0, 0, 0,     /* movsd xmm0, [r12 + 24] */        \
     0xf2, 0x41, 0x0f, op, 0x84, 0x24, 0x28, 0, 0, 0,     /* OP xmm0, [r12 + 40] */           \
@@ -1155,6 +1156,53 @@ static AGC_JIT_CALLER void float_rules(void) {
   assert(same_bits(R[3], agc_float32(-4.5F)));
 }
 
+/* Float instructions in a block, from R1 and R2 at pc 0: the exit, and the value of one register then. The result may
+   go to an operand, the operand may be in a machine register, and the tag known for a register may be stale. */
+static AGC_JIT_CALLER void float_blocks(void) {
+  agc_value x = agc_float(1.5), y = agc_float(4.0), nil = agc_nil(), seven = agc_int(7);
+  const struct {
+    agc_instr code[3];
+    agc_value first, second;
+    uint32_t status, pc, r;
+    agc_value want;
+  } cases[] = {
+    {{{AGC_OP_NEG_F, 1, 1, 0}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_float(-1.5)},
+    {{{AGC_OP_ADD_F, 1, 1, 2}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_float(5.5)},
+    {{{AGC_OP_SUB_F, 2, 1, 2}, {AGC_OP_RETURN, 2, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 2, agc_float(-2.5)},
+    {{{AGC_OP_LT_F, 1, 1, 2}, {AGC_OP_RETURN, 1, 0, 0}}, x, y, AGC_JIT_EXIT_RETURN, 1, 1, agc_bool(true)},
+    {{{AGC_OP_MOVE, 3, 1, 0}, {AGC_OP_NEG_F, 4, 3, 0}, {AGC_OP_RETURN, 4, 0, 0}},
+     x, y, AGC_JIT_EXIT_RETURN, 2, 4, agc_float(-1.5)},
+    {{{AGC_OP_ADD_I, 3, 1, 1}, {AGC_OP_ADD_F, 1, 2, 2}, {AGC_OP_ADD_I, 3, 1, 1}},
+     seven, y, AGC_STATUS_WRONG_TAG, 2, 3, agc_int(14)},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_ADD_F, 3, 1, 2}}, x, seven, AGC_STATUS_WRONG_TAG, 1, 3, nil},
+    {{{AGC_OP_CONST, 1, 2, 0}, {AGC_OP_DIV_F, 3, 1, 2}}, x, agc_float(-0.0), AGC_STATUS_DIVISION_BY_ZERO, 1, 3, nil},
+  };
+  one_function f;
+  for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+    memset(&f, 0, sizeof f);
+    for (int i = 0; i < 3; i++) {
+      agc_instr in = cases[k].code[i];
+      emit(&f, in.op, in.a, in.b, in.c);
+    }
+    agc_value R[8] = {nil, cases[k].first, cases[k].second, nil, nil};
+    expect_exit(compile(&f)(&vm, R, f.constants, 0), cases[k].status, cases[k].pc);
+    assert(same_bits(R[cases[k].r], cases[k].want));
+  }
+  /* LT_F of known Floats leaves its Bool in a machine register for the jump, where the code may also be entered. */
+  memset(&f, 0, sizeof f);
+  emit(&f, AGC_OP_CONST, 1, 2, 0);
+  emit(&f, AGC_OP_ADD_F, 2, 2, 1);
+  emit(&f, AGC_OP_LT_F, 3, 1, 2);
+  emit(&f, AGC_OP_JUMP_IF_FALSE, 3, 5, 0);
+  emit(&f, AGC_OP_RETURN, 3, 0, 0);
+  emit(&f, AGC_OP_RETURN, 1, 0, 0);
+  agc_jit_code code = compile(&f);
+  agc_value R[8] = {nil, nil, y, nil};
+  expect_exit(code(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, 4);
+  R[3] = agc_bool(false);
+  expect_exit(code(&vm, R, f.constants, 3), AGC_JIT_EXIT_RETURN, 5);
+}
+
 /* The instructions that call their opcode helper: the C code's results and statuses; then the list reads. */
 static AGC_JIT_CALLER void helpers(void) {
   agc_value two = agc_float(2.0), any = agc_nil();
@@ -1863,9 +1911,12 @@ static AGC_JIT_CALLER void counting_steps_at_the_limit(void) {
   }
 }
 
+static bool is_nan(agc_value v) { return agc_is(v, AGC_T_FLOAT) && isnan(agc_as_float(&vm, v)); }
+
 /* Every Float opcode on every pair of hard inputs, in the interpreter's turn loop and in compiled code: the same bits,
-   a NaN's sign and payload included, or the same failure. The first opcode knows its tags from the CONSTs; the others
-   check them, after a call. */
+   a NaN's sign and payload included, or the same failure. Only ADD_F and MUL_F of two NaNs may give either one, since
+   a C compiler may exchange the operands of + and *. The first opcode knows its tags from the CONSTs; the others check
+   them, after a call. */
 static AGC_JIT_CALLER void float_bits(void) {
   static const uint64_t inputs[] = {
     0,                  0x8000000000000000, 0x3FF0000000000000, 0xBFF8000000000000, /* 0.0, -0.0, 1.0, -1.5 */
@@ -1914,6 +1965,9 @@ static AGC_JIT_CALLER void float_bits(void) {
       if (!compiled) memcpy(interpreted, recorded, sizeof interpreted);
       for (size_t k = 0; k < record_count; k++) {
         if (same_bits(recorded[k], interpreted[k])) continue;
+        if ((ops[k] == AGC_OP_ADD_F || ops[k] == AGC_OP_MUL_F) && is_nan(f.constants[0]) && is_nan(f.constants[1]) &&
+            is_nan(recorded[k]) && is_nan(interpreted[k]))
+          continue;
         fprintf(stderr, "jit-test: %s of %016" PRIx64 " and %016" PRIx64 ": got %016" PRIx64 ", want %016" PRIx64 "\n",
                 agc_opcode_name(ops[k]), inputs[pair / INPUTS], inputs[pair % INPUTS], agc_value_word(recorded[k]),
                 agc_value_word(interpreted[k]));
@@ -2454,6 +2508,7 @@ int main(void) {
   entries_inside_a_block();
   int_rules();
   float_rules();
+  float_blocks();
   float_bits();
   helpers();
   reads();

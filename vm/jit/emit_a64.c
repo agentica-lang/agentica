@@ -467,7 +467,7 @@ static size_t other_tag(agc_emitter *e, uint32_t r, agc_tag tag, size_t *slow, s
 
 /* The Float operators and compares, inline on two Floats, as on x86-64, in d0 and d1. MI and LS are false after an
    fcmp with a NaN. */
-void A64(float)(agc_emitter *e, agc_opcode op, uint64_t helper, bool swap, agc_instr in, uint32_t pc) {
+void A64(float)(agc_emitter *e, agc_opcode op, uint64_t helper, agc_instr in, uint32_t pc) {
   bool negate = op == AGC_OP_NEG_F, compare_floats = op == AGC_OP_LT_F || op == AGC_OP_LE_F;
   size_t slow[3], slows = other_tag(e, in.b, AGC_T_FLOAT, slow, 0);
   if (!negate) slows = other_tag(e, in.c, AGC_T_FLOAT, slow, slows);
@@ -476,8 +476,8 @@ void A64(float)(agc_emitter *e, agc_opcode op, uint64_t helper, bool swap, agc_i
     put32(e, 0xD2410129u); /* eor x9, x9, #0x8000000000000000 */
     store_value(e, in.a, AGC_T_FLOAT, T0);
   } else {
-    memory(e, 0xFD400000u, 8, 0, REGS, WORD(swap ? in.c : in.b)); /* ldr d0, [b] */
-    memory(e, 0xFD400000u, 8, 1, REGS, WORD(swap ? in.b : in.c)); /* ldr d1, [c] */
+    memory(e, 0xFD400000u, 8, 0, REGS, WORD(in.b)); /* ldr d0, [b] */
+    memory(e, 0xFD400000u, 8, 1, REGS, WORD(in.c)); /* ldr d1, [c] */
     if (op == AGC_OP_DIV_F) {
       put32(e, 0x1E602028u); /* fcmp d1, #0.0 */
       slow[slows++] = skip_if(e, CC_EQ);

@@ -123,7 +123,7 @@ static void words(void) {
   expect_words(&e, start, equal, 5, "EQ");
   /* DIV_F: other tags and a zero divisor take the call, before R[a] is written. */
   start = e.len;
-  agc_a64_emit_float(&e, AGC_OP_DIV_F, 0, false, (agc_instr){0, 1, 2, 3}, 0);
+  agc_a64_emit_float(&e, AGC_OP_DIV_F, 0, (agc_instr){0, 1, 2, 3}, 0);
   static const uint32_t divide_floats[] = {
     0xB9402289u, /* ldr w9, [x20, #32] */
     0x7100113Fu, /* cmp w9, #4 */
@@ -150,7 +150,7 @@ static void words(void) {
   static const agc_opcode float_ops[] = {AGC_OP_ADD_F, AGC_OP_SUB_F, AGC_OP_MUL_F,
                                          AGC_OP_LT_F,  AGC_OP_LE_F,  AGC_OP_NEG_F};
   for (size_t k = 0; k < sizeof float_ops / sizeof float_ops[0]; k++)
-    agc_a64_emit_float(&e, float_ops[k], 0, false, (agc_instr){0, 1, 2, 3}, 0);
+    agc_a64_emit_float(&e, float_ops[k], 0, (agc_instr){0, 1, 2, 3}, 0);
   static const uint32_t known_floats[] = {
     0xFD401680u, 0xFD401E81u, 0x1E612800u, 0xFD000E80u, /* ldr d0, ldr d1, fadd d0, d0, d1, str d0 */
     0xFD401680u, 0xFD401E81u, 0x1E613800u, 0xFD000E80u, /* fsub */
@@ -162,6 +162,20 @@ static void words(void) {
     0xF9401689u, 0xD2410129u, 0xF9000E89u,              /* ldr x9, eor x9, x9, #1 << 63, str x9 */
   };
   expect_words(&e, start, known_floats, sizeof known_floats / sizeof known_floats[0], "Floats of known tags");
+  /* A payload past the scaled 12-bit offsets of ldr and str takes its address in x13 first. */
+  uint8_t wide[2049];
+  memset(wide, AGC_T_FLOAT, sizeof wide);
+  e.tags = wide;
+  e.tag_count = 2049;
+  start = e.len;
+  agc_a64_emit_float(&e, AGC_OP_ADD_F, 0, (agc_instr){0, 2048, 1, 2048}, 0);
+  static const uint32_t far_floats[] = {
+    0xFD400E80u,                           /* ldr d0, [x20, #24] */
+    0x9140228Du, 0x910021ADu, 0xFD4001A1u, /* add x13, x20, #8, lsl #12; add x13, x13, #8; ldr d1, [x13] */
+    0x1E612800u,                           /* fadd d0, d0, d1 */
+    0x9140228Du, 0x910021ADu, 0xFD0001A0u, /* the same address; str d0, [x13] */
+  };
+  expect_words(&e, start, far_floats, sizeof far_floats / sizeof far_floats[0], "ADD_F of a far register");
   e.tags = NULL;
   e.tag_count = 0;
   /* Bytes.at reads the byte inline: a wrong tag or an index at or past the length leaves for the interpreter. */
@@ -306,7 +320,7 @@ static void every_kind(void) {
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_equal(&e, AGC_OP_EQ, in, pc);
   agc_a64_emit_label(&e, ++pc);
-  agc_a64_emit_float(&e, AGC_OP_DIV_F, (uint64_t)(uintptr_t)agc_op_div_f, false, in, pc);
+  agc_a64_emit_float(&e, AGC_OP_DIV_F, (uint64_t)(uintptr_t)agc_op_div_f, in, pc);
   agc_a64_emit_label(&e, ++pc);
   agc_a64_emit_helper(&e, (uint64_t)(uintptr_t)agc_op_concat, true, true, in, pc);
   agc_a64_emit_label(&e, ++pc);
