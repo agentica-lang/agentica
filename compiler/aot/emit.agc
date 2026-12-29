@@ -221,6 +221,10 @@ def kernel_lines(units: Map[Int, Unit], unit: Unit, kernel: Kernel.Kernel) -> Li
   end
 
   for placed in kernel.code
+    if kernel.heads.include?(placed.pc)
+      lines = lines.concat(Kernel.started(kernel, placed.pc).map do |at| "  agc_aot_hide(&r#{at});" end)
+    end
+
     if kernel.targets.include?(placed.pc)
       lines = lines.push("#{label(kernel, placed.pc)}:;")
     end

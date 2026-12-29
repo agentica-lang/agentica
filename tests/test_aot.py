@@ -415,6 +415,14 @@ def many_reads():
 
 
 @pytest.mark.parametrize("cc", COMPILERS)
+def test_hundreds_of_sums_in_a_loop_do_not_keep_the_compiler_busy(build, cc):
+    """It takes seconds; clang took minutes (#2469), more than the time that `run` of the tests gives a command."""
+    lines = "".join("    total += i + %d\n" % at for at in range(900))
+    built = build(program("def sums(n: Int) -> Int\n  total = 0\n  for i in 0...n\n%s  end\n\n  total\nend\n" % lines), cc)
+    assert built.compare([case("sums", 3)])[0].outcome == word(3 * sum(range(900)) + 900 * 3)
+
+
+@pytest.mark.parametrize("cc", COMPILERS)
 @pytest.mark.parametrize("level", ["-O1", "-O2"])
 def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
     header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
