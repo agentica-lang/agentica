@@ -541,6 +541,15 @@ returns.
   of its instructions leaves compiled code, and, as a function value of 12
   instructions or more, for the blocks of native frames that the interpreter
   runs (a Lazy terminal called from interpreted code).
+- **Two code generators.** The default one is our own: `vm/jit/walk.c` and the
+  emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
+  AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on
+  Linux x86-64 only and off by default: `AGENTICA_JIT_GENERATOR=asmjit` turns it
+  on, with any mode. Another word, or a binary without AsmJit, exits 2. One
+  generator writes the code of a whole run (`agc_jit.asmjit`, which `compile` in
+  `vm/jit/jit.c` reads), since the code of one cannot call the code of the
+  other. The policy, the exits and the helpers are the same. The points below
+  are the default generator's; "AsmJit" at the end says what differs.
 - **Native calls.** A `CALL`, or a `CALL_VALUE` (a block, a closure or `&name`),
   of a function that has code is a native call: compiled code pushes the frame
   and calls the callee's code, up to `AGC_JIT_NATIVE_DEPTH` (256) deep; the
@@ -577,7 +586,7 @@ returns.
   called from compiled code.
   Compiled code returns `{status, pc}` at its first exit, and `run_compiled` (`vm/interp.c`) handles it as the
   interpreter handles the instruction at `pc`; the exit kinds are the
-  `AGC_JIT_EXIT_*` values of `vm/jit/jit.h`. A block's `RETURN` to a block call
+  `AGC_JIT_EXIT_*` values of `vm/jit/exits.h`. A block's `RETURN` to a block call
   that calls the same function again takes no exit: the block's frame starts
   over in place (`agc_jit_block_return`), and a turn that its cost ends yields
   at pc `AGC_JIT_PC_RESTART` so the frame's pc stays 0.
@@ -660,6 +669,28 @@ returns.
   the development skill's `references/ci.md`. `make vm-libfuzz` compares each
   accepted input under `always` and `on` with the interpreter's result, for runs
   that read no clock.
+- **AsmJit.** `asmjit_lower.c` works out, for the whole function, which
+  registers are live, which hold numbers and which tags are known, and
+  `asmjit_emit.cc` writes the code with AsmJit's Compiler, which allocates the
+  machine registers. A known number lives in a machine register across jumps and
+  goes to the frame only at an exit or where C reads it; every pointer stays in
+  the frame, for the collector. For the interpreter its code differs in three
+  ways:
+  - *Calls.* The code is an ordinary C function `(vm, R, K, at)`. A native call
+    passes the depth in the high half of `at`.
+  - *Entries.* Only the pcs where an exit comes back have one. At any other pc
+    the code answers `INTERPRET` with nothing changed, and the interpreter runs
+    that one instruction.
+  - *Tail calls.* The Compiler cannot jump into another function, so a
+    `TAIL_CALL` of another function replaces the frame and answers `TAILED` with
+    the code to run; the native call below it, or `run_compiled`, runs that. The
+    C stack does not grow.
+
+  A call or an earlier frame leaves values in registers that hand-made bytecode
+  may read before it writes them. The generator keeps the frame exact for that
+  only in a program with a function that reads one
+  (`agc_asmjit_reads_leftovers`, "5." in `asmjit_lower.c`). When AsmJit gives an
+  error, for lack of memory too, the function stays interpreted.
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the

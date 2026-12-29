@@ -22,6 +22,11 @@ behind them.
   the build. The mode of libgc and zlib is not remembered: pass the variable to
   every make command. `make vm-gc-stress` always uses the vendored GC (it needs
   `GC_DEBUG`), and `SANITIZE=1` links no libgc.
+- `AGENTICA_ASMJIT` says whether the binary has AsmJit (§10). `auto`, the
+  default, builds it on Linux x86-64 when `$(CXX)` compiles C++20 and the
+  submodule is there; otherwise the build goes on without it and says why in one
+  line. `on`, which the release for Linux x86-64 sets, stops instead; `off`
+  leaves it out. Other systems never have it.
 - The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`; it compiles
   `vm/third_party/gc_build.c`, which includes `extra/gc.c` with
   `AO_compiler_barrier` redefined as a CPU spin hint (#2175).

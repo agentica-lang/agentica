@@ -10,12 +10,14 @@ Read first: `references/vm.md`.
 a note:
 
 ```sh
-git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi
+git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi, asmjit
 make                                 # dist/agentica from bootstrap/stage0.agcb (Linux: system libgc, OpenSSL 3, zlib via pkg-config; Debian: libgc-dev libssl-dev zlib1g-dev pkg-config)
 make AGENTICA_GC=vendored            # libgc from the submodule, static (release, GC-stress, non-Linux hosts)
 make AGENTICA_OPENSSL=vendored       # OpenSSL from the submodule, static, built once per mode (needs Perl; a few minutes the first time; the release)
 make AGENTICA_ZLIB=vendored          # zlib from the submodule, static (release, non-Linux hosts)
 make -s vm-openssl-key AGENTICA_OPENSSL=vendored   # OpenSSL build key; CI caches by its hash (vm-third-party-key: the others)
+make AGENTICA_ASMJIT=off             # without AsmJit (auto: Linux x86-64 with a C++20 $(CXX); on: fail when it cannot be built, the release)
+make vm-asmjit-test                  # the JIT's tests and the goldens with AGENTICA_JIT_GENERATOR=asmjit
 make SANITIZE=1 && make vm-test SANITIZE=1   # clang ASan+UBSan, no GC (calloc, never free)
 AGENTICA_VM_TRACE=all AGENTICA_VM_TRACE_FILE=./t.trace dist/agentica run -- prog.agcb   # sched,io,proc,tls,loader,gc
 AGENTICA_VM_TRACE=profile dist/agentica check compiler/front_end.agc   # step profile at the end; folded stacks and System.Profile.measure: agentica-programming, references/performance.md
