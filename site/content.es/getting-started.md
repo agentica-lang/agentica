@@ -2,7 +2,7 @@
 title: Primeros pasos
 weight: 1
 description: Instala Agentica, ejecuta tu primer programa y compruébalo.
-source_hash: "775845ac7151"
+source_hash: "b0cb5883362f"
 ---
 
 ## Instalar {#install}
@@ -39,26 +39,7 @@ Necesita tener activados los flakes (`experimental-features = nix-command flakes
   outputs = { self, nixpkgs }:
     let
       releases = {
-        x86_64-linux = {
-          version = "0.50.1";
-          platform = "linux-x86_64";
-          hash = "sha256-KjsjwfFqDTZdUKOnCnuFOwwu6RsExIL6SKE2+VuSiRs=";
-        };
-        aarch64-linux = {
-          version = "0.50.1";
-          platform = "linux-arm64";
-          hash = "sha256-qjf3z//lL6SixVqotpecWNLsUOq16sM+wgwAUwxDyWk=";
-        };
-        aarch64-darwin = {
-          version = "0.50.0";
-          platform = "macos-arm64";
-          hash = "sha256-fNb8JyHDWKGPNQdmyHQNwL8IcbnGGgRWYrMpGLhP+0c=";
-        };
-        x86_64-darwin = {
-          version = "0.50.1";
-          platform = "macos-x86_64";
-          hash = "sha256-BrjEgoimkBlywUHTUq0m7DfRzprykiWUAwXajYUObuI=";
-        };
+{{% nix-releases %}}
       };
       forAllSystems = nixpkgs.lib.genAttrs (builtins.attrNames releases);
     in

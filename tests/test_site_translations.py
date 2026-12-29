@@ -1,6 +1,8 @@
-"""tools/site_translations.py: the structure rules of the Spanish pages, the stale marker and its built cross-check.
+"""The tools of the site, without Hugo: tools/site_translations.py and tools/nix_hashes.py.
 
-Fixture trees hold one English page and its Spanish copy; the tool runs on them through its CLI (`main`), without Hugo.
+For the translations (the structure rules of the Spanish pages, the stale marker and its built cross-check), fixture
+trees hold one English page and its Spanish copy; the tool runs on them through its CLI (`main`). For the Nix flake's
+hashes, the choice of releases runs on SHA256SUMS texts, with no network.
 """
 import hashlib
 import importlib.util
@@ -87,14 +89,15 @@ Comillas dobles: ``a`b``.
 """
 
 
-def load_tool():
-    spec = importlib.util.spec_from_file_location("agentica_site_translations", ROOT / "tools" / "site_translations.py")
+def load_tool(name="site_translations"):
+    spec = importlib.util.spec_from_file_location("agentica_" + name, ROOT / "tools" / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 tool = load_tool()
+nix = load_tool("nix_hashes")
 
 
 def write_pages(root, english=ENGLISH, spanish=SPANISH):
@@ -270,3 +273,21 @@ def test_a_page_missing_from_the_build_is_an_error(tmp_path, capsys):
     write_pages(tmp_path)
     code, out = run(capsys, tmp_path, "check", "--built", str(tmp_path / "empty"))
     assert code == 1 and codes(out) == {"built"} and "no built page" in out, out
+
+
+def test_each_system_takes_the_newest_release_that_has_its_archive():
+    def sums(version, *platforms, digest="ab" * 32):
+        return "".join(f"{digest}  agentica-{version}-{p}.tar.gz\n" for p in platforms)
+
+    releases = {
+        "0.53.0": None,
+        "0.52.0": sums("0.52.0", "linux-x86_64") + "abc123  agentica-0.52.0-macos-x86_64.tar.gz\n",
+        "0.51.0": sums("0.51.0", "linux-x86_64", "macos-arm64", "macos-x86_64"),
+    }
+    old = [{"system": system, "platform": platform, "version": "0.50.0", "hash": "old"}
+           for system, platform in (("x86_64-linux", "linux-x86_64"), ("aarch64-darwin", "macos-arm64"),
+                                    ("x86_64-darwin", "macos-x86_64"), ("aarch64-linux", "linux-arm64"))]
+    found = nix.choose(old, ["0.53.0", "0.52.0", "0.51.0", "0.49.0"], releases.__getitem__)
+    assert {system: entry["version"] for system, entry in found.items()} == {
+        "x86_64-linux": "0.52.0", "aarch64-darwin": "0.51.0", "x86_64-darwin": "0.51.0"}
+    assert found["x86_64-linux"]["hash"] == "sha256-q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="

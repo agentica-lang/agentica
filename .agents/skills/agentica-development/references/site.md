@@ -32,6 +32,9 @@ rule that a site page shows.
   `llms-full.txt`, Getting started). `make site` passes it to Hugo as
   `HUGO_PARAMS_VERSION`; the `release` shortcode (Getting started) fails a
   plain `hugo` build without it. Never type the version in `site/`.
+- The versions and hashes of the Nix flake (Getting started) come from
+  `site/data/nix.json`, which `pages.yml` refreshes from the releases
+  (`NIX_RELEASES_URL`, `tools/nix_hashes.py`). No release needs an edit.
 - To take a newer theme: `git -C site/themes/docs-theme checkout <commit>`,
   `git add site/themes/docs-theme`, `make site`. `<commit>` is a commit on the
   theme's default branch (never one from a PR branch): a deleted or squashed
