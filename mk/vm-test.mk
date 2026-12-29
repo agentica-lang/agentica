@@ -355,11 +355,12 @@ vm-jit-test: dist/agentica$(EXE)
 
 # The tests of the JIT and the goldens with AsmJit as its code generator (AGENTICA_JIT_GENERATOR=asmjit), which only a
 # Linux x86-64 build with AGENTICA_ASMJIT has: any other binary refuses the variable, and the tests fail. The goldens
-# take the step limits at the ends only (AGENTICA_SWEEP=ends).
+# take the step limits at the ends only (AGENTICA_SWEEP=ends). Then the front end compiles itself with AsmJit's code.
 vm-asmjit-test: dist/agentica$(EXE)
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_jit.py"
 	AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_JIT_GENERATOR=asmjit AGENTICA_JIT=always $(MAKE) --no-print-directory test-py \
 	  TESTS="$(VM_DIFF_TESTS)"
+	AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory vm-jit-self-compile
 
 # The goldens (stack traces included) with AGENTICA_JIT=always on the sanitizer binary that an earlier step built
 # (SANITIZE=1, as vm-sanitize-test), with the sampled sweep: it checks the C helpers that compiled code calls and the
@@ -381,13 +382,17 @@ vm-sanitize-replay: vm-sanitize-build
 
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once
 # with `on` and once with `always`: each must give stage2 byte for byte, and the jit trace must show compiled functions
-# (so a hook that stopped working cannot pass). Weekly in sweep.yml.
+# (so a hook that stopped working cannot pass). With AGENTICA_JIT_GENERATOR=asmjit, which vm-asmjit-test sets, the trace
+# must show AsmJit too. Each compile
+# has a new cache folder: from the cache of an earlier one the front end hardly runs. Weekly in sweep.yml.
 vm-jit-self-compile: $(STAGE_DIR)/stage3.agcb dist/agentica$(EXE)
 	@mkdir -p $(STAGE_DIR)/jit
 	for mode in on always; do \
 	  out=$(STAGE_DIR)/jit/$$mode; rm -f $$out.trace $$out.agcb; \
+	  AGENTICA_BUILD_DIR=$$(mktemp -d $(CURDIR)/$(STAGE_DIR)/jit/cache.XXXXXX) \
 	  AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
 	    $(RUN_PROGRAM) dist/agentica$(EXE) compile $(FRONT_END_SRC) -o $$out.agcb || exit 1; \
+	  if [ "$$AGENTICA_JIT_GENERATOR" = asmjit ] && ! grep -q ' jit asmjit leftovers=none ' $$out.trace; then echo "vm-jit-self-compile: AsmJit made no code, or the front end reads leftovers" >&2; exit 1; fi; \
 	  grep -q ' jit compile ' $$out.trace || { echo "vm-jit-self-compile: the JIT compiled nothing under --jit $$mode" >&2; exit 1; }; \
 	  cmp $(STAGE_DIR)/stage2.agcb $$out.agcb || { echo "vm-jit-self-compile: the front end under --jit $$mode compiles another front end" >&2; exit 1; }; \
 	done

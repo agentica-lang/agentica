@@ -12,7 +12,8 @@
  *   returns TAILED with the code to run in rdx, to a loop at the call (or in run_compiled), so the C stack does not
  *   grow, but each one costs a return and an indirect call where a jump would do.
  * - Known numbers live in virtual registers and are written to the frame at an exit or where C reads them (`dirty`).
- *   Pointers stay in the frame, since the collector may move what they point to during any call.
+ *   Pointers stay in the frame, which the collector scans. The frames move only when the register file grows, which
+ *   compiled code leaves to the interpreter.
  * - Exits and slow paths go to the end of the function, written at once with a second cursor, so each is made from the
  *   state of its moment. Scratch registers are few and used again: the allocator's sets grow with their number.
  */
@@ -45,6 +46,11 @@ struct State {
   uint8_t tags[AGC_ASM_TRACKED];
 };
 constexpr uint32_t NONE = UINT32_MAX;
+
+/* The most bytes of AsmJit's nodes for one function, whose compile then takes about 700 MB at its peak. Every exit
+   writes all the numbers that the frame does not have, so with 64 of them an instruction makes 15 KB of nodes; an
+   ordinary one makes 2 to 5 KB. A function that needs more stays interpreted. */
+constexpr size_t MOST_NODES = size_t(256) << 20;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
 
@@ -163,6 +169,10 @@ struct Generator {
   Mem next_stop() { return x86::qword_ptr(vm, o.next_stop); }
   void leave_with(uint32_t status, uint32_t pc) {
     if (f.counted) cc.mov(next_stop(), left);
+    leave_after_c(status, pc);
+  }
+  /* The same after C that may have changed next_stop, for example to end the turn: `left` is older than memory. */
+  void leave_after_c(uint32_t status, uint32_t pc) {
     cc.mov(out, Imm(int64_t(exit_word(status, pc))));
     cc.jmp(leave);
   }
@@ -609,10 +619,10 @@ struct Generator {
       return 1;
     }
     Label slow = cc.new_label(), done = cc.new_label();
-    check(t.b, t.tb, ASM_T_INT, slow);
-    if (t.c != t.b) check(t.c, t.tc, ASM_T_INT, slow);
     word(t.b); /* a constant takes its register before the paths part */
     word(t.c);
+    check(t.b, t.tb, ASM_T_INT, slow);
+    if (t.c != t.b) check(t.c, t.tc, ASM_T_INT, slow);
     {
       Cold cold(*this);
       cc.bind(slow);
@@ -767,10 +777,10 @@ struct Generator {
   }
   void field(const agc_asm_instr &t, uint32_t pc) {
     Gp from = object(t, ASM_T_STRUCT, pc);
+    Label wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
     for (uint32_t k = 0; k < t.x; k++) {
       uint32_t index = f.code[pc + k].c;
       int32_t offset = o.struct_fields + int32_t(index) * 16;
-      Label wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
       cc.cmp(x86::dword_ptr(from, o.struct_n), Imm(index));
       cc.jbe(wrong);
       cc.cmp(x86::dword_ptr(from, offset), Imm(ASM_T_STRUCT));
@@ -1105,7 +1115,7 @@ struct Generator {
       cc.or_(out, s1);
       cc.jmp(leave);
       cc.bind(restarts);
-      leave_with(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
+      leave_after_c(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
     }
     cc.bind(done);
     after_call(pc);
@@ -1192,9 +1202,9 @@ struct Generator {
       cc.jne(yields);
       cc.jmp(restart);
       cc.bind(over);
-      leave_with(AGC_JIT_EXIT_RETURN, pc);
+      leave_after_c(AGC_JIT_EXIT_RETURN, pc);
       cc.bind(yields);
-      leave_with(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
+      leave_after_c(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
     }
     Gp x = in_register(word(t.a), val);
     if (t.tb != ASM_T_UNKNOWN) cc.mov(out.r32(), Imm(AGC_JIT_EXIT_RETURNED | uint32_t(t.tb) << 8));
@@ -1226,7 +1236,7 @@ struct Generator {
   /* One unsigned compare for each run of variants with the same target. They beat an indirect jump, which some cores
      miss on a short pattern of variants. */
   void jump_variant(const agc_asm_instr &t, uint32_t pc) {
-    const uint32_t *targets = reinterpret_cast<const uint32_t *>(uintptr_t(t.p));
+    const uint32_t *targets = f.targets + pc;
     if (t.tb != ASM_T_ENUM) check(t.a, t.tb, ASM_T_ENUM, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     for (uint32_t k = 0; k < t.c; k++) settle(targets[k]);
     settle(t.x);
@@ -1386,10 +1396,11 @@ struct Generator {
     cold_end = cc.set_cursor(hot);
     return true;
   }
-  /* The whole function; TABLE is where its table of entries goes, after the code. */
-  void generate(const Label &table) {
+  /* The whole function; TABLE is where its table of entries goes, after the code. False when it is too much. */
+  bool generate(const Label &table) {
     Label elsewhere = cc.new_label(), wrong = cc.new_label();
-    if (!begin()) return;
+    uint32_t looked = 0;
+    if (!begin()) return false;
     cc.mov(depth, at);
     cc.shr(depth, 32);
     cc.test(at.r32(), at.r32());
@@ -1409,6 +1420,10 @@ struct Generator {
       leave_with(AGC_JIT_EXIT_INTERPRET, 0);
     }
     for (uint32_t pc = 0; pc < f.count;) {
+      if (pc >= looked + 256) {
+        looked = pc;
+        if (cc._builder_arena.usage().used_size() > MOST_NODES) return false;
+      }
       if (f.code[pc].target || f.code[pc].entry) label(pc);
       pc += reachable ? instruction(pc) : 1;
     }
@@ -1417,6 +1432,7 @@ struct Generator {
     cc.bind(leave);
     cc.ret(out);
     cc.end_func();
+    return true;
   }
 };
 
@@ -1425,8 +1441,8 @@ struct Generator {
 size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uint8_t *(*place)(void *to, size_t size),
                 void *to) {
   Failed failed;
-  CodeHolder code;
-  if (code.init(Environment::host(), CpuInfo::host().features()) != Error::kOk) return 0;
+  CodeHolder code; /* for any x86-64: asking for the features of this one is a data race between schedulers */
+  if (code.init(Environment::host()) != Error::kOk) return 0;
   code.set_error_handler(&failed);
   Label *labels = static_cast<Label *>(malloc(2 * size_t(f->count) * sizeof(Label)));
   if (!labels) return 0;
@@ -1440,7 +1456,10 @@ size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uin
   }
   Label table = g.cc.new_label();
   uint32_t zero = 0;
-  g.generate(table);
+  if (!g.generate(table)) {
+    free(labels);
+    return 0;
+  }
   g.cc.align(AlignMode::kZero, 4);
   g.cc.bind(table);
   g.cc.embed_data_array(TypeId::kUInt32, &zero, 1, f->count);

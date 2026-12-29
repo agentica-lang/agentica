@@ -28,8 +28,11 @@ SAME_TAG(RESULT, RESULT);
 SAME_TAG(BYTES, BYTES);
 SAME_TAG(FLOAT32, FLOAT32);
 
-/* The most cells of the table of tags (jump targets times registers); past it no tag is known at a jump target. */
-#define MAX_STATES ((size_t)1 << 20)
+/* The most times that an analysis walks a function to its fixed point. A nest of loops needs a few more than its depth,
+   but hand-made bytecode can need one for each block. An analysis that is not done by then answers what is always
+   right: every register lives, no tag is known at a jump target. */
+#define MAX_PASSES 32
+/* In the table of tags: no path has come here yet. */
 #define UNSEEN 0xFE
 
 /* What is needed of a register's value later, before anything writes it again: that it is an Int, a Bool or a Float,
@@ -45,10 +48,12 @@ typedef struct {
   agc_asm_facts *facts;
   needs *needs;
   uint8_t *tags, *states, *slots;
-  uint32_t *targets; /* of each JUMP_VARIANT at pc, from targets[pc] on: `code` is not scanned for pointers */
-  uint32_t *row; /* of a jump target: its row in `states` */
+  uint32_t *targets; /* of each JUMP_VARIANT at pc, from targets[pc] on */
+  uint32_t *row;     /* of a jump target: its row in `states` */
   uint32_t count, registers;
+  uint64_t work;     /* the instructions that the analyses looked at */
   agc_asm_function *out;
+  const agc_trace *trace;
 } lowering;
 
 /* The walk of section 5. */
@@ -56,7 +61,9 @@ typedef struct {
   uint64_t *set; /* the registers that hold a leftover */
   uint32_t registers;
   bool read;
+  uint64_t work; /* the words of register sets and the instructions that it looked at */
 } leftovers;
+typedef enum { LEFTOVERS_NONE, LEFTOVERS_READ, LEFTOVERS_LIMIT } leftover_answer;
 
 static uint32_t bx_of(agc_instr in) { return (uint32_t)in.b | ((uint32_t)in.c << 16); }
 
@@ -157,7 +164,6 @@ static bool lower_variants(const lowering *w, agc_asm_instr *t, agc_instr in, ui
     if (jump.op != AGC_OP_JUMP || targets[k] >= w->count) return false;
   }
   t->op = ASM_JUMP_VARIANT;
-  t->p = address(targets);
   t->x = pc + 1 + in.c;
   return true;
 }
@@ -292,12 +298,12 @@ static bool falls_through(const agc_asm_instr *t) {
          t->op != ASM_TAIL_SELF;
 }
 
-/* The places that T jumps to: jump_to(T, 0 .. jumps(T) - 1). */
+/* The places that the instruction T at PC jumps to: jump_to(w, PC, 0 .. jumps(T) - 1). */
 static uint32_t jumps(const agc_asm_instr *t) {
   return t->op == ASM_JUMP || t->op == ASM_BRANCH ? 1 : t->op == ASM_JUMP_VARIANT ? (uint32_t)t->c + 1 : 0;
 }
-static uint32_t jump_to(const agc_asm_instr *t, uint32_t k) {
-  return k ? ((const uint32_t *)(uintptr_t)t->p)[k - 1] : t->x;
+static uint32_t jump_to(const lowering *w, uint32_t pc, uint32_t k) {
+  return k ? w->targets[pc + k - 1] : w->code[pc].x;
 }
 
 /* A chain of reads of the register that the read before it wrote is one instruction: only the last value is written. */
@@ -425,15 +431,31 @@ static void before(const lowering *w, uint32_t pc, uint64_t *live, needs *n) {
   if (t->op == ASM_TAIL_SELF) *live |= w->facts[0].live & ~window(w, 0, t->n);
 }
 
+static void limit_reached(const lowering *w, const char *what) {
+  AGC_TRACE(w->trace, AGC_TRACE_JIT, "asmjit limit function=%.*s passes=%s", agc_trace_len(w->f->name->bytes),
+            w->f->name->data, what);
+}
+
+static void every_register_lives(lowering *w) {
+  for (uint32_t pc = 0; pc <= w->count; pc++) w->facts[pc].live = ~(uint64_t)0;
+}
+
 static void find_lives(lowering *w) {
-  for (bool changed = true; changed;) {
+  bool changed = true;
+  for (uint32_t pass = 0; changed; pass++) {
+    if (pass == MAX_PASSES) {
+      limit_reached(w, "lives");
+      every_register_lives(w); /* the needs so far are only guesses, which the code checks */
+      return;
+    }
     changed = false;
+    w->work += w->count;
     for (uint32_t pc = w->count; pc-- > 0;) {
       const agc_asm_instr *t = &w->code[pc];
       uint64_t live = falls_through(t) ? w->facts[pc + 1].live : 0;
       needs n = falls_through(t) ? w->needs[pc + 1] : (needs){0};
       for (uint32_t k = 0; k < jumps(t); k++) {
-        uint32_t to = jump_to(t, k);
+        uint32_t to = jump_to(w, pc, k);
         const needs *more = &w->needs[to];
         live |= w->facts[to].live;
         n = (needs){n.ints | more->ints, n.bools | more->bools, n.floats | more->floats, n.other | more->other};
@@ -446,12 +468,15 @@ static void find_lives(lowering *w) {
   }
 }
 
-/* 4. Known tags, forward. */
+/* 4. Known tags, forward, of the tracked registers alone. A tag may come from a guess (`guard`, or a parameter's),
+   which holds only where the code checked it, and the interpreter comes back at an entry with whatever the register
+   has. The stub of an entry checks the numbers that it loads, which are the tracked ones: a tag of any other register, a
+   copy of a guessed one for example, would be believed there without a check. */
 
 static void know(lowering *w, uint32_t r, uint8_t tag) {
-  if (r < w->registers) w->tags[r] = tag;
+  if (bit(w, r)) w->tags[w->slots[r]] = tag;
 }
-static uint8_t known(const lowering *w, uint32_t r) { return r < w->registers ? w->tags[r] : ASM_T_UNKNOWN; }
+static uint8_t known(const lowering *w, uint32_t r) { return bit(w, r) ? w->tags[w->slots[r]] : ASM_T_UNKNOWN; }
 
 static bool is_number(uint8_t tag) { return tag == AGC_T_INT || tag == AGC_T_BOOL || tag == AGC_T_FLOAT; }
 
@@ -502,7 +527,7 @@ static void track(lowering *w, uint32_t pc, bool last) {
   if (first != ASM_T_UNKNOWN) know(w, reads_a(t) ? t->a : t->b, first);
   if (second != ASM_T_UNKNOWN && reads_c(t)) know(w, t->c, second);
   if (calls(t))
-    for (uint32_t r = t->a; r < w->registers; r++) w->tags[r] = ASM_T_UNKNOWN;
+    for (uint32_t k = w->out->tracked; k-- > 0 && w->out->registers[k] >= t->a;) w->tags[k] = ASM_T_UNKNOWN;
   if (!writes(t)) return;
   uint8_t result = t->guard ? ASM_T_UNKNOWN : t->result;
   if (t->op == ASM_MOVE) result = tb;
@@ -517,15 +542,19 @@ static void track(lowering *w, uint32_t pc, bool last) {
   know(w, t->a, result);
 }
 
+/* A row of `states`, and `tags`: the tag of each tracked register, and one byte more that is not UNSEEN once a path has
+   come there. */
+static size_t row_size(const lowering *w) { return (size_t)w->out->tracked + 1; }
+
 /* The tags at the jump target TO, met with those of one more path to it. */
 static bool meet(lowering *w, uint32_t to) {
   bool changed = false;
   if (!w->states) return false;
-  uint8_t *state = w->states + (size_t)w->row[to] * w->registers;
-  for (uint32_t r = 0; r < w->registers; r++) {
-    uint8_t tag = state[r] == UNSEEN || state[r] == w->tags[r] ? w->tags[r] : ASM_T_UNKNOWN;
-    changed |= tag != state[r];
-    state[r] = tag;
+  uint8_t *state = w->states + w->row[to] * row_size(w);
+  for (size_t k = 0; k < row_size(w); k++) {
+    uint8_t tag = state[k] == UNSEEN || state[k] == w->tags[k] ? w->tags[k] : ASM_T_UNKNOWN;
+    changed |= tag != state[k];
+    state[k] = tag;
   }
   return changed;
 }
@@ -542,18 +571,19 @@ static bool comes_back(const agc_asm_instr *t) {
    walk it notes what the generator reads: the numbers known at each label, and the entries. */
 static bool pass_tags(lowering *w, bool last) {
   bool changed = false, live = true;
-  memset(w->tags, ASM_T_UNKNOWN, w->registers);
-  for (uint32_t r = 0; r < w->registers && r < w->f->params + w->f->captures; r++)
-    w->tags[r] = need_of(&w->needs[0], bit(w, r));
+  w->work += w->count;
+  memset(w->tags, ASM_T_UNKNOWN, row_size(w));
+  for (uint32_t k = 0; k < w->out->tracked && w->out->registers[k] < w->f->params + w->f->captures; k++)
+    w->tags[k] = need_of(&w->needs[0], (uint64_t)1 << k);
   for (uint32_t pc = 0; pc < w->count; pc++) {
     agc_asm_instr *t = &w->code[pc];
     if (t->target) {
       if (live) changed |= meet(w, pc);
       if (w->states) {
-        memcpy(w->tags, w->states + (size_t)w->row[pc] * w->registers, w->registers);
-        live = !w->registers || w->tags[0] != UNSEEN;
+        memcpy(w->tags, w->states + w->row[pc] * row_size(w), row_size(w));
+        live = w->tags[w->out->tracked] != UNSEEN;
       } else {
-        memset(w->tags, ASM_T_UNKNOWN, w->registers);
+        memset(w->tags, ASM_T_UNKNOWN, row_size(w));
         live = true;
       }
     }
@@ -561,7 +591,7 @@ static bool pass_tags(lowering *w, bool last) {
     if (!live) continue;
     if (last && (!pc || t->target || t->entry))
       for (uint32_t k = 0; k < w->out->tracked; k++) {
-        uint8_t tag = w->tags[w->out->registers[k]];
+        uint8_t tag = w->tags[k];
         uint64_t r = (uint64_t)1 << k;
         if (tag == AGC_T_INT) w->facts[pc].ints |= r;
         else if (tag == AGC_T_BOOL) w->facts[pc].bools |= r;
@@ -574,7 +604,7 @@ static bool pass_tags(lowering *w, bool last) {
     track(w, pc, last);
     if (last && pc + 1 < w->count && w->code[pc + 1].op != ASM_SKIP && comes_back(t))
       w->code[pc + 1].entry = true;
-    for (uint32_t k = 0; k < jumps(t); k++) changed |= meet(w, jump_to(t, k));
+    for (uint32_t k = 0; k < jumps(t); k++) changed |= meet(w, jump_to(w, pc, k));
     live = falls_through(t);
   }
   return changed;
@@ -585,12 +615,14 @@ static void find_tags(lowering *w) {
   w->row = agc_alloc_atomic(agc_size_mul(w->count, sizeof *w->row));
   for (uint32_t pc = 0; pc < w->count; pc++)
     if (w->code[pc].target) w->row[pc] = (uint32_t)targets++;
-  size_t cells = agc_size_mul(targets, w->registers);
-  if (cells <= MAX_STATES) {
-    w->states = agc_alloc_atomic(cells + 1);
-    memset(w->states, UNSEEN, cells + 1);
-    while (pass_tags(w, false)) {
-    }
+  size_t cells = agc_size_mul(targets, row_size(w));
+  w->states = agc_alloc_atomic(cells + 1);
+  memset(w->states, UNSEEN, cells + 1);
+  uint32_t pass = 1;
+  while (pass_tags(w, false) && pass < MAX_PASSES) pass++;
+  if (pass == MAX_PASSES) {
+    limit_reached(w, "tags");
+    w->states = NULL;
   }
   pass_tags(w, true);
 }
@@ -599,14 +631,30 @@ static void find_tags(lowering *w) {
    starts with what an earlier one left in its registers. The front end never reads one, but hand-made bytecode may, and
    gets what the interpreter's frame holds (#807). */
 
+/* The bits of the registers from FIRST to END - 1 in word K of a set. */
+static uint64_t range_in(uint64_t first, uint64_t end, uint64_t k) {
+  uint64_t mask = ~(uint64_t)0;
+  if (first > k * 64) mask &= ~(uint64_t)0 << (first - k * 64);
+  if (end < (k + 1) * 64) mask &= ~(~(uint64_t)0 << (end - k * 64));
+  return mask;
+}
+static uint64_t end_of(leftovers *l, uint32_t first, uint32_t n) {
+  uint64_t end = (uint64_t)first + n < l->registers ? (uint64_t)first + n : l->registers;
+  if (first < end) l->work += (end - first) / 64 + 1;
+  return end;
+}
 static void sees(leftovers *l, uint32_t first, uint32_t n) {
-  for (uint32_t r = first; r < l->registers && r - first < n; r++) l->read |= l->set[r / 64] >> (r % 64) & 1;
+  uint64_t end = end_of(l, first, n);
+  for (uint64_t k = first / 64; first < end && k * 64 < end; k++)
+    if (l->set[k] & range_in(first, end, k)) l->read = true;
 }
 static void sets(leftovers *l, uint32_t first, uint32_t n) {
-  for (uint32_t r = first; r < l->registers && r - first < n; r++) l->set[r / 64] &= ~((uint64_t)1 << (r % 64));
+  uint64_t end = end_of(l, first, n);
+  for (uint64_t k = first / 64; first < end && k * 64 < end; k++) l->set[k] &= ~range_in(first, end, k);
 }
 static void leaves_from(leftovers *l, uint32_t first) {
-  for (uint32_t r = first; r < l->registers; r++) l->set[r / 64] |= (uint64_t)1 << (r % 64);
+  uint64_t end = end_of(l, first, l->registers);
+  for (uint64_t k = first / 64; first < end && k * 64 < end; k++) l->set[k] |= range_in(first, end, k);
 }
 
 /* What the instruction IN reads and writes, as the loader checks its operands. */
@@ -672,9 +720,15 @@ static void run_over(leftovers *l, const agc_program *p, agc_instr in) {
   sets(l, in.a, 1);
 }
 
+/* The most words of register sets that the search keeps for one function, and what it may look at in a program: for
+   each instruction, and once. Past that the answer is that the program reads leftovers, which is always right. */
+#define MAX_LEFTOVER_WORDS ((size_t)1 << 20)
+#define LEFTOVER_WORK 64
+#define LEFTOVER_WORK_ONCE ((uint64_t)1 << 16)
+
 /* Whether some path through F reads a leftover: a forward walk with the leftovers of every path to each jump target,
-   again while a backward jump brings more. */
-static bool reads_leftover(const agc_program *p, const agc_function *f) {
+   again while a backward jump brings more, until *LEFT, the work that the program still has, is used. */
+static leftover_answer reads_leftover(const agc_program *p, const agc_function *f, uint64_t *left) {
   size_t words = f->registers / 64 + 1, rows = 1;
   uint32_t *row = agc_alloc_atomic(agc_size_mul(f->count, sizeof *row));
   memset(row, 0, f->count * sizeof *row);
@@ -683,12 +737,13 @@ static bool reads_leftover(const agc_program *p, const agc_function *f) {
     if (in.op >= AGC_OP_JUMP && in.op <= AGC_OP_JUMP_IF_TRUE && bx_of(in) < f->count && !row[bx_of(in)])
       row[bx_of(in)] = (uint32_t)rows++;
   }
-  if (agc_size_mul(rows, words) > MAX_STATES / 8) return true;
+  size_t cells = agc_size_mul(rows, words);
+  if (cells > MAX_LEFTOVER_WORDS || cells > *left) return LEFTOVERS_LIMIT;
   uint64_t *at = agc_alloc_atomic(rows * words * sizeof *at); /* row 0: the walk's own */
   bool *reached = agc_alloc_atomic(rows);
   memset(at, 0, rows * words * sizeof *at);
   memset(reached, 0, rows);
-  leftovers l = {.set = at, .registers = f->registers};
+  leftovers l = {.set = at, .registers = f->registers, .work = cells};
   for (bool again = true; again && !l.read;) {
     uint32_t table = 0;
     bool live = true;
@@ -697,7 +752,9 @@ static bool reads_leftover(const agc_program *p, const agc_function *f) {
     leaves_from(&l, f->params + f->captures);
     for (uint32_t pc = 0; pc < f->count; pc++) {
       agc_instr in = f->code[pc];
+      if (++l.work > *left) return LEFTOVERS_LIMIT;
       if (row[pc]) {
+        l.work += words;
         uint64_t *here = at + row[pc] * words;
         for (size_t k = 0; k < words; k++) at[k] = here[k] |= live ? at[k] : 0;
         reached[row[pc]] |= live;
@@ -707,6 +764,7 @@ static bool reads_leftover(const agc_program *p, const agc_function *f) {
       run_over(&l, p, in);
       if (in.op >= AGC_OP_JUMP && in.op <= AGC_OP_JUMP_IF_TRUE && bx_of(in) < f->count) {
         uint32_t to = row[bx_of(in)];
+        l.work += words;
         for (size_t k = 0; k < words; k++) {
           again |= bx_of(in) <= pc && (at[k] & ~at[to * words + k]);
           at[to * words + k] |= at[k];
@@ -715,18 +773,25 @@ static bool reads_leftover(const agc_program *p, const agc_function *f) {
         reached[to] = true;
       }
       /* The JUMPs of a variant table each run with the same registers, and so does what follows the table. */
-      if (in.op == AGC_OP_JUMP_VARIANT) table = pc + in.c;
-      live = (in.op != AGC_OP_JUMP || pc <= table) && in.op != AGC_OP_RETURN && in.op != AGC_OP_TAIL_CALL &&
+      if (in.op == AGC_OP_JUMP_VARIANT) table = pc + in.c + 1;
+      live = (in.op != AGC_OP_JUMP || pc < table) && in.op != AGC_OP_RETURN && in.op != AGC_OP_TAIL_CALL &&
              in.op != AGC_OP_NO_MATCH;
     }
   }
-  return l.read;
+  *left -= l.work < *left ? l.work : *left;
+  return l.read ? LEFTOVERS_READ : LEFTOVERS_NONE;
 }
 
-bool agc_asmjit_reads_leftovers(const agc_program *p) {
-  for (uint32_t k = 0; k < p->function_count; k++)
-    if (p->functions[k].count && reads_leftover(p, &p->functions[k])) return true;
-  return false;
+/* Of the whole program, with the WORK it took. */
+static leftover_answer find_leftovers(const agc_program *p, uint64_t *work) {
+  uint64_t all = LEFTOVER_WORK_ONCE, left;
+  leftover_answer answer = LEFTOVERS_NONE;
+  for (uint32_t k = 0; k < p->function_count; k++) all += LEFTOVER_WORK * (uint64_t)p->functions[k].count;
+  left = all;
+  for (uint32_t k = 0; k < p->function_count && answer == LEFTOVERS_NONE; k++)
+    if (p->functions[k].count) answer = reads_leftover(p, &p->functions[k], &left);
+  *work = answer == LEFTOVERS_LIMIT ? all : all - left;
+  return answer;
 }
 
 /* 6. Code that nothing reaches, such as what follows a `while true`, becomes ASM_SKIP without a label. It must:
@@ -749,7 +814,7 @@ static void drop_unreached(lowering *w) {
       todo[left++] = next;
     }
     for (uint32_t k = 0; k < jumps(t); k++) {
-      uint32_t to = jump_to(t, k);
+      uint32_t to = jump_to(w, pc, k);
       if (!reached[to]) todo[left++] = to;
       reached[to] = true;
     }
@@ -760,28 +825,34 @@ static void drop_unreached(lowering *w) {
 
 /* 7. Loops and the tracked registers. */
 
-/* LOOPS[pc]: 1 inside a loop, 2 inside one of the innermost. */
-static void find_loops(lowering *w, uint8_t *loops) {
+/* INSIDE[pc]: whether PC is in a loop, from the target of a jump back to that jump. The innermost loops, those without
+   the end of another in them, never overlap, so looking for calls in them costs no more than the function. */
+static void find_loops(lowering *w, bool *inside) {
   uint32_t latest = 0;
   bool any = false, plain = true;
-  memset(loops, 0, w->count);
+  uint32_t *starts = agc_alloc_atomic(agc_size_mul(w->count, sizeof *starts)), open = 0;
+  memset(starts, 0, w->count * sizeof *starts);
   for (uint32_t pc = 0; pc < w->count; pc++) {
     const agc_asm_instr *t = &w->code[pc];
-    if (t->op != ASM_JUMP && t->op != ASM_BRANCH) continue;
-    if (t->x > pc) continue;
-    bool inner = !any || t->x > latest;
-    for (uint32_t k = t->x; k <= pc; k++) {
-      loops[k] = inner ? 2 : loops[k] ? loops[k] : 1;
-      if (inner) plain &= !calls(&w->code[k]);
-    }
+    w->work++;
+    if ((t->op != ASM_JUMP && t->op != ASM_BRANCH) || t->x > pc) continue;
+    starts[t->x]++;
+    if (!any || t->x > latest)
+      for (uint32_t k = t->x; k <= pc; k++, w->work++) plain &= !calls(&w->code[k]);
     latest = pc;
     any = true;
+  }
+  for (uint32_t pc = 0; pc < w->count; pc++) {
+    const agc_asm_instr *t = &w->code[pc];
+    open += starts[pc];
+    inside[pc] = open;
+    if ((t->op == ASM_JUMP || t->op == ASM_BRANCH) && t->x <= pc) open--;
   }
   w->out->counted = any && plain;
 }
 
-/* The registers that instructions on numbers use most get a slot; an inner loop counts 16 times. */
-static void choose_tracked(lowering *w, const uint8_t *loops) {
+/* The registers that instructions on numbers use most get a slot; a use in a loop counts 16 times. */
+static void choose_tracked(lowering *w, const bool *inside) {
   agc_asm_function *out = w->out;
   w->slots = agc_alloc_atomic(w->registers + 1);
   memset(w->slots, AGC_ASM_TRACKED, w->registers + 1);
@@ -796,18 +867,21 @@ static void choose_tracked(lowering *w, const uint8_t *loops) {
   for (uint32_t pc = 0; pc < w->count; pc++) {
     const agc_asm_instr *t = &w->code[pc];
     if (t->op < ASM_ADD || t->op > ASM_IS_OK) continue;
-    uint32_t weight = loops[pc] ? 16 : 1;
+    uint32_t weight = inside[pc] ? 16 : 1;
     if (t->a < w->registers) weights[t->a] += weight;
     if (t->b < w->registers) weights[t->b] += weight;
     if (reads_c(t) && t->c < w->registers) weights[t->c] += weight;
   }
-  for (uint32_t k = 0; k < AGC_ASM_TRACKED; k++) {
+  uint32_t *used = agc_alloc_atomic(agc_size_mul(w->registers, sizeof *used)), n = 0;
+  for (uint32_t r = 0; r < w->registers; r++)
+    if (weights[r]) used[n++] = r;
+  for (uint32_t k = 0; k < AGC_ASM_TRACKED && k < n; k++) {
     uint32_t best = 0;
-    for (uint32_t r = 1; r < w->registers; r++)
-      if (weights[r] > weights[best]) best = r;
-    if (!weights[best]) break;
-    weights[best] = 0;
-    w->slots[best] = 0;
+    for (uint32_t j = 1; j < n; j++)
+      if (weights[used[j]] > weights[used[best]]) best = j;
+    if (!weights[used[best]]) break;
+    weights[used[best]] = 0;
+    w->slots[used[best]] = 0;
   }
   for (uint32_t r = 0; r < w->registers; r++)
     if (w->slots[r] != AGC_ASM_TRACKED) {
@@ -816,10 +890,17 @@ static void choose_tracked(lowering *w, const uint8_t *loops) {
     }
 }
 
-/* Whether P may make a Float32, which the Float operators take too: from a builtin, a constant or a JSON type. */
+/* Whether B may give a Float32: the rows that make one have it in their name (Float.to_float32, Float32.from_bits),
+   which tests/test_vm_jit.py checks against the catalog, and any native one may, such as a call of a C function. */
+static bool may_give_float32(const agc_builtin *b) {
+  return b->name && (strstr(b->name, "loat32") || strncmp(b->name, AGC_NATIVE_PREFIX, AGC_NATIVE_PREFIX_LEN) == 0);
+}
+
+/* Whether P may have a Float32, which the Float operators take too: from a builtin, a constant, or a type that JSON or
+   Term.decode reads. */
 static bool has_float32(const agc_program *p) {
   for (uint32_t k = 0; k < p->builtin_count; k++)
-    if (p->builtins[k]->name && strstr(p->builtins[k]->name, "Float32")) return true;
+    if (may_give_float32(p->builtins[k])) return true;
   for (uint32_t k = 0; k < p->constant_count; k++)
     if (agc_is(p->constants[k], AGC_T_FLOAT32)) return true;
   for (uint32_t k = 0; k < p->type_count; k++)
@@ -865,48 +946,57 @@ static uint8_t *place(void *to, size_t size) {
   return *code = agc_alloc_atomic(size);
 }
 
-/* agc_asmjit_reads_leftovers of the run's program, worked out at the first compile. Two schedulers may both do it: they
-   find the same. */
-static bool reads_leftovers(agc_jit *jit) {
-  enum { NOT_KNOWN, NONE, SOME };
-  uint8_t found = atomic_load_explicit(&jit->leftovers, memory_order_relaxed);
-  if (found == NOT_KNOWN) {
-    found = agc_asmjit_reads_leftovers(jit->program) ? SOME : NONE;
-    atomic_store_explicit(&jit->leftovers, found, memory_order_relaxed);
-  }
-  return found == SOME;
+/* What the generator needs to know of the whole program, worked out at the first compile. Two schedulers may both do
+   it: they find the same. */
+static uint8_t program_facts(agc_jit *jit) {
+  static const char *const words[] = {
+    [LEFTOVERS_NONE] = "none", [LEFTOVERS_READ] = "read", [LEFTOVERS_LIMIT] = "limit"};
+  uint8_t facts = atomic_load_explicit(&jit->asmjit_program, memory_order_relaxed);
+  if (facts) return facts;
+  uint64_t work;
+  leftover_answer leftovers = find_leftovers(jit->program, &work);
+  bool float32 = has_float32(jit->program);
+  facts = (uint8_t)(AGC_ASMJIT_KNOWN | (leftovers == LEFTOVERS_NONE ? 0 : AGC_ASMJIT_LEFTOVERS) |
+                    (float32 ? AGC_ASMJIT_FLOAT32 : 0));
+  atomic_fetch_add_explicit(&jit->asmjit_work, work, memory_order_relaxed);
+  atomic_store_explicit(&jit->asmjit_program, facts, memory_order_relaxed);
+  AGC_TRACE(jit->trace, AGC_TRACE_JIT, "asmjit leftovers=%s float32=%s", words[leftovers], float32 ? "yes" : "no");
+  return facts;
 }
 
 size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code) {
   agc_asm_function out = {.count = f->count, .max_depth = jit->max_depth};
-  lowering w = {.p = jit->program, .f = f, .count = f->count, .registers = f->registers, .out = &out};
+  lowering w = {.p = jit->program, .f = f, .count = f->count, .registers = f->registers, .out = &out,
+                .trace = jit->trace};
   if (!f->count) return 0;
   w.code = agc_alloc_atomic(agc_size_mul(f->count, sizeof *w.code));
   w.facts = agc_alloc_atomic(agc_size_mul((size_t)f->count + 1, sizeof *w.facts));
   w.needs = agc_alloc_atomic(agc_size_mul((size_t)f->count + 1, sizeof *w.needs));
-  w.tags = agc_alloc_atomic((size_t)f->registers + 1);
+  w.tags = agc_alloc_atomic(AGC_ASM_TRACKED + 1);
   memset(w.facts, 0, ((size_t)f->count + 1) * sizeof *w.facts);
   memset(w.needs, 0, ((size_t)f->count + 1) * sizeof *w.needs);
   w.targets = agc_alloc_atomic(agc_size_mul(f->count, sizeof *w.targets));
-  uint8_t *loops = agc_alloc_atomic(f->count);
-  out.floats = !has_float32(w.p);
-  out.exact = reads_leftovers(jit);
+  bool *inside = agc_alloc_atomic(f->count);
+  uint8_t facts = program_facts(jit);
+  out.floats = !(facts & AGC_ASMJIT_FLOAT32);
+  out.exact = facts & AGC_ASMJIT_LEFTOVERS;
+  out.targets = w.targets;
   out.counter = AGC_TRACE_ON(jit->trace, AGC_TRACE_JIT) ? address(jit) : 0;
   for (uint32_t pc = 0; pc < f->count; pc++) lower_one(&w, jit, pc);
   for (uint32_t pc = 0; pc < f->count; pc++)
     for (uint32_t k = 0; k < jumps(&w.code[pc]); k++) {
-      uint32_t at = jump_to(&w.code[pc], k);
+      uint32_t at = jump_to(&w, pc, k);
       w.code[at].target = true;
       w.code[at].entry |= at <= pc;
     }
   join_fields(&w);
-  find_loops(&w, loops);
-  choose_tracked(&w, loops);
+  find_loops(&w, inside);
+  choose_tracked(&w, inside);
   find_lives(&w);
-  if (out.exact)
-    for (uint32_t pc = 0; pc <= f->count; pc++) w.facts[pc].live = ~(uint64_t)0;
+  if (out.exact) every_register_lives(&w);
   find_tags(&w);
   drop_unreached(&w);
+  atomic_fetch_add_explicit(&jit->asmjit_work, w.work, memory_order_relaxed);
   out.code = w.code;
   out.facts = w.facts;
   agc_asm_layout offsets = layout();
@@ -917,10 +1007,6 @@ size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **c
 }
 #else
 /* A build without AsmJit, which refuses AGENTICA_JIT_GENERATOR=asmjit: nothing calls these. */
-bool agc_asmjit_reads_leftovers(const agc_program *p) {
-  (void)p;
-  return false;
-}
 size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code) {
   (void)jit;
   (void)f;

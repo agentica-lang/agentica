@@ -45,7 +45,7 @@ typedef enum {
   ASM_CALL_VALUE, /* `x`: its arguments */
   ASM_TAIL_CALL, ASM_TAIL_SELF, /* as CALL; `n` arguments at `at` */
   ASM_JUMP, ASM_BRANCH, /* to `x`; BRANCH when the Bool in R[a] is ASM_WHEN */
-  ASM_JUMP_VARIANT, /* `p`: its `c` targets, from variant `b` on */
+  ASM_JUMP_VARIANT, /* its `c` targets, from variant `b` on, at `targets` + its pc; the others go to `x` */
   ASM_RETURN
 } agc_asm_op;
 
@@ -61,11 +61,15 @@ enum {
   ASM_Q_FIRST = 128 /* MAKE: q comes before x */
 };
 
-/* One instruction of the bytecode. `tb` and `tc` are the tags that R[b] and R[c] are known to hold before it (of a
-   BRANCH, a RETURN and a JUMP_VARIANT, `tb` is that of R[a]), `result` the tag that R[a] has after it. With `guard`,
-   the code checks that tag itself, and leaves after the instruction when the value has another one: `result` is then
-   only what later instructions need. `target`: a jump lands here; `entry`: the interpreter may enter here. `at` and `n`
-   are the registers that it reads as a window. */
+/* One instruction of the bytecode. What the generator may count on:
+   - `tb` and `tc`: the tags of R[b] and R[c] before it, checked on every path here and by the stub of every entry, or
+     UNKNOWN (of a BRANCH, a RETURN and a JUMP_VARIANT, `tb` is that of R[a]; in a PLAIN they are the tags that its code
+     must still check, VOID for none). Only a tracked register has one, and one that the instruction cannot take has
+     become an ASM_LEAVE.
+   - `result`: the tag of R[a] after it. With `guard` it is a guess from what later instructions need: the code checks
+     it and leaves after the instruction when the value has another one.
+   - `target`: a jump lands here. `entry`: the interpreter may enter here, with any value in any register.
+   - `at` and `n`: the registers that it reads as a window. */
 typedef struct {
   uint8_t op, flags, tb, tc, result, status;
   bool guard, target, entry;
@@ -74,8 +78,10 @@ typedef struct {
   uint64_t p, q;
 } agc_asm_instr;
 
-/* What holds before an instruction, as sets of the tracked registers: the live ones, and those known to be an Int, a
-   Bool or a Float. */
+/* What holds before an instruction, as sets of the tracked registers. `live`: those that a later instruction, or the
+   interpreter after an exit, may read before they are written; it may have too many, never too few. `ints`, `bools` and
+   `floats`: those that hold an Int, a Bool or a Float on every path, set only at instruction 0, targets and entries.
+   Some are guesses, which the start of the function and the stub of an entry check for the live ones. */
 typedef struct {
   uint64_t live, ints, bools, floats;
 } agc_asm_facts;
@@ -87,9 +93,14 @@ typedef struct {
   uint32_t count, tracked, max_depth;
   uint16_t registers[AGC_ASM_TRACKED]; /* the tracked ones, in order */
   const uint8_t *slots;                 /* of each register, its place there or AGC_ASM_TRACKED */
-  bool floats;    /* no value of the program is a Float32: a Float operator needs Floats, else it leaves */
-  bool exact;     /* the program reads leftovers of calls: a frame that ends holds each value as the interpreter's */
-  bool counted;   /* a loop without calls: next_stop stays in a machine register */
+  const uint32_t *targets; /* of the JUMP_VARIANTs; a field of its own, since the collector does not scan `code` */
+  bool floats;    /* a guess that the program has no Float32: a Float operator then leaves after a value that is no
+                     Float, so its operands are Floats in the code after it. Wrong, it costs time, not a result */
+  bool exact;     /* a function of the program may read what a call or an earlier frame left in its registers: every
+                     value lives, and a frame that ends holds what the interpreter's does */
+  bool counted;   /* the function has a loop, and its innermost ones call nothing: next_stop is in a machine register
+                     (`left`) between calls. There may be calls outside those loops; C reads and changes the one in
+                     memory, which is the right one from before_call to after_call */
   uint64_t counter; /* the JIT, when its trace counts tail calls; else 0 */
 } agc_asm_function;
 

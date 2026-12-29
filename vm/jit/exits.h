@@ -31,7 +31,8 @@ enum {
 #define AGC_JIT_BLOCK_RESTART 255
 #define AGC_JIT_BLOCK_CODE 4096
 
-/* The most native calls nested on the C stack: about 80 bytes each in the code of walk.c. A deeper CALL exits, which
+/* The most native calls nested on the C stack: about 80 bytes each in the code of walk.c, and in AsmJit's up to about
+   1.3 KB, with a place for every tracked register as an Int and as a Float. A deeper CALL exits, which
    unwinds them all; a native TAIL_CALL nests nothing. */
 #define AGC_JIT_NATIVE_DEPTH 256
 /* The most arguments of a native TAIL_CALL: its code moves each one, so a callee with more (the loader allows 65,534)

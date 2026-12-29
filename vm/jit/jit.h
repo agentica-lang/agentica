@@ -121,8 +121,9 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    default; the driver opens it for AGENTICA_PERF_MAP=1). `max_depth` is agc_runtime.max_depth, a constant of the
    compiled code, so it is set before anything is compiled. `asmjit` makes AsmJit write all the code of the run
    (agc_asmjit_compile) instead of walk.c; it is set before anything is compiled too, since the code of one cannot call
-   the code of the other. `leftovers` is what AsmJit's side found once about the program (asmjit_lower.c). They come
-   last, so the fields the interpreter reads keep their offsets. */
+   the code of the other. `asmjit_program` is what AsmJit's side found once about the program (asmjit_lower.c), and
+   `asmjit_work` how much its analyses looked at, for the C tests. They come last, so the fields the interpreter reads
+   keep their offsets. */
 typedef struct agc_jit {
   _Atomic bool *skip;
   _Atomic(agc_jit_code) *code;
@@ -154,7 +155,8 @@ typedef struct agc_jit {
   int perf_map;
   uint32_t max_depth;
   bool asmjit;
-  _Atomic uint8_t leftovers;
+  _Atomic uint8_t asmjit_program;
+  _Atomic uint64_t asmjit_work;
 } agc_jit;
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
@@ -429,8 +431,9 @@ size_t agc_jit_walk(const agc_jit *jit, const agc_function *f, const uint8_t **c
 #define AGC_JIT_ASMJIT 0
 #endif
 size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code);
-/* Whether a function of PROGRAM reads a register that only a call or an earlier frame wrote (asmjit_lower.c, "5."). */
-bool agc_asmjit_reads_leftovers(const agc_program *program);
+/* The bits of agc_jit.asmjit_program, 0 until the first compile: a function of the program may read a register that only a
+   call or an earlier frame wrote ("5." in asmjit_lower.c), and the program may have a Float32. */
+enum { AGC_ASMJIT_KNOWN = 1, AGC_ASMJIT_LEFTOVERS = 2, AGC_ASMJIT_FLOAT32 = 4 };
 
 /* A 32-bit offset written once the function is laid out: to the code of instruction `value` (LABEL), or to the exit
    stub that returns the exit word `value` (EXIT), or the status in eax with the pc in the high half of `value`

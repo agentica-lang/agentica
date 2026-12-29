@@ -689,8 +689,11 @@ returns.
   A call or an earlier frame leaves values in registers that hand-made bytecode
   may read before it writes them. The generator keeps the frame exact for that
   only in a program with a function that reads one
-  (`agc_asmjit_reads_leftovers`, "5." in `asmjit_lower.c`). When AsmJit gives an
-  error, for lack of memory too, the function stays interpreted.
+  ("5." in `asmjit_lower.c`). Each analysis has a limit on its work, past which
+  it takes the answer that is always right; there is no limit on the size of a
+  function, but one whose code needs more than `MOST_NODES` of memory while it
+  is compiled stays interpreted, as when AsmJit gives an error, for lack of
+  memory too. The jit trace names each of these.
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the
