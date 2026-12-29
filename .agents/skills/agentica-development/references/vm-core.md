@@ -257,9 +257,10 @@ Core layer; the design (modes, native calls, exits, helper contract) is
   (`AGENTICA_JIT_GENERATOR=asmjit`). A new instruction without a case in
   `lower_one` (`asmjit_lower.c`) leaves for the interpreter, which is correct.
   With a case, also say there what it reads, writes and needs, and add its code
-  to `asmjit_emit.cc`. An instruction that reads or writes registers other than
-  a call's window needs a case in `run_over` too. `jit_test.c` runs its cases
-  with both generators.
+  to `asmjit_emit.cc`: in `Generator`, with the operations of `Machine`, which
+  alone names machine instructions. An instruction that reads or writes
+  registers other than a call's window needs a case in `run_over` too.
+  `jit_test.c` runs its cases with both generators.
 - `run_compiled` (`vm/interp.c`) handles each exit as the interpreter handles
   that instruction. A change to `resume_native` or `call_value` needs the same
   change there.
