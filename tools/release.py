@@ -457,12 +457,10 @@ def move_away(folder: Path, target: Path) -> None:
 def built_smoke(s: Smoke, platform: str, install: Path, base: Path, floor: str) -> None:
     """`build --exe` with the packaged binary; the files then run in another folder, with the package moved away."""
     (s.cwd / "built.agc").write_text(BUILT, encoding="utf-8")
-    if platform.startswith("macos"):
-        proc = s.run("--json", "build", "--exe", "built.agc", code=2)
-        s.expect("build --exe is BUILD-SYSTEM on macOS",
-                 '"BUILD-SYSTEM"' in proc.stderr and not (s.cwd / "built").exists(), proc)
-        return
     size = s.exe.stat().st_size
+    # On macOS a new signature takes the place of the old one: it has 32 bytes for each 4096 of the file, and the old
+    # one may have fewer.
+    signature = size // 128 if platform.startswith("macos") else 0
     away = base / f"otra máquina {UNICODE_NAME}"
     away.mkdir()
     for name in ("ca.pem", "server.pem", "server-key.pem"):
@@ -472,10 +470,15 @@ def built_smoke(s: Smoke, platform: str, install: Path, base: Path, floor: str) 
         app = away / (name + s.exe.suffix)
         s.run("build", "--exe", *flags, "built.agc", "-o", str(app))
         extra = app.stat().st_size - size
-        s.expect(f"{' '.join(['build --exe', *flags])} adds {extra} bytes, at most {BUILT_MAX_EXTRA}",
-                 0 < extra <= BUILT_MAX_EXTRA)
+        s.expect(f"{' '.join(['build --exe', *flags])} adds {extra} bytes, more than {-signature} and at most "
+                 f"{BUILT_MAX_EXTRA + signature}",
+                 -signature < extra <= BUILT_MAX_EXTRA + signature)
         s.expect("the file has the source text" if not flags else "the file does not have the source text",
                  (BUILT_COMMENT.encode() in app.read_bytes()) == (not flags))
+        if signature:
+            check = subprocess.run(["codesign", "--verify", "--strict", "--verbose=4", str(app)], capture_output=True,
+                                   text=True)
+            s.expect(f"codesign accepts the signature of {app.name}", check.returncode == 0, check)
         apps.append(app)
     move_away(install, base / "moved")
     (s.cwd / "built.agc").unlink()

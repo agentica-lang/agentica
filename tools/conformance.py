@@ -60,9 +60,7 @@ SKIP_CLASSES = {
 
 # The open issues that a known-issue skip may name: number -> what is missing. Closing an issue removes its skips and
 # its line here in the same pull request.
-KNOWN_ISSUES: dict[int, str] = {
-    2436: "a copy of the binary that carries a program, on macOS",
-}
+KNOWN_ISSUES: dict[int, str] = {}
 
 # The modules whose every case needs something that only Windows has.
 WINDOWS_ONLY_MODULES = frozenset({
@@ -73,8 +71,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 
 # The modules whose every case needs something that only macOS has.
 MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
-# With the modules that have some cases for macOS only: codesign (tests/test_exe_macho.py).
-_NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py"}
+# With the modules that have some cases for macOS only: codesign.
+_NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py", "tests/test_cli_build.py"}
 
 # The modules that have some cases a system cannot run because it really lacks the capability. A case of a module that
 # is not listed for its system, as host-only, fails the report. Windows lacks POSIX signals, FIFOs, /dev/stdin, modes,
@@ -85,7 +83,8 @@ _NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py"}
 # Native.wait_* cases in tests/test_vm_native.py, where Windows waits only on sockets, and the SIGTERM grace of a
 # child at the end of the run that tests/test_vm_crypto.py uses to hold the run open); macOS lacks non-UTF-8 names, a
 # way to limit the CPUs of a process, an RLIMIT_NPROC that limits threads (tests/test_vm_native.py) and a ulimit -v
-# that limits the address space (tests/test_vm_multicore.py); the peak memory of tests/test_vm_list_float32.py is
+# that limits the address space (tests/test_vm_multicore.py), and codesign cannot sign a file that was cut
+# (tests/test_vm_carried.py); the peak memory of tests/test_vm_list_float32.py is
 # read from /proc, which only Linux has; neither loads an LD_PRELOAD library in front of glibc's
 # getaddrinfo (tests/test_vm_dns.py) or fdatasync (the File.sync case of tests/test_filesystem.py), and neither
 # connects a UDP socket to the any address or names its loopback interface lo (one case of tests/test_vm_udp.py,
@@ -127,7 +126,7 @@ _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
     "tests/test_vm_multicore.py", "tests/test_vm_dns.py", "tests/test_vm_http_timeouts.py",
     "tests/test_vm_list_float32.py", "tests/test_filesystem.py", "tests/test_vm_udp.py", "tests/test_vm_aot.py",
-    "tests/test_cli_aot.py",
+    "tests/test_cli_aot.py", "tests/test_vm_carried.py",
 })
 _NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_check_cache.py",
                                          "tests/test_terminal.py", "tests/test_cli_build.py"}

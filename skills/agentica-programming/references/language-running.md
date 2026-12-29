@@ -77,7 +77,8 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   `compiled F` or `fresh F` for each (exit 1 if one fails).
 - `agentica [OPTIONS] build --exe [--no-source] FILE.agc [-o OUT]` writes one
   executable (about the size of `agentica`) that runs the program where Agentica
-  is not installed, on the same system (Linux or Windows). The limits and
+  is not installed, on the same system and processor (Linux, macOS or Windows;
+  macOS stops a downloaded one until the user allows it). The limits and
   `--deny-*` flags before `build` are fixed in it; all its arguments go to the
   program. The source text is inside (`--no-source` takes it out; names and
   string constants stay); templates and other files are not. Refused:

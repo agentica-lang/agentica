@@ -85,11 +85,6 @@ end
 
 ## Builds what `request` asks for with `options` fixed in the file.
 def build(request: Request, options: Options.Options, settings: Env.Settings) -> Answer
-  if settings.env.os == "macos"
-    problem = QueryOptions.at_arguments("BUILD-SYSTEM", "build --exe does not work on macOS yet", Diag.Help.NoHelp)
-    return Answer.Refused(problem, 2)
-  end
-
   case Front.read_root(settings.workspace, request.source)
     Front.Root.Unreadable(_) -> return Answer.Refused(Core.unreadable(request.source), 2)
     Front.Root.Invalid(problem) -> return Answer.Refused(problem, 1)
@@ -108,6 +103,8 @@ private
 
 USAGE = "agentica [OPTIONS] build --exe [--no-source] FILE.agc [-o OUT]"
 OUTPUT_HELP = "name another file with -o OUT"
+# In any folder, so also the ones of a workspace or of a package beside the program.
+PROJECT_FILES = ["agentica.toml", "agentica.lock"]
 STAT_TIMEOUT_MS = 10_000
 MEGABYTE = 1_000_000
 
@@ -161,6 +158,8 @@ def output_problem(output: String, settings: Env.Settings, sources: List[String]
     taken = "the running agentica"
   elsif sources.any? { |source: String| Core.root?(real, source, settings) }
     taken = "a source file of the program"
+  elsif PROJECT_FILES.include?(real.replace("\\", "/").split("/").last)
+    taken = "the manifest or the lock of a project"
   end
 
   return none if taken == ""
@@ -218,7 +217,7 @@ def written(
   end
 
   base = settings.self_path
-  case CarriedWrite.write(base, stamp, request.output, payload.unwrap!)
+  case CarriedWrite.write(base, stamp, request.output, payload.unwrap!, settings.env.os == "macos")
     CarriedWrite.Written.BadBase(why) ->
       message = "this agentica cannot be the base of a built program: #{why}"
       Answer.Refused(about(base, "BUILD-BASE", message, "build with the agentica of a release"), 2)

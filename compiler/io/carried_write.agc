@@ -1,7 +1,10 @@
 ## Writes the file of `agentica build --exe`: a copy of the binary with the program at its end
-## (bytecode/carried_file.agc). The binary is read in pieces, so it is never whole in memory.
+## (bytecode/carried_file.agc). The binary is read in pieces, so it is never whole in memory, except on macOS, where
+## the signature needs all of it.
 
 import CarriedFile from "../bytecode/carried_file"
+import ExeMacho from "../bytecode/exe_macho"
+import Paths from "../modules/import_path"
 import RandomName from "random_name"
 import SaveFile from "save_file"
 
@@ -22,21 +25,17 @@ def stamp(base: String) -> String
   end
 end
 
-## Writes the copy of the binary `base`, whose stamp was `before`, with `payload` to `output`. The file is made beside
-## `output` and renamed over it, so `output` is the old file or the whole new one, and a write that fails leaves
-## nothing.
-def write(base: String, before: String, output: String, payload: CarriedFile.Payload) -> Written
-  opened = File.open(base, "read", TIMEOUT_MS)
-  return Written.BadBase(opened.message) if !opened.ok?
-
-  source = opened.unwrap!
-  written = Written.Failed("")
-  case find_slot(source)
-    error(why) -> written = Written.BadBase(why.message)
-    ok(found) -> written = place(source, found, base, before, output, payload)
+## Writes the copy of the binary `base`, whose stamp was `before`, with `payload` to `output`. The file is always a new
+## one, made beside `output` and renamed over it: `output` is the old file or the whole new one, a write that fails
+## leaves nothing, and the new file does not get the signature that macOS keeps for a file that ran. On `macos` the
+## file is a signed one (bytecode/exe_macho.agc), with the last part of `output` as its name.
+def write(base: String, before: String, output: String, payload: CarriedFile.Payload, macos: Bool) -> Written
+  written = write_checked(base, before, output, payload, macos)
+  case written
+    Written.BadBase(_) -> return Written.Changed if stamp(base) != before
+    _ -> written = written
   end
 
-  _ = File.close(source, TIMEOUT_MS)
   written
 end
 
@@ -52,6 +51,25 @@ EXECUTABLE = 493
 struct Slot
   at: Int
   size: Int
+end
+
+def write_checked(base: String, before: String, output: String, payload: CarriedFile.Payload, macos: Bool) -> Written
+  opened = File.open(base, "read", TIMEOUT_MS)
+  return Written.BadBase(opened.message) if !opened.ok?
+
+  source = opened.unwrap!
+  written = Written.Failed("")
+  if macos
+    written = write_signed(source, base, before, output, payload)
+  else
+    case find_slot(source)
+      error(why) -> written = Written.BadBase(why.message)
+      ok(found) -> written = place(base, before, output) do |path: String| fill(source, found, path, payload) end
+    end
+  end
+
+  _ = File.close(source, TIMEOUT_MS)
+  written
 end
 
 def find_slot(source: File.Handle) -> Result[Slot]
@@ -94,19 +112,44 @@ def read_exactly(source: File.Handle, size: Int) -> Result[Bytes]
   ok(Bytes.concat(parts))
 end
 
-def place(
+def write_signed(
   source: File.Handle,
-  slot: Slot,
   base: String,
   before: String,
   output: String,
   payload: CarriedFile.Payload,
 ) -> Written
+  name = Paths.last_part(output)
+  return Written.Failed("it has no file name") if name == ""
+
+  binary = read_whole(source)
+  return Written.BadBase(binary.message) if !binary.ok?
+
+  case ExeMacho.carry(binary.unwrap!, payload, name)
+    error(why) -> Written.BadBase(why.message)
+    ok(pieces) -> place(base, before, output) do |path: String| fill_signed(path, pieces) end
+  end
+end
+
+def read_whole(source: File.Handle) -> Result[Bytes]
+  parts: List[Bytes] = []
+  while true
+    part = try File.read_bytes(source, PIECE, TIMEOUT_MS)
+    break if part.empty?
+
+    parts = parts.push(part)
+  end
+
+  ok(Bytes.concat(parts))
+end
+
+# Makes a new file with `make`, which gets its path, and renames it to `output`.
+def place(base: String, before: String, output: String, make: Fn[String, Written]) -> Written
   suffix = RandomName.hex()
   return Written.Failed(suffix.message) if !suffix.ok?
 
   fresh = "#{output}.new-#{suffix.unwrap!}"
-  made = fill(source, slot, fresh, payload)
+  made = make.call(fresh)
   case made
     Written.Done(_) ->
       if stamp(base) != before
@@ -125,12 +168,22 @@ def place(
   made
 end
 
-# Makes the file at `path`.
 def fill(source: File.Handle, slot: Slot, path: String, payload: CarriedFile.Payload) -> Written
+  size = slot.size + CarriedFile.padding(slot.size).size + payload.length
+  save(path, size) do |out: File.Handle| copy(source, slot, out, payload) end
+end
+
+def fill_signed(path: String, pieces: List[Bytes]) -> Written
+  size = pieces.map { |piece: Bytes| piece.size }.sum
+  save(path, size) do |out: File.Handle| write_pieces(out, pieces) end
+end
+
+# Makes the file at `path` of `size` bytes with `fill_in`, whose answer is the one of `copy`.
+def save(path: String, size: Int, fill_in: Fn[File.Handle, Result[String]]) -> Written
   opened = File.open(path, "write", TIMEOUT_MS)
   return Written.Failed(opened.message) if !opened.ok?
 
-  copied = copy(source, slot, opened.unwrap!, payload)
+  copied = fill_in.call(opened.unwrap!)
   closed = File.close(opened.unwrap!, TIMEOUT_MS)
   return Written.Failed(copied.message) if !copied.ok?
   return Written.BadBase(copied.unwrap!) if copied.unwrap! != ""
@@ -139,7 +192,7 @@ def fill(source: File.Handle, slot: Slot, path: String, payload: CarriedFile.Pay
   allowed = File.chmod(path, EXECUTABLE, TIMEOUT_MS)
   return Written.Failed(allowed.message) if !allowed.ok?
 
-  Written.Done(slot.size + CarriedFile.padding(slot.size).size + payload.length)
+  Written.Done(size)
 end
 
 # Writes the whole file. An error is one of `out`; the text is why the binary could not be read, or "".
@@ -155,7 +208,11 @@ def copy(source: File.Handle, slot: Slot, out: File.Handle, payload: CarriedFile
   return ok(unread) if unread != ""
 
   try File.write_bytes(out, padding, TIMEOUT_MS)
-  for piece in payload.pieces
+  write_pieces(out, payload.pieces)
+end
+
+def write_pieces(out: File.Handle, pieces: List[Bytes]) -> Result[String]
+  for piece in pieces
     try SaveFile.write_all(out, piece, TIMEOUT_MS)
   end
 
