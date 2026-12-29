@@ -603,7 +603,7 @@ returns.
   targets) the pass keeps the tag each register is known to hold, so a tag an
   earlier instruction checked or wrote is not checked or written again. It
   forgets them at a jump target and after every instruction without a case in
-  `track_tags` (`vm/jit/jit.c`): a call, a builtin call, an instruction that
+  `track_tags` (`vm/jit/walk.c`): a call, a builtin call, an instruction that
   is one helper call and one without code. The inline rows (`List.size`,
   `Bytes.length`, `Bytes.at`), a `STEP` (its slow exit included) and an inline
   instruction whose failed check sends that one instruction to the interpreter
