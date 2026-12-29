@@ -26,13 +26,21 @@ typedef struct {
 typedef struct {
   agc_aot_call call;
   agc_vm *vm;
-  int64_t window, stop, polls;
+  int64_t window, stop, polls, cost;
   const char *bottom;
   int64_t stack;
 } entry;
 
+static int64_t take_cost(agc_aot_call *call) {
+  int64_t cost = call->cost;
+  call->left += cost;
+  call->cost = 0;
+  return cost;
+}
+
 static bool more(agc_aot_call *call) {
   entry *e = (entry *)call;
+  e->cost += take_cost(call);
   char here = 0;
   int64_t used = (int64_t)((uintptr_t)e->bottom - (uintptr_t)&here);
   if (used > e->stack) e->stack = used;
@@ -63,8 +71,8 @@ static void print_stack(const agc_stack *stack) {
   }
 }
 
-/* One turn of the interpreter. False when the run is over, which is printed. */
-static bool turn(agc_vm *vm, agc_task *t) {
+/* One turn of the interpreter, whose turn cost is added to COST. False when the run is over, which is printed. */
+static bool turn(agc_vm *vm, agc_task *t, int64_t *cost) {
   volatile bool failed = true;
   volatile agc_turn_result r = AGC_TURN_DONE;
   agc_turn_begin(vm);
@@ -74,6 +82,7 @@ static bool turn(agc_vm *vm, agc_task *t) {
     failed = false;
   }
   vm->in_turn = false;
+  *cost += vm->turn_cost_used;
   agc_turn_finish(vm);
   if (failed) {
     const agc_outcome *o = vm->outcome;
@@ -113,8 +122,9 @@ static void begin(agc_vm *vm, const agc_program *p, const aot_case *c) {
 static void run_bytecode(const agc_program *p, const aot_case *c) {
   agc_vm vm;
   begin(&vm, p, c);
-  while (turn(&vm, vm.task)) {}
-  printf(" steps=%" PRId64 "\n", c->budget - atomic_load(&vm.rt->steps_left));
+  int64_t cost = 0;
+  while (turn(&vm, vm.task, &cost)) {}
+  printf(" steps=%" PRId64 "; cost=%" PRId64 "\n", c->budget - atomic_load(&vm.rt->steps_left), cost);
 }
 
 static void run_kernel(const agc_program *p, const agc_aot_function *kernel, const aot_case *c) {
@@ -122,11 +132,11 @@ static void run_kernel(const agc_program *p, const agc_aot_function *kernel, con
   begin(&vm, p, c);
   agc_task *t = vm.task;
   agc_frame *frame = &t->frames[0];
-  int64_t passes = 0, polls = 0, gave_up = 0, stack = 0;
+  int64_t passes = 0, polls = 0, gave_up = 0, stack = 0, cost = 0;
   char bottom = 0;
   bool over = false, bytecode = !kernel;
   while (!over && !bytecode && passes < c->from) {
-    over = !turn(&vm, t);
+    over = !turn(&vm, t, &cost);
     if (!over && at_pass(p, t)) passes++;
   }
   while (!over && !bytecode) {
@@ -137,6 +147,7 @@ static void run_kernel(const agc_program *p, const agc_aot_function *kernel, con
     e.polls = polls;
     e.stop = c->stop;
     agc_aot_status status = kernel->enter(&e.call, (agc_aot_value *)(void *)(t->regs + frame->base));
+    cost += e.cost + take_cost(&e.call);
     int64_t back = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
     assert(back >= 0);
     atomic_fetch_add(&vm.rt->steps_left, back);
@@ -156,11 +167,11 @@ static void run_kernel(const agc_program *p, const agc_aot_function *kernel, con
   }
   uint32_t pc = over ? 0 : frame->pc;
   int64_t before = atomic_load(&vm.rt->steps_left);
-  while (!over) over = !turn(&vm, t);
+  while (!over) over = !turn(&vm, t, &cost);
   int64_t after = atomic_load(&vm.rt->steps_left);
   printf(" steps=%" PRId64 "; passes=%" PRId64 " polls=%" PRId64 " gave_up=%" PRId64 " pc=%" PRIu32 " bytecode=%" PRId64
-         " c_stack=%" PRId64 "\n",
-         c->budget - after, passes, polls, gave_up, pc, before - after, stack);
+         " c_stack=%" PRId64 " cost=%" PRId64 "\n",
+         c->budget - after, passes, polls, gave_up, pc, before - after, stack, cost);
 }
 
 /* TAG:PAYLOAD at *TEXT, which it moves on. */

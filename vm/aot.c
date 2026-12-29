@@ -16,13 +16,14 @@ _Static_assert((int)AGC_AOT_VOID == (int)AGC_T_VOID && (int)AGC_AOT_BOOL == (int
                  (int)AGC_AOT_INT == (int)AGC_T_INT && (int)AGC_AOT_FLOAT == (int)AGC_T_FLOAT &&
                  (int)AGC_AOT_LIST == (int)AGC_T_LIST && (int)AGC_AOT_BYTES == (int)AGC_T_BYTES,
                "the tags are those of agc_tag");
+_Static_assert(AGC_AOT_COST_BYTES == AGC_COST_BYTES, "a kernel charges what the builtins charge");
 
-/* One entry: `call` first, as `more` gets a pointer to it. `given` is the steps given so far, `ended` that the turn has
-   to end (a stop, a cancel, the end of the run). */
+/* One entry: `call` first, as `more` gets a pointer to it. `given` is the steps given so far, `cost` the turn cost
+   that was given back, `ended` that the turn has to end (a stop, a cancel, the end of the run). */
 typedef struct {
   agc_aot_call call;
   agc_vm *vm;
-  int64_t window, given, stop, polls;
+  int64_t window, given, cost, stop, polls;
   bool ended;
 } entry;
 
@@ -160,12 +161,19 @@ static inline void weigh(agc_vm *vm, const agc_aot_function *kernel, bool return
   if (*debt <= -DEBT_LIMIT || *debt >= DEBT_LIMIT) settle(vm, kernel, debt);
 }
 
+static void give_cost_back(entry *e) {
+  e->call.left += e->call.cost;
+  e->cost += e->call.cost;
+  e->call.cost = 0;
+}
+
 /* `more` of the contract. The timers of this scheduler fire here, and a task that it woke goes to another one, as while
    a callback of native code holds it: a Task.map deadline must reach the kernel that it cancels. */
 static bool more(agc_aot_call *call) {
   entry *e = (entry *)call;
   agc_vm *vm = e->vm;
   agc_runtime *rt = vm->rt;
+  give_cost_back(e);
   if (e->polls++ == e->stop) return false;
   if (rt->schedulers > 1) agc_task_nested_boundary(vm);
   e->ended = atomic_load_explicit(&rt->over, memory_order_acquire) || agc_io_stop_signal() ||
@@ -236,10 +244,14 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
 #if AGC_LEAF_CHECK
   vm->in_code = false;
 #endif
+  give_cost_back(&e);
   if (tracing) count(aot, kernel, status, e.polls, agc_trace_now() - began);
   vm->batch = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
-  /* The time that the kernel took, also of the steps that a give-up gives back. */
-  vm->turn_left = e.ended ? 0 : vm->turn_left - (e.given - e.call.left);
+  /* The time that the kernel took: also the cost of what a give-up leaves to do again, and its steps up to the last
+     call of `more` (those after it are not known). */
+  int64_t cost = vm->rt->no_turn_cost ? 0 : e.cost;
+  vm->turn_cost_used += cost;
+  vm->turn_left = e.ended ? 0 : vm->turn_left - (e.given - e.call.left) - cost;
   if (status != AGC_AOT_GIVE_UP && !aot->testing) weigh(vm, kernel, status == AGC_AOT_RETURN, e.given - e.call.left);
   if (status == AGC_AOT_RETURN) {
     *result = agc_word_value(e.call.result.tag, (uint64_t)e.call.result.as.i);

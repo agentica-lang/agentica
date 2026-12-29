@@ -508,6 +508,61 @@ def test_the_steps_of_a_kernel_end_the_turn_that_called_it(build):
     assert counters["entries"] == 16
 
 
+SEARCH = program("""\
+def last(data: Bytes, rounds: Int) -> Int
+  at = 0
+  for _ in 0...rounds
+    at = data.index(10).unwrap!
+  end
+
+  at
+end
+""", main="""\
+  data = ("a" * 64000 + "\\n").bytes
+  total = 0
+  for _ in 0...30
+    total += last(data, 3)
+  end
+  puts(total)
+""")
+
+
+def test_a_kernel_charges_its_turn_for_the_bytes_that_it_reads(build):
+    built = build(SEARCH)
+    turns = {}
+    for mode in ["on", "off"]:
+        got, counters, text = built.vm(flags=("--schedulers", "1", "--aot=" + mode), trace="aot,sched")
+        assert (got.code, got.stdout) == (0, "1920000\n")
+        turns[mode] = [int(cost) for cost in re.findall(r"sched turn task=\d+ steps=\d+ cost=(\d+)", text)]
+        assert counters.get("entries", 0) == (30 if mode == "on" else 0) and counters.get("give_ups", 0) == 0
+    # 90 searches of 1,000 units. A kernel does its three in one turn, and the next step ends it.
+    assert sum(turns["on"]) == sum(turns["off"]) and len(turns["on"]) >= 25, turns
+
+
+GIVES_UP_LATE = program("""\
+def digit(data: Bytes) -> Int
+  while true
+    at = data.index(10).unwrap!
+    return data.to_i(at, 1).unwrap!
+  end
+
+  0
+end
+""", main="""\
+  data = ("a" * 200000 + "\\n").bytes
+  Task.pass()
+  puts(digit(data))
+""")
+
+
+def test_a_search_before_a_give_up_ends_its_turn(build):
+    got, counters, text = build(GIVES_UP_LATE).vm(flags=("--schedulers", "1"), trace="aot,sched")
+    assert got.code == 1 and "RUNTIME-UNWRAP-ERROR" in got.stderr and counters["give_ups"] == 1
+    turns = [(int(steps), int(cost)) for steps, cost in re.findall(r"sched turn task=\d+ steps=(\d+) cost=(\d+)", text)]
+    # The search costs 3,125 units, more than a turn has: once in the kernel, again in the bytecode, then the failure.
+    assert [cost for _, cost in turns[-3:]] == [3125, 3125, 0] and all(steps > 0 for steps, _ in turns[-3:]), turns
+
+
 # The registers below a kernel's frame hold lists, which the collections that the others start must keep.
 LISTS = """\
   sums = Task.map((0...8).to_a, 8, 60000) do |seed|

@@ -1002,12 +1002,13 @@ A function is compiled when its parameters are `Int`, `Float`, `Bool`,
 `List[Int]`, `List[Float]` or `Bytes`, and it and the functions that it calls
 use only those types, control flow, `Task.pass`, `Int.to_f` and calls of
 functions that are compiled too. It only reads a list or `Bytes`: `for`, `xs[i]`
-or `at`, `size` or `length`. It cannot build, change or return one. It cannot
-call a function that calls `Task.pass`, and one that calls `Task.pass` calls
-itself only as the last thing it does. A marked function that does not fit runs
-as bytecode, with the warning `AOT-UNSUPPORTED` (none for `std/` and fetched
-packages). One with no loop or recursion is not compiled, as C would gain
-nothing.
+or `at`, `size` or `length`, and of `Bytes` also `index` and `to_i` with
+`unwrap!` right after the call: `data.index(10, at).unwrap!`. It cannot build,
+change or return one. It cannot call a function that calls `Task.pass`, and one
+that calls `Task.pass` calls itself only as the last thing it does. A marked
+function that does not fit runs as bytecode, with the warning `AOT-UNSUPPORTED`
+(none for `std/` and fetched packages). One with no loop or recursion is not
+compiled, as C would gain nothing.
 
 Compiled code keeps its scheduler until it returns or calls `Task.pass`. When
 every scheduler is in such a function, no other task runs: timeouts,

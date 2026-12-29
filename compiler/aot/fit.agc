@@ -288,8 +288,9 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
   reason = signature_reason(marks, function)
   return Verdict.Refused(refusal(index, function, function.file, function.span, reason.unwrap!)) if reason.some?
 
-  for instr in function.body
-    bad = instr_reason(program, instr)
+  for at in 0...function.body.size
+    instr = function.body[at]
+    bad = instr_reason(program, function.body, at)
     next if bad.none?
 
     result = result_around(function.body, instr)
@@ -298,7 +299,7 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
     return Verdict.Refused(refusal(index, function, instr.file, instr.spans[0], bad.unwrap!))
   end
 
-  Verdict.Fits(candidate_of(index, function))
+  Verdict.Fits(candidate_of(program, index, function))
 end
 
 # The place of the `ok(...)` or `error(...)` that the instruction is an argument of: the message of an error is
@@ -342,7 +343,10 @@ def taken?(type: Types.Type) -> Bool
   end
 end
 
-def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
+def instr_reason(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional[String]
+  return none if Kernel.unwrap_steps(program, body, at).some?
+
+  instr = body[at]
   op = instr.op
   return prelude_reason(program.functions[instr.args[1]].name) if op == "call" or op == "tail-call"
   return none if COMPILED.include?(op)
@@ -350,6 +354,12 @@ def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
 
   if op == "call-builtin"
     return none if instr.name == Kernel.PASS or Kernel.OPERATORS.has_key?(instr.name)
+
+    if Kernel.UNWRAPPED.has_key?(instr.name)
+      return none if at + 1 < body.size and Kernel.unwrap_steps(program, body, at + 1).some?
+
+      return some("calls #{RubyForm.shown(instr.name)}, which has C only with an unwrap! right after it")
+    end
 
     return some(builtin_reason(instr.name))
   end
@@ -404,10 +414,13 @@ def const_reason(imm: Ir.Imm) -> Optional[String]
   end
 end
 
-def candidate_of(index: Int, function: Ir.Function) -> Candidate
+def candidate_of(program: Ir.Program, index: Int, function: Ir.Function) -> Candidate
   calls: List[Call] = []
   passes = false
-  for instr in function.body
+  for at in 0...function.body.size
+    instr = function.body[at]
+    next if Kernel.unwrap_steps(program, function.body, at).some?
+
     if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
       calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
     elsif instr.name == Kernel.PASS
