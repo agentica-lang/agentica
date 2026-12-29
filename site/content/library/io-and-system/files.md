@@ -606,7 +606,7 @@ Deletes a file, a symbolic link, or a directory with everything in it. A missing
 - It refuses a filesystem root, a trailing separator, `.` and `..` (also as the end of `dir/..`), and a tree more than 128 levels deep (left partly deleted).
 - A failed call keeps what it already deleted; the error names the failing entry with the system error. A timeout gives an error but the started removal runs to its end.
 - A path under a file (`file/child`) is an error (`Not a directory`), and so is a trailing separator on a symbolic link: `link/` must never report `ok()`. A failure inside the tree names the entry that failed.
-- Unix crosses mount points, as `rm -rf` does. Windows removes junctions and other reparse points themselves without traversing them, refuses drive or share roots, alternate-data-stream syntax and components ending in a dot or space.
+- Unix crosses mount points, as `rm -rf` does. Windows removes junctions and other reparse points themselves without traversing them, refuses drive or share roots, alternate-data-stream syntax and components ending in a dot or space, and fails on a file system that cannot give the path of an open file.
 
 ```agentica {mode="check"}
 def main() -> Void

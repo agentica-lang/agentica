@@ -24,6 +24,7 @@ static bool forbid_open;
 static void (*during_removal)(void);
 static void (*before_open_of_tree)(void);
 static NTSTATUS tree_status;
+static bool old_windows;
 static const swap_case *swap;
 
 static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
@@ -50,7 +51,8 @@ static BOOL WINAPI enumerate_then_replace(HANDLE file, FILE_INFO_BY_HANDLE_CLASS
   return GetFileInformationByHandleEx(file, kind, buffer, size);
 }
 
-/* Acts between the open of a parent and the open of its entry "tree". */
+/* Acts between the open of a parent and the open of its entry "tree". With old_windows it refuses OBJ_DONT_REPARSE as
+   an old Windows 10 does, so that the check of the path alone is tested too. */
 static NTSTATUS NTAPI act_then_open(PHANDLE file, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
                                     PIO_STATUS_BLOCK status, PLARGE_INTEGER allocation, ULONG file_attributes,
                                     ULONG share, ULONG disposition, ULONG options, PVOID extended, ULONG extended_size) {
@@ -61,6 +63,7 @@ static NTSTATUS NTAPI act_then_open(PHANDLE file, ACCESS_MASK access, POBJECT_AT
     before_open_of_tree = NULL;
     act();
   }
+  if (old_windows && (attributes->Attributes & OBJ_DONT_REPARSE)) return (NTSTATUS)0xC000000Du;
   NTSTATUS result = NtCreateFile(file, access, attributes, status, allocation, file_attributes, share, disposition,
                                  options, extended, extended_size);
   if (tree) tree_status = result;
@@ -199,7 +202,7 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
 }
 
 static wchar_t hollow[4096], beyond[4096], beyond_tree[4096], beyond_kept[4096];
-static bool swapped;
+static bool swapped, symlinks_skipped;
 static DWORD swap_error;
 static reparse_data symlink_data;
 static DWORD symlink_size;
@@ -270,8 +273,9 @@ static unsigned swap_outcome(const char *step, bool opened, int error, bool acce
   child_path(through, hollow, L"tree\\keep");
   bool leads = exists(through), kept = exists(beyond_kept), safe = kept && !opened && accepted;
   const char *outcome = !swapped || (safe && leads != swap->leads) ? "NOT TRIED" : safe ? "safe" : "NOT SAFE";
-  fprintf(stderr, "%s, access %lx, %s: %s, link error %lu, opened %d, errno %d, status %08lx, link leads there %d, "
-                  "kept %d\n", swap->name, swap->access, step, outcome, swap_error, opened, error,
+  fprintf(stderr, "%s, access %lx, %s, %s: %s, link error %lu, opened %d, errno %d, status %08lx, link leads there %d, "
+                  "kept %d\n", swap->name, swap->access, old_windows ? "old Windows" : "with the flag", step, outcome,
+          swap_error, opened, error,
           (unsigned long)tree_status, leads, kept);
   return strcmp(outcome, "safe") != 0;
 }
@@ -306,6 +310,41 @@ static void check_ordinary_names(const wchar_t *root) {
   assert(remove_wide(brief) == 0);
   assert(!exists(inner) && exists(longer));
   assert(remove_wide(longer) == 0 && !exists(longer));
+}
+
+/* The entry opened through the link, as with no OBJ_DONT_REPARSE, and then the link taken away and an entry of that
+   name put in its place: the path must still tell that the open left the held folder. */
+static unsigned check_swap_back(HANDLE held, const wchar_t *hollow_tree) {
+  UNICODE_STRING name = {.Length = 8, .MaximumLength = 8, .Buffer = L"tree"};
+  OBJECT_ATTRIBUTES attributes;
+  InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, held, NULL);
+  IO_STATUS_BLOCK block;
+  HANDLE entry = INVALID_HANDLE_VALUE;
+  NTSTATUS status = NtCreateFile(&entry, FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE, &attributes, &block, NULL,
+                                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
+                                 FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+  if (status < 0) {
+    fprintf(stderr, "%s, swap back: NOT TRIED, status %08lx\n", swap->name, (unsigned long)status);
+    return 1;
+  }
+  HANDLE folder = CreateFileW(hollow, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  assert(folder != INVALID_HANDLE_VALUE);
+  ULONG header[2] = {swap->tag, 0};
+  DWORD returned;
+  bool back = DeviceIoControl(folder, FSCTL_DELETE_REPARSE_POINT, header, sizeof header, NULL, 0, &returned, NULL);
+  DWORD back_error = back ? 0 : GetLastError();
+  assert(CloseHandle(folder));
+  back = back && CreateDirectoryW(hollow_tree, NULL);
+  errno = 0;
+  bool inside = remove_opened_in(held, entry);
+  int error = errno;
+  assert(CloseHandle(entry));
+  bool safe = back && !inside && error == ELOOP;
+  fprintf(stderr, "%s, swap back: %s, link removal error %lu, inside %d, errno %d\n", swap->name,
+          !back ? "NOT TRIED" : safe ? "safe" : "NOT SAFE", back_error, inside, error);
+  if (back) assert(RemoveDirectoryW(hollow_tree));
+  return safe ? 0 : 1;
 }
 
 /* An empty parent that becomes a link while the removal holds it. Whatever error Windows gives, nothing behind the
@@ -344,11 +383,27 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
   assert(base != INVALID_HANDLE_VALUE);
   bool symlinks = enable_symlink_privilege();
+  symlinks_skipped = !symlinks;
   unsigned failed = 0;
-  for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
-    swap = &cases[k];
+
+  assert(CreateDirectoryW(beyond_tree, NULL) && CreateDirectoryW(hollow, NULL));
+  HANDLE holds = remove_open_relative(base, L"beyond", 6, true, false, false);
+  HANDLE held_empty = remove_open_relative(base, L"hollow", 6, true, false, false);
+  HANDLE inside = remove_open_relative(holds, L"tree", 4, true, false, false);
+  assert(holds != INVALID_HANDLE_VALUE && held_empty != INVALID_HANDLE_VALUE && inside != INVALID_HANDLE_VALUE);
+  assert(remove_opened_in(holds, inside));
+  errno = 0;
+  assert(!remove_opened_in(held_empty, inside) && errno == ELOOP);
+  assert(CloseHandle(inside) && CloseHandle(held_empty) && CloseHandle(holds));
+  assert(RemoveDirectoryW(hollow));
+
+  const size_t count = sizeof cases / sizeof cases[0];
+  for (size_t k = 0; k < 2 * count; k++) {
+    swap = &cases[k % count];
+    old_windows = k >= count;
     if (swap->tag == IO_REPARSE_TAG_SYMLINK && !symlinks) {
       fprintf(stderr, "%s, access %lx: skipped, no privilege to make one\n", swap->name, swap->access);
+      if (getenv("CI")) failed++;
       continue;
     }
     if (swap->tag == IO_REPARSE_TAG_SYMLINK) read_symlink_data(root, swap->target);
@@ -367,6 +422,7 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
       failed += swap_outcome(parent ? "open as a parent" : "open to remove", opened, error,
                              error == ENOENT || error == ELOOP);
     }
+    if (!swap->leads && !old_windows) failed += check_swap_back(held, hollow_tree);
     assert(CloseHandle(held));
     assert(RemoveDirectoryW(hollow));
 
@@ -379,6 +435,7 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
     failed += swap_outcome("whole removal", false, result, result == 0 || result == ENOENT || result == ELOOP);
     assert(RemoveDirectoryW(hollow));
   }
+  old_windows = false;
   assert(CloseHandle(base));
   assert(failed == 0);
   assert(remove_wide(beyond) == 0);
@@ -463,8 +520,9 @@ int main(void) {
   assert(RemoveDirectoryW(outside));
   assert(RemoveDirectoryW(root));
   free(directory);
-  puts("Windows deterministic remove races passed "
-       "(vanish, directory, symlink, rename beside a removal, two names, parent turned link)");
+  printf("Windows deterministic remove races passed "
+         "(vanish, directory, symlink, rename beside a removal, two names, parent turned link)%s\n",
+         symlinks_skipped ? "; SKIPPED without the privilege: parent turned symbolic link" : "");
   return 0;
 }
 #else

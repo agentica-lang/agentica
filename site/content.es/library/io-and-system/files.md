@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "6e4dd030649b"
+source_hash: "b886ff8b9cc7"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -607,7 +607,7 @@ Quita un archivo, un enlace simbólico o un directorio con todo lo que contiene.
 - Rechaza una raíz del sistema de archivos, un separador final, `.` y `..` (también como final de `dir/..`), y un árbol de más de 128 niveles de profundidad (que queda parcialmente quitado).
 - Una llamada fallida conserva lo que ya quitó; el error nombra el elemento que falló con el error del sistema. Un tiempo de espera da un error, pero la eliminación ya iniciada llega hasta el final.
 - Una ruta bajo un archivo (`file/child`) es un error (`Not a directory`), y también lo es un separador final en un enlace simbólico: `link/` nunca debe devolver `ok()`. Un fallo dentro del árbol nombra el elemento que falló.
-- Unix cruza los puntos de montaje, como lo hace `rm -rf`. Windows quita las uniones y otros puntos de reanálisis sin recorrerlos, rechaza las raíces de unidad o de recurso compartido, la sintaxis de flujos de datos alternativos y los componentes que terminan en punto o en espacio.
+- Unix cruza los puntos de montaje, como lo hace `rm -rf`. Windows quita las uniones y otros puntos de reanálisis sin recorrerlos, rechaza las raíces de unidad o de recurso compartido, la sintaxis de flujos de datos alternativos y los componentes que terminan en punto o en espacio, y falla en un sistema de archivos que no puede dar la ruta de un archivo abierto.
 
 ```agentica {mode="check"}
 def main() -> Void

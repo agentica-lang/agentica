@@ -20,7 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On Windows, a `Path.remove` in progress no longer makes a `Path.rename` into the same folder fail, and a removed file that a program still has open frees its name at once on NTFS (#2463).
+- On Windows, a `Path.remove` in progress no longer makes a `Path.rename` into the same folder fail, and a removed file that a program still has open frees its name at once on NTFS; `Path.remove` now fails on a file system that cannot give the path of an open file (#2463).
 
 ## [0.50.1] - 2026-12-28
 

@@ -269,7 +269,14 @@ static int remove_handle(HANDLE file) {
   return errno;
 }
 
+#ifndef OBJ_DONT_REPARSE
+#define OBJ_DONT_REPARSE 0x1000L
+#endif
+#define REMOVE_STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000Du)
+#define REMOVE_STATUS_REPARSE_POINT_ENCOUNTERED ((NTSTATUS)0xC000050Bu)
+
 static int remove_nt_error(NTSTATUS status) {
+  if (status == REMOVE_STATUS_REPARSE_POINT_ENCOUNTERED) return errno = ELOOP;
   ULONG error = RtlNtStatusToDosError(status);
   if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) errno = ENOENT;
   else agc_fs_set_error(uv_translate_sys_error((int)error));
@@ -279,38 +286,50 @@ static int remove_nt_error(NTSTATUS status) {
 static wchar_t *remove_final_path(HANDLE file, DWORD kind) {
   for (DWORD size = 512;;) {
     wchar_t *path = malloc(size * sizeof(wchar_t));
-    if (!path) return NULL;
+    if (!path) { errno = ENOMEM; return NULL; }
     DWORD length = GetFinalPathNameByHandleW(file, path, size, kind | VOLUME_NAME_NT);
     if (length && length < size) return path;
+    DWORD error = GetLastError();
     free(path);
-    if (!length) return NULL;
+    if (!length) {
+      /* ENOENT would read as an entry that is already gone. */
+      if (error == ERROR_INVALID_FUNCTION) errno = ENOTSUP;
+      else agc_fs_set_error(uv_translate_sys_error((int)error));
+      if (errno == ENOENT) errno = EIO;
+      return NULL;
+    }
     size = length + 1;
   }
 }
 
-/* Whether the path of FILE is the path of PARENT and one more name. The comparison is exact: both come from the system,
-   and a folder can be case sensitive. */
-static bool remove_path_is_in(HANDLE parent, HANDLE file, DWORD kind) {
-  wchar_t *folder = remove_final_path(parent, kind);
-  wchar_t *path = folder ? remove_final_path(file, kind) : NULL;
-  bool inside = false;
-  if (path) {
-    size_t length = wcslen(folder);
-    if (length && folder[length - 1] == L'\\') length--;
-    inside = wcsncmp(path, folder, length) == 0 && path[length] == L'\\' && path[length + 1] &&
-             !wcschr(path + length + 1, L'\\');
-  }
-  free(folder);
-  free(path);
-  return inside;
+/* The comparison is exact: both paths come from the system, and a folder can be case sensitive. */
+static bool remove_path_is_in(const wchar_t *folder, const wchar_t *path) {
+  size_t length = wcslen(folder);
+  if (length && folder[length - 1] == L'\\') length--;
+  return wcsncmp(path, folder, length) == 0 && path[length] == L'\\' && path[length + 1] &&
+         !wcschr(path + length + 1, L'\\');
 }
 
-/* A held folder that is empty can still be made a symbolic link, and Windows then follows it from an open relative to
-   the handle. The path of FILE tells where it really is, also when the link is gone again: no handle here shares
-   DELETE, so neither FILE nor a held folder moves before the check. The opened name needs no access to the folders
-   above; the normalized one is for a file system that gives the two opened names in different forms. */
+/* Whether the path of FILE is the path of PARENT and one more name; if not, errno is ELOOP, or why there is no path.
+   It is the second guard against a held folder that was made a link (the first is OBJ_DONT_REPARSE), and holds also
+   when the link is gone again: no handle here shares DELETE, so neither FILE nor a held folder moves before the check.
+   The opened name needs no access to the folders above; the normalized one is for a file system that gives the two
+   opened names in different forms. */
 static bool remove_opened_in(HANDLE parent, HANDLE file) {
-  return remove_path_is_in(parent, file, FILE_NAME_OPENED) || remove_path_is_in(parent, file, FILE_NAME_NORMALIZED);
+  const DWORD kinds[] = {FILE_NAME_OPENED, FILE_NAME_NORMALIZED};
+  int error = 0;
+  for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+    wchar_t *folder = remove_final_path(parent, kinds[k]);
+    wchar_t *path = folder ? remove_final_path(file, kinds[k]) : NULL;
+    if (!path && !error) error = errno;
+    bool inside = path && remove_path_is_in(folder, path);
+    if (path) error = ELOOP;
+    free(folder);
+    free(path);
+    if (inside) return true;
+  }
+  errno = error;
+  return false;
 }
 
 static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t length,
@@ -322,7 +341,7 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
     .Buffer = (PWSTR)name,
   };
   OBJECT_ATTRIBUTES attributes;
-  InitializeObjectAttributes(&attributes, &object_name, OBJ_CASE_INSENSITIVE, parent, NULL);
+  InitializeObjectAttributes(&attributes, &object_name, OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE, parent, NULL);
   IO_STATUS_BLOCK status_block = {0};
   HANDLE file = INVALID_HANDLE_VALUE;
   ACCESS_MASK access = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -337,13 +356,20 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
   ULONG share = directory && !delete_access ? REMOVE_PARENT_SHARE : FILE_SHARE_READ;
   NTSTATUS status = NtCreateFile(&file, access, &attributes, &status_block, NULL, FILE_ATTRIBUTE_NORMAL,
                                  share, FILE_OPEN, options, NULL, 0);
+  /* An old Windows 10 does not know the flag. */
+  if (status == REMOVE_STATUS_INVALID_PARAMETER) {
+    attributes.Attributes &= ~(ULONG)OBJ_DONT_REPARSE;
+    status = NtCreateFile(&file, access, &attributes, &status_block, NULL, FILE_ATTRIBUTE_NORMAL, share, FILE_OPEN,
+                          options, NULL, 0);
+  }
   if (status < 0) {
     remove_nt_error(status);
     return INVALID_HANDLE_VALUE;
   }
   if (!remove_opened_in(parent, file)) {
+    int error = errno;
     CloseHandle(file);
-    errno = ELOOP;
+    errno = error;
     return INVALID_HANDLE_VALUE;
   }
   return file;
