@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "5155565b0751"
+source_hash: "9b4767408ab9"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -249,9 +249,9 @@ agentica --max-heap 512M --deny-run build --exe app.agc -o dist/app     # with f
 - **No compatible.** `std/code` y `std/bdd` (`BUILD-CODE`), una biblioteca nativa que es un archivo propio, de una entrada `file`, `build`, `prebuilt` o de descarga de `[native]` (`BUILD-NATIVE`), salvo que sea opcional, código nativo con una opción `--deny-*` fija o `--sandbox`, que lo rechazan (`BUILD-NATIVE-DENIED`), y una llamada a un `host module` (`BUILD-HOST`). `--native-build` y `--native-prebuilt-only` son aquí un error de uso.
 - **Módulos nativos opcionales.** Un módulo con `optional = true` se deja fuera, con la advertencia `BUILD-OPTIONAL-NATIVE`, y no se inicia ningún compilador. En el archivo compilado, `Native.load` de ese módulo da un error en todas las máquinas, así que el paquete usa su otro camino, como cuando el módulo no se puede compilar.
 - **Advertencias.** `BUILD-SYSTEM-LIBRARY` nombra una biblioteca del sistema que el programa abre: cada máquina que ejecuta el archivo la necesita. `BUILD-SELF` marca `System.executable()`, que da el archivo compilado, no `agentica`. `BUILD-AOT`: el programa tiene funciones marcadas con `@Native(pure)`, y el archivo las ejecuta como bytecode.
-- **Otros errores.** `BUILD-OUTPUT`: OUT es una carpeta, un archivo fuente del programa o el `agentica` en ejecución, o no se puede escribir; un OUT anterior queda entonces como estaba. `BUILD-SIZE`: el programa ocupa más de 256 MiB. `BUILD-BASE`: el binario en ejecución no se puede copiar, o cambió durante la compilación. El código de salida es 1 para un problema del programa y 2 para cualquier otro.
+- **Otros errores.** `BUILD-OUTPUT`: OUT es una carpeta, un archivo fuente del programa, un `agentica.toml` o `agentica.lock`, o el `agentica` en ejecución, o no se puede escribir; un OUT anterior queda entonces como estaba. `BUILD-SIZE`: el programa ocupa más de 256 MiB. `BUILD-BASE`: el binario en ejecución no se puede copiar, o cambió durante la compilación. El código de salida es 1 para un problema del programa y 2 para cualquier otro.
 - **macOS.** El archivo lleva una firma ad hoc, sin identidad. macOS detiene un programa que alguien descarga con un navegador, salvo que esté notarizado: cada usuario debe permitirlo a mano en los ajustes del sistema, en Privacidad y seguridad ([los pasos de Apple](https://support.apple.com/en-us/102445)). Puedes firmar el archivo de nuevo con tu propia identidad, `codesign --force --sign IDENTITY app`; eso solo no quita el bloqueo. Todavía no se admite la notarización de estos archivos.
-- **Después de compilar.** No ejecutes `strip`, `objcopy` ni `upx` sobre el archivo: `strip` quita el programa, y el archivo entonces solo imprime un error. Firma un archivo de Windows después de compilarlo. Windows puede advertir sobre un archivo sin firma que no conoce. Distribuye la carpeta `licenses/` de la descarga de Agentica con tu archivo, y compila de nuevo para obtener una corrección de seguridad de una biblioteca incluida, como OpenSSL.
+- **Después de compilar.** No ejecutes `strip`, `objcopy` ni `upx` sobre el archivo: en Linux `strip` quita el programa, y el archivo entonces solo imprime un error. Firma un archivo de Windows después de compilarlo. Windows puede advertir sobre un archivo sin firma que no conoce. Distribuye la carpeta `licenses/` de la descarga de Agentica con tu archivo, y compila de nuevo para obtener una corrección de seguridad de una biblioteca incluida, como OpenSSL.
 
 ## Formato {#format}
 

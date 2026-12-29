@@ -30,6 +30,30 @@ end
 ## leaves nothing, and the new file does not get the signature that macOS keeps for a file that ran. On `macos` the
 ## file is a signed one (bytecode/exe_macho.agc), with the last part of `output` as its name.
 def write(base: String, before: String, output: String, payload: CarriedFile.Payload, macos: Bool) -> Written
+  written = write_checked(base, before, output, payload, macos)
+  case written
+    Written.BadBase(_) -> return Written.Changed if stamp(base) != before
+    _ -> written = written
+  end
+
+  written
+end
+
+private
+
+TIMEOUT_MS = 60_000
+# One File.read_bytes or File.write_bytes takes at most 1 MiB.
+PIECE = 1_048_576
+# rwxr-xr-x
+EXECUTABLE = 493
+
+# Where the slot of a binary of `size` bytes is.
+struct Slot
+  at: Int
+  size: Int
+end
+
+def write_checked(base: String, before: String, output: String, payload: CarriedFile.Payload, macos: Bool) -> Written
   opened = File.open(base, "read", TIMEOUT_MS)
   return Written.BadBase(opened.message) if !opened.ok?
 
@@ -46,20 +70,6 @@ def write(base: String, before: String, output: String, payload: CarriedFile.Pay
 
   _ = File.close(source, TIMEOUT_MS)
   written
-end
-
-private
-
-TIMEOUT_MS = 60_000
-# One File.read_bytes or File.write_bytes takes at most 1 MiB.
-PIECE = 1_048_576
-# rwxr-xr-x
-EXECUTABLE = 493
-
-# Where the slot of a binary of `size` bytes is.
-struct Slot
-  at: Int
-  size: Int
 end
 
 def find_slot(source: File.Handle) -> Result[Slot]
@@ -168,12 +178,12 @@ def fill_signed(path: String, pieces: List[Bytes]) -> Written
   save(path, size) do |out: File.Handle| write_pieces(out, pieces) end
 end
 
-# Makes the file at `path` of `size` bytes with `copy`, whose answer is the one of `copy` below.
-def save(path: String, size: Int, copy: Fn[File.Handle, Result[String]]) -> Written
+# Makes the file at `path` of `size` bytes with `fill_in`, whose answer is the one of `copy`.
+def save(path: String, size: Int, fill_in: Fn[File.Handle, Result[String]]) -> Written
   opened = File.open(path, "write", TIMEOUT_MS)
   return Written.Failed(opened.message) if !opened.ok?
 
-  copied = copy.call(opened.unwrap!)
+  copied = fill_in.call(opened.unwrap!)
   closed = File.close(opened.unwrap!, TIMEOUT_MS)
   return Written.Failed(copied.message) if !copied.ok?
   return Written.BadBase(copied.unwrap!) if copied.unwrap! != ""

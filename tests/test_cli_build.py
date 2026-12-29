@@ -252,11 +252,12 @@ def test_a_mistake_in_the_words_is_a_usage_error(tmp_path, words):
 
 def test_an_output_that_cannot_be_written_leaves_everything_as_it_was(tmp_path):
     write_tree(tmp_path, {"main.agc": 'import Lib from "lib"\n\n' + OK.replace('"ok"', "Lib.one()"),
-                          "lib.agc": "def one() -> Int = 1\n", "folder/old": "old"})
+                          "lib.agc": "def one() -> Int = 1\n", "folder/old": "old",
+                          "agentica.toml": 'name = "app"\n', "agentica.lock": "version = 1\n"})
     before = sorted(tmp_path.rglob("*"))
     outputs = ["folder/", "missing/app", binary()]
     if os.name == "posix":
-        outputs += ["folder", "missing/", "main.agc", "lib.agc", "/dev/null"]
+        outputs += ["folder", "missing/", "main.agc", "lib.agc", "agentica.toml", "agentica.lock", "/dev/null"]
         if (tmp_path / "MAIN.AGC").exists():
             outputs.append("MAIN.AGC")
     for output in outputs:

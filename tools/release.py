@@ -470,7 +470,8 @@ def built_smoke(s: Smoke, platform: str, install: Path, base: Path, floor: str) 
         app = away / (name + s.exe.suffix)
         s.run("build", "--exe", *flags, "built.agc", "-o", str(app))
         extra = app.stat().st_size - size
-        s.expect(f"{' '.join(['build --exe', *flags])} adds {extra} bytes, at most {BUILT_MAX_EXTRA + signature}",
+        s.expect(f"{' '.join(['build --exe', *flags])} adds {extra} bytes, more than {-signature} and at most "
+                 f"{BUILT_MAX_EXTRA + signature}",
                  -signature < extra <= BUILT_MAX_EXTRA + signature)
         s.expect("the file has the source text" if not flags else "the file does not have the source text",
                  (BUILT_COMMENT.encode() in app.read_bytes()) == (not flags))

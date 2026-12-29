@@ -103,6 +103,8 @@ private
 
 USAGE = "agentica [OPTIONS] build --exe [--no-source] FILE.agc [-o OUT]"
 OUTPUT_HELP = "name another file with -o OUT"
+# In any folder, so also the ones of a workspace or of a package beside the program.
+PROJECT_FILES = ["agentica.toml", "agentica.lock"]
 STAT_TIMEOUT_MS = 10_000
 MEGABYTE = 1_000_000
 
@@ -156,6 +158,8 @@ def output_problem(output: String, settings: Env.Settings, sources: List[String]
     taken = "the running agentica"
   elsif sources.any? { |source: String| Core.root?(real, source, settings) }
     taken = "a source file of the program"
+  elsif PROJECT_FILES.include?(real.replace("\\", "/").split("/").last)
+    taken = "the manifest or the lock of a project"
   end
 
   return none if taken == ""

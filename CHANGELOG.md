@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - With `--max-heap`, the memory of `Native.memory_pointer` and `Native.from_string` counts until it is freed: a buffer that does not fit fails with `RUNTIME-INVALID-COUNT` (#2432).
+- `agentica build --exe` refuses an existing `agentica.toml` or `agentica.lock` as its output (`BUILD-OUTPUT`) instead of replacing it (#2436).
 - Loops of `Float` operators run faster in compiled code: `+`, `-`, `*`, `/`, negation, `<`, `<=`, `>` and `>=` no longer call a function (#2462).
 
 ## [0.50.1] - 2026-12-28

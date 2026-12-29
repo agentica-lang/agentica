@@ -26,8 +26,9 @@ LOOP = "def main() -> Void\n  _i = 0\n  while true\n    _i += 1\n  end\nend\n"
 SPAWN = ('def main() -> Void\n  r = Process.spawn_captured("x", [], Process.Options(timeout_ms: 5000))\n'
          '  puts(r.ok?)\n  puts(r.message)\nend\n')
 
-carried_program = host_only(TARGET_OS == "darwin", "macOS asks for a signature, which a damaged file cannot have; "
-                                                   "tests/test_cli_build.py runs the signed files there")
+MACOS = TARGET_OS == "darwin"
+# The most bytes of a program here: on macOS it takes the place of one that the builder wrote.
+ROOM = 1 << 20
 
 
 class Carrier:
@@ -42,8 +43,16 @@ class Carrier:
         data = binary().read_bytes()
         assert data.count(MAGIC) == 1
         slot = data.index(MAGIC) + len(MAGIC)
-        self.head, self.tail = data[:slot], data[slot + SLOT.size:] + bytes(-len(data) % 16)
-        self.offset = len(self.head) + SLOT.size + len(self.tail)
+        if MACOS:
+            # The signature covers the program, so this is a file of the builder with room, changed and signed again.
+            from tests.test_exe_macho import Writer
+            [data] = Writer(folder).write([data], bytes(ROOM))
+            assert isinstance(data, bytes), data
+            self.offset = SLOT.unpack_from(data, slot)[0]
+            self.head, self.tail, self.end = data[:slot], data[slot + SLOT.size:self.offset], data[self.offset:]
+        else:
+            self.head, self.tail, self.end = data[:slot], data[slot + SLOT.size:] + bytes(-len(data) % 16), b""
+            self.offset = len(self.head) + SLOT.size + len(self.tail)
 
     def write(self, bytecode, *options, **changes):
         """Write the program; `changes` replace a field of the slot (offset, length, crc, format) or the payload."""
@@ -57,8 +66,12 @@ class Carrier:
         with open(self.path, "wb") as file:
             file.write(self.head + SLOT.pack(slot["offset"], slot["length"], slot["crc"], slot["format"]))
             file.write(self.tail)
-            file.write(payload)
+            assert len(payload) <= ROOM
+            file.write(payload + self.end[len(payload):])
         self.path.chmod(0o755)
+        if MACOS:
+            signed = run(["codesign", "--force", "--sign", "-", self.path])
+            assert signed.code == 0, signed
         return self.path
 
     def clear(self):
@@ -97,7 +110,6 @@ def test_the_binary_has_one_empty_slot():
     assert data[at:at + SLOT.size] == bytes(SLOT.size)
 
 
-@carried_program
 @pytest.mark.parametrize("words", [
     [], ["--version"], ["-h"], ["run", "--version"], ["--guest", "1"], ["--front-end", "x"],
     ["--", "two words", "", "ñandú"]])
@@ -109,7 +121,6 @@ def test_every_word_after_the_name_belongs_to_the_program(carrier, compiled, wor
     assert got.code == 3
 
 
-@carried_program
 def test_the_name_is_the_first_word_and_the_file_is_found_without_it(carrier, compiled, tmp_path):
     app = carrier.write(compiled(ECHO))
     names = ["app"] + ([""] if os.name == "posix" else [])
@@ -120,7 +131,6 @@ def test_the_name_is_the_first_word_and_the_file_is_found_without_it(carrier, co
         assert (got.returncode, first, got.stderr) == (3, name or str(app), b"")
 
 
-@carried_program
 def test_a_runtime_error_is_the_one_of_agentica_run(carrier, compiled):
     bytecode = compiled(CRASH)
     got = run([carrier.write(bytecode)], env=vm_environment())
@@ -128,7 +138,6 @@ def test_a_runtime_error_is_the_one_of_agentica_run(carrier, compiled):
     assert got.code == 1 and "main.agc:3" in got.stderr
 
 
-@carried_program
 def test_the_fixed_options_apply_and_win_over_their_variables(carrier, compiled):
     app = carrier.write(compiled(SEED), "--seed", "77")
     assert run([app, "--seed", "5"], env=vm_environment())[:2] == (0, "77\n")
@@ -143,7 +152,6 @@ def test_the_fixed_options_apply_and_win_over_their_variables(carrier, compiled)
     assert run([carrier.write(compiled(SEED), "--schedulers", "1")], env=four).code == 0
 
 
-@carried_program
 @pytest.mark.parametrize("options", [
     ["--driver-pid", "1"], ["--embedded", "runner"], ["--session"], ["--program-name", "other"]])
 def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options):
@@ -152,7 +160,6 @@ def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options
     assert got.stderr.startswith("%s: " % carrier.path) and options[0] in got.stderr
 
 
-@carried_program
 @pytest.mark.parametrize("changes, reason", [
     ({"format": 2}, "its format is unknown"),
     ({"offset": 0, "length": 0, "crc": 1, "format": 0}, "its format is unknown"),
@@ -168,22 +175,21 @@ def test_a_damaged_slot_or_program_is_one_clear_line(carrier, compiled, changes,
     carrier.refused("damaged program: " + reason)
 
 
-@carried_program
-def test_a_cut_changed_or_stripped_file_is_one_clear_line(carrier, compiled):
+def test_a_changed_program_is_one_clear_line(carrier, compiled):
+    bytecode = compiled(ECHO)
+    program = struct.pack("<I", 0) + bytecode.read_bytes()
+    carrier.write(bytecode, payload=program[:-1] + bytes([program[-1] ^ 1]), crc=zlib.crc32(program))
+    carrier.refused("damaged program: its checksum is wrong")
+
+
+@host_only(MACOS, "a file that was cut has no signature and cannot get one, and macOS asks for one")
+def test_a_cut_or_stripped_file_is_one_clear_line(carrier, compiled):
     bytecode = compiled(ECHO)
     whole = carrier.write(bytecode).stat().st_size
     for size in (whole - 1, carrier.offset):
         carrier.write(bytecode)
         os.truncate(carrier.path, size)
         carrier.refused("damaged program: " + CUT)
-
-    carrier.write(bytecode)
-    with open(carrier.path, "r+b") as file:
-        file.seek(whole - 1)
-        last = file.read(1)[0]
-        file.seek(whole - 1)
-        file.write(bytes([last ^ 1]))
-    carrier.refused("damaged program: its checksum is wrong")
 
     if sys.platform == "linux" and TARGET_OS == "linux" and (strip := optional_tool("strip")):
         stripped = carrier.path.with_name("stripped")
@@ -195,7 +201,6 @@ def test_a_cut_changed_or_stripped_file_is_one_clear_line(carrier, compiled):
             stripped.unlink(missing_ok=True)
 
 
-@carried_program
 def test_bytecode_of_another_version_is_refused(carrier, tmp_path):
     source = compile_text(ECHO, "main", tmp_path)
     data = source.read_bytes()
