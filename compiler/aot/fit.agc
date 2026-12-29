@@ -1,5 +1,6 @@
-## Which marked functions of a lowered program have only what the translation to C takes: numbers, Bools, control flow,
-## Task.pass and calls between such functions. The others stay bytecode, each with its reason.
+## Which marked functions of a lowered program have only what the translation to C takes: numbers, Bools, reads of
+## lists of numbers and of Bytes, control flow, Task.pass and calls between such functions. The others stay bytecode,
+## each with its reason.
 
 import Builtins from "../catalog/builtins"
 import RubyForm from "../check/ruby_form"
@@ -18,6 +19,10 @@ MAX_REGISTERS = 128
 # The time of a C compiler grows faster than the C function. gcc -O1 takes 8 s for 5,500 instructions and
 # 42 s for 11,000, and as long for the saved registers alone: 5 to 8 s for 5,300, 18 s for 10,400 and 46 s for 41,300.
 MAX_INSTRUCTIONS = 4000
+
+# What a read of a list counts as, for its C is that much longer: gcc -O2 takes 5 s for 250 reads and clang 8 s, and
+# both take 90 s or more for 800, past the KERNEL_TIMEOUT_MS that all the C of a program has (io/native_build.agc).
+LIST_READ_SIZE = 16
 
 MAX_STORES = 5000
 
@@ -56,15 +61,14 @@ private
 # Why an instruction has no C, by its op. The ops in neither this table nor COMPILED get OTHER_REASON.
 REASONS = {
   "global": "reads a module constant that is not one literal", "concat": "builds a String",
-  "to-text": "builds a String", "inspect": "builds a String", "list": "uses a List", "list-len": "uses a List",
-  "list-get": "uses a List", "map": "uses a Map", "map-get": "uses a Map", "struct": "uses a struct",
-  "field": "uses a struct", "struct-with": "uses a struct", "enum": "uses an enum or an Optional",
-  "is-variant": "uses an enum or an Optional", "payload": "uses an enum or an Optional",
-  "jump-variant": "uses an enum or an Optional", "try": "uses a Result", "try-step": "uses a Result",
-  "is-ok": "uses a Result", "result-value": "uses a Result", "closure": "uses a function value",
-  "call-value": "uses a function value", "range": "uses a Range value", "range-bounds": "uses a Range value",
-  "add-u": "uses a UInt64", "sub-u": "uses a UInt64", "mul-u": "uses a UInt64", "div-u": "uses a UInt64",
-  "mod-u": "uses a UInt64", "lt-u": "uses a UInt64", "le-u": "uses a UInt64",
+  "to-text": "builds a String", "inspect": "builds a String", "list": "builds a List", "map": "uses a Map",
+  "map-get": "uses a Map", "struct": "uses a struct", "field": "uses a struct", "struct-with": "uses a struct",
+  "enum": "uses an enum or an Optional", "is-variant": "uses an enum or an Optional",
+  "payload": "uses an enum or an Optional", "jump-variant": "uses an enum or an Optional", "try": "uses a Result",
+  "try-step": "uses a Result", "is-ok": "uses a Result", "result-value": "uses a Result",
+  "closure": "uses a function value", "call-value": "uses a function value", "range": "uses a Range value",
+  "range-bounds": "uses a Range value", "add-u": "uses a UInt64", "sub-u": "uses a UInt64", "mul-u": "uses a UInt64",
+  "div-u": "uses a UInt64", "mod-u": "uses a UInt64", "lt-u": "uses a UInt64", "le-u": "uses a UInt64",
 }
 
 OTHER_REASON = "uses an operation that has no C"
@@ -84,10 +88,14 @@ SIZED = {
 COMPILED = Set.new([
   "label", "step", "move", "add-i", "sub-i", "mul-i", "div-i", "mod-i", "neg-i", "lt-i", "le-i", "add-f", "sub-f",
   "mul-f", "div-f", "neg-f", "lt-f", "le-f", "eq", "ne", "same", "not", "jump", "jump-if-false", "jump-if-true",
-  "call", "tail-call", "return", "no-match",
+  "call", "tail-call", "return", "no-match", "list-len", "list-get",
 ])
 
 SCALARS = Set.new(["Int", "Float", "Bool"])
+
+NUMBERS = Set.new(["Int", "Float"])
+
+TAKEN = "an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes"
 
 enum Verdict
   Fits(Candidate)
@@ -166,9 +174,15 @@ def size_reason(circle: List[Kernel.Kernel]) -> Optional[String]
     circle = circle.map do |kernel| kernel.with(heads: kernel.heads.add(0)) end
   end
 
-  size = circle.map { |kernel| kernel.code.size }.sum
+  reads = circle.map { |kernel| Kernel.list_reads(kernel) }.sum
+  size = circle.map { |kernel| kernel.code.size }.sum + reads * (LIST_READ_SIZE - 1)
   if size > MAX_INSTRUCTIONS
-    return some("#{has} #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
+    counted = ""
+    if reads > 0
+      counted = " (each of the #{reads} reads of a list counts as #{LIST_READ_SIZE})"
+    end
+
+    return some("#{has} #{size} instructions#{counted}, more than the #{MAX_INSTRUCTIONS} that C code can have")
   end
 
   stores = circle.map { |kernel| Kernel.stores(kernel) }.sum
@@ -305,16 +319,27 @@ def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[Stri
   return some("is a native function") if !marks.params.has_key?(function.name)
 
   for param in marks.params[function.name]
-    if !SCALARS.include?(Types.tag(param.type))
-      return some("has a parameter that is not an Int, a Float or a Bool: #{param.name}")
-    end
+    return some("has a parameter that is not #{TAKEN}: #{param.name}") if !taken?(param.type)
   end
+
+  # The VM takes a number, a Bool or nothing back.
+  result = Types.tag(marks.results[function.name])
+  return some("returns a List") if result == "List"
+  return some("returns a Bytes") if result == "Bytes"
 
   if function.slots > MAX_REGISTERS
     return some("needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have")
   end
 
   none
+end
+
+def taken?(type: Types.Type) -> Bool
+  case type
+    Types.Type.List(item) -> NUMBERS.include?(Types.tag(item))
+    Types.Type.Bytes -> true
+    _ -> SCALARS.include?(Types.tag(type))
+  end
 end
 
 def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
@@ -324,7 +349,7 @@ def instr_reason(program: Ir.Program, instr: Ir.Instr) -> Optional[String]
   return const_reason(instr.imm) if op == "const"
 
   if op == "call-builtin"
-    return none if instr.name == Kernel.PASS or instr.name == Kernel.TO_FLOAT
+    return none if instr.name == Kernel.PASS or Kernel.OPERATORS.has_key?(instr.name)
 
     return some(builtin_reason(instr.name))
   end
@@ -374,7 +399,7 @@ def const_reason(imm: Ir.Imm) -> Optional[String]
     Ir.Imm.UInt64(_) -> some("uses a UInt64")
     Ir.Imm.Float32(_) -> some("uses a Float32")
     Ir.Imm.Text(_) -> some("uses a String")
-    Ir.Imm.Bytes(_) -> some("uses Bytes")
+    Ir.Imm.Bytes(_) -> some("has a Bytes literal")
     Ir.Imm.Type(_) -> some(OTHER_REASON)
   end
 end

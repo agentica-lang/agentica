@@ -1,32 +1,42 @@
 refused fn0 "constant" at refused.agc:14:35: reads a module constant that is not one literal
 refused fn1 "text" at refused.agc:16:27: builds a String
-refused fn2 "takes_text" at refused.agc:18:1: has a parameter that is not an Int, a Float or a Bool: s
-refused fn3 "takes_int8" at refused.agc:20:1: has a parameter that is not an Int, a Float or a Bool: n
-refused fn4 "generic" at refused.agc:22:1: has a parameter that is not an Int, a Float or a Bool: x
-refused fn5 "list" at refused.agc:24:27: uses a List
-refused fn6 "struct_of" at refused.agc:26:32: uses a struct
-refused fn7 "optional" at refused.agc:28:32: uses an enum or an Optional
-refused fn8 "result" at refused.agc:30:37: uses a Result
-refused fn9 "failed" at refused.agc:32:37: uses a Result
-refused fn10 "nothing" at refused.agc:34:33: uses a Result
-refused fn11 "power" at refused.agc:36:28: calls int.pow, which has no C
-refused fn12 "rounded" at refused.agc:38:32: calls float.floor, which has no C
-refused fn13 "shown" at refused.agc:40:33: calls float.to_s, which has no C
-refused fn14 "packed" at refused.agc:42:29: builds a String
-refused fn15 "small" at refused.agc:46:5: uses an Int8
-refused fn16 "small_result" at refused.agc:51:3: uses an Int8
-refused fn17 "small_unsigned" at refused.agc:56:5: uses a UInt8
-refused fn18 "small_product" at refused.agc:61:5: uses a UInt32
-refused fn19 "small_shift" at refused.agc:66:3: uses an Int16
-refused fn20 "widened" at refused.agc:71:3: uses a narrow integer
-refused fn21 "narrowed" at refused.agc:74:34: uses a UInt16
-refused fn22 "block" at refused.agc:77:7: uses a function value
-refused fn23 "range" at refused.agc:82:8: uses a Range value
-refused fn24 "prints" at refused.agc:92:3: calls puts, which has no C
-refused fn25 "map" at refused.agc:95:26: uses a Map
-refused fn26 "none_of" at refused.agc:98:26: uses an enum or an Optional
-refused fn27 "literal" at refused.agc:103:10: uses a String
-refused fn28 "wide" at refused.agc:107:30: uses a UInt64
-refused fn29 "narrow" at refused.agc:109:33: uses a Float32
-refused fn30 "two_reasons" at refused.agc:111:34: uses a List
-refused fn32 "inner" at refused.agc:11:30: builds a String
+refused fn2 "takes_text" at refused.agc:18:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: s
+refused fn3 "takes_int8" at refused.agc:20:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: n
+refused fn4 "generic" at refused.agc:22:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: x
+refused fn5 "list" at refused.agc:24:27: builds a List
+refused fn6 "list_of_text" at refused.agc:26:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: xs
+refused fn7 "list_of_bools" at refused.agc:28:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: xs
+refused fn8 "list_of_lists" at refused.agc:30:1: has a parameter that is not an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes: xs
+refused fn9 "gives_list" at refused.agc:32:1: returns a List
+refused fn10 "gives_bytes" at refused.agc:34:1: returns a Bytes
+refused fn11 "longer" at refused.agc:36:36: calls list.push, which has no C
+refused fn12 "cut" at refused.agc:38:31: calls bytes.slice, which has no C
+refused fn13 "summed" at refused.agc:40:40: calls list.sum, which has no C
+refused fn14 "same_list" at refused.agc:42:43: compares two values that are not an Int, a Float or a Bool
+refused fn15 "literal_bytes" at refused.agc:44:36: has a Bytes literal
+refused fn16 "struct_of" at refused.agc:46:32: uses a struct
+refused fn17 "optional" at refused.agc:48:32: uses an enum or an Optional
+refused fn18 "result" at refused.agc:50:37: uses a Result
+refused fn19 "failed" at refused.agc:52:37: uses a Result
+refused fn20 "nothing" at refused.agc:54:33: uses a Result
+refused fn21 "power" at refused.agc:56:28: calls int.pow, which has no C
+refused fn22 "rounded" at refused.agc:58:32: calls float.floor, which has no C
+refused fn23 "shown" at refused.agc:60:33: calls float.to_s, which has no C
+refused fn24 "packed" at refused.agc:62:29: builds a String
+refused fn25 "small" at refused.agc:66:5: uses an Int8
+refused fn26 "small_result" at refused.agc:71:3: uses an Int8
+refused fn27 "small_unsigned" at refused.agc:76:5: uses a UInt8
+refused fn28 "small_product" at refused.agc:81:5: uses a UInt32
+refused fn29 "small_shift" at refused.agc:86:3: uses an Int16
+refused fn30 "widened" at refused.agc:91:3: uses a narrow integer
+refused fn31 "narrowed" at refused.agc:94:34: uses a UInt16
+refused fn32 "block" at refused.agc:97:7: uses a function value
+refused fn33 "range" at refused.agc:102:8: uses a Range value
+refused fn34 "prints" at refused.agc:112:3: calls puts, which has no C
+refused fn35 "map" at refused.agc:115:26: uses a Map
+refused fn36 "none_of" at refused.agc:118:26: uses an enum or an Optional
+refused fn37 "literal" at refused.agc:123:10: uses a String
+refused fn38 "wide" at refused.agc:127:30: uses a UInt64
+refused fn39 "narrow" at refused.agc:129:33: uses a Float32
+refused fn40 "two_reasons" at refused.agc:131:34: builds a List
+refused fn42 "inner" at refused.agc:11:30: builds a String

@@ -2,16 +2,18 @@ entered fn0 "grid"
 entered fn1 "fib"
 entered fn3 "even?"
 entered fn4 "odd?"
+entered fn6 "reads"
 idle fn5 "alone"
 #define AGC_AOT_GENERATED
 #include "agentica_aot.h"
 
-_Static_assert(AGC_AOT_VERSION == 1 && AGC_AOT_REGISTERS == 128, "another contract");
+_Static_assert(AGC_AOT_VERSION == 2 && AGC_AOT_REGISTERS == 128, "another contract");
 
 static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1, agc_aot_value r2);
 static agc_aot_status f1_fib(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0);
 static agc_aot_status f2_settle(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0);
 static agc_aot_status f3_even_(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, uint32_t entry, agc_aot_value r0);
+static agc_aot_status f6_reads(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1);
 
 static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1, agc_aot_value r2) {
   int64_t left = call->left;
@@ -290,6 +292,101 @@ give_up:
   return AGC_AOT_GIVE_UP;
 }
 
+static agc_aot_status f6_reads(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1) {
+  int64_t left = call->left;
+  agc_aot_value r2 = agc_aot_void();
+  agc_aot_value r3 = agc_aot_void();
+  agc_aot_value r4 = agc_aot_void();
+  agc_aot_value r5 = agc_aot_void();
+  agc_aot_value r6 = agc_aot_void();
+  agc_aot_value r7 = agc_aot_void();
+  agc_aot_value r8 = agc_aot_void();
+  agc_aot_value r9 = agc_aot_void();
+  agc_aot_value r10 = agc_aot_void();
+  agc_aot_value r11 = agc_aot_void();
+  agc_aot_value r12 = agc_aot_void();
+  (void)depth; (void)frame; (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)r5; (void)r6; (void)r7; (void)r8; (void)r9; (void)r10; (void)r11; (void)r12;
+  if (call->pc != 0) {
+    r0 = frame[0]; r1 = frame[1]; r2 = frame[2]; r3 = frame[3]; r4 = frame[4]; r5 = frame[5]; r6 = frame[6]; r7 = frame[7]; r8 = frame[8]; r9 = frame[9]; r10 = frame[10]; r11 = frame[11]; r12 = frame[12];
+    switch (call->pc) {
+      case 12: goto P12;
+      default: goto give_up;
+    }
+  }
+  left -= 4;
+  r2 = agc_aot_float_bits(UINT64_C(0));
+  r3 = r0;
+  r4 = agc_aot_int(INT64_C(0));
+  if (!agc_aot_list_size(&r5, r3)) goto give_up;
+  r7 = agc_aot_int(INT64_C(1));
+  goto L6_13;
+L6_7:;
+  if (AGC_AOT_RARE(left <= 0)) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; frame[12] = r12; agc_aot_save(call, 7, left, call->tail);
+    }
+  }
+  left -= 1;
+  if (!agc_aot_list_get(&r8, r3, r4)) goto give_up;
+  left -= 5;
+  if (!agc_aot_add_f(&r2, r2, r8)) goto give_up;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  r9 = agc_aot_void();
+  frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; frame[12] = r12; agc_aot_save(call, 12, left, call->tail);
+  call->left = left;
+  return AGC_AOT_PASS;
+P12:;
+  if (!agc_aot_add_i(&r4, r4, r7)) goto give_up;
+L6_13:;
+  if (!agc_aot_lt_i(&r6, r4, r5)) goto give_up;
+  if (r6.as.b) goto L6_7;
+  left -= 5;
+  r3 = agc_aot_int(INT64_C(0));
+  r6 = r1;
+  if (!agc_aot_bytes_length(&r6, r6)) goto give_up;
+  r4 = r6;
+  if (!agc_aot_lt_i(&r5, r3, r4)) goto give_up;
+  if (!r5.as.b) goto L6_35;
+  r6 = agc_aot_int(INT64_C(1));
+  if (!agc_aot_sub_i(&r4, r4, r6)) goto give_up;
+L6_24:;
+  if (AGC_AOT_RARE(left <= 0)) {
+    if (!agc_aot_more(call, &left)) goto give_up;
+    if (frame) {
+      frame[0] = r0; frame[1] = r1; frame[2] = r2; frame[3] = r3; frame[4] = r4; frame[5] = r5; frame[6] = r6; frame[7] = r7; frame[8] = r8; frame[9] = r9; frame[10] = r10; frame[11] = r11; frame[12] = r12; agc_aot_save(call, 24, left, call->tail);
+    }
+  }
+  left -= 9;
+  r11 = r1;
+  r12 = r3;
+  if (!agc_aot_bytes_at(&r11, r11, r12)) goto give_up;
+  r10 = r11;
+  if (!agc_aot_list_get(&r9, r0, r10)) goto give_up;
+  if (!agc_aot_add_f(&r2, r2, r9)) goto give_up;
+  if (!agc_aot_eq(&r7, r3, r4)) goto give_up;
+  if (r7.as.b) goto L6_35;
+  if (!agc_aot_add_i(&r3, r3, r6)) goto give_up;
+  goto L6_24;
+L6_35:;
+  left -= 6;
+  r4 = r0;
+  if (!agc_aot_list_size(&r4, r4)) goto give_up;
+  if (!agc_aot_to_f(&r4, r4)) goto give_up;
+  if (!agc_aot_add_f(&r3, r2, r4)) goto give_up;
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r3;
+  return AGC_AOT_RETURN;
+  r3 = agc_aot_void();
+  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;
+  call->left = left;
+  *result = r3;
+  return AGC_AOT_RETURN;
+give_up:
+  return AGC_AOT_GIVE_UP;
+}
+
 static agc_aot_status enter0(agc_aot_call *call, agc_aot_value *frame) {
   return f0_grid(call, call->depth, frame, &call->result, frame[0], frame[1], frame[2]);
 }
@@ -317,15 +414,22 @@ static agc_aot_status enter4(agc_aot_call *call, agc_aot_value *frame) {
 
 static const uint32_t points4[] = {0};
 
+static agc_aot_status enter6(agc_aot_call *call, agc_aot_value *frame) {
+  return f6_reads(call, call->depth, frame, &call->result, frame[0], frame[1]);
+}
+
+static const uint32_t points6[] = {0, 12};
+
 static const agc_aot_function functions[] = {
   {0, 3, 12, 72, points0, 2, enter0},
   {1, 1, 5, 19, points1, 1, enter1},
   {3, 1, 3, 13, points3, 1, enter3},
   {4, 1, 3, 13, points4, 1, enter4},
+  {6, 2, 13, 43, points6, 2, enter6},
 };
 
 AGC_AOT_EXPORT const agc_aot_library agentica_aot = {
-  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 4,
+  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 5,
   {FINGERPRINT},
 };
 

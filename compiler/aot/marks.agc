@@ -7,17 +7,18 @@ import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Types from "../syntax/types"
 
-## A parameter as declared. The type is Unknown where the checker recorded none.
+## A parameter as declared.
 struct Param
   name: String
   type: Types.Type
 end
 
-## The linked names of the marked functions, and the parameters of the functions with a body by linked name: none when
-## nothing is marked.
+## The linked names of the marked functions, and the parameters and results of the functions with a body by linked
+## name: none when nothing is marked.
 struct Marks
   marked: Set[String]
   params: Map[String, List[Param]]
+  results: Map[String, Types.Type]
 end
 
 def of(checked: Checker.Checked) -> Marks
@@ -44,22 +45,30 @@ def of(checked: Checker.Checked) -> Marks
     end
   end
 
-  return Marks(marked: marked, params: {}) if marked.empty?
+  return Marks(marked: marked, params: {}, results: {}) if marked.empty?
 
-  Marks(marked: marked, params: params_of(checked))
+  params: Map[String, List[Param]] = {}
+  results: Map[String, Types.Type] = {}
+  for node in with_body(checked)
+    own = node.params.map do |param| Param(name: param.name, type: bound(checked, param.id)) end
+    params = params.put(node.name, own)
+    results = results.put(node.name, bound(checked, node.result.id))
+  end
+
+  Marks(marked: marked, params: params, results: results)
 end
 
 private
 
-def params_of(checked: Checker.Checked) -> Map[String, List[Param]]
-  found: Map[String, List[Param]] = {}
+def with_body(checked: Checker.Checked) -> List[Ast.FunctionDecl]
+  found: List[Ast.FunctionDecl] = []
   for module in checked.program
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) ->
           next if node.native.some? or node.host.some?
 
-          found = found.put(node.name, node.params.map do |param| typed(checked, param) end)
+          found = found.push(node)
         _ -> next
       end
     end
@@ -68,9 +77,5 @@ def params_of(checked: Checker.Checked) -> Map[String, List[Param]]
   found
 end
 
-def typed(checked: Checker.Checked, param: Ast.Param) -> Param
-  types = checked.bound.get(param.id, [])
-  return Param(name: param.name, type: Types.Type.Unknown) if types.empty?
-
-  Param(name: param.name, type: types[0])
-end
+# The type of a parameter or a result, Unknown where the checker recorded none.
+def bound(checked: Checker.Checked, id: Int) -> Types.Type = checked.bound.get(id, [Types.Type.Unknown])[0]
