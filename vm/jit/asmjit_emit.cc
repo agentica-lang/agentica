@@ -10,7 +10,7 @@
  *   no entries at fixed offsets: a start at another pc than 0 goes through a table of entry stubs, and only the pcs
  *   where an exit comes back have one. Any other pc answers INTERPRET, and the interpreter runs that one instruction.
  * - A native CALL is an invoke, and a RETURN to it gives RETURNED and the tag in the low half of the result and the
- *   payload in a second result (rdx).
+ *   payload in a second result.
  * - The Compiler cannot jump from one function into another. A TAIL_CALL of another function replaces the frame and
  *   returns TAILED with the code to run in the second result, to a loop at the call (or in run_compiled), so the C
  *   stack does not grow, but each one costs a return and an indirect call where a jump would do.
@@ -64,9 +64,18 @@ constexpr uint64_t MOST_JOINS = 300000000;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
 
-/* The operations that the generator writes its code with, for x86-64. An operand is a machine register, a place in memory
-   or a constant that `fits`. The last compare, or arithmetic that says so, is what jump_if asks about. s0 to s3, v0 and v1
-   are scratch, and an operation says which ones it takes. Nothing here knows of State. */
+/* The operations that the generator writes its code with, for x86-64. Nothing here knows of State. What the generator
+   counts on, for any architecture:
+   - An operand is a machine register, a place in memory or a constant, and an operation takes every constant of its
+     parameter's type. `fits` only says which ones the generator leaves as constants (Generator::word); the others it
+     keeps in registers.
+   - A compare, `sub`, `subtract` and what answers a condition set the flags for the jump_if, set_bool or jump_when that
+     comes directly after it. Any other operation may change them.
+   - R is the result. It may be X. It is Y only when X is too, since X may go to R first; in the MUL of `compute` it is
+     neither.
+   - An operation of 32 bits clears the upper half of R. compare32, compare8, jump_zero32 and jump_not_zero32 read the
+     lower bits alone, whatever is above them.
+   - s0 to s3, v0 and v1 are scratch, and an operation says which ones it takes. */
 struct Machine {
   static constexpr CondCode Equal = CondCode::kE, Unequal = CondCode::kNE, Less = CondCode::kL, LessEqual = CondCode::kLE,
                             Below = CondCode::kB, BelowEqual = CondCode::kBE, Above = CondCode::kA,
@@ -106,7 +115,8 @@ struct Machine {
   void load(const Gp &r, const Mem &from) { cc.mov(r, from); }
   void load32(const Gp &r, const Mem &from) { cc.mov(r.r32(), from); }
   void load8(const Gp &r, const Mem &from) { cc.emit(x86::Inst::kIdMovzx, r.r32(), sized(from, 1)); }
-  /* What another thread wrote before it stored R's value at [FROM] is seen after this. */
+  /* What another thread wrote before it stored R's value at [FROM] is seen after this by loads. That is not enough to
+     run code that it wrote: a processor whose instruction fetch is not coherent must synchronize that too. */
   void load_acquire(const Gp &r, const Gp &from) { cc.mov(r, x86::ptr(from)); }
   void store(const Mem &to, const Gp &x) { cc.mov(to, x); }
   void store32(const Mem &to, const Gp &x) { cc.mov(to, x.r32()); }
@@ -194,7 +204,8 @@ struct Machine {
   void subtract(const Mem &at, uint32_t by) { cc.emit(x86::Inst::kIdSub, sized(at, 8), Imm(by)); }
   void add_back(const Mem &at, uint32_t by) { cc.emit(x86::Inst::kIdAdd, sized(at, 8), Imm(by)); }
 
-  /* R = X OP Y for ADD, SUB and MUL, or -X. Answers the condition of an overflow; R has the wrapped result then. */
+  /* R = X OP Y for ADD, SUB and MUL, or -X. X and Y may both be constants. Answers the condition of an overflow; R has
+     the wrapped result then. */
   CondCode compute(agc_asm_op op, const Gp &r, const Operand &x, const Operand &y) {
     if (op == ASM_MUL && y.is_imm() && !x.is_imm()) {
       cc.emit(x86::Inst::kIdImul, r, sized(x, 8), y);
@@ -235,7 +246,7 @@ struct Machine {
     else move(r, x);
   }
   void flip_sign(const Gp &r) { cc.btc(r, 63); }
-  /* R = X OP Y, for FADD to FDIV; R is not Y. */
+  /* R = X OP Y, for FADD to FDIV. */
   void compute_real(agc_asm_op op, const Vec &r, const Vec &x, const Operand &y) {
     static constexpr InstId ids[] = {x86::Inst::kIdAddsd, x86::Inst::kIdSubsd, x86::Inst::kIdMulsd, x86::Inst::kIdDivsd};
     if (x.id() != r.id()) cc.movaps(r, x);
@@ -250,9 +261,8 @@ struct Machine {
     cc.xorps(r, r);
     cc.emit(x86::Inst::kIdCvtsi2sd, r, sized(x, 8));
   }
-  /* To ZERO when X is 0.0 or -0.0, and not for a NaN. Takes v0. */
-  void jump_real_zero(const Vec &x, const Label &zero) {
-    Label fine = cc.new_label();
+  /* To ZERO when X is 0.0 or -0.0, and not for a NaN. FINE is a new label, for this alone. Takes v0. */
+  void jump_real_zero(const Vec &x, const Label &zero, const Label &fine) {
     cc.xorps(v0, v0);
     cc.ucomisd(x, v0);
     cc.jne(fine);
@@ -792,8 +802,8 @@ struct Generator : Machine {
     sub(s2, x, s0);
     define(t.a, ASM_T_INT, s2);
   }
-  /* DIV and MOD, which round to zero. The smallest Int by -1 overflows, and traps in the idiv of x86-64: the quotient by
-     -1 is the negation, which shows that, and the rest is 0. */
+  /* DIV and MOD, which round to zero. The smallest Int by -1 overflows, which a machine's division does not
+     report (it traps, or wraps): the quotient by -1 is the negation, which does, and the rest is 0. */
   void division(const agc_asm_instr &t, uint32_t pc) {
     bool mod = t.op == ASM_MOD;
     need_ints(t, pc, true);
@@ -951,7 +961,8 @@ struct Generator : Machine {
     }
     if (t.op == ASM_FDIV && !(now.fixed & bit(c) && constants[slot(c)] << 1)) {
       Vec y = real_register(word(c), v1);
-      jump_real_zero(y, exit_at(o.division_by_zero, pc));
+      Label fine = cc.new_label();
+      jump_real_zero(y, exit_at(o.division_by_zero, pc), fine);
     }
     Operand x = word(b), y = real_word(c, v1);
     Vec r = bit(t.a) && (t.a == b || t.a != c) ? real_of(slot(t.a)) : v0;
