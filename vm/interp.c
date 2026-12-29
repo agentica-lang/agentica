@@ -1485,7 +1485,8 @@ static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc
   if (!code || frame->pc >= f->count) return COMPILED_NONE;
   agc_frame *const entry = frame;
   agc_value *R = t->regs + frame->base;
-  uint32_t pc = frame->pc, depth = t->frame_count;
+  uint64_t pc = frame->pc;
+  uint32_t depth = t->frame_count;
   for (;;) {
     agc_jit_sync();
 #if AGC_LEAF_CHECK
@@ -1519,6 +1520,7 @@ static __attribute__((noinline)) AGC_JIT_CALLER compiled_result run_compiled(agc
         step_slow(vm, f->code[out.pc].a, f->spans[out.pc]);
         if (vm->yield) return COMPILED_YIELD;
         break;
+      case AGC_JIT_EXIT_TAILED: continue; /* the callee's frame, which has its tail flag set, was read above */
       case AGC_JIT_EXIT_COST:
         if (apply_cost(vm)) return COMPILED_YIELD;
         break;
