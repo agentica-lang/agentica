@@ -13,6 +13,7 @@
 
 typedef union { uint64_t alignment; unsigned char bytes[512]; } directory_snapshot;
 typedef struct { const char *name; ULONG tag; DWORD access; } swap_case;
+typedef union { ULONG alignment; unsigned char bytes[16384]; } reparse_data;
 
 static wchar_t victim[4096], away[4096], outside[4096];
 static directory_snapshot snapshot;
@@ -189,6 +190,9 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
 static wchar_t hollow[4096], beyond[4096], beyond_tree[4096], beyond_kept[4096];
 static const swap_case *swap;
 static bool swapped;
+static DWORD swap_error;
+static reparse_data symlink_data;
+static DWORD symlink_size;
 
 static bool exists(const wchar_t *path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
 
@@ -203,45 +207,64 @@ static bool enable_symlink_privilege(void) {
   return enabled;
 }
 
-/* Makes the empty folder `hollow` a link to `beyond` through a handle with only swap->access: a junction, or a
-   directory symbolic link whose target is relative. */
+/* Lets Windows write the reparse data of a directory symbolic link with the relative target "beyond", through a link
+   in the folder that `hollow` is in. */
+static void read_symlink_data(const wchar_t *root) {
+  wchar_t pattern[4096];
+  child_path(pattern, root, L"pattern");
+  assert(CreateSymbolicLinkW(pattern, L"beyond", SYMBOLIC_LINK_FLAG_DIRECTORY));
+  HANDLE link = CreateFileW(pattern, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  assert(link != INVALID_HANDLE_VALUE);
+  assert(DeviceIoControl(link, FSCTL_GET_REPARSE_POINT, NULL, 0, symlink_data.bytes, sizeof symlink_data.bytes,
+                         &symlink_size, NULL));
+  assert(CloseHandle(link));
+  assert(RemoveDirectoryW(pattern));
+}
+
+/* Makes the empty folder `hollow` a link to `beyond` through a handle with only swap->access. */
 static void make_hollow_a_link(void) {
-  union { ULONG alignment; unsigned char bytes[16384]; } buffer = {0};
-  bool junction = swap->tag == IO_REPARSE_TAG_MOUNT_POINT;
-  wchar_t target[4200] = L"beyond";
-  if (junction) assert(swprintf(target, 4200, L"\\??\\%ls", beyond) > 0);
-  /* The system does not turn '/' into '\\' in this name. */
-  for (wchar_t *at = target; *at; at++) if (*at == L'/') *at = L'\\';
-  USHORT name = (USHORT)(wcslen(target) * sizeof(wchar_t));
-  /* REPARSE_DATA_BUFFER, which the user headers lack: the tag, the length of what follows the first 8 bytes, the
-     offset and length of the substitute name and of an empty print name, the flags of a symbolic link (1: relative),
-     and both names with their final zeros. */
-  size_t names = junction ? 16 : 20, size = names + name + 2 * sizeof(wchar_t);
-  USHORT fields[] = {(USHORT)(size - 8), 0, 0, name, (USHORT)(name + sizeof(wchar_t)), 0};
-  assert(size <= sizeof buffer.bytes);
-  memcpy(buffer.bytes, &swap->tag, sizeof swap->tag);
-  memcpy(buffer.bytes + 4, fields, sizeof fields);
-  if (!junction) buffer.bytes[16] = 1;
-  memcpy(buffer.bytes + names, target, name);
+  reparse_data buffer;
+  memset(&buffer, 0, sizeof buffer);
+  DWORD size = symlink_size;
+  if (swap->tag == IO_REPARSE_TAG_SYMLINK) {
+    memcpy(buffer.bytes, symlink_data.bytes, size);
+  } else {
+    wchar_t target[4200];
+    assert(swprintf(target, 4200, L"\\??\\%ls", beyond) > 0);
+    /* The system does not turn '/' into '\\' in this name. */
+    for (wchar_t *at = target; *at; at++) if (*at == L'/') *at = L'\\';
+    USHORT name = (USHORT)(wcslen(target) * sizeof(wchar_t));
+    /* REPARSE_DATA_BUFFER of a mount point, which the user headers lack: the tag, the length of what follows the
+       first 8 bytes, the offset and length of the substitute name and of an empty print name, and both names with
+       their final zeros. */
+    size = 20u + name;
+    USHORT fields[] = {(USHORT)(size - 8), 0, 0, name, (USHORT)(name + sizeof(wchar_t)), 0};
+    assert(size <= sizeof buffer.bytes);
+    memcpy(buffer.bytes, &swap->tag, sizeof swap->tag);
+    memcpy(buffer.bytes + 4, fields, sizeof fields);
+    memcpy(buffer.bytes + 16, target, name);
+  }
   HANDLE folder = CreateFileW(hollow, swap->access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                               OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   DWORD returned;
   swapped = folder != INVALID_HANDLE_VALUE &&
-            DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.bytes, (DWORD)size, NULL, 0, &returned, NULL);
-  if (!swapped) fprintf(stderr, "%s, access %lx: cannot make the link, error %lu\n", swap->name, swap->access,
-                        GetLastError());
+            DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.bytes, size, NULL, 0, &returned, NULL);
+  swap_error = swapped ? 0 : GetLastError();
   if (folder != INVALID_HANDLE_VALUE) CloseHandle(folder);
 }
 
-/* Prints the outcome of one case and gives 1 when it is not safe. */
+/* Prints the outcome of one step and gives 1 unless it is safe. A step whose link was not made, or leads nowhere
+   though its target is there, proves nothing: NOT TRIED. */
 static unsigned swap_outcome(const char *step, bool opened, int error, bool accepted) {
   wchar_t through[4096];
   child_path(through, hollow, L"tree\\keep");
-  bool leads = exists(through), kept = exists(beyond_kept), safe = swapped && leads && kept && !opened && accepted;
-  fprintf(stderr, "%s, access %lx, %s: %s, opened %d, errno %d, status %08lx, link leads there %d, kept %d\n",
-          swap->name, swap->access, step, safe ? "safe" : "NOT SAFE", opened, error, (unsigned long)tree_status, leads,
-          kept);
-  return safe ? 0 : 1;
+  bool leads = exists(through), kept = exists(beyond_kept), safe = kept && !opened && accepted;
+  const char *outcome = !swapped || (safe && !leads) ? "NOT TRIED" : safe ? "safe" : "NOT SAFE";
+  fprintf(stderr, "%s, access %lx, %s: %s, link error %lu, opened %d, errno %d, status %08lx, link leads there %d, "
+                  "kept %d\n", swap->name, swap->access, step, outcome, swap_error, opened, error,
+          (unsigned long)tree_status, leads, kept);
+  return strcmp(outcome, "safe") != 0;
 }
 
 /* An empty parent that becomes a link while the removal holds it. Whatever error Windows gives, nothing behind the
@@ -264,7 +287,11 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
   assert(base != INVALID_HANDLE_VALUE);
   bool symlinks = enable_symlink_privilege();
-  unsigned unsafe = 0;
+  if (symlinks) {
+    read_symlink_data(root);
+    assert(enable_symlink_privilege());
+  }
+  unsigned failed = 0;
   for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
     swap = &cases[k];
     if (swap->tag == IO_REPARSE_TAG_SYMLINK && !symlinks) {
@@ -283,7 +310,7 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
       int error = errno;
       bool opened = entry != INVALID_HANDLE_VALUE;
       if (opened) CloseHandle(entry);
-      unsafe += swap_outcome(parent ? "open as a parent" : "open to remove", opened, error,
+      failed += swap_outcome(parent ? "open as a parent" : "open to remove", opened, error,
                              error == ENOENT || error == ELOOP);
     }
     assert(CloseHandle(held));
@@ -291,14 +318,15 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
 
     assert(CreateDirectoryW(hollow, NULL));
     swapped = false;
+    swap_error = 0;
     before_open_of_tree = make_hollow_a_link;
     int result = remove_wide(hollow_tree);
     before_open_of_tree = NULL;
-    unsafe += swap_outcome("whole removal", false, result, result == 0 || result == ENOENT || result == ELOOP);
+    failed += swap_outcome("whole removal", false, result, result == 0 || result == ENOENT || result == ELOOP);
     assert(RemoveDirectoryW(hollow));
   }
   assert(CloseHandle(base));
-  assert(unsafe == 0);
+  assert(failed == 0);
   assert(remove_wide(beyond) == 0);
 }
 
