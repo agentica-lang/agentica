@@ -6,12 +6,14 @@
  * a machine register and goes to the frame only at an exit or where C reads it; every other value stays in the frame.
  * Core layer.
  */
+#define _DEFAULT_SOURCE 1 /* PROBE AID */
 #include "asmjit_emit.h"
 #include "jit.h"
 
 #include <string.h>
 
 #if AGC_JIT_ASMJIT
+#include "probe_aid.h"
 
 #define SAME_TAG(name, tag) \
   _Static_assert((int)ASM_T_##name == (int)AGC_T_##tag, "asmjit_emit.h names the tags of value.h")
@@ -998,6 +1000,14 @@ size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **c
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "asmjit refused function=%.*s reason=%s", agc_trace_len(f->name->bytes),
               f->name->data, report.why);
   *code = bytes;
+  uint32_t n = atomic_fetch_add(&made_count, 1) % MADE;
+  made[n].f = f;
+  made[n].code = bytes;
+  made[n].size = size;
+  atomic_store(&made_jit, jit);
+  if (!size)
+    fprintf(stderr, "PROBE refused function=%.*s count=%u reason=%s\n", (int)f->name->bytes, f->name->data, f->count,
+            report.why);
   return size;
 }
 #else
