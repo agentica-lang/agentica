@@ -13,6 +13,7 @@ import Source from "../syntax/source"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
 import Ir from "ir"
+import Keep from "lower_keep"
 import State from "lower_state"
 import Lowering from "lowering"
 
@@ -38,7 +39,8 @@ def lower_text_after(path: String, settings: Env.Settings, frames: Int) -> Strin
   end
 end
 
-## What each module gives to the program, one line per module: its key and the value.
+## What each module gives to the program, one line per module: its key, why it cannot be kept (lower_keep.agc) or
+## nothing, and the value.
 def parts_text(path: String, settings: Env.Settings) -> String
   case Linker.link_file(path, settings)
     Linker.Linking.Failed(failure) -> LinkText.root_failure_text(settings.workspace, path, failure)
@@ -49,7 +51,12 @@ def parts_text(path: String, settings: Env.Settings) -> String
           parts = Lowering.parts(linked, checked)
           return problem_text(settings.workspace, linked.root_dir, Failure.unpack(parts.message)) if !parts.ok?
 
-          parts.unwrap!.map { |part: State.Part| "#{part.key}\t#{part.inspect}" }.join("\n")
+          refused = Keep.refused(linked, checked, parts.unwrap!)
+          lines = parts.unwrap!.map do |part: State.Part|
+            "#{part.key}\t#{refused.get(part.key, "")}\t#{part.inspect}"
+          end
+
+          lines.join("\n")
       end
   end
 end

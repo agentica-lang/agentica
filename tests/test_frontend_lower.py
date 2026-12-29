@@ -184,8 +184,9 @@ def parts_of(stage, directory):
     """What each module of the program gives to it (Lowering.Part), by the key of the module."""
     lines = stage.run_sections(["main.agc"], "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=directory)["main.agc"]
     rows = [line.split("\t") for line in lines.splitlines()]
-    assert all(len(row) == 2 for row in rows), lines[:500]
-    return {key.removeprefix("%s/" % directory): value for key, value in rows}
+    assert all(len(row) == 3 for row in rows), lines[:500]
+    assert [row[:2] for row in rows if row[1]] == [], "a module that cannot be kept"
+    return {key.removeprefix("%s/" % directory): value for key, _reason, value in rows}
 
 
 def test_what_a_module_gives_does_not_change_with_the_rest_of_the_program(stage):
@@ -213,6 +214,19 @@ def test_what_a_module_gives_does_not_change_with_the_rest_of_the_program(stage)
             changed = [key for key in before if after.get(key) != before[key]]
             assert changed == [name], edit
         write_files(directory, {name: files[name]})
+
+
+def test_the_modules_that_a_compile_cannot_keep(stage):
+    refused = {
+        "examples/module-blocks.agc": "a module block",
+        "examples/native_module/stats.agc": "an extern function",
+        "tests/fixtures/frontend/aot/calls.agc": "a native kernel",
+        "tests/fixtures/vm/comptime-fields.agc": "a comptime form",
+        "tests/fixtures/vm/derivation.agc": "a derivation",
+        "tests/fixtures/vm/derive-attribute-depth.agc": "a call of a template",
+    }
+    outputs = stage.run_sections(list(refused), "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=ROOT)
+    assert {path: outputs[path].split("\t")[1] for path in refused} == refused
 
 
 @pytest.mark.slow

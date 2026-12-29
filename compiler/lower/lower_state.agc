@@ -63,7 +63,7 @@ end
 ## the stable name (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (emit_named),
 ## and the number of a file is its place in `files`, the function's own first. callees are the functions and blocks
 ## that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a native
-## function are still those of the program.
+## function are still those of the program (lower_keep.agc).
 struct Named
   function: Ir.Function
   files: List[String]
