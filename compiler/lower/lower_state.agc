@@ -21,6 +21,9 @@ DESTINATION_OPS = Set.new([
   "same", "map", "map-get", "struct-with",
 ])
 
+## The name in a `closure` of a block of the same unit; its argument is the number of the block there.
+BLOCK_NAME = "#block"
+
 ## A struct of the program as the lowering reads it: its index in the struct table, its fields in order, and the
 ## position of each field.
 struct StructInfo
@@ -32,26 +35,38 @@ end
 ## What a read of a module constant becomes: the literal itself, or a read of the slot of the Globals table.
 enum Read
   Literal(Ir.Imm)
-  Slot(Int)
+  Slot
 end
 
 ## A function with default values, as a call site needs it: its shape, its parameters (the defaults are expressions of
-## the file that declares it), that file and its position in the sources. The default is lowered with the instructions
-## in that file, because its spans and the names in it belong there.
+## the file that declares it) and that file. The default is lowered with the instructions in that file, because its
+## spans and the names in it belong there.
 struct Fill
   shape: Defaults.Shape
   params: List[Ast.Param]
   file: String
-  index: Int
 end
 
 ## The field defaults of a struct, as a construction needs them: the expression of each field that has one, by field
-## name, the file that declares the struct and its position in the sources. Like a parameter default, a field default
-## is lowered with the instructions in that file, because its spans and the names in it belong there.
+## name, and the file that declares the struct. Like a parameter default, a field default is lowered with the
+## instructions in that file, because its spans and the names in it belong there.
 struct FieldFill
   values: Map[String, Ast.Expr]
   file: String
-  index: Int
+end
+
+## A lowered function that no other function of the program can change: an instruction holds the linked name of a
+## function, struct, variant or constant in `name`, not its number (emit_named), and the number of a file is its place
+## in `files`, the function's own first. lower_join.agc puts in the numbers of the program.
+struct Named
+  function: Ir.Function
+  files: List[String]
+end
+
+## A declared function or a kept constant, with the block functions made in it, by their number in it.
+struct Unit
+  function: Named
+  blocks: Map[Int, Named]
 end
 
 ## What is fixed while the program is lowered. types and resolved are those of the checker. user_types maps a struct or
@@ -65,7 +80,7 @@ end
 ## fills the functions that have default values, by name; field_fills the
 ## structs that have fields with a default, by name; reads what a constant read becomes; slots the parameter of each
 ## argument of a call with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being
-## lowered and index its position in the sources. built holds the checked copies of each `T.build`, by its id
+## lowered. built holds the checked copies of each `T.build`, by its id
 ## (State.St.built). expression lowers an expression, block lowers a block as a function, case_value lowers a case that
 ## gives a value, and build_value a `T.build`: the cycles between expressions, statements and
 ## blocks go through these fields, because a module cannot import one that imports it.
@@ -89,7 +104,6 @@ struct Cx
   field_fills: Map[String, FieldFill]
   reads: Map[String, Read]
   file: String
-  index: Int
   expression: Fn[Cx, Fx, Ast.Expr, Int, Bool, Bool, Result[Out]]
   block: Fn[Cx, Fx, Ast.BlockLit, List[String], Result[Fx]]
   case_value: Fn[Cx, Fx, Ast.CaseStmt, Int, Result[Out]]
@@ -101,8 +115,9 @@ end
 ## What changes while a function is lowered: the code so far (in order), the next free register and the highest one
 ## used, the names in scope with their registers (one persistent Map: a scope is a snapshot of it), the number of
 ## labels made, the labels `next` and `break` jump to (-1 outside a loop), the instructions to put after the next
-## statement's `step` (the read of the element of a `for`), the file index of the instructions, and, shared with the
-## blocks lowered inside it, the block functions made so far by function index and the next function index.
+## statement's `step` (the read of the element of a `for`), the files of the instructions (Named.files) and the place
+## there of the current one, and, shared with the blocks lowered inside it, the block functions made so far in the unit
+## by their number, and the next number.
 struct Fx
   code: List[Ir.Instr]
   next: Int
@@ -115,7 +130,8 @@ struct Fx
   # The out-of-line code after the function's own (trap): the `no-match` of each case that may match no arm.
   traps: List[Ir.Instr]
   file: Int
-  blocks: Map[Int, Ir.Function]
+  files: List[String]
+  blocks: Map[Int, Named]
   block_count: Int
 end
 
@@ -125,8 +141,8 @@ struct Out
   slot: Int
 end
 
-## The state at the start of a function in file index: nothing emitted, no names, no registers.
-def fresh(file: Int, blocks: Map[Int, Ir.Function], block_count: Int) -> Fx
+## The state at the start of a function in the file: nothing emitted, no names, no registers.
+def fresh(file: String, blocks: Map[Int, Named], block_count: Int) -> Fx
   Fx(
     code: [],
     next: 0,
@@ -137,7 +153,8 @@ def fresh(file: Int, blocks: Map[Int, Ir.Function], block_count: Int) -> Fx
     loop_exit: -1,
     pending: [],
     traps: [],
-    file: file,
+    file: 0,
+    files: [file],
     blocks: blocks,
     block_count: block_count,
   )
@@ -197,6 +214,21 @@ def move_value(fx: Fx, to: Int, from: Int, temporary: Bool, span: Source.Span) -
   emit_at(fx, "move", [to, from], span)
 end
 
+## The state with an instruction that names an entry of a table of the program. Where the number of the entry goes,
+## args has 0, or what to add to it.
+def emit_named(fx: Fx, op: String, args: List[Int], name: String, spans: List[Source.Span]) -> Fx
+  made = Ir.Instr(op: op, args: args, imm: Ir.Imm.Void, name: name, file: fx.file, spans: spans)
+  fx.with(code: fx.code.push(made))
+end
+
+## The state with the next instructions in another file, whose default is lowered here. The caller puts `file` back.
+def in_file(fx: Fx, file: String) -> Fx
+  found = fx.files.find_index { |held: String| held == file }
+  return fx.with(file: found.unwrap!) if found.some?
+
+  fx.with(files: fx.files.push(file), file: fx.files.size)
+end
+
 ## The state with a `step` for a node.
 def step(fx: Fx, span: Source.Span) -> Fx = fx.with(code: fx.code.push(Ir.instr("step", [], fx.file, [span])))
 
@@ -206,10 +238,18 @@ def emit_const(fx: Fx, dst: Int, value: Ir.Imm, span: Source.Span) -> Fx
   fx.with(code: fx.code.push(made))
 end
 
-## The state with a `const` of a variant id. The name marks it as an id, so a program that renumbers its variants
-## (a session's image) renumbers this one too.
-def emit_variant_const(fx: Fx, dst: Int, id: Int, span: Source.Span) -> Fx
-  made = Ir.Instr(op: "const", args: [dst], imm: Ir.Imm.Int(id), name: VARIANT_CONST, file: fx.file, spans: [span])
+## The state with a `const` of a variant id, which is the name "Enum.Variant" until the join. VARIANT_CONST marks it as
+## an id, so a program that renumbers its variants (a session's image) renumbers this one too.
+def emit_variant_const(fx: Fx, dst: Int, variant: String, span: Source.Span) -> Fx
+  made = Ir.Instr(
+    op: "const",
+    args: [dst],
+    imm: Ir.Imm.Text(variant),
+    name: VARIANT_CONST,
+    file: fx.file,
+    spans: [span],
+  )
+
   fx.with(code: fx.code.push(made))
 end
 

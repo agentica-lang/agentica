@@ -27,16 +27,15 @@ import Ir from "ir"
 import Lowering from "lower_state"
 
 ## The function that calls the C function, or LOWER-UNSUPPORTED when it has more parameters than the VM takes. structs
-## and enums are the program's struct and enum declarations by name, and index is the index of the function's file in
-## the program's sources.
+## and enums are the program's struct and enum declarations by name. The signature has the numbers of the structs and
+## enums that cross in its text, which the join leaves as they are.
 def lower(
   cx: Lowering.Cx,
   function: Ast.FunctionDecl,
   native: Ast.Native,
   structs: Map[String, Ast.StructDecl],
   enums: Map[String, Ast.EnumDecl],
-  index: Int,
-) -> Result[Ir.Function]
+) -> Result[Lowering.Named]
   span = function.span
   count = function.params.size
   if count > MAX_PARAMS
@@ -72,15 +71,15 @@ def lower(
   end
 
   body = [
-    Ir.instr("step", [], index, [span]),
-    Ir.Instr(op: "const", args: [count], imm: Ir.Imm.Text(signature), name: "", file: index, spans: [span]),
-    Ir.instr("list", [count + 1, 0, count], index, [span]),
+    Ir.instr("step", [], 0, [span]),
+    Ir.Instr(op: "const", args: [count], imm: Ir.Imm.Text(signature), name: "", file: 0, spans: [span]),
+    Ir.instr("list", [count + 1, 0, count], 0, [span]),
     Ir.Instr(
       op: "call-builtin",
       args: [count, 2],
       imm: Ir.Imm.Void,
       name: builtin,
-      file: index,
+      file: 0,
       spans: [span, span, span],
     ),
   ]
@@ -94,20 +93,30 @@ def lower(
     field = 0
     while field < fields
       body = body.push(
-        Ir.Instr(op: "const", args: [position], imm: Ir.Imm.Int(field), name: "", file: index, spans: [span]),
+        Ir.Instr(op: "const", args: [position], imm: Ir.Imm.Int(field), name: "", file: 0, spans: [span]),
       )
 
-      body = body.push(Ir.instr("list-get", [count + 1 + field, count, position], index, [span]))
+      body = body.push(Ir.instr("list-get", [count + 1 + field, count, position], 0, [span]))
       field += 1
     end
 
-    body = body.push(Ir.instr("struct", [count, count + 1, info.index], index, [span]))
+    made = Ir.Instr(
+      op: "struct",
+      args: [count, count + 1, 0],
+      imm: Ir.Imm.Void,
+      name: function.result.name,
+      file: 0,
+      spans: [span],
+    )
+
+    body = body.push(made)
     slots = position + 1
   end
 
-  body = body.push(Ir.instr("return", [count], index, [span]))
+  body = body.push(Ir.instr("return", [count], 0, [span]))
   name = function.name
-  ok(Ir.Function(name: name, params: count, captures: 0, slots: slots, body: body, file: index, span: span))
+  made = Ir.Function(name: name, params: count, captures: 0, slots: slots, body: body, file: 0, span: span)
+  ok(Lowering.Named(function: made, files: [cx.file]))
 end
 
 ## The signature of a callback of an extern block that Native.callback gets: "CODES NAME".

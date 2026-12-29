@@ -24,6 +24,7 @@ import Types from "../syntax/types"
 import Ir from "ir"
 import Const from "lower_const"
 import Expr from "lower_expr"
+import Join from "lower_join"
 import Program from "lower_program"
 import Roots from "lower_roots"
 import Scans from "lower_scan"
@@ -89,13 +90,6 @@ end
 struct LocatedStruct
   file: String
   decl: Ast.StructDecl
-end
-
-# The functions lowered so far, with the block functions their bodies made and the next free index of the table.
-struct Table
-  functions: List[Ir.Function]
-  blocks: Map[Int, Ir.Function]
-  block_count: Int
 end
 
 # What the scans of all the bodies give: one per function and constant, the watched type names written anywhere, with
@@ -260,11 +254,10 @@ def run(
     step_tries: checked.step_tries,
     flat_safe: checked.flat_safe,
     slots: checked.slots,
-    fills: fills_of(functions, index_of, values),
-    field_fills: field_fills_of(structs, index_of, values),
+    fills: fills_of(functions, values),
+    field_fills: field_fills_of(structs, values),
     reads: reads_of(plan),
     file: linked.modules[0].file,
-    index: 0,
     expression: &Expr.lower_expression,
     block: &Stmt.lower_block_function,
     case_value: &Stmt.lower_case_value,
@@ -272,12 +265,6 @@ def run(
     built: checked.built,
   )
 
-  table_size = functions.size + plan.kept.size
-  if start
-    table_size += 1
-  end
-
-  table = Table(functions: [], blocks: {}, block_count: table_size)
   layouts: Map[String, String] = {}
   for entry in structs
     if entry.decl.layout != ""
@@ -292,6 +279,7 @@ def run(
 
   cx = cx.with(layouts: layouts, host_functions: host_functions)
 
+  units: List[Lowering.Unit] = []
   for entry in functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
@@ -302,30 +290,19 @@ def run(
         captures: 0,
         slots: 0,
         body: [],
-        file: index_of[entry.file],
+        file: 0,
         span: function.span,
       )
 
-      table = table.with(functions: table.functions.push(held))
+      units = units.push(alone(Lowering.Named(function: held, files: [entry.file])))
       next
     end
 
     case function.native
       some(native) ->
         here = cx.with(file: entry.file)
-        lowered = try Native.lower(here, function, native, struct_decls, enum_decls, index_of[entry.file])
-        table = table.with(functions: table.functions.push(lowered))
-      none ->
-        table = try add_function(
-          cx,
-          table,
-          entry.file,
-          index_of[entry.file],
-          function.name,
-          params,
-          function.body,
-          function.span,
-        )
+        units = units.push(alone(try Native.lower(here, function, native, struct_decls, enum_decls)))
+      none -> units = units.push(try unit(cx, entry.file, function.name, params, function.body, function.span))
     end
   end
 
@@ -339,21 +316,23 @@ def run(
     file = files_of[entry.name]
     name = names.get(entry.name, entry.name)
     body = [Ast.Stmt.Return(Ast.Return(id: entry.id, value: some(entry.value), span: entry.span))]
-    table = try add_function(cx, table, file, index_of[file], name, [], body, entry.span)
+    units = units.push(try unit(cx, file, name, [], body, entry.span))
   end
 
-  built = table.functions
-  blocks = table.blocks
-  block_count = table.block_count
+  numbers = Join.Numbers(
+    functions: by_name,
+    structs: tables.infos,
+    variants: tables.variants,
+    slots: plan.slots,
+    files: index_of,
+  )
+
+  starts: List[Ir.Function] = []
   if start
-    built = built.push(start_function(linked.root.span, plan, files_of, index_of, functions.size, main_index))
+    starts = [start_function(linked.root.span, plan, files_of, index_of, functions.size, main_index)]
   end
 
-  index = table_size
-  while index < block_count
-    built = built.push(blocks[index])
-    index += 1
-  end
+  built = Join.functions(units, starts, numbers)
 
   entry = main_index
   if start
@@ -541,11 +520,7 @@ end
 
 # The functions that have default values, by name, with the file each is declared in. A default that names a constant
 # is the value of the constant, written at the place of the name (Const.in_place).
-def fills_of(
-  functions: List[Located],
-  index_of: Map[String, Int],
-  values: Map[String, Ast.Expr],
-) -> Map[String, Lowering.Fill]
+def fills_of(functions: List[Located], values: Map[String, Ast.Expr]) -> Map[String, Lowering.Fill]
   fills: Map[String, Lowering.Fill] = {}
   for entry in functions
     shape = Defaults.shape(entry.function.params)
@@ -554,7 +529,7 @@ def fills_of(
         param.with(default: param.default.map do |value: Ast.Expr| Const.in_place(value, values) end)
       end
 
-      fill = Lowering.Fill(shape: shape, params: params, file: entry.file, index: index_of[entry.file])
+      fill = Lowering.Fill(shape: shape, params: params, file: entry.file)
       fills = fills.put(entry.function.name, fill)
     end
   end
@@ -563,11 +538,7 @@ def fills_of(
 end
 
 # The structs that have fields with a default value, by name, with the file each is declared in.
-def field_fills_of(
-  structs: List[LocatedStruct],
-  index_of: Map[String, Int],
-  constants: Map[String, Ast.Expr],
-) -> Map[String, Lowering.FieldFill]
+def field_fills_of(structs: List[LocatedStruct], constants: Map[String, Ast.Expr]) -> Map[String, Lowering.FieldFill]
   fills: Map[String, Lowering.FieldFill] = {}
   for entry in structs
     values: Map[String, Ast.Expr] = {}
@@ -579,7 +550,7 @@ def field_fills_of(
     end
 
     if values.size > 0
-      fill = Lowering.FieldFill(values: values, file: entry.file, index: index_of[entry.file])
+      fill = Lowering.FieldFill(values: values, file: entry.file)
       fills = fills.put(entry.decl.name, fill)
     end
   end
@@ -587,21 +558,22 @@ def field_fills_of(
   fills
 end
 
-# Lowers one function into a new table whose index is the next to fill, and adds the blocks it made.
-def add_function(
+# A function that makes no block.
+def alone(function: Lowering.Named) -> Lowering.Unit = Lowering.Unit(function: function, blocks: {})
+
+# Lowers one function, and the blocks in it.
+def unit(
   cx: Lowering.Cx,
-  table: Table,
   file: String,
-  index: Int,
   name: String,
   params: List[String],
   body: List[Ast.Stmt],
   span: Source.Span,
-) -> Result[Table]
-  here = cx.with(file: file, index: index)
-  inner = Lowering.fresh(index, table.blocks, table.block_count)
+) -> Result[Lowering.Unit]
+  here = cx.with(file: file)
+  inner = Lowering.fresh(file, {}, 0)
   done = try Stmt.lower_function(here, inner, name, params, [], body, span, false)
-  ok(Table(functions: table.functions.push(done.function), blocks: done.fx.blocks, block_count: done.fx.block_count))
+  ok(Lowering.Unit(function: done.function, blocks: done.fx.blocks))
 end
 
 # The functions of the program that a method call or a field access calls, by its id: a derived method (`u.to_yaml`,
@@ -872,7 +844,7 @@ def reads_of(plan: Const.Plan) -> Map[String, Lowering.Read]
   end
 
   for name in plan.slots.keys
-    reads = reads.put(name, Lowering.Read.Slot(plan.slots[name]))
+    reads = reads.put(name, Lowering.Read.Slot)
   end
 
   reads

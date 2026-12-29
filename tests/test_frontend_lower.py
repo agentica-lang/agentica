@@ -28,7 +28,7 @@ NESTINGS = {
     "ok": ("", "ok(", ")"),
     "annotated": ("Optional[", "some(", ")"),
 }
-STEPS_PER_LEVEL = 4000
+STEPS_PER_LEVEL = 4100
 
 
 def golden_text():

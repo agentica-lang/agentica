@@ -11,10 +11,10 @@ import Expr from "lower_expr"
 import Lowering from "lower_state"
 import {INT_MIN, INT_MIN_DIGITS, TABLE_ARMS} from "lower_tables"
 
-## A lowered function, and the state after it: the block functions made inside it and the next function index, for the
-## program to collect.
+## A lowered function, and the state after it: the block functions made inside it and the number of the next, for
+## its unit to collect.
 struct Built
-  function: Ir.Function
+  function: Lowering.Named
   fx: Lowering.Fx
 end
 
@@ -82,11 +82,11 @@ def lower_function(
     span: span,
   )
 
-  ok(Built(function: made, fx: fx))
+  ok(Built(function: Lowering.Named(function: made, files: fx.files), fx: fx))
 end
 
 ## Lowers a block literal as a function of the table (Cx.block), named block@FILE:LINE:COL (lambda@ for a lambda,
-## which a stack line shows). The block takes the next function index before its body is lowered, so the blocks
+## which a stack line shows). The block takes the next number of the unit before its body is lowered, so the blocks
 ## inside it come after it. The state it gives back is the caller's, with the blocks and the index count updated.
 def lower_block_function(
   cx: Lowering.Cx,
@@ -102,7 +102,7 @@ def lower_block_function(
 
   name = "#{kind}@#{Paths.last_part(cx.file)}:#{node.span.start.line}:#{node.span.start.column}"
   params = node.params.map do |param: Ast.BlockParam| param.name end
-  inner = Lowering.fresh(cx.index, fx.blocks, index + 1)
+  inner = Lowering.fresh(cx.file, fx.blocks, index + 1)
   built = try lower_function(cx, inner, name, params, captured, node.body, node.span, true)
   ok(fx.with(blocks: built.fx.blocks.put(index, built.function), block_count: built.fx.block_count))
 end
@@ -155,7 +155,7 @@ def lower_build(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.MethodCall, want: In
     end
   end
 
-  fx = Lowering.emit_at(fx, "struct", [dst, start, info.index], span)
+  fx = Lowering.emit_named(fx, "struct", [dst, start, 0], built.owner, [span])
   fx = Lowering.emit_builtin(fx, dst, "ok", 1, [span, span])
   fx = Lowering.place(fx, done_label)
   ok(Lowering.Out(fx: Lowering.release(fx, saved, want, dst), slot: dst))
@@ -582,7 +582,10 @@ def lower_table_arms(
   low = ids.min.unwrap!
   high = ids.max.unwrap!
   span = Ast.expr_span(node.value)
-  fx = Lowering.emit_at(fx, "jump-variant", [value, low, high - low + 1], span)
+  # The table starts so many variants from the first one tested, whose name stands for the enum.
+  from = low - ids[0]
+  tested = node.arms[sets.find_index { |found: List[Int]| found.size > 0 }.unwrap!]
+  fx = Lowering.emit_named(fx, "jump-variant", [value, from, high - low + 1], first_variant(tested.pattern), [span])
   for id in low..high
     fx = Lowering.emit_at(fx, "jump", [arm_label(node, sets, first, 0, id)], span)
   end
@@ -607,7 +610,7 @@ def lower_table_arms(
       Ast.Pattern.Variant(pattern) if direct?(arm.pattern) ->
         id = sets[index][0]
         if chained
-          fx = tag_test(fx, id, value, next_arm, Ast.pattern_span(arm.pattern))
+          fx = tag_test(fx, variant_name(pattern), value, next_arm, Ast.pattern_span(arm.pattern))
         end
 
         fx = Lowering.place(fx, first + count + index)
@@ -658,7 +661,7 @@ def arm_variants(cx: Lowering.Cx, pattern: Ast.Pattern) -> List[Int]
     Ast.Pattern.Variant(node) ->
       return [] if node.enum_name == "Result"
 
-      [cx.variants["#{node.enum_name}.#{node.variant_name}"]]
+      [cx.variants[variant_name(node)]]
     Ast.Pattern.Or(node) ->
       ids: List[Int] = []
       for part in node.patterns
@@ -670,6 +673,18 @@ def arm_variants(cx: Lowering.Cx, pattern: Ast.Pattern) -> List[Int]
 
       ids
     _ -> []
+  end
+end
+
+# The linked name of the variant a pattern tests.
+def variant_name(node: Ast.VariantPattern) -> String = "#{node.enum_name}.#{node.variant_name}"
+
+# The name of the variant whose id arm_variants gives first.
+def first_variant(pattern: Ast.Pattern) -> String
+  case pattern
+    Ast.Pattern.Variant(node) -> variant_name(node)
+    Ast.Pattern.Or(node) -> first_variant(node.patterns[0])
+    _ -> ""
   end
 end
 
@@ -751,16 +766,16 @@ def lower_test(cx: Lowering.Cx, fx: Lowering.Fx, pattern: Ast.Pattern, value: In
         return test_nested(cx, fx, node, value, skip)
       end
 
-      fx = tag_test(fx, cx.variants["#{node.enum_name}.#{node.variant_name}"], value, skip, span)
+      fx = tag_test(fx, variant_name(node), value, skip, span)
       test_nested(cx, fx, node, value, skip)
   end
 end
 
-# The test of the variant of the value in a register: a jump to skip when it is not variant id.
-def tag_test(fx: Lowering.Fx, id: Int, value: Int, skip: Int, span: Source.Span) -> Lowering.Fx
+# The test of the variant of the value in a register: a jump to skip when it is not that variant.
+def tag_test(fx: Lowering.Fx, variant: String, value: Int, skip: Int, span: Source.Span) -> Lowering.Fx
   fx = Lowering.alloc(fx)
   slot = fx.next - 1
-  fx = Lowering.emit_at(fx, "is-variant", [slot, value, id], span)
+  fx = Lowering.emit_named(fx, "is-variant", [slot, value, 0], variant, [span])
   Lowering.emit_at(fx, "jump-if-false", [slot, skip], span)
 end
 
