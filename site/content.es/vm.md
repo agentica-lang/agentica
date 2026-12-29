@@ -2,7 +2,7 @@
 title: La VM Aurora
 weight: 7
 description: Cómo ejecuta Agentica tu programa, la VM de bytecode Aurora y las bibliotecas sobre las que está construida.
-source_hash: "0fffcde0823d"
+source_hash: "ecc69a37852c"
 ---
 
 Cada programa se ejecuta en Aurora, una VM de bytecode escrita en C11. La VM forma parte del binario `agentica`; los archivos de bytecode terminan en `.agcb`.

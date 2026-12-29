@@ -1007,8 +1007,8 @@ or `at`, `size` or `length`, and of `Bytes` also `index` and `to_i` with
 change or return one. It cannot call a function that calls `Task.pass`, and one
 that calls `Task.pass` calls itself only as the last thing it does. A marked
 function that does not fit runs as bytecode, with the warning `AOT-UNSUPPORTED`
-(none for `std/` and fetched packages). One with no loop or recursion is not
-compiled, as C would gain nothing.
+(none for `std/` and fetched packages). One with no loop or recursion, in itself
+or in what it calls, is not compiled on its own, as C would gain nothing.
 
 Compiled code keeps its scheduler until it returns or calls `Task.pass`. When
 every scheduler is in such a function, no other task runs: timeouts,
