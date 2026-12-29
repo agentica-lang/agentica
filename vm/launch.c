@@ -1198,6 +1198,27 @@ static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   agc_aot_use(rt, aot);
 }
 
+/* The front end reads the options after it has started, so this looks for the pair on its own. The words after the file
+   are the program's, and a `--jit off` there only makes the compile slower. */
+void agc_launch_front_end_jit(agc_launch *launch, const agc_launch_options *environment, int count, char **words) {
+  launch->front_end_jit = (agc_jit_mode)environment->jit != AGC_JIT_OFF;
+  for (int k = 0; k + 1 < count; k++)
+    if (strcmp(words[k], "--jit") == 0 && strcmp(words[k + 1], "off") == 0) launch->front_end_jit = false;
+}
+
+void agc_launch_end_jit(agc_launch *launch, agc_vm *vm) {
+  agc_jit_end(vm->rt->jit);
+  vm->rt->jit = NULL;
+  /* The next runtime may get the same addresses: its perf map starts empty. */
+  launch->perf_map_opened = false;
+}
+
+/* The turns that the front end runs in the interpreter before it gets a JIT. The JIT's start costs it some 20 ms (to
+   look at every function of the front end, then to compile the hot ones), which a compile of a small program does not
+   win back: a check of 100 ms was 20% slower with it from the first turn. After these turns, about 32 million steps or
+   0.5 s, that cost is within 3% of what the run took. */
+#define FRONT_END_JIT_TURNS 16000
+
 agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_launch_options *options,
                       agc_value args, agc_front_end *front_end) {
   if (!launch->io_started) {
@@ -1229,16 +1250,14 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   if (options->session) rt->session = agc_session_new(options->deny_native);
   /* Nor young chunks: the session keeps the answer of an entry across a wait, where no evacuation follows it. */
   if (options->session) agc_young_setup("off");
-  /* The front end runs in the interpreter: --jit, `on` by default, is for the user's program. Under `on` the front end
-     compiles a small program slower (on such a short run its own compiles cost more than they save), though it
-     compiles itself faster. Test-only:
-     AGENTICA_VM_TEST_FRONT_END_JIT=on|always gives the front end that mode, so the self-compile can show that the JIT
-     makes the same bytes (make vm-jit-self-compile); any other value is off. */
-  agc_jit_mode mode = (agc_jit_mode)options->jit;
-  if (front_end) {
-    const char *test_mode = getenv("AGENTICA_VM_TEST_FRONT_END_JIT");
-    if (!test_mode || !agc_jit_mode_parse(test_mode, &mode)) mode = AGC_JIT_OFF;
-  }
+  /* The front end runs with `on`, which starts after FRONT_END_JIT_TURNS, for `on` and `always` alike: `always` is for
+     tests of the user's program. Test-only: AGENTICA_VM_TEST_FRONT_END_JIT=on|always gives the front end that mode from
+     its first turn, so the self-compile can show that the JIT makes the same bytes (make vm-jit-self-compile); any
+     other value is off. */
+  agc_jit_mode mode = front_end && !launch->front_end_jit ? AGC_JIT_OFF : (agc_jit_mode)options->jit;
+  const char *test_mode = front_end ? getenv("AGENTICA_VM_TEST_FRONT_END_JIT") : NULL;
+  bool waits = front_end && !test_mode && mode != AGC_JIT_OFF;
+  if (test_mode && !agc_jit_mode_parse(test_mode, &mode)) mode = AGC_JIT_OFF;
   if (options->session) mode = AGC_JIT_OFF;
   /* --coverage counts the interpreter's STEPs through the profile (agc_profile.cover), which compiled code does not
      run: the program runs in the interpreter. It is the user's program only, never the front end's run. A report of
@@ -1249,7 +1268,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
     mode = AGC_JIT_OFF;
     agc_fs_unlink(options->coverage);
   }
-  rt->jit = agc_jit_new(program, mode, &rt->trace);
+  rt->jit = waits ? agc_jit_waiting(program, FRONT_END_JIT_TURNS, &rt->trace) : agc_jit_new(program, mode, &rt->trace);
   if (rt->jit) rt->jit->max_depth = rt->max_depth;
   rt->jit_unwinds = AGC_JIT_UNWINDS;
   /* Test-only: AGENTICA_VM_TEST_JIT_BUDGET=N gives the JIT a compile budget of N units instead of AGC_JIT_BUDGET, so a

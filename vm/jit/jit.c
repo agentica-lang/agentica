@@ -53,6 +53,13 @@ struct agc_jit_batch {
   size_t count, slots;
 };
 
+/* A stretch of reserved code memory, which agc_jit_end gives back, and the one reserved before it. */
+struct agc_jit_chunk {
+  void *pages;
+  size_t size;
+  struct agc_jit_chunk *before;
+};
+
 /* The hottest leaf rows of the self-compile, and the prefix and suffix tests of a line scan, which cannot fail once
    their checks pass: each argument has its tag here (AGC_T_VOID: any tag) and, for String.code, its String has one
    character. Their only agc_fail is agc_as_*'s wrong tag or String.code's other count, and running out of memory exits
@@ -404,6 +411,9 @@ static uint8_t *take(agc_jit *jit, size_t pages) {
       jit->cap = atomic_load_explicit(&jit->used, memory_order_relaxed);
       return NULL;
     }
+    struct agc_jit_chunk *chunk = agc_alloc(sizeof *chunk);
+    *chunk = (struct agc_jit_chunk){arena, want, jit->chunks};
+    jit->chunks = chunk;
     atomic_store_explicit(&jit->arena, arena, memory_order_relaxed);
     jit->chunk = want;
     jit->chunk_used = 0;
@@ -709,6 +719,8 @@ static agc_jit *new_jit(const agc_program *program, agc_jit_mode mode, const agc
   jit->perf_map = -1;
   agc_jit_use_sync(jit, agc_jit_mem_sync_registered, agc_jit_mem_sync_cores);
   jit->chunk = jit->chunk_used = 0;
+  jit->chunks = NULL;
+  jit->wait = 0;
   jit->hot_entries = AGC_JIT_THRESHOLD;
   jit->hot_passes = AGC_JIT_PASSES;
   jit->hot_calls = AGC_JIT_CALLEE_THRESHOLD;
@@ -782,6 +794,38 @@ agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_tr
   return new_jit(program, mode, trace, skip, native_only, calling);
 }
 
+agc_jit *agc_jit_waiting(const agc_program *program, uint64_t turns, const agc_trace *trace) {
+  if (!AGC_JIT_HOST) return NULL;
+  agc_jit *jit = agc_alloc(sizeof *jit);
+  memset(jit, 0, sizeof *jit);
+  jit->program = program;
+  jit->trace = trace;
+  jit->wait = turns;
+  jit->budget = AGC_JIT_BUDGET;
+  jit->perf_map = -1;
+  return jit;
+}
+
+void agc_jit_end(agc_jit *jit) {
+  if (!jit) return;
+  for (struct agc_jit_chunk *chunk = jit->chunks; chunk; chunk = chunk->before)
+    agc_jit_mem_unmap(chunk->pages, chunk->size);
+  jit->chunks = NULL;
+}
+
+/* A turn of a JIT that waits. The turn that ends the wait still runs the plain copy. */
+static void wait_turn(agc_jit *waiting, agc_vm *vm) {
+  if (--waiting->wait > 0) return;
+  agc_jit *jit = agc_jit_new(waiting->program, AGC_JIT_ON, waiting->trace);
+  if (jit) {
+    jit->max_depth = waiting->max_depth;
+    jit->budget = waiting->budget;
+    jit->asmjit = waiting->asmjit;
+    jit->perf_map = waiting->perf_map;
+  }
+  vm->rt->jit = jit;
+}
+
 agc_jit *agc_jit_idle(const agc_program *program, const agc_trace *trace) {
   size_t n = program->function_count;
   _Atomic bool *skip = agc_alloc_atomic(agc_size_mul(n, sizeof *skip));
@@ -837,6 +881,10 @@ static bool sample(agc_jit *jit, agc_vm *vm) {
 }
 
 bool agc_jit_turn(agc_jit *jit, agc_vm *vm) {
+  if (jit->wait > 0) {
+    wait_turn(jit, vm);
+    return false;
+  }
   const agc_task *t = vm->task;
   /* The flag only picks the loop, and the jit copy loads each code pointer with acquire, so the acquire here (a plain
      load on x86-64) only keeps "live" meaning "some code is visible" on every scheduler. A run with kernels sets it
@@ -876,6 +924,7 @@ void agc_jit_count_tail(agc_jit *jit, _Atomic(agc_jit_code) *slot) {
 }
 
 void agc_jit_report(agc_jit *jit) {
+  if (jit->wait > 0) return;
   for (uint32_t op = 0; op < AGC_OP_COUNT; op++) {
     uint64_t count = atomic_load_explicit(&jit->exits[op], memory_order_relaxed);
     if (count) AGC_TRACE(jit->trace, AGC_TRACE_JIT, "exit op=%s count=%" PRIu64, agc_opcode_name(op), count);

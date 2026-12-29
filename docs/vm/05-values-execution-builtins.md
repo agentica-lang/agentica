@@ -520,12 +520,10 @@ allocate. Three things to know:
 
 ### 6.4 JIT
 
-The JIT (`vm/jit/`) compiles hot functions of the user's program to x86-64
-(Linux, macOS and Windows) or arm64 (Linux and macOS) machine code. Other hosts
-run the interpreter. The front end runs in the interpreter, except under the
-test-only `AGENTICA_VM_TEST_FRONT_END_JIT`: on the short run that compiles a
-small program, its own compiles cost more than they save. The JIT changes no
-exit code, output, diagnostic, span or step count (`tests/test_vm_jit.py`).
+The JIT (`vm/jit/`) compiles hot functions to x86-64 (Linux, macOS and Windows)
+or arm64 (Linux and macOS) machine code. Other hosts run the interpreter. The
+JIT changes no exit code, output, diagnostic, span or step count
+(`tests/test_vm_jit.py`).
 `vm/jit/jit.h` is its only boundary with the interpreter: the interpreter asks
 for a function's code, enters it at the frame's `pc`, and handles the exit it
 returns.
@@ -541,6 +539,13 @@ returns.
   of its instructions leaves compiled code, and, as a function value of 12
   instructions or more, for the blocks of native frames that the interpreter
   runs (a Lazy terminal called from interpreted code).
+- **The front end** has the JIT too, with `on` for `on` and `always` alike, but
+  only after its first 16,000 turns (`FRONT_END_JIT_TURNS` in `vm/launch.c`,
+  about 0.5 s): the start of the JIT costs it some 20 ms, which a shorter run
+  does not win back. `--jit off` and `AGENTICA_JIT=off` turn it off there as
+  well, whichever is given. Its code memory is unmapped before the program that
+  it hands over starts. The test-only `AGENTICA_VM_TEST_FRONT_END_JIT=on|always`
+  starts it at the first turn.
 - **Two code generators.** The default one is our own: `vm/jit/walk.c` and the
   emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
   AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on

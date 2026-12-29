@@ -110,7 +110,7 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    `live` is set by the first code published (agc_jit_turn), and `turns` counts the turns that ran the jit copy of the
    turn loop while the jit trace is on. `hot_entries`, `hot_passes` and `hot_calls` are the thresholds of `on`
    (AGC_JIT_THRESHOLD, AGC_JIT_PASSES and AGC_JIT_CALLEE_THRESHOLD, all at least 1), which only agc_fuzz_one lowers,
-   so that a mutant's 10,000 steps reach them. The code lives until the process exits, like the program. `work` is
+   so that a mutant's 10,000 steps reach them. The code lives until agc_jit_end or the end of the process. `work` is
    the compile budget taken, at most `budget` (AGC_JIT_BUDGET; a C test or AGENTICA_VM_TEST_JIT_BUDGET sets less), and
    `spent` is set once a compile did not fit the budget or the code memory: from then on nothing is compiled
    (jit.c). `sample_bits` is the log2 of the sampling interval of agc_jit_turn, `sample_misses` the sampled turns in a
@@ -123,7 +123,9 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    (agc_asmjit_compile) instead of walk.c; it is set before anything is compiled too, since the code of one cannot call
    the code of the other. `asmjit_program` is what AsmJit's side found once about the program (asmjit_lower.c), and
    `asmjit_work` how much its analyses looked at, for the C tests; `asmjit_large` is set while a scheduler compiles a
-   large function. They come last, so the fields the interpreter reads keep their offsets. */
+   large function. `chunks` is the code memory reserved, which agc_jit_end gives back, and `wait` the turns that a JIT
+   of agc_jit_waiting still lets pass, 0 in any other. They come last, so the fields the interpreter reads keep their
+   offsets. */
 typedef struct agc_jit {
   _Atomic bool *skip;
   _Atomic(agc_jit_code) *code;
@@ -158,11 +160,19 @@ typedef struct agc_jit {
   _Atomic uint8_t asmjit_program;
   _Atomic uint64_t asmjit_work;
   _Atomic bool asmjit_large;
+  struct agc_jit_chunk *chunks;
+  uint64_t wait;
 } agc_jit;
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
    PROGRAM (then the run has the interpreter of AGC_JIT_OFF). TRACE gets the jit category's lines. */
 agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_trace *trace);
+/* A JIT that does nothing, and costs nothing, until TURNS turns of the run have started; then agc_jit_turn puts the one
+   of agc_jit_new with `on` in its place in the runtime, with the budget, perf_map, max_depth and asmjit set here. For a
+   run with one scheduler. NULL on a host without an emitter. */
+agc_jit *agc_jit_waiting(const agc_program *program, uint64_t turns, const agc_trace *trace);
+/* Gives back the code memory of JIT, NULL included, once nothing of its run runs any more. */
+void agc_jit_end(agc_jit *jit);
 /* Decides, before anything is compiled, how arm64 code that one thread seals becomes safe to run on the others: when
    REGISTERED (agc_jit_mem_sync_registered) is true, each seal runs SYNC_CORES and native calls have no isb; else
    each native call runs isb before it branches. agc_jit_new calls it once; a C test calls it again with stubs. */
