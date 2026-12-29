@@ -55,9 +55,10 @@ struct FieldFill
   file: String
 end
 
-## A lowered function that no other function of the program can change: an instruction holds the linked name of a
-## function, struct, variant or constant in `name`, not its number (emit_named), and the number of a file is its place
-## in `files`, the function's own first. lower_join.agc puts in the numbers of the program.
+## A lowered function before the join (lower_join.agc), which puts in the numbers of the program: an instruction holds
+## the linked name of a function, struct, variant or constant in `name`, not its number (emit_named), and the number of
+## a file is its place in `files`, the function's own first. Some numbers of the program are still inside names and
+## texts: the module prefix `@N::`, the node id of a regex constant, and the structs and enums of a native signature.
 struct Named
   function: Ir.Function
   files: List[String]

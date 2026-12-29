@@ -332,7 +332,7 @@ def run(
     starts = [start_function(linked.root.span, plan, files_of, index_of, functions.size, main_index)]
   end
 
-  built = Join.functions(units, starts, numbers)
+  built = try Join.functions(units, starts, numbers)
 
   entry = main_index
   if start

@@ -464,9 +464,8 @@ def lower_record_defaults(
   ok(fx)
 end
 
-# A default is an expression of the file that declares the struct, so it is lowered with that file's index (the spans
-# of its instructions point into that file), as the default of a parameter is, and the file of the construction comes
-# back after it.
+# A default is an expression of the file that declares the struct, so it is lowered in that file (the spans of its
+# instructions point into it), as the default of a parameter is, and the file of the construction comes back after it.
 def lower_field_default(
   cx: State.Cx,
   fx: State.Fx,

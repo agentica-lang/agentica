@@ -1,9 +1,10 @@
 ## The join: the functions of a program from its lowered units (Lowering.Unit), which hold names where the bytecode has
-## numbers. Which other functions, types, constants and files the program has changes the join, not the units.
+## numbers.
 
+import Diag from "../diagnostics/diagnostic"
+import Failure from "../diagnostics/problem"
 import Ir from "ir"
 import Lowering from "lower_state"
-import {VARIANT_CONST} from "lower_tables"
 
 ## The number of each entry in the tables of the program: the declared functions, the structs, the variants
 ## ("Enum.Variant"), the slots of the constants and the source files, by name.
@@ -16,12 +17,12 @@ struct Numbers
 end
 
 ## The function table: the function of each unit in order, `starts` (`<start>`, or nothing), then the blocks of each
-## unit in the same order.
-def functions(units: List[Lowering.Unit], starts: List[Ir.Function], numbers: Numbers) -> List[Ir.Function]
+## unit in the same order. LOWER-INTERNAL when an instruction that `resolved` does not know has a name.
+def functions(units: List[Lowering.Unit], starts: List[Ir.Function], numbers: Numbers) -> Result[List[Ir.Function]]
   table: List[Ir.Function] = []
   first = units.size + starts.size
   for unit in units
-    table = table.push(numbered(unit.function, first, numbers))
+    table = table.push(try numbered(unit.function, first, numbers))
     first += unit.blocks.size
   end
 
@@ -30,36 +31,36 @@ def functions(units: List[Lowering.Unit], starts: List[Ir.Function], numbers: Nu
   for unit in units
     count = unit.blocks.size
     for at in 0...count
-      table = table.push(numbered(unit.blocks[at], first, numbers))
+      table = table.push(try numbered(unit.blocks[at], first, numbers))
     end
 
     first += count
   end
 
-  table
+  ok(table)
 end
 
 private
 
 # The function with numbers. blocks is the number of the first block of its unit.
-def numbered(named: Lowering.Named, blocks: Int, numbers: Numbers) -> Ir.Function
-  own = numbers.files[named.files[0]]
-  body = named.function.body.map do |instr: Ir.Instr|
-    if instr.name == "" and instr.file == 0
-      instr.with(file: own)
+def numbered(named: Lowering.Named, blocks: Int, numbers: Numbers) -> Result[Ir.Function]
+  files = named.files.map do |file: String| numbers.files[file] end
+  body: List[Ir.Instr] = []
+  for instr in named.function.body
+    if instr.name == "" or instr.op == "call-builtin"
+      body = body.push(instr.with(file: files[instr.file]))
     else
-      resolved(instr, numbers.files[named.files[instr.file]], blocks, numbers)
+      found = try resolved(instr, named.files[instr.file], blocks, numbers)
+      body = body.push(found.with(file: files[instr.file]))
     end
   end
 
-  named.function.with(body: body, file: own)
+  ok(named.function.with(body: body, file: files[0]))
 end
 
-# The instruction in its file, with the number of the entry that it names, if it names one, added to what its argument
-# holds (Lowering.emit_named).
-def resolved(instr: Ir.Instr, file: Int, blocks: Int, numbers: Numbers) -> Ir.Instr
-  return instr.with(file: file) if instr.name == "" or instr.op == "call-builtin"
-
+# The instruction with the number of the entry that it names added to what its argument holds (Lowering.emit_named), or
+# with the id of the variant of a `const` (Lowering.emit_variant_const). file is the name of its file.
+def resolved(instr: Ir.Instr, file: String, blocks: Int, numbers: Numbers) -> Result[Ir.Instr]
   at = 1
   number = 0
   case instr.op
@@ -78,15 +79,19 @@ def resolved(instr: Ir.Instr, file: Int, blocks: Int, numbers: Numbers) -> Ir.In
 
     "global" -> number = numbers.slots[instr.name]
     "jump-variant" -> number = numbers.variants[instr.name]
-    _ -> return variant_const(instr, file, numbers)
+    "const" ->
+      case instr.imm
+        Ir.Imm.Text(variant) -> return ok(instr.with(imm: Ir.Imm.Int(numbers.variants[variant])))
+        _ -> return unknown(instr, file)
+      end
+
+    _ -> return unknown(instr, file)
   end
 
-  instr.with(args: instr.args.set(at, instr.args[at] + number), name: "", file: file)
+  ok(instr.with(args: instr.args.set(at, instr.args[at] + number), name: ""))
 end
 
-def variant_const(instr: Ir.Instr, file: Int, numbers: Numbers) -> Ir.Instr
-  case instr.imm
-    Ir.Imm.Text(variant) -> instr.with(imm: Ir.Imm.Int(numbers.variants[variant]), name: VARIANT_CONST, file: file)
-    _ -> instr.with(file: file)
-  end
+def unknown(instr: Ir.Instr, file: String) -> Result[Ir.Instr]
+  message = "the join has no number for the name of #{instr.op}"
+  error(Failure.pack(Failure.problem(file, "", "LOWER-INTERNAL", message, instr.spans[0], Diag.Help.NoHelp)))
 end

@@ -6,7 +6,8 @@
 ## label ids, function, struct, variant and global indexes, counts and builtin arities, in the order the lowering gives
 ## them; `const` takes its value in imm and `call-builtin` its name in name. A `const` named `variant` (VARIANT_CONST)
 ## holds a variant id, which a session's image renumbers. `struct-with` takes dst, window and struct, then the
-## positions of the changed fields.
+## positions of the changed fields. Before the join (lower_join.agc), name also holds the linked name of the function,
+## struct, variant or constant that an instruction takes by its number, and a variant `const` holds its name as a Text.
 
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"

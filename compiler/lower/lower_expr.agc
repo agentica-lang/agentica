@@ -655,8 +655,8 @@ def lower_builtin_default(
   Data.lower_catalog_default(cx, fx, value, node.id, node.span, fx.next - 1)
 end
 
-# A default is an expression of the file that declares the function, so it is lowered with that file's index (the
-# spans of its instructions point into that file) and the file of the call comes back after it.
+# A default is an expression of the file that declares the function, so it is lowered in that file (the spans of
+# its instructions point into it) and the file of the call comes back after it.
 def lower_default(
   cx: Lowering.Cx,
   fx: Lowering.Fx,
