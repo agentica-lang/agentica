@@ -40,6 +40,9 @@
 # make AGENTICA_ZLIB=vendored  build zlib from vm/third_party/zlib and link it statically (the release and non-Linux hosts do);
 #                         pass it to every make command or export it. The Linux default AGENTICA_ZLIB=system links the system
 #                         zlib found by pkg-config (Debian: zlib1g-dev pkg-config) and checks it before any vm/*.c compile.
+# make AGENTICA_ASMJIT=on  build AsmJit (C++, vm/third_party/asmjit), the second code generator of the JIT, into the binary, or fail when that
+#                         is not possible (the release for Linux x86-64); off leaves it out. The default auto, on Linux x86-64, builds it
+#                         when $(CXX) compiles C++20 and the submodule is there, and else says that it is left out. Other systems never have it.
 # make vm-openssl         AGENTICA_OPENSSL=vendored: build only the static libraries; AGENTICA_OPENSSL=system: check the system OpenSSL
 # make vm-openssl-key     AGENTICA_OPENSSL=vendored only: print what the OpenSSL build of this mode depends on (the CI cache key)
 # make vm-third-party     build (AGENTICA_GC=vendored) or check (system) libgc, build (AGENTICA_ZLIB=vendored) or check (system) zlib,
@@ -52,11 +55,12 @@ UV_DIR := vm/third_party/libuv
 OSSL_DIR := vm/third_party/openssl
 FFI_DIR := vm/third_party/libffi
 ZLIB_DIR := vm/third_party/zlib
+ASMJIT_DIR := vm/third_party/asmjit
 YY_DEFS := -DYYJSON_DISABLE_WRITER=1 -DYYJSON_DISABLE_INCR_READER=1 -DYYJSON_DISABLE_FILE=1 -DYYJSON_DISABLE_UTILS=1 -DYYJSON_DISABLE_NON_STANDARD=1
 # The vendored zlib build is codec-only (no configure, no gz* I/O): the eight sources deflate and inflate need.
 ZLIB_NAMES := adler32 crc32 deflate inffast inflate inftrees trees zutil
 VM_SRC := vm/value.c vm/text.c vm/map.c vm/list.c vm/unicode_data.c vm/loader.c vm/builtins.c vm/builtin_tables.c vm/strings.c vm/numbers.c vm/dates.c vm/crypto.c vm/random.c vm/input.c vm/output.c vm/stdio_posix.c vm/stdio_windows.c vm/poll_posix.c vm/poll_windows.c vm/clock_posix.c vm/clock_windows.c vm/json.c vm/json_value.c vm/json_typed.c vm/term.c vm/term_decode.c vm/terminal.c vm/loop.c vm/file_io.c vm/file_windows.c vm/files.c vm/zlib.c vm/zlib_codec.c vm/tree.c vm/stream.c vm/lazy.c vm/ats.c vm/duplex.c vm/process.c vm/process_posix.c vm/process_windows.c vm/duplex_posix.c vm/duplex_windows.c vm/system.c vm/system_posix.c vm/system_windows.c vm/sys_posix.c vm/sys_windows.c vm/net_posix.c vm/net_windows.c vm/tcp.c vm/dns.c vm/udp.c vm/tls_openssl.c vm/tls_trust.c vm/tls_trust_posix.c vm/tls_trust_darwin.c vm/tls_trust_windows.c vm/digest_openssl.c vm/http_pico.c vm/http_body.c vm/http_fields.c vm/tls_context.c vm/http_server.c vm/http_wire.c vm/logger.c vm/front_end.c vm/interp.c vm/aot.c vm/aot_library.c vm/task.c vm/runq.c vm/inbox.c vm/compute.c vm/sync.c vm/timers.c vm/task_map.c vm/channel.c vm/mutex.c vm/waker.c vm/equal.c vm/testing.c vm/session.c vm/diag.c vm/trace.c vm/profile.c vm/cover.c vm/gc_survival.c vm/nursery.c vm/nursery_posix.c vm/nursery_windows.c vm/ffi.c vm/native_module.c vm/ffi_libffi.c vm/ffi_none.c vm/bytes.c vm/text_codec.c \
-  vm/jit/jit.c vm/jit/walk.c vm/jit/emit_x64.c vm/jit/emit_a64.c vm/jit/mem_posix.c vm/jit/mem_windows.c vm/regex.c
+  vm/jit/jit.c vm/jit/walk.c vm/jit/emit_x64.c vm/jit/emit_a64.c vm/jit/asmjit_lower.c vm/jit/mem_posix.c vm/jit/mem_windows.c vm/regex.c
 EXE :=
 VM_PIC := -fPIE
 VM_PIE := -pie
@@ -240,6 +244,47 @@ FFI_LONG_DOUBLE := 0
 FFI_TRAMPOLINE_TABLE := 1
 endif
 endif
+# AsmJit, the second code generator of the JIT (vm/jit/asmjit_*), on Linux x86-64 alone. ASMJIT holds yes when this build
+# has it, else why it was left out, which the first compile of a mode prints (VM_OBJ_STAMP). With zig cc, which the
+# release links with, the C++ compiler is zig c++.
+AGENTICA_ASMJIT ?= auto
+ifeq ($(filter $(AGENTICA_ASMJIT),auto on off),)
+$(error AGENTICA_ASMJIT must be auto, on or off, not '$(AGENTICA_ASMJIT)')
+endif
+ifneq ($(findstring zig cc,$(CC)),)
+ifeq ($(origin CXX),default)
+CXX := $(subst zig cc,zig c++,$(CC))
+endif
+endif
+ASMJIT :=
+ifneq ($(AGENTICA_ASMJIT),off)
+ifneq ($(and $(filter x86_64-%,$(FFI_MACHINE)),$(findstring -linux,$(FFI_MACHINE))),)
+ifeq ($(wildcard $(ASMJIT_DIR)/asmjit/x86.h),)
+ASMJIT := $(ASMJIT_DIR) is missing (git submodule update --init)
+else
+ASMJIT := $(shell printf '\043include <type_traits>\n\043if __cpp_concepts < 201907L\n\043error\n\043endif\n' | \
+  $(CXX) -std=c++20 -E -x c++ - >/dev/null 2>&1 && echo yes || echo '$(firstword $(CXX)) does not compile C++20')
+endif
+else ifeq ($(AGENTICA_ASMJIT),on)
+$(error AGENTICA_ASMJIT=on: AsmJit is for Linux on x86-64 only)
+endif
+endif
+ifeq ($(AGENTICA_ASMJIT)-$(filter yes,$(ASMJIT)),on-)
+$(error AGENTICA_ASMJIT=on: $(ASMJIT))
+endif
+# No C++ runtime is linked: the code has no exceptions, RTTI, `new` or containers of the C++ library.
+ASMJIT_FLAGS := -std=c++20 -O2 $(VM_PIC) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fmerge-all-constants \
+  -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG \
+  -DASMJIT_STATIC -DASMJIT_NO_FOREIGN -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING -I $(ASMJIT_DIR)
+ASMJIT_OBJS :=
+VM_ASMJIT :=
+ifeq ($(ASMJIT),yes)
+VM_CFLAGS += -DAGC_ASMJIT
+VM_LDFLAGS += -Wl,--gc-sections
+ASMJIT_OBJS := $(patsubst $(ASMJIT_DIR)/asmjit/%.cpp,$(VM_BUILD)/asmjit/%.o,$(filter-out %_test.cpp,\
+  $(foreach d,axl core x86,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
+VM_ASMJIT := $(VM_BUILD)/libasmjit.a
+endif
 ifeq ($(TRACE),0)
 VM_CFLAGS += -DAGC_TRACE_BUILD=0
 endif
@@ -296,7 +341,8 @@ TP_KEY = { echo '$(shell uname -s) $(shell uname -m) $(OS)'; \
   echo 'zlib=$(AGENTICA_ZLIB) $(ZLIB_COMPILE) | $(ZLIB_NAMES) | $(ZLIB_LINK)'; \
   $(call SUBMODULE_KEY,$(YY_DIR)); $(call SUBMODULE_KEY,$(PICO_DIR)); $(call SUBMODULE_KEY,$(UV_DIR)); \
   $(if $(filter vendored,$(AGENTICA_ZLIB)),$(call SUBMODULE_KEY,$(ZLIB_DIR));) \
-  $(if $(FFI_NAMES),$(call SUBMODULE_KEY,$(FFI_DIR));) }
+  $(if $(FFI_NAMES),$(call SUBMODULE_KEY,$(FFI_DIR));) \
+  $(if $(VM_ASMJIT),echo '$(CXX) $(ASMJIT_FLAGS)'; $(CXX) --version 2>/dev/null | head -n 1; $(call SUBMODULE_KEY,$(ASMJIT_DIR));) }
 # A gcc coverage object names its .gcda file by an absolute path, which a cache hit from another checkout would carry over.
 ifeq ($(COVERAGE),1)
 CCACHE :=
@@ -307,7 +353,7 @@ CCACHE := $(shell c=$$(command -v ccache 2>/dev/null) || exit 0; d=$$($$c -k cac
 endif
 export CCACHE_BASEDIR ?= $(CURDIR)
 VM_OBJ := $(VM_BUILD)/obj
-VM_OBJS := $(patsubst vm/%.c,$(VM_OBJ)/%.o,$(VM_SRC))
+VM_OBJS := $(patsubst vm/%.c,$(VM_OBJ)/%.o,$(VM_SRC)) $(if $(VM_ASMJIT),$(VM_OBJ)/jit/asmjit_emit.o)
 VM_OBJ_STAMP := $(VM_BUILD)/obj-flags
 # The resources of agentica.exe (Windows only): the application manifest of vm/agentica.manifest, which declares
 # longPathAware, compiled by windres. It replaces the default manifest that MinGW's gcc links, and keeps what that one says.
@@ -370,7 +416,8 @@ $(VM_STAMP): FORCE
 
 $(VM_OBJ_STAMP): FORCE
 	@mkdir -p $(VM_BUILD)
-	@{ echo '$(VM_CC) $(VM_CFLAGS) $(if $(VM_RES),$(WINDRES))'; $(VM_CC) --version 2>/dev/null | head -n 1; } > $@.new; if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
+	@{ echo '$(VM_CC) $(VM_CFLAGS) $(if $(VM_RES),$(WINDRES))'; $(VM_CC) --version 2>/dev/null | head -n 1; } > $@.new; if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; \
+	$(if $(filter-out yes,$(ASMJIT)),echo 'AsmJit is left out of this build: $(filter-out yes,$(ASMJIT))' >&2; )fi
 
 VM_TEST_FLAGS := -U NDEBUG
 $(VM_OBJ)/tests/%.o: VM_OBJ_FLAGS := $(VM_TEST_FLAGS)
@@ -382,6 +429,10 @@ $(VM_OBJ)/zlib.o $(VM_OBJ)/zlib_codec.o: $(ZLIB_DEP)
 $(VM_OBJ)/%.o: vm/%.c $(VM_OBJ_STAMP) | $(OSSL_DEP) $(GC_DEP) $(ZLIB_DEP)
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(VM_CC) $(VM_CFLAGS) $(DEBUG_MAP) $(VM_OBJ_FLAGS) -MMD -MP -c $< -o $@
+
+$(VM_OBJ)/jit/asmjit_emit.o: vm/jit/asmjit_emit.cc $(VM_OBJ_STAMP) $(VM_TP_STAMP)
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -Wall -Wextra -Werror $(DEBUG_MAP) -MMD -MP -c $< -o $@
 
 $(VM_OBJ)/agentica-res.o: vm/agentica.rc vm/agentica.manifest $(VM_OBJ_STAMP)
 	@mkdir -p $(VM_OBJ)
@@ -416,7 +467,7 @@ vm-third-party-key:
 	@$(if $(filter system,$(GC_MODE)),$(GC_SYSTEM_KEY),$(if $(VM_GC),$(GC_KEY),:))
 	@$(if $(filter system,$(AGENTICA_ZLIB)),$(ZLIB_SYSTEM_KEY),$(if $(VM_ZLIB),$(ZLIB_KEY),:))
 
-vm-third-party: $(GC_DEP) $(VM_GC) $(ZLIB_DEP) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI)
+vm-third-party: $(GC_DEP) $(VM_GC) $(ZLIB_DEP) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI) $(VM_ASMJIT)
 
 $(GC_DIR)/extra/gc.c:
 	@echo "missing $(GC_DIR): run git submodule update --init" >&2; exit 1
@@ -534,6 +585,14 @@ $(VM_BUILD)/libffi.a: $(FFI_OBJS)
 
 $(VM_OBJ)/ffi_libffi.o: $(FFI_HEADERS)
 
+$(ASMJIT_OBJS): $(VM_BUILD)/asmjit/%.o: $(VM_TP_STAMP)
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CXX) $(ASMJIT_FLAGS) -c $(ASMJIT_DIR)/asmjit/$*.cpp -o $@
+
+$(VM_BUILD)/libasmjit.a: $(ASMJIT_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $(ASMJIT_OBJS)
+
 $(OSSL_DIR)/VERSION.dat:
 	@echo "missing $(OSSL_DIR): run git submodule update --init" >&2; exit 1
 
@@ -567,5 +626,5 @@ $(OSSL_BUILD)/libcrypto.a: $(OSSL_STAMP)
 $(OSSL_BUILD)/libssl.a: $(OSSL_BUILD)/libcrypto.a
 	@test -f $@ || { echo "$@ is missing: remove $(OSSL_BUILD) and rebuild" >&2; exit 1; }
 
-VM_LINK_LIBS = $(VM_GC) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI)
+VM_LINK_LIBS = $(VM_GC) $(VM_YY) $(VM_PICO) $(VM_ZLIB) $(VM_UV) $(VM_FFI) $(VM_ASMJIT)
 VM_LINK = $(VM_CC) -o $@ $(filter-out $(VM_LINK_LIBS),$(filter %.o,$^)) $(VM_LINK_LIBS) $(OSSL_LINK) $(GC_LINK) $(ZLIB_LINK) $(VM_LDFLAGS)

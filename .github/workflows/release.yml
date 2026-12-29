@@ -66,6 +66,7 @@ jobs:
       ZIG_ARCH: ${{ matrix.arch }}
       ZIG_SHA256: ${{ matrix.zig_sha256 }}
       VM_GLIBC: '2.28'
+      AGENTICA_ASMJIT: ${{ matrix.arch == 'x86_64' && 'on' || 'off' }}
       AGENTICA_OPENSSL: vendored
       AGENTICA_GC: vendored
       AGENTICA_ZLIB: vendored

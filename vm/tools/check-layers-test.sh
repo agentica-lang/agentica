@@ -10,7 +10,7 @@ fresh() {
   rm -rf "$tmp/vm" "$tmp/obj"
   mkdir -p "$tmp/vm/tools" "$tmp/vm/jit" "$tmp/obj/jit"
   cp "$src"/*.c "$src"/*.h "$tmp/vm/"
-  cp "$src"/jit/*.c "$src"/jit/*.h "$tmp/vm/jit/"
+  cp "$src"/jit/*.c "$src"/jit/*.h "$src"/jit/*.cc "$tmp/vm/jit/"
   cp "$src/tools/check-layers.sh" "$tmp/vm/tools/"
   cp "$obj"/*.o "$tmp/obj/"
   cp "$obj"/jit/*.o "$tmp/obj/jit/"
@@ -71,6 +71,10 @@ plant jit/jit.c '#include "../services.h"'
 fails "a JIT file that includes services.h" 'jit/jit\.c must include only: jit\.h'
 plant jit/jit.h '#include "../services.h"'
 fails "jit.h that includes services.h" 'a core file includes a service|jit/jit\.h must include only'
+plant jit/asmjit_emit.cc '#include "jit.h"'
+fails "the C++ file that includes jit.h" 'jit/asmjit_emit\.cc must include only: asmjit_emit\.h'
+plant extra.cc ''
+fails "another C++ file" 'extra\.cc is C\+\+'
 plant text.c 'size_t agc_utf8_encode(uint32_t cp, char out[4]);'
 fails "a prototype in a .c file" 'an agc_ prototype'
 plant services.h '#include "core.h"'
