@@ -140,9 +140,9 @@ make compile-commands                # compile_commands.json (gitignored) with t
   Sweep and runaway runs time out after 60 seconds (recorded as 124). Fixture
   stdin comes from a file; pipe stdin is covered by the extras of shard 8 and
   the CLI tests.
-- `-Wall -Wextra -Werror` and the hardening flags apply to `vm/*.c` only. The
-  third-party objects (`gc.o`, `yyjson.o`, picohttpparser, libuv; flags in
-  `mk/vm.mk`) follow only their own stamps (`build/vm/gc-flags`,
+- `-Wall -Wextra -Werror` and the hardening flags apply to `vm/*.c` and
+  `vm/jit/asmjit_emit.cc` only. The third-party objects (`gc.o`, `yyjson.o`,
+  picohttpparser, libuv, AsmJit; flags in `mk/vm.mk`) follow only their own stamps (`build/vm/gc-flags`,
   `$(VM_BUILD)/third-party-flags`, the output of `make -s vm-third-party-key`),
   not `build/vm/flags`, the Makefile or the source mtimes, so `TRACE` does not
   rebuild them and a CI cache hit stays valid. Compile them only through the
@@ -168,6 +168,11 @@ index keeps the old commit otherwise) and rebuild with the vendored mode. Then
 rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
+
+AsmJit has no tags: take a commit of its `master`, and read what changed in
+`asmjit/core` and `asmjit/x86` since the pin. Then rerun `make vm-test` and
+`make vm-asmjit-test`, look at the size of the binary, and build once with the
+`zig cc` of the release and `AGENTICA_ASMJIT=on`.
 
 A bdwgc pin change also compares the collector of the old pin and the new
 one, both built with `AGENTICA_GC=vendored`: keep a copy of the old binary,

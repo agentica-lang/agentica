@@ -42,7 +42,8 @@
 #                         zlib found by pkg-config (Debian: zlib1g-dev pkg-config) and checks it before any vm/*.c compile.
 # make AGENTICA_ASMJIT=on  build AsmJit (C++, vm/third_party/asmjit), the second code generator of the JIT, into the binary, or fail when that
 #                         is not possible (the release for Linux x86-64); off leaves it out. The default auto, on Linux x86-64, builds it
-#                         when $(CXX) compiles C++20 and the submodule is there, and else says that it is left out. Other systems never have it.
+#                         when the submodule is there and $(CXX) compiles C++20 for the system and the C library of $(CC), and else says
+#                         why it is left out. Other systems never have it. Pass it to every make command or export it.
 # make vm-openssl         AGENTICA_OPENSSL=vendored: build only the static libraries; AGENTICA_OPENSSL=system: check the system OpenSSL
 # make vm-openssl-key     AGENTICA_OPENSSL=vendored only: print what the OpenSSL build of this mode depends on (the CI cache key)
 # make vm-third-party     build (AGENTICA_GC=vendored) or check (system) libgc, build (AGENTICA_ZLIB=vendored) or check (system) zlib,
@@ -262,8 +263,17 @@ ifneq ($(and $(filter x86_64-%,$(FFI_MACHINE)),$(findstring -linux,$(FFI_MACHINE
 ifeq ($(wildcard $(ASMJIT_DIR)/asmjit/x86.h),)
 ASMJIT := $(ASMJIT_DIR) is missing (git submodule update --init)
 else
-ASMJIT := $(shell printf '\043include <type_traits>\n\043if __cpp_concepts < 201907L\n\043error\n\043endif\n' | \
-  $(CXX) -std=c++20 -E -x c++ - >/dev/null 2>&1 && echo yes || echo '$(firstword $(CXX)) does not compile C++20')
+# The two compilers must be there, $(CXX) must take C++20, and both must make code for the same system and C library
+# (not musl-gcc with g++, nor a cross compiler with the g++ of this machine). Only their preprocessors run.
+ASMJIT := $(shell \
+  target='\043include <limits.h>\ntarget __x86_64__ __linux__ __LP64__ __GLIBC__ __GLIBC_MINOR__\n'; \
+  of() { printf "$$1$$target" | $$2 -E -P $$3 - 2>/dev/null | grep '^target 1 1 1 '; }; \
+  command -v $(firstword $(CXX)) >/dev/null || { echo '$(firstword $(CXX)) is not installed'; exit; }; \
+  c=$$(of '' '$(CC)' '-x c'); \
+  cxx=$$(of '\043include <type_traits>\n' '$(CXX)' '-x c++'); \
+  new=$$(of '\043include <type_traits>\n\043if __cpp_concepts < 201907L\n\043error\n\043endif\n' '$(CXX) -std=c++20' '-x c++'); \
+  if [ -z "$$c" ] || [ "$$c" != "$$cxx" ]; then echo '$(CXX) makes code for another system or C library than $(CC)'; \
+  elif [ -z "$$new" ]; then echo '$(CXX) does not compile C++20'; else echo yes; fi)
 endif
 else ifeq ($(AGENTICA_ASMJIT),on)
 $(error AGENTICA_ASMJIT=on: AsmJit is for Linux on x86-64 only)
@@ -275,7 +285,7 @@ endif
 # No C++ runtime is linked: the code has no exceptions, RTTI, `new` or containers of the C++ library.
 ASMJIT_FLAGS := -std=c++20 -O2 $(VM_PIC) -fno-exceptions -fno-rtti -fno-threadsafe-statics -fmerge-all-constants \
   -fvisibility=hidden -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DNDEBUG \
-  -DASMJIT_STATIC -DASMJIT_NO_FOREIGN -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING -I $(ASMJIT_DIR)
+  -DASMJIT_STATIC -DASMJIT_NO_FOREIGN -DASMJIT_NO_JIT -DASMJIT_NO_UJIT -DASMJIT_NO_TEXT -DASMJIT_NO_LOGGING -isystem $(ASMJIT_DIR)
 ASMJIT_OBJS :=
 VM_ASMJIT :=
 ifeq ($(ASMJIT),yes)
@@ -416,7 +426,7 @@ $(VM_STAMP): FORCE
 
 $(VM_OBJ_STAMP): FORCE
 	@mkdir -p $(VM_BUILD)
-	@{ echo '$(VM_CC) $(VM_CFLAGS) $(if $(VM_RES),$(WINDRES))'; $(VM_CC) --version 2>/dev/null | head -n 1; } > $@.new; if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; \
+	@{ echo '$(VM_CC) $(VM_CFLAGS) $(if $(VM_RES),$(WINDRES)) asmjit=$(subst ','\'',$(ASMJIT))'; $(VM_CC) --version 2>/dev/null | head -n 1; } > $@.new; if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; \
 	$(if $(filter-out yes,$(ASMJIT)),echo 'AsmJit is left out of this build: $(filter-out yes,$(ASMJIT))' >&2; )fi
 
 VM_TEST_FLAGS := -U NDEBUG

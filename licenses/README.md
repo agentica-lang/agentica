@@ -45,5 +45,6 @@ Every release archive (Linux, macOS and Windows) ships these notices in
 `licenses/`: `bdwgc/NOTICE`, `libuv/LICENSE` and `LICENSE-extra`,
 `yyjson/LICENSE`, `picohttpparser/LICENSE` (the notice from
 `picohttpparser.h`), `openssl/LICENSE.txt`, `libffi/LICENSE`, `zlib/LICENSE`,
-`unicode/LICENSE.txt` (also in this repository). All of these libraries are built into the program, so no archive
-carries a library file of its own.
+`asmjit/LICENSE.md`, `unicode/LICENSE.txt` (also in this repository). All of
+these libraries are built into the program, so no archive carries a library
+file of its own.

@@ -13,8 +13,9 @@ HTTP code.
 The release links every third-party library statically; the build modes and
 the release are in §11.
 
-Each submodule under `vm/third_party/` is pinned to a release commit and
-upgraded only by a reviewed PR; `git submodule status` shows the pin.
+Each submodule under `vm/third_party/` is pinned to a release commit (AsmJit,
+which has no releases, to a commit of its `master`) and upgraded only by a
+reviewed PR; `git submodule status` shows the pin.
 
 - **C compiler:** C11, gcc or clang. Windows: MSYS2 UCRT64 gcc. No MSVC: it
   lacks `__builtin_*_overflow`, and one compiler family keeps one Makefile.
