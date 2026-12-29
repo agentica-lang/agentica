@@ -231,6 +231,7 @@ int agc_fs_private_read(const char *path, size_t maximum, size_t *size) {
 #define REMOVE_MAX_DEPTH 128u
 #define REMOVE_MAX_PASSES 64u
 #define REMOVE_ENUM_BYTES 65536u
+#define REMOVE_PARENT_SHARE (FILE_SHARE_READ | FILE_SHARE_WRITE)
 
 static void remove_failed_path(char **failed, const wchar_t *path) {
   if (!failed || *failed) return;
@@ -246,19 +247,89 @@ static void close_handles(HANDLE *handles, size_t count) {
   while (count) CloseHandle(handles[--count]);
 }
 
+/* FileDispositionInfoEx and its flags: older MinGW headers lack them. */
+#define REMOVE_DISPOSITION_EX ((FILE_INFO_BY_HANDLE_CLASS)21)
+#define REMOVE_DELETE 0x1u
+#define REMOVE_POSIX_SEMANTICS 0x2u
+#define REMOVE_FORCE_IMAGE_SECTION_CHECK 0x4u
+
+/* A POSIX delete frees the name when FILE closes, not when the last reader does. The image check keeps a running
+   program or a loaded library from being deleted, as the plain delete does. */
 static int remove_handle(HANDLE file) {
-  FILE_DISPOSITION_INFO disposition = {.DeleteFile = TRUE};
-  if (SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof disposition)) return 0;
+  DWORD flags = REMOVE_DELETE | REMOVE_POSIX_SEMANTICS | REMOVE_FORCE_IMAGE_SECTION_CHECK;
+  if (SetFileInformationByHandle(file, REMOVE_DISPOSITION_EX, &flags, sizeof flags)) return 0;
   DWORD error = GetLastError();
+  /* What a system or a file system without POSIX delete answers. */
+  if (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_PARAMETER || error == ERROR_INVALID_FUNCTION) {
+    FILE_DISPOSITION_INFO disposition = {.DeleteFile = TRUE};
+    if (SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof disposition)) return 0;
+    error = GetLastError();
+  }
   agc_fs_set_error(uv_translate_sys_error((int)error));
   return errno;
 }
 
+#ifndef OBJ_DONT_REPARSE
+#define OBJ_DONT_REPARSE 0x1000L
+#endif
+#define REMOVE_STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000Du)
+#define REMOVE_STATUS_REPARSE_POINT_ENCOUNTERED ((NTSTATUS)0xC000050Bu)
+
 static int remove_nt_error(NTSTATUS status) {
+  if (status == REMOVE_STATUS_REPARSE_POINT_ENCOUNTERED) return errno = ELOOP;
   ULONG error = RtlNtStatusToDosError(status);
   if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) errno = ENOENT;
   else agc_fs_set_error(uv_translate_sys_error((int)error));
   return errno;
+}
+
+static wchar_t *remove_final_path(HANDLE file, DWORD kind) {
+  for (DWORD size = 512;;) {
+    wchar_t *path = malloc(size * sizeof(wchar_t));
+    if (!path) { errno = ENOMEM; return NULL; }
+    DWORD length = GetFinalPathNameByHandleW(file, path, size, kind | VOLUME_NAME_NT);
+    if (length && length < size) return path;
+    DWORD error = GetLastError();
+    free(path);
+    if (!length) {
+      /* ENOENT would read as an entry that is already gone. */
+      if (error == ERROR_INVALID_FUNCTION) errno = ENOTSUP;
+      else agc_fs_set_error(uv_translate_sys_error((int)error));
+      if (errno == ENOENT) errno = EIO;
+      return NULL;
+    }
+    size = length + 1;
+  }
+}
+
+/* The comparison is exact: both paths come from the system, and a folder can be case sensitive. */
+static bool remove_path_is_in(const wchar_t *folder, const wchar_t *path) {
+  size_t length = wcslen(folder);
+  if (length && folder[length - 1] == L'\\') length--;
+  return wcsncmp(path, folder, length) == 0 && path[length] == L'\\' && path[length + 1] &&
+         !wcschr(path + length + 1, L'\\');
+}
+
+/* Whether the path of FILE is the path of PARENT and one more name; if not, errno is ELOOP, or why there is no path.
+   It is the second guard against a held folder that was made a link (the first is OBJ_DONT_REPARSE), and holds also
+   when the link is gone again: no handle here shares DELETE, so neither FILE nor a held folder moves before the check.
+   The opened name needs no access to the folders above; the normalized one is for a file system that gives the two
+   opened names in different forms. */
+static bool remove_opened_in(HANDLE parent, HANDLE file) {
+  const DWORD kinds[] = {FILE_NAME_OPENED, FILE_NAME_NORMALIZED};
+  int error = 0;
+  for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+    wchar_t *folder = remove_final_path(parent, kinds[k]);
+    wchar_t *path = folder ? remove_final_path(file, kinds[k]) : NULL;
+    if (!path && !error) error = errno;
+    bool inside = path && remove_path_is_in(folder, path);
+    if (path) error = ELOOP;
+    free(folder);
+    free(path);
+    if (inside) return true;
+  }
+  errno = error;
+  return false;
 }
 
 static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t length,
@@ -270,7 +341,7 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
     .Buffer = (PWSTR)name,
   };
   OBJECT_ATTRIBUTES attributes;
-  InitializeObjectAttributes(&attributes, &object_name, OBJ_CASE_INSENSITIVE, parent, NULL);
+  InitializeObjectAttributes(&attributes, &object_name, OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE, parent, NULL);
   IO_STATUS_BLOCK status_block = {0};
   HANDLE file = INVALID_HANDLE_VALUE;
   ACCESS_MASK access = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -280,10 +351,25 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
   if (delete_access) access |= DELETE;
   if (directory) { access |= FILE_TRAVERSE; options |= FILE_DIRECTORY_FILE; }
   if (list_directory) access |= FILE_LIST_DIRECTORY;
+  /* A rename into a folder opens it to add an entry, which a held parent must share. No handle here shares DELETE,
+     so a held folder is never moved or replaced. A rename into a folder that is being removed stays refused. */
+  ULONG share = directory && !delete_access ? REMOVE_PARENT_SHARE : FILE_SHARE_READ;
   NTSTATUS status = NtCreateFile(&file, access, &attributes, &status_block, NULL, FILE_ATTRIBUTE_NORMAL,
-                                 FILE_SHARE_READ, FILE_OPEN, options, NULL, 0);
+                                 share, FILE_OPEN, options, NULL, 0);
+  /* An old Windows 10 does not know the flag. */
+  if (status == REMOVE_STATUS_INVALID_PARAMETER) {
+    attributes.Attributes &= ~(ULONG)OBJ_DONT_REPARSE;
+    status = NtCreateFile(&file, access, &attributes, &status_block, NULL, FILE_ATTRIBUTE_NORMAL, share, FILE_OPEN,
+                          options, NULL, 0);
+  }
   if (status < 0) {
     remove_nt_error(status);
+    return INVALID_HANDLE_VALUE;
+  }
+  if (!remove_opened_in(parent, file)) {
+    int error = errno;
+    CloseHandle(file);
+    errno = error;
     return INVALID_HANDLE_VALUE;
   }
   return file;
@@ -441,7 +527,7 @@ int agc_fs_remove_tree(const char *path, CC_OWNS_OUT char **failed) {
   HANDLE root;
   if (drive_path) {
     wchar_t drive_root[] = {wide[0], L':', L'\\', 0};
-    root = CreateFileW(drive_root, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+    root = CreateFileW(drive_root, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, REMOVE_PARENT_SHARE, NULL, OPEN_EXISTING,
                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     root_prefix = 3;
   } else {
@@ -464,7 +550,7 @@ int agc_fs_remove_tree(const char *path, CC_OWNS_OUT char **failed) {
     }
     wchar_t saved = *share_end;
     *share_end = 0;
-    root = CreateFileW(wide, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+    root = CreateFileW(wide, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, REMOVE_PARENT_SHARE, NULL, OPEN_EXISTING,
                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     *share_end = saved;
     root_prefix = (size_t)(share_end + 1 - wide);

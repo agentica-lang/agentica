@@ -21,9 +21,13 @@ $(THEME)/highlight/node_modules: $(THEME)/highlight/package.json $(THEME)/highli
 	touch $@
 
 # --strict: the site has every kind of block, so a grammar scope that no longer matches fails the build.
+# With NIX_RELEASES_URL (pages.yml) the Nix flake of Getting started is refreshed from the releases; without it, the
+# build uses the checked-in site/data/nix.json and needs no network.
 site: site-sass $(THEME)/highlight/node_modules
+	$(if $(NIX_RELEASES_URL),$(PYTHON) -I tools/nix_hashes.py refresh "$(NIX_RELEASES_URL)" --build "$(filter http%,$(HUGO_FLAGS))")
 	hugo --cleanDestinationDir --source site --panicOnWarning $(HUGO_FLAGS)
 	node $(THEME)/highlight/highlight.mjs --strict site/public
+	$(if $(NIX_RELEASES_URL),$(PYTHON) -I tools/nix_hashes.py mark site/public)
 
 site-serve: site-sass
 	hugo server --source site

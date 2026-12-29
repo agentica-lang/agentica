@@ -57,6 +57,8 @@ test is not patch material, since it does not change the binary.
   shows it once `pages.yml` runs (SKILL.md §4), and make `[unreleased]` compare
   `X.Y.Z...HEAD`. Leave stage0 alone: the next master release refreshes it.
   For a patch of an older line, `VERSION` and `[unreleased]` stay.
+- **Nix flake:** a line older than 0.51 has no `tools/nix_hashes.py`; its tree
+  still needs the values of the page written by hand.
 - **Pages and checks:** after the master PR, follow SKILL.md §4 to §6. For a
   patch of an older line, the Install section keeps the newest release; check
   only that the version selector lists `X.Y.Z` and that its release page has the

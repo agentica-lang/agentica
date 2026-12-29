@@ -131,7 +131,9 @@ gh workflow run pages.yml --ref master
 
 This run also adds the new release to the version selector (it builds every
 tag). Then check that the selector lists it, that the Install section shows the
-new version and its release link opens the release.
+new version and its release link opens the release, and that the Nix flake
+below it has the new version. A system without an archive keeps the older
+version there; for any other old value, run `pages.yml` again.
 
 ## 5. Blog post
 
@@ -161,10 +163,6 @@ Work in a `git worktree add` from `origin/main`, never the main checkout.
 - Download one archive, check it against `SHA256SUMS`, and run
   `bin/agentica --version`: it prints `<version>`.
 - CI and Pages on master are green, and the blog post is live.
-- The Nix flake on `site/content/getting-started.md` and its Spanish page has
-  the new `version` and its four `hash` values; if not, a docs PR. A `hash` is
-  `sha256-` and the base64 of the archive's SHA-256 bytes: without `nix`,
-  `echo HEX | xxd -r -p | base64` with HEX from `SHA256SUMS`.
 - Report the release URL, the archives, the notes and anything skipped.
 
 ### Adding the macOS arm64 archive later
@@ -180,8 +178,7 @@ python3 -I tools/release.py collect --in artifacts --out release
 gh release upload <version> release/agentica-<version>-macos-arm64.tar.gz release/SHA256SUMS --clobber
 ```
 
-Then take the missing-archive line out of the notes and do the Nix `hash`
-check of section 6 for it.
+Then take the missing-archive line out of the notes and rebuild the site (§4).
 
 If the first attempt of the job started (the marker is uploaded) and a re-run
 of it is not taken by a runner, the old marker stays in the run: `collect` sees

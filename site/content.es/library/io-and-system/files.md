@@ -2,7 +2,7 @@
 title: File, Dir y Path
 weight: 2
 description: Lee y escribe archivos, lista y crea directorios, y crea rutas.
-source_hash: "4fce6af975e0"
+source_hash: "b886ff8b9cc7"
 ---
 
 Cada función de archivo recibe un tiempo de espera en milisegundos y devuelve un `Result`. Su valor predeterminado es 30000, y puede omitirse. `File.open` también toma `"read"` como modo predeterminado, y `File.each_line` y `File.foreach` toman 65536 como predeterminado de `buffer_bytes`.
@@ -607,7 +607,7 @@ Quita un archivo, un enlace simbólico o un directorio con todo lo que contiene.
 - Rechaza una raíz del sistema de archivos, un separador final, `.` y `..` (también como final de `dir/..`), y un árbol de más de 128 niveles de profundidad (que queda parcialmente quitado).
 - Una llamada fallida conserva lo que ya quitó; el error nombra el elemento que falló con el error del sistema. Un tiempo de espera da un error, pero la eliminación ya iniciada llega hasta el final.
 - Una ruta bajo un archivo (`file/child`) es un error (`Not a directory`), y también lo es un separador final en un enlace simbólico: `link/` nunca debe devolver `ok()`. Un fallo dentro del árbol nombra el elemento que falló.
-- Unix cruza los puntos de montaje, como lo hace `rm -rf`. Windows quita las uniones y otros puntos de reanálisis sin recorrerlos, rechaza las raíces de unidad o de recurso compartido, la sintaxis de flujos de datos alternativos y los componentes que terminan en punto o en espacio.
+- Unix cruza los puntos de montaje, como lo hace `rm -rf`. Windows quita las uniones y otros puntos de reanálisis sin recorrerlos, rechaza las raíces de unidad o de recurso compartido, la sintaxis de flujos de datos alternativos y los componentes que terminan en punto o en espacio, y falla en un sistema de archivos que no puede dar la ruta de un archivo abierto.
 
 ```agentica {mode="check"}
 def main() -> Void
@@ -628,6 +628,7 @@ Renombra un archivo, un enlace simbólico o un directorio a una ruta que todaví
 - Un enlace simbólico se mueve como enlace.
 - No vacía la carpeta. Cuando el nombre nuevo debe sobrevivir a un corte de luz, llama a [`Dir.sync`](/library/io-and-system/files/#dirsync) sobre la carpeta de `to`, y sobre la carpeta de `from` cuando es otra.
 - Ambas rutas deben estar en un mismo sistema de archivos; no hay una copia de respaldo. Linux usa `renameat2` con `RENAME_NOREPLACE`, macOS `renameatx_np` con `RENAME_EXCL`, y Windows `MoveFileExW` sin flags, así que no reemplaza un destino ni copia entre volúmenes.
+- En Windows, un renombrado puede fallar por un momento mientras un `Path.remove` en curso quita `to`, una carpeta que lo contiene o algo dentro de una carpeta que renombras y, en un sistema de archivos sin borrado POSIX (FAT, algunos recursos de red), mientras un programa todavía tiene abierto un `to` ya quitado: inténtalo de nuevo.
 
 ```agentica {mode="check"}
 def main() -> Void

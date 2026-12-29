@@ -86,6 +86,35 @@ def test_a_function_has_fewer_reads_of_a_list(stage):
     assert " (each of the 250 reads of a list counts as 16), more than the 4000 that " in outputs["refused"], outputs
 
 
+def test_a_loop_hides_the_constants_that_it_starts_with(stage):
+    """Without that clang takes minutes for hundreds of sums (#2469)."""
+    text = stage.run_cases({"loops": """\
+@Native(pure)
+def f(n: Int, seen: Int) -> Int
+  total = 0
+  limit = 1000003
+  at = 2 * 30
+  while at < n
+    seen = at
+    for i in 0...at
+      total = (total + i) % limit
+    end
+
+    at += 1
+  end
+
+  total + seen
+end
+
+def main() -> Void
+  puts(f(1, 2))
+end
+"""}, "--version=any", "--c")["loops"]
+    before_each_head = [re.findall(r"&r(\d+)", lines) for lines in re.findall(r"((?:  agc_aot_hide\(&r\d+\);\n)+)L", text)]
+    # total, at and two temporaries; then total and i. Not limit (3), nor the end and the step of the `for` (6 and 8).
+    assert before_each_head == [["2", "4", "5", "6"], ["2", "5"]] and text.count("agc_aot_hide") == 6, text
+
+
 def test_a_circle_and_the_places_that_save_have_a_limit_too(stage):
     def ring(lines):
         return "@Native(pure, file)\n\n" + "".join(

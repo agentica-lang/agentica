@@ -1,0 +1,26 @@
+[
+  {
+    "system": "x86_64-linux",
+    "platform": "linux-x86_64",
+    "version": "0.50.1",
+    "hash": "sha256-KjsjwfFqDTZdUKOnCnuFOwwu6RsExIL6SKE2+VuSiRs="
+  },
+  {
+    "system": "aarch64-linux",
+    "platform": "linux-arm64",
+    "version": "0.50.1",
+    "hash": "sha256-qjf3z//lL6SixVqotpecWNLsUOq16sM+wgwAUwxDyWk="
+  },
+  {
+    "system": "aarch64-darwin",
+    "platform": "macos-arm64",
+    "version": "0.50.0",
+    "hash": "sha256-fNb8JyHDWKGPNQdmyHQNwL8IcbnGGgRWYrMpGLhP+0c="
+  },
+  {
+    "system": "x86_64-darwin",
+    "platform": "macos-x86_64",
+    "version": "0.50.1",
+    "hash": "sha256-BrjEgoimkBlywUHTUq0m7DfRzprykiWUAwXajYUObuI="
+  }
+]

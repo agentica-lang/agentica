@@ -73,6 +73,8 @@ WINDOWS_ONLY_MODULES = frozenset({
 
 # The modules whose every case needs something that only macOS has.
 MACOS_ONLY_MODULES = frozenset({"tests/test_macos_run_loop.py"})
+# With the modules that have some cases for macOS only: codesign (tests/test_exe_macho.py).
+_NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py"}
 
 # The modules that have some cases a system cannot run because it really lacks the capability. A case of a module that
 # is not listed for its system, as host-only, fails the report. Windows lacks POSIX signals, FIFOs, /dev/stdin, modes,
@@ -131,9 +133,9 @@ _NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/
                                          "tests/test_terminal.py", "tests/test_cli_build.py"}
 _NEEDS_IPV6 = frozenset({"tests/test_vm_http_connect_to.py"})
 HOST_ONLY_ALLOWED = {
-    "linux-x86_64": _NEEDS_WINDOWS | MACOS_ONLY_MODULES | _NEEDS_IPV6,
-    "linux-arm64": _NEEDS_WINDOWS | MACOS_ONLY_MODULES | _NEEDS_IPV6,
-    "windows-x86_64": _NEEDS_POSIX | MACOS_ONLY_MODULES | _NEEDS_IPV6,
+    "linux-x86_64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
+    "linux-arm64": _NEEDS_WINDOWS | _NEEDS_MACOS | _NEEDS_IPV6,
+    "windows-x86_64": _NEEDS_POSIX | _NEEDS_MACOS | _NEEDS_IPV6,
     "macos-x86_64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
     "macos-arm64": _NEEDS_WINDOWS | _NEEDS_LINUX | _NEEDS_IPV6,
 }
@@ -159,6 +161,7 @@ AREAS = {
             "tests/test_single_binary.py", "tests/test_stdlib_distribution.py", "tests/test_bytecode_cache.py",
             "tests/test_prop_cache_compiler.py", "tests/test_check_cache.py", "tests/test_cli_coverage.py",
             "tests/test_cli_compile.py", "tests/test_vm_carried.py", "tests/test_cli_build.py", "tests/test_cli_aot.py",
+            "tests/test_exe_macho.py",
         ],
     ),
     "spec": (
@@ -298,8 +301,8 @@ EXCLUDED = {
     "tests/test_coverage_tool.py": "tools/coverage.py: needs gcc/gcov and clang with llvm-cov; Linux `make test`",
     "tests/test_layout_check.py": "tools/layout_check.py, a binutils check of the Linux x86-64 build that ci.yml runs",
     "tests/test_site_examples.py": "the code blocks of the site, checked with the site build",
-    "tests/test_site_translations.py": "tools/site_translations.py, the Spanish pages against the English ones; "
-        "pages.yml runs the tool, and this module tests it",
+    "tests/test_site_translations.py": "tools/site_translations.py, the Spanish pages against the English ones, and "
+        "tools/nix_hashes.py; pages.yml runs the tools, and this module tests them",
     "tests/test_bytecode_format_doc.py": "a check of the docs against vm/ sources, the same on every system",
     "tests/test_frontend_aot.py": "what compiler/aot takes, pure Agentica, the same on every system",
     "tests/test_frontend_bytecode.py": "frozen goldens of the front end stages; the spec and golden areas run it live",
