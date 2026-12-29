@@ -20,6 +20,10 @@ MAX_REGISTERS = 128
 # 42 s for 11,000, and as long for the saved registers alone: 5 to 8 s for 5,300, 18 s for 10,400 and 46 s for 41,300.
 MAX_INSTRUCTIONS = 4000
 
+# What a read of a list counts as, for its C is that much longer: gcc -O2 takes 5 s for 250 reads and clang 8 s, and
+# both take 90 s or more for 800, past the KERNEL_TIMEOUT_MS that all the C of a program has (io/native_build.agc).
+LIST_READ_SIZE = 16
+
 MAX_STORES = 5000
 
 ## Why a function stays bytecode: its index and name as written, the place (a span and the index of its file in
@@ -170,9 +174,15 @@ def size_reason(circle: List[Kernel.Kernel]) -> Optional[String]
     circle = circle.map do |kernel| kernel.with(heads: kernel.heads.add(0)) end
   end
 
-  size = circle.map { |kernel| kernel.code.size }.sum
+  reads = circle.map { |kernel| Kernel.list_reads(kernel) }.sum
+  size = circle.map { |kernel| kernel.code.size }.sum + reads * (LIST_READ_SIZE - 1)
   if size > MAX_INSTRUCTIONS
-    return some("#{has} #{size} instructions, more than the #{MAX_INSTRUCTIONS} that C code can have")
+    counted = ""
+    if reads > 0
+      counted = " (each of the #{reads} reads of a list counts as #{LIST_READ_SIZE})"
+    end
+
+    return some("#{has} #{size} instructions#{counted}, more than the #{MAX_INSTRUCTIONS} that C code can have")
   end
 
   stores = circle.map { |kernel| Kernel.stores(kernel) }.sum

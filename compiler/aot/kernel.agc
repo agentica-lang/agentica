@@ -88,6 +88,11 @@ def of(program: Ir.Program, index: Int) -> Kernel
   )
 end
 
+## The instructions that read an item of a list.
+def list_reads(kernel: Kernel) -> Int
+  kernel.code.count do |placed| placed.instr.op == "list-get" or placed.instr.name == "List.at" end
+end
+
 ## The registers that the C writes to the frame, over all places that save.
 def stores(kernel: Kernel) -> Int = kernel.function.slots * (kernel.heads.size + points(kernel).size - 1)
 

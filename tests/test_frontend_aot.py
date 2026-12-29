@@ -75,6 +75,17 @@ def test_a_function_has_at_most_4000_instructions(stage):
     assert " has 4003 instructions, more than the 4000 that C code can have\n" in outputs["refused"], outputs
 
 
+def test_a_function_has_fewer_reads_of_a_list(stage):
+    def program(count):
+        lines = ["  n = xs[n]", "  n = xs.at(n)"] * count
+        return ("@Native(pure)\ndef f(xs: List[Int], n: Int) -> Int\n%s\n  n\nend\n\ndef main() -> Void\n  puts(f([0], 0))\nend\n"
+                % "\n".join(lines))
+
+    outputs = stage.run_cases({"fits": program(100), "refused": program(125)})
+    assert names(outputs["fits"], "fits") == ["f"]
+    assert " (each of the 250 reads of a list counts as 16), more than the 4000 that " in outputs["refused"], outputs
+
+
 def test_a_circle_and_the_places_that_save_have_a_limit_too(stage):
     def ring(lines):
         return "@Native(pure, file)\n\n" + "".join(

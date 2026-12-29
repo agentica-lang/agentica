@@ -405,15 +405,22 @@ def many_locals_in_a_circle():
             "def back(n: Int, d: Int) -> Int\n  return d if n < 0\n\n  ring(n - 1, 0)\nend\n" % "\n".join(lines))
 
 
+def many_reads():
+    lines = ["  v%d = %s[k + %d]" % (at, ["xs", "data"][at % 2], at) for at in range(110)]
+    lines += ["  if d > 0", "    v0 = reads(xs, data, k, d - 1)", "  end", "", "  total = 0"]
+    lines += ["  total += v%d" % at for at in range(110)] + ["  total % 1000"]
+    return "def reads(xs: List[Int], data: Bytes, k: Int, d: Int) -> Int\n%s\nend\n" % "\n".join(lines)
+
+
 @pytest.mark.parametrize("cc", COMPILERS)
 @pytest.mark.parametrize("level", ["-O1", "-O2"])
 def test_the_deepest_c_stack_is_below_the_limit_of_the_header(build, cc, level):
     header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
     windows, others = re.findall(r"#define AGC_AOT_STACK \((\d+) << 20\)", header)
     megabytes = int(windows if WINDOWS else others)
-    built = build(program(many_locals(), many_parameters(), many_locals_in_a_circle()), cc, [level])
+    built = build(program(many_locals(), many_parameters(), many_locals_in_a_circle(), many_reads()), cc, [level])
     ran = built.compare([case("locals", 1, 511, window=1), case("parameters", 511, *[1] * 61, window=1),
-                         case("ring", 1, 511, window=1)])
+                         case("ring", 1, 511, window=1), case("reads", list(range(150)), bytes(range(150)), 1, 511, window=1)])
     # A poll at the deepest return measures it. Twice the measure leaves room for another compiler.
     assert all(one.gave_up == 0 and 300_000 < one.c_stack < (megabytes << 20) // 2 for one in ran), ran
 

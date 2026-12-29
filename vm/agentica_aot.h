@@ -122,7 +122,8 @@ enum { AGC_AOT_VOID = 0, AGC_AOT_BOOL = 2, AGC_AOT_INT = 3, AGC_AOT_FLOAT = 4, A
 /* What a kernel reads of an agc_list (vm/list_impl.h) and of an agc_bytes (vm/value.h), which nothing writes once a
    program has them. The items of a list are 32 to a leaf: whole leaves below `root`, a trie with 32 children a node, and
    the last 1 to 32 in `tail`. With `kind` AGC_AOT_INT or AGC_AOT_FLOAT each item is 8 bytes without its tag, with 0 an
-   agc_aot_value. vm/list.c asserts the layout. */
+   agc_aot_value, and with any other (the 4-byte items of a List[Float32]) the kernel gives up. vm/list.c asserts the
+   layout. */
 typedef struct {
   size_t length;
   const void *root;

@@ -532,7 +532,8 @@ def test_tasks_that_collect_and_move_beside_kernels_keep_their_values(build, sto
         assert counters["entries"] >= 640 and (stops == 3 or counters["passes"] >= 900), counters
 
 
-# The lists and the Bytes of each walk are young, and the collections of another task have them moved between its passes.
+# Each task makes its lists and Bytes once, in the turn that starts its first walk, and another task collects at every
+# turn: so they move between two passes of a walk. A task has young values only after 32 KiB of others, here `text`.
 WALKS = program("""\
 def walk(xs: List[Int], ys: List[Float], data: Bytes) -> Float
   total = 0.0
@@ -551,17 +552,19 @@ end
   collector = Task.spawn do
     while true
       GC.start()
-      Task.sleep(1)
+      Task.pass()
     end
   end
-  sums = Task.map((0...8).to_a, 8, 60000) do |seed|
+  sums = Task.map((0...40).to_a, 8, 60000) do |seed|
+    ints = (0...200 + seed).to_a.map { |n| n }
+    floats = ints.map { |n| n.to_f * 0.5 }
+    text = (0...800).to_a.map { |n| "the item with the number #{n}" }.join(",").slice(0, 300)
+    Task.pass()
+    xs = ints.reverse
+    ys = floats.reverse
+    data = text.bytes
     total = 0.0
-    for round in 0...20
-      size = 60 * round + seed + 1
-      junk = (0...400).to_a.map { |n| "junk #{n} #{seed}" }
-      xs = (0...size).to_a.map { |n| n }
-      ys = xs.map { |n| n.to_f * 0.5 + junk.size.to_f }
-      data = junk.join(",").bytes.slice(0, size)
+    for _ in 0...10
       total += walk(xs, ys, data)
     end
     ok(total)
@@ -578,9 +581,13 @@ def test_lists_and_bytes_that_move_at_a_pass_are_read_where_they_are(build, sche
     flags = ("--schedulers", schedulers)
     got, counters, text = built.vm(flags=flags, stops=stops, trace="aot,gc")
     assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
-    assert counters["entries"] > 160 and counters["passes"] > 10_000, counters
+    assert counters["entries"] >= 400 + counters["passes"] and counters["passes"] > 16_000, counters
     assert counters["give_ups"] == 0, counters
-    assert len(re.findall(r"evacuate task=\d+ copied=[1-9]", text)) > 30, text[-2000:]
+    # A build without the collector (the sanitizers) moves nothing here. Without the walks no task moves more than 2 values
+    # at once. On more schedulers a walk may end before the next collection.
+    if "no libgc" not in run([*vm_command(), "--version"], env=vm_environment()).stdout:
+        moved = len(re.findall(r"evacuate task=\d+ copied=\d\d", text))
+        assert moved >= (30 if schedulers == "1" else 1), text[-2000:]
 
 
 EXTERN = """\
