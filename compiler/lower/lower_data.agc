@@ -71,10 +71,9 @@ def lower_members(
   span: Source.Span,
   want: Int,
 ) -> Result[State.Out]
-  index = cx.structs["StructMember"].index
   ok(
     gather(fx, fields.size, span, want) do |part: State.Fx, from: Int, to: Int|
-      member_items(part, fields, from, to, index, span)
+      member_items(part, fields, from, to, span)
     end,
   )
 end
@@ -88,10 +87,10 @@ def lower_values(
   span: Source.Span,
   want: Int,
 ) -> Result[State.Out]
-  ids = variants.map do |variant: String| cx.variants["#{enum_name}.#{variant}"] end
+  names = variants.map do |variant: String| "#{enum_name}.#{variant}" end
   ok(
-    gather(fx, ids.size, span, want) do |part: State.Fx, from: Int, to: Int|
-      value_items(part, ids, from, to, span)
+    gather(fx, names.size, span, want) do |part: State.Fx, from: Int, to: Int|
+      value_items(part, names, from, to, span)
     end,
   )
 end
@@ -153,7 +152,7 @@ def lower_codec(
   base = fx.next - 3
   fx = State.emit_const(fx, base + 1, target, span)
   members = try lower_members(cx, fx.with(next: base + 3), fields, span, base + 2)
-  fx = State.emit_at(members.fx, "struct", [base, base + 1, cx.structs["Codec.Info"].index], span)
+  fx = State.emit_named(members.fx, "struct", [base, base + 1, 0], "Codec.Info", [span])
   dst = base
   if want >= 0
     fx = State.emit_at(fx, "move", [want, base], span)
@@ -224,7 +223,6 @@ def lower_enum(
   made = State.target(fx, want)
   fx = made.fx
   dst = made.slot
-  id = cx.variants["#{enum_name}.#{variant_name}"]
   start = fx.next
   for arg in args
     fx = State.alloc(fx)
@@ -237,7 +235,7 @@ def lower_enum(
     first = dst
   end
 
-  fx = State.emit_at(fx, "enum", [dst, first, id], span)
+  fx = State.emit_named(fx, "enum", [dst, first, 0], "#{enum_name}.#{variant_name}", [span])
   ok(State.Out(fx: State.release(fx, saved, want, dst), slot: dst))
 end
 
@@ -283,7 +281,7 @@ def lower_struct(cx: State.Cx, fx: State.Fx, node: Ast.Construct, want: Int) -> 
     first = dst
   end
 
-  fx = State.emit_at(fx, "struct", [dst, first, info.index], span)
+  fx = State.emit_named(fx, "struct", [dst, first, 0], node.type_name, [span])
   ok(State.Out(fx: State.release(fx, saved, want, dst), slot: dst))
 end
 
@@ -320,7 +318,7 @@ def lower_error_record(cx: State.Cx, fx: State.Fx, node: Ast.Call, want: Int) ->
 
   record = Ast.Construct(id: node.id, type_name: "Error", args: given, span: span)
   fx = try lower_record_defaults(cx, fx, record, info, start, after)
-  fx = State.emit_at(fx, "struct", [dst, start, info.index], span)
+  fx = State.emit_named(fx, "struct", [dst, start, 0], "Error", [span])
   ok(State.Out(fx: State.release(fx, saved, want, dst), slot: dst))
 end
 
@@ -366,7 +364,8 @@ end
 ## value lands in does not depend on where it is written.
 def lower_update(cx: State.Cx, fx: State.Fx, node: Ast.StructUpdate, want: Int) -> Result[State.Out]
   span = node.span
-  info = cx.structs[Types.name(State.type_of(cx, Ast.Expr.Update(node)))]
+  name = Types.name(State.type_of(cx, Ast.Expr.Update(node)))
+  info = cx.structs[name]
   fx = State.step(fx, span)
   saved = fx.next
   made = State.target(fx, want)
@@ -389,19 +388,19 @@ def lower_update(cx: State.Cx, fx: State.Fx, node: Ast.StructUpdate, want: Int) 
     fx = done.fx.with(next: after)
   end
 
-  fx = State.emit_at(fx, "struct-with", [dst, window, info.index].concat(positions), span)
+  fx = State.emit_named(fx, "struct-with", [dst, window, 0].concat(positions), name, [span])
   ok(State.Out(fx: State.release(fx, saved, want, dst), slot: dst))
 end
 
 private
 
-# The variants ids[from, to) in consecutive registers, each an `enum` instruction without a payload.
-def value_items(fx: State.Fx, ids: List[Int], from: Int, to: Int, span: Source.Span) -> State.Fx
+# The variants names[from, to) in consecutive registers, each an `enum` instruction without a payload.
+def value_items(fx: State.Fx, names: List[String], from: Int, to: Int, span: Source.Span) -> State.Fx
   start = fx.next
   at = from
   while at < to
     fx = State.alloc(fx)
-    fx = State.emit_at(fx, "enum", [fx.next - 1, fx.next - 1, ids[at]], span)
+    fx = State.emit_named(fx, "enum", [fx.next - 1, fx.next - 1, 0], names[at], [span])
     at += 1
   end
 
@@ -410,14 +409,7 @@ end
 
 # The StructMember of fields[from, to) in consecutive registers: a register for each, then two scratch registers
 # above them for the name and the type, which the `struct` instruction reads as consecutive fields.
-def member_items(
-  fx: State.Fx,
-  fields: List[Model.Named],
-  from: Int,
-  to: Int,
-  index: Int,
-  span: Source.Span,
-) -> State.Fx
+def member_items(fx: State.Fx, fields: List[Model.Named], from: Int, to: Int, span: Source.Span) -> State.Fx
   start = fx.next
   at = from
   while at < to
@@ -431,7 +423,7 @@ def member_items(
   while at < to
     fx = State.emit_const(fx, scratch, Ir.Imm.Text(fields[at].name), span)
     fx = State.emit_const(fx, scratch + 1, Ir.Imm.Text(Types.builtin_text(fields[at].type)), span)
-    fx = State.emit_at(fx, "struct", [start + at - from, scratch, index], span)
+    fx = State.emit_named(fx, "struct", [start + at - from, scratch, 0], "StructMember", [span])
     at += 1
   end
 
@@ -472,9 +464,8 @@ def lower_record_defaults(
   ok(fx)
 end
 
-# A default is an expression of the file that declares the struct, so it is lowered with that file's index (the spans
-# of its instructions point into that file), as the default of a parameter is, and the file of the construction comes
-# back after it.
+# A default is an expression of the file that declares the struct, so it is lowered in that file (the spans of its
+# instructions point into it), as the default of a parameter is, and the file of the construction comes back after it.
 def lower_field_default(
   cx: State.Cx,
   fx: State.Fx,
@@ -482,8 +473,8 @@ def lower_field_default(
   value: Ast.Expr,
   slot: Int,
 ) -> Result[State.Fx]
-  here = cx.with(file: fills.file, index: fills.index)
-  out = try cx.expression.call(here, fx.with(file: fills.index), value, slot, false, false)
+  here = cx.with(file: fills.file)
+  out = try cx.expression.call(here, State.in_file(fx, fills.file), value, slot, false, false)
   ok(out.fx.with(file: fx.file))
 end
 

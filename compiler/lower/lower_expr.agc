@@ -260,14 +260,14 @@ def lower_call(
   elsif prelude
     # The span of each argument follows the span of the call, so the VM can name the argument a prelude function
     # rejects (docs/vm/03-ir-and-bytecode.md).
-    fx = Lowering.emit(fx, "call", [base, cx.functions[target]], builtin_spans(node, shape))
+    fx = Lowering.emit_named(fx, "call", [base, 0], target, builtin_spans(node, shape))
   else
     op = "call"
     if tail
       op = "tail-call"
     end
 
-    fx = Lowering.emit_at(fx, op, [base, cx.functions[target]], span)
+    fx = Lowering.emit_named(fx, op, [base, 0], target, [span])
   end
 
   if want >= 0
@@ -655,8 +655,8 @@ def lower_builtin_default(
   Data.lower_catalog_default(cx, fx, value, node.id, node.span, fx.next - 1)
 end
 
-# A default is an expression of the file that declares the function, so it is lowered with that file's index (the
-# spans of its instructions point into that file) and the file of the call comes back after it.
+# A default is an expression of the file that declares the function, so it is lowered in that file (the spans of
+# its instructions point into it) and the file of the call comes back after it.
 def lower_default(
   cx: Lowering.Cx,
   fx: Lowering.Fx,
@@ -666,8 +666,8 @@ def lower_default(
 ) -> Result[Lowering.Out]
   case fill.params[param].default
     some(value) ->
-      here = cx.with(file: fill.file, index: fill.index)
-      out = try lower_expression(here, fx.with(file: fill.index), value, fx.next - 1, false, false)
+      here = cx.with(file: fill.file)
+      out = try lower_expression(here, Lowering.in_file(fx, fill.file), value, fx.next - 1, false, false)
       ok(Lowering.Out(fx: out.fx.with(file: fx.file), slot: out.slot))
     none -> error(Lowering.internal(cx, "lower: a missing argument has no default", node.span))
   end
@@ -767,7 +767,7 @@ def lower_const_read(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.ConstRef, want:
 
   case read.unwrap!
     Lowering.Read.Literal(value) -> fx = Lowering.emit_const(made.fx, made.slot, value, node.span)
-    Lowering.Read.Slot(slot) -> fx = Lowering.emit_at(made.fx, "global", [made.slot, slot], node.span)
+    Lowering.Read.Slot -> fx = Lowering.emit_named(made.fx, "global", [made.slot, 0], node.name, [node.span])
   end
 
   ok(Lowering.Out(fx: fx, slot: made.slot))
@@ -1203,7 +1203,7 @@ def lower_function_ref(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.FunctionRef, 
     return error(Lowering.unsupported(cx, what, node.span))
   end
 
-  ok(lower_closure(fx, cx.functions[name], [], node.span, want))
+  ok(lower_closure(fx, name, 0, [], node.span, want))
 end
 
 # A block: the names it reads that are in scope here are copied into the registers just before a `closure` instruction,
@@ -1220,7 +1220,7 @@ def lower_block_lit(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.BlockLit, want: 
   index = fx.block_count
   fx = try cx.block.call(cx, fx, node, captured)
   slots = captured.map do |name: String| Lowering.lookup(fx, name) end
-  ok(lower_closure(fx, index, slots, node.span, want))
+  ok(lower_closure(fx, Lowering.BLOCK_NAME, index, slots, node.span, want))
 end
 
 def lower_invoke(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.Invoke, want: Int) -> Result[Lowering.Out]
@@ -1283,14 +1283,21 @@ def finish_invoke(
 end
 
 # A closure with at most one captured register is built in the result register itself; otherwise the registers are
-# copied to a window first.
-def lower_closure(fx: Lowering.Fx, index: Int, slots: List[Int], span: Source.Span, want: Int) -> Lowering.Out
+# copied to a window first. index is the number of the block in the unit, or 0 for a named function.
+def lower_closure(
+  fx: Lowering.Fx,
+  name: String,
+  index: Int,
+  slots: List[Int],
+  span: Source.Span,
+  want: Int,
+) -> Lowering.Out
   if want >= 0 and slots.size <= 1
     for slot in slots
       fx = Lowering.emit_at(fx, "move", [want, slot], span)
     end
 
-    return Lowering.Out(fx: Lowering.emit_at(fx, "closure", [want, index], span), slot: want)
+    return Lowering.Out(fx: Lowering.emit_named(fx, "closure", [want, index], name, [span]), slot: want)
   end
 
   saved = fx.next
@@ -1308,7 +1315,7 @@ def lower_closure(fx: Lowering.Fx, index: Int, slots: List[Int], span: Source.Sp
     at += 1
   end
 
-  fx = Lowering.emit_at(fx, "closure", [base, index], span)
+  fx = Lowering.emit_named(fx, "closure", [base, index], name, [span])
   if want >= 0
     fx = Lowering.emit_at(fx, "move", [want, base], span)
     return Lowering.Out(fx: fx.with(next: saved), slot: want)
@@ -1406,7 +1413,7 @@ def lower_safe(
   done = fx.labels - 1
   fx = Lowering.alloc(fx)
   test = fx.next - 1
-  fx = Lowering.emit_at(fx, "is-variant", [test, source.slot, cx.variants["Optional.Some"]], span)
+  fx = Lowering.emit_named(fx, "is-variant", [test, source.slot, 0], "Optional.Some", [span])
   fx = Lowering.emit_at(fx, "jump-if-false", [test, absent], span)
   if Types.is?(Lowering.type_of(cx, member), "Void")
     return lower_safe_void(cx, fx, id, source.slot, member, span, absent, test, dst, want, saved)
@@ -1423,12 +1430,12 @@ def lower_safe(
     fx = Lowering.alloc(fx)
     value = fx.next - 1
     out = try lower_expression(cx, fx, member, value, false, false)
-    fx = Lowering.emit_at(out.fx, "enum", [dst, value, cx.variants["Optional.Some"]], span)
+    fx = Lowering.emit_named(out.fx, "enum", [dst, value, 0], "Optional.Some", [span])
   end
 
   fx = Lowering.emit_at(fx.with(vars: names), "jump", [done], span)
   fx = Lowering.place(fx, absent)
-  fx = Lowering.emit_at(fx, "enum", [dst, dst, cx.variants["Optional.None"]], span)
+  fx = Lowering.emit_named(fx, "enum", [dst, dst, 0], "Optional.None", [span])
   fx = Lowering.place(fx, done)
   ok(Lowering.Out(fx: Lowering.release(fx, saved, want, dst), slot: dst))
 end
@@ -1556,7 +1563,7 @@ def lower_parse(
   made = Lowering.window(fx, want)
   base = made.slot
   fx = Lowering.alloc(Lowering.alloc(Lowering.alloc(made.fx.with(next: base))))
-  fx = Lowering.emit_variant_const(fx, base, cx.variants["#{enum_name}.#{first}"], span)
+  fx = Lowering.emit_variant_const(fx, base, "#{enum_name}.#{first}", span)
   fx = Lowering.emit_const(fx, base + 1, Ir.Imm.Text(Types.display_name(enum_name)), span)
   text = try lower_expression(cx, fx, args[0], base + 2, false, false)
   spans = [span, span, span, Ast.expr_span(args[0])]

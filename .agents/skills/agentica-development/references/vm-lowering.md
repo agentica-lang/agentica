@@ -14,6 +14,10 @@ Read first: `references/vm.md` and `references/vm-c.md`.
 2. `compiler/lower/lower_*.agc`: lower the form. Emit one IR `step` per former
    AST entry, before the node's children (§3.3). Anything still out of the
    subset keeps failing with `LOWER-UNSUPPORTED` at its span; never miscompile.
+   An instruction that takes the number of a function, struct, variant or
+   constant is emitted with its name (`emit_named`, `lower_state.agc`), and
+   `lower_join.agc` puts in the number: a new such opcode goes in its
+   `resolved`.
    `vm_type?` (`lower_state.agc`) says which checked types the VM accepts; a
    new value type widens it (`references/vm-c.md`, "A C change").
 3. New opcode: append it to `OPCODES` in `compiler/bytecode/bytecode_tables.agc`
