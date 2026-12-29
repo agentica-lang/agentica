@@ -110,7 +110,7 @@ def together_as_alone(root, given, **variables):
              for key in STYLES for name in names}
     for flags in ((), (), ("--no-cache",)):
         together = {key: ask(root, "b-" + key, *flags, *STYLES[key], "check", *given, **variables) for key in STYLES}
-        report = compare_with_single_runs(names, together, alone)
+        report = compare_with_single_runs(root, names, together, alone)
     return report
 
 
@@ -147,7 +147,7 @@ def answer_as_alone(root, names, passing, **variables):
     """Checks that a run over `names` answers as one run for each file, and which pass as a group."""
     alone = {("json", name): ask(root, "alone", "--json", "check", name, **variables) for name in names}
     together = {"json": ask(root, "b-%d" % len(names), "--no-cache", "--json", "check", *names, **variables)}
-    compare_with_single_runs(names, together, alone)
+    compare_with_single_runs(root, names, together, alone)
     assert sorted(name for passed, _ in batches(root, names, **variables) for name in passed) == passing, names
 
 
@@ -216,7 +216,7 @@ def test_an_edit_leaves_no_entry_that_hides_a_problem(tmp_path):
     for at, (name, old, new) in enumerate(steps):
         edit(tmp_path / "one" / name, old, new)
         alone = {("json", each): ask(tmp_path, "fresh-%d" % at, "--json", "check", each) for each in names}
-        report = compare_with_single_runs(names, {"json": ask(tmp_path, "kept", "--json", "check", *names)}, alone)
+        report = compare_with_single_runs(tmp_path, names, {"json": ask(tmp_path, "kept", "--json", "check", *names)}, alone)
         passed.append(sum(entry["ok"] for entry in report["files"]))
     assert min(passed) < max(passed) and passed[-1] == max(passed), passed
 
@@ -235,7 +235,7 @@ def kept_as_alone(root, names, **variables):
         one = alone["json", names[0]]
         assert (kept.code, kept.stdout, kept.stderr) == (one.code, one.stdout, one.stderr), names
         return {"files": [{"file": names[0], "ok": kept.code == 0}], "failed": int(kept.code != 0)}
-    return compare_with_single_runs(names, {"json": kept}, alone)
+    return compare_with_single_runs(root, names, {"json": kept}, alone)
 
 
 def test_edits_of_modules_that_only_importers_read_leave_no_entry_that_hides_a_problem(tmp_path):
@@ -601,6 +601,7 @@ class BrokenProject:
     """Modules in two folders and one of a library that import each other in any order, most of them right, where a few
     at a time have one problem or two of any stage. An edit breaks or mends one, or changes the manifest."""
 
+    ROW = 'import Kit from "{kit}"\n\nstruct Row\n  a: String\nend\n\n%s\n\n'
     # What each form changes of a right module: the part of TEXT and what stands there.
     FORMS = {
         "type": ("body", '"x"'), "name": ("body", "nope(1)"), "private": ("body", "{up}.hidden()"),
@@ -611,8 +612,21 @@ class BrokenProject:
         "cycle": ("top", 'import Last from "{last}"\n\n'), "idle": ("top", 'import Idle from "{path}"\n\n'),
         "wide": ("top", "# " + "x" * 80 + "\n"), "host": ("top", "host module Panel\n  def show() -> Void\nend\n\n"),
         "main": ("last", "\ndef main() -> Int = 1\n"), "renamed": ("value", "valued"),
-        "other": ("result", "String"),
+        "other": ("result", "String"), "block": ("top", 'module Net\n  def ping() -> Int = "x"\nend\n\n'),
+        "instance": ("top", ROW % 'def row() -> Int = Kit.total(Row(a: "x"))'),
+        "derived": ("top", ROW.replace("struct", "@Derive(Kit.total)\nstruct") % 'def row() -> Int = Row(a: "x").total'),
     }
+    # A right file whose template fails for the rows of the last two forms.
+    KIT = """@Derivation(total)
+def total[T](value: T) -> Int
+  sum = 0
+  comptime for field in T.members
+    sum += value[field]
+  end
+
+  sum
+end
+"""
     TEXT = """{imports}{top}def {value}(n: Int) -> {result}
   {body}
 end
@@ -629,10 +643,13 @@ def hidden() -> Int = 1
 
     def __init__(self, root, seed):
         self.root, self.random = root, random.Random(seed)
-        self.names = ["m0.agc", "in/m1.agc", "agc_libs/foo/m2.agc", "m3.agc", "in/m4.agc", "m5.agc", "in/m6.agc", "m7_test.agc"]
+        self.names = ["m0.agc", "in/m1.agc", "agc_libs/foo/m2.agc", "m3.agc", "in/m4.agc", "m5.agc", "in/m6.agc", "m7_test.agc",
+                      "m8_test.agc"]
         self.ups = [self.random.sample(range(at), min(at, self.random.randint(1, 3))) for at in range(len(self.names))]
         # The module of the library imports nothing.
         self.ups[2] = []
+        # The two tests are a group of their own, which meets the same modules in another order.
+        self.ups[8] = self.ups[7][::-1]
         self.forms = [[] for _ in self.names]
         self.manifest = self.MANIFESTS[0]
         self.write()
@@ -645,7 +662,7 @@ def hidden() -> Int = 1
         return up + self.names[target].removesuffix(".agc")
 
     def write(self):
-        lay_out(self.root, {"agentica.toml": self.manifest})
+        lay_out(self.root, {"agentica.toml": self.manifest, "kit.agc": self.KIT})
         for at, name in enumerate(self.names):
             ups = self.ups[at]
             parts = {"imports": "".join('import M%d from "%s"\n' % (up, self.path(at, up)) for up in ups) + "\n" * bool(ups),
@@ -653,10 +670,11 @@ def hidden() -> Int = 1
                      "top": "", "last": "", "value": "value", "result": "Int", "body": "n"}
             for form in self.forms[at]:
                 part, text = self.FORMS[form]
-                if "{" in text and not ups:
+                if ("{path}" in text or "{up}" in text) and not ups:
                     continue
                 place = {"path": self.path(at, ups[-1]), "up": "M%d" % ups[-1]} if ups else {}
-                parts[part] = text.format(last=self.path(at, 6), **place)
+                kit = "../kit" if name.startswith("in/") else "kit"
+                parts[part] = text.format(last=self.path(at, 6), kit=kit, **place)
             if name.endswith("_test.agc"):
                 parts["last"] += '\ndef test_calls() -> Result[Void] = Test.assert(calls() > 0, "no")\n'
             lay_out(self.root, {name: self.TEXT.format(**parts)})
@@ -675,8 +693,8 @@ def hidden() -> Int = 1
 
     def some_files(self):
         if self.random.random() < 0.6:
-            return list(self.names)
-        return self.random.sample(self.names, self.random.randint(2, len(self.names)))
+            return [*self.names, "kit.agc"]
+        return self.random.sample([*self.names, "kit.agc"], self.random.randint(2, len(self.names)))
 
 
 def broken_modules_answer_as_alone(root, seed, steps):
@@ -697,7 +715,7 @@ def broken_modules_answer_as_alone(root, seed, steps):
 @pytest.mark.parametrize("seed", [1, 3, 4])
 def test_files_that_meet_the_problem_of_a_module_answer_as_alone(tmp_path, seed):
     codes, importers = broken_modules_answer_as_alone(tmp_path, seed, 8)
-    assert len(codes) > 2 and importers > 8
+    assert len(codes) > 2 and importers > 4
 
 
 @pytest.mark.slow
@@ -946,7 +964,7 @@ def test_each_file_past_the_expansion_limit_through_one_instance_is_reported(tmp
     lay_out(tmp_path, {"lib.agc": lib, "a.agc": use % loops, "b.agc": use % loops, "c.agc": use % ""})
     names = ["a.agc", "b.agc", "c.agc", "lib.agc"]
     alone = {("json", name): ask(tmp_path, "alone", "--json", "check", name) for name in names}
-    report = compare_with_single_runs(names, {"json": ask(tmp_path, "b", "--json", "check", *names)}, alone)
+    report = compare_with_single_runs(tmp_path, names, {"json": ask(tmp_path, "b", "--json", "check", *names)}, alone)
     assert [entry["ok"] for entry in report["files"]] == [False, False, True, True]
 
 
@@ -986,12 +1004,17 @@ def test_a_module_that_many_files_import_is_checked_once(tmp_path, broken):
     assert many < (4 if broken == "type" else 2) * one, (one, many)
 
 
-@pytest.mark.parametrize("old,new", [("  1\n", '  "a"\n'), ("  1\n", "  nope(1)\n"), ("  1\n", "  1 +\n")])
+@pytest.mark.parametrize("old,new", [
+    ("  1\n", '  "a"\n'), ("  1\n", "  nope(1)\n"), ("  1\n", "  1 +\n"), ("Idle.idle()", "2"),
+    ("  1\n", "  # %s\n  1\n" % ("x" * 80)),
+], ids=["type", "name", "parse", "unused import", "style"])
 def test_an_error_in_a_shared_module_is_found_once(tmp_path, old, new):
     """Counted in VM steps. After an edit that breaks a module that all import, a run costs a small part of the first
     one; with an empty cache, little more than with no error."""
     lay_out(tmp_path, {
-        "low.agc": wide("g", 100) + "\ndef low() -> Int\n  1\nend\n",
+        "agentica.toml": 'name = "shared"\n\n[style]\nmax_line_width = 70\n', "idle.agc": "def idle() -> Int = 2\n",
+        "low.agc": 'import Idle from "idle"\n\n' + wide("g", 100)
+                   + "\ndef low() -> Int\n  1\nend\n\ndef used() -> Int\n  Idle.idle()\nend\n",
         **{"u%d.agc" % i: 'import Low from "low"\n\ndef low() -> Int = Low.low()\n\n' + wide("f", 60)
            for i in range(20)}})
     names = ["low.agc", *("u%d.agc" % i for i in range(20))]

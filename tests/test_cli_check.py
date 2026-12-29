@@ -240,18 +240,20 @@ def project(name, limit):
 STYLES = {"json": ["--json"], "plain": [], "ai": ["--ai"]}
 
 
-def told_apart(problem):
-    """What tells two problems of a run apart. A file has the name it was given, or its whole path in an importer."""
-    return (problem["file"].split("/")[-1], problem["code"], problem.get("key_path"), str(problem.get("range")))
+def told_apart(root, problem):
+    """What tells two problems of a run in `root` apart. A file has the name it was given, or its whole path in an
+    importer."""
+    return ((root / problem["file"]).resolve(), problem["code"], problem.get("key_path"), str(problem.get("range")))
 
 
-def compare_with_single_runs(names, together, alone):
-    """Asserts that `together`, the answers of a run over `names` by form, are those of `alone`, one run for each file
-    by form and name; the JSON report. A file that only `imports` a problem met alone one that the run shows."""
+def compare_with_single_runs(root, names, together, alone):
+    """Asserts that `together`, the answers of a run in `root` over `names` by form, are those of `alone`, one run for
+    each file by form and name; the JSON report. A file that only `imports` a problem met alone one that the run shows,
+    in the file that the entry names."""
     report = document(together["json"], int(any(alone["json", name].code for name in names)))
     assert [entry["file"] for entry in report["files"]] == names
     texts = {key: "" for key in together if key != "json"}
-    shown = [told_apart(entry["diagnostic"]) for entry in report["files"] if "diagnostic" in entry]
+    shown = [told_apart(root, entry["diagnostic"]) for entry in report["files"] if "diagnostic" in entry]
     for name, entry in zip(names, report["files"]):
         answer = alone["json", name]
         if entry["ok"]:
@@ -259,7 +261,8 @@ def compare_with_single_runs(names, together, alone):
             continue
         found = json.loads(answer.stderr)
         if "imports" in entry:
-            assert found["file"] != name and told_apart(found) in shown, name
+            assert found["file"] != name and told_apart(root, found) in shown, name
+            assert (root / entry["imports"]).resolve() == (root / found["file"]).resolve(), name
             continue
         assert entry["diagnostic"] == found, name
         for key in texts:
@@ -286,7 +289,7 @@ def test_a_run_over_many_files_answers_as_one_run_for_each(tmp_path):
     for _ in ("cold", "warm"):
         # Each form has its own cold run.
         together = {key: ask(key, *given, build="b-" + key) for key in STYLES}
-        report = compare_with_single_runs(names, together, alone)
+        report = compare_with_single_runs(tmp_path, names, together, alone)
     codes = {entry["diagnostic"]["code"] for entry in report["files"] if "diagnostic" in entry}
     assert {"CHECK-TYPE-MISMATCH", "CHECK-IMPORT-CYCLE"} < codes and len(codes) >= 4
     assert sum(entry["ok"] for entry in report["files"]) == 10
@@ -300,7 +303,7 @@ def test_a_run_over_many_files_answers_as_one_run_for_each(tmp_path):
         shapes.write_text(text, encoding="utf-8")
         alone = {("json", name): ask("json", name, build="fresh-" + label) for name in names}
         together = {"json": ask("json", *given, build="b-json")}
-        report = compare_with_single_runs(names, together, alone)
+        report = compare_with_single_runs(tmp_path, names, together, alone)
         assert sum(entry["ok"] for entry in report["files"]) == passed, label
 
 
