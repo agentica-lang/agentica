@@ -166,8 +166,8 @@ broken VM or test runner cannot make its own tests pass.
   nothing else.
 - The VM is C11. The one exception is AsmJit, the optional second code generator
   of the JIT: its library and `vm/jit/asmjit_emit.cc` are C++, without
-  exceptions, RTTI or the C++ library, behind the C interface of
-  `vm/jit/asmjit_emit.h`. No other C++, and the VM must build without it.
+  exceptions or RTTI and without linking the C++ library, behind the C interface
+  of `vm/jit/asmjit_emit.h`. No other C++, and the VM must build without it.
 - Network and process tests are hermetic: localhost, port 0, no external
   services, everything cleaned up. TCP/HTTP interop uses an independent
   protocol implementation as the peer. Fixtures go in `tests/fixtures/`.
