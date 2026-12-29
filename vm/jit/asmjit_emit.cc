@@ -2,15 +2,18 @@
  * The machine code of the JIT (docs/vm/05-values-execution-builtins.md §6.4), for x86-64 and System V, with AsmJit. The
  * one C++ file of the VM: no exceptions, no RTTI and no C++ library, behind asmjit_emit.h.
  *
- * Every function is one function of x86::Compiler, which allocates the registers. What that decides:
+ * `Generator` decides what the code does, and writes it with the operations of `Machine`, which has the instructions of
+ * the architecture. Every function is one function of AsmJit's Compiler, which allocates the registers. What that
+ * decides:
  * - The code of a function is an ordinary C function, `exit code(vm, R, K, at)`, called for the frame on top. `at` is
  *   the pc to start at, with the depth of native calls in its high half. The Compiler owns the prologue, so there are
  *   no entries at fixed offsets: a start at another pc than 0 goes through a table of entry stubs, and only the pcs
  *   where an exit comes back have one. Any other pc answers INTERPRET, and the interpreter runs that one instruction.
- * - A native CALL is an invoke, and a RETURN to it gives RETURNED and the tag in eax and the payload in rdx.
+ * - A native CALL is an invoke, and a RETURN to it gives RETURNED and the tag in the low half of the result and the
+ *   payload in a second result.
  * - The Compiler cannot jump from one function into another. A TAIL_CALL of another function replaces the frame and
- *   returns TAILED with the code to run in rdx, to a loop at the call (or in run_compiled), so the C stack does not
- *   grow, but each one costs a return and an indirect call where a jump would do.
+ *   returns TAILED with the code to run in the second result, to a loop at the call (or in run_compiled), so the C
+ *   stack does not grow, but each one costs a return and an indirect call where a jump would do.
  * - Known numbers live in virtual registers and are written to the frame at an exit or where C reads them (`dirty`).
  *   Pointers stay in the frame, which the collector scans. The frames move only when the register file grows, which
  *   compiled code leaves to the interpreter.
@@ -61,12 +64,253 @@ constexpr uint64_t MOST_JOINS = 300000000;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
 
-struct Generator {
+/* The operations that the generator writes its code with, for x86-64. Nothing here knows of State. What the generator
+   counts on, for any architecture:
+   - An operand is a machine register, a place in memory or a constant, and an operation takes every constant of its
+     parameter's type. `fits` only says which ones the generator leaves as constants (Generator::word); the others it
+     keeps in registers.
+   - A compare, `sub`, `subtract` and what answers a condition set the flags for the jump_if, set_bool or jump_when that
+     comes directly after it. Any other operation may change them.
+   - R is the result. It may be X. It is Y only when X is too, since X may go to R first; in the MUL of `compute` it is
+     neither.
+   - An operation of 32 bits clears the upper half of R. compare32, compare8, jump_zero32 and jump_not_zero32 read the
+     lower bits alone, whatever is above them.
+   - s0 to s3, v0 and v1 are scratch, and an operation says which ones it takes. */
+struct Machine {
+  static constexpr CondCode Equal = CondCode::kE, Unequal = CondCode::kNE, Less = CondCode::kL, LessEqual = CondCode::kLE,
+                            Below = CondCode::kB, BelowEqual = CondCode::kBE, Above = CondCode::kA,
+                            AboveEqual = CondCode::kAE;
+  static constexpr uint32_t SECOND = Gp::kIdDx; /* the register of a second result */
+  x86::Compiler cc;
+  Gp s0, s1, s2, s3;
+  Vec v0, v1;
+
+  void make_scratch() {
+    for (Gp *r : {&s0, &s1, &s2, &s3}) *r = cc.new_gp64();
+    v0 = new_real();
+    v1 = new_real();
+  }
+  Vec new_real() { return cc.new_xmm_sd(); }
+
+  static Mem place(const Gp &base, int32_t offset) { return x86::ptr(base, offset); }
+  static Mem item_of(const Gp &base, const Gp &index, uint32_t shift, int32_t offset) {
+    return x86::ptr(base, index, shift, offset);
+  }
+  static Operand sized(const Operand &x, uint32_t size) {
+    if (!x.is_mem()) return x;
+    Mem m = x.as<Mem>();
+    m.set_size(size);
+    return m;
+  }
+  static bool fits(int64_t value) { return value == int32_t(value); }
+
+  /* Moves. */
+
+  void set(const Gp &r, uint64_t value) { cc.mov(r, Imm(int64_t(value))); }
+  void set32(const Gp &r, uint32_t value) { cc.mov(r.r32(), Imm(value)); }
+  void clear(const Gp &r) { cc.xor_(r.r32(), r.r32()); }
+  void move(const Gp &r, const Operand &x) { cc.emit(x86::Inst::kIdMov, r, sized(x, 8)); }
+  void move32(const Gp &r, const Gp &x) { cc.mov(r.r32(), x.r32()); }
+  void address_of(const Gp &r, const Mem &at) { cc.lea(r, at); }
+  void load(const Gp &r, const Mem &from) { cc.mov(r, from); }
+  void load32(const Gp &r, const Mem &from) { cc.mov(r.r32(), from); }
+  void load8(const Gp &r, const Mem &from) { cc.emit(x86::Inst::kIdMovzx, r.r32(), sized(from, 1)); }
+  /* What another thread wrote before it stored R's value at [FROM] is seen after this by loads. That is not enough to
+     run code that it wrote: a processor whose instruction fetch is not coherent must synchronize that too. */
+  void load_acquire(const Gp &r, const Gp &from) { cc.mov(r, x86::ptr(from)); }
+  void store(const Mem &to, const Gp &x) { cc.mov(to, x); }
+  void store32(const Mem &to, const Gp &x) { cc.mov(to, x.r32()); }
+  /* Takes s3 for a VALUE that does not fit. */
+  void store(const Mem &to, uint64_t value) {
+    if (fits(int64_t(value))) {
+      cc.emit(x86::Inst::kIdMov, sized(to, 8), Imm(int64_t(value)));
+      return;
+    }
+    set(s3, value);
+    store(to, s3);
+  }
+  void store32(const Mem &to, uint32_t value) { cc.emit(x86::Inst::kIdMov, sized(to, 4), Imm(value)); }
+  void store8(const Mem &to, uint8_t value) { cc.emit(x86::Inst::kIdMov, sized(to, 1), Imm(value)); }
+
+  /* Jumps. */
+
+  void jump(const Label &to) { cc.jmp(to); }
+  void jump_if(CondCode when, const Label &to) { cc.j(when, to); }
+  void jump_zero(const Gp &x, const Label &to) {
+    cc.test(x, x);
+    cc.jz(to);
+  }
+  void jump_zero32(const Gp &x, const Label &to) { jump_zero(x.r32(), to); }
+  void jump_not_zero32(const Gp &x, const Label &to) {
+    cc.test(x.r32(), x.r32());
+    cc.jnz(to);
+  }
+  /* To one of PLACES, whose distance from TABLE is there, 4 bytes each, for the low half of INDEX. Takes s0 and s1. */
+  void jump_by_table(const Label &table, const Gp &index, JumpAnnotation *places) {
+    cc.lea(s0, x86::ptr(table));
+    cc.mov(s1.r32(), index.r32());
+    cc.movsxd(s1, x86::dword_ptr(s0, s1, 2));
+    cc.add(s1, s0);
+    cc.jmp(s1, places);
+  }
+
+  /* Integers. */
+
+  /* Takes s0 when X is a constant, or both are in memory. */
+  void compare(Operand x, const Operand &y) {
+    if (x.is_imm() || (x.is_mem() && y.is_mem())) {
+      move(s0, x);
+      x = s0;
+    }
+    cc.emit(x86::Inst::kIdCmp, sized(x, 8), sized(y, 8));
+  }
+  /* Takes s0 when X is a constant. */
+  void compare_zero(const Operand &x) {
+    if (x.is_mem()) {
+      compare(x, Imm(0));
+      return;
+    }
+    if (x.is_imm()) move(s0, x);
+    Gp r = x.is_imm() ? s0 : x.as<Gp>();
+    cc.test(r, r);
+  }
+  void compare32(const Mem &x, uint32_t y) { cc.emit(x86::Inst::kIdCmp, sized(x, 4), Imm(y)); }
+  void compare32(const Gp &x, uint32_t y) { cc.cmp(x.r32(), Imm(y)); }
+  void compare32(const Gp &x, const Mem &y) { cc.cmp(x.r32(), y); }
+  void compare8(const Mem &x, uint8_t y) { cc.emit(x86::Inst::kIdCmp, sized(x, 1), Imm(y)); }
+  void compare8(const Gp &x, uint8_t y) { cc.cmp(x.r8(), Imm(y)); }
+
+  void apply(InstId id, const Gp &r, const Gp &x, const Operand &y) {
+    if (r.id() != x.id()) cc.mov(r, x);
+    cc.emit(id, r, sized(y, 8));
+  }
+  /* R = X + Y and X - Y; after `sub`, jump_if asks about X and Y. */
+  void add(const Gp &r, const Gp &x, const Operand &y) { apply(x86::Inst::kIdAdd, r, x, y); }
+  void sub(const Gp &r, const Gp &x, const Operand &y) { apply(x86::Inst::kIdSub, r, x, y); }
+  void or_(const Gp &r, const Gp &x, const Operand &y) { apply(x86::Inst::kIdOr, r, x, y); }
+  void and_(const Gp &r, uint64_t mask) { cc.and_(r, Imm(int64_t(mask))); }
+  void decrement(const Gp &r) { cc.dec(r); }
+  void lsl(const Gp &r, const Gp &x, uint32_t by) { apply(x86::Inst::kIdShl, r, x, Imm(by)); }
+  void lsr(const Gp &r, const Gp &x, uint32_t by) { apply(x86::Inst::kIdShr, r, x, Imm(by)); }
+  void asr(const Gp &r, const Gp &x, uint32_t by) { apply(x86::Inst::kIdSar, r, x, Imm(by)); }
+  void lsl32(const Gp &r, const Gp &x, uint32_t by) { apply(x86::Inst::kIdShl, r.r32(), x.r32(), Imm(by)); }
+  void lsr32(const Gp &r, const Gp &x, uint32_t by) { apply(x86::Inst::kIdShr, r.r32(), x.r32(), Imm(by)); }
+  void add32(const Gp &r, uint32_t y) { cc.add(r.r32(), Imm(y)); }
+  void sub32(const Gp &r, uint32_t y) { cc.sub(r.r32(), Imm(y)); }
+  void or32(const Gp &r, uint32_t y) { cc.or_(r.r32(), Imm(y)); }
+  void increment32(const Mem &at) { cc.emit(x86::Inst::kIdInc, sized(at, 4)); }
+  void decrement32(const Mem &at) { cc.emit(x86::Inst::kIdDec, sized(at, 4)); }
+  /* The 8 bytes at AT less BY, and jump_if asks about the two; add_back undoes it. */
+  void subtract(const Mem &at, uint32_t by) { cc.emit(x86::Inst::kIdSub, sized(at, 8), Imm(by)); }
+  void add_back(const Mem &at, uint32_t by) { cc.emit(x86::Inst::kIdAdd, sized(at, 8), Imm(by)); }
+
+  /* R = X OP Y for ADD, SUB and MUL, or -X. X and Y may both be constants. Answers the condition of an overflow; R has
+     the wrapped result then. */
+  CondCode compute(agc_asm_op op, const Gp &r, const Operand &x, const Operand &y) {
+    if (op == ASM_MUL && y.is_imm() && !x.is_imm()) {
+      cc.emit(x86::Inst::kIdImul, r, sized(x, 8), y);
+      return CondCode::kO;
+    }
+    if (!x.is_gp() || x.id() != r.id()) move(r, x);
+    cc.emit(op == ASM_ADD ? x86::Inst::kIdAdd : op == ASM_SUB ? x86::Inst::kIdSub : x86::Inst::kIdImul, r, sized(y, 8));
+    return CondCode::kO;
+  }
+  CondCode negate(const Gp &r, const Operand &x) {
+    if (!x.is_gp() || x.id() != r.id()) move(r, x);
+    cc.neg(r);
+    return CondCode::kO;
+  }
+  /* R = R / Y or its rest, for a Y that is not 0 or -1. Takes s1. */
+  void divide(const Gp &r, const Gp &y, bool rest) {
+    cc.cqo(s1, r);
+    cc.idiv(s1, r, y);
+    if (rest) cc.mov(r, s1);
+  }
+
+  /* Floats. */
+
+  void set_real(const Vec &r, uint64_t bits) {
+    if (bits) cc.movsd(r, cc.new_uint64_const(ConstPoolScope::kLocal, bits));
+    else cc.xorps(r, r);
+  }
+  void move_real(const Vec &r, const Vec &x) { cc.movaps(r, x); }
+  /* R = the Float whose bits are in X, a general register or a place. */
+  void load_real(const Vec &r, const Operand &x) {
+    if (x.is_gp()) cc.movq(r, x.as<Gp>());
+    else cc.movsd(r, x.as<Mem>());
+  }
+  void store_real(const Mem &to, const Vec &x) { cc.movsd(to, x); }
+  /* R = the 8 bytes of X, whatever they are. */
+  void load_bits(const Gp &r, const Operand &x) {
+    if (x.is_vec()) cc.movq(r, x.as<Vec>());
+    else move(r, x);
+  }
+  void flip_sign(const Gp &r) { cc.btc(r, 63); }
+  /* R = X OP Y, for FADD to FDIV. */
+  void compute_real(agc_asm_op op, const Vec &r, const Vec &x, const Operand &y) {
+    static constexpr InstId ids[] = {x86::Inst::kIdAddsd, x86::Inst::kIdSubsd, x86::Inst::kIdMulsd, x86::Inst::kIdDivsd};
+    if (x.id() != r.id()) cc.movaps(r, x);
+    cc.emit(ids[op - ASM_FADD], r, sized(y, 8));
+  }
+  /* Takes s0 when X is a constant. */
+  void real_from_int(const Vec &r, Operand x) {
+    if (x.is_imm()) {
+      move(s0, x);
+      x = s0;
+    }
+    cc.xorps(r, r);
+    cc.emit(x86::Inst::kIdCvtsi2sd, r, sized(x, 8));
+  }
+  /* To ZERO when X is 0.0 or -0.0, and not for a NaN. FINE is a new label, for this alone. Takes v0. */
+  void jump_real_zero(const Vec &x, const Label &zero, const Label &fine) {
+    cc.xorps(v0, v0);
+    cc.ucomisd(x, v0);
+    cc.jne(fine);
+    cc.jnp(zero);
+    cc.bind(fine);
+  }
+
+  /* The condition of a compare. With `parity` a NaN, which sets the parity flag, makes E false and NE true. */
+  struct Compared {
+    CondCode yes;
+    bool parity = false;
+  };
+  /* compare_real takes the operands of OP the other way round: x < y is asked as y > x, since a NaN sets the carry. */
+  static bool swaps(agc_asm_op op) { return op == ASM_FLT || op == ASM_FLE; }
+  Compared compare_real(agc_asm_op op, const Vec &x, const Operand &y) {
+    cc.emit(x86::Inst::kIdUcomisd, x, sized(y, 8));
+    if (swaps(op)) return {op == ASM_FLT ? CondCode::kA : CondCode::kAE};
+    return {op == ASM_EQ ? CondCode::kE : CondCode::kNE, true};
+  }
+  /* R = 1 or 0. Takes s1. */
+  void set_bool(const Gp &r, Compared by) {
+    cc.set(by.yes, r.r8());
+    if (by.parity) {
+      bool equal = by.yes == CondCode::kE;
+      cc.set(equal ? CondCode::kNP : CondCode::kP, s1.r8());
+      cc.emit(equal ? x86::Inst::kIdAnd : x86::Inst::kIdOr, r.r8(), s1.r8());
+    }
+    cc.movzx(r.r32(), r.r8());
+  }
+  /* To TO when the answer is WHEN. */
+  void jump_when(Compared by, bool when, const Label &to) {
+    if (!by.parity) cc.j(when ? by.yes : x86::negate_cond(by.yes), to);
+    else if ((by.yes == CondCode::kE) != when) {
+      cc.jne(to);
+      cc.jp(to);
+    } else {
+      Label no = cc.new_label();
+      cc.jp(no);
+      cc.je(to);
+      cc.bind(no);
+    }
+  }
+};
+
+struct Generator : Machine {
   const agc_asm_function &f;
   const agc_asm_layout &o;
-  x86::Compiler cc;
-  Gp vm, R, at, depth, left, out, val, dtag, dpay, s0, s1, s2, s3;
-  Vec v0, v1;
+  Gp vm, R, at, depth, left, out, val, dtag, dpay;
   Gp ints[AGC_ASM_TRACKED];
   Vec floats[AGC_ASM_TRACKED];
   uint64_t constants[AGC_ASM_TRACKED];
@@ -104,9 +348,8 @@ struct Generator {
 
   /* Places in the frame, and sets of tracked registers. */
 
-  Mem tag_of(uint32_t r) { return x86::dword_ptr(R, int32_t(r) * 16); }
-  Mem tag_word(uint32_t r) { return x86::qword_ptr(R, int32_t(r) * 16); }
-  Mem word_of(uint32_t r) { return x86::qword_ptr(R, int32_t(r) * 16 + 8); }
+  Mem tag_of(uint32_t r) { return place(R, int32_t(r) * 16); }
+  Mem word_of(uint32_t r) { return place(R, int32_t(r) * 16 + 8); }
   uint32_t slot(uint32_t r) const { return f.slots[r]; }
   uint64_t bit(uint32_t r) const { return slot(r) < AGC_ASM_TRACKED ? uint64_t(1) << slot(r) : 0; }
   uint64_t from(uint32_t r) const {
@@ -134,23 +377,21 @@ struct Generator {
     if (!ints[k].is_valid()) ints[k] = cc.new_gp64();
     return ints[k];
   }
-  Vec &xmm(uint32_t k) {
-    if (!floats[k].is_valid()) floats[k] = cc.new_xmm_sd();
+  Vec &real_of(uint32_t k) {
+    if (!floats[k].is_valid()) floats[k] = new_real();
     return floats[k];
   }
   void load_slot(uint32_t k, uint8_t tag, const Operand &word) {
-    if (tag != ASM_T_FLOAT) cc.emit(x86::Inst::kIdMov, gp(k), word);
-    else if (word.is_reg()) cc.movq(xmm(k), word.as<Gp>());
-    else cc.movsd(xmm(k), word.as<Mem>());
+    if (tag == ASM_T_FLOAT) load_real(real_of(k), word);
+    else move(gp(k), word);
     now.tags[k] = now.known[k] = tag;
     now.held |= uint64_t(1) << k;
     now.fixed &= ~(uint64_t(1) << k);
   }
   /* A constant of the state gets its machine register. */
   void settle_constant(uint32_t k) {
-    if (now.tags[k] != ASM_T_FLOAT) cc.mov(gp(k), Imm(int64_t(constants[k])));
-    else if (constants[k]) cc.movsd(xmm(k), cc.new_uint64_const(ConstPoolScope::kLocal, constants[k]));
-    else cc.xorps(xmm(k), xmm(k));
+    if (now.tags[k] == ASM_T_FLOAT) set_real(real_of(k), constants[k]);
+    else set(gp(k), constants[k]);
     now.held |= uint64_t(1) << k;
   }
   /* Nothing is known of the registers of SET any more, whose values are in the frame or dead. */
@@ -170,44 +411,39 @@ struct Generator {
     set &= now.dirty;
     each(set, [&](uint32_t k) {
       uint32_t r = f.registers[k];
-      cc.mov(tag_word(r), Imm(now.tags[k]));
-      if (!(now.held >> k & 1)) {
-        int64_t v = int64_t(constants[k]);
-        if (v == int32_t(v)) cc.mov(word_of(r), Imm(v));
-        else {
-          cc.mov(s3, Imm(v));
-          cc.mov(word_of(r), s3);
-        }
-      } else if (now.tags[k] == ASM_T_FLOAT) cc.movsd(word_of(r), xmm(k));
-      else cc.mov(word_of(r), gp(k));
+      store(tag_of(r), now.tags[k]);
+      if (!(now.held >> k & 1)) store(word_of(r), constants[k]);
+      else if (now.tags[k] == ASM_T_FLOAT) store_real(word_of(r), real_of(k));
+      else store(word_of(r), gp(k));
     });
     now.dirty &= ~set;
   }
 
   /* Exits. */
 
-  Mem next_stop() { return x86::qword_ptr(vm, o.next_stop); }
+  Mem next_stop() { return place(vm, o.next_stop); }
   void go() {
     climbs += height();
-    cc.jmp(leave);
+    jump(leave);
   }
   void leave_with(uint32_t status, uint32_t pc) {
-    if (f.counted) cc.mov(next_stop(), left);
+    if (f.counted) store(next_stop(), left);
     leave_after_c(status, pc);
   }
   /* The same after C that may have changed next_stop, for example to end the turn: `left` is older than memory. */
   void leave_after_c(uint32_t status, uint32_t pc) {
-    cc.mov(out, Imm(int64_t(exit_word(status, pc))));
+    set(out, exit_word(status, pc));
     go();
   }
   /* The place of the exit STATUS at PC. The registers that live before instruction LIVES go to the frame first; UNDO,
      when given, is the ADD or SUB of X and Y to take back before that. */
-  Label exit(uint32_t status, uint32_t pc, uint32_t lives, InstId undo = 0, const Gp *x = nullptr,
-             const Operand *y = nullptr) {
+  Label exit(uint32_t status, uint32_t pc, uint32_t lives, agc_asm_op undo = ASM_SKIP, const Gp &x = Gp(),
+             const Operand &y = Operand()) {
     Label l = cc.new_label();
     Cold cold(*this);
     cc.bind(l);
-    if (undo) cc.emit(undo, *x, *y);
+    if (undo == ASM_ADD) sub(x, x, y);
+    if (undo == ASM_SUB) add(x, x, y);
     flush(live(lives));
     leave_with(status, pc);
     return l;
@@ -219,22 +455,21 @@ struct Generator {
   /* The answer of C in s0 leaves with its status when it is not 0; the lives are those before instruction LIVES. */
   void exit_on_status(uint32_t pc, uint32_t lives) {
     Label l = cc.new_label();
-    cc.test(s0.r32(), s0.r32());
-    cc.jnz(l);
+    jump_not_zero32(s0, l);
     Cold cold(*this);
     cc.bind(l);
     flush(live(lives));
-    if (f.counted) cc.mov(next_stop(), left);
-    cc.mov(s1, Imm(int64_t(exit_word(0, pc))));
-    cc.mov(out.r32(), s0.r32());
-    cc.or_(out, s1);
+    if (f.counted) store(next_stop(), left);
+    set(s1, exit_word(0, pc));
+    move32(out, s0);
+    or_(out, out, s1);
     go();
   }
   /* A turn cost that a helper left is applied by the interpreter. */
   void exit_on_cost(uint32_t pc) {
-    cc.mov(s0, x86::qword_ptr(vm, o.task));
-    cc.cmp(x86::qword_ptr(s0, o.turn_cost), 0);
-    cc.jne(exit_after(AGC_JIT_EXIT_COST, pc));
+    load(s0, place(vm, o.task));
+    compare(place(s0, o.turn_cost), Imm(0));
+    jump_if(Unequal, exit_after(AGC_JIT_EXIT_COST, pc));
   }
 
   /* Calls of C, whose answer lands in s0. */
@@ -246,7 +481,7 @@ struct Generator {
     signature.set_ret(TypeId::kUInt64);
     for (size_t k = 0; k < sizeof...(args); k++) signature.add_arg(TypeId::kUInt64);
     InvokeNode *node = nullptr;
-    cc.mov(s0, Imm(int64_t(fn)));
+    set(s0, fn);
     if (cc.invoke(Out(node), s0, signature) != Error::kOk) return;
     uint32_t k = 0;
     (set_arg(node, k++, args), ...);
@@ -254,7 +489,7 @@ struct Generator {
     now.loose = NONE;
   }
   Gp &address(Gp &to, uint32_t r) {
-    cc.lea(to, tag_word(r));
+    address_of(to, tag_of(r));
     return to;
   }
   void helper(uint64_t fn, const agc_asm_instr &t, bool two) {
@@ -266,12 +501,12 @@ struct Generator {
   void before_call(uint32_t pc) {
     uint32_t a = f.code[pc].a;
     flush(from(a) & (live(pc) | live(pc + 1)));
-    if (f.counted) cc.mov(next_stop(), left);
+    if (f.counted) store(next_stop(), left);
   }
   void after_call(uint32_t pc) {
     forget(from(f.code[pc].a));
     now.loose = NONE;
-    if (f.counted) cc.mov(left, next_stop());
+    if (f.counted) load(left, next_stop());
   }
 
   /* Reading registers. */
@@ -283,25 +518,23 @@ struct Generator {
       bool real = now.tags[k] == ASM_T_FLOAT;
       if (now.fixed >> k & 1 && !real) {
         int64_t constant = int64_t(constants[k]);
-        if (constant == int32_t(constant)) return Imm(constant);
+        if (fits(constant)) return Imm(constant);
       }
       if (now.fixed >> k & 1 && !(now.held >> k & 1)) settle_constant(k);
-      if (now.held >> k & 1) return real ? Operand(xmm(k)) : Operand(gp(k));
+      if (now.held >> k & 1) return real ? Operand(real_of(k)) : Operand(gp(k));
     }
     if (now.loose == r) return dpay;
     return word_of(r);
   }
   Gp in_register(const Operand &x, Gp &scratch) {
     if (x.is_gp()) return x.as<Gp>();
-    if (x.is_vec()) cc.movq(scratch, x.as<Vec>());
-    else cc.emit(x86::Inst::kIdMov, scratch, x);
+    load_bits(scratch, x);
     return scratch;
   }
   Gp pointer(uint32_t r, Gp &scratch) { return in_register(word(r), scratch); }
   Vec real_register(const Operand &x, Vec &scratch) {
     if (x.is_vec()) return x.as<Vec>();
-    if (x.is_gp()) cc.movq(scratch, x.as<Gp>());
-    else cc.movsd(scratch, x.as<Mem>());
+    load_real(scratch, x);
     return scratch;
   }
   Operand real_word(uint32_t r, Vec &scratch) {
@@ -336,9 +569,9 @@ struct Generator {
   /* R[r] must hold TAG, else to WRONG. KNOWN is TAG or unknown: asmjit_lower.c leaves out what always fails. */
   void check(uint32_t r, uint8_t known, uint8_t tag, const Label &wrong) {
     if (known == tag) return;
-    if (now.loose == r) cc.cmp(dtag.r32(), Imm(tag));
-    else cc.cmp(tag_of(r), Imm(tag));
-    cc.jne(wrong);
+    if (now.loose == r) compare32(dtag, tag);
+    else compare32(tag_of(r), tag);
+    jump_if(Unequal, wrong);
     prove(r, tag);
   }
   /* A number whose tag was just checked goes to its machine register when it is in LIVES. */
@@ -379,22 +612,22 @@ struct Generator {
   }
   void define(uint32_t a, uint8_t tag, const Gp &x) {
     if (bit(a)) {
-      if (x.id() != gp(slot(a)).id()) cc.mov(gp(slot(a)), x);
+      if (x.id() != gp(slot(a)).id()) move(gp(slot(a)), x);
       mark(a, tag);
       return;
     }
-    cc.mov(tag_word(a), Imm(tag));
-    cc.mov(word_of(a), x);
+    store(tag_of(a), tag);
+    store(word_of(a), x);
     if (now.loose == a) now.loose = NONE;
   }
   void define(uint32_t a, const Vec &x) {
     if (bit(a)) {
-      if (x.id() != xmm(slot(a)).id()) cc.movaps(xmm(slot(a)), x);
+      if (x.id() != real_of(slot(a)).id()) move_real(real_of(slot(a)), x);
       mark(a, ASM_T_FLOAT);
       return;
     }
-    cc.mov(tag_word(a), Imm(ASM_T_FLOAT));
-    cc.movsd(word_of(a), x);
+    store(tag_of(a), ASM_T_FLOAT);
+    store_real(word_of(a), x);
     if (now.loose == a) now.loose = NONE;
   }
 
@@ -408,8 +641,8 @@ struct Generator {
     leave_with(fails ? o.wrong_tag : uint32_t(AGC_JIT_EXIT_INTERPRET), next);
   }
   void store_loose(uint32_t a) {
-    cc.mov(tag_word(a), dtag);
-    cc.mov(word_of(a), dpay);
+    store(tag_of(a), dtag);
+    store(word_of(a), dpay);
   }
   /* R[a] = the value in dtag and dpay, whose tag is SURE when it is not checked here. */
   void define_loose(const agc_asm_instr &t, uint32_t next, uint8_t sure = ASM_T_UNKNOWN) {
@@ -422,8 +655,8 @@ struct Generator {
       return;
     }
     Label other = cc.new_label();
-    cc.cmp(dtag.r32(), Imm(t.result));
-    cc.jne(other);
+    compare32(dtag, t.result);
+    jump_if(Unequal, other);
     {
       Cold cold(*this);
       cc.bind(other);
@@ -438,8 +671,8 @@ struct Generator {
     forget(uint32_t(t.a));
     if (t.guard) {
       Label other = cc.new_label();
-      cc.cmp(tag_of(t.a), Imm(t.result));
-      cc.jne(other);
+      compare32(tag_of(t.a), t.result);
+      jump_if(Unequal, other);
       Cold cold(*this);
       cc.bind(other);
       leave_guard(t, pc + 1);
@@ -477,20 +710,20 @@ struct Generator {
     each(live(pc) & all(), [&](uint32_t k) {
       uint32_t r = f.registers[k];
       if (now.known[k] == ASM_T_UNKNOWN) return;
-      cc.cmp(tag_of(r), Imm(now.known[k]));
-      cc.jne(missed);
+      compare32(tag_of(r), now.known[k]);
+      jump_if(Unequal, missed);
       if (!(now.fixed >> k & 1)) return;
-      cc.mov(s0, Imm(int64_t(constants[k])));
-      cc.cmp(word_of(r), s0);
-      cc.jne(missed);
+      set(s0, constants[k]);
+      compare(word_of(r), s0);
+      jump_if(Unequal, missed);
     });
     each(now.held, [&](uint32_t k) { load_slot(k, now.tags[k], word_of(f.registers[k])); });
     if (now.loose != NONE) {
-      cc.mov(dtag, tag_word(now.loose));
-      cc.mov(dpay, word_of(now.loose));
+      load(dtag, tag_of(now.loose));
+      load(dpay, word_of(now.loose));
     }
-    if (f.counted) cc.mov(left, next_stop());
-    cc.jmp(labels[pc]);
+    if (f.counted) load(left, next_stop());
+    jump(labels[pc]);
   }
   /* The next code is TO blocks over an entry, and may be on another way up than the code before it. */
   void rise(uint64_t to) {
@@ -527,60 +760,51 @@ struct Generator {
   void arithmetic(const agc_asm_instr &t, uint32_t pc) {
     need_ints(t, pc, true);
     uint32_t b = t.b, c = t.c;
+    agc_asm_op op = agc_asm_op(t.op);
     if (t.op != ASM_SUB && b != t.a && (c == t.a || word(b).is_imm())) {
       b = t.c;
       c = t.b;
     }
     Operand x = word(b), y = word(c);
     Gp r = room(t);
-    if (t.op == ASM_MUL && y.is_imm() && !x.is_imm()) {
-      cc.emit(x86::Inst::kIdImul, r, x, y);
-      cc.jo(exit_at(o.overflow, pc));
+    if (t.op != ASM_MUL && b == t.a && b != c && bit(b) && x.is_gp() && x.id() == gp(slot(b)).id()) {
+      r = x.as<Gp>();
+      CondCode over = compute(op, r, r, y);
+      jump_if(over, exit(o.overflow, pc, pc, op, r, y));
     } else {
-      InstId id = t.op == ASM_ADD ? x86::Inst::kIdAdd : t.op == ASM_SUB ? x86::Inst::kIdSub : x86::Inst::kIdImul;
-      if (t.op != ASM_MUL && b == t.a && b != c && bit(b) && x.is_gp() && x.id() == gp(slot(b)).id()) {
-        r = x.as<Gp>();
-        cc.emit(id, r, y);
-        cc.jo(exit(o.overflow, pc, pc, t.op == ASM_ADD ? x86::Inst::kIdSub : x86::Inst::kIdAdd, &r, &y));
-      } else {
-        cc.emit(x86::Inst::kIdMov, r, x);
-        cc.emit(id, r, y);
-        cc.jo(exit_at(o.overflow, pc));
-      }
+      CondCode over = compute(op, r, x, y);
+      jump_if(over, exit_at(o.overflow, pc));
     }
     define(t.a, ASM_T_INT, r);
   }
 
-  void negate(const agc_asm_instr &t, uint32_t pc) {
+  void negation(const agc_asm_instr &t, uint32_t pc) {
     need_ints(t, pc, false);
     Gp r = room(t, false);
-    cc.emit(x86::Inst::kIdMov, r, word(t.b));
-    cc.neg(r);
-    cc.jo(exit_at(o.overflow, pc));
+    CondCode over = negate(r, word(t.b));
+    jump_if(over, exit_at(o.overflow, pc));
     define(t.a, ASM_T_INT, r);
   }
 
   /* x / 2^SHIFT or its rest, rounded to zero. */
   void divide_by_power(const agc_asm_instr &t, int shift) {
     Gp x = in_register(word(t.b), s1);
-    cc.mov(s0, x);
-    cc.sar(s0, 63);
-    cc.shr(s0, 64 - shift);
-    cc.add(s0, x);
+    asr(s0, x, 63);
+    lsr(s0, s0, 64 - shift);
+    add(s0, s0, x);
     if (t.op == ASM_DIV) {
-      cc.sar(s0, shift);
+      asr(s0, s0, shift);
       define(t.a, ASM_T_INT, s0);
       return;
     }
-    cc.shr(s0, shift);
-    cc.shl(s0, shift);
-    cc.mov(s2, x);
-    cc.sub(s2, s0);
+    lsr(s0, s0, shift);
+    lsl(s0, s0, shift);
+    sub(s2, x, s0);
     define(t.a, ASM_T_INT, s2);
   }
-  /* DIV and MOD, which round to zero. idiv traps on the smallest Int by -1: the quotient is then the negation, which
-     overflows, and the rest 0. */
-  void divide(const agc_asm_instr &t, uint32_t pc) {
+  /* DIV and MOD, which round to zero. The smallest Int by -1 overflows, which a machine's division does not
+     report (it traps, or wraps): the quotient by -1 is the negation, which does, and the rest is 0. */
+  void division(const agc_asm_instr &t, uint32_t pc) {
     bool mod = t.op == ASM_MOD;
     need_ints(t, pc, true);
     bool fixed = now.fixed & bit(t.c);
@@ -592,35 +816,25 @@ struct Generator {
     fixed = fixed && by != 0 && by != -1;
     Gp y = in_register(word(t.c), s2);
     Label done = cc.new_label(), minus = cc.new_label();
+    if (!fixed) jump_zero(y, exit_at(o.division_by_zero, pc));
+    move(s0, word(t.b));
     if (!fixed) {
-      cc.test(y, y);
-      cc.jz(exit_at(o.division_by_zero, pc));
-    }
-    cc.emit(x86::Inst::kIdMov, s0, word(t.b));
-    if (!fixed) {
-      cc.cmp(y, -1);
-      cc.je(minus);
+      compare(y, Imm(-1));
+      jump_if(Equal, minus);
       Cold cold(*this);
       cc.bind(minus);
-      if (mod) cc.xor_(s0.r32(), s0.r32());
+      if (mod) clear(s0);
       else {
-        cc.neg(s0);
-        cc.jo(exit_at(o.overflow, pc));
+        CondCode over = negate(s0, s0);
+        jump_if(over, exit_at(o.overflow, pc));
       }
-      cc.jmp(done);
+      jump(done);
     }
-    cc.cqo(s1, s0);
-    cc.idiv(s1, s0, y);
-    if (mod) cc.mov(s0, s1);
+    divide(s0, y, mod);
     cc.bind(done);
     define(t.a, ASM_T_INT, s0);
   }
 
-  /* The condition of a compare. With `parity` a NaN, which sets the parity flag, makes E false and NE true. */
-  struct Compared {
-    CondCode yes;
-    bool parity;
-  };
   /* Whether the instruction after PC only jumps on the Bool that PC makes. Its target is settled at once then, as the
      flags of the compare do not survive that. */
   bool fuses(uint32_t pc) {
@@ -633,56 +847,35 @@ struct Generator {
   }
   /* The end of a compare: the jump after it when it is FUSED, else the Bool. Answers how many instructions that is. */
   uint32_t conclude(const agc_asm_instr &t, uint32_t pc, bool fused, Compared by) {
-    bool equal = by.yes == CondCode::kE;
     if (!fused) {
-      cc.set(by.yes, s0.r8());
-      if (by.parity) {
-        cc.set(equal ? CondCode::kNP : CondCode::kP, s1.r8());
-        cc.emit(equal ? x86::Inst::kIdAnd : x86::Inst::kIdOr, s0.r8(), s1.r8());
-      }
-      cc.movzx(s0.r32(), s0.r8());
+      set_bool(s0, by);
       define(t.a, ASM_T_BOOL, s0);
       return 1;
     }
     const agc_asm_instr &j = f.code[pc + 1];
-    bool when = j.flags & ASM_WHEN;
-    Label to = labels[j.x];
-    if (!by.parity) cc.j(when ? by.yes : x86::negate_cond(by.yes), to);
-    else if (equal != when) {
-      cc.jne(to);
-      cc.jp(to);
-    } else {
-      Label no = cc.new_label();
-      cc.jp(no);
-      cc.je(to);
-      cc.bind(no);
-    }
+    jump_when(by, j.flags & ASM_WHEN, labels[j.x]);
     forget(uint32_t(t.a));
     return 2;
   }
   void compare_words(uint32_t b, uint32_t c) {
     Operand x = word(b), y = word(c);
-    if (x.is_imm() || (x.is_mem() && y.is_mem())) x = in_register(x, s0);
-    cc.emit(x86::Inst::kIdCmp, x, y);
+    compare(x, y);
   }
-  /* x < y is asked as y > x, since a NaN sets the carry. */
   Compared compare_reals(const agc_asm_instr &t) {
-    bool order = t.op == ASM_FLT || t.op == ASM_FLE;
-    Vec x = real_register(word(order ? t.c : t.b), v0);
-    cc.emit(x86::Inst::kIdUcomisd, x, real_word(order ? t.b : t.c, v1));
-    if (order) return {t.op == ASM_FLT ? CondCode::kA : CondCode::kAE, false};
-    return {t.op == ASM_EQ ? CondCode::kE : CondCode::kNE, true};
+    bool swapped = swaps(agc_asm_op(t.op));
+    Vec x = real_register(word(swapped ? t.c : t.b), v0);
+    return compare_real(agc_asm_op(t.op), x, real_word(swapped ? t.b : t.c, v1));
   }
 
   uint32_t less(const agc_asm_instr &t, uint32_t pc) {
     need_ints(t, pc, true);
     bool fused = fuses(pc);
     compare_words(t.b, t.c);
-    return conclude(t, pc, fused, {t.op == ASM_LT ? CondCode::kL : CondCode::kLE, false});
+    return conclude(t, pc, fused, {t.op == ASM_LT ? Less : LessEqual});
   }
 
   uint32_t equal(const agc_asm_instr &t, uint32_t pc) {
-    Compared by = {t.op == ASM_EQ ? CondCode::kE : CondCode::kNE, false};
+    Compared by = {t.op == ASM_EQ ? Equal : Unequal};
     uint64_t fn = t.op == ASM_EQ ? o.eq : o.ne;
     if (t.tb == t.tc && number(t.tb)) {
       bool fused = fuses(pc);
@@ -711,8 +904,8 @@ struct Generator {
       exit_on_status(pc, pc);
       forget(uint32_t(t.a));
       exit_on_cost(pc);
-      if (bit(t.a)) cc.mov(gp(slot(t.a)), word_of(t.a));
-      cc.jmp(done);
+      if (bit(t.a)) load(gp(slot(t.a)), word_of(t.a));
+      jump(done);
     }
     compare_words(t.b, t.c);
     prove(t.b, b); /* the slow path comes back without the Ints */
@@ -754,17 +947,13 @@ struct Generator {
       return conclude(t, pc, fused, by);
     }
     if (!two) {
-      Operand x = word(t.b);
-      if (x.is_vec()) cc.movq(s0, x.as<Vec>());
-      else cc.emit(x86::Inst::kIdMov, s0, x);
-      cc.btc(s0, 63);
-      Vec r = bit(t.a) ? xmm(slot(t.a)) : v0;
-      cc.movq(r, s0);
+      load_bits(s0, word(t.b));
+      flip_sign(s0);
+      Vec r = bit(t.a) ? real_of(slot(t.a)) : v0;
+      load_real(r, s0);
       define(t.a, r);
       return 1;
     }
-    static constexpr InstId ids[] = {x86::Inst::kIdAddsd, x86::Inst::kIdSubsd, x86::Inst::kIdMulsd,
-                                     x86::Inst::kIdDivsd};
     uint32_t b = t.b, c = t.c;
     if ((t.op == ASM_FADD || t.op == ASM_FMUL) && c == t.a && b != t.a) {
       b = t.c;
@@ -773,17 +962,12 @@ struct Generator {
     if (t.op == ASM_FDIV && !(now.fixed & bit(c) && constants[slot(c)] << 1)) {
       Vec y = real_register(word(c), v1);
       Label fine = cc.new_label();
-      cc.xorps(v0, v0);
-      cc.ucomisd(y, v0);
-      cc.jne(fine);
-      cc.jnp(exit_at(o.division_by_zero, pc));
-      cc.bind(fine);
+      jump_real_zero(y, exit_at(o.division_by_zero, pc), fine);
     }
     Operand x = word(b), y = real_word(c, v1);
-    Vec r = bit(t.a) && (t.a == b || t.a != c) ? xmm(slot(t.a)) : v0;
-    if (!x.is_vec()) real_register(x, r);
-    else if (x.id() != r.id()) cc.movaps(r, x.as<Vec>());
-    cc.emit(ids[t.op - ASM_FADD], r, y);
+    Vec r = bit(t.a) && (t.a == b || t.a != c) ? real_of(slot(t.a)) : v0;
+    if (!x.is_vec()) x = real_register(x, r);
+    compute_real(agc_asm_op(t.op), r, x.as<Vec>(), y);
     define(t.a, r);
     return 1;
   }
@@ -791,10 +975,8 @@ struct Generator {
   void to_float(const agc_asm_instr &t, uint32_t pc) {
     if (t.tb != ASM_T_INT) check(t.b, t.tb, ASM_T_INT, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     Operand x = word(t.b);
-    if (x.is_imm()) x = in_register(x, s0);
-    Vec r = bit(t.a) ? xmm(slot(t.a)) : v0;
-    cc.xorps(r, r);
-    cc.emit(x86::Inst::kIdCvtsi2sd, r, x);
+    Vec r = bit(t.a) ? real_of(slot(t.a)) : v0;
+    real_from_int(r, x);
     define(t.a, r);
   }
 
@@ -802,13 +984,8 @@ struct Generator {
     if (t.tb != ASM_T_BOOL) check(t.b, t.tb, ASM_T_BOOL, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     learn(t.b, t.tb, ASM_T_BOOL, live(pc + 1));
     bool fused = fuses(pc);
-    Operand x = word(t.b);
-    if (x.is_mem()) cc.cmp(x.as<Mem>(), 0);
-    else {
-      Gp r = in_register(x, s0);
-      cc.test(r, r);
-    }
-    return conclude(t, pc, fused, {CondCode::kE, false});
+    compare_zero(word(t.b));
+    return conclude(t, pc, fused, {Equal});
   }
 
   /* Moves and reads of objects. */
@@ -819,12 +996,12 @@ struct Generator {
     forget(uint32_t(t.a));
     return true;
   }
-  void move(const agc_asm_instr &t, uint32_t pc) {
+  void copy(const agc_asm_instr &t, uint32_t pc) {
     if ((t.a == t.b && !t.guard) || dead(t, pc)) return;
     if (!number(t.tb)) {
       if (now.loose != t.b) {
-        cc.mov(dtag, tag_word(t.b));
-        cc.mov(dpay, word_of(t.b));
+        load(dtag, tag_of(t.b));
+        load(dpay, word_of(t.b));
       }
       define_loose(t, pc + 1, t.tb);
     } else if (now.fixed & bit(t.b) && bit(t.a)) fix(t.a, t.tb, constants[slot(t.b)]);
@@ -837,13 +1014,13 @@ struct Generator {
       fix(t.a, t.result, t.q);
       return;
     }
-    cc.mov(s0, Imm(int64_t(t.p)));
+    set(s0, t.p);
     load_value(s0, 0);
     define_loose(t, pc + 1, t.result);
   }
   void load_value(const Gp &base, int32_t offset) {
-    cc.mov(dtag, x86::qword_ptr(base, offset));
-    cc.mov(dpay, x86::qword_ptr(base, offset + 8));
+    load(dtag, place(base, offset));
+    load(dpay, place(base, offset + 8));
   }
   /* The object that R[r] points to, once its tag is TAG. */
   Gp object(uint32_t r, uint8_t known, uint8_t tag, uint32_t status, uint32_t pc) {
@@ -854,8 +1031,8 @@ struct Generator {
     return object(t.b, t.tb, tag, AGC_JIT_EXIT_INTERPRET, pc);
   }
   void item(const Gp &from, int32_t count, int32_t first, uint32_t index, uint32_t pc) {
-    cc.cmp(x86::dword_ptr(from, count), Imm(index));
-    cc.jbe(exit_at(AGC_JIT_EXIT_INTERPRET, pc));
+    compare32(place(from, count), index);
+    jump_if(BelowEqual, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     load_value(from, first + int32_t(index) * 16);
   }
   void field(const agc_asm_instr &t, uint32_t pc) {
@@ -865,11 +1042,11 @@ struct Generator {
     for (uint32_t k = 0; k < t.x; k++) {
       uint32_t index = f.code[pc + k].c;
       int32_t offset = o.struct_fields + int32_t(index) * 16;
-      cc.cmp(x86::dword_ptr(from, o.struct_n), Imm(index));
-      cc.jbe(wrong);
-      cc.cmp(x86::dword_ptr(from, offset), Imm(ASM_T_STRUCT));
-      cc.jne(wrong);
-      cc.mov(s0, x86::qword_ptr(from, offset + 8));
+      compare32(place(from, o.struct_n), index);
+      jump_if(BelowEqual, wrong);
+      compare32(place(from, offset), ASM_T_STRUCT);
+      jump_if(Unequal, wrong);
+      load(s0, place(from, offset + 8));
       from = s0;
     }
     item(from, o.struct_n, o.struct_fields, f.code[pc + t.x].c, pc);
@@ -881,15 +1058,15 @@ struct Generator {
     if (t.tb != tag) check(t.b, t.tb, tag, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     bool fused = fuses(pc);
     Gp from = pointer(t.b, s0);
-    if (variant) cc.cmp(x86::dword_ptr(from, o.enum_variant), Imm(t.c));
-    else cc.cmp(x86::byte_ptr(from, o.result_ok), 0);
-    return conclude(t, pc, fused, {variant ? CondCode::kE : CondCode::kNE, false});
+    if (variant) compare32(place(from, o.enum_variant), t.c);
+    else compare8(place(from, o.result_ok), 0);
+    return conclude(t, pc, fused, {variant ? Equal : Unequal});
   }
 
   void length(const agc_asm_instr &t, uint32_t pc) {
     Gp from = object(t.b, t.tb, uint8_t(t.x), t.status, pc);
     Gp r = bit(t.a) ? gp(slot(t.a)) : s0;
-    cc.mov(r, x86::qword_ptr(from, o.list_len));
+    load(r, place(from, o.list_len));
     define(t.a, ASM_T_INT, r);
   }
   /* An index outside the bytes, where a negative one is above every length as unsigned, fails in the interpreter. */
@@ -898,15 +1075,15 @@ struct Generator {
     check(t.b, t.tb, ASM_T_BYTES, wrong);
     check(t.c, t.tc, ASM_T_INT, wrong);
     Gp from = pointer(t.b, s1), index = in_register(word(t.c), s0);
-    cc.cmp(index, x86::qword_ptr(from, o.list_len));
-    cc.jae(wrong);
-    cc.movzx(s0.r32(), x86::byte_ptr(from, index, 0, o.bytes_data));
+    compare(index, place(from, o.list_len));
+    jump_if(AboveEqual, wrong);
+    load8(s0, item_of(from, index, 0, o.bytes_data));
     define(t.a, ASM_T_INT, s0);
   }
 
   void load_payload(uint32_t k, uint8_t tag, const Mem &word) {
-    if (tag == ASM_T_FLOAT) cc.movsd(xmm(k), word);
-    else cc.mov(gp(k), word);
+    if (tag == ASM_T_FLOAT) load_real(real_of(k), word);
+    else load(gp(k), word);
   }
   /* An item of the tail; one of the trie, a list of Float32s and an index outside the list go through the helper. The
      items of a list of numbers are payloads of 8 bytes, those of any other list whole values. */
@@ -921,55 +1098,54 @@ struct Generator {
     uint32_t k = slot(t.a);
     Label slow = cc.new_label(), loaded = cc.new_label(), packed = cc.new_label();
     Gp from = pointer(t.b, s1), index = in_register(word(t.c), s0);
-    Mem kind = x86::dword_ptr(from, o.list_kind);
-    cc.mov(s2, x86::qword_ptr(from, o.list_len));
-    cc.cmp(index, s2);
-    cc.jae(slow);
-    cc.dec(s2);
-    cc.and_(s2, Imm(~int64_t(o.list_mask)));
-    if (index.id() != s0.id()) cc.mov(s0, index);
-    cc.sub(s0, s2);
-    cc.jb(slow);
-    cc.cmp(kind, Imm(typed ? t.result : 0));
-    cc.jne(typed ? slow : packed);
+    Mem kind = place(from, o.list_kind);
+    load(s2, place(from, o.list_len));
+    compare(index, s2);
+    jump_if(AboveEqual, slow);
+    decrement(s2);
+    and_(s2, ~uint64_t(o.list_mask));
+    sub(s0, index, s2);
+    jump_if(Below, slow);
+    compare32(kind, typed ? t.result : 0);
+    jump_if(Unequal, typed ? slow : packed);
     {
       Cold cold(*this);
       if (!typed) {
         cc.bind(packed);
-        cc.mov(dtag.r32(), kind);
-        cc.cmp(dtag.r32(), Imm(ASM_T_FLOAT32));
-        cc.je(slow);
-        cc.mov(dpay, x86::qword_ptr(from, s0, 3, o.list_tail));
-        cc.jmp(loaded);
+        load32(dtag, kind);
+        compare32(dtag, ASM_T_FLOAT32);
+        jump_if(Equal, slow);
+        load(dpay, item_of(from, s0, 3, o.list_tail));
+        jump(loaded);
       }
       cc.bind(slow);
       helper(o.list_get, t, true);
       exit_on_status(pc, pc);
       if (!typed) {
-        cc.mov(dtag, tag_word(t.a));
-        cc.mov(dpay, word_of(t.a));
-        cc.jmp(loaded);
+        load(dtag, tag_of(t.a));
+        load(dpay, word_of(t.a));
+        jump(loaded);
       } else {
         Label other = cc.new_label();
         forget(uint32_t(t.a));
-        cc.cmp(tag_of(t.a), Imm(t.result));
-        cc.jne(other);
+        compare32(tag_of(t.a), t.result);
+        jump_if(Unequal, other);
         load_payload(k, t.result, word_of(t.a));
-        cc.jmp(loaded);
+        jump(loaded);
         cc.bind(other);
         leave_guard(t, pc + 1);
       }
     }
     if (typed) {
-      load_payload(k, t.result, x86::qword_ptr(from, s0, 3, o.list_tail));
+      load_payload(k, t.result, item_of(from, s0, 3, o.list_tail));
       cc.bind(loaded);
       now.loose = NONE;
       mark(t.a, t.result);
       return;
     }
-    cc.shl(s0, 4);
-    cc.mov(dtag, x86::qword_ptr(from, s0, 0, o.list_tail));
-    cc.mov(dpay, x86::qword_ptr(from, s0, 0, o.list_tail + 8));
+    lsl(s0, s0, 4);
+    load(dtag, item_of(from, s0, 0, o.list_tail));
+    load(dpay, item_of(from, s0, 0, o.list_tail + 8));
     cc.bind(loaded);
     define_loose(t, pc + 1);
   }
@@ -985,7 +1161,7 @@ struct Generator {
     else if (!(t.flags & ASM_WITH_B)) call(t.p, s1, uint64_t(t.x), t.q);
     else if (t.flags & ASM_Q_FIRST) call(t.p, s1, s2, t.q, uint64_t(t.x));
     else call(t.p, s1, s2, uint64_t(t.x), t.q);
-    if (status && f.counted) cc.mov(left, next_stop());
+    if (status && f.counted) load(left, next_stop());
     forget(uint32_t(t.a));
     if (status) exit_on_status(pc, pc + 1);
     define_frame(t, pc);
@@ -1002,13 +1178,13 @@ struct Generator {
     for (uint32_t k = 0; k < 2; k++) {
       uint8_t tag = k ? t.tc : t.tb;
       if (!(k ? second : first)) continue;
-      cc.cmp(tag_of(t.a + k), Imm(tag));
-      cc.jne(wrong);
+      compare32(tag_of(t.a + k), tag);
+      jump_if(Unequal, wrong);
     }
     if (one_char) {
-      cc.mov(s0, word_of(t.a));
-      cc.cmp(x86::qword_ptr(s0, o.string_chars), 1);
-      cc.jne(wrong);
+      load(s0, word_of(t.a));
+      compare(place(s0, o.string_chars), Imm(1));
+      jump_if(Unequal, wrong);
     }
     call(o.call_plain, vm, address(s1, t.a), t.p, t.q);
     define_frame(t, pc);
@@ -1017,8 +1193,7 @@ struct Generator {
      costs less than the catch. */
   void builtin(const agc_asm_instr &t, uint32_t pc) {
     if (t.op == ASM_LEAF) {
-      cc.test(depth, depth);
-      cc.jz(exit_at(AGC_JIT_EXIT_INTERPRET, pc));
+      jump_zero(depth, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     }
     before_call(pc);
     call(t.op == ASM_LEAF ? o.call_leaf : o.call_builtin, vm, address(s1, t.a), t.p, t.q);
@@ -1035,14 +1210,14 @@ struct Generator {
     for (int k = 0; k < 4; k++) signature.add_arg(TypeId::kUInt64);
     return signature;
   }
-  /* Calls CODE with its registers at R[first]: its exit word lands in `out`, and what it has in rdx in `val`. */
+  /* Calls CODE with its registers at R[first]: its exit word lands in `out`, and the second result in `val`. */
   void invoke_code(const Gp &code, uint32_t first) {
     address(s1, first);
-    cc.lea(s2, x86::ptr(depth, 1));
-    cc.shl(s2, 32);
+    address_of(s2, place(depth, 1));
+    lsl(s2, s2, 32);
     InvokeNode *node = nullptr;
     if (cc.invoke(Out(node), code, code_signature()) != Error::kOk) return;
-    node->detail().ret(1).init_reg(RegType::kGp64, Gp::kIdDx, TypeId::kUInt64);
+    node->detail().ret(1).init_reg(RegType::kGp64, SECOND, TypeId::kUInt64);
     node->set_arg(0, vm);
     node->set_arg(1, s1);
     node->set_arg(3, s2);
@@ -1056,10 +1231,10 @@ struct Generator {
     Cold cold(*this);
     Label up = cc.new_label();
     cc.bind(other);
-    cc.cmp(out.r32(), Imm(AGC_JIT_EXIT_TAILED));
-    cc.jne(up);
+    compare32(out, AGC_JIT_EXIT_TAILED);
+    jump_if(Unequal, up);
     invoke_code(val, first);
-    cc.jmp(again);
+    jump(again);
     cc.bind(up);
     flush(live(pc + 1));
     go();
@@ -1071,23 +1246,22 @@ struct Generator {
     cc.bind(again);
     after_call(pc);
     if (!t.guard) {
-      cc.cmp(out.r8(), Imm(AGC_JIT_EXIT_RETURNED));
-      cc.jne(other);
+      compare8(out, AGC_JIT_EXIT_RETURNED);
+      jump_if(Unequal, other);
       take_other(other, again, first, pc);
-      cc.mov(dtag.r32(), out.r32());
-      cc.shr(dtag.r32(), 8);
-      cc.mov(dpay, val);
+      lsr32(dtag, out, 8);
+      move(dpay, val);
       define_loose(t, pc + 1);
       return;
     }
     Label odd = cc.new_label();
-    cc.cmp(out.r32(), Imm(AGC_JIT_EXIT_RETURNED | uint32_t(t.result) << 8));
-    cc.jne(odd);
+    compare32(out, AGC_JIT_EXIT_RETURNED | uint32_t(t.result) << 8);
+    jump_if(Unequal, odd);
     {
       Cold cold(*this);
       cc.bind(odd);
-      cc.cmp(out.r8(), Imm(AGC_JIT_EXIT_RETURNED));
-      cc.jne(other);
+      compare8(out, AGC_JIT_EXIT_RETURNED);
+      jump_if(Unequal, other);
       store_returned(t.a);
       leave_guard(t, pc + 1);
     }
@@ -1096,35 +1270,34 @@ struct Generator {
     mark(t.a, t.result);
   }
   void store_returned(uint32_t a) {
-    cc.shr(out.r32(), 8);
-    cc.mov(tag_word(a), out);
-    cc.mov(word_of(a), val);
+    lsr32(out, out, 8);
+    store(tag_of(a), out);
+    store(word_of(a), val);
   }
   void need_depth(uint32_t status, uint32_t pc) {
-    cc.cmp(depth, Imm(AGC_JIT_NATIVE_DEPTH));
-    cc.jae(exit_at(status, pc));
+    compare(depth, Imm(AGC_JIT_NATIVE_DEPTH));
+    jump_if(AboveEqual, exit_at(status, pc));
   }
   /* s0 = &frames[frame_count] of the task in s1; the frame on top is the one before it. */
   void frames_end() {
-    cc.mov(s0.r32(), x86::dword_ptr(s1, o.frame_count));
-    cc.shl(s0, 5);
-    cc.add(s0, x86::qword_ptr(s1, o.frames));
+    load32(s0, place(s1, o.frame_count));
+    lsl(s0, s0, 5);
+    add(s0, s0, place(s1, o.frames));
   }
   /* REGISTERS from R[first] on must not pass the end of the register file, for the task in s1. */
   void need_registers(uint32_t first, uint64_t registers, const Label &wrong) {
-    cc.mov(s2, x86::qword_ptr(s1, o.reg_capacity));
-    cc.shl(s2, 4);
-    cc.add(s2, x86::qword_ptr(s1, o.regs));
-    cc.lea(s3, x86::ptr(R, int32_t((first + registers) * 16)));
-    cc.cmp(s3, s2);
-    cc.ja(wrong);
+    load(s2, place(s1, o.reg_capacity));
+    lsl(s2, s2, 4);
+    add(s2, s2, place(s1, o.regs));
+    address_of(s3, place(R, int32_t((first + registers) * 16)));
+    compare(s3, s2);
+    jump_if(Above, wrong);
   }
   /* val = the code of the function whose slot is SLOT, else to WRONG. */
   void load_code(uint64_t slot_, const Label &wrong) {
-    cc.mov(val, Imm(int64_t(slot_)));
-    cc.mov(val, x86::qword_ptr(val));
-    cc.test(val, val);
-    cc.jz(wrong);
+    set(val, slot_);
+    load_acquire(val, val);
+    jump_zero(val, wrong);
   }
 
   /* CALL: a native one when the callee has code and the task has room for its frame, its registers and one more depth
@@ -1135,26 +1308,26 @@ struct Generator {
     before_call(pc);
     Label wrong = exit_at(AGC_JIT_EXIT_CALL, pc);
     load_code(t.p, wrong);
-    cc.mov(s1, x86::qword_ptr(vm, o.task));
+    load(s1, place(vm, o.task));
     need_registers(t.a, t.q, wrong);
-    cc.mov(s0.r32(), x86::dword_ptr(s1, o.frame_count));
-    cc.cmp(s0.r32(), x86::dword_ptr(s1, o.frame_capacity));
-    cc.jae(wrong);
-    cc.cmp(x86::dword_ptr(s1, o.depth), Imm(f.max_depth));
-    cc.jae(wrong);
-    cc.shl(s0, 5);
-    cc.add(s0, x86::qword_ptr(s1, o.frames));
-    cc.mov(x86::dword_ptr(s0, o.pc - 32), Imm(pc + 1));
-    cc.mov(s2.r32(), x86::dword_ptr(s0, o.base - 32));
-    if (t.a) cc.add(s2.r32(), Imm(t.a));
-    cc.mov(x86::dword_ptr(s0, o.base), s2.r32());
-    cc.mov(x86::dword_ptr(s0, o.ret), s2.r32());
-    cc.mov(x86::dword_ptr(s0, o.function), Imm(t.x));
-    cc.mov(x86::dword_ptr(s0, o.pc), 0);
-    cc.mov(x86::byte_ptr(s0, o.tail), 0);
-    cc.mov(x86::qword_ptr(s0, o.native), 0);
-    cc.inc(x86::dword_ptr(s1, o.frame_count));
-    cc.inc(x86::dword_ptr(s1, o.depth));
+    load32(s0, place(s1, o.frame_count));
+    compare32(s0, place(s1, o.frame_capacity));
+    jump_if(AboveEqual, wrong);
+    compare32(place(s1, o.depth), f.max_depth);
+    jump_if(AboveEqual, wrong);
+    lsl(s0, s0, 5);
+    add(s0, s0, place(s1, o.frames));
+    store32(place(s0, o.pc - 32), pc + 1);
+    load32(s2, place(s0, o.base - 32));
+    if (t.a) add32(s2, t.a);
+    store32(place(s0, o.base), s2);
+    store32(place(s0, o.ret), s2);
+    store32(place(s0, o.function), t.x);
+    store32(place(s0, o.pc), 0);
+    store8(place(s0, o.tail), 0);
+    store(place(s0, o.native), 0);
+    increment32(place(s1, o.frame_count));
+    increment32(place(s1, o.depth));
     call_code(t, pc, val, t.a);
   }
   /* agc_jit_call_value checks the value and the room and pushes the frame, or answers NULL with nothing changed. */
@@ -1162,8 +1335,7 @@ struct Generator {
     need_depth(AGC_JIT_EXIT_CALL_VALUE, pc);
     before_call(pc);
     call(o.call_value, vm, address(s1, t.a), uint64_t(t.x), uint64_t(pc));
-    cc.test(s0, s0);
-    cc.jz(exit_at(AGC_JIT_EXIT_CALL_VALUE, pc));
+    jump_zero(s0, exit_at(AGC_JIT_EXIT_CALL_VALUE, pc));
     call_code(t, pc, s0, t.a + 1u);
   }
   /* A builtin that calls a block for each item: agc_jit_block_start and agc_jit_block_next each answer the code of the
@@ -1176,28 +1348,27 @@ struct Generator {
     call(o.block_start, vm, address(s1, t.a), t.p, t.q);
     forget(from(t.a));
     cc.bind(dispatch);
-    cc.cmp(s0, Imm(AGC_JIT_BLOCK_CODE));
-    cc.jb(ended);
+    compare(s0, Imm(AGC_JIT_BLOCK_CODE));
+    jump_if(Below, ended);
     invoke_code(s0, t.a + 1u);
     cc.bind(again);
-    cc.cmp(out.r8(), Imm(AGC_JIT_EXIT_RETURNED));
-    cc.jne(other);
+    compare8(out, AGC_JIT_EXIT_RETURNED);
+    jump_if(Unequal, other);
     take_other(other, again, t.a + 1u, pc);
     store_returned(t.a);
     call(o.block_next, vm);
-    cc.jmp(dispatch);
+    jump(dispatch);
     {
       Cold cold(*this);
       Label restarts = cc.new_label();
       cc.bind(ended);
-      cc.test(s0.r32(), s0.r32());
-      cc.jz(done);
+      jump_zero32(s0, done);
       flush(live(pc + 1));
-      cc.cmp(s0.r32(), Imm(AGC_JIT_BLOCK_RESTART));
-      cc.je(restarts);
-      cc.mov(s1, Imm(int64_t(exit_word(0, pc))));
-      cc.mov(out.r32(), s0.r32());
-      cc.or_(out, s1);
+      compare32(s0, AGC_JIT_BLOCK_RESTART);
+      jump_if(Equal, restarts);
+      set(s1, exit_word(0, pc));
+      move32(out, s0);
+      or_(out, out, s1);
       go();
       cc.bind(restarts);
       leave_after_c(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
@@ -1213,17 +1384,17 @@ struct Generator {
     for (uint32_t k = 0; k < t.n; k++) {
       uint32_t r = t.at + k, s = slot(r);
       if (now.dirty & bit(r)) {
-        cc.mov(tag_word(k), Imm(now.tags[s]));
+        store(tag_of(k), now.tags[s]);
         if (!(now.held & bit(r))) {
-          cc.mov(s2, Imm(int64_t(constants[s])));
-          cc.mov(word_of(k), s2);
-        } else if (now.tags[s] == ASM_T_FLOAT) cc.movsd(word_of(k), xmm(s));
-        else cc.mov(word_of(k), gp(s));
+          set(s2, constants[s]);
+          store(word_of(k), s2);
+        } else if (now.tags[s] == ASM_T_FLOAT) store_real(word_of(k), real_of(s));
+        else store(word_of(k), gp(s));
       } else if (t.at) {
-        cc.mov(s2, tag_word(r));
-        cc.mov(s3, word_of(r));
-        cc.mov(tag_word(k), s2);
-        cc.mov(word_of(k), s3);
+        load(s2, tag_of(r));
+        load(s3, word_of(r));
+        store(tag_of(k), s2);
+        store(word_of(k), s3);
       }
     }
   }
@@ -1240,7 +1411,7 @@ struct Generator {
     bool self = t.op == ASM_TAIL_SELF;
     reachable = false;
     if (t.n > AGC_JIT_TAIL_PARAMS) {
-      cc.jmp(tail_exit(t, pc));
+      jump(tail_exit(t, pc));
       return;
     }
     if (f.exact) flush(~uint64_t(0));
@@ -1248,22 +1419,22 @@ struct Generator {
     else {
       Label wrong = tail_exit(t, pc);
       load_code(t.p, wrong);
-      cc.mov(s1, x86::qword_ptr(vm, o.task));
+      load(s1, place(vm, o.task));
       need_registers(0, t.q, wrong);
     }
     move_arguments(t);
-    if (f.counted) cc.mov(next_stop(), left);
-    cc.mov(s1, x86::qword_ptr(vm, o.task));
+    if (f.counted) store(next_stop(), left);
+    load(s1, place(vm, o.task));
     frames_end();
-    cc.mov(x86::dword_ptr(s0, o.pc - 32), 0);
-    cc.mov(x86::byte_ptr(s0, o.tail - 32), 1);
+    store32(place(s0, o.pc - 32), 0);
+    store8(place(s0, o.tail - 32), 1);
     if (self) {
       climbs += height();
-      cc.jmp(restart);
+      jump(restart);
       return;
     }
-    cc.mov(x86::dword_ptr(s0, o.function - 32), Imm(t.x));
-    cc.mov(out, Imm(int64_t(exit_word(AGC_JIT_EXIT_TAILED, AGC_JIT_PC_RESTART))));
+    store32(place(s0, o.function - 32), t.x);
+    set(out, exit_word(AGC_JIT_EXIT_TAILED, AGC_JIT_PC_RESTART));
     cc.ret(out, val);
   }
 
@@ -1273,37 +1444,35 @@ struct Generator {
     Label outer = cc.new_label(), over = cc.new_label(), yields = cc.new_label();
     reachable = false;
     if (f.exact) flush(~uint64_t(0));
-    if (f.counted) cc.mov(next_stop(), left);
-    cc.test(depth, depth);
-    cc.jz(outer);
+    if (f.counted) store(next_stop(), left);
+    jump_zero(depth, outer);
     {
       Cold cold(*this);
       cc.bind(outer);
       flush(bit(t.a));
       call(o.block_return, vm, address(s1, t.a));
-      cc.test(s0, s0);
-      cc.jz(over);
-      cc.mov(R, s0);
-      cc.cmp(x86::byte_ptr(vm, o.yield), 0);
-      cc.jne(yields);
+      jump_zero(s0, over);
+      move(R, s0);
+      compare8(place(vm, o.yield), 0);
+      jump_if(Unequal, yields);
       climbs += height();
-      cc.jmp(restart);
+      jump(restart);
       cc.bind(over);
       leave_after_c(AGC_JIT_EXIT_RETURN, pc);
       cc.bind(yields);
       leave_after_c(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
     }
     Gp x = in_register(word(t.a), val);
-    if (t.tb != ASM_T_UNKNOWN) cc.mov(out.r32(), Imm(AGC_JIT_EXIT_RETURNED | uint32_t(t.tb) << 8));
+    if (t.tb != ASM_T_UNKNOWN) set32(out, AGC_JIT_EXIT_RETURNED | uint32_t(t.tb) << 8);
     else {
-      if (now.loose == t.a) cc.mov(out.r32(), dtag.r32());
-      else cc.mov(out.r32(), tag_of(t.a));
-      cc.shl(out.r32(), 8);
-      cc.or_(out.r32(), Imm(AGC_JIT_EXIT_RETURNED));
+      if (now.loose == t.a) move32(out, dtag);
+      else load32(out, tag_of(t.a));
+      lsl32(out, out, 8);
+      or32(out, AGC_JIT_EXIT_RETURNED);
     }
-    cc.mov(s1, x86::qword_ptr(vm, o.task));
-    cc.dec(x86::dword_ptr(s1, o.frame_count));
-    cc.dec(x86::dword_ptr(s1, o.depth));
+    load(s1, place(vm, o.task));
+    decrement32(place(s1, o.frame_count));
+    decrement32(place(s1, o.depth));
     cc.ret(out, x);
   }
 
@@ -1313,12 +1482,8 @@ struct Generator {
     if (t.tb != ASM_T_BOOL) check(t.a, t.tb, ASM_T_BOOL, exit_at(o.wrong_tag, pc));
     learn(t.a, t.tb, ASM_T_BOOL, live(pc + 1) | live(t.x));
     settle(t.x);
-    Operand x = word(t.a);
-    bool when = t.flags & ASM_WHEN;
-    if (x.is_imm()) x = in_register(x, s0); /* both ways stay, as drop_unreached counts on */
-    if (x.is_gp()) cc.test(x.as<Gp>(), x.as<Gp>());
-    else cc.cmp(x.as<Mem>(), 0);
-    cc.j(when ? CondCode::kNE : CondCode::kE, labels[t.x]);
+    compare_zero(word(t.a)); /* a constant too: both ways stay, as drop_unreached counts on */
+    jump_when({Unequal}, t.flags & ASM_WHEN, labels[t.x]);
   }
   /* One unsigned compare for each run of variants with the same target. They beat an indirect jump, which some cores
      miss on a short pattern of variants. */
@@ -1329,27 +1494,27 @@ struct Generator {
     passed += t.c;
     settle(t.x);
     Gp from = pointer(t.a, s0);
-    cc.mov(s0.r32(), x86::dword_ptr(from, o.enum_variant));
-    if (t.b) cc.sub(s0.r32(), Imm(t.b));
+    load32(s0, place(from, o.enum_variant));
+    if (t.b) sub32(s0, t.b);
     for (uint32_t k = 0; k < t.c; k++) {
       if (k + 1u < t.c && targets[k + 1] == targets[k]) continue;
-      cc.cmp(s0.r32(), Imm(k));
-      cc.jbe(labels[targets[k]]);
+      compare32(s0, k);
+      jump_if(BelowEqual, labels[targets[k]]);
     }
-    cc.jmp(labels[t.x]);
+    jump(labels[t.x]);
     reachable = false;
   }
 
   /* A STEP that the turn or the batch may not hold gives its steps back, and the interpreter runs it. */
   void step(const agc_asm_instr &t, uint32_t pc) {
     Label slow = cc.new_label();
-    if (f.counted) cc.sub(left, Imm(t.x));
-    else cc.sub(next_stop(), Imm(t.x));
-    cc.jle(slow);
+    if (f.counted) sub(left, left, Imm(t.x));
+    else subtract(next_stop(), t.x);
+    jump_if(LessEqual, slow);
     Cold cold(*this);
     cc.bind(slow);
-    if (f.counted) cc.add(left, Imm(t.x));
-    else cc.add(next_stop(), Imm(t.x));
+    if (f.counted) add(left, left, Imm(t.x));
+    else add_back(next_stop(), t.x);
     flush(live(pc));
     leave_with(AGC_JIT_EXIT_STEP, pc);
   }
@@ -1361,18 +1526,18 @@ struct Generator {
     switch (t.op) {
       case ASM_SKIP: break;
       case ASM_LEAVE:
-        cc.jmp(exit_at(t.status, pc));
+        jump(exit_at(t.status, pc));
         forget(from(t.a));
         reachable = false;
         break;
       case ASM_STEP: step(t, pc); break;
-      case ASM_MOVE: move(t, pc); break;
+      case ASM_MOVE: copy(t, pc); break;
       case ASM_CONST: constant(t, pc); break;
       case ASM_GLOBAL:
         /* A slot is never written after the entry function; one never set holds Void. */
-        cc.mov(s0, Imm(int64_t(t.p)));
-        cc.cmp(x86::dword_ptr(s0), Imm(ASM_T_VOID));
-        cc.je(exit_at(AGC_JIT_EXIT_INTERPRET, pc));
+        set(s0, t.p);
+        compare32(place(s0, 0), ASM_T_VOID);
+        jump_if(Equal, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
         load_value(s0, 0);
         define_loose(t, pc + 1);
         break;
@@ -1380,8 +1545,8 @@ struct Generator {
       case ASM_SUB:
       case ASM_MUL: arithmetic(t, pc); break;
       case ASM_DIV:
-      case ASM_MOD: divide(t, pc); break;
-      case ASM_NEG: negate(t, pc); break;
+      case ASM_MOD: division(t, pc); break;
+      case ASM_NEG: negation(t, pc); break;
       case ASM_LT:
       case ASM_LE: return less(t, pc);
       case ASM_EQ:
@@ -1409,8 +1574,8 @@ struct Generator {
       case ASM_TRY: {
         Gp from = object(t, ASM_T_RESULT, pc);
         if (t.op == ASM_TRY) {
-          cc.cmp(x86::byte_ptr(from, o.result_ok), 0);
-          cc.je(exit_at(AGC_JIT_EXIT_INTERPRET, pc));
+          compare8(place(from, o.result_ok), 0);
+          jump_if(Equal, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
         }
         load_value(from, o.result_value);
         define_loose(t, pc + 1);
@@ -1434,7 +1599,7 @@ struct Generator {
       case ASM_TAIL_SELF: tail_call(t, pc); break;
       case ASM_JUMP:
         settle(t.x);
-        cc.jmp(labels[t.x]);
+        jump(labels[t.x]);
         reachable = false;
         break;
       case ASM_BRANCH: branch(t, pc); break;
@@ -1448,20 +1613,15 @@ struct Generator {
   void dispatch(const Label &elsewhere, const Label &table) {
     Cold cold(*this);
     cc.bind(elsewhere);
-    cc.lea(s0, x86::ptr(table));
-    cc.mov(s1.r32(), at.r32());
-    cc.movsxd(s1, x86::dword_ptr(s0, s1, 2));
-    cc.add(s1, s0);
     JumpAnnotation *places = cc.new_jump_annotation();
     if (!places) return;
     places->add_label(missed);
     for (uint32_t pc = 0; pc < f.count; pc++)
       if (f.code[pc].entry) places->add_label(stubs[pc]);
-    cc.jmp(s1, places);
+    jump_by_table(table, at, places);
     cc.bind(missed);
-    cc.mov(out, at);
-    cc.shl(out, 32);
-    cc.or_(out, Imm(AGC_JIT_EXIT_INTERPRET));
+    lsl(out, at, 32);
+    or_(out, out, Imm(AGC_JIT_EXIT_INTERPRET));
     go();
   }
 
@@ -1469,10 +1629,9 @@ struct Generator {
   bool begin() {
     FuncNode *function = cc.add_func(code_signature());
     if (!function) return false;
-    function->detail().ret(1).init_reg(RegType::kGp64, Gp::kIdDx, TypeId::kUInt64);
-    for (Gp *r : {&vm, &R, &at, &depth, &left, &out, &val, &dtag, &dpay, &s0, &s1, &s2, &s3}) *r = cc.new_gp64();
-    v0 = cc.new_xmm_sd();
-    v1 = cc.new_xmm_sd();
+    function->detail().ret(1).init_reg(RegType::kGp64, SECOND, TypeId::kUInt64);
+    for (Gp *r : {&vm, &R, &at, &depth, &left, &out, &val, &dtag, &dpay}) *r = cc.new_gp64();
+    make_scratch();
     function->set_arg(0, vm);
     function->set_arg(1, R);
     function->set_arg(3, at);
@@ -1498,17 +1657,15 @@ struct Generator {
     Label elsewhere = cc.new_label(), wrong = cc.new_label();
     uint32_t looked = 0;
     if (!begin()) return false;
-    cc.mov(depth, at);
-    cc.shr(depth, 32);
-    cc.test(at.r32(), at.r32());
-    cc.jnz(elsewhere);
+    lsr(depth, at, 32);
+    jump_not_zero32(at, elsewhere);
     dispatch(elsewhere, table);
     cc.bind(restart);
-    if (f.counted) cc.mov(left, next_stop());
+    if (f.counted) load(left, next_stop());
     uint64_t known = numbers(0);
     each(known, [&](uint32_t k) {
-      cc.cmp(tag_of(f.registers[k]), Imm(tag_at(0, k)));
-      cc.jne(wrong);
+      compare32(tag_of(f.registers[k]), tag_at(0, k));
+      jump_if(Unequal, wrong);
       load_slot(k, tag_at(0, k), word_of(f.registers[k]));
     });
     if (known) {
