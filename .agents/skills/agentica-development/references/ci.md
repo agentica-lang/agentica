@@ -492,10 +492,11 @@ before a release tag); the Linux jobs also run the full golden sweep,
   not); a new third-party library adds its license to `LICENSE_FILES` there.
   `tools/release.py smoke` runs the extracted binary from a path with spaces
   and non-ASCII letters, with a system-only `PATH`. Last it checks
-  `build --exe` (`built_smoke`): on Linux and Windows the built files run with
-  the package moved away; macOS expects `BUILD-SYSTEM`. The signature of a
-  built Windows file is tested in `tests/test_cli_build.py` (Platforms), not
-  here.
+  `build --exe` (`built_smoke`): the built files run with the package moved
+  away, and on macOS `codesign --verify --strict` accepts them. The macOS
+  runners have System Integrity Protection off, so a file with a wrong
+  signature starts there: only `codesign` tests it. The signature of a built
+  Windows file is tested in `tests/test_cli_build.py` (Platforms), not here.
 - `publish` runs only for a tag push equal to `VERSION`, after `collect`
   passes, and creates the GitHub Release with empty notes, or with the
   missing-archive line when no runner took `macos-arm64`. `collect` and

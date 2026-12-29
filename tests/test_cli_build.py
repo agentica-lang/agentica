@@ -12,12 +12,13 @@ import subprocess
 import pytest
 
 from tests.agentica_test import (FIXTURES, ROOT, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
-                                 host_only, known_issue, run, tool, vm_environment, write_tree)
-from tests.test_vm_native import NATIVE_CALLS
+                                 host_only, run, tool, vm_environment, write_tree)
+from tests.test_vm_carried import MAGIC, SLOT
+from tests.test_vm_native import LIBM, NATIVE_CALLS
 
 SUFFIX = ".exe" if WINDOWS else ""
-HERE = "windows" if WINDOWS else "linux"
-LIBM = "ucrtbase.dll" if WINDOWS else "libm.so.6"
+MACOS = TARGET_OS == "darwin"
+HERE = "windows" if WINDOWS else "macos" if MACOS else "linux"
 OPTIONS = ["--deny-run", "--seed", "77", "--schedulers", "4", "--max-heap", "512M"]
 
 TLS = (FIXTURES / "vm" / "tls-echo.agc").read_text(encoding="utf-8").replace("def main()", "def echo(dir: String)") \
@@ -45,11 +46,15 @@ FILES = {"agentica.toml": 'name = "app"\n', "lib/tls.agc": TLS, "main.agc": MAIN
 LIBRARY = {"far/crash.agc": "def divide(by: Int) -> Int = 1 / by\n"}
 OK = 'def main() -> Void\n  puts("ok")\nend\n'
 
-built_file = known_issue(TARGET_OS == "darwin", 2436, "a changed copy of the binary needs a new signature")
-
 
 def agentica(folder, *words, **extra):
     return run([*cli(), *words], cwd=folder, env=vm_environment({"AGENTICA_BUILD_DIR": None, **extra}))
+
+
+def program_of(data):
+    """The options and the bytecode that a built file carries."""
+    offset, length, _, _ = SLOT.unpack_from(data, data.index(MAGIC) + len(MAGIC))
+    return data[offset:offset + length]
 
 
 def remove(path):
@@ -82,7 +87,6 @@ def built(tmp_path_factory):
     remove(moved)
 
 
-@built_file
 @pytest.mark.parametrize("words", [
     ["echo", "two words", "", "ñandú"], ["--version"], ["--help"], ["limits"], ["tls", FIXTURES / "tls"]])
 def test_a_built_file_runs_as_agentica_run_with_its_fixed_options(built, tmp_path, words):
@@ -96,33 +100,31 @@ def test_a_built_file_runs_as_agentica_run_with_its_fixed_options(built, tmp_pat
         assert got.stdout.startswith("77\n") and "denied: --deny-run" in got.stdout
 
 
-@built_file
 def test_a_runtime_error_names_the_sources_and_no_folder_of_the_builder(built, tmp_path):
     got = run([built[0], "crash"], cwd=tmp_path, env=vm_environment())
     assert (got.code, got.stdout) == (1, "")
     assert "pkg/far/crash.agc:1:" in got.stderr and "main.agc:8:" in got.stderr
 
 
-@built_file
 def test_another_folder_and_cache_give_the_same_bytes_without_their_paths(built, tmp_path):
     extra = project(tmp_path / "deeper" / "folder")
-    out = tmp_path / ("again" + SUFFIX)
-    out.write_text("old")
+    # The name is the same: the signature of macOS holds it.
+    out = tmp_path / "again" / ("main" + SUFFIX)
+    write_tree(tmp_path, {"again/main" + SUFFIX: "old"})
     source = "deeper/folder/project/main.agc"
-    done = agentica(tmp_path, *OPTIONS, "build", "--exe", source, "-o", "again", "--json", **extra)
+    done = agentica(tmp_path, *OPTIONS, "build", "--exe", source, "-o", "again/main", "--json", **extra)
     answer = json.loads(done.stdout)
     data = out.read_bytes()
     out.unlink()
-    assert answer == {"ok": True, "file": out.name, "size": len(data), "agentica": agentica_version(),
+    assert answer == {"ok": True, "file": "again/" + out.name, "size": len(data), "agentica": agentica_version(),
                       "system_libraries": []}
     assert data == built[0].read_bytes()
-    program = data[binary().stat().st_size:]
+    program = program_of(data)
     assert len(program) > 1000
     for path in (built[1].parent, tmp_path, "libraries"):
         assert str(path).encode() not in program and str(path).replace("\\", "/").encode() not in program
 
 
-@built_file
 @NATIVE_CALLS
 def test_a_library_of_the_system_and_the_own_path_are_warnings(tmp_path):
     write_tree(tmp_path, {"main.agc": (
@@ -169,7 +171,6 @@ def powershell(script, signed):
     return done.stdout.strip()
 
 
-@built_file
 @host_only(not WINDOWS, "only Windows has signatures in its executable files")
 def test_a_signed_file_runs_and_its_signature_covers_the_program(built, tmp_path):
     plain, signed = built[0].read_bytes(), tmp_path / "signed.exe"
@@ -192,6 +193,19 @@ def test_a_signed_file_runs_and_its_signature_covers_the_program(built, tmp_path
     assert status == "HashMismatch", "the signature does not cover the program"
 
 
+@host_only(not MACOS, "codesign is a program of macOS")
+def test_codesign_accepts_a_built_file_and_can_sign_it_again(built, tmp_path):
+    """That the file starts is no proof of its signature: macOS without System Integrity Protection starts a wrong one."""
+    signed, words = tmp_path / "main", ["echo", "two words"]
+    shutil.copy(built[0], signed)
+    expected = run([built[0], *words], stdin="typed\n", env=vm_environment())
+    assert expected.code == 3
+    for command in (["--verify", "--strict"], ["--force", "--sign", "-"], ["--verify", "--strict"]):
+        done = run(["codesign", *command, "--verbose=4", signed])
+        assert done.code == 0, done
+    assert run([signed, *words], stdin="typed\n", env=vm_environment()) == expected
+
+
 EXTERN = 'extern "demo"\n  def cos(x: C.Double) -> C.Double\nend\n\ndef main() -> Void\n  puts(cos(0.0))\nend\n'
 MODULE = 'name = "app"\n\n[native.demo]\n'
 REFUSED = {
@@ -211,7 +225,6 @@ REFUSED = {
 }
 
 
-@built_file
 @pytest.mark.parametrize("name", REFUSED)
 def test_a_program_that_could_not_run_alone_is_refused(tmp_path, name):
     options, files, code = REFUSED[name]
@@ -237,20 +250,15 @@ def test_a_mistake_in_the_words_is_a_usage_error(tmp_path, words):
     assert os.listdir(tmp_path) == ["main.agc"]
 
 
-def test_macos_is_refused_before_the_program_is_read(tmp_path):
-    done = agentica(tmp_path, "--json", "build", "--exe", "missing.agc")
-    code = "BUILD-SYSTEM" if TARGET_OS == "darwin" else "QUERY-USAGE"
-    assert (done.code, done.stdout, json.loads(done.stderr)["code"]) == (2, "", code)
-
-
-@built_file
 def test_an_output_that_cannot_be_written_leaves_everything_as_it_was(tmp_path):
     write_tree(tmp_path, {"main.agc": 'import Lib from "lib"\n\n' + OK.replace('"ok"', "Lib.one()"),
                           "lib.agc": "def one() -> Int = 1\n", "folder/old": "old"})
     before = sorted(tmp_path.rglob("*"))
     outputs = ["folder/", "missing/app", binary()]
     if os.name == "posix":
-        outputs += ["folder", "main.agc", "lib.agc", "/dev/null"]
+        outputs += ["folder", "missing/", "main.agc", "lib.agc", "/dev/null"]
+        if (tmp_path / "MAIN.AGC").exists():
+            outputs.append("MAIN.AGC")
     for output in outputs:
         done = agentica(tmp_path, "--json", "build", "--exe", "main.agc", "-o", output)
         assert (done.code, done.stdout, json.loads(done.stderr)["code"]) == (2, "", "BUILD-OUTPUT"), output
@@ -264,7 +272,6 @@ def test_an_output_that_cannot_be_written_leaves_everything_as_it_was(tmp_path):
     assert (tmp_path / "folder" / "old").read_text() == "old"
 
 
-@built_file
 def test_only_a_binary_with_one_empty_slot_is_a_base(built, tmp_path):
     write_tree(tmp_path, {"main.agc": OK, "text": "no slot"})
     for base in (built[0], tmp_path / "text"):
@@ -273,7 +280,6 @@ def test_only_a_binary_with_one_empty_slot_is_a_base(built, tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["main.agc", "text"]
 
 
-@built_file
 def test_a_base_that_changes_during_the_build_is_refused(tmp_path):
     write_tree(tmp_path, {"main.agc": OK})
     base = tmp_path / "base"
@@ -290,7 +296,6 @@ def test_a_base_that_changes_during_the_build_is_refused(tmp_path):
     assert "again" in json.dumps(problem)
 
 
-@built_file
 def test_an_output_that_exists_is_replaced(built, tmp_path):
     write_tree(tmp_path, {"main.agc": 'def main() -> Void\n  puts("up")\n  _ = IO.gets()\n  puts("down")\nend\n'})
     app = tmp_path / ("app" + SUFFIX)
@@ -302,7 +307,10 @@ def test_an_output_that_exists_is_replaced(built, tmp_path):
     assert not app.is_symlink() and (os.name != "posix" or (tmp_path / "target").read_text() == "kept")
     with subprocess.Popen([app], env=vm_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         assert process.stdout.readline().strip() == b"up"
+        ran = app.stat().st_ino
         done = agentica(tmp_path, "--json", *build)
+        # Always a new file: macOS keeps the signature of one that ran.
+        assert WINDOWS or app.stat().st_ino != ran
         out, _ = process.communicate(b"\n")
     # Windows does not replace a file that runs.
     assert done.code == 0 or (WINDOWS and json.loads(done.stderr)["code"] == "BUILD-OUTPUT"), done
@@ -312,7 +320,6 @@ def test_an_output_that_exists_is_replaced(built, tmp_path):
     assert not list(tmp_path.glob("*.new-*"))
 
 
-@built_file
 @host_only(WINDOWS, "a symbolic link needs a privilege on Windows")
 def test_a_source_reached_through_a_link_has_the_name_of_its_import(tmp_path):
     write_tree(tmp_path, {
@@ -327,7 +334,7 @@ def test_a_source_reached_through_a_link_has_the_name_of_its_import(tmp_path):
     (tmp_path / "app" / "linked").symlink_to(tmp_path / "home" / "other")
     assert agentica(tmp_path / "app", "build", "--exe", "src/main.agc", "-o", "app").code == 0
     app = tmp_path / "app" / "app"
-    program = app.read_bytes()[binary().stat().st_size:]
+    program = program_of(app.read_bytes())
     got = run([app], env=vm_environment())
     app.unlink()
     assert b"home" not in program
@@ -340,7 +347,6 @@ NATIVE = 'name = "demo"\n\n[native.demo]\n%s = ' % HERE
 DEMO = 'extern "demo"\n  def cos(x: C.Double) -> C.Double\nend\n\ndef go() -> Float = cos(0.0)\n'
 
 
-@built_file
 @NATIVE_CALLS
 @pytest.mark.parametrize("manifest, code, expected", [
     (NATIVE + '{ system = ["%s"] }\n' % LIBM, DEMO, "BUILD-SYSTEM-LIBRARY"),
@@ -383,7 +389,6 @@ STORE_MAIN = ('import Store from "pkg/store/store"\n\nhost module Serial\n  def 
               "  puts(Store.direct([40, 2]))\nend\n")
 
 
-@built_file
 @NATIVE_CALLS
 def test_an_optional_native_module_is_left_out_and_the_package_takes_its_other_way(tmp_path):
     programs = []
@@ -400,7 +405,7 @@ def test_an_optional_native_module_is_left_out_and_the_package_takes_its_other_w
         assert "package store " in warnings[0]["message"] and " store_c," in warnings[0]["message"]
         assert json.loads(done.stdout)["system_libraries"] == [] and not (folder / "cache" / "agentica").exists()
         app = folder / "app" / ("out" + SUFFIX)
-        programs.append(app.read_bytes()[binary().stat().st_size:])
+        programs.append(program_of(app.read_bytes()))
         got = run([app, "--json"], cwd=tmp_path, env=vm_environment())
         remove(app)
         # A call with no check before it fails as for a missing library.
@@ -421,7 +426,6 @@ SECRET = {
 SOURCE_LINES = ["a comment of the program", "waiting = Queue.from(", "a comment\tof the package", "found = 1 / by"]
 
 
-@built_file
 def test_no_source_takes_the_text_out_and_an_error_keeps_its_place(tmp_path):
     for name, text in SECRET.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -434,7 +438,7 @@ def test_no_source_takes_the_text_out_and_an_error_keeps_its_place(tmp_path):
         done = agentica(tmp_path / "app", "build", "--exe", *words, "main.agc", "-o", "out")
         assert (done.code, done.stderr) == (0, "")
         app = tmp_path / "app" / ("out" + SUFFIX)
-        programs.append(app.read_bytes()[binary().stat().st_size:])
+        programs.append(program_of(app.read_bytes()))
         got = run([app], env=vm_environment())
         remove(app)
         assert (got.code, got.stdout) == (1, "kept constant\n")

@@ -380,6 +380,10 @@ stages.
   - The program, 16-byte aligned by the writer: a `u32` count of options, each
     option as a `u32` length and its bytes, then the `.agcb`. At most 256 MiB in
     all. Bytes after it (a signature) are ignored.
+  - On macOS the program goes inside `__LINKEDIT` and an ad-hoc signature after
+    it covers it (`compiler/bytecode/exe_macho.agc`). The builder always writes
+    a new file and renames it, since macOS keeps the signature of a file that
+    ran.
 
   The numbers are 0 in the normal binary, which reads no file for this. With any
   of them set, `main` runs the program and nothing else: every word after the

@@ -11,7 +11,7 @@ import zlib
 
 import pytest
 
-from tests.agentica_test import (ROOT, TARGET_OS, binary, compile_text, known_issue, optional_tool, run, run_vm,
+from tests.agentica_test import (ROOT, TARGET_OS, binary, compile_text, host_only, optional_tool, run, run_vm,
                                  vm_environment)
 
 MAGIC = b"AGENTICA-CARRIED"
@@ -26,7 +26,8 @@ LOOP = "def main() -> Void\n  _i = 0\n  while true\n    _i += 1\n  end\nend\n"
 SPAWN = ('def main() -> Void\n  r = Process.spawn_captured("x", [], Process.Options(timeout_ms: 5000))\n'
          '  puts(r.ok?)\n  puts(r.message)\nend\n')
 
-carried_program = known_issue(TARGET_OS == "darwin", 2436, "a changed copy of the binary needs a new signature")
+carried_program = host_only(TARGET_OS == "darwin", "macOS asks for a signature, which a damaged file cannot have; "
+                                                   "tests/test_cli_build.py runs the signed files there")
 
 
 class Carrier:

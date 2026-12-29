@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
+- `agentica build --exe` works on macOS too. The file is signed ad hoc and not notarized, so macOS stops a downloaded one until the user allows it (#2436).
 - `@Native(pure)` functions of numbers and Bools, which may read `List[Int]`, `List[Float]` and `Bytes` (also with `index` and `to_i`), are compiled to machine code with the system C compiler by `run`, `test` and `compile`; `--aot=off` turns it off (#2434).
 
 ### Changed
