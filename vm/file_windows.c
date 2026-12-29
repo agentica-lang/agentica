@@ -276,6 +276,43 @@ static int remove_nt_error(NTSTATUS status) {
   return errno;
 }
 
+static wchar_t *remove_final_path(HANDLE file, DWORD kind) {
+  for (DWORD size = 512;;) {
+    wchar_t *path = malloc(size * sizeof(wchar_t));
+    if (!path) return NULL;
+    DWORD length = GetFinalPathNameByHandleW(file, path, size, kind | VOLUME_NAME_NT);
+    if (length && length < size) return path;
+    free(path);
+    if (!length) return NULL;
+    size = length + 1;
+  }
+}
+
+/* Whether the path of FILE is the path of PARENT and one more name. The comparison is exact: both come from the system,
+   and a folder can be case sensitive. */
+static bool remove_path_is_in(HANDLE parent, HANDLE file, DWORD kind) {
+  wchar_t *folder = remove_final_path(parent, kind);
+  wchar_t *path = folder ? remove_final_path(file, kind) : NULL;
+  bool inside = false;
+  if (path) {
+    size_t length = wcslen(folder);
+    if (length && folder[length - 1] == L'\\') length--;
+    inside = wcsncmp(path, folder, length) == 0 && path[length] == L'\\' && path[length + 1] &&
+             !wcschr(path + length + 1, L'\\');
+  }
+  free(folder);
+  free(path);
+  return inside;
+}
+
+/* A held folder that is empty can still be made a symbolic link, and Windows then follows it from an open relative to
+   the handle. The path of FILE tells where it really is, also when the link is gone again: no handle here shares
+   DELETE, so neither FILE nor a held folder moves before the check. The opened name needs no access to the folders
+   above; the normalized one is for a file system that gives the two opened names in different forms. */
+static bool remove_opened_in(HANDLE parent, HANDLE file) {
+  return remove_path_is_in(parent, file, FILE_NAME_OPENED) || remove_path_is_in(parent, file, FILE_NAME_NORMALIZED);
+}
+
 static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t length,
                                    bool directory, bool list_directory, bool delete_access) {
   if (!length || length > USHRT_MAX / sizeof(wchar_t)) { errno = ENAMETOOLONG; return INVALID_HANDLE_VALUE; }
@@ -302,6 +339,11 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
                                  share, FILE_OPEN, options, NULL, 0);
   if (status < 0) {
     remove_nt_error(status);
+    return INVALID_HANDLE_VALUE;
+  }
+  if (!remove_opened_in(parent, file)) {
+    CloseHandle(file);
+    errno = ELOOP;
     return INVALID_HANDLE_VALUE;
   }
   return file;

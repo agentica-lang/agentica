@@ -24,6 +24,7 @@ static bool forbid_open;
 static void (*during_removal)(void);
 static void (*before_open_of_tree)(void);
 static NTSTATUS tree_status;
+static const swap_case *swap;
 
 static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
                                   LPSECURITY_ATTRIBUTES security, DWORD creation,
@@ -63,6 +64,15 @@ static NTSTATUS NTAPI act_then_open(PHANDLE file, ACCESS_MASK access, POBJECT_AT
   NTSTATUS result = NtCreateFile(file, access, attributes, status, allocation, file_attributes, share, disposition,
                                  options, extended, extended_size);
   if (tree) tree_status = result;
+  if (tree && swap && result >= 0) {
+    static wchar_t path[8192];
+    const DWORD kinds[] = {FILE_NAME_OPENED, FILE_NAME_NORMALIZED};
+    for (size_t k = 0; k < 2; k++) {
+      DWORD length = GetFinalPathNameByHandleW(*file, path, 8192, kinds[k] | VOLUME_NAME_NT);
+      fprintf(stderr, "%s: Windows opened %ls (%s name)\n", swap->name, length && length < 8192 ? path : L"?",
+              kinds[k] == FILE_NAME_OPENED ? "opened" : "normalized");
+    }
+  }
   return result;
 }
 
@@ -189,7 +199,6 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
 }
 
 static wchar_t hollow[4096], beyond[4096], beyond_tree[4096], beyond_kept[4096];
-static const swap_case *swap;
 static bool swapped;
 static DWORD swap_error;
 static reparse_data symlink_data;
@@ -265,6 +274,38 @@ static unsigned swap_outcome(const char *step, bool opened, int error, bool acce
                   "kept %d\n", swap->name, swap->access, step, outcome, swap_error, opened, error,
           (unsigned long)tree_status, leads, kept);
   return strcmp(outcome, "safe") != 0;
+}
+
+/* What the check of the real folder must not refuse: a file with two names, in one folder or in two, and a path with
+   short names. */
+static void check_ordinary_names(const wchar_t *root) {
+  wchar_t links[4096], first[4096], second[4096], other[4096], longer[4096], inner[4096], brief[4096];
+  child_path(links, root, L"links");
+  child_path(first, links, L"first");
+  child_path(second, links, L"second");
+  child_path(other, root, L"other-name");
+  assert(CreateDirectoryW(links, NULL));
+  make_file(other);
+  assert(CreateHardLinkW(first, other, NULL) && CreateHardLinkW(second, other, NULL));
+  assert(remove_wide(first) == 0);
+  assert(!exists(first) && exists(second) && exists(other));
+  assert(CreateHardLinkW(first, other, NULL));
+  assert(remove_wide(links) == 0);
+  assert(!exists(links) && exists(other));
+  assert(remove_wide(other) == 0 && !exists(other));
+
+  child_path(longer, root, L"a folder with a long name");
+  child_path(inner, longer, L"another long folder name");
+  child_path(first, inner, L"a file with a long name.text");
+  assert(CreateDirectoryW(longer, NULL) && CreateDirectoryW(inner, NULL));
+  make_file(first);
+  DWORD length = GetShortPathNameW(inner, brief, 4096);
+  assert(length > 0 && length < 4096);
+  bool shortened = !wcsstr(brief, L"another long folder name");
+  fprintf(stderr, "short names: %s\n", shortened ? "tried" : "not on this volume, the long path was tried");
+  assert(remove_wide(brief) == 0);
+  assert(!exists(inner) && exists(longer));
+  assert(remove_wide(longer) == 0 && !exists(longer));
 }
 
 /* An empty parent that becomes a link while the removal holds it. Whatever error Windows gives, nothing behind the
@@ -415,6 +456,7 @@ int main(void) {
     assert(memcmp(data, "preserve", sizeof data) == 0);
   }
   check_renames_beside_a_removal(root);
+  check_ordinary_names(root);
   check_a_held_parent_that_becomes_a_link(root);
   assert(CloseHandle(keep));
   assert(DeleteFileW(sentinel));
@@ -422,7 +464,7 @@ int main(void) {
   assert(RemoveDirectoryW(root));
   free(directory);
   puts("Windows deterministic remove races passed "
-       "(vanish, directory, symlink, rename beside a removal, parent turned link)");
+       "(vanish, directory, symlink, rename beside a removal, two names, parent turned link)");
   return 0;
 }
 #else
