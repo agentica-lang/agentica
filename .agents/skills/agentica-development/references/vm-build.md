@@ -144,8 +144,9 @@ make compile-commands                # compile_commands.json (gitignored) with t
   `vm/jit/asmjit_emit.cc` only. The third-party objects (`gc.o`, `yyjson.o`,
   picohttpparser, libuv, AsmJit; flags in `mk/vm.mk`) follow only their own
   stamps (`build/vm/gc-flags`, `$(VM_BUILD)/third-party-flags`, the output of
-  `make -s vm-third-party-key`), not `build/vm/flags`, the Makefile or the source mtimes, so `TRACE` does not
-  rebuild them and a CI cache hit stays valid. Compile them only through the
+  `make -s vm-third-party-key`), not `build/vm/flags`, the Makefile or the
+  source mtimes, so `TRACE` does not rebuild them and a CI cache hit stays
+  valid. Compile them only through the
   `YY_COMPILE`, `PICO_COMPILE` and `UV_COMPILE` variables, so a new flag changes
   the stamp. yyjson is built with `YY_DEFS` that turn off everything but the
   reader, and only `vm/json.c` includes `yyjson.h`.
