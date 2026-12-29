@@ -76,16 +76,23 @@ jobs:
           key: site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-${{ github.run_id }}
           restore-keys: |
             site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-
-      # A build that lacks an archive of its release (not published yet, added later, or no answer) is not reused.
-      - run: python3 -I tools/nix_hashes.py prune build/site-versions/cache
+      - id: restored
+        run: python3 -I tools/nix_hashes.py prune build/site-versions/cache
       - id: build
         env:
           NIX_RELEASES_URL: https://github.com/agentica-lang/agentica/releases/download
         run: python3 -I site/themes/docs-theme/tools/site_versions.py build --base-url "${{ steps.pages.outputs.base_url }}/"
       # Hugo's stale notes must be the stale pages of the check. The dev site is built from the working tree.
       - run: python3 -I tools/site_translations.py check --built build/site-versions/public/dev
+      # A build that lacks an archive of its release (not published yet, added later, or no answer) is never saved,
+      # so it is built again; a run that built only such ones saves nothing.
+      - id: kept
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/nix_hashes.py prune build/site-versions/cache
       - uses: actions/cache/save@v5
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.build.outputs.fresh == 'true' }}
+        if: >-
+          ${{ !cancelled() && github.event_name != 'pull_request' && steps.build.outputs.fresh == 'true'
+          && steps.kept.outputs.entries != steps.restored.outputs.entries }}
         with:
           path: build/site-versions/cache
           key: site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-${{ github.run_id }}

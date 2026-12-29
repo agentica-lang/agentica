@@ -132,7 +132,8 @@ gh workflow run pages.yml --ref master
 This run also adds the new release to the version selector (it builds every
 tag). Then check that the selector lists it, that the Install section shows the
 new version and its release link opens the release, and that the Nix flake
-below it has the new version.
+below it has the new version. A system without an archive keeps the older
+version there; for any other old value, run `pages.yml` again.
 
 ## 5. Blog post
 

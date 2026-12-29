@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The releases of the Nix flake on the Getting started page (`make site` with NIX_RELEASES_URL; pages.yml).
 
-    nix_hashes.py refresh URL [--root DIR]     update site/data/nix.json from URL/VERSION/SHA256SUMS
-    nix_hashes.py mark SITE [--root DIR]       mark a built site that lacks an archive of the tree's release
+    nix_hashes.py refresh URL [--build NAME]   update site/data/nix.json from URL/VERSION/SHA256SUMS
+    nix_hashes.py mark SITE                    mark a built site that lacks an archive of the tree's release
     nix_hashes.py prune CACHE                  drop the marked builds from a cache, so they are built again
 
 Each system gets the newest final release, not newer than the tree's VERSION, that has its archive. A system for which
@@ -10,6 +10,7 @@ no release can be read keeps the values of the checked-in file.
 """
 import argparse
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -25,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path("site", "data", "nix.json")
-MARK = "nix-stale"
+MARK = ".nix-stale"
 FINAL = re.compile(r"\d+\.\d+\.\d+")
 SUM = re.compile(r"([0-9a-f]{64}) [ *](\S+)")
 TIMEOUT = 30
@@ -79,7 +80,7 @@ def choose(entries: list[dict], versions: list[str], fetch: Callable[[str], str 
         try:
             text = fetch(version)
         except (OSError, http.client.HTTPException) as error:
-            print(f"nix: {version}: cannot read SHA256SUMS: {error}")
+            report(f"nix: {version}: cannot read SHA256SUMS: {error}")
             break
         hashes = parse_sums(text, version, platforms) if text is not None else {}
         for entry in wanted:
@@ -93,7 +94,10 @@ def fetch_sums(base_url: str, version: str) -> str | None:
     for delay in (*BACKOFF, None):
         try:
             with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
-                return response.read(MAX_BYTES).decode("ascii", "replace")
+                body = response.read(MAX_BYTES)
+                if response.headers.get("Content-Length", str(len(body))) != str(len(body)):
+                    raise http.client.IncompleteRead(body)
+                return body.decode("ascii", "replace")
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return None
@@ -118,15 +122,15 @@ def report(line: str) -> None:
             out.write(line + "\n\n")
 
 
-def refresh(root: Path, base_url: str, fetch: Callable[[str], str | None] | None = None) -> None:
+def refresh(root: Path, base_url: str, build: str = "") -> None:
     entries = read_data(root)
     tree = tree_version(root)
-    found = choose(entries, final_versions(root, tree), fetch or (lambda version: fetch_sums(base_url, version)))
+    found = choose(entries, final_versions(root, tree), lambda version: fetch_sums(base_url, version))
     entries = [found.get(e["system"], e) for e in entries]
     (root / DATA).write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
     used = ", ".join("%s %s %s" % (e["system"], e["version"],
                                    "from the release" if e["system"] in found else "checked in") for e in entries)
-    report(f"nix: {tree}: {used}")
+    report(f"nix: {' '.join(filter(None, (tree, build)))}: {used}")
 
 
 def mark(root: Path, site: Path) -> None:
@@ -136,19 +140,26 @@ def mark(root: Path, site: Path) -> None:
 
 
 def prune(cache: Path) -> None:
+    """With GITHUB_OUTPUT set, `entries` names what is left: pages.yml saves the cache only when that changed."""
     for found in cache.glob("*/" + MARK):
-        print(f"nix: build again {found.parent.name}")
+        print(f"nix: drop from the cache {found.parent.name}")
         shutil.rmtree(found.parent)
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        names = sorted(entry.name for entry in cache.glob("*"))
+        with open(output, "a", encoding="utf-8") as out:
+            out.write(f"entries={hashlib.sha256(' '.join(names).encode()).hexdigest()}\n")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("command", choices=("refresh", "mark", "prune"))
     parser.add_argument("target", help="the base URL, the built site or the cache folder")
+    parser.add_argument("--build", default="", help="which build the summary line is for")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
     if args.command == "refresh":
-        refresh(args.root, args.target)
+        refresh(args.root, args.target, args.build)
     elif args.command == "mark":
         mark(args.root, Path(args.target))
     else:

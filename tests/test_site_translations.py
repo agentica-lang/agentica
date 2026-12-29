@@ -2,10 +2,15 @@
 
 For the translations (the structure rules of the Spanish pages, the stale marker and its built cross-check), fixture
 trees hold one English page and its Spanish copy; the tool runs on them through its CLI (`main`). For the Nix flake's
-hashes, the choice of releases runs on SHA256SUMS texts, with no network.
+hashes, the choice of releases runs on SHA256SUMS texts, and the CLI on a tagged git repository and a local server.
 """
+import base64
 import hashlib
 import importlib.util
+import json
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -291,3 +296,79 @@ def test_each_system_takes_the_newest_release_that_has_its_archive():
     assert {system: entry["version"] for system, entry in found.items()} == {
         "x86_64-linux": "0.52.0", "aarch64-darwin": "0.51.0", "x86_64-darwin": "0.51.0"}
     assert found["x86_64-linux"]["hash"] == "sha256-q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="
+
+
+class Sums(BaseHTTPRequestHandler):
+    """The files of `server.files` by path; 403 for any other."""
+
+    def do_GET(self):
+        self.server.asked.append(self.path)
+        body = self.server.files.get(self.path)
+        if body is None:
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_build_is_refreshed_marked_and_pruned(tmp_path, monkeypatch):
+    checked_in = (ROOT / "site" / "data" / "nix.json").read_bytes()
+    entries = json.loads(checked_in)
+    versions = sorted({e["version"] for e in entries}, key=nix.version_key)
+    root, site = tmp_path / "repo", tmp_path / "cache" / "lacking"
+    data = root / "site" / "data" / "nix.json"
+    data.parent.mkdir(parents=True)
+    data.write_bytes(checked_in)
+    site.mkdir(parents=True)
+    (tmp_path / "cache" / "whole").mkdir()
+
+    def git(*args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false",
+                    "-c", "tag.gpgsign=false"]
+        subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "release")
+    for tag in [*versions, "900.0.0-beta.1", "900.0.0", "901.0.0"]:
+        git("tag", tag)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Sums)
+    server.asked = []
+    server.files = {
+        f"/{version}/SHA256SUMS": "".join(
+            f"{base64.b64decode(e['hash'].removeprefix('sha256-')).hex()}  agentica-{version}-{e['platform']}.tar.gz\n"
+            for e in entries if e["version"] == version).encode()
+        for version in versions
+    }
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d" % server.server_address[1]
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+    def build(version):
+        (root / "VERSION").write_text(version + "\n", encoding="utf-8")
+        server.asked.clear()
+        assert nix.main(["refresh", url, "--root", str(root)]) == 0
+        (site / ".nix-stale").unlink(missing_ok=True)
+        assert nix.main(["mark", str(site), "--root", str(root)]) == 0
+        assert (site / ".nix-stale").is_file()  # the macOS arm64 archive is older than either release
+        assert data.read_bytes() == checked_in
+
+    try:
+        build(versions[-1])
+        assert server.asked == [f"/{v}/SHA256SUMS" for v in reversed(versions)]
+        build("900.0.0")
+        assert server.asked == ["/900.0.0/SHA256SUMS"]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "900.0.0: cannot read SHA256SUMS: HTTP Error 403" in summary.read_text(encoding="utf-8")
+    assert nix.main(["prune", str(tmp_path / "cache")]) == 0
+    assert [entry.name for entry in (tmp_path / "cache").iterdir()] == ["whole"]
