@@ -267,12 +267,13 @@ else
 # (not musl-gcc with g++, nor a cross compiler with the g++ of this machine). Only their preprocessors run.
 ASMJIT := $(shell \
   target='\043include <limits.h>\ntarget __x86_64__ __linux__ __LP64__ __GLIBC__ __GLIBC_MINOR__\n'; \
-  of() { printf "$$1$$target" | $$2 -E -P $$3 - 2>/dev/null | grep '^target 1 1 1 '; }; \
+  of() { printf "$$1$$target" | $$2 -E -P $$3 - 2>/dev/null | grep '^target '; }; \
   command -v $(firstword $(CXX)) >/dev/null || { echo '$(firstword $(CXX)) is not installed'; exit; }; \
-  c=$$(of '' '$(CC)' '-x c'); \
+  c=$$(of '' '$(VM_CC)' '-x c'); \
   cxx=$$(of '\043include <type_traits>\n' '$(CXX)' '-x c++'); \
   new=$$(of '\043include <type_traits>\n\043if __cpp_concepts < 201907L\n\043error\n\043endif\n' '$(CXX) -std=c++20' '-x c++'); \
-  if [ -z "$$c" ] || [ "$$c" != "$$cxx" ]; then echo '$(CXX) makes code for another system or C library than $(CC)'; \
+  if [ -z "$$cxx" ]; then echo '$(CXX) does not compile C++ (are the headers of its library installed?)'; \
+  elif [ "$$c" != "$$cxx" ]; then echo '$(CXX) makes code for another system or C library than $(VM_CC)'; \
   elif [ -z "$$new" ]; then echo '$(CXX) does not compile C++20'; else echo yes; fi)
 endif
 else ifeq ($(AGENTICA_ASMJIT),on)

@@ -383,14 +383,13 @@ vm-sanitize-replay: vm-sanitize-build
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once
 # with `on` and once with `always`: each must give stage2 byte for byte, and the jit trace must show compiled functions
 # (so a hook that stopped working cannot pass). With AGENTICA_JIT_GENERATOR=asmjit, which vm-asmjit-test sets, the trace
-# must show AsmJit too. Each compile
-# has a new cache folder: from the cache of an earlier one the front end hardly runs. Weekly in sweep.yml.
+# must show AsmJit too. AGENTICA_BUILD_DIR=/dev/null turns the bytecode cache off: from the cache of an earlier compile the
+# front end hardly runs. Weekly in sweep.yml.
 vm-jit-self-compile: $(STAGE_DIR)/stage3.agcb dist/agentica$(EXE)
 	@mkdir -p $(STAGE_DIR)/jit
 	for mode in on always; do \
 	  out=$(STAGE_DIR)/jit/$$mode; rm -f $$out.trace $$out.agcb; \
-	  AGENTICA_BUILD_DIR=$$(mktemp -d $(CURDIR)/$(STAGE_DIR)/jit/cache.XXXXXX) \
-	  AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
+	  AGENTICA_BUILD_DIR=/dev/null AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
 	    $(RUN_PROGRAM) dist/agentica$(EXE) compile $(FRONT_END_SRC) -o $$out.agcb || exit 1; \
 	  if [ "$$AGENTICA_JIT_GENERATOR" = asmjit ] && ! grep -q ' jit asmjit leftovers=none ' $$out.trace; then echo "vm-jit-self-compile: AsmJit made no code, or the front end reads leftovers" >&2; exit 1; fi; \
 	  grep -q ' jit compile ' $$out.trace || { echo "vm-jit-self-compile: the JIT compiled nothing under --jit $$mode" >&2; exit 1; }; \
@@ -453,6 +452,7 @@ LINT = printf '%s\n' $(VM_LINT_SRC) | xargs -P $(JOBS) -I{} $(CLANG_TIDY) --quie
 
 vm-lint-release:
 	$(LINT) -I $(GC_DIR)/include
+	$(if $(VM_ASMJIT),$(CLANG_TIDY) --quiet vm/jit/asmjit_emit.cc -- $(ASMJIT_FLAGS))
 
 # With the define of the libFuzzer build on Linux (mk/vm.mk), so that the JIT comparison of vm/fuzz_libfuzzer.c is read.
 vm-lint-sanitize:

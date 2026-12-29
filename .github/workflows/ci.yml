@@ -501,6 +501,7 @@ jobs:
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_ASMJIT: 'on'
       SANITIZE: '1'
     steps:
       - uses: actions/checkout@v7
@@ -531,6 +532,7 @@ jobs:
     timeout-minutes: 60
     env:
       AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_ASMJIT: 'on'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -596,6 +598,7 @@ jobs:
         shard: [1, 2]
     env:
       AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_ASMJIT: 'on'
       AGENTICA_SWEEP: sampled
       SANITIZE: '1'
     steps:
@@ -643,6 +646,7 @@ jobs:
         shard: [1, 2]
     env:
       AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_ASMJIT: 'on'
       AGENTICA_SWEEP: sampled
       SANITIZE: '1'
     steps:
@@ -671,6 +675,7 @@ jobs:
     timeout-minutes: 90
     env:
       AGENTICA_REQUIRE_VM: '1'
+      AGENTICA_ASMJIT: 'on'
       AGENTICA_SWEEP: sampled
       SANITIZE: '1'
     steps:
