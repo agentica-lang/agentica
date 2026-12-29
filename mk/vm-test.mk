@@ -2,7 +2,7 @@
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
 .PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native vm-tsan-sweep test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
-  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared test-main-thread vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
+  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared test-main-thread vm-jit-test vm-asmjit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
 VM_DIFF_TESTS = $(sort $(wildcard tests/test_vm_diff_*.py))
@@ -353,6 +353,14 @@ vm-jit-test: dist/agentica$(EXE)
 	  echo "vm-jit-test: AGENTICA_JIT=off over" $$tests; \
 	  AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=off $(MAKE) --no-print-directory test-py TESTS="$$tests"
 
+# The tests of the JIT and the goldens with AsmJit as its code generator (AGENTICA_JIT_GENERATOR=asmjit), which only a
+# Linux x86-64 build with AGENTICA_ASMJIT has: any other binary refuses the variable, and the tests fail. The goldens
+# take the step limits at the ends only (AGENTICA_SWEEP=ends).
+vm-asmjit-test: dist/agentica$(EXE)
+	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_jit.py"
+	AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_JIT_GENERATOR=asmjit AGENTICA_JIT=always $(MAKE) --no-print-directory test-py \
+	  TESTS="$(VM_DIFF_TESTS)"
+
 # The goldens (stack traces included) with AGENTICA_JIT=always on the sanitizer binary that an earlier step built
 # (SANITIZE=1, as vm-sanitize-test), with the sampled sweep: it checks the C helpers that compiled code calls and the
 # exits it takes under ASan and UBSan; the emitted machine code itself is not instrumented, so a fault there shows only
@@ -436,7 +444,7 @@ vm-lint-release vm-lint-sanitize vm-lint-gcstress: vm-lint-check
 
 # With libffi (Linux and macOS x86_64 and arm64, Windows x64) the lint reads vm/ffi_libffi.c, and vm/ffi_none.c is empty, as in the build.
 LINT = printf '%s\n' $(VM_LINT_SRC) | xargs -P $(JOBS) -I{} $(CLANG_TIDY) --quiet {} -- $(VM_WARN) $(OSSL_INC) \
-  $(if $(FFI_NAMES),-DAGC_FFI -I $(FFI_INC))
+  $(if $(FFI_NAMES),-DAGC_FFI -I $(FFI_INC)) $(if $(VM_ASMJIT),-DAGC_ASMJIT)
 
 vm-lint-release:
 	$(LINT) -I $(GC_DIR)/include

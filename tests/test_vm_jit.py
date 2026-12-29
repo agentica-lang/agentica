@@ -2756,6 +2756,26 @@ def test_a_bad_jit_mode_is_refused(tmp_path):
     assert (result.code, result.stdout) == (0, "1\n")
 
 
+def test_the_generator_of_the_environment_is_used_or_refused(tmp_path):
+    bytecode = compile_text(THRESHOLD, "generator", tmp_path)
+    codes = {}
+    for word in ("", "fast", "asmjit"):
+        trace = tmp_path / f"{word}.trace"
+        result = run_vm(bytecode, env=vm_environment({"AGENTICA_JIT_GENERATOR": word, "AGENTICA_JIT": "on",
+                                                      "AGENTICA_VM_TRACE": "jit", "AGENTICA_VM_TRACE_FILE": trace}))
+        if word == "fast":
+            assert (result.code, result.stdout) == (2, "") and "AGENTICA_JIT_GENERATOR needs asmjit" in result.stderr
+        elif result.code != 0:
+            assert word == "asmjit" and (result.code, result.stdout) == (2, "")
+            assert "this binary has no AsmJit" in result.stderr
+        else:
+            codes[word] = [line.split(" jit ")[1] for line in trace.read_text(encoding="utf-8").splitlines()
+                           if "jit compile function=spin" in line]
+    machine = (platform.system(), platform.machine())
+    assert "" in codes and ("asmjit" not in codes or machine == ("Linux", "x86_64"))
+    assert not codes[""] or codes[""] != codes.get("asmjit"), "one size of code: both runs used the same generator"
+
+
 def test_the_jit_mode_of_the_environment_reaches_the_vm(tmp_path):
     """The canary of make test-jit-off: no --jit flag, so only AGENTICA_JIT, or the default `on`, decides whether this
     hot loop is compiled.
