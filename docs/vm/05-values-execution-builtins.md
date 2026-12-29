@@ -545,8 +545,8 @@ returns.
   emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
   AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on
   Linux x86-64 and arm64 only and off by default:
-  `AGENTICA_JIT_GENERATOR=asmjit` turns it on, with any mode. Another word, or a
-  binary without AsmJit, exits 2. One generator writes the code of a whole run
+  `AGENTICA_JIT_GENERATOR=asmjit` turns it on, with any mode (errors: §9). One
+  generator writes the code of a whole run
   (`agc_jit.asmjit`, which `compile` in `vm/jit/jit.c` reads), since the code of
   one cannot call the code of the other. The policy, the exits and the helpers
   are the same. The points below are the default generator's; "AsmJit" at the
@@ -671,45 +671,26 @@ returns.
   the development skill's `references/ci.md`. `make vm-libfuzz` compares each
   accepted input under `always` and `on` with the interpreter's result, for runs
   that read no clock.
-- **AsmJit.** `asmjit_lower.c` works out, for the whole function, which
-  registers are live, which hold numbers and which tags are known, and
-  `asmjit_emit.cc` writes the code with AsmJit's Compiler, which allocates the
-  machine registers. A known number lives in a machine register across jumps and
-  goes to the frame only at an exit or where C reads it; every pointer stays in
-  the frame, for the collector. For the interpreter its code differs in three
-  ways:
-  - *Calls.* The code is an ordinary C function `(vm, R, K, at)`. A native call
-    passes the depth in the high half of `at`.
-  - *Entries.* Only the pcs where an exit comes back have one. At any other pc
-    the code answers `INTERPRET` with nothing changed, and the interpreter runs
-    that one instruction.
-  - *Tail calls.* The Compiler cannot jump into another function, so a
-    `TAIL_CALL` of another function replaces the frame and answers `TAILED` with
-    the code to run; the native call below it, or `run_compiled`, runs that. The
-    C stack does not grow.
+- **AsmJit.** `asmjit_lower.c` analyses the whole function and
+  `asmjit_emit.cc` writes it with AsmJit's Compiler, which allocates the machine
+  registers: a known number stays in one across jumps and goes to the frame only
+  at an exit or where C reads it; every pointer stays in the frame, for the
+  collector. For the interpreter this code differs in how it is called, in which
+  pcs it can be entered at (any other answers `INTERPRET`) and in tail calls to
+  another function (`TAILED`): see the header of `asmjit_emit.cc`. The frame
+  stays exact for hand-made bytecode that reads a register before it writes it
+  (section 5 of `asmjit_lower.c`).
 
-  A call or an earlier frame leaves values in registers that hand-made bytecode
-  may read before it writes them. The generator keeps the frame exact for that
-  only in a program with a function that reads one ("5." in `asmjit_lower.c`).
-  Each analysis there has a limit on its work, past which it takes the answer
-  that is always right.
-
-  `asmjit_emit.cc` does not take the tags on trust: it records what its own code
-  made or checked, and compares each operand and each jump with it. A function
-  where the two do not agree stays interpreted, as does one that AsmJit gives an
-  error for, for lack of memory too, or that would take it too much memory
-  (`MOST_NODES`) or time (`MOST_JOINS`), far more than an ordinary large
-  function takes. The trace says which (`asmjit refused function=F reason=R`).
-  That record holds on the paths of compiled code only. The interpreter may come
-  back along another one, so the stub of an entry compares the tag of every live
-  register that the code counts on, and the start of the function those of its
-  parameters; when one differs, the code answers `INTERPRET`.
-
-  The generator writes with the operations of `Machine`, which exists once for
-  each processor. On arm64 a jump with a condition reaches 1 MiB: a function
-  with longer ones is written a second time, each such jump over a `b`. As in
-  the default generator, a callee's code is read with `ldar`, and each call of
-  it comes after an `isb` unless a seal synchronizes every core.
+  `asmjit_emit.cc` records the tags that its own code made or checked and
+  compares each operand and jump with that record. A function stays interpreted
+  when the two files do not agree, when AsmJit gives an error (lack of memory
+  too), or when it would take too much memory (`MOST_NODES`) or time
+  (`MOST_JOINS`); the trace says which (`asmjit refused function=F reason=R`).
+  The record holds on the paths of compiled code only, and the interpreter may
+  come back along another one: so each entry stub and the start of the function
+  compare the tags that the code counts on, and answer `INTERPRET` when one
+  differs. As in the default generator, a callee's code is read with `ldar`, and
+  each call of it comes after an `isb` unless a seal synchronizes every core.
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the
@@ -726,83 +707,51 @@ returns.
 ### 6.5 Kernels
 
 A kernel is the C of a function marked `@Native(pure)`, compiled ahead of time
-(`compiler/aot/`). `vm/agentica_aot.h` is the contract between the two; this
-section says how the VM keeps its side.
+(`compiler/aot/`). `vm/agentica_aot.h` is the contract between the compiler and
+the VM: saved points, loading, entering, steps, turn cost and give-ups. The user
+rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
+("Compiled functions"). This section has the rest.
 
 - **Building.** The front end writes the C when it compiles a program
   (`compiler/app/kernels.agc`) and builds it as a native module is built
   (`compiler/io/native_build.agc`), so the key of the library has the C, the
-  header, the compiler and its flags. The header is embedded in the binary. A
-  build of kernels is given up after 60 s, and an entry that no compile built
-  or used for 30 days is removed. The bytecode cache keeps the path of the
-  library, or that there was nothing to build or no compiler at all; after a
-  failed build it keeps no entry, so each run tries again.
+  header (embedded in the binary), the compiler and its flags.
 - **Where the VM finds it.** The front end hands the path over with the program
-  (`--aot-library`, which `agentica run` does not take). `compile -o F.agcb`
-  puts it beside, as `F.agcb.aot.so`, and `run -- F.agcb` looks there, after
-  links, and takes only a regular file (a link is refused) of the user of
-  `F.agcb`; Windows gives no owner. It is a file of its own, not a section of
-  the bytecode: a `.agcb` runs on any system, a library on one.
-
+  (`--aot-library`, which `agentica run` does not take); `run -- F.agcb` looks
+  beside the file. It is a file of its own, not a section of the bytecode: a
+  `.agcb` runs on any system, a library on one.
 - **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
   the program was loaded from; `vm/aot.c` checks the table and keeps the kernels
   by function index (`rt->aot`). Any failure leaves the program as bytecode,
-  with a reason in the `aot` trace. None is taken by the front end, in a
-  session, with `--aot=off`, `--deny-native` (`--sandbox` too), or when one
-  scheduler runs on
-  a main thread with less stack than `AGC_AOT_STACK` and a bit more.
+  with a reason in the `aot` trace. No library is taken by the front end, in a
+  session, by a process with more rights than its user, with `--aot=off`, any
+  `--deny-*` flag or `--sandbox`, or when one scheduler runs on a main thread
+  with less stack than `AGC_AOT_STACK` and a bit more.
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
   turn after a `Task.pass`) is a reload of the turn loop, and `run_compiled`
   looks for the kernel there, before the JIT's code. A run with a library always
   runs the jit copy of the loop (6.4), also with `--jit off`, where
   `agc_jit_idle` gives it a JIT that compiles nothing: code without kernels is
   interpreted up to 1.4 times slower there. The plain copy does not change.
-- **Lists and Bytes.** A kernel reads them in place: `agentica_aot.h` has the
-  start of `agc_list` and `agc_bytes`, and `vm/list.c` asserts that they agree.
-  It takes them only from its frame and makes none, so what it uses is in the
-  frame, a root of the collector, and no evacuation of its task runs inside a
-  turn. After a `Task.pass` they may have moved, and the kernel reads its
-  registers from the frame again; it keeps no pointer into one. An index
-  outside, or an item without the tag of a number, is a give-up.
 - **`Bytes.index` and `Bytes.to_i`** have C only with their `unwrap!` as the
   next instruction: the pair gives the `Int`, so no register holds an `Optional`
-  or a `Result`. Nothing found and no number are give-ups. The `unwrap!` of an
-  `Optional` is a call in the bytecode, so its C counts the depth and the steps.
-- **Steps.** A kernel starts with the steps that its turn holds, so a short call
-  writes no shared memory. `more` takes the next ones from the budget, after it
-  looked for the end of the run, a stop signal, a cancel and the crash of a
-  linked task.
-- **Turn cost.** The bytes that `index` and `to_i` read cost what the builtins
-  charge. The kernel counts it apart from the steps, but both bring the next
-  `more`, and the VM takes both from the turn. After a give-up the bytecode
-  searches again and charges again, as the time was spent twice.
+  or a `Result`. The `unwrap!` of an `Optional` is a call in the bytecode, so
+  its C counts the depth and the steps.
 - **Other tasks.** With several schedulers `more` also fires the due timers of
   its scheduler and gives the task that waits in its slot to the others, as a
-  callback of native code does. When every scheduler is in a kernel (with one
-  scheduler, any kernel), no other task runs until one ends or passes: timeouts,
-  `Task.cancel`, `System.subscribe` and the end of `main` wait for it. A stop
-  signal that nobody subscribed to and `--max-steps` still end it. A long kernel
-  must call `Task.pass`.
-- **After a give-up** the VM drops the kernel of that function for the rest of
-  the run, unless the turn ends (a stop, a cancel, a link, the end of the run).
-  So a deep recursion repeats its work once for each function, and a function
-  that met an error, no steps or its depth runs at the speed that it has without
-  a library.
+  callback of native code does. When every scheduler is in a kernel, no other
+  task runs ("Compiled code" in `docs/grammar/06-semantics.md`); a stop signal
+  that nobody subscribed to and `--max-steps` still end it.
 - **With the JIT.** A function that has a kernel gets no JIT code
   (`agc_jit_leave_out`), so compiled code leaves at each call of it. That exit
   costs more than a call between two compiled functions: a kernel that does only
   a few steps is slower than its JIT code. When its kernel is dropped, the JIT
-  may compile it (`agc_jit_let_in`). A callback of native code enters no kernel.
-- **Tiny functions.** The VM weighs what the entries of a kernel cost against
-  the steps that they did (`weigh` in `vm/aot.c`), and drops one that lost
-  about 1.5 ms in all. The work of large calls pays for small ones, on any
-  scheduler. Each scheduler counts in memory of its own and adds to the shared
-  sum rarely. A kernel stays, and its count starts again, when its function would
-  run in the interpreter: the JIT does not compile it, or it has no loop of its
-  own (a recursion) and the caller at that moment has no JIT code or made a tail
-  call; as a block that the JIT compiles it is dropped too. So a function without
-  a loop, of less than about 20 steps, is still slower for its mark when
-  interpreted code calls it.
+  may compile it (`agc_jit_let_in`).
+- **Tiny functions.** The VM drops a kernel whose entries cost more than their
+  steps won, unless the function would then run in the interpreter, which is
+  slower still (`weigh` and `jit_takes` in `vm/aot.c` have the numbers and the
+  cases). So a function without a loop, of less than about 20 steps, is still
+  slower for its mark when interpreted code calls it.
 - **Trace and tests.** `AGENTICA_VM_TRACE=aot` writes whether the library was
   taken, each kernel dropped for too few steps, and at the end the entries,
   passes, give-ups, calls of `more` and the longest time that a kernel held its

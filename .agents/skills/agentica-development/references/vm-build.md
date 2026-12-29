@@ -16,10 +16,10 @@ make AGENTICA_GC=vendored            # libgc from the submodule, static (release
 make AGENTICA_OPENSSL=vendored       # OpenSSL from the submodule, static, built once per mode (needs Perl; a few minutes the first time; the release)
 make AGENTICA_ZLIB=vendored          # zlib from the submodule, static (release, non-Linux hosts)
 make -s vm-openssl-key AGENTICA_OPENSSL=vendored   # OpenSSL build key; CI caches by its hash (vm-third-party-key: the others)
-make AGENTICA_ASMJIT=off             # without AsmJit (auto: Linux x86-64 and arm64 with a C++20 $(CXX); on: fail when it cannot be built, the release)
+make AGENTICA_ASMJIT=off             # without AsmJit (auto and on: docs/vm/11-build-ci-supply-chain.md)
 make vm-asmjit-test                  # the JIT's tests and the goldens with AGENTICA_JIT_GENERATOR=asmjit
 make SANITIZE=1 && make vm-test SANITIZE=1   # clang ASan+UBSan, no GC (calloc, never free)
-AGENTICA_VM_TRACE=all AGENTICA_VM_TRACE_FILE=./t.trace dist/agentica run -- prog.agcb   # sched,io,proc,tls,loader,gc
+AGENTICA_VM_TRACE=all AGENTICA_VM_TRACE_FILE=./t.trace dist/agentica run -- prog.agcb   # sched,io,proc,tls,loader,gc,jit,aot
 AGENTICA_VM_TRACE=profile dist/agentica check compiler/front_end.agc   # step profile at the end; folded stacks and System.Profile.measure: agentica-programming, references/performance.md
 make vm-libfuzz-run LIBFUZZ_TIME=300 LIBFUZZ_JOBS=2   # coverage-guided run; failures in build/vm/libfuzz/crashes/ (docs/vm/11-build-ci-supply-chain.md, Fuzzing)
 make vm-libfuzz-http-run LIBFUZZ_TIME=300   # the HTTP head and body parsers (vm/fuzz_http.c); failures in build/vm/libfuzz/http/crashes/
@@ -142,10 +142,11 @@ make compile-commands                # compile_commands.json (gitignored) with t
   the CLI tests.
 - `-Wall -Wextra -Werror` and the hardening flags apply to `vm/*.c` and
   `vm/jit/asmjit_emit.cc` only. The third-party objects (`gc.o`, `yyjson.o`,
-  picohttpparser, libuv, AsmJit; flags in `mk/vm.mk`) follow only their own stamps (`build/vm/gc-flags`,
-  `$(VM_BUILD)/third-party-flags`, the output of `make -s vm-third-party-key`),
-  not `build/vm/flags`, the Makefile or the source mtimes, so `TRACE` does not
-  rebuild them and a CI cache hit stays valid. Compile them only through the
+  picohttpparser, libuv, AsmJit; flags in `mk/vm.mk`) follow only their own
+  stamps (`build/vm/gc-flags`, `$(VM_BUILD)/third-party-flags`, the output of
+  `make -s vm-third-party-key`), not `build/vm/flags`, the Makefile or the
+  source mtimes, so `TRACE` does not rebuild them and a CI cache hit stays
+  valid. Compile them only through the
   `YY_COMPILE`, `PICO_COMPILE` and `UV_COMPILE` variables, so a new flag changes
   the stamp. yyjson is built with `YY_DEFS` that turn off everything but the
   reader, and only `vm/json.c` includes `yyjson.h`.

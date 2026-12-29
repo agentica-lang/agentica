@@ -319,7 +319,8 @@ into its slot; an assignment to an existing local goes through a temporary and
 `fit(program, marks) -> Fit` takes the lowered program and what `@Native(pure)`
 marks (`Marks.of(checked)`; the IR has no marks). It gives the functions that
 can be C, callees without a mark included, and a `Refusal` for each other marked
-function. No command calls it yet (#2434).
+function. `run`, `test` and `compile` reach it through `emit`
+(`compiler/app/kernels.agc`).
 
 - An op or builtin that `fit.agc` does not name is refused, so a new opcode
   stays bytecode until someone adds it there.

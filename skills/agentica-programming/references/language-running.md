@@ -52,7 +52,8 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   compiler (`CC`); `check` does not. Results and errors are the same, only
   faster. Mark long loops and deep recursions whose parameters are `Int`,
   `Float`, `Bool`, `List[Int]`, `List[Float]` or `Bytes`, and that use only
-  those, control flow, `Int.to_f`, `Task.pass` and functions that fit too. Lists
+  those, control flow, `Int.to_f`, `Task.pass` and functions that fit too (none
+  that calls `Task.pass`; one that does recurses only as its last thing). Lists
   and `Bytes` are only read (`for`, `xs[i]`, `at`, `size`, `length`, and
   `data.index(10, at).unwrap!` and `data.to_i(at, n).unwrap!` with the `unwrap!`
   right there), never built or returned; no String, Map, struct, enum, Result,

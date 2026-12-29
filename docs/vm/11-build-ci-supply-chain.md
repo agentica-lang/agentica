@@ -95,9 +95,8 @@ behind them.
 
 ### Supply chain
 
-- Runner images are pinned. The submodules are pinned to release tags and
-  upgraded only by a reviewed PR that bumps the submodule. AsmJit is the
-  exception: it publishes no releases, so its pin is a commit of its `master`.
+- Runner images are pinned. The submodules are pinned to release tags (AsmJit:
+  §10) and upgraded only by a reviewed PR that bumps the submodule.
 - `agentica run --version` prints the versions of libgc, yyjson, libuv and
   OpenSSL. Rule: rebuild and release after any High or Critical advisory for a
   library the release links statically.
