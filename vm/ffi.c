@@ -84,6 +84,7 @@ typedef struct {
   agc_ffi_call *free;
   void *at, *pointer;
   const void *row;
+  size_t size;
   bool buffer, by_ref;
 } end_free;
 
@@ -1086,12 +1087,15 @@ static void free_pointer(agc_ffi_call *free_call, void *at, bool by_ref, void **
   agc_ffi_refusing_callbacks(run_free, &run);
 }
 
-/* Frees the pointer in SLOT: an owned buffer (BUFFER) is malloc'd memory, the state of a resource of a native module
-   goes to the free function of its ROW, and any other resource to FREE_CALL as in free_pointer. */
-static void free_native(bool buffer, const void *row, agc_ffi_call *free_call, void *at, bool by_ref, void **slot) {
-  if (buffer)
+/* Frees the pointer in SLOT: an owned buffer (BUFFER) is malloc'd memory, whose SIZE bytes new_buffer counted against
+   --max-heap and this gives back (no other place frees one), the state of a resource of a native module goes to the
+   free function of its ROW, and any other resource to FREE_CALL as in free_pointer. */
+static void free_native(bool buffer, size_t size, const void *row, agc_ffi_call *free_call, void *at, bool by_ref,
+                        void **slot) {
+  if (buffer) {
     free(*slot);
-  else if (row)
+    if (agc_heap_limit()) agc_heap_give(size);
+  } else if (row)
     agc_native_free_state(row, *slot);
   else
     free_pointer(free_call, at, by_ref, slot);
@@ -1104,7 +1108,7 @@ static void call_free(agc_c_resource *res) {
     res->pointer = NULL;
     return;
   }
-  free_native(res->buffer, res->row, res->free, res->free_at, res->by_ref, &res->pointer);
+  free_native(res->buffer, res->size, res->row, res->free, res->free_at, res->by_ref, &res->pointer);
 }
 
 static void list_init(res_list *l) {
@@ -1188,7 +1192,7 @@ static void hold(agc_c_resource *const *held, uint32_t holds) {
 }
 
 static end_free free_of(const agc_c_resource *res) {
-  return (end_free){res->free, res->free_at, res->pointer, res->row, res->buffer, res->by_ref};
+  return (end_free){res->free, res->free_at, res->pointer, res->row, res->size, res->buffer, res->by_ref};
 }
 
 /* A free is posted at once, so it runs before any main def that is called after it. */
@@ -1365,7 +1369,7 @@ static void make_end_frees(void *data) {
   end_frees *batch = data;
   for (size_t k = 0; k < batch->count; k++) {
     end_free *f = &batch->items[k];
-    free_native(f->buffer, f->row, f->free, f->at, f->by_ref, &f->pointer);
+    free_native(f->buffer, f->size, f->row, f->free, f->at, f->by_ref, &f->pointer);
   }
 }
 
@@ -1585,7 +1589,7 @@ static void add_staged_free(const void *row, void *state, void *arg) {
     if (!f->batch) agc_out_of_memory();
     if (first) f->batch->count = 0;
   }
-  f->batch->items[f->batch->count++] = (end_free){NULL, NULL, state, row, false, false};
+  f->batch->items[f->batch->count++] = (end_free){NULL, NULL, state, row, 0, false, false};
 }
 
 /* A state may be made from the arguments of its call, so the call keeps a hold on them that is never dropped: the end
@@ -2721,8 +2725,18 @@ static agc_value new_buffer(agc_vm *vm, int64_t size, uint32_t size_span) {
      program's error, not the VM's out of memory. */
   agc_c_resource *res = agc_alloc(sizeof *res);
   res->parent = NULL;
-  void *memory = (uint64_t)size <= BUFFER_MAX && (uint64_t)size < SIZE_MAX ? calloc(size ? (size_t)size : 1, 1) : NULL;
-  if (!memory) agc_fail(vm, "RUNTIME-INVALID-COUNT", "the system cannot give a buffer of this size", size_span);
+  bool possible = (uint64_t)size <= BUFFER_MAX && (uint64_t)size < SIZE_MAX;
+  size_t limit = agc_heap_limit();
+  if (possible && limit && !agc_heap_try((size_t)size))
+    agc_fail(vm, "RUNTIME-INVALID-COUNT",
+             (size_t)size >= limit ? "the buffer needs more memory than --max-heap allows"
+                                   : "the buffer needs more memory than --max-heap leaves now",
+             size_span);
+  void *memory = possible ? calloc(size ? (size_t)size : 1, 1) : NULL;
+  if (!memory) {
+    if (possible && limit) agc_heap_give((size_t)size);
+    agc_fail(vm, "RUNTIME-INVALID-COUNT", "the system cannot give a buffer of this size", size_span);
+  }
   /* Zeroing the memory grows with the size, as the copy of a C.String argument does. */
   agc_charge_bytes(vm, (size_t)size);
   res->pointer = memory;

@@ -2,7 +2,7 @@
 title: Tipos y recursos
 weight: 1
 description: Los tipos de C de un bloque extern, funciones variádicas, lectura de memoria que devuelve C, búferes propios y memoria tipada, recursos que son propietarios de un puntero de C y arenas que los cierran, parámetros out, llamadas a través de punteros a función de C, callbacks que llama C, y estructuras de C pasadas por valor o por puntero.
-source_hash: "98d774605e99"
+source_hash: "a61a98d0de69"
 ---
 
 ## Tipos {#types}
@@ -107,6 +107,7 @@ end
 - La forma simple, `buf = Native.memory_pointer(size)`, es para un búfer que dura más que un bloque, como uno que C guarda entre llamadas. Un búfer que nunca se libera vive hasta que termina su tarea, así que un bucle que crea búferes sin liberarlos crece. Libera cada uno cuando C haya terminado con él.
 - La tarea llamadora es propietaria de un búfer simple como de un recurso: `Native.free(buf)` lo libera una vez (liberarlo otra vez no hace nada), y el final de la tarea libera lo que no liberó. `free` termina un búfer como `Native.close` termina un recurso. El final de la ejecución libera un búfer que sigue abierto, como libera un recurso (abajo).
 - `Task.spawn_owning(&work, buf)` entrega el búfer a la nueva tarea, cuyo final lo libera. Enviarlo por un canal o devolverlo desde una tarea no lo mueve: se libera cuando termina su propietario. Un tamaño negativo, uno que el sistema no puede dar y cualquier tamaño por encima de 256 TiB (2^48 bytes) fallan con `RUNTIME-INVALID-COUNT`.
+- Con [`--max-heap`](/cli/#options), los bytes de un búfer cuentan desde la llamada hasta que se libera su memoria, así que un búfer abierto deja esa cantidad menos para `JSON.parse`, que termina la ejecución cuando no cabe, y para `OpenSSL.KDF`. Un búfer que no cabe también falla con `RUNTIME-INVALID-COUNT`: en una tarea que devuelve un `Result`, [Task.await](/library/concurrency/task/#taskawait) lo da como un error y el programa sigue. Las copias de los valores `C.String` y `C.Bytes` no cuentan, ya que cada una vive solo durante su llamada.
 - Una llamada `compute def` mantiene sus argumentos de búfer hasta que devuelve, así que una liberación mientras tanto espera a la llamada. Leer o escribir el búfer mientras corre una llamada así tienen una carrera con C: espera primero a la llamada.
 - Un búfer liberado hace fallar toda lectura, escritura o llamada posterior con `RUNTIME-NATIVE-CLOSED`, y `Native.closed?(buf)` es `true`. Un `C.Pointer` que dio C nunca se cierra (el NULL incluido: compruébalo con `Native.null?`). `Native.free` de un puntero que dio C falla con `RUNTIME-NATIVE-NOT-OWNED`: libéralo con la función de su biblioteca.
 - Los nombres siguen la gema `ffi` de Ruby (`FFI::MemoryPointer.new(size)` y su forma de bloque, `MemoryPointer.from_string(text)`, `get_int32(offset)`, `get_string(offset)`, `put_array_of_float32(offset, values)`), como funciones `Native.*` que reciben el puntero primero.

@@ -758,6 +758,22 @@ static void test_callbacks(void) {
   vm.rt->program = saved;
 }
 
+static int never_stopped(void) { return 0; }
+
+/* The end of the run gives back what an open buffer counts against --max-heap, which no program can see. */
+static void test_end_gives_back(void) {
+  size_t size = (size_t)160 << 20;
+  agc_heap_limit_set((size_t)256 << 20, false);
+  agc_value bytes = agc_int((int64_t)size);
+  (void)call_row("Native.memory_pointer", 1, &bytes);
+  read_fails("Native.memory_pointer", 1, &bytes, "RUNTIME-INVALID-COUNT");
+  agc_io_flush_files(&vm);
+  assert(agc_ffi_end(&vm, never_stopped));
+  assert(agc_heap_try(size));
+  agc_heap_give(size);
+  agc_heap_limit_set(0, false);
+}
+
 int main(void) {
   agc_test_io_vm(&vm);
   test_bad_signatures();
@@ -774,5 +790,6 @@ int main(void) {
   test_pointers();
   test_structs();
   test_refusal();
+  test_end_gives_back();
   return 0;
 }

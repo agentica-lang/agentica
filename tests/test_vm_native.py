@@ -19,11 +19,12 @@ import sys
 import textwrap
 import threading
 import time
+from importlib.util import find_spec
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, tool, vm_binary,
-                                 vm_environment, SKIP_BUILD, other_binary, skip, skip_if)
+from tests.agentica_test import (FIXTURES, SLOW, TARGET_OS, WINDOWS, cli, compile_text, host_only, require, run, run_vm,
+                                 scaled, tool, vm_binary, vm_environment, SKIP_BUILD, other_binary, skip, skip_if)
 
 MACOS = TARGET_OS == "darwin"
 # The systems whose build has libffi; the others refuse native code at load, and the call cases skip there.
@@ -2154,6 +2155,179 @@ end
 """ % body
     result = agentica("--schedulers", schedulers, program(tmp_path, BUFFER_EXTERN.format(library=literal(peer)) + main))
     assert (result.code, result.stdout, result.stderr) == (0, "ok(64.0)\n", "")
+
+
+# Under --max-heap a buffer that does not fit crashes the task that asks for it, as a size the system cannot give does,
+# so the program can go on. Without the flag it is given. Run from bytecode: compiling first may leave a heap over 40M,
+# which is then the limit.
+@NATIVE_CALLS
+def test_a_buffer_over_the_heap_limit_is_an_error_the_program_can_handle(tmp_path):
+    bytecode = compile_text("""def ask(size: Int) -> Result[Bool] = ok(Native.closed?(Native.memory_pointer(size)))
+
+def ask_texts(text: String) -> Result[Int] = ok((1..5).to_a.map { |_| Native.from_string(text) }.size)
+
+def main() -> Void
+  case Task.await(Task.spawn(&ask, 100_000_000))
+    ok(_) -> puts("given")
+    error(e) -> puts([e.kind, e.message.include?("RUNTIME-INVALID-COUNT").to_s, e.message.include?("--max-heap").to_s])
+  end
+  puts(Task.await(Task.spawn(&ask, 1_000_000)))
+  puts(Task.await(Task.spawn(&ask_texts, "x" * 8_000_000)).ok?)
+end
+""", "asks", tmp_path)
+    result = run_vm(bytecode, "--max-heap", "40M")
+    assert (result.code, result.stdout) == (0, '["task.crashed", "true", "true"]\nok(false)\nfalse\n'), result
+    result = run_vm(bytecode)
+    assert (result.code, result.stdout, result.stderr) == (0, "given\nok(false)\ntrue\n", ""), result
+
+
+# Each holder task takes a buffer of N units of 32 MiB, says so, and ends it in its WAY once told to. The monitor's
+# notice comes after the task has closed what it owns.
+HEAP_WAYS = ["free", "end", "crash", "cancel", "block", "block_crash", "arena", "owning", "compute"]
+HEAP_HOLDERS = """struct Holder
+  task: Task[Int]
+  said: Channel[String]
+  go: Channel[Int]
+end
+
+""" + BUFFER_EXTERN + """def first(buf: C.Pointer) -> Int = Native.get_int8(buf, 0)
+
+def wait(buf: C.Pointer, said: Channel[String], go: Channel[Int]) -> Int
+  said.send("fits", 20_000).unwrap!
+  go.recv(20_000).unwrap!
+end
+
+def sum_later(buf: C.Pointer) -> Float = peer_floats_hold(buf, 1, 20)
+
+def free_while_c_reads(buf: C.Pointer) -> Void
+  before = peer_res_holding()
+  reader = Task.spawn(&sum_later, buf)
+  while peer_res_holding() == before
+    Task.sleep(1)
+  end
+  Native.free(buf)
+  Task.await(reader)
+end
+
+def hold(way: String, size: Int, said: Channel[String], go: Channel[Int]) -> Int
+  if way == "block" or way == "block_crash"
+    return Native.memory_pointer(size) do |buf|
+      zero = wait(buf, said, go)
+      return 1 / zero if way == "block_crash"
+      zero
+    end
+  end
+  if way == "arena"
+    return Native.arena do wait(Native.memory_pointer(size), said, go) end
+  end
+  buf = Native.memory_pointer(size)
+  zero = wait(buf, said, go)
+  if way == "free"
+    Native.free(buf)
+    Native.free(buf)
+  elsif way == "compute"
+    free_while_c_reads(buf)
+  elsif way == "owning"
+    return Task.await(Task.spawn_owning(&first, buf))
+  elsif way == "crash"
+    return 1 / zero
+  end
+  zero
+end
+
+def main() -> Void
+  holders: List[Holder] = []
+  for word in System.args()
+    parts = word.split(":")
+    if parts[0] == "close"
+      holder = holders[parts[1].to_i!]
+      if parts[2] == "cancel"
+        Task.cancel(holder.task)
+      else
+        holder.go.send(0, 20_000).unwrap!
+      end
+      puts(holder.said.recv(20_000).unwrap!)
+    else
+      said: Channel[String] = Channel.new(4)
+      go: Channel[Int] = Channel.new(1)
+      size = parts[1].to_i! * 33_554_432
+      task = Task.spawn do hold(parts[0], size, said, go) end
+      Task.monitor(task, said) do |down| "ended #{down.code}" end
+      holders = holders.push(Holder(task: task, said: said, go: go))
+      puts(said.recv(20_000).unwrap!)
+    end
+  end
+end
+"""
+
+
+# Under 256M, eight units never fit and seven always do: the heap of the program takes less than one. So whatever was
+# taken and freed before, and however it was freed, a buffer fits exactly when the open ones leave room for it.
+@NATIVE_CALLS
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_a_freed_buffer_gives_back_what_it_counted(tmp_path, peer, schedulers):
+    require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
+    from hypothesis import example, given, settings, strategies as st
+
+    bytecode = compile_text(HEAP_HOLDERS.replace("{library}", literal(peer)), "holders", tmp_path)
+    opens = st.tuples(st.sampled_from(HEAP_WAYS), st.integers(1, 8))
+
+    @settings(max_examples=100 if SLOW else 10)
+    @given(st.lists(st.one_of(opens, st.integers(0, 7)), max_size=24))
+    @example([step for way in HEAP_WAYS for step in ((way, 7), ("free", 1), 0, (way, 7), 0)])
+    def check(steps):
+        words, expected, live, count = [], [], [], 0
+        for step in steps:
+            if isinstance(step, int):
+                if not live:
+                    continue
+                number, way, _ = live.pop(step % len(live))
+                words.append("close:%d:%s" % (number, way))
+                expected.append("ended " + ("RUNTIME-DIVISION-BY-ZERO" if "crash" in way else ""))
+                continue
+            way, units = step
+            words.append("%s:%d" % step)
+            fits = sum(held for _, _, held in live) + units <= 7
+            expected.append("fits" if fits else "ended RUNTIME-INVALID-COUNT")
+            if fits:
+                live.append((count, way, units))
+            count += 1
+        result = run_vm(bytecode, "--schedulers", schedulers, "--max-heap", "256M", args=words, timeout=scaled(60))
+        assert (result.code, result.stdout.splitlines()) == (0, expected), (words, result)
+
+    check()
+
+
+# A buffer closed while C reads it counts until C returns, since its memory is freed only then.
+@NATIVE_CALLS
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+def test_a_closed_buffer_counts_while_a_compute_call_holds_it(tmp_path, peer, schedulers):
+    main = """def ask(size: Int) -> Result[Bool] = ok(Native.closed?(Native.memory_pointer(size)))
+
+def sum_later(buf: C.Pointer) -> Float = peer_floats_hold(buf, 1, 20_000)
+
+def main() -> Void
+  size = 7 * 33_554_432
+  buf = Native.memory_pointer(size)
+  reader = Task.spawn(&sum_later, buf)
+  n = 0
+  while peer_res_holding() == 0 and n < 2000
+    Task.sleep(1)
+    n += 1
+  end
+  Native.free(buf)
+  case Task.await(Task.spawn(&ask, size))
+    ok(_) -> puts("given")
+    error(e) -> puts(e.message.include?("RUNTIME-INVALID-COUNT"))
+  end
+  peer_set_flag()
+  puts(Task.await(reader))
+  puts(Task.await(Task.spawn(&ask, size)))
+end
+"""
+    bytecode = compile_text(BUFFER_EXTERN.format(library=literal(peer)) + main, "holds", tmp_path)
+    result = run_vm(bytecode, "--schedulers", schedulers, "--max-heap", "256M")
+    assert (result.code, result.stdout) == (0, "true\n0.0\nok(false)\n"), result
 
 
 # The task that opened a resource owns it: its end frees what it did not close, and Task.spawn_owning hands it on.

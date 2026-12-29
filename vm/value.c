@@ -258,8 +258,8 @@ static size_t heap_in_use(void) {
 }
 
 /* Memory outside the collector's heap that --max-heap counts (yyjson's blocks, the key derivations of vm/crypto.c, the
-   mappings of the young check mode), of every thread. agc_heap_take adds the bytes first, so two takers cannot both fit
-   in the same room. */
+   owned buffers of vm/ffi.c, the mappings of the young check mode), of every thread. agc_heap_take adds the bytes
+   first, so two takers cannot both fit in the same room. */
 static atomic_size_t heap_outside; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool fits(size_t outside) {

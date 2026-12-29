@@ -680,7 +680,8 @@ bool agc_heap_tight(void);
    (agc_heap_limit_reached), agc_heap_give takes them off. */
 void agc_heap_take(size_t bytes);
 /* For native memory of a size known before it is taken: adds BYTES if they fit, else adds nothing and gives false, and
-   the caller gives the program an error Result. Same thread rule as agc_heap_room; agc_heap_give, on any thread. */
+   the caller tells the program (an error Result, or a failure of the task). Same thread rule as agc_heap_room;
+   agc_heap_give, on any thread. */
 bool agc_heap_try(size_t bytes);
 void agc_heap_give(size_t bytes);
 _Noreturn void agc_heap_limit_reached(void);
