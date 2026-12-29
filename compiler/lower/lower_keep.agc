@@ -11,8 +11,10 @@ import Names from "lower_names"
 import State from "lower_state"
 import {NATIVE_LAYOUTS} from "lower_tables"
 
-## Why each module of the linked program cannot be kept, by its key; one that can has no entry. The files of
-## the prelude are lowered in each compile. parts are those of the modules, in the same order (Lowering.parts).
+## Why each module of the linked program cannot be kept, by its key; one that can has no entry. That a module is part
+## of a native kernel is a fact of the program: a mark in another module can change it, so a compile must ask again for
+## a part that an earlier one kept. The files of the prelude are lowered in each compile. parts are those of the
+## modules, in the same order (Lowering.parts).
 def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.Part]) -> Map[String, String]
   found: Map[String, String] = {}
   templates = Set.new(checked.templates.map do |name: String| Linker.prefix_of(name) end)

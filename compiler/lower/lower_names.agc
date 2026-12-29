@@ -1,7 +1,8 @@
 ## The names of a lowered module that no other module changes. A linked name starts with the place of its module in the
 ## program (`@3::User`), which an import added anywhere can move, and a regex constant has a node id of the whole
 ## program. A stable name has the key of the module instead (`KEY::User`), and a regex constant its id inside the
-## module. The lowering writes stable names, and the join (lower_join.agc) reads them back.
+## module. The path of a file is a name too, as a root has the path that was typed: its stable name is the key. The
+## lowering writes stable names, and the join (lower_join.agc) reads them back.
 
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
@@ -9,8 +10,8 @@ import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Types from "../syntax/types"
 import Scans from "lower_scan"
 
-## The stable name of each linked name that the program declares ("Enum.Variant" for a variant), and the reverse. A
-## builtin name is in neither.
+## The stable name of each linked name that the program declares ("Enum.Variant" for a variant) and of the path of each
+## file, and the reverse. A builtin name is in neither.
 struct Names
   stable: Map[String, String]
   linked: Map[String, String]
@@ -23,6 +24,7 @@ def of(modules: List[Linker.LinkedModule], templates: List[String]) -> Names
   keys: Map[String, String] = {}
   for module in modules
     keys = keys.put(module.prefix, module.key)
+    names = paired(names, module.file, Linker.home_key(module))
     for decl in module.declarations
       case decl
         Ast.Decl.Function(node) -> names = with_name(names, module, node.name)

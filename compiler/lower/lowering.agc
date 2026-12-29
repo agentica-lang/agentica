@@ -395,7 +395,7 @@ def function_units(
         span: function.span,
       )
 
-      units = units.push(alone(Lowering.Named(function: held, files: [entry.file])))
+      units = units.push(alone(Lowering.Named(function: held, files: [names.stable[entry.file]])))
       next
     end
 
@@ -467,10 +467,10 @@ def run(
   declared = units.size
   built = plan.kept.map do |name: String| printed_unit(found, name) end
   units = units.concat(built)
-  files = source_order(linked, found.declared.functions, built, found.declared.structs)
+  files = source_order(linked, found.declared.functions, built, found.declared.structs, names)
   index_of: Map[String, Int] = {}
   for file in files
-    index_of = index_of.put(file, index_of.size)
+    index_of = index_of.put(names.stable[file], index_of.size)
   end
 
   numbers = Join.Numbers(
@@ -1160,6 +1160,7 @@ def source_order(
   functions: List[Located],
   kept: List[Lowering.Unit],
   structs: List[LocatedStruct],
+  names: Names.Names,
 ) -> List[String]
   seen: Set[String] = Set.new([linked.modules[0].file])
   files: List[String] = [linked.modules[0].file]
@@ -1171,7 +1172,7 @@ def source_order(
   end
 
   for unit in kept
-    file = unit.function.files[0]
+    file = names.linked[unit.function.files[0]]
     if !seen.include?(file)
       seen = seen.add(file)
       files = files.push(file)

@@ -10,7 +10,7 @@ import Roots from "lower_roots"
 import Lowering from "lower_state"
 
 ## The number of each entry in the tables of the program: the declared functions, the structs, the variants
-## ("Enum.Variant") and the source files by linked name, and the slots of the constants by stable name. names maps a
+## ("Enum.Variant") by linked name, and the source files and the slots of the constants by stable name. names maps a
 ## stable name to its linked name. typed says that a JSON target goes to the writer as its entry in the type table,
 ## where a name may stand for several types (a session), and not as its name.
 struct Numbers
@@ -102,7 +102,7 @@ def numbered(named: Lowering.Named, blocks: Int, numbers: Numbers) -> Result[Ir.
     if instr.name == "" or instr.op == "call-builtin"
       body = body.push(instr.with(file: files[instr.file]))
     else
-      found = try resolved(instr, named.files[instr.file], blocks, numbers)
+      found = try resolved(instr, numbers.names[named.files[instr.file]], blocks, numbers)
       body = body.push(found.with(file: files[instr.file]))
     end
   end

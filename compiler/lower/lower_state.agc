@@ -61,9 +61,9 @@ end
 
 ## A lowered function before the join (lower_join.agc), which puts in the numbers of the program: an instruction holds
 ## the stable name (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (emit_named),
-## and the number of a file is its place in `files`, the function's own first. callees are the functions and blocks
-## that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a native
-## function are still those of the program (lower_keep.agc).
+## and the number of a file is the place of its key in `files`, the function's own first. callees are the functions and
+## blocks that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a
+## native function are still those of the program (lower_keep.agc).
 struct Named
   function: Ir.Function
   files: List[String]
@@ -101,16 +101,17 @@ struct Constant
   unit: Optional[Unit] = none
 end
 
-## What a module gives to the program it is in. It depends on the text of the module and on what its code takes from
-## the modules it names (shapes, scalar constants, defaults), not on the rest of the program: every name is stable. The
-## tables of the program are made from the parts of its modules (lowering.agc).
+## What a module gives to the program it is in. It depends on the text of the module, on whether it was read as a test
+## file (which has a generated `main`), on the last part of its path (in the names of its blocks) and on what its code
+## takes from the modules it names (shapes, scalar constants, defaults), not on the rest of the program: every name is
+## stable. The tables of the program are made from the parts of its modules (lowering.agc).
 ##
 ## functions and units are its functions in order, constants its constants in order, and regexes the constants of the
-## regex literals of its functions. used are the builtin structs and enums that it needs in the type tables.
-## type_names are the types it uses as a value, and targets and constant_targets the JSON targets of its functions and
-## of its constants. prelude are the prelude functions it calls: which ones, and not the order in the program, which
-## is that of the check (prelude_files.agc). aliases maps the key of each std/ module that a file of the project
-## imports to the first alias of the import.
+## regex literals of its functions. used are the builtin structs and enums that it needs in the type tables. type_names
+## are the types it uses as a value, and targets and constant_targets the JSON targets of its functions and of its
+## constants. prelude are the prelude functions it calls: which ones, and not the order in the program, which is that
+## of the check (prelude_files.agc). aliases maps the key of each std/ module that a file of the project imports to the
+## first alias of the import.
 struct Part
   key: String
   functions: List[Body]
@@ -212,7 +213,7 @@ def fresh(names: Map[String, String], file: String, blocks: Map[Int, Named], blo
     pending: [],
     traps: [],
     file: 0,
-    files: [file],
+    files: [names[file]],
     blocks: blocks,
     block_count: block_count,
     callees: [],
@@ -303,10 +304,11 @@ end
 
 ## The state with the next instructions in another file, whose default is lowered here. The caller puts `file` back.
 def in_file(fx: Fx, file: String) -> Fx
-  found = fx.files.find_index { |held: String| held == file }
+  key = fx.names[file]
+  found = fx.files.find_index { |held: String| held == key }
   return fx.with(file: found.unwrap!) if found.some?
 
-  fx.with(files: fx.files.push(file), file: fx.files.size)
+  fx.with(files: fx.files.push(key), file: fx.files.size)
 end
 
 ## The state with a `step` for a node.
