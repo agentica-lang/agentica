@@ -103,6 +103,18 @@ def enter(
   end
 end
 
+## Enters what the texts of the files `keys` say, which no check vouches for, so the next look at the files that import
+## one (check_proof.agc) can tell whether it still shows them the same.
+def note(keys: List[String], loaded: Modules.Loaded, settings: Env.Settings) -> Void
+  cache = settings.workspace.check_cache
+  for key in keys
+    module = loaded.modules[key]
+    next if module.digest == "" or module.tested or CheckCache.find(cache, key, module.digest).some?
+
+    CheckCache.store(cache, key, module.digest, first_entry(module))
+  end
+end
+
 private
 
 # `roots` and every module that they import, at any depth.

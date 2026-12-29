@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `agentica check` of a project no longer finds the error of a shared module again for each file that imports it: after an edit that breaks one, the answer comes much sooner (#2407).
+
 ## [0.51.0] - 2026-12-29
 
 ### Added

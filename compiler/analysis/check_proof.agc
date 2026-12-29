@@ -6,6 +6,9 @@
 ## moved is seen. A root passes when its digest is the same and each file it reaches has passed with the text it has
 ## now: its entry vouches for its bodies, and it follows the style rules of its project. Whatever cannot be told here
 ## (a file with no entry, a file that is met in two ways, a cycle) is left to the check.
+##
+## The same digest also says where a root fails when all it reaches has passed but one file, which has a problem of its
+## own (`Known.stopped`): the root passed with a file that showed it the same, so that problem is the first it meets.
 
 import Style from "../check/check_style"
 import CheckCache from "../modules/check_cache"
@@ -25,15 +28,19 @@ import SourceFile from "../syntax/source_file"
 
 ## What the entries say of some files: those that pass, and those that may pass once the files that they reach are
 ## checked (their text did not change, but a file under them has no entry for its text, or one that does not vouch).
+## `stopped` has the key of the one file under a waiting one that keeps it from passing, when there is only one.
 struct Known
   passed: Set[String]
   waiting: Set[String]
+  stopped: Map[String, String]
 end
 
 ## What is known of `paths`. They are of one project (of one folder when they have none) and are read in the same
-## way, as tests or not (CheckGroup.projects).
-def known(paths: List[String], given: Env.Settings) -> Known
-  found = Known(passed: Set.new([]), waiting: Set.new([]))
+## way, as tests or not (CheckGroup.projects). `unparsed` has the keys of the files whose text was found not to lex or
+## parse. The load of a root ends there, before it reads anything else of the file, so what the file showed before
+## stands for it: the root then got as far as the file.
+def known(paths: List[String], given: Env.Settings, unparsed: Set[String]) -> Known
+  found = Known(passed: Set.new([]), waiting: Set.new([]), stopped: {})
   return found if !given.workspace.check_cache.on
 
   settings = TestFiles.for_root(given, paths[0])
@@ -45,7 +52,9 @@ def known(paths: List[String], given: Env.Settings) -> Known
           build = Modules.root_build(settings, Paths.directory_of(root.key))
           return found if !build.ok?
 
-          walk = some(Walk(settings: settings, build: build.unwrap!, files: {}, libraries: {}, stack: []))
+          walk = some(
+            Walk(settings: settings, build: build.unwrap!, unparsed: unparsed, files: {}, libraries: {}, stack: []),
+          )
         end
 
         after = proved(walk.unwrap!, root.key, Packages.project_origin(walk.unwrap!.build.scope))
@@ -53,10 +62,14 @@ def known(paths: List[String], given: Env.Settings) -> Known
         file = after.file
         next if file.tree != "" and CheckCache.root_digest(settings.test_file, file.tree) != root.digest
 
-        if file.tree != "" and file.below
+        if file.tree != "" and file.below == ""
           found = found.with(passed: found.passed.add(path))
-        else
-          found = found.with(waiting: found.waiting.add(path))
+          next
+        end
+
+        found = found.with(waiting: found.waiting.add(path))
+        if file.tree != "" and file.below != SEVERAL
+          found = found.with(stopped: found.stopped.put(path, file.below))
         end
 
       none -> next
@@ -68,7 +81,9 @@ end
 
 private
 
-UNKNOWN = Reading(tree: "", interface: "", below: false, passed: false)
+# What stands for the key of the file that does not pass when there are several, or it is not known.
+SEVERAL = "?"
+UNKNOWN = Reading(tree: "", interface: "", below: SEVERAL, stop: SEVERAL)
 
 # A file that passed as a root when it had the text it has now, and the digest of that check.
 struct Root
@@ -79,17 +94,20 @@ end
 # A file whose imports are being followed: its text, the files its imports name and what they reach.
 struct Frame
   name: String
+  key: String
   shape: String
   known: Text
   origin: Packages.Origin
   reached: List[Reached]
 end
 
-# The text that a file has now, its digest, and the entry of the file, which is for that text.
+# The text that a file has now, its digest, and the entry of the file, which is for that text. An `unparsed` file has
+# the entry of an earlier text, and no text.
 struct Text
   text: String
   digest: String
   entry: CheckCache.Entry
+  unparsed: Bool = false
 end
 
 struct Reached
@@ -99,12 +117,13 @@ struct Reached
 end
 
 # What the walk found of a file: its tree digest and its interface digest, "" for a file that is on the stack or whose
-# imports cannot be followed, whether every file it imports passes, and whether it passes itself as an import.
+# imports cannot be followed, the key of the file that does not pass among those it imports at any depth (`below`), and
+# among those and itself (`stop`): "" when all pass.
 struct Reading
   tree: String
   interface: String
-  below: Bool
-  passed: Bool
+  below: String
+  stop: String
 end
 
 # `files` has each file met, by the name `named` gives it. `libraries` says of each library with a `build` table looked
@@ -112,6 +131,7 @@ end
 struct Walk
   settings: Env.Settings
   build: Resolve.Build
+  unparsed: Set[String]
   files: Map[String, Reading]
   libraries: Map[String, Bool]
   stack: List[Frame]
@@ -146,6 +166,14 @@ def text_entry(settings: Env.Settings, key: String) -> Optional[Text]
   end
 end
 
+# The entry that an unparsed file had for an earlier text.
+def earlier_entry(settings: Env.Settings, key: String) -> Optional[Text]
+  case CheckCache.last(settings.workspace.check_cache, key)
+    some(entry) -> some(Text(text: "", digest: "", entry: entry, unparsed: true))
+    none -> none
+  end
+end
+
 # A file as one of `origin`: the walk of a group can meet it as another one too.
 def named(key: String, origin: Packages.Origin) -> String = CheckCache.piece(key) + Modules.origin_text(origin)
 
@@ -163,8 +191,9 @@ def proved(start: Walk, key: String, origin: Packages.Origin) -> Proved
       ok(file) -> walk = open(walk, file)
       error(_) ->
         below = frame.reached.map do |file: Reached| walk.files[file.name] end
+        owned = frame.origin == Packages.project_origin(walk.build.scope)
         walk = walk.with(
-          files: walk.files.put(frame.name, closed(frame, below)),
+          files: walk.files.put(frame.name, closed(frame, below, owned)),
           stack: walk.stack.take(walk.stack.size - 1),
         )
     end
@@ -173,18 +202,32 @@ def proved(start: Walk, key: String, origin: Packages.Origin) -> Proved
   Proved(walk: walk, file: walk.files[name])
 end
 
-# The file of `frame`, whose imports are `below`.
-def closed(frame: Frame, below: List[Reading]) -> Reading
+# The file of `frame`, whose imports are `below`. Only a file of the project itself (`owned`) is named as the one that
+# does not pass: its check as a root says what its problem is, and a file of a library or a package has other rules.
+def closed(frame: Frame, below: List[Reading], owned: Bool) -> Reading
   return UNKNOWN if below.any? do |file: Reading| file.interface == "" end
 
   interfaces = below.map do |file: Reading| file.interface end
   tree = CheckCache.tree_digest(frame.shape, frame.known.digest, interfaces)
-  sound = below.all? do |file: Reading| file.passed end
+  stops = Set.new(below.map do |file: Reading| file.stop end).delete("").to_a
+  under = stops.join("")
+  if stops.size > 1
+    under = SEVERAL
+  end
+
+  stop = under
+  if frame.known.unparsed or frame.known.entry.tree != tree or !styled?(frame.known, frame.origin)
+    stop = SEVERAL
+    if owned and under == ""
+      stop = frame.key
+    end
+  end
+
   Reading(
     tree: tree,
     interface: Interface.digest(frame.shape, frame.known.entry.interface, interfaces),
-    below: sound,
-    passed: sound and frame.known.entry.tree == tree and styled?(frame.known, frame.origin),
+    below: under,
+    stop: stop,
   )
 end
 
@@ -200,6 +243,10 @@ end
 def open(walk: Walk, file: Reached) -> Walk
   marked = walk.with(files: walk.files.put(file.name, UNKNOWN))
   known = text_entry(walk.settings, file.key)
+  if walk.unparsed.include?(file.key)
+    known = earlier_entry(walk.settings, file.key)
+  end
+
   return marked if known.none?
 
   looked = with_libraries(marked, known.unwrap!.text, file.origin)
@@ -223,6 +270,7 @@ def framed(walk: Walk, file: Reached, known: Text) -> Result[Walk]
   keys = reached.map do |imported: Reached| imported.key end
   frame = Frame(
     name: file.name,
+    key: file.key,
     shape: Modules.shape_of(file.key, file.origin, known.entry.imports, keys),
     known: known,
     origin: file.origin,

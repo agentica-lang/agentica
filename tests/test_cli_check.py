@@ -240,12 +240,18 @@ def project(name, limit):
 STYLES = {"json": ["--json"], "plain": [], "ai": ["--ai"]}
 
 
+def told_apart(problem):
+    """What tells two problems of a run apart. A file has the name it was given, or its whole path in an importer."""
+    return (problem["file"].split("/")[-1], problem["code"], problem.get("key_path"), str(problem.get("range")))
+
+
 def compare_with_single_runs(names, together, alone):
     """Asserts that `together`, the answers of a run over `names` by form, are those of `alone`, one run for each file
-    by form and name; the JSON report."""
+    by form and name; the JSON report. A file that only `imports` a problem met alone one that the run shows."""
     report = document(together["json"], int(any(alone["json", name].code for name in names)))
     assert [entry["file"] for entry in report["files"]] == names
     texts = {key: "" for key in together if key != "json"}
+    shown = [told_apart(entry["diagnostic"]) for entry in report["files"] if "diagnostic" in entry]
     for name, entry in zip(names, report["files"]):
         answer = alone["json", name]
         if entry["ok"]:
@@ -253,7 +259,7 @@ def compare_with_single_runs(names, together, alone):
             continue
         found = json.loads(answer.stderr)
         if "imports" in entry:
-            assert found["file"] != name, name
+            assert found["file"] != name and told_apart(found) in shown, name
             continue
         assert entry["diagnostic"] == found, name
         for key in texts:

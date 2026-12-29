@@ -67,6 +67,14 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `Checker.Recovered.passed`, also beside a broken one, so those checks are
     cheap. `test_check_groups.py` compares both, also over random edits, and
     says which files a group takes.
+  - An error in a shared module (`Answer.met`, `Known.stopped`; `check_left`
+    in `app/cli.agc`): the group, or the proof below when one file alone keeps
+    a root from passing, says where a file meets its first problem. The first
+    file with that place is checked alone; when it gives that very problem,
+    the later ones take it. Any doubt (a file met in two ways, a host module, a
+    problem of a declaration or an instance) leaves the place out, and the
+    file is checked alone. `Parses.broken` keeps the imported files whose own
+    text does not load, so no root lexes them again.
   - Files that passed (`check_proof.agc`): an entry also holds the digest at
     which its file passed as a root and the files its imports name. The next
     `check` makes that digest from the texts and the entries, with no parse,

@@ -106,6 +106,17 @@ def find(cache: Workspace.CheckCache, key: String, digest: String) -> Optional[E
   decode(raw.unwrap!, digest)
 end
 
+## The entry the cache holds for the file `key`, whatever text it is for.
+def last(cache: Workspace.CheckCache, key: String) -> Optional[Entry]
+  return none if !cache.on
+
+  raw = cache.read.call(key)
+  start = "#{FORMAT}\ntext ".length
+  return none if !raw.ok? or raw.unwrap!.length < start + DIGEST_CHARS
+
+  decode(raw.unwrap!, raw.unwrap!.slice(start, DIGEST_CHARS))
+end
+
 ## The text of an entry for the text with `digest`: seven lines of head, the stub, then one line for each import and
 ## one for each constant.
 def encode(digest: String, entry: Entry) -> String
