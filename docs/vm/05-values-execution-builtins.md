@@ -724,7 +724,8 @@ section says how the VM keeps its side.
   linked task.
 - **Turn cost.** The bytes that `index` and `to_i` read cost what the builtins
   charge. The kernel counts it apart from the steps, but both bring the next
-  `more`, and the VM takes both from the turn.
+  `more`, and the VM takes both from the turn. After a give-up the bytecode
+  searches again and charges again, as the time was spent twice.
 - **Other tasks.** With several schedulers `more` also fires the due timers of
   its scheduler and gives the task that waits in its slot to the others, as a
   callback of native code does. When every scheduler is in a kernel (with one

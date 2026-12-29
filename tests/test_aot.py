@@ -775,6 +775,46 @@ def test_the_bytes_that_a_search_reads_bring_the_next_poll(build):
     assert 49_000 < many.cost <= 50_000 and many.polls >= 4, many
 
 
+COSTS = program("""\
+def found(data: Bytes, from: Int) -> Int = data.index(10, from).unwrap!
+
+def passing(data: Bytes, rounds: Int) -> Int
+  total = 0
+  for i in 0...rounds
+    total += found(data, i)
+    total += data.index(10, i * 2).unwrap!
+    Task.pass()
+  end
+
+  total
+end
+
+def ping(data: Bytes, n: Int, total: Int) -> Int
+  return total if n == 0
+
+  pong(data, n - 1, total + data.index(10, n).unwrap!)
+end
+
+def pong(data: Bytes, n: Int, total: Int) -> Int
+  return total if n == 0
+
+  ping(data, n - 1, total - found(data, n) * 2)
+end
+""")
+
+
+def test_the_cost_of_calls_passes_and_tail_calls_is_that_of_the_bytecode(build):
+    data = b"a" * 6400 + b"\n"
+    asked = [(name, args, window, stop) for name, args in [("passing", (data, 9)), ("ping", (data, 18, 0))]
+             for window in [1, 50, 1000] for stop in range(-1, 20)]
+    ran = build(COSTS).compare([case(name, *args, window=window, stop=stop) for name, args, window, stop in asked])
+    for (name, _, window, stop), one in zip(asked, ran, strict=True):
+        assert one.gave_up == (0 <= stop < one.polls), (name, window, stop, one)
+        # Eighteen searches of 6,400 bytes: some start late and cost a unit less.
+        assert one.gave_up or 1700 < one.cost <= 1800, (name, window, stop, one)
+    assert {one.gave_up for one in ran} == {0, 1}
+
+
 def test_an_item_that_its_type_does_not_have_is_for_the_bytecode(build):
     """Only bytecode made by hand has such lists."""
     built = build(READS)

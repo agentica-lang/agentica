@@ -76,7 +76,7 @@
    Cost. A builtin that reads many bytes has a turn cost (AGC_AOT_COST_BYTES for a unit), which is no step: it only makes
    the turn end sooner. The kernel takes it from `left` too and adds it to `cost`, so it calls `more` as soon as steps and
    cost together used up a window. The VM gives the cost back to `left` there and after the kernel, and takes it from the
-   turn. `kept` is without it. So `left` may be too low by `cost` anywhere, and what is said of it above holds for both
+   turn, also that of a give-up, whose searches the bytecode does and charges again. `kept` is without it. So `left` may be too low by `cost` anywhere, and what is said of it above holds for both
    together. One call of such a builtin is not divided, as in the interpreter.
 
    Calls. Calls between compiled functions are C calls, with no frame, and `depth` limits how many nest. Functions that
@@ -355,9 +355,11 @@ AGC_AOT_OP bool agc_aot_bytes_at(agc_aot_value *to, agc_aot_value bytes, agc_aot
   return true;
 }
 
+/* Takes the cost from call->left too: a give-up leaves that one as it is, and the VM adds `cost` to it. */
 AGC_AOT_OP void agc_aot_charge(agc_aot_call *call, int64_t *left, uint64_t bytes) {
   int64_t units = (int64_t)(bytes / AGC_AOT_COST_BYTES);
   *left -= units;
+  call->left -= units;
   call->cost += units;
 }
 

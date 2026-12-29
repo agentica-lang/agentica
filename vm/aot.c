@@ -247,7 +247,8 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   give_cost_back(&e);
   if (tracing) count(aot, kernel, status, e.polls, agc_trace_now() - began);
   vm->batch = status == AGC_AOT_GIVE_UP ? e.call.kept : e.call.left;
-  /* The time that the kernel took, also of the steps that a give-up gives back. */
+  /* The time that the kernel took: also the cost of what a give-up leaves to do again, and its steps up to the last
+     call of `more` (those after it are not known). */
   int64_t cost = vm->rt->no_turn_cost ? 0 : e.cost;
   vm->turn_cost_used += cost;
   vm->turn_left = e.ended ? 0 : vm->turn_left - (e.given - e.call.left) - cost;

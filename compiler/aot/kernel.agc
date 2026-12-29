@@ -102,6 +102,7 @@ def unwrap_steps(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional
   return none if at == 0 or body[at - 1].op != "call-builtin" or !UNWRAPPED.has_key?(body[at - 1].name)
 
   instr = body[at]
+  return none if instr.args.empty? or instr.args[0] != body[at - 1].args[0]
   return some(0) if instr.op == "call-builtin" and instr.name == "Result.unwrap!"
   return none if instr.op != "call"
 

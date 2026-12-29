@@ -539,6 +539,30 @@ def test_a_kernel_charges_its_turn_for_the_bytes_that_it_reads(build):
     assert sum(turns["on"]) == sum(turns["off"]) and len(turns["on"]) >= 25, turns
 
 
+GIVES_UP_LATE = program("""\
+def digit(data: Bytes) -> Int
+  while true
+    at = data.index(10).unwrap!
+    return data.to_i(at, 1).unwrap!
+  end
+
+  0
+end
+""", main="""\
+  data = ("a" * 200000 + "\\n").bytes
+  Task.pass()
+  puts(digit(data))
+""")
+
+
+def test_a_search_before_a_give_up_ends_its_turn(build):
+    got, counters, text = build(GIVES_UP_LATE).vm(flags=("--schedulers", "1"), trace="aot,sched")
+    assert got.code == 1 and "RUNTIME-UNWRAP-ERROR" in got.stderr and counters["give_ups"] == 1
+    turns = [(int(steps), int(cost)) for steps, cost in re.findall(r"sched turn task=\d+ steps=(\d+) cost=(\d+)", text)]
+    # The search costs 3,125 units, more than a turn has: once in the kernel, again in the bytecode, then the failure.
+    assert [cost for _, cost in turns[-3:]] == [3125, 3125, 0] and all(steps > 0 for steps, _ in turns[-3:]), turns
+
+
 # The registers below a kernel's frame hold lists, which the collections that the others start must keep.
 LISTS = """\
   sums = Task.map((0...8).to_a, 8, 60000) do |seed|
