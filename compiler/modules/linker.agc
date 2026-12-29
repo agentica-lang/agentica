@@ -86,6 +86,7 @@ struct IdRange
   first: Int
   next: Int
   place: Int
+  file: Int = -1
 end
 
 ## The result of linking: the program, or the first failure.
@@ -122,14 +123,19 @@ def id_ranges(linked: Linked, count: Int) -> List[IdRange]
     top = linked.receivers
   end
 
-  last = linked.files[linked.files.size - 1]
+  files: List[IdRange] = []
+  for range in linked.files
+    files = files.push(range.with(file: files.size))
+  end
+
+  last = files[files.size - 1]
   placed = last.place + last.next - last.first
-  receivers = linked.files.map do |file: IdRange|
-    IdRange(first: top + file.first, next: top + file.next, place: placed + file.place)
+  receivers = files.map do |file: IdRange|
+    file.with(first: top + file.first, next: top + file.next, place: placed + file.place)
   end
 
   made = IdRange(first: top * 2, next: count, place: placed * 2)
-  used = linked.files.concat(receivers).push(made).select do |range: IdRange| range.first < count end
+  used = files.concat(receivers).push(made).select do |range: IdRange| range.first < count end
   used.map do |range: IdRange| range.with(next: [range.next, count].min.unwrap!) end
 end
 

@@ -10,41 +10,20 @@ import Source from "../syntax/source"
 import Ir from "ir"
 
 ## What the bodies of a program say, one list for each function by its index: the functions that it names, and the
-## slots of the constants that it reads. Made once for all the roots.
+## slots of the constants that it reads (Join.facts). Made once for all the roots.
 struct Facts
   calls: List[List[Int]]
   reads: List[List[Int]]
 end
 
-def facts_of(program: Ir.Program) -> Facts
-  calls: List[List[Int]] = []
-  reads: List[List[Int]] = []
-  for function in program.functions
-    called: List[Int] = []
-    read: List[Int] = []
-    for instr in function.body
-      if names_function?(instr)
-        called = called.push(instr.args[1])
-      elsif instr.op == "global"
-        read = read.push(instr.args[1])
-      end
-    end
-
-    calls = calls.push(called.uniq)
-    reads = reads.push(read.uniq)
-  end
-
-  Facts(calls: calls, reads: reads)
-end
-
-## The root whose modules are `reach`, itself first, with the constants `kept` in their initialization order. by_name
-## has the index of each declared function. `none` when the root does not fit: it has two instances of a template whose
-## names print alike, or its start could read a constant that it does not build (`set_before_read?`).
+## The root whose modules are `reach`, itself first, with the constants `kept` (linked names) in their initialization
+## order. by_name has the index of each declared function. `none` when the root does not fit: it has two instances of a
+## template whose names print alike, or its start could read a constant that it does not build (`set_before_read?`).
 def root_of(
   program: Ir.Program,
   facts: Facts,
   reach: List[Linker.LinkedModule],
-  kept: List[Ast.ConstDecl],
+  kept: List[String],
   by_name: Map[String, Int],
   written: Map[String, String],
 ) -> Optional[Ir.Root]
@@ -160,7 +139,7 @@ def plain_names(program: Ir.Program, functions: Set[Int], prefix: String) -> Opt
 end
 
 # The `<start>` of the program with the calls of `kept` alone, in that order, and the main of the root.
-def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: Int, span: Source.Span) -> Ir.Function
+def start_of(program: Ir.Program, kept: List[String], main: Int, file: Int, span: Source.Span) -> Ir.Function
   shared = program.functions[program.entry]
   calls: Map[String, Int] = {}
   at = 0
@@ -173,8 +152,8 @@ def start_of(program: Ir.Program, kept: List[Ast.ConstDecl], main: Int, file: In
   end
 
   body = [Ir.instr("step", [], file, [span])]
-  for decl in kept
-    body = body.push(shared.body[calls[decl.name]]).push(shared.body[calls[decl.name] + 1])
+  for name in kept
+    body = body.push(shared.body[calls[name]]).push(shared.body[calls[name] + 1])
   end
 
   body = body.push(Ir.instr("tail-call", [0, main], file, [span]))

@@ -6,6 +6,7 @@ tests/fixtures/frontend/frozen/; tools/refreeze.py rewrites them from the Agenti
 std/ module, the compiler, trees at the nesting limit and a program of 300 functions. Inputs that are a formula are
 rebuilt here; the manifests hold their hashes.
 """
+import random
 import re
 
 import pytest
@@ -136,6 +137,82 @@ def test_the_programs_of_the_cases_of_the_original_checker_tests(stage):
     assert len(programs) > 400
     cases = {"c%d" % n: text for n, text in enumerate(programs)}
     assert_manifest(stage.run_cases(cases), "lower/programs.sha256", cases)
+
+
+def module_text(number, uses):
+    """A file with every kind of name that the join renames; `uses` are the numbers of the files that it imports."""
+    calls = "".join(" + M%d.count(\"a%d\")" % (used, number) for used in uses)
+    targets = "".join("\n  if JSON.decode(text, List[M%d.Box]).ok?\n    total += 1\n  end\n" % used for used in uses)
+    return "".join('import M%d from "m%d"\n' % (used, used) for used in uses) + """import Regex from "std/regex"
+
+LIMITS = [%(number)d, 2, 3]
+
+SIZES = LIMITS.map do |limit: Int| limit + 1 end
+
+struct Box
+  size: Int
+  label: Optional[String] = none
+end
+
+enum Kind
+  Small
+  Big(Int)
+end
+
+def kind(size: Int) -> Kind
+  return Kind.Small if size < SIZES[0]
+
+  Kind.Big(size)
+end
+
+def count(text: String) -> Int
+  total = 0%(calls)s%(targets)s
+  sizes = JSON.decode(text, List[Box]).unwrap_or([Box(size: 1)]).group_by do |box: Box| box.size end
+  if Regex.match?(text, /m%(number)d+/)
+    total += sizes.size
+  end
+
+  case kind(total)
+    Kind.Small -> total
+    Kind.Big(size) -> size + SIZES.size
+  end
+end
+""" % {"number": number, "calls": calls, "targets": targets}
+
+
+def parts_of(stage, directory):
+    """What each module of the program gives to it (Lowering.Part), by the key of the module."""
+    lines = stage.run_sections(["main.agc"], "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=directory)["main.agc"]
+    rows = [line.split("\t") for line in lines.splitlines()]
+    assert all(len(row) == 2 for row in rows), lines[:500]
+    return {key.removeprefix("%s/" % directory): value for key, value in rows}
+
+
+def test_what_a_module_gives_does_not_change_with_the_rest_of_the_program(stage):
+    rng = random.Random(2409)
+    count = 8
+    files = {"m%d.agc" % at: module_text(at, sorted(rng.sample(range(at + 1, count), min(2, count - 1 - at))))
+             for at in range(count)}
+    files["main.agc"] = 'import M0 from "m0"\n\ndef main() -> Void\n  puts(M0.count("[]"))\nend\n'
+    files["fresh.agc"] = 'import Regex from "std/regex"\n\nEXTRA = [/x+/]\n\ndef extra() -> Int = EXTRA.size\n'
+    directory = stage.temp_dir()
+    write_files(directory, files)
+    before = parts_of(stage, directory)
+    reached = [name for name in files if name in before and name != "main.agc"]
+    assert len(reached) >= count / 2
+    for name in rng.sample(reached, 3):
+        body = "  total = [1, 2].size\n  if Regex.match?(text, /y/)\n    total += 1\n  end\n\n  total += 0"
+        edits = {
+            "body": files[name].replace("  total = 0", body, 1),
+            # A file that is new to the program moves the prefixes of those that come after it.
+            "import": 'import Fresh from "fresh"\n' + files[name].replace("total = 0", "total = Fresh.extra()", 1),
+        }
+        for edit, text in edits.items():
+            write_files(directory, {name: text})
+            after = parts_of(stage, directory)
+            changed = [key for key in before if after.get(key) != before[key]]
+            assert changed == [name], edit
+        write_files(directory, {name: files[name]})
 
 
 @pytest.mark.slow

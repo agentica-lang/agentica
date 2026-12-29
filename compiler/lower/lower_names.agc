@@ -1,0 +1,88 @@
+## The names of a lowered module that no other module changes. A linked name starts with the place of its module in the
+## program (`@3::User`), which an import added anywhere can move, and a regex constant has a node id of the whole
+## program. A stable name has the key of the module instead (`KEY::User`), and a regex constant its id inside the
+## module. The lowering writes stable names, and the join (lower_join.agc) reads them back.
+
+import Linker from "../modules/linker"
+import Ast from "../syntax/ast"
+import Types from "../syntax/types"
+import Scans from "lower_scan"
+
+## The stable name of each linked name that the program declares ("Enum.Variant" for a variant), and the reverse. A
+## builtin name is in neither.
+struct Names
+  stable: Map[String, String]
+  linked: Map[String, String]
+end
+
+## The names that the modules declare. `templates` are linked names too: no module declares them any more
+## (comptime_templates.agc), but functions still call them.
+def of(modules: List[Linker.LinkedModule], templates: List[String]) -> Names
+  names = Names(stable: {}, linked: {})
+  keys: Map[String, String] = {}
+  for module in modules
+    keys = keys.put(module.prefix, module.key)
+    for decl in module.declarations
+      case decl
+        Ast.Decl.Function(node) -> names = with_name(names, module, node.name)
+        Ast.Decl.Constant(node) -> names = with_name(names, module, node.name)
+        Ast.Decl.Struct(node) -> names = with_name(names, module, node.name)
+        Ast.Decl.Enum(node) ->
+          names = with_name(names, module, node.name)
+          for variant in node.variants
+            names = with_name(names, module, "#{node.name}.#{variant.name}")
+          end
+
+        _ -> next
+      end
+    end
+  end
+
+  for name in templates
+    prefix = Linker.prefix_of(name)
+    names = paired(names, name, "#{keys[prefix]}::#{Types.display_name(name)}")
+  end
+
+  names
+end
+
+## The names with the constant of a regex literal of the module.
+def with_regex(names: Names, module: Linker.LinkedModule, regex: Ast.RegexLit) -> Names
+  id = regex.id
+  # The copies that the checker makes have ids past those of the files.
+  if id >= module.first_id and id < module.next_id
+    id -= module.first_id
+  end
+
+  paired(names, Scans.regex_constant(regex), "#{module.key}::#{Scans.regex_name(id)}")
+end
+
+## The type of a JSON target with each name in it as `names` maps it.
+def renamed(type: Types.Type, names: Map[String, String]) -> Types.Type
+  case type
+    Types.Type.List(item) -> Types.Type.List(renamed(item, names))
+    Types.Type.Optional(item) -> Types.Type.Optional(renamed(item, names))
+    Types.Type.Map(key, value) -> Types.Type.Map(key, renamed(value, names))
+    Types.Type.Struct(name, args) -> Types.Type.Struct(names.get(name, name), renamed_all(args, names))
+    Types.Type.Enum(name, args) -> Types.Type.Enum(names.get(name, name), renamed_all(args, names))
+    _ -> type
+  end
+end
+
+private
+
+def renamed_all(types: List[Types.Type], names: Map[String, String]) -> List[Types.Type]
+  types.map do |type: Types.Type| renamed(type, names) end
+end
+
+def with_name(names: Names, module: Linker.LinkedModule, name: String) -> Names
+  # The root has no prefix, and a function of the prelude has a name that no program changes.
+  return paired(names, name, name) if !module.prefix.start_with?("@")
+
+  size = module.prefix.length
+  paired(names, name, "#{module.key}::#{name.slice(size, name.length - size)}")
+end
+
+def paired(names: Names, linked: String, stable: String) -> Names
+  Names(stable: names.stable.put(linked, stable), linked: names.linked.put(stable, linked))
+end

@@ -13,6 +13,7 @@ import Source from "../syntax/source"
 import Text from "../syntax/text"
 import Types from "../syntax/types"
 import Ir from "ir"
+import State from "lower_state"
 import Lowering from "lowering"
 
 ## The text form of lowering the file at path: the IR as lines, or the ERROR line of the first failure of the linker,
@@ -34,6 +35,22 @@ def lower_text_after(path: String, settings: Env.Settings, frames: Int) -> Strin
   case Linker.link_file(path, settings)
     Linker.Linking.Failed(failure) -> LinkText.root_failure_text(settings.workspace, path, failure)
     Linker.Linking.Done(linked) -> linked_text(linked, settings, frames)
+  end
+end
+
+## What each module gives to the program, one line per module: its key and the value.
+def parts_text(path: String, settings: Env.Settings) -> String
+  case Linker.link_file(path, settings)
+    Linker.Linking.Failed(failure) -> LinkText.root_failure_text(settings.workspace, path, failure)
+    Linker.Linking.Done(linked) ->
+      case Checker.check(linked, settings)
+        Checker.Checking.Failed(problem) -> CheckText.problem_text(settings.workspace, linked.root_dir, problem)
+        Checker.Checking.Done(checked) ->
+          parts = Lowering.parts(linked, checked)
+          return problem_text(settings.workspace, linked.root_dir, Failure.unpack(parts.message)) if !parts.ok?
+
+          parts.unwrap!.map { |part: State.Part| "#{part.key}\t#{part.inspect}" }.join("\n")
+      end
   end
 end
 

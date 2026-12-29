@@ -82,7 +82,7 @@ def lower_function(
     span: span,
   )
 
-  ok(Built(function: Lowering.Named(function: made, files: fx.files), fx: fx))
+  ok(Built(function: Lowering.Named(function: made, files: fx.files, callees: fx.callees, reads: fx.reads), fx: fx))
 end
 
 ## Lowers a block literal as a function of the table (Cx.block), named block@FILE:LINE:COL (lambda@ for a lambda,
@@ -102,7 +102,7 @@ def lower_block_function(
 
   name = "#{kind}@#{Paths.last_part(cx.file)}:#{node.span.start.line}:#{node.span.start.column}"
   params = node.params.map do |param: Ast.BlockParam| param.name end
-  inner = Lowering.fresh(cx.file, fx.blocks, index + 1)
+  inner = Lowering.fresh(fx.names, cx.file, fx.blocks, index + 1)
   built = try lower_function(cx, inner, name, params, captured, node.body, node.span, true)
   ok(fx.with(blocks: built.fx.blocks.put(index, built.function), block_count: built.fx.block_count))
 end
