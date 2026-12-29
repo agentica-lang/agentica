@@ -10,12 +10,14 @@ Read first: `references/vm.md`.
 a note:
 
 ```sh
-git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi
+git submodule update --init          # bdwgc, yyjson, libuv, picohttpparser, openssl, libffi, asmjit
 make                                 # dist/agentica from bootstrap/stage0.agcb (Linux: system libgc, OpenSSL 3, zlib via pkg-config; Debian: libgc-dev libssl-dev zlib1g-dev pkg-config)
 make AGENTICA_GC=vendored            # libgc from the submodule, static (release, GC-stress, non-Linux hosts)
 make AGENTICA_OPENSSL=vendored       # OpenSSL from the submodule, static, built once per mode (needs Perl; a few minutes the first time; the release)
 make AGENTICA_ZLIB=vendored          # zlib from the submodule, static (release, non-Linux hosts)
 make -s vm-openssl-key AGENTICA_OPENSSL=vendored   # OpenSSL build key; CI caches by its hash (vm-third-party-key: the others)
+make AGENTICA_ASMJIT=off             # without AsmJit (auto: Linux x86-64 with a C++20 $(CXX); on: fail when it cannot be built, the release)
+make vm-asmjit-test                  # the JIT's tests and the goldens with AGENTICA_JIT_GENERATOR=asmjit
 make SANITIZE=1 && make vm-test SANITIZE=1   # clang ASan+UBSan, no GC (calloc, never free)
 AGENTICA_VM_TRACE=all AGENTICA_VM_TRACE_FILE=./t.trace dist/agentica run -- prog.agcb   # sched,io,proc,tls,loader,gc
 AGENTICA_VM_TRACE=profile dist/agentica check compiler/front_end.agc   # step profile at the end; folded stacks and System.Profile.measure: agentica-programming, references/performance.md
@@ -138,9 +140,9 @@ make compile-commands                # compile_commands.json (gitignored) with t
   Sweep and runaway runs time out after 60 seconds (recorded as 124). Fixture
   stdin comes from a file; pipe stdin is covered by the extras of shard 8 and
   the CLI tests.
-- `-Wall -Wextra -Werror` and the hardening flags apply to `vm/*.c` only. The
-  third-party objects (`gc.o`, `yyjson.o`, picohttpparser, libuv; flags in
-  `mk/vm.mk`) follow only their own stamps (`build/vm/gc-flags`,
+- `-Wall -Wextra -Werror` and the hardening flags apply to `vm/*.c` and
+  `vm/jit/asmjit_emit.cc` only. The third-party objects (`gc.o`, `yyjson.o`,
+  picohttpparser, libuv, AsmJit; flags in `mk/vm.mk`) follow only their own stamps (`build/vm/gc-flags`,
   `$(VM_BUILD)/third-party-flags`, the output of `make -s vm-third-party-key`),
   not `build/vm/flags`, the Makefile or the source mtimes, so `TRACE` does not
   rebuild them and a CI cache hit stays valid. Compile them only through the
@@ -166,6 +168,11 @@ index keeps the old commit otherwise) and rebuild with the vendored mode. Then
 rerun the sanitizer and diff tests, plus the area's own: the Linux source list
 against `UV_NAMES` for libuv, `vm/tests/http_parse_test.c` and the HTTP goldens
 for picohttpparser, the TLS tests for OpenSSL (a 3.5.x tag).
+
+AsmJit has no tags: take a commit of its `master`, and read what changed in
+`asmjit/core` and `asmjit/x86` since the pin. Then rerun `make vm-test` and
+`make vm-asmjit-test`, look at the size of the binary, and build once with the
+`zig cc` of the release and `AGENTICA_ASMJIT=on`.
 
 A bdwgc pin change also compares the collector of the old pin and the new
 one, both built with `AGENTICA_GC=vendored`: keep a copy of the old binary,

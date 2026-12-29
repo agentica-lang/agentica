@@ -13,11 +13,13 @@ HTTP code.
 The release links every third-party library statically; the build modes and
 the release are in §11.
 
-Each submodule under `vm/third_party/` is pinned to a release commit and
-upgraded only by a reviewed PR; `git submodule status` shows the pin.
+Each submodule under `vm/third_party/` is pinned to a release commit (AsmJit,
+which has no releases, to a commit of its `master`) and upgraded only by a
+reviewed PR; `git submodule status` shows the pin.
 
 - **C compiler:** C11, gcc or clang. Windows: MSYS2 UCRT64 gcc. No MSVC: it
   lacks `__builtin_*_overflow`, and one compiler family keeps one Makefile.
+  AsmJit alone also needs a C++20 compiler; without one it is left out.
 - **libc:** dynamic. A static glibc breaks NSS, and macOS forbids a static libc.
 - **Boehm GC** (`bdwgc`): built from the submodule, or the system libgc 8.2.0
   or newer; the build is in §11.
@@ -39,6 +41,11 @@ upgraded only by a reviewed PR; `git submodule status` shows the pin.
   `$(VM_BUILD)/ffi/`, with the `ffi.h` and `fficonfig.h` that its configure
   script would write made by `mk/vm.mk`, and linked statically. Only
   `vm/ffi_libffi.c` includes `ffi.h`.
+- **AsmJit:** the second code generator of the JIT (§6.4), on Linux x86-64
+  only. It is C++, without exceptions, RTTI or the C++ library, so the binary
+  needs no `libstdc++`; its text, logging, executable memory and other targets
+  are left out. Only `vm/jit/asmjit_emit.cc` includes its headers. The variable
+  that builds it in is in §11.
 - **zlib:** the vendored mode builds only the codec side, without configure and
   without the `gz*` file API; the system mode needs zlib 1.2.0 or newer (§11).
   Only `vm/zlib_codec.c` includes `zlib.h` (15.5).

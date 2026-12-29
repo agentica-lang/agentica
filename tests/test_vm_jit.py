@@ -17,6 +17,7 @@ are the interpreter's, which must still match.
 import functools
 import os
 import platform
+import re
 import struct
 import sys
 import tempfile
@@ -2754,6 +2755,64 @@ def test_a_bad_jit_mode_is_refused(tmp_path):
     assert result.code == 2 and "AGENTICA_JIT needs off, on or always" in result.stderr
     result = run_vm(bytecode, "--jit", "off", env=vm_environment({"AGENTICA_JIT": "always"}))
     assert (result.code, result.stdout) == (0, "1\n")
+
+
+def test_the_generator_of_the_environment_is_used_or_refused(tmp_path):
+    bytecode = compile_text(THRESHOLD, "generator", tmp_path)
+    codes = {}
+    for word in ("", "fast", "asmjit"):
+        trace = tmp_path / f"{word}.trace"
+        result = run_vm(bytecode, env=vm_environment({"AGENTICA_JIT_GENERATOR": word, "AGENTICA_JIT": "on",
+                                                      "AGENTICA_VM_TRACE": "jit", "AGENTICA_VM_TRACE_FILE": trace}))
+        if word == "fast":
+            assert (result.code, result.stdout) == (2, "") and "AGENTICA_JIT_GENERATOR needs asmjit" in result.stderr
+        elif result.code != 0:
+            assert word == "asmjit" and (result.code, result.stdout) == (2, "")
+            assert "this binary was built without AsmJit" in result.stderr
+        else:
+            codes[word] = [line.split(" jit ")[1] for line in trace.read_text(encoding="utf-8").splitlines()
+                           if "jit compile function=spin" in line]
+    machine = (platform.system(), platform.machine())
+    assert bool(codes[""]) == jit_host()
+    if "asmjit" in codes:
+        assert machine == ("Linux", "x86_64") and codes["asmjit"]
+        assert codes["asmjit"] != codes[""], "one size of code: both runs used the same generator"
+
+
+def test_every_builtin_that_gives_a_float32_is_known_by_its_name():
+    """AsmJit's side takes a program without such a row for one without Float32s (may_give_float32, asmjit_lower.c)."""
+    row = re.compile(r'^( +)result: (.*),\n(?:\1.*\n)*?\1implementation: "(.*)"', re.M)
+    rows = [found[1:] for path in (Path(__file__).parents[1] / "compiler/catalog").glob("*.agc")
+            for found in row.findall(path.read_text("utf-8"))]
+    gives = {name for result, name in rows if "Float32" in result}
+    assert len(rows) > 500 and {"Float.to_float32", "Float32.from_bits"} <= gives
+    assert [name for name in gives if "loat32" not in name and not name.startswith("Native.")] == []
+
+
+BLOCKS_AFTER_A_LOOP = """def main() -> Void
+  xs = (1..1500).to_a
+  round = 0
+  total = 0
+  while round < 4
+    i = 0
+    while i < 3
+      i = i + 1
+    end
+    ys = xs.map { |x| x + 1 }
+    total = total + ys.length + i
+    round = round + 1
+  end
+  puts(total)
+end
+"""
+
+
+def test_block_calls_after_a_loop_without_calls_keep_the_steps(tmp_path):
+    bytecode = compile_text(BLOCKS_AFTER_A_LOOP, "blocks", tmp_path)
+    assert assert_same(bytecode)[:2] == (0, "6012\n")
+    for limit in (1400, 1600, 3100, 4000, 6000):
+        code, _, stderr = assert_same(bytecode, "--json", "--max-steps", str(limit))
+        assert code == 1 and '"RUNTIME-STEP-LIMIT"' in stderr
 
 
 def test_the_jit_mode_of_the_environment_reaches_the_vm(tmp_path):

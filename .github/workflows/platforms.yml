@@ -114,6 +114,8 @@ jobs:
           path: |
             build/vm/release/uv
             build/vm/release/libuv.a
+            build/vm/release/asmjit
+            build/vm/release/libasmjit.a
             build/vm/release/third-party-flags
             build/vm/release/yyjson.o
             build/vm/release/picohttpparser.o
@@ -126,7 +128,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: build/ccache
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.cc', 'vm/**/*.h') }}
           restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
       - name: Compile gate, the VM and the C tests
         if: steps.pick.outputs.count != '0'
@@ -214,6 +216,8 @@ jobs:
           path: |
             build/vm/release/uv
             build/vm/release/libuv.a
+            build/vm/release/asmjit
+            build/vm/release/libasmjit.a
             build/vm/release/third-party-flags
             build/vm/release/yyjson.o
             build/vm/release/picohttpparser.o
@@ -225,7 +229,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: build/ccache
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.cc', 'vm/**/*.h') }}
           restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: C tests (builds the VM from the sources)
@@ -299,6 +303,8 @@ jobs:
           path: |
             build/vm/release/uv
             build/vm/release/libuv.a
+            build/vm/release/asmjit
+            build/vm/release/libasmjit.a
             build/vm/release/third-party-flags
             build/vm/release/yyjson.o
             build/vm/release/picohttpparser.o
@@ -311,7 +317,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           path: build/ccache
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.cc', 'vm/**/*.h') }}
       # The last step, only when every step before it passed: the name of this artifact says that this tree passed on this
       # system, which the `systems` job of a push to master looks for.
       # A manual run with `openssl: system` leaves no artifact (on macOS and Windows it tests another build than a push does;

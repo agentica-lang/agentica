@@ -2,7 +2,7 @@
 # check, clang-tidy and the layer check. Their binaries use the build mode and the objects of mk/vm.mk.
 
 .PHONY: coverage vm-test vm-test-binaries vm-tsan vm-tsan-run vm-tsan-native vm-tsan-sweep test-multicore test-multicore-modules test-multicore-modules-if-needed vm-libfuzz vm-libfuzz-run vm-libfuzz-http vm-libfuzz-http-run vm-gc-stress vm-trace-off \
-  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared test-main-thread vm-jit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
+  vm-diff-build vm-diff-test sweep-full sweep-jit sweep-young-check sweep-young-check-jit vm-sanitize-replay test-shared test-main-thread vm-jit-test vm-asmjit-test vm-sanitize-jit-test vm-gc-stress-jit vm-jit-self-compile vm-sanitize-build vm-sanitize-test vendored-check vendored-test \
   vm-layers layout-check
 
 VM_DIFF_TESTS = $(sort $(wildcard tests/test_vm_diff_*.py))
@@ -353,6 +353,15 @@ vm-jit-test: dist/agentica$(EXE)
 	  echo "vm-jit-test: AGENTICA_JIT=off over" $$tests; \
 	  AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=off $(MAKE) --no-print-directory test-py TESTS="$$tests"
 
+# The tests of the JIT and the goldens with AsmJit as its code generator (AGENTICA_JIT_GENERATOR=asmjit), which only a
+# Linux x86-64 build with AGENTICA_ASMJIT has: any other binary refuses the variable, and the tests fail. The goldens
+# take the step limits at the ends only (AGENTICA_SWEEP=ends). Then the front end compiles itself with AsmJit's code.
+vm-asmjit-test: dist/agentica$(EXE)
+	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_jit.py"
+	AGENTICA_REQUIRE_VM=1 AGENTICA_SWEEP=ends AGENTICA_JIT_GENERATOR=asmjit AGENTICA_JIT=always $(MAKE) --no-print-directory test-py \
+	  TESTS="$(VM_DIFF_TESTS)"
+	AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory vm-jit-self-compile
+
 # The goldens (stack traces included) with AGENTICA_JIT=always on the sanitizer binary that an earlier step built
 # (SANITIZE=1, as vm-sanitize-test), with the sampled sweep: it checks the C helpers that compiled code calls and the
 # exits it takes under ASan and UBSan; the emitted machine code itself is not instrumented, so a fault there shows only
@@ -373,13 +382,16 @@ vm-sanitize-replay: vm-sanitize-build
 
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once
 # with `on` and once with `always`: each must give stage2 byte for byte, and the jit trace must show compiled functions
-# (so a hook that stopped working cannot pass). Weekly in sweep.yml.
+# (so a hook that stopped working cannot pass). With AGENTICA_JIT_GENERATOR=asmjit, which vm-asmjit-test sets, the trace
+# must show AsmJit too. AGENTICA_BUILD_DIR=/dev/null turns the bytecode cache off: from the cache of an earlier compile the
+# front end hardly runs. Weekly in sweep.yml.
 vm-jit-self-compile: $(STAGE_DIR)/stage3.agcb dist/agentica$(EXE)
 	@mkdir -p $(STAGE_DIR)/jit
 	for mode in on always; do \
 	  out=$(STAGE_DIR)/jit/$$mode; rm -f $$out.trace $$out.agcb; \
-	  AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
+	  AGENTICA_BUILD_DIR=/dev/null AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
 	    $(RUN_PROGRAM) dist/agentica$(EXE) compile $(FRONT_END_SRC) -o $$out.agcb || exit 1; \
+	  if [ "$$AGENTICA_JIT_GENERATOR" = asmjit ] && ! grep -q ' jit asmjit leftovers=none ' $$out.trace; then echo "vm-jit-self-compile: AsmJit made no code, or the front end reads leftovers" >&2; exit 1; fi; \
 	  grep -q ' jit compile ' $$out.trace || { echo "vm-jit-self-compile: the JIT compiled nothing under --jit $$mode" >&2; exit 1; }; \
 	  cmp $(STAGE_DIR)/stage2.agcb $$out.agcb || { echo "vm-jit-self-compile: the front end under --jit $$mode compiles another front end" >&2; exit 1; }; \
 	done
@@ -436,10 +448,11 @@ vm-lint-release vm-lint-sanitize vm-lint-gcstress: vm-lint-check
 
 # With libffi (Linux and macOS x86_64 and arm64, Windows x64) the lint reads vm/ffi_libffi.c, and vm/ffi_none.c is empty, as in the build.
 LINT = printf '%s\n' $(VM_LINT_SRC) | xargs -P $(JOBS) -I{} $(CLANG_TIDY) --quiet {} -- $(VM_WARN) $(OSSL_INC) \
-  $(if $(FFI_NAMES),-DAGC_FFI -I $(FFI_INC))
+  $(if $(FFI_NAMES),-DAGC_FFI -I $(FFI_INC)) $(if $(VM_ASMJIT),-DAGC_ASMJIT)
 
 vm-lint-release:
 	$(LINT) -I $(GC_DIR)/include
+	$(if $(VM_ASMJIT),$(CLANG_TIDY) --quiet vm/jit/asmjit_emit.cc -- $(ASMJIT_FLAGS))
 
 # With the define of the libFuzzer build on Linux (mk/vm.mk), so that the JIT comparison of vm/fuzz_libfuzzer.c is read.
 vm-lint-sanitize:

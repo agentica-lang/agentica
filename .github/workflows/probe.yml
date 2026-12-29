@@ -149,6 +149,8 @@ jobs:
           path: |
             build/vm/release/uv
             build/vm/release/libuv.a
+            build/vm/release/asmjit
+            build/vm/release/libasmjit.a
             build/vm/release/third-party-flags
             build/vm/release/yyjson.o
             build/vm/release/picohttpparser.o
@@ -160,7 +162,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: build/ccache
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.h') }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'mk/*.mk', 'vm/**/*.c', 'vm/**/*.cc', 'vm/**/*.h') }}
           restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build dist/agentica (make, the default goal)

@@ -69,6 +69,7 @@ case "$kind" in
     if grep -qE 'NEEDED.*lib(ssl|crypto)' <<< "$dynamic"; then die "$name links OpenSSL dynamically"; fi
     if grep -qE 'NEEDED.*libgc[.]' <<< "$dynamic"; then die "$name links libgc dynamically"; fi
     if grep -qE 'NEEDED.*libz[.]' <<< "$dynamic"; then die "$name links zlib dynamically"; fi
+    if grep -qE 'NEEDED.*lib(stdc[+][+]|c[+][+])' <<< "$dynamic"; then die "$name needs a C++ library"; fi
     [ "${5:-}" = built ] || vendored_openssl
     grep -q 'FLAGS_1).*PIE' <<< "$dynamic" || die "$name is not PIE"
     grep -q '(FLAGS).*BIND_NOW' <<< "$dynamic" || die "$name lacks BIND_NOW"

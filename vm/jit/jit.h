@@ -7,6 +7,7 @@
 #define AGC_JIT_H
 
 #include "../core.h"
+#include "exits.h"
 
 /* --jit and AGENTICA_JIT: off, on (a function with a loop, a backward jump or a TAIL_CALL of itself with at most
    AGC_JIT_TAIL_PARAMS arguments, is compiled at its AGC_JIT_THRESHOLD-th entry once AGC_JIT_PASSES of its entries
@@ -51,21 +52,9 @@ typedef enum { AGC_JIT_OFF, AGC_JIT_ON, AGC_JIT_ALWAYS } agc_jit_mode;
    come from a builtin that compiled code called (agc_jit_call_builtin): it returned and the turn ends, or it failed or
    exited, and run_compiled jumps to the turn's target. RESUME comes from a block call that compiled code started
    (agc_jit_block_next): its native frame is on top, with the block's value in its register, and run_compiled resumes
-   it. An exit from a natively called function goes up through its callers' code unchanged, so run_compiled finds that
-   function's frame on top. */
-enum {
-  AGC_JIT_EXIT_STEP = 16,
-  AGC_JIT_EXIT_COST,
-  AGC_JIT_EXIT_INTERPRET,
-  AGC_JIT_EXIT_CALL,
-  AGC_JIT_EXIT_RETURN,
-  AGC_JIT_EXIT_RETURNED,
-  AGC_JIT_EXIT_YIELD,
-  AGC_JIT_EXIT_RAISE,
-  AGC_JIT_EXIT_TAIL_CALL,
-  AGC_JIT_EXIT_CALL_VALUE,
-  AGC_JIT_EXIT_RESUME
-};
+   it. TAILED comes from AsmJit's code alone: a tail call replaced the frame on top, and the code of the callee goes on
+   from its instruction 0. An exit from a natively called function goes up through its callers' code unchanged, so
+   run_compiled finds that function's frame on top. The names are in exits.h. */
 
 /* The result of one run_compiled call: no code ran, the turn yields or parks/done, an unsupported instruction is left
    for the opcode switch, or the new top frame (after a CALL, TAIL_CALL, CALL_VALUE or RETURN exit, or an exit from a
@@ -87,8 +76,10 @@ typedef struct {
    AGC_JIT_NATIVE_DEPTH calls deep; its RETURN pops it. A TAIL_CALL of a function that has code replaces the top frame
    in place, sets its tail flag and jumps to that code (at AGC_JIT_TAIL_ENTRY), or to instruction 0 for a call of
    itself, so the code that runs may belong to another function than the one entered: after an exit, run_compiled reads
-   the top frame again when the frame count changed or the tail flag is set. */
-typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *K, uint32_t pc);
+   the top frame again when the frame count changed or the tail flag is set. That is the code of walk.c; what AsmJit's
+   does in another way is at agc_asmjit_compile. AT is the pc to start at; its high half is 0 from C (AsmJit's code has
+   the depth of native calls there). */
+typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *K, uint64_t at);
 
 /* On a function that calls compiled code: clang's -fsanitize=function reads a type word before each indirect call
    target, which compiled code does not have. */
@@ -128,8 +119,11 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    agc_jit_mem_sync_cores when the process registered for it, else NULL (agc_jit_use_sync). `perf_map` is the
    descriptor of the perf map (agc_jit_mem_perf_open) that publish appends a line to for each function, or -1 (the
    default; the driver opens it for AGENTICA_PERF_MAP=1). `max_depth` is agc_runtime.max_depth, a constant of the
-   compiled code, so it is set before anything is compiled. They come last, so the fields the interpreter reads keep
-   their offsets. */
+   compiled code, so it is set before anything is compiled. `asmjit` makes AsmJit write all the code of the run
+   (agc_asmjit_compile) instead of walk.c; it is set before anything is compiled too, since the code of one cannot call
+   the code of the other. `asmjit_program` is what AsmJit's side found once about the program (asmjit_lower.c), and
+   `asmjit_work` how much its analyses looked at, for the C tests; `asmjit_large` is set while a scheduler compiles a
+   large function. They come last, so the fields the interpreter reads keep their offsets. */
 typedef struct agc_jit {
   _Atomic bool *skip;
   _Atomic(agc_jit_code) *code;
@@ -160,6 +154,10 @@ typedef struct agc_jit {
   bool (*sync_cores)(void);
   int perf_map;
   uint32_t max_depth;
+  bool asmjit;
+  _Atomic uint8_t asmjit_program;
+  _Atomic uint64_t asmjit_work;
+  _Atomic bool asmjit_large;
 } agc_jit;
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
@@ -304,9 +302,6 @@ agc_jit_code agc_jit_call_value(agc_vm *vm, agc_value *window, uint32_t argc, ui
    another function, a frame that a native tail call reached) answers NULL with nothing changed, and the code takes
    the RETURN exit. It never fails or parks; it may allocate. */
 agc_value *agc_jit_block_return(agc_vm *vm, const agc_value *result);
-/* The pc of an exit taken by a frame that starts over at instruction 0 (agc_jit_block_return): run_compiled sets the
-   top frame's pc to the exit's pc + 1, which wraps to 0. */
-#define AGC_JIT_PC_RESTART UINT32_MAX
 /* CALL_BUILTIN of a row with a native kind (`map`, `filter`, `times` and the others but a stepper) in compiled code,
    the start of a block call whose block compiled code calls natively, as run_compiled starts it after the INTERPRET
    exit (start_native): ARGS is the window R + a and WHERE is as for agc_jit_call_builtin. When the arguments have the
@@ -328,8 +323,6 @@ uint64_t agc_jit_block_start(agc_vm *vm, agc_value *args, const agc_builtin *b, 
    changes nothing and answers AGC_JIT_EXIT_RESUME, whose exit at the call's pc makes run_compiled take the step. It
    never fails or parks; it may allocate. */
 uint64_t agc_jit_block_next(agc_vm *vm);
-#define AGC_JIT_BLOCK_RESTART 255
-#define AGC_JIT_BLOCK_CODE 4096
 /* "off", "on" or "always" in *MODE; false for any other word. */
 bool agc_jit_mode_parse(const char *word, agc_jit_mode *mode);
 
@@ -347,9 +340,7 @@ bool agc_jit_mode_parse(const char *word, agc_jit_mode *mode);
 #endif
 
 /* The offsets of the tail entry and of the native entry in a function's code: on x86-64 after the 2-byte jump of the
-   entry from C and the 5-byte jump of the tail entry, on arm64 after one branch each. And the most native calls nested
-   on the C stack: about 80 bytes each. A deeper CALL exits, which unwinds them all; a native TAIL_CALL nests
-   nothing. */
+   entry from C and the 5-byte jump of the tail entry, on arm64 after one branch each. */
 #if defined(__aarch64__)
 #define AGC_JIT_TAIL_ENTRY 4
 #define AGC_JIT_NATIVE_ENTRY 8
@@ -357,7 +348,6 @@ bool agc_jit_mode_parse(const char *word, agc_jit_mode *mode);
 #define AGC_JIT_TAIL_ENTRY 2
 #define AGC_JIT_NATIVE_ENTRY 7
 #endif
-#define AGC_JIT_NATIVE_DEPTH 256
 
 /* Both emitters' native CALL writes a frame as four dwords, a byte and a qword at these offsets, and indexes the
    frames by a shift of 5; it reads frame_count, frame_capacity and depth as dwords and reg_capacity as a qword. */
@@ -390,11 +380,6 @@ static inline void agc_jit_sync(void) {
 #endif
 }
 
-/* The most arguments of a native TAIL_CALL: its code moves each one, so a callee with more (the loader allows 65,534)
-   takes the TAIL_CALL exit instead, and the code of one TAIL_CALL stays small, as the compile budget counts it as one
-   instruction. */
-#define AGC_JIT_TAIL_PARAMS 32
-
 /* The most code memory a run takes, counted in bytes, and so the most one function takes; past it, functions stay
    interpreted. It is reserved in chunks as it fills, and each seal takes the next whole pages of a chunk, which the
    functions sealed together share. */
@@ -412,7 +397,7 @@ static inline void agc_jit_sync(void) {
 
 /* Exit words share the status half with agc_status, so every status is below the first exit. */
 _Static_assert((int)AGC_STATUS_COUNT <= (int)AGC_JIT_EXIT_STEP, "an agc_status value overlaps the JIT's exits");
-_Static_assert(AGC_JIT_EXIT_RESUME < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_RESTART < AGC_JIT_BLOCK_CODE,
+_Static_assert(AGC_JIT_EXIT_TAILED < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_RESTART < AGC_JIT_BLOCK_CODE,
                "a block call's answers are below any code address");
 
 /* The case labels of the UInt64 opcodes, which are one helper call each. */
@@ -425,12 +410,31 @@ _Static_assert(AGC_JIT_EXIT_RESUME < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_REST
   case AGC_OP_LT_U: \
   case AGC_OP_LE_U:
 
-/* The one call from the policy (jit.c) to the code generator (walk.c): the machine code of F in *CODE, in memory that
-   the collector keeps and the caller copies to where it runs, so the code must not depend on its address. Returns its
-   size, or 0 to keep F interpreted (an operand or the code did not fit). It reads JIT's `program`, `trace`,
-   `sync_cores` and `max_depth`, and embeds the addresses of its `code` slots; it takes no lock, so schedulers may walk
-   different functions at once. */
+/* The one call from the policy (jit.c) to the default code generator (walk.c, emit_x64.c, emit_a64.c): the machine code
+   of F in *CODE, in memory that the collector keeps and the caller copies to where it runs, so the code must not depend
+   on its address. Returns its size, or 0 to keep F interpreted (an operand or the code did not fit). It reads JIT's
+   `program`, `trace`, `sync_cores` and `max_depth`, and embeds the addresses of its `code` slots; it takes no lock, so
+   schedulers may walk different functions at once. */
 size_t agc_jit_walk(const agc_jit *jit, const agc_function *f, const uint8_t **code);
+
+/* The second code generator, with the contract of agc_jit_walk: AsmJit (vm/third_party/asmjit), in a build with
+   AGC_ASMJIT (mk/vm.mk, Linux x86-64 only), when AGENTICA_JIT_GENERATOR=asmjit asks for it. asmjit_lower.c works out
+   the types and the lives of a function's registers, and asmjit_emit.cc writes the code, which keeps numbers in machine
+   registers. For the caller its code differs from that of walk.c in three ways:
+   - it is an ordinary C function, so a native call enters it at its start, with the depth in the high half of `at`;
+   - it may start only at some pcs, the ones where an exit comes back; at any other it answers INTERPRET for that pc,
+     with nothing changed, and the interpreter runs that one instruction;
+   - a TAIL_CALL of another function answers TAILED, and the native call or run_compiled that gets it runs the callee.
+   Every error of AsmJit, memory included, keeps the function interpreted. */
+#ifdef AGC_ASMJIT
+#define AGC_JIT_ASMJIT 1
+#else
+#define AGC_JIT_ASMJIT 0
+#endif
+size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code, uint64_t *work);
+/* The bits of agc_jit.asmjit_program, 0 until the first compile: a function of the program may read a register that only a
+   call or an earlier frame wrote ("5." in asmjit_lower.c), and the program may have a Float32. */
+enum { AGC_ASMJIT_KNOWN = 1, AGC_ASMJIT_LEFTOVERS = 2, AGC_ASMJIT_FLOAT32 = 4 };
 
 /* A 32-bit offset written once the function is laid out: to the code of instruction `value` (LABEL), or to the exit
    stub that returns the exit word `value` (EXIT), or the status in eax with the pc in the high half of `value`

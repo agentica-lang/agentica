@@ -3,7 +3,8 @@
 Interpreter for the Agentica language. One binary, `dist/agentica`: a C VM that
 runs every program, with the front end (written in Agentica, compiled to
 bytecode) and the `std/` sources inside. The build starts from the checked-in
-`bootstrap/stage0.agcb` and needs only a C toolchain (and the `std/` sources).
+`bootstrap/stage0.agcb` and needs only a C toolchain (and the `std/` sources);
+with a C++20 compiler, a Linux x86-64 build also has AsmJit.
 
 ## Map
 
@@ -160,8 +161,13 @@ broken VM or test runner cannot make its own tests pass.
   dependencies); `unittest.TestCase` modules (from
   `tests.agentica_test.TestCase`) are collected too. Node and Python peers
   (curl included) use the standard library only. Dependencies: the C submodules
-  in `vm/third_party`, the pinned jscpd in `tools/jscpd` and the docs theme
-  (with the site highlighter) in `site/themes/docs-theme`; nothing else.
+  and AsmJit (C++) in `vm/third_party`, the pinned jscpd in `tools/jscpd` and
+  the docs theme (with the site highlighter) in `site/themes/docs-theme`;
+  nothing else.
+- The VM is C11. The one exception is AsmJit, the optional second code generator
+  of the JIT: its library and `vm/jit/asmjit_emit.cc` are C++, without
+  exceptions or RTTI and without linking the C++ library, behind the C interface
+  of `vm/jit/asmjit_emit.h`. No other C++, and the VM must build without it.
 - Network and process tests are hermetic: localhost, port 0, no external
   services, everything cleaned up. TCP/HTTP interop uses an independent
   protocol implementation as the peer. Fixtures go in `tests/fixtures/`.

@@ -890,6 +890,18 @@ bool agc_launch_env(const char *name, agc_launch_options *options) {
     return false;
   }
   if (jit && *jit && !options->seen_jit) options->jit = (int)mode;
+  /* Which code generator the JIT uses: its own unless this names AsmJit, never the other one in silence. */
+  const char *generator = getenv("AGENTICA_JIT_GENERATOR");
+  if (generator && *generator && strcmp(generator, "asmjit") != 0) {
+    fprintf(stderr, "%s: AGENTICA_JIT_GENERATOR needs asmjit, or nothing for the default generator\n", name);
+    return false;
+  }
+  options->asmjit = generator && *generator;
+  if (options->asmjit && !AGC_JIT_ASMJIT) {
+    fprintf(stderr, "%s: AGENTICA_JIT_GENERATOR=asmjit: this binary was built without AsmJit (AGENTICA_ASMJIT of the "
+            "Makefile, Linux on x86-64 only)\n", name);
+    return false;
+  }
   agc_young_mode young;
   if (!agc_young_setting(getenv("AGENTICA_GC_YOUNG"), &young)) {
     const char *values = agc_young_check_exists() ? "off, all or check" : "off or all";
@@ -1247,6 +1259,10 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   int64_t units = 0;
   if (rt->jit && budget && parse_count(budget, &units)) rt->jit->budget = (uint64_t)units;
   take_kernels(rt, options);
+  /* The front end has options of its own (run_stage), so its test-only mode reads the variable here; a wrong value is
+     refused when the options of the program are read. */
+  const char *generator = front_end ? getenv("AGENTICA_JIT_GENERATOR") : NULL;
+  if (rt->jit) rt->jit->asmjit = options->asmjit || (AGC_JIT_ASMJIT && generator && strcmp(generator, "asmjit") == 0);
   /* AGENTICA_PERF_MAP=1 names each compiled function in /tmp/perf-PID.map, so `perf report` shows the names. */
   const char *perf_map = getenv("AGENTICA_PERF_MAP");
   if (rt->jit && perf_map && strcmp(perf_map, "1") == 0) {

@@ -1,8 +1,9 @@
 /*
  * The JIT tier (docs/vm/05-values-execution-builtins.md §6.4): which functions to compile and when, the code cache and
- * compile budget of a run, and what compiled code calls; walk.c turns one function into code. Every function can be
- * compiled: an instruction without code of its own leaves for the interpreter, which runs it and comes back. With
- * `on`, only a function with a loop that seldom leaves is compiled, and the small functions it calls. Core layer.
+ * compile budget of a run, and what compiled code calls. One of two generators turns a function into code: walk.c, or
+ * AsmJit (asmjit_lower.c). Every function can be compiled: an instruction without code of its own leaves for the
+ * interpreter, which runs it and comes back. With `on`, only a function with a loop that seldom leaves is compiled, and
+ * the small functions it calls. Core layer.
  */
 #include "jit.h"
 
@@ -568,7 +569,7 @@ static void spend(agc_jit *jit, uint32_t function, const char *what) {
 /* Compiles FUNCTION: its code runs from now on when NOW is set, else it joins the batch. Returns its code, or NULL
    while it waits in the batch, when it stays interpreted, or when another scheduler compiles it. The budget is taken
    before the walk, so a compile past it costs nothing. */
-static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
+static agc_jit_code compile_one(agc_jit *jit, uint32_t function, bool now) {
   if (!claim(jit, function)) return atomic_load_explicit(&jit->code[function], memory_order_acquire);
   const agc_function *f = &jit->program->functions[function];
   uint64_t cost = (uint64_t)f->count + AGC_JIT_COMPILE_BASE;
@@ -582,7 +583,11 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
     return skip(jit, function);
   }
   const uint8_t *code = NULL;
-  size_t size = agc_jit_walk(jit, f, &code);
+  uint64_t spent = 0;
+  size_t size = jit->asmjit ? agc_asmjit_compile(jit, f, &code, &spent) : agc_jit_walk(jit, f, &code);
+  /* What AsmJit took for code made to be slow, with or without a result: many such functions would else each take most
+     of a second and no budget. */
+  if (spent > cost && !charge(jit, spent - cost)) spend(jit, function, "work");
   if (!size) {
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "skip function=%.*s size", agc_trace_len(f->name->bytes), f->name->data);
     return skip(jit, function);
@@ -601,6 +606,20 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
   agc_lock_drop(jit->lock);
   if (full) spend(jit, function, "bytes");
   return atomic_load_explicit(&jit->code[function], memory_order_acquire);
+}
+
+/* The instructions of a function that may take AsmJit more than about 45 MB. */
+#define ASMJIT_LARGE 1000
+static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
+  /* AsmJit takes up to 350 MB for a large function, so one at a time: another is not claimed, and a later entry or call
+     asks again. */
+  bool large = jit->asmjit && jit->program->functions[function].count > ASMJIT_LARGE;
+  if (large && (atomic_load_explicit(&jit->asmjit_large, memory_order_relaxed) ||
+                atomic_exchange_explicit(&jit->asmjit_large, true, memory_order_acquire)))
+    return NULL;
+  agc_jit_code code = compile_one(jit, function, now);
+  if (large) atomic_store_explicit(&jit->asmjit_large, false, memory_order_release);
+  return code;
 }
 
 agc_jit_code agc_jit_code_of(agc_jit *jit, uint32_t function, uint32_t pc) {
@@ -642,7 +661,8 @@ agc_jit_code agc_jit_callee_code(agc_jit *jit, uint32_t function, bool block) {
   if (block || jit->calling[function]) return compile(jit, function, true);
   uint32_t calls = atomic_fetch_add_explicit(&jit->entries[function], 1, memory_order_relaxed) + 1;
   if (calls < jit->hot_calls) return NULL;
-  if (calls == jit->hot_calls) return compile(jit, function, false);
+  if (calls == jit->hot_calls || !atomic_load_explicit(&jit->claimed[function], memory_order_relaxed))
+    return compile(jit, function, false);
   if (calls < 2 * jit->hot_calls) return NULL;
   /* Still in the batch (or still compiling on another scheduler): seal what is there. */
   agc_lock_take(jit->lock);

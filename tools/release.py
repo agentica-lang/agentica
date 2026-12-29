@@ -58,7 +58,7 @@ NATIVE_HEADER = "include/agentica_native.h"
 LICENSE_FILES = (
     "licenses/bdwgc/NOTICE", "licenses/libuv/LICENSE", "licenses/libuv/LICENSE-extra", "licenses/yyjson/LICENSE",
     "licenses/picohttpparser/LICENSE", "licenses/openssl/LICENSE.txt", "licenses/unicode/LICENSE.txt",
-    "licenses/libffi/LICENSE", "licenses/zlib/LICENSE",
+    "licenses/libffi/LICENSE", "licenses/zlib/LICENSE", "licenses/asmjit/LICENSE.md",
 )
 # `agentica help String.split` shows the Ruby form of a builtin with its named-argument receiver (`string.split(`),
 # not the internal name. The smoke check and tests/test_release_tools.py share this text.
@@ -109,6 +109,7 @@ def license_text(name: str) -> bytes:
         "licenses/openssl/LICENSE.txt": third / "openssl" / "LICENSE.txt",
         "licenses/libffi/LICENSE": third / "libffi" / "LICENSE",
         "licenses/zlib/LICENSE": third / "zlib" / "LICENSE",
+        "licenses/asmjit/LICENSE.md": third / "asmjit" / "LICENSE.md",
         "licenses/unicode/LICENSE.txt": ROOT / "licenses" / "unicode" / "LICENSE.txt",
     }
     return sources[name].read_bytes()

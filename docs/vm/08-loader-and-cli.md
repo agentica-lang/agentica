@@ -151,6 +151,8 @@ parser is `agc_launch_parse` (`vm/launch.c`).
   refuses `--schedulers` and `--jit` (exit 2), since the VMs it starts would not
   get them; they read the variables.
 - `--jit MODE` and `AGENTICA_JIT` (§6.4): a bad flag or variable exits 2.
+  `AGENTICA_JIT_GENERATOR` has no flag; it takes `asmjit` or nothing, and exits
+  2 for another word and in a binary without AsmJit.
 - `--aot=off` and `--aot=on` (§6.5): written as one word; another form exits 2.
 - `agentica --guest MS [OPTIONS] [check]` is the child of `std/code`; no help text
   names it. The program comes on standard input (`compiler/app/cli_guest.agc`),
