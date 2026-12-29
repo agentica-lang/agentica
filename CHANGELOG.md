@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-29
+
 ### Added
 
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
@@ -24,6 +26,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On Windows, a `Path.remove` in progress no longer makes a `Path.rename` into the same folder fail, and a removed file that a program still has open frees its name at once on NTFS; `Path.remove` now fails on a file system that cannot give the path of an open file (#2463).
+
+### Security
+
+- On Windows, `Path.remove` could delete a file outside of its path when another process that may create symbolic links changed a folder of that path during the removal; every version since 0.5.0 is affected (#2463).
 
 ## [0.50.1] - 2026-12-28
 
@@ -2250,7 +2256,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.50.1...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.51.0...HEAD
+[0.51.0]: https://github.com/agentica-lang/agentica/compare/0.50.1...0.51.0
 [0.50.1]: https://github.com/agentica-lang/agentica/compare/0.50.0...0.50.1
 [0.50.0]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...0.50.0
 [0.50.0-beta.2]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.1...0.50.0-beta.2
