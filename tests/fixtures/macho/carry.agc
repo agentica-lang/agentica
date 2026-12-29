@@ -2,15 +2,16 @@ import CarriedFile from "../../../compiler/bytecode/carried_file"
 import ExeMacho from "../../../compiler/bytecode/exe_macho"
 import SaveFile from "../../../compiler/io/save_file"
 
-# Makes NAME.out of the program `program` and each base NAME of the working folder that the arguments give; one line
-# each says what it did (tests/test_exe_macho.py).
+# Makes BASE.out of the program in `program`, the name in `name` and each file BASE of the working folder that the
+# arguments give; one line each says what it did (tests/test_exe_macho.py).
 def main() -> Void
-  program = File.binread("program").unwrap!
+  program = read("program")
   payload = CarriedFile.payload(["--max-depth", "9"], program).unwrap!
-  for name in System.args()
-    case ExeMacho.carry(read(name), payload, "app ñ")
+  name = String.from_bytes(read("name")).unwrap!
+  for base in System.args()
+    case ExeMacho.carry(read(base), payload, name)
       ok(pieces) ->
-        write("#{name}.out", Bytes.concat(pieces))
+        write("#{base}.out", Bytes.concat(pieces))
         puts("made")
 
       error(why) -> puts("refused #{why.message}")

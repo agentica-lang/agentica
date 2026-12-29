@@ -3,13 +3,16 @@
 ## covers the program: `codesign --strict` refuses bytes after a signature.
 ##
 ## The base is not trusted: a number of it is compared with the size of the file, or of its load command, before use.
+## A base that breaks a rule of `read_layout` or `find_slot` is refused; the offsets in other commands are not checked.
 
 import CarriedFile from "carried_file"
 import Wire from "bytecode_bytes"
 
 ## The two pieces of the file: all that is signed, and the signature. `name` is the identifier of the signature. An
-## error says why `base` cannot carry a program.
+## error says why `base` cannot carry a program, or that `name` is empty or has a zero byte.
 def carry(base: Bytes, payload: CarriedFile.Payload, name: String) -> Result[List[Bytes]]
+  return error("the name of the program is not valid") if name == "" or name.bytes.to_a.include?(0)
+
   layout = try read_layout(base)
   slot = try find_slot(base, layout)
   room = CarriedFile.padding(layout.kept)
@@ -25,6 +28,7 @@ def carry(base: Bytes, payload: CarriedFile.Payload, name: String) -> Result[Lis
     Edit(at: layout.linkedit.at + 32, bytes: Wire.i64(round_up(used, layout.memory_page))),
     Edit(at: layout.linkedit.at + 48, bytes: Wire.i64(used)),
     Edit(at: layout.signature, bytes: words([CODE_SIGNATURE, 16, limit, size])),
+    Edit(at: layout.uuid + 8, bytes: build_uuid(base.slice(layout.uuid + 8, 16), payload)),
     Edit(at: slot + CarriedFile.MAGIC_SIZE, bytes: (try CarriedFile.numbers(offset, payload)).to_a),
   ]
 
@@ -42,7 +46,9 @@ MAGIC_64 = 0xFEEDFACF
 EXECUTE = 2
 ARM64 = 0x0100000C
 X86_64 = 0x01000007
+SYMTAB = 0x02
 SEGMENT_64 = 0x19
+UUID = 0x1B
 CODE_SIGNATURE = 0x1D
 HEADER_SIZE = 32
 SEGMENT_SIZE = 72
@@ -53,6 +59,8 @@ BAD_COMMANDS = "its load commands are not valid"
 MAX_U32 = 0xFFFFFFFF
 
 EMBEDDED_SIGNATURE = 0xFADE0CC0
+# The same as a little-endian number.
+SIGNATURE_START = 0xC00CDEFA
 CODE_DIRECTORY = 0xFADE0C02
 # The first version with the bounds of __TEXT.
 DIRECTORY_VERSION = 0x20400
@@ -78,13 +86,24 @@ struct Segment
   sections: Int
 end
 
+# The load commands that the writer reads: the segments, the places of LC_UUID and LC_CODE_SIGNATURE, and the end
+# of the string table.
+struct Commands
+  segments: List[Segment]
+  uuids: List[Int]
+  signatures: List[Int]
+  strings_end: Int
+end
+
 # What the writer needs of a base. `signature` is the place of LC_CODE_SIGNATURE, a free one when not `signed`; `kept`
 # is how much of the file stays: up to the old signature, or all.
 struct Layout
+  segments: List[Segment]
   text: Segment
   linkedit: Segment
   count: Int
   commands_end: Int
+  uuid: Int
   signed: Bool
   signature: Int
   kept: Int
@@ -110,8 +129,64 @@ def read_layout(base: Bytes) -> Result[Layout]
   return error(BAD_COMMANDS) if size > MAX_COMMANDS or HEADER_SIZE + size > base.size or count > size / 8
 
   commands_end = HEADER_SIZE + size
+  found = try read_commands(base, count, commands_end)
+  # Each program needs a build UUID of its own, made from the one that the linker wrote.
+  return error("it does not have one LC_UUID") if found.uuids.size != 1
+
+  segments = found.segments
+  text = try named(segments, "__TEXT")
+  linkedit = try named(segments, "__LINKEDIT")
+  return error("its __TEXT does not start the file") if text.offset != 0 or text.size < commands_end
+
+  last = segments.all? do |segment: Segment| segment.at == linkedit.at or before?(segment, linkedit) end
+  return error("__LINKEDIT is not its last segment") if !last or linkedit.offset + linkedit.size != base.size
+
+  signed = found.signatures.size == 1
+  place = commands_end
+  kept = base.size
+  if signed
+    place = found.signatures[0]
+    kept = u32(base, place + 8)
+    if kept < linkedit.offset or kept + u32(base, place + 12) != base.size
+      return error("its signature is not at its end")
+    end
+
+    if kept + 4 > base.size or u32(base, kept) != SIGNATURE_START
+      return error("its signature does not start where it says")
+    end
+  elsif !free?(base, text, commands_end)
+    return error("it has no signature, and no room for one")
+  end
+
+  return error("its string table is not before its signature") if found.strings_end > kept
+
+  # The size of a page of memory, not of the pages that the signature covers.
+  memory_page = 4096
+  if cpu == ARM64
+    memory_page = 16_384
+  end
+
+  ok(
+    Layout(
+      segments: segments,
+      text: text,
+      linkedit: linkedit,
+      count: count,
+      commands_end: commands_end,
+      uuid: found.uuids[0],
+      signed: signed,
+      signature: place,
+      kept: kept,
+      memory_page: memory_page,
+    ),
+  )
+end
+
+def read_commands(base: Bytes, count: Int, commands_end: Int) -> Result[Commands]
   segments: List[Segment] = []
+  uuids: List[Int] = []
   signatures: List[Int] = []
+  strings_end = 0
   at = HEADER_SIZE
   for _ in 0...count
     return error(BAD_COMMANDS) if at + 8 > commands_end
@@ -122,6 +197,17 @@ def read_layout(base: Bytes) -> Result[Layout]
     kind = u32(base, at)
     if kind == SEGMENT_64
       segments = segments.push(try read_segment(base, at, length))
+    elsif kind == SYMTAB or kind == UUID
+      return error(BAD_COMMANDS) if length != 24
+
+      if kind == UUID
+        uuids = uuids.push(at)
+      else
+        stop = u32(base, at + 16) + u32(base, at + 20)
+        if stop > strings_end
+          strings_end = stop
+        end
+      end
     elsif kind == CODE_SIGNATURE
       return error(BAD_COMMANDS) if length != 16
 
@@ -133,44 +219,7 @@ def read_layout(base: Bytes) -> Result[Layout]
 
   return error(BAD_COMMANDS) if at != commands_end or signatures.size > 1
 
-  text = try named(segments, "__TEXT")
-  linkedit = try named(segments, "__LINKEDIT")
-  return error("its __TEXT does not start the file") if text.offset != 0 or text.size < commands_end
-
-  last = segments.all? do |segment: Segment| segment.at == linkedit.at or before?(segment, linkedit) end
-  return error("__LINKEDIT is not its last segment") if !last or linkedit.offset + linkedit.size != base.size
-
-  signed = signatures.size == 1
-  place = commands_end
-  kept = base.size
-  if signed
-    place = signatures[0]
-    kept = u32(base, place + 8)
-    if kept < linkedit.offset or kept + u32(base, place + 12) != base.size
-      return error("its signature is not at its end")
-    end
-  elsif !free?(base, text, commands_end)
-    return error("it has no signature, and no room for one")
-  end
-
-  # The size of a page of memory, not of the pages that the signature covers.
-  memory_page = 4096
-  if cpu == ARM64
-    memory_page = 16_384
-  end
-
-  ok(
-    Layout(
-      text: text,
-      linkedit: linkedit,
-      count: count,
-      commands_end: commands_end,
-      signed: signed,
-      signature: place,
-      kept: kept,
-      memory_page: memory_page,
-    ),
-  )
+  ok(Commands(segments: segments, uuids: uuids, signatures: signatures, strings_end: strings_end))
 end
 
 def read_segment(base: Bytes, at: Int, length: Int) -> Result[Segment]
@@ -207,7 +256,7 @@ end
 
 # Whether the 16 bytes after the load commands can hold one more: no section of __TEXT has them, and they are zeros.
 def free?(base: Bytes, text: Segment, at: Int) -> Bool
-  return false if text.sections == 0 or at + 16 > base.size
+  return false if text.sections == 0 or at + 16 > text.size
 
   for section in 0...text.sections
     return false if u32(base, text.at + SEGMENT_SIZE + section * SECTION_SIZE + 48) < at + 16
@@ -221,9 +270,12 @@ def find_slot(base: Bytes, layout: Layout) -> Result[Int]
   return error("it has no place for a program") if found.size != 1
 
   at = found[0]
-  if at < layout.commands_end + 16 or at + CarriedFile.SLOT_SIZE > layout.linkedit.offset
-    return error("it has no place for a program")
+  stop = at + CarriedFile.SLOT_SIZE
+  inside = layout.segments.any? do |segment: Segment|
+    segment.at != layout.linkedit.at and segment.offset <= at and stop <= segment.offset + segment.size
   end
+
+  return error("its slot is not in a segment") if at < layout.commands_end + 16 or !inside
 
   numbers = base.slice(at + CarriedFile.MAGIC_SIZE, CarriedFile.SLOT_SIZE - CarriedFile.MAGIC_SIZE)
   return error("it carries a program already") if numbers.to_a.any? do |byte: Int| byte != 0 end
@@ -241,6 +293,13 @@ def changed(base: Bytes, size: Int, edits: List[Edit]) -> Result[List[Bytes]]
   end
 
   ok(parts.push(base.slice(at, size - at)))
+end
+
+# The UUID of the program: from the old one and the payload, so the same input gives the same one. Its version is 8, a
+# hash of another kind (RFC 9562).
+def build_uuid(old: Bytes, payload: CarriedFile.Payload) -> List[Int]
+  hash = OpenSSL.Digest.sha256(Bytes.concat([old].concat(payload.pieces))).to_a
+  hash.take(16).set(6, hash[6] % 16 + 0x80).set(8, hash[8] % 64 + 0x80)
 end
 
 def edit_place(edit: Edit) -> Int = edit.at
