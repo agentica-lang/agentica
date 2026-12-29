@@ -12,6 +12,7 @@
 #include <wchar.h>
 
 typedef union { uint64_t alignment; unsigned char bytes[512]; } directory_snapshot;
+typedef struct { const char *name; ULONG tag; DWORD access; } swap_case;
 
 static wchar_t victim[4096], away[4096], outside[4096];
 static directory_snapshot snapshot;
@@ -20,6 +21,7 @@ static unsigned race_mode, intercepted;
 static bool forbid_open;
 static void (*during_removal)(void);
 static void (*before_open_of_tree)(void);
+static NTSTATUS tree_status;
 
 static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
                                   LPSECURITY_ATTRIBUTES security, DWORD creation,
@@ -50,13 +52,16 @@ static NTSTATUS NTAPI act_then_open(PHANDLE file, ACCESS_MASK access, POBJECT_AT
                                     PIO_STATUS_BLOCK status, PLARGE_INTEGER allocation, ULONG file_attributes,
                                     ULONG share, ULONG disposition, ULONG options, PVOID extended, ULONG extended_size) {
   const UNICODE_STRING *name = attributes->ObjectName;
-  if (before_open_of_tree && name->Length == 4 * sizeof(wchar_t) && wmemcmp(name->Buffer, L"tree", 4) == 0) {
+  bool tree = name->Length == 4 * sizeof(wchar_t) && wmemcmp(name->Buffer, L"tree", 4) == 0;
+  if (tree && before_open_of_tree) {
     void (*act)(void) = before_open_of_tree;
     before_open_of_tree = NULL;
     act();
   }
-  return NtCreateFile(file, access, attributes, status, allocation, file_attributes, share, disposition, options,
-                      extended, extended_size);
+  NTSTATUS result = NtCreateFile(file, access, attributes, status, allocation, file_attributes, share, disposition,
+                                 options, extended, extended_size);
+  if (tree) tree_status = result;
+  return result;
 }
 
 #define NtCreateFile act_then_open
@@ -181,83 +186,119 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
   assert(GetFileAttributesW(shared) == INVALID_FILE_ATTRIBUTES);
 }
 
-static wchar_t hollow[4096], beyond[4096];
-static DWORD swap_access;
+static wchar_t hollow[4096], beyond[4096], beyond_tree[4096], beyond_kept[4096];
+static const swap_case *swap;
+static bool swapped;
 
-/* Makes the empty folder `hollow` a junction to `beyond` through a handle with only swap_access. */
-static void make_hollow_a_junction(void) {
-  union { ULONG alignment; unsigned char bytes[16384]; } buffer = {0};
-  wchar_t substitute[4200];
-  int length = swprintf(substitute, 4200, L"\\??\\%ls", beyond);
-  assert(length > 0);
-  /* The system does not turn '/' into '\\' in this name. */
-  for (wchar_t *at = substitute; *at; at++) if (*at == L'/') *at = L'\\';
-  USHORT name = (USHORT)((size_t)length * sizeof(wchar_t));
-  /* REPARSE_DATA_BUFFER of a mount point, which the user headers lack: the tag, the length of what follows the first
-     8 bytes, the offset and length of the substitute and print names, and both names with their final zeros. */
-  ULONG tag = IO_REPARSE_TAG_MOUNT_POINT;
-  USHORT fields[] = {(USHORT)(name + 12), 0, 0, name, (USHORT)(name + sizeof(wchar_t)), 0};
-  assert(20u + name <= sizeof buffer.bytes);
-  memcpy(buffer.bytes, &tag, sizeof tag);
-  memcpy(buffer.bytes + 4, fields, sizeof fields);
-  memcpy(buffer.bytes + 16, substitute, name);
-  HANDLE folder = CreateFileW(hollow, swap_access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-  assert(folder != INVALID_HANDLE_VALUE);
-  DWORD returned;
-  BOOL made = DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.bytes, 20u + name, NULL, 0, &returned, NULL);
-  if (!made) fprintf(stderr, "junction with access %lx: error %lu\n", swap_access, GetLastError());
-  assert(made);
-  assert(CloseHandle(folder));
+static bool exists(const wchar_t *path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+
+/* A symbolic link through FSCTL_SET_REPARSE_POINT needs the privilege enabled, not only held. */
+static bool enable_symlink_privilege(void) {
+  HANDLE token;
+  assert(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token));
+  TOKEN_PRIVILEGES privileges = {.PrivilegeCount = 1, .Privileges = {{.Attributes = SE_PRIVILEGE_ENABLED}}};
+  assert(LookupPrivilegeValueW(NULL, L"SeCreateSymbolicLinkPrivilege", &privileges.Privileges[0].Luid));
+  bool enabled = AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS;
+  assert(CloseHandle(token));
+  return enabled;
 }
 
-/* An empty parent that becomes a junction while the removal holds it: an open relative to the held handle still
-   looks in the folder itself, never in the target of the junction. */
-static void check_a_held_parent_that_becomes_a_junction(const wchar_t *root) {
-  wchar_t beyond_tree[4096], kept[4096], hollow_tree[4096], through[4096];
+/* Makes the empty folder `hollow` a link to `beyond` through a handle with only swap->access: a junction, or a
+   directory symbolic link whose target is relative. */
+static void make_hollow_a_link(void) {
+  union { ULONG alignment; unsigned char bytes[16384]; } buffer = {0};
+  bool junction = swap->tag == IO_REPARSE_TAG_MOUNT_POINT;
+  wchar_t target[4200] = L"beyond";
+  if (junction) assert(swprintf(target, 4200, L"\\??\\%ls", beyond) > 0);
+  /* The system does not turn '/' into '\\' in this name. */
+  for (wchar_t *at = target; *at; at++) if (*at == L'/') *at = L'\\';
+  USHORT name = (USHORT)(wcslen(target) * sizeof(wchar_t));
+  /* REPARSE_DATA_BUFFER, which the user headers lack: the tag, the length of what follows the first 8 bytes, the
+     offset and length of the substitute name and of an empty print name, the flags of a symbolic link (1: relative),
+     and both names with their final zeros. */
+  size_t names = junction ? 16 : 20, size = names + name + 2 * sizeof(wchar_t);
+  USHORT fields[] = {(USHORT)(size - 8), 0, 0, name, (USHORT)(name + sizeof(wchar_t)), 0};
+  assert(size <= sizeof buffer.bytes);
+  memcpy(buffer.bytes, &swap->tag, sizeof swap->tag);
+  memcpy(buffer.bytes + 4, fields, sizeof fields);
+  if (!junction) buffer.bytes[16] = 1;
+  memcpy(buffer.bytes + names, target, name);
+  HANDLE folder = CreateFileW(hollow, swap->access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  DWORD returned;
+  swapped = folder != INVALID_HANDLE_VALUE &&
+            DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.bytes, (DWORD)size, NULL, 0, &returned, NULL);
+  if (!swapped) fprintf(stderr, "%s, access %lx: cannot make the link, error %lu\n", swap->name, swap->access,
+                        GetLastError());
+  if (folder != INVALID_HANDLE_VALUE) CloseHandle(folder);
+}
+
+/* Prints the outcome of one case and gives 1 when it is not safe. */
+static unsigned swap_outcome(const char *step, bool opened, int error, bool accepted) {
+  wchar_t through[4096];
+  child_path(through, hollow, L"tree\\keep");
+  bool leads = exists(through), kept = exists(beyond_kept), safe = swapped && leads && kept && !opened && accepted;
+  fprintf(stderr, "%s, access %lx, %s: %s, opened %d, errno %d, status %08lx, link leads there %d, kept %d\n",
+          swap->name, swap->access, step, safe ? "safe" : "NOT SAFE", opened, error, (unsigned long)tree_status, leads,
+          kept);
+  return safe ? 0 : 1;
+}
+
+/* An empty parent that becomes a link while the removal holds it. Whatever error Windows gives, nothing behind the
+   link may be opened or removed. Every case runs before the assert, so one run answers all of them. */
+static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
+  static const swap_case cases[] = {
+    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_DATA},
+    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_ATTRIBUTES},
+    {"relative symlink", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_DATA},
+    {"relative symlink", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES},
+  };
+  wchar_t hollow_tree[4096];
   child_path(hollow, root, L"hollow");
   child_path(hollow_tree, hollow, L"tree");
-  child_path(through, hollow_tree, L"keep");
   child_path(beyond, root, L"beyond");
   child_path(beyond_tree, beyond, L"tree");
-  child_path(kept, beyond_tree, L"keep");
-  assert(CreateDirectoryW(beyond, NULL) && CreateDirectoryW(beyond_tree, NULL));
-  make_file(kept);
+  child_path(beyond_kept, beyond_tree, L"keep");
+  assert(CreateDirectoryW(beyond, NULL));
   HANDLE base = CreateFileW(root, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, REMOVE_PARENT_SHARE, NULL, OPEN_EXISTING,
                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
   assert(base != INVALID_HANDLE_VALUE);
-  const DWORD accesses[] = {FILE_WRITE_DATA, FILE_WRITE_ATTRIBUTES};
-  for (size_t k = 0; k < sizeof accesses / sizeof accesses[0]; k++) {
-    swap_access = accesses[k];
+  bool symlinks = enable_symlink_privilege();
+  unsigned unsafe = 0;
+  for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+    swap = &cases[k];
+    if (swap->tag == IO_REPARSE_TAG_SYMLINK && !symlinks) {
+      fprintf(stderr, "%s, access %lx: skipped, no privilege to make one\n", swap->name, swap->access);
+      continue;
+    }
+    if (!exists(beyond_tree)) assert(CreateDirectoryW(beyond_tree, NULL));
+    if (!exists(beyond_kept)) make_file(beyond_kept);
     assert(CreateDirectoryW(hollow, NULL));
     HANDLE held = remove_open_relative(base, L"hollow", 6, true, false, false);
     assert(held != INVALID_HANDLE_VALUE);
-    make_hollow_a_junction();
-    assert(GetFileAttributesW(through) != INVALID_FILE_ATTRIBUTES);
-    for (int as_parent = 0; as_parent <= 1; as_parent++) {
+    make_hollow_a_link();
+    for (int parent = 0; parent <= 1; parent++) {
       errno = 0;
-      HANDLE entry = remove_open_relative(held, L"tree", 4, as_parent, false, !as_parent);
+      HANDLE entry = remove_open_relative(held, L"tree", 4, parent, false, !parent);
       int error = errno;
-      if (entry != INVALID_HANDLE_VALUE || error != ENOENT)
-        fprintf(stderr, "held junction, access %lx, as parent %d: opened %d, errno %d\n", swap_access, as_parent,
-                entry != INVALID_HANDLE_VALUE, error);
-      assert(entry == INVALID_HANDLE_VALUE && error == ENOENT);
+      bool opened = entry != INVALID_HANDLE_VALUE;
+      if (opened) CloseHandle(entry);
+      unsafe += swap_outcome(parent ? "open as a parent" : "open to remove", opened, error,
+                             error == ENOENT || error == ELOOP);
     }
     assert(CloseHandle(held));
     assert(RemoveDirectoryW(hollow));
 
     assert(CreateDirectoryW(hollow, NULL));
-    before_open_of_tree = make_hollow_a_junction;
+    swapped = false;
+    before_open_of_tree = make_hollow_a_link;
     int result = remove_wide(hollow_tree);
-    bool survived = GetFileAttributesW(kept) != INVALID_FILE_ATTRIBUTES;
-    if (result != 0 || !survived)
-      fprintf(stderr, "removal through a held junction, access %lx: result %d, kept %d\n", swap_access, result,
-              survived);
-    assert(before_open_of_tree == NULL && survived && result == 0);
-    assert(GetFileAttributesW(through) != INVALID_FILE_ATTRIBUTES);
+    before_open_of_tree = NULL;
+    unsafe += swap_outcome("whole removal", false, result, result == 0 || result == ENOENT || result == ELOOP);
     assert(RemoveDirectoryW(hollow));
   }
   assert(CloseHandle(base));
+  assert(unsafe == 0);
   assert(remove_wide(beyond) == 0);
 }
 
@@ -333,13 +374,14 @@ int main(void) {
     assert(memcmp(data, "preserve", sizeof data) == 0);
   }
   check_renames_beside_a_removal(root);
-  check_a_held_parent_that_becomes_a_junction(root);
+  check_a_held_parent_that_becomes_a_link(root);
   assert(CloseHandle(keep));
   assert(DeleteFileW(sentinel));
   assert(RemoveDirectoryW(outside));
   assert(RemoveDirectoryW(root));
   free(directory);
-  puts("Windows deterministic remove races passed (vanish, directory, symlink, rename beside a removal, parent turned junction)");
+  puts("Windows deterministic remove races passed "
+       "(vanish, directory, symlink, rename beside a removal, parent turned link)");
   return 0;
 }
 #else
