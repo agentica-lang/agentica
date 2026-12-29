@@ -588,7 +588,8 @@ def test_tasks_that_collect_and_move_beside_kernels_keep_their_values(build, sto
 
 
 # Each task makes its lists and Bytes once, in the turn that starts its first walk, and another task collects at every
-# turn: so they move between two passes of a walk. A task has young values only after 32 KiB of others, here `text`.
+# turn. A task has young values only after 32 KiB of others, here `text`. On more schedulers the other task may collect
+# only after all the walks: so a task walks until it saw a collection, and once more, and moves at a pass of that walk.
 WALKS = program("""\
 def walk(xs: List[Int], ys: List[Float], data: Bytes) -> Float
   total = 0.0
@@ -604,6 +605,8 @@ def walk(xs: List[Int], ys: List[Float], data: Bytes) -> Float
   total
 end
 """, main="""\
+  GC.start()
+  collects = GC.stat.count > 0
   collector = Task.spawn do
     while true
       GC.start()
@@ -618,11 +621,17 @@ end
     xs = ints.reverse
     ys = floats.reverse
     data = text.bytes
-    total = 0.0
-    for _ in 0...10
-      total += walk(xs, ys, data)
+    before = GC.stat.count
+    first = walk(xs, ys, data)
+    same = true
+    walks = 1
+    seen = false
+    while walks < 10 or (collects and !seen)
+      seen = GC.stat.count > before
+      same = walk(xs, ys, data) == first and same
+      walks += 1
     end
-    ok(total)
+    ok("#{first} #{same}")
   end
   Task.cancel(collector)
   puts(sums)
@@ -639,10 +648,10 @@ def test_lists_and_bytes_that_move_at_a_pass_are_read_where_they_are(build, sche
     assert counters["entries"] >= 400 + counters["passes"] and counters["passes"] > 16_000, counters
     assert counters["give_ups"] == 0, counters
     # A build without the collector (the sanitizers) moves nothing here. Without the walks no task moves more than 2 values
-    # at once. On more schedulers a walk may end before the next collection.
+    # at once.
     if "no libgc" not in run([*vm_command(), "--version"], env=vm_environment()).stdout:
-        moved = len(re.findall(r"evacuate task=\d+ copied=\d\d", text))
-        assert moved >= (30 if schedulers == "1" else 1), text[-2000:]
+        moved = set(re.findall(r"evacuate task=(\d+) copied=\d\d", text))
+        assert len(moved) == 40, text[-2000:]
 
 
 EXTERN = """\

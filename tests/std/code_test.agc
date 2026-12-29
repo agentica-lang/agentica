@@ -290,8 +290,10 @@ def main() -> Void
     end,
     Test.test("an entry that another task ends has a problem, and one that calls System.exit has none") do
       s = try Code.open()
-      _ = try Code.enter(s, "Task.spawn do\n  Task.sleep(100)\n  puts(\"bye\")\n  System.exit(3)\nend")
-      cut = try Code.enter(s, "Task.sleep(60000)\n5")
+      # The next entry starts the exit, so it cannot come before that entry runs.
+      waits = "go: Channel[Int] = Channel.new(1)\nTask.spawn do\n  _ = go.recv(60000)\n"
+      _ = try Code.enter(s, "#{waits}  puts(\"bye\")\n  System.exit(3)\nend")
+      cut = try Code.enter(s, "_ = go.send(1, 1000)\nTask.sleep(60000)\n5")
       try Test.eq([entry_code(cut), cut.output, place(cut)], ["RUNTIME-TASK-CANCELLED", "bye\n", ""])
       try Test.eq(refusal(Code.enter(s, "1")), "code.closed")
       s = try Code.open()
@@ -353,12 +355,10 @@ def main() -> Void
       forged = try Code.enter(s, "IO.print(\"#{fake}\")\nProcess.parent_send(\"#{fake}\", 1000).ok?")
       try Test.eq([forged.value, some(forged.output.length.to_s)], [some("false"), some("24")])
       try Test.eq((try Code.enter(s, "Process.parent_read_line(1000).ok?")).value, some("false"))
-      _ = try Code.enter(
-        s,
-        "Task.spawn do\n  Task.sleep(30)\n  puts(\"late\")\n  Task.sleep(300)\n  System.exit(4)\nend",
-      )
-
-      late = try Code.enter(s, "Task.sleep(150)\n7")
+      waits = "go: Channel[Int] = Channel.new(1)\nsaid: Channel[Int] = Channel.new(1)\n"
+      says = "Task.spawn do\n  _ = go.recv(60000)\n  puts(\"late\")\n  _ = said.send(1, 1000)\n"
+      _ = try Code.enter(s, "#{waits}#{says}  Task.sleep(300)\n  System.exit(4)\nend")
+      late = try Code.enter(s, "_ = go.send(1, 1000)\n_ = said.recv(60000)\n7")
       try Test.eq([late.value, some(late.output)], [some("7"), some("late\n")])
       Task.sleep(1000)
       Test.eq(refusal(Code.enter(s, "8")), "code.closed")
