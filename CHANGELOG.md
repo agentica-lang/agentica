@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Task.pass()` gives the turn to the other ready tasks (#2434).
 - `@Native(pure)` functions of numbers and Bools are compiled to machine code with the system C compiler by `run`, `test` and `compile`; `--aot=off` turns it off (#2434).
 - Experimental: `AGENTICA_JIT_GENERATOR=asmjit` makes the JIT write its code with AsmJit, on Linux x86-64 (#2462).
+- `@Native(pure)` functions of numbers and Bools, which may read `List[Int]`, `List[Float]` and `Bytes`, are compiled to machine code with the system C compiler by `run`, `test` and `compile`; `--aot=off` turns it off (#2434).
 
 ### Changed
 

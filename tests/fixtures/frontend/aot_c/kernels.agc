@@ -48,8 +48,23 @@ end
 
 def alone(n: Int) -> Int = -n
 
+def reads(xs: List[Float], data: Bytes) -> Float
+  total = 0.0
+  for x in xs
+    total += x
+    Task.pass()
+  end
+
+  for i in 0...data.length
+    total += xs[data[i]]
+  end
+
+  total + xs.size.to_f
+end
+
 def main() -> Void
   puts(grid(5, 0.1, true))
   puts(fib(10) + alone(1))
   puts(even?(3))
+  puts(reads([0.5], "a".bytes.take(0)))
 end

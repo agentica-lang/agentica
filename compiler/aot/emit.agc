@@ -50,16 +50,16 @@ end
 private
 
 # The value of AGC_AOT_VERSION that this file writes C for.
-CONTRACT = 1
+CONTRACT = 2
 
 # The C operator of each opcode with a result and two operands, or one.
 BINARY = {
   "add-i": "add_i", "sub-i": "sub_i", "mul-i": "mul_i", "div-i": "div_i", "mod-i": "mod_i", "lt-i": "lt_i",
   "le-i": "le_i", "add-f": "add_f", "sub-f": "sub_f", "mul-f": "mul_f", "div-f": "div_f", "lt-f": "lt_f",
-  "le-f": "le_f", "eq": "eq", "ne": "ne", "same": "same",
+  "le-f": "le_f", "eq": "eq", "ne": "ne", "same": "same", "list-get": "list_get",
 }
 
-UNARY = {"neg-i": "neg_i", "neg-f": "neg_f", "not": "not"}
+UNARY = {"neg-i": "neg_i", "neg-f": "neg_f", "not": "not", "list-len": "list_size"}
 
 NAME_LIMIT = 40
 
@@ -345,8 +345,12 @@ def tail_lines(units: Map[Int, Unit], unit: Unit, index: Int, window: Int) -> Li
 end
 
 def builtin_lines(unit: Unit, kernel: Kernel.Kernel, placed: Kernel.Placed) -> List[String]
-  register = "r#{placed.instr.args[0]}"
-  return ["  if (!agc_aot_to_f(&#{register}, #{register})) goto give_up;"] if placed.instr.name == Kernel.TO_FLOAT
+  window = placed.instr.args[0]
+  register = "r#{window}"
+  if placed.instr.name != Kernel.PASS
+    args = registers(window, window + placed.instr.args[1]).join(", ")
+    return ["  if (!agc_aot_#{Kernel.OPERATORS[placed.instr.name]}(&#{register}, #{args})) goto give_up;"]
+  end
 
   after = placed.pc + 1
   [

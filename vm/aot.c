@@ -13,7 +13,8 @@ _Static_assert(sizeof(agc_aot_value) == sizeof(agc_value) && offsetof(agc_aot_va
                  offsetof(agc_aot_value, as) == offsetof(agc_value, as),
                "agc_aot_value is agc_value");
 _Static_assert((int)AGC_AOT_VOID == (int)AGC_T_VOID && (int)AGC_AOT_BOOL == (int)AGC_T_BOOL &&
-                 (int)AGC_AOT_INT == (int)AGC_T_INT && (int)AGC_AOT_FLOAT == (int)AGC_T_FLOAT,
+                 (int)AGC_AOT_INT == (int)AGC_T_INT && (int)AGC_AOT_FLOAT == (int)AGC_T_FLOAT &&
+                 (int)AGC_AOT_LIST == (int)AGC_T_LIST && (int)AGC_AOT_BYTES == (int)AGC_T_BYTES,
                "the tags are those of agc_tag");
 
 /* One entry: `call` first, as `more` gets a pointer to it. `given` is the steps given so far, `ended` that the turn has

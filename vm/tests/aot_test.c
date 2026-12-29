@@ -163,6 +163,46 @@ static void run_kernel(const agc_program *p, const agc_aot_function *kernel, con
          c->budget - after, passes, polls, gave_up, pc, before - after, stack);
 }
 
+/* TAG:PAYLOAD at *TEXT, which it moves on. */
+static agc_value read_scalar(char **text) {
+  uint32_t tag = (uint32_t)strtoul(*text, text, 10);
+  assert(**text == ':');
+  return agc_word_value(tag, strtoull(*text + 1, text, 10));
+}
+
+/* `[HOW:COUNT` and then each item as `,TAG:PAYLOAD`. HOW is how the list was made: 0 at once, 1 item by item, 2 with
+   its items as whole values, 3 as a slice of a longer one, 4 as Float32s, which no List[Float] has. */
+static agc_value read_list(char *text) {
+  long how = strtol(text + 1, &text, 10);
+  size_t n = strtoull(text + 1, &text, 10);
+  agc_value *items = agc_alloc(agc_size_mul(n + 1, sizeof *items));
+  for (size_t k = 0; k < n; k++) {
+    assert(*text == ',');
+    text++;
+    items[k] = read_scalar(&text);
+  }
+  assert(!*text);
+  if (how == 4) {
+    float *narrow = agc_alloc_atomic((n + 1) * sizeof *narrow);
+    for (size_t k = 0; k < n; k++) narrow[k] = (float)items[k].as.f;
+    return agc_list_value(agc_list_of_float32(narrow, n));
+  }
+  agc_list *l = agc_list_from_array(items, how == 1 ? 0 : n);
+  for (size_t k = 0; how == 1 && k < n; k++) l = agc_list_append(l, items[k]);
+  if (how == 2 && n) l = agc_list_set(agc_list_set(l, 0, agc_bool(true)), 0, items[0]);
+  if (how == 3) l = agc_list_slice(agc_list_concat(agc_list_repeat(agc_int(1), 37), l), 37, n);
+  assert(agc_list_len(l) == n);
+  return agc_list_value(l);
+}
+
+/* `b` and two hexadecimal digits for each byte. */
+static agc_value read_bytes(const char *text) {
+  size_t n = strlen(text + 1) / 2;
+  uint8_t *data = agc_alloc_atomic(n + 1);
+  for (size_t k = 0; k < n; k++) assert(sscanf(text + 1 + 2 * k, "%2" SCNx8, &data[k]) == 1);
+  return agc_bytes_value(agc_make_bytes(data, n));
+}
+
 static bool read_case(char *line, aot_case *c) {
   memset(c, 0, sizeof *c);
   int used = 0;
@@ -170,10 +210,8 @@ static bool read_case(char *line, aot_case *c) {
              &c->function, &c->budget, &c->max_depth, &c->window, &c->depth, &c->stop, &c->from, &c->to, &used) != 8)
     return false;
   for (char *word = strtok(line + used, " \n"); word; word = strtok(NULL, " \n")) {
-    uint32_t tag;
-    uint64_t payload;
-    if (c->argc == MAX_ARGUMENTS || sscanf(word, "%" SCNu32 ":%" SCNu64, &tag, &payload) != 2) return false;
-    c->argv[c->argc++] = agc_word_value(tag, payload);
+    if (c->argc == MAX_ARGUMENTS) return false;
+    c->argv[c->argc++] = *word == '[' ? read_list(word) : *word == 'b' ? read_bytes(word) : read_scalar(&word);
   }
   return true;
 }
@@ -217,7 +255,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s\n", why);
     return 3;
   }
-  static char line[8192];
+  static char line[1 << 20];
   while (fgets(line, sizeof line, stdin)) {
     aot_case c;
     if (!read_case(line, &c) || c.function >= program->function_count) {

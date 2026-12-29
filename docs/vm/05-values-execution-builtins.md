@@ -738,6 +738,13 @@ section says how the VM keeps its side.
   runs the jit copy of the loop (6.4), also with `--jit off`, where
   `agc_jit_idle` gives it a JIT that compiles nothing: code without kernels is
   interpreted up to 1.4 times slower there. The plain copy does not change.
+- **Lists and Bytes.** A kernel reads them in place: `agentica_aot.h` has the
+  start of `agc_list` and `agc_bytes`, and `vm/list.c` asserts that they agree.
+  It takes them only from its frame and makes none, so what it uses is in the
+  frame, a root of the collector, and no evacuation of its task runs inside a
+  turn. After a `Task.pass` they may have moved, and the kernel reads its
+  registers from the frame again; it keeps no pointer into one. An index
+  outside, or an item without the tag of a number, is a give-up.
 - **Steps.** A kernel starts with the steps that its turn holds, so a short call
   writes no shared memory. `more` takes the next ones from the budget, after it
   looked for the end of the run, a stop signal, a cancel and the crash of a

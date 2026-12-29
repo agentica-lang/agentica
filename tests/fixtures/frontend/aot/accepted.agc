@@ -1,4 +1,4 @@
-# Everything that fits: numbers, Bools, control flow, Task.pass, literal constants and calls. The golden has
+# Everything that fits: numbers, Bools, reads of lists and Bytes, control flow, Task.pass, literal constants and calls. The golden has
 # no refusal.
 @Native(pure, file)
 
@@ -7,6 +7,8 @@ SMALL = 3
 HALF = 0.5
 
 type Meters = Float
+
+type Ints = List[Int]
 
 def ints(a: Int, b: Int) -> Int = (((a + b) * (a - b)) / SMALL) % -b
 
@@ -75,7 +77,31 @@ def narrow(n: Int) -> Int8
   low
 end
 
+def lists(xs: List[Int], ys: List[Meters], more: Ints) -> Float
+  chosen = xs
+  if xs.size > 3
+    chosen = more
+  end
+
+  total = 0.0
+  for x in chosen
+    total += x.to_f * ys[x]
+  end
+
+  total + ys.at(0)
+end
+
+def bytes(data: Bytes, at: Int) -> Int
+  total = data[at] + data.at(0)
+  for byte in data
+    total += byte
+  end
+
+  total / data.length
+end
+
 def main() -> Void
+  puts(lists([1], [0.5, 1.5], []) + bytes("ab".bytes, 1).to_f)
   puts(ints(1, 2) + branches(3, false) + cases(4) + loops(5))
   puts(floats(1.0, 2.0) + mixed(3, 4.0))
   puts(compared(1, 2.0, true))

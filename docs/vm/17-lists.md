@@ -123,7 +123,9 @@ only `agc_alloc` and the size helpers, and takes no `agc_vm`.
   the build keeps interior pointers, so the object stays alive.
 - `agc_list` is an incomplete type outside `list.c` and `vm/list_impl.h` (`make
   vm-layers` checks the includes), so a site that reads the layout does not
-  compile.
+  compile. Two read it at fixed offsets, with asserts: compiled code
+  (`vm/jit/jit.h`) and kernels (`agc_aot_list` in `vm/agentica_aot.h`). A change
+  of the layout is a new `AGC_AOT_VERSION`.
 
 ### 17.5 Turn costs and step counts
 

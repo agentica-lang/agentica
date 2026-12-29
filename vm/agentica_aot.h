@@ -44,6 +44,10 @@
        allocates nothing, so this is up to `more`: it returns false, and never calls agc_fail, agc_stop or step_slow. It
        may allocate and collect (a timer that it fires), but never fails by a jump.
      - The registers stay where they are: no collection moves them and nothing grows the register stack.
+     - The lists and Bytes in the registers stay too. Only an evacuation moves one (vm/nursery.c), and none of a task runs
+       inside its turn. A kernel makes none and gets none but in the frame, so each one that it uses is in the frame as the
+       last saved point left it, where the collector finds it. After AGC_AOT_PASS they may have moved: the next entry
+       reads the registers from the frame again, and a kernel keeps no other pointer across.
      - AGC_AOT_STACK is free on the C stack. A scheduler thread has 8 MiB or more (vm/sync.c). With one scheduler the turns
        run on the main thread, whose size the system sets (on Windows the link, mk/vm.mk), so the VM asks for it once and
        takes no library when it is too small (unlimited is enough); only in UI mode (run_beside_main in vm/launch.c) they
@@ -81,7 +85,7 @@
    that is not a tail call. */
 
 /* Any change of this file that a built library can see is a new version. The VM loads only its own. */
-#define AGC_AOT_VERSION 1
+#define AGC_AOT_VERSION 2
 
 /* The steps between two calls of `more`. */
 #define AGC_AOT_WINDOW 100000
@@ -113,7 +117,24 @@ typedef struct {
   union { bool b; int64_t i; double f; void *p; } as;
 } agc_aot_value;
 
-enum { AGC_AOT_VOID = 0, AGC_AOT_BOOL = 2, AGC_AOT_INT = 3, AGC_AOT_FLOAT = 4 };
+enum { AGC_AOT_VOID = 0, AGC_AOT_BOOL = 2, AGC_AOT_INT = 3, AGC_AOT_FLOAT = 4, AGC_AOT_LIST = 6, AGC_AOT_BYTES = 27 };
+
+/* What a kernel reads of an agc_list (vm/list_impl.h) and of an agc_bytes (vm/value.h), which nothing writes once a
+   program has them. The items of a list are 32 to a leaf: whole leaves below `root`, a trie with 32 children a node, and
+   the last 1 to 32 in `tail`. With `kind` AGC_AOT_INT or AGC_AOT_FLOAT each item is 8 bytes without its tag, with 0 an
+   agc_aot_value, and with any other (the 4-byte items of a List[Float32]) the kernel gives up. vm/list.c asserts the
+   layout. */
+typedef struct {
+  size_t length;
+  const void *root;
+  uint32_t shift, kind;
+  char tail[];
+} agc_aot_list;
+
+typedef struct {
+  size_t length;
+  uint8_t data[];
+} agc_aot_bytes;
 
 typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
 
@@ -274,6 +295,52 @@ AGC_AOT_OP bool agc_aot_ne(agc_aot_value *to, agc_aot_value a, agc_aot_value b) 
 AGC_AOT_OP bool agc_aot_same(agc_aot_value *to, agc_aot_value a, agc_aot_value b) {
   if (!agc_aot_are(a, b, AGC_AOT_FLOAT)) return agc_aot_eq(to, a, b);
   *to = agc_aot_bool(a.as.f == b.as.f && !__builtin_signbit(a.as.f) == !__builtin_signbit(b.as.f));
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_list_size(agc_aot_value *to, agc_aot_value list) {
+  if (AGC_AOT_RARE(list.tag != AGC_AOT_LIST)) return false;
+  *to = agc_aot_int((int64_t)((const agc_aot_list *)list.as.p)->length);
+  return true;
+}
+
+/* A negative index is more than any length once it is unsigned. An item that is no number is for the interpreter: only
+   bytecode made by hand has one here. */
+AGC_AOT_OP bool agc_aot_list_get(agc_aot_value *to, agc_aot_value list, agc_aot_value index) {
+  if (AGC_AOT_RARE(list.tag != AGC_AOT_LIST || index.tag != AGC_AOT_INT)) return false;
+  const agc_aot_list *l = (const agc_aot_list *)list.as.p;
+  uint64_t at = (uint64_t)index.as.i;
+  if (AGC_AOT_RARE(at >= l->length)) return false;
+  const char *items = l->tail;
+  if (at < ((l->length - 1) & ~(size_t)31)) {
+    items = (const char *)l->root;
+    for (uint32_t shift = l->shift; shift; shift -= 5) items = ((const char *const *)(const void *)items)[(at >> shift) & 31];
+  }
+  if (AGC_AOT_RARE(l->kind == 0)) {
+    agc_aot_value item;
+    __builtin_memcpy(&item, items + (at & 31) * sizeof item, sizeof item);
+    if (item.tag != AGC_AOT_INT && item.tag != AGC_AOT_FLOAT) return false;
+    *to = item;
+    return true;
+  }
+  uint64_t word;
+  if (AGC_AOT_RARE(l->kind != AGC_AOT_INT && l->kind != AGC_AOT_FLOAT)) return false;
+  __builtin_memcpy(&word, items + (at & 31) * sizeof word, sizeof word);
+  *to = l->kind == AGC_AOT_INT ? agc_aot_int((int64_t)word) : agc_aot_float_bits(word);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_bytes_length(agc_aot_value *to, agc_aot_value bytes) {
+  if (AGC_AOT_RARE(bytes.tag != AGC_AOT_BYTES)) return false;
+  *to = agc_aot_int((int64_t)((const agc_aot_bytes *)bytes.as.p)->length);
+  return true;
+}
+
+AGC_AOT_OP bool agc_aot_bytes_at(agc_aot_value *to, agc_aot_value bytes, agc_aot_value index) {
+  if (AGC_AOT_RARE(bytes.tag != AGC_AOT_BYTES || index.tag != AGC_AOT_INT)) return false;
+  const agc_aot_bytes *b = (const agc_aot_bytes *)bytes.as.p;
+  if (AGC_AOT_RARE((uint64_t)index.as.i >= b->length)) return false;
+  *to = agc_aot_int(b->data[index.as.i]);
   return true;
 }
 
