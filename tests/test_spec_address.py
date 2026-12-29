@@ -50,6 +50,11 @@ RULES = {
         "CHECK-TYPE-MISMATCH", "inbox.address"),
     "an address is no constant": (
         "ALL: List[Address[Int]] = []\n\n" + main("puts(1)"), "CHECK-CONSTANT-TYPE", "[]"),
+    "an address is no constant after the same generic type with data": (
+        "ALL: Two = Two(a: Box(v: []), b: Box(v: []), c: Box(v: [ ]))\n\n"
+        "struct Box[T]\n  v: List[T]\nend\n\n"
+        "struct Two\n  a: Box[Int]\n  b: Box[Int]\n  c: Box[Address[Int]]\nend\n\n"
+        + main("puts(1)"), "CHECK-CONSTANT-TYPE", "[ ]"),
     "an address cannot be encoded": (
         main(INBOX, "puts(JSON.encode([inbox.address]))"), "CHECK-NOT-ENCODABLE", "[inbox.address]"),
     "an address is no set item": (

@@ -1026,6 +1026,15 @@ def test_an_error_in_a_shared_module_is_found_once(tmp_path, old, new):
     assert steps(tmp_path, "b", True, *names[1:]) < first * 1.25
 
 
+def test_a_table_of_constants_costs_the_same_for_a_large_type(tmp_path):
+    """Counted in VM steps. The check of a constant walks a type once, not once for each row."""
+    rows = "ROWS = [\n" + "".join("  Kind.C%d(%d),\n" % (i % 4, i) for i in range(600)) + "]\n\nenum Kind\n"
+    lay_out(tmp_path, {"k%d.agc" % cases: rows + "".join("  C%d(Int)\n" % i for i in range(cases)) + "end\n\n"
+                       + "def size() -> Int = ROWS.size\n" for cases in (4, 200)})
+    small, large = (steps(tmp_path, "b%d" % cases, False, "k%d.agc" % cases) for cases in (4, 200))
+    assert large < 2 * small, (small, large)
+
+
 def test_files_that_did_not_change_are_not_checked_again(tmp_path):
     """A run with nothing changed costs little beside the first one, also for one file, and an edit of a module costs
     the check of the files that reach it again and not of the others."""
