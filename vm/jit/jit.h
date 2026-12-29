@@ -415,6 +415,23 @@ _Static_assert((int)AGC_STATUS_COUNT <= (int)AGC_JIT_EXIT_STEP, "an agc_status v
 _Static_assert(AGC_JIT_EXIT_RESUME < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_RESTART < AGC_JIT_BLOCK_CODE,
                "a block call's answers are below any code address");
 
+/* The case labels of the UInt64 opcodes, which are one helper call each. */
+#define AGC_JIT_UINT64_OPS \
+  case AGC_OP_ADD_U: \
+  case AGC_OP_SUB_U: \
+  case AGC_OP_MUL_U: \
+  case AGC_OP_DIV_U: \
+  case AGC_OP_MOD_U: \
+  case AGC_OP_LT_U: \
+  case AGC_OP_LE_U:
+
+/* The one call from the policy (jit.c) to the code generator (walk.c): the machine code of F in *CODE, in memory that
+   the collector keeps and the caller copies to where it runs, so the code must not depend on its address. Returns its
+   size, or 0 to keep F interpreted (an operand or the code did not fit). It reads JIT's `program`, `trace`,
+   `sync_cores` and `max_depth`, and embeds the addresses of its `code` slots; it takes no lock, so schedulers may walk
+   different functions at once. */
+size_t agc_jit_walk(const agc_jit *jit, const agc_function *f, const uint8_t **code);
+
 /* A 32-bit offset written once the function is laid out: to the code of instruction `value` (LABEL), or to the exit
    stub that returns the exit word `value` (EXIT), or the status in eax with the pc in the high half of `value`
    (EXIT_STATUS, after a helper call), or to the epilogue with rax as it is (EPILOGUE). */
@@ -435,7 +452,7 @@ typedef struct {
    passes AGC_JIT_CODE_CAP; from then on nothing is written, and the function stays interpreted. `call_isb` (true
    unless the JIT's seals synchronize every core, agc_jit_use_sync) makes the arm64 emitter put isb before the branch
    of a native call. `tags[r]` is the tag that register r is known to hold where the code being written runs, or
-   AGC_JIT_TAG_UNKNOWN: the walk (emit_function) sets it after each instruction and the emitter only reads it
+   AGC_JIT_TAG_UNKNOWN: the walk (agc_jit_walk) sets it after each instruction and the emitter only reads it
    (agc_emit_known), to leave out a tag check that an earlier instruction of the same block already made. NULL in the
    C tests that call an emitter directly. `held` is the register whose payload the code of the instruction before
    left in the emitter's scratch register (rax on x86-64; the arm64 emitter holds none), or AGC_JIT_NO_REGISTER: the
@@ -475,7 +492,7 @@ static inline bool agc_emit_ints(const agc_emitter *e, agc_instr in) {
 #define AGC_EMIT_PAD 0xCC
 #endif
 
-/* What the two emitters share (jit.c). agc_emit_start empties E for a function of COUNT instructions;
+/* What the two emitters share (walk.c). agc_emit_start empties E for a function of COUNT instructions;
    agc_emit_patch records an offset to write once the function is laid out. agc_emit_patches, in agc_emit_end once
    the epilogue is written, links every patch with LINK (the jump at AT to TO): to its label, to the epilogue, or to
    the exit stub of its run of patches with the same exit word, which STUB lays out at the end of the code first. It
@@ -502,7 +519,7 @@ void agc_emit_equal(agc_emitter *e, agc_opcode op, agc_instr in, uint32_t pc);
 /* A Float operator or compare: two Floats inline, any other tags and a zero divisor through HELPER, the opcode's. */
 void agc_emit_float(agc_emitter *e, agc_opcode op, uint64_t helper, agc_instr in, uint32_t pc);
 void agc_emit_helper(agc_emitter *e, uint64_t helper, bool two, bool charged, agc_instr in, uint32_t pc);
-/* FIELD in up to three steps, which jit.c puts together: the struct in R[b] goes to a machine register, then the struct
+/* FIELD in up to three steps, which walk.c puts together: the struct in R[b] goes to a machine register, then the struct
    in its field INDEX takes its place (for each read of a chain but the last), then R[a] = the value of its field INDEX.
    A failed check leaves for the interpreter at PC, with no register of the frame written. */
 void agc_emit_struct(agc_emitter *e, uint32_t b, uint32_t pc);

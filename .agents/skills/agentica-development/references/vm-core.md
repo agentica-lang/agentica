@@ -239,10 +239,10 @@ Core layer; the design (modes, native calls, exits, helper contract) is
 - `AGENTICA_VM_TEST_JIT_BUDGET` sets a small budget (`AGC_JIT_BUDGET` work
   units, `AGC_JIT_CODE_CAP` bytes) for tests. The jit trace says `budget
   spent=work` or `spent=bytes` once.
-- A new instruction with code needs: a case in `has_code` and in the walk, its
+- A new instruction with code needs: a case in `has_code` and in `walk.c`, its
   `agc_emit_*` in both emitters (`emit_x64.c`, `emit_a64.c`), a case in
   `jit_test.c`, `jit_a64_test.c` and `tests/test_vm_jit.py`. `track_tags`
-  (`jit.c`) forgets every known tag after it unless it has a case there: add
+  (`walk.c`) forgets every known tag after it unless it has a case there: add
   one only for code that calls nothing, with the tags that code checked or
   wrote. On x86-64, code that ends with a register's payload in `rax` on every
   path sets `next_held`; code after an entry may rely only on the frame's
