@@ -424,13 +424,16 @@ struct Machine {
     cc.strb(t0.w(), reach(to, 1));
   }
 
-  /* Jumps. A `far` one goes over a `b`. */
+  /* Jumps. A `far` one goes over a `b`. The `nop` keeps `next` in a block of its own: with a label right after it AsmJit
+     makes one block of both, and when that one has its registers from another way in, the jump to `next` goes to code
+     that moves them, at the end of the function. */
 
   template <typename Jump> void jump_over(Jump &&when_not, const Label &to) {
     Label next = cc.new_label();
     when_not(next);
     cc.b(to);
     cc.bind(next);
+    cc.nop();
   }
   void jump(const Label &to) { cc.b(to); }
   void jump_if(CondCode when, const Label &to) {

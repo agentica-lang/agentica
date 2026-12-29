@@ -544,12 +544,13 @@ returns.
 - **Two code generators.** The default one is our own: `vm/jit/walk.c` and the
   emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
   AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on
-  Linux x86-64 and arm64 only and off by default: `AGENTICA_JIT_GENERATOR=asmjit` turns it
-  on, with any mode. Another word, or a binary without AsmJit, exits 2. One
-  generator writes the code of a whole run (`agc_jit.asmjit`, which `compile` in
-  `vm/jit/jit.c` reads), since the code of one cannot call the code of the
-  other. The policy, the exits and the helpers are the same. The points below
-  are the default generator's; "AsmJit" at the end says what differs.
+  Linux x86-64 and arm64 only and off by default:
+  `AGENTICA_JIT_GENERATOR=asmjit` turns it on, with any mode. Another word, or a
+  binary without AsmJit, exits 2. One generator writes the code of a whole run
+  (`agc_jit.asmjit`, which `compile` in `vm/jit/jit.c` reads), since the code of
+  one cannot call the code of the other. The policy, the exits and the helpers
+  are the same. The points below are the default generator's; "AsmJit" at the
+  end says what differs.
 - **Native calls.** A `CALL`, or a `CALL_VALUE` (a block, a closure or `&name`),
   of a function that has code is a native call: compiled code pushes the frame
   and calls the callee's code, up to `AGC_JIT_NATIVE_DEPTH` (256) deep; the
