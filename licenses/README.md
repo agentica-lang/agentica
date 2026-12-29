@@ -32,6 +32,9 @@ Agentica is licensed under the Apache License 2.0 with the LLVM exception (SPDX:
     `LICENSE.txt`;
   - libffi (`vm/third_party/libffi`, built into the Linux x86_64 binary for the
     native calls): MIT, with its license in `LICENSE`;
+  - AsmJit (`vm/third_party/asmjit`, built into the Linux x86_64 binary as the
+    second code generator of the JIT): zlib license, with its license in
+    `LICENSE.md`;
   - zlib (`vm/third_party/zlib`, v1.3.1, codec sources used by `Zlib`):
     zlib license, with its license in `LICENSE`;
   - the shortest Float digits in `vm/value.c`, derived from Ryu (Copyright
