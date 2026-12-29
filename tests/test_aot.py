@@ -30,7 +30,7 @@ LEAST, MOST = -2**63, 2**63 - 1
 INTS = [LEAST, LEAST + 1, -3037000500, -7, -2, -1, 0, 1, 2, 7, 63, 2**53 + 1, MOST - 1, MOST]
 FLOATS = [0.0, -0.0, 1.0, -1.5, 0.1, 1e308, -1e308, 5e-324, float("inf"), float("-inf"), float("nan")]
 
-Ran = collections.namedtuple("Ran", "outcome steps passes polls gave_up pc bytecode c_stack")
+Ran = collections.namedtuple("Ran", "outcome steps passes polls gave_up pc bytecode c_stack cost")
 
 
 @pytest.fixture(scope="module")
@@ -68,9 +68,11 @@ class Program(Library):
         ran = []
         for case, expected, line in zip(cases, lines[::2], lines[1::2]):
             got, _, events = line.partition("; ")
+            expected, _, cost = expected.partition("; cost=")
             assert got == expected, "%s: %s" % (case, events)
             outcome, _, steps = got.rpartition(" steps=")
             ran.append(Ran(outcome, int(steps), *(int(part.partition("=")[2]) for part in events.split())))
+            assert ran[-1].gave_up or ran[-1].cost == int(cost), "%s: %s, not %s" % (case, events, cost)
         return ran
 
 
@@ -639,6 +641,178 @@ def test_a_read_gives_what_the_bytecode_gives(build, cases):
     for (_, _, (_, _, _, depth, *_)), one in zip(cases, ran, strict=True):
         failed = one.outcome.startswith("RUNTIME-")
         assert one.gave_up == 1 if failed else depth == 0 or one.gave_up == 0, one
+
+
+PARSER = program(
+    looped("index", "data: Bytes, byte: Int, from: Int", "Int", "data.index(byte, from).unwrap!"),
+    looped("first", "data: Bytes, byte: Int", "Int", "Bytes.index(data, byte).unwrap!"),
+    looped("number", "data: Bytes, start: Int, length: Int", "Int", "data.to_i(start, length).unwrap!"), """\
+def scan(data: Bytes) -> Int
+  total = 0
+  at = 0
+  while at < data.size
+    feed = data.index(10, at).unwrap!
+    items = data.to_i(at + 1, feed - at - 2).unwrap!
+    at = feed + 1
+    for _ in 0...items
+      feed = data.index(10, at).unwrap!
+      return -1 if data[at] != 36
+
+      stop = feed + 1 + data.to_i(at + 1, feed - at - 2).unwrap!
+      at = feed + 1
+      while at < stop
+        total = (total * 31 + data[at]) % 1000000007
+        at += 1
+      end
+
+      at += 2
+    end
+  end
+
+  total
+end
+""", """\
+def fields(data: Bytes, rounds: Int) -> Int
+  total = 0
+  for i in 0...rounds
+    total += data.index(10, i).unwrap!
+  end
+
+  total
+end
+""")
+
+
+def index_of(data, byte, start=0):
+    """What Bytes.index gives, by Python: None for nothing found."""
+    start += len(data) if start < 0 else 0
+    if not (0 <= start <= len(data) and 0 <= byte <= 255):
+        return None
+    at = data.find(byte, start)
+    return None if at < 0 else at
+
+
+def number_of(data, start, length):
+    """What Bytes.to_i gives, by Python: None for a range outside, no number or one that is no Int64."""
+    if start < 0 or length < 0 or start + length > len(data) or not re.fullmatch(rb"[+-]?[0-9]+", data[start:start + length]):
+        return None
+    number = int(data[start:start + length])
+    return number if LEAST <= number <= MOST else None
+
+
+PEERS = {"index": index_of, "first": index_of, "number": number_of}
+OUTSIDE = [LEAST, MOST, 2**32]
+NUMERAL = st.one_of(st.sampled_from(["", "+", "-", "+-1", "1 ", " 1", "0x1", "\u0661", str(LEAST), str(MOST), str(LEAST - 1), str(MOST + 1),
+                                     "+" + str(MOST), "99999999999999999999", "-0", "1/", "1:"]),
+                    st.integers(LEAST * 2, MOST * 2).map(str),
+                    st.builds(lambda sign, zeros, number: sign + "0" * zeros + str(number), st.sampled_from(["", "+", "-"]),
+                              st.integers(0, 200), st.integers(0, MOST + 2)))
+
+
+@st.composite
+def searches(draw):
+    data = draw(st.one_of(st.binary(max_size=200), st.text("ab\n\xff", max_size=200).map(lambda text: text.encode("latin-1"))))
+    byte = draw(st.one_of(st.sampled_from([10, 97, 255, 0, 128, -1, 256, 266, LEAST, MOST]), st.integers(0, 255)))
+    start = draw(st.one_of(st.integers(-len(data) - 2, len(data) + 2), st.sampled_from(OUTSIDE)))
+    return draw(st.sampled_from([("index", (data, byte, start)), ("first", (data, byte))]))
+
+
+@st.composite
+def numerals(draw):
+    before, numeral, after = draw(st.binary(max_size=5)), draw(NUMERAL).encode(), draw(st.binary(max_size=5))
+    data, exact = before + numeral + after, (len(before), len(numeral))
+    around = st.tuples(st.integers(-2, len(data) + 2), st.integers(-2, len(data) + 2))
+    outside = st.sampled_from([(1, MOST), (MOST, 1), (LEAST, 1), (0, LEAST), (MOST, MOST)])
+    return "number", (data, *draw(st.one_of(st.just(exact), around, outside)))
+
+
+@settings(max_examples=300 if SLOW else 60, deadline=None)
+@given(asked=st.lists(st.one_of(searches(), numerals()), min_size=1, max_size=40))
+def test_a_search_and_a_numeral_give_what_python_and_the_bytecode_give(build, asked):
+    ran = build(PARSER, "cc").compare([case(name, *args) for name, args in asked])
+    for (name, args), one in zip(asked, ran, strict=True):
+        expected = PEERS[name](*args)
+        # Only what has no answer leaves the C.
+        assert one.gave_up == (expected is None), (name, args, one)
+        assert one.outcome.startswith("RUNTIME-") if expected is None else one.outcome == word(expected), (name, args, one)
+
+
+@pytest.mark.parametrize("cc, flags", WARNED, ids=[" ".join([cc, *flags[:2]]) for cc, flags in WARNED])
+def test_the_edges_of_a_search_and_of_a_numeral(build, cc, flags):
+    asked = [("index", (data, byte, start)) for data in [b"", b"\n", b"ab\n\xff\n", b"a" * 64 + b"\n"] for byte in [-1, 0, 10, 255, 256]
+             for start in [LEAST, -66, -65, -5, -1, 0, 1, 5, 64, 65, 66, MOST]]
+    asked += [("number", (text, 0, len(text))) for text in [
+        b"", b"+", b"-", b"7", b"+7", b"-7", b"0" * 200 + b"9", b"-" + b"0" * 200 + b"9", b"12a", b"\xb1", b"1\xff", b"--1", b"/", b":",
+        *(b"%d" % number for number in [LEAST - 1, LEAST, LEAST + 1, MOST - 1, MOST, MOST + 1, 10 * MOST, 2**64, 2**64 + 1])]]
+    asked += [("number", (b"123", start, length)) for start in [LEAST, -1, 0, 2, 3, 4, MOST] for length in [LEAST, -1, 0, 1, 2, 3, 4, MOST]]
+    ran = build(PARSER, cc, flags).compare([case(name, *args) for name, args in asked])
+    for (name, args), one in zip(asked, ran, strict=True):
+        expected = PEERS[name](*args)
+        assert one.gave_up == (expected is None) and (expected is None or one.outcome == word(expected)), (name, args, one)
+
+
+def test_a_resp_parser_runs_whole_in_c(build):
+    parts = [[b"SET", b"key:%d" % at, b"value\r\n%d" % at * (at % 7)] for at in range(50)]
+    data = b"".join(b"*%d\r\n" % len(items) + b"".join(b"$%d\r\n%s\r\n" % (len(item), item) for item in items) for items in parts)
+    total = 0
+    for byte in b"".join(b"".join(items) for items in parts):
+        total = (total * 31 + byte) % 1000000007
+    whole = [case("scan", data, window=window) for window in [1, 50, 100000]]
+    cut = [case("scan", data[:size], window=50) for size in [1, 4, 5, len(data) - 40]] + [case("scan", b"*1\r\n$x\r\n")]
+    ends = [case("scan", data, budget=budget) for budget in [1, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 5000]]
+    ran = build(PARSER).compare([*whole, *cut, *ends, case("scan", data, max_depth=1), case("scan", data, depth=0)])
+    assert all(one.outcome == word(total) and one.gave_up == 0 for one in ran[:3]), ran[:3]
+    assert all(one.outcome.startswith("RUNTIME-") and one.gave_up == 1 for one in ran[3:-2]), ran[3:-2]
+    # The unwrap! of an Optional is a call, in the C too.
+    assert ran[-2].gave_up == ran[-1].gave_up == 1 and ran[-1].outcome == word(total), ran[-2:]
+
+
+def test_the_bytes_that_a_search_reads_bring_the_next_poll(build):
+    data = b"a" * 64000 + b"\n"
+    few, many = build(PARSER).compare([case("fields", b"a" * 60 + b"\n", 50, window=10000), case("fields", data, 50, window=10000)])
+    assert few.steps == many.steps < 1000 and few.gave_up == many.gave_up == few.polls == few.cost == 0, (few, many)
+    # A search of 64,000 bytes costs 1,000 units, or 999 once it starts late.
+    assert 49_000 < many.cost <= 50_000 and many.polls >= 4, many
+
+
+COSTS = program("""\
+def found(data: Bytes, from: Int) -> Int = data.index(10, from).unwrap!
+
+def passing(data: Bytes, rounds: Int) -> Int
+  total = 0
+  for i in 0...rounds
+    total += found(data, i)
+    total += data.index(10, i * 2).unwrap!
+    Task.pass()
+  end
+
+  total
+end
+
+def ping(data: Bytes, n: Int, total: Int) -> Int
+  return total if n == 0
+
+  pong(data, n - 1, total + data.index(10, n).unwrap!)
+end
+
+def pong(data: Bytes, n: Int, total: Int) -> Int
+  return total if n == 0
+
+  ping(data, n - 1, total - found(data, n) * 2)
+end
+""")
+
+
+def test_the_cost_of_calls_passes_and_tail_calls_is_that_of_the_bytecode(build):
+    data = b"a" * 6400 + b"\n"
+    asked = [(name, args, window, stop) for name, args in [("passing", (data, 9)), ("ping", (data, 18, 0))]
+             for window in [1, 50, 1000] for stop in range(-1, 20)]
+    ran = build(COSTS).compare([case(name, *args, window=window, stop=stop) for name, args, window, stop in asked])
+    for (name, _, window, stop), one in zip(asked, ran, strict=True):
+        assert one.gave_up == (0 <= stop < one.polls), (name, window, stop, one)
+        # Eighteen searches of 6,400 bytes: some start late and cost a unit less.
+        assert one.gave_up or 1700 < one.cost <= 1800, (name, window, stop, one)
+    assert {one.gave_up for one in ran} == {0, 1}
 
 
 def test_an_item_that_its_type_does_not_have_is_for_the_bytecode(build):

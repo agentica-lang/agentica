@@ -714,10 +714,18 @@ section says how the VM keeps its side.
   turn. After a `Task.pass` they may have moved, and the kernel reads its
   registers from the frame again; it keeps no pointer into one. An index
   outside, or an item without the tag of a number, is a give-up.
+- **`Bytes.index` and `Bytes.to_i`** have C only with their `unwrap!` as the
+  next instruction: the pair gives the `Int`, so no register holds an `Optional`
+  or a `Result`. Nothing found and no number are give-ups. The `unwrap!` of an
+  `Optional` is a call in the bytecode, so its C counts the depth and the steps.
 - **Steps.** A kernel starts with the steps that its turn holds, so a short call
   writes no shared memory. `more` takes the next ones from the budget, after it
   looked for the end of the run, a stop signal, a cancel and the crash of a
   linked task.
+- **Turn cost.** The bytes that `index` and `to_i` read cost what the builtins
+  charge. The kernel counts it apart from the steps, but both bring the next
+  `more`, and the VM takes both from the turn. After a give-up the bytecode
+  searches again and charges again, as the time was spent twice.
 - **Other tasks.** With several schedulers `more` also fires the due timers of
   its scheduler and gives the task that waits in its slot to the others, as a
   callback of native code does. When every scheduler is in a kernel (with one

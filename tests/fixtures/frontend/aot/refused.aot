@@ -38,5 +38,11 @@ refused fn36 "none_of" at refused.agc:118:26: uses an enum or an Optional
 refused fn37 "literal" at refused.agc:123:10: uses a String
 refused fn38 "wide" at refused.agc:127:30: uses a UInt64
 refused fn39 "narrow" at refused.agc:129:33: uses a Float32
-refused fn40 "two_reasons" at refused.agc:131:34: builds a List
-refused fn42 "inner" at refused.agc:11:30: builds a String
+refused fn40 "found?" at refused.agc:131:35: calls bytes.index, which has C only with an unwrap! right after it
+refused fn41 "found_or" at refused.agc:133:36: calls bytes.index, which has C only with an unwrap! right after it
+refused fn42 "found_later" at refused.agc:136:8: calls bytes.index, which has C only with an unwrap! right after it
+refused fn43 "matched" at refused.agc:141:8: calls bytes.index, which has C only with an unwrap! right after it
+refused fn44 "numeral_or" at refused.agc:147:38: calls bytes.to_i, which has C only with an unwrap! right after it
+refused fn45 "numeral?" at refused.agc:149:37: calls bytes.to_i, which has C only with an unwrap! right after it
+refused fn46 "two_reasons" at refused.agc:151:34: builds a List
+refused fn48 "inner" at refused.agc:11:30: builds a String

@@ -50,7 +50,7 @@ end
 private
 
 # The value of AGC_AOT_VERSION that this file writes C for.
-CONTRACT = 2
+CONTRACT = 3
 
 # The C operator of each opcode with a result and two operands, or one.
 BINARY = {
@@ -283,6 +283,8 @@ def instr_lines(units: Map[Int, Unit], unit: Unit, kernel: Kernel.Kernel, placed
   instr = placed.instr
   op = instr.op
   args = instr.args
+  return unwrap_lines(instr, placed.unwraps.unwrap!) if placed.unwraps.some?
+
   if BINARY.has_key?(op)
     return ["  if (!agc_aot_#{BINARY[op]}(&r#{args[0]}, r#{args[1]}, r#{args[2]})) goto give_up;"]
   elsif UNARY.has_key?(op)
@@ -303,6 +305,13 @@ def instr_lines(units: Map[Int, Unit], unit: Unit, kernel: Kernel.Kernel, placed
     # no-match: only a checker bug gets there, and the bytecode reports it.
     _ -> ["  goto give_up;"]
   end
+end
+
+# The unwrap! of a builtin that gave the item itself: only what else the bytecode counts, a call and its steps.
+def unwrap_lines(instr: Ir.Instr, steps: Int) -> List[String]
+  return [] if instr.op != "call"
+
+  ["  if (depth == 0) goto give_up;", "  left -= #{steps};"]
 end
 
 # A callee gets no frame: only the function that the VM entered saves, and one that gives up makes this one give up.
@@ -349,6 +358,11 @@ def builtin_lines(unit: Unit, kernel: Kernel.Kernel, placed: Kernel.Placed) -> L
   register = "r#{window}"
   if placed.instr.name != Kernel.PASS
     args = registers(window, window + placed.instr.args[1]).join(", ")
+    if Kernel.UNWRAPPED.has_key?(placed.instr.name)
+      operator = Kernel.UNWRAPPED[placed.instr.name]
+      return ["  if (!agc_aot_#{operator}(&#{register}, #{args}, call, &left)) goto give_up;"]
+    end
+
     return ["  if (!agc_aot_#{Kernel.OPERATORS[placed.instr.name]}(&#{register}, #{args})) goto give_up;"]
   end
 
