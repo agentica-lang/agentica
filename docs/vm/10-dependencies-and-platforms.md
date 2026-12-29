@@ -42,10 +42,10 @@ reviewed PR; `git submodule status` shows the pin.
   script would write made by `mk/vm.mk`, and linked statically. Only
   `vm/ffi_libffi.c` includes `ffi.h`.
 - **AsmJit:** the second code generator of the JIT (§6.4), on Linux x86-64
-  only. It is C++, without exceptions, RTTI or the C++ library, so the binary
-  needs no `libstdc++`; its text, logging, executable memory and other targets
-  are left out. Only `vm/jit/asmjit_emit.cc` includes its headers. The variable
-  that builds it in is in §11.
+  and arm64 only. It is C++, without exceptions, RTTI or the C++ library, so
+  the binary needs no `libstdc++`; its text, logging, executable memory and
+  other targets are left out. Only `vm/jit/asmjit_emit.cc` includes its headers.
+  The variable that builds it in is in §11.
 - **zlib:** the vendored mode builds only the codec side, without configure and
   without the `gz*` file API; the system mode needs zlib 1.2.0 or newer (§11).
   Only `vm/zlib_codec.c` includes `zlib.h` (15.5).

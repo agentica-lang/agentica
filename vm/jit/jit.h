@@ -418,9 +418,9 @@ _Static_assert(AGC_JIT_EXIT_TAILED < AGC_JIT_BLOCK_RESTART && AGC_JIT_BLOCK_REST
 size_t agc_jit_walk(const agc_jit *jit, const agc_function *f, const uint8_t **code);
 
 /* The second code generator, with the contract of agc_jit_walk: AsmJit (vm/third_party/asmjit), in a build with
-   AGC_ASMJIT (mk/vm.mk, Linux x86-64 only), when AGENTICA_JIT_GENERATOR=asmjit asks for it. asmjit_lower.c works out
-   the types and the lives of a function's registers, and asmjit_emit.cc writes the code, which keeps numbers in machine
-   registers. For the caller its code differs from that of walk.c in three ways:
+   AGC_ASMJIT (mk/vm.mk, Linux on x86-64 and arm64), when AGENTICA_JIT_GENERATOR=asmjit asks for it. asmjit_lower.c works
+   out the types and the lives of a function's registers, and asmjit_emit.cc writes the code, which keeps numbers in
+   machine registers. For the caller its code differs from that of walk.c in three ways:
    - it is an ordinary C function, so a native call enters it at its start, with the depth in the high half of `at`;
    - it may start only at some pcs, the ones where an exit comes back; at any other it answers INTERPRET for that pc,
      with nothing changed, and the interpreter runs that one instruction;

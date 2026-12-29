@@ -44,6 +44,6 @@ Son submódulos de git fijados en `vm/third_party/`, todos compilados en el bina
 | picohttpparser | Analiza las líneas de inicio y las cabeceras HTTP | MIT (doble licencia MIT o Perl) |
 | libffi | Llama a funciones C de los bloques `extern` (Linux, macOS y Windows x64) | MIT |
 | zlib | Códec DEFLATE, zlib y gzip para `Zlib` | Licencia zlib |
-| AsmJit | Segundo generador de código del JIT, experimental (Linux x86-64) | Licencia zlib |
+| AsmJit | Segundo generador de código del JIT, experimental (Linux x86-64 y arm64) | Licencia zlib |
 
 Las tablas de Unicode (conversión de mayúsculas y minúsculas, caracteres imprimibles) se generan desde la Unicode Character Database y se guardan en el código fuente de la VM, bajo la Unicode License v3.

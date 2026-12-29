@@ -43,6 +43,6 @@ Pinned git submodules in `vm/third_party/`, all built into the release binary, w
 | picohttpparser | Parses HTTP start lines and headers | MIT (dual MIT or Perl license) |
 | libffi | Calls C functions of `extern` blocks (Linux, macOS and Windows x64) | MIT |
 | zlib | DEFLATE, zlib and gzip codec for `Zlib` | zlib license |
-| AsmJit | Second code generator of the JIT, experimental (Linux x86-64) | zlib license |
+| AsmJit | Second code generator of the JIT, experimental (Linux x86-64 and arm64) | zlib license |
 
 The Unicode tables (case mapping, printing) are generated from the Unicode Character Database into the VM source, under the Unicode License v3.

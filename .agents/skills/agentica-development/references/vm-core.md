@@ -253,7 +253,7 @@ Core layer; the design (modes, native calls, exits, helper contract) is
   by `sync_test.c`) or `leaf`; mark a row only if it never parks, starts a
   block or moves frames. `vm->jit_catch` keeps `agc_fail` from jumping across
   compiled code.
-- AsmJit is a second generator, for Linux x86-64
+- AsmJit is a second generator, for Linux x86-64 and arm64
   (`AGENTICA_JIT_GENERATOR=asmjit`). A new instruction without a case in
   `lower_one` (`asmjit_lower.c`) leaves for the interpreter, which is correct.
   With a case, also say there what it reads, writes and needs, and add its code

@@ -23,11 +23,11 @@ behind them.
   every make command. `make vm-gc-stress` always uses the vendored GC (it needs
   `GC_DEBUG`), and `SANITIZE=1` links no libgc.
 - `AGENTICA_ASMJIT` says whether the binary has AsmJit (§10). `auto`, the
-  default, builds it on Linux x86-64 when the submodule is there and `$(CXX)`
-  compiles C++20 for the system and the C library of `$(CC)`; otherwise the
-  build goes on without it and says why in one line. `on`, which the release for
-  Linux x86-64 and the sanitizer jobs of CI set, stops instead; `off` leaves it
-  out. Other systems never have it.
+  default, builds it on Linux x86-64 and arm64 when the submodule is there and
+  `$(CXX)` compiles C++20 for the system and the C library of `$(CC)`;
+  otherwise the build goes on without it and says why in one line. `on`, which
+  the release for Linux, the arm64 job and the sanitizer jobs of CI set, stops
+  instead; `off` leaves it out. Other systems never have it.
 - The vendored libgc's defines are `GC_COMPILE` in `mk/vm.mk`; it compiles
   `vm/third_party/gc_build.c`, which includes `extra/gc.c` with
   `AO_compiler_barrier` redefined as a CPU spin hint (#2175).

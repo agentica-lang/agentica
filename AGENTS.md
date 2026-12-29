@@ -4,7 +4,7 @@ Interpreter for the Agentica language. One binary, `dist/agentica`: a C VM that
 runs every program, with the front end (written in Agentica, compiled to
 bytecode) and the `std/` sources inside. The build starts from the checked-in
 `bootstrap/stage0.agcb` and needs only a C toolchain (and the `std/` sources);
-with a C++20 compiler, a Linux x86-64 build also has AsmJit.
+with a C++20 compiler, a Linux x86-64 or arm64 build also has AsmJit.
 
 ## Map
 

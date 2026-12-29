@@ -718,7 +718,9 @@ jobs:
 
   # The JIT on Linux ARM64, on an arm64 runner that builds its own binary (the shards' build is x86-64): the C tests
   # (code memory, and compiled functions and native calls run directly), the goldens with AGENTICA_JIT=always, then
-  # half the shards with `off`, and tests/test_vm_jit.py. Platforms runs the rest of the tests there with `on`.
+  # half the shards with `off`, and tests/test_vm_jit.py. Then AsmJit as the code generator: vm-asmjit-test, and the
+  # goldens on four schedulers; and clang-tidy over its arm64 half, which no other job compiles. Platforms runs the rest
+  # of the tests there with `on`.
   jit-arm64:
     needs: [changes, build]
     if: ${{ needs.changes.outputs.c != 'false' }}
@@ -727,17 +729,26 @@ jobs:
     env:
       AGENTICA_REQUIRE_VM: '1'
       AGENTICA_SWEEP: sampled
+      AGENTICA_ASMJIT: 'on'
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
       - uses: ./.github/actions/setup
+        with:
+          clang-tidy: 'true'
       - name: The C tests, building the VM from the sources
         run: make -j"$(nproc)" vm-test
       - name: The goldens and their --max-steps sweeps with AGENTICA_JIT=always, then half the golden shards with the JIT off
         run: make vm-jit-test
       - name: The JIT tier's own tests (off, on and always agree; the jit trace shows the functions compiled)
         run: make test TESTS=tests/test_vm_jit.py
+      - name: The JIT's tests and the goldens with AsmJit as its code generator
+        run: make vm-asmjit-test
+      - name: The goldens on four schedulers with AsmJit, whose code one core writes and the others run
+        run: make test-py TESTS=tests/test_vm_multicore.py AGENTICA_JIT_GENERATOR=asmjit AGENTICA_JIT=always
+      - name: clang-tidy over the arm64 half of asmjit_emit.cc
+        run: make vm-lint-asmjit CLANG_TIDY=clang-tidy-19
 
   # The check that branch protection names for the C half. It passes when C did not change (every job above is skipped
   # then) and fails when a job of the half failed or was cancelled, and when `build`, the compile gate that the half

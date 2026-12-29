@@ -955,7 +955,7 @@ static uint8_t program_facts(agc_jit *jit) {
 }
 
 size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code, uint64_t *work) {
-  agc_asm_function out = {.count = f->count, .max_depth = jit->max_depth};
+  agc_asm_function out = {.count = f->count, .max_depth = jit->max_depth, .synchronize = !jit->sync_cores};
   lowering w = {.p = jit->program, .f = f, .count = f->count, .registers = f->registers, .out = &out,
                 .trace = jit->trace};
   if (!f->count) return 0;
