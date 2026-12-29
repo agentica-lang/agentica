@@ -84,7 +84,7 @@ def read_back(data, base, program=PROGRAM, name=NAME):
     """Check the whole file against its base."""
     payload = OPTIONS + program
     commands, segments = commands_of(data)
-    old_commands, _ = commands_of(base)
+    old_commands, old_segments = commands_of(base)
     [(place, _, _)] = [command for command in commands if command[1] == 0x1D]
     limit, size = struct.unpack_from("<2I", data, place + 8)
     at, _, memory, offset, length = segments[b"__LINKEDIT"]
@@ -107,6 +107,11 @@ def read_back(data, base, program=PROGRAM, name=NAME):
     # Without the changes it is the base, up to its old signature.
     signed = any(command[1] == 0x1D for command in old_commands)
     kept = struct.unpack_from("<I", base, place + 8)[0] if signed else len(base)
+    for command, kind, _ in old_commands:
+        if kind == 0x02:
+            assert sum(struct.unpack_from("<2I", base, command + 16)) <= kept
+    assert any(first <= slot - 16 and slot + 24 <= first + length
+               for name_, (_, _, _, first, length) in old_segments.items() if name_ != b"__LINKEDIT")
     assert 0 <= start - kept < 16 and not any(data[kept:start])
     same = bytearray(data[:kept])
     for first, stop in ((at + 32, at + 40), (at + 48, at + 56), (place, place + 16), (slot, slot + 24), (16, 24),
@@ -178,6 +183,7 @@ def test_a_base_that_breaks_a_rule_is_refused(writer):
     slot = base.index(MAGIC)
     free = 32 + struct.unpack_from("<I", unsigned, 20)[0]
     kind, commands, last, place = "64-bit Mach-O", "load commands", "last segment", "no place"
+    cut, start, outside = "it was cut", "does not start the file", "not in a segment"
 
     def put(at, form, *values, base=base):
         data = bytearray(base)
@@ -197,15 +203,19 @@ def test_a_base_that_breaks_a_rule_is_refused(writer):
         "two UUIDs": (make_base(ARM64, True, extra=[struct.pack("<2I", 0x1B, 24) + OLD_UUID]), "one LC_UUID"),
         "no UUID": (make_base(ARM64, True, uuid=False), "one LC_UUID"),
         "no __LINKEDIT": (put(linkedit + 8, "<B", 0), "one __LINKEDIT"),
-        "cut": (base[:-1], last), "bytes after the signature": (base + b"x", last),
+        "cut": (base[:-1], cut), "bytes after the signature": (base + b"x", cut),
         "a segment over __LINKEDIT": (put(linkedit + 24, "<Q", 0x100000000), last),
-        "a size near 2^64": (put(linkedit + 48, "<Q", 2**64 - 1), last),
+        "a size near 2^64": (put(linkedit + 48, "<Q", 2**64 - 1), cut),
+        "__TEXT not at the start": (put(text + 40, "<Q", 8), start),
+        "__TEXT shorter than the commands": (put(text + 48, "<Q", signature + 15), start),
         "a signature that ends early": (put(signature + 12, "<I", 299), "not at its end"),
+        "a signature before __LINKEDIT": (put(signature + 8, "<2I", 0x3FF8, len(base) - 0x3FF8), "not at its end"),
         "a signature that starts early": (early, "does not start"),
         "strings in the signature": (put(strings + 4, "<I", 100), "string table"),
         "no slot": (make_base(ARM64, True, slots=0), place), "two slots": (make_base(ARM64, True, slots=2), place),
-        "a slot in __LINKEDIT": (make_base(ARM64, True, slots=0, names=SLOT), "not in a segment"),
-        "a slot after its segment": (put(text + 48, "<Q", slot + 39), "not in a segment"),
+        "a slot in __LINKEDIT": (make_base(ARM64, True, slots=0, names=SLOT), outside),
+        "a slot in the commands": (make_base(X86_64, False, room=40, slots=0).replace(OLD_UUID, MAGIC), outside),
+        "a slot after its segment": (put(text + 48, "<Q", slot + 39), outside),
         "a program already": (put(slot + 16, "<Q", 1), "a program already"),
         "a file of the writer": (writer.write([base])[0], "a program already"),
         "no room for a signature": (make_base(X86_64, False, room=8), "no room"),

@@ -139,7 +139,8 @@ def read_layout(base: Bytes) -> Result[Layout]
   return error("its __TEXT does not start the file") if text.offset != 0 or text.size < commands_end
 
   last = segments.all? do |segment: Segment| segment.at == linkedit.at or before?(segment, linkedit) end
-  return error("__LINKEDIT is not its last segment") if !last or linkedit.offset + linkedit.size != base.size
+  return error("__LINKEDIT is not its last segment") if !last
+  return error("it was cut, or has bytes after its end") if linkedit.offset + linkedit.size != base.size
 
   signed = found.signatures.size == 1
   place = commands_end
@@ -158,7 +159,7 @@ def read_layout(base: Bytes) -> Result[Layout]
     return error("it has no signature, and no room for one")
   end
 
-  return error("its string table is not before its signature") if found.strings_end > kept
+  return error("its string table goes past its data") if found.strings_end > kept
 
   # The size of a page of memory, not of the pages that the signature covers.
   memory_page = 4096
