@@ -664,7 +664,8 @@ returns.
   `compile`, `memory`, `budget` and exit-count lines. `tests/test_vm_jit.py` and
   `vm/tests/jit_test.c` cover the modes, failures, cancels, native and block
   calls, tail calls and the emitter. `make vm-jit-test` runs the goldens per
-  mode, `vm-jit-self-compile` the self-compile and `test-jit-off` the daily soak
+  mode, `vm-asmjit-test` the tests and the goldens with AsmJit,
+  `vm-jit-self-compile` the self-compile and `test-jit-off` the daily soak
   (their comments in `mk/` say how); the layout check and the workflows are in
   the development skill's `references/ci.md`. `make vm-libfuzz` compares each
   accepted input under `always` and `on` with the interpreter's result, for runs
@@ -688,12 +689,16 @@ returns.
 
   A call or an earlier frame leaves values in registers that hand-made bytecode
   may read before it writes them. The generator keeps the frame exact for that
-  only in a program with a function that reads one
-  ("5." in `asmjit_lower.c`). Each analysis has a limit on its work, past which
-  it takes the answer that is always right; there is no limit on the size of a
-  function, but one whose code needs more than `MOST_NODES` of memory while it
-  is compiled stays interpreted, as when AsmJit gives an error, for lack of
-  memory too. The jit trace names each of these.
+  only in a program with a function that reads one ("5." in `asmjit_lower.c`).
+  Each analysis there has a limit on its work, past which it takes the answer
+  that is always right.
+
+  `asmjit_emit.cc` does not take the tags on trust: it records what its own code
+  made or checked, and compares each operand and each jump with it. A function
+  where the two do not agree stays interpreted, as does one that AsmJit gives an
+  error for, for lack of memory too, or that would take it too much memory
+  (`MOST_NODES`) or time (`MOST_JOINS`), far more than an ordinary large
+  function takes. The trace says which (`asmjit refused function=F reason=R`).
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the

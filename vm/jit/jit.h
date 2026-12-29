@@ -122,8 +122,8 @@ typedef agc_jit_exit (*agc_jit_code)(agc_vm *vm, agc_value *R, const agc_value *
    compiled code, so it is set before anything is compiled. `asmjit` makes AsmJit write all the code of the run
    (agc_asmjit_compile) instead of walk.c; it is set before anything is compiled too, since the code of one cannot call
    the code of the other. `asmjit_program` is what AsmJit's side found once about the program (asmjit_lower.c), and
-   `asmjit_work` how much its analyses looked at, for the C tests. They come last, so the fields the interpreter reads
-   keep their offsets. */
+   `asmjit_work` how much its analyses looked at, for the C tests; `asmjit_large` is set while a scheduler compiles a
+   large function. They come last, so the fields the interpreter reads keep their offsets. */
 typedef struct agc_jit {
   _Atomic bool *skip;
   _Atomic(agc_jit_code) *code;
@@ -157,6 +157,7 @@ typedef struct agc_jit {
   bool asmjit;
   _Atomic uint8_t asmjit_program;
   _Atomic uint64_t asmjit_work;
+  _Atomic bool asmjit_large;
 } agc_jit;
 
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of

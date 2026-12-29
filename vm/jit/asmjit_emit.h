@@ -62,10 +62,11 @@ enum {
 };
 
 /* One instruction of the bytecode. What the generator may count on:
-   - `tb` and `tc`: the tags of R[b] and R[c] before it, checked on every path here and by the stub of every entry, or
-     UNKNOWN (of a BRANCH, a RETURN and a JUMP_VARIANT, `tb` is that of R[a]; in a PLAIN they are the tags that its code
-     must still check, VOID for none). Only a tracked register has one, and one that the instruction cannot take has
-     become an ASM_LEAVE.
+   - `tb` and `tc`: the tags of the registers that it reads (asm_reads_a, _b and _c) before it, checked on every path
+     here and by the stub of every entry, or UNKNOWN; in a PLAIN, the tags that its arguments must have, VOID for any.
+     Only a tracked register has one, and one that the instruction cannot take has become an ASM_LEAVE. The generator
+     does not take them on trust: it keeps its own record of what its code checked (State::known), and gives the
+     function up when the two do not agree.
    - `result`: the tag of R[a] after it. With `guard` it is a guess from what later instructions need: the code checks
      it and leaves after the instruction when the value has another one.
    - `target`: a jump lands here. `entry`: the interpreter may enter here, with any value in any register.
@@ -77,6 +78,19 @@ typedef struct {
   uint32_t at, n, x;
   uint64_t p, q;
 } agc_asm_instr;
+
+/* The registers that T reads as operands: `tb` is the tag of R[a] or R[b], `tc` that of R[c]. */
+static inline bool asm_reads_a(const agc_asm_instr *t) {
+  return t->op == ASM_BRANCH || t->op == ASM_RETURN || t->op == ASM_JUMP_VARIANT;
+}
+static inline bool asm_reads_b(const agc_asm_instr *t) {
+  return t->op == ASM_MOVE || (t->op >= ASM_ADD && t->op <= ASM_HELPER);
+}
+static inline bool asm_reads_c(const agc_asm_instr *t) {
+  if (t->op == ASM_HELPER) return t->flags & ASM_TWO;
+  return (t->op >= ASM_ADD && t->op <= ASM_FLE && t->op != ASM_NEG && t->op != ASM_FNEG) || t->op == ASM_BYTES_AT ||
+         t->op == ASM_LIST_GET;
+}
 
 /* What holds before an instruction, as sets of the tracked registers. `live`: those that a later instruction, or the
    interpreter after an exit, may read before they are written; it may have too many, never too few. `ints`, `bools` and
@@ -94,6 +108,8 @@ typedef struct {
   uint16_t registers[AGC_ASM_TRACKED]; /* the tracked ones, in order */
   const uint8_t *slots;                 /* of each register, its place there or AGC_ASM_TRACKED */
   const uint32_t *targets; /* of the JUMP_VARIANTs; a field of its own, since the collector does not scan `code` */
+  const uint8_t *states;   /* the tag of each tracked register at each jump target, or NULL when none is known; */
+  const uint32_t *row;     /* that of instruction pc starts at states + row[pc] * (tracked + 1) */
   bool floats;    /* a guess that the program has no Float32: a Float operator then leaves after a value that is no
                      Float, so its operands are Floats in the code after it. Wrong, it costs time, not a result */
   bool exact;     /* a function of the program may read what a call or an earlier frame left in its registers: every
@@ -116,10 +132,12 @@ typedef struct {
     count_tail, float_ops[7]; /* FADD to FLE */
 } agc_asm_layout;
 
-/* Writes the code of F into memory that PLACE gives for its size, and returns that size, or 0 when it failed. It calls
-   PLACE once, at the end. The code is position independent. */
+/* Writes the code of F into memory that PLACE gives for its size, and returns that size, or 0 with the reason in WHY:
+   "nodes" and "joins" (it takes too much memory or time), "unproved" (`tb`, `tc` or `states` claim what the code did not
+   check), "size" (PLACE gave nothing) or "error" (of AsmJit). It calls PLACE once, at the end. The code is position
+   independent. */
 size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uint8_t *(*place)(void *to, size_t size),
-                void *to);
+                void *to, const char **why);
 
 #ifdef __cplusplus
 }

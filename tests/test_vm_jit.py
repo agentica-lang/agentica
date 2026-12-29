@@ -2781,8 +2781,9 @@ def test_the_generator_of_the_environment_is_used_or_refused(tmp_path):
 
 def test_every_builtin_that_gives_a_float32_is_known_by_its_name():
     """AsmJit's side takes a program without such a row for one without Float32s (may_give_float32, asmjit_lower.c)."""
-    rows = [row for path in Path("compiler/catalog").glob("*.agc")
-            for row in re.findall(r"^    result: (.*),\n(?:    .*\n)*?    implementation: \"(.*)\"", path.read_text("utf-8"), re.M)]
+    row = re.compile(r'^( +)result: (.*),\n(?:\1.*\n)*?\1implementation: "(.*)"', re.M)
+    rows = [found[1:] for path in (Path(__file__).parents[1] / "compiler/catalog").glob("*.agc")
+            for found in row.findall(path.read_text("utf-8"))]
     gives = {name for result, name in rows if "Float32" in result}
     assert len(rows) > 500 and {"Float.to_float32", "Float32.from_bits"} <= gives
     assert [name for name in gives if "loat32" not in name and not name.startswith("Native.")] == []

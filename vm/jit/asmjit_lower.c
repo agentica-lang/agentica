@@ -331,18 +331,6 @@ static bool calls(const agc_asm_instr *t) {
          (t->op == ASM_MAKE && t->flags & ASM_STATUS);
 }
 
-static bool reads_b(const agc_asm_instr *t) {
-  return t->op == ASM_MOVE || (t->op >= ASM_ADD && t->op <= ASM_HELPER);
-}
-static bool reads_c(const agc_asm_instr *t) {
-  if (t->op == ASM_HELPER) return t->flags & ASM_TWO;
-  return (t->op >= ASM_ADD && t->op <= ASM_FLE && t->op != ASM_NEG && t->op != ASM_FNEG) || t->op == ASM_BYTES_AT ||
-         t->op == ASM_LIST_GET;
-}
-static bool reads_a(const agc_asm_instr *t) {
-  return t->op == ASM_BRANCH || t->op == ASM_RETURN || t->op == ASM_JUMP_VARIANT;
-}
-
 /* The tag that T needs of R[b] (of R[a] for a BRANCH) or, with C, of R[c]; UNKNOWN when any will do. */
 static uint8_t needed(const lowering *w, const agc_asm_instr *t, bool c) {
   if (t->op >= ASM_ADD && t->op <= ASM_LE) return AGC_T_INT;
@@ -411,15 +399,15 @@ static void before(const lowering *w, uint32_t pc, uint64_t *live, needs *n) {
     }
   }
   if (t->op == ASM_LEAVE) *live = ~(uint64_t)0;
-  if (reads_a(t)) {
+  if (asm_reads_a(t)) {
     *live |= a;
     need(n, a, needed(w, t, false));
   }
-  if (reads_b(t)) {
+  if (asm_reads_b(t)) {
     *live |= b;
     need(n, b, needed(w, t, false));
   }
-  if (reads_c(t)) {
+  if (asm_reads_c(t)) {
     *live |= c;
     need(n, c, needed(w, t, true));
   }
@@ -509,26 +497,27 @@ static void always_fails(agc_asm_instr *t) {
 }
 
 /* The tags after instruction PC, from those before it; notes in T what the generator reads. An operand whose tag was
-   checked has it from then on, as the interpreter fails on any other. */
-static void track(lowering *w, uint32_t pc, bool last) {
+   checked has it from then on, as the interpreter fails on any other. False when the instruction always fails. */
+static bool track(lowering *w, uint32_t pc, bool last) {
   agc_asm_instr *t = &w->code[pc];
-  if (t->op == ASM_SKIP) return;
-  uint8_t tb = known(w, reads_a(t) ? t->a : t->b), tc = known(w, t->c);
+  if (t->op == ASM_SKIP) return true;
+  uint8_t tb = asm_reads_a(t) ? known(w, t->a) : asm_reads_b(t) ? known(w, t->b) : ASM_T_UNKNOWN;
+  uint8_t tc = asm_reads_c(t) ? known(w, t->c) : ASM_T_UNKNOWN;
   if (t->op != ASM_PLAIN) {
     t->tb = tb;
     t->tc = tc;
   }
   uint8_t first = needed(w, t, false), second = needed(w, t, true);
   if ((first != ASM_T_UNKNOWN && tb != ASM_T_UNKNOWN && tb != first) ||
-      (second != ASM_T_UNKNOWN && reads_c(t) && tc != ASM_T_UNKNOWN && tc != second)) {
+      (second != ASM_T_UNKNOWN && tc != ASM_T_UNKNOWN && tc != second)) {
     if (last) always_fails(t);
-    first = second = ASM_T_UNKNOWN;
+    return false;
   }
-  if (first != ASM_T_UNKNOWN) know(w, reads_a(t) ? t->a : t->b, first);
-  if (second != ASM_T_UNKNOWN && reads_c(t)) know(w, t->c, second);
-  if (calls(t))
+  if (first != ASM_T_UNKNOWN) know(w, asm_reads_a(t) ? t->a : t->b, first);
+  if (second != ASM_T_UNKNOWN && asm_reads_c(t)) know(w, t->c, second);
+  if (calls(t) && t->op != ASM_MAKE)
     for (uint32_t k = w->out->tracked; k-- > 0 && w->out->registers[k] >= t->a;) w->tags[k] = ASM_T_UNKNOWN;
-  if (!writes(t)) return;
+  if (!writes(t)) return true;
   uint8_t result = t->guard ? ASM_T_UNKNOWN : t->result;
   if (t->op == ASM_MOVE) result = tb;
   if (t->op >= ASM_FADD && t->op <= ASM_FNEG && !w->out->floats)
@@ -540,6 +529,7 @@ static void track(lowering *w, uint32_t pc, bool last) {
   }
   t->result = result;
   know(w, t->a, result);
+  return true;
 }
 
 /* A row of `states`, and `tags`: the tag of each tracked register, and one byte more that is not UNSEEN once a path has
@@ -597,11 +587,8 @@ static bool pass_tags(lowering *w, bool last) {
         else if (tag == AGC_T_BOOL) w->facts[pc].bools |= r;
         else if (tag == AGC_T_FLOAT) w->facts[pc].floats |= r;
       }
-    if (last && t->op == ASM_PLAIN) {
-      if (known(w, t->a) == t->tb) t->tb = ASM_T_VOID;
-      if (known(w, t->a + 1u) == t->tc) t->tc = ASM_T_VOID;
-    }
-    track(w, pc, last);
+    live = track(w, pc, last);
+    if (!live) continue;
     if (last && pc + 1 < w->count && w->code[pc + 1].op != ASM_SKIP && comes_back(t))
       w->code[pc + 1].entry = true;
     for (uint32_t k = 0; k < jumps(t); k++) changed |= meet(w, jump_to(w, pc, k));
@@ -625,6 +612,8 @@ static void find_tags(lowering *w) {
     w->states = NULL;
   }
   pass_tags(w, true);
+  w->out->states = w->states;
+  w->out->row = w->row;
 }
 
 /* 5. Leftovers. A call leaves in the caller's registers above its window what the callee had in them, and a frame
@@ -870,7 +859,7 @@ static void choose_tracked(lowering *w, const bool *inside) {
     uint32_t weight = inside[pc] ? 16 : 1;
     if (t->a < w->registers) weights[t->a] += weight;
     if (t->b < w->registers) weights[t->b] += weight;
-    if (reads_c(t) && t->c < w->registers) weights[t->c] += weight;
+    if (asm_reads_c(t) && t->c < w->registers) weights[t->c] += weight;
   }
   uint32_t *used = agc_alloc_atomic(agc_size_mul(w->registers, sizeof *used)), n = 0;
   for (uint32_t r = 0; r < w->registers; r++)
@@ -1001,7 +990,11 @@ size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **c
   out.facts = w.facts;
   agc_asm_layout offsets = layout();
   uint8_t *bytes = NULL;
-  size_t size = agc_asm_emit(&out, &offsets, place, &bytes);
+  const char *why = NULL;
+  size_t size = agc_asm_emit(&out, &offsets, place, &bytes, &why);
+  if (!size)
+    AGC_TRACE(jit->trace, AGC_TRACE_JIT, "asmjit refused function=%.*s reason=%s", agc_trace_len(f->name->bytes),
+              f->name->data, why);
   *code = bytes;
   return size;
 }

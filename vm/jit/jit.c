@@ -569,7 +569,7 @@ static void spend(agc_jit *jit, uint32_t function, const char *what) {
 /* Compiles FUNCTION: its code runs from now on when NOW is set, else it joins the batch. Returns its code, or NULL
    while it waits in the batch, when it stays interpreted, or when another scheduler compiles it. The budget is taken
    before the walk, so a compile past it costs nothing. */
-static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
+static agc_jit_code compile_one(agc_jit *jit, uint32_t function, bool now) {
   if (!claim(jit, function)) return atomic_load_explicit(&jit->code[function], memory_order_acquire);
   const agc_function *f = &jit->program->functions[function];
   uint64_t cost = (uint64_t)f->count + AGC_JIT_COMPILE_BASE;
@@ -602,6 +602,17 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
   agc_lock_drop(jit->lock);
   if (full) spend(jit, function, "bytes");
   return atomic_load_explicit(&jit->code[function], memory_order_acquire);
+}
+
+/* The instructions of a function that may take AsmJit more than about 45 MB. */
+#define ASMJIT_LARGE 1000
+static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
+  /* AsmJit takes up to 350 MB for a large function, so one at a time: another waits for a later entry. */
+  bool large = jit->asmjit && jit->program->functions[function].count > ASMJIT_LARGE;
+  if (large && atomic_exchange_explicit(&jit->asmjit_large, true, memory_order_acquire)) return NULL;
+  agc_jit_code code = compile_one(jit, function, now);
+  if (large) atomic_store_explicit(&jit->asmjit_large, false, memory_order_release);
+  return code;
 }
 
 agc_jit_code agc_jit_code_of(agc_jit *jit, uint32_t function, uint32_t pc) {

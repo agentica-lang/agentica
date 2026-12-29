@@ -39,18 +39,24 @@ struct Failed : ErrorHandler {
 
 /* The tracked registers that are in a machine register (`held`), that are a known constant (`fixed`), and those whose
    frame does not have the value yet (`dirty`). `loose` is the register whose tag and payload, the same as in the frame,
-   are in dtag and dpay, or NONE. */
+   are in dtag and dpay, or NONE. `known`: the tags that the code here made or checked, the proof of what
+   asmjit_lower.c claims (agree, settle). */
 struct State {
   uint64_t held = 0, fixed = 0, dirty = 0;
   uint32_t loose = UINT32_MAX;
-  uint8_t tags[AGC_ASM_TRACKED];
+  uint8_t tags[AGC_ASM_TRACKED], known[AGC_ASM_TRACKED];
+  State() { memset(known, ASM_T_UNKNOWN, sizeof known); }
 };
 constexpr uint32_t NONE = UINT32_MAX;
 
-/* The most bytes of AsmJit's nodes for one function, whose compile then takes about 700 MB at its peak. Every exit
+/* The most bytes of AsmJit's nodes for one function, whose compile then takes about 350 MB at its peak. Every exit
    writes all the numbers that the frame does not have, so with 64 of them an instruction makes 15 KB of nodes; an
    ordinary one makes 2 to 5 KB. A function that needs more stays interpreted. */
-constexpr size_t MOST_NODES = size_t(256) << 20;
+constexpr size_t MOST_NODES = size_t(128) << 20;
+/* The most labels where paths join times all labels and instructions, which stand for the blocks. AsmJit looks for the
+   dominators of a join one block at a time, so code made for it takes time with the square of its size: this much about
+   half a second. The largest function of the front end has 3 million. */
+constexpr uint64_t MOST_JOINS = 500000000;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
 
@@ -68,6 +74,7 @@ struct Generator {
   BaseNode *cold_end = nullptr;
   State now;
   bool reachable = true;
+  const char *refused = nullptr;
 
   Generator(const agc_asm_function &function_, const agc_asm_layout &layout, Label *space)
       : f(function_), o(layout), labels(space), stubs(space + function_.count) {}
@@ -97,6 +104,7 @@ struct Generator {
       if (f.registers[k] >= r) set |= uint64_t(1) << k;
     return set;
   }
+  uint64_t all() const { return f.tracked < 64 ? (uint64_t(1) << f.tracked) - 1 : ~uint64_t(0); }
   uint64_t live(uint32_t pc) const { return f.facts[pc].live; }
   uint64_t numbers(uint32_t pc) const {
     const agc_asm_facts &x = f.facts[pc];
@@ -123,7 +131,7 @@ struct Generator {
     if (tag != ASM_T_FLOAT) cc.emit(x86::Inst::kIdMov, gp(k), word);
     else if (word.is_reg()) cc.movq(xmm(k), word.as<Gp>());
     else cc.movsd(xmm(k), word.as<Mem>());
-    now.tags[k] = tag;
+    now.tags[k] = now.known[k] = tag;
     now.held |= uint64_t(1) << k;
     now.fixed &= ~(uint64_t(1) << k);
   }
@@ -136,6 +144,7 @@ struct Generator {
   }
   /* Nothing is known of the registers of SET any more, whose values are in the frame or dead. */
   void forget(uint64_t set) {
+    each(set, [&](uint32_t k) { now.known[k] = ASM_T_UNKNOWN; });
     now.held &= ~set;
     now.fixed &= ~set;
     now.dirty &= ~set;
@@ -285,6 +294,28 @@ struct Generator {
     return x.is_gp() ? Operand(real_register(x, scratch)) : x;
   }
 
+  /* The code has shown that R[r] holds TAG. */
+  void prove(uint32_t r, uint8_t tag) {
+    if (bit(r)) now.known[slot(r)] = tag;
+  }
+  uint8_t proved(uint32_t r) const { return bit(r) ? now.known[slot(r)] : uint8_t(ASM_T_UNKNOWN); }
+  /* asmjit_lower.c claims TAG for R[r], an operand. A claim without proof would read a payload as what it is not. A
+     number that it does not claim goes to the frame, where the code for any tag reads it. */
+  void agree(uint32_t r, uint8_t tag) {
+    uint8_t mine = proved(r);
+    if (mine == tag) return;
+    if (tag != ASM_T_UNKNOWN) refused = "unproved";
+    else if (number(mine)) {
+      flush(bit(r));
+      forget(bit(r));
+    }
+  }
+  void agree(const agc_asm_instr &t) {
+    if (asm_reads_a(&t)) agree(t.a, t.tb);
+    if (asm_reads_b(&t)) agree(t.b, t.tb);
+    if (asm_reads_c(&t)) agree(t.c, t.tc);
+  }
+
   static bool number(uint8_t tag) { return tag == ASM_T_INT || tag == ASM_T_BOOL || tag == ASM_T_FLOAT; }
 
   /* R[r] must hold TAG, else to WRONG. KNOWN is TAG or unknown: asmjit_lower.c leaves out what always fails. */
@@ -293,6 +324,7 @@ struct Generator {
     if (now.loose == r) cc.cmp(dtag.r32(), Imm(tag));
     else cc.cmp(tag_of(r), Imm(tag));
     cc.jne(wrong);
+    prove(r, tag);
   }
   /* A number whose tag was just checked goes to its machine register when it is in LIVES. */
   void learn(uint32_t r, uint8_t known, uint8_t tag, uint64_t lives) {
@@ -314,7 +346,7 @@ struct Generator {
   /* Writing registers. */
 
   void mark(uint32_t r, uint8_t tag) {
-    now.tags[slot(r)] = tag;
+    now.tags[slot(r)] = now.known[slot(r)] = tag;
     now.held |= bit(r);
     now.fixed &= ~bit(r);
     now.dirty |= bit(r);
@@ -364,13 +396,14 @@ struct Generator {
     cc.mov(tag_word(a), dtag);
     cc.mov(word_of(a), dpay);
   }
-  /* R[a] = the value in dtag and dpay. */
-  void define_loose(const agc_asm_instr &t, uint32_t next) {
+  /* R[a] = the value in dtag and dpay, whose tag is SURE when it is not checked here. */
+  void define_loose(const agc_asm_instr &t, uint32_t next, uint8_t sure = ASM_T_UNKNOWN) {
     forget(uint32_t(t.a));
     now.loose = NONE; /* dtag and dpay were another register's */
     if (!t.guard) {
       store_loose(t.a);
       now.loose = t.a;
+      prove(t.a, sure);
       return;
     }
     Label other = cc.new_label();
@@ -385,7 +418,7 @@ struct Generator {
     load_slot(slot(t.a), t.result, dpay);
     mark(t.a, t.result);
   }
-  /* C wrote R[a] in the frame. */
+  /* C wrote R[a] in the frame: a value of `result`, by what the function is, or any other with `guard`. */
   void define_frame(const agc_asm_instr &t, uint32_t pc) {
     forget(uint32_t(t.a));
     if (t.guard) {
@@ -396,24 +429,38 @@ struct Generator {
       cc.bind(other);
       leave_guard(t, pc + 1);
     }
+    prove(t.a, t.result);
     if (number(t.result) && bit(t.a) & live(pc + 1)) load_slot(slot(t.a), t.result, word_of(t.a));
   }
 
   /* Labels. */
 
+  uint8_t claimed(uint32_t pc, uint32_t k) const {
+    return f.states ? f.states[size_t(f.row[pc]) * (f.tracked + 1) + k] : uint8_t(ASM_T_UNKNOWN);
+  }
   /* The state that a jump to PC finds: each number known there in its machine register, any other in the frame. */
   void settle(uint32_t pc) {
     uint64_t known = numbers(pc);
+    each(live(pc) & all(), [&](uint32_t k) {
+      uint8_t tag = known >> k & 1 ? tag_at(pc, k) : claimed(pc, k);
+      if (tag != ASM_T_UNKNOWN && tag != now.known[k]) refused = "unproved";
+    });
     flush(live(pc) & ~known);
     each(known & ~now.held, [&](uint32_t k) {
       if (now.fixed >> k & 1) settle_constant(k);
       else load_slot(k, tag_at(pc, k), word_of(f.registers[k]));
     });
   }
-  /* The entry stub of PC: loads what the code there holds in machine registers, once the tags are right. */
+  /* The entry stub of PC: loads what the code there holds in machine registers, once the tags are right. A number may be
+     a guess, so one that is only known is checked too; the tag of an object is what the interpreter has there as well. */
   void stub(uint32_t pc) {
     Cold cold(*this);
     cc.bind(stubs[pc]);
+    each(live(pc) & all() & ~(now.held | now.fixed), [&](uint32_t k) {
+      if (!number(now.known[k])) return;
+      cc.cmp(tag_of(f.registers[k]), Imm(now.known[k]));
+      cc.jne(missed);
+    });
     each(now.held, [&](uint32_t k) {
       cc.cmp(tag_of(f.registers[k]), Imm(now.tags[k]));
       cc.jne(missed);
@@ -431,9 +478,14 @@ struct Generator {
     const agc_asm_instr &t = f.code[pc];
     if (t.target || !reachable) {
       if (reachable) settle(pc);
+      State old = now;
       now = State();
       now.held = now.dirty = numbers(pc);
-      each(now.held, [&](uint32_t k) { now.tags[k] = tag_at(pc, k); });
+      each(live(pc) & all(), [&](uint32_t k) {
+        uint8_t tag = t.target ? claimed(pc, k) : old.known[k];
+        if (now.held >> k & 1) now.tags[k] = now.known[k] = tag_at(pc, k);
+        else if (t.target || !number(tag)) now.known[k] = tag;
+      });
     } else {
       forget(~live(pc));
     }
@@ -619,6 +671,7 @@ struct Generator {
       return 1;
     }
     Label slow = cc.new_label(), done = cc.new_label();
+    uint8_t b = proved(t.b), c = proved(t.c);
     word(t.b); /* a constant takes its register before the paths part */
     word(t.c);
     check(t.b, t.tb, ASM_T_INT, slow);
@@ -634,6 +687,8 @@ struct Generator {
       cc.jmp(done);
     }
     compare_words(t.b, t.c);
+    prove(t.b, b); /* the slow path comes back without the Ints */
+    prove(t.c, c);
     conclude(t, pc, false, by);
     cc.bind(done);
     now.loose = NONE;
@@ -737,13 +792,13 @@ struct Generator {
     return true;
   }
   void move(const agc_asm_instr &t, uint32_t pc) {
-    if (t.a == t.b || dead(t, pc)) return;
+    if ((t.a == t.b && !t.guard) || dead(t, pc)) return;
     if (!number(t.tb)) {
       if (now.loose != t.b) {
         cc.mov(dtag, tag_word(t.b));
         cc.mov(dpay, word_of(t.b));
       }
-      define_loose(t, pc + 1);
+      define_loose(t, pc + 1, t.tb);
     } else if (now.fixed & bit(t.b) && bit(t.a)) fix(t.a, t.tb, constants[slot(t.b)]);
     else if (t.tb == ASM_T_FLOAT) define(t.a, real_register(word(t.b), v0));
     else define(t.a, t.tb, in_register(word(t.b), s0));
@@ -756,7 +811,7 @@ struct Generator {
     }
     cc.mov(s0, Imm(int64_t(t.p)));
     load_value(s0, 0);
-    define_loose(t, pc + 1);
+    define_loose(t, pc + 1, t.result);
   }
   void load_value(const Gp &base, int32_t offset) {
     cc.mov(dtag, x86::qword_ptr(base, offset));
@@ -777,7 +832,8 @@ struct Generator {
   }
   void field(const agc_asm_instr &t, uint32_t pc) {
     Gp from = object(t, ASM_T_STRUCT, pc);
-    Label wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
+    Label wrong;
+    if (t.x) wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
     for (uint32_t k = 0; k < t.x; k++) {
       uint32_t index = f.code[pc + k].c;
       int32_t offset = o.struct_fields + int32_t(index) * 16;
@@ -912,11 +968,12 @@ struct Generator {
   void plain(const agc_asm_instr &t, uint32_t pc) {
     bool one_char = t.flags & ASM_ONE_CHAR;
     flush(window(t.at, t.n));
+    bool first = t.tb != ASM_T_VOID && proved(t.a) != t.tb, second = t.tc != ASM_T_VOID && proved(t.a + 1u) != t.tc;
     Label wrong;
-    if (t.tb != ASM_T_VOID || t.tc != ASM_T_VOID || one_char) wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
+    if (first || second || one_char) wrong = exit_at(AGC_JIT_EXIT_INTERPRET, pc);
     for (uint32_t k = 0; k < 2; k++) {
       uint8_t tag = k ? t.tc : t.tb;
-      if (tag == ASM_T_VOID) continue;
+      if (!(k ? second : first)) continue;
       cc.cmp(tag_of(t.a + k), Imm(tag));
       cc.jne(wrong);
     }
@@ -1269,10 +1326,12 @@ struct Generator {
   /* The code of the instruction at PC; answers how many it took. */
   uint32_t instruction(uint32_t pc) {
     const agc_asm_instr &t = f.code[pc];
+    agree(t);
     switch (t.op) {
       case ASM_SKIP: break;
       case ASM_LEAVE:
         cc.jmp(exit_at(t.status, pc));
+        forget(from(t.a));
         reachable = false;
         break;
       case ASM_STEP: step(t, pc); break;
@@ -1396,10 +1455,15 @@ struct Generator {
     cold_end = cc.set_cursor(hot);
     return true;
   }
-  /* The whole function; TABLE is where its table of entries goes, after the code. False when it is too much. */
+  /* Looks now and then whether the function is too much. */
+  void weigh(uint64_t joins) {
+    if (cc._builder_arena.usage().used_size() > MOST_NODES) refused = "nodes";
+    if (joins * (uint64_t(cc.code()->label_count()) + f.count) > MOST_JOINS) refused = "joins";
+  }
+  /* The whole function; TABLE is where its table of entries goes, after the code. False when it is `refused`. */
   bool generate(const Label &table) {
     Label elsewhere = cc.new_label(), wrong = cc.new_label();
-    uint32_t looked = 0;
+    uint32_t looked = 0, joins = 0;
     if (!begin()) return false;
     cc.mov(depth, at);
     cc.shr(depth, 32);
@@ -1422,11 +1486,17 @@ struct Generator {
     for (uint32_t pc = 0; pc < f.count;) {
       if (pc >= looked + 256) {
         looked = pc;
-        if (cc._builder_arena.usage().used_size() > MOST_NODES) return false;
+        weigh(joins);
       }
-      if (f.code[pc].target || f.code[pc].entry) label(pc);
+      if (refused) return false;
+      if (f.code[pc].target || f.code[pc].entry) {
+        label(pc);
+        joins++;
+      }
       pc += reachable ? instruction(pc) : 1;
     }
+    weigh(joins);
+    if (refused) return false;
     if (reachable) leave_with(AGC_JIT_EXIT_INTERPRET, f.count);
     cc.set_cursor(cold_end);
     cc.bind(leave);
@@ -1439,8 +1509,9 @@ struct Generator {
 }  // namespace
 
 size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uint8_t *(*place)(void *to, size_t size),
-                void *to) {
+                void *to, const char **why) {
   Failed failed;
+  *why = "error";
   CodeHolder code; /* for any x86-64: asking for the features of this one is a data race between schedulers */
   if (code.init(Environment::host()) != Error::kOk) return 0;
   code.set_error_handler(&failed);
@@ -1457,6 +1528,7 @@ size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uin
   Label table = g.cc.new_label();
   uint32_t zero = 0;
   if (!g.generate(table)) {
+    if (g.refused) *why = g.refused;
     free(labels);
     return 0;
   }
@@ -1467,6 +1539,7 @@ size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uin
       code.resolve_cross_section_fixups() == Error::kOk && !code.has_unresolved_fixups() && !code.has_reloc_entries())
     size = code.code_size();
   uint8_t *bytes = size ? place(to, size) : nullptr;
+  if (size && !bytes) *why = "size";
   if (!bytes || code.copy_flattened_data(bytes, size) != Error::kOk) size = 0;
   if (size) {
     uint64_t base = code.label_offset(table);
