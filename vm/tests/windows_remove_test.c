@@ -12,7 +12,8 @@
 #include <wchar.h>
 
 typedef union { uint64_t alignment; unsigned char bytes[512]; } directory_snapshot;
-typedef struct { const char *name; ULONG tag; DWORD access; } swap_case;
+/* leads: whether the target, by path, is the other tree. When it is not, only what was opened and kept counts. */
+typedef struct { const char *name; ULONG tag; DWORD access; const wchar_t *target; bool leads; } swap_case;
 typedef union { ULONG alignment; unsigned char bytes[16384]; } reparse_data;
 
 static wchar_t victim[4096], away[4096], outside[4096];
@@ -207,12 +208,12 @@ static bool enable_symlink_privilege(void) {
   return enabled;
 }
 
-/* Lets Windows write the reparse data of a directory symbolic link with the relative target "beyond", through a link
-   in the folder that `hollow` is in. */
-static void read_symlink_data(const wchar_t *root) {
+/* Lets Windows write the reparse data of a directory symbolic link to `target`, through a link in the folder that
+   `hollow` is in. */
+static void read_symlink_data(const wchar_t *root, const wchar_t *target) {
   wchar_t pattern[4096];
   child_path(pattern, root, L"pattern");
-  assert(CreateSymbolicLinkW(pattern, L"beyond", SYMBOLIC_LINK_FLAG_DIRECTORY));
+  assert(CreateSymbolicLinkW(pattern, target, SYMBOLIC_LINK_FLAG_DIRECTORY));
   HANDLE link = CreateFileW(pattern, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   assert(link != INVALID_HANDLE_VALUE);
@@ -220,6 +221,7 @@ static void read_symlink_data(const wchar_t *root) {
                          &symlink_size, NULL));
   assert(CloseHandle(link));
   assert(RemoveDirectoryW(pattern));
+  assert(enable_symlink_privilege());
 }
 
 /* Makes the empty folder `hollow` a link to `beyond` through a handle with only swap->access. */
@@ -231,9 +233,7 @@ static void make_hollow_a_link(void) {
     memcpy(buffer.bytes, symlink_data.bytes, size);
   } else {
     wchar_t target[4200];
-    assert(swprintf(target, 4200, L"\\??\\%ls", beyond) > 0);
-    /* The system does not turn '/' into '\\' in this name. */
-    for (wchar_t *at = target; *at; at++) if (*at == L'/') *at = L'\\';
+    assert(swprintf(target, 4200, L"\\??\\%ls", swap->target) > 0);
     USHORT name = (USHORT)(wcslen(target) * sizeof(wchar_t));
     /* REPARSE_DATA_BUFFER of a mount point, which the user headers lack: the tag, the length of what follows the
        first 8 bytes, the offset and length of the substitute name and of an empty print name, and both names with
@@ -254,13 +254,13 @@ static void make_hollow_a_link(void) {
   if (folder != INVALID_HANDLE_VALUE) CloseHandle(folder);
 }
 
-/* Prints the outcome of one step and gives 1 unless it is safe. A step whose link was not made, or leads nowhere
-   though its target is there, proves nothing: NOT TRIED. */
+/* Prints the outcome of one step and gives 1 unless it is safe. A step whose link was not made, or does not
+   lead by path where its case says, proves nothing: NOT TRIED. */
 static unsigned swap_outcome(const char *step, bool opened, int error, bool accepted) {
   wchar_t through[4096];
   child_path(through, hollow, L"tree\\keep");
   bool leads = exists(through), kept = exists(beyond_kept), safe = kept && !opened && accepted;
-  const char *outcome = !swapped || (safe && !leads) ? "NOT TRIED" : safe ? "safe" : "NOT SAFE";
+  const char *outcome = !swapped || (safe && leads != swap->leads) ? "NOT TRIED" : safe ? "safe" : "NOT SAFE";
   fprintf(stderr, "%s, access %lx, %s: %s, link error %lu, opened %d, errno %d, status %08lx, link leads there %d, "
                   "kept %d\n", swap->name, swap->access, step, outcome, swap_error, opened, error,
           (unsigned long)tree_status, leads, kept);
@@ -270,12 +270,6 @@ static unsigned swap_outcome(const char *step, bool opened, int error, bool acce
 /* An empty parent that becomes a link while the removal holds it. Whatever error Windows gives, nothing behind the
    link may be opened or removed. Every case runs before the assert, so one run answers all of them. */
 static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
-  static const swap_case cases[] = {
-    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_DATA},
-    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_ATTRIBUTES},
-    {"relative symlink", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_DATA},
-    {"relative symlink", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES},
-  };
   wchar_t hollow_tree[4096];
   child_path(hollow, root, L"hollow");
   child_path(hollow_tree, hollow, L"tree");
@@ -283,14 +277,32 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
   child_path(beyond_tree, beyond, L"tree");
   child_path(beyond_kept, beyond_tree, L"keep");
   assert(CreateDirectoryW(beyond, NULL));
+  /* The targets of the links. A relative one could be resolved from the folder of `hollow`, as by path, or from inside
+     `hollow`, the folder of the handle:
+       beyond            by path the other tree; from inside hollow\beyond, which is not there
+       ..\ROOT\beyond    by path the other tree; from inside ROOT\ROOT\beyond, which is not there
+       ..\beyond         by path beside ROOT, which is not there; from inside the other tree */
+  static wchar_t absolute[4096], upward[4096];
+  wcscpy(absolute, beyond);
+  /* A link does not take '/' for '\'. */
+  for (wchar_t *at = absolute; *at; at++) if (*at == L'/') *at = L'\\';
+  const wchar_t *last = wcsrchr(absolute, L'\\');
+  const wchar_t *name = last;
+  while (name > absolute && name[-1] != L'\\') name--;
+  assert(swprintf(upward, 4096, L"..\\%.*ls\\beyond", (int)(last - name), name) > 0);
+  static const swap_case cases[] = {
+    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_DATA, absolute, true},
+    {"junction", IO_REPARSE_TAG_MOUNT_POINT, FILE_WRITE_ATTRIBUTES, absolute, true},
+    {"symlink beyond", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_DATA, L"beyond", true},
+    {"symlink beyond", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES, L"beyond", true},
+    {"symlink ../ROOT/beyond", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES, upward, true},
+    {"symlink ../beyond", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES, L"..\\beyond", false},
+    {"absolute symlink", IO_REPARSE_TAG_SYMLINK, FILE_WRITE_ATTRIBUTES, absolute, true},
+  };
   HANDLE base = CreateFileW(root, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, REMOVE_PARENT_SHARE, NULL, OPEN_EXISTING,
                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
   assert(base != INVALID_HANDLE_VALUE);
   bool symlinks = enable_symlink_privilege();
-  if (symlinks) {
-    read_symlink_data(root);
-    assert(enable_symlink_privilege());
-  }
   unsigned failed = 0;
   for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
     swap = &cases[k];
@@ -298,6 +310,7 @@ static void check_a_held_parent_that_becomes_a_link(const wchar_t *root) {
       fprintf(stderr, "%s, access %lx: skipped, no privilege to make one\n", swap->name, swap->access);
       continue;
     }
+    if (swap->tag == IO_REPARSE_TAG_SYMLINK) read_symlink_data(root, swap->target);
     if (!exists(beyond_tree)) assert(CreateDirectoryW(beyond_tree, NULL));
     if (!exists(beyond_kept)) make_file(beyond_kept);
     assert(CreateDirectoryW(hollow, NULL));
