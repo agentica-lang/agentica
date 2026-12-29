@@ -18,6 +18,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - With `--max-heap`, the memory of `Native.memory_pointer` and `Native.from_string` counts until it is freed: a buffer that does not fit fails with `RUNTIME-INVALID-COUNT` (#2432).
 - Loops of `Float` operators run faster in compiled code: `+`, `-`, `*`, `/`, negation, `<`, `<=`, `>` and `>=` no longer call a function (#2462).
 
+### Fixed
+
+- On Windows, a `Path.remove` in progress no longer makes a `Path.rename` into the same folder fail, and a removed file that a program still has open frees its name at once on NTFS (#2463).
+
 ## [0.50.1] - 2026-12-28
 
 ### Fixed

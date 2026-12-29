@@ -17,6 +17,7 @@ static directory_snapshot snapshot;
 static size_t snapshot_size;
 static unsigned race_mode, intercepted;
 static bool forbid_open;
+static void (*during_removal)(void);
 
 static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
                                   LPSECURITY_ATTRIBUTES security, DWORD creation,
@@ -27,6 +28,11 @@ static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
 
 static BOOL WINAPI enumerate_then_replace(HANDLE file, FILE_INFO_BY_HANDLE_CLASS kind,
                                          LPVOID buffer, DWORD size) {
+  if (during_removal) {
+    void (*act)(void) = during_removal;
+    during_removal = NULL;
+    act();
+  }
   if (race_mode && (kind == FileIdBothDirectoryRestartInfo || kind == FileIdBothDirectoryInfo)) {
     assert(size >= snapshot_size);
     memcpy(buffer, snapshot.bytes, snapshot_size);
@@ -75,6 +81,82 @@ static void capture_entry(const wchar_t *tree) {
 static void child_path(wchar_t *result, const wchar_t *parent, const wchar_t *name) {
   int length = swprintf(result, 4096, L"%ls\\%ls", parent, name);
   assert(length > 0 && length < 4096);
+}
+
+static wchar_t shared[4096], incoming[4096], placed[4096];
+
+static void make_file(const wchar_t *path) {
+  HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+  assert(file != INVALID_HANDLE_VALUE);
+  DWORD written;
+  assert(WriteFile(file, "content", 7, &written, NULL) && written == 7);
+  assert(CloseHandle(file));
+}
+
+static int remove_wide(const wchar_t *path) {
+  char text[16384];
+  assert(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, text, sizeof text, NULL, NULL));
+  char *failed = NULL;
+  int result = agc_fs_remove_tree(text, &failed);
+  free(failed);
+  return result;
+}
+
+static bool rename_wide(const wchar_t *from, const wchar_t *to) {
+  char source[16384], target[16384];
+  assert(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, from, -1, source, sizeof source, NULL, NULL));
+  assert(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, to, -1, target, sizeof target, NULL, NULL));
+  return agc_fs_rename_noreplace(source, target) == 0;
+}
+
+/* Runs while the removal of shared/tree holds `shared`: a rename into it works, and what a swap of `shared` for a link
+   needs first, a handle that can move or delete it, is refused. */
+static void rename_into_held_parent(void) {
+  assert(rename_wide(incoming, placed));
+  HANDLE mover = CreateFileW(shared, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  assert(mover == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
+}
+
+static void check_renames_beside_a_removal(const wchar_t *root) {
+  wchar_t tree[4096], library[4096], self[4096];
+  child_path(shared, root, L"shared");
+  child_path(tree, shared, L"tree");
+  child_path(incoming, root, L"incoming");
+  child_path(placed, shared, L"placed");
+  assert(CreateDirectoryW(shared, NULL) && CreateDirectoryW(tree, NULL));
+  make_file(incoming);
+  during_removal = rename_into_held_parent;
+  assert(remove_wide(tree) == 0);
+  assert(during_removal == NULL);
+  assert(GetFileAttributesW(tree) == INVALID_FILE_ATTRIBUTES);
+
+  /* A removed file that a reader still has open frees its name, and the reader keeps the data. */
+  HANDLE reader = CreateFileW(placed, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  assert(reader != INVALID_HANDLE_VALUE);
+  make_file(incoming);
+  assert(remove_wide(placed) == 0);
+  assert(rename_wide(incoming, placed));
+  char data[7];
+  DWORD count;
+  assert(ReadFile(reader, data, sizeof data, &count, NULL) && count == sizeof data);
+  assert(memcmp(data, "content", sizeof data) == 0);
+  assert(CloseHandle(reader));
+
+  /* A loaded image is still refused and keeps its name. */
+  child_path(library, shared, L"loaded.exe");
+  DWORD length = GetModuleFileNameW(NULL, self, 4096);
+  assert(length > 0 && length < 4096);
+  assert(CopyFileW(self, library, TRUE));
+  HMODULE image = LoadLibraryExW(library, NULL, DONT_RESOLVE_DLL_REFERENCES);
+  assert(image != NULL);
+  assert(remove_wide(library) != 0);
+  assert(GetFileAttributesW(library) != INVALID_FILE_ATTRIBUTES);
+  assert(FreeLibrary(image));
+
+  assert(remove_wide(shared) == 0);
+  assert(GetFileAttributesW(shared) == INVALID_FILE_ATTRIBUTES);
 }
 
 int main(void) {
@@ -148,12 +230,13 @@ int main(void) {
     assert(ReadFile(keep, data, sizeof data, &transferred, NULL) && transferred == sizeof data);
     assert(memcmp(data, "preserve", sizeof data) == 0);
   }
+  check_renames_beside_a_removal(root);
   assert(CloseHandle(keep));
   assert(DeleteFileW(sentinel));
   assert(RemoveDirectoryW(outside));
   assert(RemoveDirectoryW(root));
   free(directory);
-  puts("Windows deterministic remove races passed (vanish, directory, symlink)");
+  puts("Windows deterministic remove races passed (vanish, directory, symlink, rename beside a removal)");
   return 0;
 }
 #else

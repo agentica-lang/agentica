@@ -565,7 +565,7 @@ def test_a_write_tries_again_while_a_handle_stops_the_rename(ws, held):
         # A reader that shares everything (GENERIC_READ, share 7): a removed entry keeps its name until it closes.
         opened = [(path, 0x80000000, 7, 0) for path in before]
     else:
-        # What a Path.remove of another run holds: FILE_TRAVERSE on the folder, sharing reads only.
+        # What a Path.remove of Agentica 0.50 holds: FILE_TRAVERSE on the folder, sharing reads only.
         opened = [(folder, 0x20, 1, 0x02000000)]
     handles = [kernel32.CreateFileW(str(path), access, share, None, 3, flags, None)
                for path, access, share, flags in opened]

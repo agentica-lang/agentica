@@ -627,6 +627,7 @@ Renames a file, a symbolic link or a directory to a path that does not exist yet
 - A symbolic link moves as a link.
 - It does not flush the folder. When the new name must survive a power loss, call [`Dir.sync`](/library/io-and-system/files/#dirsync) on the folder of `to`, and on the folder of `from` when it is another.
 - Both paths must be on one file system; there is no copy fallback. Linux uses `renameat2` with `RENAME_NOREPLACE`, macOS `renameatx_np` with `RENAME_EXCL`, and Windows `MoveFileExW` with no flags, so it neither replaces a target nor copies across volumes.
+- On Windows a rename can fail for a moment while a `Path.remove` in progress is deleting `to`, a folder that contains it, or something inside a folder that you rename, and, on a file system without POSIX delete (FAT, some network shares), while a program still has a removed `to` open: try it again.
 
 ```agentica {mode="check"}
 def main() -> Void

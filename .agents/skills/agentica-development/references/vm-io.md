@@ -248,7 +248,9 @@ with one buffer, the notice modes): `docs/vm/10-io-scheduler.md` §10.2.2,
   `File.open(..., "append")` opens with read access too (`AGC_FS_LOCKABLE`),
   since `LockFileEx` refuses a handle with only `FILE_APPEND_DATA`.
 - Windows `Path.remove` traverses by handle with no-follow, and validates the
-  raw path before normalizing it. Destructive tests need the scratch harness.
+  raw path before normalizing it. The parents it holds share reads and writes (a
+  rename into them needs it), never deletes: that stops a swap for a link.
+  Destructive tests need the scratch harness.
 - A private handoff checks the owner, DACL, regular type and single link on the
   opened handle before it marks that handle for deletion; a failed check
   preserves the file (`docs/vm/08-loader-and-cli.md`). The native handoff
