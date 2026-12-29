@@ -75,6 +75,8 @@ typedef struct {
   uint32_t pc;
   agc_value regs[WIDE_REGISTERS];
 } start_point;
+/* The shapes of joins_have_a_limit, and the most instructions of one. */
+enum { JOIN_BRANCHES, JOIN_EXITS, JOIN_TALL, JOIN_TALL_ENTRY, JOIN_ONE_LABEL, JOIN_SHAPES, MOST_JOINS_CODE = 90000 };
 
 /* The program of string_code_calls. main: R1 = the String constant, R1 = R1.code (span 3), Test.record(R1)
    (span 4), return. */
@@ -2361,22 +2363,31 @@ static void random_functions(void) {
    counts on the instructions of the same block, which no real run comes past without running them. */
 static void random_entries(void) {
   if (!with_asmjit) return;
-  static const agc_trace quiet = {0};
+  static const agc_trace counting = {.mask = AGC_TRACE_JIT, .fd = -1};
   static wide_program w;
-  uint32_t starts = 0, done = 0;
+  uint32_t starts = 0, past = 0, done = 0;
   for (uint32_t round = 1; round <= 150; round++) {
     uint32_t constants = random_program(&w, round + 1000000);
     w.program.entry = 3;
-    ready_jit = start_jit(&w.program, AGC_JIT_ALWAYS, &quiet);
+    ready_jit = start_jit(&w.program, AGC_JIT_ALWAYS, &counting);
     for (start.pc = 0; start.pc < w.fns[1].count; start.pc++) {
-      for (uint32_t k = 0; k < WIDE_REGISTERS; k++) start.regs[k] = w.constants[any_constant(constants)];
-      start.regs[below(6)] = agc_struct_value(agc_new_struct(0, 1));
+      /* Three of four starts have Ints but for a few registers, which more stubs take. */
+      bool ints = below(4);
+      for (uint32_t k = 0; k < WIDE_REGISTERS; k++)
+        start.regs[k] = w.constants[ints ? below(6) : any_constant(constants)];
+      for (uint32_t k = ints ? below(3) : 0; k; k--) start.regs[below(8)] = w.constants[any_constant(constants)];
+      if (!ints) start.regs[below(6)] = agc_struct_value(agc_new_struct(0, 1));
       starts++;
+      /* A stub that answers `missed` counts an exit at the instruction itself. */
+      _Atomic uint64_t *exits = &ready_jit->exits[w.fns[1].code[start.pc].op];
+      uint64_t before = atomic_load(exits);
       done += same_within(&w.program, 3 + below(60)).kind == AGC_DONE;
+      assert(atomic_load(&ready_jit->code[1]));
+      past += atomic_load(exits) == before;
     }
     ready_jit = NULL;
   }
-  assert(starts > 5000 && done > 300);
+  assert(starts > 5000 && past > 400 && done > 300); /* most instructions have no entry */
 }
 
 /* A function whose lives take more passes than find_lives gives them (forty blocks that jump one back each), which had
@@ -2424,6 +2435,7 @@ static void entry_of_a_path_given_up(void) {
   wide_emit(f, AGC_OP_RETURN, 4, 0, 0);
   wide_emit(f, AGC_OP_NOT, 4, 0, 0);
   wide_emit(f, AGC_OP_RETURN, 4, 0, 0);
+  if (with_asmjit) traced(&w.program, 1, " passes=lives");
   assert(same_in_both(&w.program).kind == AGC_FAILED);
 }
 
@@ -3018,9 +3030,9 @@ static void large_callee_waits(void) {
     assert(!atomic_load(&jit->claimed[1]) && atomic_load(&jit->used) == 0);
   }
   atomic_store(&jit->asmjit_large, false);
-  uint32_t calls = 1;
-  while (!agc_jit_callee_code(jit, 1, false)) calls++;
-  assert(calls <= (with_asmjit ? 2 : 2 * AGC_JIT_CALLEE_THRESHOLD));
+  uint32_t calls = 1, most = with_asmjit ? 2 : 2 * AGC_JIT_CALLEE_THRESHOLD;
+  while (!agc_jit_callee_code(jit, 1, false) && calls <= most) calls++;
+  assert(calls <= most);
 }
 
 /* A compile that takes AsmJit much more than its instructions say is charged for it, so that a program of many such
@@ -3138,23 +3150,52 @@ static void functions_too_large_to_compile(void) {
   }
 }
 
-/* N branches to N blocks that follow each other: the dominators of each block are N steps up, which AsmJit walks. At
-   twice the size it is refused, by a count and not by time (MOST_JOINS of asmjit_emit.cc). */
+/* Code whose joins have their dominators far up, one step at a time, which takes AsmJit time with the square of N: it is
+   refused by a count and not by time (MOST_JOINS of asmjit_emit.cc). R0 and R1 are Ints and R2 is a Bool. */
+static void put(agc_function *f, agc_opcode op, uint32_t a, uint32_t bx) {
+  assert(f->count < MOST_JOINS_CODE);
+  f->code[f->count++] = (agc_instr){op, (uint16_t)a, (uint16_t)bx, (uint16_t)(bx >> 16)};
+}
+static void put_adds(agc_function *f, uint32_t n) {
+  for (uint32_t k = 0; k < n; k++) f->code[f->count++] = (agc_instr){AGC_OP_ADD_I, 1, 1, 0};
+}
+static void code_of_joins(agc_function *f, int shape, uint32_t n) {
+  put(f, AGC_OP_STEP, 1, 0);
+  if (shape == JOIN_BRANCHES) { /* N branches to N blocks that follow each other */
+    for (uint32_t k = 1; k <= n; k++) put(f, AGC_OP_JUMP_IF_TRUE, 2, n + 1 + k);
+    put(f, AGC_OP_RETURN, 0, 0);
+    for (uint32_t k = 0; k < n; k++) put(f, AGC_OP_STEP, 1, 0);
+  } else if (shape == JOIN_EXITS) { /* the exits of N ADD_I on each side of an entry */
+    put_adds(f, n);
+    put(f, AGC_OP_STEP, 1, 0);
+    put_adds(f, n);
+  } else if (shape == JOIN_ONE_LABEL) { /* branches to the end on each side of an entry */
+    for (uint32_t k = 0; k < 2 * n; k++) {
+      if (k == n) put(f, AGC_OP_STEP, 1, 0);
+      put(f, AGC_OP_JUMP_IF_TRUE, 2, 2 * n + 2);
+    }
+  } else { /* the exits of N ADD_I beside a path that is as tall, of dead moves, perhaps with an entry between them */
+    uint32_t entry = shape == JOIN_TALL_ENTRY, beside = 2 * n + 1000, other = 1 + beside + 2 + entry;
+    put(f, AGC_OP_JUMP_IF_TRUE, 2, other);
+    for (uint32_t k = 0; k < beside; k++) put(f, AGC_OP_MOVE, 3, 0);
+    put(f, AGC_OP_JUMP, 0, other + n);
+    if (entry) put(f, AGC_OP_STEP, 1, 0);
+    put_adds(f, n);
+  }
+  put(f, AGC_OP_RETURN, 1, 0);
+}
 static void joins_have_a_limit(void) {
-  for (uint32_t n = 8000; with_asmjit && n <= 16000; n += 8000) {
-    uint32_t count = 0;
-    agc_instr *code = agc_alloc_atomic((2 * (size_t)n + 3) * sizeof *code);
-    uint32_t *spans = agc_alloc((2 * (size_t)n + 3) * sizeof *spans);
-    code[count++] = (agc_instr){AGC_OP_STEP, 1, 0, 0};
-    for (uint32_t k = 1; k <= n; k++) code[count++] = (agc_instr){AGC_OP_JUMP_IF_TRUE, 0, (uint16_t)(n + 1 + k), 0};
-    code[count++] = (agc_instr){AGC_OP_RETURN, 0, 0, 0};
-    for (uint32_t k = 0; k < n; k++) code[count++] = (agc_instr){AGC_OP_STEP, 1, 0, 0};
-    code[count++] = (agc_instr){AGC_OP_RETURN, 0, 0, 0};
-    agc_function f = {.name = agc_make_string("f", 1, 1), .registers = 1, .params = 1, .code = code, .spans = spans,
-                      .count = count};
-    agc_program program = {.functions = &f, .function_count = 1};
-    assert(traced(&program, 0, n == 8000 ? " compile function=f " : " refused function=f reason=joins") == (n == 8000));
-    if (n == 8000) heavy_compiles_are_charged(&program);
+  static agc_instr code[MOST_JOINS_CODE];
+  static uint32_t spans[MOST_JOINS_CODE];
+  for (int shape = 0; with_asmjit && shape < JOIN_SHAPES; shape++) {
+    for (uint32_t n = 7000; n <= 28000; n *= 4) {
+      agc_function f = {.name = agc_make_string("f", 1, 1), .registers = 4, .params = 3, .code = code, .spans = spans};
+      code_of_joins(&f, shape, n);
+      agc_program program = {.functions = &f, .function_count = 1};
+      bool small = n == 7000;
+      assert(traced(&program, 0, small ? " compile function=f " : " refused function=f reason=joins") == small);
+      if (small && shape == JOIN_EXITS) heavy_compiles_are_charged(&program);
+    }
   }
 }
 

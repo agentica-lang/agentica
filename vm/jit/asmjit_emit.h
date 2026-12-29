@@ -134,7 +134,7 @@ typedef struct {
 
 /* Why there is no code: "nodes" and "joins" (it takes too much memory or time), "unproved" (`tb`, `tc` or `states` claim
    what the code did not check), "size" (PLACE gave nothing) or "error" (of AsmJit). `work`: what the compile cost in
-   units of the budget of vm/jit/jit.c, with or without code; for ordinary code no more than its instructions. */
+   units of the budget of vm/jit/jit.c, with or without code; for ordinary code about no more than its instructions. */
 typedef struct {
   const char *why;
   uint64_t work;

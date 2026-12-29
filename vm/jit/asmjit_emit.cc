@@ -54,10 +54,10 @@ constexpr uint32_t NONE = UINT32_MAX;
    ordinary one makes 2 to 5 KB. A function that needs more stays interpreted. */
 constexpr size_t MOST_NODES = size_t(128) << 20;
 /* The most blocks that AsmJit may have to go through, one at a time, for the dominators of the joins, which takes time
-   with the square of the size of code made for it: this much takes about a second. A label where paths join counts all
-   labels and instructions, which stand for the blocks. All exits join at `leave`, and there each counts twice the
-   blocks between it and the entry before it, when another entry comes later (`rise`). */
-constexpr uint64_t MOST_JOINS = 500000000;
+   with the square of the size of code made for it: this much takes one to two seconds. For each jump into a join
+   (`leave` is one) it climbs no more than `height()` from the jump, and as much from another jump. The jumps since the
+   last label are on one way up, which it climbs once, so they count only when another label comes. */
+constexpr uint64_t MOST_JOINS = 300000000;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
 
@@ -77,8 +77,8 @@ struct Generator {
   bool reachable = true;
   const char *refused = nullptr;
   uint64_t work = 0;
-  /* For MOST_JOINS: the instructions so far; `blocks()` at the last start of the code (an entry); the height of each
-     label over it, from the jumps so far; and the climbs of the exits since then, and of those before. */
+  /* For MOST_JOINS: the instructions so far, a JUMP_VARIANT once more for each variant; `blocks()` at the last entry; the
+     climbs since the last label, and those before it; and the least height of the jumps to each label. */
   uint64_t passed = 0, ground = 0, climbs = 0, climbed = 0;
   uint32_t *heights;
 
@@ -455,6 +455,7 @@ struct Generator {
   }
   /* The state that a jump to PC finds: each number known there in its machine register, any other in the frame. */
   void settle(uint32_t pc) {
+    climbs += height();
     if (height() < heights[pc]) heights[pc] = uint32_t(height());
     uint64_t known = numbers(pc);
     each(live(pc) & all(), [&](uint32_t k) {
@@ -491,10 +492,8 @@ struct Generator {
     if (f.counted) cc.mov(left, next_stop());
     cc.jmp(labels[pc]);
   }
-  /* The next code is TO blocks over an entry. When that is lower than the code before it, each exit of that code has its
-     own way up from `leave`; else they all are on one. */
+  /* The next code is TO blocks over an entry, and may be on another way up than the code before it. */
   void rise(uint64_t to) {
-    if (to >= height()) return;
     climbed += climbs;
     climbs = 0;
     ground = blocks() - to;
@@ -514,7 +513,8 @@ struct Generator {
         else if (t.target || !number(tag)) now.known[k] = tag;
       });
     } else {
-      if (t.entry) rise(0);
+      climbs += height();
+      rise(0);
       forget(~live(pc));
     }
     reachable = true;
@@ -1258,6 +1258,7 @@ struct Generator {
     cc.mov(x86::dword_ptr(s0, o.pc - 32), 0);
     cc.mov(x86::byte_ptr(s0, o.tail - 32), 1);
     if (self) {
+      climbs += height();
       cc.jmp(restart);
       return;
     }
@@ -1285,6 +1286,7 @@ struct Generator {
       cc.mov(R, s0);
       cc.cmp(x86::byte_ptr(vm, o.yield), 0);
       cc.jne(yields);
+      climbs += height();
       cc.jmp(restart);
       cc.bind(over);
       leave_after_c(AGC_JIT_EXIT_RETURN, pc);
@@ -1324,6 +1326,7 @@ struct Generator {
     const uint32_t *targets = f.targets + pc;
     if (t.tb != ASM_T_ENUM) check(t.a, t.tb, ASM_T_ENUM, exit_at(AGC_JIT_EXIT_INTERPRET, pc));
     for (uint32_t k = 0; k < t.c; k++) settle(targets[k]);
+    passed += t.c;
     settle(t.x);
     Gp from = pointer(t.a, s0);
     cc.mov(s0.r32(), x86::dword_ptr(from, o.enum_variant));
@@ -1484,17 +1487,16 @@ struct Generator {
     return true;
   }
   /* Looks now and then whether the function is too much, and what its compile costs. */
-  void weigh(uint64_t joins) {
-    uint64_t nodes = cc._builder_arena.usage().used_size();
-    joins = joins * (uint64_t(cc.code()->label_count()) + f.count) + 2 * climbed;
+  void weigh() {
+    uint64_t nodes = cc._builder_arena.usage().used_size(), joins = 2 * climbed;
     if (nodes > MOST_NODES) refused = "nodes";
     if (joins > MOST_JOINS) refused = "joins";
-    work = (nodes >> 12) + (refused ? 0 : joins / 5000); /* a refused one never gets to the dominators */
+    work = (nodes >> 12) + (refused ? 0 : joins / 2500); /* a refused one never gets to the dominators */
   }
   /* The whole function; TABLE is where its table of entries goes, after the code. False when it is `refused`. */
   bool generate(const Label &table) {
     Label elsewhere = cc.new_label(), wrong = cc.new_label();
-    uint32_t looked = 0, joins = 0;
+    uint32_t looked = 0;
     if (!begin()) return false;
     cc.mov(depth, at);
     cc.shr(depth, 32);
@@ -1517,17 +1519,15 @@ struct Generator {
     for (uint32_t pc = 0; pc < f.count;) {
       if (pc >= looked + 256) {
         looked = pc;
-        weigh(joins);
+        weigh();
       }
       if (refused) return false;
-      passed = pc;
-      if (f.code[pc].target || f.code[pc].entry) {
-        label(pc);
-        joins++;
-      }
-      pc += reachable ? instruction(pc) : 1;
+      if (f.code[pc].target || f.code[pc].entry) label(pc);
+      uint32_t width = reachable ? instruction(pc) : 1;
+      pc += width;
+      passed += width;
     }
-    weigh(joins);
+    weigh();
     if (refused) return false;
     if (reachable) leave_with(AGC_JIT_EXIT_INTERPRET, f.count);
     cc.set_cursor(cold_end);
