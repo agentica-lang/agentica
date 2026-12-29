@@ -128,6 +128,26 @@ def wide(n: Int) -> UInt64 = 3
 
 def narrow(n: Int) -> Float32 = 1.5
 
+def found?(data: Bytes) -> Bool = data.index(10).some?
+
+def found_or(data: Bytes) -> Int = data.index(10).unwrap_or(0)
+
+def found_later(data: Bytes) -> Int
+  at = data.index(10)
+  at.unwrap!
+end
+
+def matched(data: Bytes) -> Int
+  case data.index(10)
+    some(at) -> at
+    none -> -1
+  end
+end
+
+def numeral_or(data: Bytes) -> Int = data.to_i(0, 1).unwrap_or(0)
+
+def numeral?(data: Bytes) -> Bool = data.to_i(0, 1).ok?
+
 def two_reasons(n: Int) -> Int = [n].size + "#{n}".length
 
 def main() -> Void

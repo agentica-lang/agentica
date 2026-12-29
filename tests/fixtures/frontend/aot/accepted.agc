@@ -100,7 +100,17 @@ def bytes(data: Bytes, at: Int) -> Int
   total / data.length
 end
 
+def parsed(data: Bytes, at: Int) -> Int
+  stop = data.index(13, at).unwrap!
+  first = Bytes.index(data, 9)
+    .unwrap!
+  return data.index(10, first).unwrap! if stop == 0
+
+  data.to_i(at, stop - at).unwrap! + first
+end
+
 def main() -> Void
+  puts(parsed("12\r\t".bytes, 0))
   puts(lists([1], [0.5, 1.5], []) + bytes("ab".bytes, 1).to_f)
   puts(ints(1, 2) + branches(3, false) + cases(4) + loops(5))
   puts(floats(1.0, 2.0) + mixed(3, 4.0))

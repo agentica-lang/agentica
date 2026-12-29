@@ -62,7 +62,20 @@ def reads(xs: List[Float], data: Bytes) -> Float
   total + xs.size.to_f
 end
 
+def parse(data: Bytes) -> Int
+  total = 0
+  at = 0
+  while at < data.size
+    stop = data.index(10, at).unwrap!
+    total += data.to_i(at, stop - at).unwrap!
+    at = stop + 1
+  end
+
+  total
+end
+
 def main() -> Void
+  puts(parse("12\n-3\n".bytes))
   puts(grid(5, 0.1, true))
   puts(fib(10) + alone(1))
   puts(even?(3))

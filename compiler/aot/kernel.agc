@@ -1,10 +1,12 @@
 ## A function that can be C (fit.agc), with its instructions numbered as in the bytecode.
 
 import Coding from "../bytecode/bytecode_function"
+import Builtins from "../catalog/builtins"
 import Ir from "../lower/ir"
 
-## The builtins that have C, by the name that a `call-builtin` has: Task.pass, and those that are one operator of
-## vm/agentica_aot.h.
+## The builtins that have C, by the name that a `call-builtin` has: Task.pass, those that are one operator of
+## vm/agentica_aot.h, and those that have C only with the unwrap! of their result right after them. The operator of
+## such a pair gives the item, so no register ever holds an Optional or a Result.
 PASS = "Task.pass"
 
 OPERATORS = {
@@ -12,11 +14,15 @@ OPERATORS = {
   "Bytes.at": "bytes_at",
 }
 
-## One instruction with its number in the bytecode. count is the size of a run of steps.
+UNWRAPPED = {"Bytes.index": "bytes_index", "Bytes.to_i": "bytes_to_i"}
+
+## One instruction with its number in the bytecode. count is the size of a run of steps. unwraps is the steps of the
+## unwrap! when the instruction is that of a builtin of UNWRAPPED.
 struct Placed
   pc: Int
   instr: Ir.Instr
   count: Int
+  unwraps: Optional[Int]
 end
 
 ## index is the one of the program. labels has the pc of each label, targets the pcs that a jump goes to and heads
@@ -51,6 +57,7 @@ def of(program: Ir.Program, index: Int) -> Kernel
     op = instr.op
     pc = code.size
     count = 1
+    unwraps = unwrap_steps(program, body, at)
     if op == "label"
       at += 1
       next
@@ -62,7 +69,7 @@ def of(program: Ir.Program, index: Int) -> Kernel
       if target <= pc
         heads = heads.add(target)
       end
-    elsif op == "call"
+    elsif op == "call" and unwraps.none?
       calls = calls.push(instr.args[1])
     elsif op == "tail-call" and instr.args[1] == index
       tails_itself = true
@@ -71,7 +78,7 @@ def of(program: Ir.Program, index: Int) -> Kernel
       tail_calls = tail_calls.push(instr.args[1])
     end
 
-    code = code.push(Placed(pc: pc, instr: instr, count: count))
+    code = code.push(Placed(pc: pc, instr: instr, count: count, unwraps: unwraps))
     at += count
   end
 
@@ -86,6 +93,24 @@ def of(program: Ir.Program, index: Int) -> Kernel
     tail_calls: tail_calls,
     tails_itself: tails_itself,
   )
+end
+
+## The steps that unwrap! takes to give the item, when the instruction at that place of a body is the unwrap! of the
+## builtin of UNWRAPPED right before it. That of an Optional is a call of a function of the prelude, and that of a
+## Result a builtin.
+def unwrap_steps(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional[Int]
+  return none if at == 0 or body[at - 1].op != "call-builtin" or !UNWRAPPED.has_key?(body[at - 1].name)
+
+  instr = body[at]
+  return some(0) if instr.op == "call-builtin" and instr.name == "Result.unwrap!"
+  return none if instr.op != "call"
+
+  unwrap = program.functions[instr.args[1]]
+  return none if Builtins.by_prelude_function(unwrap.name).unwrap_or("") != "Optional.unwrap!"
+
+  # An item is the first case.
+  given = unwrap.body.take_while do |step| step.op != "return" end
+  some(given.count do |step| step.op == "step" end)
 end
 
 ## The instructions that read an item of a list.

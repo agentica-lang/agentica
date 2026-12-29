@@ -73,6 +73,12 @@
    fills `left` only up to AGC_TURN_STEPS, as steps that a kernel holds are missing to the others ("Quotas" in
    docs/vm/10-io-scheduler.md).
 
+   Cost. A builtin that reads many bytes has a turn cost (AGC_AOT_COST_BYTES for a unit), which is no step: it only makes
+   the turn end sooner. The kernel takes it from `left` too and adds it to `cost`, so it calls `more` as soon as steps and
+   cost together used up a window. The VM gives the cost back to `left` there and after the kernel, and takes it from the
+   turn. `kept` is without it. So `left` may be too low by `cost` anywhere, and what is said of it above holds for both
+   together. One call of such a builtin is not divided, as in the interpreter.
+
    Calls. Calls between compiled functions are C calls, with no frame, and `depth` limits how many nest. Functions that
    tail-call each other in a circle are one C function: such a call takes no depth, as in the bytecode. When a callee
    gives up, all give up, down to the kernel that the VM entered, and the bytecode does the call again from that kernel's
@@ -85,10 +91,13 @@
    that is not a tail call. */
 
 /* Any change of this file that a built library can see is a new version. The VM loads only its own. */
-#define AGC_AOT_VERSION 2
+#define AGC_AOT_VERSION 3
 
 /* The steps between two calls of `more`. */
 #define AGC_AOT_WINDOW 100000
+
+/* The bytes of one unit of turn cost, AGC_COST_BYTES of vm/value.h. */
+#define AGC_AOT_COST_BYTES 64
 
 /* The C calls that nest in one kernel, the most registers of a compiled function, and the C stack that a kernel may use
    with both (tests/test_aot.py): the most measured is 2.8 MiB on Windows, whose frames are larger, and 1.8 elsewhere,
@@ -141,6 +150,7 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
 /* One entry into a kernel. The VM puts it first in a struct of its own, which `more` gets back.
    left    in: the steps given, 0 or more. out: those not used.
    kept    in: the same number. out: those not used at the last saved point.
+   cost    in: 0. out: the turn cost that is in `left` and not given back yet.
    pc      in: the frame's. out: the last saved point.
    depth   the C calls that may nest: the least of AGC_AOT_DEPTH, the calls that --max-depth still allows above this
            frame, and (AGC_MAX_REGISTERS - base - AGC_AOT_REGISTERS) / AGC_AOT_REGISTERS with the frame's `base`, 0 when
@@ -153,10 +163,11 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
            window, or as far as the budget goes, and adds the same number to `kept`. With several schedulers it
            first fires the timers that are due on this one and gives the task in its slot to the others: the timeout of
            a Task.map is one of them. When every scheduler is in a kernel nobody is left to run a task: only what `more`
-           looks at then ends one, and Task.pass is the way out. */
+           looks at then ends one, and Task.pass is the way out. Before all this it adds `cost` to `left` and sets it
+           to 0. */
 typedef struct agc_aot_call agc_aot_call;
 struct agc_aot_call {
-  int64_t left, kept;
+  int64_t left, kept, cost;
   uint32_t pc, depth;
   bool tail, due;
   agc_aot_value result;
@@ -344,6 +355,67 @@ AGC_AOT_OP bool agc_aot_bytes_at(agc_aot_value *to, agc_aot_value bytes, agc_aot
   return true;
 }
 
+AGC_AOT_OP void agc_aot_charge(agc_aot_call *call, int64_t *left, uint64_t bytes) {
+  int64_t units = (int64_t)(bytes / AGC_AOT_COST_BYTES);
+  *left -= units;
+  call->cost += units;
+}
+
+/* The place of BYTE at or after FROM, and in COUNT the bytes read; false also when there is none. A `from` still negative
+   after the length is added is more than any length once it is unsigned. This one and agc_aot_parse are C functions of
+   their own, as hundreds of copies in one kernel keep a C compiler busy for long. */
+__attribute__((unused, noinline)) static bool agc_aot_search(const agc_aot_bytes *b, int64_t byte, int64_t from,
+                                                             int64_t *place, uint64_t *count) {
+  uint64_t start = (uint64_t)from + (from < 0 ? b->length : 0);
+  if ((uint64_t)byte > 255 || start > b->length) return false;
+  const uint8_t *found = (const uint8_t *)__builtin_memchr(b->data + start, (int)byte, b->length - start);
+  if (!found) return false;
+  *place = found - b->data;
+  *count = (uint64_t)*place - start + 1;
+  return true;
+}
+
+/* Bytes.index and its unwrap!. */
+AGC_AOT_OP bool agc_aot_bytes_index(agc_aot_value *to, agc_aot_value bytes, agc_aot_value byte, agc_aot_value from,
+                                    agc_aot_call *call, int64_t *left) {
+  if (AGC_AOT_RARE(bytes.tag != AGC_AOT_BYTES || !agc_aot_are(byte, from, AGC_AOT_INT))) return false;
+  int64_t place;
+  uint64_t count;
+  if (AGC_AOT_RARE(!agc_aot_search((const agc_aot_bytes *)bytes.as.p, byte.as.i, from.as.i, &place, &count))) return false;
+  agc_aot_charge(call, left, count);
+  *to = agc_aot_int(place);
+  return true;
+}
+
+/* agc_parse_int of vm/strings.c, false for no Int and for one outside the range. It counts below 0, where the least Int
+   fits too. */
+__attribute__((unused, noinline)) static bool agc_aot_parse(const uint8_t *text, uint64_t count, int64_t *number) {
+  uint64_t at = count && (text[0] == '+' || text[0] == '-');
+  int64_t n = 0;
+  if (at == count) return false;
+  for (; at < count; at++) {
+    uint32_t digit = (uint32_t)text[at] - '0';
+    if (digit > 9 || __builtin_mul_overflow(n, 10, &n) || __builtin_sub_overflow(n, (int64_t)digit, &n)) return false;
+  }
+  if (text[0] != '-' && __builtin_sub_overflow((int64_t)0, n, &n)) return false;
+  *number = n;
+  return true;
+}
+
+/* Bytes.to_i and its unwrap!. */
+AGC_AOT_OP bool agc_aot_bytes_to_i(agc_aot_value *to, agc_aot_value bytes, agc_aot_value start, agc_aot_value length,
+                                   agc_aot_call *call, int64_t *left) {
+  if (AGC_AOT_RARE(bytes.tag != AGC_AOT_BYTES || !agc_aot_are(start, length, AGC_AOT_INT))) return false;
+  const agc_aot_bytes *b = (const agc_aot_bytes *)bytes.as.p;
+  uint64_t from = (uint64_t)start.as.i, count = (uint64_t)length.as.i;
+  if (AGC_AOT_RARE(from > b->length || count > b->length - from)) return false;
+  int64_t number;
+  if (AGC_AOT_RARE(!agc_aot_parse(b->data + from, count, &number))) return false;
+  agc_aot_charge(call, left, count);
+  *to = agc_aot_int(number);
+  return true;
+}
+
 /* Brings LEFT back to 0 or more. */
 AGC_AOT_OP bool agc_aot_more(agc_aot_call *call, int64_t *left) {
   if (*left > 0) return true;
@@ -357,7 +429,7 @@ AGC_AOT_OP bool agc_aot_more(agc_aot_call *call, int64_t *left) {
 /* Makes PC the last saved point, after the registers were written. */
 AGC_AOT_OP void agc_aot_save(agc_aot_call *call, uint32_t pc, int64_t left, bool tail) {
   call->pc = pc;
-  call->kept = left;
+  call->kept = left + call->cost;
   call->tail = tail;
   call->due = false;
 }

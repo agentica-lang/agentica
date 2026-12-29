@@ -53,9 +53,10 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   faster. Mark long loops and deep recursions whose parameters are `Int`,
   `Float`, `Bool`, `List[Int]`, `List[Float]` or `Bytes`, and that use only
   those, control flow, `Int.to_f`, `Task.pass` and functions that fit too. Lists
-  and `Bytes` are only read (`for`, `xs[i]`, `at`, `size`, `length`), never
-  built or returned; no String, Map, struct, enum, Result, closure or other
-  builtin (`xs.sum`, `xs.first`). One that does not fit warns
+  and `Bytes` are only read (`for`, `xs[i]`, `at`, `size`, `length`, and
+  `data.index(10, at).unwrap!` and `data.to_i(at, n).unwrap!` with the `unwrap!`
+  right there), never built or returned; no String, Map, struct, enum, Result,
+  closure or other builtin (`xs.sum`, `xs.first`). One that does not fit warns
   `AOT-UNSUPPORTED` with the reason and runs as bytecode. A tiny function that
   other code calls millions of times gains nothing.
 - A long marked loop keeps its scheduler, and when every scheduler is in such a
