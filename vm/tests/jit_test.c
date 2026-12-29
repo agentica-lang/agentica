@@ -19,7 +19,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
-void agc_probe_dump(const agc_function *f); /* PROBE AID */
 
 #define MAX_CODE 32
 
@@ -1362,13 +1361,7 @@ static AGC_JIT_CALLER void constants_at_the_limits(void) {
       }
       if (k / 4 % OPS < 5) want = agc_int(z);
       R[first] = agc_int(x);
-      agc_jit_exit got = code(&vm, R, f.constants, 0);
-      if (with_asmjit && (got.status != status || (status == AGC_JIT_EXIT_RETURN && !same_bits(R[first + 2], want)))) {
-        fprintf(stderr, "PROBE R%u %s: x=%" PRIx64 " y=%" PRIx64 " got %" PRIx64 " want %" PRIx64 "\n", first,
-                agc_opcode_name(op), x, y, agc_value_word(R[first + 2]), agc_value_word(want));
-        agc_probe_dump(&f.fn);
-      }
-      expect_exit(got, status, status == AGC_JIT_EXIT_RETURN ? 2 : 1);
+      expect_exit(code(&vm, R, f.constants, 0), status, status == AGC_JIT_EXIT_RETURN ? 2 : 1);
       assert(same_bits(R[first], agc_int(x)) && (status != AGC_JIT_EXIT_RETURN || same_bits(R[first + 2], want)));
     }
   }
@@ -2226,20 +2219,6 @@ static agc_outcome same_within(const agc_program *p, int64_t limit) {
   size_t n = record_count;
   memcpy(seen, recorded, sizeof seen);
   agc_outcome on = run_program(p, true, limit, &left_jit, counts);
-  bool good = on.kind == off.kind && left_jit == left_off && record_count == n &&
-              (off.kind != AGC_FAILED || (strcmp(on.code, off.code) == 0 && on.span == off.span));
-  for (size_t k = 0; good && k < n && k < 8; k++) good = alike(recorded[k], seen[k]);
-  if (!good && with_asmjit) { /* PROBE AID */
-    fprintf(stderr, "PROBE limit %" PRId64 " left %" PRId64 " want %" PRId64 " kind %d want %d code %s want %s span %u want %u\n",
-            limit, left_jit, left_off, (int)on.kind, (int)off.kind, on.kind == AGC_FAILED ? on.code : "-",
-            off.kind == AGC_FAILED ? off.code : "-", (unsigned)on.span, (unsigned)off.span);
-    for (size_t k = 0; k < 8 && (k < n || k < record_count); k++)
-      fprintf(stderr, "PROBE value %zu: %u %" PRIx64 ", want %u %" PRIx64 "\n", k, (unsigned)recorded[k].tag,
-              agc_value_word(recorded[k]), (unsigned)seen[k].tag, agc_value_word(seen[k]));
-    for (uint32_t k = 0; k < p->constant_count; k++)
-      fprintf(stderr, "PROBE constant %u: %u %" PRIx64 "\n", k, (unsigned)p->constants[k].tag, agc_value_word(p->constants[k]));
-    for (uint32_t k = 0; k < p->function_count; k++) agc_probe_dump(&p->functions[k]);
-  }
   assert(on.kind == off.kind && left_jit == left_off && record_count == n);
   if (off.kind == AGC_FAILED) assert(strcmp(on.code, off.code) == 0 && on.span == off.span);
   for (size_t k = 0; k < n && k < 8; k++) assert(alike(recorded[k], seen[k]));
@@ -3326,63 +3305,63 @@ static void joins_have_a_limit(void) {
 }
 
 static void tests_of_both_generators(void) {
-  fprintf(stderr, "PROBE test arena asmjit=%d\n", with_asmjit), arena();
-  fprintf(stderr, "PROBE test small_cap asmjit=%d\n", with_asmjit), small_cap();
-  fprintf(stderr, "PROBE test seal_fails asmjit=%d\n", with_asmjit), seal_fails();
-  fprintf(stderr, "PROBE test work_budget asmjit=%d\n", with_asmjit), work_budget();
-  fprintf(stderr, "PROBE test batch asmjit=%d\n", with_asmjit), batch();
-  fprintf(stderr, "PROBE test large_callee_waits asmjit=%d\n", with_asmjit), large_callee_waits();
-  fprintf(stderr, "PROBE test settle_is_linear asmjit=%d\n", with_asmjit), settle_is_linear();
-  fprintf(stderr, "PROBE test analyses_are_linear asmjit=%d\n", with_asmjit), analyses_are_linear();
-  fprintf(stderr, "PROBE test functions_too_large_to_compile asmjit=%d\n", with_asmjit), functions_too_large_to_compile();
-  fprintf(stderr, "PROBE test joins_have_a_limit asmjit=%d\n", with_asmjit), joins_have_a_limit();
-  fprintf(stderr, "PROBE test compile_race asmjit=%d\n", with_asmjit), compile_race();
-  fprintf(stderr, "PROBE test compile_race_apart asmjit=%d\n", with_asmjit), compile_race_apart();
-  fprintf(stderr, "PROBE test call_return_exits asmjit=%d\n", with_asmjit), call_return_exits();
-  fprintf(stderr, "PROBE test native_calls asmjit=%d\n", with_asmjit), native_calls();
-  fprintf(stderr, "PROBE test sync_choice asmjit=%d\n", with_asmjit), sync_choice();
-  fprintf(stderr, "PROBE test native_leaf_calls asmjit=%d\n", with_asmjit), native_leaf_calls();
-  fprintf(stderr, "PROBE test plain_leaf_calls asmjit=%d\n", with_asmjit), plain_leaf_calls();
-  fprintf(stderr, "PROBE test string_code_calls asmjit=%d\n", with_asmjit), string_code_calls();
-  fprintf(stderr, "PROBE test native_tail_calls asmjit=%d\n", with_asmjit), native_tail_calls();
-  fprintf(stderr, "PROBE test wide_tail_calls asmjit=%d\n", with_asmjit), wide_tail_calls();
-  fprintf(stderr, "PROBE test leftovers_of_calls asmjit=%d\n", with_asmjit), leftovers_of_calls();
-  fprintf(stderr, "PROBE test unreached_code asmjit=%d\n", with_asmjit), unreached_code();
-  fprintf(stderr, "PROBE test call_values asmjit=%d\n", with_asmjit), call_values();
-  fprintf(stderr, "PROBE test direct_calls asmjit=%d\n", with_asmjit), direct_calls();
-  fprintf(stderr, "PROBE test loops_and_steps asmjit=%d\n", with_asmjit), loops_and_steps();
-  fprintf(stderr, "PROBE test known_tags asmjit=%d\n", with_asmjit), known_tags();
-  fprintf(stderr, "PROBE test entries_inside_a_block asmjit=%d\n", with_asmjit), entries_inside_a_block();
-  fprintf(stderr, "PROBE test int_rules asmjit=%d\n", with_asmjit), int_rules();
-  fprintf(stderr, "PROBE test constants_at_the_limits asmjit=%d\n", with_asmjit), constants_at_the_limits();
-  fprintf(stderr, "PROBE test float_rules asmjit=%d\n", with_asmjit), float_rules();
-  fprintf(stderr, "PROBE test float_jumps asmjit=%d\n", with_asmjit), float_jumps();
-  fprintf(stderr, "PROBE test float_blocks asmjit=%d\n", with_asmjit), float_blocks();
-  fprintf(stderr, "PROBE test float_bits asmjit=%d\n", with_asmjit), float_bits();
-  fprintf(stderr, "PROBE test helpers asmjit=%d\n", with_asmjit), helpers();
-  fprintf(stderr, "PROBE test reads asmjit=%d\n", with_asmjit), reads();
-  fprintf(stderr, "PROBE test joined_reads asmjit=%d\n", with_asmjit), joined_reads();
-  fprintf(stderr, "PROBE test variant_jumps asmjit=%d\n", with_asmjit), variant_jumps();
-  fprintf(stderr, "PROBE test string_cost asmjit=%d\n", with_asmjit), string_cost();
-  fprintf(stderr, "PROBE test string_build_cost asmjit=%d\n", with_asmjit), string_build_cost();
-  fprintf(stderr, "PROBE test maps_and_lists asmjit=%d\n", with_asmjit), maps_and_lists();
-  fprintf(stderr, "PROBE test closures asmjit=%d\n", with_asmjit), closures();
-  fprintf(stderr, "PROBE test globals_structs_enums asmjit=%d\n", with_asmjit), globals_structs_enums();
-  fprintf(stderr, "PROBE test struct_updates asmjit=%d\n", with_asmjit), struct_updates();
-  fprintf(stderr, "PROBE test ineligible asmjit=%d\n", with_asmjit), ineligible();
-  fprintf(stderr, "PROBE test sample_resets asmjit=%d\n", with_asmjit), sample_resets();
-  fprintf(stderr, "PROBE test block_calls_in_place asmjit=%d\n", with_asmjit), block_calls_in_place();
-  fprintf(stderr, "PROBE test copies_of_a_guess asmjit=%d\n", with_asmjit), copies_of_a_guess();
-  fprintf(stderr, "PROBE test move_onto_itself asmjit=%d\n", with_asmjit), move_onto_itself();
-  fprintf(stderr, "PROBE test float_across_an_update asmjit=%d\n", with_asmjit), float_across_an_update();
-  fprintf(stderr, "PROBE test random_functions asmjit=%d\n", with_asmjit), random_functions();
-  fprintf(stderr, "PROBE test random_functions_far_away asmjit=%d\n", with_asmjit), random_functions_far_away();
-  fprintf(stderr, "PROBE test random_entries asmjit=%d\n", with_asmjit), random_entries();
-  fprintf(stderr, "PROBE test entry_of_a_path_given_up asmjit=%d\n", with_asmjit), entry_of_a_path_given_up();
-  fprintf(stderr, "PROBE test float32_in_wide_functions asmjit=%d\n", with_asmjit), float32_in_wide_functions();
-  fprintf(stderr, "PROBE test block_steps_that_fail asmjit=%d\n", with_asmjit), block_steps_that_fail();
-  fprintf(stderr, "PROBE test counting_steps_at_the_limit asmjit=%d\n", with_asmjit), counting_steps_at_the_limit();
-  fprintf(stderr, "PROBE test every_opcode_compiles asmjit=%d\n", with_asmjit), every_opcode_compiles();
+  arena();
+  small_cap();
+  seal_fails();
+  work_budget();
+  batch();
+  large_callee_waits();
+  settle_is_linear();
+  analyses_are_linear();
+  functions_too_large_to_compile();
+  joins_have_a_limit();
+  compile_race();
+  compile_race_apart();
+  call_return_exits();
+  native_calls();
+  sync_choice();
+  native_leaf_calls();
+  plain_leaf_calls();
+  string_code_calls();
+  native_tail_calls();
+  wide_tail_calls();
+  leftovers_of_calls();
+  unreached_code();
+  call_values();
+  direct_calls();
+  loops_and_steps();
+  known_tags();
+  entries_inside_a_block();
+  int_rules();
+  constants_at_the_limits();
+  float_rules();
+  float_jumps();
+  float_blocks();
+  float_bits();
+  helpers();
+  reads();
+  joined_reads();
+  variant_jumps();
+  string_cost();
+  string_build_cost();
+  maps_and_lists();
+  closures();
+  globals_structs_enums();
+  struct_updates();
+  ineligible();
+  sample_resets();
+  block_calls_in_place();
+  copies_of_a_guess();
+  move_onto_itself();
+  float_across_an_update();
+  random_functions();
+  random_functions_far_away();
+  random_entries();
+  entry_of_a_path_given_up();
+  float32_in_wide_functions();
+  block_steps_that_fail();
+  counting_steps_at_the_limit();
+  every_opcode_compiles();
 }
 #endif
 
@@ -3434,7 +3413,6 @@ static void perf_map_open(void) {
 #endif
 
 int main(void) {
-  setvbuf(stderr, NULL, _IOLBF, 0);
   /* As agc_launch_init does, while the process has one thread: on Linux arm64 the tests below then compile with
      membarrier and without the isb of a native call. */
   agc_jit_mem_sync_register();
