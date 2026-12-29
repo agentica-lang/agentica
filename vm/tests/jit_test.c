@@ -2428,21 +2428,28 @@ static void random_functions(void) {
 
 /* Random functions behind so much code that their jumps to their exits pass the reach of a jump with a condition on
    arm64 (1 MiB), where AsmJit's code is then written with longer ones. The jump at 7 goes over that code, loops of
-   additions of six live Ints, each with an exit. */
+   additions of live Ints, each with an exit. The function also runs without that code, with short jumps: both end the
+   same way with the same values, except at the step limit, as the long one takes a few steps more. */
 static void random_functions_far_away(void) {
-  enum { ENTRY = 8, LOOPS = 20, LOOP = 600, FAR = ENTRY + LOOPS * LOOP };
-  static agc_instr code[FAR + WIDE_CODE];
-  static uint32_t spans[FAR + WIDE_CODE];
+  enum { ENTRY = 8, LOOPS = 20, LOOP = 600, AWAY = ENTRY + LOOPS * LOOP };
+  static agc_instr code[AWAY + WIDE_CODE];
+  static uint32_t spans[AWAY + WIDE_CODE];
   static wide_program w;
+  uint32_t same = 0;
   if (!with_asmjit || X64) return;
-  for (uint32_t round = 1; round <= 12; round++) {
+  for (uint32_t round = 1; round <= 40; round++) {
     random_program(&w, round + 2000000);
+    agc_outcome alone = same_in_both(&w.program);
+    agc_value seen[8];
+    size_t n = record_count;
+    memcpy(seen, recorded, sizeof seen);
+    assert(atomic_load(&run_jit->used) < 1 << 20);
     agc_function *f = &w.fns[1];
     code[0] = (agc_instr){AGC_OP_STEP, 1, 0, 0};
     for (uint16_t k = 1; k < ENTRY - 1; k++) code[k] = (agc_instr){AGC_OP_CONST, (uint16_t)(9 + k), 0, 0};
     code[ENTRY - 2] = (agc_instr){AGC_OP_CONST, 9, 8, 0}; /* true */
-    code[ENTRY - 1] = (agc_instr){AGC_OP_JUMP_IF_TRUE, 9, FAR, 0};
-    for (uint32_t k = ENTRY; k < FAR; k++) {
+    code[ENTRY - 1] = (agc_instr){AGC_OP_JUMP_IF_TRUE, 9, AWAY, 0};
+    for (uint32_t k = ENTRY; k < AWAY; k++) {
       uint32_t at = (k - ENTRY) % LOOP;
       uint16_t r = (uint16_t)(10 + at % 5);
       code[k] = at == 0          ? (agc_instr){AGC_OP_STEP, 1, 0, 0}
@@ -2451,16 +2458,22 @@ static void random_functions_far_away(void) {
     }
     for (uint32_t k = 0; k < f->count; k++) {
       agc_instr t = f->code[k];
-      if (t.op == AGC_OP_JUMP || t.op == AGC_OP_JUMP_IF_TRUE || t.op == AGC_OP_JUMP_IF_FALSE) t.b += FAR;
-      code[FAR + k] = t;
-      spans[FAR + k] = f->spans[k];
+      if (t.op == AGC_OP_JUMP || t.op == AGC_OP_JUMP_IF_TRUE || t.op == AGC_OP_JUMP_IF_FALSE) t.b += AWAY;
+      code[AWAY + k] = t;
+      spans[AWAY + k] = f->spans[k];
     }
     f->code = code;
     f->spans = spans;
-    f->count += FAR;
-    same_within(&w.program, 3 + below(120));
+    f->count += AWAY;
+    agc_outcome behind = same_in_both(&w.program);
     assert(atomic_load(&run_jit->used) > 1 << 20);
+    if (alone.kind == AGC_FAILED && strcmp(alone.code, "RUNTIME-STEP-LIMIT") == 0) continue;
+    assert(behind.kind == alone.kind && record_count == n);
+    if (alone.kind == AGC_FAILED) assert(strcmp(behind.code, alone.code) == 0 && behind.span == alone.span);
+    for (size_t k = 0; k < n && k < 8; k++) assert(alike(recorded[k], seen[k]));
+    same++;
   }
+  assert(same > 20);
 }
 
 /* The code of a random function started at each instruction, with any value in any register, goes on as the interpreter
