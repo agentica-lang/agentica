@@ -17,7 +17,12 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    An instruction that takes the number of a function, struct, variant or
    constant is emitted with its name (`emit_named`, `lower_state.agc`), and
    `lower_join.agc` puts in the number: a new such opcode goes in its
-   `resolved`.
+   `resolved`. What a module gives to the program is one `Lowering.Part`,
+   with names that no other module changes (`lower_names.agc`): what the bodies
+   of a module use (builtin types, JSON targets, constants, calls) reaches the
+   tables through its part. The shapes and the defaults still come from the
+   declarations of the whole program.
+   `compiler/lower/lower.agc --parts FILE` prints them.
    `vm_type?` (`lower_state.agc`) says which checked types the VM accepts; a
    new value type widens it (`references/vm-c.md`, "A C change").
 3. New opcode: append it to `OPCODES` in `compiler/bytecode/bytecode_tables.agc`

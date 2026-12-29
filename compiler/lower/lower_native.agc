@@ -31,6 +31,7 @@ import Lowering from "lower_state"
 ## enums that cross in its text, which the join leaves as they are.
 def lower(
   cx: Lowering.Cx,
+  names: Map[String, String],
   function: Ast.FunctionDecl,
   native: Ast.Native,
   structs: Map[String, Ast.StructDecl],
@@ -104,7 +105,7 @@ def lower(
       op: "struct",
       args: [count, count + 1, 0],
       imm: Ir.Imm.Void,
-      name: function.result.name,
+      name: names.get(function.result.name, function.result.name),
       file: 0,
       spans: [span],
     )
@@ -114,9 +115,9 @@ def lower(
   end
 
   body = body.push(Ir.instr("return", [count], 0, [span]))
-  name = function.name
+  name = names[function.name]
   made = Ir.Function(name: name, params: count, captures: 0, slots: slots, body: body, file: 0, span: span)
-  ok(Lowering.Named(function: made, files: [cx.file]))
+  ok(Lowering.Named(function: made, files: [names[cx.file]]))
 end
 
 ## The signature of a callback of an extern block that Native.callback gets: "CODES NAME".

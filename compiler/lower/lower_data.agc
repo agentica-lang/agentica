@@ -141,7 +141,7 @@ end
 def lower_codec(
   cx: State.Cx,
   fx: State.Fx,
-  target: Ir.Imm,
+  target: Types.Type,
   fields: List[Model.Named],
   span: Source.Span,
   want: Int,
@@ -150,7 +150,7 @@ def lower_codec(
   saved = fx.next
   fx = State.alloc(State.alloc(State.alloc(fx)))
   base = fx.next - 3
-  fx = State.emit_const(fx, base + 1, target, span)
+  fx = State.emit_type(fx, base + 1, target, span)
   members = try lower_members(cx, fx.with(next: base + 3), fields, span, base + 2)
   fx = State.emit_named(members.fx, "struct", [base, base + 1, 0], "Codec.Info", [span])
   dst = base

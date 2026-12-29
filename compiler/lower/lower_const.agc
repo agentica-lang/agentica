@@ -6,69 +6,50 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Ir from "ir"
-import Scans from "lower_scan"
+import State from "lower_state"
 import {INT_MIN, INT_MIN_DIGITS} from "lower_tables"
 
-## What the lowering does with the constants. kept are the constants to build, in initialization order. slots maps the
-## linked name of every non-literal constant that an emitted function reads to its slot of the Globals table, numbered
-## in initialization order, so its size is the Globals count. literals maps the constants whose initializer is one
-## scalar literal to its value.
+## What the lowering does with the constants, by their stable names. kept are the constants to build, in initialization
+## order. slots maps every non-literal constant that an emitted function reads to its slot of the Globals table,
+## numbered in initialization order, so its size is the Globals count.
 struct Plan
-  kept: List[Ast.ConstDecl]
+  kept: List[String]
   slots: Map[String, Int]
-  literals: Map[String, Ir.Imm]
 end
 
 ## Decides which constants are built and which get a slot. The functions reachable from the `roots` (`main` for a
 ## program; by calls, `&f` and the blocks inside, to a fixed point) decide the kept constants, then the constants those
 ## read. A slot is given to every non-literal constant that any emitted function reads, reachable or not, so the code
-## of an unreachable function still loads. functions and constants are the declarations in program order, with the
-## scan of each body; order is the initialization order of the constants (their linked names).
+## of an unreachable function still loads. functions and constants are those of the parts of the program, and order is
+## the initialization order of the constants. All the names are stable.
 def plan(
-  functions: List[Ast.FunctionDecl],
-  function_scans: List[Scans.Scan],
-  constants: List[Ast.ConstDecl],
-  constant_scans: List[Scans.Scan],
+  functions: List[State.Body],
+  constants: List[State.Constant],
   order: List[String],
   roots: List[String],
-  types: List[Types.Type],
 ) -> Plan
-  by_name: Map[String, Int] = {}
-  literals: Map[String, Ir.Imm] = {}
-  at = 0
-  while at < constants.size
-    by_name = by_name.put(constants[at].name, at)
-    value = literal_value(types, constants[at].value)
-    case value
-      some(imm) -> literals = literals.put(constants[at].name, imm)
-      none -> literals = literals
+  by_name: Map[String, State.Constant] = {}
+  for constant in constants
+    if constant.literal.none?
+      by_name = by_name.put(constant.body.name, constant)
     end
-
-    at += 1
   end
 
-  by_function: Map[String, Int] = {}
-  at = 0
-  while at < functions.size
-    by_function = by_function.put(functions[at].name, at)
-    at += 1
-  end
-
-  kept_set = kept_names(function_scans, by_function, constant_scans, by_name, literals, roots)
+  kept_set = kept_names(functions, by_name, roots)
   slot_set = kept_set
-  for scan in function_scans
-    for name in scan.consts
-      if !literals.has_key?(name)
+  for body in functions
+    for name in body.reads
+      if by_name.has_key?(name)
         slot_set = slot_set.add(name)
       end
     end
   end
 
-  kept: List[Ast.ConstDecl] = []
+  kept: List[String] = []
   slots: Map[String, Int] = {}
   for name in order
     if kept_set.include?(name)
-      kept = kept.push(constants[by_name[name]])
+      kept = kept.push(name)
     end
 
     if slot_set.include?(name)
@@ -76,7 +57,7 @@ def plan(
     end
   end
 
-  Plan(kept: kept, slots: slots, literals: literals)
+  Plan(kept: kept, slots: slots)
 end
 
 ## The value of a scalar literal initializer: one literal, or `-` and a number literal. `none` for any other
@@ -136,14 +117,12 @@ private
 
 # The names of the constants to build: those the reachable functions read and, to a fixed point, those the kept
 # constants read and those the functions their initializers call read.
-def kept_names(
-  function_scans: List[Scans.Scan],
-  by_function: Map[String, Int],
-  constant_scans: List[Scans.Scan],
-  by_name: Map[String, Int],
-  literals: Map[String, Ir.Imm],
-  roots: List[String],
-) -> Set[String]
+def kept_names(functions: List[State.Body], constants: Map[String, State.Constant], roots: List[String]) -> Set[String]
+  by_function: Map[String, State.Body] = {}
+  for body in functions
+    by_function = by_function.put(body.name, body)
+  end
+
   reached: Set[String] = Set.new([])
   pending = roots
   wanted: List[String] = []
@@ -156,19 +135,19 @@ def kept_names(
       at += 1
       if by_function.has_key?(name) and !reached.include?(name)
         reached = reached.add(name)
-        scan = function_scans[by_function[name]]
-        wanted = wanted.concat(scan.consts)
-        pending = pending.concat(scan.calls)
+        body = by_function[name]
+        wanted = wanted.concat(body.reads)
+        pending = pending.concat(body.calls)
       end
     else
       name = wanted[wanted_at]
       wanted_at += 1
-      if !literals.has_key?(name) and !kept.include?(name)
+      if constants.has_key?(name) and !kept.include?(name)
         kept = kept.add(name)
-        scan = constant_scans[by_name[name]]
-        wanted = wanted.concat(scan.consts)
+        body = constants[name].body
+        wanted = wanted.concat(body.reads)
         # Only a regex literal makes a constant call a function of the program: std/regex's compile.
-        pending = pending.concat(scan.calls)
+        pending = pending.concat(body.calls)
       end
     end
   end

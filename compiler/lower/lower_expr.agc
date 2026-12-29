@@ -260,14 +260,14 @@ def lower_call(
   elsif prelude
     # The span of each argument follows the span of the call, so the VM can name the argument a prelude function
     # rejects (docs/vm/03-ir-and-bytecode.md).
-    fx = Lowering.emit_named(fx, "call", [base, 0], target, builtin_spans(node, shape))
+    fx = Lowering.emit_callee(fx, "call", base, target, 0, builtin_spans(node, shape))
   else
     op = "call"
     if tail
       op = "tail-call"
     end
 
-    fx = Lowering.emit_named(fx, op, [base, 0], target, [span])
+    fx = Lowering.emit_callee(fx, op, base, target, 0, [span])
   end
 
   if want >= 0
@@ -767,7 +767,7 @@ def lower_const_read(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.ConstRef, want:
 
   case read.unwrap!
     Lowering.Read.Literal(value) -> fx = Lowering.emit_const(made.fx, made.slot, value, node.span)
-    Lowering.Read.Slot -> fx = Lowering.emit_named(made.fx, "global", [made.slot, 0], node.name, [node.span])
+    Lowering.Read.Slot -> fx = Lowering.emit_read(made.fx, made.slot, node.name, node.span)
   end
 
   ok(Lowering.Out(fx: fx, slot: made.slot))
@@ -791,23 +791,15 @@ def lower_type_name(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.TypeName, want: 
 
   fx = Lowering.step(fx, node.span)
   made = Lowering.target(fx, want)
-  fx = Lowering.emit_const(made.fx, made.slot, json_imm(cx, type, name), node.span)
+  fx = Lowering.emit_type(made.fx, made.slot, json_type(type, name), node.span)
   ok(Lowering.Out(fx: fx, slot: made.slot))
 end
 
-# What the VM finds the JSON type `type` by: its name, or its entry in the type table where a name may stand for
-# several types (typed_json).
-def json_imm(cx: Lowering.Cx, type: Types.Type, name: String) -> Ir.Imm
-  return Ir.Imm.Text(name) if !cx.typed_json
+# The type whose name in the type table is `name` (Program.json_list_name).
+def json_type(type: Types.Type, name: String) -> Types.Type
+  return type if Program.json_list_name(type) == name
 
-  Ir.Imm.Type(json_target(type, name))
-end
-
-# The type of a JSON.decode target as the type table names it: a List or Map target by the struct that stands for it.
-def json_target(type: Types.Type, name: String) -> Types.Type
-  return Types.Type.Struct(name, []) if Types.is?(type, "List") or Types.is?(type, "Map")
-
-  type
+  Types.Type.Struct(name, [])
 end
 
 # -9223372036854775808 is the only negative literal whose positive part does not fit an Int, so it is one `const`.
@@ -1297,7 +1289,7 @@ def lower_closure(
       fx = Lowering.emit_at(fx, "move", [want, slot], span)
     end
 
-    return Lowering.Out(fx: Lowering.emit_named(fx, "closure", [want, index], name, [span]), slot: want)
+    return Lowering.Out(fx: Lowering.emit_callee(fx, "closure", want, name, index, [span]), slot: want)
   end
 
   saved = fx.next
@@ -1315,7 +1307,7 @@ def lower_closure(
     at += 1
   end
 
-  fx = Lowering.emit_named(fx, "closure", [base, index], name, [span])
+  fx = Lowering.emit_callee(fx, "closure", base, name, index, [span])
   if want >= 0
     fx = Lowering.emit_at(fx, "move", [want, base], span)
     return Lowering.Out(fx: fx.with(next: saved), slot: want)
@@ -1485,7 +1477,7 @@ def lower_resolved(
     State.Resolved.Inspect(type) -> lower_inspect(cx, fx, receiver, type, span, want)
     State.Resolved.Members(fields) -> Data.lower_members(cx, fx, fields, span, want)
     State.Resolved.Codec(name, fields) ->
-      Data.lower_codec(cx, fx, json_imm(cx, Types.item(cx.types[id]), name), fields, span, want)
+      Data.lower_codec(cx, fx, json_type(Types.item(cx.types[id]), name), fields, span, want)
     State.Resolved.Values(name, variants) -> Data.lower_values(cx, fx, name, variants, span, want)
     State.Resolved.FieldName(name) ->
       made = Lowering.target(Lowering.step(fx, span), want)

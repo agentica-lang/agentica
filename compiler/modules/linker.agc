@@ -82,10 +82,12 @@ end
 
 ## Node ids in use, from `first` to before `next`. place is what `first` is when every file is parsed anew, one after
 ## the other from 0: the trees that a walk was given (Modules.Parses) keep the ids they have, with gaps between them.
+## file is the place of its file in Linked.files, or -1, which only `id_ranges` sets.
 struct IdRange
   first: Int
   next: Int
   place: Int
+  file: Int = -1
 end
 
 ## The result of linking: the program, or the first failure.
@@ -122,15 +124,43 @@ def id_ranges(linked: Linked, count: Int) -> List[IdRange]
     top = linked.receivers
   end
 
-  last = linked.files[linked.files.size - 1]
+  files: List[IdRange] = []
+  for range in linked.files
+    files = files.push(range.with(file: files.size))
+  end
+
+  last = files[files.size - 1]
   placed = last.place + last.next - last.first
-  receivers = linked.files.map do |file: IdRange|
-    IdRange(first: top + file.first, next: top + file.next, place: placed + file.place)
+  receivers = files.map do |file: IdRange|
+    file.with(first: top + file.first, next: top + file.next, place: placed + file.place)
   end
 
   made = IdRange(first: top * 2, next: count, place: placed * 2)
-  used = linked.files.concat(receivers).push(made).select do |range: IdRange| range.first < count end
+  used = files.concat(receivers).push(made).select do |range: IdRange| range.first < count end
   used.map do |range: IdRange| range.with(next: [range.next, count].min.unwrap!) end
+end
+
+## The ranges of `id_ranges` that have an id, in the order that `file_of` needs.
+def by_first(ranges: List[IdRange]) -> List[IdRange]
+  ranges.select { |range: IdRange| range.next > range.first }.sort_by { |range: IdRange| range.first }
+end
+
+## The place in Linked.files of the file that a node is in, or -1 for a node of no file (a copy that the checker made).
+def file_of(ranges: List[IdRange], id: Int) -> Int
+  low = 0
+  high = ranges.size
+  while low < high
+    middle = (low + high) / 2
+    if ranges[middle].next <= id
+      low = middle + 1
+    else
+      high = middle
+    end
+  end
+
+  return -1 if low == ranges.size or id < ranges[low].first
+
+  ranges[low].file
 end
 
 ## The program in the form the checker reads: the declarations of every file in one list, with the id, span and module

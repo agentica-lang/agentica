@@ -11,6 +11,7 @@ import Ast from "../syntax/ast"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 import Ir from "ir"
+import Names from "lower_names"
 import {VARIANT_CONST} from "lower_tables"
 
 ## The ops that write only R[a], after reading every operand, so R[a] may be an operand.
@@ -23,6 +24,9 @@ DESTINATION_OPS = Set.new([
 
 ## The name in a `closure` of a block of the same unit; its argument is the number of the block there.
 BLOCK_NAME = "#block"
+
+## The name in a `const` of a type before the join (emit_type).
+TYPE_CONST = "type"
 
 ## A struct of the program as the lowering reads it: its index in the struct table, its fields in order, and the
 ## position of each field.
@@ -56,12 +60,21 @@ struct FieldFill
 end
 
 ## A lowered function before the join (lower_join.agc), which puts in the numbers of the program: an instruction holds
-## the linked name of a function, struct, variant or constant in `name`, not its number (emit_named), and the number of
-## a file is its place in `files`, the function's own first. Some numbers of the program are still inside names and
-## texts: the module prefix `@N::`, the node id of a regex constant, and the structs and enums of a native signature.
+## the stable name (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (emit_named),
+## and the number of a file is the place of its key in `files`, the function's own first. callees are the functions and
+## blocks that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a
+## native function are still those of the program (lower_keep.agc).
 struct Named
   function: Ir.Function
   files: List[String]
+  callees: List[Callee] = []
+  reads: List[String] = []
+end
+
+## A function by its stable name, or a block of the same unit: BLOCK_NAME and its number there.
+struct Callee
+  name: String
+  block: Int
 end
 
 ## A declared function or a kept constant, with the block functions made in it, by their number in it.
@@ -70,21 +83,63 @@ struct Unit
   blocks: Map[Int, Named]
 end
 
+## What the body of a function or the initializer of a constant says for the plan of the constants (lower_const.agc):
+## its name, the constants it reads and the functions of the program it calls. A template stands for its instances. It
+## is read off the tree, since the plan says which constants of a session are lowered at all. Named has what the code
+## names instead: also what the defaults and the blocks bring in, which a test group must load.
+struct Body
+  name: String
+  reads: List[String]
+  calls: List[String]
+end
+
+## A constant of a module. literal is its value when it is one scalar literal, which its reads write in place; unit is
+## the lowered initializer of any other, or `none` when nothing builds it and it does not lower.
+struct Constant
+  body: Body
+  literal: Optional[Ir.Imm]
+  unit: Optional[Unit] = none
+end
+
+## What a module gives to the program it is in. It depends on the text of the module, on whether it was read as a test
+## file (which has a generated `main`), on the last part of its path (in the names of its blocks) and on what its code
+## takes from the modules it names (shapes, scalar constants, defaults), not on the rest of the program: every name is
+## stable. The tables of the program are made from the parts of its modules (lowering.agc).
+##
+## functions and units are its functions in order, constants its constants in order, and regexes the constants of the
+## regex literals of its functions. used are the builtin structs and enums that it needs in the type tables. type_names
+## are the types it uses as a value, and targets and constant_targets the JSON targets of its functions and of its
+## constants. prelude are the prelude functions it calls: which ones, and not the order in the program, which is that
+## of the check (prelude_files.agc). aliases maps the key of each std/ module that a file of the project imports to the
+## first alias of the import.
+struct Part
+  key: String
+  functions: List[Body]
+  units: List[Unit] = []
+  constants: List[Constant]
+  regexes: List[Constant]
+  used: List[String]
+  type_names: List[String]
+  targets: List[Types.Type]
+  constant_targets: List[Types.Type]
+  prelude: List[String] = []
+  aliases: Map[String, String]
+end
+
 ## What is fixed while the program is lowered. types and resolved are those of the checker. user_types maps a struct or
 ## enum name (the program's and the builtin ones it uses) to "Struct" or "Enum"; structs the struct info by name; enums
 ## the index of each enum in the table, by name; variants the id of "Enum.Variant"; json_types the structs JSON.decode
-## may build, named by their entries in the type table when typed_json (Ir.Imm.Type); layouts the layout code of each C
-## struct of an extern block ("{N:CODES}", lower_native.agc) and the signature of each callback ("CODES NAME",
-## Native.callback_signature), by name; functions the index of each declared function; bodies the prelude function each
-## call of a prelude builtin runs, by id of the call (prelude_files.agc); step_tries the `try` nodes in the blocks of
-## Lazy methods, which lower to try-step; flat_safe the `&.` nodes whose member is an Optional;
-## fills the functions that have default values, by name; field_fills the
-## structs that have fields with a default, by name; reads what a constant read becomes; slots the parameter of each
-## argument of a call with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being
-## lowered. built holds the checked copies of each `T.build`, by its id
-## (State.St.built). expression lowers an expression, block lowers a block as a function, case_value lowers a case that
-## gives a value, and build_value a `T.build`: the cycles between expressions, statements and
-## blocks go through these fields, because a module cannot import one that imports it.
+## may build; layouts the layout code of each C struct of an extern block ("{N:CODES}", lower_native.agc) and the
+## signature of each callback ("CODES NAME", Native.callback_signature), by name; functions the index of each declared
+## function; bodies the prelude function each call of a prelude builtin runs, by id of the call (prelude_files.agc);
+## step_tries the `try` nodes in the blocks of Lazy methods, which lower to try-step; flat_safe the `&.` nodes whose
+## member is an Optional; fills the functions that have default values, by name; field_fills the structs that have
+## fields with a default, by name; reads what a constant read becomes; slots the parameter of each argument of a call
+## with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being lowered. built
+## holds the checked copies of each `T.build`, by its id (State.St.built). expression lowers an expression, block
+## lowers a block as a function, case_value lowers a case that gives a value, and build_value a `T.build`: the cycles
+## between expressions, statements and blocks go through these fields, because a module cannot import one that imports
+## it.
 struct Cx
   types: List[Types.Type]
   resolved: Map[Int, State.Resolved]
@@ -93,7 +148,6 @@ struct Cx
   enums: Map[String, Int]
   variants: Map[String, Int]
   json_types: Set[String]
-  typed_json: Bool
   layouts: Map[String, String]
   functions: Map[String, Int]
   bodies: Map[Int, String]
@@ -118,7 +172,8 @@ end
 ## labels made, the labels `next` and `break` jump to (-1 outside a loop), the instructions to put after the next
 ## statement's `step` (the read of the element of a `for`), the files of the instructions (Named.files) and the place
 ## there of the current one, and, shared with the blocks lowered inside it, the block functions made so far in the unit
-## by their number, and the next number.
+## by their number, and the next number. callees and reads are those of Named, and names maps a linked name to its
+## stable name.
 struct Fx
   code: List[Ir.Instr]
   next: Int
@@ -134,6 +189,9 @@ struct Fx
   files: List[String]
   blocks: Map[Int, Named]
   block_count: Int
+  callees: List[Callee]
+  reads: List[String]
+  names: Map[String, String]
 end
 
 ## The result of lowering an expression: the new state and the register that holds the value.
@@ -143,7 +201,7 @@ struct Out
 end
 
 ## The state at the start of a function in the file: nothing emitted, no names, no registers.
-def fresh(file: String, blocks: Map[Int, Named], block_count: Int) -> Fx
+def fresh(names: Map[String, String], file: String, blocks: Map[Int, Named], block_count: Int) -> Fx
   Fx(
     code: [],
     next: 0,
@@ -155,9 +213,12 @@ def fresh(file: String, blocks: Map[Int, Named], block_count: Int) -> Fx
     pending: [],
     traps: [],
     file: 0,
-    files: [file],
+    files: [names[file]],
     blocks: blocks,
     block_count: block_count,
+    callees: [],
+    reads: [],
+    names: names,
   )
 end
 
@@ -218,16 +279,36 @@ end
 ## The state with an instruction that names an entry of a table of the program. Where the number of the entry goes,
 ## args has 0, or what to add to it.
 def emit_named(fx: Fx, op: String, args: List[Int], name: String, spans: List[Source.Span]) -> Fx
-  made = Ir.Instr(op: op, args: args, imm: Ir.Imm.Void, name: name, file: fx.file, spans: spans)
+  named = fx.names.get(name, name)
+  made = Ir.Instr(op: op, args: args, imm: Ir.Imm.Void, name: named, file: fx.file, spans: spans)
+  fx.with(code: fx.code.push(made))
+end
+
+## `emit_named` for a call or a `closure`; block is the number of the block, or 0 for a function.
+def emit_callee(fx: Fx, op: String, base: Int, name: String, block: Int, spans: List[Source.Span]) -> Fx
+  callee = Callee(name: fx.names.get(name, name), block: block)
+  emit_named(fx.with(callees: fx.callees.push(callee)), op, [base, block], name, spans)
+end
+
+## `emit_named` for the read of a module constant.
+def emit_read(fx: Fx, dst: Int, name: String, span: Source.Span) -> Fx
+  emit_named(fx.with(reads: fx.reads.push(fx.names.get(name, name))), "global", [dst, 0], name, [span])
+end
+
+## The state with a `const` of the type of a JSON target or a codec, which the join turns into what the VM finds it by.
+def emit_type(fx: Fx, dst: Int, type: Types.Type, span: Source.Span) -> Fx
+  imm = Ir.Imm.Type(Names.renamed(type, fx.names))
+  made = Ir.Instr(op: "const", args: [dst], imm: imm, name: TYPE_CONST, file: fx.file, spans: [span])
   fx.with(code: fx.code.push(made))
 end
 
 ## The state with the next instructions in another file, whose default is lowered here. The caller puts `file` back.
 def in_file(fx: Fx, file: String) -> Fx
-  found = fx.files.find_index { |held: String| held == file }
+  key = fx.names[file]
+  found = fx.files.find_index { |held: String| held == key }
   return fx.with(file: found.unwrap!) if found.some?
 
-  fx.with(files: fx.files.push(file), file: fx.files.size)
+  fx.with(files: fx.files.push(key), file: fx.files.size)
 end
 
 ## The state with a `step` for a node.
@@ -245,7 +326,7 @@ def emit_variant_const(fx: Fx, dst: Int, variant: String, span: Source.Span) -> 
   made = Ir.Instr(
     op: "const",
     args: [dst],
-    imm: Ir.Imm.Text(variant),
+    imm: Ir.Imm.Text(fx.names.get(variant, variant)),
     name: VARIANT_CONST,
     file: fx.file,
     spans: [span],
