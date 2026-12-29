@@ -431,7 +431,7 @@ size_t agc_jit_walk(const agc_jit *jit, const agc_function *f, const uint8_t **c
 #else
 #define AGC_JIT_ASMJIT 0
 #endif
-size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code);
+size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code, uint64_t *work);
 /* The bits of agc_jit.asmjit_program, 0 until the first compile: a function of the program may read a register that only a
    call or an earlier frame wrote ("5." in asmjit_lower.c), and the program may have a Float32. */
 enum { AGC_ASMJIT_KNOWN = 1, AGC_ASMJIT_LEFTOVERS = 2, AGC_ASMJIT_FLOAT32 = 4 };

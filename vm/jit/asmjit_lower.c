@@ -433,7 +433,8 @@ static void find_lives(lowering *w) {
   for (uint32_t pass = 0; changed; pass++) {
     if (pass == MAX_PASSES) {
       limit_reached(w, "lives");
-      every_register_lives(w); /* the needs so far are only guesses, which the code checks */
+      every_register_lives(w);
+      memset(w->needs, 0, ((size_t)w->count + 1) * sizeof *w->needs); /* unfinished: a path may need another tag */
       return;
     }
     changed = false;
@@ -458,8 +459,8 @@ static void find_lives(lowering *w) {
 
 /* 4. Known tags, forward, of the tracked registers alone. A tag may come from a guess (`guard`, or a parameter's),
    which holds only where the code checked it, and the interpreter comes back at an entry with whatever the register
-   has. The stub of an entry checks the numbers that it loads, which are the tracked ones: a tag of any other register, a
-   copy of a guessed one for example, would be believed there without a check. */
+   has. The stub of an entry compares the tags of the live tracked registers: a tag of any other one, a copy of a guessed
+   one for example, would be believed there without a check. */
 
 static void know(lowering *w, uint32_t r, uint8_t tag) {
   if (bit(w, r)) w->tags[w->slots[r]] = tag;
@@ -953,7 +954,7 @@ static uint8_t program_facts(agc_jit *jit) {
   return facts;
 }
 
-size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code) {
+size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code, uint64_t *work) {
   agc_asm_function out = {.count = f->count, .max_depth = jit->max_depth};
   lowering w = {.p = jit->program, .f = f, .count = f->count, .registers = f->registers, .out = &out,
                 .trace = jit->trace};
@@ -990,20 +991,22 @@ size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **c
   out.facts = w.facts;
   agc_asm_layout offsets = layout();
   uint8_t *bytes = NULL;
-  const char *why = NULL;
-  size_t size = agc_asm_emit(&out, &offsets, place, &bytes, &why);
+  agc_asm_report report;
+  size_t size = agc_asm_emit(&out, &offsets, place, &bytes, &report);
+  *work = report.work;
   if (!size)
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "asmjit refused function=%.*s reason=%s", agc_trace_len(f->name->bytes),
-              f->name->data, why);
+              f->name->data, report.why);
   *code = bytes;
   return size;
 }
 #else
 /* A build without AsmJit, which refuses AGENTICA_JIT_GENERATOR=asmjit: nothing calls these. */
-size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code) {
+size_t agc_asmjit_compile(agc_jit *jit, const agc_function *f, const uint8_t **code, uint64_t *work) {
   (void)jit;
   (void)f;
   (void)code;
+  (void)work;
   return 0;
 }
 #endif

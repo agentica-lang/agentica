@@ -53,9 +53,10 @@ constexpr uint32_t NONE = UINT32_MAX;
    writes all the numbers that the frame does not have, so with 64 of them an instruction makes 15 KB of nodes; an
    ordinary one makes 2 to 5 KB. A function that needs more stays interpreted. */
 constexpr size_t MOST_NODES = size_t(128) << 20;
-/* The most labels where paths join times all labels and instructions, which stand for the blocks. AsmJit looks for the
-   dominators of a join one block at a time, so code made for it takes time with the square of its size: this much about
-   half a second. The largest function of the front end has 3 million. */
+/* The most blocks that AsmJit may have to go through, one at a time, for the dominators of the joins, which takes time
+   with the square of the size of code made for it: this much takes about a second. A label where paths join counts all
+   labels and instructions, which stand for the blocks. All exits join at `leave`, and there each counts twice the
+   blocks between it and the entry before it, when another entry comes later (`rise`). */
 constexpr uint64_t MOST_JOINS = 500000000;
 
 constexpr uint64_t exit_word(uint32_t status, uint32_t pc) { return (uint64_t(pc) << 32) | status; }
@@ -75,9 +76,19 @@ struct Generator {
   State now;
   bool reachable = true;
   const char *refused = nullptr;
+  uint64_t work = 0;
+  /* For MOST_JOINS: the instructions so far; `blocks()` at the last start of the code (an entry); the height of each
+     label over it, from the jumps so far; and the climbs of the exits since then, and of those before. */
+  uint64_t passed = 0, ground = 0, climbs = 0, climbed = 0;
+  uint32_t *heights;
 
   Generator(const agc_asm_function &function_, const agc_asm_layout &layout, Label *space)
-      : f(function_), o(layout), labels(space), stubs(space + function_.count) {}
+      : f(function_), o(layout), labels(space), stubs(space + function_.count),
+        heights(reinterpret_cast<uint32_t *>(space + 2 * size_t(function_.count))) {}
+
+  /* At least the blocks so far, and those between here and the entry that comes here. */
+  uint64_t blocks() { return passed + cc.code()->label_count(); }
+  uint64_t height() { return blocks() - ground; }
 
   /* Code written out of the way, with the state as it is here; both come back at the end of the scope. */
   struct Cold {
@@ -176,6 +187,10 @@ struct Generator {
   /* Exits. */
 
   Mem next_stop() { return x86::qword_ptr(vm, o.next_stop); }
+  void go() {
+    climbs += height();
+    cc.jmp(leave);
+  }
   void leave_with(uint32_t status, uint32_t pc) {
     if (f.counted) cc.mov(next_stop(), left);
     leave_after_c(status, pc);
@@ -183,7 +198,7 @@ struct Generator {
   /* The same after C that may have changed next_stop, for example to end the turn: `left` is older than memory. */
   void leave_after_c(uint32_t status, uint32_t pc) {
     cc.mov(out, Imm(int64_t(exit_word(status, pc))));
-    cc.jmp(leave);
+    go();
   }
   /* The place of the exit STATUS at PC. The registers that live before instruction LIVES go to the frame first; UNDO,
      when given, is the ADD or SUB of X and Y to take back before that. */
@@ -213,7 +228,7 @@ struct Generator {
     cc.mov(s1, Imm(int64_t(exit_word(0, pc))));
     cc.mov(out.r32(), s0.r32());
     cc.or_(out, s1);
-    cc.jmp(leave);
+    go();
   }
   /* A turn cost that a helper left is applied by the interpreter. */
   void exit_on_cost(uint32_t pc) {
@@ -440,6 +455,7 @@ struct Generator {
   }
   /* The state that a jump to PC finds: each number known there in its machine register, any other in the frame. */
   void settle(uint32_t pc) {
+    if (height() < heights[pc]) heights[pc] = uint32_t(height());
     uint64_t known = numbers(pc);
     each(live(pc) & all(), [&](uint32_t k) {
       uint8_t tag = known >> k & 1 ? tag_at(pc, k) : claimed(pc, k);
@@ -451,21 +467,23 @@ struct Generator {
       else load_slot(k, tag_at(pc, k), word_of(f.registers[k]));
     });
   }
-  /* The entry stub of PC: loads what the code there holds in machine registers, once the tags are right. A number may be
-     a guess, so one that is only known is checked too; the tag of an object is what the interpreter has there as well. */
+  /* The entry stub of PC: loads what the code there holds in machine registers. The interpreter comes with what it has,
+     maybe along a path that the compiled code gave up, so nothing that only compiled code showed holds here: the tag of
+     every live register that the code counts on is compared, and the value of a constant, else to `missed`. */
   void stub(uint32_t pc) {
     Cold cold(*this);
     cc.bind(stubs[pc]);
-    each(live(pc) & all() & ~(now.held | now.fixed), [&](uint32_t k) {
-      if (!number(now.known[k])) return;
-      cc.cmp(tag_of(f.registers[k]), Imm(now.known[k]));
+    each(live(pc) & all(), [&](uint32_t k) {
+      uint32_t r = f.registers[k];
+      if (now.known[k] == ASM_T_UNKNOWN) return;
+      cc.cmp(tag_of(r), Imm(now.known[k]));
+      cc.jne(missed);
+      if (!(now.fixed >> k & 1)) return;
+      cc.mov(s0, Imm(int64_t(constants[k])));
+      cc.cmp(word_of(r), s0);
       cc.jne(missed);
     });
-    each(now.held, [&](uint32_t k) {
-      cc.cmp(tag_of(f.registers[k]), Imm(now.tags[k]));
-      cc.jne(missed);
-      load_slot(k, now.tags[k], word_of(f.registers[k]));
-    });
+    each(now.held, [&](uint32_t k) { load_slot(k, now.tags[k], word_of(f.registers[k])); });
     if (now.loose != NONE) {
       cc.mov(dtag, tag_word(now.loose));
       cc.mov(dpay, word_of(now.loose));
@@ -473,11 +491,20 @@ struct Generator {
     if (f.counted) cc.mov(left, next_stop());
     cc.jmp(labels[pc]);
   }
+  /* The next code is TO blocks over an entry. When that is lower than the code before it, each exit of that code has its
+     own way up from `leave`; else they all are on one. */
+  void rise(uint64_t to) {
+    if (to >= height()) return;
+    climbed += climbs;
+    climbs = 0;
+    ground = blocks() - to;
+  }
   /* The start of a block. Each one is reached: asmjit_lower.c leaves out what is not (drop_unreached). */
   void label(uint32_t pc) {
     const agc_asm_instr &t = f.code[pc];
     if (t.target || !reachable) {
       if (reachable) settle(pc);
+      rise(t.entry ? 0 : heights[pc]);
       State old = now;
       now = State();
       now.held = now.dirty = numbers(pc);
@@ -487,6 +514,7 @@ struct Generator {
         else if (t.target || !number(tag)) now.known[k] = tag;
       });
     } else {
+      if (t.entry) rise(0);
       forget(~live(pc));
     }
     reachable = true;
@@ -1034,7 +1062,7 @@ struct Generator {
     cc.jmp(again);
     cc.bind(up);
     flush(live(pc + 1));
-    cc.jmp(leave);
+    go();
   }
   /* Calls CODE and gives R[a] what it returns. */
   void call_code(const agc_asm_instr &t, uint32_t pc, const Gp &code, uint32_t first) {
@@ -1170,7 +1198,7 @@ struct Generator {
       cc.mov(s1, Imm(int64_t(exit_word(0, pc))));
       cc.mov(out.r32(), s0.r32());
       cc.or_(out, s1);
-      cc.jmp(leave);
+      go();
       cc.bind(restarts);
       leave_after_c(AGC_JIT_EXIT_YIELD, AGC_JIT_PC_RESTART);
     }
@@ -1431,7 +1459,7 @@ struct Generator {
     cc.mov(out, at);
     cc.shl(out, 32);
     cc.or_(out, Imm(AGC_JIT_EXIT_INTERPRET));
-    cc.jmp(leave);
+    go();
   }
 
   /* The function, its registers and its labels; the cold code starts after the hot code. */
@@ -1455,10 +1483,13 @@ struct Generator {
     cold_end = cc.set_cursor(hot);
     return true;
   }
-  /* Looks now and then whether the function is too much. */
+  /* Looks now and then whether the function is too much, and what its compile costs. */
   void weigh(uint64_t joins) {
-    if (cc._builder_arena.usage().used_size() > MOST_NODES) refused = "nodes";
-    if (joins * (uint64_t(cc.code()->label_count()) + f.count) > MOST_JOINS) refused = "joins";
+    uint64_t nodes = cc._builder_arena.usage().used_size();
+    joins = joins * (uint64_t(cc.code()->label_count()) + f.count) + 2 * climbed;
+    if (nodes > MOST_NODES) refused = "nodes";
+    if (joins > MOST_JOINS) refused = "joins";
+    work = (nodes >> 12) + (refused ? 0 : joins / 5000); /* a refused one never gets to the dominators */
   }
   /* The whole function; TABLE is where its table of entries goes, after the code. False when it is `refused`. */
   bool generate(const Label &table) {
@@ -1489,6 +1520,7 @@ struct Generator {
         weigh(joins);
       }
       if (refused) return false;
+      passed = pc;
       if (f.code[pc].target || f.code[pc].entry) {
         label(pc);
         joins++;
@@ -1509,15 +1541,16 @@ struct Generator {
 }  // namespace
 
 size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uint8_t *(*place)(void *to, size_t size),
-                void *to, const char **why) {
+                void *to, agc_asm_report *report) {
   Failed failed;
-  *why = "error";
+  *report = {"error", 0};
   CodeHolder code; /* for any x86-64: asking for the features of this one is a data race between schedulers */
   if (code.init(Environment::host()) != Error::kOk) return 0;
   code.set_error_handler(&failed);
-  Label *labels = static_cast<Label *>(malloc(2 * size_t(f->count) * sizeof(Label)));
+  Label *labels = static_cast<Label *>(malloc(size_t(f->count) * (2 * sizeof(Label) + sizeof(uint32_t))));
   if (!labels) return 0;
   for (size_t k = 0; k < 2 * size_t(f->count); k++) labels[k] = Label();
+  memset(static_cast<void *>(labels + 2 * size_t(f->count)), 0xff, size_t(f->count) * sizeof(uint32_t));
   size_t size = 0;
   Generator g(*f, *layout, labels);
   /* Not Compiler(&code), which hides the error of this and then crashes in finalize. */
@@ -1527,8 +1560,10 @@ size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uin
   }
   Label table = g.cc.new_label();
   uint32_t zero = 0;
-  if (!g.generate(table)) {
-    if (g.refused) *why = g.refused;
+  bool written = g.generate(table);
+  report->work = g.work;
+  if (!written) {
+    if (g.refused) report->why = g.refused;
     free(labels);
     return 0;
   }
@@ -1539,7 +1574,7 @@ size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uin
       code.resolve_cross_section_fixups() == Error::kOk && !code.has_unresolved_fixups() && !code.has_reloc_entries())
     size = code.code_size();
   uint8_t *bytes = size ? place(to, size) : nullptr;
-  if (size && !bytes) *why = "size";
+  if (size && !bytes) report->why = "size";
   if (!bytes || code.copy_flattened_data(bytes, size) != Error::kOk) size = 0;
   if (size) {
     uint64_t base = code.label_offset(table);

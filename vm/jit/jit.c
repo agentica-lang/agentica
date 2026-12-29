@@ -583,7 +583,11 @@ static agc_jit_code compile_one(agc_jit *jit, uint32_t function, bool now) {
     return skip(jit, function);
   }
   const uint8_t *code = NULL;
-  size_t size = jit->asmjit ? agc_asmjit_compile(jit, f, &code) : agc_jit_walk(jit, f, &code);
+  uint64_t spent = 0;
+  size_t size = jit->asmjit ? agc_asmjit_compile(jit, f, &code, &spent) : agc_jit_walk(jit, f, &code);
+  /* What AsmJit took for code made to be slow, with or without a result: many such functions would else each take most
+     of a second and no budget. */
+  if (spent > cost && !charge(jit, spent - cost)) spend(jit, function, "work");
   if (!size) {
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "skip function=%.*s size", agc_trace_len(f->name->bytes), f->name->data);
     return skip(jit, function);
@@ -607,9 +611,12 @@ static agc_jit_code compile_one(agc_jit *jit, uint32_t function, bool now) {
 /* The instructions of a function that may take AsmJit more than about 45 MB. */
 #define ASMJIT_LARGE 1000
 static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
-  /* AsmJit takes up to 350 MB for a large function, so one at a time: another waits for a later entry. */
+  /* AsmJit takes up to 350 MB for a large function, so one at a time: another is not claimed, and a later entry or call
+     asks again. */
   bool large = jit->asmjit && jit->program->functions[function].count > ASMJIT_LARGE;
-  if (large && atomic_exchange_explicit(&jit->asmjit_large, true, memory_order_acquire)) return NULL;
+  if (large && (atomic_load_explicit(&jit->asmjit_large, memory_order_relaxed) ||
+                atomic_exchange_explicit(&jit->asmjit_large, true, memory_order_acquire)))
+    return NULL;
   agc_jit_code code = compile_one(jit, function, now);
   if (large) atomic_store_explicit(&jit->asmjit_large, false, memory_order_release);
   return code;
@@ -654,7 +661,8 @@ agc_jit_code agc_jit_callee_code(agc_jit *jit, uint32_t function, bool block) {
   if (block || jit->calling[function]) return compile(jit, function, true);
   uint32_t calls = atomic_fetch_add_explicit(&jit->entries[function], 1, memory_order_relaxed) + 1;
   if (calls < jit->hot_calls) return NULL;
-  if (calls == jit->hot_calls) return compile(jit, function, false);
+  if (calls == jit->hot_calls || !atomic_load_explicit(&jit->claimed[function], memory_order_relaxed))
+    return compile(jit, function, false);
   if (calls < 2 * jit->hot_calls) return NULL;
   /* Still in the batch (or still compiling on another scheduler): seal what is there. */
   agc_lock_take(jit->lock);

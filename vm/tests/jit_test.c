@@ -55,21 +55,26 @@ typedef struct {
   agc_program program;
 } block_program;
 
-/* Programs of a few functions with many registers: function 0 is main. */
+/* Programs of a few functions with many registers: function 0 is main, and
+   function 3 is `start_at`. */
 enum { WIDE_CODE = 400, WIDE_REGISTERS = 80 };
 typedef struct {
-  agc_function fns[3];
-  agc_instr code[3][WIDE_CODE];
-  uint32_t spans[3][WIDE_CODE];
+  agc_function fns[4];
+  agc_instr code[4][WIDE_CODE];
+  uint32_t spans[4][WIDE_CODE];
   agc_span span_table[64];
   agc_test_source source;
-  agc_value constants[16];
-  const agc_builtin *builtins[2];
+  agc_value constants[20];
+  const agc_builtin *builtins[3];
   agc_struct_def structs[1]; /* of one field, and its update */
   uint32_t fields[1];
   agc_update_def updates[1];
   agc_program program;
 } wide_program;
+typedef struct {
+  uint32_t pc;
+  agc_value regs[WIDE_REGISTERS];
+} start_point;
 
 /* The program of string_code_calls. main: R1 = the String constant, R1 = R1.code (span 3), Test.record(R1)
    (span 4), return. */
@@ -816,7 +821,8 @@ static AGC_JIT_CALLER void wide_tail_calls(void) {
   fns[0].params = 65534;
   fns[0].registers = 65535;
   const uint8_t *bytes = NULL;
-  size_t wide_size = agc_asmjit_compile(jit, &fns[0], &bytes);
+  uint64_t work;
+  size_t wide_size = agc_asmjit_compile(jit, &fns[0], &bytes, &work);
   assert(bytes && wide_size && wide_size < 2048);
 }
 
@@ -2023,6 +2029,23 @@ static void block_program_of(block_program *b, int loop_in) {
 /* The JIT of the last run with one. */
 static agc_jit *run_jit;
 
+/* A start in the middle: the builtin Test.enter pushes a frame of function 1 at PC with REGS, and ends the turn, so that
+   the run comes back to that frame as after any turn. */
+static start_point start;
+static agc_value enter(agc_vm *v, agc_value *args, uint32_t span) {
+  (void)args;
+  agc_task *t = v->task;
+  uint32_t base = t->frames[t->frame_count - 1].base + 1, params = v->rt->program->functions[1].params;
+  agc_task_call(v, t, agc_fn_value(agc_new_fn(1, 0)), base, start.regs, params, base, span);
+  t->frames[t->frame_count - 1].pc = start.pc;
+  memcpy(t->regs + base, start.regs, sizeof start.regs);
+  v->yield = true;
+  return agc_nil();
+}
+
+/* The JIT that run_program goes on with, when it is set: its code is for the same program. */
+static agc_jit *ready_jit;
+
 /* One run of P with at most MAX_STEPS steps, with no JIT or with `always` (its trace on, so it counts
    the transitions and turns in COUNTS[0] and [1]): the outcome, and the steps left in *LEFT. */
 static agc_outcome run_program(const agc_program *p, bool jit, int64_t max_steps, int64_t *left, uint64_t counts[2]) {
@@ -2035,7 +2058,7 @@ static agc_outcome run_program(const agc_program *p, bool jit, int64_t max_steps
   agc_jit *j = NULL;
   if (jit) {
     static agc_trace counting = {.mask = AGC_TRACE_JIT, .fd = -1};
-    j = start_jit(p, AGC_JIT_ALWAYS, &counting);
+    j = ready_jit ? ready_jit : start_jit(p, AGC_JIT_ALWAYS, &counting);
     assert(j);
     run.rt->jit = run_jit = j;
   }
@@ -2081,24 +2104,34 @@ static void block_calls_in_place(void) {
   for (int loop_in = 0; loop_in < 4; loop_in++) block_calls_with(loop_in);
 }
 
+static void wide_emit(agc_function *fn, agc_opcode op, uint32_t a, uint32_t b, uint32_t c) {
+  agc_test_emit(fn, WIDE_CODE, op, a, b | c << 16, 1);
+}
 static void wide_program_of(wide_program *w) {
   static const agc_builtin record_row = {"Test.record", 1, record, AGC_NATIVE_NONE, AGC_COST_NONE, false, true, false, false};
+  static const agc_builtin enter_row = {"Test.enter", 0, enter, AGC_NATIVE_NONE, AGC_COST_NONE, false, false, false, false};
   memset(w, 0, sizeof *w);
   w->builtins[0] = &record_row;
-  w->builtins[1] = agc_find_builtin((const uint8_t *)"Float.to_float32", 16, 1);
-  assert(w->builtins[1]);
-  agc_test_program(&w->program, &w->source, w->span_table, 64, w->constants, w->builtins, 2, w->fns, 3, &w->code[0][0],
+  w->builtins[1] = &enter_row;
+  w->builtins[2] = agc_find_builtin((const uint8_t *)"Float.to_float32", 16, 1);
+  assert(w->builtins[2]);
+  agc_test_program(&w->program, &w->source, w->span_table, 64, w->constants, w->builtins, 3, w->fns, 4, &w->code[0][0],
                    &w->spans[0][0], WIDE_CODE, 0);
-  for (int k = 0; k < 3; k++) w->fns[k].registers = WIDE_REGISTERS;
+  for (int k = 0; k < 4; k++) w->fns[k].registers = WIDE_REGISTERS;
   static const char *const field[] = {"x"};
   w->structs[0] = (agc_struct_def){.name = agc_make_string("S", 1, 1), .count = 1, .fields = agc_test_field_names(field, 1)};
   w->updates[0] = (agc_update_def){.type = 0, .count = 1, .fields = w->fields};
   w->program.structs = w->structs;
   w->program.updates = w->updates;
   w->program.struct_count = w->program.update_count = 1;
-}
-static void wide_emit(agc_function *fn, agc_opcode op, uint32_t a, uint32_t b, uint32_t c) {
-  agc_test_emit(fn, WIDE_CODE, op, a, b | c << 16, 1);
+  agc_function *start_at = &w->fns[3];
+  start_at->params = 0;
+  start_at->registers = 2 * WIDE_REGISTERS;
+  wide_emit(start_at, AGC_OP_STEP, 1, 0, 0);
+  wide_emit(start_at, AGC_OP_CONST, 1, 0, 0);
+  wide_emit(start_at, AGC_OP_CALL_BUILTIN, 2 * WIDE_REGISTERS - 1, 1, 0);
+  wide_emit(start_at, AGC_OP_CALL_BUILTIN, 1, 0, 0);
+  wide_emit(start_at, AGC_OP_RETURN, 1, 0, 0);
 }
 
 /* The same number, or objects of one type: each run makes its own. */
@@ -2202,7 +2235,7 @@ static void float_across_an_update(void) {
   w.constants[0] = agc_float(1.5);
   w.constants[1] = agc_float(3.0);
   w.program.constant_count = 2;
-  w.program.builtin_count = 1; /* without Float32s */
+  w.program.builtin_count = 2; /* without Float32s */
   wide_main(&w);
   agc_function *f = &w.fns[1];
   wide_emit(f, AGC_OP_STEP, 1, 0, 0);
@@ -2263,8 +2296,17 @@ static void random_function(agc_function *f, uint32_t constants, bool wide) {
     } else if (kind == 10) {
       wide_emit(f, AGC_OP_CALL, a, 2, 0);
     } else if (kind == 11) {
-      static const agc_opcode objects[] = {AGC_OP_STRUCT, AGC_OP_STRUCT_WITH, AGC_OP_FIELD, AGC_OP_LIST};
-      agc_opcode op = objects[below(4)];
+      static const agc_opcode objects[] = {AGC_OP_STRUCT, AGC_OP_STRUCT_WITH, AGC_OP_FIELD,        AGC_OP_LIST,
+                                           AGC_OP_TRY,    AGC_OP_IS_OK,       AGC_OP_RESULT_VALUE, AGC_OP_CALL_VALUE,
+                                           AGC_OP_TAIL_CALL};
+      agc_opcode op = objects[below(9)];
+      if (op == AGC_OP_CALL_VALUE) {
+        wide_emit(f, AGC_OP_CONST, a, constants - 1, 0); /* the function 2 */
+        b = 1;
+        if (++pc >= length) break;
+      } else if (op == AGC_OP_TAIL_CALL) {
+        b = 2;
+      }
       wide_emit(f, op, a, b, op == AGC_OP_LIST ? below(3) : 0);
     } else {
       uint32_t op = below(calm ? 20 : 3) ? below(11) : below(sizeof ops / sizeof ops[0]);
@@ -2274,39 +2316,115 @@ static void random_function(agc_function *f, uint32_t constants, bool wide) {
   wide_emit(f, AGC_OP_RETURN, names[below(6)], 0, 0);
   for (uint32_t pc = 0; pc < f->count; pc++) f->spans[pc] = pc < 63 ? pc : 63;
 }
+static uint32_t random_program(wide_program *w, uint32_t seed) {
+  random_state = seed * 2654435761u;
+  for (int k = 0; k < 8; k++) below(2);
+  wide_program_of(w);
+  agc_value items[3] = {agc_int(4), agc_int(5), agc_int(6)}, mixed[2] = {agc_float(0.5), agc_nil()};
+  const agc_value values[] = {agc_int(3), agc_int(1), agc_int(-1), agc_int(8), agc_int(0), agc_int(INT64_MIN), agc_float(2.5),
+                              agc_float(-0.0), agc_bool(true), agc_bool(false), agc_nil(),
+                              agc_string_value(agc_make_string("text", 4, 4)),
+                              agc_list_value(agc_list_from_array(items, 3)),
+                              agc_list_value(agc_list_from_array(mixed, 2)), agc_result_value(true, agc_int(7)),
+                              agc_result_value(false, agc_nil()), agc_fn_value(agc_new_fn(2, 0))};
+  uint32_t constants = sizeof values / sizeof values[0];
+  memcpy(w->constants, values, sizeof values);
+  w->program.constant_count = constants;
+  w->program.builtin_count = 2 + below(2); /* without and with Float32s */
+  agc_function *main_fn = &w->fns[0], *f = &w->fns[1];
+  f->params = (uint16_t)below(4);
+  calm = below(3);
+  wide_emit(main_fn, AGC_OP_STEP, 1, 0, 0);
+  for (uint32_t call = 0; call < 2; call++) {
+    for (uint32_t k = 0; k < f->params; k++) wide_emit(main_fn, AGC_OP_CONST, 1 + k, any_constant(constants), 0);
+    wide_emit(main_fn, AGC_OP_CALL, 1, 1, 0);
+    wide_emit(main_fn, AGC_OP_CALL_BUILTIN, 1, 0, 0);
+  }
+  wide_emit(main_fn, AGC_OP_RETURN, 1, 0, 0);
+  random_function(f, constants, below(2));
+  wide_emit(&w->fns[2], AGC_OP_MOVE, 1, 0, 0);
+  wide_emit(&w->fns[2], AGC_OP_RETURN, 1, 0, 0);
+  return constants;
+}
 static void random_functions(void) {
   static wide_program w;
   uint32_t done = 0;
   for (uint32_t round = 1; round <= 2500; round++) {
-    random_state = round * 2654435761u;
-    for (int k = 0; k < 8; k++) below(2);
-    wide_program_of(&w);
-    agc_value items[3] = {agc_int(4), agc_int(5), agc_int(6)}, mixed[2] = {agc_float(0.5), agc_nil()};
-    const agc_value values[] = {agc_int(3), agc_int(1), agc_int(-1), agc_int(8), agc_int(0), agc_int(INT64_MIN), agc_float(2.5),
-                                agc_float(-0.0), agc_bool(true), agc_bool(false), agc_nil(),
-                                agc_string_value(agc_make_string("text", 4, 4)),
-                                agc_list_value(agc_list_from_array(items, 3)),
-                                agc_list_value(agc_list_from_array(mixed, 2))};
-    uint32_t constants = sizeof values / sizeof values[0];
-    memcpy(w.constants, values, sizeof values);
-    w.program.constant_count = constants;
-    w.program.builtin_count = 1 + below(2); /* without and with Float32s */
-    agc_function *main_fn = &w.fns[0], *f = &w.fns[1];
-    f->params = (uint16_t)below(4);
-    calm = below(3);
-    wide_emit(main_fn, AGC_OP_STEP, 1, 0, 0);
-    for (uint32_t call = 0; call < 2; call++) {
-      for (uint32_t k = 0; k < f->params; k++) wide_emit(main_fn, AGC_OP_CONST, 1 + k, any_constant(constants), 0);
-      wide_emit(main_fn, AGC_OP_CALL, 1, 1, 0);
-      wide_emit(main_fn, AGC_OP_CALL_BUILTIN, 1, 0, 0);
-    }
-    wide_emit(main_fn, AGC_OP_RETURN, 1, 0, 0);
-    random_function(f, constants, below(2));
-    wide_emit(&w.fns[2], AGC_OP_MOVE, 1, 0, 0);
-    wide_emit(&w.fns[2], AGC_OP_RETURN, 1, 0, 0);
+    random_program(&w, round);
     done += same_within(&w.program, 3 + below(120)).kind == AGC_DONE;
   }
   assert(done > 150);
+}
+
+/* The code of a random function started at each instruction, with any value in any register, goes on as the interpreter
+   started there: an entry takes nothing for granted that only the code before it showed. Not for walk.c, whose code
+   counts on the instructions of the same block, which no real run comes past without running them. */
+static void random_entries(void) {
+  if (!with_asmjit) return;
+  static const agc_trace quiet = {0};
+  static wide_program w;
+  uint32_t starts = 0, done = 0;
+  for (uint32_t round = 1; round <= 150; round++) {
+    uint32_t constants = random_program(&w, round + 1000000);
+    w.program.entry = 3;
+    ready_jit = start_jit(&w.program, AGC_JIT_ALWAYS, &quiet);
+    for (start.pc = 0; start.pc < w.fns[1].count; start.pc++) {
+      for (uint32_t k = 0; k < WIDE_REGISTERS; k++) start.regs[k] = w.constants[any_constant(constants)];
+      start.regs[below(6)] = agc_struct_value(agc_new_struct(0, 1));
+      starts++;
+      done += same_within(&w.program, 3 + below(60)).kind == AGC_DONE;
+    }
+    ready_jit = NULL;
+  }
+  assert(starts > 5000 && done > 300);
+}
+
+/* A function whose lives take more passes than find_lives gives them (forty blocks that jump one back each), which had
+   guessed a Bool for R0 where a later path needs an Int. The interpreter runs the path that the compiled code gave up,
+   with an Int in R5, and comes back after the call at 131, where the paths of compiled code all have a struct in R5. */
+static void entry_of_a_path_given_up(void) {
+  static wide_program w;
+  enum { BLOCKS = 40, JOIN = 131 };
+  wide_program_of(&w);
+  const agc_value values[] = {agc_int(7), agc_bool(false), agc_bool(true), agc_nil(), agc_int(0x4141414141414140)};
+  memcpy(w.constants, values, sizeof values);
+  w.program.constant_count = 5;
+  agc_function *main_fn = &w.fns[0], *f = &w.fns[1], *g = &w.fns[2];
+  wide_emit(main_fn, AGC_OP_STEP, 1, 0, 0);
+  for (uint32_t k = 0; k < 3; k++) wide_emit(main_fn, AGC_OP_CONST, 1 + k, k ? 1 : 0, 0);
+  wide_emit(main_fn, AGC_OP_CALL, 1, 1, 0);
+  wide_emit(main_fn, AGC_OP_CALL_BUILTIN, 1, 0, 0);
+  wide_emit(main_fn, AGC_OP_RETURN, 1, 0, 0);
+  g->params = 0;
+  wide_emit(g, AGC_OP_CONST, 0, 3, 0);
+  wide_emit(g, AGC_OP_RETURN, 0, 0, 0);
+  f->params = 3;
+  f->registers = 8;
+  wide_emit(f, AGC_OP_STEP, 1, 0, 0);
+  wide_emit(f, AGC_OP_JUMP_IF_TRUE, 1, 4, 0);
+  wide_emit(f, AGC_OP_JUMP_IF_TRUE, 2, JOIN + 3, 0);
+  wide_emit(f, AGC_OP_JUMP, 0, JOIN - 2, 0);
+  wide_emit(f, AGC_OP_CONST, 0, 2, 0);
+  for (uint32_t k = 1; k <= BLOCKS; k++) wide_emit(f, AGC_OP_JUMP_IF_TRUE, 2, k == 1 ? 48 : 53 + 2 * (k - 2), 0);
+  wide_emit(f, AGC_OP_CONST, 0, 3, 0);
+  wide_emit(f, AGC_OP_STRUCT, 5, 1, 0);
+  wide_emit(f, AGC_OP_JUMP, 0, JOIN, 0);
+  wide_emit(f, AGC_OP_STEP, 1, 0, 0);
+  wide_emit(f, AGC_OP_ADD_I, 4, 0, 0);
+  wide_emit(f, AGC_OP_CONST, 0, 3, 0);
+  wide_emit(f, AGC_OP_CONST, 5, 4, 0);
+  wide_emit(f, AGC_OP_JUMP, 0, JOIN, 0);
+  for (uint32_t k = 2; k <= BLOCKS; k++) {
+    wide_emit(f, AGC_OP_STEP, 1, 0, 0);
+    wide_emit(f, AGC_OP_JUMP, 0, k == 2 ? 48 : 53 + 2 * (k - 3), 0);
+  }
+  assert(f->count == JOIN);
+  wide_emit(f, AGC_OP_CALL, 6, 2, 0);
+  wide_emit(f, AGC_OP_FIELD, 4, 5, 0);
+  wide_emit(f, AGC_OP_RETURN, 4, 0, 0);
+  wide_emit(f, AGC_OP_NOT, 4, 0, 0);
+  wide_emit(f, AGC_OP_RETURN, 4, 0, 0);
+  assert(same_in_both(&w.program).kind == AGC_FAILED);
 }
 
 /* Float32s that a builtin makes, in registers without a slot: 64 others have more work on numbers. The sums are
@@ -2320,7 +2438,7 @@ static void float32_in_wide_functions(void) {
   agc_function *f = &w.fns[0];
   wide_emit(f, AGC_OP_STEP, 1, 0, 0);
   wide_emit(f, AGC_OP_CONST, 0, 0, 0);
-  wide_emit(f, AGC_OP_CALL_BUILTIN, 0, 1, 0);
+  wide_emit(f, AGC_OP_CALL_BUILTIN, 0, 2, 0);
   for (uint32_t k = 1; k <= 64; k++) wide_emit(f, AGC_OP_CONST, k, 1, 0);
   for (uint32_t k = 1; k <= 64; k++) wide_emit(f, AGC_OP_ADD_I, k, k, k);
   for (uint32_t k = 1; k <= 64; k++) wide_emit(f, AGC_OP_ADD_I, k, k, k);
@@ -2878,6 +2996,41 @@ static AGC_JIT_CALLER void batch(void) {
   assert(same_bits(R[1], agc_int(2)));
 }
 
+/* A large callee that comes while AsmJit compiles another large function gets its code soon after that, and does not
+   take the lock of the JIT at each call meanwhile, nor claim the function. */
+static void large_callee_waits(void) {
+  static const agc_trace quiet = {0};
+  enum { MOVES = 1200 };
+  static agc_instr loop[] = {{AGC_OP_STEP, 1, 0, 0}, {AGC_OP_JUMP, 0, 0, 0}}, moves[MOVES + 1];
+  static uint32_t spans[MOVES + 1];
+  for (uint32_t pc = 0; pc < MOVES; pc++) moves[pc] = (agc_instr){AGC_OP_MOVE, 1, 0, 0};
+  moves[MOVES] = (agc_instr){AGC_OP_RETURN, 1, 0, 0};
+  agc_function fns[2] = {
+    {.name = agc_make_string("loop", 4, 4), .registers = 2, .code = loop, .spans = spans, .count = 2},
+    {.name = agc_make_string("moves", 5, 5), .registers = 2, .params = 1, .code = moves, .spans = spans, .count = MOVES + 1},
+  };
+  agc_program program = {.functions = fns, .function_count = 2};
+  agc_jit *jit = start_jit(&program, AGC_JIT_ON, &quiet);
+  assert(jit && agc_jit_native_only(jit, 1));
+  atomic_store(&jit->asmjit_large, true);
+  for (uint32_t call = 0; with_asmjit && call < 4 * AGC_JIT_CALLEE_THRESHOLD; call++) {
+    assert(!agc_jit_callee_code(jit, 1, false));
+    assert(!atomic_load(&jit->claimed[1]) && atomic_load(&jit->used) == 0);
+  }
+  atomic_store(&jit->asmjit_large, false);
+  uint32_t calls = 1;
+  while (!agc_jit_callee_code(jit, 1, false)) calls++;
+  assert(calls <= (with_asmjit ? 2 : 2 * AGC_JIT_CALLEE_THRESHOLD));
+}
+
+/* A compile that takes AsmJit much more than its instructions say is charged for it, so that a program of many such
+   functions spends the budget of the run (joins_have_a_limit has the shape). */
+static void heavy_compiles_are_charged(const agc_program *p) {
+  static const agc_trace quiet = {0};
+  agc_jit *jit = start_jit(p, AGC_JIT_ALWAYS, &quiet);
+  assert(agc_jit_code_of(jit, 0, 0) && atomic_load(&jit->work) > p->functions[0].count + 10000);
+}
+
 /* A loop in the last function calls each of CALLEES functions once; the even ones call a builtin that is not a leaf,
    so they leave compiled code and stay out with `on`, and the caller's loop leaves too often then. Returns the work
    of settling it, and its instructions in *TOTAL. */
@@ -3001,6 +3154,7 @@ static void joins_have_a_limit(void) {
                       .count = count};
     agc_program program = {.functions = &f, .function_count = 1};
     assert(traced(&program, 0, n == 8000 ? " compile function=f " : " refused function=f reason=joins") == (n == 8000));
+    if (n == 8000) heavy_compiles_are_charged(&program);
   }
 }
 
@@ -3010,6 +3164,7 @@ static void tests_of_both_generators(void) {
   seal_fails();
   work_budget();
   batch();
+  large_callee_waits();
   settle_is_linear();
   analyses_are_linear();
   functions_too_large_to_compile();
@@ -3052,6 +3207,8 @@ static void tests_of_both_generators(void) {
   move_onto_itself();
   float_across_an_update();
   random_functions();
+  random_entries();
+  entry_of_a_path_given_up();
   float32_in_wide_functions();
   block_steps_that_fail();
   counting_steps_at_the_limit();

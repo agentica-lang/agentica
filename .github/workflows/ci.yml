@@ -567,6 +567,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      AGENTICA_ASMJIT: 'on'
       AGENTICA_REQUIRE_VM: '1'
       SANITIZE: '1'
     steps:

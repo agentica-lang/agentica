@@ -272,7 +272,8 @@ ASMJIT := $(shell \
   c=$$(of '' '$(VM_CC)' '-x c'); \
   cxx=$$(of '\043include <type_traits>\n' '$(CXX)' '-x c++'); \
   new=$$(of '\043include <type_traits>\n\043if __cpp_concepts < 201907L\n\043error\n\043endif\n' '$(CXX) -std=c++20' '-x c++'); \
-  if [ -z "$$cxx" ]; then echo '$(CXX) does not compile C++ (are the headers of its library installed?)'; \
+  if [ -z "$$c" ]; then echo '$(VM_CC) does not compile C'; \
+  elif [ -z "$$cxx" ]; then echo '$(CXX) does not compile C++ (are the headers of its library installed?)'; \
   elif [ "$$c" != "$$cxx" ]; then echo '$(CXX) makes code for another system or C library than $(VM_CC)'; \
   elif [ -z "$$new" ]; then echo '$(CXX) does not compile C++20'; else echo yes; fi)
 endif

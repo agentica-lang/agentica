@@ -699,6 +699,10 @@ returns.
   error for, for lack of memory too, or that would take it too much memory
   (`MOST_NODES`) or time (`MOST_JOINS`), far more than an ordinary large
   function takes. The trace says which (`asmjit refused function=F reason=R`).
+  That record holds on the paths of compiled code only. The interpreter may come
+  back along another one, so the stub of an entry compares the tag of every live
+  register that the code counts on, and the start of the function those of its
+  parameters; when one differs, the code answers `INTERPRET`.
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the

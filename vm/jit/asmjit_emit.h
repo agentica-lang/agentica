@@ -132,12 +132,18 @@ typedef struct {
     count_tail, float_ops[7]; /* FADD to FLE */
 } agc_asm_layout;
 
-/* Writes the code of F into memory that PLACE gives for its size, and returns that size, or 0 with the reason in WHY:
-   "nodes" and "joins" (it takes too much memory or time), "unproved" (`tb`, `tc` or `states` claim what the code did not
-   check), "size" (PLACE gave nothing) or "error" (of AsmJit). It calls PLACE once, at the end. The code is position
-   independent. */
+/* Why there is no code: "nodes" and "joins" (it takes too much memory or time), "unproved" (`tb`, `tc` or `states` claim
+   what the code did not check), "size" (PLACE gave nothing) or "error" (of AsmJit). `work`: what the compile cost in
+   units of the budget of vm/jit/jit.c, with or without code; for ordinary code no more than its instructions. */
+typedef struct {
+  const char *why;
+  uint64_t work;
+} agc_asm_report;
+
+/* Writes the code of F into memory that PLACE gives for its size, and returns that size, or 0 with the reason in REPORT.
+   It calls PLACE once, at the end. The code is position independent. */
 size_t agc_asm_emit(const agc_asm_function *f, const agc_asm_layout *layout, uint8_t *(*place)(void *to, size_t size),
-                void *to, const char **why);
+                void *to, agc_asm_report *report);
 
 #ifdef __cplusplus
 }
