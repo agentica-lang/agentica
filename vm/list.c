@@ -5,11 +5,22 @@
  * concat that share leaves, reverse and repeat, and the unboxed leaves of Int,
  * Float and Float32 lists. Core layer. Design: docs/vm/17-lists.md.
  */
+#include "agentica_aot.h"
 #include "core.h"
 #include "list_impl.h"
 
 #include <stdlib.h>
 #include <string.h>
+
+_Static_assert(offsetof(agc_aot_list, length) == offsetof(agc_list, len) &&
+                 offsetof(agc_aot_list, root) == offsetof(agc_list, root) &&
+                 offsetof(agc_aot_list, shift) == offsetof(agc_list, shift) &&
+                 offsetof(agc_aot_list, kind) == offsetof(agc_list, kind) &&
+                 offsetof(agc_aot_list, tail) == offsetof(agc_list, tail) && LIST_WIDTH == 32,
+               "kernels read lists through agc_aot_list");
+_Static_assert(offsetof(agc_aot_bytes, length) == offsetof(agc_bytes, len) &&
+                 offsetof(agc_aot_bytes, data) == offsetof(agc_bytes, data),
+               "kernels read Bytes through agc_aot_bytes");
 
 #define MAX_LEVELS 12
 #define SLAB_BYTES 65536

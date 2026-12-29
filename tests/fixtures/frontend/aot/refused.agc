@@ -23,6 +23,26 @@ def generic[T](x: T) -> Int = 1
 
 def list(n: Int) -> Int = [n].size
 
+def list_of_text(xs: List[String]) -> Int = xs.size
+
+def list_of_bools(xs: List[Bool]) -> Int = xs.size
+
+def list_of_lists(xs: List[List[Int]]) -> Int = xs.size
+
+def gives_list(xs: List[Int]) -> List[Int] = xs
+
+def gives_bytes(data: Bytes) -> Bytes = data
+
+def longer(xs: List[Int]) -> Int = xs.push(1).size
+
+def cut(data: Bytes) -> Int = data.slice(0, 1).length
+
+def summed(xs: List[Float]) -> Float = xs.sum
+
+def same_list(xs: List[Int]) -> Bool = xs == xs
+
+def literal_bytes(n: Int) -> Int = "ab".bytes[n]
+
 def struct_of(n: Int) -> Int = Point(x: n).x
 
 def optional(n: Int) -> Bool = some(n).some?

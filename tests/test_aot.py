@@ -88,7 +88,17 @@ def word(value):
         return "2:%d" % value
     if isinstance(value, int):
         return "3:%d" % (value % 2**64)
+    if isinstance(value, bytes):
+        return "b" + value.hex()
+    if isinstance(value, (list, Made)):
+        how, items = value if isinstance(value, Made) else (AT_ONCE, value)
+        return ",".join(["[%d:%d" % (how, len(items)), *map(word, items)])
     return "4:%d" % struct.unpack("<Q", struct.pack("<d", value))
+
+
+# How aot-test makes a list (read_list there): the layouts, and at last one that no List[Float] has.
+AT_ONCE, APPENDED, WHOLE_VALUES, SLICED, FLOAT32S = range(5)
+Made = collections.namedtuple("Made", "how items")
 
 
 def looped(name, params, result, value):
@@ -525,3 +535,109 @@ def check_random_program(build, seed):
 @given(seed=st.integers(0, 2**32))
 def test_random_programs_give_what_the_bytecode_gives(build, seed):
     check_random_program(build, seed)
+
+
+READS = program("""\
+def ints(xs: List[Int], from: Int, to: Int) -> Int
+  seen = xs.size
+  for x in xs
+    seen = (seen * 31 + x % 1000) % 1000003
+  end
+
+  for i in from..to
+    seen = (seen * 31 + xs[i] % 1000) % 1000003
+  end
+
+  seen
+end
+""", """\
+def floats(xs: List[Float], from: Int, to: Int) -> Float
+  last = 0.0
+  for x in xs
+    last = x - last * 0.5
+  end
+
+  for i in from..to
+    last = xs.at(i) - last * 0.5
+  end
+
+  last
+end
+""", """\
+def bytes(data: Bytes, from: Int, to: Int) -> Int
+  seen = data.length
+  for byte in data
+    seen = (seen * 31 + byte) % 1000003
+  end
+
+  for i in from..to
+    seen = (seen * 31 + data[i]) % 1000003
+  end
+
+  seen
+end
+""", """\
+def passed_on(xs: List[Int], ys: List[Float], data: Bytes, i: Int) -> Float
+  total = 0.0
+  for at in 0..i
+    total += ints(xs, at, at).to_f + floats(ys, i, i) + bytes(data, i - at, i).to_f
+  end
+
+  total
+end
+""")
+# A leaf has 32 items and a node 32 children, and the last 1 to 32 items are in the list itself.
+BORDERS = [0, 1, 31, 32, 33, 64, 65, 1024, 1055, 1056, 1057, 1088, 1089]
+
+
+def reads(kind, size, how=AT_ONCE):
+    """Reads of a value with `size` items, each index around its borders and outside it."""
+    items = {"ints": [at * 7 - 40 for at in range(size)], "floats": [at / 8 for at in range(size)],
+             "bytes": bytes(at % 256 for at in range(size))}[kind]
+    value = items if kind == "bytes" else Made(how, items)
+    at = {LEAST, -33, -1, 0, 1, 31, 32, 33, 1023, 1024, size - 33, size - 32, size - 1, size, size + 1, size + 32, MOST}
+    return [case(kind, value, i, i) for i in sorted(at)] + [case(kind, value, 0, size - 1, window=50),
+                                                            case(kind, value, size - 2, size, window=7)]
+
+
+def check_reads(ran):
+    """Only an error leaves the C, and it is the one of an index outside."""
+    assert all(one.gave_up == one.outcome.startswith("RUNTIME-") for one in ran)
+    return {one.outcome.split()[0] for one in ran if one.gave_up}
+
+
+@pytest.mark.parametrize("cc, flags", WARNED, ids=[" ".join([cc, *flags[:2]]) for cc, flags in WARNED])
+def test_reads_around_the_borders_of_the_leaves(build, cc, flags):
+    built = build(READS, cc, flags)
+    cases = [one for size in BORDERS for how in [AT_ONCE, APPENDED, WHOLE_VALUES, SLICED] for one in reads("ints", size, how)]
+    cases += [one for size in [*BORDERS, 32 * 1024 + 33] for kind in ["floats", "bytes"] for one in reads(kind, size)]
+    assert check_reads(built.compare(cases)) == {"RUNTIME-INDEX-OUT-OF-RANGE"}
+
+
+INDEXES = st.one_of(st.integers(-3, 90), st.sampled_from([LEAST, MOST, 2**32, 2**61]))
+SIZES = {"max_size": 80}
+MADE = {how: st.sampled_from([AT_ONCE, APPENDED, WHOLE_VALUES, SLICED]) for how in ["ints", "floats"]}
+VALUE = {"ints": st.builds(Made, MADE["ints"], st.lists(st.integers(LEAST, MOST), **SIZES)),
+         "floats": st.builds(Made, MADE["floats"], st.lists(st.floats(), **SIZES)), "bytes": st.binary(**SIZES)}
+READ = st.one_of(*(st.builds(lambda value, from_, count, window, kind=kind: case(kind, value, from_, min(from_ + count, MOST), window=window),
+                             VALUE[kind], INDEXES, st.integers(-1, 90), st.sampled_from([1, 13, 100000])) for kind in VALUE),
+                 st.builds(lambda xs, ys, data, i, depth: case("passed_on", xs, ys, data, i, depth=depth), VALUE["ints"], VALUE["floats"],
+                           VALUE["bytes"], st.integers(-1, 90), st.sampled_from([0, 512])))
+
+
+@settings(max_examples=300 if SLOW else 40, deadline=None)
+@given(cases=st.lists(READ, min_size=1, max_size=20))
+def test_a_read_gives_what_the_bytecode_gives(build, cases):
+    ran = build(READS, "cc").compare(cases)
+    for (_, _, (_, _, _, depth, *_)), one in zip(cases, ran, strict=True):
+        failed = one.outcome.startswith("RUNTIME-")
+        assert one.gave_up == 1 if failed else depth == 0 or one.gave_up == 0, one
+
+
+def test_an_item_that_its_type_does_not_have_is_for_the_bytecode(build):
+    """Only bytecode made by hand has such lists."""
+    built = build(READS)
+    ran = built.compare([case("ints", [1, 2, True, 3], 0, 0), case("ints", [True] * 70, 0, 0), case("ints", [0.5], 0, 0),
+                         case("floats", [1.0, 2], 0, 0), case("floats", Made(FLOAT32S, [0.5] * 40), 3, 35),
+                         case("bytes", [1], 0, 0), case("ints", b"a", 0, 0), case("ints", 1, 0, 0)])
+    assert all(one.gave_up == 1 for one in ran), ran

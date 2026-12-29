@@ -532,6 +532,57 @@ def test_tasks_that_collect_and_move_beside_kernels_keep_their_values(build, sto
         assert counters["entries"] >= 640 and (stops == 3 or counters["passes"] >= 900), counters
 
 
+# The lists and the Bytes of each walk are young, and the collections of another task have them moved between its passes.
+WALKS = program("""\
+def walk(xs: List[Int], ys: List[Float], data: Bytes) -> Float
+  total = 0.0
+  for x in xs
+    before = ys[x]
+    if x % 5 == 0
+      Task.pass()
+    end
+
+    total += before + ys.at(x) + data[x].to_f + xs[xs.size - 1 - x].to_f
+  end
+
+  total
+end
+""", main="""\
+  collector = Task.spawn do
+    while true
+      GC.start()
+      Task.sleep(1)
+    end
+  end
+  sums = Task.map((0...8).to_a, 8, 60000) do |seed|
+    total = 0.0
+    for round in 0...20
+      size = 60 * round + seed + 1
+      junk = (0...400).to_a.map { |n| "junk #{n} #{seed}" }
+      xs = (0...size).to_a.map { |n| n }
+      ys = xs.map { |n| n.to_f * 0.5 + junk.size.to_f }
+      data = junk.join(",").bytes.slice(0, size)
+      total += walk(xs, ys, data)
+    end
+    ok(total)
+  end
+  Task.cancel(collector)
+  puts(sums)
+""")
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("stops", [None, 0])
+def test_lists_and_bytes_that_move_at_a_pass_are_read_where_they_are(build, schedulers, stops):
+    built = build(WALKS)
+    flags = ("--schedulers", schedulers)
+    got, counters, text = built.vm(flags=flags, stops=stops, trace="aot,gc")
+    assert (got.code, got.stdout, got.stderr) == (0, built.bytecode_only(flags=flags).stdout, "")
+    assert counters["entries"] > 160 and counters["passes"] > 10_000, counters
+    assert counters["give_ups"] == 0, counters
+    assert len(re.findall(r"evacuate task=\d+ copied=[1-9]", text)) > 30, text[-2000:]
+
+
 EXTERN = """\
 extern "libc.so.6"
   callback Cmp(a: C.Pointer, b: C.Pointer) -> C.Int32
@@ -586,7 +637,7 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         (tmp_path / name).write_bytes(content)
     (tmp_path / "folder").mkdir()
     refused = [
-        ("of contract 2 ", build(source, edit=("  AGC_AOT_VERSION, sizeof", "  2, sizeof")).library),
+        ("of contract 1 ", build(source, edit=("  AGC_AOT_VERSION, sizeof", "  1, sizeof")).library),
         ("values of 8 bytes", build(source, edit=("AGC_AOT_VERSION, sizeof(agc_aot_value)", "AGC_AOT_VERSION, 8")).library),
         ("another program", build(source, version="0.0.1").library),
         ("not of function 0 ", table("{0, 2, %s, %s, points0, 1, enter0}" % (registers, instructions))),

@@ -3,9 +3,14 @@
 import Coding from "../bytecode/bytecode_function"
 import Ir from "../lower/ir"
 
-## The builtins that have C, by the name that a `call-builtin` has.
+## The builtins that have C, by the name that a `call-builtin` has: Task.pass, and those that are one operator of
+## vm/agentica_aot.h.
 PASS = "Task.pass"
-TO_FLOAT = "Float.from_int"
+
+OPERATORS = {
+  "Float.from_int": "to_f", "List.size": "list_size", "List.at": "list_get", "Bytes.length": "bytes_length",
+  "Bytes.at": "bytes_at",
+}
 
 ## One instruction with its number in the bytecode. count is the size of a run of steps.
 struct Placed

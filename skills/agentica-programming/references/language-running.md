@@ -50,9 +50,11 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   a file) has a run, `test` and `compile` build it as C with the system C
   compiler (`CC`); `check` does not. Results and errors are the same, only
   faster. Mark long loops and deep recursions whose parameters are `Int`,
-  `Float` or `Bool`, and that use only those, control flow, `Int.to_f`,
-  `Task.pass` and functions that fit too: no String, List, Map, struct, enum,
-  Result, closure or other builtin. One that does not fit warns
+  `Float`, `Bool`, `List[Int]`, `List[Float]` or `Bytes`, and that use only
+  those, control flow, `Int.to_f`, `Task.pass` and functions that fit too. Lists
+  and `Bytes` are only read (`for`, `xs[i]`, `at`, `size`, `length`), never
+  built or returned; no String, Map, struct, enum, Result, closure or other
+  builtin (`xs.sum`, `xs.first`). One that does not fit warns
   `AOT-UNSUPPORTED` with the reason and runs as bytecode. A tiny function that
   other code calls millions of times gains nothing.
 - A long marked loop keeps its scheduler, and when every scheduler is in such a
