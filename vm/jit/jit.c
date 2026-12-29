@@ -1,8 +1,9 @@
 /*
  * The JIT tier (docs/vm/05-values-execution-builtins.md §6.4): which functions to compile and when, the code cache and
- * compile budget of a run, and what compiled code calls; walk.c turns one function into code. Every function can be
- * compiled: an instruction without code of its own leaves for the interpreter, which runs it and comes back. With
- * `on`, only a function with a loop that seldom leaves is compiled, and the small functions it calls. Core layer.
+ * compile budget of a run, and what compiled code calls. One of two generators turns a function into code: walk.c, or
+ * AsmJit (asmjit_lower.c). Every function can be compiled: an instruction without code of its own leaves for the
+ * interpreter, which runs it and comes back. With `on`, only a function with a loop that seldom leaves is compiled, and
+ * the small functions it calls. Core layer.
  */
 #include "jit.h"
 
@@ -582,7 +583,7 @@ static agc_jit_code compile(agc_jit *jit, uint32_t function, bool now) {
     return skip(jit, function);
   }
   const uint8_t *code = NULL;
-  size_t size = agc_jit_walk(jit, f, &code);
+  size_t size = jit->asmjit ? agc_asmjit_compile(jit, f, &code) : agc_jit_walk(jit, f, &code);
   if (!size) {
     AGC_TRACE(jit->trace, AGC_TRACE_JIT, "skip function=%.*s size", agc_trace_len(f->name->bytes), f->name->data);
     return skip(jit, function);

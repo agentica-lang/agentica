@@ -1,7 +1,7 @@
 /*
- * The JIT's code generator (docs/vm/05-values-execution-builtins.md §6.4): the walk over a function's bytecode that
- * drives the host's emitter (emit_x64.c, emit_a64.c), and what the two emitters share. It keeps nothing between two
- * functions: jit.c decides which function gets code and when, and owns the code memory. Core layer.
+ * The JIT's default code generator (docs/vm/05-values-execution-builtins.md §6.4): the walk over a function's bytecode
+ * that drives the host's emitter (emit_x64.c, emit_a64.c), and what the two emitters share. It keeps nothing between
+ * two functions: jit.c decides which function gets code and when, and owns the code memory. Core layer.
  */
 #include "jit.h"
 
