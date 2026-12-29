@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "0654211a9780"
+source_hash: "81f4fabf342f"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -179,7 +179,7 @@ La primera línea es la declaración. Cada una de las demás líneas es un uso, 
 | `--seed N` | hace que `Random` repita los mismos números |
 | `--flush-timeout MS` | espera como máximo `MS` ms a los datos de archivos, la salida, las liberaciones de memoria nativa y los búferes de escritura de los sockets cerrados al final, y después avisa. Por defecto 30000, como máximo 86400000. Variable de entorno `AGENTICA_FLUSH_TIMEOUT_MS` |
 | `--schedulers N` | hilos planificadores, de 1 a 1024; de forma predeterminada, uno por núcleo lógico. Variable de entorno `AGENTICA_SCHEDULERS` (un valor vacío cuenta como no definido). `--schedulers 1` ejecuta una tarea cada vez, en un orden fijo. Un valor incorrecto termina con el código de salida 2; `agentica test` solo toma la variable de entorno |
-| `--jit MODE` | `off`, `on` (predeterminado) o `always`: compila las operaciones compatibles a código máquina en x86-64 (Linux, macOS y Windows) y arm64 (Linux y macOS); una llamada entre funciones compiladas es una llamada nativa. En otros sistemas, cualquier modo ejecuta el intérprete; la salida y el conteo de pasos no cambian. Variable de entorno `AGENTICA_JIT`; `agentica test` solo toma la variable de entorno |
+| `--jit MODE` | `off`, `on` (predeterminado) o `always`: compila las operaciones compatibles a código máquina en x86-64 (Linux, macOS y Windows) y arm64 (Linux y macOS); una llamada entre funciones compiladas es una llamada nativa. En otros sistemas, cualquier modo ejecuta el intérprete; la salida y el conteo de pasos no cambian. El propio compilador también se ejecuta con el JIT en una compilación larga, salvo que este flag o la variable de entorno sea `off`. Variable de entorno `AGENTICA_JIT`; `agentica test` solo toma la variable de entorno |
 | `--aot=off` | no compila ni carga el C de las funciones marcadas con `@Native(pure)` ([Funciones compiladas](#compiled-functions)). `--aot=on` es el valor predeterminado |
 | `--coverage FILE` | escribe la cobertura de líneas de la ejecución en `FILE` como LCOV (`SF`, `FN`, `FNDA`, `DA` y sus totales). Cuenta los archivos del programa y los paquetes que se leen en su sitio (miembros del workspace y dependencias `path`), no `std/` ni los paquetes descargados; el archivo de un paquete se nombra como en los diagnósticos, como `pkg/tools@path/tools.agc`. Una línea es una que empieza una sentencia o una expresión en la que el programa puede dar un paso; su conteo es la mayor cantidad de veces que se ejecutó una de ellas (con `--max-steps`, el paso que detiene la ejecución cuenta como ejecutado). El informe se escribe al terminar la ejecución, también una fallida. Un archivo que no se puede escribir hace fallar la ejecución (`RUNTIME-INTERNAL`) o, tras un fallo, añade una línea de advertencia. El JIT está desactivado en la ejecución. `agentica test` acepta `--coverage` sin archivo ([Cobertura](/library/testing/#coverage)) |
 | `--deny-run` | hace que `Process.spawn` y los demás inicios devuelvan un error que empieza con `denied: --deny-run` |

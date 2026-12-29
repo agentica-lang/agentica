@@ -542,10 +542,11 @@ returns.
 - **The front end** has the JIT too, with `on` for `on` and `always` alike, but
   only after its first 16,000 turns (`FRONT_END_JIT_TURNS` in `vm/launch.c`,
   about 0.5 s): the start of the JIT costs it some 20 ms, which a shorter run
-  does not win back. `--jit off` and `AGENTICA_JIT=off` turn it off there as
-  well, whichever is given. Its code memory is unmapped before the program that
-  it hands over starts. The test-only `AGENTICA_VM_TEST_FRONT_END_JIT=on|always`
-  starts it at the first turn.
+  does not win back. The flag does not win here: `off` in either of the two
+  keeps the front end in the interpreter, and so does `AGENTICA_PERF_MAP=1`,
+  whose map is of the program. Its code memory is unmapped before the program
+  that it hands over starts. The test-only `AGENTICA_VM_TEST_FRONT_END_JIT`
+  takes `on` or `always`, from the first turn, or the number of turns to wait.
 - **Two code generators.** The default one is our own: `vm/jit/walk.c` and the
   emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
   AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on

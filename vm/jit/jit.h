@@ -167,7 +167,7 @@ typedef struct agc_jit {
 /* The JIT of a run, or NULL for AGC_JIT_OFF, on a host without an emitter and when MODE compiles no function of
    PROGRAM (then the run has the interpreter of AGC_JIT_OFF). TRACE gets the jit category's lines. */
 agc_jit *agc_jit_new(const agc_program *program, agc_jit_mode mode, const agc_trace *trace);
-/* A JIT that does nothing, and costs nothing, until TURNS turns of the run have started; then agc_jit_turn puts the one
+/* A JIT that does nothing, and costs nothing, until TURNS turns of the run, at least 1, have started; then agc_jit_turn puts the one
    of agc_jit_new with `on` in its place in the runtime, with the budget, perf_map, max_depth and asmjit set here. For a
    run with one scheduler. NULL on a host without an emitter. */
 agc_jit *agc_jit_waiting(const agc_program *program, uint64_t turns, const agc_trace *trace);

@@ -1207,7 +1207,9 @@ void agc_launch_front_end_jit(agc_launch *launch, const agc_launch_options *envi
 }
 
 void agc_launch_end_jit(agc_launch *launch, agc_vm *vm) {
-  agc_jit_end(vm->rt->jit);
+  agc_jit *jit = vm->rt->jit;
+  if (jit && jit->perf_map >= 0) agc_fs_close(jit->perf_map);
+  agc_jit_end(jit);
   vm->rt->jit = NULL;
   /* The next runtime may get the same addresses: its perf map starts empty. */
   launch->perf_map_opened = false;
@@ -1218,6 +1220,20 @@ void agc_launch_end_jit(agc_launch *launch, agc_vm *vm) {
    win back: a check of 100 ms was 20% slower with it from the first turn. After these turns, about 32 million steps or
    0.5 s, that cost is within 3% of what the run took. */
 #define FRONT_END_JIT_TURNS 16000
+
+/* The turns that the front end waits for its JIT, or 0 for a *MODE from the first turn. It gets `on` for `on` and
+   `always` alike, as `always` is for tests of the user's program, and none with a perf map (PERF): a recording is of
+   the user's program, whose code may get the addresses that the front end gave back. Test-only:
+   AGENTICA_VM_TEST_FRONT_END_JIT=on|always gives the front end that mode from its first turn whatever else is set, for
+   make vm-jit-self-compile; a number is the turns to wait, and any other value is off. */
+static int64_t front_end_jit(const agc_launch *launch, bool perf, agc_jit_mode *mode) {
+  const char *test = getenv("AGENTICA_VM_TEST_FRONT_END_JIT");
+  if (test && agc_jit_mode_parse(test, mode)) return 0;
+  *mode = AGC_JIT_OFF;
+  int64_t turns = FRONT_END_JIT_TURNS;
+  if (!launch->front_end_jit || perf || (test && !parse_count(test, &turns))) return 0;
+  return turns;
+}
 
 agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_launch_options *options,
                       agc_value args, agc_front_end *front_end) {
@@ -1250,14 +1266,11 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
   if (options->session) rt->session = agc_session_new(options->deny_native);
   /* Nor young chunks: the session keeps the answer of an entry across a wait, where no evacuation follows it. */
   if (options->session) agc_young_setup("off");
-  /* The front end runs with `on`, which starts after FRONT_END_JIT_TURNS, for `on` and `always` alike: `always` is for
-     tests of the user's program. Test-only: AGENTICA_VM_TEST_FRONT_END_JIT=on|always gives the front end that mode from
-     its first turn, so the self-compile can show that the JIT makes the same bytes (make vm-jit-self-compile); any
-     other value is off. */
-  agc_jit_mode mode = front_end && !launch->front_end_jit ? AGC_JIT_OFF : (agc_jit_mode)options->jit;
-  const char *test_mode = front_end ? getenv("AGENTICA_VM_TEST_FRONT_END_JIT") : NULL;
-  bool waits = front_end && !test_mode && mode != AGC_JIT_OFF;
-  if (test_mode && !agc_jit_mode_parse(test_mode, &mode)) mode = AGC_JIT_OFF;
+  /* AGENTICA_PERF_MAP=1 names each compiled function in /tmp/perf-PID.map, so `perf report` shows the names. */
+  const char *perf_map = getenv("AGENTICA_PERF_MAP");
+  bool perf = perf_map && strcmp(perf_map, "1") == 0;
+  agc_jit_mode mode = (agc_jit_mode)options->jit;
+  int64_t wait = front_end ? front_end_jit(launch, perf, &mode) : 0;
   if (options->session) mode = AGC_JIT_OFF;
   /* --coverage counts the interpreter's STEPs through the profile (agc_profile.cover), which compiled code does not
      run: the program runs in the interpreter. It is the user's program only, never the front end's run. A report of
@@ -1268,7 +1281,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
     mode = AGC_JIT_OFF;
     agc_fs_unlink(options->coverage);
   }
-  rt->jit = waits ? agc_jit_waiting(program, FRONT_END_JIT_TURNS, &rt->trace) : agc_jit_new(program, mode, &rt->trace);
+  rt->jit = wait ? agc_jit_waiting(program, (uint64_t)wait, &rt->trace) : agc_jit_new(program, mode, &rt->trace);
   if (rt->jit) rt->jit->max_depth = rt->max_depth;
   rt->jit_unwinds = AGC_JIT_UNWINDS;
   /* Test-only: AGENTICA_VM_TEST_JIT_BUDGET=N gives the JIT a compile budget of N units instead of AGC_JIT_BUDGET, so a
@@ -1282,9 +1295,7 @@ agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_
      refused when the options of the program are read. */
   const char *generator = front_end ? getenv("AGENTICA_JIT_GENERATOR") : NULL;
   if (rt->jit) rt->jit->asmjit = options->asmjit || (AGC_JIT_ASMJIT && generator && strcmp(generator, "asmjit") == 0);
-  /* AGENTICA_PERF_MAP=1 names each compiled function in /tmp/perf-PID.map, so `perf report` shows the names. */
-  const char *perf_map = getenv("AGENTICA_PERF_MAP");
-  if (rt->jit && perf_map && strcmp(perf_map, "1") == 0) {
+  if (rt->jit && perf) {
     rt->jit->perf_map = agc_jit_mem_perf_open(!launch->perf_map_opened);
     launch->perf_map_opened = true;
   }

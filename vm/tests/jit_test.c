@@ -2973,6 +2973,9 @@ static void waits_and_ends(void) {
   agc_jit *before = vm.rt->jit, *waiting = agc_jit_waiting(&f.program, 3, &quiet);
   assert(waiting);
   waiting->max_depth = 77;
+  waiting->budget = 5000;
+  waiting->asmjit = true;
+  waiting->perf_map = 1000;
   vm.rt->jit = waiting;
   for (int turn = 0; turn < 2; turn++) assert(!agc_jit_turn(vm.rt->jit, &vm) && vm.rt->jit == waiting);
   agc_jit_report(waiting);
@@ -2980,6 +2983,9 @@ static void waits_and_ends(void) {
   assert(!agc_jit_turn(vm.rt->jit, &vm));
   agc_jit *jit = vm.rt->jit;
   assert(jit != waiting && jit->mode == AGC_JIT_ON && jit->max_depth == 77);
+  assert(jit->budget == 5000 && jit->asmjit && jit->perf_map == 1000);
+  jit->asmjit = with_asmjit;
+  jit->perf_map = -1;
   agc_jit_code code = NULL;
   for (uint32_t entry = 0; entry <= AGC_JIT_THRESHOLD && !code; entry++) code = agc_jit_code_of(jit, 0, 0);
   assert(code && mapped_as((const void *)(uintptr_t)code, "r-xp"));
