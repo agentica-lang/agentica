@@ -42,7 +42,7 @@ reviewed PR; `git submodule status` shows the pin.
   script would write made by `mk/vm.mk`, and linked statically. Only
   `vm/ffi_libffi.c` includes `ffi.h`.
 - **AsmJit:** the second code generator of the JIT (§6.4), on Linux x86-64
-  only. It is C++, without exceptions, RTTI or the C++ library, so the binary
+  and arm64 only. It is C++, without exceptions, RTTI or the C++ library, so the binary
   needs no `libstdc++`; its text, logging, executable memory and other targets
   are left out. Only `vm/jit/asmjit_emit.cc` includes its headers. The variable
   that builds it in is in §11.

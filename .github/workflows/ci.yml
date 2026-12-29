@@ -727,6 +727,7 @@ jobs:
     env:
       AGENTICA_REQUIRE_VM: '1'
       AGENTICA_SWEEP: sampled
+      AGENTICA_ASMJIT: 'on'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -738,6 +739,10 @@ jobs:
         run: make vm-jit-test
       - name: The JIT tier's own tests (off, on and always agree; the jit trace shows the functions compiled)
         run: make test TESTS=tests/test_vm_jit.py
+      - name: The JIT's tests and the goldens with AsmJit as its code generator
+        run: make vm-asmjit-test
+      - name: The goldens on four schedulers with AsmJit, whose code one core writes and the others run
+        run: make test-py TESTS=tests/test_vm_multicore.py AGENTICA_JIT_GENERATOR=asmjit AGENTICA_JIT=always
 
   # The check that branch protection names for the C half. It passes when C did not change (every job above is skipped
   # then) and fails when a job of the half failed or was cancelled, and when `build`, the compile gate that the half

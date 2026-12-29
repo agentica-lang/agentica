@@ -117,6 +117,7 @@ typedef struct {
   bool counted;   /* the function has a loop, and its innermost ones call nothing: next_stop is in a machine register
                      (`left`) between calls. There may be calls outside those loops; C reads and changes the one in
                      memory, which is the right one from before_call to after_call */
+  bool synchronize; /* new code is not known to every core when its slot shows it: a call of one takes care of that */
   uint64_t counter; /* the JIT, when its trace counts tail calls; else 0 */
 } agc_asm_function;
 

@@ -2775,7 +2775,7 @@ def test_the_generator_of_the_environment_is_used_or_refused(tmp_path):
     machine = (platform.system(), platform.machine())
     assert bool(codes[""]) == jit_host()
     if "asmjit" in codes:
-        assert machine == ("Linux", "x86_64") and codes["asmjit"]
+        assert machine in (("Linux", "x86_64"), ("Linux", "aarch64")) and codes["asmjit"]
         assert codes["asmjit"] != codes[""], "one size of code: both runs used the same generator"
 
 

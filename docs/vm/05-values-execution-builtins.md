@@ -544,7 +544,7 @@ returns.
 - **Two code generators.** The default one is our own: `vm/jit/walk.c` and the
   emitters `vm/jit/emit_x64.c` and `vm/jit/emit_a64.c`. The second one is
   AsmJit (`vm/jit/asmjit_lower.c` and `vm/jit/asmjit_emit.cc`), experimental, on
-  Linux x86-64 only and off by default: `AGENTICA_JIT_GENERATOR=asmjit` turns it
+  Linux x86-64 and arm64 only and off by default: `AGENTICA_JIT_GENERATOR=asmjit` turns it
   on, with any mode. Another word, or a binary without AsmJit, exits 2. One
   generator writes the code of a whole run (`agc_jit.asmjit`, which `compile` in
   `vm/jit/jit.c` reads), since the code of one cannot call the code of the
@@ -703,6 +703,12 @@ returns.
   back along another one, so the stub of an entry compares the tag of every live
   register that the code counts on, and the start of the function those of its
   parameters; when one differs, the code answers `INTERPRET`.
+
+  The generator writes with the operations of `Machine`, which exists once for
+  each processor. On arm64 a jump with a condition reaches 1 MiB: a function
+  with longer ones is written a second time, each such jump over a `b`. As in
+  the default generator, a callee's code is read with `ldar`, and each call of
+  it comes after an `isb` unless a seal synchronizes every core.
 - **Known limits.**
   - Windows on arm64 and 32-bit hosts run the interpreter. On macOS the code
     pages are sealed with plain `mprotect`, which needs a binary without the

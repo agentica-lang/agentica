@@ -899,7 +899,7 @@ bool agc_launch_env(const char *name, agc_launch_options *options) {
   options->asmjit = generator && *generator;
   if (options->asmjit && !AGC_JIT_ASMJIT) {
     fprintf(stderr, "%s: AGENTICA_JIT_GENERATOR=asmjit: this binary was built without AsmJit (AGENTICA_ASMJIT of the "
-            "Makefile, Linux on x86-64 only)\n", name);
+            "Makefile, Linux on x86-64 and arm64 only)\n", name);
     return false;
   }
   agc_young_mode young;

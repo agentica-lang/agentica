@@ -41,7 +41,7 @@
 #                         pass it to every make command or export it. The Linux default AGENTICA_ZLIB=system links the system
 #                         zlib found by pkg-config (Debian: zlib1g-dev pkg-config) and checks it before any vm/*.c compile.
 # make AGENTICA_ASMJIT=on  build AsmJit (C++, vm/third_party/asmjit), the second code generator of the JIT, into the binary, or fail when that
-#                         is not possible (the release for Linux x86-64); off leaves it out. The default auto, on Linux x86-64, builds it
+#                         is not possible (the release for Linux); off leaves it out. The default auto, on Linux x86-64 and arm64, builds it
 #                         when the submodule is there and $(CXX) compiles C++20 for the system and the C library of $(CC), and else says
 #                         why it is left out. Other systems never have it. Pass it to every make command or export it.
 # make vm-openssl         AGENTICA_OPENSSL=vendored: build only the static libraries; AGENTICA_OPENSSL=system: check the system OpenSSL
@@ -245,9 +245,9 @@ FFI_LONG_DOUBLE := 0
 FFI_TRAMPOLINE_TABLE := 1
 endif
 endif
-# AsmJit, the second code generator of the JIT (vm/jit/asmjit_*), on Linux x86-64 alone. ASMJIT holds yes when this build
-# has it, else why it was left out, which the first compile of a mode prints (VM_OBJ_STAMP). With zig cc, which the
-# release links with, the C++ compiler is zig c++.
+# AsmJit, the second code generator of the JIT (vm/jit/asmjit_*), on Linux x86-64 and arm64 alone. ASMJIT holds yes when
+# this build has it, else why it was left out, which the first compile of a mode prints (VM_OBJ_STAMP), and ASMJIT_ARCH the
+# folder of the processor. With zig cc, which the release links with, the C++ compiler is zig c++.
 AGENTICA_ASMJIT ?= auto
 ifeq ($(filter $(AGENTICA_ASMJIT),auto on off),)
 $(error AGENTICA_ASMJIT must be auto, on or off, not '$(AGENTICA_ASMJIT)')
@@ -258,15 +258,17 @@ CXX := $(subst zig cc,zig c++,$(CC))
 endif
 endif
 ASMJIT :=
+ASMJIT_ARCH := $(if $(findstring -linux,$(FFI_MACHINE)),$(patsubst x86_64,x86,$(patsubst aarch64,arm,$(filter x86_64 aarch64,\
+  $(firstword $(subst -, ,$(FFI_MACHINE)))))))
 ifneq ($(AGENTICA_ASMJIT),off)
-ifneq ($(and $(filter x86_64-%,$(FFI_MACHINE)),$(findstring -linux,$(FFI_MACHINE))),)
-ifeq ($(wildcard $(ASMJIT_DIR)/asmjit/x86.h),)
+ifneq ($(ASMJIT_ARCH),)
+ifeq ($(wildcard $(ASMJIT_DIR)/asmjit/core.h),)
 ASMJIT := $(ASMJIT_DIR) is missing (git submodule update --init)
 else
 # The two compilers must be there, $(CXX) must take C++20, and both must make code for the same system and C library
 # (not musl-gcc with g++, nor a cross compiler with the g++ of this machine). Only their preprocessors run.
 ASMJIT := $(shell \
-  target='\043include <limits.h>\ntarget __x86_64__ __linux__ __LP64__ __GLIBC__ __GLIBC_MINOR__\n'; \
+  target='\043include <limits.h>\ntarget __x86_64__ __aarch64__ __linux__ __LP64__ __GLIBC__ __GLIBC_MINOR__\n'; \
   of() { printf "$$1$$target" | $$2 -E -P $$3 - 2>/dev/null | grep '^target '; }; \
   command -v $(firstword $(CXX)) >/dev/null || { echo '$(firstword $(CXX)) is not installed'; exit; }; \
   c=$$(of '' '$(VM_CC)' '-x c'); \
@@ -278,7 +280,7 @@ ASMJIT := $(shell \
   elif [ -z "$$new" ]; then echo '$(CXX) does not compile C++20'; else echo yes; fi)
 endif
 else ifeq ($(AGENTICA_ASMJIT),on)
-$(error AGENTICA_ASMJIT=on: AsmJit is for Linux on x86-64 only)
+$(error AGENTICA_ASMJIT=on: AsmJit is for Linux on x86-64 and arm64 only)
 endif
 endif
 ifeq ($(AGENTICA_ASMJIT)-$(filter yes,$(ASMJIT)),on-)
@@ -294,7 +296,7 @@ ifeq ($(ASMJIT),yes)
 VM_CFLAGS += -DAGC_ASMJIT
 VM_LDFLAGS += -Wl,--gc-sections
 ASMJIT_OBJS := $(patsubst $(ASMJIT_DIR)/asmjit/%.cpp,$(VM_BUILD)/asmjit/%.o,$(filter-out %_test.cpp,\
-  $(foreach d,axl core x86,$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
+  $(foreach d,axl core $(ASMJIT_ARCH),$(wildcard $(ASMJIT_DIR)/asmjit/$(d)/*.cpp))))
 VM_ASMJIT := $(VM_BUILD)/libasmjit.a
 endif
 ifeq ($(TRACE),0)

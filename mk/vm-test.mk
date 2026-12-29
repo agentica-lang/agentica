@@ -354,7 +354,7 @@ vm-jit-test: dist/agentica$(EXE)
 	  AGENTICA_REQUIRE_VM=1 AGENTICA_JIT=off $(MAKE) --no-print-directory test-py TESTS="$$tests"
 
 # The tests of the JIT and the goldens with AsmJit as its code generator (AGENTICA_JIT_GENERATOR=asmjit), which only a
-# Linux x86-64 build with AGENTICA_ASMJIT has: any other binary refuses the variable, and the tests fail. The goldens
+# Linux build with AGENTICA_ASMJIT has: any other binary refuses the variable, and the tests fail. The goldens
 # take the step limits at the ends only (AGENTICA_SWEEP=ends). Then the front end compiles itself with AsmJit's code.
 vm-asmjit-test: dist/agentica$(EXE)
 	AGENTICA_REQUIRE_VM=1 AGENTICA_JIT_GENERATOR=asmjit $(MAKE) --no-print-directory test-py TESTS="tests/test_vm_jit.py"
@@ -383,7 +383,7 @@ vm-sanitize-replay: vm-sanitize-build
 # The front end compiling itself with the JIT on it (the test-only AGENTICA_VM_TEST_FRONT_END_JIT, vm/launch.c), once
 # with `on` and once with `always`: each must give stage2 byte for byte, and the jit trace must show compiled functions
 # (so a hook that stopped working cannot pass). With AGENTICA_JIT_GENERATOR=asmjit, which vm-asmjit-test sets, the trace
-# must show AsmJit too. AGENTICA_BUILD_DIR=/dev/null turns the bytecode cache off: from the cache of an earlier compile the
+# must show AsmJit too, and no error of it, which would only make programs slower. AGENTICA_BUILD_DIR=/dev/null turns the bytecode cache off: from the cache of an earlier compile the
 # front end hardly runs. Weekly in sweep.yml.
 vm-jit-self-compile: $(STAGE_DIR)/stage3.agcb dist/agentica$(EXE)
 	@mkdir -p $(STAGE_DIR)/jit
@@ -392,6 +392,7 @@ vm-jit-self-compile: $(STAGE_DIR)/stage3.agcb dist/agentica$(EXE)
 	  AGENTICA_BUILD_DIR=/dev/null AGENTICA_VM_TEST_FRONT_END_JIT=$$mode AGENTICA_VM_TRACE=jit AGENTICA_VM_TRACE_FILE=$$out.trace \
 	    $(RUN_PROGRAM) dist/agentica$(EXE) compile $(FRONT_END_SRC) -o $$out.agcb || exit 1; \
 	  if [ "$$AGENTICA_JIT_GENERATOR" = asmjit ] && ! grep -q ' jit asmjit leftovers=none ' $$out.trace; then echo "vm-jit-self-compile: AsmJit made no code, or the front end reads leftovers" >&2; exit 1; fi; \
+	  if grep ' jit asmjit refused .* reason=error' $$out.trace; then echo "vm-jit-self-compile: AsmJit found an error in the code of a function" >&2; exit 1; fi; \
 	  grep -q ' jit compile ' $$out.trace || { echo "vm-jit-self-compile: the JIT compiled nothing under --jit $$mode" >&2; exit 1; }; \
 	  cmp $(STAGE_DIR)/stage2.agcb $$out.agcb || { echo "vm-jit-self-compile: the front end under --jit $$mode compiles another front end" >&2; exit 1; }; \
 	done

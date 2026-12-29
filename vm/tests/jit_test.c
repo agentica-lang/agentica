@@ -654,15 +654,16 @@ static bool fail_sync(void) {
 }
 
 #if defined(__aarch64__)
-/* The word before the blr of the first native CALL in CODE, the code of a function whose first instruction is that
-   CALL: isb when the call synchronizes itself, else the add of the native entry. */
-static uint32_t before_call(agc_jit_code code) {
+/* Whether CODE, of a function whose first call is a native CALL, synchronizes the fetch (isb) between the load of the
+   callee's code (ldar) and the call (blr). */
+static bool synchronizes(agc_jit_code code) {
   const uint8_t *at = (const uint8_t *)(uintptr_t)code;
-  for (size_t k = 4; k < 4096; k += 4) {
-    uint32_t word, previous;
+  bool synchronized = false;
+  for (size_t k = 0; k < 4096; k += 4) {
+    uint32_t word;
     memcpy(&word, at + k, 4);
-    memcpy(&previous, at + k - 4, 4);
-    if (word == 0xD63F01E0u) return previous; /* blr x15 */
+    if ((word & 0xFFFFFC1Fu) == 0xD63F0000u) return synchronized;
+    synchronized = word == 0xD5033FDFu || (synchronized && (word & 0xFFFFFC00u) != 0xC8DFFC00u);
   }
   abort();
 }
@@ -693,7 +694,7 @@ static AGC_JIT_CALLER void sync_choice(void) {
     agc_jit_code code = agc_jit_code_of(jit, 0, 0);
     assert(code && syncs == (works ? 2 : 0));
 #if defined(__aarch64__)
-    assert(before_call(code) == (works ? 0x910021EFu : 0xD5033FDFu)); /* add x15, x15, #8, or isb */
+    assert(synchronizes(code) == !works);
 #endif
     agc_task saved = *vm.task;
     agc_frame frames[2] = {{.function = 0}};
@@ -1319,6 +1320,73 @@ static AGC_JIT_CALLER void int_rules(void) {
 
 /* The Float operators and compares on registers of unknown tags: two Floats inline; two Float32s, a zero divisor and a
    wrong tag through the helper, with its status. */
+/* R[first] OP a constant, for Ints around the ones that an instruction can hold and the ends, and for registers whose
+   place in the frame an instruction may not reach. */
+static AGC_JIT_CALLER void constants_at_the_limits(void) {
+  static const int64_t limits[] = {0,        1,         2,         4095,      4096,          4097,      0xfff000,  0x1000000,
+                                   -1,       -2,        -4095,     -4096,     -4097,         -0x1000000, 0x7fffffff, 0x80000000,
+                                   -0x80000001LL, 0x100000001, 3037000500, INT64_MAX, INT64_MIN};
+  static const agc_opcode ops[] = {AGC_OP_ADD_I, AGC_OP_SUB_I, AGC_OP_MUL_I, AGC_OP_DIV_I, AGC_OP_MOD_I, AGC_OP_LT_I,
+                                   AGC_OP_LE_I,  AGC_OP_EQ,    AGC_OP_NE};
+  static const uint32_t firsts[] = {0, 1022, 2046, 5000};
+  static const agc_trace quiet = {0};
+  static agc_value R[5008];
+  enum { LIMITS = sizeof limits / sizeof limits[0], OPS = sizeof ops / sizeof ops[0] };
+  for (uint32_t k = 0; k < 4u * OPS * LIMITS; k++) {
+    uint32_t first = firsts[k % 4];
+    agc_opcode op = ops[k / 4 % OPS];
+    int64_t y = limits[k / 4 / OPS];
+    one_function f;
+    memset(&f, 0, sizeof f);
+    emit(&f, AGC_OP_CONST, first + 1, 0, 0);
+    emit(&f, op, first + 2, first, first + 1);
+    emit(&f, AGC_OP_RETURN, first + 2, 0, 0);
+    program_of(&f);
+    f.fn.registers = (uint16_t)(first + 3);
+    f.constants[0] = agc_int(y);
+    agc_jit_code code = agc_jit_code_of(start_jit(&f.program, AGC_JIT_ALWAYS, &quiet), 0, 0);
+    assert(code);
+    for (uint32_t n = 0; n < LIMITS; n++) {
+      int64_t x = limits[n], z = 0;
+      uint32_t status = AGC_JIT_EXIT_RETURN;
+      agc_value want = agc_bool(op == AGC_OP_LT_I ? x < y : op == AGC_OP_LE_I ? x <= y : (x == y) == (op == AGC_OP_EQ));
+      if (op == AGC_OP_ADD_I && __builtin_add_overflow(x, y, &z)) status = AGC_STATUS_OVERFLOW;
+      if (op == AGC_OP_SUB_I && __builtin_sub_overflow(x, y, &z)) status = AGC_STATUS_OVERFLOW;
+      if (op == AGC_OP_MUL_I && __builtin_mul_overflow(x, y, &z)) status = AGC_STATUS_OVERFLOW;
+      if (op == AGC_OP_DIV_I || op == AGC_OP_MOD_I) {
+        if (y == 0) status = AGC_STATUS_DIVISION_BY_ZERO;
+        else if (op == AGC_OP_MOD_I) z = y == -1 ? 0 : x % y;
+        else if (x == INT64_MIN && y == -1) status = AGC_STATUS_OVERFLOW;
+        else z = x / y;
+      }
+      if (k / 4 % OPS < 5) want = agc_int(z);
+      R[first] = agc_int(x);
+      expect_exit(code(&vm, R, f.constants, 0), status, status == AGC_JIT_EXIT_RETURN ? 2 : 1);
+      assert(same_bits(R[first], agc_int(x)) && (status != AGC_JIT_EXIT_RETURN || same_bits(R[first + 2], want)));
+    }
+  }
+}
+
+/* A jump right after a compare of Floats, one of them perhaps a NaN, in both senses. */
+static AGC_JIT_CALLER void float_jumps(void) {
+  static const double values[] = {1.0, 2.0, -INFINITY, 0.0, -0.0, NAN};
+  static const agc_opcode ops[] = {AGC_OP_LT_F, AGC_OP_LE_F, AGC_OP_EQ, AGC_OP_NE};
+  for (uint32_t k = 0; k < 8; k++) {
+    agc_opcode op = ops[k / 2];
+    const agc_instr code[] = {{AGC_OP_ADD_F, 1, 1, 1}, {AGC_OP_ADD_F, 2, 2, 2}, {op, 3, 1, 2},
+                              {k % 2 ? AGC_OP_JUMP_IF_TRUE : AGC_OP_JUMP_IF_FALSE, 3, 5, 0},
+                              {AGC_OP_RETURN, 1, 0, 0}, {AGC_OP_RETURN, 2, 0, 0}};
+    one_function f;
+    function_of(&f, code, 6);
+    agc_jit_code run = compile(&f);
+    for (uint32_t n = 0; n < 36; n++) {
+      double x = values[n / 6], y = values[n % 6];
+      bool yes = op == AGC_OP_LT_F ? x < y : op == AGC_OP_LE_F ? x <= y : (x == y) == (op == AGC_OP_EQ);
+      agc_value R[8] = {agc_nil(), agc_float(x), agc_float(y)};
+      expect_exit(run(&vm, R, f.constants, 0), AGC_JIT_EXIT_RETURN, yes == k % 2 ? 5 : 4);
+    }
+  }
+}
 static AGC_JIT_CALLER void float_rules(void) {
   agc_value nan = agc_float(NAN), two = agc_float(2.0), any = agc_nil(), narrow = agc_float32(1.5);
   binary(AGC_OP_ADD_F, agc_float(0.5), two, AGC_STATUS_OK, agc_float(2.5));
@@ -2358,6 +2426,43 @@ static void random_functions(void) {
   assert(done > 150);
 }
 
+/* Random functions behind so much code that their jumps to their exits pass the reach of a jump with a condition on
+   arm64 (1 MiB), where AsmJit's code is then written with longer ones. The jump at 7 goes over that code, loops of
+   additions of six live Ints, each with an exit. */
+static void random_functions_far_away(void) {
+  enum { ENTRY = 8, LOOPS = 20, LOOP = 600, FAR = ENTRY + LOOPS * LOOP };
+  static agc_instr code[FAR + WIDE_CODE];
+  static uint32_t spans[FAR + WIDE_CODE];
+  static wide_program w;
+  if (!with_asmjit || X64) return;
+  for (uint32_t round = 1; round <= 12; round++) {
+    random_program(&w, round + 2000000);
+    agc_function *f = &w.fns[1];
+    code[0] = (agc_instr){AGC_OP_STEP, 1, 0, 0};
+    for (uint16_t k = 1; k < ENTRY - 1; k++) code[k] = (agc_instr){AGC_OP_CONST, (uint16_t)(9 + k), 0, 0};
+    code[ENTRY - 2] = (agc_instr){AGC_OP_CONST, 9, 8, 0}; /* true */
+    code[ENTRY - 1] = (agc_instr){AGC_OP_JUMP_IF_TRUE, 9, FAR, 0};
+    for (uint32_t k = ENTRY; k < FAR; k++) {
+      uint32_t at = (k - ENTRY) % LOOP;
+      uint16_t r = (uint16_t)(10 + at % 5);
+      code[k] = at == 0          ? (agc_instr){AGC_OP_STEP, 1, 0, 0}
+                : at < LOOP - 1 ? (agc_instr){AGC_OP_ADD_I, r, r, r}
+                                 : (agc_instr){AGC_OP_JUMP_IF_TRUE, 9, (uint16_t)(k - at), 0};
+    }
+    for (uint32_t k = 0; k < f->count; k++) {
+      agc_instr t = f->code[k];
+      if (t.op == AGC_OP_JUMP || t.op == AGC_OP_JUMP_IF_TRUE || t.op == AGC_OP_JUMP_IF_FALSE) t.b += FAR;
+      code[FAR + k] = t;
+      spans[FAR + k] = f->spans[k];
+    }
+    f->code = code;
+    f->spans = spans;
+    f->count += FAR;
+    same_within(&w.program, 3 + below(120));
+    assert(atomic_load(&run_jit->used) > 1 << 20);
+  }
+}
+
 /* The code of a random function started at each instruction, with any value in any register, goes on as the interpreter
    started there: an entry takes nothing for granted that only the code before it showed. Not for walk.c, whose code
    counts on the instructions of the same block, which no real run comes past without running them. */
@@ -3228,7 +3333,9 @@ static void tests_of_both_generators(void) {
   known_tags();
   entries_inside_a_block();
   int_rules();
+  constants_at_the_limits();
   float_rules();
+  float_jumps();
   float_blocks();
   float_bits();
   helpers();
@@ -3248,6 +3355,7 @@ static void tests_of_both_generators(void) {
   move_onto_itself();
   float_across_an_update();
   random_functions();
+  random_functions_far_away();
   random_entries();
   entry_of_a_path_given_up();
   float32_in_wide_functions();
