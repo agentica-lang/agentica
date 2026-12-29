@@ -139,19 +139,45 @@ def test_the_programs_of_the_cases_of_the_original_checker_tests(stage):
     assert_manifest(stage.run_cases(cases), "lower/programs.sha256", cases)
 
 
-def module_text(number, uses):
-    """A file with every kind of name that the join renames; `uses` are the numbers of the files that it imports."""
-    calls = "".join(" + M%d.count(\"a%d\")" % (used, number) for used in uses)
-    targets = "".join("\n  if JSON.decode(text, List[M%d.Box]).ok?\n    total += 1\n  end\n" % used for used in uses)
-    return "".join('import M%d from "m%d"\n' % (used, used) for used in uses) + """import Regex from "std/regex"
+# What a file reads of another one: a default of a parameter and of a field (one of them names a constant), a constant
+# written in place and one with a slot, an enum, a function as a value, a codec and the types of JSON targets.
+USE = """
+def use%(at)d(text: String) -> Int
+  box = M%(at)d.Box(size: M%(at)d.STEP)
+  total = M%(at)d.padded(text) + M%(at)d.LIMITS.size + box.label.length + M%(at)d.count(text)
+  total += [1, 2].map(&M%(at)d.double).map { |size: Int| size + total }.sum
+  total += M%(at)d.Box.codec.members.size + Pair(first: box).first.size
+  if JSON.decode(text, Map[String, List[M%(at)d.Box]]).ok? or JSON.decode(text, Pair[M%(at)d.Box]).ok?
+    total += 1
+  end
 
-LIMITS = [%(number)d, 2, 3]
+  case M%(at)d.kind(total)
+    M%(at)d.Kind.Small -> total
+    M%(at)d.Kind.Big(size) -> size
+  end
+end
+"""
+
+# The edit of the test writes the import over the comment at the top, which is as long: the code after it keeps its place, as
+# the instructions of a default have the place where it is written.
+FRESH = 'import Fresh from "fresh"\n'
+MODULE = """import Regex from "std/regex"
+
+STEP = %(number)d
+
+LABEL = "m%(number)d"
+
+LIMITS = [STEP, 2, 3]
 
 SIZES = LIMITS.map do |limit: Int| limit + 1 end
 
 struct Box
   size: Int
-  label: Optional[String] = none
+  label: String = LABEL
+end
+
+struct Pair[T]
+  first: T
 end
 
 enum Kind
@@ -165,19 +191,31 @@ def kind(size: Int) -> Kind
   Kind.Big(size)
 end
 
+def double(size: Int) -> Int = size * 2
+
+def padded(text: String, size: Int = STEP, kind: Kind = Kind.Small) -> Int
+  return size if kind == Kind.Small
+
+  text.length
+end
+
 def count(text: String) -> Int
-  total = 0%(calls)s%(targets)s
+  total = 0%(calls)s
   sizes = JSON.decode(text, List[Box]).unwrap_or([Box(size: 1)]).group_by do |box: Box| box.size end
   if Regex.match?(text, /m%(number)d+/)
     total += sizes.size
   end
 
-  case kind(total)
-    Kind.Small -> total
-    Kind.Big(size) -> size + SIZES.size
-  end
+  total
 end
-""" % {"number": number, "calls": calls, "targets": targets}
+"""
+
+
+def module_text(number, uses):
+    """A file with every kind of name that the join renames; `uses` are the numbers of the files that it imports."""
+    imports = "".join('import M%d from "m%d"\n' % (at, at) for at in uses)
+    calls = "".join(" + use%d(text)" % at for at in uses)
+    return "# %s\n" % ("-" * (len(FRESH) - 3)) + imports + MODULE % {"number": number, "calls": calls} + "".join(USE % {"at": at} for at in uses)
 
 
 def parts_of(stage, directory):
@@ -185,8 +223,14 @@ def parts_of(stage, directory):
     lines = stage.run_sections(["main.agc"], "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=directory)["main.agc"]
     rows = [line.split("\t") for line in lines.splitlines()]
     assert all(len(row) == 3 for row in rows), lines[:500]
-    assert [row[:2] for row in rows if row[1]] == [], "a module that cannot be kept"
+    assert {reason for key, reason, _value in rows if not key.startswith("std/prelude/")} == {""}
     return {key.removeprefix("%s/" % directory): value for key, _reason, value in rows}
+
+
+def linked_names(stage, directory):
+    """The names of the functions `count` in the program, which start with the place of their module."""
+    text = stage.run_sections(["main.agc"], "--stdlib=%s" % (ROOT / "stdlib"), cwd=directory)["main.agc"]
+    return re.findall(r'^fn\d+ "(@\d+::count)"', text, flags=re.MULTILINE)
 
 
 def test_what_a_module_gives_does_not_change_with_the_rest_of_the_program(stage):
@@ -199,21 +243,25 @@ def test_what_a_module_gives_does_not_change_with_the_rest_of_the_program(stage)
     directory = stage.temp_dir()
     write_files(directory, files)
     before = parts_of(stage, directory)
+    names = linked_names(stage, directory)
     reached = [name for name in files if name in before and name != "main.agc"]
-    assert len(reached) >= count / 2
-    for name in rng.sample(reached, 3):
+    assert len(names) == len(reached) >= count / 2
+    moved = []
+    for name in ["m0.agc"] + rng.sample(reached[1:], 2):
         body = "  total = [1, 2].size\n  if Regex.match?(text, /y/)\n    total += 1\n  end\n\n  total += 0"
         edits = {
             "body": files[name].replace("  total = 0", body, 1),
             # A file that is new to the program moves the prefixes of those that come after it.
-            "import": 'import Fresh from "fresh"\n' + files[name].replace("total = 0", "total = Fresh.extra()", 1),
+            "import": FRESH + files[name][len(FRESH):].replace("total = 0", "total = Fresh.extra()", 1),
         }
         for edit, text in edits.items():
             write_files(directory, {name: text})
             after = parts_of(stage, directory)
             changed = [key for key in before if after.get(key) != before[key]]
             assert changed == [name], edit
+        moved.append(linked_names(stage, directory) != names)
         write_files(directory, {name: files[name]})
+    assert moved[0], "the import moved no prefix"
 
 
 def test_the_modules_that_a_compile_cannot_keep(stage):

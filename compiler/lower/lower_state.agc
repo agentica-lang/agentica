@@ -84,7 +84,9 @@ struct Unit
 end
 
 ## What the body of a function or the initializer of a constant says for the plan of the constants (lower_const.agc):
-## its name, the constants it reads and the functions of the program it calls. A template stands for its instances.
+## its name, the constants it reads and the functions of the program it calls. A template stands for its instances. It
+## is read off the tree, since the plan says which constants of a session are lowered at all. Named has what the code
+## names instead: also what the defaults and the blocks bring in, which a test group must load.
 struct Body
   name: String
   reads: List[String]
@@ -126,18 +128,17 @@ end
 ## What is fixed while the program is lowered. types and resolved are those of the checker. user_types maps a struct or
 ## enum name (the program's and the builtin ones it uses) to "Struct" or "Enum"; structs the struct info by name; enums
 ## the index of each enum in the table, by name; variants the id of "Enum.Variant"; json_types the structs JSON.decode
-## may build; layouts the layout code of each C
-## struct of an extern block ("{N:CODES}", lower_native.agc) and the signature of each callback ("CODES NAME",
-## Native.callback_signature), by name; functions the index of each declared function; bodies the prelude function each
-## call of a prelude builtin runs, by id of the call (prelude_files.agc); step_tries the `try` nodes in the blocks of
-## Lazy methods, which lower to try-step; flat_safe the `&.` nodes whose member is an Optional;
-## fills the functions that have default values, by name; field_fills the
-## structs that have fields with a default, by name; reads what a constant read becomes; slots the parameter of each
-## argument of a call with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being
-## lowered. built holds the checked copies of each `T.build`, by its id
-## (State.St.built). expression lowers an expression, block lowers a block as a function, case_value lowers a case that
-## gives a value, and build_value a `T.build`: the cycles between expressions, statements and
-## blocks go through these fields, because a module cannot import one that imports it.
+## may build; layouts the layout code of each C struct of an extern block ("{N:CODES}", lower_native.agc) and the
+## signature of each callback ("CODES NAME", Native.callback_signature), by name; functions the index of each declared
+## function; bodies the prelude function each call of a prelude builtin runs, by id of the call (prelude_files.agc);
+## step_tries the `try` nodes in the blocks of Lazy methods, which lower to try-step; flat_safe the `&.` nodes whose
+## member is an Optional; fills the functions that have default values, by name; field_fills the structs that have
+## fields with a default, by name; reads what a constant read becomes; slots the parameter of each argument of a call
+## with named arguments, by id of the call (Ast.Call.slots). file is the file of the function being lowered. built
+## holds the checked copies of each `T.build`, by its id (State.St.built). expression lowers an expression, block
+## lowers a block as a function, case_value lowers a case that gives a value, and build_value a `T.build`: the cycles
+## between expressions, statements and blocks go through these fields, because a module cannot import one that imports
+## it.
 struct Cx
   types: List[Types.Type]
   resolved: Map[Int, State.Resolved]

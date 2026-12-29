@@ -108,6 +108,29 @@ struct Scanned
   covered: List[Int]
 end
 
+# The declarations of the modules of a program, in order.
+struct Declared
+  modules: List[Linker.LinkedModule]
+  all: List[Ast.Decl] = []
+  functions: List[Located] = []
+  host_functions: Map[String, String] = {}
+  constants: List[LocatedConst] = []
+  structs: List[LocatedStruct] = []
+  struct_decls: Map[String, Ast.StructDecl] = {}
+  enum_decls: Map[String, Ast.EnumDecl] = {}
+  callbacks: List[Ast.ResourceDecl] = []
+end
+
+# What the modules say before they are lowered: their parts, with no unit yet, the names, the constants of the regex
+# literals, the ids of the files, and the builtin types that the tables need.
+struct Facts
+  parts: List[Lowering.Part]
+  names: Names.Names
+  hoisted: List[LocatedConst]
+  ranges: List[Linker.IdRange]
+  used: Set[String]
+end
+
 # A program with its modules lowered, before the join. constants are the constants to build, by stable name, and
 # printed has the name in the program of each regex constant that has another there.
 struct Prepared
@@ -116,8 +139,7 @@ struct Prepared
   plan: Const.Plan
   tables: Program.Tables
   cx: Lowering.Cx
-  functions: List[Located]
-  structs: List[LocatedStruct]
+  declared: Declared
   constants: Map[String, Lowering.Unit]
   printed: Map[String, String]
 end
@@ -130,13 +152,51 @@ def prepared(
   kept: Set[String],
   defaults: Set[String],
 ) -> Result[Prepared]
+  declared = try declared_in(checked.program.concat(checked.prelude))
+  facts = facts_of(linked, checked, declared, defaults)
+  parts = facts.parts
+  names = facts.names
+  tables = tables_of(declared, facts, every_type)
+  order = checked.constants.map { |name: String| names.stable[name] }.concat(regexes_of(parts))
+  mains = roots.map do |name: String| names.stable.get(name, name) end
+  plan = plan_of(parts, checked.called, names, order, mains)
+  cx = try context(linked, checked, declared, facts, tables)
+  units = try function_units(cx, names, declared, kept)
+  # The functions of a session stay from entry to entry, so there the ids of the nodes themselves keep the names apart,
+  # and an entry lowers only the constants that it builds.
+  printed: Map[String, String] = {}
+  wanted = order
+  if every_type
+    wanted = plan.kept
+  else
+    printed = regex_names(facts.hoisted, facts.ranges)
+  end
+
+  constants = declared.constants.concat(facts.hoisted)
+  built = try constant_units(cx, names, constants, wanted, Set.new(plan.kept))
+  ok(
+    Prepared(
+      parts: with_units(parts, units, built),
+      names: names,
+      plan: plan,
+      tables: tables,
+      cx: cx,
+      declared: declared,
+      constants: built,
+      printed: printed,
+    ),
+  )
+end
+
+def declared_in(modules: List[Linker.LinkedModule]) -> Result[Declared]
   functions: List[Located] = []
   host_functions: Map[String, String] = {}
   constants: List[LocatedConst] = []
   structs: List[LocatedStruct] = []
   callbacks: List[Ast.ResourceDecl] = []
   decls: List[Ast.Decl] = []
-  modules = checked.program.concat(checked.prelude)
+  struct_decls: Map[String, Ast.StructDecl] = {}
+  enum_decls: Map[String, Ast.EnumDecl] = {}
   for module in modules
     for decl in module.declarations
       decls = decls.push(decl)
@@ -164,7 +224,10 @@ def prepared(
           end
 
         Ast.Decl.Constant(node) -> constants = constants.push(LocatedConst(file: module.file, constant: node))
-        Ast.Decl.Struct(node) -> structs = structs.push(LocatedStruct(file: module.file, decl: node))
+        Ast.Decl.Struct(node) ->
+          structs = structs.push(LocatedStruct(file: module.file, decl: node))
+          struct_decls = struct_decls.put(node.name, node)
+        Ast.Decl.Enum(node) -> enum_decls = enum_decls.put(node.name, node)
         Ast.Decl.Resource(node) ->
           if node.callback.some?
             callbacks = callbacks.push(node)
@@ -175,13 +238,29 @@ def prepared(
     end
   end
 
+  ok(
+    Declared(
+      modules: modules,
+      all: decls,
+      functions: functions,
+      host_functions: host_functions,
+      constants: constants,
+      structs: structs,
+      struct_decls: struct_decls,
+      enum_decls: enum_decls,
+      callbacks: callbacks,
+    ),
+  )
+end
+
+def facts_of(linked: Linker.Linked, checked: Checker.Checked, declared: Declared, defaults: Set[String]) -> Facts
   watched = Set.new(BUILTIN_STRUCTS.concat(ENUMS.keys).push("Optional"))
-  derived = derived_calls(checked, functions)
-  names = Names.of(modules, checked.templates)
+  derived = derived_calls(checked, declared.functions)
+  names = Names.of(declared.modules, checked.templates)
   parts: List[Lowering.Part] = []
   covered: Set[Int] = Set.new([])
   hoisted: List[LocatedConst] = []
-  for module in modules
+  for module in declared.modules
     scanned = scan_module(checked, module, names, watched, derived)
     names = scanned.names
     covered = covered.union(Set.new(scanned.covered))
@@ -189,7 +268,6 @@ def prepared(
     parts = parts.push(scanned.part)
   end
 
-  constants = constants.concat(hoisted)
   ranges = Linker.id_ranges(linked, checked.types.size)
   mentioned = mentioned_in(checked.types, ranges, linked.files.size, covered, watched)
   parts = with_checked(linked, checked, parts, ranges, mentioned)
@@ -199,6 +277,12 @@ def prepared(
     used = used.union(Set.new(part.used))
   end
 
+  Facts(parts: parts, names: names, hoisted: hoisted, ranges: ranges, used: with_implied(used))
+end
+
+# The builtin types used, and those that the VM builds with no expression that names them.
+def with_implied(found: Set[String]) -> Set[String]
+  used = found
   # Any builtin, and error(...), may hand back an Error, which the VM builds only when the table has the record and
   # Optional (agc_error_struct, vm/builtins.c); without them every error payload stays a String.
   used = used.add("Error").add("Optional")
@@ -213,40 +297,38 @@ def prepared(
     used = used.add("Optional")
   end
 
-  type_names = parts.flat_map do |part: Lowering.Part| linked_names(part.type_names, names) end
+  used
+end
+
+def tables_of(declared: Declared, facts: Facts, every_type: Bool) -> Program.Tables
+  names = facts.names
+  type_names = facts.parts.flat_map do |part: Lowering.Part| linked_names(part.type_names, names) end
   if every_type
-    type_names = type_names.concat(decls.flat_map(&type_declared))
+    type_names = type_names.concat(declared.all.flat_map(&type_declared))
   end
 
-  targets = parts.flat_map do |part: Lowering.Part| part.targets end
-  targets = targets.concat(parts.flat_map do |part: Lowering.Part| part.constant_targets end)
+  targets = facts.parts.flat_map do |part: Lowering.Part| part.targets end
+  targets = targets.concat(facts.parts.flat_map do |part: Lowering.Part| part.constant_targets end)
   targets = targets.map do |type: Types.Type| Names.renamed(type, names.linked) end
-  tables = Program.build(decls, used, type_names, targets)
-  order = checked.constants.map { |name: String| names.stable[name] }.concat(regexes_of(parts))
-  mains = roots.map do |name: String| names.stable.get(name, name) end
-  plan = plan_of(parts, checked.called, names, order, mains)
+  Program.build(declared.all, facts.used, type_names, targets)
+end
+
+def context(
+  linked: Linker.Linked,
+  checked: Checker.Checked,
+  declared: Declared,
+  facts: Facts,
+  tables: Program.Tables,
+) -> Result[Lowering.Cx]
   by_name: Map[String, Int] = {}
   at = 0
-  for entry in functions
+  for entry in declared.functions
     by_name = by_name.put(entry.function.name, at)
     at += 1
   end
 
-  struct_decls: Map[String, Ast.StructDecl] = {}
-  for entry in structs
-    struct_decls = struct_decls.put(entry.decl.name, entry.decl)
-  end
-
-  enum_decls: Map[String, Ast.EnumDecl] = {}
-  for decl in decls
-    case decl
-      Ast.Decl.Enum(node) -> enum_decls = enum_decls.put(node.name, node)
-      _ -> next
-    end
-  end
-
   values: Map[String, Ast.Expr] = {}
-  for entry in constants
+  for entry in declared.constants.concat(facts.hoisted)
     values = values.put(entry.constant.name, entry.constant.value)
   end
 
@@ -265,9 +347,9 @@ def prepared(
     step_tries: checked.step_tries,
     flat_safe: checked.flat_safe,
     slots: checked.slots,
-    fills: fills_of(functions, values),
-    field_fills: field_fills_of(structs, values),
-    reads: reads_of(parts, names),
+    fills: fills_of(declared.functions, values),
+    field_fills: field_fills_of(declared.structs, values),
+    reads: reads_of(facts.parts, facts.names),
     file: linked.modules[0].file,
     expression: &Expr.lower_expression,
     block: &Stmt.lower_block_function,
@@ -277,21 +359,29 @@ def prepared(
   )
 
   layouts: Map[String, String] = {}
-  for entry in structs
+  for entry in declared.structs
     if entry.decl.layout != ""
-      layout = try Native.struct_layout(cx, entry.decl.name, struct_decls)
+      layout = try Native.struct_layout(cx, entry.decl.name, declared.struct_decls)
       layouts = layouts.put(entry.decl.name, layout)
     end
   end
 
-  for callback in callbacks
+  for callback in declared.callbacks
     layouts = layouts.put(callback.name, Native.callback_signature(callback))
   end
 
-  cx = cx.with(layouts: layouts, host_functions: host_functions)
+  ok(cx.with(layouts: layouts, host_functions: declared.host_functions))
+end
 
+# The units of the functions, in order. One named in `kept` is not lowered: it stands with its name and no body.
+def function_units(
+  cx: Lowering.Cx,
+  names: Names.Names,
+  declared: Declared,
+  kept: Set[String],
+) -> Result[List[Lowering.Unit]]
   units: List[Lowering.Unit] = []
-  for entry in functions
+  for entry in declared.functions
     params = entry.function.params.map do |param: Ast.Param| param.name end
     function = entry.function
     if kept.include?(function.name)
@@ -312,7 +402,9 @@ def prepared(
     case function.native
       some(native) ->
         here = cx.with(file: entry.file)
-        units = units.push(alone(try Native.lower(here, names.stable, function, native, struct_decls, enum_decls)))
+        units = units.push(
+          alone(try Native.lower(here, names.stable, function, native, declared.struct_decls, declared.enum_decls)),
+        )
       none ->
         units = units.push(
           try unit(cx, names.stable, entry.file, names.stable[function.name], params, function.body, function.span),
@@ -320,49 +412,40 @@ def prepared(
     end
   end
 
-  # The functions of a session stay from entry to entry, so there the ids of the nodes themselves keep the names apart,
-  # and an entry lowers only the constants that it builds.
-  printed: Map[String, String] = {}
-  if !every_type
-    printed = regex_names(hoisted, ranges)
-  end
+  ok(units)
+end
 
-  wanted = Set.new(plan.kept)
-  built: Map[String, Lowering.Unit] = {}
+# The units of the constants `wanted` that are no literal, by their stable names. One that is not in `built` may not
+# lower, and that is no error: it has no unit.
+def constant_units(
+  cx: Lowering.Cx,
+  names: Names.Names,
+  constants: List[LocatedConst],
+  wanted: List[String],
+  built: Set[String],
+) -> Result[Map[String, Lowering.Unit]]
   located: Map[String, LocatedConst] = {}
   for entry in constants
     located = located.put(names.stable[entry.constant.name], entry)
   end
 
-  for name in order
-    next if every_type and !wanted.include?(name)
-
+  units: Map[String, Lowering.Unit] = {}
+  for name in wanted
     constant = located[name].constant
-    next if Const.literal_value(checked.types, constant.value).some?
-
-    body = [Ast.Stmt.Return(Ast.Return(id: constant.id, value: some(constant.value), span: constant.span))]
-    lowered = unit(cx, names.stable, located[name].file, name, [], body, constant.span)
-    # A constant that nothing builds may not lower, and that is no error.
-    return error(lowered.message) if wanted.include?(name) and !lowered.ok?
-
-    if lowered.ok?
-      built = built.put(name, lowered.unwrap!)
+    case cx.reads[constant.name]
+      Lowering.Read.Literal(_) -> next
+      Lowering.Read.Slot ->
+        body = [Ast.Stmt.Return(Ast.Return(id: constant.id, value: some(constant.value), span: constant.span))]
+        lowered = unit(cx, names.stable, located[name].file, name, [], body, constant.span)
+        if lowered.ok?
+          units = units.put(name, lowered.unwrap!)
+        elsif built.include?(name)
+          return error(lowered.message)
+        end
     end
   end
 
-  ok(
-    Prepared(
-      parts: with_units(parts, units, built),
-      names: names,
-      plan: plan,
-      tables: tables,
-      cx: cx,
-      functions: functions,
-      structs: structs,
-      constants: built,
-      printed: printed,
-    ),
-  )
+  ok(units)
 end
 
 def run(
@@ -384,7 +467,7 @@ def run(
   declared = units.size
   built = plan.kept.map do |name: String| printed_unit(found, name) end
   units = units.concat(built)
-  files = source_order(linked, found.functions, built, found.structs)
+  files = source_order(linked, found.declared.functions, built, found.declared.structs)
   index_of: Map[String, Int] = {}
   for file in files
     index_of = index_of.put(file, index_of.size)
@@ -408,8 +491,7 @@ def run(
     entry = units.size
   end
 
-  modules = checked.program.concat(checked.prelude)
-  sources = modules.map do |module: Linker.LinkedModule| source_of(module) end
+  sources = found.declared.modules.map do |module: Linker.LinkedModule| source_of(module) end
   kept_sources = used_sources(sources, files)
   program = Ir.Program(
     sources: kept_sources,
@@ -835,7 +917,8 @@ def regex_constant(regex: Ast.RegexLit) -> Ast.ConstDecl
 end
 
 # The parts of the files with what the checker found: the types that the expressions of the file mention, and the
-# prelude functions that its calls run. A module block has its ids in its file.
+# prelude functions that its calls run. A module block has its ids in its file. The modules of a group of test files
+# are fewer than the files and in another order, so the ids tell which file a module is.
 def with_checked(
   linked: Linker.Linked,
   checked: Checker.Checked,
@@ -844,14 +927,21 @@ def with_checked(
   mentioned: List[Set[String]],
 ) -> List[Lowering.Part]
   prelude = prelude_calls(checked.bodies, ranges, linked.files.size)
+  file_at: Map[Int, Int] = {}
+  for file in 0...linked.files.size
+    if linked.files[file].next > linked.files[file].first
+      file_at = file_at.put(linked.files[file].first, file)
+    end
+  end
+
   out = parts
-  file = 0
   for at in 0...linked.modules.size
-    next if linked.modules[at].block != ""
+    module = linked.modules[at]
+    next if module.block != "" or module.next_id == module.first_id
 
-    out = out.set(at, out[at].with(used: Set.new(out[at].used).union(mentioned[file]).to_a, prelude: prelude[file]))
-
-    file += 1
+    file = file_at[module.first_id]
+    used = Set.new(out[at].used).union(mentioned[file]).to_a
+    out = out.set(at, out[at].with(used: used, prelude: prelude[file]))
   end
 
   out
@@ -860,15 +950,11 @@ end
 # The prelude functions that the calls of each file run, each once.
 def prelude_calls(bodies: Map[Int, String], ranges: List[Linker.IdRange], files: Int) -> List[List[String]]
   found: List[List[String]] = List.repeat([], files)
-  # The calls come file by file, nearly always.
-  range = ranges[0]
+  sorted = Linker.by_first(ranges)
   for id in bodies.keys
-    if id < range.first or id >= range.next
-      range = ranges.find { |other: Linker.IdRange| id >= other.first and id < other.next }.unwrap_or(range)
-    end
-
-    if range.file >= 0 and !found[range.file].include?(bodies[id])
-      found = found.set(range.file, found[range.file].push(bodies[id]))
+    file = Linker.file_of(sorted, id)
+    if file >= 0 and !found[file].include?(bodies[id])
+      found = found.set(file, found[file].push(bodies[id]))
     end
   end
 

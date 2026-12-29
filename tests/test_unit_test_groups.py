@@ -261,6 +261,12 @@ def test_never() -> Result[Void] = Test.assert(limit() == BROKEN.size, "no")
 
 def test_t() -> Result[Void] = ok()
 '''),
+    # Loaded last, after files that are left out: nothing else has a value of this record, and no line names its type.
+    "zone": (1, True, '''def test_record() -> Result[Void]
+  info = File.stat("agentica.toml").unwrap!
+  Test.assert(info.size_bytes > 0, "no")
+end
+'''),
 }
 
 

@@ -5,6 +5,7 @@
 
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Types from "../syntax/types"
 import Scans from "lower_scan"
 
@@ -76,8 +77,8 @@ def renamed_all(types: List[Types.Type], names: Map[String, String]) -> List[Typ
 end
 
 def with_name(names: Names, module: Linker.LinkedModule, name: String) -> Names
-  # The root has no prefix, and a function of the prelude has a name that no program changes.
-  return paired(names, name, name) if !module.prefix.start_with?("@")
+  # A function of the prelude has a name that no program changes.
+  return paired(names, name, name) if module.file.start_with?(PRELUDE_PREFIX)
 
   size = module.prefix.length
   paired(names, name, "#{module.key}::#{name.slice(size, name.length - size)}")

@@ -11,12 +11,20 @@ import Names from "lower_names"
 import State from "lower_state"
 import {NATIVE_LAYOUTS} from "lower_tables"
 
-## Why each module of the linked program cannot be kept, by its key; one that can has no entry. parts are those of
-## the modules, in the same order (Lowering.parts).
+## Why each module of the linked program cannot be kept, by its key; one that can has no entry. The files of
+## the prelude are lowered in each compile. parts are those of the modules, in the same order (Lowering.parts).
 def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.Part]) -> Map[String, String]
   found: Map[String, String] = {}
   templates = Set.new(checked.templates.map do |name: String| Linker.prefix_of(name) end)
-  copied = checked.instance_at.keys.concat(checked.built.keys)
+  files = Linker.by_first(Linker.id_ranges(linked, checked.types.size))
+  copying: Set[Int] = Set.new([])
+  for id in checked.instance_at.keys.concat(checked.built.keys)
+    copying = copying.add(Linker.file_of(files, id))
+  end
+
+  # The place of a node that is in no file.
+  copying = copying.delete(-1)
+
   whole_files: Set[String] = Set.new([])
   for module in linked.modules
     if module.parsed.file_mark.some?
@@ -32,10 +40,12 @@ def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.P
       found = found.put(module.key, "a module block").put(home, "a module block")
     elsif templates.include?(module.prefix)
       found = found.put(module.key, "a template")
-    elsif copied.any? do |id: Int| id >= module.first_id and id < module.next_id end
+    elsif copying.include?(Linker.file_of(files, module.first_id))
       found = found.put(module.key, "a call of a template")
     elsif parts[at].units.any?(&layout?)
       found = found.put(module.key, "the layout of a C struct")
+    elsif parts[at].constants.concat(parts[at].regexes).any?(&unlowered?)
+      found = found.put(module.key, "a constant that does not lower")
     end
 
     for decl in module.declarations
@@ -58,7 +68,11 @@ def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.P
     end
   end
 
-  with_kernels(found, linked, parts, marked)
+  for module in checked.prelude
+    found = found.put(module.key, "a file of the prelude")
+  end
+
+  with_kernels(found, checked, parts, marked)
 end
 
 private
@@ -66,7 +80,7 @@ private
 # A kernel is compiled to C with the functions it calls, from their final bytecode.
 def with_kernels(
   refused: Map[String, String],
-  linked: Linker.Linked,
+  checked: Checker.Checked,
   parts: List[State.Part],
   marked: List[String],
 ) -> Map[String, String]
@@ -81,23 +95,30 @@ def with_kernels(
     end
   end
 
-  names = Names.of(linked.modules, []).stable
+  names = Names.of(checked.program, checked.templates)
   found = refused
-  pending = marked.map do |name: String| names[name] end
+  pending = marked.map do |name: String| names.stable[name] end
   seen: Set[String] = Set.new([])
   at = 0
   while at < pending.size
     name = pending[at]
     at += 1
-    next if seen.include?(name) or !bodies.has_key?(name)
+    next if seen.include?(name)
 
     seen = seen.add(name)
+    # A call of a template is one of its instances.
+    instances = checked.called.get(names.linked.get(name, name), [])
+    pending = pending.concat(instances.map do |instance: String| names.stable[instance] end)
+    next if !bodies.has_key?(name)
+
     found = found.put(owners[name], "a native kernel")
     pending = pending.concat(bodies[name].calls)
   end
 
   found
 end
+
+def unlowered?(constant: State.Constant) -> Bool = constant.literal.none? and constant.unit.none?
 
 def layout?(unit: State.Unit) -> Bool
   [unit.function]
