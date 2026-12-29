@@ -95,8 +95,8 @@ Interleaved means the loop above: one run of each mode per round, so a change
 in the load hits the three modes alike; the table keeps the smallest of the 5
 times per mode; round 0 is a warm-up and is not recorded. The front-end row is
 `AGENTICA_VM_TEST_FRONT_END_JIT=$mode taskset -c 3 dist/agentica compile
-compiler/front_end.agc -o out.agcb` in the same loop (a test-only variable: the
-front end runs in the interpreter otherwise).
+compiler/front_end.agc -o out.agcb` in the same loop (a test-only variable that
+sets the mode from the first turn; without it the JIT starts later, §6.4).
 
 | Program | `off` s | `on` s | `always` s | `on` / `off` |
 |---|---:|---:|---:|---:|

@@ -171,6 +171,7 @@ static int run_stage(agc_launch *launch, agc_program *program, bool launcher, co
     fflush(stderr);
     agc_launch_exit(1);
   }
+  agc_launch_end_jit(launch, vm);
   if (!handed) fe->handed = false;
   return crashed || outcome.kind != AGC_EXITED ? 0 : status;
 }
@@ -480,6 +481,7 @@ int main(int argc, char **argv) {
   char self[32768];
   const char *self_name = agc_launch_self_path(argc > 0 ? argv[0] : "", self, sizeof self);
   if (self_name == self) agc_system_set_executable(self);
+  agc_launch_front_end_jit(&launch, &environment, argc - first, argv + first);
   launcher_end launched = LAUNCHER_DECLINED;
   if (!replacement) launched = run_launcher(&launch, self_name, argc - first, argv + first, &fe);
   if (launched != LAUNCHER_HANDED)

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import SLOW, SWEEP_WORKERS, compile_text, require, run_vm, vm_environment
+from tests.agentica_test import SLOW, SWEEP_WORKERS, cli, compile_text, require, run, run_vm, vm_environment
 
 try:
     from hypothesis import example, given, settings, strategies as st
@@ -1695,6 +1695,45 @@ def test_string_code_runs_in_compiled_code_without_leaving(tmp_path):
         # the 3,000 at native depth 0 did.
         assert leaves == [], (mode, leaves)
     assert_max_steps_sweep(bytecode, int(stdout.split("steps ")[1]))
+
+
+def test_the_front_end_compiles_its_own_functions_after_a_wait_and_hands_over_a_program_that_compiles_too(tmp_path):
+    source = tmp_path / "spin.agc"
+    source.write_text("""def spin(n: Int) -> Int
+  total = 0
+  i = 0
+  while i < n
+    total += i % 7
+    i += 1
+  end
+
+  total
+end
+
+def main() -> Void
+  puts(spin(300000))
+  puts(System.pid())
+end
+""", encoding="utf-8")
+    trace = tmp_path / "front-end.trace"
+
+    def functions(*flags, **env):
+        """Whether the JIT compiled functions of the front end, and whether it compiled the program's spin."""
+        trace.unlink(missing_ok=True)
+        result = run([*cli(), *flags, "--no-cache", str(source)],
+                     env=vm_environment({"AGENTICA_VM_TRACE": "jit", "AGENTICA_VM_TRACE_FILE": trace, **env}))
+        assert (result.code, result.stdout.splitlines()[0], result.stderr) == (0, "899997", ""), result
+        Path(f"/tmp/perf-{result.stdout.splitlines()[1]}.map").unlink(missing_ok=True)
+        names = compiled_in(trace.read_text(encoding="utf-8").splitlines()) if trace.exists() else []
+        return any(name != "spin" for name in names), "spin" in names
+
+    spin = jit_host()
+    wait = {"AGENTICA_VM_TEST_FRONT_END_JIT": "10"}
+    assert functions(AGENTICA_JIT="on") == (False, spin)
+    assert functions(AGENTICA_JIT="on", **wait) == (jit_host(), spin)
+    assert functions(AGENTICA_JIT="on", AGENTICA_PERF_MAP="1", **wait) == (False, spin)
+    assert functions("--jit", "on", AGENTICA_JIT="off", **wait) == (False, spin)
+    assert functions("--jit", "off", AGENTICA_JIT="on", **wait) == (False, False)
 
 
 # A line scan: String.starts_with? and ends_with? are plain calls in compiled code (no cost, no tail), strip a direct

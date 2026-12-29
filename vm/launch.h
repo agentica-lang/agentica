@@ -58,13 +58,14 @@ typedef enum { AGC_LAUNCH_OK, AGC_LAUNCH_VERSION, AGC_LAUNCH_HELP, AGC_LAUNCH_BA
 
 /* What the process keeps for all of its runtimes: the trace settings, the pipes it was started with, the std/ sources
  * of the binary (every runtime gets them), whether this process set UV_USE_IO_URING (libuv's setup runs once per
- * process, and a child must not inherit it), and whether a runtime opened the perf map (only the first empties it). */
+ * process, and a child must not inherit it), whether a runtime opened the perf map (only the first empties it), and
+ * whether the front end may have a JIT (agc_launch_front_end_jit). */
 typedef struct {
   agc_trace trace;
   agc_file_ids inherited;
   const agc_std_source *std;
   size_t std_count;
-  bool io_started, own_uring_env, perf_map_opened;
+  bool io_started, own_uring_env, perf_map_opened, front_end_jit;
 } agc_launch;
 
 /* Makes a write to a closed pipe fail with EPIPE instead of ending the process with SIGPIPE. agc_launch_init does it;
@@ -144,6 +145,13 @@ bool agc_launch_stderr_tty(void);
  * is the run that has FRONT_END NULL. */
 agc_vm *agc_launch_vm(agc_launch *launch, const agc_program *program, const agc_launch_options *options,
                       agc_value args, agc_front_end *front_end);
+
+/* Decides, before the front end starts, whether it may have a JIT: not with AGENTICA_JIT=off (ENVIRONMENT, from
+ * agc_launch_env) and not when WORDS, the user's, have `--jit off`. */
+void agc_launch_front_end_jit(agc_launch *launch, const agc_launch_options *environment, int count, char **words);
+
+/* Gives back the machine code of VM, a front end whose run is over, before the program that it handed over starts. */
+void agc_launch_end_jit(agc_launch *launch, agc_vm *vm);
 
 /* Ends a run: the children are stopped, output and files are flushed, the LCOV of --coverage is written, a diagnostic
  * is printed. It returns the exit status without leaving the process; the hand-off from the front end to the program

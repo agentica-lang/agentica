@@ -2963,6 +2963,39 @@ static void sample_resets(void) {
   vm.task->frame_count = frames;
 }
 
+/* A JIT that waits runs the plain copy and compiles nothing until its turns are over; then the runtime has the one of
+   `on`, with the settings of the first. The code of its functions goes with agc_jit_end. */
+static void waits_and_ends(void) {
+  static const agc_trace quiet = {0};
+  one_function f;
+  sum_loop(&f);
+  program_of(&f);
+  agc_jit *before = vm.rt->jit, *waiting = agc_jit_waiting(&f.program, 3, &quiet);
+  assert(waiting);
+  waiting->max_depth = 77;
+  waiting->budget = 5000;
+  waiting->asmjit = true;
+  waiting->perf_map = 1000;
+  vm.rt->jit = waiting;
+  for (int turn = 0; turn < 2; turn++) assert(!agc_jit_turn(vm.rt->jit, &vm) && vm.rt->jit == waiting);
+  agc_jit_report(waiting);
+  agc_jit_end(waiting);
+  assert(!agc_jit_turn(vm.rt->jit, &vm));
+  agc_jit *jit = vm.rt->jit;
+  assert(jit != waiting && jit->mode == AGC_JIT_ON && jit->max_depth == 77);
+  assert(jit->budget == 5000 && jit->asmjit && jit->perf_map == 1000);
+  jit->asmjit = with_asmjit;
+  jit->perf_map = -1;
+  agc_jit_code code = NULL;
+  for (uint32_t entry = 0; entry <= AGC_JIT_THRESHOLD && !code; entry++) code = agc_jit_code_of(jit, 0, 0);
+  assert(code && mapped_as((const void *)(uintptr_t)code, "r-xp"));
+  agc_jit_end(jit);
+#ifdef __linux__
+  assert(!mapped_as((const void *)(uintptr_t)code, "r-xp"));
+#endif
+  vm.rt->jit = before;
+}
+
 /* `on` keeps out a function without a loop, and one whose loop goes back to the interpreter (a builtin that is neither
    a leaf nor direct nor a block call) more than once in AGC_JIT_SPACING instructions, one that may park counting
    AGC_JIT_PARK_WEIGHT times; a leaf or direct builtin does not count, as compiled code calls it, nor a block call,
@@ -3472,6 +3505,7 @@ static void tests_of_both_generators(void) {
   struct_updates();
   ineligible();
   sample_resets();
+  waits_and_ends();
   block_calls_in_place();
 #if defined(__aarch64__)
   every_call_synchronizes();

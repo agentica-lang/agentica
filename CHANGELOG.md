@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Compiling a large program is about a fifth faster: the JIT now runs the compiler too, after its first half second of work. `--jit off` and `AGENTICA_JIT=off` turn it off there as well.
 - `agentica check` of a project answers much sooner when a module that many files import does not parse, has an unknown or unused name, or has an error in a function body: the error is no longer found again for each of those files. An error in the value of a constant or in the types of a signature still is (#2407).
 
 ## [0.51.0] - 2026-12-29
