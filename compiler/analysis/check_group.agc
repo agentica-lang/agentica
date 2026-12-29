@@ -2,7 +2,9 @@
 ## linked into one program, so a module that many of them import is parsed, linked and checked once. A group only
 ## ever says that a file passes, or that it has only style problems and which one comes first. Every other file is left
 ## to the check of the file alone (Analysis.check_sharing), which gives the diagnostic. The group hands it the trees it
-## parsed, and enters in the check cache the modules whose bodies passed, so those checks are cheap.
+## parsed, and enters in the check cache the modules whose bodies passed, so those checks are cheap. It also says where
+## it saw the first problem of a file when that is in a file it imports (`met`): once the check of one file alone gave
+## that very problem, the later files that meet it first need no check of their own.
 
 import Checker from "../check/checker"
 import Style from "../check/check_style"
@@ -15,16 +17,24 @@ import TestFiles from "../modules/test_files"
 import Workspace from "../modules/workspace"
 import Project from "../packages/project"
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import SourceFile from "../syntax/source_file"
 import Entries from "check_entries"
 import Together from "linked_group"
 
-## What a group gave: which of its files pass, the problem of those that have only style problems, and the trees that
-## the check of the others may take.
+## What a group gave: which of its files pass, the problem of those that have only style problems, the `place` of the
+## first problem of those that surely meet it in a file they import, and the trees that the check of the others may
+## take.
 struct Answer
   passed: Set[String]
   refused: Map[String, Problems.Problem]
+  met: Map[String, String]
   parses: Modules.Parses
+end
+
+## Where a problem in the file `key` is and which one it is: what tells two problems of a run apart.
+def place(key: String, key_path: String, code: String, span: Source.Span) -> String
+  "#{key}\n#{key_path}\n#{code}\n#{span.start.offset}"
 end
 
 ## The places of the files of each project of `paths` (of each folder with none) that are read in the same way, as
@@ -96,7 +106,12 @@ def check(paths: List[String], given: Env.Settings) -> Answer
   end
 
   verdicts = found.unwrap_or(NO_VERDICTS)
-  Answer(passed: verdicts.passed, refused: verdicts.refused, parses: read.parses)
+  failed = read.roots.entries.select do |entry: Modules.Entry|
+    entry.failure.none? and !verdicts.passed.include?(entry.typed)
+  end
+
+  Entries.note(failed.map do |entry: Modules.Entry| entry.key end, read.roots.loaded, settings)
+  Answer(passed: verdicts.passed, refused: verdicts.refused, met: verdicts.met, parses: read.parses)
 end
 
 private
@@ -111,18 +126,22 @@ ROOM = 1_048_576
 PASSES = 8
 
 NO_KEYS: Set[String] = Set.new([])
-NO_VERDICTS = Verdicts(passed: NO_KEYS, refused: {})
+NO_VERDICTS = Verdicts(passed: NO_KEYS, refused: {}, met: {})
 
-# What a group says of its roots: those that pass, and the problem of those whose only problems are of style.
+# What a group says of its roots: those that pass, the problem of those whose only problems are of style, and the
+# places of Answer.met.
 struct Verdicts
   passed: Set[String]
   refused: Map[String, Problems.Problem]
+  met: Map[String, String]
 end
 
 # What the group says of the files of `roots`, as they were typed; `none` when a problem is in a file read from a stub,
 # which could come from the stub.
 def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Verdicts]
-  case Together.of(Linker.link_roots(roots, settings), 1)
+  programs = Linker.link_roots(roots, settings)
+  met = met_linking(roots, programs.skipped)
+  case Together.of(programs, 1)
     some(group) ->
       found = verdicts_by_key(group, roots.loaded, settings)
       return none if found.none?
@@ -142,13 +161,67 @@ def passing(roots: Modules.Roots, settings: Env.Settings) -> Optional[Verdicts]
           end
 
           refused = refused.put(entry.typed, problem)
+        elsif found.unwrap!.met.has_key?(entry.key)
+          met = met.put(entry.typed, found.unwrap!.met[entry.key])
         end
       end
 
-      some(Verdicts(passed: passed, refused: refused))
+      some(Verdicts(passed: passed, refused: refused, met: met))
 
-    none -> some(NO_VERDICTS)
+    none -> some(NO_VERDICTS.with(met: met))
   end
+end
+
+# The places of the failures of the roots that did not load or link, which are those of each root alone
+# (Linker.link_programs). Left out are a failure of the root itself, one in a file read from a stub, and any that may
+# come from what the other roots left.
+def met_linking(roots: Modules.Roots, skipped: List[Linker.Left]) -> Map[String, String]
+  entries: Map[String, Modules.Entry] = {}
+  for entry in roots.entries
+    entries = entries.put(entry.typed, entry)
+  end
+
+  keys = keys_of(roots.loaded)
+  met: Map[String, String] = {}
+  for left in skipped
+    entry = entries[left.root]
+    file = left.failure.file
+    # A file that did not load is named by its key, and one that did not link as the root it may be.
+    if entry.failure.none?
+      next if !roots.loaded.mixed.empty? or !keys.has_key?(file) or Entries.stand_in?(roots.loaded, file)
+
+      file = keys[file]
+    end
+
+    if entry.alike and file != entry.key
+      problem = left.failure.diagnostic
+      met = met.put(left.root, place(file, left.failure.key_path, problem.code, problem.span))
+    end
+  end
+
+  met
+end
+
+# The key of each file of `loaded` by its name, without the names that two files have.
+def keys_of(loaded: Modules.Loaded) -> Map[String, String]
+  keys: Map[String, String] = {}
+  shared: Set[String] = NO_KEYS
+  for key in loaded.order
+    module = loaded.modules[key]
+    next if module.block != ""
+
+    if keys.has_key?(module.file)
+      shared = shared.add(module.file)
+    end
+
+    keys = keys.put(module.file, key)
+  end
+
+  for file in shared.to_a
+    keys = keys.delete(file)
+  end
+
+  keys
 end
 
 # What `group` says of its roots, by key, or `none` as for `passing`.
@@ -177,12 +250,56 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
         refused = first_styles(group, checked, style_problems(linked, styled))
         passed = checked.select do |root: String| !refused.has_key?(root) end
         Entries.enter(sound(linked, loaded, found, passed), passed, loaded, found.checked, settings, styled)
-        return some(Verdicts(passed: Set.new(passed), refused: refused))
+        met = met_checking(group, linked, found, keys_of(loaded))
+        return some(Verdicts(passed: Set.new(passed), refused: refused, met: met))
       _ -> left = Together.without(group, left, broken)
     end
   end
 
   some(NO_VERDICTS)
+end
+
+# The place of the first problem of each root of `linked` that has it in the body of a function of a file it imports.
+# The declarations of all these files passed, and the check of a root alone goes on to the bodies in the order of
+# `reached`, before the instances of the templates.
+def met_checking(
+  group: Together.Group,
+  linked: Linker.Linked,
+  found: Checker.Recovered,
+  keys: Map[String, String],
+) -> Map[String, String]
+  # The problems of the bodies come first in both lists, one for each name.
+  problems: Map[String, Problems.Problem] = {}
+  for at in 0...found.problems.size
+    problems = problems.put(found.failed[at], found.problems[at])
+  end
+
+  places: Map[String, String] = {}
+  for module in linked.modules
+    first = functions_of(module).find do |name: String| problems.has_key?(name) end
+    case first
+      ok(name) ->
+        problem = problems[name]
+        spot = ""
+        if problem.file == module.file and keys.has_key?(module.file)
+          spot = place(keys[module.file], "", problem.code, problem.span)
+        end
+
+        places = places.put(module.key, spot)
+      error(_) -> next
+    end
+  end
+
+  met: Map[String, String] = {}
+  for root in linked.roots
+    first = group.reached[root].find do |key: String| places.has_key?(key) end
+    case first
+      ok(key) if places[key] != "" and keys[group.modules[key].file] != root -> met = met.put(root, places[key])
+      _ -> next
+    end
+  end
+
+  met
 end
 
 # The first style problem of each file of `linked` that has one, by key, which is also the name of the file in it. The

@@ -140,6 +140,9 @@ STDIN_NAME = "<stdin>"
 AHEAD = "compile ahead"
 MAIN_FILE = "main.agc"
 SKIPPED_FOLDERS = ["tests", "fixtures"]
+# The problems that a file may have as a root and not when another one imports it: those of its `main`, and of a budget
+# that it shares with the importer.
+ROOT_CODES = ["CHECK-MAIN", "CHECK-EXPANSION-LIMIT"]
 
 # The JSON line of one file of `compile` with no -o: `compiled` or `fresh`.
 struct Ahead
@@ -151,6 +154,12 @@ end
 struct Progress
   entries: Map[Int, CliCheck.Entry]
   parses: Modules.Parses
+end
+
+# The problem of a file in its own text: its place (CheckGroup.place), and whether the text does not lex or parse.
+struct Broken
+  place: String
+  unparsed: Bool
 end
 
 # What one run is given besides the words of the user: the options read in front of them, the settings and the
@@ -721,8 +730,8 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
   waiting: List[List[Int]] = []
   lone: Set[Int] = Set.new([])
   for places in CheckGroup.projects(session.settings.workspace, paths)
-    known = known_of(session, paths, places)
-    progress = check_left(session, paths, places_in(paths, places, known.passed), known.passed, {}, progress)
+    known = known_of(session, paths, places, Set.new([]))
+    progress = check_left(session, paths, places_in(paths, places, known.passed), known.passed, {}, {}, progress)
     changed = changed.push(
       places.select do |at: Int| !known.passed.include?(paths[at]) and !known.waiting.include?(paths[at]) end,
     )
@@ -734,13 +743,23 @@ def check_batches(session: Session, roots: List[SymbolPaths.Root]) -> List[CliCh
   end
 
   progress = check_places(session, paths, changed, lone, progress)
+  broken = broken_files(session, changed.flat_map do |places: List[Int]| places end, progress)
+  unparsed = Set.new(broken.keys.select do |key: String| broken[key].unparsed end)
   left: List[List[Int]] = []
   for places in waiting
     next if places.empty?
 
-    passed = known_of(session, paths, places).passed
-    progress = check_left(session, paths, places_in(paths, places, passed), passed, {}, progress)
-    left = left.push(places.select do |at: Int| !passed.include?(paths[at]) end)
+    known = known_of(session, paths, places, unparsed)
+    met: Map[String, String] = {}
+    for path in known.stopped.keys
+      if broken.has_key?(known.stopped[path])
+        met = met.put(path, broken[known.stopped[path]].place)
+      end
+    end
+
+    told = known.passed.union(Set.new(met.keys))
+    progress = check_left(session, paths, places_in(paths, places, told), known.passed, {}, met, progress)
+    left = left.push(places.select do |at: Int| !told.include?(paths[at]) end)
   end
 
   progress = check_places(session, paths, left, lone, progress)
@@ -751,8 +770,25 @@ def places_in(paths: List[String], places: List[Int], names: Set[String]) -> Lis
   places.select do |at: Int| names.include?(paths[at]) end
 end
 
-def known_of(session: Session, paths: List[String], places: List[Int]) -> Proof.Known
-  Proof.known(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]))
+def known_of(session: Session, paths: List[String], places: List[Int], unparsed: Set[String]) -> Proof.Known
+  Proof.known(places.map do |at: Int| paths[at] end, check_settings(session, paths[places[0]]), unparsed)
+end
+
+# The files at `places` that failed with a problem of their own, by key.
+def broken_files(session: Session, places: List[Int], progress: Progress) -> Map[String, Broken]
+  found: Map[String, Broken] = {}
+  for at in places
+    case progress.entries[at]
+      CliCheck.Entry.Failed(file, problem) if problem.file == file and !ROOT_CODES.include?(problem.code) ->
+        key = session.settings.workspace.real_path.call(file).unwrap_or(file)
+        place = CheckGroup.place(key, problem.key_path, problem.code, problem.span)
+        unparsed = problem.code.start_with?("LEX-") or problem.code.start_with?("PARSE-")
+        found = found.put(key, Broken(place: place, unparsed: unparsed))
+      _ -> next
+    end
+  end
+
+  found
 end
 
 # Adds the entries of the files of each project of `projects`. The files that one program may hold are
@@ -774,7 +810,7 @@ def check_places(
     if !lone.include?(batch[0])
       answer = CheckGroup.check(batch.map do |at: Int| paths[at] end, check_settings(session, paths[batch[0]]))
       progress = progress.with(parses: answer.parses)
-      progress = check_left(session, paths, batch, answer.passed, answer.refused, progress)
+      progress = check_left(session, paths, batch, answer.passed, answer.refused, answer.met, progress)
       progress = progress.with(parses: Modules.no_parses())
       next
     end
@@ -786,31 +822,46 @@ def check_places(
       project = nearest
     end
 
-    progress = check_left(session, paths, batch, Set.new([]), {}, progress)
+    progress = check_left(session, paths, batch, Set.new([]), {}, {}, progress)
   end
 
   progress
 end
 
-# Adds the entries of the files at `places`: those of `passed` pass, those of `refused` have that problem,
-# and the others are checked alone.
+# Adds the entries of the files at `places`, in the order of the run: those of `passed` pass, those of `refused` have
+# that problem, and the others are checked alone. When that gives a file the problem at the place that `met` has for
+# it, the files after it with the same place have that problem too. The run shows a problem of an imported file once
+# (`once_each`), so only the place of theirs counts, not a help that would name something else in them.
 def check_left(
   session: Session,
   paths: List[String],
   places: List[Int],
   passed: Set[String],
   refused: Map[String, Problems.Problem],
+  met: Map[String, String],
   progress: Progress,
 ) -> Progress
+  seen: Map[String, Problems.Problem] = {}
   for at in places
     path = paths[at]
+    place = met.get(path, "")
     entry = CliCheck.Entry.Passed(path)
     if refused.has_key?(path)
       entry = check_entry(session, path, Core.Verdict.Rejected(refused[path]))
+    elsif seen.has_key?(place)
+      entry = check_entry(session, path, Core.Verdict.Rejected(seen[place]))
     elsif !passed.include?(path)
       found = Core.check_sharing(progress.parses, check_settings(session, path), path)
       entry = check_entry(session, path, found.verdict)
       progress = progress.with(parses: found.parses)
+      case found.verdict
+        Core.Verdict.Rejected(problem) ->
+          if CheckGroup.place(problem.file, problem.key_path, problem.code, problem.span) == place
+            seen = seen.put(place, problem)
+          end
+
+        _ -> seen = seen
+      end
     end
 
     progress = progress.with(entries: progress.entries.put(at, entry))
@@ -959,7 +1010,8 @@ def program(session: Session, verb: String, rest: List[String]) -> Int
   source = rest[0]
   if verb == "check"
     settings = check_settings(session, source)
-    return verdict(session, source, Core.Verdict.Passed) if Proof.known([source], settings).passed.size > 0
+    known = Proof.known([source], settings, Set.new([]))
+    return verdict(session, source, Core.Verdict.Passed) if known.passed.size > 0
 
     return verdict(session, source, Core.check(Cache.empty(), settings, source))
   end

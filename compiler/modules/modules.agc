@@ -126,11 +126,19 @@ end
 
 ## The files that a walk may take instead of parsing, by key, and top, an id above every id of those files (the ranges
 ## of the files in `kept` must not overlap). A file that has to be parsed gets ids from top on. used are the files that
-## the walks took or parsed since the caller emptied it (`used_parses`).
+## the walks took or parsed since the caller emptied it (`used_parses`). broken has the imported files that load_group
+## could not read by their text alone.
 struct Parses
   kept: Map[String, Kept]
   top: Int
   used: List[String] = []
+  broken: Map[String, Broken] = {}
+end
+
+## An imported file whose own text is refused, whoever imports it: the text and the packed failure.
+struct Broken
+  text: String
+  failure: String
 end
 
 ## A walk that used the check cache: its modules, and the files that the walk of another root may take (load_checked).
@@ -140,12 +148,14 @@ struct Shared
 end
 
 ## One root of load_roots: the path as it was given, the key of its file, the folder of the root and, when it did not
-## load, why (a packed failure read back, link_failure.agc).
+## load, why (a packed failure read back, link_failure.agc). alike is false when the walk of the root alone may fail in
+## another way or not at all, for what the other roots left: a file met in two ways, or a host module.
 struct Entry
   typed: String
   key: String
   root_dir: String
   failure: Optional[Failure.Failure]
+  alike: Bool = true
 end
 
 ## What load_roots gave: every module of the roots that loaded, and one Entry for each root, in the order given. The
@@ -396,7 +406,8 @@ end
 
 # seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`, and
 # keeps says that the files parsed now go there. whole
-# holds the keys of the roots for load_group, and is `none` for the other walks. mixed is Loaded.mixed.
+# holds the keys of the roots for load_group, and is `none` for the other walks. mixed is Loaded.mixed. broken is
+# Parses.broken, and stopped the packed failure of the file of it that ended the walk, "" while it goes on.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
@@ -417,6 +428,8 @@ struct Walk
   mixed: Set[String]
   host_modules: Map[String, Bool] = {}
   whole: Optional[Set[String]] = none
+  broken: Map[String, Broken] = {}
+  stopped: String = ""
 end
 
 # A walk that ended, or the walk before the step that failed and the packed failure.
@@ -466,7 +479,10 @@ struct Tree
 end
 
 def shared_of(walk: Walk) -> Shared
-  Shared(loaded: loaded_of(walk), parses: Parses(kept: walk.kept, top: walk.top, used: walk.used.to_a))
+  Shared(
+    loaded: loaded_of(walk),
+    parses: Parses(kept: walk.kept, top: walk.top, used: walk.used.to_a, broken: walk.broken),
+  )
 end
 
 # The modules a walk finished, as `Loaded`.
@@ -497,11 +513,23 @@ def load_each(roots: List[String], settings: Env.Settings, start: Walk) -> Group
       some(message) ->
         # The modules of the root go; load_group keeps its trees.
         if walk.whole.some?
-          walk = walk.with(kept: ended.walk.kept, used: ended.walk.used, next_id: ended.walk.next_id)
+          walk = walk.with(
+            kept: ended.walk.kept,
+            used: ended.walk.used,
+            next_id: ended.walk.next_id,
+            broken: ended.walk.broken,
+          )
         end
 
-        failure = Failure.unpack_failure(message)
-        entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: some(failure)))
+        failed = Entry(
+          typed: root,
+          key: key,
+          root_dir: walk.root_dir,
+          failure: some(Failure.unpack_failure(message)),
+          alike: ended.walk.mixed.empty? and ended.walk.host_modules.empty?,
+        )
+
+        entries = entries.push(failed)
       none ->
         walk = ended.walk
         entries = entries.push(Entry(typed: root, key: key, root_dir: walk.root_dir, failure: none))
@@ -510,7 +538,7 @@ def load_each(roots: List[String], settings: Env.Settings, start: Walk) -> Group
 
   Group(
     roots: Roots(loaded: loaded_of(walk), entries: entries),
-    parses: Parses(kept: walk.kept, top: walk.next_id, used: walk.used.to_a),
+    parses: Parses(kept: walk.kept, top: walk.next_id, used: walk.used.to_a, broken: walk.broken),
   )
 end
 
@@ -521,6 +549,7 @@ def run_to_end(settings: Env.Settings, start: Walk) -> Ended
     return Ended(walk: walk, failure: some(following.message)) if !following.ok?
 
     walk = following.unwrap!
+    return Ended(walk: walk, failure: some(walk.stopped)) if walk.stopped != ""
   end
 
   Ended(walk: walk, failure: none)
@@ -547,6 +576,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     stubs: false,
     stubbed: 0,
     mixed: Set.new([]),
+    broken: parses.broken,
   )
 end
 
@@ -1204,6 +1234,10 @@ def replace_top(walk: Walk, frame: Frame) -> Walk = walk.with(stack: walk.stack.
 def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, site: Failure.Site) -> Result[Walk]
   key = found.key
   text = try imported_text(settings, key, site)
+  if walk.broken.has_key?(key) and walk.broken[key].text == text
+    return ok(walk.with(stopped: walk.broken[key].failure))
+  end
+
   digest = ""
   entry: Optional[CheckCache.Entry] = none
   if walk.cached
@@ -1211,7 +1245,10 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     entry = CheckCache.find(settings.workspace.check_cache, key, digest)
   end
 
-  taken = noted(try take_cached(walk, key, text, entry), found.origin)
+  tree = take_cached(walk, key, text, entry)
+  return ok(refusing(walk, key, text, tree.message)) if !tree.ok?
+
+  taken = noted(tree.unwrap!, found.origin)
   name = found.name
   if name == ""
     name = Paths.stored_name(walk.root_dir, key)
@@ -1234,7 +1271,16 @@ def load_file(settings: Env.Settings, walk: Walk, found: Resolve.Resolution, sit
     shown: shown(entry),
   )
 
-  enter(settings, keeping(walk, key, taken, false), parsed, taken.fresh)
+  entered = enter(settings, keeping(walk, key, taken, false), parsed, taken.fresh)
+  return ok(refusing(walk, key, text, entered.message)) if !entered.ok? and !taken.stubbed
+
+  entered
+end
+
+# `walk` ended by the imported file `key`, whose `text` alone gives `failure`: it does not lex or parse, or its own
+# declarations clash or are out of order (`enter`).
+def refusing(walk: Walk, key: String, text: String, failure: String) -> Walk
+  walk.with(broken: walk.broken.put(key, Broken(text: text, failure: failure)), stopped: failure)
 end
 
 # `walk` with the file `key` among the used ones, and its tree among the kept ones when the parser made it now, for the
