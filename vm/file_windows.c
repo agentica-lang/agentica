@@ -296,7 +296,7 @@ static HANDLE remove_open_relative(HANDLE parent, const wchar_t *name, size_t le
   if (directory) { access |= FILE_TRAVERSE; options |= FILE_DIRECTORY_FILE; }
   if (list_directory) access |= FILE_LIST_DIRECTORY;
   /* A rename into a folder opens it to add an entry, which a held parent must share. No handle here shares DELETE,
-     so a held folder is never moved or replaced; a folder that is being removed takes no new entries. */
+     so a held folder is never moved or replaced. A rename into a folder that is being removed stays refused. */
   ULONG share = directory && !delete_access ? REMOVE_PARENT_SHARE : FILE_SHARE_READ;
   NTSTATUS status = NtCreateFile(&file, access, &attributes, &status_block, NULL, FILE_ATTRIBUTE_NORMAL,
                                  share, FILE_OPEN, options, NULL, 0);

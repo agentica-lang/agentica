@@ -532,7 +532,8 @@ def test_runs_at_the_same_time_give_one_answer_and_leave_valid_entries(ws):
     with ThreadPoolExecutor(max_workers=6) as pool:
         together = list(pool.map(lambda _: answers(ws), range(6)))
     assert together == [expected] * 6
-    # On Windows a scanner can keep the name of a removed temporary file in the folder for a moment.
+    # On Windows a scanner can hold a temporary file for a moment, so that its removal has to be tried again, or (on a
+    # file system without POSIX delete) keep the name of a removed one.
     assert wait_until(lambda: not list((folder_of(ws) / "check").glob("*tmp*")), 5)
     # Every entry is valid: another run finds all of them and writes nothing.
     kept = stamps(ws)
@@ -554,32 +555,24 @@ def test_a_write_that_cannot_rename_into_place_leaves_no_temporary_file(ws):
     assert not list((folder_of(ws) / "check").glob("*tmp*"))
 
 
-@host_only(os.name != "nt", "only Windows keeps the name of an open removed file and locks a folder against a rename")
-@pytest.mark.parametrize("held", ["entry", "folder"])
-def test_a_write_tries_again_while_a_handle_stops_the_rename(ws, held):
+@host_only(os.name != "nt", "only Windows locks a folder against a rename")
+def test_a_write_tries_again_while_a_handle_stops_the_rename(ws):
     settled(ws)
     folder = folder_of(ws) / "check"
     before, kept = entries(ws), stamps(ws)
     kernel32 = kernel32_file_api()
-    if held == "entry":
-        # A reader that shares everything (GENERIC_READ, share 7): a removed entry keeps its name until it closes.
-        opened = [(path, 0x80000000, 7, 0) for path in before]
-    else:
-        # What a Path.remove of Agentica 0.50 holds: FILE_TRAVERSE on the folder, sharing reads only.
-        opened = [(folder, 0x20, 1, 0x02000000)]
-    handles = [kernel32.CreateFileW(str(path), access, share, None, 3, flags, None)
-               for path, access, share, flags in opened]
-    assert ctypes.c_void_p(-1).value not in handles
+    # What a Path.remove of Agentica 0.50 holds: FILE_TRAVERSE on the folder, sharing reads only.
+    handle = kernel32.CreateFileW(str(folder), 0x20, 1, None, 3, 0x02000000, None)
+    assert handle != ctypes.c_void_p(-1).value
     checked_again(ws)
     with ThreadPoolExecutor(max_workers=1) as pool:
         check = pool.submit(ask, ws, ["check", "main.agc"])
         try:
-            # The rename follows the temporary file at once; the handles close while it is being tried again.
+            # The rename follows the temporary file at once; the handle closes while it is being tried again.
             assert wait_until(lambda: check.done() or any(folder.glob("*tmp*")), interval=0.001)
             time.sleep(0.02)
         finally:
-            for handle in handles:
-                kernel32.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
         assert check.result().code == 0
     # The entry of main.agc was written again, and none is missing.
     assert entries(ws) == before

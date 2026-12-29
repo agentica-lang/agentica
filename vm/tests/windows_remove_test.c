@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <uv.h>
 #include <windows.h>
+#include <winternl.h>
 #include <wchar.h>
 
 typedef union { uint64_t alignment; unsigned char bytes[512]; } directory_snapshot;
@@ -18,6 +19,7 @@ static size_t snapshot_size;
 static unsigned race_mode, intercepted;
 static bool forbid_open;
 static void (*during_removal)(void);
+static void (*before_open_of_tree)(void);
 
 static HANDLE WINAPI guarded_open(LPCWSTR path, DWORD access, DWORD sharing,
                                   LPSECURITY_ATTRIBUTES security, DWORD creation,
@@ -43,10 +45,26 @@ static BOOL WINAPI enumerate_then_replace(HANDLE file, FILE_INFO_BY_HANDLE_CLASS
   return GetFileInformationByHandleEx(file, kind, buffer, size);
 }
 
+/* Acts between the open of a parent and the open of its entry "tree". */
+static NTSTATUS NTAPI act_then_open(PHANDLE file, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+                                    PIO_STATUS_BLOCK status, PLARGE_INTEGER allocation, ULONG file_attributes,
+                                    ULONG share, ULONG disposition, ULONG options, PVOID extended, ULONG extended_size) {
+  const UNICODE_STRING *name = attributes->ObjectName;
+  if (before_open_of_tree && name->Length == 4 * sizeof(wchar_t) && wmemcmp(name->Buffer, L"tree", 4) == 0) {
+    void (*act)(void) = before_open_of_tree;
+    before_open_of_tree = NULL;
+    act();
+  }
+  return NtCreateFile(file, access, attributes, status, allocation, file_attributes, share, disposition, options,
+                      extended, extended_size);
+}
+
+#define NtCreateFile act_then_open
 #define GetFileInformationByHandleEx enumerate_then_replace
 #define CreateFileW guarded_open
 #include "../file_windows.c"
 #undef CreateFileW
+#undef NtCreateFile
 #undef GetFileInformationByHandleEx
 
 /* Capture a real NTFS enumeration before replacing the entry. Replay only
@@ -83,7 +101,7 @@ static void child_path(wchar_t *result, const wchar_t *parent, const wchar_t *na
   assert(length > 0 && length < 4096);
 }
 
-static wchar_t shared[4096], incoming[4096], placed[4096];
+static wchar_t shared[4096], incoming[4096], placed[4096], incoming_folder[4096], placed_folder[4096];
 
 static void make_file(const wchar_t *path) {
   HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -113,6 +131,7 @@ static bool rename_wide(const wchar_t *from, const wchar_t *to) {
    needs first, a handle that can move or delete it, is refused. */
 static void rename_into_held_parent(void) {
   assert(rename_wide(incoming, placed));
+  assert(rename_wide(incoming_folder, placed_folder));
   HANDLE mover = CreateFileW(shared, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
   assert(mover == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
@@ -124,7 +143,10 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
   child_path(tree, shared, L"tree");
   child_path(incoming, root, L"incoming");
   child_path(placed, shared, L"placed");
+  child_path(incoming_folder, root, L"incoming-folder");
+  child_path(placed_folder, shared, L"placed-folder");
   assert(CreateDirectoryW(shared, NULL) && CreateDirectoryW(tree, NULL));
+  assert(CreateDirectoryW(incoming_folder, NULL));
   make_file(incoming);
   during_removal = rename_into_held_parent;
   assert(remove_wide(tree) == 0);
@@ -157,6 +179,86 @@ static void check_renames_beside_a_removal(const wchar_t *root) {
 
   assert(remove_wide(shared) == 0);
   assert(GetFileAttributesW(shared) == INVALID_FILE_ATTRIBUTES);
+}
+
+static wchar_t hollow[4096], beyond[4096];
+static DWORD swap_access;
+
+/* Makes the empty folder `hollow` a junction to `beyond` through a handle with only swap_access. */
+static void make_hollow_a_junction(void) {
+  union { ULONG alignment; unsigned char bytes[16384]; } buffer = {0};
+  wchar_t substitute[4200];
+  int length = swprintf(substitute, 4200, L"\\??\\%ls", beyond);
+  assert(length > 0);
+  /* The system does not turn '/' into '\\' in this name. */
+  for (wchar_t *at = substitute; *at; at++) if (*at == L'/') *at = L'\\';
+  USHORT name = (USHORT)((size_t)length * sizeof(wchar_t));
+  /* REPARSE_DATA_BUFFER of a mount point, which the user headers lack: the tag, the length of what follows the first
+     8 bytes, the offset and length of the substitute and print names, and both names with their final zeros. */
+  ULONG tag = IO_REPARSE_TAG_MOUNT_POINT;
+  USHORT fields[] = {(USHORT)(name + 12), 0, 0, name, (USHORT)(name + sizeof(wchar_t)), 0};
+  assert(20u + name <= sizeof buffer.bytes);
+  memcpy(buffer.bytes, &tag, sizeof tag);
+  memcpy(buffer.bytes + 4, fields, sizeof fields);
+  memcpy(buffer.bytes + 16, substitute, name);
+  HANDLE folder = CreateFileW(hollow, swap_access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  assert(folder != INVALID_HANDLE_VALUE);
+  DWORD returned;
+  BOOL made = DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, buffer.bytes, 20u + name, NULL, 0, &returned, NULL);
+  if (!made) fprintf(stderr, "junction with access %lx: error %lu\n", swap_access, GetLastError());
+  assert(made);
+  assert(CloseHandle(folder));
+}
+
+/* An empty parent that becomes a junction while the removal holds it: an open relative to the held handle still
+   looks in the folder itself, never in the target of the junction. */
+static void check_a_held_parent_that_becomes_a_junction(const wchar_t *root) {
+  wchar_t beyond_tree[4096], kept[4096], hollow_tree[4096], through[4096];
+  child_path(hollow, root, L"hollow");
+  child_path(hollow_tree, hollow, L"tree");
+  child_path(through, hollow_tree, L"keep");
+  child_path(beyond, root, L"beyond");
+  child_path(beyond_tree, beyond, L"tree");
+  child_path(kept, beyond_tree, L"keep");
+  assert(CreateDirectoryW(beyond, NULL) && CreateDirectoryW(beyond_tree, NULL));
+  make_file(kept);
+  HANDLE base = CreateFileW(root, FILE_TRAVERSE | FILE_READ_ATTRIBUTES, REMOVE_PARENT_SHARE, NULL, OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  assert(base != INVALID_HANDLE_VALUE);
+  const DWORD accesses[] = {FILE_WRITE_DATA, FILE_WRITE_ATTRIBUTES};
+  for (size_t k = 0; k < sizeof accesses / sizeof accesses[0]; k++) {
+    swap_access = accesses[k];
+    assert(CreateDirectoryW(hollow, NULL));
+    HANDLE held = remove_open_relative(base, L"hollow", 6, true, false, false);
+    assert(held != INVALID_HANDLE_VALUE);
+    make_hollow_a_junction();
+    assert(GetFileAttributesW(through) != INVALID_FILE_ATTRIBUTES);
+    for (int as_parent = 0; as_parent <= 1; as_parent++) {
+      errno = 0;
+      HANDLE entry = remove_open_relative(held, L"tree", 4, as_parent, false, !as_parent);
+      int error = errno;
+      if (entry != INVALID_HANDLE_VALUE || error != ENOENT)
+        fprintf(stderr, "held junction, access %lx, as parent %d: opened %d, errno %d\n", swap_access, as_parent,
+                entry != INVALID_HANDLE_VALUE, error);
+      assert(entry == INVALID_HANDLE_VALUE && error == ENOENT);
+    }
+    assert(CloseHandle(held));
+    assert(RemoveDirectoryW(hollow));
+
+    assert(CreateDirectoryW(hollow, NULL));
+    before_open_of_tree = make_hollow_a_junction;
+    int result = remove_wide(hollow_tree);
+    bool survived = GetFileAttributesW(kept) != INVALID_FILE_ATTRIBUTES;
+    if (result != 0 || !survived)
+      fprintf(stderr, "removal through a held junction, access %lx: result %d, kept %d\n", swap_access, result,
+              survived);
+    assert(before_open_of_tree == NULL && survived && result == 0);
+    assert(GetFileAttributesW(through) != INVALID_FILE_ATTRIBUTES);
+    assert(RemoveDirectoryW(hollow));
+  }
+  assert(CloseHandle(base));
+  assert(remove_wide(beyond) == 0);
 }
 
 int main(void) {
@@ -231,12 +333,13 @@ int main(void) {
     assert(memcmp(data, "preserve", sizeof data) == 0);
   }
   check_renames_beside_a_removal(root);
+  check_a_held_parent_that_becomes_a_junction(root);
   assert(CloseHandle(keep));
   assert(DeleteFileW(sentinel));
   assert(RemoveDirectoryW(outside));
   assert(RemoveDirectoryW(root));
   free(directory);
-  puts("Windows deterministic remove races passed (vanish, directory, symlink, rename beside a removal)");
+  puts("Windows deterministic remove races passed (vanish, directory, symlink, rename beside a removal, parent turned junction)");
   return 0;
 }
 #else

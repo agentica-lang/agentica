@@ -69,40 +69,6 @@ def main() -> Void
 end
 """
 
-RENAME_BESIDE_REMOVE_PROGRAM = """\
-ROUNDS = 150
-
-def main() -> Void
-  base = System.args()[0]
-  removals = Task.spawn(&removed, base)
-  renames = Task.spawn(&renamed, base)
-  puts(Task.await(removals))
-  puts(Task.await(renames))
-end
-
-def removed(base: String) -> Int
-  count = 0
-  for round in 0...ROUNDS
-    if Path.remove("#{base}/shared/old-#{round}", 5000).ok?
-      count += 1
-    end
-  end
-
-  count
-end
-
-def renamed(base: String) -> Int
-  count = 0
-  for round in 0...ROUNDS
-    if Path.rename("#{base}/new-#{round}", "#{base}/shared/new-#{round}", 5000).ok?
-      count += 1
-    end
-  end
-
-  count
-end
-"""
-
 NATIVE_WINDOWS_SCRATCH = (
     os.environ.get("AGENTICA_TEST_TARGET_OS") == "windows" and os.environ.get("AGENTICA_TEST_WINE") != "1"
 )
@@ -529,20 +495,6 @@ def test_remove_pins_ancestors_during_concurrent_replacement(root, work, adopt):
     assert answer in ("true", "false")
     assert child.wait() == 0
     assert sentinel.read_text(encoding="utf-8") == "outside sentinel"
-
-
-@REQUIRES_NATIVE_WINDOWS
-def test_rename_into_a_folder_works_beside_removals_in_it(root, work):
-    shared = root / "shared"
-    shared.mkdir()
-    for number in range(150):
-        old = shared / f"old-{number}"
-        old.mkdir()
-        (old / "file").write_text("old", encoding="utf-8")
-        (root / f"new-{number}").write_text("new", encoding="utf-8")
-    bytecode = compile_work_text(work, RENAME_BESIDE_REMOVE_PROGRAM, "windows-rename-beside-remove")
-    run_with_stdout(bytecode, [str(root)], root, "150\n150\n")
-    assert sorted(path.name for path in shared.iterdir()) == sorted(f"new-{number}" for number in range(150))
 
 
 @REQUIRES_NATIVE_WINDOWS

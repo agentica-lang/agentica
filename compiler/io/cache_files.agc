@@ -194,8 +194,8 @@ end
 # Removes a temporary file of this run. Only this run opens it, but on Windows a scanner (an antivirus or an indexer)
 # can hold a file just written or renamed for a moment, and the removal then fails with a sharing violation; there it
 # is tried again a few times. Elsewhere it is tried once: a failure there is permanent. A scanner that shares the file
-# for deletion lets the removal succeed and keeps the name in the folder until it lets go, which no retry shortens.
-# A file that cannot be removed is left for the sweep.
+# for deletion lets the removal succeed; on a file system without POSIX delete the name then stays in the folder until
+# it lets go, which no retry shortens. A file that cannot be removed is left for the sweep.
 def discard(path: String) -> Void
   tries = busy_tries()
   for attempt in 0...tries
