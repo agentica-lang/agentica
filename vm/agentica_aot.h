@@ -221,6 +221,15 @@ AGC_AOT_OP agc_aot_value agc_aot_float_bits(uint64_t bits) {
   return agc_aot_float(image.f);
 }
 
+/* Hides from clang what it knows of a value that a loop starts with, or it may follow the loop for minutes. */
+AGC_AOT_OP void agc_aot_hide(agc_aot_value *value) {
+#if defined(__clang__)
+  __asm__("" : "+r"(value->as.i));
+#else
+  (void)value;
+#endif
+}
+
 AGC_AOT_OP bool agc_aot_are(agc_aot_value a, agc_aot_value b, uint32_t tag) { return a.tag == tag && b.tag == tag; }
 
 #define AGC_AOT_CHECKED(name, builtin)                                                  \

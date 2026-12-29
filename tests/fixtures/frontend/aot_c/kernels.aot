@@ -44,6 +44,7 @@ static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value 
   if (!agc_aot_le_i(&r6, r4, r5)) goto give_up;
   if (!r6.as.b) goto L0_68;
   r7 = agc_aot_int(INT64_C(1));
+  agc_aot_hide(&r4);
 L0_8:;
   if (AGC_AOT_RARE(left <= 0)) {
     if (!agc_aot_more(call, &left)) goto give_up;
@@ -63,6 +64,9 @@ L0_8:;
 L0_17:;
   left -= 3;
   r9 = agc_aot_int(INT64_C(0));
+  agc_aot_hide(&r9);
+  agc_aot_hide(&r10);
+  agc_aot_hide(&r11);
 L0_19:;
   if (AGC_AOT_RARE(left <= 0)) {
     if (!agc_aot_more(call, &left)) goto give_up;
@@ -322,6 +326,8 @@ static agc_aot_status f6_reads(agc_aot_call *call, uint32_t depth, agc_aot_value
   if (!agc_aot_list_size(&r5, r3)) goto give_up;
   r7 = agc_aot_int(INT64_C(1));
   goto L6_13;
+  agc_aot_hide(&r2);
+  agc_aot_hide(&r4);
 L6_7:;
   if (AGC_AOT_RARE(left <= 0)) {
     if (!agc_aot_more(call, &left)) goto give_up;
@@ -352,6 +358,8 @@ L6_13:;
   if (!r5.as.b) goto L6_35;
   r6 = agc_aot_int(INT64_C(1));
   if (!agc_aot_sub_i(&r4, r4, r6)) goto give_up;
+  agc_aot_hide(&r3);
+  agc_aot_hide(&r7);
 L6_24:;
   if (AGC_AOT_RARE(left <= 0)) {
     if (!agc_aot_more(call, &left)) goto give_up;
@@ -402,6 +410,8 @@ static agc_aot_status f7_parse(agc_aot_call *call, uint32_t depth, agc_aot_value
   left -= 5;
   r1 = agc_aot_int(INT64_C(0));
   r2 = agc_aot_int(INT64_C(0));
+  agc_aot_hide(&r1);
+  agc_aot_hide(&r2);
 L7_3:;
   if (AGC_AOT_RARE(left <= 0)) {
     if (!agc_aot_more(call, &left)) goto give_up;

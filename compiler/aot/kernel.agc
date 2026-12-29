@@ -16,6 +16,11 @@ OPERATORS = {
 
 UNWRAPPED = {"Bytes.index": "bytes_index", "Bytes.to_i": "bytes_to_i"}
 
+# The operations whose result a C compiler may work out, and those that write no register.
+STARTS = Set.new(["const", "move", "add-i", "sub-i", "mul-i", "div-i", "mod-i", "neg-i"])
+
+NO_RESULT = Set.new(["step", "jump", "jump-if-false", "jump-if-true", "return", "tail-call", "no-match"])
+
 ## One instruction with its number in the bytecode. count is the size of a run of steps. unwraps is the steps of the
 ## unwrap! when the instruction is that of a builtin of UNWRAPPED.
 struct Placed
@@ -114,6 +119,28 @@ def unwrap_steps(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional
   some(given.count do |step| step.op == "step" end)
 end
 
+## The registers that the loop with this head changes and starts with a value that clang may work out: the last write
+## before the loop is one of STARTS. With such a value clang follows the first 100 turns once for each way out of the
+## loop, minutes for hundreds of sums (#2469), so the C hides it. clang does not know a parameter.
+def started(kernel: Kernel, head: Int) -> List[Int]
+  ends = kernel.code.select do |placed| placed.pc >= head and jumps_to?(kernel, placed.instr, head) end
+  return [] if ends.empty?
+
+  before: Map[Int, String] = {}
+  changed: Set[Int] = Set.new([])
+  for placed in kernel.code.take(ends[ends.size - 1].pc)
+    next if NO_RESULT.include?(placed.instr.op)
+
+    if placed.pc < head
+      before = before.put(placed.instr.args[0], placed.instr.op)
+    else
+      changed = changed.add(placed.instr.args[0])
+    end
+  end
+
+  changed.to_a.sort.select do |register| STARTS.include?(before.get(register, "")) end
+end
+
 ## The instructions that read an item of a list.
 def list_reads(kernel: Kernel) -> Int
   kernel.code.count do |placed| placed.instr.op == "list-get" or placed.instr.name == "List.at" end
@@ -132,4 +159,10 @@ def points(kernel: Kernel) -> List[Int]
   end
 
   found
+end
+
+private
+
+def jumps_to?(kernel: Kernel, instr: Ir.Instr, pc: Int) -> Bool
+  instr.op.start_with?("jump") and kernel.labels[instr.args[instr.args.size - 1]] == pc
 end
