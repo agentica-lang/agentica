@@ -194,8 +194,8 @@ end
 # Removes a temporary file of this run. Only this run opens it, but on Windows a scanner (an antivirus or an indexer)
 # can hold a file just written or renamed for a moment, and the removal then fails with a sharing violation; there it
 # is tried again a few times. Elsewhere it is tried once: a failure there is permanent. A scanner that shares the file
-# for deletion lets the removal succeed and keeps the name in the folder until it lets go, which no retry shortens.
-# A file that cannot be removed is left for the sweep.
+# for deletion lets the removal succeed; on a file system without POSIX delete the name then stays in the folder until
+# it lets go, which no retry shortens. A file that cannot be removed is left for the sweep.
 def discard(path: String) -> Void
   tries = busy_tries()
   for attempt in 0...tries
@@ -357,10 +357,10 @@ def busy_tries() -> Int
   1
 end
 
-# On Windows a rename into a folder is refused while a Path.remove of another run holds that folder, and while a
-# removed `target` that a reader has open still has its name; either can leave no entry. There it is tried again, until
-# something that stays is at `target`. An old entry that could not be removed ends the tries too: it is stale, and the
-# next run writes it again.
+# On Windows a rename into a folder is refused while a removal by Agentica 0.50 or older holds that folder, and, on a
+# file system without POSIX delete, while a removed `target` that a reader has open keeps its name; either can leave
+# no entry. There it is tried again, until something that stays is at `target`. An old entry that could not be
+# removed ends the tries too: it is stale, and the next run writes it again.
 def rename_into_place(temporary: String, target: String) -> Bool
   tries = busy_tries()
   for attempt in 0...tries

@@ -133,7 +133,8 @@ also reads, and `each_line` and `foreach` default `buffer_bytes` to 65536.
   to a path that does not exist, atomically: an existing target, even an empty
   directory, is an error and never replaced, so racing programs get one winner.
   Both paths must be on one file system. It does not flush the folder:
-  `Dir.sync` the folder of `to` for durability.
+  `Dir.sync` the folder of `to` for durability. On Windows it can fail for a
+  moment while a `Path.remove` is deleting `to` or its folder: try again.
 - `Path.replace(from, to, ms)` renames the regular file `from` over `to` in one
   step: a file or a symlink (the link itself) at `to` is
   replaced, a directory is an `io.is_directory` error, and `from` is synced
