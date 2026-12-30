@@ -55,15 +55,11 @@ def write(program: Ir.Program, version: String) -> Written = write_over(program,
 
 ## Writes the program with the units of its codes (Ir.Linked.codes, in order), which are then not encoded.
 def write_units(program: Ir.Program, version: String, units: List[Unit.Unit]) -> Written
-  codes = program.linked.map { |linked: Ir.Linked| linked.codes.size }.unwrap_or(0)
-  if units.size != codes
+  if !paired?(program.linked.unwrap_or(Ir.Linked(codes: [], starts: [], numbers: Ir.no_numbers())), units)
     return Written.Failed(Problems.unpack(Failure.internal(program, "the units are not those of the program")))
   end
 
-  result = build(program, version, no_tables(), units)
-  return Written.Done(result.unwrap!.bytes) if result.ok?
-
-  Written.Failed(Problems.unpack(result.message))
+  over(program, version, no_tables(), units).written
 end
 
 ## The tables of a program that has none yet.
@@ -94,19 +90,7 @@ end
 ## each entry of those tables keeps its number, as a session of `std/code` needs (compiler/session/). The file
 ## has only the entries after the seed's, and of each source of the seed only the text it gained since, which the
 ## session's child loads over that program (vm/loader.c, a session load). Over no tables, it is the whole file.
-def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> Over
-  if version == ""
-    return Over(
-      written: Written.Failed(Problems.unpack(Failure.internal(program, "the Agentica version is empty"))),
-      tables: seed,
-    )
-  end
-
-  result = build(program, version, seed, [])
-  return Over(written: Written.Done(result.unwrap!.bytes), tables: result.unwrap!.tables) if result.ok?
-
-  Over(written: Written.Failed(Problems.unpack(result.message)), tables: seed)
-end
+def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> Over = over(program, version, seed, [])
 
 ## Writes what the roots of the program share; `root_file` then gives the file of each.
 def write_shared(program: Ir.Program, version: String) -> Sharing
@@ -237,6 +221,35 @@ def typed?(function: Ir.Function) -> Bool
       _ -> false
     end
   end
+end
+
+# Each unit is of the file of its code, and has its functions.
+def paired?(linked: Ir.Linked, units: List[Unit.Unit]) -> Bool
+  return false if units.size != linked.codes.size
+
+  for at in 0...units.size
+    code = linked.codes[at]
+    return false if units[at].file != linked.numbers.files[code.file]
+
+    names = code.units.map do |unit: Ir.Unit| unit.function.function.name end
+    return false if units[at].functions.map { |encoded: Function.Encoded| encoded.function.name } != names
+  end
+
+  true
+end
+
+def over(program: Ir.Program, version: String, seed: Function.Tables, units: List[Unit.Unit]) -> Over
+  if version == ""
+    return Over(
+      written: Written.Failed(Problems.unpack(Failure.internal(program, "the Agentica version is empty"))),
+      tables: seed,
+    )
+  end
+
+  result = build(program, version, seed, units)
+  return Over(written: Written.Done(result.unwrap!.bytes), tables: result.unwrap!.tables) if result.ok?
+
+  Over(written: Written.Failed(Problems.unpack(result.message)), tables: seed)
 end
 
 def build(program: Ir.Program, version: String, seed: Function.Tables, units: List[Unit.Unit]) -> Result[Built]

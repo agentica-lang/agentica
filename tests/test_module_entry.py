@@ -14,6 +14,9 @@ import pytest
 from tests.agentica_test import FIXTURES, ROOT, compile_agc, run_vm, scaled, vm_environment
 from tests.frontend_support import HERMETIC_ENVIRONMENT, fixture_roots
 
+TINY = """def next(n: Int) -> Int = n + 1
+"""
+
 LIB = """SIZES = [1, 2, 3]
 NAMES = {"a": 1, "b": 2}
 LIMIT = 7
@@ -43,6 +46,7 @@ end
 
 ROOT_TEXT = """import Lib from "lib"
 import Regex from "std/regex"
+import Tiny from "tiny"
 
 WORDS = ["x", "y"]
 
@@ -52,10 +56,15 @@ def main() -> Void
   lines = WORDS.map do |word: String| "#{word} #{total}" end
   lines.each do |line: String| puts(line) end
   puts(Lib.area(Lib.Shape.Box(2, 3)) + Lib.area(Lib.BEST))
+  puts(Tiny.next(1))
   puts(Regex.match?("ab", /a+b/))
   puts(JSON.decode("{\\"n\\": 3}", Lib.Opts).unwrap!.n)
 end
 """
+
+# A type deeper than the front end takes, in the place of DEEP in the facts: too deep for json.dumps too.
+DEEP = "@deep@"
+DEEP_TYPE = '{"tag":"List","values":[' * 20_000 + '{"tag":"Int","values":[]}' + "]}" * 20_000
 
 KEYS = {"facts", "files", "code", "constants"}
 
@@ -76,6 +85,7 @@ def run_driver(driver, *args, stdin=""):
 def entries(driver, tmp_path_factory):
     """The program and the entries of its modules: std/regex, lib and the root among them."""
     folder = tmp_path_factory.mktemp("program")
+    (folder / "tiny.agc").write_text(TINY, encoding="utf-8")
     (folder / "lib.agc").write_text(LIB, encoding="utf-8")
     (folder / "root.agc").write_text(ROOT_TEXT, encoding="utf-8")
     out = folder / "entries"
@@ -104,7 +114,9 @@ def held_of(data):
 def signed(data, held=None, code=None, spans=None):
     """The entry with other pieces, and a head that is right for them."""
     lines, pieces = cut(data)
-    pieces[0] = pieces[0] if held is None else json.dumps(held, ensure_ascii=False, separators=(",", ":")).encode()
+    if held is not None:
+        facts = json.dumps(held, ensure_ascii=False, separators=(",", ":"))
+        pieces[0] = facts.replace(json.dumps(DEEP), DEEP_TYPE).encode()
     pieces[1] = pieces[1] if code is None else code
     pieces[2] = pieces[2] if spans is None else spans
     body = b"".join(pieces)
@@ -142,6 +154,16 @@ def test_the_entries_of_every_program_give_it_again(driver):
     assert sum(line.endswith(" same") for line in lines) > 200
 
 
+def test_a_line_that_is_no_character_gives_no_entry(driver, tmp_path):
+    roots = []
+    for lines in (55_290, 55_400, 57_400):
+        path = tmp_path / ("lines-%d.agc" % lines)
+        path.write_text("\n" * lines + "def main() -> Void\n  puts(1)\nend\n", encoding="utf-8")
+        roots.append(path)
+    answers_of = [line.split(" ", 1)[1].split(":")[0] for line in run_driver(driver, "round", "stdlib", *roots)]
+    assert answers_of == ["same", "refused", "same"]
+
+
 def test_a_cut_a_flipped_and_a_foreign_entry_are_refused(driver, entries, tmp_path):
     draw = random.Random(1)
     cases = []
@@ -174,6 +196,7 @@ def test_the_reader_refuses_each_wrong_fact_of_an_entry_with_a_right_digest(driv
     def change(name, edit):
         changed = copy.deepcopy(held)
         edit(changed)
+        assert name not in cases
         cases[name] = (at, signed(data, held=changed))
 
     def of_function(field, value):
@@ -209,14 +232,24 @@ def test_the_reader_refuses_each_wrong_fact_of_an_entry_with_a_right_digest(driv
             values=[{"tag": "Block", "values": []}, added + 10 ** 6 * (added > 0)]))
     change("a type", lambda new: values_of(new).__setitem__(0, {
         "tag": "Constant", "values": [{"tag": "Type", "values": [{"tag": "Int", "values": []}]}]}))
+    change("a deep type of a value", lambda new: values_of(new).__setitem__(named, {
+        "tag": "Number", "values": [{"tag": "TypeConst", "values": [DEEP]}, 0]}))
+    for field in ("targets", "constant_targets"):
+        change("a deep type of the %s" % field, lambda new: new["facts"][field].append(DEEP))
+    literal = next(n for n, constant in enumerate(held["facts"]["constants"]) if constant.get("literal"))
+    change("a type as a literal", lambda new: new["facts"]["constants"][literal].update(
+        literal={"tag": "Type", "values": [{"tag": "Int", "values": []}]}))
+    change("two constants with one name", lambda new: new["facts"]["constants"].append(
+        new["facts"]["constants"][literal]))
     starts = held["code"]["starts"]
     for name, wrong in (("no", []), ("first", [1] + starts[1:]), ("down", [0, 2 ** 62] + starts[2:]),
                         ("more", starts[:-1] + [10 ** 9]), ("fewer", starts[:-1])):
         change("starts %s" % name, lambda new: new["code"].update(starts=wrong))
     for wrong in ([-1], [0, 0], [2, 1], [len(starts)], [2 ** 62]):
         change("shared %r" % wrong, lambda new: new["code"].update(shared=wrong))
-    for wrong in ([], held["files"] * 2, ["nowhere"] + held["files"][1:], held["files"] + ["more"] * 70000):
-        change("files %d %s" % (len(wrong), wrong[:1]), lambda new: new.update(files=wrong))
+    for wrong in ([], held["files"] * 2, ["nowhere"] + held["files"][1:], held["files"] + ["more"],
+                  held["files"] + ["more %d" % more for more in range(70_000)]):
+        change("files %d %s" % (len(wrong), wrong[:2]), lambda new: new.update(files=wrong))
     change("a constant less", lambda new: new["constants"].pop())
     change("constants in another order", lambda new: new["constants"].reverse())
     change("a function of the facts", lambda new: new["facts"]["functions"].reverse())
@@ -314,12 +347,15 @@ def shape_of(value, path, out):
     elif isinstance(value, list):
         for item in value:
             shape_of(item, path + "[]", out)
+    else:
+        out.add("%s %s" % (path, type(value).__name__))
     return out
 
 
 def test_another_shape_of_the_entry_has_another_format(entries):
-    """An entry of an older compiler must not be read. When this fails, raise FORMAT of module_entry.agc and write its
-    new number and the new digest here. The version of the bytecode format is in the head, so it needs neither."""
+    """An entry of another format must not be read. When this fails, raise FORMAT of module_entry.agc and write its new
+    number and the new values here. The version of the bytecode format is in the head, so it needs no new number, and
+    neither does a module that now lowers to other code: write only the new values then."""
     source = (ROOT / "compiler" / "bytecode" / "module_entry.agc").read_text(encoding="utf-8")
     tables = (ROOT / "compiler" / "bytecode" / "bytecode_tables.agc").read_text(encoding="utf-8")
     format_number = re.search(r"^FORMAT = (\d+)$", source, re.MULTILINE).group(1)
@@ -329,4 +365,6 @@ def test_another_shape_of_the_entry_has_another_format(entries):
         assert data.startswith(("agentica-module %s %s\n" % (format_number, bytecode)).encode())
         shape_of(held_of(data), "", shape)
     digest = hashlib.sha256("\n".join(sorted(shape)).encode()).hexdigest()[:16]
-    assert (format_number, digest) == ("1", "2114b810a831e9a2")
+    tiny = next(data for data in entries[1].values() if held_of(data)["facts"]["key"].endswith("tiny.agc"))
+    pieces = hashlib.sha256(b"".join(cut(tiny)[1][1:])).hexdigest()[:16]
+    assert (format_number, digest, pieces) == ("1", "e80b9402e052fc29", "4e5077d0a23203ac")

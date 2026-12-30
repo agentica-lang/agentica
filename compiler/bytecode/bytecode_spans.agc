@@ -20,6 +20,12 @@ struct Runs
   far: List[Int]
 end
 
+## A span and the number in the program of its file.
+struct Place
+  file: Int
+  span: Source.Span
+end
+
 ## The span table of a program: the number of each run that another unit or a later program may have too, by its key,
 ## the bytes of the spans, and how many there are.
 struct Table
@@ -136,6 +142,14 @@ def span_key(file: Int, span: Source.Span) -> String
   start = span.start
   stop = span.stop
   "#{file},#{start.line},#{start.column},#{stop.line},#{stop.column}"
+end
+
+## The span with that number in the bytes. Its offsets are 0.
+def at(spans: Bytes, index: Int) -> Place
+  first = index * SPAN_SIZE
+  start = Source.Position(offset: 0, line: number_at(spans, first + 4), column: number_at(spans, first + 8))
+  stop = Source.Position(offset: 0, line: number_at(spans, first + 12), column: number_at(spans, first + 16))
+  Place(file: number_at(spans, first), span: Source.Span(start: start, stop: stop))
 end
 
 ## The key of the run of the spans from `start` to `stop` of the bytes.

@@ -1,3 +1,4 @@
+import Function from "../../../../compiler/bytecode/bytecode_function"
 import Unit from "../../../../compiler/bytecode/bytecode_unit"
 import Writer from "../../../../compiler/bytecode/bytecode_writer"
 import Entry from "../../../../compiler/bytecode/module_entry"
@@ -10,6 +11,7 @@ import State from "../../../../compiler/lower/lower_state"
 import Lowering from "../../../../compiler/lower/lowering"
 import Env from "../../../../compiler/modules/link_env"
 import Linker from "../../../../compiler/modules/linker"
+import Source from "../../../../compiler/syntax/source"
 
 # A program ready to join: what lowering gives, its parts, its sources with those of the constants it does not build,
 # and the number of each file by its stable name.
@@ -104,25 +106,41 @@ def home(part: State.Part) -> String = part.key.split("#")[0]
 def entries_of(held: Case) -> Result[List[Bytes]]
   entries: List[Bytes] = []
   for at in 0...held.parts.size
-    part = held.parts[at]
-    code = Ir.Code(file: home(part), constant: false, units: part.units)
-    constants: List[Unit.Unit] = []
-    for unit in units_of(part).drop(part.units.size)
-      alone = Ir.Code(file: home(part), constant: true, units: [unit])
-      constants = constants.push(try Unit.of_code(held.program, alone, held.files, true))
-    end
-
-    module = Entry.Module(
-      part: part,
-      code: try Unit.of_code(held.program, code, held.files, false),
-      constants: constants,
-    )
-
-    entries = entries.push(try Entry.write("#{at}", module, held.files.keys))
+    entries = entries.push(try Entry.write("#{at}", try module_of(held, held.parts[at]), held.files.keys))
   end
 
   ok(entries)
 end
+
+def module_of(held: Case, part: State.Part) -> Result[Entry.Module]
+  code = Ir.Code(file: home(part), constant: false, units: part.units)
+  constants: List[Unit.Unit] = []
+  for unit in units_of(part).drop(part.units.size)
+    alone = Ir.Code(file: home(part), constant: true, units: [unit])
+    constants = constants.push(try Unit.of_code(held.program, alone, held.files, true))
+  end
+
+  ok(Entry.Module(part: part, code: try Unit.of_code(held.program, code, held.files, false), constants: constants))
+end
+
+def without_units(part: State.Part) -> State.Part
+  part.with(units: [], constants: part.constants.map(&without_unit), regexes: part.regexes.map(&without_unit))
+end
+
+def without_unit(constant: State.Constant) -> State.Constant = constant.with(unit: none)
+
+# An entry keeps neither the keys of the runs nor the offsets of the spans.
+def as_read(unit: Unit.Unit) -> Unit.Unit
+  unit.with(keys: {}, functions: unit.functions.map(&no_offsets), blocks: unit.blocks.map(&no_offsets))
+end
+
+def no_offsets(encoded: Function.Encoded) -> Function.Encoded
+  span = encoded.function.span
+  bare = Source.Span(start: no_offset(span.start), stop: no_offset(span.stop))
+  encoded.with(function: encoded.function.with(span: bare))
+end
+
+def no_offset(place: Source.Position) -> Source.Position = place.with(offset: 0)
 
 # The program that the entries give, against the one that is written with no entry.
 def same_program(held: Case, entries: List[Bytes], whole: Bytes) -> Result[String]
@@ -181,6 +199,12 @@ def round(root: String, settings: Env.Settings) -> Result[String]
       code: Entry.unit(entry.code, spans, file, false),
       constants: entry.constants.values.map { |code: Entry.Code| Entry.unit(code, spans, file, true) },
     )
+
+    before = try module_of(held, held.parts[at])
+    return ok("ANOTHER PART") if module.part != without_units(before.part)
+    if [module.code].concat(module.constants) != [before.code].concat(before.constants).map(&as_read)
+      return ok("ANOTHER UNIT")
+    end
 
     return ok("ANOTHER ENTRY") if try Entry.write("#{at}", module, held.files.keys) != entries[at]
   end

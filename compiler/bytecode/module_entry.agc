@@ -5,10 +5,12 @@
 ##
 ## The bytes are a head of three lines (the format, the key, the sizes of the three pieces and the SHA-256 of all
 ## three), then the facts as JSON, the code of the functions, and the spans, each as five characters of UTF-32: the
-## mark of its file, the line and the column of its start, and those of its end. `read` refuses whatever `write` does
-## not make with an error, which a caller takes as if there were no entry. The digest finds accidents and is no
-## signature. What is not checked here is what an instruction does with its operands and whether a span is in the text
-## of its file: the loader of the VM does that.
+## mark of its file, the line and the column of its start, and those of its end. The functions and the
+## constants that a function names (Ir.Named.callees and reads) are in the values of its holes.
+##
+## `read` refuses what the join could not use, with an error that a caller takes as if there were no entry. The digest
+## finds accidents and is no signature. What is not checked here is what an instruction does with its operands and
+## whether a span is in the text of its file: the loader of the VM does that.
 
 import Ir from "../lower/ir"
 import Ref from "../lower/lower_ref"
@@ -20,9 +22,9 @@ import Spans from "bytecode_spans"
 import {FORMAT_VERSION, MAX_U16} from "bytecode_tables"
 import Unit from "bytecode_unit"
 
-## The format of an entry. Add one when a struct below, or a type in one, changes shape or meaning, or when the same
-## module lowers or encodes to something else. The version of the bytecode format is in the head beside it, so that one
-## needs no change here.
+## The format of an entry. Add one when a struct below, or a type in one, changes shape or meaning. The version of the
+## bytecode format is in the head beside it. The key must have the identity of the compiler, since another one may give
+## the same module other code: that is the duty of the caller.
 FORMAT = 1
 
 ## A module to write: its part, the code of its functions, and that of each constant that is no literal, in the order
@@ -58,9 +60,6 @@ end
 def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
   return error("the key of an entry is one line") if key.include?("\n")
 
-  wanted = initialized(module.part)
-  return error("a constant has no code") if wanted.size != module.constants.size
-
   units = [module.code].concat(module.constants)
   marked = try with_marks(Bytes.concat(units.map do |unit: Unit.Unit| unit.spans end), files)
   held = Held(
@@ -70,6 +69,8 @@ def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
     constants: try all(module.constants.map do |unit: Unit.Unit| held_unit(unit) end),
   )
 
+  try check_facts(held)
+  try span_count(try marked.spans.decode("utf-32le"), marked.files)
   code = units.flat_map do |unit: Unit.Unit|
     unit.functions.concat(unit.blocks).map do |encoded: Function.Encoded| encoded.code end
   end
@@ -126,7 +127,9 @@ end
 def unit(code: Code, spans: Bytes, file: Int, every: Bool) -> Unit.Unit
   starts = code.starts
   own = spans.slice(code.spans * Spans.SPAN_SIZE, starts[starts.size - 1] * Spans.SPAN_SIZE)
-  Unit.of_read(file, code.functions, code.blocks, code.values, starts, own, code.shared, every)
+  functions = code.functions.map do |encoded: Function.Encoded| placed(encoded, starts, own) end
+  blocks = code.blocks.map do |encoded: Function.Encoded| placed(encoded, starts, own) end
+  Unit.of_read(file, functions, blocks, code.values, starts, own, code.shared, every)
 end
 
 private
@@ -139,6 +142,12 @@ MARK = 1_048_576
 
 # The first number that is no character. A file with so many lines has no entry that can be read.
 FIRST_NO_CHAR = 55_296
+
+# The most files that the spans of an entry are in: each costs a pass over all its spans.
+MAX_FILES = 256
+
+# The deepest type of an entry, which is that of the checker (Check.nesting_limit): later stages recurse on a type.
+MAX_DEPTH = 1000
 
 # The bytes of an instruction. A hole is in its last four.
 INSTRUCTION = 8
@@ -307,8 +316,6 @@ def with_marks(spans: Bytes, files: List[String]) -> Result[Marked]
     number = spans.slice(at, 4)
     if !marks.has_key?(number)
       mark = used.size
-      return error(bad("too many files")) if mark > MAX_U16
-
       marks = marks.put(number, try Bytes.from_list([mark % 256, mark / 256, 16, 0]))
       used = used.push(files[number[0] + number[1] * 256 + number[2] * 65_536])
     end
@@ -320,16 +327,23 @@ def with_marks(spans: Bytes, files: List[String]) -> Result[Marked]
   ok(Marked(spans: Bytes.concat(out), files: used))
 end
 
-# How many spans the text has: five characters each, a mark of `files` first and no mark or zero after it.
+# How many spans the text has: five characters each, a mark of `files` first and no mark or zero after it. The files
+# are in the order of their first use.
 def span_count(text: String, files: List[String]) -> Result[Int]
   return ok(0) if text == "" and files.empty?
-  return error(bad("the files")) if files.empty? or files.size > MAX_U16 or files.uniq.size != files.size
+  return error(bad("the files")) if files.empty? or files.size > MAX_FILES or files.uniq.size != files.size
   return error(bad("a span")) if text.include?(try char(0))
 
   first = try char(MARK)
   same = text
-  for at in 1...files.size
-    same = same.replace(try char(MARK + at), first)
+  last = -1
+  for at in 0...files.size
+    mark = try char(MARK + at)
+    place = text.index_of(mark).unwrap_or(-1)
+    return error(bad("the files")) if place <= last
+
+    last = place
+    same = same.replace(mark, first)
   end
 
   spans = same.split(first)
@@ -354,7 +368,51 @@ def check_facts(held: Held) -> Result[Void]
 
   return error(bad("a constant has no code")) if wanted != built
 
+  constants = part.constants.concat(part.regexes)
+  if constants.map { |constant: Lowering.Constant| constant.body.name }.uniq.size != constants.size
+    return error(bad("two constants with one name"))
+  end
+
+  return error(bad("a constant")) if constants.any? { |constant: Lowering.Constant| type?(constant.literal) }
+  return error(bad("a type")) if deep?(part.targets.concat(part.constant_targets))
+
   ok()
+end
+
+def type?(literal: Optional[Ir.Imm]) -> Bool
+  case literal
+    some(Ir.Imm.Type(_)) -> true
+    _ -> false
+  end
+end
+
+# One of the types is deeper than any that the checker takes.
+def deep?(types: List[Types.Type]) -> Bool
+  level = types
+  depth = 0
+  while !level.empty?
+    return true if depth == MAX_DEPTH
+
+    depth += 1
+    level = level.flat_map(&inner)
+  end
+
+  false
+end
+
+def inner(type: Types.Type) -> List[Types.Type]
+  case type
+    Types.Type.Struct(_, items) -> items
+    Types.Type.Enum(_, items) -> items
+    Types.Type.Fn(items, result) -> items.push(result)
+    Types.Type.Map(key, value) -> [key, value]
+    Types.Type.ATS(key, value) -> [key, value]
+    _ ->
+      item = Types.item(type)
+      return [] if Types.unknown?(item)
+
+      [item]
+  end
 end
 
 # The units, each with its pieces of the code and its place in the spans, which they use up.
@@ -401,6 +459,15 @@ def codes_of(units: List[HeldUnit], code: Bytes, spans: Int) -> Result[List[Code
   ok(found)
 end
 
+# A function with the file and the place that its own run says; `<start>` takes them from that of a constant.
+# The offset
+# in the text is not kept.
+def placed(encoded: Function.Encoded, starts: List[Int], spans: Bytes) -> Function.Encoded
+  found = Spans.at(spans, starts[encoded.own])
+  encoded.with(function: encoded.function.with(file: found.file, span: found.span))
+end
+
+# Its file and its span are those of `placed`.
 def encoded(held: HeldFunction, code: Bytes, stop: Int) -> Function.Encoded
   place = Source.Position(offset: 0, line: 1, column: 1)
   function = Ir.Function(
@@ -486,7 +553,10 @@ def width(value: Function.Value, blocks: Int) -> Result[Int]
 
           named(name, 0, 2)
         Ref.Ref.VariantConst(name) -> named(name, added, 4)
-        Ref.Ref.TypeConst(_) -> named("type", added, 4)
+        Ref.Ref.TypeConst(type) ->
+          return error(bad("a type")) if deep?([type])
+
+          named("type", added, 4)
       end
   end
 end
@@ -544,6 +614,7 @@ def checked(held: HeldFunction, unit: HeldUnit, widths: List[Int], code: Bytes, 
   end
 
   return error(bad("a run")) if runs >= unit.starts.size
+  return error(bad("the place of a function")) if unit.starts[held.own + 1] - unit.starts[held.own] != 1
 
   ok(Met(values: values, runs: runs, at: met.at + size))
 end
