@@ -94,6 +94,21 @@ struct Numbers
   names: Map[String, String]
 end
 
+## The code of a module, or of a constant that the program builds, as units that hold names. file is its key.
+struct Code
+  file: String
+  constant: Bool
+  units: List[Unit]
+end
+
+## The functions of a program before the join, which are those of the units in order, then `starts` (`<start>`, or
+## nothing), then the blocks of the units in the same order.
+struct Linked
+  codes: List[Code]
+  starts: List[Function]
+  numbers: Numbers
+end
+
 ## A struct of the table. decodable says that JSON.decode may build it, and types then lists its field types in field
 ## order. defaults, when not empty, has the default of each field in field order, for a key JSON.decode misses.
 struct StructDef
@@ -151,7 +166,9 @@ end
 ## the constant of each slot. entry is the index in functions of the
 ## function the VM starts: `main`, or `<start>` when globals is above zero. The span is the root file's. written maps
 ## the linker prefix of a std/ module ("@3::") to the alias the program imports it with ("HTTP"), so the bytecode names
-## its records and enums as written (HTTP.Download).
+## its records and enums as written (HTTP.Download). linked, when there is one, is the program before the join: the
+## writer reads it and not functions. Only a program that nothing changes before it is written has it
+## (Lowering.lower_for_writer, which leaves functions empty, and lower_roots).
 struct Program
   sources: List[SourceFile]
   structs: List[StructDef]
@@ -164,6 +181,7 @@ struct Program
   span: Source.Span
   global_names: List[String] = []
   roots: List[Root] = []
+  linked: Optional[Linked] = none
 end
 
 ## One root of a program that several share (Lowering.lower_roots): what its own file has, so that the bytes written
@@ -186,6 +204,8 @@ struct Root
   names: Map[Int, String]
   written: Map[String, String]
 end
+
+def no_numbers() -> Numbers = Numbers(functions: {}, structs: {}, variants: {}, slots: {}, files: {}, names: {})
 
 ## True when the source file at index file is a file of the prelude: the functions lowered from it are the prelude
 ## functions, which the bytecode flags and the VM reports at the call of the user.

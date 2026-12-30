@@ -16,10 +16,12 @@ import Types from "../syntax/types"
 import Wire from "bytecode_bytes"
 import Failure from "bytecode_failure"
 import Function from "bytecode_function"
+import Join from "bytecode_join"
 import Pool from "bytecode_pool"
 import Spans from "bytecode_spans"
 import {FORMAT_VERSION, MAX_U16} from "bytecode_tables"
 import JsonTypes from "bytecode_types"
+import Unit from "bytecode_unit"
 
 ## The result of writing: the bytes of the file, or the first problem (BYTECODE-LIMIT or BYTECODE-INTERNAL).
 enum Written
@@ -58,7 +60,7 @@ def no_tables() -> Function.Tables
     constants: Pool.empty(),
     updates: Pool.empty(),
     builtins: Pool.empty(),
-    spans: Pool.empty(),
+    spans: Spans.Table(index: {}, chunks: Wire.start(), count: 0),
     types: Pool.empty(),
     written: Function.Written(
       functions: empty,
@@ -267,26 +269,37 @@ def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
   )
 
   built = try JsonTypes.build(program, struct_index, enum_index, start.types, sections)
-  typed = try typed_constants(program, struct_index, enum_index, built.types, held.functions.count)
+  typed = Typed(functions: [], types: built.types)
+  if program.linked.none?
+    typed = try typed_constants(program, struct_index, enum_index, built.types, held.functions.count)
+  end
+
   json = built.with(types: typed.types)
   # The span of the program is the first run of the span table.
-  tables = start.with(spans: Spans.intern_one(start.spans, 0, program.span).pool, types: json.types)
+  first = Spans.span_key(0, program.span)
+  spans = start.spans
+  if !spans.index.has_key?(first)
+    spans = Spans.Table(
+      index: spans.index.put(first, spans.count),
+      chunks: Wire.add(spans.chunks, Spans.span_bytes(0, program.span)),
+      count: spans.count + 1,
+    )
+  end
+
+  joined = try joined_functions(program, typed.functions, start.with(spans: spans, types: json.types), first)
+  tables = joined.tables
+  count = held.functions.count + joined.count
   functions = Wire.start()
   pieces: List[Bytes] = []
-  extra = program.roots.flat_map do |root: Ir.Root| [root.start.unwrap_or(root.other), root.other] end
-  for function in typed.functions.concat(extra)
-    encoded = try Function.encode(program, tables, function)
-    tables = encoded.tables
-    if program.roots.size == 0
-      functions = Wire.add_all(functions, encoded.parts)
-    else
-      pieces = pieces.push(try Wire.join(encoded.parts))
-    end
+  if program.roots.size == 0
+    functions = Wire.of_bytes(joined.records)
+  else
+    pieces = joined.records
   end
 
   found = field_defaults(program, tables.constants, start.written.defaults)
   written = Function.Written(
-    functions: Wire.Prefix(count: program.functions.size, records: program.functions.size, chunks: functions),
+    functions: Wire.Prefix(count: count, records: count, chunks: functions),
     structs: struct_records(program, start.written.structs),
     enums: enum_records(program, start.written.enums),
     decodable: json.decodable,
@@ -302,6 +315,53 @@ def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
   ok(Sections(tables: tables, json: json, pieces: pieces))
 end
 
+# The records of the functions, and those of the `start` and the `other` of each root after them. A program that is
+# joined already (Ir.Program.linked), such as that of a session, is one unit: its functions `fresh`. `first` is the key
+# of the first run.
+def joined_functions(
+  program: Ir.Program,
+  fresh: List[Ir.Function],
+  tables: Function.Tables,
+  first: String,
+) -> Result[Join.Joined]
+  linked = program.linked.unwrap_or(Ir.Linked(codes: [], starts: fresh, numbers: Ir.no_numbers()))
+  extra = program.roots.flat_map do |root: Ir.Root| [root.start.unwrap_or(root.other), root.other] end
+  units: List[Unit.Unit] = [try Unit.of_numbered(program, linked.starts), try Unit.of_numbered(program, extra)]
+  base = linked.starts.size
+  seen: Set[String] = Set.new([])
+  for code in linked.codes
+    unit = try Unit.of_code(program, code, linked.numbers.files, code.constant or seen.include?(code.file))
+    seen = seen.add(code.file)
+    units = units.push(unit)
+    base += unit.functions.size
+  end
+
+  units = Join.met(units, first)
+  starts = units[0]
+  others = units[1]
+  units = units.drop(2)
+  site = Join.Site(program: program, numbers: linked.numbers, whole: program.roots.size > 0)
+  joined = Join.Joined(tables: tables, records: [], count: 0)
+  known: List[Join.Known] = []
+  bases: List[Int] = []
+  for unit in units
+    step = try Join.add(site, joined, unit, Join.nothing_known(), unit.functions, base)
+    joined = step.joined
+    known = known.push(step.known)
+    bases = bases.push(base)
+    base += unit.blocks.size
+  end
+
+  joined = (try Join.add(site, joined, starts, Join.nothing_known(), starts.functions, 0)).joined
+  for at in 0...units.size
+    joined = (try Join.add(site, joined, units[at], known[at], units[at].blocks, bases[at])).joined
+  end
+
+  count = joined.count
+  joined = (try Join.add(site, joined, others, Join.nothing_known(), others.functions, 0)).joined
+  ok(joined.with(count: count))
+end
+
 # The file: its sections in order, each with what the tables have after the seed.
 def assemble(program: Ir.Program, version: String, seed: Function.Tables, sections: Sections) -> Result[Bytes]
   held = seed.written
@@ -310,7 +370,8 @@ def assemble(program: Ir.Program, version: String, seed: Function.Tables, sectio
   written = tables.written
   head = try sources(header(version), program, held.texts)
   out = head
-    |> pool_section(tables.spans, seed.spans)
+    |> Wire.add(Wire.u32(tables.spans.count - seed.spans.count))
+    |> Wire.add_all(tables.spans.chunks)
     |> pool_section(tables.constants, seed.constants)
     |> records(written.structs, held.structs)
     |> pool_section(json.types, seed.types)
@@ -345,7 +406,7 @@ def unwritten(seed: Function.Tables) -> Function.Tables
     constants: blank(seed.constants),
     updates: blank(seed.updates),
     builtins: blank(seed.builtins),
-    spans: blank(seed.spans),
+    spans: seed.spans.with(chunks: Wire.start()),
     types: blank(seed.types),
     written: held.with(
       functions: blank_records(held.functions),

@@ -3,6 +3,7 @@
 ## both run it.
 
 import Front from "../analysis/front"
+import Marks from "../aot/marks"
 import Kernels from "kernels"
 import BytecodeCache from "../io/bytecode_cache"
 import BytecodeStore from "../io/bytecode_store"
@@ -20,7 +21,7 @@ end
 
 ## Lowers a checked program and writes its bytes. The header names `settings.version`. No C is built.
 def build(front: Front.Checked, settings: Env.Settings) -> Compiled
-  case Lowering.lower(front.linked, front.checked)
+  case Lowering.lower_for_writer(front.linked, front.checked)
     Lowering.Lowered.Failed(problem) -> Compiled.Rejected(problem)
     Lowering.Lowered.Done(program) -> written(Writer.write(program, settings.version))
   end
@@ -30,7 +31,7 @@ end
 ## bytecode cache of `plan` (io/bytecode_cache.agc). Neither the C nor the cache fails a compile: a plan that is off,
 ## or an entry that cannot be written, changes nothing.
 def build_cached(front: Front.Checked, settings: Env.Settings, plan: BytecodeCache.Plan) -> Compiled
-  case Lowering.lower(front.linked, front.checked)
+  case lowered(front)
     Lowering.Lowered.Failed(problem) -> Compiled.Rejected(problem)
     Lowering.Lowered.Done(program) ->
       case Writer.write(program, settings.version)
@@ -52,6 +53,13 @@ def compile(path: String, settings: Env.Settings) -> Compiled
 end
 
 private
+
+# The C of marked functions is made from the joined ones.
+def lowered(front: Front.Checked) -> Lowering.Lowered
+  return Lowering.lower_for_writer(front.linked, front.checked) if Marks.of(front.checked).marked.empty?
+
+  Lowering.lower(front.linked, front.checked)
+end
 
 def written(result: Writer.Written) -> Compiled
   case result

@@ -15,7 +15,9 @@ import Types from "../../../../compiler/syntax/types"
 SCENARIOS = [
   "globals-ok", "globals-over", "structs-over", "variants-over", "fields-over", "payload-over", "registers-ok",
   "registers-over", "types-deep-ok", "types-deep-over", "steps-merged", "labels", "unknown-op", "missing-label",
-  "operand-range", "operand-wide", "operand-count", "operand-short",
+  "operand-range", "operand-wide", "operand-count", "operand-short", "named-short", "join-names", "join-numbers",
+  "join-narrow-over", "join-missing-name", "join-first-limit", "join-shared-spans",
+  "join-shared-spans-numbered",
 ]
 
 SLOW_SCENARIOS = ["structs-ok", "types-over", "updates-ok", "updates-over"]
@@ -143,8 +145,94 @@ def updates(count: Int) -> List[Ir.Instr]
   return body.push(instr("return", [0], 1, 32))
 end
 
+# A program before the join: a module with no code, and one whose function calls `g` and builds an `S`, which have
+# these numbers.
+def linked(function: Int, struct_number: Int, names: Map[String, String]) -> Ir.Program
+  body = [
+    instr("call", [0, 0], 0, 31).with(name: "b::g"),
+    instr("struct", [0, 0, 0], 0, 32).with(name: "b::S"),
+    instr("return", [0], 0, 33),
+  ]
+  named = Ir.Named(function: function("f", 2, body).with(file: 0), files: ["b"])
+  numbers = Ir.Numbers(
+    functions: {"g": function},
+    structs: {"S": struct_number},
+    variants: {},
+    slots: {},
+    files: {"a": 0, "b": 1},
+    names: names,
+  )
+  codes = [
+    Ir.Code(file: "a", constant: false, units: []),
+    Ir.Code(file: "b", constant: false, units: [Ir.Unit(function: named, blocks: {})]),
+  ]
+  return with_functions([]).with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
+end
+
+# Two functions with too many registers: a block of the first module and, before it in the program, the function of the
+# second.
+def two_over() -> Ir.Program
+  over = Ir.Named(function: function("over", 65536, []).with(file: 0), files: ["a"])
+  fine = Ir.Named(function: function("fine", 1, []).with(file: 0), files: ["a"])
+  numbers = Ir.Numbers(functions: {}, structs: {}, variants: {}, slots: {}, files: {"a": 0, "b": 1}, names: {})
+  codes = [
+    Ir.Code(file: "a", constant: false, units: [Ir.Unit(function: fine, blocks: {0: over})]),
+    Ir.Code(file: "b", constant: false, units: [Ir.Unit(function: over.with(files: ["b"]), blocks: {})]),
+  ]
+  return with_functions([]).with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
+end
+
+# Three modules, each with one function: the code of the first two has a span of the third between two of their own, as
+# the default of a field has, and the third has it too. The program has that span once, as it has when one walk numbers
+# the functions (by_name false).
+def shared_spans(by_name: Bool) -> Ir.Program
+  files = ["a", "b", "c"]
+  numbers = Ir.Numbers(
+    functions: {},
+    structs: {},
+    variants: {},
+    slots: {},
+    files: {"a": 0, "b": 1, "c": 2},
+    names: {},
+  )
+  codes: List[Ir.Code] = []
+  functions: List[Ir.Function] = []
+  for at in 0...3
+    shared = (2 - at).clamp(0, 1)
+    body = [instr("step", [], 0, 31), instr("move", [0, 1], shared, 40), instr("return", [0], 0, 32)]
+    made = function("f", 2, body).with(file: 0)
+    unit = Ir.Unit(function: Ir.Named(function: made, files: [files[at], "c"]), blocks: {})
+    codes = codes.push(Ir.Code(file: files[at], constant: false, units: [unit]))
+    numbered = body.map do |entry: Ir.Instr| entry.with(file: [at, 2][entry.file]) end
+    functions = functions.push(made.with(file: at, body: numbered))
+  end
+
+  base = with_functions(functions)
+  third = Ir.SourceFile(file: "c.agc", name: "c.agc", text: "three\n")
+  found = base.with(sources: base.sources.push(third))
+  return found if !by_name
+
+  return found.with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
+end
+
 def scenario(name: String) -> Ir.Program
-  if name == "globals-ok"
+  names = {"b::g": "g", "b::S": "S"}
+  if name == "join-names"
+    return linked(65536, 65535, names)
+  elsif name == "join-numbers"
+    body = [instr("call", [0, 65536], 1, 31), instr("struct", [0, 0, 65535], 1, 32), instr("return", [0], 1, 33)]
+    return with_body(2, body)
+  elsif name == "join-narrow-over"
+    return linked(1, 65536, names)
+  elsif name == "join-missing-name"
+    return linked(1, 1, {})
+  elsif name == "join-first-limit"
+    return two_over()
+  elsif name == "join-shared-spans"
+    return shared_spans(true)
+  elsif name == "join-shared-spans-numbered"
+    return shared_spans(false)
+  elsif name == "globals-ok"
     return program([], [], [], 65535)
   elsif name == "globals-over"
     return program([], [], [], 65536)
@@ -208,6 +296,8 @@ def scenario(name: String) -> Ir.Program
     return with_body(2, [instr("call", [0, 4294967296], 1, 31)])
   elsif name == "operand-short"
     return with_body(2, [instr("move", [0], 1, 31)])
+  elsif name == "named-short"
+    return with_body(2, [instr("jump-variant", [0, 0], 1, 31).with(name: "b::E.V")])
   end
   return with_body(2, [instr("add-i", [0, 1], 1, 31), instr("list", [0, 1, 2, 3, 4], 1, 32)])
 end

@@ -1,10 +1,12 @@
 ## Encodes one function of the program: the instructions as four u16 words, a
-## label as the number of the instruction after it, runs of `step` gathered and merged, and the constants, struct
-## updates, builtins and spans the instructions name interned in the tables.
+## label as the number of the instruction after it, and runs of `step` gathered and merged. What the instructions name
+## (constants, struct updates, builtins, functions) is a hole (Value), and their spans are runs of the unit: the join
+## (bytecode_join.agc) gives both their numbers in the program.
 ##
 ## A function body is flat, so this is a loop over the instructions and uses no recursion.
 
 import Ir from "../lower/ir"
+import Ref from "../lower/lower_ref"
 import Types from "../syntax/types"
 import Wire from "bytecode_bytes"
 import Failure from "bytecode_failure"
@@ -19,7 +21,7 @@ struct Tables
   constants: Pool.Pool
   updates: Pool.Pool
   builtins: Pool.Pool
-  spans: Pool.Pool
+  spans: Spans.Table
   types: Pool.Pool
   written: Written
 end
@@ -39,29 +41,56 @@ struct Written
   texts: List[String]
 end
 
-## The bytes of a function in the file (its header, its code and the span of each instruction, as three chunks) and
-## the tables after it.
-struct Encoded
-  tables: Tables
-  parts: Wire.Chunks
+## What a hole in the code stands for, by its number in the unit: an entry of the constant, builtin or update table
+## (the struct by its name, or by its number when that is ""), or a number of the program and what to add to it.
+enum Value
+  Constant(Ir.Imm)
+  Builtin(String, Int)
+  Update(String, Int, List[Int])
+  Number(Ref.Ref, Int)
 end
 
-## Encodes a function. It fails with BYTECODE-LIMIT when the function has more than 65,535 registers or the program
-## more than 65,535 distinct struct updates.
-def encode(program: Ir.Program, tables: Tables, function: Ir.Function) -> Result[Encoded]
-  if function.slots > MAX_U16
-    return error(Failure.limit(program, function.file, "registers in one function", function.span))
+## The values and the span runs that the functions of one unit share.
+struct Shared
+  values: List[Value]
+  index: Map[String, Int]
+  runs: Spans.Runs
+end
+
+## A function as it is in the file but for the numbers of the program: its header is that of `function`, which has no
+## body here and whose file is that of the program. holes is a place in `code` and a number of a value, one after the
+## other; refs the run of each instruction, and own that of the function.
+struct Encoded
+  function: Ir.Function
+  code: Bytes
+  holes: List[Int]
+  refs: List[Int]
+  own: Int
+  prelude: Bool
+end
+
+struct Coded
+  shared: Shared
+  encoded: Encoded
+end
+
+## Encodes a function that holds names, or numbers in place of them. files has the number of each of its files, and
+## blocks what the number of a block of its Ir.Unit adds to that of the first block of the code. A function with more
+## than 65,535 registers is left with no code: the join refuses it in its turn (`check_registers`), so that the problem
+## reported is that of the first function that has one.
+def encode(program: Ir.Program, shared: Shared, function: Ir.Function, files: List[Int], blocks: Int) -> Result[Coded]
+  body: List[Ir.Instr] = []
+  if function.slots <= MAX_U16
+    body = gather_steps(function.body)
   end
 
-  body = gather_steps(function.body)
   labels = label_pcs(body)
-  # The constant, update and builtin pools travel in state. The span pool is a local of its own: operands never read
-  # state.spans, so it is stored back once, after the loop.
-  state = tables
-  span_pool = tables.spans
+  values = shared.values
+  index = shared.index
+  runs = shared.runs
   code: List[Int] = []
+  holes: List[Int] = []
   refs: List[Int] = []
-  count = 0
   at = 0
   while at < body.size
     instr = body[at]
@@ -74,26 +103,52 @@ def encode(program: Ir.Program, tables: Tables, function: Ir.Function) -> Result
     run = 1
     if op == "step"
       run = step_run_end(body, at) - at
+      code = code.concat([OPCODES[op], 0, run % 256, run / 256, 0, 0, 0, 0])
+    else
+      found = try operands(program, function, files, labels, instr, blocks)
+      words = try instr_words(program, instr, found)
+      if found.value.some?
+        value = found.value.unwrap!
+        key = value_key(value)
+        number = index.get(key, -1)
+        if number < 0
+          number = values.size
+          index = index.put(key, number)
+          values = values.push(value)
+        end
+
+        holes = holes.push(code.size + 2 + 2 * found.hole).push(number)
+      end
+
+      code = code.concat(words)
     end
 
-    found = try operands(program, function, labels, state, instr, run)
-    state = found.tables
-    words = try instr_words(program, instr, found)
-    code = code.concat(words)
-    interned = Spans.intern_run(span_pool, body, at, run)
-    span_pool = interned.pool
-    refs = refs.concat(Wire.u32(interned.id))
-    count += 1
+    interned = Spans.intern_run(runs, body, at, run, files)
+    runs = interned.runs
+    refs = refs.push(interned.id)
     at += run
   end
 
   # The span of the function comes after those of its instructions.
-  own = Spans.intern_one(span_pool, function.file, function.span)
-  head = Wire.string(function.name).concat(Wire.u32(function.params)).concat(Wire.u32(function.captures))
-  head = head.concat(Wire.u32(function.slots)).concat(Wire.u32(own.id))
-  head = head.concat(Wire.u32(prelude_flag(program, function))).concat(Wire.u32(count))
-  parts = Wire.add(Wire.add(Wire.add(Wire.start(), head), code), refs)
-  ok(Encoded(tables: state.with(spans: own.pool), parts: parts))
+  own = Spans.intern_one(runs, function.file, function.span, files)
+  encoded = Encoded(
+    function: function.with(body: [], file: files[function.file]),
+    code: Bytes.from_list(code).unwrap!,
+    holes: holes,
+    refs: refs,
+    own: own.id,
+    prelude: Ir.prelude_file?(program, files[function.file]),
+  )
+
+  ok(Coded(shared: Shared(values: values, index: index, runs: own.runs), encoded: encoded))
+end
+
+## BYTECODE-LIMIT when the function has more than 65,535 registers.
+def check_registers(program: Ir.Program, encoded: Encoded) -> Result[Void]
+  function = encoded.function
+  return ok() if function.slots <= MAX_U16
+
+  error(Failure.limit(program, function.file, "registers in one function", function.span))
 end
 
 ## The constant of the table for the value, added when it is new.
@@ -176,33 +231,45 @@ end
 
 private
 
-# The operands an instruction is written with, and the tables after naming what it needs. The instruction is written
-# as the opcode and three u16 operands, or, when generic, as the operands it has.
+# The operands an instruction is written with: the opcode and three u16 operands, or, when generic, the operands it
+# has. value is what the hole in it stands for, and hole the place of its operand, which is 0 here.
 struct Operands
-  tables: Tables
   a: Int
   b: Int
   c: Int
   generic: Bool
+  value: Optional[Value]
+  hole: Int
 end
 
-# 1 for a function lowered from a file of the prelude, else 0: the VM reports an error in it at the user's call.
-def prelude_flag(program: Ir.Program, function: Ir.Function) -> Int
-  return 1 if Ir.prelude_file?(program, function.file)
-
-  0
+# The text that stands for a value in the unit.
+def value_key(value: Value) -> String
+  case value
+    Value.Constant(imm) -> constant_key(imm)
+    Value.Builtin(name, arity) -> "B#{arity}:#{name}"
+    Value.Update(name, number, positions) -> "U#{number}:#{positions}:#{name}"
+    Value.Number(ref, added) ->
+      case ref
+        Ref.Ref.Function(name) -> "F#{added}:#{name}"
+        Ref.Ref.Block -> "K#{added}"
+        Ref.Ref.Slot(name) -> "G#{added}:#{name}"
+        Ref.Ref.Struct(name) -> "S#{added}:#{name}"
+        Ref.Ref.Variant(name) -> "V#{added}:#{name}"
+        Ref.Ref.VariantConst(name) -> "C#{name}"
+        Ref.Ref.TypeConst(type) -> constant_key(Ir.Imm.Type(type))
+      end
+  end
 end
 
-# The operands of one instruction, which is a written run of `run` instructions when it is a `step`. The tables gain
-# the entry the instruction names, if it has one. The first case that matches wins, so const and the jumps come
-# before WIDE_OPS, as in the chain this replaced.
+# The operands of one instruction, which is no `step`. The first case that matches wins, so const and the jumps come
+# before WIDE_OPS.
 def operands(
   program: Ir.Program,
   function: Ir.Function,
+  files: List[Int],
   labels: Map[Int, Int],
-  tables: Tables,
   instr: Ir.Instr,
-  run: Int,
+  blocks: Int,
 ) -> Result[Operands]
   op = instr.op
   args = instr.args
@@ -212,83 +279,74 @@ def operands(
     return error(Failure.internal(program, "#{op} needs at least #{NEEDS[op]} operands and has #{args.size}"))
   end
 
-  if op == "const"
-    return const_operands(program, tables, instr)
+  if op == "call-builtin"
+    return ok(with_hole(args, 1, Value.Builtin(instr.name, args[1])))
+  elsif instr.name != "" and !joined?(instr)
+    return named_operands(program, instr, files, blocks)
+  elsif op == "const"
+    return ok(with_hole(args, 1, Value.Constant(instr.imm)))
   elsif op == "struct-with"
-    return update_operands(program, tables, args)
-  elsif op == "call-builtin"
-    return builtin_operands(program, tables, instr)
+    return ok(with_hole(args, 2, Value.Update("", args[2], args.drop(3))))
   elsif op == "jump" or op == "jump-if-false" or op == "jump-if-true"
-    return jump_operands(program, function, labels, tables, instr)
+    return jump_operands(program, function, labels, instr)
   elsif WIDE_OPS.include?(op)
-    return wide_operands(program, tables, op, args[0], args[1])
-  elsif op == "step"
-    return ok(plain(tables, run, 0, 0))
+    return wide_operands(program, op, args[0], args[1])
   elsif PAIR_OPS.include?(op)
-    return ok(plain(tables, args[0], args[1], 0))
+    return ok(plain(args[0], args[1], 0))
   elsif SINGLE_OPS.include?(op)
-    return ok(plain(tables, args[0], 0, 0))
+    return ok(plain(args[0], 0, 0))
   elsif args.size == 3
-    return ok(plain(tables, args[0], args[1], args[2]))
+    return ok(plain(args[0], args[1], args[2]))
   end
 
   # Any other number of operands is written as given: the loader rejects it.
-  ok(Operands(tables: tables, a: 0, b: 0, c: 0, generic: true))
+  ok(Operands(a: 0, b: 0, c: 0, generic: true, value: none, hole: 0))
 end
 
-def plain(tables: Tables, a: Int, b: Int, c: Int) -> Operands
-  Operands(tables: tables, a: a, b: b, c: c, generic: false)
+# A `const` of a variant keeps its name (VARIANT_CONST) when it has its number.
+def joined?(instr: Ir.Instr) -> Bool
+  case instr.imm
+    Ir.Imm.Int(_) -> true
+    _ -> false
+  end
+end
+
+def plain(a: Int, b: Int, c: Int) -> Operands = Operands(a: a, b: b, c: c, generic: false, value: none, hole: 0)
+
+# The first operand and, when the hole is the third, the second.
+def with_hole(args: List[Int], hole: Int, value: Value) -> Operands
+  b = 0
+  if hole == 2
+    b = args[1]
+  end
+
+  Operands(a: args[0], b: b, c: 0, generic: false, value: some(value), hole: hole)
+end
+
+# The operands of an instruction that names an entry of the program. The number is where Ref.of says; that of a `const`
+# is its second operand.
+def named_operands(program: Ir.Program, instr: Ir.Instr, files: List[Int], blocks: Int) -> Result[Operands]
+  args = instr.args
+  entry = try Ref.of(instr, program.sources[files[instr.file]].file)
+  ref = entry.ref
+  at = entry.place
+  case ref
+    Ref.Ref.VariantConst(_) -> ok(with_hole(args, 1, Value.Number(ref, 0)))
+    Ref.Ref.TypeConst(_) -> ok(with_hole(args, 1, Value.Number(ref, 0)))
+    Ref.Ref.Struct(name) if instr.op == "struct-with" ->
+      ok(with_hole(args, at, Value.Update(name, args[at], args.drop(at + 1))))
+    Ref.Ref.Variant(_) if instr.op == "jump-variant" ->
+      ok(with_hole(args, at, Value.Number(ref, args[at])).with(c: args[2]))
+    Ref.Ref.Block -> ok(with_hole(args, at, Value.Number(ref, blocks + args[at])))
+    _ -> ok(with_hole(args, at, Value.Number(ref, args[at])))
+  end
 end
 
 # A wide operand is a 32-bit index that the VM reads from the last two, low half first.
-def wide_operands(program: Ir.Program, tables: Tables, op: String, a: Int, index: Int) -> Result[Operands]
+def wide_operands(program: Ir.Program, op: String, a: Int, index: Int) -> Result[Operands]
   return error(Failure.internal(program, "a negative index in #{op}")) if index < 0
 
-  ok(plain(tables, a, index % 65_536, index / 65_536))
-end
-
-# const: the register, and the index of its constant, which is added to the table when it is new.
-def const_operands(program: Ir.Program, tables: Tables, instr: Ir.Instr) -> Result[Operands]
-  key = constant_key(instr.imm)
-  found = Pool.find(tables.constants, key)
-  return wide_operands(program, tables, instr.op, instr.args[0], found.unwrap!) if found.some?
-
-  added = Pool.add(tables.constants, key, constant_bytes(instr.imm), 1)
-  wide_operands(program, tables.with(constants: added), instr.op, instr.args[0], tables.constants.count)
-end
-
-# struct-with: the two registers, and the number of its update (the struct and the positions it sets), which is added
-# to the table when it is new. The VM reads that number as a u16, so the table holds at most 65,535 updates.
-def update_operands(program: Ir.Program, tables: Tables, args: List[Int]) -> Result[Operands]
-  positions = args.drop(3)
-  texts = positions.map do |position: Int| position.to_s end
-  fields = texts.join(",")
-  key = "#{args[2]}:#{fields}"
-  found = Pool.find(tables.updates, key)
-  return ok(plain(tables, args[0], args[1], found.unwrap!)) if found.some?
-
-  updates = tables.updates
-  return error(Failure.limit(program, 0, "struct updates", program.span)) if updates.count >= MAX_U16
-
-  entry = Wire.u32(args[2]).concat(Wire.u32(positions.size))
-  for position in positions
-    entry = entry.concat(Wire.u32(position))
-  end
-
-  ok(plain(tables.with(updates: Pool.add(updates, key, entry, 1)), args[0], args[1], updates.count))
-end
-
-# call-builtin: the register, and the index of its builtin (the name and the argument count), which is added to the
-# table when it is new.
-def builtin_operands(program: Ir.Program, tables: Tables, instr: Ir.Instr) -> Result[Operands]
-  args = instr.args
-  key = "#{args[1]}:#{instr.name}"
-  found = Pool.find(tables.builtins, key)
-  return wide_operands(program, tables, instr.op, args[0], found.unwrap!) if found.some?
-
-  bytes = Wire.string(instr.name).concat(Wire.u32(args[1]))
-  added = Pool.add(tables.builtins, key, bytes, 1)
-  wide_operands(program, tables.with(builtins: added), instr.op, args[0], tables.builtins.count)
+  ok(plain(a, index % 65_536, index / 65_536))
 end
 
 # jump, jump-if-false and jump-if-true: the register of the test, if there is one, and the number of the instruction
@@ -297,7 +355,6 @@ def jump_operands(
   program: Ir.Program,
   function: Ir.Function,
   labels: Map[Int, Int],
-  tables: Tables,
   instr: Ir.Instr,
 ) -> Result[Operands]
   args = instr.args
@@ -312,7 +369,7 @@ def jump_operands(
     return error(Failure.internal(program, "the function #{function.name} jumps to a missing label"))
   end
 
-  wide_operands(program, tables, instr.op, register, labels[label])
+  wide_operands(program, instr.op, register, labels[label])
 end
 
 # The instruction as bytes: the opcode, a zero, and the operands as u16.

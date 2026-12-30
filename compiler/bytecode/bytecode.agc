@@ -63,7 +63,7 @@ def check(linked: Linker.Linked, output: String, settings: Env.Settings) -> Stri
   case Checker.check(linked, settings)
     Checker.Checking.Failed(problem) -> CheckText.problem_text(settings.workspace, linked.root_dir, problem)
     Checker.Checking.Done(checked) ->
-      lowered = Lowering.lower(linked, checked)
+      lowered = Lowering.lower_for_writer(linked, checked)
       lower(linked, lowered, output, settings)
   end
 end

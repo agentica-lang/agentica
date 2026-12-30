@@ -50,5 +50,5 @@ NEEDS = {
   "const": 1, "jump": 1, "return": 1, "jump-if-false": 2, "jump-if-true": 2, "call-builtin": 2, "struct-with": 3,
   "move": 2, "neg-i": 2, "neg-f": 2, "not": 2, "to-text": 2, "inspect": 2, "list-len": 2, "try": 2, "is-ok": 2,
   "result-value": 2, "range-bounds": 2, "call-value": 2, "call": 2, "tail-call": 2, "closure": 2, "global": 2,
-  "global-set": 2, "try-step": 2, "no-match": 1,
+  "global-set": 2, "try-step": 2, "no-match": 1, "struct": 3, "enum": 3, "is-variant": 3, "jump-variant": 3,
 }

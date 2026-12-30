@@ -45,6 +45,12 @@ def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
   lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), []))
 end
 
+## Lowers as `lower` does, for a program that goes only to the writer, which does not read Program.functions:
+## they are left out.
+def lower_for_writer(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), [], false))
+end
+
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
 ## the program need not have: an entry of a session (compiler/session/). Every struct and enum that JSON.decode can
 ## build is in the Decodable table, used or not, so the table entry of a type is the same in every entry. The functions
@@ -453,6 +459,7 @@ def run(
   kept: Set[String],
   defaults: Set[String],
   reaches: List[List[Linker.LinkedModule]],
+  joined: Bool = true,
 ) -> Result[Ir.Program]
   found = try prepared(linked, checked, roots, every_type, kept, defaults)
   names = found.names
@@ -494,18 +501,29 @@ def run(
 
   sources = found.declared.modules.map do |module: Linker.LinkedModule| source_of(module) end
   kept_sources = used_sources(sources, files)
+  functions: List[Ir.Function] = []
+  if joined
+    functions = try Join.functions(units, starts, numbers, every_type)
+  end
+
   program = Ir.Program(
     sources: kept_sources,
     structs: with_defaults(found.cx, tables.structs, tables.instances),
     enums: tables.enums,
     instances: tables.instances,
     written: std_aliases(linked, found.parts),
-    functions: try Join.functions(units, starts, numbers, every_type),
+    functions: functions,
     entry: entry,
     globals: plan.slots.size,
     global_names: linked_names(slot_names(plan), names),
     span: linked.root.span,
   )
+
+  if !joined or !reaches.empty?
+    program = program.with(
+      linked: some(Ir.Linked(codes: codes_of(found, names, built), starts: starts, numbers: numbers)),
+    )
+  end
 
   return ok(program) if reaches.empty?
 
@@ -712,6 +730,19 @@ def source_of(module: Linker.LinkedModule) -> Ir.SourceFile
   return Ir.SourceFile(file: module.file, name: module.name, text: "") if module.file.start_with?(PRELUDE_PREFIX)
 
   Ir.SourceFile(file: module.file, name: module.name, text: module.text)
+end
+
+# The code of each module, then that of each constant to build.
+def codes_of(found: Prepared, names: Names.Names, built: List[Ir.Unit]) -> List[Ir.Code]
+  codes: List[Ir.Code] = []
+  for at in 0...found.parts.size
+    next if found.parts[at].units.empty?
+
+    file = names.stable[found.declared.modules[at].file]
+    codes = codes.push(Ir.Code(file: file, constant: false, units: found.parts[at].units))
+  end
+
+  codes.concat(built.map { |unit: Ir.Unit| Ir.Code(file: unit.function.files[0], constant: true, units: [unit]) })
 end
 
 # Every span in a function of the prelude becomes the first character of its file: the file has no text, and the VM
