@@ -82,7 +82,8 @@ def add(
   )
 end
 
-## The units, each with the runs that another one has in `common`. `first` is a key that the table has already.
+## The units, each with the runs that another one has in `common`. `first` is a key that the table has already. A unit
+## with all its runs in `common`, such as each constant of a file, looks for none: only one unit of a file does.
 def met(units: List[Unit.Unit], first: String) -> List[Unit.Unit]
   common: Map[String, List[String]] = {}
   for key in units.flat_map { |unit: Unit.Unit| unit.common.values }.push(first).uniq
@@ -91,14 +92,11 @@ def met(units: List[Unit.Unit], first: String) -> List[Unit.Unit]
   end
 
   units.map do |unit: Unit.Unit|
-    found = unit.common
-    for key in common.get(unit.file.to_s, [])
-      if unit.keys.has_key?(key)
-        found = found.put(unit.keys[key], key)
-      end
+    if unit.common.size == unit.keys.size
+      unit
+    else
+      unit.with(common: shared_with(unit, common.get(unit.file.to_s, [])))
     end
-
-    unit.with(common: found)
   end
 end
 
@@ -131,6 +129,18 @@ struct Filled
   tables: Function.Tables
   values: List[Bytes]
   code: List[Bytes]
+end
+
+# The runs in `common` of the unit, and those that are in `keys`.
+def shared_with(unit: Unit.Unit, keys: List[String]) -> Map[Int, String]
+  found = unit.common
+  for key in keys
+    if unit.keys.has_key?(key)
+      found = found.put(unit.keys[key], key)
+    end
+  end
+
+  found
 end
 
 # The numbers of the runs of a function, each added to the table when it is new.

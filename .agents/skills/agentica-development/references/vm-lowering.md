@@ -16,20 +16,21 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    subset keeps failing with `LOWER-UNSUPPORTED` at its span; never miscompile.
    An instruction that takes the number of a function, struct, variant or
    constant is emitted with its name (`emit_named`, `lower_state.agc`): a new
-   such opcode goes in `lower_ref.agc`, and in `hole_at` of
-   `bytecode_function.agc`. The writer encodes each module alone, with a hole
-   where a number of the program goes (`Function.Value`), and
-   `bytecode_join.agc` fills the holes and numbers the constants, updates,
-   builtins and spans by first use. `lower_join.agc` puts the numbers in the IR,
-   only for what reads `Program.functions`: `--dump-ir`, the C of marked
-   functions, `build --exe`, test groups and sessions. What a module gives to
-   the program is one `Lowering.Part`, with names that no other module changes
-   (`lower_names.agc`): what the bodies of a module use (builtin types, JSON
-   targets, constants, calls) reaches the tables through its part. The shapes
-   and the defaults still come from the declarations of the whole program.
-   `compiler/lower/lower.agc --parts FILE` prints them.
-   `vm_type?` (`lower_state.agc`) says which checked types the VM accepts; a
-   new value type widens it (`references/vm-c.md`, "A C change").
+   such opcode goes in `Ref.of` (`lower_ref.agc`), with the place of the number,
+   and one whose hole is not a plain added number needs a case in
+   `named_operands` (`bytecode_function.agc`) too. The writer encodes each
+   module alone, with a hole where a number of the program goes
+   (`Function.Value`), and `bytecode_join.agc` fills the holes and numbers the
+   constants, updates, builtins and spans by first use. `lower_join.agc` puts
+   the numbers in the IR, only for what reads `Program.functions`: `--dump-ir`,
+   the C of marked functions, `build --exe`, test groups and sessions. What a
+   module gives to the program is one `Lowering.Part`, with names that no other
+   module changes (`lower_names.agc`): what the bodies of a module use (builtin
+   types, JSON targets, constants, calls) reaches the tables through its part.
+   The shapes and the defaults still come from the declarations of the whole
+   program. `compiler/lower/lower.agc --parts FILE` prints them. `vm_type?`
+   (`lower_state.agc`) says which checked types the VM accepts; a new value type
+   widens it (`references/vm-c.md`, "A C change").
 3. New opcode: append it to `OPCODES` in `compiler/bytecode/bytecode_tables.agc`
    and to `agc_opcode` in `vm/value.h` at the same position (a test compares
    them). An opcode lands with the lowering that emits it, or its PR names

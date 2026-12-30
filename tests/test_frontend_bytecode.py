@@ -12,7 +12,8 @@ import re
 
 import pytest
 
-from tests.agentica_test import FIXTURES, ROOT, compile_agc, run_vm, scaled, timeout, vm_environment
+from tests.agentica_test import (
+    FIXTURES, ROOT, SKIP_BUILD, cli, compile_agc, run, run_vm, scaled, skip, timeout, vm_command, vm_environment)
 from tests.frontend_cases import lower_deep_cases, lower_generated_program, wide_span_programs
 from tests.frontend_support import (
     FROZEN, PytestStageCase, assert_golden, assert_manifest, load_corpus, pytest_stage_fixtures, sections, sha256,
@@ -174,6 +175,27 @@ def test_the_writer_reaches_the_limits_and_the_internal_errors_as_the_original_w
     lines = dict(line.split(" ", 1) for line in result.stdout.splitlines())
     assert lines["join-names"] == lines["join-numbers"]
     assert_golden(result.stdout, FROZEN / "bytecode" / "limits.expected")
+
+
+def compile_steps(tmp_path, constants):
+    """The VM steps of a compile with no cache of a file with so many constants that the program builds."""
+    if "trace off" in run(vm_command() + ["--version"], env=vm_environment()).stdout:
+        skip(SKIP_BUILD, "the VM was built with TRACE=0")
+    names = ["ITEMS_%d" % number for number in range(constants)]
+    lines = ["%s = [0, 1, 2]" % name for name in names] + ["", "def main() -> Void"]
+    source = tmp_path / ("constants-%d.agc" % constants)
+    source.write_text("\n".join(lines + ["  puts(%s.size)" % name for name in names] + ["end", ""]), encoding="utf-8")
+    env = vm_environment({"AGENTICA_VM_TRACE": "profile"})
+    result = run(cli() + ["--no-cache", "compile", source.name, "-o", "out.agcb"], env=env, cwd=tmp_path)
+    assert result.code == 0, result.stderr
+    return max(int(steps) for steps in re.findall(r"profile total wall_ms=[0-9]+ steps=([0-9]+) ", result.stderr))
+
+
+def test_a_compile_takes_steps_in_proportion_to_the_constants_of_a_file(tmp_path):
+    """Each constant is a unit of its own (bytecode_unit.agc): looking in each for the spans of all the others took three
+    times the steps for twice the constants."""
+    small, big = compile_steps(tmp_path, 1000), compile_steps(tmp_path, 2000)
+    assert big <= 2.5 * small, (small, big)
 
 
 def test_the_writer_writes_the_bytes_of_the_original_writer(stage):
