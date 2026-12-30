@@ -220,20 +220,29 @@ end
 
 # The value rules on a checked initializer. A node is visited after its children, in source order; a while is refused
 # before its body. A block is allowed only as an argument of a builtin.
-def validate(cx: State.Cx, st: State.St, root: Ast.Expr) -> Result[Bool]
-  visit(cx, st, AstWalk.Node.Expr(root), false)
+def validate(cx: State.Cx, st: State.St, root: Ast.Expr) -> Result[Void]
+  _ = try visit(cx, st, AstWalk.Node.Expr(root), false, [])
+  ok()
 end
 
-def visit(cx: State.Cx, st: State.St, node: AstWalk.Node, block_allowed: Bool) -> Result[Bool]
+# `accepted` holds the types that passed check_data in this initializer, so a table of records walks their type once.
+# It is not kept for the next one: the answer for a type variable also depends on the file.
+def visit(
+  cx: State.Cx,
+  st: State.St,
+  node: AstWalk.Node,
+  block_allowed: Bool,
+  accepted: List[T.Type],
+) -> Result[List[T.Type]]
   try refuse_early(cx, st, node, block_allowed)
   entry = builtin_of(cx, st, node)
   inside = has_entry?(entry)
   for child in AstWalk.children(node)
-    try visit(cx, st, child, inside)
+    accepted = try visit(cx, st, child, inside, accepted)
   end
 
   try refuse_form(cx, st, node, entry)
-  check_data(cx, st, node, block_allowed)
+  check_data(cx, st, node, block_allowed, accepted)
 end
 
 def has_entry?(entry: Optional[Model.Builtin]) -> Bool = entry.some?
@@ -393,13 +402,20 @@ def refuse_effects(cx: State.Cx, st: State.St, span: Source.Span, entry: Optiona
 end
 
 # CHECK-CONSTANT-TYPE for an expression whose type is not a data type. A block passed to a builtin is not a value of
-# the constant.
-def check_data(cx: State.Cx, st: State.St, node: AstWalk.Node, block_allowed: Bool) -> Result[Bool]
+# the constant. Gives `accepted` with the type when it is new and passes.
+def check_data(
+  cx: State.Cx,
+  st: State.St,
+  node: AstWalk.Node,
+  block_allowed: Bool,
+  accepted: List[T.Type],
+) -> Result[List[T.Type]]
   case node
-    AstWalk.Node.Stmt(_) -> ok(true)
+    AstWalk.Node.Stmt(_) -> ok(accepted)
     AstWalk.Node.Expr(expr) ->
       type = st.types[Ast.expr_id(expr)]
-      return ok(true) if T.unknown?(type) or (block_allowed and block?(expr)) or constant_data?(cx, type)
+      return ok(accepted) if T.unknown?(type) or (block_allowed and block?(expr)) or accepted.include?(type)
+      return ok(accepted.push(type)) if constant_data?(cx, type)
 
       error(
         State.fail_help(
