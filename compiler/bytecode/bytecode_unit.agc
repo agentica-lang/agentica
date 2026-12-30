@@ -7,7 +7,8 @@ import Function from "bytecode_function"
 import Spans from "bytecode_spans"
 
 ## Encoded code. file is the number of its file. keys has the number of each run of spans by its key (Spans.Runs), and
-## common the key of those that another unit may have too. starts and spans are those of Spans.Runs.
+## common the key of those that another unit may have too. starts, spans and far are those of Spans.Runs. A unit that
+## was read (of_read) has no keys.
 struct Unit
   file: Int
   functions: List[Function.Encoded]
@@ -17,11 +18,11 @@ struct Unit
   spans: Bytes
   keys: Map[String, Int]
   common: Map[Int, String]
+  far: List[Int]
 end
 
-## The code of a module or of a constant. every says that another unit may have any of its runs, and not only those
-## with a span of another file.
-def of_code(program: Ir.Program, code: Ir.Code, files: Map[String, Int], every: Bool) -> Result[Unit]
+## The code of a module or of a constant.
+def of_code(program: Ir.Program, code: Ir.Code, files: Map[String, Int]) -> Result[Unit]
   shared = nothing(files[code.file])
   functions: List[Function.Encoded] = []
   base = 0
@@ -47,7 +48,7 @@ def of_code(program: Ir.Program, code: Ir.Code, files: Map[String, Int], every: 
     base += unit.blocks.size
   end
 
-  made(shared, functions, blocks, every)
+  made(shared, functions, blocks)
 end
 
 ## Functions that hold numbers already.
@@ -61,26 +62,68 @@ def of_numbered(program: Ir.Program, functions: List[Ir.Function]) -> Result[Uni
     encoded = encoded.push(coded.encoded)
   end
 
-  made(shared, encoded, [], true)
+  ok(with_every(try made(shared, encoded, [])))
+end
+
+## The unit of an entry (module_entry.agc).
+def of_read(
+  file: Int,
+  functions: List[Function.Encoded],
+  blocks: List[Function.Encoded],
+  values: List[Function.Value],
+  starts: List[Int],
+  spans: Bytes,
+  far: List[Int],
+) -> Unit
+  common: Map[Int, String] = {}
+  for run in far
+    common = common.put(run, Spans.key_of(spans, starts[run], starts[run + 1]))
+  end
+
+  Unit(
+    file: file,
+    functions: functions,
+    blocks: blocks,
+    values: values,
+    starts: starts,
+    spans: spans,
+    keys: {},
+    common: common,
+    far: far,
+  )
+end
+
+## The unit when another one may have any of its runs, and not only those with a span of another file.
+def with_every(unit: Unit) -> Unit
+  size = unit.starts.size - 1
+  return unit if unit.common.size == size
+
+  common: Map[Int, String] = {}
+  if unit.keys.empty?
+    for run in 0...size
+      common = common.put(run, Spans.key_of(unit.spans, unit.starts[run], unit.starts[run + 1]))
+    end
+  else
+    for key in unit.keys.keys
+      common = common.put(unit.keys[key], key)
+    end
+  end
+
+  unit.with(common: common)
 end
 
 private
 
 def nothing(file: Int) -> Function.Shared = Function.Shared(values: [], index: {}, runs: Spans.no_runs(file))
 
-def made(
-  shared: Function.Shared,
-  functions: List[Function.Encoded],
-  blocks: List[Function.Encoded],
-  every: Bool,
-) -> Result[Unit]
+def made(shared: Function.Shared, functions: List[Function.Encoded], blocks: List[Function.Encoded]) -> Result[Unit]
   runs = shared.runs
   common: Map[Int, String] = {}
   far = Set.new(runs.far)
-  if every or far.size > 0
+  if far.size > 0
     for key in runs.index.keys
       id = runs.index[key]
-      if every or far.include?(id)
+      if far.include?(id)
         common = common.put(id, key)
       end
     end
@@ -96,6 +139,7 @@ def made(
       spans: try Wire.join(runs.chunks),
       keys: runs.index,
       common: common,
+      far: runs.far,
     ),
   )
 end
