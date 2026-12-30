@@ -53,6 +53,19 @@ end
 ## its own, so an empty one is BYTECODE-INTERNAL.
 def write(program: Ir.Program, version: String) -> Written = write_over(program, version, no_tables()).written
 
+## Writes the program with the units of its codes (Ir.Linked.codes, in order), which are then not encoded.
+def write_units(program: Ir.Program, version: String, units: List[Unit.Unit]) -> Written
+  codes = program.linked.map { |linked: Ir.Linked| linked.codes.size }.unwrap_or(0)
+  if units.size != codes
+    return Written.Failed(Problems.unpack(Failure.internal(program, "the units are not those of the program")))
+  end
+
+  result = build(program, version, no_tables(), units)
+  return Written.Done(result.unwrap!.bytes) if result.ok?
+
+  Written.Failed(Problems.unpack(result.message))
+end
+
 ## The tables of a program that has none yet.
 def no_tables() -> Function.Tables
   empty = Wire.no_prefix()
@@ -89,7 +102,7 @@ def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> O
     )
   end
 
-  result = build(program, version, seed)
+  result = build(program, version, seed, [])
   return Over(written: Written.Done(result.unwrap!.bytes), tables: result.unwrap!.tables) if result.ok?
 
   Over(written: Written.Failed(Problems.unpack(result.message)), tables: seed)
@@ -150,9 +163,6 @@ def root_file(shared: Shared, at: Int) -> Written
 end
 
 private
-
-# The size of a span in the file.
-SPAN_SIZE = 20
 
 # The tables of a program and the sections of its JSON types. pieces are the functions one by one, and after them the
 # `start` and the `other` of each root, for a program with roots (Ir.Program.roots); the tables then have no function.
@@ -229,21 +239,21 @@ def typed?(function: Ir.Function) -> Bool
   end
 end
 
-def build(program: Ir.Program, version: String, seed: Function.Tables) -> Result[Built]
-  sections = try encoded(program, seed)
+def build(program: Ir.Program, version: String, seed: Function.Tables, units: List[Unit.Unit]) -> Result[Built]
+  sections = try encoded(program, seed, units)
   bytes = try assemble(program, version, seed, sections)
   ok(Built(bytes: bytes, tables: sections.tables))
 end
 
 # Everything `root_file` needs that does not depend on the root.
 def shared(program: Ir.Program, version: String) -> Result[Shared]
-  sections = try encoded(program, no_tables())
+  sections = try encoded(program, no_tables(), [])
   spans = try Wire.join(sections.tables.spans.chunks)
-  ok(Shared(program: program, version: version, sections: sections, spans: spans.drop(SPAN_SIZE)))
+  ok(Shared(program: program, version: version, sections: sections, spans: spans.drop(Spans.SPAN_SIZE)))
 end
 
 # The tables with every function of the program in them, and the sections of its JSON types.
-def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
+def encoded(program: Ir.Program, seed: Function.Tables, units: List[Unit.Unit]) -> Result[Sections]
   held = seed.written
   start = unwritten(seed)
   try check_limits(program, held.structs.count)
@@ -286,7 +296,7 @@ def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
     )
   end
 
-  joined = try joined_functions(program, typed.functions, start.with(spans: spans, types: json.types), first)
+  joined = try joined_functions(program, typed.functions, units, start.with(spans: spans, types: json.types), first)
   tables = joined.tables
   # Each root adds two records of its own.
   count = held.functions.count + joined.records.size - 2 * program.roots.size
@@ -318,10 +328,11 @@ end
 
 # The records of the functions, and those of the `start` and the `other` of each root after them. A program that is
 # joined already (Ir.Program.linked), such as that of a session, is one unit: its functions `fresh`. `first` is the key
-# of the first run.
+# of the first run. made are the units of its codes, or nothing when they are to be encoded.
 def joined_functions(
   program: Ir.Program,
   fresh: List[Ir.Function],
+  made: List[Unit.Unit],
   tables: Function.Tables,
   first: String,
 ) -> Result[Join.Joined]
@@ -331,10 +342,15 @@ def joined_functions(
   base = linked.starts.size
   seen: Set[String] = Set.new([])
   for code in linked.codes
-    unit = try Unit.of_code(program, code, linked.numbers.files, code.constant or seen.include?(code.file))
-    seen = seen.add(code.file)
-    units = units.push(unit)
-    base += unit.functions.size
+    if made.empty?
+      every = code.constant or seen.include?(code.file)
+      units = units.push(try Unit.of_code(program, code, linked.numbers.files, every))
+      seen = seen.add(code.file)
+    else
+      units = units.push(made[units.size - 2])
+    end
+
+    base += units[units.size - 1].functions.size
   end
 
   units = Join.met(units, first)

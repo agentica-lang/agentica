@@ -7,7 +7,8 @@ import Function from "bytecode_function"
 import Spans from "bytecode_spans"
 
 ## Encoded code. file is the number of its file. keys has the number of each run of spans by its key (Spans.Runs), and
-## common the key of those that another unit may have too. starts and spans are those of Spans.Runs.
+## common the key of those that another unit may have too. starts, spans and far are those of Spans.Runs. A unit that
+## was read (of_read) has no keys.
 struct Unit
   file: Int
   functions: List[Function.Encoded]
@@ -17,6 +18,7 @@ struct Unit
   spans: Bytes
   keys: Map[String, Int]
   common: Map[Int, String]
+  far: List[Int]
 end
 
 ## The code of a module or of a constant. every says that another unit may have any of its runs, and not only those
@@ -64,6 +66,46 @@ def of_numbered(program: Ir.Program, functions: List[Ir.Function]) -> Result[Uni
   made(shared, encoded, [], true)
 end
 
+## The unit of an entry (module_entry.agc). far has the runs that go in `common` unless `every` puts all of them there.
+def of_read(
+  file: Int,
+  functions: List[Function.Encoded],
+  blocks: List[Function.Encoded],
+  values: List[Function.Value],
+  starts: List[Int],
+  spans: Bytes,
+  far: List[Int],
+  every: Bool,
+) -> Unit
+  common: Map[Int, String] = {}
+  runs = far
+  if every
+    runs = (0...(starts.size - 1)).to_a
+  end
+
+  for run in runs
+    common = common.put(run, Spans.key_of(spans, starts[run], starts[run + 1]))
+  end
+
+  Unit(
+    file: file,
+    functions: functions,
+    blocks: blocks,
+    values: values,
+    starts: starts,
+    spans: spans,
+    keys: {},
+    common: common,
+    far: far,
+  )
+end
+
+## The unit of a constant, whose function has another name in the program.
+def named(unit: Unit, name: String) -> Unit
+  first = unit.functions[0]
+  unit.with(functions: [first.with(function: first.function.with(name: name))])
+end
+
 private
 
 def nothing(file: Int) -> Function.Shared = Function.Shared(values: [], index: {}, runs: Spans.no_runs(file))
@@ -96,6 +138,7 @@ def made(
       spans: try Wire.join(runs.chunks),
       keys: runs.index,
       common: common,
+      far: runs.far,
     ),
   )
 end

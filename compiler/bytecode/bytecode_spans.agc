@@ -6,6 +6,9 @@ import Ir from "../lower/ir"
 import Source from "../syntax/source"
 import Wire from "bytecode_bytes"
 
+## The bytes of a span in the file.
+SPAN_SIZE = 20
+
 ## The runs of one unit: the number of each by its key, where each starts in the spans of the unit (one more at the
 ## end), and their bytes. file is the number in the program of the file of the unit, and far has the runs with a span
 ## of another file, and the empty run.
@@ -135,7 +138,37 @@ def span_key(file: Int, span: Source.Span) -> String
   "#{file},#{start.line},#{start.column},#{stop.line},#{stop.column}"
 end
 
+## The key of the run of the spans from `start` to `stop` of the bytes.
+def key_of(spans: Bytes, start: Int, stop: Int) -> String
+  keys: List[String] = []
+  for index in start...stop
+    at = index * SPAN_SIZE
+    file = number_at(spans, at)
+    line = number_at(spans, at + 4)
+    last = number_at(spans, at + 12)
+    keys = keys.push("#{file},#{line},#{number_at(spans, at + 8)},#{last},#{number_at(spans, at + 16)}")
+  end
+
+  keys.join(";")
+end
+
+## The bytes of the run with that key.
+def bytes_of(key: String) -> Bytes
+  bytes: List[Int] = []
+  if key != ""
+    for number in key.replace(";", ",").split(",")
+      bytes = bytes.concat(Wire.u32(number.to_i!))
+    end
+  end
+
+  Bytes.from_list(bytes).unwrap!
+end
+
 private
+
+def number_at(spans: Bytes, at: Int) -> Int
+  spans[at] + spans[at + 1] * 256 + spans[at + 2] * 65_536 + spans[at + 3] * 16_777_216
+end
 
 def added(runs: Runs, key: String, bytes: List[Int], size: Int, is_far: Bool) -> Interned
   id = runs.starts.size - 1

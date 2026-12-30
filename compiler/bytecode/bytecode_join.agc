@@ -83,7 +83,7 @@ def met(units: List[Unit.Unit], first: String) -> List[Unit.Unit]
   end
 
   units.map do |unit: Unit.Unit|
-    if unit.common.size == unit.keys.size
+    if unit.common.size == unit.starts.size - 1
       unit
     else
       unit.with(common: shared_with(unit, common.get(unit.file.to_s, [])))
@@ -95,8 +95,6 @@ end
 def nothing_known() -> Known = Known(values: [], runs: [])
 
 private
-
-SPAN_SIZE = 20
 
 struct Resolved
   tables: Function.Tables
@@ -122,9 +120,29 @@ struct Filled
   code: List[Bytes]
 end
 
-# The runs in `common` of the unit, and those that are in `keys`.
+# The runs in `common` of the unit, and those that are in `keys`. A unit that was read has no keys, but the bytes.
 def shared_with(unit: Unit.Unit, keys: List[String]) -> Map[Int, String]
   found = unit.common
+  return found if keys.empty?
+
+  if unit.keys.empty?
+    held: Map[Bytes, Int] = {}
+    for run in 0...(unit.starts.size - 1)
+      start = unit.starts[run]
+      size = unit.starts[run + 1] - start
+      held = held.put(unit.spans.slice(start * Spans.SPAN_SIZE, size * Spans.SPAN_SIZE), run)
+    end
+
+    for key in keys
+      run = held.get(Spans.bytes_of(key), -1)
+      if run >= 0
+        found = found.put(run, key)
+      end
+    end
+
+    return found
+  end
+
   for key in keys
     if unit.keys.has_key?(key)
       found = found.put(unit.keys[key], key)
@@ -187,7 +205,7 @@ def copied(open: Open, unit: Unit.Unit) -> Spans.Table
   size = unit.starts[open.runs.size] - open.from
   return open.table if size == 0
 
-  spans = unit.spans.slice(open.from * SPAN_SIZE, size * SPAN_SIZE)
+  spans = unit.spans.slice(open.from * Spans.SPAN_SIZE, size * Spans.SPAN_SIZE)
   open.table.with(chunks: Wire.add_all(open.table.chunks, Wire.of_bytes([spans])))
 end
 
