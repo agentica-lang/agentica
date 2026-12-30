@@ -13,6 +13,9 @@ import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
 
+## The name in a `closure` of a block of the same unit; its argument is the number of the block there.
+BLOCK_NAME = "#block"
+
 ## The value of a `const` instruction. Void and Nil are the values of those types; Bytes is the UTF-8 bytes of its
 ## text (`"text".bytes` on a literal), a Bytes constant that the VM makes once when it loads the program. Float32 is
 ## the decimal text of a Float32 literal, which the VM rounds once to binary32 when it loads the program. Type is the
@@ -53,6 +56,42 @@ struct Function
   body: List[Instr]
   file: Int
   span: Source.Span
+end
+
+## A lowered function before the join, which puts in the numbers of the program: an instruction holds the stable name
+## (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (Lowering.emit_named), and
+## the number of a file is the place of its key in `files`, the function's own first. callees are the functions and
+## blocks that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a
+## native function are still those of the program (lower_keep.agc).
+struct Named
+  function: Function
+  files: List[String]
+  callees: List[Callee] = []
+  reads: List[String] = []
+end
+
+## A function by its stable name, or a block of the same unit: BLOCK_NAME and its number there.
+struct Callee
+  name: String
+  block: Int
+end
+
+## A declared function or a kept constant, with the block functions made in it, by their number in it.
+struct Unit
+  function: Named
+  blocks: Map[Int, Named]
+end
+
+## The number of each entry in the tables of the program: the functions, the structs and the variants ("Enum.Variant")
+## by linked name, and the source files and the slots of the constants by stable name. names maps a stable name to its
+## linked name.
+struct Numbers
+  functions: Map[String, Int]
+  structs: Map[String, Int]
+  variants: Map[String, Int]
+  slots: Map[String, Int]
+  files: Map[String, Int]
+  names: Map[String, String]
 end
 
 ## A struct of the table. decodable says that JSON.decode may build it, and types then lists its field types in field

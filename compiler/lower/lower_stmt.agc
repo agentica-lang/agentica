@@ -14,7 +14,7 @@ import {INT_MIN, INT_MIN_DIGITS, TABLE_ARMS} from "lower_tables"
 ## A lowered function, and the state after it: the block functions made inside it and the number of the next, for
 ## its unit to collect.
 struct Built
-  function: Lowering.Named
+  function: Ir.Named
   fx: Lowering.Fx
 end
 
@@ -82,7 +82,7 @@ def lower_function(
     span: span,
   )
 
-  ok(Built(function: Lowering.Named(function: made, files: fx.files, callees: fx.callees, reads: fx.reads), fx: fx))
+  ok(Built(function: Ir.Named(function: made, files: fx.files, callees: fx.callees, reads: fx.reads), fx: fx))
 end
 
 ## Lowers a block literal as a function of the table (Cx.block), named block@FILE:LINE:COL (lambda@ for a lambda,

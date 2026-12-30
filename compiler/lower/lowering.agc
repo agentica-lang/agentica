@@ -140,7 +140,7 @@ struct Prepared
   tables: Program.Tables
   cx: Lowering.Cx
   declared: Declared
-  constants: Map[String, Lowering.Unit]
+  constants: Map[String, Ir.Unit]
   printed: Map[String, String]
 end
 
@@ -374,45 +374,42 @@ def context(
 end
 
 # The units of the functions, in order. One named in `kept` is not lowered: it stands with its name and no body.
-def function_units(
-  cx: Lowering.Cx,
-  names: Names.Names,
-  declared: Declared,
-  kept: Set[String],
-) -> Result[List[Lowering.Unit]]
-  units: List[Lowering.Unit] = []
+def function_units(cx: Lowering.Cx, names: Names.Names, declared: Declared, kept: Set[String]) -> Result[List[Ir.Unit]]
+  units: List[Ir.Unit] = []
   for entry in declared.functions
-    params = entry.function.params.map do |param: Ast.Param| param.name end
-    function = entry.function
-    if kept.include?(function.name)
-      held = Ir.Function(
-        name: names.stable[function.name],
-        params: params.size,
-        captures: 0,
-        slots: 0,
-        body: [],
-        file: 0,
-        span: function.span,
-      )
-
-      units = units.push(alone(Lowering.Named(function: held, files: [names.stable[entry.file]])))
-      next
+    made = try function_unit(cx, names, declared, entry, kept)
+    if entry.file.start_with?(PRELUDE_PREFIX)
+      made = pin_prelude_spans(made)
     end
 
-    case function.native
-      some(native) ->
-        here = cx.with(file: entry.file)
-        units = units.push(
-          alone(try Native.lower(here, names.stable, function, native, declared.struct_decls, declared.enum_decls)),
-        )
-      none ->
-        units = units.push(
-          try unit(cx, names.stable, entry.file, names.stable[function.name], params, function.body, function.span),
-        )
-    end
+    units = units.push(made)
   end
 
   ok(units)
+end
+
+def function_unit(
+  cx: Lowering.Cx,
+  names: Names.Names,
+  declared: Declared,
+  entry: Located,
+  kept: Set[String],
+) -> Result[Ir.Unit]
+  function = entry.function
+  name = names.stable[function.name]
+  params = function.params.map do |param: Ast.Param| param.name end
+  if kept.include?(function.name)
+    held = Ir.Function(name: name, params: params.size, captures: 0, slots: 0, body: [], file: 0, span: function.span)
+
+    return ok(alone(Ir.Named(function: held, files: [names.stable[entry.file]])))
+  end
+
+  case function.native
+    some(native) ->
+      here = cx.with(file: entry.file)
+      ok(alone(try Native.lower(here, names.stable, function, native, declared.struct_decls, declared.enum_decls)))
+    none -> unit(cx, names.stable, entry.file, name, params, function.body, function.span)
+  end
 end
 
 # The units of the constants `wanted` that are no literal, by their stable names. One that is not in `built` may not
@@ -423,13 +420,13 @@ def constant_units(
   constants: List[LocatedConst],
   wanted: List[String],
   built: Set[String],
-) -> Result[Map[String, Lowering.Unit]]
+) -> Result[Map[String, Ir.Unit]]
   located: Map[String, LocatedConst] = {}
   for entry in constants
     located = located.put(names.stable[entry.constant.name], entry)
   end
 
-  units: Map[String, Lowering.Unit] = {}
+  units: Map[String, Ir.Unit] = {}
   for name in wanted
     constant = located[name].constant
     case cx.reads[constant.name]
@@ -473,14 +470,18 @@ def run(
     index_of = index_of.put(names.stable[file], index_of.size)
   end
 
-  numbers = Join.Numbers(
+  structs: Map[String, Int] = {}
+  for name in tables.infos.keys
+    structs = structs.put(name, tables.infos[name].index)
+  end
+
+  numbers = Ir.Numbers(
     functions: by_name,
-    structs: tables.infos,
+    structs: structs,
     variants: tables.variants,
     slots: plan.slots,
     files: index_of,
     names: names.linked,
-    typed: every_type,
   )
 
   start = plan.slots.size > 0
@@ -499,7 +500,7 @@ def run(
     enums: tables.enums,
     instances: tables.instances,
     written: std_aliases(linked, found.parts),
-    functions: pin_prelude_spans(try Join.functions(units, starts, numbers), kept_sources),
+    functions: try Join.functions(units, starts, numbers, every_type),
     entry: entry,
     globals: plan.slots.size,
     global_names: linked_names(slot_names(plan), names),
@@ -591,8 +592,8 @@ end
 # The parts with what was lowered: the units of all the functions in order, and those of the constants by name.
 def with_units(
   parts: List[Lowering.Part],
-  units: List[Lowering.Unit],
-  constants: Map[String, Lowering.Unit],
+  units: List[Ir.Unit],
+  constants: Map[String, Ir.Unit],
 ) -> List[Lowering.Part]
   at = 0
   filled: List[Lowering.Part] = []
@@ -612,12 +613,12 @@ def with_units(
   filled
 end
 
-def with_initializers(constants: List[Lowering.Constant], units: Map[String, Lowering.Unit]) -> List[Lowering.Constant]
+def with_initializers(constants: List[Lowering.Constant], units: Map[String, Ir.Unit]) -> List[Lowering.Constant]
   constants.map do |constant: Lowering.Constant| constant.with(unit: units.get(constant.body.name)) end
 end
 
 # The unit of a constant to build, with the name that its function has in the program.
-def printed_unit(found: Prepared, name: String) -> Lowering.Unit
+def printed_unit(found: Prepared, name: String) -> Ir.Unit
   unit = found.constants[name]
   linked = found.names.linked[name]
   function = unit.function.function.with(name: found.printed.get(linked, linked))
@@ -716,20 +717,20 @@ end
 # Every span in a function of the prelude becomes the first character of its file: the file has no text, and the VM
 # reports a runtime error of a prelude function at the call of the program (docs/vm/03-ir-and-bytecode.md). The
 # number of spans of each instruction stays, because the loader checks it.
-def pin_prelude_spans(functions: List[Ir.Function], sources: List[Ir.SourceFile]) -> List[Ir.Function]
+def pin_prelude_spans(unit: Ir.Unit) -> Ir.Unit
   start = Source.Position(offset: 0, line: 1, column: 1)
   pinned = Source.Span(start: start, stop: start)
-  found: List[Ir.Function] = []
-  for function in functions
-    if sources[function.file].file.start_with?(PRELUDE_PREFIX)
-      body = function.body.map do |instr: Ir.Instr| pin_instr(instr, pinned) end
-      found = found.push(function.with(body: body, span: pinned))
-    else
-      found = found.push(function)
-    end
+  blocks: Map[Int, Ir.Named] = {}
+  for at in unit.blocks.keys
+    blocks = blocks.put(at, pin_named(unit.blocks[at], pinned))
   end
 
-  found
+  Ir.Unit(function: pin_named(unit.function, pinned), blocks: blocks)
+end
+
+def pin_named(named: Ir.Named, pinned: Source.Span) -> Ir.Named
+  body = named.function.body.map do |instr: Ir.Instr| pin_instr(instr, pinned) end
+  named.with(function: named.function.with(body: body, span: pinned))
 end
 
 def pin_instr(instr: Ir.Instr, pinned: Source.Span) -> Ir.Instr
@@ -777,7 +778,7 @@ def field_fills_of(structs: List[LocatedStruct], constants: Map[String, Ast.Expr
 end
 
 # A function that makes no block.
-def alone(function: Lowering.Named) -> Lowering.Unit = Lowering.Unit(function: function, blocks: {})
+def alone(function: Ir.Named) -> Ir.Unit = Ir.Unit(function: function, blocks: {})
 
 # Lowers one function, and the blocks in it.
 def unit(
@@ -788,11 +789,11 @@ def unit(
   params: List[String],
   body: List[Ast.Stmt],
   span: Source.Span,
-) -> Result[Lowering.Unit]
+) -> Result[Ir.Unit]
   here = cx.with(file: file)
   inner = Lowering.fresh(names, file, {}, 0)
   done = try Stmt.lower_function(here, inner, name, params, [], body, span, false)
-  ok(Lowering.Unit(function: done.function, blocks: done.fx.blocks))
+  ok(Ir.Unit(function: done.function, blocks: done.fx.blocks))
 end
 
 # The functions of the program that a method call or a field access calls, by its id: a derived method (`u.to_yaml`,
@@ -1158,7 +1159,7 @@ end
 def source_order(
   linked: Linker.Linked,
   functions: List[Located],
-  kept: List[Lowering.Unit],
+  kept: List[Ir.Unit],
   structs: List[LocatedStruct],
   names: Names.Names,
 ) -> List[String]
@@ -1206,7 +1207,7 @@ end
 def start_function(
   span: Source.Span,
   plan: Const.Plan,
-  kept: List[Lowering.Unit],
+  kept: List[Ir.Unit],
   index_of: Map[String, Int],
   declared: Int,
   main_index: Int,
