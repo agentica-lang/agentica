@@ -5,6 +5,7 @@
 ## linked and checked and the files it parsed: a question uses what is still valid and computes the rest, so the
 ## answers are the same with any cache.
 
+import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
 import Overlay from "../modules/overlay"
 import SourceFile from "../syntax/source_file"
@@ -51,12 +52,12 @@ end
 ## loaded or linked leaves the cache as it was. The cache belongs to one line of sessions: run one `refresh` at a time
 ## and keep the session it returns (the cache has no merge of two).
 def refresh(session: Session, path: String) -> Session
-  session.with(cache: Front.refresh(session.cache, path, asking(session)))
+  session.with(cache: Front.refresh(session.cache, path, asking(session, [path])))
 end
 
 ## The root that the cache of `session` holds for the file `path`, as the last `refresh` of it left it.
 def entry(session: Session, path: String) -> Optional[Cache.Root]
-  known = asking(session).workspace.real_path.call(path)
+  known = asking(session, [path]).workspace.real_path.call(path)
   return none if !known.ok?
 
   Cache.root_of(session.cache, known.unwrap!)
@@ -67,9 +68,20 @@ end
 ## usual, taking what the unchanged modules left.
 def adopt(session: Session, root: Cache.Root) -> Session = session.with(cache: Cache.alone(root))
 
-## The settings a question runs with: those of the session, over a Workspace that answers for its buffers.
-def asking(session: Session) -> Env.Settings
-  session.settings.with(workspace: Overlay.over(session.settings.workspace, session.buffers))
+## The settings that a question about the files `paths` runs with: those of the session, over a Workspace that answers
+## for its buffers, whichever way `paths` spells their files.
+def asking(session: Session, paths: List[String]) -> Env.Settings
+  settings = session.settings
+  buffers = Overlay.asked(session.buffers, settings.workspace, settings.env.windows, paths)
+  settings.with(workspace: Overlay.over(settings.workspace, buffers))
+end
+
+## `asking` for a search over many `paths`, without resolving each one: a search puts the buffers first and drops a
+## file of the disk with the canonical path of one of them (query/symbol_paths.agc), so only a path with the name of a
+## buffer may be a file that the disk lacks.
+def searching(session: Session, paths: List[String]) -> Env.Settings
+  names = Set.new(session.buffers.map do |held: Overlay.Buffer| Paths.last_part(held.names.key) end)
+  asking(session, paths.select do |path: String| names.include?(Paths.last_part(path)) end)
 end
 
 ## Whether a buffer stands in for the file `path`.

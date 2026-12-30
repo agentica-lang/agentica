@@ -2,7 +2,7 @@
 title: Análisis de código (std)
 weight: 8
 description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol, refs y lint.
-source_hash: "fc82522e17f5"
+source_hash: "cc2254c3aa91"
 ---
 
 `std/analysis` responde, dentro de un programa, a las preguntas que responde la línea de comandos: `import Analysis from "std/analysis"`. Las respuestas son estructuras simples. Las funciones `*_json` dan los mismos bytes que la salida `--json` de `agentica outline`, `type-at`, `symbol` y `refs` ([Línea de comandos](/cli/#query-the-code)), y `Analysis.diagnostic_json` da lo que `--json check` escribe en stderr.
@@ -53,7 +53,7 @@ La caché guarda como máximo 16 archivos comprobados, y sale primero el que men
 
 ## Compartir la caché entre tareas {#sharing-the-cache-between-tasks}
 
-Una `Session` tiene funciones, así que una tabla `ATS` no puede guardar una. Un `Analysis.Entry` es lo que `refresh` guardó para un archivo, como datos simples. `Analysis.entry(session, path)` lo toma de una sesión refrescada; es un error cuando la caché no guarda ninguno para `path` (sin refrescar, un archivo que no se enlaza, o un Entry que salió de la caché). Usa para `entry` la misma forma de escribir la ruta que en `refresh`: un archivo que solo tiene un búfer no se canoniza, así que otra forma no encuentra nada. `Analysis.adopt(session, entry)` devuelve la sesión con la caché de ese Entry y nada más, y los mismos búferes. Después, al refrescar o al preguntar por ese archivo toma el programa del Entry si los archivos y los búferes siguen igual; si no, vuelve a comprobar solo los módulos que cambiaron o que importan uno que cambió. Un Entry desactualizado cuesta tiempo, nunca una respuesta errónea. Los campos de un `Entry` no forman parte de la API.
+Una `Session` tiene funciones, así que una tabla `ATS` no puede guardar una. Un `Analysis.Entry` es lo que `refresh` guardó para un archivo, como datos simples. `Analysis.entry(session, path)` lo toma de una sesión refrescada; es un error cuando la caché no guarda ninguno para `path` (sin refrescar, un archivo que no se enlaza, o un Entry que salió de la caché). `Analysis.adopt(session, entry)` devuelve la sesión con la caché de ese Entry y nada más, y los mismos búferes. Después, al refrescar o al preguntar por ese archivo toma el programa del Entry si los archivos y los búferes siguen igual; si no, vuelve a comprobar solo los módulos que cambiaron o que importan uno que cambió. Un Entry desactualizado cuesta tiempo, nunca una respuesta errónea. Los campos de un `Entry` no forman parte de la API.
 
 Así, las tareas que refrescan archivos distintos no pierden nada. Cada tarea refresca su propia sesión, guarda `Analysis.entry(refreshed, path)` en un `ATS[String, Analysis.Entry]` bajo la ruta, y una tarea que pregunta por un archivo adopta primero el Entry de ese archivo. Los Entry de dos archivos son cachés separadas: la tabla comparte el programa comprobado de cada archivo, no los módulos que importan ambos archivos. El programa decide cuándo un Entry sale de la tabla, por ejemplo cuando se cierra el archivo.
 

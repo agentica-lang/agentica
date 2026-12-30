@@ -320,6 +320,67 @@ def test_a_buffer_gives_the_answers_that_stdin_gives_and_close_gives_the_disk_ba
     assert closed == ('{"ok":true}\n', "")
 
 
+# The questions about one file, each of which needs `twice` in line 1 and answers with the name it was asked by.
+def questions_of(file):
+    return ["check", file, "outline", file, "lint", file, "type-at", file, "2", "10", "refs", file, "1", "5",
+            "type-at-partial", file, "2", "10", "refs-partial", file, "1", "5", "native-modules", file, "bodies", file]
+
+
+@pytest.mark.parametrize("text", [UTIL.replace("return n * 2", "return n * 2 == true"), UTIL_CHANGED],
+                         ids=["a type error", "a program that checks"])
+def test_every_spelling_of_a_file_is_the_file_of_its_buffer(driver, project, text):
+    (project / "app").mkdir()
+    write_files(project / "app", {"main.agc": UTIL})
+    write_files(project, {"text": text})
+    file = "app/main.agc"
+    (project / "door").symlink_to(project / "app")
+    (project / "other.agc").symlink_to(project / file)
+    spelled = ["./app/main.agc", "app/../app/main.agc", "app//main.agc", str(project / file), "door/main.agc",
+               "other.agc"]
+    disk = [library(driver, project, *questions_of(name)) for name in spelled]
+    asked = [library(driver, project, "update", file, "text", *questions_of(name)) for name in spelled]
+    opened = [library(driver, project, "update", name, "text", *questions_of(file)) for name in spelled]
+    # A cache filled from the disk does not answer for the buffer, whichever way the refreshes and questions spell it.
+    cached = [library(driver, project, "refresh", file, "update", file, "text", "refresh", name, *questions_of(name))
+              for name in spelled]
+    closed = [library(driver, project, "update", file, "text", "close", name, "check", file) for name in spelled]
+    # A search names the file as the buffer was given, and finds it once.
+    found = [library(driver, project, "update", file, "text", "symbol", "twice", name) for name in [*spelled, "app"]]
+    replaced = [library(driver, project, "update", file, "parse_error.agc", "update", name, "text", "check", file)
+                for name in spelled]
+    assert closed == [('{"ok":true}\n', "")] * len(spelled)
+    write_files(project / "app", {"main.agc": text})
+    assert asked == cached == [library(driver, project, *questions_of(name)) for name in spelled]
+    assert opened == [library(driver, project, *questions_of(file))] * len(spelled)
+    assert found == [library(driver, project, "symbol", "twice", file)] * len(found)
+    assert replaced == [library(driver, project, "check", file)] * len(spelled)
+    assert all(before != after for before, after in zip(disk, asked))
+
+
+def test_a_path_through_a_link_that_goes_up_to_another_folder_is_not_the_buffer(driver, project):
+    (project / "far" / "in").mkdir(parents=True)
+    write_files(project / "far", {"main.agc": UTIL})
+    (project / "jump").symlink_to(project / "far" / "in")
+    # As text jump/../main.agc is main.agc; the system reads far/main.agc.
+    got = library(driver, project, "update", "main.agc", "type_error.agc", "check", "jump/../main.agc")
+    assert got == ('{"ok":true}\n', "")
+
+
+def test_every_spelling_of_a_file_that_only_a_buffer_has_is_that_buffer(driver, project):
+    write_files(project, {"text": UTIL_CHANGED})
+    (project / "app").mkdir()
+    names = {"new.agc": ["./new.agc", "app/../new.agc", str(project / "new.agc")], "none/new.agc": ["./none/new.agc"]}
+    for file, spelled in names.items():
+        words = [["symbol", "twice", name] for name in spelled] + [questions_of(name) for name in spelled]
+        asked = [library(driver, project, "update", file, "text", *question) for question in words]
+        kept = library(driver, project, "update", file, "text", "refresh", file, "keep", spelled[0])
+        assert kept == ("kept\n", "")
+        (project / file).parent.mkdir(exist_ok=True)
+        write_files(project, {file: UTIL_CHANGED})
+        assert asked == [library(driver, project, *question) for question in words]
+        assert all(answer[0] != "" for answer in asked)
+
+
 def test_symbol_and_refs_read_the_buffers_as_stdin_does(driver, project):
     (project / "fresh.agc").write_text(FRESH, encoding="utf-8")
     (project / "twice_twice.agc").write_text(TWICE_TWICE, encoding="utf-8")

@@ -39,6 +39,23 @@ def holds?(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool,
   buffers.any? do |held: Buffer| held.names.key == key end
 end
 
+## `buffers` for a question about the files `paths`: a buffer whose file one of them names in another spelling answers
+## to that one too. The path is resolved here, once, and not at each read (`find`), since a link reads every file of a
+## project and names the ones that are imported by their canonical path.
+def asked(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool, paths: List[String]) -> List[Buffer]
+  return buffers if buffers.empty?
+
+  known = buffers
+  for path in paths
+    next if find(known, path).size > 0
+
+    names = names_for(workspace, windows, path)
+    known = known.concat(find(buffers, names.key).map do |held: Buffer| held.with(names: names) end)
+  end
+
+  known
+end
+
 ## `workspace` with the content of every buffer. A read of a buffer's file, or of its absolute or canonical path, gives
 ## the buffer; `file_exists` says yes and `real_path` gives the canonical path even when the disk has no such file.
 def over(workspace: Workspace.Workspace, buffers: List[Buffer]) -> Workspace.Workspace
@@ -89,7 +106,8 @@ def names_for(workspace: Workspace.Workspace, windows: Bool, file: String) -> Na
     slashed = absolute.replace("\\", "/")
   end
 
-  found = workspace.real_path.call(absolute)
+  # The path as given: after a link to a folder, ".." is the parent of that folder, and `absolute` folds it as text.
+  found = workspace.real_path.call(file)
   return Names(typed: file, absolute: absolute, key: found.unwrap!) if found.ok?
 
   folder = Paths.directory_of(slashed)

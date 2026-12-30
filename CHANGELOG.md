@@ -23,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import; in a template, the structs of the types it is given count too. A program that failed for a struct of an unrelated file now passes, and `agentica check` no longer answers by what it had checked before. A block that needs a struct of a file that is not imported has to import that file and write the type: `->(p: Pens.Pen) { ... }`.
+- `std/analysis`: a question that spells the path of a file in another way than `Analysis.update` did (`./app.agc` for `app.agc`) is answered from the buffer, not from the file on disk (#2500).
 
 ## [0.51.0] - 2026-12-29
 

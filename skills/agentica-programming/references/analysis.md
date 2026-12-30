@@ -49,7 +49,7 @@ Analysis.outline_json(found) -> JSON.Value     # also type_at_json, symbols_json
   `ATS[String, Analysis.Entry]`; a task that asks about `path` first does
   `Analysis.adopt(session, entry)`, which keeps the buffers and replaces the
   cache by that entry alone. A stale entry costs time only. `entry` is an error
-  when `path` has none, and needs the same spelling of `path` as `refresh`.
+  when `path` has none.
   Entries of two files are separate caches. The program deletes the entries it
   no longer wants.
 - Answers are structs with no enum. An absent text is `""` (where the JSON has

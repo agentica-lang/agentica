@@ -230,14 +230,14 @@ end
 ## Returns the answer of `agentica check` for the file `path`: it links and checks the program, and its `diagnostics`
 ## hold the first problem, if any. A file that cannot be read is a `QUERY-USAGE` diagnostic.
 def check(session: Session, path: String) -> Checked
-  Core.checked(session.internal.cache, Sessions.asking(session.internal), path)
+  Core.checked(session.internal.cache, Sessions.asking(session.internal, [path]), path)
 end
 
 ## Returns the declarations of the file `path`, as `agentica outline` lists them. The file is parsed, and linked only
 ## for its re-exports and the derived methods of its structs, where an import it does not use is no failure; its
 ## imports need not exist.
 def outline(session: Session, path: String) -> Result[Outline]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   buffered = Sessions.buffered?(session.internal, path)
   case Core.outline(settings, path, buffered)
     Core.Outlined.Done(found) -> ok(found)
@@ -250,7 +250,7 @@ end
 ## is only parsed, so its imports need not exist and a file that does not check has suggestions too. A file that does
 ## not parse is an error, with its first diagnostic.
 def lint(session: Session, path: String) -> Result[Linted]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   case Core.lint(settings, path)
     Core.Linted.Done(found) -> ok(found)
     Core.Linted.Unreadable -> error(failure(Core.unreadable(path)))
@@ -263,7 +263,7 @@ end
 ## checked with what it imports, and needs no `main`. An import or a variable that the file itself never uses is not an
 ## error (an editor adds the import first); the files it imports keep that rule, as `check` does.
 def type_at(session: Session, path: String, line: Int, column: Int) -> Result[TypeAt]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   if path == "" or line < 1 or column < 1
     return error(failure(Core.refused("the position is FILE, LINE and COLUMN, from line 1 and column 1", path)))
   end
@@ -281,7 +281,7 @@ end
 ## declarations (their types, `main`, the constants) do not check, and a position that the link cannot name in a
 ## function that did not check are the first problem, an error as for `type_at`.
 def type_at_partial(session: Session, path: String, line: Int, column: Int) -> Result[TypeAt]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   if path == "" or line < 1 or column < 1
     return error(failure(Core.refused("the position is FILE, LINE and COLUMN, from line 1 and column 1", path)))
   end
@@ -306,7 +306,7 @@ end
 ## searched. Every searched file is a root, so an unused import or variable in a searched file is not reported there,
 ## as for `type_at`; one in a file that is only imported is.
 def symbol(session: Session, name: String, paths: List[String]) -> Result[Symbols]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.searching(session.internal, paths)
   # Sorted, since `update` moves a buffer to the end of the list and the order of the matches must not depend on it.
   ordered = session.internal.buffers.sort_by do |buffer: Overlay.Buffer| buffer.names.key end
   held = ordered.map do |buffer: Overlay.Buffer| buffer.names.typed end
@@ -330,7 +330,7 @@ end
 ## written by the code that the compiler binds a call with, so they are the bytes the loader compares. An unreadable or
 ## wrong file is an error, as for `type_at`.
 def native_modules(session: Session, path: String) -> Result[NativeModules]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   case Core.native_modules(session.internal.cache, settings, path)
     Core.Natived.Done(found) -> ok(found)
     Core.Natived.Unreadable -> error(failure(Core.unreadable(path)))
@@ -344,7 +344,7 @@ end
 ## is that module as this binary carries it. Experimental: the shape may change between releases without notice. An
 ## unreadable or wrong file is an error, as for `type_at`.
 def bodies(session: Session, path: String) -> Result[Bodies]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   buffered = Sessions.buffered?(session.internal, path)
   case Core.bodies(session.internal.cache, settings, path, buffered)
     Core.Bodied.Done(found) -> ok(found)
@@ -358,7 +358,7 @@ end
 ## imports; a file that only imports it is not seen. A position that names nothing is `QUERY-NO-EXPRESSION`. An unused
 ## import or variable of the file itself is not an error, as for `type_at`; the files it imports keep the rule.
 def refs(session: Session, path: String, line: Int, column: Int) -> Result[Refs]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   if path == "" or line < 1 or column < 1
     return error(failure(Core.refused("the position is FILE, LINE and COLUMN, from line 1 and column 1", path)))
   end
@@ -375,7 +375,7 @@ end
 ## checked. A field or a builtin needs the types of every function, so for one the error is the first problem, as for
 ## `refs`. A program that checks gives the answer of `refs`.
 def refs_partial(session: Session, path: String, line: Int, column: Int) -> Result[Refs]
-  settings = Sessions.asking(session.internal)
+  settings = Sessions.asking(session.internal, [path])
   if path == "" or line < 1 or column < 1
     return error(failure(Core.refused("the position is FILE, LINE and COLUMN, from line 1 and column 1", path)))
   end
