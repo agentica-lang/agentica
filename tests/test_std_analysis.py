@@ -381,14 +381,16 @@ def test_a_path_that_goes_up_after_a_link_is_one_file_in_each_question_and_updat
 def test_every_spelling_of_a_file_that_only_a_buffer_has_is_that_buffer(driver, project):
     write_files(project, {"text": UTIL_CHANGED})
     (project / "app").mkdir()
-    names = {"new.agc": ["./new.agc", "app/../new.agc", str(project / "new.agc")], "none/new.agc": ["./none/new.agc"]}
+    (project / "door").symlink_to(project / "app", target_is_directory=True)
+    names = {"app/new.agc": ["door/new.agc"], "new.agc": ["./new.agc", "app/../new.agc", str(project / "new.agc")], "none/new.agc": ["./none/new.agc"]}
     if os.name == "nt":
         names["new.agc"].append(".\\new.agc")
     for file, spelled in names.items():
         words = [["symbol", "twice", name] for name in spelled] + [questions_of(name) for name in spelled]
         asked = [library(driver, project, "update", file, "text", *question) for question in words]
-        kept = library(driver, project, "update", file, "text", "refresh", file, "keep", spelled[0])
-        assert kept == ("kept\n", "")
+        for first, second in [(file, spelled[0]), (spelled[0], file)]:
+            kept = library(driver, project, "update", file, "text", "refresh", first, "keep", second)
+            assert kept == ("kept\n", "")
         (project / file).parent.mkdir(exist_ok=True)
         write_files(project, {file: UTIL_CHANGED})
         assert asked == [library(driver, project, *question) for question in words]

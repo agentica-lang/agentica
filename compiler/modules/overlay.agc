@@ -50,16 +50,14 @@ def asked(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool, 
     next if find(known, path).size > 0
 
     # The file that the system opens for the path, which after a link and ".." may not be the one of the folded text.
+    # An answer looks for its file by the absolute path too, which the disk does not resolve for a file it lacks.
     real = workspace.real_path.call(path)
-    key = real.unwrap_or("")
-    if !real.ok?
-      key = names_for(workspace, windows, path).key
-    end
-
-    for held in buffers
-      if held.names.key == key
-        known = known.push(held.with(names: held.names.with(typed: path)))
-      end
+    if real.ok?
+      same = find_key(buffers, real.unwrap!)
+      known = known.concat(same.map do |held: Buffer| held.with(names: held.names.with(typed: path)) end)
+    else
+      names = names_for(workspace, windows, path)
+      known = known.concat(find_key(buffers, names.key).map do |held: Buffer| held.with(names: names) end)
     end
   end
 
@@ -132,6 +130,10 @@ end
 
 def without_key(buffers: List[Buffer], key: String) -> List[Buffer]
   buffers.filter do |held: Buffer| held.names.key != key end
+end
+
+def find_key(buffers: List[Buffer], key: String) -> List[Buffer]
+  buffers.filter do |held: Buffer| held.names.key == key end
 end
 
 # The buffer for `path`: none or one in a list.
