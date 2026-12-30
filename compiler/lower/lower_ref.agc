@@ -18,34 +18,34 @@ enum Ref
   TypeConst(Types.Type)
 end
 
-## What the instruction names, which has a name and is no `call-builtin`. file is the path of its file. LOWER-INTERNAL
-## for an instruction that has no such entry.
-def of(instr: Ir.Instr, file: String) -> Result[Ref]
-  case instr.op
-    "enum", "is-variant", "jump-variant" -> ok(Ref.Variant(instr.name))
-    "call", "tail-call" -> ok(Ref.Function(instr.name))
-    "struct", "struct-with" -> ok(Ref.Struct(instr.name))
-    "global" -> ok(Ref.Slot(instr.name))
-    "closure" ->
-      return ok(Ref.Block) if instr.name == Ir.BLOCK_NAME
-
-      ok(Ref.Function(instr.name))
-    "const" ->
-      case instr.imm
-        Ir.Imm.Text(variant) -> ok(Ref.VariantConst(variant))
-        Ir.Imm.Type(type) -> ok(Ref.TypeConst(type))
-        _ -> unknown(instr, file)
-      end
-
-    _ -> unknown(instr, file)
-  end
+## What an instruction names, and the place in Instr.args that its number is added to. A `const` has its value in no
+## argument, and place is 0.
+struct Entry
+  ref: Ref
+  place: Int
 end
 
-## The place in Instr.args of the number of the entry.
-def place(op: String) -> Int
-  case op
-    "enum", "is-variant", "struct", "struct-with" -> 2
-    _ -> 1
+## The entry of an instruction that has a name and is no `call-builtin`. file is the path of its file. LOWER-INTERNAL
+## for an instruction that has no such entry.
+def of(instr: Ir.Instr, file: String) -> Result[Entry]
+  case instr.op
+    "enum", "is-variant" -> ok(Entry(ref: Ref.Variant(instr.name), place: 2))
+    "jump-variant" -> ok(Entry(ref: Ref.Variant(instr.name), place: 1))
+    "call", "tail-call" -> ok(Entry(ref: Ref.Function(instr.name), place: 1))
+    "struct", "struct-with" -> ok(Entry(ref: Ref.Struct(instr.name), place: 2))
+    "global" -> ok(Entry(ref: Ref.Slot(instr.name), place: 1))
+    "closure" ->
+      return ok(Entry(ref: Ref.Block, place: 1)) if instr.name == Ir.BLOCK_NAME
+
+      ok(Entry(ref: Ref.Function(instr.name), place: 1))
+    "const" ->
+      case instr.imm
+        Ir.Imm.Text(variant) -> ok(Entry(ref: Ref.VariantConst(variant), place: 0))
+        Ir.Imm.Type(type) -> ok(Entry(ref: Ref.TypeConst(type), place: 0))
+        _ -> error(failure(instr, file, "the join does not know what #{instr.op} names with #{instr.name}"))
+      end
+
+    _ -> error(failure(instr, file, "the join does not know what #{instr.op} names with #{instr.name}"))
   end
 end
 
@@ -63,9 +63,13 @@ def number(ref: Ref, blocks: Int, numbers: Ir.Numbers) -> Optional[Int]
   end
 end
 
+## The LOWER-INTERNAL of an instruction whose name has no number.
+def missing(instr: Ir.Instr, ref: Ref, file: String) -> String
+  failure(instr, file, "the program has no #{ref.inspect}, which #{instr.op} names")
+end
+
 private
 
-def unknown(instr: Ir.Instr, file: String) -> Result[Ref]
-  message = "the join has no number for the name of #{instr.op}"
-  error(Failure.pack(Failure.problem(file, "", "LOWER-INTERNAL", message, instr.spans[0], Diag.Help.NoHelp)))
+def failure(instr: Ir.Instr, file: String, message: String) -> String
+  Failure.pack(Failure.problem(file, "", "LOWER-INTERNAL", message, instr.spans[0], Diag.Help.NoHelp))
 end

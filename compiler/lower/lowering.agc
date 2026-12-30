@@ -716,7 +716,8 @@ end
 
 # Every span in a function of the prelude becomes the first character of its file: the file has no text, and the VM
 # reports a runtime error of a prelude function at the call of the program (docs/vm/03-ir-and-bytecode.md). The
-# number of spans of each instruction stays, because the loader checks it.
+# number of spans of each instruction stays, because the loader checks it. Only the units of functions are pinned: the
+# prelude has no constants and no regex literals, so no unit of `constant_units` is of one of its files.
 def pin_prelude_spans(unit: Ir.Unit) -> Ir.Unit
   start = Source.Position(offset: 0, line: 1, column: 1)
   pinned = Source.Span(start: start, stop: start)

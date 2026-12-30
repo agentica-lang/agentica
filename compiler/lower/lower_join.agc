@@ -8,7 +8,8 @@ import Ref from "lower_ref"
 import Roots from "lower_roots"
 
 ## The function table: the function of each unit in order, `starts` (`<start>`, or nothing), then the blocks of each
-## unit in the same order. LOWER-INTERNAL when an instruction that `resolved` does not know has a name.
+## unit in the same order. LOWER-INTERNAL when `Ref.of` does not know what an instruction names, or that has
+## no number.
 ## typed says that a JSON target goes to the writer as its entry in the type table, where a name may stand for several
 ## types (a session), and not as its name.
 def functions(
@@ -106,17 +107,23 @@ end
 # with the id of the variant of a `const` (Lowering.emit_variant_const) or its type (Lowering.emit_type). file is the
 # name of its file.
 def resolved(instr: Ir.Instr, file: String, blocks: Int, numbers: Ir.Numbers, typed: Bool) -> Result[Ir.Instr]
-  ref = try Ref.of(instr, file)
+  entry = try Ref.of(instr, file)
+  ref = entry.ref
   case ref
     Ref.Ref.TypeConst(type) -> ok(instr.with(imm: type_imm(Names.renamed(type, numbers.names), typed), name: ""))
-    Ref.Ref.VariantConst(_) -> ok(instr.with(imm: Ir.Imm.Int(Ref.number(ref, blocks, numbers).unwrap!)))
-    _ -> ok(numbered_operand(instr, Ref.number(ref, blocks, numbers).unwrap!))
+    _ ->
+      found = Ref.number(ref, blocks, numbers)
+      return error(Ref.missing(instr, ref, file)) if found.none?
+
+      ok(numbered_operand(instr, entry, found.unwrap!))
   end
 end
 
-def numbered_operand(instr: Ir.Instr, number: Int) -> Ir.Instr
-  at = Ref.place(instr.op)
-  instr.with(args: instr.args.set(at, instr.args[at] + number), name: "")
+def numbered_operand(instr: Ir.Instr, entry: Ref.Entry, number: Int) -> Ir.Instr
+  case entry.ref
+    Ref.Ref.VariantConst(_) -> instr.with(imm: Ir.Imm.Int(number))
+    _ -> instr.with(args: instr.args.set(entry.place, instr.args[entry.place] + number), name: "")
+  end
 end
 
 # What the VM finds a JSON type by: its name, or its entry in the type table, where a List or a Map is the struct that
