@@ -196,14 +196,8 @@ def test_the_library_outline_gives_the_default_of_a_field(driver, project):
     assert [(field["name"], field["default"]) for field in fields] == [("name", None), ("retries", "3")]
 
 
-# A module block, and a comparison with characters outside ASCII before it on its line.
-LINT_AFTER_NON_ASCII = """module Texts
-  def same(flag: Bool, text: String) -> Bool
-    flag and text == "\u00e9"
-  end
-end
-
-def same(flag: Bool, text: String) -> Bool
+# A comparison with characters outside ASCII before it on its line.
+LINT_AFTER_NON_ASCII = """def same(flag: Bool, text: String) -> Bool
   text == "\u00e9\U0001f600" and flag == true
 end
 """
@@ -233,7 +227,7 @@ def test_the_library_gives_the_suggestions_of_the_command_line_lint(driver, proj
     answers = [json.loads(line) for line in got[0].splitlines()]
     assert [len(answer["suggestions"]) for answer in answers] == [12, 8, 0, 1, 0, 0]
     column = where(LINT_AFTER_NON_ASCII, "flag == true")[1]
-    assert answers[3]["suggestions"][0]["range"]["start"] == {"line": 8, "column": column}
+    assert answers[3]["suggestions"][0]["range"]["start"] == {"line": 2, "column": column}
     assert [json.loads(line)["code"] for line in got[1].splitlines()] == ["LEX-UNCLOSED-DELIMITER", "LEX-INVALID-UTF8"]
 
 

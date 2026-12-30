@@ -1,9 +1,9 @@
 # Code analysis (`std/analysis`)
 
 `import Analysis from "std/analysis"`. A program asks what `agentica check`,
-`outline`, `type-at`, `symbol` and `refs` ask and gets plain structs. The
-command line runs the same code, so the `*_json` functions give byte for byte
-the `--json` output (`queries.md` has the shapes and the rules for names).
+`outline`, `type-at`, `symbol`, `refs` and `lint` ask and gets plain structs.
+The command line runs the same code, so the `*_json` functions give byte for
+byte the `--json` output (`queries.md` has the shapes and the rules for names).
 
 ```text
 Analysis.workspace() -> Analysis.Workspace          # version: 1, buffers: {}

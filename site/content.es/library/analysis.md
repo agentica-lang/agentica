@@ -1,8 +1,8 @@
 ---
 title: Análisis de código (std)
 weight: 8
-description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol y refs.
-source_hash: "6f4fdaa4e7f4"
+description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol, refs y lint.
+source_hash: "fc82522e17f5"
 ---
 
 `std/analysis` responde, dentro de un programa, a las preguntas que responde la línea de comandos: `import Analysis from "std/analysis"`. Las respuestas son estructuras simples. Las funciones `*_json` dan los mismos bytes que la salida `--json` de `agentica outline`, `type-at`, `symbol` y `refs` ([Línea de comandos](/cli/#query-the-code)), y `Analysis.diagnostic_json` da lo que `--json check` escribe en stderr.
