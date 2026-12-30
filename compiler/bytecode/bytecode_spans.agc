@@ -7,8 +7,10 @@ import Source from "../syntax/source"
 import Wire from "bytecode_bytes"
 
 ## The runs of one unit: the number of each by its key, where each starts in the spans of the unit (one more at the
-## end), and their bytes. far has the runs with a span of another file than the unit's own, and the empty run.
+## end), and their bytes. file is the number in the program of the file of the unit, and far has the runs with a span
+## of another file, and the empty run.
 struct Runs
+  file: Int
   index: Map[String, Int]
   starts: List[Int]
   chunks: Wire.Chunks
@@ -28,7 +30,7 @@ struct Interned
   id: Int
 end
 
-def no_runs() -> Runs = Runs(index: {}, starts: [0], chunks: Wire.start(), far: [])
+def no_runs(file: Int) -> Runs = Runs(file: file, index: {}, starts: [0], chunks: Wire.start(), far: [])
 
 ## The run of the spans of the written instruction that starts at body[at] and stands for `count` instructions (more
 ## than one for a run of `step`): the runs with it added when it is new, and its number. files has the number in the
@@ -44,7 +46,7 @@ def intern_run(runs: Runs, body: List[Ir.Instr], at: Int, count: Int, files: Lis
   far = false
   for offset in 0...count
     instr = body[at + offset]
-    far = far or instr.file > 0
+    far = far or files[instr.file] != runs.file
     for span in instr.spans
       keys = keys.push(span_key(files[instr.file], span))
     end
@@ -59,11 +61,12 @@ end
 
 ## The run of one span in the file at `file` of `files`.
 def intern_one(runs: Runs, file: Int, span: Source.Span, files: List[Int]) -> Interned
-  key = span_key(files[file], span)
+  number = files[file]
+  key = span_key(number, span)
   found = runs.index.get(key)
   return Interned(runs: runs, id: found.unwrap!) if found.some?
 
-  added(runs, key, span_bytes(files[file], span), 1, file > 0)
+  added(runs, key, span_bytes(number, span), 1, number != runs.file)
 end
 
 ## The five numbers of a span as u32, written out in one list: that costs about half of five calls of Wire.u32. Nearly
@@ -141,7 +144,7 @@ def added(runs: Runs, key: String, bytes: List[Int], size: Int, is_far: Bool) ->
     far = far.push(id)
   end
 
-  made = Runs(
+  made = runs.with(
     index: runs.index.put(key, id),
     starts: runs.starts.push(runs.starts[id] + size),
     chunks: Wire.add(runs.chunks, bytes),

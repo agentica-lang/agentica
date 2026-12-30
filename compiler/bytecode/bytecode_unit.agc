@@ -22,7 +22,7 @@ end
 ## The code of a module or of a constant. every says that another unit may have any of its runs, and not only those
 ## with a span of another file.
 def of_code(program: Ir.Program, code: Ir.Code, files: Map[String, Int], every: Bool) -> Result[Unit]
-  shared = nothing()
+  shared = nothing(files[code.file])
   functions: List[Function.Encoded] = []
   base = 0
   for unit in code.units
@@ -47,13 +47,13 @@ def of_code(program: Ir.Program, code: Ir.Code, files: Map[String, Int], every: 
     base += unit.blocks.size
   end
 
-  made(shared, functions, blocks, files[code.file], every)
+  made(shared, functions, blocks, every)
 end
 
 ## Functions that hold numbers already.
 def of_numbered(program: Ir.Program, functions: List[Ir.Function]) -> Result[Unit]
   files = (0...program.sources.size).to_a
-  shared = nothing()
+  shared = nothing(0)
   encoded: List[Function.Encoded] = []
   for function in functions
     coded = try Function.encode(program, shared, function, files, 0)
@@ -61,18 +61,17 @@ def of_numbered(program: Ir.Program, functions: List[Ir.Function]) -> Result[Uni
     encoded = encoded.push(coded.encoded)
   end
 
-  made(shared, encoded, [], 0, true)
+  made(shared, encoded, [], true)
 end
 
 private
 
-def nothing() -> Function.Shared = Function.Shared(values: [], index: {}, runs: Spans.no_runs())
+def nothing(file: Int) -> Function.Shared = Function.Shared(values: [], index: {}, runs: Spans.no_runs(file))
 
 def made(
   shared: Function.Shared,
   functions: List[Function.Encoded],
   blocks: List[Function.Encoded],
-  file: Int,
   every: Bool,
 ) -> Result[Unit]
   runs = shared.runs
@@ -89,7 +88,7 @@ def made(
 
   ok(
     Unit(
-      file: file,
+      file: runs.file,
       functions: functions,
       blocks: blocks,
       values: shared.values,

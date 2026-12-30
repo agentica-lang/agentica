@@ -174,6 +174,7 @@ def test_the_writer_reaches_the_limits_and_the_internal_errors_as_the_original_w
     assert len(scenario_names("SCENARIOS")) > 15
     lines = dict(line.split(" ", 1) for line in result.stdout.splitlines())
     assert lines["join-names"] == lines["join-numbers"]
+    assert lines["join-shared-spans"] == lines["join-shared-spans-numbered"]
     assert_golden(result.stdout, FROZEN / "bytecode" / "limits.expected")
 
 

@@ -300,7 +300,7 @@ def update(site: Site, tables: Function.Tables, number: Int, positions: List[Int
     entry = entry.concat(Wire.u32(position))
   end
 
-  narrow(site, tables.with(updates: Pool.add(updates, key, entry, 1)), updates.count)
+  narrow(site, tables.with(updates: Pool.add(updates, key, entry)), updates.count)
 end
 
 def number_of(site: Site, ref: Ref.Ref, blocks: Int) -> Result[Int]

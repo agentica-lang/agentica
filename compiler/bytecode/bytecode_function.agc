@@ -1,6 +1,7 @@
 ## Encodes one function of the program: the instructions as four u16 words, a
-## label as the number of the instruction after it, runs of `step` gathered and merged, and the constants, struct
-## updates, builtins and spans the instructions name interned in the tables.
+## label as the number of the instruction after it, and runs of `step` gathered and merged. What the instructions name
+## (constants, struct updates, builtins, functions) is a hole (Value), and their spans are runs of the unit: the join
+## (bytecode_join.agc) gives both their numbers in the program.
 ##
 ## A function body is flat, so this is a loop over the instructions and uses no recursion.
 
@@ -104,7 +105,7 @@ def encode(program: Ir.Program, shared: Shared, function: Ir.Function, files: Li
       run = step_run_end(body, at) - at
       code = code.concat([OPCODES[op], 0, run % 256, run / 256, 0, 0, 0, 0])
     else
-      found = try operands(program, function, labels, instr, blocks)
+      found = try operands(program, function, files, labels, instr, blocks)
       words = try instr_words(program, instr, found)
       if found.value.some?
         value = found.value.unwrap!
@@ -265,6 +266,7 @@ end
 def operands(
   program: Ir.Program,
   function: Ir.Function,
+  files: List[Int],
   labels: Map[Int, Int],
   instr: Ir.Instr,
   blocks: Int,
@@ -280,7 +282,7 @@ def operands(
   if op == "call-builtin"
     return ok(with_hole(args, 1, Value.Builtin(instr.name, args[1])))
   elsif instr.name != "" and !joined?(instr)
-    return named_operands(program, instr, blocks)
+    return named_operands(program, instr, files, blocks)
   elsif op == "const"
     return ok(with_hole(args, 1, Value.Constant(instr.imm)))
   elsif op == "struct-with"
@@ -323,9 +325,9 @@ end
 
 # The operands of an instruction that names an entry of the program. The number is where Ref.of says; that of a `const`
 # is its second operand.
-def named_operands(program: Ir.Program, instr: Ir.Instr, blocks: Int) -> Result[Operands]
+def named_operands(program: Ir.Program, instr: Ir.Instr, files: List[Int], blocks: Int) -> Result[Operands]
   args = instr.args
-  entry = try Ref.of(instr, program.sources[0].file)
+  entry = try Ref.of(instr, program.sources[files[instr.file]].file)
   ref = entry.ref
   at = entry.place
   case ref
