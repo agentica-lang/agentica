@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Analysis.lint(session, path)` in `std/analysis` gives the suggestions of `agentica lint` for a file, with the text of an unsaved buffer (#2161).
+
 ### Changed
 
 - After an edit, `agentica FILE.agc` and `agentica compile` compile only the files that the edit changes and take the others from `_build/bytecode/`: a project of 140 files is ready in less than half the time. The first compile, which writes those entries, takes about a quarter longer, and so can an edit that changes what every file sees; use `--no-cache` in a CI job that compiles once (#2409).

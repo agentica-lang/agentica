@@ -13,6 +13,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from tests.agentica_test import ROOT, SLOW, cli, compile_agc, run, run_vm, start_vm, vm_environment, write_files
+from tests.test_spec_lint import BAD, GOOD, NESTED
 from tests.test_spec_partial import APP, BAD_DECLARATIONS, FIXED, MODELS as PARTIAL_MODELS
 from tests.test_spec_type_at import AGENTS, MODELS, ORDERS, where, write_agents
 
@@ -195,9 +196,57 @@ def test_the_library_outline_gives_the_default_of_a_field(driver, project):
     assert [(field["name"], field["default"]) for field in fields] == [("name", None), ("retries", "3")]
 
 
+# A comparison with characters outside ASCII before it on its line.
+LINT_AFTER_NON_ASCII = """def same(flag: Bool, text: String) -> Bool
+  text == "\u00e9\U0001f600" and flag == true
+end
+"""
+
+
+def linted(project, *files):
+    """What `agentica lint --json` says of the files, in the form the driver prints: its stdout and its stderr."""
+    out, err = "", ""
+    for entry in json.loads(command_line(project, "lint", *files)[0])["files"]:
+        if "diagnostic" in entry:
+            err += json.dumps(entry["diagnostic"], separators=(",", ":"), ensure_ascii=False) + "\n"
+        else:
+            answer = {"file": entry["file"], "suggestions": entry["suggestions"]}
+            out += json.dumps(answer, separators=(",", ":"), ensure_ascii=False) + "\n"
+    return out, err
+
+
+def test_the_library_gives_the_suggestions_of_the_command_line_lint(driver, project):
+    write_files(project, {"bad.agc": BAD, "nested.agc": NESTED, "good.agc": GOOD,
+                          "accents.agc": LINT_AFTER_NON_ASCII})
+    (project / "latin1.agc").write_bytes(b'def f() -> String = "\xe9"\n')
+    # type_error.agc and missing_import.agc parse, so they are linted; parse_error.agc and latin1.agc have a diagnostic.
+    files = ["bad.agc", "nested.agc", "good.agc", "accents.agc", "type_error.agc", "missing_import.agc",
+             "parse_error.agc", "latin1.agc"]
+    got = library(driver, project, *(word for file in files for word in ("lint", file)))
+    assert got == linted(project, *files)
+    answers = [json.loads(line) for line in got[0].splitlines()]
+    assert [len(answer["suggestions"]) for answer in answers] == [12, 8, 0, 1, 0, 0]
+    column = where(LINT_AFTER_NON_ASCII, "flag == true")[1]
+    assert answers[3]["suggestions"][0]["range"]["start"] == {"line": 2, "column": column}
+    assert [json.loads(line)["code"] for line in got[1].splitlines()] == ["LEX-UNCLOSED-DELIMITER", "LEX-INVALID-UTF8"]
+
+
+def test_lint_reads_the_buffer_and_names_the_file_as_the_other_answers_do(driver, project):
+    write_files(project, {"edited.agc": GOOD, "text": NESTED})
+    disk = linted(project, "edited.agc")
+    # The cache that `refresh` fills does not hold the answer back: each lint is of the text of its moment.
+    got = library(driver, project, "refresh", "edited.agc", "lint", "edited.agc", "update", "edited.agc", "text",
+                  "lint", "edited.agc", "close", "edited.agc", "lint", "edited.agc")
+    write_files(project, {"edited.agc": NESTED})
+    buffered = linted(project, "edited.agc")
+    assert got == (disk[0] + buffered[0] + disk[0], "")
+    answer = json.loads(library(driver, project, "lint", "./edited.agc")[0])
+    assert (answer["file"], answer["suggestions"][0]["file"]) == ("edited.agc", "./edited.agc")
+
+
 def test_an_unreadable_file_or_a_bad_position_is_a_query_usage_diagnostic_in_that_file(driver, project):
     bad = [("outline", "nope.agc"), ("type-at", "nope.agc", "1", "1"), ("type-at", "main.agc", "0", "3")]
-    bad += [("refs", "nope.agc", "1", "1"), ("refs", "main.agc", "3", "0")]
+    bad += [("lint", "nope.agc"), ("refs", "nope.agc", "1", "1"), ("refs", "main.agc", "3", "0")]
     for words in bad:
         stdout, stderr = library(driver, project, *words)
         found = json.loads(stderr)

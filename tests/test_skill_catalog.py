@@ -25,6 +25,7 @@ IGNORED_NAMESPACES = {
     "Enumerator",  # Ruby's Enumerator.new, shown as what to avoid
     "FILE",  # a placeholder of a command line, FILE.agc
     "Hash",  # Ruby's Hash.new, shown as what to avoid
+    "Linted",  # fields of std/analysis results in prose
     "NAME",  # a placeholder constant of a prose example, NAME.size
     "OUT",  # a placeholder of a command line, OUT.agcb
     "PID",  # a placeholder of a file name, PID.map

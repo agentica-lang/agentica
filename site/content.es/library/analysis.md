@@ -1,8 +1,8 @@
 ---
 title: Análisis de código (std)
 weight: 8
-description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol y refs.
-source_hash: "afe704bbfb60"
+description: El módulo std/analysis, que responde desde un programa a las preguntas de check, outline, type-at, symbol, refs y lint.
+source_hash: "fc82522e17f5"
 ---
 
 `std/analysis` responde, dentro de un programa, a las preguntas que responde la línea de comandos: `import Analysis from "std/analysis"`. Las respuestas son estructuras simples. Las funciones `*_json` dan los mismos bytes que la salida `--json` de `agentica outline`, `type-at`, `symbol` y `refs` ([Línea de comandos](/cli/#query-the-code)), y `Analysis.diagnostic_json` da lo que `--json check` escribe en stderr.
@@ -17,6 +17,7 @@ Analysis.entry(session: Analysis.Session, path: String) -> Result[Analysis.Entry
 Analysis.adopt(session: Analysis.Session, entry: Analysis.Entry) -> Analysis.Session
 Analysis.check(session: Analysis.Session, path: String) -> Analysis.Checked
 Analysis.outline(session: Analysis.Session, path: String) -> Result[Analysis.Outline]
+Analysis.lint(session: Analysis.Session, path: String) -> Result[Analysis.Linted]
 Analysis.type_at(session: Analysis.Session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.type_at_partial(session: Analysis.Session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.symbol(session: Analysis.Session, name: String, paths: List[String]) -> Result[Analysis.Symbols]
@@ -81,6 +82,7 @@ Un archivo se nombra como en la línea de comandos: por su ruta canónica, relat
 
 - `Analysis.check` enlaza y comprueba el archivo. `Checked.passed` es verdadero cuando no hay ningún problema; `diagnostics` guarda el primero, si lo hay.
 - `Analysis.outline` lista lo que declara el archivo. El archivo solo se analiza, salvo que vuelva a exportar un nombre o tenga `@Derive(...)` encima de una estructura: entonces también se enlaza, y un `Item` de estructura lista en `derived` los métodos que le da su atributo (un `Derived` con `name`, `kind` `"value"` o `"type"`, `group` y `signature`); un archivo que no se enlaza no lista ninguno. Un bloque de módulo es un `Item` de clase `"module"` cuyos `items` son sus declaraciones; `items` está vacío en cualquier otra clase.
+- `Analysis.lint` da las sugerencias de [`agentica lint`](/cli/#suggest-style-changes) para un archivo: `Linted.suggestions` es una lista de `Diagnostic` con los mismos códigos `LINT-`, lugares y textos, en el orden del código fuente. El archivo solo se analiza, así que sus importaciones no tienen que existir, y un archivo que no pasa la comprobación también tiene sugerencias.
 - `Analysis.type_at` da el tipo y la definición en una posición. La línea y la columna cuentan desde 1.
 - `Analysis.symbol` busca dónde se declara `name` en los archivos y carpetas de `paths` (`.` cuando la lista está vacía). Una carpeta significa cada archivo `*.agc` que hay dentro de ella. Los archivos se enlazan juntos, y los que no se enlazan se listan en `Symbols.skipped`. `Symbol.module` es el archivo (`""` para un integrado), y `help` es el objeto de `agentica help NAME --json` para un integrado, y null de JSON para los demás. Cada archivo con un búfer en la sesión también se busca, primero, como lo hace `--stdin FILE`, aunque `paths` no lo nombre, así que una consulta no puede limitarse a una carpeta mientras hay otros búferes abiertos. Los búferes vienen en el orden por bytes de sus rutas canónicas, sea cual sea el orden en que se pusieron, así que `matches` no depende del historial de llamadas a `update`. Las carpetas se listan en el disco: una carpeta que existe solo como búferes (el búfer `newdir/new.agc` con `paths` `["newdir"]`) es un `QUERY-USAGE` "cannot read". Nombra el archivo del búfer, o deja `paths` vacío.
 - `Analysis.refs` da la declaración del nombre en la posición y cada referencia a él, como hace `agentica refs`. Enlaza y comprueba el archivo como lo hace `type_at`, y ve el archivo y lo que importa; un archivo que solo lo importa no se ve. `Refs.definition` está vacío para un integrado, que `Refs.builtin` nombra (`""` para cualquier otra cosa). Un `Reference` es el `range` del nombre en su `file`.
@@ -130,7 +132,7 @@ Un `block` va desde su primera sentencia hasta la última. Algunos rangos son ap
 
 ## Errores {#errors}
 
-`outline`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` y `bodies` devuelven un `Result` cuyo mensaje de error es el diagnóstico como un objeto JSON, la forma `--json`, así que `try` funciona. `Analysis.diagnostic` lo lee de vuelta como un `Analysis.Diagnostic`. Los códigos son los de la línea de comandos: `LEX-`, `PARSE-`, `CHECK-` y `PKG-`; `QUERY-NO-EXPRESSION` para una posición que no está en ninguna expresión; `QUERY-NOT-FOUND` para un nombre de `symbol` que nada declara; y `QUERY-USAGE` para un archivo que no se puede leer, una posición con línea o columna menor que 1, o un `symbol` con un nombre vacío o con una ruta que no nombra ningún archivo `*.agc`. Para `outline`, `type_at` y `refs` el diagnóstico nombra el archivo; para `symbol`, su `file` es `<arguments>`, como en la línea de comandos. A diferencia de la línea de comandos, `QUERY-USAGE` no tiene una línea `help` de uso; `QUERY-NOT-FOUND` conserva su `help` (los archivos que no se buscaron).
+`outline`, `lint`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` y `bodies` devuelven un `Result` cuyo mensaje de error es el diagnóstico como un objeto JSON, la forma `--json`, así que `try` funciona. `Analysis.diagnostic` lo lee de vuelta como un `Analysis.Diagnostic`. Los códigos son los de la línea de comandos: `LEX-`, `PARSE-`, `CHECK-` y `PKG-`; `QUERY-NO-EXPRESSION` para una posición que no está en ninguna expresión; `QUERY-NOT-FOUND` para un nombre de `symbol` que nada declara; y `QUERY-USAGE` para un archivo que no se puede leer, una posición con línea o columna menor que 1, o un `symbol` con un nombre vacío o con una ruta que no nombra ningún archivo `*.agc`. Para `outline`, `lint`, `type_at` y `refs` el diagnóstico nombra el archivo; para `symbol`, su `file` es `<arguments>`, como en la línea de comandos. A diferencia de la línea de comandos, `QUERY-USAGE` no tiene una línea `help` de uso; `QUERY-NOT-FOUND` conserva su `help` (los archivos que no se buscaron).
 
 ```agentica {mode="check"}
 import Analysis from "std/analysis"

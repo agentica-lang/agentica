@@ -147,6 +147,14 @@ struct Checked
   diagnostics: List[Diagnostics.Diagnostic]
 end
 
+## The answer of `lint`: the suggestions of the style guide for the file, in source order, each with a LINT- code. A
+## suggestion does not mean that the program is wrong.
+struct Linted
+  version: Int
+  file: String
+  suggestions: List[Diagnostics.Diagnostic]
+end
+
 ## One declaration that `symbol` found. `kind` is `function`, `struct`, `enum`, `alias`, `constant`, `field`,
 ## `variant` or `builtin`; `name` is the name alone and `owner` the struct or enum of a field or a variant ("" for
 ## others). `module` is the file of the declaration, and `range` and `name_range` are in it; a builtin has no place, so

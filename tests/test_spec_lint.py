@@ -256,7 +256,10 @@ def test_a_suggestion_exits_zero_and_strict_exits_one(tmp_path):
     (tmp_path / "good.agc").write_text(GOOD, encoding="utf-8")
     plain = lint("bad.agc", cwd=tmp_path)
     assert (plain.code, plain.stderr) == (0, "")
-    assert "bad.agc:%d:%d LINT-STRING-APPEND-IN-LOOP" % where(BAD, "out = out + text") in plain.stdout
+    lines = plain.stdout.splitlines()
+    place = "bad.agc:%d:%d LINT-STRING-APPEND-IN-LOOP " % where(BAD, "out = out + text")
+    at = next(index for index, line in enumerate(lines) if line.startswith(place))
+    assert lines[at + 1].startswith("  help: ")
     assert plain.stdout.rstrip().endswith("in 1 of 1 file")
     assert (lint("--strict", "bad.agc", cwd=tmp_path).code, lint("bad.agc", "--strict", cwd=tmp_path).code) == (1, 1)
     assert report(lint_json("--strict", "bad.agc", cwd=tmp_path), 1)["suggestions"] > 0

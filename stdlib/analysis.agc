@@ -1,5 +1,5 @@
-## Asks the questions of `agentica check`, `outline`, `type-at`, `symbol` and `refs` from a program, and gets the
-## answers as data.
+## Asks the questions of `agentica check`, `outline`, `type-at`, `symbol`, `refs` and `lint` from a program, and gets
+## the answers as data.
 ##
 ## Import it with `import Analysis from "std/analysis"`. A `Session` holds the working folder (the disk) and the text
 ## of the files an editor has open and not saved: `Analysis.update` puts a buffer in a new session, `Analysis.close`
@@ -17,16 +17,17 @@
 ## them (a prover). Its JSON form is `Analysis.bodies_json`. Until it is stable, its shape may change between releases
 ## without notice; its `version` field exists for when it is.
 ##
-## `outline`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` and `bodies` return a
-## `Result`: its error message is the diagnostic as one JSON object, the form of `--json`, and `Analysis.diagnostic`
-## reads it back, so `try` works. The codes are those of the command line (`LEX-`, `PARSE-`, `CHECK-`, `PKG-`, and
-## `QUERY-USAGE` for a file that cannot be read or a position below line 1 or column 1, `QUERY-NO-EXPRESSION`,
-## `QUERY-NOT-FOUND`).
+## `outline`, `lint`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` and `bodies`
+## return a `Result`: its error message is the diagnostic as one JSON object, the form of `--json`, and
+## `Analysis.diagnostic` reads it back, so `try` works. The codes are those of the command line (`LEX-`, `PARSE-`,
+## `CHECK-`, `PKG-`, and `QUERY-USAGE` for a file that cannot be read or a position below line 1 or column 1,
+## `QUERY-NO-EXPRESSION`, `QUERY-NOT-FOUND`).
 ##
 ## The compiler is part of the program that imports this module (as the private `std/internal/compiler`), so a program
-## that imports it pays the compile time of the compiler's core once. The checker and the catalog of builtins are the
-## ones of the binary that compiled the program, frozen in it; the `std/` sources are read from the binary that runs
-## it. The loader refuses a `.agcb` file of another Agentica version, so recompile a tool after upgrading agentica.
+## that imports it pays the compile time of the compiler's core once. The checker, the lint rules and the catalog of
+## builtins are the ones of the binary that compiled the program, frozen in it; the `std/` sources are read from the
+## binary that runs it. The loader refuses a `.agcb` file of another Agentica version, so recompile a tool after
+## upgrading agentica.
 ## A session is a value: tasks may ask one session at once, and an `update` in one task leaves the others' copy as it
 ## was.
 ##
@@ -101,6 +102,9 @@ type TypeAt = Model.TypeAt
 
 ## The answer of `check`.
 type Checked = Model.Checked
+
+## The answer of `lint`.
+type Linted = Model.Linted
 
 ## One declaration that `symbol` found.
 type Symbol = Model.Symbol
@@ -242,6 +246,18 @@ def outline(session: Session, path: String) -> Result[Outline]
   end
 end
 
+## Returns the suggestions of `agentica lint` for the file `path`: the same `LINT-` codes, places and texts. The file
+## is only parsed, so its imports need not exist and a file that does not check has suggestions too. A file that does
+## not parse is an error, with its first diagnostic.
+def lint(session: Session, path: String) -> Result[Linted]
+  settings = Sessions.asking(session.internal)
+  case Core.lint(settings, path)
+    Core.Linted.Done(found) -> ok(found)
+    Core.Linted.Unreadable -> error(failure(Core.unreadable(path)))
+    Core.Linted.Rejected(problem) -> error(failure(problem))
+  end
+end
+
 ## Returns what the position `line`, `column` (from 1, in characters) of the file `path` is on, as `agentica type-at`
 ## answers: the type of the innermost expression or name and the definition of what it names. The file is linked and
 ## checked with what it imports, and needs no `main`. An import or a variable that the file itself never uses is not an
@@ -371,8 +387,8 @@ def refs_partial(session: Session, path: String, line: Int, column: Int) -> Resu
   end
 end
 
-## Reads back the diagnostic that is the message of an error of `outline`, `type_at`, `type_at_partial`, `symbol`,
-## `refs`, `refs_partial`, `native_modules` or `bodies`.
+## Reads back the diagnostic that is the message of an error of `outline`, `lint`, `type_at`, `type_at_partial`,
+## `symbol`, `refs`, `refs_partial`, `native_modules` or `bodies`.
 def diagnostic(message: String) -> Result[Diagnostic] = DiagnosticRead.read(message)
 
 ## Returns the JSON that `agentica --json outline` prints, without its final line feed.

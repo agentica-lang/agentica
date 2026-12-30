@@ -1,7 +1,7 @@
 ---
 title: Code analysis (std)
 weight: 8
-description: The std/analysis module, which answers the questions of check, outline, type-at, symbol and refs from a program.
+description: The std/analysis module, which answers the questions of check, outline, type-at, symbol, refs and lint from a program.
 ---
 
 `std/analysis` answers, inside a program, the questions that the command line answers: `import Analysis from "std/analysis"`. The answers are plain structs. The `*_json` functions give the same bytes as the `--json` output of `agentica outline`, `type-at`, `symbol` and `refs` ([Command line](/cli/#query-the-code)), and `Analysis.diagnostic_json` gives what `--json check` prints on stderr.
@@ -16,6 +16,7 @@ Analysis.entry(session: Analysis.Session, path: String) -> Result[Analysis.Entry
 Analysis.adopt(session: Analysis.Session, entry: Analysis.Entry) -> Analysis.Session
 Analysis.check(session: Analysis.Session, path: String) -> Analysis.Checked
 Analysis.outline(session: Analysis.Session, path: String) -> Result[Analysis.Outline]
+Analysis.lint(session: Analysis.Session, path: String) -> Result[Analysis.Linted]
 Analysis.type_at(session: Analysis.Session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.type_at_partial(session: Analysis.Session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.symbol(session: Analysis.Session, name: String, paths: List[String]) -> Result[Analysis.Symbols]
@@ -80,6 +81,7 @@ A file is named as on the command line: by its canonical path, relative to the w
 
 - `Analysis.check` links and checks the file. `Checked.passed` is true when there is no problem; `diagnostics` holds the first one, if any.
 - `Analysis.outline` lists what the file declares. The file is only parsed, unless it re-exports a name or has `@Derive(...)` above a struct: it is then linked too, and a struct `Item` lists in `derived` the methods its attribute gives (a `Derived` with `name`, `kind` `"value"` or `"type"`, `group` and `signature`); a file that does not link lists none. A module block is an `Item` of kind `"module"` whose `items` are its declarations; `items` is empty for every other kind.
+- `Analysis.lint` gives the suggestions of [`agentica lint`](/cli/#suggest-style-changes) for one file: `Linted.suggestions` is a list of `Diagnostic` with the same `LINT-` codes, places and texts, in source order. The file is only parsed, so its imports need not exist, and a file that does not check has suggestions too.
 - `Analysis.type_at` gives the type and the definition at a position. Line and column count from 1.
 - `Analysis.symbol` finds where `name` is declared in the files and folders of `paths` (`.` when the list is empty). A folder means every `*.agc` file below it. The files are linked together, and those that do not link are listed in `Symbols.skipped`. `Symbol.module` is the file (`""` for a builtin), and `help` is the object of `agentica help NAME --json` for a builtin, JSON null for the others. Every file with a buffer in the session is searched too, first, as `--stdin FILE` does, whether or not `paths` names it, so a query cannot be scoped to a folder while other buffers are open. Buffers come in the bytewise order of their canonical paths, whatever order they were put in, so `matches` does not depend on the history of `update` calls. Folders are listed on the disk: a folder that exists only as buffers (buffer `newdir/new.agc` with `paths` `["newdir"]`) is a `QUERY-USAGE` "cannot read". Name the buffer's file, or leave `paths` empty.
 - `Analysis.refs` gives the declaration of the name at the position and every reference to it, as `agentica refs` does. It links and checks the file as `type_at` does, and sees the file and what it imports; a file that only imports it is not seen. `Refs.definition` is empty for a builtin, which `Refs.builtin` names (`""` for anything else). A `Reference` is the `range` of the name in its `file`.
@@ -129,7 +131,7 @@ A `block` runs from its first statement to its last. Some ranges are coarse: a `
 
 ## Errors
 
-`outline`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` and `bodies` return a `Result` whose error message is the diagnostic as one JSON object, the `--json` form, so `try` works. `Analysis.diagnostic` reads it back into an `Analysis.Diagnostic`. The codes are those of the command line: `LEX-`, `PARSE-`, `CHECK-` and `PKG-`; `QUERY-NO-EXPRESSION` for a position on no expression; `QUERY-NOT-FOUND` for a `symbol` name that nothing declares; and `QUERY-USAGE` for a file that cannot be read, a position below line 1 or column 1, or a `symbol` with an empty name or a path that names no `*.agc` file. For `outline`, `type_at` and `refs` the diagnostic names the file; for `symbol` its `file` is `<arguments>`, as on the command line. Unlike the command line, `QUERY-USAGE` has no usage `help` line; `QUERY-NOT-FOUND` keeps its `help` (the files not searched).
+`outline`, `lint`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`, `native_modules` and `bodies` return a `Result` whose error message is the diagnostic as one JSON object, the `--json` form, so `try` works. `Analysis.diagnostic` reads it back into an `Analysis.Diagnostic`. The codes are those of the command line: `LEX-`, `PARSE-`, `CHECK-` and `PKG-`; `QUERY-NO-EXPRESSION` for a position on no expression; `QUERY-NOT-FOUND` for a `symbol` name that nothing declares; and `QUERY-USAGE` for a file that cannot be read, a position below line 1 or column 1, or a `symbol` with an empty name or a path that names no `*.agc` file. For `outline`, `lint`, `type_at` and `refs` the diagnostic names the file; for `symbol` its `file` is `<arguments>`, as on the command line. Unlike the command line, `QUERY-USAGE` has no usage `help` line; `QUERY-NOT-FOUND` keeps its `help` (the files not searched).
 
 ```agentica {mode="check"}
 import Analysis from "std/analysis"

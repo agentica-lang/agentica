@@ -6,6 +6,7 @@ import Builtins from "../catalog/builtins"
 import CatalogJson from "../catalog/catalog_json"
 import RubyForm from "../check/ruby_form"
 import DiagnosticModel from "../diagnostics/diagnostic_model"
+import Problems from "../diagnostics/problem"
 import DocModel from "../docs/doc_model"
 import Definitions from "../query/definitions"
 import Outline from "../query/outline"
@@ -82,6 +83,11 @@ end
 ## The answer of `check` for `file`, the name the answer gives it: passed when there is no diagnostic.
 def checked(file: String, diagnostics: List[DiagnosticModel.Diagnostic]) -> Model.Checked
   Model.Checked(version: CHECKED_VERSION, file: file, passed: diagnostics.size == 0, diagnostics: diagnostics)
+end
+
+## The answer of `lint` for `file`, the name the answer gives it, with the suggestions `found`.
+def linted(file: String, found: List[Problems.Problem]) -> Model.Linted
+  Model.Linted(version: LINTED_VERSION, file: file, suggestions: found.map(&DiagnosticModel.of_problem))
 end
 
 ## The outline `outlined` of the file that the answer calls `file`.
@@ -175,6 +181,7 @@ private
 OUTLINE_VERSION = 1
 TYPE_AT_VERSION = 1
 CHECKED_VERSION = 1
+LINTED_VERSION = 1
 SYMBOL_VERSION = 1
 REFS_VERSION = 1
 

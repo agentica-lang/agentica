@@ -25,6 +25,8 @@ import Analysis from "std/analysis"
 #   outline PATH           the JSON on stdout, or the diagnostic on stderr
 #   type-at PATH LINE COL  the same
 #   refs PATH LINE COL     the same
+#   lint PATH              the file and the suggestions of Analysis.lint as one JSON object on stdout, or the
+#                          diagnostic on stderr
 #   type-at-partial PATH LINE COL, refs-partial PATH LINE COL   the same, with the partial answers
 #   native-modules PATH    the JSON of Analysis.native_modules_json on stdout, or the diagnostic on stderr
 #   bodies PATH            the JSON of Analysis.bodies_json on stdout, or the diagnostic on stderr
@@ -112,6 +114,9 @@ def main() -> Void
       at = words.size
     elsif word == "outline"
       show(outlined(session, words[at + 1]))
+      at += 2
+    elsif word == "lint"
+      show(linted(session, words[at + 1]))
       at += 2
     elsif word == "symbol"
       show(symbols(session, words[at + 1], words.drop(at + 2)))
@@ -221,6 +226,12 @@ end
 def outlined(session: Analysis.Session, path: String) -> Result[JSON.Value]
   found = try Analysis.outline(session, path)
   return ok(Analysis.outline_json(found))
+end
+
+def linted(session: Analysis.Session, path: String) -> Result[JSON.Value]
+  found = try Analysis.lint(session, path)
+  suggestions = found.suggestions.map(&Analysis.diagnostic_json)
+  return ok(JSON.object({"file": JSON.from(found.file), "suggestions": JSON.array(suggestions)}))
 end
 
 def natives(session: Analysis.Session, path: String) -> Result[JSON.Value]
