@@ -264,7 +264,7 @@ NO_FILE = "a file the program does not have"
 
 # Why the program of a text is compiled whole.
 WHOLE = {("deep_import", 3): NO_LINK, ("main_import", 2): NO_LINK, ("main", 12): NO_LINK,
-         ("mark", 1): MARKED}
+         ("mark", 1): MARKED, ("mark", 2): MARKED}
 
 REJECTED = {step: "rejected CHECK-" + code for step, code in {
     ("deep_import", 3): "UNUSED-IMPORT", ("small", 2): "TYPE-MISMATCH", ("level", 3): "CONSTANT-CYCLE",
@@ -281,11 +281,12 @@ def driver(tmp_path_factory):
     return compile_agc(FIXTURES / "frontend" / "kept" / "kept.agc", tmp_path_factory.mktemp("kept") / "kept.agcb")
 
 
-class Project:
-    def __init__(self, folder, driver):
+class Sources:
+    """The files of a project with the text that each slot has now."""
+
+    def __init__(self, folder):
         self.folder = folder
         self.slots = {name: 0 for name in SLOTS}
-        self.child = start_vm(driver, "stdlib", env=HERMETIC_ENVIRONMENT, cwd=ROOT, stdin=True)
         self.steps = []
         self.write()
 
@@ -298,6 +299,21 @@ class Project:
         text = SLOTS[slot[1]][self.slots[slot[1]]]
         head, used = text if isinstance(text, tuple) else (text, "")
         return used if slot[2] else head
+
+    def shuffle(self, chance):
+        # A text goes back to the first one soon, so that most programs are right.
+        edited = [slot for slot, text in self.slots.items() if text and chance.random() < 0.6]
+        self.slots |= dict.fromkeys(edited, 0)
+        for slot in chance.sample(sorted(SLOTS), chance.choice((1, 1, 2, 3))):
+            self.slots[slot] = chance.randrange(len(SLOTS[slot]))
+        self.steps.append({slot: text for slot, text in self.slots.items() if text})
+        self.write()
+
+
+class Project(Sources):
+    def __init__(self, folder, driver):
+        super().__init__(folder)
+        self.child = start_vm(driver, "stdlib", env=HERMETIC_ENVIRONMENT, cwd=ROOT, stdin=True)
 
     def ask(self, kind="run", root="main.agc"):
         """The answer of a compile (`same`, or `rejected CODE`), the files taken and why it was whole."""
@@ -420,13 +436,7 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     reasons = {"", NO_LINK, MARKED, TWO_FILES}
     damages = {"forge": NO_FILE, "loop": NOT_IN_FULL, "alien": "mid.agc::Shadow"}
     for _ in range(120):
-        # A text goes back to the first one soon, so that most programs are right.
-        edited = [slot for slot, text in project.slots.items() if text and chance.random() < 0.6]
-        project.slots |= dict.fromkeys(edited, 0)
-        for slot in chance.sample(sorted(SLOTS), chance.choice((1, 1, 2, 3))):
-            project.slots[slot] = chance.randrange(len(SLOTS[slot]))
-        project.steps.append({slot: text for slot, text in project.slots.items() if text})
-        project.write()
+        project.shuffle(chance)
         if chance.random() < 0.1:
             damage = chance.choice(("drop", "cut", "swap", "forge", "forget", "loop", "alien"))
             reasons.add(damages.get(damage, ""))

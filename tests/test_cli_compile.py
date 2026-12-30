@@ -151,6 +151,11 @@ def test_a_run_that_compiles_says_so_on_a_terminal_and_nowhere_else(tmp_path):
     assert (code, out, len(lines), lines[0]) == (0, "ok\n", 2, "Compiling main.agc…"), shown
     assert lines[1].startswith("Compiled main.agc (2 modules) in ") and lines[1].endswith("s"), shown
     assert on_a_terminal(tmp_path, "main.agc") == (0, "ok\n", "")
+    write(tmp_path, {"util.agc": 'def word() -> String\n  "ok"\nend\n',
+                     "main.agc": (tmp_path / "main.agc").read_text("utf-8") + "\n# more\n"})
+    assert "Compiled main.agc (2 modules) in " in on_a_terminal(tmp_path, "main.agc")[2]
+    write(tmp_path, {"main.agc": (tmp_path / "main.agc").read_text("utf-8") + "# and more\n"})
+    assert "Compiled main.agc (2 modules, 1 compiled) in " in on_a_terminal(tmp_path, "main.agc")[2]
     assert on_a_terminal(tmp_path, "--no-cache", "--json", "main.agc") == (0, "ok\n", "")
     assert on_a_terminal(tmp_path, "--no-cache", "compile", "main.agc", "-o", "out.agcb") == (0, "", "")
     missing = on_a_terminal(tmp_path, "nope.agc")

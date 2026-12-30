@@ -21,17 +21,18 @@ struct Marks
   results: Map[String, Types.Type]
 end
 
-def of(checked: Checker.Checked) -> Marks
+## The linked names of the functions that the marks of `modules` mean.
+def names(modules: List[Linker.LinkedModule]) -> Set[String]
   # A module block is a module of its own, and the mark is only in that of its file.
   whole_files: Set[String] = Set.new([])
-  for module in checked.program
+  for module in modules
     if module.parsed.file_mark.some?
       whole_files = whole_files.add(Linker.home_key(module))
     end
   end
 
   marked: Set[String] = Set.new([])
-  for module in checked.program
+  for module in modules
     whole = whole_files.include?(Linker.home_key(module))
     for decl in module.declarations
       case decl
@@ -45,6 +46,11 @@ def of(checked: Checker.Checked) -> Marks
     end
   end
 
+  marked
+end
+
+def of(checked: Checker.Checked) -> Marks
+  marked = names(checked.program)
   return Marks(marked: marked, params: {}, results: {}) if marked.empty?
 
   params: Map[String, List[Param]] = {}

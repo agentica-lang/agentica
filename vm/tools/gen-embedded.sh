@@ -11,6 +11,8 @@
 # Each HEADER (vm/agentica_native.h, vm/agentica_aot.h) is carried as the std/ source internal/native/NAME, which the
 # build of a native module or of the kernels writes out (compiler/io/native_build.agc); no import can name it, since it
 # is not .agc.
+# The source internal/front_end is a digest of the front end and the std/ sources: what tells this compiler from any
+# other of its version (compiler/io/kept_store.agc).
 # The files are named relative to the directory the assembler runs in (the repository root). The index uses only
 # differences between labels of one section, which the assembler turns into constants, so the binary needs no relocations
 # for it. The layout is the one that vm/embedded.h describes.
@@ -66,7 +68,8 @@ for name in $core_names; do
   esac
   [ -f "$compiler/$name" ] || { echo "gen-embedded: $compiler/$name is missing" >&2; exit 1; }
 done
-count=0
+identity="$({ digest "$front_end"; for name in $names; do digest "$stdlib/$name"; done; } | digest -)"
+count=1
 for name in $names $core_names $headers; do count=$((count + 1)); done
 format="${AGENTICA_OBJECT_FORMAT:-$(uname -s)}"
 prefix=
@@ -113,6 +116,8 @@ for header in $headers; do
   printf '.Ltext%d:\n\t.incbin "%s"\n.Ltext%d_end:\n' "$k" "$header" "$k"
   k=$((k + 1))
 done
+printf '.Lpath%d:\n\t.asciz "internal/front_end"\n' "$k"
+printf '.Ltext%d:\n\t.ascii "%s"\n.Ltext%d_end:\n' "$k" "$identity" "$k"
 if [ "$format" = elf ]; then printf '\t.size agc_embedded_data, . - agc_embedded_data\n\n'; fi
 printf '\t.balign 8\n'
 printf '\t.globl %sagc_embedded_index\n' "$prefix"
@@ -124,7 +129,7 @@ printf '\t.quad .Lsteps - %sagc_embedded_data\n\t.quad .Lsteps_end - .Lsteps\n' 
 printf '\t.quad .Llauncher - %sagc_embedded_data\n\t.quad .Llauncher_end - .Llauncher\n' "$prefix"
 printf '\t.quad %d\n' "$count"
 k=0
-for name in $names $core_names $headers; do
+for name in $names $core_names $headers internal/front_end; do
   printf '\t.quad .Lpath%d - %sagc_embedded_data\n\t.quad .Ltext%d - %sagc_embedded_data\n\t.quad .Ltext%d_end - .Ltext%d\n' "$k" "$prefix" "$k" "$prefix" "$k" "$k"
   k=$((k + 1))
 done

@@ -4,10 +4,10 @@
 ##
 ## There is one file for each source file of the programs checked (a path, or a `std/` name), named by a digest of its
 ## key, so the folder holds at most one entry for each file and an edit replaces the old entry. A file is a head with
-## the key of the run (the format, the version, the size, time and path of the binary, the digest of the project
-## inputs, as the bytecode cache has them, and the line of the C compiler) and then the text of the entry. A read
-## compares the head, so an entry made by another build or for another project is a miss. The entry says which text
-## it is for and the core compares that with the text it read, so the cache is never asked which file changed: a
+## the key of the run (the format, the version, the size, time and path of the binary, its front end, the digest of the
+## project inputs, as the bytecode cache has them, and the line of the C compiler) and then the text of the entry. A
+## read compares the head, so an entry made by another build or for another project is a miss. The entry says which
+## text it is for and the core compares that with the text it read, so the cache is never asked which file changed: a
 ## changed file is read in full, and a file that is the same is not parsed and checked again.
 ##
 ## An entry can make `check` skip the function bodies of a module, so the folder and every entry pass the private
@@ -20,16 +20,13 @@ import Env from "../modules/link_env"
 import CheckCache from "../modules/check_cache"
 import Workspace from "../modules/workspace"
 import CacheFiles from "cache_files"
-import RandomName from "random_name"
 
 ## Where the entries of one run are, what their head must say, and whether the folder exists and may be trusted now
 ## (`present`; a folder that is missing is made by the first write).
 struct Plan
-  build: String
-  folder: String
+  site: CacheFiles.Site
+  shelf: CacheFiles.Shelf
   head: String
-  inputs: String
-  beside: Bool
   user: Int
   present: Bool
 end
@@ -41,7 +38,19 @@ def attach(settings: Env.Settings, root: String, wanted: Bool) -> Env.Settings
   planned = plan(settings, root, wanted)
   return settings if !planned.ok?
 
-  settings.with(workspace: settings.workspace.with(check_cache: port(planned.unwrap!)))
+  using(settings, planned.unwrap!)
+end
+
+## `settings` with the check cache of `plan`.
+def using(settings: Env.Settings, plan: Plan) -> Env.Settings
+  settings.with(workspace: settings.workspace.with(check_cache: port(plan)))
+end
+
+## Removes the entries for the files `keys`.
+def forget(plan: Plan, keys: List[String]) -> Void
+  for key in keys
+    CacheFiles.remove_file(Paths.join(plan.shelf.folder, entry_name(plan, key)))
+  end
 end
 
 ## `settings` with a check cache that keeps no entry for `file`, whose text is a buffer (`check --stdin`): the entry it
@@ -73,7 +82,11 @@ private
 CHECK_FOLDER = "check"
 
 # The first line of the head of an entry; change it when the layout of a file changes.
-FORMAT = "agentica-check-cache-1"
+FORMAT = "agentica-check-cache-2"
+
+# The source of the binary that is a digest of its front end (vm/tools/gen-embedded.sh). The size and the time of the
+# binary do not tell two builds apart when a copy keeps the time.
+FRONT_END = "internal/front_end"
 
 # The characters of the digest in the name of an entry, and its ending.
 NAME_CHARS = 32
@@ -90,14 +103,13 @@ def planned(settings: Env.Settings, root: String) -> Result[Plan]
   folder = Paths.join(site.build, CHECK_FOLDER)
   present = try folders_present(site.build, folder, user)
   compiler = CacheFiles.compiler_line(settings.env.os)
-  head = [FORMAT, "version #{settings.version}", site.binary, site.inputs, compiler].join("\n")
+  front_end = try settings.workspace.std_source.call(FRONT_END)
+  parts = [FORMAT, "version #{settings.version}", site.binary, "front end #{front_end}", site.inputs, compiler]
   ok(
     Plan(
-      build: site.build,
-      folder: folder,
-      head: head,
-      inputs: site.inputs,
-      beside: site.beside,
+      site: site,
+      shelf: CacheFiles.shelf(site.build, folder, site.beside),
+      head: parts.join("\n"),
       user: user,
       present: present,
     ),
@@ -126,11 +138,11 @@ def port(plan: Plan) -> Workspace.CheckCache
   )
 end
 
-# The path of the entry for the file `key`. The name holds the project inputs too, so two projects that share a build
-# folder (AGENTICA_BUILD_DIR) do not replace each other's entries for a file they both import.
-def entry_path(plan: Plan, key: String) -> String
-  name = CacheFiles.digest((CheckCache.piece(plan.inputs) + key).bytes).slice(0, NAME_CHARS)
-  Paths.join(plan.folder, "#{name}#{ENTRY_END}")
+# The name of the entry for the file `key`. It holds the project inputs too, so two projects that share a build folder
+# (AGENTICA_BUILD_DIR) do not replace each other's entries for a file they both import.
+def entry_name(plan: Plan, key: String) -> String
+  name = CacheFiles.digest((CheckCache.piece(plan.site.inputs) + key).bytes).slice(0, NAME_CHARS)
+  "#{name}#{ENTRY_END}"
 end
 
 # The text of the entry for `key` when the file is a regular file of this user that no one else can write, was made
@@ -138,7 +150,7 @@ end
 def read_entry(plan: Plan, key: String) -> Result[String]
   return error("there is no entry") if !plan.present
 
-  path = entry_path(plan, key)
+  path = Paths.join(plan.shelf.folder, entry_name(plan, key))
   try CacheFiles.private_kind(path, "file", plan.user)
   text = try File.read_text(path, CacheFiles.IO_TIMEOUT_MS)
   wanted = "#{plan.head}\n"
@@ -147,29 +159,7 @@ def read_entry(plan: Plan, key: String) -> Result[String]
   ok(text.slice(wanted.length, text.length - wanted.length))
 end
 
-# Replaces the entry for `key`. The entry is written to a new private file beside its place and renamed there; a
-# rename never replaces (Path.rename), so the old entry is removed first: a reader that comes in between finds none,
-# which is a miss, and a run that dies in between leaves no entry. False when anything fails.
+# Replaces the entry for `key`. False when anything fails.
 def write_entry(plan: Plan, key: String, text: String) -> Bool
-  return false if !prepare(plan).ok?
-
-  CacheFiles.sweep(plan.folder)
-  suffix = RandomName.hex()
-  return false if !suffix.ok?
-
-  path = entry_path(plan, key)
-  temporary = "#{path}#{CacheFiles.TEMP_MARK}#{suffix.unwrap!}"
-  CacheFiles.install(temporary, "#{plan.head}\n#{text}".bytes, path)
-end
-
-# Both folders must be ones this program may trust, or be made now. The .gitignore goes in `_build/` when the cache
-# makes it there.
-def prepare(plan: Plan) -> Result[Void]
-  made = try CacheFiles.private_folder(plan.build, plan.user)
-  if made and plan.beside
-    _ = CacheFiles.write_private(Paths.join(plan.build, ".gitignore"), "*\n".bytes)
-  end
-
-  try CacheFiles.private_folder(plan.folder, plan.user)
-  ok()
+  CacheFiles.put(plan.shelf, entry_name(plan, key), "#{plan.head}\n#{text}".bytes)
 end

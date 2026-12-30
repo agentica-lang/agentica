@@ -1,0 +1,303 @@
+"""The entries of compiled modules that a run and `compile` keep in `_build/bytecode/` (compiler/io/kept_store.agc),
+through the CLI, each compile a process of its own.
+
+The reference is a compile of the whole program: a build folder whose `check` is a file has no check cache, so it has no
+entries of modules, and it still keeps the program. That the other took entries is seen in the steps of the front end.
+"""
+import hashlib
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import time
+
+import pytest
+
+from tests.agentica_test import POSIX_PYTHON, WINDOWS, cli, host_only, run, scaled, vm_environment, write_files
+from tests.package_support import ws  # noqa: F401
+from tests.test_bytecode_cache import ROOT_USER
+from tests.test_kept_build import Sources
+from tests.test_spec_package_native_build import GUARDED_MAIN, OPTIONAL_TABLE, project
+from tests.test_vm_native import NATIVE_CALLS
+
+SHARED = "def one() -> Int = 1\n\n" + "\n".join(
+    "def more%d(n: Int) -> Int\n  m = n + %d\n  if m > 10\n    return m * 2\n  end\n\n  m\nend\n" % (n, n)
+    for n in range(80))
+
+
+def modules(count):
+    """A program that prints `count`, with that many files over a shared one."""
+    files = {"m%d.agc" % n: 'import Shared from "shared"\n\ndef go() -> Int = Shared.one()\n\n%s'
+             % SHARED.replace("one", "own") for n in range(count)}
+    files["shared.agc"] = SHARED
+    files["main.agc"] = "".join('import M%d from "m%d"\n' % (n, n) for n in range(count)) + (
+        "\ndef main() -> Void\n  puts([%s].sum)\nend\n" % ", ".join("M%d.go()" % n for n in range(count)))
+    return files
+
+
+class Disk:
+    def __init__(self, tmp_path, files, source=None, variables=None):
+        self.source = source or tmp_path / "source"
+        self.source.mkdir(exist_ok=True)
+        write_files(self.source, files)
+        self.variables = variables or {}
+        self.kept = tmp_path / "kept"
+        self.whole = tmp_path / "whole"
+        self.whole.mkdir(mode=0o700)
+        (self.whole / "check").write_text("", encoding="utf-8")
+        self.trace = tmp_path / "trace"
+
+    def environment(self, build, **extra):
+        return vm_environment({"AGENTICA_BUILD_DIR": build, **self.variables, **extra})
+
+    def run(self, *words, build=None, command=None, **extra):
+        words = words or ("compile", "main.agc")
+        return run([*(command or cli()), *words], cwd=self.source, env=self.environment(build or self.kept, **extra))
+
+    def steps(self, *words, **options):
+        """The steps of the front end in a run that has to say nothing on stderr."""
+        self.trace.unlink(missing_ok=True)
+        done = self.run(*words, AGENTICA_VM_TRACE="profile", AGENTICA_VM_TRACE_FILE=self.trace, **options)
+        assert (done.code, done.stderr) == (0, "")
+        return max(int(steps) for steps in re.findall(r"profile total .*steps=(\d+)", self.trace.read_text("utf-8")))
+
+    def entries(self):
+        return {path.name: path.read_bytes() for path in (self.kept / "bytecode").glob("*.mod")}
+
+    def programs(self, build):
+        return {path.name: path.read_bytes() for path in (build / "bytecode").glob("*.agcb")}
+
+    def same(self, *words):
+        """What a compile says, which has to be what the whole compile says; so has the program that it keeps."""
+        found, whole = self.run(*words), self.run(*words, build=self.whole)
+        assert (found.code, found.stderr) == (whole.code, whole.stderr)
+        assert found.stdout.replace("fresh", "compiled") == whole.stdout.replace("fresh", "compiled")
+        assert self.programs(self.kept) == self.programs(self.whole)
+        assert not list(self.whole.glob("bytecode/*.mod"))
+        return found
+
+    def edit(self, name, old, new):
+        path = self.source / name
+        path.write_text(path.read_text("utf-8").replace(old, new), encoding="utf-8")
+
+
+@pytest.fixture
+def disk(tmp_path):
+    return Disk(tmp_path, modules(3))
+
+
+def random_edits(tmp_path, seed, rounds):
+    """Compiles and checks after random edits; how many compiles took each number of entries of the one before."""
+    chance = random.Random(seed)
+    disk = Disk(tmp_path, {})
+    sources = Sources(disk.source)
+    passed = 0
+    for _ in range(rounds):
+        sources.shuffle(chance)
+        checks = chance.choice(((), ("before",), ("after",)))
+        if "before" in checks:
+            assert disk.run("check", "main.agc") == disk.run("--no-cache", "check", "main.agc"), sources.steps
+        passed += disk.same().code == 0
+        if "after" in checks:
+            assert disk.run("check", "main.agc") == disk.run("--no-cache", "check", "main.agc"), sources.steps
+    return passed
+
+
+def test_edits_keep_the_program_that_a_whole_compile_keeps(tmp_path):
+    assert random_edits(tmp_path, 1, 15) > 7
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", range(2, 8))
+def test_many_edits_keep_the_program_that_a_whole_compile_keeps(tmp_path, seed):
+    assert random_edits(tmp_path, seed, 150) > 60
+
+
+def test_an_edit_compiles_one_file_and_writes_one_entry(disk):
+    whole = disk.steps(build=disk.whole)
+    disk.steps()
+    before = disk.entries()
+    assert len(before) == 4
+    disk.edit("m1.agc", "m * 2", "m * 3")
+    assert disk.steps() < whole * 0.7
+    after = disk.entries()
+    assert before.keys() == after.keys() and sum(before[name] != after[name] for name in before) == 1
+    disk.same()
+    assert disk.run("main.agc").stdout == "3\n"
+
+
+def test_no_cache_reads_and_writes_no_entry(disk):
+    disk.run("--no-cache", "main.agc")
+    assert not disk.kept.exists()
+    disk.run()
+    before = disk.entries()
+    disk.edit("m1.agc", "m * 2", "m * 3")
+    assert disk.run("--no-cache", "main.agc").stdout == "3\n"
+    assert disk.entries() == before
+
+
+def forged(data, old, new):
+    """The entry with other facts under a right digest."""
+    first, key, sizes, body = data.split(b"\n", 3)
+    size = int(sizes.split()[1])
+    facts = body[:size].replace(old, new)
+    body = facts + body[size:]
+    sizes = b"sizes %d %s %s %s" % (len(facts), *sizes.split()[2:4], hashlib.sha256(body).hexdigest().encode())
+    return b"\n".join((first, key, sizes, body))
+
+
+def test_a_damaged_entry_is_written_again(disk):
+    disk.run()
+    good = disk.entries()
+    names = sorted(good)
+    damages = {"cut": lambda name: good[name][:-1], "empty": lambda name: b"",
+               "zeros": lambda name: bytes(len(good[name])), "swapped": lambda name: good[names[names.index(name) - 1]],
+               "old": lambda name: good[name].replace(b"agentica-module ", b"agentica-module 9", 1)}
+    for damage in damages.values():
+        for name in names:
+            (disk.kept / "bytecode" / name).write_bytes(damage(name))
+        # Another text of the root, so that the program is not read from its own entry.
+        disk.edit("main.agc", "end\n", "end\n\n# more\n")
+        assert (disk.same().code, disk.entries()) == (0, good)
+
+
+def test_an_entry_that_makes_the_compile_fail_goes(disk):
+    whole, cold = disk.steps(build=disk.whole), disk.steps()
+
+    def again():
+        for path in (disk.kept / "bytecode").glob("*.agcb"):
+            path.unlink()
+        steps = disk.steps()
+        assert disk.programs(disk.kept) == disk.programs(disk.whole)
+        return steps
+
+    good, fast = disk.entries(), again()
+    for name, data in good.items():
+        (disk.kept / "bytecode" / name).write_bytes(forged(data, b'"files":["', b'"files":["no'))
+    assert disk.entries() != good
+    assert again() < whole + fast * 1.05
+    assert disk.entries() == {}
+    assert again() < cold * 1.02
+    assert disk.entries() == good
+    assert again() < fast * 1.02
+
+
+def test_a_marked_function_costs_no_second_check(disk):
+    disk.edit("m1.agc", "def own()", "@Native(pure)\ndef own()")
+    words = ("--aot=off", "compile", "main.agc")
+    assert disk.steps(*words) < disk.steps(*words, build=disk.whole) * 1.1
+    assert disk.entries() == {}
+
+
+def test_an_old_entry_that_no_file_of_the_program_has_goes(disk):
+    disk.run()
+    folder = disk.kept / "bytecode"
+    used = sorted(disk.entries())
+    for name in ("old.mod", "new.mod", "old.agcb"):
+        (folder / name).write_bytes(b"")
+    month = time.time() - 31 * 24 * 3600
+    for name in (*used, "old.mod", "old.agcb"):
+        os.utime(folder / name, (month, month))
+    disk.edit("m1.agc", "m * 2", "m * 3")
+    disk.run()
+    assert sorted(disk.entries()) == sorted([*used, "new.mod"])
+    assert (folder / "old.agcb").exists()
+
+
+FRONT_END = re.compile(rb"internal/front_end\0([0-9a-f]{64})")
+
+
+@host_only(WINDOWS or os.uname().sysname == "Darwin", "a changed copy of the binary has no signature there")
+def test_another_front_end_of_the_same_size_and_time_takes_no_entry(disk, tmp_path):
+    binary = tmp_path / "agentica"
+    shutil.copy2(cli()[0], binary)
+    before = binary.stat()
+    whole = disk.steps(build=disk.whole, command=[str(binary)])
+    disk.steps(command=[str(binary)])
+    first = disk.entries()
+    data = binary.read_bytes()
+    at = FRONT_END.search(data).start(1)
+    binary.write_bytes(data[:at] + bytes(reversed(data[at:at + 64])) + data[at + 64:])
+    os.utime(binary, ns=(before.st_atime_ns, before.st_mtime_ns))
+    disk.edit("main.agc", "end\n", "end\n\n# more\n")
+    assert disk.steps(command=[str(binary)]) > whole
+    second = disk.entries()
+    assert first.keys() == second.keys() and all(first[name] != second[name] for name in first)
+
+
+@host_only(WINDOWS, "folders are made read-only and shared with their mode bits")
+@pytest.mark.parametrize("case", ["read-only parent", "read-only folder", "shared folder", "link", "file"])
+def test_a_folder_that_cannot_be_used_gives_the_program_and_says_nothing(disk, tmp_path, case):
+    folder = disk.kept / "bytecode"
+    changed = disk.kept if case == "read-only parent" else folder
+    changed.mkdir(parents=True)
+    if case == "link":
+        folder.rmdir()
+        (tmp_path / "other").mkdir()
+        folder.symlink_to(tmp_path / "other")
+    elif case == "file":
+        folder.rmdir()
+        folder.write_text("", encoding="utf-8")
+    else:
+        changed.chmod(0o777 if case == "shared folder" else 0o500)
+    try:
+        for _ in range(2):
+            done = disk.run("main.agc")
+            assert (done.code, done.stdout, done.stderr) == (0, "3\n", "")
+        assert ROOT_USER or not disk.entries()
+    finally:
+        changed.chmod(0o700)
+
+
+def test_compiles_at_the_same_time_leave_good_entries(tmp_path):
+    disk = Disk(tmp_path, modules(20))
+    command = [*cli(), "compile", "main.agc", "-o"]
+    for _ in range(2):
+        started = [subprocess.Popen([*command, tmp_path / ("out%d" % n)], cwd=disk.source, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env=disk.environment(disk.kept)) for n in range(4)]
+        for child in started:
+            assert (*child.communicate(timeout=scaled(100)), child.returncode) == (b"", b"", 0)
+        assert len({(tmp_path / ("out%d" % n)).read_bytes() for n in range(4)}) == 1
+        disk.same()
+        assert not list(disk.kept.rglob("*.tmp-*"))
+        disk.edit("shared.agc", "Int = 1", "Int = 2")
+    assert len(disk.entries()) == 21
+
+
+@host_only(not POSIX_PYTHON or WINDOWS, "SIGINT is a POSIX signal")
+def test_a_compile_that_is_stopped_while_it_writes_leaves_good_entries(tmp_path):
+    disk = Disk(tmp_path, modules(30))
+    folder = disk.kept / "bytecode"
+    parts = 0
+    for wanted in (1, 15):
+        shutil.rmtree(disk.kept, ignore_errors=True)
+        child = subprocess.Popen([*cli(), "compile", "main.agc"], cwd=disk.source, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, env=disk.environment(disk.kept))
+        while child.poll() is None and (not folder.is_dir() or len(list(folder.glob("*.mod"))) < wanted):
+            time.sleep(0.0005)
+        child.send_signal(signal.SIGINT)
+        assert child.communicate(timeout=scaled(30))[1] == b""
+        parts += 0 < len(disk.entries()) < 31
+        disk.same()
+        assert len(disk.entries()) == 31
+    assert parts > 0
+
+
+@NATIVE_CALLS
+def test_the_library_of_native_load_is_the_one_of_this_run(ws, tmp_path):  # noqa: F811
+    """`uses` opens the library that the manifest names, by a path that a flag, the policy and the compiler change."""
+    project(ws, table=OPTIONAL_TABLE)
+    uses = GUARDED_MAIN.replace("def main() -> Void", "def go() -> Void")
+    main = 'import Uses from "uses"\n\ndef main() -> Void\n  Uses.go()\nend\n'
+    disk = Disk(tmp_path, {"uses.agc": uses, "main.agc": main}, ws.project,
+                {"AGENTICA_PATH": "", **ws.cache_variables})
+    disk.run("main.agc")
+    plain, off = ("main.agc",), "without adder\n"
+    for words, extra, out in ((plain, {}, "42\n"), (("--sandbox", *plain), {}, ""), (plain, {}, "42\n"),
+                              (("--native-prebuilt-only", *plain), {}, off), (plain, {"CC": "no-such-cc"}, off)):
+        disk.variables |= extra
+        (disk.source / "main.agc").write_text(main + "# %s %s\n" % (words, extra), encoding="utf-8")
+        assert disk.same(*words).stdout == out, words
+    assert disk.entries() == {}

@@ -13,7 +13,6 @@ import PackageCache from "../packages/package_cache"
 import Ast from "../syntax/ast"
 import BytecodeCache from "bytecode_cache"
 import CacheFiles from "cache_files"
-import RandomName from "random_name"
 
 ## Keeps `program`, which was compiled from `modules`, and what it has of kernels as the entry of the plan. It gives
 ## false when it could not (a
@@ -231,33 +230,12 @@ def plain?(path: String) -> Bool
   !path.include?("\n") and !path.include?("\t") and !path.include?(String.from_code(0))
 end
 
-# Writes the entry to a new private file beside its place under a name nobody can guess, and renames it there. A
-# rename never replaces (Path.rename), so the old entry is removed first: a reader that comes in between finds none,
-# which is a miss, and a run that dies in between leaves no entry. A file system that cannot rename without replacing
-# (the rename then fails) never gets an entry; the run is not affected. A `_build/` made by the cache gets a
-# .gitignore of its own, so the bytecode is not committed by mistake.
+# Puts the entry in its place (CacheFiles.put): a reader that comes in between finds none, which is a miss, and a run
+# that dies in between leaves no entry. A file system that cannot rename without replacing never gets an entry; the run
+# is not affected.
 def publish(entry: BytecodeCache.Entry, text: String, program: Bytes) -> Bool
-  return false if !prepare_folder(entry).ok?
-
-  CacheFiles.sweep(entry.folder)
-  suffix = RandomName.hex()
-  return false if !suffix.ok?
-
   body = text.bytes
   data = Bytes.concat([BytecodeCache.head(body.size).bytes, body, program])
-  temporary = Paths.join(entry.folder, "#{Paths.last_part(entry.file)}.tmp-#{suffix.unwrap!}")
-  CacheFiles.install(temporary, data, entry.file)
-end
-
-# Both folders must be ones this program may trust (private_kind), or be made now. The .gitignore goes in `_build/`
-# when the cache makes it there.
-def prepare_folder(entry: BytecodeCache.Entry) -> Result[Void]
-  user = try CacheFiles.own_user()
-  made = try CacheFiles.private_folder(entry.build, user)
-  if made and entry.beside
-    _ = CacheFiles.write_private(Paths.join(entry.build, ".gitignore"), "*\n".bytes)
-  end
-
-  try CacheFiles.private_folder(entry.folder, user)
-  ok()
+  shelf = CacheFiles.shelf(entry.build, entry.folder, entry.beside)
+  CacheFiles.put(shelf, Paths.last_part(entry.file), data)
 end
