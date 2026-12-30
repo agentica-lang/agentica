@@ -299,7 +299,9 @@ end
 ## that a function reaching the instance being checked has spent, sizes the nodes of each template and iterated its
 ## iterated type parameters (Templates.iterated_parameters), both by template.
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
-## instances asked for, in the order of the first call (comptime_templates.agc).
+## instances asked for, in the order of the first call (comptime_templates.agc). known holds, by the prefix of a module
+## or the name of an instance, the sorted names of the structs that a use of an untyped block parameter may mean
+## (check_infer.agc, with_known).
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -335,6 +337,7 @@ struct St
   iterated: Map[String, Set[String]] = {}
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
+  known: Map[String, List[String]] = {}
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many

@@ -437,12 +437,14 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 20
 
 
-def fact(text, *values, use="Deep.make().to_s", kept=0):
-    return pytest.param([text % value for value in values], use, kept, id=re.sub(r"\W+", "-", text)[:40])
+def fact(text, *values, use="Deep.make().to_s", kept=0, first=2, whole=""):
+    return pytest.param([text % value for value in values], use, first, kept, whole, id=re.sub(r"\W+", "-", text)[:40])
 
 
 # What a file shows to its importers, changed in `deep`: the text with two values, what `mid` does with it, and how
-# many of the two files a compile takes after the edit: one when `mid` stays, and one more when `low` is there.
+# many files a compile takes after the edit (`kept`): `mid`, when nothing that it reads changed, and `low`, when it is
+# there. With no edit (`first`) it takes both and `deep`. The exceptions: a file with a module block or an extern
+# function has no entry, so `mid` alone is taken, and a file that calls a template has none either.
 FACTS = [
     # Defaults.
     fact("def make(n: Int = %s) -> Int = n\n", "1", "2"),
@@ -452,6 +454,11 @@ FACTS = [
     fact("def make(text: String = <<~TEXT) -> String\n  one\n  %s\nTEXT\n  text\nend\n", "two", "six"),
     fact("def make(text: Bytes = <<~TEXT.bytes) -> Int\n# %s\n\nTEXT\n  text.length\nend\n", "two", "six"),
     fact("def make(text: String = <<~TEXT) -> String = text\n  one\n  %s\nTEXT\n", "two", "six"),
+    fact("def make(text: String = <<~TEXT) -> String = text\n  one\n  %s\nTEXT\n  .upcase\n", "two", "six"),
+    fact("def make(text: String = <<~TEXT) -> List[String] = [\n  one\n  %s\nTEXT\n  text,\n]\n", "two", "six"),
+    fact("def make(text: String = <<~TEXT) -> List[Int] = [text].map do |line|\n  one\n  %s\nTEXT\n"
+         "  line.length\nend\n",
+         "two", "six"),
     fact("def make(\n  text: String = <<~TEXT,\n  one\n  %s\nTEXT\n  n: Int = 1\n) -> String = text * n\n", "two",
          "six"),
     fact("struct Box\n  text: String = <<~TEXT\n  one\n  %s\nTEXT\nend\n", "two", "six", use="Deep.Box().text"),
@@ -462,7 +469,7 @@ FACTS = [
          "1", "2"),
     fact('import Low from "low"\n\nMADE = Low.Made()\n\n'
          'def make(n: Low.Made = MADE, more: Int = %s) -> Int = n.size + more\n',
-         "1", "2", kept=1),
+         "1", "2", first=3, kept=1),
     fact("%sdef make(n: Int = 1) -> Int = n\n", "", "\n\n# A comment.\n"),
     # Functions.
     fact("def make() -> Int = %s\n", "1", "2", kept=1),
@@ -476,9 +483,9 @@ FACTS = [
          '"a"', "JSON.encode(value)", use="Deep.make(1)"),
     fact("def make[T](value: T) -> Int\n  n = %s\n  comptime for field in T.members\n    puts(field.name)\n"
          "    n += 1\n  end\n\n  n\nend\n",
-         "1", "2", use="Deep.make(Item()).to_s"),
-    fact("%sdef make() -> Int = 1\n", "", "@Native(pure)\n"),
-    fact("%s\n\ndef make() -> Int = 1\n", "# one", "@Native(pure, file)"),
+         "1", "2", use="Deep.make(Item()).to_s", first=0),
+    fact("%sdef make() -> Int = 1\n", "", "@Native(pure)\n", whole=MARKED),
+    fact("%s\n\ndef make() -> Int = 1\n", "# one", "@Native(pure, file)", whole=MARKED),
     fact("def make(n: Int = 1) -> Int = n\n\n%sdef other() -> Int = 1\n", "", "private\n\n"),
     # Constants.
     fact("ONE = %s\n", "1", "2", use="Deep.ONE.to_s"),
@@ -500,14 +507,15 @@ FACTS = [
          use='JSON.decode("{}", Deep.Row).unwrap!.n.to_s'),
     # Other files, module blocks and native code.
     fact('import Low from "low"\n\nexport Low.%s\n\ndef one() -> Low.Made = Low.Made()\n', "make", "Made",
-         use="Deep.one().size.to_s", kept=1),
-    fact("module Block\n  def make(n: Int = 1) -> Int = n + %s\nend\n", "1", "2", use="Deep.Block.make().to_s"),
+         use="Deep.one().size.to_s", first=3, kept=1),
+    fact("module Block\n  def make(n: Int = 1) -> Int = n + %s\nend\n", "1", "2",
+         use="Deep.Block.make().to_s", first=1),
     fact('extern "m"\n  %s\nend\n', "def cos(x: C.Double) -> C.Double", "compute def cos(x: C.Double) -> C.Double",
-         use="Deep.cos(1.0).to_s"),
+         use="Deep.cos(1.0).to_s", first=1),
     fact('extern "m"\n  struct Spot\n    x: C.Int32%s\n  end\nend\n', "", " = 4", use="Deep.Spot(x: 1).x.to_s"),
-    fact('extern "%s"\n  def cos(x: C.Double) -> C.Double\nend\n', "m", "c", use="Deep.cos(1.0).to_s"),
-    fact('extern module "peer"\n  %sdef twice(n: Int) -> Int\nend\n', "", "main ", use="Deep.twice(1).to_s"),
-    fact("host module Peer\n  def twice(n: Int) -> %s\nend\n", "Int", "Float", use="Deep.Peer.twice(1).to_s"),
+    fact('extern "%s"\n  def cos(x: C.Double) -> C.Double\nend\n', "m", "c", use="Deep.cos(1.0).to_s", first=1),
+    fact('extern module "peer"\n  %sdef twice(n: Int) -> Int\nend\n', "", "main ", use="Deep.twice(1).to_s", first=1),
+    fact("host module Peer\n  def twice(n: Int) -> %s\nend\n", "Int", "Float", use="Deep.Peer.twice(1).to_s", first=1),
 ]
 
 LOW = """struct Made
@@ -547,14 +555,14 @@ def facts(driver, tmp_path_factory):
     made.child.stop()
 
 
-@pytest.mark.parametrize("texts, use, kept", FACTS)
-def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_gives(facts, texts, use, kept):
+@pytest.mark.parametrize("texts, use, first, kept, whole", FACTS)
+def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_gives(facts, texts, use, first, kept,
+                                                                                     whole):
     (facts.folder / "mid.agc").write_text(IMPORTER % use + NAMED * ("named(" in use), encoding="utf-8")
     facts.steps = [texts]
     answers = []
-    for text in [*texts, texts[0]]:
+    for text in [texts[0], *texts, texts[0]]:
         (facts.folder / "deep.agc").write_text(text, encoding="utf-8")
         answers.append(facts.ask())
         facts.steps.append(answers[-1])
-    assert {answer for answer, _, _ in answers} == {"same"}, answers
-    assert [taken for _, taken, _ in answers][1:] == [kept, kept]
+    assert answers[1:] == [("same", first, ""), ("same", kept, whole), ("same", kept, "")]

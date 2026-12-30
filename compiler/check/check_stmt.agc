@@ -306,6 +306,10 @@ def check_block_run(
   step: Bool,
   required: Bool,
 ) -> Result[State.Out]
+  if block.params.any? { |param: Ast.BlockParam| param.type.none? } and !contextual?(known_params)
+    st = Infer.with_known(cx, st)
+  end
+
   types = try block_parameter_types(cx, st, block, known_params)
   slot = State.Slot.Infer
   if settling?(known_result)
@@ -1414,6 +1418,9 @@ def nothing?(b: Ast.LitValue) -> Bool
     _ -> false
   end
 end
+
+# Whether the context gives the type of every parameter.
+def contextual?(known: Optional[List[T.Type]]) -> Bool = known.some? and !known.unwrap!.any?(&T.unknown?)
 
 def block_parameter_types(
   cx: State.Cx,

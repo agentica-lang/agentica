@@ -4,8 +4,8 @@
 ##
 ## - the import lines, re-exports, `private`, and the files the imports reach (Modules.shape_of): they say what a name
 ##   of the text means, and `digest` holds the interfaces of the imports too, for a type that comes from further down;
-## - the signature of each function: parameters, defaults with the lines of a heredoc, result, attributes
-##   (`@Derivation`), and the whole of an extern one;
+## - the signature of each function: parameters, defaults, result, attributes (`@Derivation`), and the whole of an
+##   extern one and of one with a heredoc in its signature, whose lines may be anywhere after it;
 ## - structs, enums and aliases, private ones too, with fields, defaults, `private` and attributes (`@Derive`);
 ## - constants with their values, private ones too: a default, a timeout or another constant reads them;
 ## - the whole of each generic function and of each function of the file that it calls: a template is checked again for
@@ -77,7 +77,8 @@ def generic_names(declarations: List[Ast.Decl]) -> Set[String]
 end
 
 # What an importer can see of the declaration `written`: nothing of a private function, the signature of another one,
-# and the whole of the functions of `whole`, of an extern function and of anything else.
+# and the whole of the functions of `whole`, of an extern function, of one with a heredoc in its signature and of
+# anything else.
 def shown(written: String, wrapped: Ast.Decl, whole: Set[String]) -> String
   case Declarations.unwrap(wrapped)
     Ast.Decl.Function(node) if !whole.include?(node.name) and node.native.none? ->
@@ -85,11 +86,9 @@ def shown(written: String, wrapped: Ast.Decl, whole: Set[String]) -> String
 
       start = Declarations.span_of(wrapped).start.offset
       header = written.slice(0, node.result.span.stop.offset - start)
-      return header if !header.include?("<<")
-      return written if node.body.empty?
+      return written if header.include?("<<")
 
-      # The lines of a heredoc come after the header and before the first statement.
-      written.slice(0, Ast.stmt_span(node.body[0]).start.offset - start)
+      header
     _ -> written
   end
 end

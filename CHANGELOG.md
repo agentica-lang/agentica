@@ -16,7 +16,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import. One of those with the same field was an error, which `agentica check` found or not depending on what it had checked before.
+- The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import. A struct of an unrelated file with the same field was an error, which `agentica check` found or not depending on what it had checked before: such a program passes now. A block that reads a field of a struct of a file that is not imported, directly or through others, may need the type written: `->(p: Pen) { ... }`.
 
 ## [0.51.0] - 2026-12-29
 
