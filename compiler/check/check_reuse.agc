@@ -18,10 +18,20 @@ import State from "check_state"
 
 ## What is taken: the state with the entries of the modules in `clean`, the types of their constants by linked name,
 ## and those modules (the ones asked for that the earlier program also has, with the same ids and constants).
+## lowered is for a program that is lowered too.
 struct Taken
   st: State.St
   constants: Map[String, T.Type]
   clean: Set[String]
+  lowered: Optional[Lowered] = none
+end
+
+## What the text of a clean module no longer says when it is a stub, and the lowering of the program needs: the
+## constants that each of its constants reads, by linked name and in the order of the text, and the prelude functions
+## that the modules call.
+struct Lowered
+  reads: Map[String, List[String]]
+  prelude: List[String]
 end
 
 ## Takes from `old`, the state that checked `before`, the entries of the modules of `wanted` that `linked` has as

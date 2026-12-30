@@ -60,6 +60,25 @@ def with_regex(names: Names, module: Linker.LinkedModule, regex: Ast.RegexLit) -
   paired(names, Scans.regex_constant(regex), "#{module.key}::#{Scans.regex_name(id)}")
 end
 
+## The names with the functions and the regex constants of a module that an earlier compile kept, by their stable
+## names: the stub of the module may lack them. The linked name of a regex constant is its stable one: a stub has other
+## ids.
+def with_names(names: Names, module: Linker.LinkedModule, stable: List[String]) -> Names
+  found = names
+  start = module.key.length + 2
+  for name in stable
+    own = name.slice(start, name.length - start)
+    linked = module.prefix + own
+    if own.include?("#")
+      linked = name
+    end
+
+    found = paired(found, linked, name)
+  end
+
+  found
+end
+
 ## The type of a JSON target with each name in it as `names` maps it.
 def renamed(type: Types.Type, names: Map[String, String]) -> Types.Type
   case type

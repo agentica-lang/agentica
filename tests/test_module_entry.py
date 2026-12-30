@@ -405,4 +405,4 @@ def test_another_shape_of_the_entry_has_another_format(entries):
     digest = hashlib.sha256("\n".join(sorted(shape)).encode()).hexdigest()[:16]
     tiny = next(data for data in entries[1].values() if held_of(data)["facts"]["key"].endswith("tiny.agc"))
     pieces = hashlib.sha256(b"".join(cut(tiny)[1][1:])).hexdigest()[:16]
-    assert (format_number, digest, pieces) == ("1", "e80b9402e052fc29", "4e5077d0a23203ac")
+    assert (format_number, digest, pieces) == ("2", "00b16d2d8f517914", "4e5077d0a23203ac")

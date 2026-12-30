@@ -177,6 +177,12 @@ def check_linked(linked: Linker.Linked, settings: Env.Settings) -> Outcome = che
 ## none does. The style rules come after the type check, so a program that does not check reports that first.
 def style_problem(linked: Linker.Linked) -> Optional[Problems.Problem] = Style.first_problem(linked, NO_STYLED)
 
+## The outcome of a check of `linked` by another caller: a program that checked still has to follow the style rules.
+## `styled` are the modules that are known to (Entries.styled_modules).
+def outcome_of(linked: Linker.Linked, checking: Checker.Checking, styled: Set[String]) -> Outcome
+  checked_outcome(linked, checking, styled)
+end
+
 private
 
 # No module is known to follow the style rule: every file of a project that asks for it is looked at.

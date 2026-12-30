@@ -14,6 +14,8 @@ import AstWalk from "../syntax/ast_walk"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import Collections from "check_collections"
+import DefaultChecks from "check_defaults"
+import Reuse from "check_reuse"
 import State from "check_state"
 import CheckTypes from "check_types"
 import Variables from "check_variables"
@@ -28,20 +30,22 @@ end
 
 ## Orders and checks the constants of the program (the declarations of the linked modules, in order). A program without
 ## constants gives its context and state back. The modules of `kept` were checked by an earlier run that the context
-## and the state already hold (their constants are not read again, but they take their place in the order).
-def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], kept: Set[String]) -> Result[Done]
-  entries = collect(modules, kept)
+## and the state already hold (their constants are not read again, but they take their place in the order). When the
+## program is lowered too, the values that a default may name are checked again, for the types of their nodes.
+def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], taken: Reuse.Taken) -> Result[Done]
+  entries = collect(modules, taken.clean)
   return ok(Done(cx: cx, st: st, order: [])) if entries.size == 0
 
   order: List[Int] = []
-  case order_of(entries)
+  case order_of(entries, taken.lowered.map { |found: Reuse.Lowered| found.reads }.unwrap_or({}))
     Ordering.Done(found) -> order = found
     Ordering.Cycle(stack, read) -> return error(cycle_failure(cx, st, entries, stack, read))
   end
 
   current = Done(cx: cx, st: st, order: [])
   for index in order
-    if entries[index].kept
+    named = taken.lowered.some? and DefaultChecks.acceptable?(entries[index].decl.value, true)
+    if entries[index].kept and (!named or cx.const_sites[entries[index].decl.name].blanked)
       current = current.with(order: current.order.push(entries[index].decl.name))
     else
       current = try check_one(current, entries[index])
@@ -56,7 +60,7 @@ end
 ## constants in the order of its own link.
 def order(modules: List[Linker.LinkedModule]) -> List[String]
   entries = collect(modules, Set.new([]))
-  case order_of(entries)
+  case order_of(entries, {})
     Ordering.Done(found) -> found.map do |index: Int| entries[index].decl.name end
     Ordering.Cycle(_, _) -> []
   end
@@ -147,8 +151,9 @@ end
 
 # The entries in initialization order, as indexes. To visit a constant, first visit the constants its initializer
 # reads, in the order of the reads, then emit it; the first read that reaches a constant already on the path is a
-# cycle. The path is an explicit stack: a chain of constants is not bounded by the checker's nesting limit.
-def order_of(entries: List[Entry]) -> Ordering
+# cycle. The path is an explicit stack: a chain of constants is not bounded by the checker's nesting limit. reads is
+# that of Reuse.Lowered.
+def order_of(entries: List[Entry], reads: Map[String, List[String]]) -> Ordering
   index_of: Map[String, Int] = {}
   at = 0
   while at < entries.size
@@ -161,7 +166,7 @@ def order_of(entries: List[Entry]) -> Ordering
   start = 0
   while start < entries.size
     if !state.has_key?(entries[start].decl.name)
-      stack: List[Visit] = [begin_visit(entries, start)]
+      stack: List[Visit] = [begin_visit(entries, start, reads)]
       state = state.put(entries[start].decl.name, 1)
       while stack.size > 0
         top = stack[stack.size - 1]
@@ -177,7 +182,7 @@ def order_of(entries: List[Entry]) -> Ordering
             return Ordering.Cycle(stack, read)
           elsif seen == 0
             state = state.put(read.name, 1)
-            stack = stack.push(begin_visit(entries, index_of[read.name]))
+            stack = stack.push(begin_visit(entries, index_of[read.name], reads))
           end
         end
       end
@@ -189,8 +194,13 @@ def order_of(entries: List[Entry]) -> Ordering
   Ordering.Done(emitted)
 end
 
-def begin_visit(entries: List[Entry], index: Int) -> Visit
-  Visit(index: index, reads: AstWalk.references(entries[index].decl.value), next: 0)
+def begin_visit(entries: List[Entry], index: Int, reads: Map[String, List[String]]) -> Visit
+  node = entries[index].decl
+  known = reads.get(node.name)
+  return Visit(index: index, reads: AstWalk.references(node.value), next: 0) if known.none?
+
+  found = known.unwrap!.map do |name: String| Ast.ConstRef(id: node.id, name: name, span: node.span) end
+  Visit(index: index, reads: found, next: 0)
 end
 
 # CHECK-CONSTANT-CYCLE at the read that closes the cycle, in the file of the constant that reads it. The help lists the

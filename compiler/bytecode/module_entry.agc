@@ -30,7 +30,7 @@ import Unit from "bytecode_unit"
 ## The format of an entry. Add one when a struct below, or a type in one, changes shape or meaning. The version of the
 ## bytecode format is in the head beside it. The key must have the identity of the compiler, since another one may give
 ## the same module other code: that is the duty of the caller.
-FORMAT = 1
+FORMAT = 2
 
 ## A module to write: its part, the code of its functions, and that of each constant that is no literal, in the order
 ## of the part.
@@ -120,6 +120,31 @@ def read(key: String, data: Bytes) -> Result[Entry]
   ok(Entry(part: part_of(held.facts), code: units[0], constants: constants, files: held.files, spans: text))
 end
 
+## The part of an entry with a unit for each function and each constant that has code: the names, and no instructions.
+## Only the function of a constant has its place, which `<start>` takes (Lowering.lower_kept).
+def part(entry: Entry) -> Result[Lowering.Part]
+  part = entry.part
+  functions = entry.code.functions.map do |encoded: Function.Encoded| bare(part.key, encoded.function) end
+  # The constants come last in the spans.
+  first = entry.code.spans + entry.code.starts[entry.code.starts.size - 1]
+  spans = try entry.spans.slice(first * 5, entry.spans.length - first * 5).encode("utf-32le")
+  constants: Map[String, Ir.Unit] = {}
+  for name in entry.constants.keys
+    code = entry.constants[name]
+    encoded = code.functions[0]
+    place = Spans.at(spans, code.spans - first + code.starts[encoded.own])
+    constants = constants.put(name, bare(part.key, encoded.function.with(span: place.span)))
+  end
+
+  ok(
+    part.with(
+      units: functions,
+      constants: with_units(part.constants, constants),
+      regexes: with_units(part.regexes, constants),
+    ),
+  )
+end
+
 ## The spans of the entry for a program, whose files have the numbers in `numbers`. A file that it lacks keeps its
 ## mark: it is that of a constant that the program does not build.
 def spans(entry: Entry, numbers: Map[String, Int]) -> Result[Numbered]
@@ -160,9 +185,8 @@ private
 # The longest line of sizes: three numbers and a digest.
 HEAD_LINE = 160
 
-# The mark of the first file of an entry: a character that few lines or columns reach. `write` refuses a module
-# where one
-# is equal to a mark in use, or is no character: from 55,296 to 57,343, and above 1,114,111.
+# The mark of the first file of an entry: a character that few lines or columns reach. `write` refuses a module where
+# one is equal to a mark in use, or is no character: from 55,296 to 57,343, and above 1,114,111.
 MARK = 1_048_576
 
 # The first number that is no character, which no file of a program may have.
@@ -188,6 +212,7 @@ end
 # Lowering.Part without its units.
 struct Facts
   key: String
+  ids: Int
   functions: List[Lowering.Body]
   constants: List[HeldConstant]
   regexes: List[HeldConstant]
@@ -237,6 +262,14 @@ struct Met
   at: Int
 end
 
+def bare(file: String, function: Ir.Function) -> Ir.Unit
+  Ir.Unit(function: Ir.Named(function: function, files: [file]), blocks: {})
+end
+
+def with_units(constants: List[Lowering.Constant], units: Map[String, Ir.Unit]) -> List[Lowering.Constant]
+  constants.map do |constant: Lowering.Constant| constant.with(unit: units.get(constant.body.name)) end
+end
+
 def bad(what: String) -> String = "the entry of a module is refused: #{what}"
 
 def head_start(key: String) -> String = "agentica-module #{FORMAT} #{FORMAT_VERSION}\nkey #{key}"
@@ -273,6 +306,7 @@ end
 def facts_of(part: Lowering.Part) -> Facts
   Facts(
     key: part.key,
+    ids: part.ids,
     functions: part.functions,
     constants: part.constants.map(&held_constant),
     regexes: part.regexes.map(&held_constant),
@@ -292,6 +326,7 @@ end
 def part_of(facts: Facts) -> Lowering.Part
   Lowering.Part(
     key: facts.key,
+    ids: facts.ids,
     functions: facts.functions,
     constants: facts.constants.map(&read_constant),
     regexes: facts.regexes.map(&read_constant),

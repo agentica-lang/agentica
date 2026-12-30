@@ -81,6 +81,9 @@ def check_field_types(cx: State.Cx, st: State.St, node: Ast.StructDecl) -> Resul
   ok(current)
 end
 
+## Whether a default may have this value, or name a constant that has it.
+def acceptable?(value: Ast.Expr, param: Bool) -> Bool = constant?(value) or (param and empty_construct?(value))
+
 private
 
 # The default that only a parameter takes (check_value).
@@ -137,8 +140,6 @@ def check_value(cx: State.Cx, st: State.St, value: Ast.Expr, param: Bool, remedy
     ),
   )
 end
-
-def acceptable?(value: Ast.Expr, param: Bool) -> Bool = constant?(value) or (param and empty_construct?(value))
 
 # The forms accepted here and in empty_construct? must be the kinds that `respanned` handles in `Const.in_place`
 # (lower/lower_const.agc), and the reverse.

@@ -18,6 +18,7 @@ import Failure from "../diagnostics/problem"
 import Declarations from "../modules/declarations"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import Walk from "../syntax/ast_walk"
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
 import Source from "../syntax/source"
 import Types from "../syntax/types"
@@ -38,6 +39,13 @@ import {BUILTIN_STRUCTS, CODEC_BUILTINS, ENUM_NAME, ENUM_PARSE, VM_BUILTINS} fro
 enum Lowered
   Done(Ir.Program)
   Failed(Failure.Problem)
+end
+
+## A program that is lowered with the code of some modules from an earlier compile: the program and the parts, in the
+## order of its modules and then of the files of the prelude.
+struct Kept
+  program: Ir.Program
+  parts: List[Lowering.Part]
 end
 
 ## Lowers a linked program that the checker accepted.
@@ -85,6 +93,14 @@ end
 ## prelude.
 def parts(linked: Linker.Linked, checked: Checker.Checked) -> Result[List[Lowering.Part]]
   ok((try prepared(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums())).parts)
+end
+
+## Lowers as `lower_for_writer` does a program that Checker.check_kept accepted. held has the part of each module that
+## is not lowered, by its key: all that is said of its functions, its constants and the types that they use comes from
+## there, since the module may be a stub with less.
+def lower_kept(linked: Linker.Linked, checked: Checker.Checked, held: Map[String, Lowering.Part]) -> Result[Kept]
+  found = try prepared(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), held)
+  ok(Kept(program: try program_of(linked, checked, found, false, [], false), parts: found.parts))
 end
 
 private
@@ -157,9 +173,10 @@ def prepared(
   every_type: Bool,
   kept: Set[String],
   defaults: Set[String],
+  held: Map[String, Lowering.Part] = {},
 ) -> Result[Prepared]
   declared = try declared_in(checked.program.concat(checked.prelude))
-  facts = facts_of(linked, checked, declared, defaults)
+  facts = facts_of(linked, checked, declared, defaults, held)
   parts = facts.parts
   names = facts.names
   tables = tables_of(declared, facts, every_type)
@@ -167,7 +184,7 @@ def prepared(
   mains = roots.map do |name: String| names.stable.get(name, name) end
   plan = plan_of(parts, checked.called, names, order, mains)
   cx = try context(linked, checked, declared, facts, tables)
-  units = try function_units(cx, names, declared, kept)
+  units = try function_units(cx, names, declared, kept, held)
   # The functions of a session stay from entry to entry, so there the ids of the nodes themselves keep the names apart,
   # and an entry lowers only the constants that it builds.
   printed: Map[String, String] = {}
@@ -175,11 +192,12 @@ def prepared(
   if every_type
     wanted = plan.kept
   else
-    printed = regex_names(facts.hoisted, facts.ranges)
+    printed = held_regex_names(regex_names(facts.hoisted, facts.ranges), declared.modules, facts.ranges, held)
   end
 
   constants = declared.constants.concat(facts.hoisted)
-  built = try constant_units(cx, names, constants, wanted, Set.new(plan.kept))
+  built = try constant_units(cx, names, constants, wanted, Set.new(plan.kept), held_constants(held))
+
   ok(
     Prepared(
       parts: with_units(parts, units, built),
@@ -259,14 +277,29 @@ def declared_in(modules: List[Linker.LinkedModule]) -> Result[Declared]
   )
 end
 
-def facts_of(linked: Linker.Linked, checked: Checker.Checked, declared: Declared, defaults: Set[String]) -> Facts
+def facts_of(
+  linked: Linker.Linked,
+  checked: Checker.Checked,
+  declared: Declared,
+  defaults: Set[String],
+  held: Map[String, Lowering.Part],
+) -> Facts
   watched = Set.new(BUILTIN_STRUCTS.concat(ENUMS.keys).push("Optional"))
   derived = derived_calls(checked, declared.functions)
   names = Names.of(declared.modules, checked.templates)
   parts: List[Lowering.Part] = []
   covered: Set[Int] = Set.new([])
   hoisted: List[LocatedConst] = []
+  sizes: Map[Int, Int] = {}
   for module in declared.modules
+    part = held.get(module.key)
+    if part.some?
+      names = Names.with_names(names, module, names_of(part.unwrap!))
+      parts = parts.push(part.unwrap!)
+      sizes = sizes.put(module.first_id, part.unwrap!.ids)
+      next
+    end
+
     scanned = scan_module(checked, module, names, watched, derived)
     names = scanned.names
     covered = covered.union(Set.new(scanned.covered))
@@ -274,9 +307,9 @@ def facts_of(linked: Linker.Linked, checked: Checker.Checked, declared: Declared
     parts = parts.push(scanned.part)
   end
 
-  ranges = Linker.id_ranges(linked, checked.types.size)
+  ranges = Linker.id_ranges(linked, checked.types.size, sizes)
   mentioned = mentioned_in(checked.types, ranges, linked.files.size, covered, watched)
-  parts = with_checked(linked, checked, parts, ranges, mentioned)
+  parts = with_checked(linked, checked, parts, ranges, mentioned, held)
   # The last ones are those of the copies and the prelude, which belong to no file.
   used = defaults.union(mentioned[linked.files.size])
   for part in parts
@@ -327,10 +360,10 @@ def context(
   tables: Program.Tables,
 ) -> Result[Lowering.Cx]
   by_name: Map[String, Int] = {}
-  at = 0
-  for entry in declared.functions
-    by_name = by_name.put(entry.function.name, at)
-    at += 1
+  for part in facts.parts
+    for body in part.functions
+      by_name = by_name.put(facts.names.linked[body.name], by_name.size)
+    end
   end
 
   values: Map[String, Ast.Expr] = {}
@@ -379,10 +412,19 @@ def context(
   ok(cx.with(layouts: layouts, host_functions: declared.host_functions))
 end
 
-# The units of the functions, in order. One named in `kept` is not lowered: it stands with its name and no body.
-def function_units(cx: Lowering.Cx, names: Names.Names, declared: Declared, kept: Set[String]) -> Result[List[Ir.Unit]]
+# The units of the functions, in order, but for those of the modules of `held`. One named in `kept` is not lowered: it
+# stands with its name and no body.
+def function_units(
+  cx: Lowering.Cx,
+  names: Names.Names,
+  declared: Declared,
+  kept: Set[String],
+  held: Map[String, Lowering.Part],
+) -> Result[List[Ir.Unit]]
   units: List[Ir.Unit] = []
   for entry in declared.functions
+    next if held.has_key?(names.stable[entry.file])
+
     made = try function_unit(cx, names, declared, entry, kept)
     if entry.file.start_with?(PRELUDE_PREFIX)
       made = pin_prelude_spans(made)
@@ -418,22 +460,38 @@ def function_unit(
   end
 end
 
+def held_constants(held: Map[String, Lowering.Part]) -> Map[String, Ir.Unit]
+  units: Map[String, Ir.Unit] = {}
+  for part in held.values
+    for constant in part.constants.concat(part.regexes)
+      if constant.unit.some?
+        units = units.put(constant.body.name, constant.unit.unwrap!)
+      end
+    end
+  end
+
+  units
+end
+
 # The units of the constants `wanted` that are no literal, by their stable names. One that is not in `built` may not
-# lower, and that is no error: it has no unit.
+# lower, and that is no error: it has no unit. Those of `held` have theirs.
 def constant_units(
   cx: Lowering.Cx,
   names: Names.Names,
   constants: List[LocatedConst],
   wanted: List[String],
   built: Set[String],
+  held: Map[String, Ir.Unit],
 ) -> Result[Map[String, Ir.Unit]]
   located: Map[String, LocatedConst] = {}
   for entry in constants
     located = located.put(names.stable[entry.constant.name], entry)
   end
 
-  units: Map[String, Ir.Unit] = {}
+  units = held
   for name in wanted
+    next if units.has_key?(name)
+
     constant = located[name].constant
     case cx.reads[constant.name]
       Lowering.Read.Literal(_) -> next
@@ -461,7 +519,24 @@ def run(
   reaches: List[List[Linker.LinkedModule]],
   joined: Bool = true,
 ) -> Result[Ir.Program]
-  found = try prepared(linked, checked, roots, every_type, kept, defaults)
+  program_of(
+    linked,
+    checked,
+    try prepared(linked, checked, roots, every_type, kept, defaults),
+    every_type,
+    reaches,
+    joined,
+  )
+end
+
+def program_of(
+  linked: Linker.Linked,
+  checked: Checker.Checked,
+  found: Prepared,
+  every_type: Bool,
+  reaches: List[List[Linker.LinkedModule]],
+  joined: Bool,
+) -> Result[Ir.Program]
   names = found.names
   plan = found.plan
   tables = found.tables
@@ -471,7 +546,7 @@ def run(
   declared = units.size
   built = plan.kept.map do |name: String| found.constants[name] end
   units = units.concat(built)
-  files = source_order(linked, found.declared.functions, built, found.declared.structs, names)
+  files = source_order(linked, found, built)
   index_of: Map[String, Int] = {}
   for file in files
     index_of = index_of.put(names.stable[file], index_of.size)
@@ -616,6 +691,11 @@ def with_units(
   at = 0
   filled: List[Lowering.Part] = []
   for part in parts
+    if !part.units.empty?
+      filled = filled.push(part)
+      next
+    end
+
     size = part.functions.size
     filled = filled.push(
       part.with(
@@ -896,7 +976,10 @@ def scan_module(
         constant_targets = constant_targets.concat(json_targets(checked.types, scan.type_ids))
         scans = scans.push(scan)
         literal = Const.literal_value(checked.types, node.value)
-        constants = constants.push(Lowering.Constant(body: body_of(node.name, scan, names), literal: literal))
+        # In the order of the text, which decides the order of the initialization (Constants.check_all).
+        read = Walk.references(node.value).map do |found: Ast.ConstRef| found.name end
+        body = body_of(node.name, scan.with(consts: read), names)
+        constants = constants.push(Lowering.Constant(body: body, literal: literal))
       _ -> written = written.concat(declared_names(decl, watched))
     end
   end
@@ -909,6 +992,7 @@ def scan_module(
   used = written.concat(called.flat_map(&Builtins.default_records))
   part = Lowering.Part(
     key: module.key,
+    ids: module.next_id - module.first_id,
     functions: functions,
     constants: constants,
     regexes: regexes,
@@ -961,6 +1045,7 @@ def with_checked(
   parts: List[Lowering.Part],
   ranges: List[Linker.IdRange],
   mentioned: List[Set[String]],
+  held: Map[String, Lowering.Part],
 ) -> List[Lowering.Part]
   prelude = prelude_calls(checked.bodies, ranges, linked.files.size)
   file_at: Map[Int, Int] = {}
@@ -973,7 +1058,7 @@ def with_checked(
   out = parts
   for at in 0...linked.modules.size
     module = linked.modules[at]
-    next if module.block != "" or module.next_id == module.first_id
+    next if module.block != "" or module.next_id == module.first_id or held.has_key?(module.key)
 
     file = file_at[module.first_id]
     used = Set.new(out[at].used).union(mentioned[file]).to_a
@@ -1013,6 +1098,37 @@ def regex_names(hoisted: List[LocatedConst], ranges: List[Linker.IdRange]) -> Ma
   end
 
   names
+end
+
+# `printed` with the name in the program of each regex constant of the parts of `held`, whose stable name ends in its
+# id in the file.
+def held_regex_names(
+  printed: Map[String, String],
+  modules: List[Linker.LinkedModule],
+  ranges: List[Linker.IdRange],
+  held: Map[String, Lowering.Part],
+) -> Map[String, String]
+  names = printed
+  places: Map[Int, Int] = {}
+  for range in ranges
+    places = places.put(range.first, range.place)
+  end
+
+  for module in modules
+    for regex in held.get(module.key).to_a.flat_map { |part: Lowering.Part| part.regexes }
+      id = regex.body.name.split("#").last.to_i!
+      names = names.put(regex.body.name, Scans.regex_name(places[module.first_id] + id))
+    end
+  end
+
+  names
+end
+
+# The names of the functions of a part and of its regex constants.
+def names_of(part: Lowering.Part) -> List[String]
+  part.functions
+    .concat(part.regexes.map do |constant: Lowering.Constant| constant.body end)
+    .map do |body| body.name end
 end
 
 # The watched type names the field types of a struct and the payload types of an enum write.
@@ -1191,31 +1307,26 @@ end
 # The files in the order the lowering first emits an instruction of each: the root, then the file of each function,
 # then of each kept constant, then of each struct with a field default (a construction lowers the default in the file
 # of its struct, which may have no function).
-def source_order(
-  linked: Linker.Linked,
-  functions: List[Located],
-  kept: List[Ir.Unit],
-  structs: List[LocatedStruct],
-  names: Names.Names,
-) -> List[String]
+def source_order(linked: Linker.Linked, found: Prepared, kept: List[Ir.Unit]) -> List[String]
   seen: Set[String] = Set.new([linked.modules[0].file])
   files: List[String] = [linked.modules[0].file]
-  for entry in functions
-    if !seen.include?(entry.file)
-      seen = seen.add(entry.file)
-      files = files.push(entry.file)
+  for at in 0...found.parts.size
+    file = found.declared.modules[at].file
+    if !found.parts[at].functions.empty? and !seen.include?(file)
+      seen = seen.add(file)
+      files = files.push(file)
     end
   end
 
   for unit in kept
-    file = names.linked[unit.function.files[0]]
+    file = found.names.linked[unit.function.files[0]]
     if !seen.include?(file)
       seen = seen.add(file)
       files = files.push(file)
     end
   end
 
-  for entry in structs
+  for entry in found.declared.structs
     defaulted = entry.decl.fields.any? do |field: Ast.FieldDecl| Defaults.field_default?(field) end
     if !seen.include?(entry.file) and defaulted
       seen = seen.add(entry.file)
