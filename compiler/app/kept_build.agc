@@ -75,6 +75,8 @@ def attempt(path: String, settings: Env.Settings, entries: Map[String, Bytes]) -
 
   taken = try take(path, settings, entries)
   loaded = taken.loaded
+  return error("two files have one name") if one_name?(loaded)
+
   case Linker.link_loaded(loaded, settings)
     Linker.Linking.Failed(_) -> error("the program does not link")
     Linker.Linking.Done(linked) ->
@@ -83,7 +85,7 @@ def attempt(path: String, settings: Env.Settings, entries: Map[String, Bytes]) -
       checking = Checker.check_kept(linked, settings, clean.keys, clean.constants, lowered)
       case checking
         Checker.Checking.Failed(problem) ->
-          return error("a problem in a file that was not read in full") if !in_full?(loaded, problem.file)
+          return error("a problem in a file that was not read in full") if !in_full?(taken, problem.file)
 
           ok(rejected(problem, entries, taken))
         Checker.Checking.Done(checked) ->
@@ -102,10 +104,19 @@ def attempt(path: String, settings: Env.Settings, entries: Map[String, Bytes]) -
   end
 end
 
-# Whether `file` is one of the program, read from its text and not from a stub. A file of the prelude is neither.
-def in_full?(loaded: Modules.Loaded, file: String) -> Bool
-  known = loaded.modules.values.any? do |module: Modules.Module| module.file == file end
-  known and !Checks.stand_in?(loaded, file)
+# Whether the root has the name of a file that it imports: the name has the `..` after a link that the root was typed
+# with. The units, the spans and the problems name their file, so nothing after the walk can tell the two apart.
+def one_name?(loaded: Modules.Loaded) -> Bool
+  root = loaded.modules[loaded.order[0]]
+  loaded.modules.values.any? do |module: Modules.Module|
+    module.file == root.file and module.block == "" and module.key != root.key
+  end
+end
+
+# Whether `file` is one of the program and was read and checked in full. A file of the prelude is not one.
+def in_full?(taken: Taken, file: String) -> Bool
+  named = taken.loaded.modules.values.select do |module: Modules.Module| module.file == file end
+  !named.empty? and !named.any? { |module: Modules.Module| module.stubbed or taken.parts.has_key?(module.key) }
 end
 
 def rejected(problem: Failure.Problem, entries: Map[String, Bytes], taken: Taken) -> Built

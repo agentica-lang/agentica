@@ -1086,15 +1086,13 @@ end
 # when every file is parsed anew, so the bytes do not tell which trees the compile was given.
 def regex_names(hoisted: List[LocatedConst], ranges: List[Linker.IdRange]) -> Map[String, String]
   names: Map[String, String] = {}
-  for range in ranges
-    if range.first != range.place
-      for entry in hoisted
-        id = entry.constant.id
-        if id >= range.first and id < range.next
-          names = names.put(entry.constant.name, Scans.regex_name(range.place + id - range.first))
-        end
-      end
-    end
+  sorted = Linker.by_first(ranges)
+  for entry in hoisted
+    at = Linker.range_at(sorted, entry.constant.id)
+    next if at < 0 or sorted[at].first == sorted[at].place
+
+    id = sorted[at].place + entry.constant.id - sorted[at].first
+    names = names.put(entry.constant.name, Scans.regex_name(id))
   end
 
   names

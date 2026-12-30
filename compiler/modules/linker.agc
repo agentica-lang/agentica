@@ -148,6 +148,14 @@ end
 
 ## The place in Linked.files of the file that a node is in, or -1 for a node of no file (a copy that the checker made).
 def file_of(ranges: List[IdRange], id: Int) -> Int
+  at = range_at(ranges, id)
+  return -1 if at < 0
+
+  ranges[at].file
+end
+
+## The place in `ranges`, which are those of `by_first`, of the one that has `id`, or -1.
+def range_at(ranges: List[IdRange], id: Int) -> Int
   low = 0
   high = ranges.size
   while low < high
@@ -161,7 +169,7 @@ def file_of(ranges: List[IdRange], id: Int) -> Int
 
   return -1 if low == ranges.size or id < ranges[low].first
 
-  ranges[low].file
+  low
 end
 
 ## The program in the form the checker reads: the declarations of every file in one list, with the id, span and module

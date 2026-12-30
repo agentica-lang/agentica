@@ -471,12 +471,13 @@ end
 
 # A value that a default or a duration may name (check_defaults.agc, check_duration.agc) stays in the stub: a check of
 # such a name reads the value, and a blanked one makes the front end check the whole text again (analysis/front.agc,
-# stand_in?). These values are a single literal, so they cost little to lex.
+# stand_in?). These values are a single literal or name, so they cost little to lex.
 def kept_value?(value: Ast.Expr) -> Bool
   case value
     Ast.Expr.Literal(_) -> true
     Ast.Expr.Unary(node) -> node.op == "minus" and literal?(node.operand)
     Ast.Expr.EnumConstructor(node) -> node.args.size == 0 and node.named.size == 0
+    Ast.Expr.Construct(node) -> node.args.size == 0
     Ast.Expr.FieldAccess(node) -> node.name == "bytes" and literal?(node.target)
     Ast.Expr.MethodCall(node) -> node.name == "bytes" and node.args.size == 0 and literal?(node.target)
     _ -> false

@@ -414,16 +414,16 @@ struct Frame
   pending: String
 end
 
-# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`, and
-# keeps says that the files parsed now go there. whole
-# holds the keys of the roots for load_group, and is `none` for the other walks. only holds the files that
-# load_kept may
-# take from the cache, and is `none` for the other walks. mixed is Loaded.mixed. broken is
-# Parses.broken, and stopped the packed failure of the file of it that ended the walk, "" while it goes on.
+# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. prefixes has that of each file of
+# `done`, by its key. top is above every id of `kept`, and keeps says that the files parsed now go there. whole holds
+# the keys of the roots for load_group, and is `none` for the other walks. only holds the files that load_kept may
+# take from the cache, and is `none` for the other walks. mixed is Loaded.mixed. broken is Parses.broken, and stopped
+# the packed failure of the file of it that ended the walk, "" while it goes on.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
   done: Map[String, Module]
+  prefixes: Map[String, String]
   order: List[String]
   next_id: Int
   parsed: Int
@@ -576,6 +576,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     stack: [],
     seen: {},
     done: {},
+    prefixes: {},
     order: [],
     next_id: parses.top,
     parsed: 0,
@@ -834,7 +835,13 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
   end
 
   module = module.with(imports: module.imports.concat(blocks.map do |block| block_key(module.key, block.name) end))
-  ok(done.with(seen: done.seen.put(module.key, 0), done: done.done.put(module.key, module)))
+  ok(
+    done.with(
+      seen: done.seen.put(module.key, 0),
+      done: done.done.put(module.key, module),
+      prefixes: done.prefixes.put(module.key, module.prefix),
+    ),
+  )
 end
 
 # `module` with what its text shows, from the entry of the text or its parse. The tree of a test file may have a `main`
@@ -930,6 +937,7 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
     walk.with(
       seen: walk.seen.put(key, 0),
       done: walk.done.put(key, module),
+      prefixes: walk.prefixes.put(key, module.prefix),
       order: walk.order.push(key),
       host_modules: host_modules,
     ),
@@ -1099,14 +1107,7 @@ def vouched_clean(walk: Walk, module: Module) -> Module
   names = CheckCache.constant_names(module.program)
   return module if names.size != module.held.size
 
-  prefixes = {module.key: module.prefix}
-  # Only the type of a struct or an enum names a file.
-  if module.held.values.any? { |text: String| text.include?("@") }
-    for key in walk.done.keys
-      prefixes = prefixes.put(key, walk.done[key].prefix)
-    end
-  end
-
+  prefixes = walk.prefixes.put(module.key, module.prefix)
   types: Map[String, T.Type] = {}
   for name in names
     return module if !module.held.has_key?(name)

@@ -15,6 +15,11 @@ from tests.frontend_support import HERMETIC_ENVIRONMENT
 LIMITS = """LONG = "<long>some bytes that are longer than a stub keeps".bytes
 TEXT = "a second text that is longer than a stub keeps"
 MOST = <most>
+BEST = LimitsOfAProjectWithALongName()
+
+struct LimitsOfAProjectWithALongName
+  size: Int = 3
+end
 """
 
 DEEP = """<deep_import>import Limits from "limits"
@@ -45,6 +50,8 @@ def make(n: Int, point: Point = Point(), text: String = <default>) -> String
   "#{n} #{point.x} #{text}#{hidden(n)}"
 end
 
+def best(limits: Limits.LimitsOfAProjectWithALongName = Limits.BEST) -> Int = limits.size
+
 def both(shape: Shape) -> Int
   case shape
     Shape.Round(size) -> size
@@ -57,10 +64,12 @@ private
 <private>def hidden(n: Int, more: Int = 1) -> Int
   n + more + <hidden>
 end
-"""
+<style>"""
 
 MID = """<mid_import>import Deep from "deep"
 import Regex from "std/regex"
+
+export Deep.make
 
 <mid_import:use>TOTAL = [Deep.SMALL, Deep.LEVEL]
 WORDS = ["x", "y"]<words>
@@ -82,7 +91,7 @@ def point() -> Deep.Point = Deep.Point(x: 1, y: 2)
 
 def held() -> Deep.Held = Deep.Held()
 
-def area() -> Int = Deep.both(Deep.Shape.Round(3)) + Deep.both(Deep.Shape.Flat)
+def area() -> Int = Deep.best() + Deep.both(Deep.Shape.Round(3)) + Deep.both(Deep.Shape.Flat)
 
 def read(text: String) -> Int = JSON.decode(text, Item).unwrap!.count
 
@@ -97,12 +106,19 @@ def other?(text: String) -> Bool
 end
 """
 
-TOOLS = """def same[T](value: T) -> T = value
+USER = """import Mid from "mid"
+
+def use() -> String = Mid.make(3)
+"""
+
+TOOLS = """import Regex from "std/regex"
+
+def same[T](value: T) -> T = value
 
 def count[T](value: T) -> Int
   found = 0
   comptime for field in T.members
-    puts(field.name)
+    puts(Regex.match?(field.name, /[a-m]+/))
     found += 1
   end
 
@@ -133,20 +149,25 @@ MAIN = """<main_import>import Blocks from "blocks"
 import Kernel from "kernel"
 import Mid from "mid"
 import Tools from "tools"
+import User from "user"
 
 <main_import:use><main:above>def main() -> Void
   puts(Blocks.Geo.across(Blocks.ORIGIN))
   puts(Mid.text(2))
   puts(Mid.word?("ab"))
   puts(Mid.held())
+  puts(User.use())
   puts(Kernel.square(3) + Tools.fast(1))
 <main>
 end
-"""
+<style:main>"""
 
 FILES = {"limits.agc": LIMITS, "deep.agc": DEEP, "mid.agc": MID,
-         "tools.agc": TOOLS, "kernel.agc": KERNEL, "blocks.agc": BLOCKS, "main.agc": MAIN,
+         "user.agc": USER, "tools.agc": TOOLS, "kernel.agc": KERNEL, "blocks.agc": BLOCKS, "main.agc": MAIN,
+         "agentica.toml": 'name = "kept"\n\n[style]\nmax_line_width = 115\nblank_line_after_end = true\n',
          "extra.agc": "EXTRA = [<extra>]\n\ndef extra() -> Int = EXTRA[0]\n"}
+
+LONG_LINE = "\n# %s\n" % ("a line that is too long " * 5)
 
 EXTRA = 'import Extra from "extra"\n'
 
@@ -186,16 +207,17 @@ SLOTS = {
              "  puts(Regex.match?(\"a\", /a/))"],
     "long": ["", "0"],
     "most": ["1", "2", "[1]", "LONG"],
+    "style": ["", (LONG_LINE, ""), ("", LONG_LINE), (LONG_LINE, LONG_LINE)],
     "across": ["1", "2"],
     "extra": ["1", "2", "[1]"],
 }
 
 
-# How many of the five files that can have an entry (limits, deep, mid, kernel, std/regex) an edit leaves: all of them
-# when it is in the root or in a file that has none.
+# How many of the six files that can have an entry (limits, deep, mid, user, kernel, std/regex) an edit leaves: all of
+# them when it is in the root or in a file that has none. `user` takes a default of deep through mid.
 TAKEN = dict.fromkeys(("deep_import", "small", "name", "longer", "level", "fields", "variants", "above", "default"), 3)
-TAKEN |= dict.fromkeys(("flat", "private", "hidden", "mid_import", "words", "count", "twice", "regex", "mark"), 4)
-TAKEN |= {"long": 2, "most": 2}
+TAKEN |= dict.fromkeys(("flat", "private", "hidden", "twice", "regex", "mark", "style"), 5)
+TAKEN |= {"mid_import": 4, "words": 4, "count": 4, "long": 2, "most": 2}
 
 # The texts that import `extra`, which an earlier one left an entry for.
 WITH_EXTRA = {("mid_import", 1), ("mid_import", 2), ("main_import", 1)}
@@ -212,7 +234,8 @@ REJECTED = {step: "rejected CHECK-" + code for step, code in {
     ("mid_import", 1): "CONSTANT-EXPRESSION", ("twice", 5): "TYPE-MISMATCH", ("twice", 6): "TYPE-MISMATCH",
     ("regex", 2): "INVALID-REGEX", ("most", 2): "DEFAULT-VALUE", ("most", 3): "DEFAULT-VALUE",
     ("mark", 2): "NATIVE-MARK", ("main_import", 2): "UNUSED-IMPORT",
-    ("main", 12): "IMPORT-NAME", ("main", 13): "UNKNOWN-NAME", ("main", 14): "UNKNOWN-NAME"}.items()}
+    ("main", 12): "IMPORT-NAME", ("main", 13): "UNKNOWN-NAME", ("main", 14): "UNKNOWN-NAME",
+    ("style", 1): "LINE-TOO-LONG", ("style", 2): "LINE-TOO-LONG", ("style", 3): "LINE-TOO-LONG"}.items()}
 
 
 @pytest.fixture(scope="module")
@@ -264,24 +287,25 @@ def project(driver, tmp_path):
 
 def test_a_chain_of_edits_gives_what_a_compile_of_the_whole_program_gives(project):
     assert project.ask() == ("same", 0, "")
-    assert project.ask() == ("same", 5, "")
+    assert project.ask() == ("same", 6, "")
     for slot, texts in SLOTS.items():
         for text in [*range(1, len(texts)), 0]:
             answer, taken, whole = project.edit(slot, text)
             assert whole == WHOLE.get((slot, text), ""), project.steps[-1]
-            files = TAKEN.get(slot, 5) + ((slot, text) in WITH_EXTRA)
+            files = TAKEN.get(slot, 6) + ((slot, text) in WITH_EXTRA)
             assert taken == (0 if whole else files), project.steps[-1]
             assert answer == REJECTED.get((slot, text), "same"), project.steps[-1]
 
 
 def test_a_bad_entry_is_not_used_and_leaves_the_program_as_it_is(project):
     project.ask()
-    for damage in ("drop", "cut", "swap"):
+    for damage in ("drop", "cut", "swap", "forget"):
         assert project.ask(damage) == ("same", 0, "")
-        assert project.ask() == ("same", 5, "")
+        assert project.ask() == ("same", 6, "")
     # The digest is right and the compile is under way when the file is not there.
     answer, taken, whole = project.ask("forge")
     assert (answer, taken) == ("same", 0) and "a file the program does not have" in whole
+    assert project.ask("loop") == ("same", 0, "a problem in a file that was not read in full")
 
 
 SUITE = """import Mid from "mid"
@@ -295,9 +319,11 @@ end
 
 OUTER = """import Main from "main"
 import Middle from "folder/../<name>"
+import Gap from "gap"
 import Suite from "suite_test"
 
 def main() -> Void
+  puts(Gap.gap())
   Main.main()
   puts(Middle.area() + Suite.sized())
 end
@@ -312,22 +338,29 @@ def add_roots(project):
         (project.folder / ("outer_%s.agc" % name)).write_text(OUTER.replace("<name>", name), encoding="utf-8")
     (project.folder / "folder").mkdir()
     (project.folder / "suite_test.agc").write_text(SUITE, encoding="utf-8")
+    # `way/../gap.agc` is real/gap.agc, and its name with no `..` is that of the file that it imports.
+    (project.folder / "real" / "sub").mkdir(parents=True)
+    (project.folder / "way").symlink_to("real/sub")
+    (project.folder / "gap.agc").write_text("def gap() -> Int = 7\n", encoding="utf-8")
+    (project.folder / "real" / "gap.agc").write_text(
+        'import Gap from "../gap"\n\ndef main() -> Void\n  puts(Gap.gap())\nend\n', encoding="utf-8")
     (project.folder / "linked.agc").symlink_to(project.folder / "mid.agc")
     (project.folder / "other.agc").symlink_to(project.folder / "main.agc")
 
 
 # A file is the root of one compile and an import of another, and a path has two names.
 ROOTS = [("run", "main.agc"), ("run", "outer_mid.agc"), ("run", "other.agc"), ("test", "suite_test.agc"),
-         ("run", "outer_linked.agc")]
+         ("run", "outer_linked.agc"), ("run", "way/../gap.agc")]
 
 
 @links
 def test_a_file_with_two_roles_or_two_names_gives_what_a_compile_of_the_whole_program_gives(project):
     add_roots(project)
     # `outer` imports the root and the test file too, once a compile left their entries.
-    for counts in ([0, 5, 5, 4, 7], [5, 7, 5, 4, 7]):
+    for counts in ([0, 6, 6, 4, 9], [6, 9, 6, 4, 9]):
         for at, taken in enumerate(counts):
             assert project.ask(*ROOTS[at]) == ("same", taken, ""), ROOTS[at]
+        assert project.ask(*ROOTS[-1]) == ("same", 0, "two files have one name")
 
 
 @links
@@ -339,13 +372,13 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     answers = []
     for _ in range(120):
         # A text goes back to the first one soon, so that most programs are right.
-        edited = [slot for slot, text in project.slots.items() if text and chance.random() < 0.4]
+        edited = [slot for slot, text in project.slots.items() if text and chance.random() < 0.6]
         project.slots |= dict.fromkeys(edited, 0)
         for slot in chance.sample(sorted(SLOTS), chance.choice((1, 1, 2, 3))):
             project.slots[slot] = chance.randrange(len(SLOTS[slot]))
         project.steps.append({slot: text for slot, text in project.slots.items() if text})
         project.write()
         if chance.random() < 0.1:
-            project.ask(chance.choice(("drop", "cut", "swap", "forge")))
+            project.ask(chance.choice(("drop", "cut", "swap", "forge", "forget", "loop")))
         answers.append(project.ask(*chance.choice(ROOTS)))
     assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 30
