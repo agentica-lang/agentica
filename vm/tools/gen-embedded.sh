@@ -12,7 +12,7 @@
 # build of a native module or of the kernels writes out (compiler/io/native_build.agc); no import can name it, since it
 # is not .agc.
 # The source internal/front_end is a digest of the front end and the std/ sources: what tells this compiler from any
-# other of its version (compiler/io/kept_store.agc).
+# other of its version (compiler/io/check_cache.agc, FRONT_END).
 # The files are named relative to the directory the assembler runs in (the repository root). The index uses only
 # differences between labels of one section, which the assembler turns into constants, so the binary needs no relocations
 # for it. The layout is the one that vm/embedded.h describes.

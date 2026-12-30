@@ -267,22 +267,86 @@ def test_compiles_at_the_same_time_leave_good_entries(tmp_path):
 
 
 @host_only(not POSIX_PYTHON or WINDOWS, "SIGINT is a POSIX signal")
-def test_a_compile_that_is_stopped_while_it_writes_leaves_good_entries(tmp_path):
-    disk = Disk(tmp_path, modules(30))
+def test_a_compile_that_is_stopped_leaves_good_entries(tmp_path):
+    disk = Disk(tmp_path, modules(20))
     folder = disk.kept / "bytecode"
-    parts = 0
-    for wanted in (1, 15):
+    for wanted in (1, 10):
         shutil.rmtree(disk.kept, ignore_errors=True)
         child = subprocess.Popen([*cli(), "compile", "main.agc"], cwd=disk.source, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, env=disk.environment(disk.kept))
-        while child.poll() is None and (not folder.is_dir() or len(list(folder.glob("*.mod"))) < wanted):
+        while child.poll() is None and len(list(folder.glob("*.mod"))) < wanted:
             time.sleep(0.0005)
         child.send_signal(signal.SIGINT)
         assert child.communicate(timeout=scaled(30))[1] == b""
-        parts += 0 < len(disk.entries()) < 31
         disk.same()
-        assert len(disk.entries()) == 31
-    assert parts > 0
+        assert len(disk.entries()) == 21
+
+
+def test_a_part_of_the_entries_is_completed(disk):
+    disk.run()
+    good = disk.entries()
+    folder = disk.kept / "bytecode"
+    for path in [*folder.glob("*.agcb"), *(folder / name for name in sorted(good)[:2])]:
+        path.unlink()
+    (folder / "0123.agcb.tmp-").write_bytes(b"half")
+    disk.same()
+    assert disk.entries() == good
+
+
+@host_only(not POSIX_PYTHON or WINDOWS, "a full disk is a limit on the size of a file (RLIMIT_FSIZE)")
+def test_a_full_disk_gives_the_program_and_says_nothing(disk):
+    import resource
+
+    def full():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (3000, 3000))
+
+    done = subprocess.run([*cli(), "main.agc"], cwd=disk.source, env=disk.environment(disk.kept), preexec_fn=full,
+                          capture_output=True, timeout=scaled(60))
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"3\n", b"")
+    assert disk.entries() == {} and not list(disk.kept.rglob("*.tmp-*"))
+    disk.same()
+    assert len(disk.entries()) == 4
+
+
+def test_a_program_that_does_not_compile_makes_no_build_folder(disk):
+    disk.edit("main.agc", "puts(", "missing(")
+    done = disk.run("main.agc", build="")
+    assert done.code == 1 and "CHECK-UNKNOWN-NAME" in done.stderr
+    assert not (disk.source / "_build").exists()
+
+
+def written(disk):
+    return {path: path.stat().st_mtime_ns for ending in ("mod", "chk") for path in disk.kept.rglob("*." + ending)}
+
+
+def test_two_projects_with_one_build_folder_keep_their_own_entries(tmp_path):
+    main = 'import Shared from "../../shared"\n\ndef main() -> Void\n  puts(Shared.one())\nend\n'
+    projects = []
+    for name, manifest in (("one", 'name = "one"\n'), ("two", 'name = "two"\n\n[style]\nmax_line_width = 100\n')):
+        (tmp_path / name).mkdir()
+        projects.append(Disk(tmp_path / name, {"main.agc": main, "agentica.toml": manifest}))
+        projects[-1].kept = tmp_path / "kept"
+    (tmp_path / "shared.agc").write_text(SHARED, encoding="utf-8")
+    for disk in projects:
+        assert disk.run("main.agc").stdout == "1\n"
+    kept = written(disk)
+    assert len(disk.entries()) == 2
+    for disk in projects:
+        disk.edit("main.agc", "end\n", "end\n\n# more\n")
+        assert disk.run("main.agc").stdout == "1\n"
+        assert written(disk) == kept
+
+
+def test_a_file_of_more_than_a_mebibyte_is_taken(tmp_path):
+    large = SHARED + "\n" + ("# " + "x" * 98 + "\n") * 11_000
+    disk = Disk(tmp_path, modules(1) | {"shared.agc": large})
+    disk.run()
+    kept = written(disk)
+    assert len(kept) == 4
+    disk.edit("main.agc", "end\n", "end\n\n# more\n")
+    assert disk.same().code == 0
+    assert written(disk) == kept
 
 
 @NATIVE_CALLS

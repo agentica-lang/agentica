@@ -96,7 +96,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   link, not yours, or writable by others is not used (`chmod go-w` a folder you
   made). `--no-cache` skips it for one run; `AGENTICA_BUILD_DIR=DIR` replaces
   `_build/`; an unwritable folder runs without it. `--dump*`, `run` and a
-  `compile` under `--deny-*` never use it. `check` and `type-at` keep checked
-  imports in `_build/check/` under the same rules and give the same answers with
-  and without it.
+  `compile` under `--deny-*` never use it. A run and `compile` also keep each
+  compiled import there, so an edit compiles only the files that it changes. The
+  first compile takes longer for it: use `--no-cache` in a CI job that compiles
+  once. `check`, `type-at`, a run and `compile` keep checked imports in
+  `_build/check/` under the same rules; the answers are the same without it.
 - Scheduler threads (`--schedulers N`): `tasks.md`.

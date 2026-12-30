@@ -18,6 +18,8 @@ PIECE = 1_048_576
 
 # A file that a run could not finish is left with this in its name; the next one to write removes the old ones.
 TEMP_MARK = ".agcb.tmp-"
+# The most that is read of an entry of one source file: as large as a program that the VM takes.
+MAX_ENTRY_BYTES = 268_435_456
 # How long a file of a cache stays that nothing used: thirty days.
 UNUSED_SECONDS = 2_592_000
 # The start of the name of a temporary folder of a native build or a prebuilt download.

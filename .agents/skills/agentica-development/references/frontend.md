@@ -43,8 +43,9 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     `Analysis.entry` and `adopt` move a root between sessions with
     `Cache.alone`, never merged, since two caches' ids can overlap.
   - Check cache (`modules/check_cache.agc`, `io/check_cache.agc`; `check`,
-    `type-at` and the compile of a run or `compile`): one file per imported source in `_build/check/`, holding
-    digests and a same-length stub (bodies and private functions blanked, except
+    `type-at` and the compile of a run or `compile`): one file per imported
+    source in `_build/check/`, holding digests and a same-length stub (bodies
+    and private functions blanked, except
     one-line functions, templates and generic functions with JSON or field
     needs, and what the generic ones call). A module whose tree digest the entry
     vouches for is `clean`: its bodies are not checked, and it is parsed from

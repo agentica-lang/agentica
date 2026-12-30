@@ -43,7 +43,7 @@ end
 
 ## `settings` with the check cache of `plan`.
 def using(settings: Env.Settings, plan: Plan) -> Env.Settings
-  settings.with(workspace: settings.workspace.with(check_cache: port(plan)))
+  settings.with(workspace: settings.workspace.with(check_cache: port(plan, settings.workspace)))
 end
 
 ## Removes the entries for the files `keys`.
@@ -64,6 +64,18 @@ def sparing(settings: Env.Settings, file: String) -> Env.Settings
       check_cache: cache.with(write: ->(key, text) { key != spared and cache.write.call(key, text) }),
     ),
   )
+end
+
+## Whether the folder of a cache exists: false when it or the build folder is missing, which a write makes. One that is
+## there and is not private is an error: the cache is off.
+def present?(build: String, folder: String, user: Int) -> Result[Bool]
+  for path in [build, folder]
+    return ok(false) if !File.lstat(path, CacheFiles.IO_TIMEOUT_MS).ok?
+
+    try CacheFiles.private_kind(path, "directory", user)
+  end
+
+  ok(true)
 end
 
 ## The plan for the root file `root` (as typed).
@@ -101,7 +113,7 @@ def planned(settings: Env.Settings, root: String) -> Result[Plan]
   site = try CacheFiles.site(settings, real)
   user = try CacheFiles.own_user()
   folder = Paths.join(site.build, CHECK_FOLDER)
-  present = try folders_present(site.build, folder, user)
+  present = try present?(site.build, folder, user)
   compiler = CacheFiles.compiler_line(settings.env.os)
   front_end = try settings.workspace.std_source.call(FRONT_END)
   parts = [FORMAT, "version #{settings.version}", site.binary, "front end #{front_end}", site.inputs, compiler]
@@ -116,24 +128,12 @@ def planned(settings: Env.Settings, root: String) -> Result[Plan]
   )
 end
 
-# Whether the folders exist and are private (a folder that is there and is not private is an error: the cache is off),
-# false when `check/` is missing, which a write makes.
-def folders_present(build: String, folder: String, user: Int) -> Result[Bool]
-  if !File.lstat(build, CacheFiles.IO_TIMEOUT_MS).ok? or !File.lstat(folder, CacheFiles.IO_TIMEOUT_MS).ok?
-    return ok(false)
-  end
-
-  try CacheFiles.private_kind(build, "directory", user)
-  try CacheFiles.private_kind(folder, "directory", user)
-  ok(true)
-end
-
 # The check cache a Workspace holds: reads and writes of the entries of `plan`. A block is a function value only as the
 # block of a call, so the helpers below hand it back.
-def port(plan: Plan) -> Workspace.CheckCache
+def port(plan: Plan, workspace: Workspace.Workspace) -> Workspace.CheckCache
   Workspace.CheckCache(
     on: true,
-    read: ->(key) { read_entry(plan, key) },
+    read: ->(key) { read_entry(plan, workspace, key) },
     write: ->(key, text) { write_entry(plan, key, text) },
   )
 end
@@ -145,14 +145,14 @@ def entry_name(plan: Plan, key: String) -> String
   "#{name}#{ENTRY_END}"
 end
 
-# The text of the entry for `key` when the file is a regular file of this user that no one else can write, was made
-# for this run (the head) and File.read_text takes it (it stops at 1 MiB: the entry of a larger file is a miss).
-def read_entry(plan: Plan, key: String) -> Result[String]
+# The text of the entry for `key` when the file is a regular file of this user that no one else can write and was made
+# for this run (the head).
+def read_entry(plan: Plan, workspace: Workspace.Workspace, key: String) -> Result[String]
   return error("there is no entry") if !plan.present
 
   path = Paths.join(plan.shelf.folder, entry_name(plan, key))
   try CacheFiles.private_kind(path, "file", plan.user)
-  text = try File.read_text(path, CacheFiles.IO_TIMEOUT_MS)
+  text = try String.from_bytes(try workspace.read_prefix.call(path, CacheFiles.MAX_ENTRY_BYTES))
   wanted = "#{plan.head}\n"
   return error("the entry is for another build or project") if !text.start_with?(wanted)
 

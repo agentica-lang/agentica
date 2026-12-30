@@ -23,15 +23,17 @@ struct Store
   names: Set[String]
 end
 
-## The store for the root file `root`, or an error when a run may not keep entries: the folder is looked at, or made,
-## now, so a compile makes no entry that has no place.
+## The store for the root file `root`, or an error when a run may not keep entries. A folder that is missing has none,
+## and the first write makes it.
 def open(settings: Env.Settings, root: String) -> Result[Store]
   checked = try Checked.plan(settings, root, true)
   site = checked.site
   shelf = CacheFiles.shelf(site.build, Paths.join(site.build, FOLDER), site.beside)
-  return error("the folder of the entries cannot be used") if !CacheFiles.ready?(shelf)
+  names: List[String] = []
+  if try Checked.present?(site.build, shelf.folder, checked.user)
+    names = try Dir.list(shelf.folder, CacheFiles.IO_TIMEOUT_MS)
+  end
 
-  names = try Dir.list(shelf.folder, CacheFiles.IO_TIMEOUT_MS)
   ok(Store(shelf: shelf, checked: checked, compiler: CacheFiles.digest(checked.head.bytes), names: Set.new(names)))
 end
 
@@ -41,11 +43,12 @@ def has?(store: Store, key: String) -> Bool = store.names.include?(name_of(store
 def read(store: Store, settings: Env.Settings, key: String) -> Result[Bytes]
   path = Paths.join(store.shelf.folder, name_of(store, key))
   try CacheFiles.private_kind(path, "file", store.checked.user)
-  settings.workspace.read_prefix.call(path, MAX_BYTES)
+  settings.workspace.read_prefix.call(path, CacheFiles.MAX_ENTRY_BYTES)
 end
 
-## Keeps the entries that a compile made and removes the old ones that nothing used: those of files that are gone and
-## of projects that moved. `used` are the files of the program.
+## Keeps the entries that a compile made, and removes those that were written over thirty days ago and are of no file
+## of this program (`used`): a file that is gone, a project that moved, or another program, which then compiles it
+## again.
 def keep(store: Store, entries: Map[String, Bytes], used: List[String]) -> Void
   return if entries.empty?
 
@@ -73,9 +76,6 @@ private
 FOLDER = "bytecode"
 ENTRY_END = ".mod"
 NAME_CHARS = 32
-
-# An entry is about as large as the code of its file in a program, which the VM takes up to this size.
-MAX_BYTES = 268_435_456
 
 # The folder of the project is in the name and not what its manifest says, so an edit of the manifest replaces the
 # entries.
