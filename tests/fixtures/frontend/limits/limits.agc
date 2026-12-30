@@ -16,7 +16,7 @@ SCENARIOS = [
   "globals-ok", "globals-over", "structs-over", "variants-over", "fields-over", "payload-over", "registers-ok",
   "registers-over", "types-deep-ok", "types-deep-over", "steps-merged", "labels", "unknown-op", "missing-label",
   "operand-range", "operand-wide", "operand-count", "operand-short", "join-names", "join-numbers",
-  "join-narrow-over", "join-missing-name",
+  "join-narrow-over", "join-missing-name", "join-first-limit",
 ]
 
 SLOW_SCENARIOS = ["structs-ok", "types-over", "updates-ok", "updates-over"]
@@ -168,6 +168,19 @@ def linked(function: Int, struct_number: Int, names: Map[String, String]) -> Ir.
   return with_functions([]).with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
 end
 
+# Two functions with too many registers: a block of the first module and, before it in the program, the function of the
+# second.
+def two_over() -> Ir.Program
+  over = Ir.Named(function: function("over", 65536, []).with(file: 0), files: ["a"])
+  fine = Ir.Named(function: function("fine", 1, []).with(file: 0), files: ["a"])
+  numbers = Ir.Numbers(functions: {}, structs: {}, variants: {}, slots: {}, files: {"a": 0, "b": 1}, names: {})
+  codes = [
+    Ir.Code(file: "a", constant: false, units: [Ir.Unit(function: fine, blocks: {0: over})]),
+    Ir.Code(file: "b", constant: false, units: [Ir.Unit(function: over.with(files: ["b"]), blocks: {})]),
+  ]
+  return with_functions([]).with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
+end
+
 def scenario(name: String) -> Ir.Program
   names = {"b::g": "g", "b::S": "S"}
   if name == "join-names"
@@ -179,6 +192,8 @@ def scenario(name: String) -> Ir.Program
     return linked(1, 65536, names)
   elsif name == "join-missing-name"
     return linked(1, 1, {})
+  elsif name == "join-first-limit"
+    return two_over()
   elsif name == "globals-ok"
     return program([], [], [], 65535)
   elsif name == "globals-over"

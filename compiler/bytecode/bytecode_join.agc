@@ -55,6 +55,7 @@ def add(
   open = Open(table: tables.spans, runs: start.runs, from: unit.starts[start.runs.size], refs: [], own: 0)
 
   for encoded in functions
+    try Function.check_registers(site.program, encoded)
     open = try numbered(site, open, unit, encoded)
     filled = try filled(site, tables, unit, encoded, values, blocks)
     tables = filled.tables
