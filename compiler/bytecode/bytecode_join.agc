@@ -14,18 +14,17 @@ import Spans from "bytecode_spans"
 import {MAX_U16} from "bytecode_tables"
 import Unit from "bytecode_unit"
 
-## The tables, and the records of the `count` functions so far: the pieces of each, or its bytes when `whole`.
+## The tables, and the records of the functions so far: the bytes of each, since a list of all their pieces costs more
+## for each function the longer it is.
 struct Joined
   tables: Function.Tables
   records: List[Bytes]
-  count: Int
 end
 
 ## What the join of one program does not change.
 struct Site
   program: Ir.Program
   numbers: Ir.Numbers
-  whole: Bool
 end
 
 ## The numbers in the program of the first values and runs of a unit, in the order of the unit: the join meets them in
@@ -63,20 +62,12 @@ def add(
     # The last of the runs is the function's own, which is in its header.
     refs = Bytes.from_list(open.refs).unwrap!.take(encoded.refs.size * 4)
     record = [head(site, encoded, open.own)].concat(filled.code).push(refs)
-    if site.whole
-      records = records.push(Bytes.concat(record))
-    else
-      records = records.concat(record)
-    end
+    records = records.push(Bytes.concat(record))
   end
 
   ok(
     Step(
-      joined: Joined(
-        tables: tables.with(spans: copied(open, unit)),
-        records: records,
-        count: before.count + functions.size,
-      ),
+      joined: Joined(tables: tables.with(spans: copied(open, unit)), records: records),
       known: Known(values: values, runs: open.runs),
     ),
   )
@@ -167,6 +158,8 @@ def numbered(site: Site, before: Open, unit: Unit.Unit, encoded: Function.Encode
     number = runs[ref]
     if number < 65_536
       refs = refs.concat([number % 256, number / 256, 0, 0])
+    elsif number < 16_777_216
+      refs = refs.concat([number % 256, (number / 256) % 256, number / 65_536, 0])
     else
       refs = refs.concat(Wire.u32(number))
     end
