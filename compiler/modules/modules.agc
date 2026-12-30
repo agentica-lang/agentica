@@ -68,7 +68,9 @@ end
 ## (Settings.test_file), so its tree may hold the `main` of its test functions (test_main.agc). styled says that the
 ## text follows the style rule blank_line_after_end, as its parse or its entry found, with or without that cache; false
 ## when it does not or nobody looked. block is the name of the module block this module is (`enter_block`), "" for a
-## file, and host says that it is a `host module`.
+## file, and host says that it is a `host module`. places, which only load_kept makes, is a digest of where the
+## defaults of the file and of every file below it are written: the code of a caller has those spans
+## (app/kept_build.agc).
 struct Module
   key: String
   file: String
@@ -97,6 +99,7 @@ struct Module
   host: Bool = false
   shown: String = ""
   interface: String = ""
+  places: String = ""
 end
 
 ## Every module of a program. order lists the keys with the root first, each file before the files its imports read; a
@@ -369,6 +372,13 @@ def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Pars
   ok(shared_of(try load_root(settings, walk, root)))
 end
 
+## Like `load_checked` with stubs, for a compile that has the code of the files `only` (app/kept_build.agc): no other
+## file is parsed from a stub or is ever `clean`.
+def load_kept(root: String, settings: Env.Settings, only: Set[String], parses: Parses) -> Result[Shared]
+  walk = empty_walk(false, parses).with(cached: true, stubs: true, keeps: true, only: some(only))
+  ok(shared_of(try load_root(settings, walk, root)))
+end
+
 ## Loads several roots into one set of modules: a file that two roots reach is read, parsed and entered once, and every
 ## module, the roots too, gets the prefix "@N::". Each root is a transaction: the walk of a root that fails is dropped
 ## as a whole, so none of its modules stays, and the next root starts from the walk before it. A root whose file an
@@ -404,14 +414,16 @@ struct Frame
   pending: String
 end
 
-# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. top is above every id of `kept`, and
-# keeps says that the files parsed now go there. whole
-# holds the keys of the roots for load_group, and is `none` for the other walks. mixed is Loaded.mixed. broken is
-# Parses.broken, and stopped the packed failure of the file of it that ended the walk, "" while it goes on.
+# seen maps a key to 1 while its file is on the stack, and to 0 once it is done. prefixes has that of each file of
+# `done`, by its key. top is above every id of `kept`, and keeps says that the files parsed now go there. whole holds
+# the keys of the roots for load_group, and is `none` for the other walks. only holds the files that load_kept may
+# take from the cache, and is `none` for the other walks. mixed is Loaded.mixed. broken is Parses.broken, and stopped
+# the packed failure of the file of it that ended the walk, "" while it goes on.
 struct Walk
   stack: List[Frame]
   seen: Map[String, Int]
   done: Map[String, Module]
+  prefixes: Map[String, String]
   order: List[String]
   next_id: Int
   parsed: Int
@@ -428,6 +440,7 @@ struct Walk
   mixed: Set[String]
   host_modules: Map[String, Bool] = {}
   whole: Optional[Set[String]] = none
+  only: Optional[Set[String]] = none
   broken: Map[String, Broken] = {}
   stopped: String = ""
 end
@@ -563,6 +576,7 @@ def empty_walk(prefixed: Bool, parses: Parses) -> Walk
     stack: [],
     seen: {},
     done: {},
+    prefixes: {},
     order: [],
     next_id: parses.top,
     parsed: 0,
@@ -724,7 +738,7 @@ end
 def take_cached(walk: Walk, key: String, text: String, entry: Optional[CheckCache.Entry]) -> Result[Taken]
   case entry
     some(found) ->
-      if walk.stubs and found.stub != "" and !root?(walk, key)
+      if walk.stubs and found.stub != "" and !root?(walk, key) and takeable?(walk, key)
         stub = take(walk.kept, walk.next_id, key, key, found.stub, false)
         return ok(stub.unwrap!.with(stubbed: true)) if stub.ok?
       end
@@ -733,6 +747,29 @@ def take_cached(walk: Walk, key: String, text: String, entry: Optional[CheckCach
   end
 
   take(walk.kept, walk.next_id, key, key, text, false)
+end
+
+def takeable?(walk: Walk, key: String) -> Bool = walk.only.none? or walk.only.unwrap!.include?(key)
+
+# Where each default that another file can take starts. A stub may lack a private function.
+def default_places(program: Ast.Program) -> String
+  defaults: List[Ast.Expr] = []
+  for wrapped in program.declarations
+    case Declarations.unwrap(wrapped)
+      Ast.Decl.Function(node) if Declarations.exported?(wrapped) ->
+        defaults = defaults.concat(node.params.flat_map do |param: Ast.Param| param.default.to_a end)
+      Ast.Decl.Struct(node) ->
+        defaults = defaults.concat(node.fields.flat_map do |field: Ast.FieldDecl| field.default.to_a end)
+      _ -> next
+    end
+  end
+
+  places = defaults.map do |value: Ast.Expr|
+    start = Ast.expr_span(value).start
+    "#{start.line}:#{start.column}"
+  end
+
+  places.join(" ")
 end
 
 def start_span() -> Source.Span
@@ -786,13 +823,25 @@ def finish(walk: Walk, frame: Frame) -> Result[Walk]
     tree = CheckCache.tree_digest(shape, module.digest, below)
     module = with_shown(module).with(tree: tree)
     module = module.with(interface: Interface.digest(shape, module.shown, below))
-    if module.verified == tree and !root?(walk, module.key)
+    if module.verified == tree and !root?(walk, module.key) and takeable?(walk, module.key)
       module = vouched_clean(done, module)
+    end
+
+    if walk.only.some?
+      places = module.imports.map do |imported: String| done.done[imported].places end
+      own = default_places(module.program)
+      module = module.with(places: CheckCache.tree_digest("places", own, places))
     end
   end
 
   module = module.with(imports: module.imports.concat(blocks.map do |block| block_key(module.key, block.name) end))
-  ok(done.with(seen: done.seen.put(module.key, 0), done: done.done.put(module.key, module)))
+  ok(
+    done.with(
+      seen: done.seen.put(module.key, 0),
+      done: done.done.put(module.key, module),
+      prefixes: done.prefixes.put(module.key, module.prefix),
+    ),
+  )
 end
 
 # `module` with what its text shows, from the entry of the text or its parse. The tree of a test file may have a `main`
@@ -888,6 +937,7 @@ def enter_block(walk: Walk, file: Module, block: Ast.ModuleDecl) -> Result[Walk]
     walk.with(
       seen: walk.seen.put(key, 0),
       done: walk.done.put(key, module),
+      prefixes: walk.prefixes.put(key, module.prefix),
       order: walk.order.push(key),
       host_modules: host_modules,
     ),
@@ -1057,13 +1107,7 @@ def vouched_clean(walk: Walk, module: Module) -> Module
   names = CheckCache.constant_names(module.program)
   return module if names.size != module.held.size
 
-  prefixes = {module.key: module.prefix}
-  if names.size > 0
-    for key in walk.done.keys
-      prefixes = prefixes.put(key, walk.done[key].prefix)
-    end
-  end
-
+  prefixes = walk.prefixes.put(module.key, module.prefix)
   types: Map[String, T.Type] = {}
   for name in names
     return module if !module.held.has_key?(name)

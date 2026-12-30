@@ -117,20 +117,21 @@ def link_file(path: String, settings: Env.Settings) -> Linking = link_file_with(
 
 ## Every id below `count` that a node of the program or a copy of one may have: the ids of the files, those of the
 ## receivers of each file (Linked.ids), and those of the copies and the prelude, which the checker makes from twice the
-## ids of the parser on.
-def id_ranges(linked: Linked, count: Int) -> List[IdRange]
+## ids of the parser on. sizes has how many ids a file has when its whole text is parsed, by its first id, for a file
+## that was parsed from a stub.
+def id_ranges(linked: Linked, count: Int, sizes: Map[Int, Int] = {}) -> List[IdRange]
   top = linked.ids
   if linked.receivers >= 0
     top = linked.receivers
   end
 
   files: List[IdRange] = []
+  placed = 0
   for range in linked.files
-    files = files.push(range.with(file: files.size))
+    files = files.push(range.with(file: files.size, place: placed))
+    placed += sizes.get(range.first, range.next - range.first)
   end
 
-  last = files[files.size - 1]
-  placed = last.place + last.next - last.first
   receivers = files.map do |file: IdRange|
     file.with(first: top + file.first, next: top + file.next, place: placed + file.place)
   end
@@ -147,6 +148,14 @@ end
 
 ## The place in Linked.files of the file that a node is in, or -1 for a node of no file (a copy that the checker made).
 def file_of(ranges: List[IdRange], id: Int) -> Int
+  at = range_at(ranges, id)
+  return -1 if at < 0
+
+  ranges[at].file
+end
+
+## The place in `ranges`, which are those of `by_first`, of the one that has `id`, or -1.
+def range_at(ranges: List[IdRange], id: Int) -> Int
   low = 0
   high = ranges.size
   while low < high
@@ -160,7 +169,7 @@ def file_of(ranges: List[IdRange], id: Int) -> Int
 
   return -1 if low == ranges.size or id < ranges[low].first
 
-  ranges[low].file
+  low
 end
 
 ## The program in the form the checker reads: the declarations of every file in one list, with the id, span and module

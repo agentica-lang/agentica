@@ -163,6 +163,19 @@ def check_query_taking(
   finished(run(linked, settings, false, false, taking_clean(linked, clean, constants)))
 end
 
+## Checks a linked program as `check` does, for a compile that has the code of the modules of `clean` from an earlier
+## one: they are not checked, as in `check_query_taking`, but for their defaults, whose types the lowering of a caller
+## reads. The first problem is the one of `check`.
+def check_kept(
+  linked: Linker.Linked,
+  settings: Env.Settings,
+  clean: Set[String],
+  constants: Map[String, T.Type],
+  lowered: Reuse.Lowered,
+) -> Checking
+  finished(run(linked, settings, true, false, taking_clean(linked, clean, constants).with(lowered: some(lowered))))
+end
+
 ## `check_recovering`, with the modules of `clean` taken as `check_query_taking` takes them.
 def check_recovering_taking(
   linked: Linker.Linked,
@@ -439,12 +452,12 @@ def check_all(
   cx = try Register.register(base, linked.modules)
   try Register.check_main(cx, linked.modules, linked.roots, linked.root.span, main_required)
   cx = cx.with(constants: taken.constants)
-  done = try Constants.check_all(cx, taken.st, linked.modules, taken.clean)
+  done = try Constants.check_all(cx, taken.st, linked.modules, taken)
   cx = done.cx
   st = done.st
   # Like a constant, the default of a field belongs to no function, so a failure of one is the failure of the run.
   for module in linked.modules
-    next if taken.clean.include?(module.key)
+    next if taken.clean.include?(module.key) and taken.lowered.none?
 
     for decl in module.declarations
       case decl
@@ -472,6 +485,10 @@ def check_all(
   for module in linked.modules
     if taken.clean.include?(module.key)
       st = parameter_types(cx, st, module)
+      if taken.lowered.some?
+        st = try default_types(State.within(cx, module.file, module.prefix), st, module)
+      end
+
       next
     end
 
@@ -501,7 +518,8 @@ def check_all(
   failed = failed.concat(expanded.failed)
   # The node ids of the prelude functions start after the ids of the program. With modules taken from an earlier check
   # they can differ from a cold check; no answer reads them, so nothing may rely on them.
-  attached = try Prelude.attach(settings, base, st)
+  more = taken.lowered.map { |found: Reuse.Lowered| found.prelude }.unwrap_or([])
+  attached = try Prelude.attach(settings, base, st, more)
   unrolled = attached.st.unrolled
   checked = Checked(
     types: attached.st.types,
@@ -554,6 +572,24 @@ def parameter_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> 
   end
 
   out
+end
+
+# The types of the defaults of the parameters of a clean module, which the lowering reads at each call.
+def default_types(cx: State.Cx, st: State.St, module: Linker.LinkedModule) -> Result[State.St]
+  out = st
+  for decl in module.declarations
+    case decl
+      Ast.Decl.Function(node) ->
+        signature = cx.functions.get(node.name)
+        if signature.some? and node.params.any? { |param: Ast.Param| param.default.some? }
+          out = try DefaultChecks.check_types(cx, out, node, signature.unwrap!.params)
+        end
+
+      _ -> next
+    end
+  end
+
+  ok(out)
 end
 
 # Cx.json_needs and Cx.field_needs: the body of each generic function of every module (a template with its comptime

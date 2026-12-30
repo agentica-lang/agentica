@@ -5,7 +5,8 @@
 ## one type. The scan reads the tree only; the body is then checked with that type as if it were annotated.
 
 import Model from "../catalog/builtin_model"
-import {ENTRIES, METHOD_OPAQUES, METHOD_RECORDS} from "../catalog/builtins"
+import {ENTRIES, ENUMS, METHOD_OPAQUES, METHOD_RECORDS, RECORDS} from "../catalog/builtins"
+import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Walk from "../syntax/ast_walk"
 import T from "../syntax/types"
@@ -23,12 +24,29 @@ enum Guess
   Conflict
 end
 
+## The state with the names of the structs that a use may mean (State.St.known), found once for a module or an
+## instance: the builtin records, and those of the module, of the files it imports, directly or through others, and in
+## an instance of a template those that its bound types reach. So the type of a parameter depends on nothing else of
+## the program, as the check of a body must (modules/check_cache.agc).
+def with_known(cx: State.Cx, st: State.St) -> State.St
+  key = known_key(cx)
+  return st if st.known.has_key?(key)
+
+  reached = known_prefixes(cx)
+  names = cx.structs.keys.select do |name: String|
+    RECORDS.has_key?(name) or reached.include?(Linker.prefix_of(name))
+  end
+
+  st.with(known: st.known.put(key, names.sort))
+end
+
 ## The type that the uses of `name` in `body` leave for it. Shadowing is an error of its own (CHECK-SHADOWED-NAME), so
-## every read of the name below the block, nested blocks included, is a read of the parameter.
+## every read of the name below the block, nested blocks included, is a read of the parameter. The state has passed
+## `with_known`.
 def param_type(cx: State.Cx, st: State.St, body: List[Ast.Stmt], name: String) -> Guess
   left: List[T.Type] = []
   narrowed = false
-  structs = cx.structs.keys.sort
+  structs = st.known[known_key(cx)]
   work: List[Walk.Node] = body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0
   while at < work.size
@@ -84,6 +102,68 @@ PLAIN_KINDS = {
 enum Allows
   Any
   OneOf(List[T.Type])
+end
+
+def known_key(cx: State.Cx) -> String
+  return cx.prefix if cx.holder == ""
+
+  cx.holder
+end
+
+# The prefixes of the modules whose structs a use may mean (with_known).
+def known_prefixes(cx: State.Cx) -> Set[String]
+  own = names_in(cx.bound_types.values).filter do |name: String| !RECORDS.has_key?(name) and !ENUMS.has_key?(name) end
+  starts = own.map(&Linker.prefix_of).push(cx.prefix).flat_map do |prefix: String|
+    # A module block sees the structs of its file.
+    [prefix, cx.homes.get(prefix, prefix)]
+  end
+
+  first = Set.new(starts)
+  by_key: Map[String, Linker.LinkedModule] = {}
+  work: List[String] = []
+  for module in cx.modules
+    by_key = by_key.put(module.key, module)
+    if first.include?(module.prefix)
+      work = work.push(module.key)
+    end
+  end
+
+  seen: Set[String] = Set.new(work)
+  at = 0
+  while at < work.size
+    module = by_key[work[at]]
+    at += 1
+    for key in module.imports.concat(module.aliases.values)
+      if by_key.has_key?(key) and !seen.include?(key)
+        seen = seen.add(key)
+        work = work.push(key)
+      end
+    end
+  end
+
+  Set.new(work.map do |key: String| by_key[key].prefix end)
+end
+
+# The structs and enums that the types are written with, those of a function type too. The types of their fields are of
+# files that their own file imports.
+def names_in(types: List[T.Type]) -> List[String]
+  found: List[String] = []
+  work = types
+  at = 0
+  while at < work.size
+    type = work[at]
+    at += 1
+    next if T.unknown?(type)
+
+    if T.is?(type, "Struct") or T.is?(type, "Enum")
+      found = found.push(T.name(type))
+    end
+
+    work = work.concat(T.args(type)).concat(T.params(type))
+    work = work.concat([T.item(type), T.key(type), T.value(type), T.result(type)])
+  end
+
+  found
 end
 
 # What the node says about `name` when the name is one of its direct parts.
@@ -260,7 +340,7 @@ def slot(type: T.Type) -> Allows
 end
 
 # x.name or x.name(...): the receiver kinds that have a method of that name and the structs (builtin records included)
-# that have a field of that name, `structs` being the sorted keys of cx.structs. A generic one among them (List,
+# that have a field of that name, `structs` being the sorted names of the known ones. A generic one among them (List,
 # Result, a generic struct ...) takes types that cannot all be named, and every data value has to_s and inspect, so
 # then the use allows any type. A name that nothing has is a typo, which the check of the body reports with its
 # did-you-mean (CHECK-UNKNOWN-METHOD), so it is no constraint either.

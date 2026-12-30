@@ -214,6 +214,7 @@ def round(root: String, settings: Env.Settings) -> Result[String]
   whole = try bytes_of(Writer.write(held.program, "1"))
   for at in 0...entries.size
     entry = try Entry.read("#{at}", entries[at])
+    try Entry.part(entry)
     spans = try Entry.spans(entry, held.files)
     file = held.files[home(held.parts[at])]
     units = [try Entry.unit(entry.code, spans, file)]

@@ -879,7 +879,7 @@ def test_a_damaged_entry_of_a_root_never_says_that_it_passes(tmp_path, damage):
         "interface": lambda text: re.sub(r"\nface .{8}", "\nface ffffffff", text),
         "imports of the root": lambda text: sealed(text.replace("\nimport mid.agc", "").encode()).decode(),
         "half": lambda text: text[:-len(text) // 3],
-        "format": lambda text: text.replace("agentica-check-7", "agentica-check-6"),
+        "format": lambda text: text.replace("agentica-check-8", "agentica-check-7"),
     }
     entries = list((tmp_path / "kept" / "check").glob("*.chk"))
     changed = 0

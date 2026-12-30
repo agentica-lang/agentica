@@ -4,6 +4,9 @@ CHECK-BLOCK-TYPE at the parameter when they leave none or several. Each case ass
 range covers, never the message.
 """
 
+import json
+
+from tests.agentica_test import cli, run
 from tests.spec_support import Batch, assert_rule
 
 BATCH = Batch("program.agc")
@@ -117,3 +120,112 @@ REJECTED = [
 def test_a_parameter_type_the_body_does_not_settle(checked, body, code, text):
     program = HEAD % body
     assert_rule(checked(program), program, code, text)
+
+
+# The struct of a field is of the file, of a file it imports, directly or through others, or, in an instance of a
+# template, of what its bound types reach. `width` is in one struct of each program but for the unrelated one.
+PEN = "struct Pen\n  width: Int = 1\nend\n"
+MADE = 'import Pens from "pens"\n\ndef made() -> Pens.Pen = Pens.Pen()\n'
+READ = "  read = ->(v) { v.width }\n"
+PICK = "    pick = ->(v) { v.width }\n"
+SHOW = """def show[T](value: T) -> Void
+  comptime for field in T.members
+%s    puts("#{field.name} #{pick.call(value)}")
+  end
+end
+""" % PICK
+BOXED = """struct Box[A]
+  item: A
+end
+
+def show[T](value: T) -> Void
+  comptime for field in T.members
+%s    puts(pick.call(value[field]))
+  end
+end
+""" % PICK
+DERIVED = """@Derivation(wide)
+def wide[T](value: T) -> Int
+  total = 0
+  comptime for field in T.members
+%s    puts(field.name)
+    total += pick.call(value)
+  end
+
+  total
+end
+""" % PICK
+
+
+def in_block(text):
+    return "module Block\n%send\n" % "".join("  " * (line != "") + line + "\n" for line in text.splitlines())
+
+
+def main(imports, *lines, after=""):
+    return imports + "\ndef main() -> Void\n%send\n%s" % ("".join("  %s\n" % line for line in lines), after)
+
+
+KNOWN = {
+    "an unrelated file has the field too": {
+        "wide.agc": "struct Road\n  width: Int = 5\nend\n",
+        "one.agc": PEN + "\ndef one() -> Int\n" + READ + "  read.call(Pen())\nend\n",
+        "program.agc": main('import One from "one"\nimport Wide from "wide"\n',
+                            "puts(One.one() + Wide.Road().width)")},
+    "an import of an import": {
+        "pens.agc": PEN, "made.agc": MADE,
+        "program.agc": main('import Made from "made"\n', READ.strip(), "puts(read.call(Made.made()))")},
+    "a module block and its file": {
+        "program.agc": in_block("def one() -> Int\n" + READ + "  read.call(Pen())\nend\n") + "\n" + PEN
+        + main("", "puts(Block.one())")},
+    "a file and its module block": {
+        "program.agc": in_block(PEN) + main("", READ.strip(), "puts(read.call(Block.Pen()))")},
+    "an instance for a struct of the caller": {
+        "tools.agc": SHOW,
+        "program.agc": 'import Tools from "tools"\n\n' + PEN + main("", "Tools.show(Pen(width: 1))")},
+    "an instance for a struct that the caller got": {
+        "tools.agc": SHOW, "pens.agc": PEN, "made.agc": MADE,
+        "program.agc": main('import Made from "made"\nimport Tools from "tools"\n', "Tools.show(Made.made())")},
+    "an instance for a type argument": {
+        "tools.agc": BOXED,
+        "program.agc": 'import Tools from "tools"\n\n' + PEN + main("", "Tools.show(Tools.Box(item: Pen()))")},
+    "an instance for the result of a function type": {
+        "tools.agc": BOXED.replace("value[field]", "value[field].call(1)"),
+        "program.agc": 'import Tools from "tools"\n\n' + PEN
+        + main("", "Tools.show(Tools.Box(item: ->(n: Int) { Pen(width: n) }))")},
+    "an instance that asks for another": {
+        "tools.agc": SHOW,
+        "more.agc": 'import Tools from "tools"\n\ndef more[T](value: T) -> Void\n  Tools.show(value)\nend\n',
+        "program.agc": 'import More from "more"\n\n' + PEN + main("", "More.more(Pen())")},
+    "an instance of a template of a module block": {
+        "tools.agc": in_block(SHOW),
+        "program.agc": 'import Tools from "tools"\n\n' + PEN + main("", "Tools.Block.show(Pen())")},
+    "an instance for a struct of a module block": {
+        "tools.agc": SHOW,
+        "program.agc": 'import Tools from "tools"\n\n' + in_block(PEN) + main("", "Tools.show(Block.Pen())")},
+    "a derivation": {
+        "tools.agc": DERIVED,
+        "program.agc": 'import Tools from "tools"\n\n@Derive(Tools.wide)\n' + PEN + main("", "puts(Pen().wide)")},
+}
+
+
+@BATCH.table("files", list(KNOWN.values()), program=dict, ids=list(KNOWN))
+def test_a_field_gives_the_type_of_a_struct_that_the_block_can_get(checked, files):
+    assert checked(files) is None
+
+
+# `program` imports nothing that has a `width`, so its block has to say the type.
+APART = {
+    "lib.agc": "def make[T](body: Fn[T, Int]) -> Int = 0\n",
+    "pens.agc": PEN,
+    "program.agc": 'import Lib from "lib"\n\ndef one() -> Int = Lib.make() do |p| p.width end\n',
+    "all.agc": main('import Pens from "pens"\nimport One from "program"\n', "puts(One.one() + Pens.Pen().width)"),
+}
+
+
+def test_a_struct_of_a_file_that_is_not_imported_gives_no_type(tmp_path):
+    for name, text in APART.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    result = run(cli() + ["--json", "check", str(tmp_path / "all.agc")])
+    problem = json.loads(result.stderr)
+    assert problem["file"].endswith("program.agc")
+    assert_rule(problem, APART["program.agc"], "CHECK-BLOCK-TYPE", "p")

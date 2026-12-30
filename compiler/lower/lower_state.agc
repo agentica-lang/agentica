@@ -84,9 +84,14 @@ end
 ## are the types it uses as a value, and targets and constant_targets the JSON targets of its functions and of its
 ## constants. prelude are the prelude functions it calls; their files go into the program in order of name
 ## (prelude_files.agc). aliases maps the key of each std/ module that a file of the project imports to the
-## first alias of the import.
+## first alias of the import. ids is how many node ids the text of the file takes, which the names of the regex
+## constants of the files after it count.
+##
+## A part that an earlier compile kept (bytecode/module_entry.agc) has units that name their function and have no
+## instructions: the writer has their code.
 struct Part
   key: String
+  ids: Int = 0
   functions: List[Body]
   units: List[Ir.Unit] = []
   constants: List[Constant]

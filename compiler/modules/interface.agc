@@ -5,13 +5,17 @@
 ## - the import lines, re-exports, `private`, and the files the imports reach (Modules.shape_of): they say what a name
 ##   of the text means, and `digest` holds the interfaces of the imports too, for a type that comes from further down;
 ## - the signature of each function: parameters, defaults, result, attributes (`@Derivation`), and the whole of an
-##   extern one;
+##   extern one and of one with a heredoc in its signature, whose lines may be anywhere after it;
 ## - structs, enums and aliases, private ones too, with fields, defaults, `private` and attributes (`@Derive`);
 ## - constants with their values, private ones too: a default, a timeout or another constant reads them;
 ## - the whole of each generic function and of each function of the file that it calls: a template is checked again for
 ##   each instance, and the JSON and field needs are read from the body (Checker.json_needs);
 ## - the whole text of a file with a module block, whose functions are not told apart here;
 ## - what the manifest, the package and the native libraries say of the file (Modules.origin_text, in the shape).
+##
+## The code of an importer is made from the same facts, and a compile that keeps it (app/kept_build.agc) has only one
+## more in its key, where the defaults are written. So the digest holds each text that ends in the code of a caller,
+## also one that no check looks at, such as the value of a default.
 ##
 ## Left out are the body of a function that is not generic, the private functions that no generic one calls, and the
 ## blank lines and comments between declarations. An importer reads neither. No position is in the digest: a problem
@@ -73,13 +77,18 @@ def generic_names(declarations: List[Ast.Decl]) -> Set[String]
 end
 
 # What an importer can see of the declaration `written`: nothing of a private function, the signature of another one,
-# and the whole of the functions of `whole`, of an extern function and of anything else.
+# and the whole of the functions of `whole`, of an extern function, of one with a heredoc in its signature and of
+# anything else.
 def shown(written: String, wrapped: Ast.Decl, whole: Set[String]) -> String
   case Declarations.unwrap(wrapped)
     Ast.Decl.Function(node) if !whole.include?(node.name) and node.native.none? ->
       return "" if CheckCache.droppable?(wrapped, node)
 
-      written.slice(0, node.result.span.stop.offset - Declarations.span_of(wrapped).start.offset)
+      start = Declarations.span_of(wrapped).start.offset
+      header = written.slice(0, node.result.span.stop.offset - start)
+      return written if header.include?("<<")
+
+      header
     _ -> written
   end
 end

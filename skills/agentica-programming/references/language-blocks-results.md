@@ -26,8 +26,8 @@ A block is a function written at the call site as the last argument: `xs.map do
   leave one type (`x + 1`: Int; `x.upcase`: String; `f(x)`, `Msg.Get(x)`: the
   parameter's type); annotate otherwise: `do |x: Int| ... end`
   (`CHECK-BLOCK-TYPE`; `x * 2` is Int or String, `x.size` many types; a field
-  name counts every struct with it, builtin records such as `HTTP.Request`
-  included, so `p.path` alone leaves several).
+  name counts every struct with it of the file and of its imports, builtin
+  records such as `HTTP.Request` included, so `p.path` alone leaves several).
 - The last expression is the block's value, also that of each branch of a last
   `if` with `else` where the block must give a value (`map` of a list,
   `reduce`, a known result); where it may be `Void` (`Task.spawn`, `map` of a

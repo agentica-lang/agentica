@@ -36,13 +36,14 @@ end
 ## The type variables the signatures of the prelude functions may use: the letters of the catalog rows.
 def variables() -> List[String] = ["A", "B", "K", "V"]
 
-## Reads, checks and returns the prelude functions that st.bodies names. base is the context of the program before its
-## declarations were registered, and the node ids of the prelude files start at the end of the ids of the program and
-## of the copies of `comptime for` bodies (State.Cx.copies_from).
-def attach(settings: Env.Settings, base: State.Cx, st: State.St) -> Result[Attached]
-  return ok(Attached(st: st, modules: [])) if st.bodies.size == 0
+## Reads, checks and returns the prelude functions that st.bodies names, and those of `more`. base is the context of
+## the program before its declarations were registered, and the node ids of the prelude files start at the end of the
+## ids of the program and of the copies of `comptime for` bodies (State.Cx.copies_from).
+def attach(settings: Env.Settings, base: State.Cx, st: State.St, more: List[String]) -> Result[Attached]
+  names = Set.new(st.bodies.values.concat(more)).to_a.sort
+  return ok(Attached(st: st, modules: [])) if names.empty?
 
-  wanted = wanted_functions(Set.new(st.bodies.values).to_a.sort)
+  wanted = wanted_functions(names)
   modules: List[Linker.LinkedModule] = []
   first_id = st.types.size
   if first_id < base.copies_from

@@ -1481,13 +1481,19 @@ total = xs.reduce(0) do |sum, x| sum + x end
   when they leave exactly one. A use names a set of types: an argument of a
   typed parameter (a function, a builtin with one form, a variant payload, a
   struct field, `y: T = x`) its type; `x.name` every receiver kind or struct
-  that has `name`, builtin records included (none when a generic one does,
-  when nothing has it, or for `to_s` and `inspect`); an operator with a
-  literal the literal's type (`x * 2` Int or String, `%` and ranges Int);
-  `and`, `or` and `!` Bool. Other uses name none. With no set, several types
-  left (`x * 2`) or none (`x + 1` and `x.upcase`), `CHECK-BLOCK-TYPE` at the
-  parameter, with the annotation in its help. The body is then checked as if
-  annotated. A wrong number of parameters is `CHECK-ARITY`.
+  that has `name` (none when a generic one does, when nothing has it, or for
+  `to_s` and `inspect`); an operator with a literal the literal's type (`x * 2`
+  Int or String, `%` and ranges Int); `and`, `or` and `!` Bool. Other uses name
+  none. With no set, several types left (`x * 2`) or none (`x + 1` and
+  `x.upcase`), `CHECK-BLOCK-TYPE` at the parameter, with the annotation in its
+  help. The body is then checked as if annotated. A wrong number of parameters
+  is `CHECK-ARITY`.
+- **Structs of `x.name`** are the builtin records and those of the file and of
+  the files it imports, directly or through others. In an instance of a template
+  they are also those of the files that declare the structs and enums of its
+  bound types, and of the files that those import. A struct of any other file
+  does not count: it makes no use ambiguous, and a block that means one has to
+  import its file and write the type.
 - **Result.** `return` leaves the block, not the function. Without `return`, the
   last expression statement is the value. In a block that must give a value, a
   last `if` with an `else` gives the one of the branch that runs, as at the end

@@ -8,16 +8,19 @@
 ## mark of its file, the line and the column of its start, and those of its end. The functions and the constants that a
 ## function names (Ir.Named.callees and reads) are in the values of its holes.
 ##
+## `write` refuses a module with a name that only this program gives (`check_stable`), so it has no entry.
+##
 ## `read` refuses with an error, which a caller takes as if there were no entry. The digest finds accidents and is no
 ## signature. `read` checks the sizes, the numbers and the order that the join relies on. It does not check:
 ## - what the facts say (the key of the module, reads and calls, used and type names, prelude, aliases) nor `shared`,
 ##   which only a wrong entry with a right digest can have wrong;
-## - that the program has what the entry names: then Writer.write_units fails, which is a miss too. The caller compiles
-##   again with no entries and never shows that error;
+## - that the program has what the entry names. The caller asks `check_names` for that, and what gets past it fails in
+##   Writer.write_units. Both are a miss: the caller compiles again with no entries and never shows that error;
 ## - what an instruction does with its operands and whether a span is in the text of its file, as the loader of the VM
 ##   does.
 
 import Ir from "../lower/ir"
+import Names from "../lower/lower_names"
 import Ref from "../lower/lower_ref"
 import Lowering from "../lower/lower_state"
 import Source from "../syntax/source"
@@ -30,7 +33,7 @@ import Unit from "bytecode_unit"
 ## The format of an entry. Add one when a struct below, or a type in one, changes shape or meaning. The version of the
 ## bytecode format is in the head beside it. The key must have the identity of the compiler, since another one may give
 ## the same module other code: that is the duty of the caller.
-FORMAT = 1
+FORMAT = 2
 
 ## A module to write: its part, the code of its functions, and that of each constant that is no literal, in the order
 ## of the part.
@@ -81,6 +84,7 @@ def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
   )
 
   try check_facts(held)
+  try check_stable(held)
   try span_count(try marked.spans.decode("utf-32le"), marked.files)
   code = units.flat_map do |unit: Unit.Unit|
     unit.functions.concat(unit.blocks).map do |encoded: Function.Encoded| encoded.code end
@@ -118,6 +122,42 @@ def read(key: String, data: Bytes) -> Result[Entry]
   end
 
   ok(Entry(part: part_of(held.facts), code: units[0], constants: constants, files: held.files, spans: text))
+end
+
+## The part of an entry with a unit for each function and each constant that has code: the names, and no instructions.
+## Only the function of a constant has its place, which `<start>` takes (Lowering.lower_kept).
+def part(entry: Entry) -> Result[Lowering.Part]
+  part = entry.part
+  functions = entry.code.functions.map do |encoded: Function.Encoded| bare(part.key, encoded.function) end
+  # The constants come last in the spans.
+  first = entry.code.spans + entry.code.starts[entry.code.starts.size - 1]
+  spans = try entry.spans.slice(first * 5, entry.spans.length - first * 5).encode("utf-32le")
+  constants: Map[String, Ir.Unit] = {}
+  for name in entry.constants.keys
+    code = entry.constants[name]
+    encoded = code.functions[0]
+    place = Spans.at(spans, code.spans - first + code.starts[encoded.own])
+    constants = constants.put(name, bare(part.key, encoded.function.with(span: place.span)))
+  end
+
+  ok(
+    part.with(
+      units: functions,
+      constants: with_units(part.constants, constants),
+      regexes: with_units(part.regexes, constants),
+    ),
+  )
+end
+
+## An error when the entry names a declaration that is not in `names`, which has those of the program by stable name:
+## the join would leave such a name as it is.
+def check_names(entry: Entry, names: Map[String, String]) -> Result[Void]
+  values = entry.code.values.concat(entry.constants.values.flat_map do |code: Code| code.values end)
+  for name in names_in(entry.part, values)
+    return error(bad("the program has no #{name}")) if name.include?("::") and !names.has_key?(name)
+  end
+
+  ok()
 end
 
 ## The spans of the entry for a program, whose files have the numbers in `numbers`. A file that it lacks keeps its
@@ -160,9 +200,8 @@ private
 # The longest line of sizes: three numbers and a digest.
 HEAD_LINE = 160
 
-# The mark of the first file of an entry: a character that few lines or columns reach. `write` refuses a module
-# where one
-# is equal to a mark in use, or is no character: from 55,296 to 57,343, and above 1,114,111.
+# The mark of the first file of an entry: a character that few lines or columns reach. `write` refuses a module where
+# one is equal to a mark in use, or is no character: from 55,296 to 57,343, and above 1,114,111.
 MARK = 1_048_576
 
 # The first number that is no character, which no file of a program may have.
@@ -188,6 +227,7 @@ end
 # Lowering.Part without its units.
 struct Facts
   key: String
+  ids: Int
   functions: List[Lowering.Body]
   constants: List[HeldConstant]
   regexes: List[HeldConstant]
@@ -237,6 +277,14 @@ struct Met
   at: Int
 end
 
+def bare(file: String, function: Ir.Function) -> Ir.Unit
+  Ir.Unit(function: Ir.Named(function: function, files: [file]), blocks: {})
+end
+
+def with_units(constants: List[Lowering.Constant], units: Map[String, Ir.Unit]) -> List[Lowering.Constant]
+  constants.map do |constant: Lowering.Constant| constant.with(unit: units.get(constant.body.name)) end
+end
+
 def bad(what: String) -> String = "the entry of a module is refused: #{what}"
 
 def head_start(key: String) -> String = "agentica-module #{FORMAT} #{FORMAT_VERSION}\nkey #{key}"
@@ -273,6 +321,7 @@ end
 def facts_of(part: Lowering.Part) -> Facts
   Facts(
     key: part.key,
+    ids: part.ids,
     functions: part.functions,
     constants: part.constants.map(&held_constant),
     regexes: part.regexes.map(&held_constant),
@@ -292,6 +341,7 @@ end
 def part_of(facts: Facts) -> Lowering.Part
   Lowering.Part(
     key: facts.key,
+    ids: facts.ids,
     functions: facts.functions,
     constants: facts.constants.map(&read_constant),
     regexes: facts.regexes.map(&read_constant),
@@ -398,10 +448,97 @@ def check_facts(held: Held) -> Result[Void]
     return error(bad("two constants with one name"))
   end
 
+  return error(bad("a regex constant")) if part.regexes.any? { |constant| !own_id?(constant.body.name, part.ids) }
   return error(bad("a constant")) if constants.any? { |constant: Lowering.Constant| type?(constant.literal) }
   return error(bad("a type")) if deep?(part.targets.concat(part.constant_targets))
 
   ok()
+end
+
+# Whether the name of a regex constant ends in the id of a node of the module.
+def own_id?(name: String, ids: Int) -> Bool
+  id = name.split("#").last.to_i.unwrap_or(-1)
+  id >= 0 and id < ids
+end
+
+# An error when a name of the entry, or a text that may be one, is a name of this program only: in another program it
+# can be that of something else.
+def check_stable(held: Held) -> Result[Void]
+  part = part_of(held.facts)
+  units = [held.code].concat(held.constants)
+  values = units.flat_map do |unit: HeldUnit| unit.values end
+  blocks = units.flat_map do |unit: HeldUnit| unit.blocks end
+  texts = names_in(part, values)
+    .concat(held.files)
+    .concat(part.prelude)
+    .concat(part.aliases.keys)
+    .concat(part.aliases.values)
+    .concat(blocks.map do |block: HeldFunction| block.name end)
+
+  for constant in part.constants
+    texts = texts.concat(constant.literal.to_a.flat_map(&text_of))
+  end
+
+  for value in values
+    case value
+      Function.Value.Constant(imm) -> texts = texts.concat(text_of(imm))
+      _ -> next
+    end
+  end
+
+  for text in texts
+    return error(bad("#{text} is a name of one program")) if Names.of_program?(text)
+  end
+
+  ok()
+end
+
+def text_of(imm: Ir.Imm) -> List[String]
+  case imm
+    Ir.Imm.Text(text) -> [text]
+    _ -> []
+  end
+end
+
+# The names in the facts and in the code: functions, constants, types, variants and builtins.
+def names_in(part: Lowering.Part, values: List[Function.Value]) -> List[String]
+  names = part.used.concat(part.type_names).concat(names_of_types(part.targets.concat(part.constant_targets)))
+  constants = part.constants.concat(part.regexes)
+  for body in part.functions.concat(constants.map do |constant: Lowering.Constant| constant.body end)
+    names = names.push(body.name).concat(body.reads).concat(body.calls)
+  end
+
+  for value in values
+    case value
+      Function.Value.Builtin(name, _) -> names = names.push(name)
+      Function.Value.Update(name, _, _) -> names = names.push(name)
+      Function.Value.Constant(Ir.Imm.Type(type)) -> names = names.concat(names_of_types([type]))
+      Function.Value.Constant(_) -> next
+      Function.Value.Number(ref, _) ->
+        case ref
+          Ref.Ref.Function(name) -> names = names.push(name)
+          Ref.Ref.Block -> next
+          Ref.Ref.Slot(name) -> names = names.push(name)
+          Ref.Ref.Struct(name) -> names = names.push(name)
+          Ref.Ref.Variant(name) -> names = names.push(name)
+          Ref.Ref.VariantConst(name) -> names = names.push(name)
+          Ref.Ref.TypeConst(type) -> names = names.concat(names_of_types([type]))
+        end
+    end
+  end
+
+  names
+end
+
+def names_of_types(types: List[Types.Type]) -> List[String]
+  names: List[String] = []
+  level = types
+  while !level.empty?
+    names = names.concat(level.map(&Types.name))
+    level = level.flat_map(&inner)
+  end
+
+  names
 end
 
 def type?(literal: Optional[Ir.Imm]) -> Bool
