@@ -4,45 +4,71 @@
 
 import Ir from "../lower/ir"
 import Source from "../syntax/source"
-import Pool from "bytecode_pool"
+import Wire from "bytecode_bytes"
+
+## The runs of one unit: the number of each by its key, where each starts in the spans of the unit (one more at the
+## end), and their bytes. far has the runs with a span of another file than the unit's own, and the empty run.
+struct Runs
+  index: Map[String, Int]
+  starts: List[Int]
+  chunks: Wire.Chunks
+  far: List[Int]
+end
+
+## The span table of a program: the number of each run that another unit or a later program may have too, by its key,
+## the bytes of the spans, and how many there are.
+struct Table
+  index: Map[String, Int]
+  chunks: Wire.Chunks
+  count: Int
+end
+
+struct Interned
+  runs: Runs
+  id: Int
+end
+
+def no_runs() -> Runs = Runs(index: {}, starts: [0], chunks: Wire.start(), far: [])
 
 ## The run of the spans of the written instruction that starts at body[at] and stands for `count` instructions (more
-## than one for a run of `step`): the pool with it added when it is new, and its number. Nearly every instruction has
-## one span, which skips the lists the general case builds.
-def intern_run(pool: Pool.Pool, body: List[Ir.Instr], at: Int, count: Int) -> Pool.Interned
+## than one for a run of `step`): the runs with it added when it is new, and its number. files has the number in the
+## program of each file that Instr.file counts, the unit's own first. Nearly every instruction has one span, which
+## skips the lists the general case builds.
+def intern_run(runs: Runs, body: List[Ir.Instr], at: Int, count: Int, files: List[Int]) -> Interned
   # With one instruction and one span the general path below has keys = [span_key(file, span)], so its key is that one
   # key (join of one item) and run_bytes is span_bytes(file, span): intern_one builds exactly the same key and bytes.
   first = body[at]
-  return intern_one(pool, first.file, first.spans[0]) if count == 1 and first.spans.size == 1
+  return intern_one(runs, first.file, first.spans[0], files) if count == 1 and first.spans.size == 1
 
   keys: List[String] = []
+  far = false
   for offset in 0...count
     instr = body[at + offset]
+    far = far or instr.file > 0
     for span in instr.spans
-      keys = keys.push(span_key(instr.file, span))
+      keys = keys.push(span_key(files[instr.file], span))
     end
   end
 
   key = keys.join(";")
-  found = Pool.find(pool, key)
-  return Pool.Interned(pool: pool, id: found.unwrap!) if found.some?
+  found = runs.index.get(key)
+  return Interned(runs: runs, id: found.unwrap!) if found.some?
 
-  Pool.Interned(pool: Pool.add(pool, key, run_bytes(body, at, count), keys.size), id: pool.count)
+  added(runs, key, run_bytes(body, at, count, files), keys.size, far or keys.empty?)
 end
 
-## The run of one span in the source at index file.
-def intern_one(pool: Pool.Pool, file: Int, span: Source.Span) -> Pool.Interned
-  key = span_key(file, span)
-  found = Pool.find(pool, key)
-  return Pool.Interned(pool: pool, id: found.unwrap!) if found.some?
+## The run of one span in the file at `file` of `files`.
+def intern_one(runs: Runs, file: Int, span: Source.Span, files: List[Int]) -> Interned
+  key = span_key(files[file], span)
+  found = runs.index.get(key)
+  return Interned(runs: runs, id: found.unwrap!) if found.some?
 
-  Pool.Interned(pool: Pool.add(pool, key, span_bytes(file, span), 1), id: pool.count)
+  added(runs, key, span_bytes(files[file], span), 1, file > 0)
 end
 
 ## The five numbers of a span as u32, written out in one list: that costs about half of five calls of Wire.u32. Nearly
-## every number is below 65536 and has two zero high bytes, which the first list leaves out of the arithmetic. Both
-## lists are Wire.u32 of file, line, column, line, column joined: for a number below 65536 u32 gives [n % 256, n / 256,
-## 0, 0], and the second list is its general formula. The numbers are never negative (see Wire.u32).
+## every line is below 65536 and every column below 256, so the first list leaves the zero high bytes out of the
+## arithmetic; the second one is Wire.u32 of the five. The numbers are never negative (see Wire.u32).
 def span_bytes(file: Int, span: Source.Span) -> List[Int]
   start = span.start
   stop = span.stop
@@ -50,7 +76,7 @@ def span_bytes(file: Int, span: Source.Span) -> List[Int]
   second = start.column
   third = stop.line
   fourth = stop.column
-  if file < 65_536 and first < 65_536 and second < 65_536 and third < 65_536 and fourth < 65_536
+  if file < 65_536 and first < 65_536 and second < 256 and third < 65_536 and fourth < 256
     return [
       file % 256,
       file / 256,
@@ -60,16 +86,16 @@ def span_bytes(file: Int, span: Source.Span) -> List[Int]
       first / 256,
       0,
       0,
-      second % 256,
-      second / 256,
+      second,
+      0,
       0,
       0,
       third % 256,
       third / 256,
       0,
       0,
-      fourth % 256,
-      fourth / 256,
+      fourth,
+      0,
       0,
       0,
     ]
@@ -99,22 +125,39 @@ def span_bytes(file: Int, span: Source.Span) -> List[Int]
   ]
 end
 
-private
-
-# The key of a run is the keys of its spans joined with ";", so a run of one span has this key.
+## The key of a run is the keys of its spans joined with ";", so a run of one span has this key.
 def span_key(file: Int, span: Source.Span) -> String
   start = span.start
   stop = span.stop
   "#{file},#{start.line},#{start.column},#{stop.line},#{stop.column}"
 end
 
+private
+
+def added(runs: Runs, key: String, bytes: List[Int], size: Int, is_far: Bool) -> Interned
+  id = runs.starts.size - 1
+  far = runs.far
+  if is_far
+    far = far.push(id)
+  end
+
+  made = Runs(
+    index: runs.index.put(key, id),
+    starts: runs.starts.push(runs.starts[id] + size),
+    chunks: Wire.add(runs.chunks, bytes),
+    far: far,
+  )
+
+  Interned(runs: made, id: id)
+end
+
 # The bytes of a run. Joining u32 lists is cheaper here than pushing each byte, which was measured slower.
-def run_bytes(body: List[Ir.Instr], at: Int, count: Int) -> List[Int]
+def run_bytes(body: List[Ir.Instr], at: Int, count: Int, files: List[Int]) -> List[Int]
   entry: List[Int] = []
   for offset in 0...count
     instr = body[at + offset]
     for span in instr.spans
-      entry = entry.concat(span_bytes(instr.file, span))
+      entry = entry.concat(span_bytes(files[instr.file], span))
     end
   end
 

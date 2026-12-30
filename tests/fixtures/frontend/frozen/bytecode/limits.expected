@@ -16,3 +16,7 @@ operand-range ERROR BYTECODE-INTERNAL 1:1-1:5 file=a.agc
 operand-wide ERROR BYTECODE-INTERNAL 1:1-1:5 file=a.agc
 operand-count ok 216 636288584
 operand-short ERROR BYTECODE-INTERNAL 1:1-1:5 file=a.agc
+join-names ok 246 753930824
+join-numbers ok 246 753930824
+join-narrow-over ERROR BYTECODE-INTERNAL 1:1-1:5 file=a.agc
+join-missing-name ERROR BYTECODE-INTERNAL 1:1-1:5 file=a.agc

@@ -1,5 +1,5 @@
-## The entries of the program that a lowered instruction takes by name (Ir.Named), and their numbers, which the join
-## (lower_join.agc) puts in.
+## The entries of the program that a lowered instruction takes by name (Ir.Named), and their numbers. The join of the
+## IR (lower_join.agc) and that of the bytes (bytecode/bytecode_join.agc) both read them here.
 
 import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"

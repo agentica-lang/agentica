@@ -15,7 +15,8 @@ import Types from "../../../../compiler/syntax/types"
 SCENARIOS = [
   "globals-ok", "globals-over", "structs-over", "variants-over", "fields-over", "payload-over", "registers-ok",
   "registers-over", "types-deep-ok", "types-deep-over", "steps-merged", "labels", "unknown-op", "missing-label",
-  "operand-range", "operand-wide", "operand-count", "operand-short",
+  "operand-range", "operand-wide", "operand-count", "operand-short", "join-names", "join-numbers",
+  "join-narrow-over", "join-missing-name",
 ]
 
 SLOW_SCENARIOS = ["structs-ok", "types-over", "updates-ok", "updates-over"]
@@ -143,8 +144,42 @@ def updates(count: Int) -> List[Ir.Instr]
   return body.push(instr("return", [0], 1, 32))
 end
 
+# A program before the join: a module with no code, and one whose function calls `g` and builds an `S`, which have
+# these numbers.
+def linked(function: Int, struct_number: Int, names: Map[String, String]) -> Ir.Program
+  body = [
+    instr("call", [0, 0], 0, 31).with(name: "b::g"),
+    instr("struct", [0, 0, 0], 0, 32).with(name: "b::S"),
+    instr("return", [0], 0, 33),
+  ]
+  named = Ir.Named(function: function("f", 2, body).with(file: 0), files: ["b"])
+  numbers = Ir.Numbers(
+    functions: {"g": function},
+    structs: {"S": struct_number},
+    variants: {},
+    slots: {},
+    files: {"a": 0, "b": 1},
+    names: names,
+  )
+  codes = [
+    Ir.Code(file: "a", constant: false, units: []),
+    Ir.Code(file: "b", constant: false, units: [Ir.Unit(function: named, blocks: {})]),
+  ]
+  return with_functions([]).with(linked: some(Ir.Linked(codes: codes, starts: [], numbers: numbers)))
+end
+
 def scenario(name: String) -> Ir.Program
-  if name == "globals-ok"
+  names = {"b::g": "g", "b::S": "S"}
+  if name == "join-names"
+    return linked(65536, 65535, names)
+  elsif name == "join-numbers"
+    body = [instr("call", [0, 65536], 1, 31), instr("struct", [0, 0, 65535], 1, 32), instr("return", [0], 1, 33)]
+    return with_body(2, body)
+  elsif name == "join-narrow-over"
+    return linked(1, 65536, names)
+  elsif name == "join-missing-name"
+    return linked(1, 1, {})
+  elsif name == "globals-ok"
     return program([], [], [], 65535)
   elsif name == "globals-over"
     return program([], [], [], 65536)
