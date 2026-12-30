@@ -242,6 +242,7 @@ def encoded_of(program: Ir.Program, taken: Taken) -> Result[Encoded]
   spans: Map[String, Entry.Numbered] = {}
   for key in taken.entries.keys
     entry = taken.entries[key]
+    try Entry.check_names(entry, linked.numbers.names)
     numbered = try Entry.spans(entry, files)
     spans = spans.put(key, numbered)
     for name in entry.constants.keys

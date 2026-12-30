@@ -16,7 +16,8 @@ CHECKED: ATS[String, String] = ATS.new()
 # without them says, or the answer is `ANOTHER CHECK`. KIND is `test` for a test file, `time` to print the milliseconds
 # in place of the comparison, and `run` for any other. Some change the entries first: `drop` forgets them, `forget`
 # forgets those of the check cache, `cut` takes the end off each, and `swap` gives each file that of the next one.
-# Under a right digest, `forge` names a file that no program has, and `loop` has the constant MOST read itself.
+# Under a right digest, `forge` names a file that no program has, and `loop` has the constant MOST read itself,
+# and `alien` names a type that no program has.
 def main() -> Void
   settings = Env.settings(NativeWorkspace.workspace(), System.args()[0], Host.process_env()).with(version: "1")
   cache = Workspace.CheckCache(
@@ -76,6 +77,7 @@ def changed(kind: String, entries: Map[String, Bytes]) -> Map[String, Bytes]
       "cut" -> found = found.put(keys[at], data.take(data.length - 1))
       "swap" -> found = found.put(keys[at], entries[keys[(at + 1) % keys.size]])
       "forge" -> found = found.put(keys[at], forged(data, "\"files\":[\"", "\"files\":[\"no"))
+      "alien" -> found = found.put(keys[at], forged(data, "::Shade\"", "::Shadow\""))
       "loop" ->
         name = "\"#{keys[at]}::MOST\""
         found = found.put(keys[at], forged(data, "#{name},\"reads\":[]", "#{name},\"reads\":[#{name}]"))

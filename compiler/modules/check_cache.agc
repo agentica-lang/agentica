@@ -475,6 +475,8 @@ end
 def kept_value?(value: Ast.Expr) -> Bool
   case value
     Ast.Expr.Literal(_) -> true
+    # An enum variant with no payload, until the names are bound.
+    Ast.Expr.TypeName(_) -> true
     Ast.Expr.Unary(node) -> node.op == "minus" and literal?(node.operand)
     Ast.Expr.EnumConstructor(node) -> node.args.size == 0 and node.named.size == 0
     Ast.Expr.Construct(node) -> node.args.size == 0

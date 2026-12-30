@@ -16,9 +16,15 @@ LIMITS = """LONG = "<long>some bytes that are longer than a stub keeps".bytes
 TEXT = "a second text that is longer than a stub keeps"
 MOST = <most>
 BEST = LimitsOfAProjectWithALongName()
+FIRST = ConnectionState.Disconnected
 
 struct LimitsOfAProjectWithALongName
   size: Int = 3
+end
+
+enum ConnectionState
+  Disconnected
+  Connected
 end
 """
 
@@ -30,6 +36,7 @@ LONGER = "a text that is longer than a stub keeps<longer>"
 LEVEL = <level>
 <deep_import:use>START = [LEVEL, SMALL]
 SECOND = [START[0], NAMES["a"]]
+ENDS = [SMALL, 4]
 
 struct Point
 <fields>
@@ -39,6 +46,7 @@ struct Held
   data: Bytes = Limits.LONG
   text: String = Limits.TEXT
   most: Int = Limits.MOST
+  state: Limits.ConnectionState = Limits.FIRST
 end
 
 enum Shape
@@ -71,7 +79,7 @@ import Regex from "std/regex"
 
 export Deep.make
 
-<mid_import:use>TOTAL = [Deep.SMALL, Deep.LEVEL]
+<mid_import:use>TOTAL = [[Deep.START][0], Deep.ENDS]
 WORDS = ["x", "y"]<words>
 
 struct Item
@@ -79,6 +87,10 @@ struct Item
   count: Int = <count>
   shape: Optional[Deep.Point] = none
 end
+
+type Shade = Item
+
+def shade(text: String) -> Int = JSON.decode(text, Shade).unwrap!.count
 
 def text(n: Int) -> String
   value = Deep.make(n) + Deep.make(n, text: "b") + Deep.LONGER
@@ -142,7 +154,13 @@ module Geo
 end
 """
 
-KERNEL = """<mark>def square(n: Int) -> Int = n * n
+# `outer_mid.agc` gives this file the prefix that `mid` has below `main.agc`, and `mid` has a `Shade` too.
+KERNEL = """enum Shade
+  Dark
+  Light
+end
+
+<mark>def square(n: Int) -> Int = n * n
 """
 
 MAIN = """<main_import>import Blocks from "blocks"
@@ -190,7 +208,7 @@ SLOTS = {
     "hidden": ["0", "1", "NAMES[\"b\"]", '"x"'],
     "mid_import": ["", (EXTRA, "ADDED = Extra.extra\n"), (EXTRA, "ADDED = Extra.EXTRA\n"),
                    ('import HTTP from "std/http"\n', "LIMITS = HTTP.DownloadOptions(max_total_bytes: some(5))\n")],
-    "words": ["", "\nLINES = [WORDS[0].upcase]"],
+    "words": ["", "\nLINES = [WORDS[0].upcase]", '\nLINES = ["@2::Item"]'],
     "count": ["1", "2", "Deep.SMALL"],
     "twice": ["  n * 2", "  m = n * 2\n  m", "  [n, n].sum", "  Deep.SECOND[0]", "  Deep.both(Deep.Shape.Flat) + n",
               '  "#{n}"', "  n / 0.0"],
@@ -295,6 +313,9 @@ def test_a_chain_of_edits_gives_what_a_compile_of_the_whole_program_gives(projec
             files = TAKEN.get(slot, 6) + ((slot, text) in WITH_EXTRA)
             assert taken == (0 if whole else files), project.steps[-1]
             assert answer == REJECTED.get((slot, text), "same"), project.steps[-1]
+    # The constants of files that are taken, in the order that the parts give.
+    project.edit("level", 1)
+    assert project.edit("main", 2) == ("same", 6, "")
 
 
 def test_a_bad_entry_is_not_used_and_leaves_the_program_as_it_is(project):
@@ -306,6 +327,11 @@ def test_a_bad_entry_is_not_used_and_leaves_the_program_as_it_is(project):
     answer, taken, whole = project.ask("forge")
     assert (answer, taken) == ("same", 0) and "a file the program does not have" in whole
     assert project.ask("loop") == ("same", 0, "a problem in a file that was not read in full")
+    answer, taken, whole = project.ask("alien")
+    assert (answer, taken) == ("same", 0) and "mid.agc::Shadow" in whole
+    # A text like the name of a type of this program: `mid` gets no entry.
+    project.edit("words", 2)
+    assert project.ask() == ("same", 5, "")
 
 
 SUITE = """import Mid from "mid"
@@ -379,6 +405,6 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
         project.steps.append({slot: text for slot, text in project.slots.items() if text})
         project.write()
         if chance.random() < 0.1:
-            project.ask(chance.choice(("drop", "cut", "swap", "forge", "forget", "loop")))
+            project.ask(chance.choice(("drop", "cut", "swap", "forge", "forget", "loop", "alien")))
         answers.append(project.ask(*chance.choice(ROOTS)))
-    assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 30
+    assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 20

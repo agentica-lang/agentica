@@ -1013,6 +1013,9 @@ def body_of(name: String, scan: Scans.Scan, names: Names.Names) -> Lowering.Body
     found = names.stable.get(call)
     if found.some?
       calls = calls.push(found.unwrap!)
+    elsif Names.of_program?(call)
+      # No declaration gave it: the entry of the module refuses it (module_entry.agc).
+      calls = calls.push(call)
     end
   end
 

@@ -4,6 +4,9 @@
 import Ast from "../syntax/ast"
 import AstWalk from "../syntax/ast_walk"
 
+## What the name of a regex constant starts with, before its id.
+REGEX_START = "regex#"
+
 ## What a body mentions. consts are the linked names of the constants it reads and calls the names of the functions it
 ## calls or takes with `&`, in the order found. written are the watched type names it writes (a type, a type used as a
 ## value, an enum constructor, a pattern), type_names the linked names it uses as a value (JSON.decode(Person, ...)),
@@ -40,7 +43,7 @@ end
 ## program can write.
 def regex_constant(node: Ast.RegexLit) -> String = regex_name(node.id)
 
-def regex_name(id: Int) -> String = "regex##{id}"
+def regex_name(id: Int) -> String = "#{REGEX_START}#{id}"
 
 ## The watched names a type annotation writes, nested names included.
 def written_in(ref: Ast.TypeRef, watched: Set[String]) -> List[String]

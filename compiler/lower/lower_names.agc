@@ -30,6 +30,7 @@ def of(modules: List[Linker.LinkedModule], templates: List[String]) -> Names
         Ast.Decl.Function(node) -> names = with_name(names, module, node.name)
         Ast.Decl.Constant(node) -> names = with_name(names, module, node.name)
         Ast.Decl.Struct(node) -> names = with_name(names, module, node.name)
+        Ast.Decl.TypeAlias(node) -> names = with_name(names, module, node.name)
         Ast.Decl.Enum(node) ->
           names = with_name(names, module, node.name)
           for variant in node.variants
@@ -88,6 +89,19 @@ def renamed(type: Types.Type, names: Map[String, String]) -> Types.Type
     Types.Type.Struct(name, args) -> Types.Type.Struct(names.get(name, name), renamed_all(args, names))
     Types.Type.Enum(name, args) -> Types.Type.Enum(names.get(name, name), renamed_all(args, names))
     _ -> type
+  end
+end
+
+## Whether the text has a name that only one program gives: a linked name (`@3::User`) or that of a regex constant with
+## its id in the program. A text of the user that looks like one counts too.
+def of_program?(text: String) -> Bool
+  start = Scans.REGEX_START
+  return true if text.start_with?(start) and text.slice(start.length, text.length - start.length).to_i.ok?
+  return false if !text.include?("@")
+
+  text.split("@").drop(1).any? do |rest: String|
+    stop = rest.index_of("::").unwrap_or(0)
+    stop > 0 and rest.slice(0, stop).to_i.ok?
   end
 end
 

@@ -18,6 +18,7 @@
 ##   does.
 
 import Ir from "../lower/ir"
+import Names from "../lower/lower_names"
 import Ref from "../lower/lower_ref"
 import Lowering from "../lower/lower_state"
 import Source from "../syntax/source"
@@ -81,6 +82,7 @@ def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
   )
 
   try check_facts(held)
+  try check_stable(held)
   try span_count(try marked.spans.decode("utf-32le"), marked.files)
   code = units.flat_map do |unit: Unit.Unit|
     unit.functions.concat(unit.blocks).map do |encoded: Function.Encoded| encoded.code end
@@ -143,6 +145,17 @@ def part(entry: Entry) -> Result[Lowering.Part]
       regexes: with_units(part.regexes, constants),
     ),
   )
+end
+
+## An error when the entry names a declaration that is not in `names`, which has those of the program by stable name:
+## the join would leave such a name as it is.
+def check_names(entry: Entry, names: Map[String, String]) -> Result[Void]
+  values = entry.code.values.concat(entry.constants.values.flat_map do |code: Code| code.values end)
+  for name in names_in(entry.part, values)
+    return error(bad("the program has no #{name}")) if name.include?("::") and !names.has_key?(name)
+  end
+
+  ok()
 end
 
 ## The spans of the entry for a program, whose files have the numbers in `numbers`. A file that it lacks keeps its
@@ -437,6 +450,86 @@ def check_facts(held: Held) -> Result[Void]
   return error(bad("a type")) if deep?(part.targets.concat(part.constant_targets))
 
   ok()
+end
+
+# An error when a name of the entry, or a text that may be one, is a name of this program only: in another program it
+# can be that of something else.
+def check_stable(held: Held) -> Result[Void]
+  part = part_of(held.facts)
+  units = [held.code].concat(held.constants)
+  values = units.flat_map do |unit: HeldUnit| unit.values end
+  blocks = units.flat_map do |unit: HeldUnit| unit.blocks end
+  texts = names_in(part, values)
+    .concat(held.files)
+    .concat(part.prelude)
+    .concat(part.aliases.keys)
+    .concat(part.aliases.values)
+    .concat(blocks.map do |block: HeldFunction| block.name end)
+
+  for constant in part.constants
+    texts = texts.concat(constant.literal.to_a.flat_map(&text_of))
+  end
+
+  for value in values
+    case value
+      Function.Value.Constant(imm) -> texts = texts.concat(text_of(imm))
+      _ -> next
+    end
+  end
+
+  for text in texts
+    return error(bad("#{text} is a name of one program")) if Names.of_program?(text)
+  end
+
+  ok()
+end
+
+def text_of(imm: Ir.Imm) -> List[String]
+  case imm
+    Ir.Imm.Text(text) -> [text]
+    _ -> []
+  end
+end
+
+# The names in the facts and in the code: functions, constants, types, variants and builtins.
+def names_in(part: Lowering.Part, values: List[Function.Value]) -> List[String]
+  names = part.used.concat(part.type_names).concat(names_of_types(part.targets.concat(part.constant_targets)))
+  constants = part.constants.concat(part.regexes)
+  for body in part.functions.concat(constants.map do |constant: Lowering.Constant| constant.body end)
+    names = names.push(body.name).concat(body.reads).concat(body.calls)
+  end
+
+  for value in values
+    case value
+      Function.Value.Builtin(name, _) -> names = names.push(name)
+      Function.Value.Update(name, _, _) -> names = names.push(name)
+      Function.Value.Constant(Ir.Imm.Type(type)) -> names = names.concat(names_of_types([type]))
+      Function.Value.Constant(_) -> next
+      Function.Value.Number(ref, _) ->
+        case ref
+          Ref.Ref.Function(name) -> names = names.push(name)
+          Ref.Ref.Block -> next
+          Ref.Ref.Slot(name) -> names = names.push(name)
+          Ref.Ref.Struct(name) -> names = names.push(name)
+          Ref.Ref.Variant(name) -> names = names.push(name)
+          Ref.Ref.VariantConst(name) -> names = names.push(name)
+          Ref.Ref.TypeConst(type) -> names = names.concat(names_of_types([type]))
+        end
+    end
+  end
+
+  names
+end
+
+def names_of_types(types: List[Types.Type]) -> List[String]
+  names: List[String] = []
+  level = types
+  while !level.empty?
+    names = names.concat(level.map(&Types.name))
+    level = level.flat_map(&inner)
+  end
+
+  names
 end
 
 def type?(literal: Optional[Ir.Imm]) -> Bool
