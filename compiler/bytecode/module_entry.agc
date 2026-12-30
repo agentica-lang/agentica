@@ -6,7 +6,7 @@
 ## The bytes are a head of three lines (the format, the key, the sizes of the three pieces and the SHA-256 of all
 ## three), then the facts as JSON, the code of the functions, and the spans, each as five characters of UTF-32: the
 ## mark of its file, the line and the column of its start, and those of its end. The functions and the constants that a
-## function names (Ir.Named.callees and reads) are in the values of its holes.
+## function names are in the values of its holes.
 ##
 ## `write` refuses a module with a name that only this program gives (`check_stable`), so it has no entry.
 ##

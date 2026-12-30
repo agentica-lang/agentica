@@ -95,14 +95,15 @@ end
 
 ## The program of `kept`, whose functions have no body, with Program.roots: what the file of each root holds. `facts`
 ## has what the functions name (Join.described), reaches the modules of each root, itself first, and reads is that of
-## Reuse.Lowered. A root that this does not fit is not in Program.roots, and the caller compiles it alone.
+## Reuse.Lowered. A root that this does not fit is not in Program.roots, and the caller compiles it alone. An error
+## when `reads` does not fit a root.
 def with_roots(
   kept: Kept,
   facts: Roots.Facts,
   checked: Checker.Checked,
   reaches: List[List[Linker.LinkedModule]],
   reads: Map[String, List[String]],
-) -> Ir.Program
+) -> Result[Ir.Program]
   program = kept.program
   names = kept.names
   by_name = program.linked.unwrap!.numbers.functions
@@ -118,7 +119,8 @@ def with_roots(
     main = names.stable["#{reach[0].prefix}main"]
     # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
     regexes = regexes_of(kept.parts.select do |part: Lowering.Part| keys.include?(part.key) end)
-    order = Constants.order(reach, reads).map { |name: String| names.stable[name] }.concat(regexes)
+    ordered = try Constants.order(reach, reads)
+    order = ordered.map { |name: String| names.stable[name] }.concat(regexes)
     called = called_in(checked, reach)
     # The functions are those of the whole program: what a root does not call changes nothing.
     own_plan = plan_of(kept.parts, called, names, order, [main])
@@ -133,7 +135,7 @@ def with_roots(
     end
   end
 
-  program.with(roots: own)
+  ok(program.with(roots: own))
 end
 
 private

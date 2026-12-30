@@ -10,8 +10,8 @@ import Source from "../syntax/source"
 import Ir from "ir"
 
 ## What the bodies of a program say, one list for each function by its index: the functions that it names, and the
-## slots of the constants that it reads (Join.described). native has the functions that
-## call a Native builtin. Made once for all the roots.
+## slots of the constants that it reads (Join.described). native has the functions that call a Native builtin. Made
+## once for all the roots.
 struct Facts
   calls: List[List[Int]]
   reads: List[List[Int]]

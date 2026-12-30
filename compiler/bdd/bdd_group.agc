@@ -68,23 +68,25 @@ def compile(
       for group in groups(folder)
         next if group.roots.size < 2
 
-        members = group.roots.map do |root: String| folder.files[root] end
+        members = files
         found = whole
         if group.roots.size < folder.linked.program.roots.size
           # Linked again, so that the numbers of its modules (`@N::`) and nodes (Linker.id_ranges) do not count the
           # other files, and its bytes stay the same when one of those changes.
+          members = group.roots.map do |root: String| folder.files[root] end
           found = link(members, settings, parses, true)
           parses = found.parses
         end
 
         made = try compile_linked(found, group.roots, done)
         if made.failed
+          source = found.source
           found = link(members, settings, parses, false)
           parses = found.parses
           suspects = made.taken
           made = try compile_linked(found, group.roots, done)
           if !made.at.empty?
-            KeptPipeline.drop(whole.source, suspects)
+            KeptPipeline.drop(source, suspects)
           end
         end
 
@@ -314,7 +316,10 @@ def compile_group(
           reaches = left.map do |root: String| modules_of(group, root) end
           lowered = coded.lowered.with(program: program)
           reads = (try Kept.lowered_of(coded.taken)).reads
-          rooted = Lowering.with_roots(lowered, described.facts, front.checked, reaches, reads)
+          rooting = Lowering.with_roots(lowered, described.facts, front.checked, reaches, reads)
+          return ok(failed) if !rooting.ok?
+
+          rooted = rooting.unwrap!
           sharing = Writer.write_shared(rooted, settings.version, coded.encoded.units)
           case sharing
             Writer.Sharing.Failed(_) -> return ok(failed)

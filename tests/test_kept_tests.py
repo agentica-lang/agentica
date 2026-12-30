@@ -6,6 +6,7 @@ cache, which has no entries of modules.
 """
 import json
 import random
+import re
 
 import pytest
 
@@ -99,11 +100,12 @@ class Suite(Disk):
 
 
 def random_edits(tmp_path, seed, rounds):
-    """Tests, compiles and checks after random edits; how many test files ran, and how many were compiled together."""
+    """Tests, compiles and checks after random edits; how many test files ran, how many were compiled together,
+    and in how many rounds each file but the broken one ran."""
     chance = random.Random(seed)
     suite = Suite(tmp_path, SUITES)
     sources = Sources(suite.source)
-    ran = grouped = 0
+    ran = grouped = complete = 0
     for _ in range(rounds):
         sources.shuffle(chance)
         for name in chance.sample(sorted(SUITES), chance.choice((0, 0, 1, 2))):
@@ -112,22 +114,27 @@ def random_edits(tmp_path, seed, rounds):
         others = chance.sample(("compile", "check"), chance.choice((0, 0, 1, 2)))
         for word in others:
             assert suite.run(word, "main.agc").code == suite.run(word, "main.agc", build=suite.whole).code, sources.steps
+        before = suite.entries()
         _, files = suite.same()
+        if all(file["scenarios"] for file in files if not file["path"].endswith("broken_test.agc")):
+            # Entries go when a group did not compile with them.
+            assert before.keys() <= suite.entries().keys(), sources.steps
+            complete += 1
         ran += sum(bool(file["scenarios"]) for file in files)
         grouped += sum(STAND_IN in program for program in suite.programs(suite.kept).values())
-    return ran, grouped
+    return ran, grouped, complete
 
 
 def test_edits_report_and_keep_what_a_whole_compile_does(tmp_path):
-    ran, grouped = random_edits(tmp_path, 1, 8)
-    assert ran > 10 and grouped > 10
+    ran, grouped, complete = random_edits(tmp_path, 1, 8)
+    assert ran > 10 and grouped > 10 and complete > 2
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", range(2, 6))
 def test_many_edits_report_and_keep_what_a_whole_compile_does(tmp_path, seed):
-    ran, grouped = random_edits(tmp_path, seed, 60)
-    assert ran > 80 and grouped > 40
+    ran, grouped, complete = random_edits(tmp_path, seed, 60)
+    assert ran > 80 and grouped > 40 and complete > 10
 
 
 USE = 'import M%d from "../m%d"\n\ndef test_go() -> Result[Void] = Test.eq(M%d.go(), 1)\n'
@@ -180,6 +187,50 @@ def test_an_entry_that_makes_a_group_fail_goes(suite):
         suite.forget_programs()
         assert suite.same()[0] == 0
         assert suite.entries() == left
+
+
+def test_an_entry_that_reads_a_constant_of_another_test_makes_the_group_fail(tmp_path):
+    source = "%s = [1].map { |x| x }\n\ndef go() -> Int = %s.size\n"
+    suite = Suite(tmp_path, {
+        "m0.agc": source % ("FIRST", "FIRST"), "m1.agc": source % ("SECOND", "SECOND"),
+        "test/a_test.agc": USE % (0, 0, 0), "test/b_test.agc": USE % (1, 1, 1), "agentica.toml": 'name = "suite"\n'})
+    suite.same()
+    good = suite.entries()
+    first, = (name for name, data in good.items() if b"FIRST" in data)
+    second, = re.findall(rb'"name":("[^"]*::SECOND"),"reads"', b"".join(good.values()))
+    data = forged(good[first], b'"reads":[]', b'"reads":[%s]' % second)
+    assert data != good[first]
+    (suite.kept / "bytecode" / first).write_bytes(data)
+    for entries in ({}, good):
+        suite.forget_programs()
+        assert suite.same()[0] == 0
+        assert suite.entries() == entries
+
+
+def test_the_steps_of_a_feature_take_the_files_that_did_not_change(tmp_path):
+    suite = Suite(tmp_path, {
+        **modules(2), "agentica.toml": 'name = "suite"\n',
+        "go.feature": "Feature: Go\n\n  Scenario: go\n    Then it is 1 and 1\n",
+        "steps.agc": '''import BDD from "std/bdd"
+import M0 from "m0"
+import M1 from "m1"
+
+def main() -> Void
+  BDD.run([
+    BDD.step("it is {int} and {int}") do |ctx, args|
+      BDD.assert(ctx, "#{args[0]} #{args[1]}" == "#{M0.go()} #{M1.go()}", "no")
+    end,
+  ])
+end
+'''})
+    suite.words = ("--json", "test", "go.feature", "--steps", "steps.agc")
+    assert suite.same()[0] == 0
+    before = suite.entries()
+    suite.edit("m1.agc", "m * 2", "m * 4")
+    assert suite.same()[0] == 0
+    after = suite.entries()
+    assert before.keys() == after.keys() and sum(before[name] != after[name] for name in before) == 1
+    assert len(suite.programs(suite.kept)) == 1
 
 
 def test_a_run_refuses_the_test_group_that_an_entry_of_the_tests_imports(tmp_path):

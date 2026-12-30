@@ -40,6 +40,7 @@ def check_all(cx: State.Cx, st: State.St, modules: List[Linker.LinkedModule], ta
   case order_of(entries, taken.lowered.map { |found: Reuse.Lowered| found.reads }.unwrap_or({}))
     Ordering.Done(found) -> order = found
     Ordering.Cycle(stack, read) -> return error(cycle_failure(cx, st, entries, stack, read))
+    Ordering.Missing(entry, read) -> return error(missing_failure(cx, st, entry, read))
   end
 
   current = Done(cx: cx, st: st, order: [])
@@ -57,12 +58,14 @@ end
 
 ## The linked names of the constants of `modules`, which passed `check_all`, in the initialization order they have when
 ## the modules are linked in this order: a program that was linked with others (Linker.link_programs) runs its own
-## constants in the order of its own link. reads is that of Reuse.Lowered.
-def order(modules: List[Linker.LinkedModule], reads: Map[String, List[String]]) -> List[String]
+## constants in the order of its own link. reads is that of Reuse.Lowered; an error when it names a constant of another
+## program of the link.
+def order(modules: List[Linker.LinkedModule], reads: Map[String, List[String]]) -> Result[List[String]]
   entries = collect(modules, Set.new([]))
   case order_of(entries, reads)
-    Ordering.Done(found) -> found.map do |index: Int| entries[index].decl.name end
-    Ordering.Cycle(_, _) -> []
+    Ordering.Done(found) -> ok(found.map do |index: Int| entries[index].decl.name end)
+    Ordering.Cycle(_, _) -> error("the constants read each other")
+    Ordering.Missing(_, read) -> error("the program has no constant #{read.name}")
   end
 end
 
@@ -84,10 +87,12 @@ struct Visit
   next: Int
 end
 
-# The entries in initialization order, as indexes, or the path to the read that closes a cycle and that read.
+# The entries in initialization order, as indexes, or the path to the read that closes a cycle and that read, or the
+# constant that reads one that is not in the entries and that read, which only the reads of a wrong module entry give.
 enum Ordering
   Done(List[Int])
   Cycle(List[Visit], Ast.ConstRef)
+  Missing(Entry, Ast.ConstRef)
 end
 
 # The constants of std/regex come first: a regex literal in a constant calls its compile, which reads them, and the
@@ -181,8 +186,11 @@ def order_of(entries: List[Entry], reads: Map[String, List[String]]) -> Ordering
           if seen == 1
             return Ordering.Cycle(stack, read)
           elsif seen == 0
+            place = index_of.get(read.name)
+            return Ordering.Missing(entries[top.index], read) if place.none?
+
             state = state.put(read.name, 1)
-            stack = stack.push(begin_visit(entries, index_of[read.name], reads))
+            stack = stack.push(begin_visit(entries, place.unwrap!, reads))
           end
         end
       end
@@ -226,6 +234,12 @@ def cycle_failure(cx: State.Cx, st: State.St, entries: List[Entry], stack: List[
     read.span,
     "the cycle is #{around.join(" -> ")}",
   )
+end
+
+# In the file of the entry, so that Kept.check compiles again without it.
+def missing_failure(cx: State.Cx, st: State.St, entry: Entry, read: Ast.ConstRef) -> String
+  name = T.display_name(read.name)
+  State.fail(cx.with(file: entry.file), st, "CHECK-UNKNOWN-NAME", "nothing declares \"#{name}\"", read.span)
 end
 
 # The value rules on a checked initializer. A node is visited after its children, in source order; a while is refused
