@@ -32,7 +32,7 @@ tests/test_frontend_lower.py 10 16 0 0
 tests/test_frontend_modules.py 12 21 0 0
 tests/test_frontend_parser.py 3 5 0 0
 tests/test_frontend_workspace.py 9 0 0 0
-tests/test_kept_build.py 32 180 0 0
+tests/test_kept_build.py 42 200 0 0
 tests/test_module_entry.py 10 230 0 0
 tests/test_modules.py 5 0 0 0
 tests/test_platform_bootstrap.py 1 0 0 0

@@ -14,6 +14,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `agentica check` of a project answers much sooner when a module that many files import does not parse, has an unknown or unused name, or has an error in a function body: the error is no longer found again for each of those files. An error in the value of a constant or in the types of a signature still is (#2407).
 - A large table of constants whose type is large too, such as an enum of many cases, is checked faster: 600 rows of an enum of 200 cases take a third of the time (#2409).
 
+### Fixed
+
+- The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import. One of those with the same field was an error, which `agentica check` found or not depending on what it had checked before.
+
 ## [0.51.0] - 2026-12-29
 
 ### Added

@@ -4,14 +4,18 @@
 ##
 ## - the import lines, re-exports, `private`, and the files the imports reach (Modules.shape_of): they say what a name
 ##   of the text means, and `digest` holds the interfaces of the imports too, for a type that comes from further down;
-## - the signature of each function: parameters, defaults, result, attributes (`@Derivation`), and the whole of an
-##   extern one;
+## - the signature of each function: parameters, defaults with the lines of a heredoc, result, attributes
+##   (`@Derivation`), and the whole of an extern one;
 ## - structs, enums and aliases, private ones too, with fields, defaults, `private` and attributes (`@Derive`);
 ## - constants with their values, private ones too: a default, a timeout or another constant reads them;
 ## - the whole of each generic function and of each function of the file that it calls: a template is checked again for
 ##   each instance, and the JSON and field needs are read from the body (Checker.json_needs);
 ## - the whole text of a file with a module block, whose functions are not told apart here;
 ## - what the manifest, the package and the native libraries say of the file (Modules.origin_text, in the shape).
+##
+## The code of an importer is made from the same facts, and a compile that keeps it (app/kept_build.agc) has only one
+## more in its key, where the defaults are written. So the digest holds each text that ends in the code of a caller,
+## also one that no check looks at, such as the value of a default.
 ##
 ## Left out are the body of a function that is not generic, the private functions that no generic one calls, and the
 ## blank lines and comments between declarations. An importer reads neither. No position is in the digest: a problem
@@ -79,7 +83,13 @@ def shown(written: String, wrapped: Ast.Decl, whole: Set[String]) -> String
     Ast.Decl.Function(node) if !whole.include?(node.name) and node.native.none? ->
       return "" if CheckCache.droppable?(wrapped, node)
 
-      written.slice(0, node.result.span.stop.offset - Declarations.span_of(wrapped).start.offset)
+      start = Declarations.span_of(wrapped).start.offset
+      header = written.slice(0, node.result.span.stop.offset - start)
+      return header if !header.include?("<<")
+      return written if node.body.empty?
+
+      # The lines of a heredoc come after the header and before the first statement.
+      written.slice(0, Ast.stmt_span(node.body[0]).start.offset - start)
     _ -> written
   end
 end

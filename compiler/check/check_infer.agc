@@ -5,7 +5,8 @@
 ## one type. The scan reads the tree only; the body is then checked with that type as if it were annotated.
 
 import Model from "../catalog/builtin_model"
-import {ENTRIES, METHOD_OPAQUES, METHOD_RECORDS} from "../catalog/builtins"
+import {ENTRIES, METHOD_OPAQUES, METHOD_RECORDS, RECORDS} from "../catalog/builtins"
+import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Walk from "../syntax/ast_walk"
 import T from "../syntax/types"
@@ -28,7 +29,11 @@ end
 def param_type(cx: State.Cx, st: State.St, body: List[Ast.Stmt], name: String) -> Guess
   left: List[T.Type] = []
   narrowed = false
-  structs = cx.structs.keys.sort
+  known = known_prefixes(cx)
+  structs = cx.structs.keys.sort.select do |key: String|
+    RECORDS.has_key?(key) or known.include?(Linker.prefix_of(key))
+  end
+
   work: List[Walk.Node] = body.map do |stmt: Ast.Stmt| Walk.Node.Stmt(stmt) end
   at = 0
   while at < work.size
@@ -259,8 +264,40 @@ def slot(type: T.Type) -> Allows
   Allows.OneOf([type])
 end
 
+# The prefixes of the module being checked and of those that it imports, directly or through others: the structs that
+# it can name or get. The type of a parameter so depends on nothing else of the program, as the check of a body must
+# (modules/check_cache.agc).
+def known_prefixes(cx: State.Cx) -> Set[String]
+  keys: Map[String, List[String]] = {}
+  prefixes: Map[String, String] = {}
+  start = cx.homes.get(cx.prefix, cx.prefix)
+  work: List[String] = []
+  for module in cx.modules
+    prefixes = prefixes.put(module.key, module.prefix)
+    keys = keys.put(module.key, module.imports.concat(module.aliases.values))
+    if module.prefix == cx.prefix or module.prefix == start
+      work = work.push(module.key)
+    end
+  end
+
+  seen: Set[String] = Set.new(work)
+  at = 0
+  while at < work.size
+    for key in keys.get(work[at], [])
+      if !seen.include?(key)
+        seen = seen.add(key)
+        work = work.push(key)
+      end
+    end
+
+    at += 1
+  end
+
+  Set.new(work.flat_map do |key: String| prefixes.get(key).to_a end)
+end
+
 # x.name or x.name(...): the receiver kinds that have a method of that name and the structs (builtin records included)
-# that have a field of that name, `structs` being the sorted keys of cx.structs. A generic one among them (List,
+# that have a field of that name, `structs` being the sorted names of the known ones. A generic one among them (List,
 # Result, a generic struct ...) takes types that cannot all be named, and every data value has to_s and inspect, so
 # then the use allows any type. A name that nothing has is a typo, which the check of the body reports with its
 # did-you-mean (CHECK-UNKNOWN-METHOD), so it is no constraint either.

@@ -58,7 +58,14 @@ def make(n: Int, point: Point = Point(), text: String = <default>) -> String
   "#{n} #{point.x} #{text}#{hidden(n)}"
 end
 
-def best(limits: Limits.LimitsOfAProjectWithALongName = Limits.BEST) -> Int = limits.size
+def note(text: String = <<~TEXT) -> String
+  the first line
+  <heredoc>
+TEXT
+  text + "."
+end
+
+def best(limits: Limits.LimitsOfAProjectWithALongName = Limits.BEST) -> Int = limits.size<best>
 
 def both(shape: Shape) -> Int
   case shape
@@ -93,13 +100,18 @@ type Shade = Item
 def shade(text: String) -> Int = JSON.decode(text, Shade).unwrap!.count
 
 def text(n: Int) -> String
-  value = Deep.make(n) + Deep.make(n, text: "b") + Deep.LONGER
+  value = Deep.make(n) + Deep.make(n, text: "b") + Deep.LONGER + Deep.note()
   value + (n |> twice()).to_s + Deep.SMALL.to_s
 end
 
 def word?(text: String) -> Bool = Regex.match?(text, /a+b/) or other?(text)
 
 def point() -> Deep.Point = Deep.Point(x: 1, y: 2)
+
+def low() -> Int
+  low = ->(point) { point.y }
+  low.call(Deep.Point())
+end
 
 def held() -> Deep.Held = Deep.Held()
 
@@ -125,7 +137,7 @@ def use() -> String = Mid.make(3)
 
 TOOLS = """import Regex from "std/regex"
 
-def same[T](value: T) -> T = value
+<apart>def same[T](value: T) -> T = value
 
 def count[T](value: T) -> Int
   found = 0
@@ -203,6 +215,9 @@ SLOTS = {
     "variants": ["  Round(Int)\n  Flat", "  Flat\n  Round(Int)", "  Round(Int)\n  Flat\n  Other"],
     "above": ["", "# One more line.\n\n", "def one() -> Int = 1\n\n"],
     "default": ["LONGER", '"short"', '"a default that is longer than a stub keeps"'],
+    "heredoc": ["the last line", "the last text"],
+    "best": ["", " + 1"],
+    "apart": ["", "struct Apart\n  y: Int = 1\nend\n\n"],
     "flat": ["0", "1", "missing"],
     "private": ["", "def more(n: Int) -> Int = n\n\n"],
     "hidden": ["0", "1", "NAMES[\"b\"]", '"x"'],
@@ -233,18 +248,23 @@ SLOTS = {
 
 # How many of the six files that can have an entry (limits, deep, mid, user, kernel, std/regex) an edit leaves: all of
 # them when it is in the root or in a file that has none. `user` takes a default of deep through mid.
-TAKEN = dict.fromkeys(("deep_import", "small", "name", "longer", "level", "fields", "variants", "above", "default"), 3)
-TAKEN |= dict.fromkeys(("flat", "private", "hidden", "twice", "regex", "mark", "style"), 5)
+TAKEN = dict.fromkeys(("deep_import", "small", "name", "longer", "level", "fields", "variants", "above", "default",
+                       "heredoc"), 3)
+TAKEN |= dict.fromkeys(("best", "flat", "private", "hidden", "twice", "regex", "mark", "style"), 5)
 TAKEN |= {"mid_import": 4, "words": 4, "count": 4, "long": 2, "most": 2}
 
 # The texts that import `extra`, which an earlier one left an entry for.
 WITH_EXTRA = {("mid_import", 1), ("mid_import", 2), ("main_import", 1)}
 
 NO_LINK = "the program does not link"
+NOT_IN_FULL = "a problem in a file that was not read in full"
+MARKED = "a function is marked @Native"
+TWO_FILES = "two files have one name"
+NO_FILE = "a file the program does not have"
 
 # Why the program of a text is compiled whole.
 WHOLE = {("deep_import", 3): NO_LINK, ("main_import", 2): NO_LINK, ("main", 12): NO_LINK,
-         ("mark", 1): "a function is marked @Native"}
+         ("mark", 1): MARKED}
 
 REJECTED = {step: "rejected CHECK-" + code for step, code in {
     ("deep_import", 3): "UNUSED-IMPORT", ("small", 2): "TYPE-MISMATCH", ("level", 3): "CONSTANT-CYCLE",
@@ -325,8 +345,8 @@ def test_a_bad_entry_is_not_used_and_leaves_the_program_as_it_is(project):
         assert project.ask() == ("same", 6, "")
     # The digest is right and the compile is under way when the file is not there.
     answer, taken, whole = project.ask("forge")
-    assert (answer, taken) == ("same", 0) and "a file the program does not have" in whole
-    assert project.ask("loop") == ("same", 0, "a problem in a file that was not read in full")
+    assert (answer, taken) == ("same", 0) and NO_FILE in whole
+    assert project.ask("loop") == ("same", 0, NOT_IN_FULL)
     answer, taken, whole = project.ask("alien")
     assert (answer, taken) == ("same", 0) and "mid.agc::Shadow" in whole
     # A text like the name of a type of this program: `mid` gets no entry.
@@ -386,7 +406,7 @@ def test_a_file_with_two_roles_or_two_names_gives_what_a_compile_of_the_whole_pr
     for counts in ([0, 6, 6, 4, 9], [6, 9, 6, 4, 9]):
         for at, taken in enumerate(counts):
             assert project.ask(*ROOTS[at]) == ("same", taken, ""), ROOTS[at]
-        assert project.ask(*ROOTS[-1]) == ("same", 0, "two files have one name")
+        assert project.ask(*ROOTS[-1]) == ("same", 0, TWO_FILES)
 
 
 @links
@@ -396,6 +416,9 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     chance = random.Random(seed)
     add_roots(project)
     answers = []
+    # An entry that `forge`, `loop` or `alien` changed stays until its file changes.
+    reasons = {"", NO_LINK, MARKED, TWO_FILES}
+    damages = {"forge": NO_FILE, "loop": NOT_IN_FULL, "alien": "mid.agc::Shadow"}
     for _ in range(120):
         # A text goes back to the first one soon, so that most programs are right.
         edited = [slot for slot, text in project.slots.items() if text and chance.random() < 0.6]
@@ -405,6 +428,133 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
         project.steps.append({slot: text for slot, text in project.slots.items() if text})
         project.write()
         if chance.random() < 0.1:
-            project.ask(chance.choice(("drop", "cut", "swap", "forge", "forget", "loop", "alien")))
+            damage = chance.choice(("drop", "cut", "swap", "forge", "forget", "loop", "alien"))
+            reasons.add(damages.get(damage, ""))
+            project.ask(damage)
         answers.append(project.ask(*chance.choice(ROOTS)))
+        whole = answers[-1][2]
+        assert any(whole == reason or reason and whole.endswith(reason) for reason in reasons), (whole, project.steps)
     assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 20
+
+
+def fact(text, *values, use="Deep.make().to_s", kept=0):
+    return pytest.param([text % value for value in values], use, kept, id=re.sub(r"\W+", "-", text)[:40])
+
+
+# What a file shows to its importers, changed in `deep`: the text with two values, what `mid` does with it, and how
+# many of the two files a compile takes after the edit: one when `mid` stays, and one more when `low` is there.
+FACTS = [
+    # Defaults.
+    fact("def make(n: Int = %s) -> Int = n\n", "1", "2"),
+    fact("def make(n: Int = -%s) -> Int = n\n", "1", "2"),
+    fact("def make(n: List[Int] = [], more: Optional[Int] = none%s) -> Int = n.size\n", "", ", last: Bool = true"),
+    fact('def make(data: Bytes = "%s".bytes) -> Int = data.length\n', "a", "b"),
+    fact("def make(text: String = <<~TEXT) -> String\n  one\n  %s\nTEXT\n  text\nend\n", "two", "six"),
+    fact("def make(text: Bytes = <<~TEXT.bytes) -> Int\n# %s\n\nTEXT\n  text.length\nend\n", "two", "six"),
+    fact("def make(text: String = <<~TEXT) -> String = text\n  one\n  %s\nTEXT\n", "two", "six"),
+    fact("def make(\n  text: String = <<~TEXT,\n  one\n  %s\nTEXT\n  n: Int = 1\n) -> String = text * n\n", "two",
+         "six"),
+    fact("struct Box\n  text: String = <<~TEXT\n  one\n  %s\nTEXT\nend\n", "two", "six", use="Deep.Box().text"),
+    fact("ONE = %s\n\ndef make(n: Int = ONE) -> Int = n\n", "1", "2"),
+    fact("struct A\n  n: Int = %s\nend\n\ndef make(a: A = A()) -> Int = a.n\n", "1", "2"),
+    fact("struct A\n  n: Int = %s\nend\n\nstruct B\n  a: Optional[A] = none\nend\n\n"
+         "def make(b: B = B()) -> Bool = b.a.some?\n",
+         "1", "2"),
+    fact('import Low from "low"\n\nMADE = Low.Made()\n\n'
+         'def make(n: Low.Made = MADE, more: Int = %s) -> Int = n.size + more\n',
+         "1", "2", kept=1),
+    fact("%sdef make(n: Int = 1) -> Int = n\n", "", "\n\n# A comment.\n"),
+    # Functions.
+    fact("def make() -> Int = %s\n", "1", "2", kept=1),
+    fact("def make() -> Int\n  %s\nend\n", "1", "m = 2\n  m", kept=1),
+    fact("def make() -> %s = 1\n", "Int", "UInt8"),
+    fact("def make() -> %s = [1, 2]\n", "List[Int]", "List[UInt8]", use="Deep.make()[0].to_s"),
+    fact("def make(%s) -> Int = n - m\n", "n: Int, m: Int", "m: Int, n: Int", use="Deep.make(n: 5, m: 2).to_s"),
+    fact("def make[T](value: T) -> String = %s\n", '"a"', "JSON.encode(value)", use="Deep.make(1)"),
+    fact("def make[T](value: T) -> T = value\n%s", "", "\ndef more() -> Int = 1\n", use="Deep.make(1).to_s"),
+    fact('def make[T](value: T) -> String = inner(value)\n\nprivate\n\ndef inner[T](value: T) -> String = %s\n',
+         '"a"', "JSON.encode(value)", use="Deep.make(1)"),
+    fact("def make[T](value: T) -> Int\n  n = %s\n  comptime for field in T.members\n    puts(field.name)\n"
+         "    n += 1\n  end\n\n  n\nend\n",
+         "1", "2", use="Deep.make(Item()).to_s"),
+    fact("%sdef make() -> Int = 1\n", "", "@Native(pure)\n"),
+    fact("%s\n\ndef make() -> Int = 1\n", "# one", "@Native(pure, file)"),
+    fact("def make(n: Int = 1) -> Int = n\n\n%sdef other() -> Int = 1\n", "", "private\n\n"),
+    # Constants.
+    fact("ONE = %s\n", "1", "2", use="Deep.ONE.to_s"),
+    fact("ONE = %s\n", "1", "[1].size", use="Deep.ONE.to_s"),
+    fact("ONE%s = 1\n", "", ": UInt8", use="Deep.ONE.to_s"),
+    fact("ONE = [2, 3]\nTWO = ONE[%s]\n", "0", "1", use="Deep.TWO.to_s"),
+    # Types.
+    fact("enum Shape\n  %s\nend\n", "Round(Int)\n  Flat", "Flat\n  Round(Int)", use="named(Deep.Shape.Flat)"),
+    fact("enum Shape\n  Round(%s)\n  Flat\nend\n", "Int", "String", use="named(Deep.Shape.Flat)"),
+    fact("struct Point\n  %s\nend\n", "x: Int = 1\n  y: Int = 2", "y: Int = 2\n  x: Int = 1",
+         use="Deep.Point(x: 3).x.to_s"),
+    fact("struct Point\n  x: Int\n  %s\nend\n\ndef make() -> Point = Point(x: 3)\n", "y: Int = 2",
+         "y: Int = 2\n\n  private\n\n  z: Int = 1",
+         use="Deep.make().x.to_s"),
+    fact("struct Point\n  x: %s\nend\n", "Int", "Float", use='JSON.decode("{}", Deep.Point).ok?.to_s'),
+    fact("struct Pair[A, B]\n  %s\nend\n", "a: A\n  b: B", "b: B\n  a: A", use="Deep.Pair(a: 1, b: true).a.to_s"),
+    fact("type Size = %s\n\ndef make(n: Size = 1) -> Size = n\n", "Int", "UInt8"),
+    fact("type Row = %s\n\nstruct A\n  n: Int = 1\nend\n\nstruct B\n  n: Int = 1\nend\n", "A", "B",
+         use='JSON.decode("{}", Deep.Row).unwrap!.n.to_s'),
+    # Other files, module blocks and native code.
+    fact('import Low from "low"\n\nexport Low.%s\n\ndef one() -> Low.Made = Low.Made()\n', "make", "Made",
+         use="Deep.one().size.to_s", kept=1),
+    fact("module Block\n  def make(n: Int = 1) -> Int = n + %s\nend\n", "1", "2", use="Deep.Block.make().to_s"),
+    fact('extern "m"\n  %s\nend\n', "def cos(x: C.Double) -> C.Double", "compute def cos(x: C.Double) -> C.Double",
+         use="Deep.cos(1.0).to_s"),
+    fact('extern "m"\n  struct Spot\n    x: C.Int32%s\n  end\nend\n', "", " = 4", use="Deep.Spot(x: 1).x.to_s"),
+    fact('extern "%s"\n  def cos(x: C.Double) -> C.Double\nend\n', "m", "c", use="Deep.cos(1.0).to_s"),
+    fact('extern module "peer"\n  %sdef twice(n: Int) -> Int\nend\n', "", "main ", use="Deep.twice(1).to_s"),
+    fact("host module Peer\n  def twice(n: Int) -> %s\nend\n", "Int", "Float", use="Deep.Peer.twice(1).to_s"),
+]
+
+LOW = """struct Made
+  size: Int = 1
+end
+
+def make() -> Int = 1
+"""
+
+IMPORTER = """import Deep from "deep"
+
+struct Item
+  a: Int = 1
+end
+
+def go() -> String = %s
+"""
+
+NAMED = """
+def named(shape: Deep.Shape) -> String
+  case shape
+    Deep.Shape.Flat -> "flat"
+    _ -> "other"
+  end
+end
+"""
+
+
+@pytest.fixture(scope="module")
+def facts(driver, tmp_path_factory):
+    made = Project(tmp_path_factory.mktemp("facts"), driver)
+    (made.folder / "main.agc").write_text('import Mid from "mid"\n\ndef main() -> Void\n  puts(Mid.go())\nend\n',
+                                          encoding="utf-8")
+    (made.folder / "low.agc").write_text(LOW, encoding="utf-8")
+    yield made
+    made.child.close_stdin()
+    made.child.stop()
+
+
+@pytest.mark.parametrize("texts, use, kept", FACTS)
+def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_gives(facts, texts, use, kept):
+    (facts.folder / "mid.agc").write_text(IMPORTER % use + NAMED * ("named(" in use), encoding="utf-8")
+    facts.steps = [texts]
+    answers = []
+    for text in [*texts, texts[0]]:
+        (facts.folder / "deep.agc").write_text(text, encoding="utf-8")
+        answers.append(facts.ask())
+        facts.steps.append(answers[-1])
+    assert {answer for answer, _, _ in answers} == {"same"}, answers
+    assert [taken for _, taken, _ in answers][1:] == [kept, kept]

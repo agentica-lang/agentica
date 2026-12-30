@@ -304,6 +304,12 @@ def test_the_reader_refuses_each_wrong_fact_of_an_entry_with_a_right_digest(driv
                         ("no character", b"\xff\xff\xff\xff" + spans[4:]),
                         ("a surrogate", spans[:4] + b"\0\xd8\0\0" + spans[8:])):
         cases["spans: " + name] = (at, signed(data, spans=wrong))
+    root, data = next((at, data) for at, data in own_entries(entries).items()
+                      if held_of(data)["facts"]["key"].endswith("root.agc"))
+    text = json.dumps(held_of(data))
+    for wrong in ("999999", "-1", "x"):
+        cases["the id of a regex: " + wrong] = (root, signed(data, held=json.loads(
+            re.sub(r"::regex#\d+", "::regex#" + wrong, text))))
     found = dict(zip(cases, answers(driver, entries, tmp_path, list(cases.values()))))
     assert found.pop("unchanged") == "same"
     assert {name: line for name, line in found.items() if not line.startswith("refused: ")} == {}

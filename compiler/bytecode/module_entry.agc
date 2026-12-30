@@ -8,12 +8,14 @@
 ## mark of its file, the line and the column of its start, and those of its end. The functions and the constants that a
 ## function names (Ir.Named.callees and reads) are in the values of its holes.
 ##
+## `write` refuses a module with a name that only this program gives (`check_stable`), so it has no entry.
+##
 ## `read` refuses with an error, which a caller takes as if there were no entry. The digest finds accidents and is no
 ## signature. `read` checks the sizes, the numbers and the order that the join relies on. It does not check:
 ## - what the facts say (the key of the module, reads and calls, used and type names, prelude, aliases) nor `shared`,
 ##   which only a wrong entry with a right digest can have wrong;
-## - that the program has what the entry names: then Writer.write_units fails, which is a miss too. The caller compiles
-##   again with no entries and never shows that error;
+## - that the program has what the entry names. The caller asks `check_names` for that, and what gets past it fails in
+##   Writer.write_units. Both are a miss: the caller compiles again with no entries and never shows that error;
 ## - what an instruction does with its operands and whether a span is in the text of its file, as the loader of the VM
 ##   does.
 
@@ -446,10 +448,17 @@ def check_facts(held: Held) -> Result[Void]
     return error(bad("two constants with one name"))
   end
 
+  return error(bad("a regex constant")) if part.regexes.any? { |constant| !own_id?(constant.body.name, part.ids) }
   return error(bad("a constant")) if constants.any? { |constant: Lowering.Constant| type?(constant.literal) }
   return error(bad("a type")) if deep?(part.targets.concat(part.constant_targets))
 
   ok()
+end
+
+# Whether the name of a regex constant ends in the id of a node of the module.
+def own_id?(name: String, ids: Int) -> Bool
+  id = name.split("#").last.to_i.unwrap_or(-1)
+  id >= 0 and id < ids
 end
 
 # An error when a name of the entry, or a text that may be one, is a name of this program only: in another program it
