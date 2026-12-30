@@ -15,6 +15,7 @@ Analysis.entry(session, path: String) -> Result[Analysis.Entry]   # what refresh
 Analysis.adopt(session, entry: Analysis.Entry) -> Analysis.Session   # cache = that entry alone
 Analysis.check(session, path: String) -> Analysis.Checked
 Analysis.outline(session, path: String) -> Result[Analysis.Outline]
+Analysis.lint(session, path: String) -> Result[Analysis.Linted]   # LINT- suggestions
 Analysis.type_at(session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.type_at_partial(session, path: String, line: Int, column: Int) -> Result[Analysis.TypeAt]
 Analysis.symbol(session, name: String, paths: List[String]) -> Result[Analysis.Symbols]
@@ -59,6 +60,9 @@ Analysis.outline_json(found) -> JSON.Value     # also type_at_json, symbols_json
   not construct them (`Analysis.Position(...)` is `CHECK-UNKNOWN-TYPE`); a
   `Diagnostic` comes from `Analysis.diagnostic`. A diagnostic's `file` is the
   root as typed; `Checked.file` is the canonical name.
+- `lint` gives the suggestions of `agentica lint` for one file:
+  `Linted.suggestions`, a list of `Diagnostic` with `LINT-` codes. The file is
+  only parsed, so one that does not check has them too.
 - `symbol` searches `paths` (files or folders, `.` when empty) and, first, every
   file with a buffer as `--stdin` does, even outside `paths`, in the bytewise
   order of their canonical paths; unlinkable files are in `skipped`. A folder
@@ -105,8 +109,8 @@ Analysis.outline_json(found) -> JSON.Value     # also type_at_json, symbols_json
   has in `prelude` the linked name of the function that runs it
   (`@prelude::list::sum_int`), whose body is in the answer's `prelude` list
   (file `<prelude>/list.agc`). No command line form.
-- `outline`, `type_at`, `type_at_partial`, `symbol`, `refs`, `refs_partial`,
-  `native_modules` and `bodies` return an error whose message is one JSON
+- `outline`, `lint`, `type_at`, `type_at_partial`, `symbol`, `refs`,
+  `refs_partial`, `native_modules` and `bodies` return an error whose message is one JSON
   diagnostic (the `--json` object); `Analysis.diagnostic(message)` reads it, so
   `try` works.
   Codes are the command line's, and `QUERY-USAGE` also covers a position below

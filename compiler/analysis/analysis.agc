@@ -1,6 +1,7 @@
-## The semantic queries, once: `check`, `outline`, `type-at`, `symbol` and `refs` of docs/grammar/06b-builtins.md.
-## The command line (app/cli.agc, app/cli_query.agc) and `std/analysis` (stdlib/analysis.agc, which embeds this core)
-## both call these functions, so the two cannot drift.
+## The semantic queries, once: `check`, `outline`, `type-at`, `symbol` and `refs` of docs/grammar/06b-builtins.md, and
+## the suggestions of `lint`.
+## The command line (app/cli.agc, app/cli_query.agc, app/cli_lint.agc) and `std/analysis` (stdlib/analysis.agc, which
+## embeds this core) both call these functions, so the two cannot drift.
 ## Each one reads its files through the Workspace of the `settings`, which is where an unsaved buffer stands in for a
 ## file (modules/overlay.agc), and gives the data of model.agc or the first problem. What each caller does with them is
 ## its own: the command line prints and sets an exit status, the library returns.
@@ -8,6 +9,7 @@
 import Diag from "../diagnostics/diagnostic"
 import DiagnosticModel from "../diagnostics/diagnostic_model"
 import Problems from "../diagnostics/problem"
+import Lint from "../lint/lint"
 import Env from "../modules/link_env"
 import Linker from "../modules/linker"
 import Modules from "../modules/modules"
@@ -49,6 +51,13 @@ end
 ## The outline of a file, the file cannot be read, or the first problem.
 enum Outlined
   Done(Model.Outline)
+  Unreadable
+  Rejected(Problems.Problem)
+end
+
+## The suggestions for a file, the file cannot be read, or the problem that keeps it from being parsed.
+enum Linted
+  Done(Model.Linted)
   Unreadable
   Rejected(Problems.Problem)
 end
@@ -137,6 +146,20 @@ def outline(settings: Env.Settings, file: String, buffered: Bool) -> Outlined
       case Outline.of_file(settings, file, text)
         Diag.Outcome.Failed(problem) -> Outlined.Rejected(Front.stage_problem(file, problem))
         Diag.Outcome.Done(found) -> Outlined.Done(Convert.outline(QueryFiles.display(settings, file, buffered), found))
+      end
+  end
+end
+
+## The suggestions of the style guide for the file at `path` (never a `std/` module), which is only lexed and parsed:
+## its imports need not exist and it need not check (lint/lint.agc).
+def lint(settings: Env.Settings, path: String) -> Linted
+  case settings.workspace.read_text.call(path)
+    SourceFile.Read.Unreadable(_) -> Linted.Unreadable
+    SourceFile.Read.Invalid(at) -> Linted.Rejected(Front.stage_problem(path, SourceFile.invalid_utf8(at)))
+    SourceFile.Read.Text(text) ->
+      case Lint.check(path, text)
+        Diag.Outcome.Failed(problem) -> Linted.Rejected(Front.stage_problem(path, problem))
+        Diag.Outcome.Done(found) -> Linted.Done(Convert.linted(QueryFiles.display(settings, path, true), found))
       end
   end
 end

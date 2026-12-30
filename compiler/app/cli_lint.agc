@@ -1,22 +1,22 @@
 ## What `agentica lint [PATH...] [--strict]` says about several files: the usage line, the suggestions, the count line
-## and the JSON document. Reading the files and printing is cli.agc's, which owns the output; the rules are in lint/.
+## and the JSON document. Core.lint (analysis/analysis.agc) reads and lints each file; printing is cli.agc's, which
+## owns the output.
 ##
 ## A suggestion is not an error: the run exits 0 however many there are, and `--strict` makes any suggestion exit 1 for
 ## a CI job. A file that does not lex or parse prints its diagnostic and exits 1, and a file that cannot be read exits
 ## 2, as for `check`.
 
 import Core from "../analysis/analysis"
-import Front from "../analysis/front"
-import Diag from "../diagnostics/diagnostic"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
+import DiagnosticModel from "../diagnostics/diagnostic_model"
 import Problems from "../diagnostics/problem"
-import Lint from "../lint/lint"
+import Env from "../modules/link_env"
 import CliCheck from "cli_check"
 
 ## What linting one file gave. `file` is the path as it was typed or listed.
 enum Entry
   Clean(String)
-  Suggested(String, List[Problems.Problem])
+  Suggested(String, List[DiagnosticModel.Diagnostic])
   Unparsed(String, Problems.Problem)
   Unreadable(String)
 end
@@ -24,14 +24,15 @@ end
 ## The usage line of `agentica lint`.
 def usage() -> String = USAGE
 
-## The entry of the file `file` whose text is `text`.
-def entry(file: String, text: String) -> Entry
-  case Lint.check(file, text)
-    Diag.Outcome.Failed(diagnostic) -> Entry.Unparsed(file, Front.stage_problem(file, diagnostic))
-    Diag.Outcome.Done(found) ->
-      return Entry.Clean(file) if found.size == 0
+## The entry of the file `file`, read through the workspace of the `settings`.
+def entry(settings: Env.Settings, file: String) -> Entry
+  case Core.lint(settings, file)
+    Core.Linted.Unreadable -> Entry.Unreadable(file)
+    Core.Linted.Rejected(problem) -> Entry.Unparsed(file, problem)
+    Core.Linted.Done(found) ->
+      return Entry.Clean(file) if found.suggestions.empty?
 
-      Entry.Suggested(file, found)
+      Entry.Suggested(file, found.suggestions)
   end
 end
 
@@ -50,14 +51,13 @@ def status(entries: List[Entry], strict: Bool) -> Int
 end
 
 ## The lines of the suggestions of one file: `file:line:column CODE message`, and its help under it.
-def suggestions_text(found: List[Problems.Problem]) -> String
+def suggestions_text(found: List[DiagnosticModel.Diagnostic]) -> String
   lines: List[String] = []
-  for problem in found
-    start = problem.span.start
-    lines = lines.push("#{problem.file}:#{start.line}:#{start.column} #{problem.code} #{problem.message}")
-    case problem.help
-      Diag.Help.Hint(text) -> lines = lines.push("  help: #{text}")
-      Diag.Help.NoHelp -> lines = lines
+  for suggestion in found
+    start = suggestion.range.start
+    lines = lines.push("#{suggestion.file}:#{start.line}:#{start.column} #{suggestion.code} #{suggestion.message}")
+    if suggestion.help != ""
+      lines = lines.push("  help: #{suggestion.help}")
     end
   end
 
@@ -110,11 +110,7 @@ def json_entry(entry: Entry) -> Map[String, JSON.Value]
   case entry
     Entry.Clean(file) -> {"file": JSON.from(file), "ok": JSON.from(true), "suggestions": JSON.array([])}
     Entry.Suggested(file, found) ->
-      {
-        "file": JSON.from(file),
-        "ok": JSON.from(false),
-        "suggestions": JSON.array(found.map do |problem: Problems.Problem| DiagnosticJson.json(problem) end),
-      }
+      {"file": JSON.from(file), "ok": JSON.from(false), "suggestions": JSON.array(found.map(&DiagnosticJson.object))}
     Entry.Unparsed(file, problem) ->
       {"file": JSON.from(file), "ok": JSON.from(false), "diagnostic": DiagnosticJson.json(problem)}
     Entry.Unreadable(file) ->

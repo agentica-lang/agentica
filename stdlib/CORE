@@ -119,6 +119,15 @@ docs/doc_origins.agc
 docs/signature.agc
 io/host.agc
 io/source_reader.agc
+lint/lint.agc
+lint/rule_case.agc
+lint/rule_decl.agc
+lint/rule_expr.agc
+lint/rule_kind.agc
+lint/rule_qualified.agc
+lint/rule_stmt.agc
+lint/rules.agc
+lint/shape.agc
 modules/check_cache.agc
 modules/declarations.agc
 modules/import_file.agc

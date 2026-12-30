@@ -585,17 +585,9 @@ def lint(session: Session, words: List[String]) -> Int
       case SymbolPaths.expand(styled.settings.workspace, asked.words, "", CliLint.usage())
         SymbolPaths.Expanded.Refused(problem) -> answered(styled, Reply.Answer.Rejected(problem), "")
         SymbolPaths.Expanded.Files(roots) ->
-          entries = roots.map do |root: SymbolPaths.Root| lint_entry(root.typed) end
+          entries = roots.map do |root: SymbolPaths.Root| CliLint.entry(styled.settings, root.typed) end
           lint_report(styled, entries, strict)
       end
-  end
-end
-
-def lint_entry(file: String) -> CliLint.Entry
-  case SourceReader.read(file)
-    SourceFile.Read.Unreadable(_) -> CliLint.Entry.Unreadable(file)
-    SourceFile.Read.Invalid(at) -> CliLint.Entry.Unparsed(file, Front.stage_problem(file, SourceFile.invalid_utf8(at)))
-    SourceFile.Read.Text(text) -> CliLint.entry(file, text)
   end
 end
 

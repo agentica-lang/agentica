@@ -31,8 +31,8 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
   never guesses. Heredocs are printed byte for byte and force a broken call.
   Goldens: `tests/fixtures/frontend/format/`.
 - Analysis (`analysis/`, `std/analysis`): `analysis.agc` is the one
-  implementation of `check`, `outline`, `type-at`, `symbol` and `refs`, called
-  by `app/` and `stdlib/analysis.agc`. It returns the plain structs of
+  implementation of `check`, `outline`, `type-at`, `symbol`, `refs` and `lint`,
+  called by `app/` and `stdlib/analysis.agc`. It returns the plain structs of
   `model.agc` (no enum; `""` and empty lists for absent values), which `query/`
   prints. `stdlib/analysis.agc` compiles `stdlib/CORE` as
   `std/internal/compiler/`, so anything the library needs must be there.
