@@ -499,9 +499,8 @@ def check_all(
   st = expanded.st
   problems = problems.concat(expanded.problems)
   failed = failed.concat(expanded.failed)
-  # The prelude functions are attached in the order of the calls in `st.bodies`, and their ids start after the ids of
-  # the program. With modules taken from an earlier check that order, and so those ids, can differ from a cold check;
-  # no answer reads them, so nothing may rely on them.
+  # The node ids of the prelude functions start after the ids of the program. With modules taken from an earlier check
+  # they can differ from a cold check; no answer reads them, so nothing may rely on them.
   attached = try Prelude.attach(settings, base, st)
   unrolled = attached.st.unrolled
   checked = Checked(

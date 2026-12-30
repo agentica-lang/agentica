@@ -42,7 +42,7 @@ def variables() -> List[String] = ["A", "B", "K", "V"]
 def attach(settings: Env.Settings, base: State.Cx, st: State.St) -> Result[Attached]
   return ok(Attached(st: st, modules: [])) if st.bodies.size == 0
 
-  wanted = wanted_functions(st.bodies.values)
+  wanted = wanted_functions(Set.new(st.bodies.values).to_a.sort)
   modules: List[Linker.LinkedModule] = []
   first_id = st.types.size
   if first_id < base.copies_from
@@ -78,22 +78,20 @@ end
 
 private
 
-# The functions of each file that the program calls, by file stem, in the order the calls were checked.
+# The functions of each file, by file stem. keys are the functions the program calls, each once and in order of name:
+# the files go into the program in this order, so it must not depend on the order in which the calls were checked.
 def wanted_functions(keys: List[String]) -> Map[String, List[String]]
   found: Map[String, List[String]] = {}
   for key in keys
     at = key.index_of("::").unwrap!
     module = key.slice(0, at)
     function = key.slice(at + 2, key.length - at - 2)
-    before = found.get(module)
     names: List[String] = []
-    if before.some?
-      names = before.unwrap!
+    if found.has_key?(module)
+      names = found[module]
     end
 
-    if !names.any? do |name: String| name == function end
-      found = found.put(module, names.push(function))
-    end
+    found = found.put(module, names.push(function))
   end
 
   found

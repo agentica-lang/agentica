@@ -109,8 +109,8 @@ end
 ## functions and units are its functions in order, constants its constants in order, and regexes the constants of the
 ## regex literals of its functions. used are the builtin structs and enums that it needs in the type tables. type_names
 ## are the types it uses as a value, and targets and constant_targets the JSON targets of its functions and of its
-## constants. prelude are the prelude functions it calls: which ones, and not the order in the program, which is that
-## of the check (prelude_files.agc). aliases maps the key of each std/ module that a file of the project imports to the
+## constants. prelude are the prelude functions it calls; their files go into the program in order of name
+## (prelude_files.agc). aliases maps the key of each std/ module that a file of the project imports to the
 ## first alias of the import.
 struct Part
   key: String

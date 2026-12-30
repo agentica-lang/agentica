@@ -273,8 +273,8 @@ a step count in `tests/fixtures/vm/prelude-cost.agc`.
   (`CHECK-TYPE-MISMATCH` at the argument that bound the variable), and records
   the body by call id (`St.bodies`, `Checked.bodies`).
 - After the program, `Prelude.attach` (`check/prelude_files.agc`) parses
-  `std/prelude/<file>.agc` for the files the program used, from the next free
-  node id. It keeps the called functions (named `@prelude::file::name`) and
+  `std/prelude/<file>.agc` for the files the program used, in order of name,
+  from the next free node id. It keeps the called functions (named `@prelude::file::name`) and
   checks them with `Cx.prelude` set (type variables may be Map keys or Set
   elements; `__fail_arg` is known). A program that calls no prelude method reads
   no prelude file. `std/prelude/...` is not importable.
