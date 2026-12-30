@@ -5,6 +5,7 @@ streams. The driver is compiled once for the module (it compiles the core of the
 of its bytecode. That cost bounds the breadth: a few questions of the spec tests of each command stand for them."""
 import itertools
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -333,7 +334,7 @@ def test_every_spelling_of_a_file_is_the_file_of_its_buffer(driver, project, tex
     write_files(project / "app", {"main.agc": UTIL})
     write_files(project, {"text": text})
     file = "app/main.agc"
-    (project / "door").symlink_to(project / "app")
+    (project / "door").symlink_to(project / "app", target_is_directory=True)
     (project / "other.agc").symlink_to(project / file)
     spelled = ["./app/main.agc", "app/../app/main.agc", "app//main.agc", str(project / file), "door/main.agc",
                "other.agc"]
@@ -357,19 +358,32 @@ def test_every_spelling_of_a_file_is_the_file_of_its_buffer(driver, project, tex
     assert all(before != after for before, after in zip(disk, asked))
 
 
-def test_a_path_through_a_link_that_goes_up_to_another_folder_is_not_the_buffer(driver, project):
+def test_a_path_that_goes_up_after_a_link_is_one_file_in_each_question_and_update(driver, project):
     (project / "far" / "in").mkdir(parents=True)
     write_files(project / "far", {"main.agc": UTIL})
-    (project / "jump").symlink_to(project / "far" / "in")
-    # As text jump/../main.agc is main.agc; the system reads far/main.agc.
-    got = library(driver, project, "update", "main.agc", "type_error.agc", "check", "jump/../main.agc")
-    assert got == ('{"ok":true}\n', "")
+    (project / "jump").symlink_to(project / "far" / "in", target_is_directory=True)
+    passed, up = ('{"ok":true}\n', ""), "jump/../main.agc"
+    failed = library(driver, project, "update", "main.agc", "type_error.agc", "check", "main.agc")
+    assert json.loads(failed[1])["code"] == "CHECK-TYPE-MISMATCH"
+    # A question reads what the system opens: Windows folds ".." as text, so it is main.agc there; elsewhere the path
+    # goes up from the folder of the link, to far/main.agc.
+    asked = library(driver, project, "update", "main.agc", "type_error.agc", "check", up)
+    assert (asked == passed) == (os.name != "nt")
+    # An update folds ".." as text, so the two below are one buffer and the last text wins.
+    good, bad = "util.agc", "type_error.agc"
+    named = json.dumps("./main.agc")
+    again = library(driver, project, "update", up, good, "update", "main.agc", bad, "check", "./main.agc")
+    assert (again[0], json.loads(again[1])) == ("", json.loads(failed[1].replace('"main.agc"', named)))
+    assert library(driver, project, "update", up, bad, "update", "main.agc", good, "check", "./main.agc") == passed
+    assert library(driver, project, "update", up, bad, "close", "main.agc", "check", "main.agc") == passed
 
 
 def test_every_spelling_of_a_file_that_only_a_buffer_has_is_that_buffer(driver, project):
     write_files(project, {"text": UTIL_CHANGED})
     (project / "app").mkdir()
     names = {"new.agc": ["./new.agc", "app/../new.agc", str(project / "new.agc")], "none/new.agc": ["./none/new.agc"]}
+    if os.name == "nt":
+        names["new.agc"].append(".\\new.agc")
     for file, spelled in names.items():
         words = [["symbol", "twice", name] for name in spelled] + [questions_of(name) for name in spelled]
         asked = [library(driver, project, "update", file, "text", *question) for question in words]

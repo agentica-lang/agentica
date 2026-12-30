@@ -80,12 +80,21 @@ end
 ## file of the disk with the canonical path of one of them (query/symbol_paths.agc), so only a path with the name of a
 ## buffer may be a file that the disk lacks.
 def searching(session: Session, paths: List[String]) -> Env.Settings
-  names = Set.new(session.buffers.map do |held: Overlay.Buffer| Paths.last_part(held.names.key) end)
-  asking(session, paths.select do |path: String| names.include?(Paths.last_part(path)) end)
+  windows = session.settings.env.windows
+  names = Set.new(session.buffers.map do |held: Overlay.Buffer| file_name(held.names.key, windows) end)
+  asking(session, paths.select do |path: String| names.include?(file_name(path, windows)) end)
 end
 
 ## Whether a buffer stands in for the file `path`.
 def buffered?(session: Session, path: String) -> Bool
   settings = session.settings
   Overlay.holds?(session.buffers, settings.workspace, settings.env.windows, path)
+end
+
+private
+
+def file_name(path: String, windows: Bool) -> String
+  return Paths.last_part(path.replace("\\", "/")) if windows
+
+  Paths.last_part(path)
 end

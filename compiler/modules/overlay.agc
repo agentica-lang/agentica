@@ -49,8 +49,18 @@ def asked(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool, 
   for path in paths
     next if find(known, path).size > 0
 
-    names = names_for(workspace, windows, path)
-    known = known.concat(find(buffers, names.key).map do |held: Buffer| held.with(names: names) end)
+    # The file that the system opens for the path, which after a link and ".." may not be the one of the folded text.
+    real = workspace.real_path.call(path)
+    key = real.unwrap_or("")
+    if !real.ok?
+      key = names_for(workspace, windows, path).key
+    end
+
+    for held in buffers
+      if held.names.key == key
+        known = known.push(held.with(names: held.names.with(typed: path)))
+      end
+    end
   end
 
   known
@@ -106,8 +116,7 @@ def names_for(workspace: Workspace.Workspace, windows: Bool, file: String) -> Na
     slashed = absolute.replace("\\", "/")
   end
 
-  # The path as given: after a link to a folder, ".." is the parent of that folder, and `absolute` folds it as text.
-  found = workspace.real_path.call(file)
+  found = workspace.real_path.call(absolute)
   return Names(typed: file, absolute: absolute, key: found.unwrap!) if found.ok?
 
   folder = Paths.directory_of(slashed)
