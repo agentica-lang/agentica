@@ -60,7 +60,8 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     (`key_of`: the compiler, the tree digest, the places of the defaults); a
     file whose code depends on more is refused (`Keep.refused`). Any doubt
     compiles the program whole. `test_kept_build.py` (in memory, with counts)
-    and `test_kept_on_disk.py` (new processes) compare both after edits.
+    and `test_kept_on_disk.py` (new processes) compare both after edits, and
+    `test_kept_tests.py` does so for the groups of `agentica test`.
   - What an importer sees (`modules/interface.agc`): the tree digest holds the
     interfaces of the imports, not their texts, so an edit of a body leaves
     the importers alone. A new thing that the check of a file reads of another

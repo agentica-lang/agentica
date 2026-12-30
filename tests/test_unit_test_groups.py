@@ -215,6 +215,10 @@ def test_native() -> Result[Void] = ok()
   Test.assert(!found.ok?, "no")
 end
 '''),
+    "native_import": (1, False, '''import Null from "../src/null"
+
+def test_native() -> Result[Void] = Test.assert(Null.null?(), "no")
+'''),
     "no_main": (0, False, '''def nothing() -> Int = 1
 '''),
     "regex": (1, True, '''import Regex from "std/regex"
@@ -295,6 +299,7 @@ def write(folder, files, shared=SHARED):
     (folder / "src" / "shared.agc").write_text(shared, encoding="utf-8")
     (folder / "src" / "bad.agc").write_text('def bad() -> Int = "x"\n', encoding="utf-8")
     (folder / "src" / "pairs.agc").write_text("struct Pair\n  theirs: Int = 7\nend\n", encoding="utf-8")
+    (folder / "src" / "null.agc").write_text("def null?() -> Bool = Native.null?(Native.null())\n", encoding="utf-8")
     for name, lines in BIG.items():
         own = "".join(word.capitalize() for word in name.split("_"))
         text = f"struct {own}\n  n: Int\nend\n\ndef size() -> Int = {own}(n: 1).n\n\n" + f"# {'x' * 98}\n" * lines
@@ -357,8 +362,12 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
                 for line, count in counts.items():
                     total[line] = total.get(line, 0) + count
     together = private(tmp_path / "together")
-    refused = {"native", "native_call", "host_call"} if "--deny-native" in options else set()
-    for _ in ("compiled", "from the cache"):
+    refused = {"native", "native_call", "native_import", "host_call"} if "--deny-native" in options else set()
+    for step in ("compiled", "from the cache", "from the entries of the files they import"):
+        if step.startswith("from the entries"):
+            for path in (together / "bytecode").glob("*.agcb"):
+                path.unlink()
+            assert any(b"null.agc" in path.read_bytes() for path in (together / "bytecode").glob("*.mod"))
         code, files = report(project, together, *options, "test")
         assert [name for name, one, other in zip(NAMES, files, alone) if one != other] == []
         assert len(files) == len(alone) == len(NAMES)

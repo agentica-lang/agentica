@@ -5,7 +5,6 @@ import Types from "../syntax/types"
 import Ir from "ir"
 import Names from "lower_names"
 import Ref from "lower_ref"
-import Roots from "lower_roots"
 
 ## The function table: the function of each unit in order, `starts` (`<start>`, or nothing), then the blocks of each
 ## unit in the same order. LOWER-INTERNAL when `Ref.of` does not know what an instruction names, or that has
@@ -39,52 +38,7 @@ def functions(
   ok(table)
 end
 
-## What the functions of that table name, by its order: the functions each one calls or takes, and the slots of the
-## constants it reads.
-def facts(units: List[Ir.Unit], starts: List[Ir.Function], numbers: Ir.Numbers) -> Roots.Facts
-  calls: List[List[Int]] = []
-  reads: List[List[Int]] = []
-  first = units.size + starts.size
-  for unit in units
-    calls = calls.push(callees(unit.function, first, numbers))
-    reads = reads.push(slots(unit.function, numbers))
-    first += unit.blocks.size
-  end
-
-  # Nothing calls `<start>`: a root has a start of its own.
-  calls = calls.concat(List.repeat([], starts.size))
-  reads = reads.concat(List.repeat([], starts.size))
-  first = calls.size
-  for unit in units
-    for at in 0...unit.blocks.size
-      calls = calls.push(callees(unit.blocks[at], first, numbers))
-      reads = reads.push(slots(unit.blocks[at], numbers))
-    end
-
-    first += unit.blocks.size
-  end
-
-  Roots.Facts(calls: calls, reads: reads)
-end
-
 private
-
-def callees(named: Ir.Named, blocks: Int, numbers: Ir.Numbers) -> List[Int]
-  found = named.callees.map do |callee: Ir.Callee|
-    if callee.name == Ir.BLOCK_NAME
-      blocks + callee.block
-    else
-      numbers.functions[numbers.names.get(callee.name, callee.name)]
-    end
-  end
-
-  found.uniq
-end
-
-def slots(named: Ir.Named, numbers: Ir.Numbers) -> List[Int]
-  found = named.reads.map do |name: String| numbers.slots[name] end
-  found.uniq
-end
 
 # The function with numbers. blocks is the number of the first block of its unit.
 def numbered(named: Ir.Named, blocks: Int, numbers: Ir.Numbers, typed: Bool) -> Result[Ir.Function]

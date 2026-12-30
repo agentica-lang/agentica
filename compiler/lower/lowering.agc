@@ -46,17 +46,18 @@ end
 struct Kept
   program: Ir.Program
   parts: List[Lowering.Part]
+  names: Names.Names
 end
 
 ## Lowers a linked program that the checker accepted.
 def lower(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
-  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), []))
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums()))
 end
 
 ## Lowers as `lower` does, for a program that goes only to the writer, which does not read Program.functions:
 ## they are left out.
 def lower_for_writer(linked: Linker.Linked, checked: Checker.Checked) -> Lowered
-  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), [], false))
+  lowered(run(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), false))
 end
 
 ## Lowers as `lower` does, with the constants that the functions `roots` reach built in place of those of `main`, which
@@ -72,21 +73,7 @@ def lower_from(
   kept: Set[String],
   defaults: Set[String],
 ) -> Lowered
-  lowered(run(linked, checked, roots, true, kept, defaults, []))
-end
-
-## Lowers a program that `Linker.link_programs` made from several roots, once for all: Program.roots has what the file
-## of each root holds. reached maps the key of a root to those of its modules (Linker.Programs). A root that this does
-## not fit is not in Program.roots, and the caller compiles it alone.
-def lower_roots(linked: Linker.Linked, checked: Checker.Checked, reached: Map[String, List[String]]) -> Lowered
-  modules: Map[String, Linker.LinkedModule] = {}
-  for module in linked.modules
-    modules = modules.put(module.key, module)
-  end
-
-  reaches = linked.roots.map do |root: String| reached[root].map do |key: String| modules[key] end end
-  mains = reaches.map do |reach: List[Linker.LinkedModule]| "#{reach[0].prefix}main" end
-  lowered(run(linked, checked, mains, false, Set.new([]), Builtins.default_enums(), reaches))
+  lowered(run(linked, checked, roots, true, kept, defaults))
 end
 
 ## What each module gives to the program (Lowering.Part), in the order of the program, and last the files of the
@@ -95,12 +82,60 @@ def parts(linked: Linker.Linked, checked: Checker.Checked) -> Result[List[Loweri
   ok((try prepared(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums())).parts)
 end
 
-## Lowers as `lower_for_writer` does a program that Checker.check_kept accepted. held has the part of each module that
-## is not lowered, by its key: all that is said of its functions, its constants and the types that they use comes from
-## there, since the module may be a stub with less.
+## Lowers as `lower_for_writer` does a program of one or several roots that Checker.check_kept accepted. held has the
+## part of each module that is not lowered, by its key: all that is said of its functions, its constants and the types
+## that they use comes from there, since the module may be a stub with less.
 def lower_kept(linked: Linker.Linked, checked: Checker.Checked, held: Map[String, Lowering.Part]) -> Result[Kept]
-  found = try prepared(linked, checked, ["main"], false, Set.new([]), Builtins.default_enums(), held)
-  ok(Kept(program: try program_of(linked, checked, found, false, [], false), parts: found.parts))
+  roots = linked.modules.select do |module: Linker.LinkedModule| linked.roots.include?(module.key) end
+  mains = roots.map do |module: Linker.LinkedModule| "#{module.prefix}main" end
+
+  found = try prepared(linked, checked, mains, false, Set.new([]), Builtins.default_enums(), held)
+  ok(Kept(program: try program_of(linked, checked, found, false, false), parts: found.parts, names: found.names))
+end
+
+## The program of `kept`, whose functions have no body, with Program.roots: what the file of each root holds. `facts`
+## has what the functions name (Join.described), reaches the modules of each root, itself first, and reads is that of
+## Reuse.Lowered. A root that this does not fit is not in Program.roots, and the caller compiles it alone. An error
+## when `reads` does not fit a root.
+def with_roots(
+  kept: Kept,
+  facts: Roots.Facts,
+  checked: Checker.Checked,
+  reaches: List[List[Linker.LinkedModule]],
+  reads: Map[String, List[String]],
+) -> Result[Ir.Program]
+  program = kept.program
+  names = kept.names
+  by_name = program.linked.unwrap!.numbers.functions
+  by_key: Map[String, Lowering.Part] = {}
+  for part in kept.parts
+    by_key = by_key.put(part.key, by_key.get(part.key, part))
+  end
+
+  own: List[Ir.Root] = []
+  for reach in reaches
+    keys = Set.new(reach.map do |module: Linker.LinkedModule| module.key end)
+    reached = reach.map do |module: Linker.LinkedModule| by_key[module.key] end
+    main = names.stable["#{reach[0].prefix}main"]
+    # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
+    regexes = regexes_of(kept.parts.select do |part: Lowering.Part| keys.include?(part.key) end)
+    ordered = try Constants.order(reach, reads)
+    order = ordered.map { |name: String| names.stable[name] }.concat(regexes)
+    called = called_in(checked, reach)
+    # The functions are those of the whole program: what a root does not call changes nothing.
+    own_plan = plan_of(kept.parts, called, names, order, [main])
+    declared = reached.flat_map do |part: Lowering.Part|
+      part.functions.map { |body: Lowering.Body| by_name[names.linked[body.name]] }
+    end
+
+    built = linked_names(own_plan.kept, names)
+    case Roots.root_of(program, facts, reach, declared, built, by_name, std_aliases(reach, reached))
+      some(root) -> own = own.push(root)
+      none -> next
+    end
+  end
+
+  ok(program.with(roots: own))
 end
 
 private
@@ -516,17 +551,9 @@ def run(
   every_type: Bool,
   kept: Set[String],
   defaults: Set[String],
-  reaches: List[List[Linker.LinkedModule]],
   joined: Bool = true,
 ) -> Result[Ir.Program]
-  program_of(
-    linked,
-    checked,
-    try prepared(linked, checked, roots, every_type, kept, defaults),
-    every_type,
-    reaches,
-    joined,
-  )
+  program_of(linked, checked, try prepared(linked, checked, roots, every_type, kept, defaults), every_type, joined)
 end
 
 def program_of(
@@ -534,7 +561,6 @@ def program_of(
   checked: Checker.Checked,
   found: Prepared,
   every_type: Bool,
-  reaches: List[List[Linker.LinkedModule]],
   joined: Bool,
 ) -> Result[Ir.Program]
   names = found.names
@@ -586,7 +612,7 @@ def program_of(
     structs: with_defaults(found.cx, tables.structs, tables.instances),
     enums: tables.enums,
     instances: tables.instances,
-    written: std_aliases(linked, found.parts),
+    written: std_aliases(linked.modules, found.parts),
     functions: functions,
     entry: entry,
     globals: plan.slots.size,
@@ -594,39 +620,9 @@ def program_of(
     span: linked.root.span,
   )
 
-  if !joined or !reaches.empty?
-    program = program.with(
-      linked: some(Ir.Linked(codes: codes_of(found, names, built), starts: starts, numbers: numbers)),
-    )
-  end
+  return ok(program) if joined
 
-  return ok(program) if reaches.empty?
-
-  facts = Join.facts(units, starts, numbers)
-  by_key: Map[String, Lowering.Part] = {}
-  for part in found.parts
-    by_key = by_key.put(part.key, by_key.get(part.key, part))
-  end
-
-  own: List[Ir.Root] = []
-  for reach in reaches
-    keys = Set.new(reach.map do |module: Linker.LinkedModule| module.key end)
-    reached = reach.map do |module: Linker.LinkedModule| by_key[module.key] end
-    main = names.stable["#{reach[0].prefix}main"]
-    # A file with a regex literal imports std/regex, so the constants that compile reads are in the order too.
-    regexes = regexes_of(found.parts.select do |part: Lowering.Part| keys.include?(part.key) end)
-    order = Constants.order(reach).map { |name: String| names.stable[name] }.concat(regexes)
-    called = called_in(checked, reach)
-    # The functions are those of the whole program: what a root does not call changes nothing.
-    own_plan = plan_of(found.parts, called, names, order, [main])
-    aliases = std_aliases(linked, reached)
-    case Roots.root_of(program, facts, reach, linked_names(own_plan.kept, names), by_name, aliases)
-      some(root) -> own = own.push(root)
-      none -> next
-    end
-  end
-
-  ok(program.with(roots: own))
+  ok(program.with(linked: some(Ir.Linked(codes: codes_of(found, names, built), starts: starts, numbers: numbers))))
 end
 
 # The instances of each template that a function of the modules `reach` reaches: a call of a template calls those when
@@ -1284,9 +1280,9 @@ end
 
 # The alias of each std/ module that the parts import with one, by the linker prefix of the module. The root file comes
 # first, then the other files in link order, and the first alias wins.
-def std_aliases(linked: Linker.Linked, parts: List[Lowering.Part]) -> Map[String, String]
+def std_aliases(modules: List[Linker.LinkedModule], parts: List[Lowering.Part]) -> Map[String, String]
   prefixes: Map[String, String] = {}
-  for module in linked.modules
+  for module in modules
     if module.key.start_with?("std/") and module.prefix != ""
       prefixes = prefixes.put(module.key, module.prefix)
     end

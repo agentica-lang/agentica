@@ -5,6 +5,7 @@ import Pipeline from "../../../../compiler/app/pipeline"
 import Host from "../../../../compiler/io/host"
 import NativeWorkspace from "../../../../compiler/io/native_workspace"
 import Env from "../../../../compiler/modules/link_env"
+import Modules from "../../../../compiler/modules/modules"
 import Workspace from "../../../../compiler/modules/workspace"
 
 # The entries of the check cache, by key.
@@ -63,12 +64,12 @@ end
 
 def compile(path: String, settings: Env.Settings, given: Map[String, Bytes]) -> Built
   entries = Kept.Entries(compiler: "one", has: ->(key) { given.has_key?(key) }, read: ->(key) { ok(given[key]) })
-  case Kept.compile(path, settings, entries)
+  case Kept.compile(path, settings, entries, Modules.no_parses()).compiled
     Kept.Compiled.Program(built) ->
       result = Pipeline.Compiled.Bytes(built.bytes, "")
       Built(result: result, entries: built.entries, taken: built.taken.size)
     Kept.Compiled.Rejected(problem, taken) -> Built(result: Pipeline.Compiled.Rejected(problem), taken: taken)
-    Kept.Compiled.Whole(reason, _, _) -> Built(result: Pipeline.compile(path, settings), whole: reason)
+    Kept.Compiled.Whole(reason, _) -> Built(result: Pipeline.compile(path, settings), whole: reason)
   end
 end
 
