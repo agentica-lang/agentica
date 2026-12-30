@@ -288,7 +288,8 @@ def encoded(program: Ir.Program, seed: Function.Tables) -> Result[Sections]
 
   joined = try joined_functions(program, typed.functions, start.with(spans: spans, types: json.types), first)
   tables = joined.tables
-  count = held.functions.count + joined.count
+  # Each root adds two records of its own.
+  count = held.functions.count + joined.records.size - 2 * program.roots.size
   functions = Wire.start()
   pieces: List[Bytes] = []
   if program.roots.size == 0
@@ -340,8 +341,8 @@ def joined_functions(
   starts = units[0]
   others = units[1]
   units = units.drop(2)
-  site = Join.Site(program: program, numbers: linked.numbers, whole: program.roots.size > 0)
-  joined = Join.Joined(tables: tables, records: [], count: 0)
+  site = Join.Site(program: program, numbers: linked.numbers)
+  joined = Join.Joined(tables: tables, records: [])
   known: List[Join.Known] = []
   bases: List[Int] = []
   for unit in units
@@ -357,9 +358,7 @@ def joined_functions(
     joined = (try Join.add(site, joined, units[at], known[at], units[at].blocks, bases[at])).joined
   end
 
-  count = joined.count
-  joined = (try Join.add(site, joined, others, Join.nothing_known(), others.functions, 0)).joined
-  ok(joined.with(count: count))
+  ok((try Join.add(site, joined, others, Join.nothing_known(), others.functions, 0)).joined)
 end
 
 # The file: its sections in order, each with what the tables have after the seed.
