@@ -154,6 +154,44 @@ def test_the_entries_of_every_program_give_it_again(driver):
     assert sum(line.endswith(" same") for line in lines) > 200
 
 
+def test_a_module_that_gives_no_code_and_one_with_many_files(driver, tmp_path):
+    # The program has none of the files of `lib.agc` and `opts.agc`, whose spans are in the constants that nothing reads.
+    (tmp_path / "lib.agc").write_text("ONE = [1]\n", encoding="utf-8")
+    (tmp_path / "opts.agc").write_text("struct Opts\n  n: Int = 1\nend\n", encoding="utf-8")
+    (tmp_path / "unread.agc").write_text('''import Lib from "lib"
+import Opts from "opts"
+
+OTHER = Opts.Opts()
+
+def main() -> Void
+  puts(1)
+end
+
+def other() -> Int
+  one = Lib.ONE
+  one[0] + OTHER.n
+end
+''', encoding="utf-8")
+    roots = [tmp_path / "unread.agc"]
+    # The default of a parameter is lowered where the function is called, with the spans of its own file.
+    for number in range(256):
+        (tmp_path / ("m%d.agc" % number)).write_text("def f(n: Int = 1) -> Int = n\n", encoding="utf-8")
+    for count in (255, 256):
+        imports = "".join('import M%d from "m%d"\n' % (number, number) for number in range(count))
+        calls = "".join("  puts(M%d.f())\n" % number for number in range(count))
+        roots.append(tmp_path / ("root%d.agc" % count))
+        roots[-1].write_text(imports + "\ndef main() -> Void\n" + calls + "end\n", encoding="utf-8")
+    lines = [line.split(" ", 1)[1] for line in run_driver(driver, "round", "stdlib", *roots)]
+    assert lines == ["same", "same", "refused: the entry of a module is refused: the files"]
+
+
+def test_the_writer_refuses_units_that_are_not_in_their_place(driver, tmp_path):
+    (tmp_path / "pair.agc").write_text("AA = [1]\nBB = [2]\n\ndef main() -> Void\n"
+                                       "  puts(AA.concat(BB).flat_map { |n: Int| [n] })\nend\n", encoding="utf-8")
+    lines = run_driver(driver, "pairs", "stdlib", tmp_path / "pair.agc")
+    assert lines == ["not joined: the units are not those of the program"] * 4
+
+
 def test_a_line_that_is_no_character_gives_no_entry(driver, tmp_path):
     roots = []
     for lines in (55_290, 55_400, 57_400):
@@ -321,7 +359,7 @@ def random_damage(entries, seed, count):
 def assert_no_damage_halts(driver, entries, tmp_path, cases):
     # With a right digest a change can also give another program, which this reader cannot know: it is no signature.
     found = answers(driver, entries, tmp_path, cases)
-    assert {line.split(":")[0] for line in found} <= {"refused", "same", "ANOTHER"}
+    assert {line.split(":")[0] for line in found} <= {"refused", "not joined", "same", "ANOTHER"}
     assert sum(line.startswith("refused") for line in found) > len(found) / 3
 
 

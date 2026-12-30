@@ -469,7 +469,7 @@ def run(
   # What the join builds: the functions of each part, then the constants.
   units = found.parts.flat_map do |part: Lowering.Part| part.units end
   declared = units.size
-  built = plan.kept.map do |name: String| printed_unit(found, name) end
+  built = plan.kept.map do |name: String| found.constants[name] end
   units = units.concat(built)
   files = source_order(linked, found.declared.functions, built, found.declared.structs, names)
   index_of: Map[String, Int] = {}
@@ -488,7 +488,7 @@ def run(
     variants: tables.variants,
     slots: plan.slots,
     files: index_of,
-    names: names.linked,
+    names: printed_names(found),
   )
 
   start = plan.slots.size > 0
@@ -635,12 +635,15 @@ def with_initializers(constants: List[Lowering.Constant], units: Map[String, Ir.
   constants.map do |constant: Lowering.Constant| constant.with(unit: units.get(constant.body.name)) end
 end
 
-# The unit of a constant to build, with the name that its function has in the program.
-def printed_unit(found: Prepared, name: String) -> Ir.Unit
-  unit = found.constants[name]
-  linked = found.names.linked[name]
-  function = unit.function.function.with(name: found.printed.get(linked, linked))
-  unit.with(function: unit.function.with(function: function))
+# The linked name of each stable name, but for a constant the name that its function has in the program.
+def printed_names(found: Prepared) -> Map[String, String]
+  names = found.names.linked
+  for name in found.plan.kept
+    linked = names[name]
+    names = names.put(name, found.printed.get(linked, linked))
+  end
+
+  names
 end
 
 # The linked name of the constant of each slot, in slot order.

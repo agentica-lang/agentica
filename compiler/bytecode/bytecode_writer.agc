@@ -53,7 +53,9 @@ end
 ## its own, so an empty one is BYTECODE-INTERNAL.
 def write(program: Ir.Program, version: String) -> Written = write_over(program, version, no_tables()).written
 
-## Writes the program with the units of its codes (Ir.Linked.codes, in order), which are then not encoded.
+## Writes the program with the units of its codes (Ir.Linked.codes, in order), which are then not encoded. Units that
+## are not of the files and the functions of the codes, or that name what the program lacks, are BYTECODE-INTERNAL.
+## When some were read from entries, that says that an entry is wrong, and the caller compiles again without them.
 def write_units(program: Ir.Program, version: String, units: List[Unit.Unit]) -> Written
   if !paired?(program.linked.unwrap_or(Ir.Linked(codes: [], starts: [], numbers: Ir.no_numbers())), units)
     return Written.Failed(Problems.unpack(Failure.internal(program, "the units are not those of the program")))
@@ -339,6 +341,18 @@ def encoded(program: Ir.Program, seed: Function.Tables, units: List[Unit.Unit]) 
   ok(Sections(tables: tables, json: json, pieces: pieces))
 end
 
+def unit_of(
+  program: Ir.Program,
+  code: Ir.Code,
+  files: Map[String, Int],
+  made: List[Unit.Unit],
+  at: Int,
+) -> Result[Unit.Unit]
+  return Unit.of_code(program, code, files) if made.empty?
+
+  ok(made[at])
+end
+
 # The records of the functions, and those of the `start` and the `other` of each root after them. A program that is
 # joined already (Ir.Program.linked), such as that of a session, is one unit: its functions `fresh`. `first` is the key
 # of the first run. made are the units of its codes, or nothing when they are to be encoded.
@@ -354,16 +368,16 @@ def joined_functions(
   units: List[Unit.Unit] = [try Unit.of_numbered(program, linked.starts), try Unit.of_numbered(program, extra)]
   base = linked.starts.size
   seen: Set[String] = Set.new([])
-  for code in linked.codes
-    if made.empty?
-      every = code.constant or seen.include?(code.file)
-      units = units.push(try Unit.of_code(program, code, linked.numbers.files, every))
-      seen = seen.add(code.file)
-    else
-      units = units.push(made[units.size - 2])
+  for at in 0...linked.codes.size
+    code = linked.codes[at]
+    unit = try unit_of(program, code, linked.numbers.files, made, at)
+    if code.constant or seen.include?(code.file)
+      unit = Unit.with_every(unit)
     end
 
-    base += units[units.size - 1].functions.size
+    seen = seen.add(code.file)
+    units = units.push(unit)
+    base += unit.functions.size
   end
 
   units = Join.met(units, first)

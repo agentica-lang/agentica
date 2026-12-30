@@ -13,18 +13,27 @@ import Env from "../../../../compiler/modules/link_env"
 import Linker from "../../../../compiler/modules/linker"
 import Source from "../../../../compiler/syntax/source"
 
-# A program ready to join: what lowering gives, its parts, its sources with those of the constants it does not build,
-# and the number of each file by its stable name.
+# A program ready to join: what lowering gives and its parts. all is the program with the files of the constants
+# that it
+# does not build too, which are written in the entries, and files the number of each file there.
 struct Case
   program: Ir.Program
   parts: List[State.Part]
+  all: Ir.Program
   files: Map[String, Int]
+end
+
+# A constant that was read, and the spans of its entry.
+struct Kept
+  code: Entry.Code
+  spans: Entry.Numbered
 end
 
 # `write STDLIB ROOT DIR` writes the entry of each module of the program to DIR/N, with the key N. `join STDLIB ROOT`
 # reads from the standard input lines `N FILE`, takes that file as the entry of the module N, and prints for each
 # whether it was refused, or whether the program that it gives is the same. Each line of `round STDLIB ROOT...` says
-# whether the entries of a program give it again, and give the same entries.
+# whether the entries of a program give it again, and give the same entries. `pairs STDLIB ROOT` joins units that are
+# not in their place.
 def main() -> Void
   args = System.args()
   settings = Env.settings(NativeWorkspace.workspace(), args[1], Host.process_env()).with(version: "1")
@@ -46,6 +55,14 @@ def main() -> Void
     return
   end
 
+  if args[0] == "pairs"
+    for line in pairings(held, entries).unwrap!
+      puts(line)
+    end
+
+    return
+  end
+
   whole = bytes_of(Writer.write(held.program, "1")).unwrap!
   while true
     line = IO.gets
@@ -53,7 +70,7 @@ def main() -> Void
 
     words = line.unwrap!.strip.split(" ")
     changed = entries.set(words[0].to_i!, File.binread(words[1], 60_000).unwrap!)
-    puts(shown(same_program(held, changed, whole)))
+    puts(shown(joined_from(held, changed, whole)))
   end
 end
 
@@ -90,7 +107,7 @@ def with_files(program: Ir.Program, parts: List[State.Part]) -> Case
     sources = sources.push(Ir.SourceFile(file: numbers.names[file], name: "", text: ""))
   end
 
-  Case(program: program.with(sources: sources), parts: parts, files: files)
+  Case(program: program, parts: parts, all: program.with(sources: sources), files: files)
 end
 
 def units_of(part: State.Part) -> List[Ir.Unit]
@@ -117,10 +134,10 @@ def module_of(held: Case, part: State.Part) -> Result[Entry.Module]
   constants: List[Unit.Unit] = []
   for unit in units_of(part).drop(part.units.size)
     alone = Ir.Code(file: home(part), constant: true, units: [unit])
-    constants = constants.push(try Unit.of_code(held.program, alone, held.files, true))
+    constants = constants.push(try Unit.of_code(held.all, alone, held.files))
   end
 
-  ok(Entry.Module(part: part, code: try Unit.of_code(held.program, code, held.files, false), constants: constants))
+  ok(Entry.Module(part: part, code: try Unit.of_code(held.all, code, held.files), constants: constants))
 end
 
 def without_units(part: State.Part) -> State.Part
@@ -142,74 +159,95 @@ end
 
 def no_offset(place: Source.Position) -> Source.Position = place.with(offset: 0)
 
-# The program that the entries give, against the one that is written with no entry.
-def same_program(held: Case, entries: List[Bytes], whole: Bytes) -> Result[String]
+# The units of the program out of the entries. When `mixed`, every second module is encoded anew.
+def units_from(held: Case, entries: List[Bytes], mixed: Bool) -> Result[List[Unit.Unit]]
   linked = held.program.linked.unwrap!
-  modules: List[Unit.Unit] = []
-  constants: Map[String, Unit.Unit] = {}
-  seen: Set[String] = Set.new([])
+  files = linked.numbers.files
+  units: List[Unit.Unit] = []
+  constants: Map[String, Kept] = {}
   for at in 0...entries.size
     entry = try Entry.read("#{at}", entries[at])
-    file = home(held.parts[at])
-    spans = try Entry.spans(entry, held.files)
-    if !held.parts[at].units.empty?
-      modules = modules.push(Entry.unit(entry.code, spans, held.files[file], seen.include?(file)))
-      seen = seen.add(file)
-    end
-
+    spans = try Entry.spans(entry, files)
     for name in entry.constants.keys
-      constants = constants.put(name, Entry.unit(entry.constants[name], spans, held.files[file], true))
+      constants = constants.put(name, Kept(code: entry.constants[name], spans: spans))
+    end
+
+    next if held.parts[at].units.empty?
+
+    if mixed and units.size % 2 == 1
+      units = units.push(try Unit.of_code(held.program, linked.codes[units.size], files))
+    else
+      units = units.push(try Entry.unit(entry.code, spans, files[home(held.parts[at])]))
     end
   end
 
-  # The constants that the program builds, each with the name that its function has there.
-  built = linked.codes.drop(modules.size)
-  return error("another number of modules") if built.any? { |code: Ir.Code| !code.constant }
+  for code in linked.codes.drop(units.size)
+    kept = constants.get(code.units[0].function.function.name)
+    return error("a constant of the program is in no entry") if kept.none?
 
-  stable: Map[String, String] = {}
-  for part in held.parts
-    for unit in units_of(part).drop(part.units.size)
-      stable = stable.put(unit.function.function.span.inspect + unit.function.files[0], unit.function.function.name)
-    end
+    units = units.push(try Entry.unit(kept.unwrap!.code, kept.unwrap!.spans, files[code.file]))
   end
 
-  for code in built
-    named = code.units[0].function
-    unit = constants[stable[named.function.span.inspect + named.files[0]]]
-    modules = modules.push(Unit.named(unit, named.function.name))
+  ok(units)
+end
+
+# The program of the units, against the one that is written with none.
+def joined(held: Case, units: List[Unit.Unit], whole: Bytes) -> String
+  case Writer.write_units(held.program, "1", units)
+    Writer.Written.Failed(problem) -> "not joined: #{problem.message}"
+    Writer.Written.Done(bytes) ->
+      if bytes == whole
+        "same"
+      else
+        "ANOTHER"
+      end
   end
+end
 
-  joined = try bytes_of(Writer.write_units(held.program, "1", modules))
-  return ok("same") if joined == whole
-
-  ok("ANOTHER")
+def joined_from(held: Case, entries: List[Bytes], whole: Bytes) -> Result[String]
+  ok(joined(held, try units_from(held, entries, false), whole))
 end
 
 def round(root: String, settings: Env.Settings) -> Result[String]
   held = try case_of(root, settings)
   entries = try entries_of(held)
   whole = try bytes_of(Writer.write(held.program, "1"))
-  same = try same_program(held, entries, whole)
   for at in 0...entries.size
     entry = try Entry.read("#{at}", entries[at])
     spans = try Entry.spans(entry, held.files)
     file = held.files[home(held.parts[at])]
-    module = Entry.Module(
-      part: entry.part,
-      code: Entry.unit(entry.code, spans, file, false),
-      constants: entry.constants.values.map { |code: Entry.Code| Entry.unit(code, spans, file, true) },
-    )
-
-    before = try module_of(held, held.parts[at])
-    return ok("ANOTHER PART") if module.part != without_units(before.part)
-    if [module.code].concat(module.constants) != [before.code].concat(before.constants).map(&as_read)
-      return ok("ANOTHER UNIT")
+    units = [try Entry.unit(entry.code, spans, file)]
+    for code in entry.constants.values
+      units = units.push(try Entry.unit(code, spans, file))
     end
 
+    module = Entry.Module(part: entry.part, code: units[0], constants: units.drop(1))
+    before = try module_of(held, held.parts[at])
+    return ok("ANOTHER PART") if module.part != without_units(before.part)
+    return ok("ANOTHER UNIT") if units != [before.code].concat(before.constants).map(&as_read)
     return ok("ANOTHER ENTRY") if try Entry.write("#{at}", module, held.files.keys) != entries[at]
   end
 
-  ok(same)
+  mixed = joined(held, try units_from(held, entries, true), whole)
+  return ok("MIXED #{mixed}") if mixed != "same"
+
+  joined_from(held, entries, whole)
+end
+
+# What the writer says of the units with two of them exchanged, the first two and the last two, with one less, and with
+# one of another file.
+def pairings(held: Case, entries: List[Bytes]) -> Result[List[String]]
+  units = try units_from(held, entries, false)
+  whole = try bytes_of(Writer.write(held.program, "1"))
+  last = units.size - 1
+  wrong = [
+    units.set(0, units[1]).set(1, units[0]),
+    units.set(last, units[last - 1]).set(last - 1, units[last]),
+    units.drop(1),
+    units.set(0, units[0].with(file: units[0].file + 1)),
+  ]
+
+  ok(wrong.map do |changed: List[Unit.Unit]| joined(held, changed, whole) end)
 end
 
 def bytes_of(written: Writer.Written) -> Result[Bytes]

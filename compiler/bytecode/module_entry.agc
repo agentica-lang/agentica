@@ -5,12 +5,17 @@
 ##
 ## The bytes are a head of three lines (the format, the key, the sizes of the three pieces and the SHA-256 of all
 ## three), then the facts as JSON, the code of the functions, and the spans, each as five characters of UTF-32: the
-## mark of its file, the line and the column of its start, and those of its end. The functions and the
-## constants that a function names (Ir.Named.callees and reads) are in the values of its holes.
+## mark of its file, the line and the column of its start, and those of its end. The functions and the constants that a
+## function names (Ir.Named.callees and reads) are in the values of its holes.
 ##
-## `read` refuses what the join could not use, with an error that a caller takes as if there were no entry. The digest
-## finds accidents and is no signature. What is not checked here is what an instruction does with its operands and
-## whether a span is in the text of its file: the loader of the VM does that.
+## `read` refuses with an error, which a caller takes as if there were no entry. The digest finds accidents and is no
+## signature. `read` checks the sizes, the numbers and the order that the join relies on. It does not check:
+## - what the facts say (the key of the module, reads and calls, used and type names, prelude, aliases) nor `shared`,
+##   which only a wrong entry with a right digest can have wrong;
+## - that the program has what the entry names: then Writer.write_units fails, which is a miss too. The caller compiles
+##   again with no entries and never shows that error;
+## - what an instruction does with its operands and whether a span is in the text of its file, as the loader of the VM
+##   does.
 
 import Ir from "../lower/ir"
 import Ref from "../lower/lower_ref"
@@ -55,8 +60,14 @@ struct Code
   spans: Int
 end
 
+## The spans of an entry with the numbers of a program. whole is false when the program lacks one of the files.
+struct Numbered
+  spans: Bytes
+  whole: Bool
+end
+
 ## The bytes of the entry. key is the caller's, one line of text, and files has the stable name of each file of the
-## program by its number.
+## program by its number. An error means that this module gets no entry, and the caller goes on.
 def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
   return error("the key of an entry is one line") if key.include?("\n")
 
@@ -109,27 +120,39 @@ def read(key: String, data: Bytes) -> Result[Entry]
   ok(Entry(part: part_of(held.facts), code: units[0], constants: constants, files: held.files, spans: text))
 end
 
-## The spans of the entry for a program, whose files have the numbers in `numbers`. An error when it lacks one.
-def spans(entry: Entry, numbers: Map[String, Int]) -> Result[Bytes]
+## The spans of the entry for a program, whose files have the numbers in `numbers`. A file that it lacks keeps its
+## mark: it is that of a constant that the program does not build.
+def spans(entry: Entry, numbers: Map[String, Int]) -> Result[Numbered]
   text = entry.spans
+  whole = true
   for at in 0...entry.files.size
     number = numbers.get(entry.files[at], -1)
-    return error(bad("a file the program does not have")) if number < 0 or number >= FIRST_NO_CHAR
+    if number < 0
+      whole = false
+      next
+    end
+
+    return error(bad("too many files in the program")) if number >= FIRST_NO_CHAR
 
     text = text.replace(try char(MARK + at), try char(number))
   end
 
-  text.encode("utf-32le")
+  ok(Numbered(spans: try text.encode("utf-32le"), whole: whole))
 end
 
-## The code as a unit of the program. spans are those of `spans`, and file is the number of its file. every is that of
-## Unit.of_code.
-def unit(code: Code, spans: Bytes, file: Int, every: Bool) -> Unit.Unit
+## The code as a unit of the program. numbered is that of `spans`, and file is the number of its file. An error when
+## the program lacks a file that the code has a span in.
+def unit(code: Code, numbered: Numbered, file: Int) -> Result[Unit.Unit]
   starts = code.starts
-  own = spans.slice(code.spans * Spans.SPAN_SIZE, starts[starts.size - 1] * Spans.SPAN_SIZE)
+  size = starts[starts.size - 1]
+  own = numbered.spans.slice(code.spans * Spans.SPAN_SIZE, size * Spans.SPAN_SIZE)
+  if !numbered.whole and (0...size).any? { |index: Int| Spans.at(own, index).file >= MARK }
+    return error(bad("a file the program does not have"))
+  end
+
   functions = code.functions.map do |encoded: Function.Encoded| placed(encoded, starts, own) end
   blocks = code.blocks.map do |encoded: Function.Encoded| placed(encoded, starts, own) end
-  Unit.of_read(file, functions, blocks, code.values, starts, own, code.shared, every)
+  ok(Unit.of_read(file, functions, blocks, code.values, starts, own, code.shared))
 end
 
 private
@@ -137,10 +160,12 @@ private
 # The longest line of sizes: three numbers and a digest.
 HEAD_LINE = 160
 
-# The mark of the first file of an entry: a character that no line and no column reaches.
+# The mark of the first file of an entry: a character that few lines or columns reach. `write` refuses a module
+# where one
+# is equal to a mark in use, or is no character: from 55,296 to 57,343, and above 1,114,111.
 MARK = 1_048_576
 
-# The first number that is no character. A file with so many lines has no entry that can be read.
+# The first number that is no character, which no file of a program may have.
 FIRST_NO_CHAR = 55_296
 
 # The most files that the spans of an entry are in: each costs a pass over all its spans.
@@ -459,9 +484,8 @@ def codes_of(units: List[HeldUnit], code: Bytes, spans: Int) -> Result[List[Code
   ok(found)
 end
 
-# A function with the file and the place that its own run says; `<start>` takes them from that of a constant.
-# The offset
-# in the text is not kept.
+# A function with the file and the place that its own run says; `<start>` takes them from that of a constant. The
+# offset in the text is not kept.
 def placed(encoded: Function.Encoded, starts: List[Int], spans: Bytes) -> Function.Encoded
   found = Spans.at(spans, starts[encoded.own])
   encoded.with(function: encoded.function.with(file: found.file, span: found.span))

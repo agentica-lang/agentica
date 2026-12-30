@@ -84,7 +84,7 @@ end
 
 ## The number of each entry in the tables of the program: the functions, the structs and the variants ("Enum.Variant")
 ## by linked name, and the source files and the slots of the constants by stable name. names maps a stable name to its
-## linked name.
+## linked name, and the constant of a regex literal to the name of its function in the program.
 struct Numbers
   functions: Map[String, Int]
   structs: Map[String, Int]
