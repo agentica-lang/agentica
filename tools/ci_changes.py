@@ -43,10 +43,11 @@ C_PATHS = re.compile(
 )
 # `make test-shared` runs VM_PY_TESTS of mk/vm-test.mk: C and any change under tests/ run it, except the paths that only the
 # front-end, CLI, std and BDD tests use (a new helper or fixture runs it by default). test_std_analysis imports
-# test_spec_type_at and test_spec_partial and reads fixtures/frontend/catalog/, so those stay in; tests/test_ci_tools.py
-# checks that no module of VM_PY_TESTS or helper it imports is excluded. Not stdlib/ or compiler/: only C breaks a lock.
+# test_spec_type_at, test_spec_partial and test_spec_lint and reads fixtures/frontend/catalog/, so those stay in;
+# tests/test_ci_tools.py checks that no module of VM_PY_TESTS or helper it imports is excluded. Not stdlib/ or
+# compiler/: only C breaks a lock.
 SHARED_EXCLUDED = re.compile(
-    r"tests/(test_spec_(?!type_at\.py$|partial\.py$)[^/]*\.py$|test_frontend_[^/]*\.py$|test_cli_[^/]*\.py$"
+    r"tests/(test_spec_(?!type_at\.py$|partial\.py$|lint\.py$)[^/]*\.py$|test_frontend_[^/]*\.py$|test_cli_[^/]*\.py$"
     r"|fixtures/frontend/(?!catalog/)|fixtures/cli/|std/|bdd/)"
 )
 
