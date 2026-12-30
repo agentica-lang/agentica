@@ -2,14 +2,19 @@
 ## (Linker.link_programs), which is checked and lowered once, and each file gets bytes of its own that hold what it has
 ## alone (Ir.Root). The bytes run as those of bdd_compile.agc do and differ only in the numbers of the tables. What
 ## does not fit a group is compiled alone, as every file was. Each link reads the files again, but a file whose text is
-## the same is parsed once for the run (Modules.Parses).
+## the same is parsed once for the run (Modules.Parses). The files that they import and that did not change come from
+## the entries of an earlier compile, of a run too, as for a program alone (app/kept_build.agc).
 
+import Checks from "../analysis/check_entries"
 import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
 import Marks from "../aot/marks"
+import Kept from "../app/kept_build"
+import KeptPipeline from "../app/kept_pipeline"
 import Kernels from "../app/kernels"
+import Join from "../bytecode/bytecode_join"
 import Writer from "../bytecode/bytecode_writer"
 import BytecodeCache from "../io/bytecode_cache"
 import BytecodeStore from "../io/bytecode_store"
@@ -56,24 +61,34 @@ def compile(
   done: Fn[Int, Bytes, Result[Void]],
 ) -> Result[Grouped]
   written: Set[Int] = Set.new([])
-  whole = link(files, settings, before.with(used: []))
+  whole = link(files, settings, before.with(used: []), true)
   parses = whole.parses
   case whole.linked
     some(folder) ->
       for group in groups(folder)
-        if group.roots.size == folder.linked.program.roots.size
-          written = written.union(try compile_group(folder, group.roots, settings, done))
-        elsif group.roots.size > 1
+        next if group.roots.size < 2
+
+        members = group.roots.map do |root: String| folder.files[root] end
+        found = whole
+        if group.roots.size < folder.linked.program.roots.size
           # Linked again, so that the numbers of its modules (`@N::`) and nodes (Linker.id_ranges) do not count the
           # other files, and its bytes stay the same when one of those changes.
-          again = link(group.roots.map do |root: String| folder.files[root] end, settings, parses)
-          parses = again.parses
-          case again.linked
-            some(linked) if fitting(linked).size == group.roots.size ->
-              written = written.union(try compile_group(linked, group.roots, settings, done))
-            _ -> next
+          found = link(members, settings, parses, true)
+          parses = found.parses
+        end
+
+        made = try compile_linked(found, group.roots, done)
+        if made.failed
+          found = link(members, settings, parses, false)
+          parses = found.parses
+          suspects = made.taken
+          made = try compile_linked(found, group.roots, done)
+          if !made.at.empty?
+            KeptPipeline.drop(whole.source, suspects)
           end
         end
+
+        written = written.union(made.at)
       end
 
     none -> written = written
@@ -94,16 +109,28 @@ SMALL = 16_384
 # those that reach a file with a call of a Native builtin.
 PASSES = 3
 
+NOTHING = Made(at: Set.new([]))
+
 # Files that linked together, each by the key of its module.
 struct Linked
   files: Map[String, Missed]
   linked: Together.Group
+  taken: Kept.Taken
 end
 
-# The files that linked (`none` when fewer than two did), and the trees after the link.
+# The files that linked (`none` when fewer than two did), where their entries are from, and the trees after the link.
 struct Link
   linked: Optional[Linked]
+  source: KeptPipeline.Source
   parses: Modules.Parses
+end
+
+# The places of the files that a group wrote, whether it stopped where what it took from entries may be at fault, and
+# the keys of what it took.
+struct Made
+  at: Set[Int]
+  failed: Bool = false
+  taken: List[String] = []
 end
 
 # The roots of a group, the keys of their modules and the size of the text of those.
@@ -115,23 +142,39 @@ end
 
 # Links the files, with the trees of `parses`, and lets go of those that no link of the folder read: the first reads
 # every file of the folder, so the trees of the folder before do not wait for its check. One file alone is not linked
-# here, and the trees stay until it is compiled. Of two links to one file only one is here.
-def link(files: List[Missed], settings: Env.Settings, parses: Modules.Parses) -> Link
+# here, and the trees stay until it is compiled. Of two links to one file only one is here. `entries` is false for a
+# link with no entries.
+def link(files: List[Missed], settings: Env.Settings, parses: Modules.Parses, entries: Bool) -> Link
+  source = KeptPipeline.without_entries(settings)
   by_key: Map[String, Missed] = {}
   for file in files
     by_key = by_key.put(real_path(settings, file.path), file)
   end
 
-  return Link(linked: none, parses: parses) if by_key.size < 2
+  return Link(linked: none, source: source, parses: parses) if by_key.size < 2
+
+  if entries
+    source = KeptPipeline.source_of(files[0].path, settings, files[0].plan)
+  end
 
   paths = by_key.values.map do |file: Missed| file.path end
-  loaded = Modules.load_group(paths, settings, false, parses)
-  linked = case Together.of(Linker.link_roots(loaded.roots, settings))
-    some(group) -> some(Linked(files: by_key, linked: group))
+  load = ->(only: Fn[String, Bool], trees: Modules.Parses) {
+    ok(Modules.load_group(paths, source.settings, true, trees, some(only)))
+  }
+
+  walked = Kept.take(load, source.entries, parses, ATS.new())
+  return Link(linked: none, source: source, parses: parses) if !walked.ok?
+
+  taken = walked.unwrap!
+  after = Modules.used_parses(taken.parses)
+  return link(files, settings, after, false) if entries and Kept.one_name?(taken.roots.loaded)
+
+  linked = case Together.of(Linker.link_roots(taken.roots, source.settings))
+    some(group) -> some(Linked(files: by_key, linked: group, taken: taken))
     none -> none
   end
 
-  Link(linked: linked, parses: Modules.used_parses(loaded.parses))
+  Link(linked: linked, source: source, parses: after)
 end
 
 # The roots that may share a program: those with a `main` that reach no module that `apart?` keeps out, and whose
@@ -149,7 +192,7 @@ def fitting(folder: Linked) -> List[String]
 end
 
 # Whether a module keeps the roots that reach it out of a group, because it changes what the VM does with the whole
-# program: --deny-native refuses one with native code (`native_files` finds the rest of it), and the loader refuses one
+# program: --deny-native refuses one with native code (Join.described finds the rest of it), and the loader refuses one
 # that calls a host module it does not have.
 def apart?(module: Linker.LinkedModule) -> Bool = module.host or module.declarations.any?(&extern?)
 
@@ -218,61 +261,100 @@ def added_size(group: Group, sizes: Map[String, Int], key: String) -> Int
   sizes[key]
 end
 
-# Checks and lowers the roots once and writes their files. The result is the places of the files written.
+# Compiles the roots of a link, when all of them still fit.
+def compile_linked(found: Link, roots: List[String], done: Fn[Int, Bytes, Result[Void]]) -> Result[Made]
+  case found.linked
+    some(linked) ->
+      fit = Set.new(fitting(linked))
+      return ok(NOTHING) if !roots.all? { |root: String| fit.include?(root) }
+
+      compile_group(linked, found.source, roots, done)
+    none -> ok(NOTHING)
+  end
+end
+
+# Checks and lowers the roots once and writes their files.
 def compile_group(
   group: Linked,
+  source: KeptPipeline.Source,
   roots: List[String],
-  settings: Env.Settings,
   done: Fn[Int, Bytes, Result[Void]],
-) -> Result[Set[Int]]
+) -> Result[Made]
+  settings = source.settings
+  failed = Made(at: Set.new([]), failed: !group.taken.parts.empty?, taken: group.taken.parts.keys)
   left = roots
   before: List[String] = []
   for _ in 0...PASSES
     # Fewer than two roots share nothing, and the same roots as before would fail the same way.
-    return ok(Set.new([])) if left.size < 2 or left == before
+    return ok(NOTHING) if left.size < 2 or left == before
 
     before = left
     linked = Together.slice(group.linked, left)
-    case Front.check_linked(linked, settings)
+    checking = Kept.check(linked, settings, group.taken)
+    return ok(failed) if !checking.ok?
+
+    case checking.unwrap!
       Front.Outcome.Rejected(problem) ->
-        left = Together.without(group.linked, left, broken_files(linked, settings).add(problem.file))
+        left = Together.without(group.linked, left, broken_files(linked, settings, group.taken).add(problem.file))
 
       Front.Outcome.Done(front) ->
-        case Lowering.lower_roots(linked, front.checked, group.linked.reached)
-          Lowering.Lowered.Failed(_) -> return ok(Set.new([]))
-          Lowering.Lowered.Done(program) ->
-            marked = Kernels.marked(program, Marks.of(front.checked))
-            alone = native_files(program).union(built_alone(program, marked, settings))
-            return write(group, program, marked, settings, done) if alone.empty?
+        coding = Kept.code(front, group.taken)
+        return ok(failed) if !coding.ok?
 
-            left = Together.without(group.linked, left, alone)
+        coded = coding.unwrap!
+        describing = Join.described(coded.lowered.program, coded.encoded.units)
+        return ok(failed) if !describing.ok?
+
+        described = describing.unwrap!
+        program = described.program
+        marked = Kernels.marked(program, Marks.of(front.checked))
+        native = described.facts.native.map do |index: Int| program.functions[index] end
+        alone = files_of(program, native).union(built_alone(program, marked, settings))
+        if alone.empty?
+          reaches = left.map do |root: String| modules_of(group, root) end
+          lowered = coded.lowered.with(program: program)
+          reads = (try Kept.lowered_of(coded.taken)).reads
+          rooted = Lowering.with_roots(lowered, described.facts, front.checked, reaches, reads)
+          sharing = Writer.write_shared(rooted, settings.version, coded.encoded.units)
+          case sharing
+            Writer.Sharing.Failed(_) -> return ok(failed)
+            Writer.Sharing.Done(shared) ->
+              at = try write(group, rooted, shared, marked, settings, done)
+              if source.store.some?
+                KeptPipeline.keep(source, Kept.entries_of(coded, source.entries), coded.taken.parts.keys)
+              end
+
+              return ok(Made(at: at))
+          end
         end
+
+        left = Together.without(group.linked, left, alone)
     end
   end
 
-  ok(Set.new([]))
+  ok(NOTHING)
 end
 
-# The files with a function that calls a Native builtin. The table of the builtins is one for the whole group, and
-# --deny-native refuses a program for a name in it (vm/loader.c).
-def native_files(program: Ir.Program) -> Set[String]
-  calling = program.functions.select do |function: Ir.Function| function.body.any?(&native?) end
-  Set.new(calling.map do |function: Ir.Function| program.sources[function.file].file end)
+def modules_of(group: Linked, root: String) -> List[Linker.LinkedModule]
+  group.linked.reached[root].map do |key: String| group.linked.modules[key] end
+end
+
+def files_of(program: Ir.Program, functions: List[Ir.Function]) -> Set[String]
+  Set.new(functions.map do |function: Ir.Function| program.sources[function.file].file end)
 end
 
 # The files that are compiled alone to build their C, as a library is of the bytecode of one program.
 def built_alone(program: Ir.Program, marked: List[Ir.Function], settings: Env.Settings) -> Set[String]
   case settings.aot
-    Env.Aot.Build(_, _, _) -> Set.new(marked.map do |function: Ir.Function| program.sources[function.file].file end)
+    Env.Aot.Build(_, _, _) -> files_of(program, marked)
     _ -> Set.new([])
   end
 end
 
-def native?(instr: Ir.Instr) -> Bool = instr.op == "call-builtin" and instr.name.start_with?("Native.")
-
 # The files with a problem in the body of a function, all found in one check.
-def broken_files(linked: Linker.Linked, settings: Env.Settings) -> Set[String]
-  case Checker.check_recovering(linked, settings)
+def broken_files(linked: Linker.Linked, settings: Env.Settings, taken: Kept.Taken) -> Set[String]
+  clean = Checks.clean_of(taken.roots.loaded)
+  case Checker.check_recovering_taking(linked, settings, clean.keys, clean.constants)
     Checker.Recovering.Done(found) -> Set.new(found.problems.map do |problem: Problems.Problem| problem.file end)
     Checker.Recovering.Failed(problem) -> Set.new([problem.file])
   end
@@ -282,33 +364,30 @@ end
 def write(
   group: Linked,
   program: Ir.Program,
+  shared: Writer.Shared,
   marked: List[Ir.Function],
   settings: Env.Settings,
   done: Fn[Int, Bytes, Result[Void]],
 ) -> Result[Set[Int]]
   written: Set[Int] = Set.new([])
-  case Writer.write_shared(program, settings.version)
-    Writer.Sharing.Failed(_) -> return ok(written)
-    Writer.Sharing.Done(shared) ->
-      for at in 0...program.roots.size
-        case Writer.root_file(shared, at)
-          Writer.Written.Failed(_) -> next
-          Writer.Written.Done(bytes) ->
-            key = program.roots[at].key
-            own = group.linked.reached[key].map do |name: String| group.linked.modules[name] end
-            kernels = BytecodeCache.Kernels.Unmarked
-            # With no C to build, a file that reaches a marked function is written here, and its entry says so.
-            files = Set.new(own.map do |module: Linker.LinkedModule| module.file end)
-            reached = marked.select do |function: Ir.Function| files.include?(program.sources[function.file].file) end
-            if reached.size > 0
-              kernels = Kernels.not_built(program, reached, group.files[key].path, settings)
-            end
-
-            BytecodeStore.store(group.files[key].plan, settings, own, bytes, kernels)
-            try done.call(group.files[key].at, bytes)
-            written = written.add(group.files[key].at)
+  for at in 0...program.roots.size
+    case Writer.root_file(shared, at)
+      Writer.Written.Failed(_) -> next
+      Writer.Written.Done(bytes) ->
+        key = program.roots[at].key
+        own = modules_of(group, key)
+        kernels = BytecodeCache.Kernels.Unmarked
+        # With no C to build, a file that reaches a marked function is written here, and its entry says so.
+        files = Set.new(own.map do |module: Linker.LinkedModule| module.file end)
+        reached = marked.select do |function: Ir.Function| files.include?(program.sources[function.file].file) end
+        if reached.size > 0
+          kernels = Kernels.not_built(program, reached, group.files[key].path, settings)
         end
-      end
+
+        BytecodeStore.store(group.files[key].plan, settings, own, bytes, kernels)
+        try done.call(group.files[key].at, bytes)
+        written = written.add(group.files[key].at)
+    end
   end
 
   ok(written)

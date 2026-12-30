@@ -5,6 +5,7 @@
 import Ir from "../lower/ir"
 import Names from "../lower/lower_names"
 import Ref from "../lower/lower_ref"
+import Roots from "../lower/lower_roots"
 import Types from "../syntax/types"
 import Wire from "bytecode_bytes"
 import Failure from "bytecode_failure"
@@ -32,6 +33,12 @@ end
 struct Known
   values: List[Bytes]
   runs: List[Int]
+end
+
+## A program with its functions in order, with no body but for `<start>`, and what they name.
+struct Described
+  program: Ir.Program
+  facts: Roots.Facts
 end
 
 struct Step
@@ -91,10 +98,49 @@ def met(units: List[Unit.Unit], first: String) -> List[Unit.Unit]
   end
 end
 
+## The program, which has units and no functions yet (Ir.Linked), with the functions that the join makes of them.
+def described(program: Ir.Program, units: List[Unit.Unit]) -> Result[Described]
+  linked = program.linked.unwrap!
+  site = Site(program: program, numbers: linked.numbers)
+  first = units.map { |unit: Unit.Unit| unit.functions.size }.sum + linked.starts.size
+  heads: List[Named] = []
+  blocks: List[Named] = []
+  for unit in units
+    named = try all_named(site, unit, first)
+    heads = heads.concat(named.take(unit.functions.size))
+    blocks = blocks.concat(named.drop(unit.functions.size))
+    first += unit.blocks.size
+  end
+
+  # Nothing calls `<start>`: a root has a start of its own.
+  starts = linked.starts.map do |start: Ir.Function| Named(function: start, calls: [], reads: [], native: false) end
+  table = heads.concat(starts).concat(blocks)
+  native = (0...table.size).to_a.select do |index: Int| table[index].native end
+  ok(
+    Described(
+      program: program.with(functions: table.map { |named: Named| named.function }),
+      facts: Roots.Facts(
+        calls: table.map { |named: Named| named.calls },
+        reads: table.map { |named: Named| named.reads },
+        native: native,
+      ),
+    ),
+  )
+end
+
 ## A unit of which nothing is joined yet.
 def nothing_known() -> Known = Known(values: [], runs: [])
 
 private
+
+# A function with no body, the numbers of the functions and of the constants that its values name, and whether one is a
+# Native builtin.
+struct Named
+  function: Ir.Function
+  calls: List[Int]
+  reads: List[Int]
+  native: Bool
+end
 
 struct Resolved
   tables: Function.Tables
@@ -118,6 +164,37 @@ struct Filled
   tables: Function.Tables
   values: List[Bytes]
   code: List[Bytes]
+end
+
+# The functions of the unit and then its blocks, of which the first has the number `blocks`.
+def all_named(site: Site, unit: Unit.Unit, blocks: Int) -> Result[List[Named]]
+  found: List[Named] = []
+  for encoded in unit.functions.concat(unit.blocks)
+    calls: List[Int] = []
+    reads: List[Int] = []
+    native = false
+    values = (0...(encoded.holes.size / 2)).to_a.map { |hole: Int| encoded.holes[hole * 2 + 1] }
+    for value in values.uniq
+      case unit.values[value]
+        Function.Value.Builtin(name, _) -> native = native or name.start_with?("Native.")
+        Function.Value.Number(ref, added) ->
+          case ref
+            Ref.Ref.Function(_) -> calls = calls.push(try number_of(site, ref, blocks))
+            Ref.Ref.Block -> calls = calls.push(blocks + added)
+            Ref.Ref.Slot(_) -> reads = reads.push(try number_of(site, ref, blocks))
+            _ -> next
+          end
+
+        _ -> next
+      end
+    end
+
+    name = site.numbers.names.get(encoded.function.name, encoded.function.name)
+    function = encoded.function.with(name: name, file: unit.file)
+    found = found.push(Named(function: function, calls: calls, reads: reads, native: native))
+  end
+
+  ok(found)
 end
 
 # The runs in `common` of the unit, and those that are in `keys`. A unit that was read has no keys, but the bytes.

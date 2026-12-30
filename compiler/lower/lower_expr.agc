@@ -260,14 +260,14 @@ def lower_call(
   elsif prelude
     # The span of each argument follows the span of the call, so the VM can name the argument a prelude function
     # rejects (docs/vm/03-ir-and-bytecode.md).
-    fx = Lowering.emit_callee(fx, "call", base, target, 0, builtin_spans(node, shape))
+    fx = Lowering.emit_named(fx, "call", [base, 0], target, builtin_spans(node, shape))
   else
     op = "call"
     if tail
       op = "tail-call"
     end
 
-    fx = Lowering.emit_callee(fx, op, base, target, 0, [span])
+    fx = Lowering.emit_named(fx, op, [base, 0], target, [span])
   end
 
   if want >= 0
@@ -767,7 +767,7 @@ def lower_const_read(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.ConstRef, want:
 
   case read.unwrap!
     Lowering.Read.Literal(value) -> fx = Lowering.emit_const(made.fx, made.slot, value, node.span)
-    Lowering.Read.Slot -> fx = Lowering.emit_read(made.fx, made.slot, node.name, node.span)
+    Lowering.Read.Slot -> fx = Lowering.emit_named(made.fx, "global", [made.slot, 0], node.name, [node.span])
   end
 
   ok(Lowering.Out(fx: fx, slot: made.slot))
@@ -1289,7 +1289,7 @@ def lower_closure(
       fx = Lowering.emit_at(fx, "move", [want, slot], span)
     end
 
-    return Lowering.Out(fx: Lowering.emit_callee(fx, "closure", want, name, index, [span]), slot: want)
+    return Lowering.Out(fx: Lowering.emit_named(fx, "closure", [want, index], name, [span]), slot: want)
   end
 
   saved = fx.next
@@ -1307,7 +1307,7 @@ def lower_closure(
     at += 1
   end
 
-  fx = Lowering.emit_callee(fx, "closure", base, name, index, [span])
+  fx = Lowering.emit_named(fx, "closure", [base, index], name, [span])
   if want >= 0
     fx = Lowering.emit_at(fx, "move", [want, base], span)
     return Lowering.Out(fx: fx.with(next: saved), slot: want)

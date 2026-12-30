@@ -48,8 +48,12 @@ the programming skill or the site).
   left to the compile alone, which gives the diagnostic. What the VM or the
   output of a program takes from the whole program (a number, a linked name, a
   builtin that is missing) must be the same alone, or the file stays out of the
-  group (`fitting`, `native_files`, `root_of`). So does a test file that
-  another file imports, which may have been read as a module.
+  group (`fitting`, `Roots.Facts.native`, `root_of`). So does a test file that
+  another file imports, which may have been read as a module. The imported
+  files that did not change come from the entries of a run
+  (`app/kept_build.agc`), so what a function calls and reads is read from its
+  encoded code (`Join.described`), not from the lowering. When a step fails
+  with entries, the group is compiled again without them.
   `tests/test_unit_test_groups.py` compares both.
 - Each link of a run reads its files again but takes the trees of the links
   before it for the texts that did not change (`Modules.Parses`), so node ids

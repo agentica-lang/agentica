@@ -373,10 +373,11 @@ def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Pars
 end
 
 ## Like `load_checked` with stubs, for a compile that has the code of the files that `only` says (app/kept_build.agc):
-## no other file is parsed from a stub or is ever `clean`.
-def load_kept(root: String, settings: Env.Settings, only: Fn[String, Bool], parses: Parses) -> Result[Shared]
+## no other file is parsed from a stub or is ever `clean`. The walk has no root by name, as load_group gives them.
+def load_kept(root: String, settings: Env.Settings, only: Fn[String, Bool], parses: Parses) -> Result[Group]
   walk = empty_walk(false, parses).with(cached: true, stubs: true, keeps: true, only: some(only))
-  ok(shared_of(try load_root(settings, walk, root)))
+  found = shared_of(try load_root(settings, walk, root))
+  ok(Group(roots: Roots(loaded: found.loaded, entries: []), parses: found.parses))
 end
 
 ## Loads several roots into one set of modules: a file that two roots reach is read, parsed and entered once, and every
@@ -387,14 +388,20 @@ def load_roots(roots: List[String], settings: Env.Settings, parses: Parses) -> R
   load_each(roots, settings, empty_walk(true, parses)).roots
 end
 
-## Loads roots as `load_roots` does, for a check of all of them at once (analysis/check_group.agc), with the check
-## cache of the workspace as `load_checked` uses it. A root is parsed in full and is never `clean`, also when another
-## root imports it. The trees of a root that did not load are kept too, so a file that many roots import is parsed once
-## even then.
-def load_group(roots: List[String], settings: Env.Settings, stubs: Bool, parses: Parses) -> Group
+## Loads roots as `load_roots` does, for a check of all of them at once (analysis/check_group.agc, bdd/bdd_group.agc),
+## with the check cache of the workspace as `load_checked` uses it, or as `load_kept` does with `only`. A root is
+## parsed in full and is never `clean`, also when another root imports it. The trees of a root that did not load are
+## kept too, so a file that many roots import is parsed once even then.
+def load_group(
+  roots: List[String],
+  settings: Env.Settings,
+  stubs: Bool,
+  parses: Parses,
+  only: Optional[Fn[String, Bool]] = none,
+) -> Group
   use = settings.workspace.check_cache.on
   whole = Set.new(roots.map do |root: String| settings.workspace.real_path.call(root).unwrap_or(root) end)
-  walk = empty_walk(true, parses).with(cached: use, stubs: use and stubs, keeps: true, whole: some(whole))
+  walk = empty_walk(true, parses).with(cached: use, stubs: use and stubs, keeps: true, whole: some(whole), only: only)
   load_each(roots, settings, walk)
 end
 

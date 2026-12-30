@@ -150,8 +150,7 @@ end
 ## labels made, the labels `next` and `break` jump to (-1 outside a loop), the instructions to put after the next
 ## statement's `step` (the read of the element of a `for`), the files of the instructions (Named.files) and the place
 ## there of the current one, and, shared with the blocks lowered inside it, the block functions made so far in the unit
-## by their number, and the next number. callees and reads are those of Named, and names maps a linked name to its
-## stable name.
+## by their number, and the next number. names maps a linked name to its stable name.
 struct Fx
   code: List[Ir.Instr]
   next: Int
@@ -167,8 +166,6 @@ struct Fx
   files: List[String]
   blocks: Map[Int, Ir.Named]
   block_count: Int
-  callees: List[Ir.Callee]
-  reads: List[String]
   names: Map[String, String]
 end
 
@@ -194,8 +191,6 @@ def fresh(names: Map[String, String], file: String, blocks: Map[Int, Ir.Named], 
     files: [names[file]],
     blocks: blocks,
     block_count: block_count,
-    callees: [],
-    reads: [],
     names: names,
   )
 end
@@ -260,17 +255,6 @@ def emit_named(fx: Fx, op: String, args: List[Int], name: String, spans: List[So
   named = fx.names.get(name, name)
   made = Ir.Instr(op: op, args: args, imm: Ir.Imm.Void, name: named, file: fx.file, spans: spans)
   fx.with(code: fx.code.push(made))
-end
-
-## `emit_named` for a call or a `closure`; block is the number of the block, or 0 for a function.
-def emit_callee(fx: Fx, op: String, base: Int, name: String, block: Int, spans: List[Source.Span]) -> Fx
-  callee = Ir.Callee(name: fx.names.get(name, name), block: block)
-  emit_named(fx.with(callees: fx.callees.push(callee)), op, [base, block], name, spans)
-end
-
-## `emit_named` for the read of a module constant.
-def emit_read(fx: Fx, dst: Int, name: String, span: Source.Span) -> Fx
-  emit_named(fx.with(reads: fx.reads.push(fx.names.get(name, name))), "global", [dst, 0], name, [span])
 end
 
 ## The state with a `const` of the type of a JSON target or a codec, which the join turns into what the VM finds it by.

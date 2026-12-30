@@ -94,9 +94,9 @@ end
 ## session's child loads over that program (vm/loader.c, a session load). Over no tables, it is the whole file.
 def write_over(program: Ir.Program, version: String, seed: Function.Tables) -> Over = over(program, version, seed, [])
 
-## Writes what the roots of the program share; `root_file` then gives the file of each.
-def write_shared(program: Ir.Program, version: String) -> Sharing
-  result = shared(program, version)
+## Writes what the roots of the program share, with the units of its codes; `root_file` then gives the file of each.
+def write_shared(program: Ir.Program, version: String, units: List[Unit.Unit]) -> Sharing
+  result = shared(program, version, units)
   return Sharing.Done(result.unwrap!) if result.ok?
 
   Sharing.Failed(Problems.unpack(result.message))
@@ -261,8 +261,8 @@ def build(program: Ir.Program, version: String, seed: Function.Tables, units: Li
 end
 
 # Everything `root_file` needs that does not depend on the root.
-def shared(program: Ir.Program, version: String) -> Result[Shared]
-  sections = try encoded(program, no_tables(), [])
+def shared(program: Ir.Program, version: String, units: List[Unit.Unit]) -> Result[Shared]
+  sections = try encoded(program, no_tables(), units)
   spans = try Wire.join(sections.tables.spans.chunks)
   ok(Shared(program: program, version: version, sections: sections, spans: spans.drop(Spans.SPAN_SIZE)))
 end

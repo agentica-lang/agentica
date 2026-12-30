@@ -1171,7 +1171,7 @@ def linked(session: Session, verb: String, rest: List[String], plan: BytecodeCac
   source = rest[0]
   return listed(session, source) if session.options.dump or session.options.dump_ir
 
-  case KeptPipeline.compile(source, session.settings, plan)
+  case KeptPipeline.compile(source, session.settings, plan, Modules.no_parses()).compiled
     KeptPipeline.Compiled.Rejected(problem) -> reject(session, problem, source, 1)
     KeptPipeline.Compiled.Program(bytes, kernels, modules, taken) ->
       if verb == "compile"

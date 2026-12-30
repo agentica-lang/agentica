@@ -57,10 +57,10 @@ end
 
 ## The linked names of the constants of `modules`, which passed `check_all`, in the initialization order they have when
 ## the modules are linked in this order: a program that was linked with others (Linker.link_programs) runs its own
-## constants in the order of its own link.
-def order(modules: List[Linker.LinkedModule]) -> List[String]
+## constants in the order of its own link. reads is that of Reuse.Lowered.
+def order(modules: List[Linker.LinkedModule], reads: Map[String, List[String]]) -> List[String]
   entries = collect(modules, Set.new([]))
-  case order_of(entries, {})
+  case order_of(entries, reads)
     Ordering.Done(found) -> found.map do |index: Int| entries[index].decl.name end
     Ordering.Cycle(_, _) -> []
   end

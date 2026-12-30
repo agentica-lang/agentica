@@ -358,7 +358,10 @@ def test_a_folder_reports_what_one_run_for_each_file_reports(project, tmp_path, 
                     total[line] = total.get(line, 0) + count
     together = private(tmp_path / "together")
     refused = {"native", "native_call", "host_call"} if "--deny-native" in options else set()
-    for _ in ("compiled", "from the cache"):
+    for step in ("compiled", "from the cache", "from the entries of the files they import"):
+        if step.startswith("from the entries"):
+            for path in (together / "bytecode").glob("*.agcb"):
+                path.unlink()
         code, files = report(project, together, *options, "test")
         assert [name for name, one, other in zip(NAMES, files, alone) if one != other] == []
         assert len(files) == len(alone) == len(NAMES)

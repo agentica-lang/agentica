@@ -60,20 +60,11 @@ end
 
 ## A lowered function before the join, which puts in the numbers of the program: an instruction holds the stable name
 ## (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (Lowering.emit_named), and
-## the number of a file is the place of its key in `files`, the function's own first. callees are the functions and
-## blocks that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a
-## native function are still those of the program (lower_keep.agc).
+## the number of a file is the place of its key in `files`, the function's own first. The numbers of structs and enums
+## in the signature of a native function are still those of the program (lower_keep.agc).
 struct Named
   function: Function
   files: List[String]
-  callees: List[Callee] = []
-  reads: List[String] = []
-end
-
-## A function by its stable name, or a block of the same unit: BLOCK_NAME and its number there.
-struct Callee
-  name: String
-  block: Int
 end
 
 ## A declared function or a kept constant, with the block functions made in it, by their number in it.
@@ -168,7 +159,7 @@ end
 ## the linker prefix of a std/ module ("@3::") to the alias the program imports it with ("HTTP"), so the bytecode names
 ## its records and enums as written (HTTP.Download). linked, when there is one, is the program before the join: the
 ## writer reads it and not functions. Only a program that nothing changes before it is written has it
-## (Lowering.lower_for_writer, which leaves functions empty, and lower_roots).
+## (Lowering.lower_for_writer and lower_kept, which leave functions empty).
 struct Program
   sources: List[SourceFile]
   structs: List[StructDef]
@@ -184,7 +175,7 @@ struct Program
   linked: Optional[Linked] = none
 end
 
-## One root of a program that several share (Lowering.lower_roots): what its own file has, so that the bytes written
+## One root of a program that several share (Lowering.with_roots): what its own file has, so that the bytes written
 ## for it run as those of a compile of the root alone. key is the module of the root, span its span and file its
 ## source. functions are the indexes of the functions the root has alone, and sources those of its source files. entry
 ## and globals are those of Program. start is its `<start>`, which stands in the place of the program's (`none` when no

@@ -10,19 +10,23 @@ import Source from "../syntax/source"
 import Ir from "ir"
 
 ## What the bodies of a program say, one list for each function by its index: the functions that it names, and the
-## slots of the constants that it reads (Join.facts). Made once for all the roots.
+## slots of the constants that it reads (Join.described). native has the functions that
+## call a Native builtin. Made once for all the roots.
 struct Facts
   calls: List[List[Int]]
   reads: List[List[Int]]
+  native: List[Int]
 end
 
 ## The root whose modules are `reach`, itself first, with the constants `kept` (linked names) in their initialization
-## order. by_name has the index of each declared function. `none` when the root does not fit: it has two instances of a
-## template whose names print alike, or its start could read a constant that it does not build (`set_before_read?`).
+## order. declared are the functions of those modules by index, and by_name has the index of each function. `none` when
+## the root does not fit: it has two instances of a template whose names print alike, or its start could read a
+## constant that it does not build (`set_before_read?`).
 def root_of(
   program: Ir.Program,
   facts: Facts,
   reach: List[Linker.LinkedModule],
+  declared: List[Int],
   kept: List[String],
   by_name: Map[String, Int],
   written: Map[String, String],
@@ -33,7 +37,7 @@ def root_of(
   start: Optional[Ir.Function] = none
   entry = main
   globals = 0
-  functions = reached_functions(facts, declared(reach, by_name))
+  functions = reached_functions(facts, declared)
   if functions.to_a.any? do |index: Int| !facts.reads[index].empty? end
     built = start_of(program, kept, main, file, span)
     return none if !set_before_read?(facts, built)
@@ -85,20 +89,6 @@ private
 
 def source_index(program: Ir.Program, file: String) -> Int
   program.sources.find_index { |source: Ir.SourceFile| source.file == file }.unwrap!
-end
-
-def declared(reach: List[Linker.LinkedModule], by_name: Map[String, Int]) -> List[Int]
-  found: List[Int] = []
-  for module in reach
-    for decl in module.declarations
-      case decl
-        Ast.Decl.Function(node) if by_name.has_key?(node.name) -> found = found.push(by_name[node.name])
-        _ -> next
-      end
-    end
-  end
-
-  found
 end
 
 def defaulted?(decl: Ast.Decl) -> Bool
