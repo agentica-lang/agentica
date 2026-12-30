@@ -39,6 +39,31 @@ def holds?(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool,
   buffers.any? do |held: Buffer| held.names.key == key end
 end
 
+## `buffers` for a question about the files `paths`: a buffer whose file one of them names in another spelling answers
+## to that one too. The path is resolved here, once, and not at each read (`find`), since a link reads every file of a
+## project and names the ones that are imported by their canonical path.
+def asked(buffers: List[Buffer], workspace: Workspace.Workspace, windows: Bool, paths: List[String]) -> List[Buffer]
+  return buffers if buffers.empty?
+
+  known = buffers
+  for path in paths
+    next if find(known, path).size > 0
+
+    # The file that the system opens for the path, which after a link and ".." may not be the one of the folded text.
+    # An answer looks for its file by the absolute path too, which the disk does not resolve for a file it lacks.
+    real = workspace.real_path.call(path)
+    if real.ok?
+      same = find_key(buffers, real.unwrap!)
+      known = known.concat(same.map do |held: Buffer| held.with(names: held.names.with(typed: path)) end)
+    else
+      names = names_for(workspace, windows, path)
+      known = known.concat(find_key(buffers, names.key).map do |held: Buffer| held.with(names: names) end)
+    end
+  end
+
+  known
+end
+
 ## `workspace` with the content of every buffer. A read of a buffer's file, or of its absolute or canonical path, gives
 ## the buffer; `file_exists` says yes and `real_path` gives the canonical path even when the disk has no such file.
 def over(workspace: Workspace.Workspace, buffers: List[Buffer]) -> Workspace.Workspace
@@ -105,6 +130,10 @@ end
 
 def without_key(buffers: List[Buffer], key: String) -> List[Buffer]
   buffers.filter do |held: Buffer| held.names.key != key end
+end
+
+def find_key(buffers: List[Buffer], key: String) -> List[Buffer]
+  buffers.filter do |held: Buffer| held.names.key == key end
 end
 
 # The buffer for `path`: none or one in a list.
