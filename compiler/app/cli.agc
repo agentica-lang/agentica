@@ -75,8 +75,8 @@ import Reply from "cli_reply"
 import CliRun from "cli_run"
 import CliSession from "cli_session"
 import Texts from "cli_text"
+import KeptPipeline from "kept_pipeline"
 import Kernels from "kernels"
-import Pipeline from "pipeline"
 
 ## Runs the command line `args` (the words after the program name) and gives the exit status. Everything it writes goes
 ## to the standard streams of this process. `cache_missed` says that the launcher (cli_hit.agc) looked for the cache
@@ -1049,13 +1049,17 @@ def noticed(session: Session, verb: String, source: String) -> Session
   session.with(compiling_since: Time.monotonic_ms)
 end
 
-def compiled(session: Session, source: String, modules: Int) -> Void
+def compiled(session: Session, source: String, modules: Int, taken: Int) -> Void
   return if session.compiling_since < 0
 
   took = Time.monotonic_ms - session.compiling_since
   counted = "#{modules} modules"
   if modules == 1
     counted = "1 module"
+  end
+
+  if taken > 0
+    counted = "#{counted}, #{modules - taken} compiled"
   end
 
   IO.warn("Compiled #{source} (#{counted}) in #{took / 1000}.#{took % 1000 / 100}s")
@@ -1165,33 +1169,31 @@ end
 
 def linked(session: Session, verb: String, rest: List[String], plan: BytecodeCache.Plan) -> Int
   source = rest[0]
-  case Front.check_file(source, session.settings)
-    Front.Outcome.Rejected(problem) -> reject(session, problem, source, 1)
-    Front.Outcome.Done(front) -> checked(session, verb, rest, front, plan)
-  end
-end
+  return listed(session, source) if session.options.dump or session.options.dump_ir
 
-# What is done with a program that checked, in a fixed order.
-def checked(session: Session, verb: String, rest: List[String], front: Front.Checked, plan: BytecodeCache.Plan) -> Int
-  source = rest[0]
-  if session.options.dump
-    return emit(Reply.printed("#{CheckText.program_text(front.linked, front.checked)}\n"))
-  elsif session.options.dump_ir
-    return dump_ir(session, source, front)
-  end
-
-  case Pipeline.build_cached(front, session.settings, plan)
-    Pipeline.Compiled.Rejected(problem) -> reject(session, problem, source, 1)
-    Pipeline.Compiled.Bytes(bytes, kernels) ->
+  case KeptPipeline.compile(source, session.settings, plan)
+    KeptPipeline.Compiled.Rejected(problem) -> reject(session, problem, source, 1)
+    KeptPipeline.Compiled.Program(bytes, kernels, modules, taken) ->
       if verb == "compile"
-        libraries = BytecodeStore.cached_libraries(session.settings, front.linked.modules)
+        libraries = BytecodeStore.cached_libraries(session.settings, modules)
         return saved(session, rest[2], bytes, libraries, kernels)
       end
 
       return ahead_done(session, source, "compiled") if verb == AHEAD
 
-      compiled(session, source, front.linked.modules.size)
+      compiled(session, source, modules.size, taken)
       start(session, rest, bytes, kernels)
+  end
+end
+
+# `--dump` and `--dump-ir`.
+def listed(session: Session, source: String) -> Int
+  case Front.check_file(source, session.settings)
+    Front.Outcome.Rejected(problem) -> reject(session, problem, source, 1)
+    Front.Outcome.Done(front) ->
+      return dump_ir(session, source, front) if !session.options.dump
+
+      emit(Reply.printed("#{CheckText.program_text(front.linked, front.checked)}\n"))
   end
 end
 

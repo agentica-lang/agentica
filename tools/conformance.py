@@ -120,13 +120,13 @@ _NEEDS_POSIX = frozenset({
     "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test.py", "tests/test_unit_test_groups.py",
     "tests/test_check_groups.py", "tests/test_std_code.py", "tests/test_vm_main_thread.py", "tests/test_cli_aot.py",
     "tests/test_vm_aot.py",
-    "tests/test_cli_build.py",
+    "tests/test_cli_build.py", "tests/test_kept_on_disk.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",
     "tests/test_vm_multicore.py", "tests/test_vm_dns.py", "tests/test_vm_http_timeouts.py",
     "tests/test_vm_list_float32.py", "tests/test_filesystem.py", "tests/test_vm_udp.py", "tests/test_vm_aot.py",
-    "tests/test_cli_aot.py", "tests/test_vm_carried.py",
+    "tests/test_cli_aot.py", "tests/test_vm_carried.py", "tests/test_kept_on_disk.py",
 })
 _NEEDS_WINDOWS = WINDOWS_ONLY_MODULES | {"tests/test_bytecode_cache.py", "tests/test_check_cache.py",
                                          "tests/test_terminal.py", "tests/test_cli_build.py"}
@@ -159,6 +159,7 @@ AREAS = {
             "tests/test_vm_diff_8.py",
             "tests/test_single_binary.py", "tests/test_stdlib_distribution.py", "tests/test_bytecode_cache.py",
             "tests/test_prop_cache_compiler.py", "tests/test_check_cache.py", "tests/test_cli_coverage.py",
+            "tests/test_kept_on_disk.py",
             "tests/test_cli_compile.py", "tests/test_vm_carried.py", "tests/test_cli_build.py", "tests/test_cli_aot.py",
             "tests/test_exe_macho.py",
         ],

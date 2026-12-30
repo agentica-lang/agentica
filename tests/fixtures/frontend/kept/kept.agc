@@ -10,6 +10,13 @@ import Workspace from "../../../../compiler/modules/workspace"
 # The entries of the check cache, by key.
 CHECKED: ATS[String, String] = ATS.new()
 
+struct Built
+  result: Pipeline.Compiled
+  entries: Map[String, Bytes] = {}
+  taken: Int = 0
+  whole: String = ""
+end
+
 # `STDLIB` reads lines `KIND ROOT` and compiles each root with the entries that the lines before left, and then with
 # none. It prints `same`, `rejected CODE` or `ANOTHER` and both answers, how many files came from an entry, and why the
 # program was compiled whole. A check with the entries that the compile left in the check cache must say what one
@@ -36,11 +43,9 @@ def main() -> Void
     given = changed(words[0], entries)
 
     start = Time.monotonic_ns()
-    built = Kept.compile(words[1], cached.with(test_file: words[0] == "test"), given)
-    if built.whole == ""
-      for key in built.entries.keys
-        entries = entries.put(key, built.entries[key])
-      end
+    built = compile(words[1], cached.with(test_file: words[0] == "test"), given)
+    for key in built.entries.keys
+      entries = entries.put(key, built.entries[key])
     end
 
     answer = "#{(Time.monotonic_ns() - start) / 1_000_000}"
@@ -53,6 +58,17 @@ def main() -> Void
     end
 
     puts("#{answer} taken=#{built.taken} whole=#{built.whole}")
+  end
+end
+
+def compile(path: String, settings: Env.Settings, given: Map[String, Bytes]) -> Built
+  entries = Kept.Entries(compiler: "one", has: ->(key) { given.has_key?(key) }, read: ->(key) { ok(given[key]) })
+  case Kept.compile(path, settings, entries)
+    Kept.Compiled.Program(built) ->
+      result = Pipeline.Compiled.Bytes(built.bytes, "")
+      Built(result: result, entries: built.entries, taken: built.taken.size)
+    Kept.Compiled.Rejected(problem, taken) -> Built(result: Pipeline.Compiled.Rejected(problem), taken: taken)
+    Kept.Compiled.Whole(reason, _, _) -> Built(result: Pipeline.compile(path, settings), whole: reason)
   end
 end
 

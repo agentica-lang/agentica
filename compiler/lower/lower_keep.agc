@@ -45,8 +45,10 @@ def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.P
       found = found.put(module.key, "a template")
     elsif copying.include?(Linker.file_of(files, module.first_id))
       found = found.put(module.key, "a call of a template")
-    elsif parts[at].units.any?(&layout?)
+    elsif parts[at].units.any? { |unit: Ir.Unit| calls?(unit, NATIVE_LAYOUTS) }
       found = found.put(module.key, "the layout of a C struct")
+    elsif parts[at].units.any? { |unit: Ir.Unit| calls?(unit, LOADS) }
+      found = found.put(module.key, "a native library by its path")
     elsif parts[at].constants.concat(parts[at].regexes).any?(&unlowered?)
       found = found.put(module.key, "a constant that does not lower")
     end
@@ -79,6 +81,10 @@ def refused(linked: Linker.Linked, checked: Checker.Checked, parts: List[State.P
 end
 
 private
+
+# The builtins whose library is a name of the manifest (modules/rewrite.agc): the file that it is changes with the
+# flags and the C compiler of a run, which the key of an entry does not have.
+LOADS = Set.new(["Native.load", "Native.load_declared", "Native.function?"])
 
 # A kernel is compiled to C with the functions it calls, from their final bytecode.
 def with_kernels(
@@ -123,11 +129,11 @@ end
 
 def unlowered?(constant: State.Constant) -> Bool = constant.literal.none? and constant.unit.none?
 
-def layout?(unit: Ir.Unit) -> Bool
+def calls?(unit: Ir.Unit, builtins: Set[String]) -> Bool
   [unit.function]
     .concat(unit.blocks.values)
     .any? do |named: Ir.Named|
-      named.function.body.any? do |instr| instr.op == "call-builtin" and NATIVE_LAYOUTS.include?(instr.name) end
+      named.function.body.any? do |instr| instr.op == "call-builtin" and builtins.include?(instr.name) end
     end
 end
 

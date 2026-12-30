@@ -42,9 +42,10 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     (`test_std_analysis.py` compares cached and uncached answers).
     `Analysis.entry` and `adopt` move a root between sessions with
     `Cache.alone`, never merged, since two caches' ids can overlap.
-  - Check cache (`modules/check_cache.agc`, `io/check_cache.agc`; `check` and
-    `type-at` only): one file per imported source in `_build/check/`, holding
-    digests and a same-length stub (bodies and private functions blanked, except
+  - Check cache (`modules/check_cache.agc`, `io/check_cache.agc`; `check`,
+    `type-at` and the compile of a run or `compile`): one file per imported
+    source in `_build/check/`, holding digests and a same-length stub (bodies
+    and private functions blanked, except
     one-line functions, templates and generic functions with JSON or field
     needs, and what the generic ones call). A module whose tree digest the entry
     vouches for is `clean`: its bodies are not checked, and it is parsed from
@@ -53,6 +54,13 @@ diagnostic: `Lexer.lex` returns `Diag.Outcome`, and other stages may use
     the cold one. Anything the core or the CLI adds to `Modules` or `Checker`
     that new entries depend on must be in the tree digest (`Modules.shape_of`).
     `test_check_cache.py` compares cold, warm and `--no-cache` runs.
+  - Entries of compiled modules (`app/kept_pipeline.agc`, `kept_build.agc`,
+    `io/kept_store.agc`): one `.mod` file per imported source in
+    `_build/bytecode/`. The code of a file may depend only on its key
+    (`key_of`: the compiler, the tree digest, the places of the defaults); a
+    file whose code depends on more is refused (`Keep.refused`). Any doubt
+    compiles the program whole. `test_kept_build.py` (in memory, with counts)
+    and `test_kept_on_disk.py` (new processes) compare both after edits.
   - What an importer sees (`modules/interface.agc`): the tree digest holds the
     interfaces of the imports, not their texts, so an edit of a body leaves
     the importers alone. A new thing that the check of a file reads of another

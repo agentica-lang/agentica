@@ -372,9 +372,9 @@ def load_checked(root: String, settings: Env.Settings, stubs: Bool, parses: Pars
   ok(shared_of(try load_root(settings, walk, root)))
 end
 
-## Like `load_checked` with stubs, for a compile that has the code of the files `only` (app/kept_build.agc): no other
-## file is parsed from a stub or is ever `clean`.
-def load_kept(root: String, settings: Env.Settings, only: Set[String], parses: Parses) -> Result[Shared]
+## Like `load_checked` with stubs, for a compile that has the code of the files that `only` says (app/kept_build.agc):
+## no other file is parsed from a stub or is ever `clean`.
+def load_kept(root: String, settings: Env.Settings, only: Fn[String, Bool], parses: Parses) -> Result[Shared]
   walk = empty_walk(false, parses).with(cached: true, stubs: true, keeps: true, only: some(only))
   ok(shared_of(try load_root(settings, walk, root)))
 end
@@ -416,7 +416,7 @@ end
 
 # seen maps a key to 1 while its file is on the stack, and to 0 once it is done. prefixes has that of each file of
 # `done`, by its key. top is above every id of `kept`, and keeps says that the files parsed now go there. whole holds
-# the keys of the roots for load_group, and is `none` for the other walks. only holds the files that load_kept may
+# the keys of the roots for load_group, and is `none` for the other walks. only says the files that load_kept may
 # take from the cache, and is `none` for the other walks. mixed is Loaded.mixed. broken is Parses.broken, and stopped
 # the packed failure of the file of it that ended the walk, "" while it goes on.
 struct Walk
@@ -440,7 +440,7 @@ struct Walk
   mixed: Set[String]
   host_modules: Map[String, Bool] = {}
   whole: Optional[Set[String]] = none
-  only: Optional[Set[String]] = none
+  only: Optional[Fn[String, Bool]] = none
   broken: Map[String, Broken] = {}
   stopped: String = ""
 end
@@ -749,7 +749,7 @@ def take_cached(walk: Walk, key: String, text: String, entry: Optional[CheckCach
   take(walk.kept, walk.next_id, key, key, text, false)
 end
 
-def takeable?(walk: Walk, key: String) -> Bool = walk.only.none? or walk.only.unwrap!.include?(key)
+def takeable?(walk: Walk, key: String) -> Bool = walk.only.none? or walk.only.unwrap!.call(key)
 
 # Where each default that another file can take starts. A stub may lack a private function.
 def default_places(program: Ast.Program) -> String

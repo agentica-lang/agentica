@@ -18,6 +18,10 @@ PIECE = 1_048_576
 
 # A file that a run could not finish is left with this in its name; the next one to write removes the old ones.
 TEMP_MARK = ".agcb.tmp-"
+# The most that is read of an entry of one source file: as large as a program that the VM takes.
+MAX_ENTRY_BYTES = 268_435_456
+# How long a file of a cache stays that nothing used: thirty days.
+UNUSED_SECONDS = 2_592_000
 # The start of the name of a temporary folder of a native build or a prebuilt download.
 FOLDER_MARK = ".tmp-"
 
@@ -37,6 +41,15 @@ struct Site
   libs_dir: String
   binary: String
   inputs: String
+end
+
+## A folder of `_build/` that a cache writes in one run. It is made and swept once (`ready?`), and what that said is in
+## `state`: a folder that did not take one file is not asked for the next.
+struct Shelf
+  build: String
+  folder: String
+  beside: Bool
+  state: ATS[String, Bool]
 end
 
 ## The site of the caches for the real path `real` of a root file. The inputs are read now, before the work, so a file
@@ -138,6 +151,43 @@ def own_user() -> Result[Int]
   error("cannot find out the user of this process")
 end
 
+## A shelf that nothing looked at yet.
+def shelf(build: String, folder: String, beside: Bool) -> Shelf
+  Shelf(build: build, folder: folder, beside: beside, state: ATS.new())
+end
+
+## Whether the run may write in the shelf. Both folders must be ones this program may trust, or be made now. The
+## .gitignore goes in `_build/` when the cache makes it there.
+def ready?(shelf: Shelf) -> Bool
+  known = ATS.get(shelf.state, READY)
+  return known.unwrap! if known.ok?
+
+  ready = prepare(shelf).ok?
+  if ready
+    sweep(shelf.folder)
+  end
+
+  ATS.put(shelf.state, READY, ready)
+  ready
+end
+
+## Replaces the file `name` of the shelf. False when it could not; the old file then stays, or none is left.
+def put(shelf: Shelf, name: String, data: Bytes) -> Bool
+  return false if !ready?(shelf)
+
+  suffix = RandomName.hex()
+  return false if !suffix.ok?
+
+  temporary = Paths.join(shelf.folder, "#{suffix.unwrap!}#{TEMP_MARK}")
+  if !write_private(temporary, data).ok?
+    discard(temporary)
+    ATS.put(shelf.state, READY, false)
+    return false
+  end
+
+  install(temporary, Paths.join(shelf.folder, name))
+end
+
 # A folder that exists must pass private_kind; one that does not is made with `Dir.mkdir_private`, one level only (the
 # folders above it are made with the default mode when they are missing). True when it was made now. A folder that
 # another run made between the check and the mkdir is one that exists.
@@ -173,17 +223,12 @@ def write_private(path: String, data: Bytes) -> Result[Void]
   closed
 end
 
-# Puts `data` at `target` through the new private file `temporary` (beside the target, named with TEMP_MARK). A rename
-# never replaces (Path.rename), so the old entry is removed first: a reader that comes in between finds none, which is
-# a miss, and a run that dies in between leaves no entry. False when anything fails, and then `temporary` is removed:
-# a run that lost the race to another one (its rename finds the entry the other made) must not leave its file. The
-# write handle is closed by then (write_private closes it on every path).
-def install(temporary: String, data: Bytes, target: String) -> Bool
-  if !write_private(temporary, data).ok?
-    discard(temporary)
-    return false
-  end
-
+# Puts the new private file `temporary` (beside the target, named with TEMP_MARK) at `target`. A rename never replaces
+# (Path.rename), so the old entry is removed first: a reader that comes in between finds none, which is a miss, and a
+# run that dies in between leaves no entry. False when anything fails, and then `temporary` is removed: a run that lost
+# the race to another one (its rename finds the entry the other made) must not leave its file. The write handle is
+# closed by then (write_private closes it on every path).
+def install(temporary: String, target: String) -> Bool
   remove_file(target)
   return true if rename_into_place(temporary, target)
 
@@ -221,14 +266,17 @@ def sweep(folder: String) -> Void
   names = Dir.list(folder, IO_TIMEOUT_MS)
   return if !names.ok?
 
+  sweep_older(folder, names.unwrap!.select { |name: String| name.include?(TEMP_MARK) }, STALE_TEMP_SECONDS)
+end
+
+## Removes the files `names` of `folder` that were written more than `seconds` ago.
+def sweep_older(folder: String, names: List[String], seconds: Int) -> Void
   now = Time.now_ms() / 1000
-  for name in names.unwrap!
-    if name.include?(TEMP_MARK)
-      path = Paths.join(folder, name)
-      info = File.lstat(path, IO_TIMEOUT_MS)
-      if info.ok? and info.unwrap!.kind == "file" and now - info.unwrap!.modified_seconds > STALE_TEMP_SECONDS
-        _ = Path.remove(path, IO_TIMEOUT_MS)
-      end
+  for name in names
+    path = Paths.join(folder, name)
+    info = File.lstat(path, IO_TIMEOUT_MS)
+    if info.ok? and info.unwrap!.kind == "file" and now - info.unwrap!.modified_seconds > seconds
+      _ = Path.remove(path, IO_TIMEOUT_MS)
     end
   end
 end
@@ -327,6 +375,9 @@ end
 
 private
 
+# The key of Shelf.state.
+READY = "ready"
+
 # The folder of the project (or of the root file) that holds the build outputs, and the variable that names another
 # folder in place of the first.
 BUILD_FOLDER = "_build"
@@ -345,11 +396,21 @@ PROJECT_FILES = [MANIFEST_FILE, "agentica.lock"]
 GROUP_OTHER_WRITE = 18
 
 STALE_TEMP_SECONDS = 3600
-UNUSED_SECONDS = 2_592_000
 
 # How often, and how far apart, a removal or a rename that Windows refuses for a moment is tried there.
 BUSY_TRIES = 10
 BUSY_PAUSE_MS = 30
+
+def prepare(shelf: Shelf) -> Result[Void]
+  user = try own_user()
+  made = try private_folder(shelf.build, user)
+  if made and shelf.beside
+    _ = write_private(Paths.join(shelf.build, ".gitignore"), "*\n".bytes)
+  end
+
+  try private_folder(shelf.folder, user)
+  ok()
+end
 
 def busy_tries() -> Int
   return BUSY_TRIES if System.os() == "windows"
