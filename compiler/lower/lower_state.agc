@@ -22,9 +22,6 @@ DESTINATION_OPS = Set.new([
   "same", "map", "map-get", "struct-with",
 ])
 
-## The name in a `closure` of a block of the same unit; its argument is the number of the block there.
-BLOCK_NAME = "#block"
-
 ## The name in a `const` of a type before the join (emit_type).
 TYPE_CONST = "type"
 
@@ -59,30 +56,6 @@ struct FieldFill
   file: String
 end
 
-## A lowered function before the join (lower_join.agc), which puts in the numbers of the program: an instruction holds
-## the stable name (lower_names.agc) of a function, struct, variant or constant in `name`, not its number (emit_named),
-## and the number of a file is the place of its key in `files`, the function's own first. callees are the functions and
-## blocks that the instructions name, and reads the constants. The numbers of structs and enums in the signature of a
-## native function are still those of the program (lower_keep.agc).
-struct Named
-  function: Ir.Function
-  files: List[String]
-  callees: List[Callee] = []
-  reads: List[String] = []
-end
-
-## A function by its stable name, or a block of the same unit: BLOCK_NAME and its number there.
-struct Callee
-  name: String
-  block: Int
-end
-
-## A declared function or a kept constant, with the block functions made in it, by their number in it.
-struct Unit
-  function: Named
-  blocks: Map[Int, Named]
-end
-
 ## What the body of a function or the initializer of a constant says for the plan of the constants (lower_const.agc):
 ## its name, the constants it reads and the functions of the program it calls. A template stands for its instances. It
 ## is read off the tree, since the plan says which constants of a session are lowered at all. Named has what the code
@@ -98,7 +71,7 @@ end
 struct Constant
   body: Body
   literal: Optional[Ir.Imm]
-  unit: Optional[Unit] = none
+  unit: Optional[Ir.Unit] = none
 end
 
 ## What a module gives to the program it is in. It depends on the text of the module, on whether it was read as a test
@@ -115,7 +88,7 @@ end
 struct Part
   key: String
   functions: List[Body]
-  units: List[Unit] = []
+  units: List[Ir.Unit] = []
   constants: List[Constant]
   regexes: List[Constant]
   used: List[String]
@@ -187,9 +160,9 @@ struct Fx
   traps: List[Ir.Instr]
   file: Int
   files: List[String]
-  blocks: Map[Int, Named]
+  blocks: Map[Int, Ir.Named]
   block_count: Int
-  callees: List[Callee]
+  callees: List[Ir.Callee]
   reads: List[String]
   names: Map[String, String]
 end
@@ -201,7 +174,7 @@ struct Out
 end
 
 ## The state at the start of a function in the file: nothing emitted, no names, no registers.
-def fresh(names: Map[String, String], file: String, blocks: Map[Int, Named], block_count: Int) -> Fx
+def fresh(names: Map[String, String], file: String, blocks: Map[Int, Ir.Named], block_count: Int) -> Fx
   Fx(
     code: [],
     next: 0,
@@ -286,7 +259,7 @@ end
 
 ## `emit_named` for a call or a `closure`; block is the number of the block, or 0 for a function.
 def emit_callee(fx: Fx, op: String, base: Int, name: String, block: Int, spans: List[Source.Span]) -> Fx
-  callee = Callee(name: fx.names.get(name, name), block: block)
+  callee = Ir.Callee(name: fx.names.get(name, name), block: block)
   emit_named(fx.with(callees: fx.callees.push(callee)), op, [base, block], name, spans)
 end
 

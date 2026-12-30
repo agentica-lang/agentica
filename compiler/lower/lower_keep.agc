@@ -7,6 +7,7 @@ import Marks from "../check/native_marks"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
 import Walk from "../syntax/ast_walk"
+import Ir from "ir"
 import Names from "lower_names"
 import State from "lower_state"
 import {NATIVE_LAYOUTS} from "lower_tables"
@@ -122,10 +123,10 @@ end
 
 def unlowered?(constant: State.Constant) -> Bool = constant.literal.none? and constant.unit.none?
 
-def layout?(unit: State.Unit) -> Bool
+def layout?(unit: Ir.Unit) -> Bool
   [unit.function]
     .concat(unit.blocks.values)
-    .any? do |named: State.Named|
+    .any? do |named: Ir.Named|
       named.function.body.any? do |instr| instr.op == "call-builtin" and NATIVE_LAYOUTS.include?(instr.name) end
     end
 end

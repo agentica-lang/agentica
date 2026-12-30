@@ -1212,7 +1212,7 @@ def lower_block_lit(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.BlockLit, want: 
   index = fx.block_count
   fx = try cx.block.call(cx, fx, node, captured)
   slots = captured.map do |name: String| Lowering.lookup(fx, name) end
-  ok(lower_closure(fx, Lowering.BLOCK_NAME, index, slots, node.span, want))
+  ok(lower_closure(fx, Ir.BLOCK_NAME, index, slots, node.span, want))
 end
 
 def lower_invoke(cx: Lowering.Cx, fx: Lowering.Fx, node: Ast.Invoke, want: Int) -> Result[Lowering.Out]

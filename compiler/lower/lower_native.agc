@@ -36,7 +36,7 @@ def lower(
   native: Ast.Native,
   structs: Map[String, Ast.StructDecl],
   enums: Map[String, Ast.EnumDecl],
-) -> Result[Lowering.Named]
+) -> Result[Ir.Named]
   span = function.span
   count = function.params.size
   if count > MAX_PARAMS
@@ -117,7 +117,7 @@ def lower(
   body = body.push(Ir.instr("return", [count], 0, [span]))
   name = names[function.name]
   made = Ir.Function(name: name, params: count, captures: 0, slots: slots, body: body, file: 0, span: span)
-  ok(Lowering.Named(function: made, files: [names[cx.file]]))
+  ok(Ir.Named(function: made, files: [names[cx.file]]))
 end
 
 ## The signature of a callback of an extern block that Native.callback gets: "CODES NAME".
