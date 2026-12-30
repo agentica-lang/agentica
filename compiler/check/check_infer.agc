@@ -112,7 +112,7 @@ end
 
 # The prefixes of the modules whose structs a use may mean (with_known).
 def known_prefixes(cx: State.Cx) -> Set[String]
-  own = cx.opened.filter do |name: String| !RECORDS.has_key?(name) and !ENUMS.has_key?(name) end
+  own = names_in(cx.bound_types.values).filter do |name: String| !RECORDS.has_key?(name) and !ENUMS.has_key?(name) end
   starts = own.map(&Linker.prefix_of).push(cx.prefix).flat_map do |prefix: String|
     # A module block sees the structs of its file.
     [prefix, cx.homes.get(prefix, prefix)]
@@ -142,6 +142,28 @@ def known_prefixes(cx: State.Cx) -> Set[String]
   end
 
   Set.new(work.map do |key: String| by_key[key].prefix end)
+end
+
+# The structs and enums that the types are written with, those of a function type too. The types of their fields are of
+# files that their own file imports.
+def names_in(types: List[T.Type]) -> List[String]
+  found: List[String] = []
+  work = types
+  at = 0
+  while at < work.size
+    type = work[at]
+    at += 1
+    next if T.unknown?(type)
+
+    if T.is?(type, "Struct") or T.is?(type, "Enum")
+      found = found.push(T.name(type))
+    end
+
+    work = work.concat(T.args(type)).concat(T.params(type))
+    work = work.concat([T.item(type), T.key(type), T.value(type), T.result(type)])
+  end
+
+  found
 end
 
 # What the node says about `name` when the name is one of its direct parts.

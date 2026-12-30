@@ -188,6 +188,10 @@ KNOWN = {
     "an instance for a type argument": {
         "tools.agc": BOXED,
         "program.agc": 'import Tools from "tools"\n\n' + PEN + main("", "Tools.show(Tools.Box(item: Pen()))")},
+    "an instance for the result of a function type": {
+        "tools.agc": BOXED.replace("value[field]", "value[field].call(1)"),
+        "program.agc": 'import Tools from "tools"\n\n' + PEN
+        + main("", "Tools.show(Tools.Box(item: ->(n: Int) { Pen(width: n) }))")},
     "an instance that asks for another": {
         "tools.agc": SHOW,
         "more.agc": 'import Tools from "tools"\n\ndef more[T](value: T) -> Void\n  Tools.show(value)\nend\n',

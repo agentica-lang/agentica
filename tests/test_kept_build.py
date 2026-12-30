@@ -443,7 +443,7 @@ def fact(text, *values, use="Deep.make().to_s", kept=0, first=2, whole=""):
 
 # What a file shows to its importers, changed in `deep`: the text with two values, what `mid` does with it, and how
 # many files a compile takes after the edit (`kept`): `mid`, when nothing that it reads changed, and `low`, when it is
-# there. With no edit (`first`) it takes both and `deep`. The exceptions: a file with a module block or an extern
+# there. With no edit (`first`) it takes these and `deep`. The exceptions: a file with a module block or an extern
 # function has no entry, so `mid` alone is taken, and a file that calls a template has none either.
 FACTS = [
     # Defaults.

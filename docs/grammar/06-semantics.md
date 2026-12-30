@@ -1493,7 +1493,7 @@ total = xs.reduce(0) do |sum, x| sum + x end
   they are also those of the files that declare the structs and enums of its
   bound types, and of the files that those import. A struct of any other file
   does not count: it makes no use ambiguous, and a block that means one has to
-  write the type.
+  import its file and write the type.
 - **Result.** `return` leaves the block, not the function. Without `return`, the
   last expression statement is the value. In a block that must give a value, a
   last `if` with an `else` gives the one of the branch that runs, as at the end
