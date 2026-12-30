@@ -83,7 +83,7 @@ def attempt(path: String, settings: Env.Settings, entries: Map[String, Bytes]) -
       checking = Checker.check_kept(linked, settings, clean.keys, clean.constants, lowered)
       case checking
         Checker.Checking.Failed(problem) ->
-          return error("a problem in a file that was not read in full") if Checks.stand_in?(loaded, problem.file)
+          return error("a problem in a file that was not read in full") if !in_full?(loaded, problem.file)
 
           ok(rejected(problem, entries, taken))
         Checker.Checking.Done(checked) ->
@@ -100,6 +100,12 @@ def attempt(path: String, settings: Env.Settings, entries: Map[String, Bytes]) -
           end
       end
   end
+end
+
+# Whether `file` is one of the program, read from its text and not from a stub. A file of the prelude is neither.
+def in_full?(loaded: Modules.Loaded, file: String) -> Bool
+  known = loaded.modules.values.any? do |module: Modules.Module| module.file == file end
+  known and !Checks.stand_in?(loaded, file)
 end
 
 def rejected(problem: Failure.Problem, entries: Map[String, Bytes], taken: Taken) -> Built
@@ -171,6 +177,10 @@ def lowered_of(taken: Taken) -> Result[Reuse.Lowered]
   reads: Map[String, List[String]] = {}
   prelude: List[String] = []
   for part in taken.parts.values
+    if !part.prelude.all? { |name: String| name.include?("::") }
+      return error("an entry calls a prelude function by no name of one")
+    end
+
     prelude = prelude.concat(part.prelude)
     for constant in part.constants
       if !constant.body.reads.all? { |name: String| linked.has_key?(name) }
