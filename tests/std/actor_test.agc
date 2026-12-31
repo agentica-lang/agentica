@@ -698,7 +698,7 @@ def test_messages_do_not_move_a_deadline() -> Result[Void]
   actor = deadline_timed(some(100))
   # Messages every 20 ms until the second tick: an idle timeout of 100 ms would never run.
   state = try ticks(actor.address)
-  for _ in 1..500
+  for _ in 1..20
     break if state.ticks >= 2
 
     try Actor.cast(actor.address, Msg.Add(1))
@@ -788,6 +788,7 @@ def test_a_quiet_deadline_actor_runs_its_timeout_once_a_period() -> Result[Void]
   elapsed = Time.monotonic_ms - started
   try Test.assert(state.ticks >= 4, "#{state.ticks} ticks in #{elapsed} ms")
   try Test.assert(state.ticks <= elapsed / 100 + 1, "#{state.ticks} ticks in #{elapsed} ms")
+  try Test.assert(elapsed < 3_000, "late: #{state.ticks} ticks in #{elapsed} ms")
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
