@@ -23,19 +23,18 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    (`Function.Value`), and `bytecode_join.agc` fills the holes and numbers the
    constants, updates, builtins and spans by first use. `lower_join.agc` puts
    the numbers in the IR, only for what reads `Program.functions`: `--dump-ir`,
-   the C of marked functions, `build --exe`, test groups and sessions. What a
-   module gives to the program is one `Lowering.Part`, with names that no other
-   module changes (`lower_names.agc`): what the bodies of a module use (builtin
-   types, JSON targets, constants, calls) reaches the tables through its part.
-   The shapes and the defaults still come from the declarations of the whole
-   program. `compiler/lower/lower.agc --parts FILE` prints them. A new field
-   of a part or of a unit goes in the entry of a module too, with a new
-   `FORMAT` (`module_entry.agc`; `tests/test_module_entry.py`).
+   the C of marked functions, `build --exe` and sessions. What a module gives to
+   the program is one `Lowering.Part`, with names that no other module changes
+   (`lower_names.agc`): what the bodies of a module use (builtin types, JSON
+   targets, constants, calls) reaches the tables through its part. The shapes
+   and the defaults still come from the declarations of the whole program.
+   `compiler/lower/lower.agc --parts FILE` prints them. A new field of a part or
+   of a unit goes in the entry of a module too, with a new `FORMAT`
+   (`module_entry.agc`; `tests/test_module_entry.py`).
    `compiler/app/kept_build.agc` lowers a program with stubs in place of the
    modules it has an entry for (`Lowering.lower_kept`): what the check or the
-   lowering newly reads of another module must be in the stub, in the part or
-   in its key (`key_of`), and gets a slot in `tests/test_kept_build.py`.
-   `vm_type?`
+   lowering newly reads of another module must be in the stub, in the part or in
+   its key (`key_of`), and gets a slot in `tests/test_kept_build.py`. `vm_type?`
    (`lower_state.agc`) says which checked types the VM accepts; a new value type
    widens it (`references/vm-c.md`, "A C change").
 3. New opcode: append it to `OPCODES` in `compiler/bytecode/bytecode_tables.agc`
