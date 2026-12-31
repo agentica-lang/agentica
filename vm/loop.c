@@ -80,7 +80,7 @@ typedef struct {
   uv_async_t *wake;
 #endif
 #if defined(__APPLE__)
-  /* agc_io_die_by has begun: agc_io_relay_stop must not take the signal it raises. */
+  /* agc_io_die_by has begun: agc_io_relay_stop begins no other look, which could take the signal it raises. */
   atomic_bool dying;
 #endif
 } stop_state;
@@ -1334,15 +1334,19 @@ void agc_io_die_by(int sig) {
   sigaddset(&one, sig);
   pthread_sigmask(SIG_UNBLOCK, &one, NULL);
   raise(sig);
+#if defined(__APPLE__)
+  /* Only here when agc_io_relay_stop took the first one, in a look that began before `dying`. It takes no second. */
+  raise(sig);
+#endif
 }
 
 #if defined(__APPLE__)
 /* macOS keeps no signal pending on the process. One that every thread blocks (the loop's thread does while its handler
    runs) stays on the first thread, which in UI mode never opens it. This thread waits for such a signal and sends it
    to the loop's thread, where it stays until that thread opens it. sigwait also takes what is pending on another
-   thread, the loop's own too, so the pause lets that thread handle one before the next look, and a process that dies
-   by a raised signal has no next look. Two signals at once may count as one, but only when the second ends the run:
-   sigwait then gives no signal (0) and the second is found by the next look. */
+   thread, the loop's own too, so the pause lets that thread handle one before the next look, and no look begins once
+   the process dies by a signal (agc_io_die_by). Two signals at once may count as one, but only when the second ends the
+   run: sigwait then gives no signal (0) and the second is found by the next look. */
 _Noreturn void agc_io_relay_stop(void *to) {
   agc_sys_thread loop = *(const agc_sys_thread *)to;
   sigset_t set = loop_signals();

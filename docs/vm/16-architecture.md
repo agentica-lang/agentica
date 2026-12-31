@@ -28,6 +28,8 @@ in this model; §16.6 maps each to the component that enforces it.
   thread").
 - **Windows stdin reader:** one VM thread that makes the blocking `_read` of
   stdin and wakes the I/O thread with an async handle (§14.1).
+- **macOS signal thread:** only in UI mode; it sends the VM thread the stop
+  signals that macOS leaves on the main thread (§16.9, "The main thread").
 - **libuv thread pool:** bounded blocking work only: regular files and
   directories, DNS, and the TLS setup jobs that load CA, certificate and key
   files (§14.1). Its threads never touch GC memory.
