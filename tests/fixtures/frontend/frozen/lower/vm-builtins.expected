@@ -99,6 +99,7 @@ Format.float
 Format.int
 Format.text
 FrontEnd.hand_off.bytes
+FrontEnd.kernel_image
 FrontEnd.serve_session
 FrontEnd.spawn_session
 FrontEnd.std_source

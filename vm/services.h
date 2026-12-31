@@ -405,6 +405,22 @@ agc_value agc_process_spawn_session(agc_vm *vm, const agc_value *args);
 agc_value agc_session_serve(agc_vm *vm, agc_value *args, uint32_t span);
 bool agc_session_ended(agc_vm *vm, const agc_outcome *outcome, uint64_t by, int (*stop_signal)(void));
 
+/* The image of a library of kernels (vm/aot_image.c): one block of code and constants, taken from the loaded library,
+   that runs at any address that starts a page of memory. It keeps the distances that the library has between them,
+   with zeros between its parts, and has no pointer and nothing that the loader wrote, so one library gives one image.
+   In the Bytes of agc_aot_image an agc_aot_image_head is before it: the size of the image, and the offsets in it of
+   the agc_aot_library and of the agc_aot_fill (vm/agentica_aot.h). */
+typedef struct {
+  uint32_t size, library, fill;
+} agc_aot_image_head;
+
+#define AGC_AOT_IMAGE_MAX ((size_t)64 << 20)
+
+/* The head and the image of the library in the file at PATH, which this machine built, as its start may run. NULL with
+   the reason in WHY (SIZE bytes) for a file that is no library of AGC_AOT_VERSION, or one with a relocation, an import
+   or writable data. */
+const agc_bytes *agc_aot_image(const char *path, char *why, size_t size);
+
 extern const agc_builtin agc_front_end_builtins[];
 extern const size_t agc_front_end_builtin_count;
 extern const agc_builtin agc_std_builtins[];

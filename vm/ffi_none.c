@@ -39,6 +39,11 @@ void *agc_ffi_open(const char *library, char *error, size_t size) {
 
 void agc_ffi_release(void *hold) { (void)hold; }
 
+void *agc_ffi_held_symbol(void *hold, const char *library, const char *symbol, char *error, size_t size) {
+  (void)hold;
+  return agc_ffi_symbol(library, symbol, error, size);
+}
+
 bool agc_ffi_has_function(const char *library, const char *symbol) {
   (void)library;
   (void)symbol;

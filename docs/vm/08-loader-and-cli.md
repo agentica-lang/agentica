@@ -401,24 +401,25 @@ stages.
   trace file, the creation of a runtime, the `SIGPIPE` setting and the one exit
   path (`agc_launch_settle`, `agc_launch_exit`). `agc_io_init` runs once per
   process, so its result is kept in `agc_launch` for both runtimes.
-- **The guarded builtins.** `FrontEnd.hand_off`, `FrontEnd.std_source` and
-  `FrontEnd.stdin_bytes` (`vm/front_end.c`). The driver sets `rt->front_end`
-  only for the front end it loads itself; without it, in a user program or in a
-  front end run by `agentica run`, all three fail with `RUNTIME-FRONT-END-ONLY`
-  at the call. `hand_off` records a pointer into the program's `Bytes` block (at
-  most 256 MiB; not a copy), copies the words into GC memory, and ends the run
-  with `agc_exit(vm, 0)`. After the run only the `agc_front_end` keeps those
-  blocks alive, so it must stay where the collector scans it: the driver keeps
-  it on `main()`'s stack, and `agc_init` turns interior pointers on, so a
-  pointer into the `Bytes` block holds the whole block. `std_source` (and
-  `Std.source` for any program) returns the text of the embedded `stdlib/` file;
-  the table is built once and never written after the start, so the call takes
-  no lock at any number of schedulers. `stdin_bytes` reads standard input to its
-  end through the one stdin reader (`agc_input_whole`, `vm/input.c`) and parks
-  the task while a read is in flight. It keeps at most 16 MiB and one byte (one
-  byte more is an error); a later call reads on from where the last stopped.
-  Nothing reads standard input before the call, so a command that does not call
-  it (`agentica FILE.agc`) leaves it to the program.
+- **The guarded builtins.** `FrontEnd.hand_off`, `FrontEnd.std_source`,
+  `FrontEnd.stdin_bytes` and `FrontEnd.kernel_image` (§6.5) (`vm/front_end.c`).
+  The driver sets `rt->front_end` only for the front end it loads itself;
+  without it, in a user program or in a front end run by `agentica run`, all
+  four fail with `RUNTIME-FRONT-END-ONLY` at the call. `hand_off` records a
+  pointer into the program's `Bytes` block (at most 256 MiB; not a copy), copies
+  the words into GC memory, and ends the run with `agc_exit(vm, 0)`. After the
+  run only the `agc_front_end` keeps those blocks alive, so it must stay where
+  the collector scans it: the driver keeps it on `main()`'s stack, and
+  `agc_init` turns interior pointers on, so a pointer into the `Bytes` block
+  holds the whole block. `std_source` (and `Std.source` for any program) returns
+  the text of the embedded `stdlib/` file; the table is built once and never
+  written after the start, so the call takes no lock at any number of
+  schedulers. `stdin_bytes` reads standard input to its end through the one
+  stdin reader (`agc_input_whole`, `vm/input.c`) and parks the task while a read
+  is in flight. It keeps at most 16 MiB and one byte (one byte more is an
+  error); a later call reads on from where the last stopped. Nothing reads
+  standard input before the call, so a command that does not call it (`agentica
+  FILE.agc`) leaves it to the program.
 - **The loader.** `agc_load_front_end` is `agc_load_traced` without the check of
   the Agentica version in the header. Only `vm/agentica.c` calls it; the program
   that the front end hands over goes through `agc_load_traced`.
