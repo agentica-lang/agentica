@@ -23,7 +23,7 @@ Read first: `references/vm.md` and `references/vm-c.md`.
    (`Function.Value`), and `bytecode_join.agc` fills the holes and numbers the
    constants, updates, builtins and spans by first use. `lower_join.agc` puts
    the numbers in the IR, only for what reads `Program.functions`: `--dump-ir`,
-   the C of marked functions, `build --exe`, test groups and sessions. What a
+   the C of marked functions, `build --exe` and sessions. What a
    module gives to the program is one `Lowering.Part`, with names that no other
    module changes (`lower_names.agc`): what the bodies of a module use (builtin
    types, JSON targets, constants, calls) reaches the tables through its part.
