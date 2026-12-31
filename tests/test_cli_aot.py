@@ -9,13 +9,15 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.agentica_test import TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, tool, vm_environment
+from tests.agentica_test import (SKIP_HARNESS, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, skip, tool,
+                                 vm_environment)
 from tests.aot_support import GIVES_UP, SUFFIX, many_locals
 from tests.package_support import Workspace
 
@@ -58,9 +60,13 @@ NATIVE = re.compile(r"@Native\(pure\)\n")
 CACHE_VARIABLE = "LOCALAPPDATA" if WINDOWS else "XDG_CACHE_HOME"
 
 
+CC = "gcc" if WINDOWS else "cc"
+
+
 class Project:
-    def __init__(self, base, source=HEAD + MAIN):
+    def __init__(self, base, source=HEAD + MAIN, compiler=CC):
         self.base = base
+        self.cc = compiler
         self.cache = base / "cache"
         self.log = base / "compiler.log"
         self.traces = 0
@@ -70,10 +76,12 @@ class Project:
     def write(self, source, name="main.agc"):
         (self.base / name).write_text(source, encoding="utf-8", newline="\n")
 
-    def compiler(self, mode="builds", *words, name="gcc" if WINDOWS else "cc"):
+    def compiler(self, mode="builds", *words):
         """The CC of the wrapper, with `words` after the compiler's own."""
         require(" " not in sys.executable + str(self.base), "CC is split at spaces, so no path may have one")
-        real = tool(name)
+        real = tool(self.cc)
+        if " " in real:
+            real = self.cc
         return " ".join([sys.executable, str(self.base / "cc.py"), real, str(self.log), mode, *words])
 
     def calls(self, kind):
@@ -120,8 +128,11 @@ def codes(result):
     return [found["code"] for found in notices(result)]
 
 
-def test_run_compile_and_run_of_the_file_give_the_same_with_kernels(tmp_path):
-    project = Project(tmp_path)
+@pytest.mark.parametrize("compiler", ["gcc", "clang"] if WINDOWS else [CC])
+def test_run_compile_and_run_of_the_file_give_the_same_with_kernels(tmp_path, compiler):
+    if compiler == "clang" and shutil.which(compiler) is None:
+        skip(SKIP_HARNESS, "this Windows has no clang")
+    project = Project(tmp_path, compiler=compiler)
     result, trace = project.ok("--aot=off", "main.agc")
     assert (result.stderr, "library" in trace, project.builds()) == ("", False, 0), trace
     result, _ = project.ok("compile", "main.agc", output="compiled main.agc\n")
@@ -177,6 +188,26 @@ def needs_of_a_loader(library):
                                                               if name not in empty and int(size, 16)]
 
 
+NEEDY = """\
+#include <stdlib.h>
+int one = 1;
+int *table[] = {&one, &one};
+void *wanted(void) { return malloc((size_t)one); }
+"""
+# One item that the tools show for each need. On macOS the writable segment stands for the relocations too.
+NEEDS = ["DLL Name: ", " DIR64", ".data"] if WINDOWS else ["_malloc", "__DATA"] if TARGET_OS == "darwin" else [
+    " UND malloc", " R_", ".data"]
+
+
+def test_the_needs_of_a_library_are_found(tmp_path):
+    """The check of the next test sees each kind in a library that has them all."""
+    (tmp_path / "needy.c").write_text(NEEDY, encoding="utf-8")
+    made = run([tool(CC), "-shared", *([] if WINDOWS else ["-fPIC"]), "-o", tmp_path / "needy", tmp_path / "needy.c"])
+    assert made.code == 0, made.stderr
+    found = needs_of_a_loader(tmp_path / "needy")
+    assert [need for need in NEEDS if not any(need in one for one in found)] == [], found
+
+
 # What a C compiler could turn into data with addresses or a call of its library, beside the kernels of GIVES_UP: a jump
 # table, constants of Float, a search and a large frame.
 BARE = GIVES_UP.replace("def main()", """\
@@ -221,8 +252,8 @@ def main()""" % ("".join("      %d -> total = total %s\n" % (at, ["* 3 + 1", "- 
 
 @pytest.mark.parametrize("name", ["gcc"] if WINDOWS else ["gcc", "clang"])
 def test_the_library_needs_nothing_of_a_loader(tmp_path, name):
-    project = Project(tmp_path, BARE)
-    project.ok("compile", "main.agc", "-o", "out.agcb", output="", cc=project.compiler(name=name))
+    project = Project(tmp_path, BARE, name)
+    project.ok("compile", "main.agc", "-o", "out.agcb", output="")
     assert needs_of_a_loader(tmp_path / ("out.agcb" + SUFFIX)) == []
     bytecode, _ = project.run("run", "--aot=off", "--", "out.agcb")
     assert (bytecode.code, bytecode.stdout.count("\n")) == (0, 4), bytecode

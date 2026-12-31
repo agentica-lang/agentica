@@ -70,7 +70,10 @@ def kernels(
     folder: "aot-build",
     header: "internal/native/agentica_aot.h",
     arguments: &kernel_arguments,
-    keyed: ["flags #{KERNEL_FLAGS.concat(BARE_FLAGS).join(" ")}"],
+    keyed: ->(target) {
+      options = kernel_options(system, target)
+      ["flags #{options.flags.join(" ")}", "libs #{options.libs.join(" ")}"]
+    },
     built: built,
     unanswered: ->(reason) { ATS.put(memo, "", reason) },
     limit_ms: KERNEL_TIMEOUT_MS,
@@ -133,11 +136,17 @@ struct Recipe
   folder: String
   header: String
   arguments: Fn[Workspace.BuildRequest, String, String, String, List[String]]
-  keyed: List[String]
+  keyed: Fn[String, List[String]]
   built: Fn[String, Void]
   unanswered: Fn[String, Void]
   limit_ms: Int
   rebuilds: Bool
+end
+
+# What the compiler of a target gets for the C of kernels besides the arguments of a module.
+struct KernelOptions
+  flags: List[String]
+  libs: List[String]
 end
 
 # What one run of the compiler gave.
@@ -238,7 +247,7 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
     folder: BUILD_FOLDER,
     header: HEADER,
     arguments: ->(source, include, output, _target) { NativeBuild.arguments(source, include, output) },
-    keyed: [],
+    keyed: ->(_target) { [] },
     built: ->(library) {
       if noted
         IO.warn("built native #{request.library}: #{library}")
@@ -250,19 +259,24 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
   )
 end
 
-def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String, target: String) -> List[String]
-  libs: List[String] = []
-  if request.system == "windows"
+def kernel_options(system: String, target: String) -> KernelOptions
+  bare = KERNEL_FLAGS.concat(BARE_FLAGS)
+  if system == "windows"
     # Only gcc is known to link a DLL on its own, with the check of large frames of libgcc.
-    return KERNEL_FLAGS.concat(NativeBuild.arguments(request, include, output)) if !target.end_with?("mingw32")
+    return KernelOptions(flags: KERNEL_FLAGS, libs: []) if !target.end_with?("mingw32")
 
-    libs = ["gcc"]
-  elsif request.system == "macos"
+    return KernelOptions(flags: bare, libs: ["gcc"])
+  elsif system == "macos"
     # Apple's linker asks for its name, and nothing is used from it.
-    libs = ["System"]
+    return KernelOptions(flags: bare, libs: ["System"])
   end
 
-  KERNEL_FLAGS.concat(BARE_FLAGS).concat(NativeBuild.arguments(request.with(libs: libs), include, output))
+  KernelOptions(flags: bare, libs: [])
+end
+
+def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String, target: String) -> List[String]
+  options = kernel_options(request.system, target)
+  options.flags.concat(NativeBuild.arguments(request.with(libs: options.libs), include, output))
 end
 
 def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result[String]
@@ -289,7 +303,7 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
     "header #{OpenSSL.Digest.sha256_hexdigest(header.bytes)}",
   ]
 
-  key = lines.concat(recipe.keyed).concat(search_lines()).join("\n")
+  key = lines.concat(recipe.keyed.call(target)).concat(search_lines()).join("\n")
 
   base = Paths.join(request.cache_root, recipe.folder)
   user = try private_base(request, base)

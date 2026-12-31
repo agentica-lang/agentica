@@ -4,7 +4,8 @@
    the call's bytecode frame. It raises nothing, allocates nothing and calls the VM only through `more` and `find`: what
    it cannot do, the bytecode does, from the last saved point.
    The code of a library runs at any address: it has no relocation, no import and no writable data, so what it needs
-   from outside is in the agc_aot_call. */
+   from outside is in the agc_aot_call. Only a compiler for Windows other than gcc, such as clang, gives one that is a
+   usual DLL, with the C library in it or imported: it gets no -nostdlib (compiler/io/native_build.agc). */
 #ifndef AGENTICA_AOT_H
 #define AGENTICA_AOT_H
 
@@ -25,8 +26,8 @@
    `fingerprint` is that of the program: the SHA-256 of the .agcb file without its sources and spans, which is its bytes
    from the first to the end of the Agentica version, and then those from the end of the spans section to the end of the
    file (18.3 of docs/vm/18-bytecode-format.md). Any other library is of another program or another release, and the VM
-   runs the bytecode. Only then it calls agentica_aot_fill, with room for `count` kernels, so no code of a library that it
-   refuses runs. The kernels of a library that it takes are those of the program: if `params`, `registers` or
+   runs the bytecode. It calls nothing of a library before these three fit (Windows runs the start of a DLL when it loads
+   it), and then agentica_aot_fill, with room for `count` kernels. The kernels of a library that it takes are those of the program: if `params`, `registers` or
    `instructions` of one is not, that is a bug.
      - The hash has the code as the file has it, before the loader fuses instructions, so the VM takes it from the file.
        It has no source text and no line, so an edit of a comment keeps the library.
@@ -218,18 +219,20 @@ typedef void agc_aot_fill(agc_aot_function *to);
 #define AGC_AOT_RARE(x) __builtin_expect(!!(x), 0)
 #define AGC_AOT_OP static inline __attribute__((always_inline))
 
-/* Without the C library (-ffreestanding -nostdlib): the functions that a compiler may call on its own. The empty asm
-   keeps it from making a loop a call of the function that the loop is in. */
+/* Without the C library (-ffreestanding -nostdlib): the functions that a compiler may call on its own. None may become a
+   call of itself: the empty asm keeps a compiler from making its loop one, and a word at any address is read as an
+   agc_aot_word, as __builtin_memcpy is a call of memcpy under strict alignment. */
 #if !__STDC_HOSTED__
 #define AGC_AOT_OWN __attribute__((used))
 #define AGC_AOT_KEEP __asm__ volatile("" : : : "memory")
+typedef uint64_t __attribute__((may_alias, aligned(1))) agc_aot_word;
 
 AGC_AOT_OWN void *memset(void *to, int byte, size_t size) {
   char *at = (char *)to;
   uint64_t word = (uint8_t)byte * UINT64_C(0x0101010101010101);
   for (; size >= 16; size -= 16, at += 16) {
-    __builtin_memcpy(at, &word, 8);
-    __builtin_memcpy(at + 8, &word, 8);
+    ((agc_aot_word *)(void *)at)[0] = word;
+    ((agc_aot_word *)(void *)at)[1] = word;
     AGC_AOT_KEEP;
   }
   for (; size; size--) { *at++ = (char)byte; AGC_AOT_KEEP; }
@@ -240,10 +243,8 @@ AGC_AOT_OWN void *memset(void *to, int byte, size_t size) {
 AGC_AOT_OWN void *memcpy(void *to, const void *from, size_t size) {
   char *at = (char *)to;
   const char *source = (const char *)from;
-  uint64_t word;
   for (; size >= 8; size -= 8, at += 8, source += 8) {
-    __builtin_memcpy(&word, source, 8);
-    __builtin_memcpy(at, &word, 8);
+    *(agc_aot_word *)(void *)at = *(const agc_aot_word *)(const void *)source;
     AGC_AOT_KEEP;
   }
   for (; size; size--) { *at++ = *source++; AGC_AOT_KEEP; }
@@ -266,7 +267,8 @@ AGC_AOT_OWN int memcmp(const void *a, const void *b, size_t size) {
 }
 
 #ifdef __APPLE__
-/* What clang calls for zeros on an Intel Mac. */
+/* What clang calls for many zeros: the first on Apple ARM, the second on Intel. */
+AGC_AOT_OWN void bzero(void *to, size_t size) { memset(to, 0, size); }
 AGC_AOT_OWN void __bzero(void *to, size_t size) { memset(to, 0, size); }
 #endif
 

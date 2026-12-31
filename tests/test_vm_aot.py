@@ -703,7 +703,7 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
 
     whole = good.library.read_bytes()
     files = {"text": b"not a library", "empty": b"", **{"cut-%d" % size: whole[:size] for size in
-             ([] if WINDOWS else [3, 40, 100, 3000, 5000, len(whole) // 2])}}
+             ([] if WINDOWS else [3, 40, 100, len(whole) // 4, len(whole) // 2, len(whole) * 3 // 4])}}
     for name, content in files.items():
         (tmp_path / name).write_bytes(content)
     (tmp_path / "folder").mkdir()
@@ -724,6 +724,6 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         ("", tmp_path / "folder"), *(("", tmp_path / name) for name in files)]
     for reason, library in refused:
         got, counters, log = good.vm(library=library)
-        assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), (reason, got)
+        assert (got.code, got.stdout, got.stderr, counters) == (0, "500\n", "", {}), (reason, library.name, got)
         why = re.search(r'aot library refused why="?(.+)', log)
         assert why and reason in why[1], (reason, library, log)

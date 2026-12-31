@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions get no machine code: they run as bytecode, with the notice `AOT-UNBUILT`.
+
 ## [0.52.0] - 2026-12-31
 
 ### Added

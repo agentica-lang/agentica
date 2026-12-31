@@ -726,18 +726,19 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   and no writable data, so it runs at any address. The library has no table with
   pointers: `agentica_aot_fill` writes the table into memory of the VM. The VM
   gives `memchr` in the call record, and the header has its own `memset` and the
-  like, for `-ffreestanding -nostdlib`. On Windows only gcc gets those flags;
-  with another compiler the library links the C library.
+  like, for `-ffreestanding -nostdlib`. On Windows only gcc gets those flags:
+  the library of another compiler, such as clang, is a usual DLL that links the
+  C library.
 - **Where the VM finds it.** The front end hands the path over with the program
   (`--aot-library`, which `agentica run` does not take); `run -- F.agcb` looks
   beside the file. It is a file of its own, not a section of the bytecode: a
   `.agcb` runs on any system, a library on one.
 - **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
-  the program was loaded from; `vm/aot.c` checks the version and the hash before
-  any code of the library runs, then has the table filled, checks it and keeps
-  the kernels by function index (`rt->aot`). Any failure leaves the program as
-  bytecode, with a reason in the `aot` trace. No library is taken by the front
-  end, in a session, by a process with more rights than its user, with
+  the program was loaded from; `vm/aot.c` calls nothing of the library before its
+  version, value size and hash fit, then has the table filled, checks it and
+  keeps the kernels by function index (`rt->aot`). Any failure leaves the
+  program as bytecode, with a reason in the `aot` trace. No library is taken by
+  the front end, in a session, by a process with more rights than its user, with
   `--aot=off`, any `--deny-*` flag or `--sandbox`, or when one scheduler runs on
   a main thread with less stack than `AGC_AOT_STACK` and a bit more.
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
