@@ -733,10 +733,14 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   (`--aot-library`, which `agentica run` does not take); `run -- F.agcb` looks
   beside the file. It is a file of its own, not a section of the bytecode: a
   `.agcb` runs on any system, a library on one.
-- **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
-  the program was loaded from; `vm/aot.c` calls nothing of the library before its
-  version, value size and hash fit, then has the table filled, checks it and
-  keeps the kernels by function index (`rt->aot`). Any failure leaves the
+- **Loading.** The library has a key for each kernel: a hash of the code of its
+  function and of all that it calls, with the Agentica version, and no function
+  number. So an edit elsewhere in the program keeps the library, and a library
+  that is taken never has other code than the bytecode. `vm/aot_library.c` opens
+  the library and finds the function of each key; it calls nothing of the
+  library before the version, the value size and all keys fit. `vm/aot.c` then
+  has the table filled, checks it and keeps the kernels by function index
+  (`rt->aot`). Any failure leaves the
   program as bytecode, with a reason in the `aot` trace. No library is taken by
   the front end, in a session, by a process with more rights than its user, with
   `--aot=off`, any `--deny-*` flag or `--sandbox`, or when one scheduler runs on
@@ -762,7 +766,7 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   - `tests/test_aot.py` runs a copy of the image against the library.
 - **A program that carries an image** (`vm/carried.h`) gets its kernels from it
   (`agc_aot_open_image` in `vm/aot_library.c`), under the rules of a library
-  ("Loading"). The version, the value size, the count and the hash are read from
+  ("Loading"). The version, the value size, the count and the keys are read from
   the image as data, and the two offsets are checked, before any of its code
   runs. The copy is in pages of its own, from the functions of the JIT's code
   memory (6.4): written, then sealed executable, never both. When the system

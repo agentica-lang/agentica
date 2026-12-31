@@ -12,6 +12,7 @@ import Env from "../modules/link_env"
 import Linker from "../modules/linker"
 import Modules from "../modules/modules"
 import Kept from "kept_build"
+import Kernels from "kernels"
 import Pipeline from "pipeline"
 
 ## The bytes of the program with the library of its kernels ("" without one), its modules and how many of them came
@@ -45,8 +46,10 @@ def compile(path: String, settings: Env.Settings, plan: BytecodeCache.Plan, pars
   case found.compiled
     Kept.Compiled.Program(built) ->
       keep(source, built.entries, built.taken)
-      BytecodeStore.store(plan, settings, built.modules, built.bytes, BytecodeCache.Kernels.Unmarked)
-      compiled = Compiled.Program(built.bytes, "", built.modules, built.taken.size)
+      kernels = Kernels.build(built.marks, built.program, settings)
+      BytecodeStore.store(plan, settings, built.modules, built.bytes, kernels)
+      library = BytecodeCache.library_of(kernels)
+      compiled = Compiled.Program(built.bytes, library, built.modules, built.taken.size)
       Shared(compiled: compiled, parses: found.parses)
     Kept.Compiled.Rejected(problem, _) -> Shared(compiled: Compiled.Rejected(problem), parses: found.parses)
     Kept.Compiled.Whole(_, suspects) ->

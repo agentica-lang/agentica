@@ -37,7 +37,7 @@ def build_cached(front: Front.Checked, settings: Env.Settings, plan: BytecodeCac
       case Writer.write(program, settings.version)
         Writer.Written.Failed(problem) -> Compiled.Rejected(problem)
         Writer.Written.Done(bytes) ->
-          kernels = Kernels.build(front, program, bytes, settings)
+          kernels = Kernels.build(Marks.of(front.checked), program, settings)
           BytecodeStore.store(plan, settings, front.linked.modules, bytes, kernels)
           Compiled.Bytes(bytes, BytecodeCache.library_of(kernels))
       end

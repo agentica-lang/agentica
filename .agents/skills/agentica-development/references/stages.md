@@ -326,10 +326,12 @@ function. `run`, `test` and `compile` reach it through `emit`
   stays bytecode until someone adds it there.
 - The refusals of packages and `std/` are in the data too, with their file
   (`pkg/NAME@VERSION/...`, `std/...`); the caller decides what a user sees.
-- `emit(program, marks, bytecode) -> Output` writes the C of the marked functions
+- `emit(program, marks, version) -> Output` writes the C of the marked functions
   that bytecode enters (a loop or a recursion, their own or of a callee) and of
-  what they call. `bytecode` is the written `.agcb`, whose fingerprint the
-  library holds (`fingerprint.agc`). The contract with the VM is
+  what they call. The library holds a hash of the code of each
+  (`fingerprint.agc`, and the same in `vm/aot_library.c`). A program made with
+  the kept code of its modules has no bodies: `bodies.agc` reads those of the
+  kernels back from the encoded code. The contract with the VM is
   `vm/agentica_aot.h`. A change that a built library can see, or of the C that
   the same program gets, is a new `AGC_AOT_VERSION`, there and in `emit.agc`.
 - The C numbers instructions with `gather_steps` and `label_pcs` of

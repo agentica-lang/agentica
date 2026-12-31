@@ -319,13 +319,13 @@ def with_word(image, index, value):
     return image[:at] + struct.pack("<I", value) + image[at + 4:]
 
 
-def test_an_image_with_more_kernels_than_its_count_has_room_for_them(carrier, kernels, tmp_path):
+def test_an_image_with_more_kernels_than_its_count_writes_none(carrier, kernels, tmp_path):
     bytecode, image = kernels(KERNELS)
     [count] = struct.unpack_from("<I", image, HEAD.size + HEAD.unpack_from(image)[1] + 8)
     want = run_vm(bytecode, "--aot=off", env=vm_environment())
     for fewer in (0, count - 1):
         got, trace = traced(carrier.write(bytecode, image=with_word(image, 2, fewer)), tmp_path)
-        assert got == want and got.code == 0 and "image taken" in trace, (fewer, got, trace)
+        assert got == want and got.code == 0 and "run entries" not in trace, (fewer, got, trace)
 
 
 def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernels, tmp_path):
@@ -341,11 +341,12 @@ def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernel
     refused += [(head(fill=at), outside) for at in (size, UINT32_MAX)]
     # On x86 code may start at any place.
     refused += [(head(fill=fill + 2), outside)] if platform.machine().lower() in ("aarch64", "arm64") else []
+    end = library + 4 * 3 + 1
+    refused += [(HEAD.pack(end, library, 0) + block[:end], outside)]
     refused += [(HEAD.pack(1, 0, 0) + block[:1], outside), (head(library=library + 1), "of contract"),
                 (with_word(image, 0, 3), "of contract 3 "), (with_word(image, 1, 8), "values of 8 bytes"),
-                # Refused after its code ran: the second row is empty.
-                (with_word(image, 2, 2), "its kernel 1 is not of function 0"),
-                (with_word(image, 2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "another program"),
+                (with_word(image, 2, 2), "another program"),
+                (with_word(image, 2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "for 2 functions"),
                 (kernels(SMALL, version="0.0.1")[1], "another program")]
     for wrong, why in refused:
         got, trace = traced(carrier.write(bytecode, image=wrong), tmp_path)

@@ -227,8 +227,8 @@ def test_the_c_matches_its_golden_and_is_the_same_twice(stage):
     folder = FIXTURES.with_name("aot_c")
     roots = fixture_roots(folder)
     outputs = written_c(stage, *roots.values())
-    # The fingerprint changes with every change of the bytecode; tests/test_aot.py checks it.
-    shown = {name: re.sub(r"^  \{\d+(, \d+){31}\},$", "  {FINGERPRINT},", outputs[path], flags=re.MULTILINE)
+    # The hash changes with the version; tests/test_aot.py checks it.
+    shown = {name: re.sub(r"\{\d+(, \d+){31}\}", "{CODE}", outputs[path])
              for name, path in roots.items()}
     assert_goldens(shown, fixture_goldens(folder, list(roots), ".aot"), "C fixtures")
     assert written_c(stage, *roots.values()) == outputs

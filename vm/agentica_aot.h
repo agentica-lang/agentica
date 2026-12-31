@@ -22,24 +22,29 @@
        back to the function, its own or one through other functions;
      - the instruction after a CALL_BUILTIN of Task.pass, with its Void result written.
 
-   Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value and
-   `fingerprint` is that of the program: the SHA-256 of the .agcb file without its sources and spans, which is its bytes
-   from the first to the end of the Agentica version, and then those from the end of the spans section to the end of the
-   file (18.3 of docs/vm/18-bytecode-format.md). Any other library is of another program or another release, and the VM
-   runs the bytecode. It calls nothing of a library before these three fit (Windows runs the start of a DLL when it
-   loads it), and then agentica_aot_fill, with room for a kernel of each function of the program: a function has one at
-   most, so with the right fingerprint this bounds what is written, also when `count` is damaged. The kernels of a
-   library that it takes are those of the program: if `params`, `registers` or `instructions` of one is not, that is
-   a bug.
-     - The hash has the code as the file has it, before the loader fuses instructions, so the VM takes it from the file.
-       It has no source text and no line, so an edit of a comment keeps the library.
+   Loading. The VM takes a library only when `version` is AGC_AOT_VERSION, `value_size` is the size of agc_value and each
+   of its `count` keys is that of a function of the program, by rising function index (vm/aot_library.c). It calls nothing
+   of a library before that (Windows runs the start of a DLL when it loads it), and then agentica_aot_fill with `count`,
+   which writes its kernels only when it has that many: so a damaged count writes nothing outside of the table. If a
+   kernel then does not fit its function, that is a bug.
+     - `code` of a key is the SHA-256 of all that a kernel is made from, so an edit elsewhere in the program keeps the
+       library: numbers as u32, low byte first, and texts as their size in bytes (u32) and those bytes. First the Agentica
+       version and the name of the function without the number of its module (`@N::`). Then the function and those that it
+       calls, at any depth, each when its first call is met: params, registers, instructions, and for each instruction the
+       opcode, `a` and what the last two operands (b + c * 65536) stand for:
+         CONST                the tag of the constant and its word, low half first
+         CALL, TAIL_CALL      the place of the callee in this list, from 1, or 0 and the name of a function of the prelude
+         CALL_BUILTIN         the name of the builtin
+         any other            the operands
+       compiler/aot/fingerprint.agc writes the same.
+     - It has the code as the file has it, before the loader fuses instructions. It has no source text and no line, so an
+       edit of a comment keeps the library.
      - It does not know the translator but by the release. Between two releases, a change of the C that is written for the
        same program, in the emitter or in an operator below, needs a new AGC_AOT_VERSION, or a cache that has the C, this
        file, the compiler and its flags in the key of the library.
      - It does not have the marks, and the VM cannot see them: the bytecode of a program is the same without one. So the
-       cache key of a library must have its C, or a function that lost its mark would still be entered.
-     - If a later format puts the library or this hash in the .agcb, its section is the last one, and the hash ends where
-       that section starts: `emit` gets the bytes written before it, and the VM leaves it out.
+       cache key of a library must have its C, or a function that lost its mark would still be entered. Of two functions
+       with the same name and code in two files, the VM takes the first, marked or not: they do the same.
    No library is taken in a session (`rt->session`): agc_load_session loads a longer program over the running one.
 
    Entering. Only functions with the mark have a kernel here: in one without it that they call, a direct call must still
@@ -97,7 +102,7 @@
    that is not a tail call. */
 
 /* Any change of this file that a built library can see is a new version. The VM loads only its own. */
-#define AGC_AOT_VERSION 4
+#define AGC_AOT_VERSION 5
 
 /* The steps between two calls of `more`. */
 #define AGC_AOT_WINDOW 100000
@@ -117,7 +122,7 @@
 #endif
 
 /* The bytes of a SHA-256. */
-#define AGC_AOT_FINGERPRINT 32
+#define AGC_AOT_CODE 32
 
 #if defined(_WIN32)
 #define AGC_AOT_EXPORT __declspec(dllexport)
@@ -182,25 +187,30 @@ struct agc_aot_call {
   void *(*find)(const void *bytes, int byte, size_t size);
 };
 
-/* A kernel. `function` is its index in the function table, and `params`, `registers` and `instructions` are those of
-   the bytecode function. `points` are the pcs that `enter` takes, 0 first and rising; any other pc is AGC_AOT_GIVE_UP
+/* A kernel. `function` is its index in the function table, which the VM writes. `points` are the pcs that `enter` takes, 0 first and rising; any other pc is AGC_AOT_GIVE_UP
    with nothing changed. The kernel writes only registers below `registers`, only at a saved point. */
 typedef struct {
-  uint32_t function, params, registers, instructions;
+  uint32_t function;
   const uint32_t *points;
   uint32_t point_count;
   agc_aot_status (*enter)(agc_aot_call *call, agc_aot_value *registers);
 } agc_aot_function;
 
+/* What says which function a kernel is of ("Loading"). The three numbers are those of the bytecode function. */
+typedef struct {
+  uint32_t params, registers, instructions;
+  uint8_t code[AGC_AOT_CODE];
+} agc_aot_key;
+
 /* What a library exports as `agentica_aot`. `version` and `value_size` are first in every version. */
 typedef struct {
   uint32_t version, value_size, count;
-  uint8_t fingerprint[AGC_AOT_FINGERPRINT];
+  agc_aot_key keys[];
 } agc_aot_library;
 
-/* What it exports as `agentica_aot_fill`: writes its `count` kernels to TO, by rising function index. A table in the
-   library would need relocations. */
-typedef void agc_aot_fill(agc_aot_function *to);
+/* What it exports as `agentica_aot_fill`: writes its kernels to TO, in the order of the keys, when it has COUNT of them.
+   A table in the library would need relocations. */
+typedef void agc_aot_fill(agc_aot_function *to, uint32_t count);
 
 /* The rest is for the generated C. Each operator does what its opcode does in vm/interp.c, and is false where the
    opcode fails. Results must not depend on the compiler: no wider or contracted arithmetic, no fast math. */
@@ -303,14 +313,9 @@ int DllMainCRTStartup(void *library, unsigned long reason, void *reserved) {
 
 /* Writes a row of the table. gcc for ARM copies a struct literal from data with relocations; the asm keeps a compiler
    from putting the pointers in such data in another way. */
-AGC_AOT_OP void agc_aot_row(agc_aot_function *to, uint32_t function, uint32_t params, uint32_t registers,
-                            uint32_t instructions, const uint32_t *points, uint32_t point_count,
+AGC_AOT_OP void agc_aot_row(agc_aot_function *to, const uint32_t *points, uint32_t point_count,
                             agc_aot_status (*enter)(agc_aot_call *call, agc_aot_value *registers)) {
   __asm__("" : "+r"(points), "+r"(enter));
-  to->function = function;
-  to->params = params;
-  to->registers = registers;
-  to->instructions = instructions;
   to->points = points;
   to->point_count = point_count;
   to->enter = enter;

@@ -1158,9 +1158,8 @@ static agc_aot *open_kernels(const agc_program *program, const agc_launch_option
     return NULL;
   }
   if (!path)
-    return agc_aot_open_image(program, options->bytecode, options->bytecode_bytes, options->image,
-                              options->image_bytes, trace, why);
-  return agc_aot_open(program, options->bytecode, options->bytecode_bytes, path, trace, why);
+    return agc_aot_open_image(program, options->image, options->image_bytes, trace, why);
+  return agc_aot_open(program, path, trace, why);
 }
 
 /* The end of the name of the library of kernels of FILE.agcb, which `compile -o` puts beside it

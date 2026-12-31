@@ -242,10 +242,10 @@ static uint8_t *read_file(const char *path, size_t *size) {
   return data;
 }
 
-static agc_aot *open_image(const agc_program *program, const uint8_t *bytecode, size_t n, const char *path, char *why) {
+static agc_aot *open_image(const agc_program *program, const char *path, char *why) {
   const agc_bytes *taken = agc_aot_image(path, why, AGC_AOT_WHY);
   if (!taken) return NULL;
-  return agc_aot_open_image(program, bytecode, n, taken->data, taken->len, NULL, why);
+  return agc_aot_open_image(program, taken->data, taken->len, NULL, why);
 }
 
 int main(int argc, char **argv) {
@@ -269,7 +269,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: %s\n", argv[1], why);
     return 2;
   }
-  aot = image ? open_image(program, data, size, argv[2], why) : agc_aot_open(program, data, size, argv[2], NULL, why);
+  aot = image ? open_image(program, argv[2], why) : agc_aot_open(program, argv[2], NULL, why);
   free(data);
   if (!aot) {
     fprintf(stderr, "%s\n", why);

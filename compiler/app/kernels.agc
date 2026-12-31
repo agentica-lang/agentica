@@ -25,17 +25,16 @@ struct Image
   warnings: List[Problems.Problem]
 end
 
-## What `program`, whose .agcb file is `bytecode`, has of kernels, as `settings.aot` says. A program without marks is
+## What `program` has of kernels, as `settings.aot` says. A program without marks is
 ## told apart first, and nothing else is done for it.
-def build(front: Front.Checked, program: Ir.Program, bytecode: Bytes, settings: Env.Settings) -> BytecodeCache.Kernels
-  marks = Marks.of(front.checked)
+def build(marks: Marks.Marks, program: Ir.Program, settings: Env.Settings) -> BytecodeCache.Kernels
   return BytecodeCache.Kernels.Unmarked if marks.marked.empty?
 
   case settings.aot
     Env.Aot.Off -> BytecodeCache.Kernels.Unbuilt
     Env.Aot.Denied(_) -> not_built(program, marked(program, marks), program.sources[0].file, settings)
     Env.Aot.Build(warned, summed, memo) ->
-      output = Emit.emit(program, marks, bytecode)
+      output = Emit.emit(program, marks, settings.version)
       made(program, output, marked(program, marks), settings, warned, summed, memo)
   end
 end
@@ -62,16 +61,9 @@ def not_built(
   end
 end
 
-## The image of `program`, whose .agcb file is `bytecode`. `off` says --aot=off, and `deny` has the --deny-* flags that
+## The image of `program`. `off` says --aot=off, and `deny` has the --deny-* flags that
 ## the file fixes, with which it could run no native code.
-def image(
-  front: Front.Checked,
-  program: Ir.Program,
-  bytecode: Bytes,
-  off: Bool,
-  deny: List[String],
-  settings: Env.Settings,
-) -> Image
+def image(front: Front.Checked, program: Ir.Program, off: Bool, deny: List[String], settings: Env.Settings) -> Image
   empty = Image(bytes: "".bytes, warnings: [])
   marks = Marks.of(front.checked)
   return empty if off or marks.marked.empty?
@@ -83,7 +75,7 @@ def image(
     return empty.with(warnings: [left_out(program, "#{deny[0]} refuses native code")])
   end
 
-  output = Emit.emit(program, marks, bytecode)
+  output = Emit.emit(program, marks, settings.version)
   warnings = refusals(program, output)
   return empty.with(warnings: warnings) if output.c == ""
 

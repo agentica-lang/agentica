@@ -33,14 +33,23 @@ import Unit from "bytecode_unit"
 ## The format of an entry. Add one when a struct below, or a type in one, changes shape or meaning. The version of the
 ## bytecode format is in the head beside it. The key must have the identity of the compiler, since another one may give
 ## the same module other code: that is the duty of the caller.
-FORMAT = 2
+FORMAT = 3
 
 ## A module to write: its part, the code of its functions, and that of each constant that is no literal, in the order
-## of the part.
+## of the part, and what its stub may lack of its functions.
 struct Module
   part: Lowering.Part
   code: Unit.Unit
   constants: List[Unit.Unit]
+  signatures: List[Signature] = []
+end
+
+## What the C of a kernel depends on and the code of a function does not say, by its stable name: whether it is marked
+## `@Native`, and why no function with its parameters and result has C (aot/marks.agc).
+struct Signature
+  name: String
+  marked: Bool
+  unfit: Optional[String]
 end
 
 ## An entry that was read: the part, with no units, and the code of its functions and of its constants, by name.
@@ -50,6 +59,7 @@ struct Entry
   constants: Map[String, Code]
   files: List[String]
   spans: String
+  signatures: List[Signature]
 end
 
 ## The code of a unit that was read. spans is the place of its first span in the entry, and shared the runs of
@@ -81,6 +91,7 @@ def write(key: String, module: Module, files: List[String]) -> Result[Bytes]
     files: marked.files,
     code: try held_unit(module.code),
     constants: try all(module.constants.map do |unit: Unit.Unit| held_unit(unit) end),
+    signatures: module.signatures,
   )
 
   try check_facts(held)
@@ -121,7 +132,16 @@ def read(key: String, data: Bytes) -> Result[Entry]
     constants = constants.put(unit.functions[0].function.name, unit)
   end
 
-  ok(Entry(part: part_of(held.facts), code: units[0], constants: constants, files: held.files, spans: text))
+  ok(
+    Entry(
+      part: part_of(held.facts),
+      code: units[0],
+      constants: constants,
+      files: held.files,
+      spans: text,
+      signatures: held.signatures,
+    ),
+  )
 end
 
 ## The part of an entry with a unit for each function and each constant that has code: the names, and no instructions.
@@ -222,6 +242,7 @@ struct Held
   files: List[String]
   code: HeldUnit
   constants: List[HeldUnit]
+  signatures: List[Signature]
 end
 
 # Lowering.Part without its units.
@@ -437,6 +458,11 @@ def check_facts(held: Held) -> Result[Void]
   names = part.functions.map do |body: Lowering.Body| body.name end
   coded = held.code.functions.map do |function: HeldFunction| function.name end
   return error(bad("a function has no code")) if names != coded
+
+  known = Set.new(names)
+  if held.signatures.any? { |signature: Signature| !known.include?(signature.name) }
+    return error(bad("a signature of no function"))
+  end
 
   wanted = initialized(part).map do |constant: Lowering.Constant| [constant.body.name] end
   built = held.constants.map do |unit: HeldUnit| unit.functions.map do |function: HeldFunction| function.name end end

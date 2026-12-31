@@ -137,7 +137,12 @@ def module_of(held: Case, part: State.Part) -> Result[Entry.Module]
     constants = constants.push(try Unit.of_code(held.all, alone, held.files))
   end
 
-  ok(Entry.Module(part: part, code: try Unit.of_code(held.all, code, held.files), constants: constants))
+  signatures = part.units.map do |unit: Ir.Unit|
+    Entry.Signature(name: unit.function.function.name, marked: true, unfit: some("has no C"))
+  end
+
+  unit = try Unit.of_code(held.all, code, held.files)
+  ok(Entry.Module(part: part, code: unit, constants: constants, signatures: signatures))
 end
 
 def without_units(part: State.Part) -> State.Part
@@ -222,7 +227,7 @@ def round(root: String, settings: Env.Settings) -> Result[String]
       units = units.push(try Entry.unit(code, spans, file))
     end
 
-    module = Entry.Module(part: entry.part, code: units[0], constants: units.drop(1))
+    module = Entry.Module(part: entry.part, code: units[0], constants: units.drop(1), signatures: entry.signatures)
     before = try module_of(held, held.parts[at])
     return ok("ANOTHER PART") if module.part != without_units(before.part)
     return ok("ANOTHER UNIT") if units != [before.code].concat(before.constants).map(&as_read)

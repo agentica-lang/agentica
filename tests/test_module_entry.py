@@ -66,7 +66,7 @@ end
 DEEP = "@deep@"
 DEEP_TYPE = '{"tag":"List","values":[' * 20_000 + '{"tag":"Int","values":[]}' + "]}" * 20_000
 
-KEYS = {"facts", "files", "code", "constants"}
+KEYS = {"facts", "files", "code", "constants", "signatures"}
 
 
 @pytest.fixture(scope="module")
@@ -291,6 +291,7 @@ def test_the_reader_refuses_each_wrong_fact_of_an_entry_with_a_right_digest(driv
         change("files %d %s" % (len(wrong), wrong[:2]), lambda new: new.update(files=wrong))
     change("a constant less", lambda new: new["constants"].pop())
     change("constants in another order", lambda new: new["constants"].reverse())
+    change("a signature of no function", lambda new: new["signatures"][0].update(name="nowhere"))
     change("a function of the facts", lambda new: new["facts"]["functions"].reverse())
     change("a fact less", lambda new: new["facts"].pop("aliases"))
     change("a fact more", lambda new: new["facts"].update(more=1))
@@ -412,4 +413,4 @@ def test_another_shape_of_the_entry_has_another_format(entries):
     digest = hashlib.sha256("\n".join(sorted(shape)).encode()).hexdigest()[:16]
     tiny = next(data for data in entries[1].values() if held_of(data)["facts"]["key"].endswith("tiny.agc"))
     pieces = hashlib.sha256(b"".join(cut(tiny)[1][1:])).hexdigest()[:16]
-    assert (format_number, digest, pieces) == ("2", "00b16d2d8f517914", "4e5077d0a23203ac")
+    assert (format_number, digest, pieces) == ("3", "1ca3d8dbea6b8845", "4e5077d0a23203ac")

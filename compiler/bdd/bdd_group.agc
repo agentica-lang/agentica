@@ -10,7 +10,6 @@ import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
-import Marks from "../aot/marks"
 import Kept from "../app/kept_build"
 import KeptPipeline from "../app/kept_pipeline"
 import Kernels from "../app/kernels"
@@ -309,7 +308,7 @@ def compile_group(
 
         described = describing.unwrap!
         program = described.program
-        marked = Kernels.marked(program, Marks.of(front.checked))
+        marked = Kernels.marked(program, Kept.marks_of(coded))
         native = described.facts.native.map do |index: Int| program.functions[index] end
         alone = files_of(program, native).union(built_alone(program, marked, settings))
         if alone.empty?

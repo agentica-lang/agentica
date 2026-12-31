@@ -231,8 +231,10 @@ static agc_aot_status enter(agc_aot_call *call, agc_aot_value *registers) {
   return AGC_AOT_RETURN;
 }
 static const uint32_t points[] = {0};
-AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {0}};
-AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) { agc_aot_row(to, 0, 1, 1, 1, points, 1, enter); }
+AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {{1, 1, 1, {0}}}};
+AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to, uint32_t count) {
+  if (count == 1) agc_aot_row(to, points, 1, enter);
+}
 """
 # Mach-O says only that a segment can be written.
 TABLE, IMPORT = (["relocations, imports or writable"] * 2 if TARGET_OS == "darwin"
@@ -509,6 +511,10 @@ def test_marks_of_a_fetched_package_alone_give_no_notice(tmp_path):
                               (["--no-cache", "main.agc"], OUTPUT, missing), (compile_words, "", missing)]:
         result, trace = project.ok(*words, output=output, cc=cc)
         assert result.stderr == "", (words, trace)
+    # The package comes from the kept code of its files.
+    project.write('import {mixed} from "pkg/far/far"\n\n# More.\n' + MAIN)
+    result, trace = project.ok("main.agc")
+    assert (result.stderr, ran_kernels(trace), project.builds()) == ("", True, 1), trace
     # A compiler that fails costs a build at each start, so that is said.
     result, _ = project.ok("--json", "--no-cache", "main.agc", cc=project.compiler("fails"))
     assert codes(result) == ["AOT-UNBUILT"]
