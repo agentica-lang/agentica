@@ -29,7 +29,7 @@
    fit its function, that is a bug.
      - A key finds its function by the name that the user wrote, without the number of its module (`@N::`): `name` is
        its hash, h = h * 16777619 + byte for each byte from h = 0, in 32 bits. `skipped` is how many functions with that
-       name are between the function of the key before (or the start of the table) and this one. The VM cannot see the
+       hash are between the function of the key before (or the start of the table) and this one. The VM cannot see the
        marks, and two functions may differ only in their types, which the bytecode does not have.
      - `code` is the SHA-256 of all that the kernels are made from, so an edit elsewhere in the program keeps the
        library: numbers as u32, low byte first, and texts as their size in bytes (u32) and those bytes. First the Agentica
@@ -37,9 +37,10 @@
        each when its first call is met: params, registers, instructions, and for each instruction the opcode, `a` and
        what the last two operands (b + c * 65536) stand for:
          CONST                the tag of the constant and its word, low half first
-         CALL, TAIL_CALL      the place of the callee in this list, from 1, or 0 and the name of a function of the prelude
+         CALL, TAIL_CALL      the place of the callee in this list, from 1
          CALL_BUILTIN         the name of the builtin
          any other            the operands
+       A function of the prelude has only 0xffffffff and its name.
        compiler/aot/fingerprint.agc writes the same.
      - It has the code as the file has it, before the loader fuses instructions. It has no source text and no line, so an
        edit of a comment keeps the library.

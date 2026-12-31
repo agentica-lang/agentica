@@ -10,7 +10,7 @@ import {prelude_name} from "../syntax/prelude_name"
 import Types from "../syntax/types"
 import Kernel from "kernel"
 
-## What finds a function in the table: the hash of its name, and how many functions with that name are between the key
+## What finds a function in the table: the hash of its name, and how many functions with that hash are between the key
 ## before and this one.
 struct Key
   name: Int
@@ -28,7 +28,14 @@ def of(program: Ir.Program, kernels: Map[Int, Kernel.Kernel], entered: List[Int]
 
   at = 0
   while at < order.size
-    for piece in pieces(program, kernels[order[at]])
+    name = program.functions[order[at]].name
+    if name.start_with?(prelude_name(""))
+      parts = parts.push(number(PRELUDE)).push(text(Types.display_name(name)))
+      at += 1
+      next
+    end
+
+    for piece in pieces(kernels[order[at]])
       parts = parts.push(piece.bytes)
       next if piece.callee.none?
 
@@ -52,9 +59,9 @@ def keys(program: Ir.Program, entered: List[Int]) -> List[Key]
   found: List[Key] = []
   from = 0
   for index in entered
-    name = Types.display_name(program.functions[index].name)
-    skipped = (from...index).to_a.count do |at: Int| named?(program.functions[at].name, name) end
-    found = found.push(Key(name: name_hash(name), skipped: skipped))
+    name = name_hash(program.functions[index])
+    skipped = (from...index).to_a.count do |at: Int| name_hash(program.functions[at]) == name end
+    found = found.push(Key(name: name, skipped: skipped))
     from = index + 1
   end
 
@@ -63,24 +70,25 @@ end
 
 private
 
+# In place of the params of a function of the prelude, before its name.
+PRELUDE = 4_294_967_295
+
 # Bytes of a function, and the function whose place comes after them.
 struct Piece
   bytes: Bytes
   callee: Optional[Int] = none
 end
 
-def named?(linked: String, name: String) -> Bool = linked.end_with?(name) and Types.display_name(linked) == name
-
-def name_hash(name: String) -> Int
+def name_hash(function: Ir.Function) -> Int
   hash = 0
-  for byte in name.bytes.to_a
+  for byte in Types.display_name(function.name).bytes.to_a
     hash = (hash * 16_777_619 + byte) % 4_294_967_296
   end
 
   hash
 end
 
-def pieces(program: Ir.Program, kernel: Kernel.Kernel) -> List[Piece]
+def pieces(kernel: Kernel.Kernel) -> List[Piece]
   found: List[Piece] = []
   parts = [number(kernel.function.params), number(kernel.function.slots), number(kernel.code.size)]
   for placed in kernel.code
@@ -94,14 +102,8 @@ def pieces(program: Ir.Program, kernel: Kernel.Kernel) -> List[Piece]
       "const" -> parts = parts.push(number(args[0])).push(constant(instr.imm))
       "call-builtin" -> parts = parts.push(number(args[0])).push(text(instr.name))
       "call", "tail-call" ->
-        parts = parts.push(number(args[0]))
-        name = program.functions[args[1]].name
-        if name.start_with?(prelude_name(""))
-          parts = parts.push(number(0)).push(text(Types.display_name(name)))
-        else
-          found = found.push(Piece(bytes: Bytes.concat(parts), callee: some(args[1])))
-          parts = []
-        end
+        found = found.push(Piece(bytes: Bytes.concat(parts.push(number(args[0]))), callee: some(args[1])))
+        parts = []
 
       "return", "no-match" -> parts = parts.push(number(args[0])).push(number(0))
       _ ->

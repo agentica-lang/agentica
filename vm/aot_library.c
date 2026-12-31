@@ -75,6 +75,13 @@ static uint32_t place_of(reached *seen, uint32_t function) {
 }
 
 static void add_function(feed *to, const agc_program *p, const agc_function *f, reached *seen) {
+  if (f->prelude) {
+    size_t size;
+    const uint8_t *name = display_name(f->name, &size);
+    add_number(to, UINT32_MAX);
+    add_text(to, (const char *)name, size);
+    return;
+  }
   add_number(to, f->params);
   add_number(to, f->registers);
   add_number(to, f->count);
@@ -91,11 +98,6 @@ static void add_function(feed *to, const agc_program *p, const agc_function *f, 
       add_number(to, (uint32_t)(word >> 32));
     } else if (op == AGC_OP_CALL_BUILTIN) {
       add_text(to, p->builtins[operand]->name, strlen(p->builtins[operand]->name));
-    } else if ((op == AGC_OP_CALL || op == AGC_OP_TAIL_CALL) && p->functions[operand].prelude) {
-      add_number(to, 0);
-      size_t size;
-      const uint8_t *name = display_name(p->functions[operand].name, &size);
-      add_text(to, (const char *)name, size);
     } else if (op == AGC_OP_CALL || op == AGC_OP_TAIL_CALL) {
       add_number(to, place_of(seen, operand));
     } else {

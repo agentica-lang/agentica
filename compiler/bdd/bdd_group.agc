@@ -347,7 +347,7 @@ def files_of(program: Ir.Program, functions: List[Ir.Function]) -> Set[String]
   Set.new(functions.map do |function: Ir.Function| program.sources[function.file].file end)
 end
 
-# The files that are compiled alone to build their C, as a library is of the bytecode of one program.
+# The files that are compiled alone to build their C, as a library is of the kernels of one program.
 def built_alone(program: Ir.Program, marked: List[Ir.Function], settings: Env.Settings) -> Set[String]
   case settings.aot
     Env.Aot.Build(_, _, _) -> files_of(program, marked)

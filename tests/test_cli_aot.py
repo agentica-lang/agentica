@@ -559,6 +559,15 @@ end
     assert project.builds() == 2
 
 
+def test_a_function_whose_name_has_the_hash_of_a_marked_one_leaves_it_the_kernel(tmp_path):
+    """The library finds a function by a hash of its name, which `saaaban` and `avwzaqa` share."""
+    texts = [COUNT_OF.replace("count_of", name) for name in ("saaaban", "avwzaqa")]
+    main = "\ndef main() -> Void\n  puts(saaaban([1], 1) + avwzaqa([4, 5, 4], 4))\nend\n"
+    project = Project(tmp_path, texts[0] + "\n@Native(pure)\n" + texts[1] + main)
+    _, trace = project.ok("main.agc", output="3\n")
+    assert re.search(r"run entries=1 .*give_ups=0 .*function=avwzaqa", trace), trace
+
+
 def test_two_builds_at_once_build_once(tmp_path):
     project = Project(tmp_path)
     slow = project.compiler("slow")
