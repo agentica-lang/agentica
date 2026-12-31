@@ -38,6 +38,9 @@ import NativePrebuilt from "../packages/native_prebuilt"
 import CacheFiles from "cache_files"
 import Prebuilt from "native_prebuilt"
 
+## What the #error of vm/agentica_aot.h says when the compiler may use more than the oldest processor has.
+ABOVE_OLDEST = "more than the oldest processor"
+
 ## A builder for one run: it builds a request, or finds it built, the first time it is asked, and gives the same
 ## answer for the same library afterwards. `noted` prints on stderr what the compiler says and the path of a new build;
 ## without it (`--json`, `--ai`) nothing is printed, so stderr holds the diagnostic alone. `warned` gets the packed
@@ -53,25 +56,33 @@ end
 ## module: the same compiler words, lock, private folder and receipt. An entry that is not trusted is built again, and
 ## one that no build took for a month is removed. An error says why there is no library, with what the compiler said.
 ## `built` gets the path of a new one. `memo` is what one process keeps between programs: why a compiler could not
-## start or answer, so that it is not asked again, and that the old entries are already removed.
+## start or answer, so that it is not asked again, and that the old entries are already removed. With `oldest` the
+## library runs on every processor of this system and kind, and CC words that ask for more are an error with
+## ABOVE_OLDEST.
 def kernels(
   c: String,
   system: String,
   cache_root: String,
   memo: ATS[String, String],
+  oldest: Bool,
   built: Fn[String, Void],
 ) -> Result[String]
   known = ATS.get(memo, "")
   return error(Failure.unpack_failure(known.unwrap!).diagnostic.message) if known.ok?
+
+  return error("CC asks for #{ABOVE_OLDEST} has") if oldest and assembles_avx?(CacheFiles.compiler_words(system))
 
   sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
   asked = NativeBuild.request("kernels", sources, ".", system, "kernels.c", cache_root, "kernels", false)
   recipe = Recipe(
     folder: "aot-build",
     header: "internal/native/agentica_aot.h",
-    arguments: &kernel_arguments,
+    arguments: ->(request, include, output, target) {
+      options = kernel_options(system, target, oldest)
+      options.flags.concat(NativeBuild.arguments(request.with(libs: options.libs), include, output))
+    },
     keyed: ->(target) {
-      options = kernel_options(system, target)
+      options = kernel_options(system, target, oldest)
       ["flags #{options.flags.join(" ")}", "libs #{options.libs.join(" ")}"]
     },
     built: built,
@@ -259,11 +270,21 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
   )
 end
 
-def kernel_options(system: String, target: String) -> KernelOptions
-  bare = KERNEL_FLAGS.concat(BARE_FLAGS)
+def kernel_options(system: String, target: String, oldest: Bool) -> KernelOptions
+  flags = KERNEL_FLAGS
+  if oldest
+    flags = flags.concat(oldest_flags(system, target))
+  end
+
+  bare = flags.concat(BARE_FLAGS)
   if system == "windows"
     # Only gcc is known to link a DLL on its own, with the check of large frames of libgcc.
-    return KernelOptions(flags: KERNEL_FLAGS, libs: []) if !target.end_with?("mingw32")
+    return KernelOptions(flags: flags, libs: []) if !target.end_with?("mingw32")
+
+    if oldest
+      # GNU ld writes the time in the table of exports, and the same input must give the same file.
+      bare = bare.push("-Wl,--no-insert-timestamp")
+    end
 
     return KernelOptions(flags: bare, libs: ["gcc"])
   elsif system == "macos"
@@ -271,12 +292,39 @@ def kernel_options(system: String, target: String) -> KernelOptions
     return KernelOptions(flags: bare, libs: ["System"])
   end
 
+  if oldest
+    # The id is in the image and hashes the debug data of -g, which has the paths of the build.
+    bare = bare.push("-Wl,--build-id=none")
+  end
+
   KernelOptions(flags: bare, libs: [])
 end
 
-def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String, target: String) -> List[String]
-  options = kernel_options(request.system, target)
-  options.flags.concat(NativeBuild.arguments(request.with(libs: options.libs), include, output))
+# Whether a word of CC makes GNU as write SSE as AVX (-msse2avx), which no macro says and -march does not undo. The
+# assembler also takes the start of the option, down to -msse2, which for the compiler is only SSE2.
+def assembles_avx?(words: List[String]) -> Bool
+  for at in 0...words.size
+    word = words[at]
+    return true if word.include?("msse2avx")
+
+    assembler = word.start_with?("-Wa,") or (at > 0 and words[at - 1] == "-Xassembler")
+    return true if assembler and word.include?("-msse2")
+  end
+
+  false
+end
+
+# They come after the words of CC, so they undo its -march=native; the macro stops the build on what they do not undo,
+# as -mavx2. The default of a compiler for Apple ARM is the M1, the oldest one.
+def oldest_flags(system: String, target: String) -> List[String]
+  guard = "-DAGC_AOT_OLDEST"
+  if target.start_with?("x86_64")
+    return [guard, "-march=x86-64", "-mtune=generic"]
+  elsif system == "linux" and target.start_with?("aarch64")
+    return [guard, "-march=armv8-a"]
+  end
+
+  [guard]
 end
 
 def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result[String]

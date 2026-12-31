@@ -218,6 +218,24 @@ typedef void agc_aot_fill(agc_aot_function *to);
 #error "compile with -std=c11, which turns off contracted arithmetic in gcc"
 #endif
 
+/* `build --exe`: the file must run on the oldest processor of its kind, and the flags do not undo every option of CC.
+   With SSE3 come all later SSE and AVX. The M1 has the ARM extensions of the second list. */
+#ifdef AGC_AOT_OLDEST
+#if defined(__SSE3__) || defined(__POPCNT__) || defined(__LZCNT__) || defined(__BMI__) || defined(__BMI2__) || \
+    defined(__TBM__) || defined(__MOVBE__) || defined(__CRC32__) || defined(__PCLMUL__) || defined(__GFNI__) || \
+    defined(__APX_F__) || defined(__ARM_FEATURE_SVE) || defined(__ARM_FEATURE_SME) || defined(__ARM_FEATURE_BF16) || \
+    defined(__ARM_FEATURE_MATMUL_INT8) || defined(__ARM_FEATURE_CSSC) || \
+    defined(__ARM_FEATURE_MOPS)
+#error "the compiler may use more than the oldest processor has"
+#elif !defined(__APPLE__) && (defined(__ARM_FEATURE_CRC32) || defined(__ARM_FEATURE_CRYPTO) || \
+    defined(__ARM_FEATURE_ATOMICS) || defined(__ARM_FEATURE_QRDMX) || defined(__ARM_FEATURE_DOTPROD) || \
+    defined(__ARM_FEATURE_FP16_SCALAR_ARITHMETIC) || defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC) || \
+    defined(__ARM_FEATURE_COMPLEX) || defined(__ARM_FEATURE_JCVT) || defined(__ARM_FEATURE_RCPC) || \
+    defined(__ARM_FEATURE_SHA3) || defined(__ARM_FEATURE_FRINT))
+#error "the compiler may use more than the oldest processor has"
+#endif
+#endif
+
 #define AGC_AOT_RARE(x) __builtin_expect(!!(x), 0)
 #define AGC_AOT_OP static inline __attribute__((always_inline))
 

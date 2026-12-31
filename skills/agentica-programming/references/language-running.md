@@ -67,7 +67,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   `.aot.dylib`); copy the two together. No C compiler is the warning
   `AOT-UNBUILT`, and the program runs as bytecode; a failed build is tried again
   on each run. `--aot=off` turns all of it off; every `--deny-*` flag and
-  `--sandbox` too. `build --exe` carries bytecode only.
+  `--sandbox` too. `build --exe` puts the machine code in the file, for any
+  processor of the same kind, or warns `BUILD-AOT` with the reason and keeps
+  bytecode (no C compiler, `-mavx2` in `CC`, a `--deny-*` flag).
 - `agentica compile FILE.agc -o OUT.agcb` writes bytecode;
   `agentica run [FLAGS] -- OUT.agcb [ARGS...]` runs it, on the same Agentica
   version only. Flags go before `--` (`--max-steps`, `--max-heap`,

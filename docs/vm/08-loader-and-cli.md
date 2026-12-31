@@ -383,9 +383,13 @@ stages.
     option as a `u32` length and its bytes, then the image of its kernels, then
     the `.agcb`. The image is what `FrontEnd.kernel_image` gives (§6.5): three
     `u32` (its size, and the offsets in it of its table and of the function that
-    fills the table) and its bytes. A program without kernels has three zeros;
-    `build --exe` writes only these so far. At most 256 MiB in all.
-    Bytes after it (a signature) are ignored.
+    fills the table) and its bytes. A program without kernels has three zeros.
+    At most 256 MiB in all; an image that alone passes it is left out. Bytes
+    after it (a signature) are ignored.
+  - The library of the image has a key of its own in `aot-build/`: it is built
+    for the oldest processor of the system (`oldest_flags` in
+    `compiler/io/native_build.agc`), and `AGC_AOT_OLDEST` in
+    `vm/agentica_aot.h` stops a `CC` whose options ask for more.
   - On macOS the program goes inside `__LINKEDIT` and an ad-hoc signature after
     it covers it (`compiler/bytecode/exe_macho.agc`). The builder always writes
     a new file and renames it, since macOS keeps the signature of a file that

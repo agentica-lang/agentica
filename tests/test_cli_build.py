@@ -6,14 +6,17 @@ says is in tests/test_vm_carried.py.
 import contextlib
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 
 import pytest
 
-from tests.agentica_test import (FIXTURES, ROOT, TARGET_OS, WINDOWS, agentica_version, binary, cli, front_end_command,
-                                 host_only, run, tool, vm_environment, write_tree)
-from tests.test_vm_carried import MAGIC, SLOT
+from tests.agentica_test import (FIXTURES, ROOT, SKIP_HOST_ONLY, TARGET_OS, WINDOWS, agentica_version, binary, cli,
+                                 front_end_command, host_only, run, skip, tool, vm_environment, write_tree)
+from tests.test_cli_aot import HEAD, MAIN as MARKED_MAIN, OUTPUT, Project, codes, notices
+from tests.test_vm_carried import HEAD as IMAGE_HEAD, MAGIC, SLOT
 from tests.test_vm_native import LIBM, NATIVE_CALLS
 
 SUFFIX = ".exe" if WINDOWS else ""
@@ -461,3 +464,74 @@ def test_no_source_goes_only_with_build(tmp_path):
         done = agentica(tmp_path, *words)
         assert (done.code, done.stdout) == (2, "") and "--no-source" in done.stderr.splitlines()[0 if words[0] != "check" else 1]
     assert os.listdir(tmp_path) == ["main.agc"]
+
+
+# One function is compiled, one does not fit, and one has no loop.
+MARKED = HEAD + """\
+@Native(pure)
+def unfit(n: Int) -> Int = [n].size
+
+@Native(pure)
+def plain(n: Int) -> Int = n + 1
+
+""" + MARKED_MAIN.replace("puts(mixed(20_000))", "puts(mixed(20_000) + unfit(1) + plain(-2))")
+
+
+def image_of(data):
+    """The image of the kernels of a built file with no options."""
+    program = program_of(data)
+    size, _, _ = IMAGE_HEAD.unpack_from(program, 4)
+    return program[4 + IMAGE_HEAD.size:][:size]
+
+
+def run_alone(app, tmp_path):
+    """A run where no compiler is found, and its `aot` trace."""
+    log = tmp_path / "trace"
+    got = run([app], cwd=tmp_path, env=vm_environment({
+        "PATH": "", "CC": None, "AGENTICA_VM_TRACE": "aot", "AGENTICA_VM_TRACE_FILE": log}))
+    return got, log.read_text(encoding="utf-8")
+
+
+def test_a_built_file_runs_its_marked_functions_as_machine_code(tmp_path):
+    projects = []
+    for folder in (tmp_path / "one", tmp_path / "two" / "deeper"):
+        folder.mkdir(parents=True)
+        projects.append(Project(folder, MARKED))
+    files, moved = [], tmp_path / ("moved" + SUFFIX)
+    # The last build finds its library in the cache.
+    for project in [*projects, projects[0]]:
+        # Debug data has the paths of the build.
+        result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "app", cc=project.compiler("builds", "-g"))
+        assert result.code == 0 and project.builds() == 1, result
+        assert [(one["code"], one["range"]["start"]["line"]) for one in notices(result)] == [("AOT-UNSUPPORTED", 15)]
+        os.replace(project.base / ("app" + SUFFIX), moved)
+        files.append(moved.read_bytes())
+    assert image_of(files[0]) and files[0] == files[1] == files[2]
+    assert os.fsencode(tmp_path.name) not in program_of(files[0])
+    got, trace = run_alone(moved, tmp_path)
+    remove(moved)
+    assert got == project.run("main.agc")[0]._replace(stderr="") and got.stdout == OUTPUT
+    assert "image taken" in trace and re.search("run entries=[1-9]", trace), trace
+
+
+@pytest.mark.parametrize("flags, mode, words, why", [
+    ([], "missing", [], "cannot start the C compiler"), ([], "fails", [], "failed with status 1 (AGENTICA_VM_TRACE=aot"),
+    ([], "builds", ["-mavx2"], "-mavx2) asks for processor features"),
+    ([], "builds", ["-Wa,-msse2"], "-Wa,-msse2) asks for processor features"), (["--deny-net"], "builds", [], "--deny-net"),
+    (["--sandbox"], "builds", [], "--sandbox"), (["--aot=off"], "builds", [], None)])
+def test_a_file_without_machine_code_says_why_and_runs_as_bytecode(tmp_path, flags, mode, words, why):
+    if words and platform.machine().lower() not in ("x86_64", "amd64"):
+        skip(SKIP_HOST_ONLY, "%s is an option for x86" % words[0])
+    project = Project(tmp_path)
+    cc = str(tmp_path / "missing") if mode == "missing" else project.compiler(mode, *words)
+    result, _ = project.run(*flags, "--json", "build", "--exe", "main.agc", "-o", "app", cc=cc)
+    assert (result.code, codes(result)) == (0, ["BUILD-AOT"] if why else []), result
+    assert why is None or why in notices(result)[0]["message"], result
+    if flags or mode == "missing" or "-Wa,-msse2" in words:
+        assert project.calls("called") == 0
+    else:
+        assert project.builds() == 1
+    app = tmp_path / ("app" + SUFFIX)
+    got, trace = run_alone(app, tmp_path)
+    remove(app)
+    assert got == (0, OUTPUT, "") and "taken" not in trace, trace

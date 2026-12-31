@@ -1,6 +1,7 @@
-## The C of the marked functions of a compiled program (compiler/aot): built when `run`, `test` or `compile` compiles
-## it, with what the user is told about it, and put beside the .agcb that `compile -o` writes. Marks in std/ and in
-## fetched packages are their author's to fix, so what of them has no C is only in the `aot` trace.
+## The C of the marked functions of a compiled program (compiler/aot): built when `run`, `test`, `compile` or `build
+## --exe` compiles it, with what the user is told about it, and put beside the .agcb that `compile -o` writes or in
+## the file of `build --exe`. Marks in std/ and in fetched packages are their author's to fix, so what of them has no
+## C is only in the `aot` trace.
 
 import Emit from "../aot/emit"
 import Marks from "../aot/marks"
@@ -16,6 +17,13 @@ import Env from "../modules/link_env"
 import Failure from "../modules/link_failure"
 import PackageCache from "../packages/package_cache"
 import {PRELUDE_PREFIX} from "../syntax/prelude_name"
+
+## The machine code of the marked functions for a file that `build --exe` writes, empty without one, and what the user
+## is told about the functions that it leaves out.
+struct Image
+  bytes: Bytes
+  warnings: List[Problems.Problem]
+end
 
 ## What `program`, whose .agcb file is `bytecode`, has of kernels, as `settings.aot` says. A program without marks is
 ## told apart first, and nothing else is done for it.
@@ -52,6 +60,67 @@ def not_built(
 
     _ -> BytecodeCache.Kernels.Unbuilt
   end
+end
+
+## The image of `program`, whose .agcb file is `bytecode`. `off` says --aot=off, and `deny` has the --deny-* flags that
+## the file fixes, with which it could run no native code.
+def image(
+  front: Front.Checked,
+  program: Ir.Program,
+  bytecode: Bytes,
+  off: Bool,
+  deny: List[String],
+  settings: Env.Settings,
+) -> Image
+  empty = Image(bytes: "".bytes, warnings: [])
+  marks = Marks.of(front.checked)
+  return empty if off or marks.marked.empty?
+
+  told = own(program, marked(program, marks)).size > 0
+  if !deny.empty?
+    return empty if !told
+
+    return empty.with(warnings: [left_out(program, "#{deny[0]} refuses native code")])
+  end
+
+  output = Emit.emit(program, marks, bytecode)
+  warnings = refusals(program, output)
+  return empty.with(warnings: warnings) if output.c == ""
+
+  os = settings.env.os
+  library = NativeBuild.kernels(output.c, os, PackageCache.root(settings.env), ATS.new(), true) do |path: String|
+    trace("built #{path}")
+  end
+
+  why = ""
+  case library
+    ok(path) ->
+      trace("library #{path}")
+      case FrontEnd.kernel_image(path)
+        ok(bytes) -> return Image(bytes: bytes, warnings: warnings)
+        error(reason) -> why = "the library that the C compiler made cannot go in a file: #{reason}"
+      end
+
+    error(reason) ->
+      why = first_line("#{reason}")
+      if "#{reason}".include?(NativeBuild.ABOVE_OLDEST)
+        words = CacheFiles.compiler_words(os).join(" ")
+        why = "CC (#{words}) asks for processor features that not every computer of this kind has"
+      end
+  end
+
+  # As for a run: the lack of a compiler is not said for the marks of others.
+  if told or CacheFiles.compiler_path(os) != ""
+    warnings = warnings.push(left_out(program, why))
+  end
+
+  empty.with(warnings: warnings)
+end
+
+## The warning that a built file has no machine code for `program`, and why.
+def left_out(program: Ir.Program, why: String) -> Problems.Problem
+  message = "the functions marked @Native(pure) run as bytecode in the built file: #{why}"
+  about(program.sources[0].file, "BUILD-AOT", message)
 end
 
 ## The functions of `program` that are marked.
@@ -100,18 +169,8 @@ def made(
   summed: Optional[String],
   memo: ATS[String, String],
 ) -> BytecodeCache.Kernels
-  for refusal in output.refused
-    source = program.sources[refusal.file]
-    trace("refused #{source.name}:#{refusal.span.start.line} #{refusal.root}")
-    next if library_source?(source.name)
-
-    message = "not compiled to C: #{refusal.name} #{refusal.reason}"
-    problem = Problems.problem(source.file, "", "AOT-UNSUPPORTED", message, refusal.span, Diag.Help.NoHelp)
+  for problem in refusals(program, output)
     warned.call(problem)
-  end
-
-  for index in output.idle
-    trace("idle #{program.functions[index].name}: no loop or recursion, so C would gain nothing")
   end
 
   told = own(program, marked).size > 0
@@ -119,7 +178,10 @@ def made(
   kernels = BytecodeCache.Kernels.Missing
   if output.c != ""
     cache = PackageCache.root(settings.env)
-    built = NativeBuild.kernels(output.c, settings.env.os, cache, memo) do |path: String| trace("built #{path}") end
+    built = NativeBuild.kernels(output.c, settings.env.os, cache, memo, false) do |path: String|
+      trace("built #{path}")
+    end
+
     case built
       ok(path) ->
         trace("library #{path}")
@@ -156,23 +218,48 @@ def made(
   kernels
 end
 
-# One notice, when `told`, with the first line of why there is no library; the trace has the rest, what the compiler
-# said.
+# The notices about the marked functions that do not fit. The trace also has those of others and the idle ones.
+def refusals(program: Ir.Program, output: Emit.Output) -> List[Problems.Problem]
+  found: List[Problems.Problem] = []
+  for refusal in output.refused
+    source = program.sources[refusal.file]
+    trace("refused #{source.name}:#{refusal.span.start.line} #{refusal.root}")
+    next if library_source?(source.name)
+
+    message = "not compiled to C: #{refusal.name} #{refusal.reason}"
+    found = found.push(Problems.problem(source.file, "", "AOT-UNSUPPORTED", message, refusal.span, Diag.Help.NoHelp))
+  end
+
+  for index in output.idle
+    trace("idle #{program.functions[index].name}: no loop or recursion, so C would gain nothing")
+  end
+
+  found
+end
+
+# One notice, when `told`, of why there is no library.
 def unbuilt(file: String, reason: String, told: Bool, warned: Fn[Problems.Problem, Void]) -> Void
+  why = first_line(reason)
+  return if !told
+
+  warned.call(about(file, "AOT-UNBUILT", "the functions marked @Native(pure) run as bytecode: #{why}"))
+end
+
+# The first line of why there is no library; the trace has the rest, what the compiler said.
+def first_line(reason: String) -> String
   lines = reason.split("\n")
   for line in lines
     trace("unbuilt #{line}")
   end
 
-  return if !told
-
   why = lines[0]
-  if lines.size > 1
-    why = "#{why.slice(0, why.length - 1)} (AGENTICA_VM_TRACE=aot shows what it said)"
+  return why if lines.size == 1
+
+  if why.end_with?(":")
+    why = why.slice(0, why.length - 1)
   end
 
-  message = "the functions marked @Native(pure) run as bytecode: #{why}"
-  warned.call(about(file, "AOT-UNBUILT", message))
+  "#{why} (AGENTICA_VM_TRACE=aot shows what it said)"
 end
 
 # A problem of the program as a whole, with no line.

@@ -101,6 +101,9 @@ static int read_library(struct dl_phdr_info *info, size_t size, void *data) {
       s->why = "it has too many parts";
     } else {
       map->parts[map->count++] = (agc_aot_part){part->p_vaddr, part->p_filesz, (part->p_flags & PF_X) != 0};
+      /* The header of the file says where the sections are, after the debug data. */
+      if (!part->p_offset && map->text_count < AGC_AOT_TEXTS)
+        map->texts[map->text_count++] = (agc_aot_part){part->p_vaddr, sizeof(ElfW(Ehdr)), false};
     }
   }
   return 1;

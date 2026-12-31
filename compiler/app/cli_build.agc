@@ -9,6 +9,7 @@ import Writer from "../bytecode/bytecode_writer"
 import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import CarriedWrite from "../io/carried_write"
+import Ir from "../lower/ir"
 import Lowering from "../lower/lowering"
 import Paths from "../modules/import_path"
 import Env from "../modules/link_env"
@@ -17,6 +18,7 @@ import QueryOptions from "../query/query_options"
 import BuildProgram from "build_program"
 import CliRun from "cli_run"
 import Options from "cli_options"
+import Kernels from "kernels"
 
 ## What the words after `build` ask for. `style` is the last one written, there or in front of `build`. With `blank`
 ## (--no-source) the file has no source text.
@@ -195,8 +197,8 @@ def compiled(
           case Writer.write(portable, settings.version)
             Writer.Written.Failed(failed) -> Answer.Refused(failed, 1)
             Writer.Written.Done(bytes) ->
-              warned = review.with(warnings: review.warnings.concat(BuildProgram.uncompiled(front.checked, program)))
-              written(request, options, settings, bytes, warned, stamp)
+              kernels = Kernels.image(front, program, bytes, options.aot == "off", options.deny, settings)
+              written(request, options, settings, program, bytes, kernels, review, stamp)
           end
       end
   end
@@ -206,11 +208,20 @@ def written(
   request: Request,
   options: Options.Options,
   settings: Env.Settings,
-  program: Bytes,
+  program: Ir.Program,
+  bytecode: Bytes,
+  kernels: Kernels.Image,
   review: BuildProgram.Review,
   stamp: String,
 ) -> Answer
-  payload = CarriedFile.payload(CliRun.program_flags(options), program)
+  flags = CliRun.program_flags(options)
+  warnings = review.warnings.concat(kernels.warnings)
+  payload = CarriedFile.payload(flags, kernels.bytes, bytecode)
+  if !payload.ok? and kernels.bytes.size > 0
+    warnings = warnings.push(Kernels.left_out(program, "with their machine code #{payload.message}"))
+    payload = CarriedFile.payload(flags, "".bytes, bytecode)
+  end
+
   if !payload.ok?
     message = "the program does not fit in one file: #{payload.message}"
     return Answer.Refused(about(request.source, "BUILD-SIZE", message, "make the program smaller"), 1)
@@ -227,7 +238,7 @@ def written(
       message = "cannot write the output: #{why}"
       Answer.Refused(about(request.output, "BUILD-OUTPUT", message, OUTPUT_HELP), 2)
     CarriedWrite.Written.Done(size) ->
-      Answer.Built(answer_text(request, settings.version, size, review.libraries), review.warnings)
+      Answer.Built(answer_text(request, settings.version, size, review.libraries), warnings)
   end
 end
 

@@ -126,9 +126,9 @@ given. A suggestion has a source span and a help that names the form to write.
 codes are in the page of the command line. A runtime error of a file built with
 `--no-source` has the same text without the source line and its mark.
 
-`AOT-` is the prefix of what a run, `test` or `compile` warns about the C of the
-functions marked `@Native(pure)`; a warning changes no exit code. The codes are
-in the page of the command line.
+`AOT-` is the prefix of what a run, `test`, `compile` or `build --exe` warns
+about the C of the functions marked `@Native(pure)`; a warning changes no exit
+code. The codes are in the page of the command line.
 
 `SESSION-` is the prefix of an entry of a session of `std/code`, located in the
 entry: `SESSION-INCOMPLETE` a text that ends inside a declaration, a statement or

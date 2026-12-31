@@ -1,8 +1,6 @@
 ## What a program must be to travel in one file (`agentica build --exe`, cli_build.agc): what it may not use, what
 ## works only on some machines, and how the file names its sources.
 
-import Marks from "../aot/marks"
-import Checker from "../check/checker"
 import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
 import Ir from "../lower/ir"
@@ -14,7 +12,6 @@ import Linker from "../modules/linker"
 import Workspace from "../modules/workspace"
 import Ast from "../syntax/ast"
 import Source from "../syntax/source"
-import Kernels from "kernels"
 
 ## What a program that can be built needs from the machine that runs it: the libraries of the system it opens, and the
 ## warnings about it.
@@ -29,7 +26,7 @@ enum Reviewed
 end
 
 ## The settings that link the program: a native library that the manifest builds or downloads is refused, but an
-## optional one is left out, and nothing is compiled or read from the package cache.
+## optional one is left out, and no module is compiled or read from the package cache.
 def settings(settings: Env.Settings) -> Env.Settings
   settings.with(
     workspace: settings.workspace.with(
@@ -69,16 +66,6 @@ end
 ## spans stay valid, which the loader checks.
 def without_source(program: Ir.Program) -> Ir.Program
   program.with(sources: program.sources.map { |source: Ir.SourceFile| source.with(text: blank(source.text)) })
-end
-
-## The notice of a program with marked functions, at the first one: a built file carries bytecode alone.
-def uncompiled(checked: Checker.Checked, program: Ir.Program) -> List[Problems.Problem]
-  marked = Kernels.own(program, Kernels.marked(program, Marks.of(checked)))
-  return [] if marked.empty?
-
-  message = "a built file carries only bytecode, so the functions marked @Native(pure) are not compiled"
-  file = program.sources[marked[0].file].file
-  [Problems.problem(file, "", "BUILD-AOT", message, marked[0].span, Diag.Help.NoHelp)]
 end
 
 ## What `linked`, lowered to `program`, needs and warns about, or its first problem as a file with the flags `deny`.

@@ -133,8 +133,8 @@ broken VM or test runner cannot make its own tests pass.
   refuses or warns about; `PKG-`: the manifest, the lock
   and the package cache; `QUERY-`: the query commands, exit 2; `LINT-`: the
   suggestions of `agentica lint`, which are not errors; `SESSION-`: the
-  entries of a session of `std/code`; `AOT-`: what `run`, `test` and `compile`
-  warn about the C of marked functions), and carry a source span. A `PKG-` error
+  entries of a session of `std/code`; `AOT-`: what `run`, `test`, `compile` and
+  `build --exe` warn about the C of marked functions), and carry a source span. A `PKG-` error
   about `agentica.toml` or `agentica.lock` carries the file and the key path
   instead (`key_path` in `--json`; a missing or unreadable file has the file
   alone). Tests assert the code (and the span, or

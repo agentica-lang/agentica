@@ -751,8 +751,8 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   - The block starts where the library does and keeps its distances, so it must
     be copied to the start of a page. Between the parts are zeros, and in place
     of what has an address or a path of the machine and no kernel reads: the
-    headers (PE, Mach-O), the dynamic strings (ELF) and the debug data (PE). So
-    one library always gives the same bytes.
+    headers (PE, Mach-O), the file header and the dynamic strings (ELF) and the
+    debug data (PE). So one library always gives the same bytes.
   - Refused, with the reason in the `Result`: a relocation, an import, writable
     data (zeroed and per-thread data too), a part that cannot be read, another
     contract, a missing symbol, an `agentica_aot_fill` that is not in an
