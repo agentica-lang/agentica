@@ -66,6 +66,10 @@ static const agc_bytes *take(void *hold, const char *path, char *why, size_t siz
     snprintf(why, size, "it is of another contract");
     return NULL;
   }
+  if (!in_a_part(&map, at, agc_size_add(sizeof *known, agc_size_mul(known->count, sizeof *known->keys)), false)) {
+    snprintf(why, size, "its agentica_aot is not a constant");
+    return NULL;
+  }
   const uint8_t *fill = agc_ffi_held_symbol(hold, path, "agentica_aot_fill", why, size);
   if (!fill) return NULL;
   if (!in_a_part(&map, (size_t)(fill - map.base), 1, true)) {

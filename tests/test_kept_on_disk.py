@@ -5,6 +5,7 @@ The reference is a compile of the whole program: a build folder whose `check` is
 entries of modules, and it still keeps the program. That the other took entries is seen in the steps of the front end.
 """
 import hashlib
+import json
 import os
 import random
 import re
@@ -18,6 +19,7 @@ import pytest
 from tests.agentica_test import POSIX_PYTHON, WINDOWS, cli, host_only, run, scaled, vm_environment, write_files
 from tests.package_support import ws  # noqa: F401
 from tests.test_bytecode_cache import ROOT_USER
+from tests.test_cli_aot import CACHE_VARIABLE, CC
 from tests.test_kept_build import Sources
 from tests.test_spec_package_native_build import GUARDED_MAIN, OPTIONAL_TABLE, project
 from tests.test_vm_native import NATIVE_CALLS
@@ -184,11 +186,139 @@ def test_an_entry_that_makes_the_compile_fail_goes(disk):
     assert again() < fast * 1.02
 
 
-def test_a_marked_function_costs_no_second_check(disk):
-    disk.edit("m1.agc", "def own()", "@Native(pure)\ndef own()")
-    words = ("--aot=off", "compile", "main.agc")
-    assert disk.steps(*words) < disk.steps(*words, build=disk.whole) * 1.1
-    assert disk.entries() == {}
+MARKED = {
+    "limits.agc": "MODULUS = 7\nNAMES = [1, 2]\n\nstruct Size\n  turns: Int = 9\nend\n",
+    "step.agc": """import Limits from "limits"
+
+def next(n: Int, by: Int = Limits.MODULUS) -> Int
+  return n / 2 if n % 2 == 0
+
+  n * 3 % by
+end
+
+def size() -> Limits.Size = Limits.Size()
+""",
+    "hot.agc": """import Step from "step"
+
+@Native(pure)
+def hot(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += Step.next(i) + inner(i)
+  end
+
+  total
+end
+
+def cold(text: String) -> Int = text.length + Step.size().turns
+
+private
+
+@Native(pure)
+def inner(n: Int) -> Int
+  helper(n) + 1
+end
+
+def helper(n: Int) -> Int
+  n * 2
+end
+""",
+    "main.agc": """import Hot from "hot"
+import M0 from "m0"
+
+def main() -> Void
+  puts(Hot.hot(1000) + Hot.cold("a") + M0.go())
+end
+""",
+}
+OTHER = """
+@Native(pure)
+def other(n: Int) -> Int
+  at = 0
+  while at < n
+    at += 2
+  end
+
+  Limits.NAMES.length + at
+end
+"""
+WRONG = """
+@Native(pure)
+def wrong(text: String) -> Int
+  text.length
+end
+"""
+# Edits one after the other: the file, the old text and the new one, and whether there is new C to build.
+MARK_EDITS = [
+    ("hot.agc", "private\n", "private\n" + WRONG, False),
+    ("m0.agc", "m * 2", "m + 2", False),
+    ("m0.agc", "m + 2", "m * 2", False),
+    ("hot.agc", WRONG, "", False),
+    ("main.agc", "1000", "1001", False),
+    ("m0.agc", "m * 2", "m * 3", False),
+    ("hot.agc", "text.length", "text.length * 2", False),
+    ("hot.agc", "import Step", "# A line.\n\nimport Step", False),
+    ("hot.agc", "total = 0", "total = 1", True),
+    ("step.agc", "n * 3", "n * 5", True),
+    ("step.agc", "n * 5", "n * 3", False),
+    ("limits.agc", "MODULUS = 7", "MODULUS = 11", True),
+    ("limits.agc", "turns: Int = 9", "turns: Int = 8", False),
+    # A function that does not fit, in a file that then stays as it is, and that then moves.
+    ("step.agc", "\ndef size", OTHER + "\ndef size", False),
+    ("m0.agc", "m * 3", "m * 4", False),
+    ("step.agc", "\ndef next", "\n# Lower.\n\ndef next", False),
+    ("step.agc", "Limits.NAMES.length + at", "at", True),
+    # The mark goes away, and comes back for the whole file, with a function that does not fit.
+    ("hot.agc", "@Native(pure)\n", "", True),
+    ("hot.agc", "# A line.\n", "@Native(pure, file)\n", False),
+    ("step.agc", "@Native(pure)\ndef other", "def other", False),
+    # One more function before the kernels in the table, and another constant.
+    ("limits.agc", "NAMES = [1, 2]", "NAMES = [1, 2, 3]", False),
+    ("step.agc", "\ndef next", "\ndef last() -> Int = Limits.NAMES.last\n\ndef next", False),
+    ("hot.agc", "@Native(pure, file)\n", "", False),
+]
+
+
+def test_marked_functions_give_what_a_whole_compile_gives(tmp_path):
+    variables = {CACHE_VARIABLE: str(tmp_path / "cache"), "CC": CC}
+    disk = Disk(tmp_path, {**modules(3), **MARKED}, variables=variables)
+
+    def library(build):
+        """What a run says and prints, the library that it takes, which has the digest of its C, and if it built it."""
+        disk.trace.write_text("", encoding="utf-8")
+        done = disk.run("--json", "main.agc", build=build, AGENTICA_VM_TRACE="aot", AGENTICA_VM_TRACE_FILE=disk.trace)
+        lines = re.findall(r"^agc-trace (?:\+\S+ )?aot (.*)$", disk.trace.read_text("utf-8"), re.M)
+        told = [line for line in lines if not re.match("built |run ", line)]
+        return (done, told), any(line.startswith("built ") for line in lines)
+
+    def compared():
+        found, built = library(disk.kept)
+        assert found == library(disk.whole)[0]
+        assert not found[1] or "library taken" in found[1], found
+        assert disk.programs(disk.kept) == disk.programs(disk.whole)
+        return found[0], built
+
+    assert compared()[1]
+    said = []
+    for file, old, new, builds in MARK_EDITS:
+        assert old in (disk.source / file).read_text("utf-8")
+        disk.edit(file, old, new)
+        done, built = compared()
+        assert (done.code, built) == (0, builds), (file, old, new)
+        said.append([json.loads(line)["range"]["start"]["line"] for line in done.stderr.splitlines()])
+    assert [lines for lines in said if lines] == [*[[18]] * 3, [16], [16], [18], *[[14]] * 4]
+
+
+def test_a_marked_function_changes_nothing_of_what_an_edit_compiles(disk):
+    words = ("--aot=off", "main.agc")
+    steps = []
+    for mark in ("", "@Native(pure)\n"):
+        disk.edit("m1.agc", "def own()", mark + "def own()")
+        disk.steps(*words)
+        assert len(disk.entries()) == 4
+        disk.edit("m0.agc", "m * 2", "m * 2 + 0" + " " * len(mark))
+        steps.append(disk.steps(*words))
+    assert steps[1] < steps[0] * 1.1
 
 
 def test_an_old_entry_that_no_file_of_the_program_has_goes(disk):

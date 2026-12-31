@@ -32,12 +32,11 @@ static bool is_pass(const agc_program *p, agc_instr in) {
          strcmp(p->builtins[(uint32_t)in.b | ((uint32_t)in.c << 16)]->name, "Task.pass") == 0;
 }
 
-static bool same_function(const agc_program *p, const agc_aot_function *k) {
+static bool fits_function(const agc_program *p, const agc_aot_function *k) {
   if (k->function >= p->function_count || k->function == p->entry || !k->enter || !k->points || !k->point_count)
     return false;
   const agc_function *f = &p->functions[k->function];
-  if (k->params != f->params || f->captures || k->registers != f->registers || k->registers > AGC_AOT_REGISTERS ||
-      k->instructions != f->count || k->point_count > f->count || k->points[0] != 0)
+  if (f->captures || f->registers > AGC_AOT_REGISTERS || k->point_count > f->count || k->points[0] != 0)
     return false;
   for (uint32_t j = 1; j < k->point_count; j++)
     if (k->points[j] <= k->points[j - 1] || k->points[j] >= f->count || !is_pass(p, f->code[k->points[j] - 1]))
@@ -45,14 +44,10 @@ static bool same_function(const agc_program *p, const agc_aot_function *k) {
   return true;
 }
 
-bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint, char *why) {
+bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, char *why) {
   if (library->version != AGC_AOT_VERSION || library->value_size != sizeof(agc_value)) {
     snprintf(why, AGC_AOT_WHY, "it is of contract %" PRIu32 " with values of %" PRIu32 " bytes, not %d with %zu",
              library->version, library->value_size, AGC_AOT_VERSION, sizeof(agc_value));
-    return false;
-  }
-  if (memcmp(library->fingerprint, fingerprint, AGC_AOT_FINGERPRINT) != 0) {
-    snprintf(why, AGC_AOT_WHY, "it is of another program or release");
     return false;
   }
   if (library->count > program->function_count) {
@@ -63,17 +58,18 @@ bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, co
   return true;
 }
 
-agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *fill, const agc_trace *trace, char *why) {
-  /* As many as FILL can write, whatever the count says. */
-  agc_aot_function *table = agc_alloc(agc_size_mul((size_t)program->function_count + 1, sizeof *table));
-  fill(table);
+agc_aot *agc_aot_new(const agc_program *program, const uint32_t *functions, uint32_t count, agc_aot_fill *fill,
+                     const agc_trace *trace, char *why) {
+  agc_aot_function *table = agc_alloc(agc_size_mul((size_t)count + 1, sizeof *table));
+  fill(table, count);
   _Atomic(const agc_aot_function *) *kernels =
     agc_alloc_atomic(agc_size_mul(program->function_count, sizeof *kernels));
   for (uint32_t k = 0; k < program->function_count; k++) atomic_init(&kernels[k], NULL);
   uint32_t next = 0;
   for (uint32_t j = 0; j < count; j++) {
-    const agc_aot_function *k = &table[j];
-    if (k->function < next || !same_function(program, k)) {
+    agc_aot_function *k = &table[j];
+    k->function = functions[j];
+    if (k->function < next || !fits_function(program, k)) {
       snprintf(why, AGC_AOT_WHY, "its kernel %" PRIu32 " is not of function %" PRIu32 " of the program", j,
                k->function);
       return NULL;

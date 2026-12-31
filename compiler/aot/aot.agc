@@ -60,7 +60,7 @@ def emitted(linked: Linker.Linked, checked: Checker.Checked, settings: Env.Setti
 
       case Writer.write(program, settings.version)
         Writer.Written.Failed(problem) -> LowerText.problem_text(settings.workspace, linked.root_dir, problem)
-        Writer.Written.Done(bytecode) -> c_text(program, Emit.emit(program, marks, bytecode))
+        Writer.Written.Done(_) -> c_text(program, Emit.emit(program, marks, settings.version))
       end
   end
 end

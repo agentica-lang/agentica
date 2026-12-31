@@ -26,8 +26,8 @@ struct Output
   refused: List[Fit.Refusal]
 end
 
-## bytecode is the .agcb file of the same program.
-def emit(program: Ir.Program, marks: Marks.Marks, bytecode: Bytes) -> Output
+## version is the Agentica version that the header of the .agcb file names.
+def emit(program: Ir.Program, marks: Marks.Marks, version: String) -> Output
   found = Fit.fit(program, marks)
   kernels: Map[Int, Kernel.Kernel] = {}
   edges: Map[Int, List[Int]] = {}
@@ -43,14 +43,15 @@ def emit(program: Ir.Program, marks: Marks.Marks, bytecode: Bytes) -> Output
   idle = marked.select do |index| !used.include?(index) end
   return Output(c: "", entered: [], idle: idle, refused: found.refused) if entered.empty?
 
-  units = units_of(found.fits.select do |index| used.include?(index) end, kernels)
-  Output(c: file_text(units, entered, bytecode), entered: entered, idle: idle, refused: found.refused)
+  head = head_text(Fingerprint.of(program, kernels, entered, version), Fingerprint.keys(program, entered))
+  text = file_text(numbered(found.fits.select do |index| used.include?(index) end, kernels, entered), head)
+  Output(c: text, entered: entered, idle: idle, refused: found.refused)
 end
 
 private
 
 # The value of AGC_AOT_VERSION that this file writes C for.
-CONTRACT = 4
+CONTRACT = 5
 
 # The C operator of each opcode with a result and two operands, or one.
 BINARY = {
@@ -65,6 +66,8 @@ NAME_LIMIT = 40
 
 NAME_CHARACTERS = Set.new("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".split(""))
 
+CALLS = Set.new(["call", "tail-call"])
+
 LEAST_INT = -9_223_372_036_854_775_807 - 1
 
 HEAD = <<~C
@@ -76,6 +79,13 @@ C
 
 # Before a result that keeps what the C did: the steps must be paid.
 SETTLE = "  if (AGC_AOT_RARE(left < 0) && !agc_aot_more(call, &left)) goto give_up;"
+
+# What the C is written from: the kernels by their place in it, which is the number that all of the C uses, so that a
+# function that another file gains does not change it. entered has the places of the functions that bytecode enters.
+struct Numbered
+  kernels: Map[Int, Kernel.Kernel]
+  entered: List[Int]
+end
 
 # One C function: the functions that tail-call each other in a circle, nearly always one alone. slots and params are
 # the most of any member.
@@ -98,6 +108,37 @@ def entered_of(marked: List[Int], edges: Map[Int, List[Int]], kernels: Map[Int, 
 
   worth = Graph.reached(Graph.reversed(kernels.keys, edges), repeating)
   marked.select do |index| worth.include?(index) end
+end
+
+def numbered(used: List[Int], kernels: Map[Int, Kernel.Kernel], entered: List[Int]) -> Numbered
+  places: Map[Int, Int] = {}
+  for index in used
+    places = places.put(index, places.size)
+  end
+
+  found: Map[Int, Kernel.Kernel] = {}
+  for index in used
+    kernel = kernels[index]
+    code = kernel.code.map do |placed: Kernel.Placed|
+      if CALLS.include?(placed.instr.op) and placed.unwraps.none?
+        args = placed.instr.args
+        placed.with(instr: placed.instr.with(args: args.set(1, places[args[1]])))
+      else
+        placed
+      end
+    end
+
+    kernel = kernel.with(
+      index: places[index],
+      code: code,
+      calls: kernel.calls.map { |callee: Int| places[callee] },
+      tail_calls: kernel.tail_calls.map { |callee: Int| places[callee] },
+    )
+
+    found = found.put(kernel.index, kernel)
+  end
+
+  Numbered(kernels: found, entered: entered.map { |index: Int| places[index] })
 end
 
 def callees(kernel: Kernel.Kernel) -> List[Int] = kernel.calls.concat(kernel.tail_calls)
@@ -133,7 +174,10 @@ def units_of(indexes: List[Int], kernels: Map[Int, Kernel.Kernel]) -> Map[Int, U
   units
 end
 
-def file_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> String
+# head is the text of the agc_aot_library.
+def file_text(from: Numbered, head: String) -> String
+  units = units_of(from.kernels.keys, from.kernels)
+  entered = from.entered
   own = units.keys.sort.select do |index| units[index].members[0].index == index end
   declared = own.map do |index| "#{signature(units[index])};\n" end
   parts = [HEAD, declared.join("")]
@@ -145,10 +189,10 @@ def file_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> Str
     parts = parts.push(entry_text(units[index], index))
   end
 
-  parts.push(table_text(units, entered, bytecode)).join("\n")
+  parts.push(head).push(table_text(units, entered)).join("\n")
 end
 
-# The C name of a function: its index makes it one of a kind, and the start of its name is for a person who reads it.
+# The C name of a function: its number makes it one of a kind, and the start of its name is for a person who reads it.
 def c_name(kernel: Kernel.Kernel) -> String
   shown = ""
   for character in Types.display_name(kernel.function.name).split("").take(NAME_LIMIT)
@@ -422,24 +466,32 @@ end
 
 def member(unit: Unit, index: Int) -> Kernel.Kernel = unit.members.select { |kernel| kernel.index == index }.first
 
-def table_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> String
-  fingerprint = Fingerprint.of(bytecode).to_a.map do |byte| "#{byte}" end
+def head_text(code: Bytes, keys: List[Fingerprint.Key]) -> String
+  bytes = code.to_a.map do |byte| "#{byte}" end
+  found = keys.map do |key| "    {#{key.name}u, #{key.skipped}}," end
+  (
+    [
+      "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {",
+      "  AGC_AOT_VERSION, sizeof(agc_aot_value), #{keys.size},",
+      "  {#{bytes.join(", ")}},",
+      "  {",
+    ]
+      .concat(found)
+      .concat(["  },", "};", ""])
+      .join("\n")
+  )
+end
+
+def table_text(units: Map[Int, Unit], entered: List[Int]) -> String
   lines = [
-    "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {",
-    "  AGC_AOT_VERSION, sizeof(agc_aot_value), #{entered.size},",
-    "  {#{fingerprint.join(", ")}},",
-    "};",
-    "",
-    "AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) {",
+    "AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to, uint32_t count) {",
+    "  if (count != #{entered.size}) return;",
   ]
 
   for at in 0...entered.size
     index = entered[at]
-    kernel = member(units[index], index)
-    function = kernel.function
-    sizes = "#{index}, #{function.params}, #{function.slots}, #{kernel.code.size}"
-    points = "points#{index}, #{Kernel.points(kernel).size}"
-    lines = lines.push("  agc_aot_row(&to[#{at}], #{sizes}, #{points}, enter#{index});")
+    points = "points#{index}, #{Kernel.points(member(units[index], index)).size}"
+    lines = lines.push("  agc_aot_row(&to[#{at}], #{points}, enter#{index});")
   end
 
   lines.concat(["}", ""]).join("\n")

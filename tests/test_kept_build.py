@@ -258,13 +258,11 @@ WITH_EXTRA = {("mid_import", 1), ("mid_import", 2), ("main_import", 1)}
 
 NO_LINK = "the program does not link"
 NOT_IN_FULL = "a problem in a file that was not read in full"
-MARKED = "a function is marked @Native"
 TWO_FILES = "two files have one name"
 NO_FILE = "a file the program does not have"
 
 # Why the program of a text is compiled whole.
-WHOLE = {("deep_import", 3): NO_LINK, ("main_import", 2): NO_LINK, ("main", 12): NO_LINK,
-         ("mark", 1): MARKED, ("mark", 2): MARKED}
+WHOLE = {("deep_import", 3): NO_LINK, ("main_import", 2): NO_LINK, ("main", 12): NO_LINK}
 
 REJECTED = {step: "rejected CHECK-" + code for step, code in {
     ("deep_import", 3): "UNUSED-IMPORT", ("small", 2): "TYPE-MISMATCH", ("level", 3): "CONSTANT-CYCLE",
@@ -433,7 +431,7 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     add_roots(project)
     answers = []
     # An entry that `forge`, `loop` or `alien` changed stays until its file changes.
-    reasons = {"", NO_LINK, MARKED, TWO_FILES}
+    reasons = {"", NO_LINK, TWO_FILES}
     damages = {"forge": NO_FILE, "loop": NOT_IN_FULL, "alien": "mid.agc::Shadow"}
     for _ in range(120):
         project.shuffle(chance)
@@ -447,8 +445,8 @@ def test_random_edits_give_what_a_compile_of_the_whole_program_gives(project, se
     assert sum(answer == "same" and taken > 0 for answer, taken, _ in answers) > 20
 
 
-def fact(text, *values, use="Deep.make().to_s", kept=0, first=2, whole=""):
-    return pytest.param([text % value for value in values], use, first, kept, whole, id=re.sub(r"\W+", "-", text)[:40])
+def fact(text, *values, use="Deep.make().to_s", kept=0, first=2):
+    return pytest.param([text % value for value in values], use, first, kept, id=re.sub(r"\W+", "-", text)[:40])
 
 
 # What a file shows to its importers, changed in `deep`: the text with two values, what `mid` does with it, and how
@@ -494,8 +492,8 @@ FACTS = [
     fact("def make[T](value: T) -> Int\n  n = %s\n  comptime for field in T.members\n    puts(field.name)\n"
          "    n += 1\n  end\n\n  n\nend\n",
          "1", "2", use="Deep.make(Item()).to_s", first=0),
-    fact("%sdef make() -> Int = 1\n", "", "@Native(pure)\n", whole=MARKED),
-    fact("%s\n\ndef make() -> Int = 1\n", "# one", "@Native(pure, file)", whole=MARKED),
+    fact("%sdef make() -> Int = 1\n", "", "@Native(pure)\n"),
+    fact("%s\n\ndef make() -> Int = 1\n", "# one", "@Native(pure, file)"),
     fact("def make(n: Int = 1) -> Int = n\n\n%sdef other() -> Int = 1\n", "", "private\n\n"),
     # Constants.
     fact("ONE = %s\n", "1", "2", use="Deep.ONE.to_s"),
@@ -565,9 +563,8 @@ def facts(driver, tmp_path_factory):
     made.child.stop()
 
 
-@pytest.mark.parametrize("texts, use, first, kept, whole", FACTS)
-def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_gives(facts, texts, use, first, kept,
-                                                                                     whole):
+@pytest.mark.parametrize("texts, use, first, kept", FACTS)
+def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_gives(facts, texts, use, first, kept):
     (facts.folder / "mid.agc").write_text(IMPORTER % use + NAMED * ("named(" in use), encoding="utf-8")
     facts.steps = [texts]
     answers = []
@@ -575,4 +572,4 @@ def test_a_changed_fact_of_an_import_gives_what_a_compile_of_the_whole_program_g
         (facts.folder / "deep.agc").write_text(text, encoding="utf-8")
         answers.append(facts.ask())
         facts.steps.append(answers[-1])
-    assert answers[1:] == [("same", first, ""), ("same", kept, whole), ("same", kept, "")]
+    assert answers[1:] == [("same", first, ""), *[("same", kept, "")] * 2]

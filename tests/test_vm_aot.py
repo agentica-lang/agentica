@@ -695,11 +695,16 @@ def test_coverage_and_denied_native_code_run_the_bytecode(build, tmp_path):
 def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_path):
     source = with_main(program(BUSY), "", "  puts(busy(5000))\n")
     good = build(source)
-    row = re.search(r"0, 1, (\d+), (\d+), points0, 1, enter0", (good.bytecode.parent / "program.c").read_text())
-    registers, instructions = row.groups()
+    text = (good.bytecode.parent / "program.c").read_text()
+    code = re.search(r"  \{(\d+), ", text)
+    key = re.search(r"\{(\d+)u, 0\}", text)
+    row = "agc_aot_row(&to[0], points0, 1, enter0)"
+
+    def keyed(name, skipped):
+        return build(source, edit=(key[0], "{%su, %s}" % (name, skipped))).library
 
     def table(new):
-        return build(source, edit=(row[0], new)).library
+        return build(source, edit=(row, "agc_aot_row(&to[0], %s)" % new)).library
 
     whole = good.library.read_bytes()
     files = {"text": b"not a library", "empty": b"", **{"cut-%d" % size: whole[:size] for size in
@@ -711,13 +716,13 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         ("of contract 3 ", build(source, edit=("  AGC_AOT_VERSION, sizeof", "  3, sizeof")).library),
         ("values of 8 bytes", build(source, edit=("AGC_AOT_VERSION, sizeof(agc_aot_value)", "AGC_AOT_VERSION, 8")).library),
         ("another program", build(source, version="0.0.1").library),
-        ("not of function 0 ", table("0, 2, %s, %s, points0, 1, enter0" % (registers, instructions))),
-        ("not of function 1 ", table("1, 1, %s, %s, points0, 1, enter0" % (registers, instructions))),
-        ("not of function 99 ", table("99, 1, %s, %s, points0, 1, enter0" % (registers, instructions))),
-        ("not of function 0 ", table("0, 1, 127, %s, points0, 1, enter0" % instructions)),
-        ("not of function 0 ", table("0, 1, %s, 999, points0, 1, enter0" % registers)),
-        ("not of function 0 ", table("0, 1, %s, %s, points0, 0, enter0" % (registers, instructions))),
-        ("not of function 0 ", table("0, 1, %s, %s, points0, 1, 0 ? enter0 : 0" % (registers, instructions))),
+        ("another program", keyed(int(key[1]) ^ 1, 0)),
+        ("another program", keyed(key[1], 1)),
+        ("another program", keyed(key[1], "UINT32_MAX")),
+        ("another program", build(source, edit=(code[0], "  {%d, " % ((int(code[1]) + 1) % 256))).library),
+        ("not of function 0 ", table("points0, 0, enter0")),
+        ("not of function 0 ", table("points0, 1, 0 ? enter0 : 0")),
+        ("not of function 0 ", build(source, edit=("count != 1", "count != 2")).library),
         ("agentica_aot", build(source, edit=("agc_aot_library agentica_aot =", "agc_aot_library other_name =")).library),
         ("agentica_aot_fill", build(source, edit=("agentica_aot_fill", "other_name")).library),
         ("4294967295 kernels", build(source, edit=("sizeof(agc_aot_value), 1,", "sizeof(agc_aot_value), UINT32_MAX,")).library),

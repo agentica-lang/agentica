@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- After an edit, a program with `@Native(pure)` functions compiles only what the edit changes, as a program without them, and seldom starts the C compiler when no marked function, nor one that it calls, changed (#2515).
 - With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions get no machine code: they run as bytecode, with the notice `AOT-UNBUILT`.
 
 ## [0.52.0] - 2026-12-31

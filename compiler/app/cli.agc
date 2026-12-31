@@ -299,7 +299,7 @@ def aot_warner(session: Session, style: String, source: String) -> Fn[Problems.P
   ->(problem: Problems.Problem) {
     place = source
     if Problems.at_source?(problem)
-      place = "#{problem.file} #{problem.span.start.offset}"
+      place = "#{problem.file} #{problem.span.start.line} #{problem.span.start.column}"
     end
 
     key = "#{problem.code} #{problem.message} #{place}"

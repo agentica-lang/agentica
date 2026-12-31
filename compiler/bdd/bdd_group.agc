@@ -10,7 +10,6 @@ import Front from "../analysis/front"
 import Together from "../analysis/linked_group"
 import Checker from "../check/checker"
 import Problems from "../diagnostics/problem"
-import Marks from "../aot/marks"
 import Kept from "../app/kept_build"
 import KeptPipeline from "../app/kept_pipeline"
 import Kernels from "../app/kernels"
@@ -309,7 +308,7 @@ def compile_group(
 
         described = describing.unwrap!
         program = described.program
-        marked = Kernels.marked(program, Marks.of(front.checked))
+        marked = Kernels.marked(program, Kept.marks_of(coded))
         native = described.facts.native.map do |index: Int| program.functions[index] end
         alone = files_of(program, native).union(built_alone(program, marked, settings))
         if alone.empty?
@@ -348,7 +347,7 @@ def files_of(program: Ir.Program, functions: List[Ir.Function]) -> Set[String]
   Set.new(functions.map do |function: Ir.Function| program.sources[function.file].file end)
 end
 
-# The files that are compiled alone to build their C, as a library is of the bytecode of one program.
+# The files that are compiled alone to build their C, as a library is of the kernels of one program.
 def built_alone(program: Ir.Program, marked: List[Ir.Function], settings: Env.Settings) -> Set[String]
   case settings.aot
     Env.Aot.Build(_, _, _) -> files_of(program, marked)

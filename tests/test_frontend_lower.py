@@ -268,50 +268,12 @@ def test_the_modules_that_a_compile_cannot_keep(stage):
     refused = {
         "examples/module-blocks.agc": "a module block",
         "examples/native_module/stats.agc": "an extern function",
-        "tests/fixtures/frontend/aot/calls.agc": "a native kernel",
         "tests/fixtures/vm/comptime-fields.agc": "a comptime form",
         "tests/fixtures/vm/derivation.agc": "a derivation",
         "tests/fixtures/vm/derive-attribute-depth.agc": "a call of a template",
     }
     outputs = stage.run_sections(list(refused), "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=ROOT)
     assert {path: outputs[path].split("\t")[1] for path in refused} == refused
-
-
-def test_a_kernel_refuses_what_it_calls_through_a_template(stage):
-    files = {
-        "main.agc": """import {fields} from "a"
-
-struct Point
-  x: Int
-end
-
-@Native(pure)
-def hot(n: Int) -> Int = n + fields(Point(x: n))
-
-def main() -> Void
-  puts(hot(2))
-end
-""",
-        # The kernel reaches b.agc only through the instance of this template.
-        "a.agc": """import {helper} from "b"
-
-def fields[T](value: T) -> Int
-  sum = 0
-  comptime for field in T.members
-    sum = helper(sum + value[field].to_s.length)
-  end
-
-  sum
-end
-""",
-        "b.agc": "def helper(n: Int) -> Int = n + 1\n",
-    }
-    directory = stage.temp_dir()
-    write_files(directory, files)
-    lines = stage.run_sections(["main.agc"], "--stdlib=%s" % (ROOT / "stdlib"), "--parts", cwd=directory)["main.agc"]
-    rows = [line.split("\t") for line in lines.splitlines()]
-    reasons = {row[0].rsplit("/", 1)[-1]: row[1] for row in rows if len(row) == 3}
-    assert reasons == {"main.agc": "a native kernel", "a.agc": "a native kernel", "b.agc": "a native kernel"}, lines
 
 
 @pytest.mark.slow

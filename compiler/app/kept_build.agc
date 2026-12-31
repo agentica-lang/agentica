@@ -19,6 +19,7 @@ import Writer from "../bytecode/bytecode_writer"
 import Entry from "../bytecode/module_entry"
 import Checker from "../check/checker"
 import Reuse from "../check/check_reuse"
+import Bodies from "../aot/bodies"
 import Marks from "../aot/marks"
 import Problems from "../diagnostics/problem"
 import Ir from "../lower/ir"
@@ -39,9 +40,11 @@ struct Entries
 end
 
 ## A program: its bytes, its modules, the files that came from an entry, and an entry for each other file that can have
-## one.
+## one. program has a body for each function that its kernels are made from, and no other (aot/bodies.agc).
 struct Built
   bytes: Bytes
+  marks: Marks.Marks
+  program: Ir.Program
   modules: List[Linker.LinkedModule]
   taken: List[String]
   entries: Map[String, Bytes]
@@ -231,19 +234,44 @@ def lowered_of(taken: Taken) -> Result[Reuse.Lowered]
   ok(Reuse.Lowered(reads: reads, prelude: prelude))
 end
 
+## `program` with what app/kernels.agc reads of it: its functions, and to make C the bodies of the kernels.
+def with_kernels(program: Ir.Program, units: List[Unit.Unit], marks: Marks.Marks, aot: Env.Aot) -> Result[Ir.Program]
+  case aot
+    Env.Aot.Off -> ok(program)
+    Env.Aot.Denied(_) -> Bodies.with_bodies(program, units, Set.new([]))
+    Env.Aot.Build(_, _, _) -> Bodies.with_bodies(program, units, marks.marked)
+  end
+end
+
+## The marks of the program, also those in the files that were taken.
+def marks_of(coded: Coded) -> Marks.Marks
+  linked = coded.lowered.names.linked
+  kept = coded.taken.entries.values.flat_map do |entry: Entry.Entry|
+    entry.signatures.map { |signature: Entry.Signature| signature.with(name: linked[signature.name]) }
+  end
+
+  Marks.of(coded.front.checked, kept)
+end
+
 ## An entry for each imported file that was not taken and can have one.
 def entries_of(coded: Coded, entries: Entries) -> Map[String, Bytes]
   linked = coded.front.linked
   parts = coded.lowered.parts
   modules = coded.taken.roots.loaded.modules
   refused = Keep.refused(linked, coded.front.checked, parts)
+  checked: Map[String, Linker.LinkedModule] = {}
+  for module in coded.front.checked.program
+    checked = checked.put(module.key, module)
+  end
+
   found: Map[String, Bytes] = {}
   for part in parts
     key = part.key
     next if coded.taken.parts.has_key?(key) or !modules.has_key?(key) or modules[key].tested
     next if linked.roots.include?(key) or refused.has_key?(key)
 
-    entry = entry_for(coded.lowered.program, part, key_of(modules[key], entries), coded.encoded)
+    signatures = Marks.signatures(coded.front.checked, checked[key], coded.lowered.names.stable)
+    entry = entry_for(coded.lowered.program, part, key_of(modules[key], entries), coded.encoded, signatures)
     if entry.ok?
       found = found.put(key, entry.unwrap!)
     end
@@ -318,9 +346,6 @@ def compile_taken(taken: Taken, settings: Env.Settings, entries: Entries) -> Com
   case Linker.link_loaded(loaded, settings)
     Linker.Linking.Failed(_) -> Compiled.Whole("the program does not link", taken.parts.keys)
     Linker.Linking.Done(program) ->
-      # A kernel is made from the joined functions and from the bodies of all that it calls.
-      return Compiled.Whole("a function is marked @Native", []) if !Marks.names(program.modules).empty?
-
       done = compile_linked(program, settings, taken, entries)
       return done.unwrap! if done.ok?
 
@@ -336,8 +361,24 @@ def compile_linked(program: Linker.Linked, settings: Env.Settings, taken: Taken,
       case Writer.write_units(coded.lowered.program, settings.version, coded.encoded.units)
         Writer.Written.Failed(problem) -> error("the writer: #{problem.message}")
         Writer.Written.Done(bytes) ->
-          fresh = entries_of(coded, entries)
-          ok(Compiled.Program(Built(bytes: bytes, modules: program.modules, taken: taken.parts.keys, entries: fresh)))
+          marks = marks_of(coded)
+          lowered = coded.lowered.program
+          if !marks.marked.empty?
+            lowered = try with_kernels(lowered, coded.encoded.units, marks, settings.aot)
+          end
+
+          ok(
+            Compiled.Program(
+              Built(
+                bytes: bytes,
+                marks: marks,
+                program: lowered,
+                modules: program.modules,
+                taken: taken.parts.keys,
+                entries: entries_of(coded, entries),
+              ),
+            ),
+          )
       end
   end
 end
@@ -380,7 +421,13 @@ def encoded_of(program: Ir.Program, taken: Taken) -> Result[Encoded]
   ok(Encoded(units: units, modules: modules, constants: constants))
 end
 
-def entry_for(program: Ir.Program, part: State.Part, key: String, encoded: Encoded) -> Result[Bytes]
+def entry_for(
+  program: Ir.Program,
+  part: State.Part,
+  key: String,
+  encoded: Encoded,
+  signatures: List[Entry.Signature],
+) -> Result[Bytes]
   constants = part.constants.concat(part.regexes).flat_map do |constant: State.Constant| constant.unit.to_a end
   wide = with_files(program, part.units.concat(constants), part.key)
   files = wide.linked.unwrap!.numbers.files
@@ -399,7 +446,8 @@ def entry_for(program: Ir.Program, part: State.Part, key: String, encoded: Encod
     units = units.push(known.unwrap!)
   end
 
-  Entry.write(key, Entry.Module(part: part, code: code.unwrap!, constants: units), files.keys)
+  module = Entry.Module(part: part, code: code.unwrap!, constants: units, signatures: signatures)
+  Entry.write(key, module, files.keys)
 end
 
 # The program with the files of a module that it does not have: a constant that it does not build may be in one.

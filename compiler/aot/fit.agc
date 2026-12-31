@@ -91,12 +91,6 @@ COMPILED = Set.new([
   "call", "tail-call", "return", "no-match", "list-len", "list-get",
 ])
 
-SCALARS = Set.new(["Int", "Float", "Bool"])
-
-NUMBERS = Set.new(["Int", "Float"])
-
-TAKEN = "an Int, a Float, a Bool, a List[Int], a List[Float] or a Bytes"
-
 enum Verdict
   Fits(Candidate)
   Refused(Refusal)
@@ -310,37 +304,27 @@ def result_around(body: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span
     next if other.op != "call-builtin" or !RESULTS.include?(other.name) or other.file != instr.file
 
     outer = other.spans[0]
-    return some(outer) if outer.start.offset <= inner.start.offset and inner.stop.offset <= outer.stop.offset
+    return some(outer) if in_order?(outer.start, inner.start) and in_order?(inner.stop, outer.stop)
   end
 
   none
 end
 
+# By line and column: a body that was read from its code (bodies.agc) has no offsets.
+def in_order?(first: Source.Position, second: Source.Position) -> Bool
+  first.line < second.line or (first.line == second.line and first.column <= second.column)
+end
+
 def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[String]
-  return some("is a native function") if !marks.params.has_key?(function.name)
-
-  for param in marks.params[function.name]
-    return some("has a parameter that is not #{TAKEN}: #{param.name}") if !taken?(param.type)
-  end
-
-  # The VM takes a number, a Bool or nothing back.
-  result = Types.tag(marks.results[function.name])
-  return some("returns a List") if result == "List"
-  return some("returns a Bytes") if result == "Bytes"
+  unfit = marks.unfit.get(function.name)
+  return some("is a native function") if unfit.none?
+  return unfit.unwrap! if unfit.unwrap!.some?
 
   if function.slots > MAX_REGISTERS
     return some("needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have")
   end
 
   none
-end
-
-def taken?(type: Types.Type) -> Bool
-  case type
-    Types.Type.List(item) -> NUMBERS.include?(Types.tag(item))
-    Types.Type.Bytes -> true
-    _ -> SCALARS.include?(Types.tag(type))
-  end
 end
 
 def instr_reason(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional[String]

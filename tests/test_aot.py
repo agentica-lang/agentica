@@ -238,7 +238,7 @@ end
 """)
 
 
-def test_a_library_of_another_program_is_not_taken(build, tmp_path):
+def test_a_library_is_taken_for_the_functions_that_it_is_made_from_alone(build, tmp_path):
     cases = case_line(build(SUM).entered, *case("sum", 10)).encode()
 
     def ran(old, new, library=build(SUM).library):
@@ -247,11 +247,14 @@ def test_a_library_of_another_program_is_not_taken(build, tmp_path):
         path.write_text(SUM.replace(old, new), encoding="utf-8")
         return run([DRIVER, compile_agc(path, tmp_path / "other.agcb"), library], stdin=cases)
 
-    same = ran("def sum", "# A comment.\ndef sum")
-    assert same.code == 0 and same.stdout.count("3:135 ") == 2, same
     first, second = ("def %s(n: Int) -> Int\n  n + %d\nend\n" % row for row in [("first", 1), ("second", 2)])
+    for change in [("def sum", "# A comment.\ndef sum"), (first + "\n" + second, second + "\n" + first), ("n + 1", "n + 9"),
+                   ("def first(n: Int)", "def first(n: Int, unused: Int)")]:
+        same = ran(*change)
+        assert same.code == 0 and same.stdout.count("3:135 ") == 2, (change, same)
     changes = [("total + scaled", "total - scaled"), ("i < n", "i <= n"), ("i * 3", "i * 4"), ("total = 0", "total = 1"),
-               (first + "\n" + second, second + "\n" + first), ("def first(n: Int)", "def first(n: Int, unused: Int)")]
+               ("scaled(i: Int)", "scaled(i: Int, unused: Int = 1)"),
+               ("total + scaled(i)", "total + first(i)"), ("def sum", "def summed")]
     # The library of another release: its translator may have a bug that this one does not have.
     old = build(SUM, version=VERSION + "-old").library
     for change in [*changes, ("def sum", "def sum", old)]:

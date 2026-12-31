@@ -36,23 +36,22 @@ typedef struct agc_aot {
   _Atomic uint32_t longest;
 } agc_aot;
 
-/* Whether LIBRARY is one of this VM for the program with this FINGERPRINT (AGC_AOT_FINGERPRINT bytes), so its code may
-   run; false with the reason in WHY (AGC_AOT_WHY bytes). */
-bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint, char *why);
+/* Whether LIBRARY, of which only the numbers before the keys are read, is one of this VM with room for its kernels in
+   PROGRAM; false with the reason in WHY (AGC_AOT_WHY bytes). */
+bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, char *why);
 
-/* The library of PROGRAM from one that fits, when the COUNT kernels that FILL gives are of the program, else NULL with
-   the reason in WHY. */
-agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *fill, const agc_trace *trace, char *why);
+/* The library of PROGRAM from the COUNT kernels that FILL gives, of the functions at FUNCTIONS (rising indexes), when
+   each can be of its function, else NULL with the reason in WHY. */
+agc_aot *agc_aot_new(const agc_program *program, const uint32_t *functions, uint32_t count, agc_aot_fill *fill,
+                     const agc_trace *trace, char *why);
 
-/* agc_aot_fits and agc_aot_new of the library in the file at PATH, for the program that agc_load took from the N bytes at
-   BYTECODE. */
-agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_t n, const char *path,
-                      const agc_trace *trace, char *why);
+/* The kernels of the library in the file at PATH, when it fits and each is of a function of PROGRAM. */
+agc_aot *agc_aot_open(const agc_program *program, const char *path, const agc_trace *trace, char *why);
 
 /* The same of the image of a library, SIZE bytes at IMAGE with its agc_aot_image_head first (vm/services.h), which come
    from a file that is not trusted. The code runs in a copy that stays until the process ends. */
-agc_aot *agc_aot_open_image(const agc_program *program, const uint8_t *bytecode, size_t n, const uint8_t *image,
-                            size_t size, const agc_trace *trace, char *why);
+agc_aot *agc_aot_open_image(const agc_program *program, const uint8_t *image, size_t size, const agc_trace *trace,
+                            char *why);
 
 /* Before the run, after rt->jit and rt->schedulers are set: the turn loop finds the kernels where it enters compiled
    code (run_compiled in vm/interp.c), so a run without a JIT gets one that compiles nothing. */

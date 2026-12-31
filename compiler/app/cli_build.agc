@@ -197,7 +197,7 @@ def compiled(
           case Writer.write(portable, settings.version)
             Writer.Written.Failed(failed) -> Answer.Refused(failed, 1)
             Writer.Written.Done(bytes) ->
-              kernels = Kernels.image(front, program, bytes, options.aot == "off", options.deny, settings)
+              kernels = Kernels.image(front, program, options.aot == "off", options.deny, settings)
               written(request, options, settings, program, bytes, kernels, review, stamp)
           end
       end

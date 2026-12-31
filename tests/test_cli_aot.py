@@ -231,8 +231,10 @@ static agc_aot_status enter(agc_aot_call *call, agc_aot_value *registers) {
   return AGC_AOT_RETURN;
 }
 static const uint32_t points[] = {0};
-AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {0}};
-AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) { agc_aot_row(to, 0, 1, 1, 1, points, 1, enter); }
+AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {0}, {{0, 0}}};
+AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to, uint32_t count) {
+  if (count == 1) agc_aot_row(to, points, 1, enter);
+}
 """
 # Mach-O says only that a segment can be written.
 TABLE, IMPORT = (["relocations, imports or writable"] * 2 if TARGET_OS == "darwin"
@@ -509,12 +511,61 @@ def test_marks_of_a_fetched_package_alone_give_no_notice(tmp_path):
                               (["--no-cache", "main.agc"], OUTPUT, missing), (compile_words, "", missing)]:
         result, trace = project.ok(*words, output=output, cc=cc)
         assert result.stderr == "", (words, trace)
+    # The package comes from the kept code of its files.
+    project.write('import {mixed} from "pkg/far/far"\n\n# More.\n' + MAIN)
+    result, trace = project.ok("main.agc")
+    assert (result.stderr, ran_kernels(trace), project.builds()) == ("", True, 1), trace
     # A compiler that fails costs a build at each start, so that is said.
     result, _ = project.ok("--json", "--no-cache", "main.agc", cc=project.compiler("fails"))
     assert codes(result) == ["AOT-UNBUILT"]
     for flags, mode, said in ([], "builds", []), (["--deny-net"], "builds", []), ([], "fails", ["BUILD-AOT"]):
         result, _ = project.run(*flags, "--json", "build", "--exe", "main.agc", "-o", "built", cc=project.compiler(mode))
         assert (result.code, codes(result)) == (0, said), result
+
+
+COUNT_OF = """def count_of(xs: List[Int], x: Int) -> Int
+  n = 0
+  for i in 0...xs.length
+    if xs[i] == x
+      n += 1
+    end
+  end
+
+  n
+end
+"""
+
+
+def test_the_marked_one_of_two_functions_with_one_name_and_one_code_has_the_kernel(tmp_path):
+    """The bytecode of the two is the same, also when their types are not."""
+    project = Project(tmp_path, """import Words from "words"
+import Hot from "hot"
+
+def main() -> Void
+  puts(Words.count_of([WORDS], WORD) + Hot.count_of([4, 5, 4], 4))
+end
+""")
+    main = (tmp_path / "main.agc").read_text("utf-8")
+    texts, mark = COUNT_OF.replace("Int]", "String]").replace("x: Int", "x: String"), "@Native(pure)\n"
+    for words, hot, values, function in [
+            (texts, mark + COUNT_OF, ('"a", "b"', '"a"'), "@3::"), (COUNT_OF, mark + COUNT_OF, ("1, 2", "1"), "@3::"),
+            (mark + COUNT_OF, COUNT_OF, ("1, 2", "1"), "@2::")]:
+        project.write(words, "words.agc")
+        project.write(hot, "hot.agc")
+        project.write(main.replace("WORDS", values[0]).replace("WORD", values[1]))
+        for cache in ([], ["--no-cache"]):
+            _, trace = project.ok(*cache, "main.agc", output="3\n")
+            assert re.search(r"run entries=1 .*give_ups=0 .*function=%scount_of" % function, trace), trace
+    assert project.builds() == 2
+
+
+def test_a_function_whose_name_has_the_hash_of_a_marked_one_leaves_it_the_kernel(tmp_path):
+    """The library finds a function by a hash of its name, which `saaaban` and `avwzaqa` share."""
+    texts = [COUNT_OF.replace("count_of", name) for name in ("saaaban", "avwzaqa")]
+    main = "\ndef main() -> Void\n  puts(saaaban([1], 1) + avwzaqa([4, 5, 4], 4))\nend\n"
+    project = Project(tmp_path, texts[0] + "\n@Native(pure)\n" + texts[1] + main)
+    _, trace = project.ok("main.agc", output="3\n")
+    assert re.search(r"run entries=1 .*give_ups=0 .*function=avwzaqa", trace), trace
 
 
 def test_two_builds_at_once_build_once(tmp_path):
