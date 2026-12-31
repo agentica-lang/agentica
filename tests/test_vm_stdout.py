@@ -219,6 +219,26 @@ end
 
 """
 
+# A print of twice the VM's buffer: on a full stream it copies one buffer and waits for the rest. On one scheduler main
+# goes on only once the printer waits there, so the run ends with that print cut.
+CUT_PRINT_PROGRAM = """\
+def printer(ready: Channel[Bool]) -> Void
+  big = "z"
+  for _ in 0..16
+    big = big + big
+  end
+  ready.send(true, 10000).unwrap!
+  puts(big)
+end
+
+def main() -> Void
+  ready: Channel[Bool] = Channel.new(1)
+  Task.spawn(&printer, ready)
+  ready.recv(10000).unwrap!
+end
+
+"""
+
 OUTPUT_THEN_CRASH_PROGRAM = """\
 def main() -> Void
   puts("before")
@@ -522,11 +542,11 @@ def test_a_socket_as_stdout_read_only_after_the_exit_gets_a_line_longer_than_the
 
 @not_wine_socket
 def test_a_socket_as_stdout_that_is_full_at_the_end_does_not_hold_the_exit_past_the_flush_limit(tmp_path):
-    summary, out, err = run_case(tmp_path, "socket_full", ROWS_PROGRAM % STUCK_ROWS,
+    summary, out, err = run_case(tmp_path, "socket_full", CUT_PRINT_PROGRAM,
                                  peer=["--socket", "--full", "--read-after-exit", "--pipe-size", "4096"],
-                                 vm=["--json", "--flush-timeout", "500"])
+                                 vm=["--json", "--flush-timeout", "500", "--schedulers", "1"])
     assert summary["status"] == 0
-    assert b"row" not in out, "the socket was full before the program started"
+    assert b"z" not in out, "the socket was full before the program started"
     assert 0.4 <= summary["exit"] <= 20, "the run waits for the flush limit, not for the reader"
     assert '"flush_timeout_ms":500' in err
 
