@@ -30,19 +30,32 @@ static bool holds(const struct dl_phdr_info *info, uintptr_t address) {
 static const char *needs(const ElfW(Dyn) *entry) {
   for (; entry->d_tag != DT_NULL; entry++) {
     if (entry->d_tag == DT_NEEDED) return "it needs another library";
+    if (entry->d_tag == DT_JMPREL) return "it has imports";
     /* 36 is DT_RELR, which older headers do not have. */
-    if (entry->d_tag == DT_RELA || entry->d_tag == DT_REL || entry->d_tag == DT_JMPREL || entry->d_tag == 36)
-      return "it has relocations or imports";
+    if (entry->d_tag == DT_RELA || entry->d_tag == DT_REL || entry->d_tag == 36) return "it has relocations";
   }
   return NULL;
 }
 
+/* The strings of the dynamic section, which have the search path of the library. glibc writes the address of the table
+   over its offset. */
+static void find_strings(const ElfW(Dyn) *entry, agc_aot_map *map) {
+  agc_aot_part *text = &map->texts[0];
+  map->text_count = 1;
+  for (; entry->d_tag != DT_NULL; entry++) {
+    if (entry->d_tag == DT_STRSZ) text->size = entry->d_un.d_val;
+    if (entry->d_tag != DT_STRTAB) continue;
+    uintptr_t base = (uintptr_t)map->base, at = entry->d_un.d_ptr;
+    text->at = at < base ? at : at - base;
+  }
+}
+
 /* GNU ld for ARM always reserves a word in .got, the address of the dynamic section as the file has it, and three zeros
-   in .got.plt. Without relocations nothing uses them. */
+   in .got.plt, which is first with -z now. Without relocations nothing uses them. */
 static bool reserved(const uint8_t *at, size_t size, ElfW(Addr) dynamic) {
 #ifdef __aarch64__
-  const ElfW(Addr) words[4] = {dynamic};
-  return size == sizeof words && memcmp(at, words, size) == 0;
+  const ElfW(Addr) lazy[4] = {dynamic}, now[4] = {0, 0, 0, dynamic};
+  return size == sizeof lazy && (memcmp(at, lazy, size) == 0 || memcmp(at, now, size) == 0);
 #else
   (void)at, (void)size, (void)dynamic;
   return false;
@@ -72,13 +85,18 @@ static int read_library(struct dl_phdr_info *info, size_t size, void *data) {
     if (part->p_type == PT_GNU_RELRO) relro = part;
     if (part->p_type == PT_TLS) s->why = "it has writable data";
   }
-  if (dynamic && !s->why) s->why = needs((const void *)(map->base + dynamic->p_vaddr));
+  if (dynamic && !s->why) {
+    s->why = needs((const void *)(map->base + dynamic->p_vaddr));
+    find_strings((const void *)(map->base + dynamic->p_vaddr), map);
+  }
   for (uint32_t k = 0; !s->why && k < info->dlpi_phnum; k++) {
     const ElfW(Phdr) *part = &info->dlpi_phdr[k];
     if (part->p_type != PT_LOAD) continue;
     if (part->p_vaddr + part->p_memsz > map->size) map->size = part->p_vaddr + part->p_memsz;
     if (part->p_flags & PF_W) {
       if (writable_data(map->base, part, dynamic, relro)) s->why = "it has writable data";
+    } else if (!(part->p_flags & PF_R) || part->p_memsz != part->p_filesz) {
+      s->why = "it has a part that cannot be copied";
     } else if (map->count == AGC_AOT_PARTS) {
       s->why = "it has too many parts";
     } else {

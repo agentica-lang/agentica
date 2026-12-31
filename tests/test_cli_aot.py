@@ -233,29 +233,37 @@ static const uint32_t points[] = {0};
 AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {0}};
 AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) { agc_aot_row(to, 0, 1, 1, 1, points, 1, enter); }
 """
-LOADER = "relocation|import|writable"
+# Mach-O says only that a segment can be written.
+TABLE, IMPORT = (["relocations, imports or writable"] * 2 if TARGET_OS == "darwin"
+                 else ["it has relocations", "it has imports"])
+POINTERS = "AGC_AOT_EXPORT const uint32_t *const table[] = {points, points};\n"
+# What is added to KERNEL or replaced in it, the reason, and the flags of the compiler.
 REFUSED = {
-    "table": ("AGC_AOT_EXPORT const uint32_t *const table[] = {points, points};\n", LOADER),
+    "table": (POINTERS, TABLE),
     "variable": ("AGC_AOT_EXPORT int variable = 1;\n", "writable"),
     "zero": ("AGC_AOT_EXPORT int zero;\n", "writable"),
-    "import": ("int puts(const char *text);\nAGC_AOT_EXPORT int import(void) { return puts(\"\"); }\n", LOADER),
+    "import": ("int puts(const char *text);\nAGC_AOT_EXPORT int import(void) { return puts(\"\"); }\n", IMPORT,
+               *(["-lmsvcrt"] if WINDOWS else [])),
     "contract": (("{AGC_AOT_VERSION,", "{AGC_AOT_VERSION + 1,"), "another contract"),
     "no_table": (("agentica_aot =", "other ="), "no function agentica_aot:"),
     "no_fill": (("void agentica_aot_fill", "void other"), "no function agentica_aot_fill"),
-    "data_fill": (("void agentica_aot_fill",
-                   "const int agentica_aot_fill = 1;\nAGC_AOT_EXPORT void other"), "not code"),
+    # A linker may put the constants in the part of the code.
+    "data_fill": (("void agentica_aot_fill", "const int agentica_aot_fill = 1;\nAGC_AOT_EXPORT void other"), "not code",
+                  *(["-Wl,-z,separate-code"] if TARGET_OS == "linux" else [])),
 }
+if WINDOWS:
+    REFUSED["stripped"] = (POINTERS, "relocations", "-Wl,--disable-reloc-section")
 
 
 @pytest.mark.parametrize("name", ["gcc"] if WINDOWS else ["gcc", "clang"])
 def test_the_front_end_gets_the_image_of_a_library_or_why_it_has_none(tmp_path, name):
     front = compile_agc(FIXTURES / "single-binary" / "front.agc", tmp_path / "front.agcb")
 
-    def built(kind, text):
+    def built(kind, text, *flags):
         (tmp_path / (kind + ".c")).write_text(text, encoding="utf-8")
         library = tmp_path / (kind + SUFFIX)
-        libs = [*LIBS, *(["-lmsvcrt"] if WINDOWS and kind == "import" else [])]
-        made = run([tool(name), *FLAGS, "-O2", "-I", ROOT / "vm", "-o", library, tmp_path / (kind + ".c"), *libs])
+        made = run([tool(name), *FLAGS, "-O2", "-I", ROOT / "vm", "-o", library, tmp_path / (kind + ".c"),
+                    *flags, *LIBS])
         assert made.code == 0, made.stderr
         return library
 
@@ -264,7 +272,9 @@ def test_the_front_end_gets_the_image_of_a_library_or_why_it_has_none(tmp_path, 
         assert (got.code, got.stderr) == (0, ""), got
         return got.stdout.splitlines()
 
-    good = built("good", KERNEL)
+    # A library that is searched for in a folder has the path of the folder.
+    good = built("good", KERNEL, *([] if WINDOWS else ["-Wl,-rpath,%s" % tmp_path]))
+    assert WINDOWS or str(tmp_path).encode() in good.read_bytes()
     copy = shutil.copy(good, tmp_path / ("copy" + SUFFIX))
     first, *others = [*images(good, copy, good), *images(good)]
     # The same bytes from another file and another address, with nothing of this machine in them.
@@ -280,9 +290,10 @@ def test_the_front_end_gets_the_image_of_a_library_or_why_it_has_none(tmp_path, 
     text.write_text("no library\n")
     folder.mkdir()
     cut.write_bytes(good.read_bytes()[:-good.stat().st_size // 2])
-    refused = [(built(kind, KERNEL.replace(*change) if isinstance(change, tuple) else KERNEL + change), why)
-               for kind, (change, why) in REFUSED.items()]
-    refused += [(path, "") for path in [text, folder, cut, tmp_path / ("missing" + SUFFIX)]]
+    refused = [(built(kind, KERNEL.replace(*change) if isinstance(change, tuple) else KERNEL + change, *flags), why)
+               for kind, (change, why, *flags) in REFUSED.items()]
+    refused += [(path, "") for path in [text, folder, tmp_path / ("missing" + SUFFIX)]]
+    refused.append((cut, "not a whole library" if TARGET_OS == "linux" else ""))
     for (path, why), line in zip(refused, images(*(path for path, _ in refused)), strict=True):
         assert re.match("error: .*(%s)" % why, line), (path, line)
 

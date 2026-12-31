@@ -13,6 +13,7 @@
 
 /* gcc and clang give a library of kernels up to 8. */
 #define AGC_AOT_PARTS 32
+#define AGC_AOT_TEXTS 4
 
 /* SIZE bytes of code (`code`) or constants, AT bytes after the start of the mapping. */
 typedef struct {
@@ -20,12 +21,13 @@ typedef struct {
   bool code;
 } agc_aot_part;
 
-/* The library in memory, `size` bytes from `base`. */
+/* The library in memory, `size` bytes from `base`. `texts` is what only the loader or a debugger reads, which
+   may have paths of the machine that built the library: a copy has zeros there. */
 typedef struct {
   const uint8_t *base;
   size_t size;
-  uint32_t count;
-  agc_aot_part parts[AGC_AOT_PARTS];
+  uint32_t count, text_count;
+  agc_aot_part parts[AGC_AOT_PARTS], texts[AGC_AOT_TEXTS];
 } agc_aot_map;
 
 /* Fills MAP with the open library that holds the address INSIDE. NULL, or why it is no block of code and constants that

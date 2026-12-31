@@ -8,6 +8,7 @@ import itertools
 import platform
 import random
 import re
+import shutil
 import struct
 from importlib.util import find_spec
 from pathlib import Path
@@ -260,7 +261,9 @@ def test_a_library_of_another_program_is_not_taken(build, tmp_path):
 
 LINKED = [(cc, []) for cc in COMPILERS]
 if TARGET_OS == "linux":
-    LINKED += [(cc, [flag]) for cc in COMPILERS for flag in ["-g", "-Wl,-z,separate-code", "-Wl,-z,noseparate-code"]]
+    LINKED += [(cc, [flag]) for cc in COMPILERS for flag in [
+        "-g", "-Wl,-z,separate-code", "-Wl,-z,noseparate-code", "-Wl,-z,now",
+        *(["-fuse-ld=lld"] if shutil.which("ld.lld") else [])]]
     LINKED += [("gcc", ["-flto"])]
 
 

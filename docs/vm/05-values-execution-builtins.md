@@ -749,12 +749,14 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   block are three 32-bit words: its size, and the offsets in it of
   `agentica_aot` and `agentica_aot_fill`.
   - The block starts where the library does and keeps its distances, so it must
-    be copied to the start of a page. Between the parts, and in place of headers
-    that hold an address or a path (PE, Mach-O), are zeros: one library always
-    gives the same bytes.
+    be copied to the start of a page. Between the parts are zeros, and in place
+    of what has an address or a path of the machine and no kernel reads: the
+    headers (PE, Mach-O), the dynamic strings (ELF) and the debug data (PE). So
+    one library always gives the same bytes.
   - Refused, with the reason in the `Result`: a relocation, an import, writable
-    data (zeroed and per-thread data too), another contract, a missing or
-    misplaced symbol, more than `AGC_AOT_IMAGE_MAX`. Allowed, as no code uses
+    data (zeroed and per-thread data too), a part that cannot be read, another
+    contract, a missing symbol, an `agentica_aot_fill` that is not in an
+    executable part, more than `AGC_AOT_IMAGE_MAX`. Allowed, as no code uses
     them: the 32 bytes of `.got` and `.got.plt` that GNU ld for ARM reserves,
     the padding of lld, and the empty import table of GNU ld on Windows.
   - `tests/test_aot.py` runs a copy of the image against the library.

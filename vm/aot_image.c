@@ -39,6 +39,12 @@ static const agc_bytes *copy(const agc_aot_map *map, agc_aot_image_head head) {
   memcpy(image->data, &head, sizeof head);
   for (uint32_t k = 0; k < map->count; k++)
     memcpy(image->data + sizeof head + map->parts[k].at, map->base + map->parts[k].at, map->parts[k].size);
+  for (uint32_t k = 0; k < map->text_count; k++) {
+    const agc_aot_part *text = &map->texts[k];
+    if (text->at >= head.size) continue;
+    size_t left = head.size - text->at;
+    memset(image->data + sizeof head + text->at, 0, text->size < left ? text->size : left);
+  }
   return image;
 }
 

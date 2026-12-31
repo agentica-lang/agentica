@@ -33,6 +33,30 @@ static bool relocated(const agc_aot_map *map, const IMAGE_DATA_DIRECTORY *table)
   return false;
 }
 
+/* An empty table has one entry of zeros. */
+static const char *imported(const agc_aot_map *map, const IMAGE_DATA_DIRECTORY *table) {
+  IMAGE_IMPORT_DESCRIPTOR first;
+  if (!table->Size) return NULL;
+  if (table->Size < sizeof first || !inside_map(map, table->VirtualAddress, sizeof first))
+    return "its headers are wrong";
+  memcpy(&first, map->base + table->VirtualAddress, sizeof first);
+  return first.Name ? "it has imports" : NULL;
+}
+
+/* What a debugger reads has the path of its file. */
+static const char *find_debug(agc_aot_map *map, const IMAGE_DATA_DIRECTORY *table) {
+  size_t count = table->Size / sizeof(IMAGE_DEBUG_DIRECTORY);
+  if (count > AGC_AOT_TEXTS) return "it has too many parts";
+  if (!inside_map(map, table->VirtualAddress, table->Size)) return "its headers are wrong";
+  for (; map->text_count < count; map->text_count++) {
+    IMAGE_DEBUG_DIRECTORY one;
+    memcpy(&one, map->base + table->VirtualAddress + map->text_count * sizeof one, sizeof one);
+    size_t size = one.AddressOfRawData ? one.SizeOfData : 0;
+    map->texts[map->text_count] = (agc_aot_part){one.AddressOfRawData, size, false};
+  }
+  return NULL;
+}
+
 static bool all_zeros(const uint8_t *at, size_t size) {
   while (size && !*at) at++, size--;
   return size == 0;
@@ -46,6 +70,7 @@ static const char *read_sections(const IMAGE_NT_HEADERS *head, agc_aot_map *map)
     size_t size = section->Misc.VirtualSize ? section->Misc.VirtualSize : section->SizeOfRawData;
     if (!inside_map(map, at, size)) return "its headers are wrong";
     DWORD flags = section->Characteristics;
+    if (size && !(flags & IMAGE_SCN_MEM_READ)) return "it has a part that cannot be copied";
     if (flags & IMAGE_SCN_MEM_WRITE) {
       if (size && (memcmp(section->Name, ".idata", sizeof ".idata") != 0 || !all_zeros(map->base + at, size)))
         return "it has writable data";
@@ -65,12 +90,14 @@ const char *agc_aot_map_of(const void *inside, agc_aot_map *map) {
   const IMAGE_NT_HEADERS *head = (const void *)(map->base + start->e_lfanew);
   map->size = head->OptionalHeader.SizeOfImage;
   const IMAGE_DATA_DIRECTORY *tables = head->OptionalHeader.DataDirectory;
-  const IMAGE_DATA_DIRECTORY *imports = &tables[IMAGE_DIRECTORY_ENTRY_IMPORT];
-  IMAGE_IMPORT_DESCRIPTOR first = {0};
-  if (imports->Size >= sizeof first && inside_map(map, imports->VirtualAddress, sizeof first))
-    memcpy(&first, map->base + imports->VirtualAddress, sizeof first);
-  if (first.Name || tables[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].Size) return "it has imports";
+  const char *why = imported(map, &tables[IMAGE_DIRECTORY_ENTRY_IMPORT]);
+  if (why) return why;
+  if (tables[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].Size) return "it has imports";
+  if (tables[IMAGE_DIRECTORY_ENTRY_TLS].Size) return "it has writable data";
+  if (head->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) return "its relocations are stripped";
   if (relocated(map, &tables[IMAGE_DIRECTORY_ENTRY_BASERELOC])) return "it has relocations";
+  why = find_debug(map, &tables[IMAGE_DIRECTORY_ENTRY_DEBUG]);
+  if (why) return why;
   return read_sections(head, map);
 }
 

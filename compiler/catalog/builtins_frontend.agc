@@ -27,7 +27,7 @@ ROWS: List[Model.Builtin] = [
     result: Types.Type.Result(Types.Type.Bytes),
     rule: Model.Rule.Plain,
     implementation: "FrontEnd.kernel_image",
-    effects: ["process"],
+    effects: ["native"],
     description: (
       "Front end only: the code of the library of kernels at a path, as one block that runs at any address, after " +
       "three 32-bit words of the machine: its size and the offsets in it of agentica_aot and agentica_aot_fill. " +

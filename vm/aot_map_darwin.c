@@ -43,6 +43,8 @@ const char *agc_aot_map_of(const void *inside, agc_aot_map *map) {
       if (command->cmdsize < sizeof *segment) return "its headers are wrong";
       if (segment->vmsize && segment->initprot & VM_PROT_WRITE) why = "it has relocations, imports or writable data";
       else if (strncmp(segment->segname, SEG_TEXT, sizeof segment->segname) == 0) why = read_text(segment, map);
+      else if (segment->vmsize && strncmp(segment->segname, SEG_LINKEDIT, sizeof segment->segname) != 0)
+        why = "it has a segment of its own";
     }
     at += command->cmdsize;
     left -= command->cmdsize;
