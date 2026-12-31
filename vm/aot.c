@@ -45,27 +45,33 @@ static bool same_function(const agc_program *p, const agc_aot_function *k) {
   return true;
 }
 
-agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint,
-                     const agc_trace *trace, char *why) {
+bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint, char *why) {
   if (library->version != AGC_AOT_VERSION || library->value_size != sizeof(agc_value)) {
     snprintf(why, AGC_AOT_WHY, "it is of contract %" PRIu32 " with values of %" PRIu32 " bytes, not %d with %zu",
              library->version, library->value_size, AGC_AOT_VERSION, sizeof(agc_value));
-    return NULL;
+    return false;
   }
   if (memcmp(library->fingerprint, fingerprint, AGC_AOT_FINGERPRINT) != 0) {
     snprintf(why, AGC_AOT_WHY, "it is of another program or release");
-    return NULL;
+    return false;
   }
+  if (library->count > program->function_count) {
+    snprintf(why, AGC_AOT_WHY, "it has %" PRIu32 " kernels for %" PRIu32 " functions", library->count,
+             program->function_count);
+    return false;
+  }
+  return true;
+}
+
+agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *fill, const agc_trace *trace, char *why) {
+  agc_aot_function *table = agc_alloc(agc_size_mul((size_t)count + 1, sizeof *table));
+  fill(table);
   _Atomic(const agc_aot_function *) *kernels =
     agc_alloc_atomic(agc_size_mul(program->function_count, sizeof *kernels));
   for (uint32_t k = 0; k < program->function_count; k++) atomic_init(&kernels[k], NULL);
-  if (library->count && !library->functions) {
-    snprintf(why, AGC_AOT_WHY, "it has no table");
-    return NULL;
-  }
   uint32_t next = 0;
-  for (uint32_t j = 0; j < library->count; j++) {
-    const agc_aot_function *k = &library->functions[j];
+  for (uint32_t j = 0; j < count; j++) {
+    const agc_aot_function *k = &table[j];
     if (k->function < next || !same_function(program, k)) {
       snprintf(why, AGC_AOT_WHY, "its kernel %" PRIu32 " is not of function %" PRIu32 " of the program", j,
                k->function);
@@ -78,9 +84,9 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library,
   aot->kernels = kernels;
   aot->program = program;
   aot->trace = trace;
-  aot->table = library->functions;
+  aot->table = table;
   /* At least 64 bytes between the numbers of two schedulers. */
-  aot->stride = (size_t)library->count + 8;
+  aot->stride = (size_t)count + 8;
   return aot;
 }
 
@@ -224,7 +230,8 @@ agc_aot_status agc_aot_run(agc_vm *vm, const agc_aot_function *kernel, agc_value
   agc_aot *aot = vm->rt->aot;
   agc_task *t = vm->task;
   agc_frame *frame = &t->frames[t->frame_count - 1];
-  entry e = {.call = {.pc = frame->pc, .depth = depth_of(vm, frame), .tail = frame->tail, .more = more},
+  entry e = {.call = {.pc = frame->pc, .depth = depth_of(vm, frame), .tail = frame->tail, .more = more,
+                       .find = memchr},
              .vm = vm, .window = window_of(vm->rt), .stop = -1};
   if (aot->testing) {
     atomic_fetch_add(&vm->rt->steps_left, vm->batch);

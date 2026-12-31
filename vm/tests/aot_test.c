@@ -141,7 +141,8 @@ static void run_kernel(const agc_program *p, const agc_aot_function *kernel, con
   }
   while (!over && !bytecode) {
     uint32_t room = c->max_depth - t->depth;
-    entry e = {.call = {.pc = frame->pc, .depth = room < c->depth ? room : c->depth, .tail = frame->tail, .more = more},
+    entry e = {.call = {.pc = frame->pc, .depth = room < c->depth ? room : c->depth, .tail = frame->tail, .more = more,
+                        .find = memchr},
                .vm = &vm, .window = c->window, .stop = -1, .bottom = &bottom};
     more(&e.call); /* the first window is no poll */
     e.polls = polls;

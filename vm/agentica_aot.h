@@ -1,8 +1,10 @@
 /* The contract between the VM and the C that compiler/aot writes for the functions marked @Native(pure): the types, what
    each side does (below, from "Saved points"), and the operators of the generated C.
    A library has one kernel for each function worth entering. A kernel runs one call of its function on the registers of
-   the call's bytecode frame. It raises nothing, allocates nothing and calls the VM only through `more`: what it cannot
-   do, the bytecode does, from the last saved point. */
+   the call's bytecode frame. It raises nothing, allocates nothing and calls the VM only through `more` and `find`: what
+   it cannot do, the bytecode does, from the last saved point.
+   The code of a library runs at any address: it has no relocation, no import and no writable data, so what it needs
+   from outside is in the agc_aot_call. */
 #ifndef AGENTICA_AOT_H
 #define AGENTICA_AOT_H
 
@@ -23,7 +25,8 @@
    `fingerprint` is that of the program: the SHA-256 of the .agcb file without its sources and spans, which is its bytes
    from the first to the end of the Agentica version, and then those from the end of the spans section to the end of the
    file (18.3 of docs/vm/18-bytecode-format.md). Any other library is of another program or another release, and the VM
-   runs the bytecode. The kernels of a library that it takes are those of the program: if `params`, `registers` or
+   runs the bytecode. Only then it calls agentica_aot_fill, with room for `count` kernels, so no code of a library that it
+   refuses runs. The kernels of a library that it takes are those of the program: if `params`, `registers` or
    `instructions` of one is not, that is a bug.
      - The hash has the code as the file has it, before the loader fuses instructions, so the VM takes it from the file.
        It has no source text and no line, so an edit of a comment keeps the library.
@@ -91,7 +94,7 @@
    that is not a tail call. */
 
 /* Any change of this file that a built library can see is a new version. The VM loads only its own. */
-#define AGC_AOT_VERSION 3
+#define AGC_AOT_VERSION 4
 
 /* The steps between two calls of `more`. */
 #define AGC_AOT_WINDOW 100000
@@ -164,7 +167,8 @@ typedef enum { AGC_AOT_RETURN, AGC_AOT_PASS, AGC_AOT_GIVE_UP } agc_aot_status;
            first fires the timers that are due on this one and gives the task in its slot to the others: the timeout of
            a Task.map is one of them. When every scheduler is in a kernel nobody is left to run a task: only what `more`
            looks at then ends one, and Task.pass is the way out. Before all this it adds `cost` to `left` and sets it
-           to 0. */
+           to 0.
+   find    memchr of the C library. */
 typedef struct agc_aot_call agc_aot_call;
 struct agc_aot_call {
   int64_t left, kept, cost;
@@ -172,6 +176,7 @@ struct agc_aot_call {
   bool tail, due;
   agc_aot_value result;
   bool (*more)(agc_aot_call *call);
+  void *(*find)(const void *bytes, int byte, size_t size);
 };
 
 /* A kernel. `function` is its index in the function table, and `params`, `registers` and `instructions` are those of
@@ -184,13 +189,15 @@ typedef struct {
   agc_aot_status (*enter)(agc_aot_call *call, agc_aot_value *registers);
 } agc_aot_function;
 
-/* What a library exports, as `agentica_aot`: its kernels by rising function index. */
+/* What a library exports as `agentica_aot`. `version` and `value_size` are first in every version. */
 typedef struct {
-  uint32_t version, value_size;
-  const agc_aot_function *functions;
-  uint32_t count;
+  uint32_t version, value_size, count;
   uint8_t fingerprint[AGC_AOT_FINGERPRINT];
 } agc_aot_library;
+
+/* What it exports as `agentica_aot_fill`: writes its `count` kernels to TO, by rising function index. A table in the
+   library would need relocations. */
+typedef void agc_aot_fill(agc_aot_function *to);
 
 /* The rest is for the generated C. Each operator does what its opcode does in vm/interp.c, and is false where the
    opcode fails. Results must not depend on the compiler: no wider or contracted arithmetic, no fast math. */
@@ -210,6 +217,82 @@ typedef struct {
 
 #define AGC_AOT_RARE(x) __builtin_expect(!!(x), 0)
 #define AGC_AOT_OP static inline __attribute__((always_inline))
+
+/* Without the C library (-ffreestanding -nostdlib): the functions that a compiler may call on its own. The empty asm
+   keeps it from making a loop a call of the function that the loop is in. */
+#if !__STDC_HOSTED__
+#define AGC_AOT_OWN __attribute__((used))
+#define AGC_AOT_KEEP __asm__ volatile("" : : : "memory")
+
+AGC_AOT_OWN void *memset(void *to, int byte, size_t size) {
+  char *at = (char *)to;
+  uint64_t word = (uint8_t)byte * UINT64_C(0x0101010101010101);
+  for (; size >= 16; size -= 16, at += 16) {
+    __builtin_memcpy(at, &word, 8);
+    __builtin_memcpy(at + 8, &word, 8);
+    AGC_AOT_KEEP;
+  }
+  for (; size; size--) { *at++ = (char)byte; AGC_AOT_KEEP; }
+  return to;
+}
+
+/* Upwards, and each word is read before it is written, so memmove may use it when TO is below FROM. */
+AGC_AOT_OWN void *memcpy(void *to, const void *from, size_t size) {
+  char *at = (char *)to;
+  const char *source = (const char *)from;
+  uint64_t word;
+  for (; size >= 8; size -= 8, at += 8, source += 8) {
+    __builtin_memcpy(&word, source, 8);
+    __builtin_memcpy(at, &word, 8);
+    AGC_AOT_KEEP;
+  }
+  for (; size; size--) { *at++ = *source++; AGC_AOT_KEEP; }
+  return to;
+}
+
+AGC_AOT_OWN void *memmove(void *to, const void *from, size_t size) {
+  if ((uintptr_t)to <= (uintptr_t)from) return memcpy(to, from, size);
+  while (size--) { ((char *)to)[size] = ((const char *)from)[size]; AGC_AOT_KEEP; }
+  return to;
+}
+
+AGC_AOT_OWN int memcmp(const void *a, const void *b, size_t size) {
+  for (size_t at = 0; at < size; at++) {
+    int order = ((const uint8_t *)a)[at] - ((const uint8_t *)b)[at];
+    if (order) return order;
+    AGC_AOT_KEEP;
+  }
+  return 0;
+}
+
+#ifdef __APPLE__
+/* What clang calls for zeros on an Intel Mac. */
+AGC_AOT_OWN void __bzero(void *to, size_t size) { memset(to, 0, size); }
+#endif
+
+#ifdef _WIN32
+/* The start of a DLL, or the linker takes another function for it. */
+int DllMainCRTStartup(void *library, unsigned long reason, void *reserved) {
+  (void)library, (void)reason, (void)reserved;
+  return 1;
+}
+#endif
+#endif
+
+/* Writes a row of the table. gcc for ARM copies a struct literal from data with relocations; the asm keeps a compiler
+   from putting the pointers in such data in another way. */
+AGC_AOT_OP void agc_aot_row(agc_aot_function *to, uint32_t function, uint32_t params, uint32_t registers,
+                            uint32_t instructions, const uint32_t *points, uint32_t point_count,
+                            agc_aot_status (*enter)(agc_aot_call *call, agc_aot_value *registers)) {
+  __asm__("" : "+r"(points), "+r"(enter));
+  to->function = function;
+  to->params = params;
+  to->registers = registers;
+  to->instructions = instructions;
+  to->points = points;
+  to->point_count = point_count;
+  to->enter = enter;
+}
 
 AGC_AOT_OP agc_aot_value agc_aot_void(void) { return (agc_aot_value){AGC_AOT_VOID, {.i = 0}}; }
 AGC_AOT_OP agc_aot_value agc_aot_bool(bool b) { return (agc_aot_value){AGC_AOT_BOOL, {.i = b}}; }
@@ -375,11 +458,12 @@ AGC_AOT_OP void agc_aot_charge(agc_aot_call *call, int64_t *left, uint64_t bytes
 /* The place of BYTE at or after FROM, and in COUNT the bytes read; false also when there is none. A `from` still negative
    after the length is added is more than any length once it is unsigned. This one and agc_aot_parse are C functions of
    their own, as hundreds of copies in one kernel keep a C compiler busy for long. */
-__attribute__((unused, noinline)) static bool agc_aot_search(const agc_aot_bytes *b, int64_t byte, int64_t from,
-                                                             int64_t *place, uint64_t *count) {
+__attribute__((unused, noinline)) static bool agc_aot_search(const agc_aot_call *call, const agc_aot_bytes *b,
+                                                             int64_t byte, int64_t from, int64_t *place,
+                                                             uint64_t *count) {
   uint64_t start = (uint64_t)from + (from < 0 ? b->length : 0);
   if ((uint64_t)byte > 255 || start > b->length) return false;
-  const uint8_t *found = (const uint8_t *)__builtin_memchr(b->data + start, (int)byte, b->length - start);
+  const uint8_t *found = (const uint8_t *)call->find(b->data + start, (int)byte, b->length - start);
   if (!found) return false;
   *place = found - b->data;
   *count = (uint64_t)*place - start + 1;
@@ -392,7 +476,8 @@ AGC_AOT_OP bool agc_aot_bytes_index(agc_aot_value *to, agc_aot_value bytes, agc_
   if (AGC_AOT_RARE(bytes.tag != AGC_AOT_BYTES || !agc_aot_are(byte, from, AGC_AOT_INT))) return false;
   int64_t place;
   uint64_t count;
-  if (AGC_AOT_RARE(!agc_aot_search((const agc_aot_bytes *)bytes.as.p, byte.as.i, from.as.i, &place, &count))) return false;
+  const agc_aot_bytes *b = (const agc_aot_bytes *)bytes.as.p;
+  if (AGC_AOT_RARE(!agc_aot_search(call, b, byte.as.i, from.as.i, &place, &count))) return false;
   agc_aot_charge(call, left, count);
   *to = agc_aot_int(place);
   return true;
