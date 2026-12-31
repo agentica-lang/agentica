@@ -64,6 +64,7 @@ import CliFmt from "cli_fmt"
 import CliGuest from "cli_guest"
 import CliInit from "cli_init"
 import CliLint from "cli_lint"
+import LintAot from "cli_lint_aot"
 import CliNative from "cli_native"
 import Help from "cli_help"
 import HelpStd from "cli_help_std"
@@ -563,13 +564,14 @@ def fmt(session: Session, words: List[String]) -> Int
   end
 end
 
-# `lint [PATH...] [--strict]` (cli_lint.agc): the style suggestions of every `.agc` file of the paths, as `check` finds
-# them (none: the working folder). Suggestions go to the standard output and exit 0; `--strict` makes any of them
-# exit 1. A file that does not parse prints its diagnostic and exits 1, one that cannot be read exits 2. `--stdin` is a
-# usage error, as for `check` with several files.
+# `lint [PATH...] [--aot] [--strict]` (cli_lint.agc): the style suggestions of every `.agc` file of the paths, as
+# `check` finds them (none: the working folder), or with `--aot` the report of cli_lint_aot.agc. Suggestions go to the
+# standard output and exit 0; `--strict` makes any of them exit 1. A file that does not parse prints its diagnostic and
+# exits 1, one that cannot be read exits 2. `--stdin` is a usage error, as for `check` with several files.
 def lint(session: Session, words: List[String]) -> Int
   strict = words.include?("--strict")
-  rest = words.select do |word: String| word != "--strict" end
+  aot = words.include?("--aot")
+  rest = words.select do |word: String| word != "--strict" and word != "--aot" end
   if rest.include?("--stdin")
     return answered(
       session,
@@ -585,6 +587,8 @@ def lint(session: Session, words: List[String]) -> Int
       case SymbolPaths.expand(styled.settings.workspace, asked.words, "", CliLint.usage())
         SymbolPaths.Expanded.Refused(problem) -> answered(styled, Reply.Answer.Rejected(problem), "")
         SymbolPaths.Expanded.Files(roots) ->
+          return lint_report(styled, LintAot.entries(styled.settings, roots), strict) if aot
+
           entries = roots.map do |root: SymbolPaths.Root| CliLint.entry(styled.settings, root.typed) end
           lint_report(styled, entries, strict)
       end
@@ -600,17 +604,20 @@ def lint_report(session: Session, entries: List[CliLint.Entry], strict: Bool) ->
     return CliLint.status(entries, strict)
   end
 
+  shown: Set[String] = Set.new([])
   for entry in entries
-    show_lint_entry(session, entry)
+    shown = show_lint_entry(session, entry, shown)
   end
 
   print(CliLint.summary_text(entries))
   CliLint.status(entries, strict)
 end
 
-def show_lint_entry(session: Session, entry: CliLint.Entry) -> Void
+# `shown` has the problems that are on stderr: with `--aot`, one of an imported file comes in the entry
+# of each importer.
+def show_lint_entry(session: Session, entry: CliLint.Entry, shown: Set[String]) -> Set[String]
   case entry
-    CliLint.Entry.Clean(_) -> return
+    CliLint.Entry.Clean(_) -> return shown
     CliLint.Entry.Suggested(_, found) -> print(CliLint.suggestions_text(found))
     CliLint.Entry.Unparsed(file, problem) ->
       text = render(session, problem, file)
@@ -618,9 +625,14 @@ def show_lint_entry(session: Session, entry: CliLint.Entry) -> Void
         text = CliCheck.headed(file, text)
       end
 
+      return shown if shown.include?(text)
+
       IO.warn(text)
+      return shown.add(text)
     CliLint.Entry.Unreadable(file) -> IO.warn("agentica: cannot read #{file}")
   end
+
+  shown
 end
 
 def fmt_usage(session: Session, message: String) -> Int

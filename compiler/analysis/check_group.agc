@@ -63,8 +63,13 @@ def projects(workspace: Workspace.Workspace, paths: List[String]) -> List[List[I
 end
 
 ## `places`, of one of the `projects` of `paths`, in batches to check together: each has at least one file and at most
-## ROOM bytes in them, or one file.
-def batches(workspace: Workspace.Workspace, paths: List[String], places: List[Int]) -> List[List[Int]]
+## `room` bytes in them, or one file.
+def batches(
+  workspace: Workspace.Workspace,
+  paths: List[String],
+  places: List[Int],
+  room: Int = ROOM,
+) -> List[List[Int]]
   found: List[List[Int]] = []
   batch: List[Int] = []
   held = 0
@@ -75,7 +80,7 @@ def batches(workspace: Workspace.Workspace, paths: List[String], places: List[In
       _ -> size = 0
     end
 
-    if held + size > ROOM and batch.size > 0
+    if held + size > room and batch.size > 0
       found = found.push(batch)
       batch = []
       held = 0

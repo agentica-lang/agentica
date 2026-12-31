@@ -29,7 +29,7 @@ compiler/         # the front end: one folder per context (placement and imports
   query/          # the printers of the query commands (frontend.md)
   diagnostics/    # the diagnostic model and its printers; problem.agc: how a stage packs a failure (`Problem`)
   format/         # `agentica fmt`; refreeze stages `format` (attach.agc) and `fmt` (fmt.agc); goldens in tests/fixtures/frontend/format/
-  lint/           # `agentica lint`: rules.agc (the LINT- codes), rule_*.agc (one per kind of node); pure, parse only (reads the builtin catalog as data)
+  lint/           # `agentica lint`: rules.agc (the LINT- codes), rule_*.agc (one per kind of node); pure, parse only (reads the builtin catalog as data), but for native_fit.agc (`--aot`), which reads the lowered program
   bdd/            # the `agentica test` driver (references/bdd.md)
   session/        # sessions of `std/code`: the session and the image of the child it loads each entry into (vm/session.c)
   embedded/       # runner.agc and steps.agc: not stage inputs; compiled with stage2 and embedded in the binary

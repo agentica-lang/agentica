@@ -121,6 +121,8 @@ parse.
 the style guide, or a likely typo (`LINT-ERROR-KIND`), not an error: the
 program is valid without it, and the command exits 0 unless `--strict` is
 given. A suggestion has a source span and a help that names the form to write.
+Those of `lint --aot` (`LINT-AOT-FITS`, `LINT-AOT-NEARLY`) are about the mark
+`@Native(pure)` and have no help.
 
 `BUILD-` is the prefix of what `agentica build --exe` refuses or warns about; the
 codes are in the page of the command line. A runtime error of a file built with

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from tests.agentica_test import cli, run, unreadable, vm_environment, host_only
+from tests.agentica_test import WINDOWS, cli, run, unreadable, vm_environment, host_only
 from tests.span_support import end, problem, start, where
 
 # Every rule once. The file does not need to check: lint only parses, so `upcase_it` and `Db` need not exist.
@@ -758,3 +758,176 @@ def test_a_written_result_in_a_result_or_optional_in_an_optional_is_a_suggestion
 
 def test_a_nesting_that_comes_from_a_generic_or_a_local_is_quiet(tmp_path):
     assert suggested(tmp_path / "not_nested.agc", NOT_NESTED) == {}
+
+
+# `lint --aot`: a function of each kind. `count` is called by `outer`, which fits, and `shared` by `main` too.
+AOT = """struct Point
+  x: Int
+end
+
+def worth(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i * i
+  end
+
+  total
+end
+
+def fib(n: Int) -> Int
+  return n if n < 2
+
+  fib(n - 1) + fib(n - 2)
+end
+
+def count(n: Int) -> Int
+  total = 0
+  while total < n
+    total += 3
+  end
+
+  total
+end
+
+def shared(n: Int) -> Int
+  total = 0
+  while total < n
+    total += 5
+  end
+
+  total
+end
+
+def outer(n: Int) -> Int = count(n) + shared(n)
+
+def takes_point(n: Int, point: Point) -> Int
+  total = 0
+  for _ in 0...n
+    total += point.x
+  end
+
+  total
+end
+
+def raises(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i.pow(2)
+  end
+
+  total
+end
+
+def helped(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += squared(i)
+  end
+
+  total
+end
+
+def squared(n: Int) -> Int = n.pow(3)
+
+def two_reasons(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i.pow(2) + "#{i}".length
+  end
+
+  total
+end
+
+def helped_twice(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += squared(i) + [i].size
+  end
+
+  total
+end
+
+@Native(pure)
+def marked(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total += i
+  end
+
+  total
+end
+
+def no_loop(n: Int) -> Int = n + 1
+
+def generic[T](xs: List[T]) -> Int
+  total = 0
+  for _ in xs
+    total += 1
+  end
+
+  total
+end
+
+def main() -> Void
+  for i in 0...3
+    puts(shared(i))
+  end
+end
+"""
+
+
+def aot_places(document):
+    return [(found["code"], found["range"]["start"]["line"], found["range"]["start"]["column"])
+            for entry in document["files"] for found in entry["suggestions"]]
+
+
+def test_aot_names_the_functions_worth_a_mark_and_those_with_one_reason_against_it(tmp_path):
+    (tmp_path / "app.agc").write_text(AOT, encoding="utf-8")
+    fits = [("LINT-AOT-FITS", *where(AOT, "def %s(" % name)) for name in ["worth", "fib", "shared", "outer"]]
+    nearly = [("LINT-AOT-NEARLY", *where(AOT, reason)) for reason in ["point: Point", "i.pow(2)", "squared(i)"]]
+    document = report(lint_json("--aot", "app.agc", cwd=tmp_path), 0)
+    assert aot_places(document) == fits + nearly
+    plain = lint("app.agc", "--aot", cwd=tmp_path)
+    assert (plain.code, plain.stderr) == (0, "")
+    lines = plain.stdout.splitlines()
+    assert [line.split(" ")[:2] for line in lines[:-1]] == [["app.agc:%d:%d" % found[1:], found[0]] for found in fits + nearly]
+    assert lines[-1] == "lint: 7 suggestions in 1 of 1 file"
+    assert lint("--aot", "--strict", "app.agc", cwd=tmp_path).code == 1
+
+
+def test_a_function_that_aot_lists_compiles_once_it_is_marked(tmp_path):
+    app = tmp_path / "app.agc"
+    app.write_text(AOT, encoding="utf-8")
+    fits = [line for code, line, _column in aot_places(report(lint_json("--aot", "app.agc", cwd=tmp_path), 0))
+            if code == "LINT-AOT-FITS"]
+    lines = AOT.splitlines()
+    for line in sorted(fits, reverse=True):
+        lines.insert(line - 1, "@Native(pure)")
+    app.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    environment = vm_environment({"LOCALAPPDATA" if WINDOWS else "XDG_CACHE_HOME": str(tmp_path / "cache")})
+    built = run(cli() + ["compile", "app.agc", "-o", "app.agcb"], cwd=tmp_path, env=environment)
+    assert built.code == 0 and "AOT-UNSUPPORTED" not in built.stderr, built.stderr
+    again = report(lint_json("--aot", "app.agc", cwd=tmp_path), 0)
+    assert {code for code, _line, _column in aot_places(again)} == {"LINT-AOT-NEARLY"}
+
+
+def test_aot_reads_a_project_and_shows_the_problem_of_a_file_that_does_not_check(tmp_path):
+    loop = "  total = 0\n  while total < n\n    total += 1\n  end\n\n  total\nend\n"
+    (tmp_path / "base.agc").write_text("def base(n: Int) -> Int\n" + loop, encoding="utf-8")
+    uses = 'import Base from "base"\n\ndef uses(n: Int) -> Int\n  Base.base(n)\nend\n'
+    (tmp_path / "uses.agc").write_text(uses, encoding="utf-8")
+    broken = "def broken(n: Int) -> Int = unknown(n)\n"
+    (tmp_path / "broken.agc").write_text(broken, encoding="utf-8")
+    (tmp_path / "of_broken.agc").write_text('import B from "broken"\n\ndef f() -> Int = B.broken(1)\n', encoding="utf-8")
+    (tmp_path / "quiet.agc").write_text("def quiet(n: Int) -> Int = n\n", encoding="utf-8")
+    document = report(lint_json("--aot", cwd=tmp_path), 1)
+    entries = {entry["file"]: entry for entry in document["files"]}
+    assert (document["checked"], document["suggestions"]) == (5, 1)
+    assert [found["code"] for found in entries["uses.agc"]["suggestions"]] == ["LINT-AOT-FITS"]
+    assert entries["base.agc"]["suggestions"] == entries["quiet.agc"]["suggestions"] == []
+    assert entries["broken.agc"]["diagnostic"]["code"] == entries["of_broken.agc"]["diagnostic"]["code"] == "CHECK-UNKNOWN-NAME"
+    plain = lint("--aot", cwd=tmp_path)
+    assert plain.code == 1 and plain.stderr.count("CHECK-UNKNOWN-NAME") == 1
+    assert plain.stdout.splitlines()[-1].startswith("lint failed: 2 of 5 files could not be checked; 1 suggestion")
+    clean = lint("--aot", "quiet.agc", cwd=tmp_path)
+    assert (clean.code, clean.stdout, clean.stderr) == (0, "lint ok: 1 file\n", "")

@@ -46,6 +46,26 @@ struct Fit
   refused: List[Refusal]
 end
 
+## One thing of a function that has no C, with its place (as in Refusal).
+struct Reason
+  text: String
+  file: Int
+  span: Source.Span
+end
+
+## A function with nothing of its own against it. calls has its calls of functions, itself included unless the call is
+## in the last place, which is a jump.
+struct Candidate
+  calls: List[Call]
+  passes: Bool
+end
+
+struct Call
+  function: Int
+  file: Int
+  span: Source.Span
+end
+
 def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
   return Fit(fits: [], refused: []) if marks.marked.empty?
 
@@ -54,6 +74,59 @@ def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
   found = without_bad_calls(program, without_large_ones(program, reached(program, marks, marked)))
   refused = marked.flat_map do |index| refusals_of(found[index]) end
   Fit(fits: fitting(found, marked), refused: refused)
+end
+
+## The first `limit` different reasons of a function itself, its calls of other functions aside. What the body does
+## with a parameter of a type that has no C is the reason of the parameter.
+def own_reasons(program: Ir.Program, marks: Marks.Marks, index: Int, limit: Int) -> List[Reason]
+  function = program.functions[index]
+  found = signature_reasons(marks, function)
+  known = Set.new(found.map do |reason| reason.text end)
+  for against in marks.against.get(function.name, [])
+    if TAG_OPS.has_key?(against.tag)
+      known = known.add(REASONS[TAG_OPS[against.tag]])
+    end
+  end
+
+  for at in 0...function.body.size
+    return found.take(limit) if found.size >= limit
+
+    instr = function.body[at]
+    bad = instr_reason(program, function.body, at)
+    next if bad.none?
+
+    reason = Reason(text: bad.unwrap!, file: instr.file, span: instr.spans[0])
+    result = result_around(function.body, instr)
+    if result.some?
+      reason = reason.with(text: RESULT_REASON, span: result.unwrap!)
+    end
+
+    next if known.include?(reason.text)
+
+    known = known.add(reason.text)
+    found = found.push(reason)
+  end
+
+  found.take(limit)
+end
+
+## The calls of a function, and whether it calls Task.pass.
+def candidate_of(program: Ir.Program, index: Int) -> Candidate
+  function = program.functions[index]
+  calls: List[Call] = []
+  passes = false
+  for at in 0...function.body.size
+    instr = function.body[at]
+    next if Kernel.unwrap_steps(program, function.body, at).some?
+
+    if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
+      calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
+    elsif instr.name == Kernel.PASS
+      passes = true
+    end
+  end
+
+  Candidate(calls: calls, passes: passes)
 end
 
 private
@@ -69,6 +142,12 @@ REASONS = {
   "closure": "uses a function value", "call-value": "uses a function value", "range": "uses a Range value",
   "range-bounds": "uses a Range value", "add-u": "uses a UInt64", "sub-u": "uses a UInt64", "mul-u": "uses a UInt64",
   "div-u": "uses a UInt64", "mod-u": "uses a UInt64", "lt-u": "uses a UInt64", "le-u": "uses a UInt64",
+}
+
+# An operation of REASONS that a value of each type is for, by the tag of the type.
+TAG_OPS = {
+  "Struct": "struct", "Map": "map", "Enum": "enum", "Optional": "enum", "Result": "try", "Fn": "closure",
+  "Range": "range", "UInt64": "add-u",
 }
 
 OTHER_REASON = "uses an operation that has no C"
@@ -94,19 +173,6 @@ COMPILED = Set.new([
 enum Verdict
   Fits(Candidate)
   Refused(Refusal)
-end
-
-# A function with nothing of its own against it. calls has its calls of functions, itself included unless the call is
-# in the last place, which is a jump.
-struct Candidate
-  calls: List[Call]
-  passes: Bool
-end
-
-struct Call
-  function: Int
-  file: Int
-  span: Source.Span
 end
 
 # The verdict of each marked function and of each one that a function that fits calls, by index, before its callees are
@@ -278,22 +344,10 @@ def fitting(found: Map[Int, Verdict], marked: List[Int]) -> List[Int]
 end
 
 def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
-  function = program.functions[index]
-  reason = signature_reason(marks, function)
-  return Verdict.Refused(refusal(index, function, function.file, function.span, reason.unwrap!)) if reason.some?
+  reasons = own_reasons(program, marks, index, 1)
+  return Verdict.Fits(candidate_of(program, index)) if reasons.empty?
 
-  for at in 0...function.body.size
-    instr = function.body[at]
-    bad = instr_reason(program, function.body, at)
-    next if bad.none?
-
-    result = result_around(function.body, instr)
-    return Verdict.Refused(refusal(index, function, instr.file, result.unwrap!, RESULT_REASON)) if result.some?
-
-    return Verdict.Refused(refusal(index, function, instr.file, instr.spans[0], bad.unwrap!))
-  end
-
-  Verdict.Fits(candidate_of(program, index, function))
+  Verdict.Refused(refusal(index, program.functions[index], reasons[0].file, reasons[0].span, reasons[0].text))
 end
 
 # The place of the `ok(...)` or `error(...)` that the instruction is an argument of: the message of an error is
@@ -315,16 +369,23 @@ def in_order?(first: Source.Position, second: Source.Position) -> Bool
   first.line < second.line or (first.line == second.line and first.column <= second.column)
 end
 
-def signature_reason(marks: Marks.Marks, function: Ir.Function) -> Optional[String]
+def signature_reasons(marks: Marks.Marks, function: Ir.Function) -> List[Reason]
+  place = Reason(text: "is a native function", file: function.file, span: function.span)
   unfit = marks.unfit.get(function.name)
-  return some("is a native function") if unfit.none?
-  return unfit.unwrap! if unfit.unwrap!.some?
+  return [place] if unfit.none?
+
+  found = marks.against
+    .get(function.name, [])
+    .map do |against| place.with(text: against.reason, span: against.span) end
+
+  return [place.with(text: unfit.unwrap!.unwrap!)] if unfit.unwrap!.some? and found.empty?
 
   if function.slots > MAX_REGISTERS
-    return some("needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have")
+    text = "needs #{function.slots} registers, more than the #{MAX_REGISTERS} that C code can have"
+    found = found.push(place.with(text: text))
   end
 
-  none
+  found
 end
 
 def instr_reason(program: Ir.Program, body: List[Ir.Instr], at: Int) -> Optional[String]
@@ -396,23 +457,6 @@ def const_reason(imm: Ir.Imm) -> Optional[String]
     Ir.Imm.Bytes(_) -> some("has a Bytes literal")
     Ir.Imm.Type(_) -> some(OTHER_REASON)
   end
-end
-
-def candidate_of(program: Ir.Program, index: Int, function: Ir.Function) -> Candidate
-  calls: List[Call] = []
-  passes = false
-  for at in 0...function.body.size
-    instr = function.body[at]
-    next if Kernel.unwrap_steps(program, function.body, at).some?
-
-    if instr.op == "call" or (instr.op == "tail-call" and instr.args[1] != index)
-      calls = calls.push(Call(function: instr.args[1], file: instr.file, span: instr.spans[0]))
-    elsif instr.name == Kernel.PASS
-      passes = true
-    end
-  end
-
-  Candidate(calls: calls, passes: passes)
 end
 
 def refusal(index: Int, function: Ir.Function, file: Int, span: Source.Span, reason: String) -> Refusal

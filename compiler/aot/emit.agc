@@ -26,19 +26,36 @@ struct Output
   refused: List[Fit.Refusal]
 end
 
-## version is the Agentica version that the header of the .agcb file names.
-def emit(program: Ir.Program, marks: Marks.Marks, version: String) -> Output
-  found = Fit.fit(program, marks)
+## The functions that fit, what each one calls, and Output.entered.
+struct Plan
+  kernels: Map[Int, Kernel.Kernel]
+  edges: Map[Int, List[Int]]
+  marked: List[Int]
+  entered: List[Int]
+end
+
+## The plan of the functions `fits` (Fit.fit).
+def plan(program: Ir.Program, marks: Marks.Marks, fits: List[Int]) -> Plan
   kernels: Map[Int, Kernel.Kernel] = {}
   edges: Map[Int, List[Int]] = {}
-  for index in found.fits
+  for index in fits
     kernel = Kernel.of(program, index)
     kernels = kernels.put(index, kernel)
     edges = edges.put(index, callees(kernel))
   end
 
-  marked = found.fits.select do |index| marks.marked.include?(program.functions[index].name) end
-  entered = entered_of(marked, edges, kernels)
+  marked = fits.select do |index| marks.marked.include?(program.functions[index].name) end
+  Plan(kernels: kernels, edges: edges, marked: marked, entered: entered_of(marked, edges, kernels))
+end
+
+## version is the Agentica version that the header of the .agcb file names.
+def emit(program: Ir.Program, marks: Marks.Marks, version: String) -> Output
+  found = Fit.fit(program, marks)
+  planned = plan(program, marks, found.fits)
+  kernels = planned.kernels
+  edges = planned.edges
+  marked = planned.marked
+  entered = planned.entered
   used = Graph.reached(edges, entered)
   idle = marked.select do |index| !used.include?(index) end
   return Output(c: "", entered: [], idle: idle, refused: found.refused) if entered.empty?
