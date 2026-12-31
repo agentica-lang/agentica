@@ -28,6 +28,7 @@ compiler, log, mode, words = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 def note(line):
     with open(log, "a") as out:
         out.write(line + "\\n")
+note("called")
 if mode == "mute" and "--version" in words:
     note("asked")
     sys.exit(1)
@@ -511,9 +512,9 @@ def test_marks_of_a_fetched_package_alone_give_no_notice(tmp_path):
     # A compiler that fails costs a build at each start, so that is said.
     result, _ = project.ok("--json", "--no-cache", "main.agc", cc=project.compiler("fails"))
     assert codes(result) == ["AOT-UNBUILT"]
-    if TARGET_OS != "darwin":
-        result, _ = project.run("build", "--exe", "main.agc", "-o", "built")
-        assert (result.code, result.stderr) == (0, ""), result
+    for flags, mode, said in ([], "builds", []), (["--deny-net"], "builds", []), ([], "fails", ["BUILD-AOT"]):
+        result, _ = project.run(*flags, "--json", "build", "--exe", "main.agc", "-o", "built", cc=project.compiler(mode))
+        assert (result.code, codes(result)) == (0, said), result
 
 
 def test_two_builds_at_once_build_once(tmp_path):

@@ -70,6 +70,11 @@ def kernels(
   known = ATS.get(memo, "")
   return error(Failure.unpack_failure(known.unwrap!).diagnostic.message) if known.ok?
 
+  # The assembler then writes AVX, which no macro says and -march does not undo.
+  if oldest and CacheFiles.compiler_words(system).any? { |word: String| word.include?("msse2avx") }
+    return error("CC asks for #{ABOVE_OLDEST} has")
+  end
+
   sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
   asked = NativeBuild.request("kernels", sources, ".", system, "kernels.c", cache_root, "kernels", false)
   recipe = Recipe(
@@ -288,6 +293,12 @@ def kernel_options(system: String, target: String, oldest: Bool) -> KernelOption
   elsif system == "macos"
     # Apple's linker asks for its name, and nothing is used from it.
     return KernelOptions(flags: bare, libs: ["System"])
+  end
+
+  if oldest
+    # The debug data of -g has the paths of the build. The image has the id, a hash of that data, and the ELF header,
+    # with a number that follows from its size.
+    bare = bare.push("-Wl,--build-id=none,-s")
   end
 
   KernelOptions(flags: bare, libs: [])

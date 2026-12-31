@@ -500,7 +500,8 @@ def test_a_built_file_runs_its_marked_functions_as_machine_code(tmp_path):
     files, moved = [], tmp_path / ("moved" + SUFFIX)
     # The last build finds its library in the cache.
     for project in [*projects, projects[0]]:
-        result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "app")
+        # Debug data has the paths of the build.
+        result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "app", cc=project.compiler("builds", "-g"))
         assert result.code == 0 and project.builds() == 1, result
         assert [(one["code"], one["range"]["start"]["line"]) for one in notices(result)] == [("AOT-UNSUPPORTED", 15)]
         os.replace(project.base / ("app" + SUFFIX), moved)
@@ -515,17 +516,21 @@ def test_a_built_file_runs_its_marked_functions_as_machine_code(tmp_path):
 
 @pytest.mark.parametrize("flags, mode, words, why", [
     ([], "missing", [], "cannot start the C compiler"), ([], "fails", [], "failed with status 1 (AGENTICA_VM_TRACE=aot"),
-    ([], "builds", ["-mavx2"], "-mavx2) asks for processor features"), (["--deny-net"], "builds", [], "--deny-net"),
+    ([], "builds", ["-mavx2"], "-mavx2) asks for processor features"),
+    ([], "builds", ["-Wa,-msse2avx"], "-msse2avx) asks for processor features"), (["--deny-net"], "builds", [], "--deny-net"),
     (["--sandbox"], "builds", [], "--sandbox"), (["--aot=off"], "builds", [], None)])
 def test_a_file_without_machine_code_says_why_and_runs_as_bytecode(tmp_path, flags, mode, words, why):
     if words and platform.machine().lower() not in ("x86_64", "amd64"):
-        skip(SKIP_HOST_ONLY, "-mavx2 is an option for x86")
+        skip(SKIP_HOST_ONLY, "%s is an option for x86" % words[0])
     project = Project(tmp_path)
     cc = str(tmp_path / "missing") if mode == "missing" else project.compiler(mode, *words)
     result, _ = project.run(*flags, "--json", "build", "--exe", "main.agc", "-o", "app", cc=cc)
     assert (result.code, codes(result)) == (0, ["BUILD-AOT"] if why else []), result
     assert why is None or why in notices(result)[0]["message"], result
-    assert project.builds() == (0 if flags or mode == "missing" else 1)
+    if flags or mode == "missing" or "-Wa,-msse2avx" in words:
+        assert project.calls("called") == 0
+    else:
+        assert project.builds() == 1
     app = tmp_path / ("app" + SUFFIX)
     got, trace = run_alone(app, tmp_path)
     remove(app)
