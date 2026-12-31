@@ -27,8 +27,10 @@
    from the first to the end of the Agentica version, and then those from the end of the spans section to the end of the
    file (18.3 of docs/vm/18-bytecode-format.md). Any other library is of another program or another release, and the VM
    runs the bytecode. It calls nothing of a library before these three fit (Windows runs the start of a DLL when it
-   loads it), and then agentica_aot_fill, with room for `count` kernels. The kernels of a library that it takes are
-   those of the program: if `params`, `registers` or `instructions` of one is not, that is a bug.
+   loads it), and then agentica_aot_fill, with room for a kernel of each function of the program: a function has one at
+   most, so with the right fingerprint this bounds what is written, also when `count` is damaged. The kernels of a
+   library that it takes are those of the program: if `params`, `registers` or `instructions` of one is not, that is
+   a bug.
      - The hash has the code as the file has it, before the loader fuses instructions, so the VM takes it from the file.
        It has no source text and no line, so an edit of a comment keeps the library.
      - It does not know the translator but by the release. Between two releases, a change of the C that is written for the

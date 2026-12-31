@@ -26,6 +26,8 @@ SLOT = MAGIC + bytes(24)
 ARM64, X86_64 = 0x0100000C, 0x01000007
 PROGRAM = bytes(range(256)) * 20 + b"end"
 OPTIONS = struct.pack("<I", 2) + struct.pack("<I", 11) + b"--max-depth" + struct.pack("<I", 1) + b"9"
+# An image of kernels of size 0 (vm/carried.h).
+NO_IMAGE = bytes(12)
 NAME = "app ñ"
 OLD_UUID = bytes(range(16))
 
@@ -82,7 +84,7 @@ def uuid_of(data):
 
 def read_back(data, base, program=PROGRAM, name=NAME):
     """Check the whole file against its base."""
-    payload = OPTIONS + program
+    payload = OPTIONS + NO_IMAGE + program
     commands, segments = commands_of(data)
     old_commands, old_segments = commands_of(base)
     [(place, _, _)] = [command for command in commands if command[1] == 0x1D]
@@ -94,7 +96,7 @@ def read_back(data, base, program=PROGRAM, name=NAME):
 
     slot = base.index(MAGIC) + 16
     start, count, crc, version = struct.unpack_from("<QQII", data, slot)
-    assert (start % 16, count, crc, version) == (0, len(payload), zlib.crc32(payload), 1)
+    assert (start % 16, count, crc, version) == (0, len(payload), zlib.crc32(payload), 2)
     assert data[start:start + count] == payload
     assert limit % 16 == size % 16 == 0 <= limit - start - count < 16 and not any(data[start + count:limit])
 

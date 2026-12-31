@@ -368,6 +368,9 @@ typedef struct {
   bool handed;
   const uint8_t *program;
   size_t program_len;
+  /* The image of the kernels of a carried program (carried.h), with its head first; NULL without one. */
+  const uint8_t *image;
+  size_t image_len;
   char **options, **arguments;
   size_t option_count, argument_count;
 } agc_front_end;

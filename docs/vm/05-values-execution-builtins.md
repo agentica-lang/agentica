@@ -760,6 +760,14 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
     them: the 32 bytes of `.got` and `.got.plt` that GNU ld for ARM reserves,
     the padding of lld, and the empty import table of GNU ld on Windows.
   - `tests/test_aot.py` runs a copy of the image against the library.
+- **A program that carries an image** (`vm/carried.h`) gets its kernels from it
+  (`agc_aot_open_image` in `vm/aot_library.c`), under the rules of a library
+  ("Loading"). The version, the value size, the count and the hash are read from
+  the image as data, and the two offsets are checked, before any of its code
+  runs. The copy is in pages of its own, from the functions of the JIT's code
+  memory (6.4): written, then sealed executable, never both. When the system
+  refuses that, or anything else is wrong, the pages are given back and the
+  program runs as bytecode; only the `aot` trace says so (`image refused why=`).
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
   turn after a `Task.pass`) is a reload of the turn loop, and `run_compiled`
   looks for the kernel there, before the JIT's code. A run with a library always

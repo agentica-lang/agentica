@@ -238,8 +238,9 @@ static void run_front_end(agc_launch *launch, const char *self, const char *repl
  * --program-name), each once. Both callers are trusted with them, but --driver-pid is not one: it names the process that
  * started this one, which only that process can say. The counts fit an int: the hand-off caps them
  * (AGC_FRONT_END_MAX_OPTIONS and _ARGUMENTS), and agc_carried_split takes as many options, adds two words, and has the
- * arguments of argv. SHOWN starts each message. */
-static int run_program(agc_launch *launch, const agc_front_end *fe, const char *shown) {
+ * arguments of argv. A CARRIED program has its kernels in its file, so it names no library. SHOWN starts each
+ * message. */
+static int run_program(agc_launch *launch, const agc_front_end *fe, const char *shown, bool carried) {
   agc_launch_options options;
   int at = 0;
   int option_count = (int)fe->option_count;
@@ -258,6 +259,10 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
             options.embedded ? "--embedded" : "--session");
     return 2;
   }
+  if (carried && options.aot_library) {
+    fprintf(stderr, "%s: a built file does not take --aot-library\n", shown);
+    return 2;
+  }
   if (!agc_launch_env(shown, &options) || !agc_launch_supported(shown, &options)) return 2;
   agc_program *program = NULL;
   char error[160];
@@ -272,6 +277,8 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
   if (!agc_launch_native(program, &options)) return 2;
   options.bytecode = fe->program;
   options.bytecode_bytes = fe->program_len;
+  options.image = fe->image;
+  options.image_bytes = fe->image_len;
   agc_gc_collect();
   agc_value args = agc_launch_args((int)fe->argument_count, fe->arguments, 0);
   agc_vm *vm = agc_launch_vm(launch, program, &options, args, NULL);
@@ -436,7 +443,7 @@ static int run_carried(agc_launch *launch, const agc_carried_slot *slot, int arg
     fprintf(stderr, "%s: damaged program: %s\n", shown, damage);
     return 2;
   }
-  return run_program(launch, &fe, shown);
+  return run_program(launch, &fe, shown, true);
 }
 
 int main(int argc, char **argv) {
@@ -486,5 +493,5 @@ int main(int argc, char **argv) {
   if (!replacement) launched = run_launcher(&launch, self_name, argc - first, argv + first, &fe);
   if (launched != LAUNCHER_HANDED)
     run_front_end(&launch, self_name, replacement, launched == LAUNCHER_MISSED, argc - first, argv + first, &fe);
-  return run_program(&launch, &fe, name);
+  return run_program(&launch, &fe, name, false);
 }

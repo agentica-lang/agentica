@@ -64,7 +64,8 @@ bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, co
 }
 
 agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *fill, const agc_trace *trace, char *why) {
-  agc_aot_function *table = agc_alloc(agc_size_mul((size_t)count + 1, sizeof *table));
+  /* As many as FILL can write, whatever the count says. */
+  agc_aot_function *table = agc_alloc(agc_size_mul((size_t)program->function_count + 1, sizeof *table));
   fill(table);
   _Atomic(const agc_aot_function *) *kernels =
     agc_alloc_atomic(agc_size_mul(program->function_count, sizeof *kernels));

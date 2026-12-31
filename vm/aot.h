@@ -1,7 +1,7 @@
 /*
  * The VM's side of the kernels of vm/agentica_aot.h, whose first comment is the contract: the library of a run and one
- * entry into a kernel (vm/aot.c, core), the opening of a library (vm/aot_library.c, driver), and what the turn loop does
- * around an entry (vm/interp.c). Core header. Design: docs/vm/05-values-execution-builtins.md §6.5.
+ * entry into a kernel (vm/aot.c, core), the opening of a library or of its image (vm/aot_library.c, driver), and what
+ * the turn loop does around an entry (vm/interp.c). Core header. Design: docs/vm/05-values-execution-builtins.md §6.5.
  */
 #ifndef AGC_AOT_H
 #define AGC_AOT_H
@@ -48,6 +48,11 @@ agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *f
    BYTECODE. */
 agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_t n, const char *path,
                       const agc_trace *trace, char *why);
+
+/* The same of the image of a library, SIZE bytes at IMAGE with its agc_aot_image_head first (vm/services.h), which come
+   from a file that is not trusted. The code runs in a copy that stays until the process ends. */
+agc_aot *agc_aot_open_image(const agc_program *program, const uint8_t *bytecode, size_t n, const uint8_t *image,
+                            size_t size, const agc_trace *trace, char *why);
 
 /* Before the run, after rt->jit and rt->schedulers are set: the turn loop finds the kernels where it enters compiled
    code (run_compiled in vm/interp.c), so a run without a JIT gets one that compiles nothing. */
