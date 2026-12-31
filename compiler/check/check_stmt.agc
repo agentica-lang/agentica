@@ -107,7 +107,7 @@ end
 ## expression, all of one type, which is `expected` when it is known (CHECK-TYPE-MISMATCH at the arm's expression
 ## otherwise). Exhaustiveness is the rule of a statement.
 def check_case_value(cx: State.Cx, st: State.St, node: Ast.CaseStmt, expected: T.Type) -> Result[State.Out]
-  done = try case_arms(cx, st, node, valued_arms(expected, false))
+  done = try case_arms(cx, st, node, valued_arms(expected))
   ok(State.Out(st: done.st, type: done.type))
 end
 
@@ -183,6 +183,10 @@ end
 
 private
 
+# The kind of the error of a value that failed with the type of an earlier branch and gets no second check: the value
+# may be right (open_value).
+UNSURE = "check.unsure"
+
 # The codes that say that an expression has no type of its own.
 NEEDS_TYPE = Set.new([
   "CHECK-BLOCK-TYPE",
@@ -204,7 +208,7 @@ end
 # What the arms of a case have covered so far: the variants named, the literals seen, and whether a wildcard arm came.
 # `variants` has every unguarded variant pattern, nested ones too, for the exhaustiveness of nested patterns.
 # A case that gives a value (`valued`) also carries the type its arms must have, which is the expected type or else the
-# type of the first arm, and whether an arm may end with a Void expression (`completion`, the last line of a block).
+# type of the first arm.
 # `field` is the field a case at the end of a `T.build` copy gives, whose arms end as the copy does (built_value).
 struct Arms
   covered: List[String]
@@ -212,7 +216,6 @@ struct Arms
   literals: List[Ast.LitValue]
   wildcard: Bool
   valued: Bool
-  completion: Bool
   type: T.Type
   field: Optional[Model.Named] = none
 end
@@ -554,7 +557,7 @@ def return_open(cx: State.Cx, st: State.St, node: Ast.Return, branches: State.Br
   return return_nothing(cx, st, branches) if node.value.none?
 
   value = node.value.unwrap!
-  opened = try open_value(cx, st, value, branches.type)
+  opened = try open_value(cx, st, value, branches)
   out = opened.out
   return ok(out.st) if unsettled?(out)
 
@@ -599,16 +602,18 @@ end
 
 # The type of an earlier branch is a hint for a value with no type of its own, such as `none` or `[]`. It may make a
 # value of another type fail, which is no error yet (Slot.Open), so a value that fails is checked again without it.
-def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, hint: T.Type) -> Result[Opened]
+def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, branches: State.Branches) -> Result[Opened]
+  hint = branches.type
   retry = !T.unknown?(hint) and !st.retried
   checked = State.expr_hinted(cx, st.with(retried: st.retried or retry), value, hint)
   case checked
     ok(out) -> ok(compared(cx, State.Out(st: out.st.with(retried: st.retried), type: out.type), value, hint))
     error(problem) ->
-      return error(problem) if !retry
+      return error(problem) if T.unknown?(hint)
+      return error(problem.with(kind: UNSURE)) if !retry
 
       alone = State.expr_hinted(cx, st, value, T.Type.Unknown)
-      return error(value_problem(value, problem.message, alone.message)) if !alone.ok?
+      return error(value_problem(value, branches, problem, alone.message)) if !alone.ok?
 
       opened = compared(cx, alone.unwrap!, value, hint)
       return ok(opened) if opened.clash.none? or in_block?(value, problem.message)
@@ -624,12 +629,14 @@ def compared(cx: State.Cx, out: State.Out, value: Ast.Expr, hint: T.Type) -> Ope
   Opened(out: out, clash: some(agrees.message))
 end
 
-# The problem of a value that fails with the hint and alone: its own one, unless that only says that the value needs a
-# type, which the hint gave.
-def value_problem(value: Ast.Expr, hinted: String, alone: String) -> String
-  return alone if !NEEDS_TYPE.include?(Failure.unpack(alone).code) or in_block?(value, hinted)
+# The problem of a value that fails with the hint and alone. When the one alone only says that the value needs a type,
+# which the hint gave, the other one is the real one, unless it may be false (UNSURE). Nor does the type of the value
+# matter when the block is Void already, but what is wrong inside a block of it does.
+def value_problem(value: Ast.Expr, branches: State.Branches, hinted: Error, alone: String) -> String
+  return alone if hinted.kind == UNSURE or !NEEDS_TYPE.include?(Failure.unpack(alone).code)
+  return alone if branches.void_at.some? and !in_block?(value, hinted.message)
 
-  hinted
+  hinted.message
 end
 
 # Whether the problem is inside a block of the value. With the hint such a problem may be false: a value in the block
@@ -923,22 +930,14 @@ def in_loop(cx: State.Cx, st: State.St, body: List[Ast.Stmt]) -> Result[State.St
 end
 
 def check_case(cx: State.Cx, st: State.St, node: Ast.CaseStmt) -> Result[State.St]
-  start = Arms(
-    covered: [],
-    variants: [],
-    literals: [],
-    wildcard: false,
-    valued: false,
-    completion: false,
-    type: T.Type.Unknown,
-  )
+  start = Arms(covered: [], variants: [], literals: [], wildcard: false, valued: false, type: T.Type.Unknown)
 
   done = try case_arms(cx, st, node, start)
   ok(done.st)
 end
 
-def valued_arms(type: T.Type, completion: Bool) -> Arms
-  Arms(covered: [], variants: [], literals: [], wildcard: false, valued: true, completion: completion, type: type)
+def valued_arms(type: T.Type) -> Arms
+  Arms(covered: [], variants: [], literals: [], wildcard: false, valued: true, type: type)
 end
 
 def case_arms(cx: State.Cx, st: State.St, node: Ast.CaseStmt, start: Arms) -> Result[CaseDone]
@@ -1224,7 +1223,7 @@ def check_arm_value(cx: State.Cx, st: State.St, arm: Ast.CaseArm, arms: Arms) ->
 
   case arm.body[last]
     Ast.Stmt.Expression(node) ->
-      out = try State.expr_completion_if(cx, current, node.value, arms.type, arms.completion)
+      out = try State.expr(cx, current, node.value, arms.type)
       type = arms.type
       if T.unknown?(type)
         type = out.type
@@ -1760,20 +1759,23 @@ def final_branches(cx: State.Cx, st: State.St, id: Int, statement: Ast.Stmt) -> 
     end
   end
 
-  checked = check_statement(cx, inside, tail[0])
-  return error(unused_branch(st, checked.message, statement)) if !checked.ok?
-
-  done = checked.unwrap!
+  done = try branch_checked(check_statement(cx, inside, tail[0]), st, statement)
   return ok(State.Out(st: done, type: T.Type.Unknown)) if !valued
 
   case done.result
     State.Slot.Open(branches) ->
       closed = done.with(result: State.Slot.Infer)
-      settled = open_type(cx, closed, branches)
-      return error(unused_branch(st, settled.message, statement)) if !settled.ok?
-
-      branch_value(closed, id, settled.unwrap!)
+      type = try branch_checked(open_type(cx, closed, branches), st, statement)
+      branch_value(closed, id, type)
     _ -> branch_value(done, id, block_result(done.result, T.Type.Unknown))
+  end
+end
+
+# What the check of a last `if` or `case` gave; a problem gets the help of unused_branch and keeps its kind (UNSURE).
+def branch_checked[T](checked: Result[T], st: State.St, statement: Ast.Stmt) -> Result[T]
+  case checked
+    ok(_) -> checked
+    error(problem) -> error(problem.with(message: unused_branch(st, problem.message, statement)))
   end
 end
 
@@ -1975,7 +1977,7 @@ def built_value(
       out = try State.expr(cx, st, node.value, expected)
       ok(out.st)
     Ast.Stmt.Case(node) ->
-      done = try case_arms(cx, st, node, valued_arms(expected, false).with(field: some(field)))
+      done = try case_arms(cx, st, node, valued_arms(expected).with(field: some(field)))
       ok(done.st)
     Ast.Stmt.If(node) if !node.compile_time and node.else_body.some? ->
       current = st

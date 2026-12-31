@@ -321,6 +321,9 @@ SINGLE_FILE = [
      tail_if("[1].each", '"a".upcase', "puts(n)"), "CHECK-UNUSED-VALUE", '"a".upcase'),
     ("the branches of an if that ends a block have one type",
      tail_if("_ = [1].map", '"a"', "7"), "CHECK-TYPE-MISMATCH", "7"),
+    ("a Void arm of a case in a block with a known result",
+     main_with("  n = [1].reduce(0) do |sum, x|\n    case x\n      1 -> sum\n      _ -> puts(x)\n    end\n  end\n  puts(n)\n"),
+     "CHECK-TYPE-MISMATCH", "puts(x)"),
     ("a branch gives the result that the call wants",
      tail_if("_ = [1].select", "true", "puts(2)"), "CHECK-TYPE-MISMATCH", "puts(2)"),
     ("an if without else gives no value to its block",
@@ -531,6 +534,26 @@ def test_a_try_takes_its_type_from_the_branch_before_it(agentica_check):
 @pytest.mark.parametrize("value", ["[]", "{}", "none", 'error("x")', "->(x) { x }"])
 def test_a_value_with_no_type_of_its_own_beside_another_type_is_a_mismatch(agentica_check, value):
     assert agentica_check(tail_branches(["1"], [value]))["code"] == "CHECK-TYPE-MISMATCH"
+
+
+@pytest.mark.parametrize(("first", "later", "code", "text"), [
+    ("[1]", ["xs.reduce([]) do |acc, x|", "  acc.push(x + typo)", "end"], "CHECK-UNKNOWN-NAME", "typo"),
+    ('{"a": 1}', ["xs.reduce({}) do |acc, x|", '  acc.put("b", typo)', "end"], "CHECK-UNKNOWN-NAME", "typo"),
+    ("[1]", ["xs.reduce([]) do |acc, x|", "  acc.push(x.to_s)", "end"], "CHECK-TYPE-MISMATCH", "x.to_s"),
+    ("[[1]]", ["xs.map do |x|", "  if x > 2", "    []", "  else", "    [typo]", "  end", "end"], "CHECK-UNKNOWN-NAME", "typo"),
+    # The "a" may be a String beside the Void branch, so only the [] is wrong.
+    ("[[1]]", ["xs.map do |x|", "  t = Task.spawn do", "    if x == 1", "      [1]", "    elsif x == 2",
+               '      ["a"].map do |s| s.upcase end', "    else", "      puts(1)", "    end", "  end", "  Task.await(t)",
+               "  if x > 2", "    []", "  else", "    [x]", "  end", "end"], "CHECK-EMPTY-LIST-TYPE", "[]"),
+], ids=["a name in reduce of []", "a name in reduce of {}", "a type", "a name in an if", "no second check"])
+def test_a_value_that_needs_the_type_of_a_branch_reports_the_real_problem(agentica_check, first, later, code, text):
+    program = tail_branches([first], later)
+    found = agentica_check(program)
+    assert (found["code"], covered(program, found["range"])) == (code, text)
+
+
+def test_an_empty_list_in_a_block_that_is_void_already_needs_a_type(agentica_check):
+    assert agentica_check(tail_branches(["puts(1)"], ["1"], ["[]"]))["code"] == "CHECK-EMPTY-LIST-TYPE"
 
 
 def test_a_problem_that_the_type_of_a_branch_makes_in_a_block_is_not_reported(agentica_check):
