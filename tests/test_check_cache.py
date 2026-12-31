@@ -651,6 +651,45 @@ def test_a_table_type_in_a_module_answers_alike_cold_warm_and_off(ws):
     assert settled(ws, **asked)[0][0] == 1
 
 
+# A module with a function whose block ends with an `if`, which gives the block its type.
+LAST_IF = """def pick(n: Int) -> Task[Int]
+  Task.spawn do
+    if n > 1
+      n
+    else
+      0
+    end
+  end
+end
+"""
+
+THROUGH_LAST_IF = '''import Work from "work"
+
+def main() -> Void
+  sizes = (1..2).map do |n|
+    if n > 1
+      Task.await(Work.pick(n))
+    else
+      0
+    end
+  end
+  puts(sizes)
+end
+'''
+
+
+def test_an_if_that_gives_the_value_of_its_block_answers_alike_cold_warm_and_off(ws):
+    (ws.project / "work.agc").write_text(LAST_IF, encoding="utf-8")
+    (ws.project / "main.agc").write_text(THROUGH_LAST_IF, encoding="utf-8")
+    asked = {"source": THROUGH_LAST_IF, "needle": "sizes)", "inside": 1}
+    first = settled(ws, **asked)
+    assert first[0] == (0, '{"ok":true}\n', "")
+    assert json.loads(first[1][1])["type"] == "List[Int]"
+    edit(ws, "work", "      0\n", "      puts(0)\n")
+    failed = settled(ws, **asked)[0]
+    assert (failed[0], json.loads(failed[2])["code"]) == (1, "CHECK-TYPE-MISMATCH")
+
+
 # A module whose constants have the type of a generic struct with arguments and an Optional, which the entry writes
 # with their own letters.
 GENERIC = """ORIGIN = Pt(x: ["a"])

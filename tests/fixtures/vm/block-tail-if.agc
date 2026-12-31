@@ -58,12 +58,35 @@ def silent(n: Int) -> Task[Void]
     if n > 5
       noisy(n)
     else
-      noisy(n + 1)
+      _ = noisy(n + 1)
     end
   }
 
   task
 end
+
+# In a block that may be Void: a nested case, a nested if and a return.
+def sized(n: Int) -> Task[String]
+  Task.spawn do
+    if n > 9
+      case n % 2
+        0 -> "even"
+        _ ->
+          if n > 20
+            "big odd"
+          else
+            "odd"
+          end
+      end
+    elsif n == 9
+      return "nine"
+    else
+      "small"
+    end
+  end
+end
+
+def each_once[T](f: Fn[Int, T]) -> List[T] = [f.call(1), f.call(2)]
 
 def main() -> Void
   words = ["a", "b"].map do |w|
@@ -158,6 +181,57 @@ def main() -> Void
   puts(countdown(3))
 
   Task.await(silent(3))
+  sizes = [1, 9, 10, 11, 21].map do |n| Task.await(sized(n)) end
+  puts(sizes)
+
+  names = (1..3).map do |n|
+    if n > 1
+      n.to_s
+    else
+      "one"
+    end
+  end
+
+  puts(names)
+
+  half = some(4).map do |n|
+    if n % 2 == 0
+      n / 2
+    else
+      return -1
+    end
+  end
+
+  puts(half)
+
+  sign = ->(n: Int) {
+    if n < 0
+      "minus"
+    else
+      "plus"
+    end
+  }
+
+  puts(sign.call(-3))
+  puts(
+    each_once do |n|
+      if n == 1
+        [n]
+      else
+        []
+      end
+    end,
+  )
+
+  mixed = Task.spawn do
+    case half
+      some(2) -> noisy(2)
+      some(_) -> "other"
+      none -> puts("none")
+    end
+  end
+
+  Task.await(mixed)
   [1, 2].each do |n|
     if n == 1
       noisy(n)

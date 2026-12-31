@@ -2,7 +2,7 @@
 title: Bloques
 weight: 7
 description: Bloques con do ... end, closures y paso de bloques a tus propias funciones.
-source_hash: "058b6bf25cec"
+source_hash: "3393761d83f8"
 ---
 
 ## Un bloque {#a-block}
@@ -21,7 +21,7 @@ end
 [2, 4, 6]
 ```
 
-La última expresión es el valor del bloque. Donde el bloque debe dar un valor, como en el `map` de una lista, un último `if` con `else` da la última expresión de la rama que se ejecuta, como en una función. En un bloque que puede no dar ninguno, como el de `Task.spawn` o el del `map` de un rango, escribe `return` con un valor en cada rama. Un bloque corto cabe en una línea:
+La última expresión es el valor del bloque. Un último `if` con `else`, o un último `case`, da la última expresión de la rama que se ejecuta, como en una función. Un bloque que puede no dar ninguno, como el de `Task.spawn` o el del `map` de un rango, no da ninguno cuando una de las ramas no lo da; `_ = value` termina una rama sin dar su valor. Un bloque corto cabe en una línea:
 
 ```agentica
 def main() -> Void

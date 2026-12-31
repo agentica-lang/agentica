@@ -29,10 +29,10 @@ A block is a function written at the call site as the last argument: `xs.map do
   name counts every struct with it of the file and of its imports, builtin
   records such as `HTTP.Request` included, so `p.path` alone leaves several).
 - The last expression is the block's value, also that of each branch of a last
-  `if` with `else` where the block must give a value (`map` of a list,
-  `reduce`, a known result); where it may be `Void` (`Task.spawn`, `map` of a
-  range, `Lazy` or `Optional`, a lambda with no expected type) write `return`
-  with a value in every branch. `return value` leaves only the
+  `if` with `else` or a last `case`, at any depth. Where the block may be `Void`
+  (`Task.spawn`, `map` of a range, `Lazy` or `Optional`, a lambda with no
+  expected type) one branch that gives nothing makes it `Void`: for a
+  `Task[Void]`, end a branch with `_ = value`. `return value` leaves only the
   block. A non-Void block gives a value on every path. `try` in a block needs a
   Result return known from the call (not in `map` or `sort_by`) and the block
   ends with `ok(...)`, else `CHECK-TRY-CONTEXT`. The block of `Task.map` gives a

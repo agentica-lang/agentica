@@ -14,6 +14,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a last `if` with an `else` gives the value of its block everywhere, as a last `case` does, and both do it at any depth and beside a `return value`. New are `Task.spawn`, `map` of a range, a `Lazy` or an `Optional`, a lambda with no expected type and an `Fn[..., T]` with `T` open. `t: Task[Void] = Task.spawn { ... }` stops compiling when the block ends with an `if` whose branches both end with `compute()`, an `Int`: end a branch with `_ = compute()`, or write `t: Task[Int]` (#2457).
+- A `case` that ends such a block gives nothing when one arm gives nothing, whatever the order and the types of the others (#2457).
 - After an edit, `agentica FILE.agc` and `agentica compile` compile only the files that the edit changes and take the others from `_build/bytecode/`: a project of 140 files is ready in less than half the time. The first compile, which writes those entries, takes about a quarter longer, and so can an edit that changes what every file sees; use `--no-cache` in a CI job that compiles once (#2409).
 - `agentica test` takes the files that an edit does not change from the same entries, and shares them with `agentica FILE.agc` and `agentica compile` (#2409).
 - Compiling a large program is about a fifth faster: the JIT now runs the compiler too, after its first half second of work. `--jit off` and `AGENTICA_JIT=off` turn it off there as well.

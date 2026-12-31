@@ -230,15 +230,14 @@ section for the area you are changing.
   so a deep pattern costs no stack).
 - A `case` that gives a value is `Expr.Case(CaseStmt)`, parsed by `parse_value`
   after `=`, `+=` and `return` only. A `case` on the last line of a block stays
-  a `Stmt.Case`: the checker (`final_case`) makes it a value when every arm ends
-  with an expression and the block's result is not `Void`, and records its type
-  by node id, which is how lowering (`final_case`) tells the two apart. A last
-  `if` with `else`, and a `case` with an arm that ends otherwise, go through
-  `final_branches`: where the block must give a value (`value_required?`; a call
-  that refuses a `Void` block passes `required`), `Ast.tail_returns` puts an
-  implicit `return` in each branch, as the parser does for a def, and lowering
-  does the same when the node has a type. Lowering
-  reaches a value `case` through `Cx.case_value`.
+  a `Stmt.Case`, as a last `if` with `else` stays a `Stmt.If`: in the checker
+  `final_branches` puts an implicit `return` in each branch (`Ast.tail_returns`),
+  as the parser does for a def, and records the type by node id, which is how
+  lowering knows that the node gives the value. A block that may be `Void` (not
+  `value_required?`; a call that refuses a `Void` block passes `required`) is
+  checked once with `Slot.Open`, which collects what the branches give: only the
+  last branch tells whether the block is `Void`. Lowering reaches a value `case`
+  through `Cx.case_value`.
 
 ## Enums and pattern matching
 

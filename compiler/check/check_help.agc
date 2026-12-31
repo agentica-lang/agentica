@@ -92,6 +92,8 @@ def conversion(expected: Types.Type, actual: Types.Type) -> String
   options = Types.Type.Struct("Process.Options", [])
   return PROCESS_OPTIONS_HELP if Types.same?(expected, options) and !Types.is?(actual, "Struct")
 
+  return void_block_help(actual) if void_block?(expected, actual)
+
   convert_help(expected, actual)
 end
 
@@ -124,6 +126,25 @@ def field_help(name: String, fields: List[Model.Named]) -> String
 end
 
 private
+
+# Whether a Task or a function that gives nothing is expected where the other one gives a value.
+def void_block?(expected: Types.Type, actual: Types.Type) -> Bool
+  return Types.is?(Types.item(expected), "Void") if Types.is?(expected, "Task") and Types.is?(actual, "Task")
+
+  return false if !Types.is?(expected, "Fn") or !Types.is?(actual, "Fn")
+
+  Types.same?(expected, Types.Type.Fn(Types.params(actual), Types.Type.Void))
+end
+
+# How to give nothing: a block gives its last value, also that of each branch of a last `if` or `case`.
+def void_block_help(actual: Types.Type) -> String
+  change = "or change the type to #{Types.to_text(actual)}"
+  if Types.is?(actual, "Fn")
+    return "the function gives a value; to give none, use a block that ends with _ = value, #{change}"
+  end
+
+  "a block gives its last value, also from a last if or case; to give none, end it with _ = value, #{change}"
+end
 
 # What a failed unwrap suggests, by the type that was expected.
 def unwrap_form(expected: Types.Type) -> String

@@ -7,6 +7,7 @@ import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstCopy from "../syntax/ast_copy"
+import AstWalk from "../syntax/ast_walk"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import DefaultChecks from "check_defaults"
@@ -76,7 +77,7 @@ def check_block_in(
   required: Bool,
 ) -> Result[State.Out]
   open = T.unknown?(known_result) or settling?(known_result)
-  if !st.probe and open and Flow.gives_error?(block.body, required or settling?(known_result))
+  if !st.probe and open and Flow.gives_error?(block.body)
     probed = check_block_run(
       cx,
       st.with(probe: true),
@@ -226,6 +227,12 @@ end
 struct CaseDone
   st: State.St
   type: T.Type
+end
+
+# The value of a branch with its own type, and the problem when that is not the type of the branches before it.
+struct Opened
+  out: State.Out
+  clash: Optional[String]
 end
 
 # Fails at statements[index + 1] when statements[index], already checked, never falls through to it.
@@ -524,7 +531,100 @@ def check_return(cx: State.Cx, st: State.St, node: Ast.Return) -> Result[State.S
     State.Slot.Infer -> return_inferred(cx, st, node)
     State.Slot.InferResult -> return_inferred_result(cx, st, node)
     State.Slot.Known(expected) -> return_known(cx, st, node, expected)
+    State.Slot.Open(branches) -> return_open(cx, st, node, branches)
   end
+end
+
+# A return in the branches of a last `if` or `case` of a block that may be Void. A written one settles the result, so
+# the branches before it are held to it: `return value` makes the block give that type, and a `return` with no value
+# makes it Void.
+def return_open(cx: State.Cx, st: State.St, node: Ast.Return, branches: State.Branches) -> Result[State.St]
+  return return_nothing(cx, st, branches) if node.value.none?
+
+  value = node.value.unwrap!
+  opened = try open_value(cx, st, value, branches.type)
+  out = opened.out
+  return ok(out.st) if unsettled?(out)
+
+  if node.implicit
+    return ok(out.st.with(result: State.Slot.Open(with_value(branches, value, opened))))
+  elsif T.is?(out.type, "Void")
+    return return_nothing(cx, out.st, branches)
+  end
+
+  clash = first(branches.clash, opened.clash)
+  if clash.some?
+    return error(clash.unwrap!)
+  elsif branches.void_at.some?
+    return error(State.mismatch(cx, out.st, out.type, T.Type.Void, branches.void_at.unwrap!))
+  end
+
+  ok(out.st.with(result: State.Slot.Known(out.type)))
+end
+
+def return_nothing(cx: State.Cx, st: State.St, branches: State.Branches) -> Result[State.St]
+  try drop_values(cx, st, branches)
+  ok(st.with(result: State.Slot.Known(T.Type.Void)))
+end
+
+def with_value(branches: State.Branches, value: Ast.Expr, opened: Opened) -> State.Branches
+  type = opened.out.type
+  given = branches.with(values: branches.values.push(State.Given(value: value, type: type)))
+  if T.is?(type, "Void")
+    return given.with(void_at: first(branches.void_at, some(Ast.expr_span(value))))
+  elsif T.unknown?(branches.type)
+    return given.with(type: type)
+  end
+
+  given.with(clash: first(branches.clash, opened.clash))
+end
+
+def first[T](a: Optional[T], b: Optional[T]) -> Optional[T]
+  return a if a.some?
+
+  b
+end
+
+# `hint` can fail an expression that holds the value (`some("a")` where an Optional[Int] goes), which is then checked
+# for itself. A problem inside a block of the value has nothing to do with the hint, and that block is not checked
+# again.
+def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, hint: T.Type) -> Result[Opened]
+  checked = State.expr_hinted(cx, st, value, hint)
+  case checked
+    ok(out) ->
+      agrees = State.ensure(cx, out.st, out.type, hint, Ast.expr_span(value))
+      clash: Optional[String] = none
+      if !agrees.ok? and !T.is?(out.type, "Void")
+        clash = some(agrees.message)
+      end
+
+      ok(Opened(out: out, clash: clash))
+    error(problem) ->
+      found = Failure.unpack(problem.message)
+      return error(problem) if T.unknown?(hint) or found.code != "CHECK-TYPE-MISMATCH" or in_block?(value, found.span)
+
+      alone = State.expr_hinted(cx, st, value, T.Type.Unknown)
+      return error(problem) if !alone.ok?
+
+      ok(Opened(out: alone.unwrap!, clash: some(problem.message)))
+  end
+end
+
+def in_block?(value: Ast.Expr, span: Source.Span) -> Bool
+  work = [AstWalk.Node.Expr(value)]
+  at = 0
+  while at < work.size
+    case work[at]
+      AstWalk.Node.Expr(Ast.Expr.BlockLit(block)) ->
+        inside = block.span.start.offset <= span.start.offset and span.stop.offset <= block.span.stop.offset
+        return true if inside
+      _ -> work = work.concat(AstWalk.children(work[at]))
+    end
+
+    at += 1
+  end
+
+  false
 end
 
 # A return in a block whose result is not known yet gives it. An implicit one (final_branches) must have a value:
@@ -1605,56 +1705,10 @@ def block_statements(cx: State.Cx, st: State.St, statements: List[Ast.Stmt]) -> 
   final = statements[statements.size - 1]
   case final
     Ast.Stmt.Expression(node) -> final_expression(cx, current, node.value)
-    Ast.Stmt.Case(node) if Ast.arms_end_with_values?(node) -> final_case(cx, current, node)
     Ast.Stmt.Case(node) -> final_branches(cx, current, node.id, final)
     Ast.Stmt.If(node) -> final_branches(cx, current, node.id, final)
     _ -> final_statement(cx, current, final)
   end
-end
-
-# A case on the last line of a block gives the block's value when the block is to give one (its result is not Void) and
-# every arm ends with an expression; otherwise it is a statement, as anywhere else. The type is recorded for the node,
-# which is how lowering tells the two apart. When the result is not known yet (Slot.Infer, as in Task.spawn) a case
-# with a Void arm next to an arm with a value stays a statement and the block stays Void, as it was before a case could
-# give a value; the case is a value when no arm is Void, and then the arms must agree (CHECK-TYPE-MISMATCH).
-def final_case(cx: State.Cx, st: State.St, node: Ast.CaseStmt) -> Result[State.Out]
-  start = T.Type.Unknown
-  completion = true
-  gives_result = false
-  inferred = false
-  case st.result
-    State.Slot.Known(expected) ->
-      start = expected
-      completion = T.is?(expected, "Result")
-    State.Slot.InferResult ->
-      completion = false
-      gives_result = true
-    State.Slot.Infer -> inferred = true
-  end
-
-  return final_statement(cx, st, Ast.Stmt.Case(node)) if T.is?(start, "Void")
-
-  checked = case_arms(cx, st, node, valued_arms(start, completion))
-  case checked
-    ok(done) ->
-      return final_statement(cx, st, Ast.Stmt.Case(node)) if inferred and T.is?(done.type, "Void")
-
-      if gives_result
-        try require_result(cx, done.st, done.type, node.span)
-      end
-
-      ok(State.Out(st: State.record_type(done.st, node.id, done.type), type: done.type))
-    error(problem) ->
-      return final_statement(cx, st, Ast.Stmt.Case(node)) if inferred and void_mismatch?("#{problem}")
-
-      error(problem)
-  end
-end
-
-# Whether the problem is a CHECK-TYPE-MISMATCH between Void and another type: one arm of a case gives no value.
-def void_mismatch?(problem: String) -> Bool
-  found = Failure.unpack(problem)
-  found.code == "CHECK-TYPE-MISMATCH" and (found.expected == "Void" or found.actual == "Void")
 end
 
 def final_statement(cx: State.Cx, st: State.St, statement: Ast.Stmt) -> Result[State.Out]
@@ -1662,26 +1716,79 @@ def final_statement(cx: State.Cx, st: State.St, statement: Ast.Stmt) -> Result[S
   ok(State.Out(st: done, type: T.Type.Unknown))
 end
 
-# An `if` on the last line of a block, or a `case` with an arm that ends with one, a nested `case` or a `return`. In a
-# block that must give a value each branch gives it, as the last expression of a def's branch does (Ast.tail_returns),
-# and the type is recorded for the node `id`, which is how lowering knows. Elsewhere it is a statement.
+# An `if` or a `case` on the last line of a block. Where every path ends with an expression or a `return`, each branch
+# gives the value of the block, as the last expression of a def's branch does (Ast.tail_returns), and the type is
+# recorded for the node `id`, which is how lowering knows. A block that may be Void is Void when a branch is
+# (Slot.Open). Elsewhere it is a statement.
 def final_branches(cx: State.Cx, st: State.St, id: Int, statement: Ast.Stmt) -> Result[State.Out]
-  required = value_required?(st)
-  body = [statement]
-  if required
-    body = Ast.tail_returns(body, true)
+  tail = Ast.tail_returns([statement], true)
+  valued = Flow.block_returns?(tail) and !Flow.block_returns?([statement])
+  inside = st
+  if !value_required?(st)
+    valued = valued and !void?(st)
+    if valued
+      inside = st.with(result: State.Slot.Open(State.Branches()))
+    else
+      tail = [statement]
+    end
   end
 
-  checked = check_statement(cx, st, body[0])
+  checked = check_statement(cx, inside, tail[0])
   return error(unused_branch(st, checked.message, statement)) if !checked.ok?
 
   done = checked.unwrap!
-  if !required or !Flow.block_returns?(body) or Flow.block_returns?([statement])
-    return ok(State.Out(st: done, type: T.Type.Unknown))
+  return ok(State.Out(st: done, type: T.Type.Unknown)) if !valued
+
+  case done.result
+    State.Slot.Open(branches) ->
+      closed = done.with(result: State.Slot.Infer)
+      settled = open_type(cx, closed, branches)
+      return error(unused_branch(st, settled.message, statement)) if !settled.ok?
+
+      branch_value(closed, id, settled.unwrap!)
+    _ -> branch_value(done, id, block_result(done.result, T.Type.Unknown))
+  end
+end
+
+# The end of a last `if` or `case` that gave `type`: a statement when that is Void.
+def branch_value(st: State.St, id: Int, type: T.Type) -> Result[State.Out]
+  return ok(State.Out(st: st, type: T.Type.Unknown)) if T.is?(type, "Void") or T.unknown?(type)
+
+  ok(State.Out(st: State.record_type(st, id, type), type: type))
+end
+
+# The type that the branches of a block that may be Void give it, Void when one of them gives nothing.
+def open_type(cx: State.Cx, st: State.St, branches: State.Branches) -> Result[T.Type]
+  if branches.void_at.some?
+    try drop_values(cx, st, branches)
+    return ok(T.Type.Void)
   end
 
-  type = block_result(done.result, T.Type.Unknown)
-  ok(State.Out(st: State.record_type(done, id, type), type: type))
+  case branches.clash
+    some(problem) -> error(with_drop_help(problem))
+    none -> ok(branches.type)
+  end
+end
+
+# The help of branches of two types also says how a block that wants no value drops them.
+def with_drop_help(problem: String) -> String
+  found = Failure.unpack(problem)
+  drop = "to give the block no value, end a branch with _ = value"
+  case found.help
+    Diag.Help.Hint(text) -> drop = "#{text}; or, #{drop}"
+    Diag.Help.NoHelp -> drop = drop
+  end
+
+  Failure.pack(found.with(help: Diag.Help.Hint(drop)))
+end
+
+# The last expressions of the branches of a Void block are dropped, as the values of statements are.
+def drop_values(cx: State.Cx, st: State.St, branches: State.Branches) -> Result[Void]
+  for given in branches.values
+    try Unused.check_unused_value(cx, st, given.value, given.type)
+  end
+
+  ok()
 end
 
 # Whether the block being checked must give a value: its result is known and not Void, it is a Result of a type not
@@ -1691,6 +1798,14 @@ def value_required?(st: State.St) -> Bool
     State.Slot.Known(type) -> !T.is?(type, "Void")
     State.Slot.InferResult -> true
     State.Slot.Infer -> st.capture.some? and st.capture.unwrap!.required
+    State.Slot.Open(_) -> false
+  end
+end
+
+def void?(st: State.St) -> Bool
+  case st.result
+    State.Slot.Known(type) -> T.is?(type, "Void")
+    _ -> false
   end
 end
 
@@ -1699,6 +1814,7 @@ def final_expression(cx: State.Cx, st: State.St, value: Ast.Expr) -> Result[Stat
     State.Slot.Infer -> State.expr_completion(cx, st, value, T.Type.Unknown)
     State.Slot.InferResult -> final_inferred_result(cx, st, value)
     State.Slot.Known(expected) -> final_known(cx, st, value, expected)
+    State.Slot.Open(_) -> State.expr_completion(cx, st, value, T.Type.Unknown)
   end
 end
 
@@ -1709,14 +1825,9 @@ def unused_branch(st: State.St, problem: String, statement: Ast.Stmt) -> String
   found = Failure.unpack(problem)
   return problem if found.code != "CHECK-UNUSED-VALUE" or !Flow.last_values([statement]).include?(found.span)
 
-  help = "a last if gives the value of the block when it has an else and every branch ends with a value"
-  if !value_required?(st)
-    case st.result
-      State.Slot.Infer -> help = "to give the block this value, write return with a value in every branch"
-      _ -> return problem
-    end
-  end
+  return problem if void?(st)
 
+  help = "a last if with an else, or a last case, gives the value of the block when every branch ends with a value"
   Failure.pack(found.with(help: Diag.Help.Hint(help)))
 end
 
@@ -1744,6 +1855,7 @@ def block_result(slot: State.Slot, last: T.Type) -> T.Type
     State.Slot.Known(type) -> type
     State.Slot.Infer -> infer_result(last)
     State.Slot.InferResult -> infer_result(last)
+    State.Slot.Open(_) -> infer_result(last)
   end
 end
 

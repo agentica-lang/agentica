@@ -233,9 +233,9 @@ SINGLE_FILE = [
      main_with("  n = 1\n  t = Task.spawn do\n    case n\n      1 -> puts(\"a\")\n      _ -> compute()\n    end\n  end\n"
                "  Task.await(t)\n  u = Task.spawn do\n    case n\n      1 -> compute()\n      _ -> puts(\"a\")\n    end\n"
                "  end\n  Task.await(u)\n", "def compute() -> Int\n  return 5\nend\n\n"), None, None),
-    ("arms of two non-Void types of a case that ends a block of unknown result mismatch, even beside a Void arm",
-     main_with("  n = 1\n  t = Task.spawn do\n    case n\n      1 -> 1\n      2 -> \"s\"\n      _ -> puts(\"z\")\n"
-               "    end\n  end\n  Task.await(t)\n"), "CHECK-TYPE-MISMATCH", '"s"'),
+    ("a Void arm beside arms of two types of a case that ends a block of unknown result makes the block Void",
+     main_with("  n = 1\n  t: Task[Void] = Task.spawn do\n    case n\n      1 -> 1\n      2 -> \"s\"\n      _ -> puts(\"z\")\n"
+               "    end\n  end\n  Task.await(t)\n"), None, None),
     ("a case that ends a block of unknown result gives its value when the arms agree",
      main_with("  n = 1\n  t = Task.spawn do\n    case n\n      1 -> compute()\n      _ -> 2\n    end\n  end\n"
                "  ints: List[Task[Int]] = [t]\n  puts(ints.size)\n", "def compute() -> Int\n  return 5\nend\n\n"),
@@ -247,22 +247,44 @@ SINGLE_FILE = [
     ("the arms of a case on the last line of a block have one type",
      main_with("  xs = [1, 2].map do |n|\n    case n\n      1 -> \"a\"\n      _ -> 2\n    end\n  end\n  puts(xs)\n"),
      "CHECK-TYPE-MISMATCH", "2"),
-    # An if with else on the last line of a block: a value where the block must give one, else a statement.
+    # An if with else on the last line of a block gives its value, as a case does.
     ("an if with else that ends a map block gives its value (#2451)",
      main_with('  xs = ["a", "b"].map do |w|\n    if w == "a"\n      w.upcase\n    else\n      w\n    end\n  end\n'
                '  puts(xs.join(","))\n'), None, None),
-    ("an if that ends a block that may be Void is a statement, so the task is a Task[Void]",
-     tail_if_task("Task[Void]", "compute()", "compute()"), None, None),
-    ("its branches may have different types",
-     tail_if_task("Task[Void]", "compute()", '"s"'), None, None),
+    ("an if that ends a block that may be Void gives its value (#2457)",
+     tail_if_task("Task[Int]", "compute()", "compute()"), None, None),
+    ("so the task is no Task[Void]",
+     tail_if_task("Task[Void]", "compute()", "compute()"), "CHECK-TYPE-MISMATCH", "t"),
     ("the same in the block of a generic function that takes any result",
-     tail_if("t: Task[Void] = start", "compute()", "compute()",
+     tail_if("t: Task[Int] = start", "compute()", "compute()",
              "def compute() -> Int = 5\n\ndef start[T](f: Fn[Int, T]) -> Task[T]\n  Task.spawn do f.call(1) end\nend\n\n",
              "  _ = t\n"), None, None),
-    ("a dropped value there is not used",
+    ("a nested if and a nested case give their value there",
+     tail_if_task("Task[Int]", "case n\n        2 -> compute()\n        _ -> 7\n      end",
+                  "if n < 0\n        1\n      else\n        2\n      end"), None, None),
+    ("a return and a last expression give one type there, and an expression is the value beside it",
+     tail_if_task("Task[Int]", "return 1", "compute()"), None, None),
+    ("a return of another type than the branch before it",
+     tail_if_task("Task[Int]", "compute()", 'return "s"'), "CHECK-TYPE-MISMATCH", '"s"'),
+    ("a branch that is Void beside a return with a value",
+     tail_if_task("Task[Int]", "puts(1)", "return 5"), "CHECK-TYPE-MISMATCH", "puts(1)"),
+    ("a return with no value makes the block Void",
+     tail_if_task("Task[Void]", "compute()", "return"), None, None),
+    ("the branches there have one type",
+     tail_if_task("Task[Int]", "compute()", '"s"'), "CHECK-TYPE-MISMATCH", '"s"'),
+    ("a Void branch in a nested if makes the block Void, whatever the other types are",
+     tail_if_task("Task[Void]", "if n > 5\n        compute()\n      else\n        puts(1)\n      end", '"s"'), None, None),
+    ("so does a nested if without else",
+     tail_if_task("Task[Void]", "if n > 5\n        compute()\n      end", '"s"'), None, None),
+    ("a branch whose value does not fit the one before it is only dropped beside a Void one",
+     tail_if_task("Task[Void]", "[1]", 'if n < 0\n        ["a"]\n      else\n        puts(1)\n      end'), None, None),
+    ("a value dropped beside a Void branch is not used",
      tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "CHECK-UNUSED-VALUE", '"a".upcase'),
-    ("a dropped Result there is not used",
-     tail_if_task("Task[Void]", "ok(1)", "ok(2)"), "CHECK-UNUSED-RESULT", "ok(1)"),
+    ("a Result dropped beside a Void branch in a nested if is not used",
+     tail_if_task("Task[Void]", "if n > 5\n        ok(1)\n      else\n        puts(1)\n      end", "compute()"),
+     "CHECK-UNUSED-RESULT", "ok(1)"),
+    ("a Result in every branch is the value of the task",
+     tail_if_task("Task[Result[Int]]", 'error("no")', "ok(2)"), None, None),
     ("an if that ends an each block drops the values of its branches",
      tail_if("[1].each", "compute()", "compute()", "def compute() -> Int = 5\n\n"), None, None),
     ("a Result dropped in an each block is not used",
@@ -274,9 +296,9 @@ SINGLE_FILE = [
     ("the block of a generic function that takes a list of any type gives its value",
      tail_if("xs: List[Int] = lists", "[n]", "[0]", "def lists[T](f: Fn[Int, List[T]]) -> List[T] = f.call(1)\n\n",
              "  _ = xs\n"), None, None),
-    ("map of a range takes a Void block, so a last if is a statement",
+    ("map of a range takes a last if whose branches are Void",
      tail_if("_ = (1..2).map", "puts(1)", "puts(2)"), None, None),
-    ("map of an Optional takes a Void block, so a last if is a statement",
+    ("map of an Optional takes a last if whose branches are Void",
      tail_if("_ = some(1).map", "puts(1)", "puts(2)"), None, None),
     ("a branch without a value in a map block",
      tail_if("_ = [1].map", "puts(1)", "2"), "CHECK-VOID-VALUE", "puts(1)"),
@@ -443,15 +465,29 @@ def test_programs_print_what_the_rules_say(title, program, lines, tmp_path):
     assert (result.code, result.stdout.splitlines()) == (0, lines), result.stderr
 
 
-def test_the_help_of_a_block_that_may_be_void_and_returns_in_one_branch(agentica_check):
-    found = agentica_check(tail_if_task("Task[Int]", "return 1", "2"))
-    assert found["code"] == "CHECK-MISSING-RETURN"
-    assert "return with a value in every branch" in found["help"]
+@pytest.mark.parametrize("last", ["compute()", '"s"'])
+def test_the_help_of_a_block_that_gives_a_value_where_none_is_wanted(agentica_check, last):
+    found = agentica_check(tail_if_task("Task[Void]", "compute()", last))
+    assert found["code"] == "CHECK-TYPE-MISMATCH"
+    assert "_ = value" in found["help"]
+
+
+def test_blocks_nested_in_the_branches_of_a_last_case_are_checked_once(agentica_check):
+    def nested(levels):
+        body = ["compute()"]
+        for level in range(levels):
+            body = ["case n", "  0 -> compute()", "  _ ->", f"    t{level} = Task.spawn do",
+                    *("      " + line for line in body), "    end", f"    _ = t{level}", "    puts(1)", "end"]
+        return "def compute() -> Int = 5\n\n" + main_with(
+            "  n = 1\n  t = Task.spawn do\n" + "".join(f"    {line}\n" for line in body) + "  end\n  Task.await(t)\n", "")
+
+    # Checked twice at each level, this is 2 ** 40 checks.
+    assert agentica_check(nested(40)) is None
 
 
 @pytest.mark.parametrize(("program", "hint"), [
     (tail_if("_ = [1].select", '"a".start_with?("a")'), "else"),
-    (tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "return with a value in every branch"),
+    (tail_if_task("Task[Void]", '"a".upcase', "puts(1)"), "every branch ends with a value"),
     (tail_if("[1].each", '"a".upcase', "puts(n)"), "assign or use the result"),
 ])
 def test_the_help_of_a_value_dropped_at_the_end_of_a_branch(agentica_check, program, hint):
