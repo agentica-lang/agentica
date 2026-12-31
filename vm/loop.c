@@ -79,6 +79,10 @@ typedef struct {
   pid_t driver;
   uv_async_t *wake;
 #endif
+#if defined(__APPLE__)
+  /* agc_io_die_by has begun: agc_io_relay_stop begins no other look, which could take the signal it raises. */
+  atomic_bool dying;
+#endif
 } stop_state;
 
 /* The signal mask that pool_enter saves (nothing on Windows). */
@@ -1277,6 +1281,7 @@ bool agc_io_here(agc_vm *vm) { return !vm->rt->loop || on_io_thread(vm->rt->loop
 #if !defined(_WIN32)
 #define STOP_SIGNALS 6
 #define STOP_GRACE_SECONDS 3
+#define RELAY_PAUSE_MS 1
 
 static const int stop_signals[STOP_SIGNALS] = {SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGQUIT};
 
@@ -1293,12 +1298,18 @@ static unsigned signal_bit(int sig) {
   return 0;
 }
 
+/* The signals that only the loop's thread handles: the stop signals, and a terminal resize, when subscribed, so it
+   interrupts no other thread. */
+static sigset_t loop_signals(void) {
+  sigset_t set;
+  sigemptyset(&set);
+  for (size_t k = 0; k < STOP_SIGNALS; k++) sigaddset(&set, stop_signals[k]);
+  sigaddset(&set, SIGWINCH);
+  return set;
+}
+
 void agc_io_block_stop(sigset_t *saved) {
-  sigset_t block;
-  sigemptyset(&block);
-  for (size_t k = 0; k < STOP_SIGNALS; k++) sigaddset(&block, stop_signals[k]);
-  /* A terminal resize, when subscribed, is handled on the loop's thread too, so it interrupts no other thread. */
-  sigaddset(&block, SIGWINCH);
+  sigset_t block = loop_signals();
   pthread_sigmask(SIG_BLOCK, &block, saved);
 }
 
@@ -1311,6 +1322,9 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_BOOL_LOCK_FREE == 2, "the sto
    it). A signal sent to the whole process may be taken later by another thread, and on macOS the _exit(128 + sig)
    that follows a call would then win. */
 void agc_io_die_by(int sig) {
+#if defined(__APPLE__)
+  atomic_store(&stop_status()->dying, true);
+#endif
   agc_tty_restore();
   /* Quit is the force stop of the VM (Ctrl-backslash): its end is _exit(131) without a core dump. */
   if (sig == SIGQUIT) _exit(128 + SIGQUIT);
@@ -1320,7 +1334,29 @@ void agc_io_die_by(int sig) {
   sigaddset(&one, sig);
   pthread_sigmask(SIG_UNBLOCK, &one, NULL);
   raise(sig);
+#if defined(__APPLE__)
+  /* Only here when agc_io_relay_stop took the first one, in a look that began before `dying`. It takes no second. */
+  raise(sig);
+#endif
 }
+
+#if defined(__APPLE__)
+/* macOS keeps no signal pending on the process. One that every thread blocks (the loop's thread does while its handler
+   runs) stays on the first thread, which in UI mode never opens it. This thread waits for such a signal and sends it
+   to the loop's thread, where it stays until that thread opens it. sigwait also takes what is pending on another
+   thread, the loop's own too, so the pause lets that thread handle one before the next look, and no look begins once
+   the process dies by a signal (agc_io_die_by). Two signals at once may count as one, but only when the second ends the
+   run: sigwait then gives no signal (0) and the second is found by the next look. */
+_Noreturn void agc_io_relay_stop(void *to) {
+  agc_sys_thread loop = *(const agc_sys_thread *)to;
+  sigset_t set = loop_signals();
+  for (;;) {
+    int sig = 0;
+    if (!atomic_load(&stop_status()->dying) && sigwait(&set, &sig) == 0 && sig) (void)pthread_kill(loop, sig);
+    agc_sys_sleep_ms(RELAY_PAUSE_MS);
+  }
+}
+#endif
 
 static void stop_overdue(uv_timer_t *timer) {
   (void)timer;

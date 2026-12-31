@@ -84,14 +84,17 @@ typedef struct {
 #if !defined(_WIN32)
   sigset_t signals;
 #endif
+  agc_sys_thread self;
 } vm_start;
 
 #define VM_THREAD_FIX "free memory"
 
+/* The stack of a thread that only waits (start_aside). */
+#define ASIDE_STACK ((size_t)256 << 10)
+
 /* The deadline of a process (agc_launch_deadline): how long its clean end may take before it is killed, longer than
-   the end of its children (agc_processes_stop), and the stack of its thread, which only sleeps. */
+   the end of its children (agc_processes_stop). */
 #define DEADLINE_GRACE_MS 3000
-#define DEADLINE_STACK ((size_t)256 << 10)
 /* As many digits as the front end takes after --guest. */
 #define DEADLINE_MS_MAX INT64_C(999999999999)
 
@@ -483,6 +486,32 @@ static _Noreturn void run_to_end(agc_vm *vm) {
   agc_launch_exit(code);
 }
 
+/* A thread that the collector does not know, for the rest of the process. It keeps every signal blocked: the loop's
+   thread handles them. */
+static void start_aside(const char *what, void (*fn)(void *arg), void *arg) {
+  agc_sys_thread thread;
+#ifdef _WIN32
+  int err = agc_sys_thread_start(&thread, ASIDE_STACK, fn, arg);
+#else
+  sigset_t all, saved;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &saved);
+  int err = agc_sys_thread_start(&thread, ASIDE_STACK, fn, arg);
+  pthread_sigmask(SIG_SETMASK, &saved, NULL);
+#endif
+  if (err) agc_thread_start_failed(what, err, VM_THREAD_FIX);
+  (void)agc_sys_thread_detach(&thread);
+}
+
+#if defined(__APPLE__)
+static void start_relay(vm_start *start) {
+  start->self = agc_sys_thread_self();
+  start_aside("the signal thread", agc_io_relay_stop, &start->self);
+}
+#else
+static void start_relay(vm_start *start) { (void)start; }
+#endif
+
 /* The VM thread of UI mode owns the run, up to the exit of the process. The stop signals, blocked in the thread that
    started it, are its own again (`signals`). The collector scans this stack once `scanned` is set. */
 static void vm_thread(void *arg) {
@@ -490,6 +519,7 @@ static void vm_thread(void *arg) {
 #if !defined(_WIN32)
   pthread_sigmask(SIG_SETMASK, &start->signals, NULL);
 #endif
+  start_relay(start);
   if (!agc_gc_thread_enter()) agc_thread_start_failed("the VM thread", 0, VM_THREAD_FIX);
   agc_vm *vm = start->vm;
   agc_sys_mutex_lock(&start->lock);
@@ -661,19 +691,7 @@ void agc_launch_deadline(const char *text) {
   int64_t ms = 0;
   if (!parse_count(text, &ms) || ms == 0 || ms > DEADLINE_MS_MAX) return;
   by = agc_sys_hrtime_ns() + (uint64_t)ms * 1000000u;
-  agc_sys_thread thread;
-#ifdef _WIN32
-  int err = agc_sys_thread_start(&thread, DEADLINE_STACK, deadline_thread, &by);
-#else
-  /* The new thread keeps every signal blocked: the loop's thread handles them. */
-  sigset_t all, saved;
-  sigfillset(&all);
-  pthread_sigmask(SIG_SETMASK, &all, &saved);
-  int err = agc_sys_thread_start(&thread, DEADLINE_STACK, deadline_thread, &by);
-  pthread_sigmask(SIG_SETMASK, &saved, NULL);
-#endif
-  if (err) agc_thread_start_failed("the deadline thread", err, VM_THREAD_FIX);
-  (void)agc_sys_thread_detach(&thread);
+  start_aside("the deadline thread", deadline_thread, &by);
 }
 
 /* The sampling period of the folded profile output (AGENTICA_PROFILE_FORMAT=folded), in steps: AGENTICA_PROFILE_SAMPLE
