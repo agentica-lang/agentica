@@ -23,12 +23,35 @@ def shrink_pipe(fd, size):
         pass
 
 
-def winsock_pair():
+def ask_buffer(end, option, size):
+    """Asks for a socket buffer of SIZE bytes, when given; the system may cap it."""
+    if not size:
+        return
+    try:
+        end.setsockopt(socket.SOL_SOCKET, option, size)
+    except OSError:
+        pass
+
+
+def fill(writer):
+    """Sends "#" until the socket takes no more, not even one byte, so whatever comes next stays with its writer."""
+    writer.setblocking(False)
+    for size in (65536, 1):
+        try:
+            while True:
+                writer.send(b"#" * size)
+        except BlockingIOError:
+            pass
+    writer.setblocking(True)
+
+
+def winsock_pair(size):
     """A connected pair of TCP sockets on 127.0.0.1 whose writer is not in overlapped mode.
 
     socket.socketpair() makes overlapped sockets, which a child cannot write with WriteFile (the call behind _write)
     and so cannot use as a standard handle. WSASocketW without WSA_FLAG_OVERLAPPED makes the kind that a console or
-    an inetd-style parent hands over.
+    an inetd-style parent hands over. The buffers are set before the connection: TCP does not take back a receive window
+    that it has offered, so a buffer shrunk later still lets the larger window in.
     """
     import ctypes
 
@@ -39,7 +62,9 @@ def winsock_pair():
     if handle == (1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1:
         raise OSError("WSASocketW failed: %d" % ctypes.get_last_error())
     writer = socket.socket(socket.AF_INET, socket.SOCK_STREAM, fileno=handle)
+    ask_buffer(writer, socket.SO_SNDBUF, size)
     with socket.socket() as listener:
+        ask_buffer(listener, socket.SO_RCVBUF, size)
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         writer.connect(listener.getsockname())
@@ -47,20 +72,21 @@ def winsock_pair():
     return reader, writer
 
 
-def stream_socket(size):
+def stream_socket(size, full=False):
     """A connected socket pair for a standard stream of the VM: (the reader's socket, the writer as a descriptor).
 
     On Windows a Winsock handle is not a descriptor: the writer becomes a CRT descriptor over its handle, which is what
     Popen duplicates for the child. SIZE, when given, asks for buffers of that size at both ends (the system may cap
-    it). Elsewhere the pair is a Unix socketpair.
+    it). FULL leaves no room in it (fill). Elsewhere the pair is a Unix socketpair.
     """
-    reader, writer = winsock_pair() if os.name == "nt" else socket.socketpair()
-    if size:
-        for end, option in ((reader, socket.SO_RCVBUF), (writer, socket.SO_SNDBUF)):
-            try:
-                end.setsockopt(socket.SOL_SOCKET, option, size)
-            except OSError:
-                pass
+    if os.name == "nt":
+        reader, writer = winsock_pair(size)
+    else:
+        reader, writer = socket.socketpair()
+        ask_buffer(reader, socket.SO_RCVBUF, size)
+        ask_buffer(writer, socket.SO_SNDBUF, size)
+    if full:
+        fill(writer)
     if os.name != "nt":
         return reader, writer.detach()
     import msvcrt
@@ -79,6 +105,7 @@ def main():
     parser.add_argument("--read-after-exit", action="store_true")
     parser.add_argument("--merge", action="store_true")
     parser.add_argument("--socket", action="store_true")
+    parser.add_argument("--full", action="store_true")
     parser.add_argument("--error-socket", action="store_true")
     parser.add_argument("--stdin-socket", action="store_true")
     parser.add_argument("--stdin-line", default=None)
@@ -92,7 +119,7 @@ def main():
 
     read_socket = None
     if options.socket:
-        read_socket, write_fd = stream_socket(options.pipe_size)
+        read_socket, write_fd = stream_socket(options.pipe_size, options.full)
         read_fd = None
     elif options.pty:
         import pty
