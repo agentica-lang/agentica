@@ -136,15 +136,14 @@ def void_block?(expected: Types.Type, actual: Types.Type) -> Bool
   Types.same?(expected, Types.Type.Fn(Types.params(actual), Types.Type.Void))
 end
 
-# How to give nothing. The Task or the function may come from a call and not from a block written there.
+# How to give nothing. The Task may come from a call, and the function from a name (`&compute`), which has no block.
 def void_block_help(actual: Types.Type) -> String
-  subject = "task"
+  change = "or change the type to #{Types.to_text(actual)}"
   if Types.is?(actual, "Fn")
-    subject = "function"
+    return "the function gives a value; to give none, use a block that ends with _ = value, #{change}"
   end
 
-  shown = Types.to_text(actual)
-  "the #{subject} gives a value; to give none, end its block with _ = value, or change the type to #{shown}"
+  "the task gives a value; to give none, end its block with _ = value, #{change}"
 end
 
 # What a failed unwrap suggests, by the type that was expected.

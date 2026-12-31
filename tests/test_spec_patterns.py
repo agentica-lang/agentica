@@ -483,11 +483,16 @@ def test_programs_print_what_the_rules_say(title, program, lines, tmp_path):
     assert (result.code, result.stdout.splitlines()) == (0, lines), result.stderr
 
 
-@pytest.mark.parametrize("last", ["compute()", '"s"'])
-def test_the_help_of_a_block_that_gives_a_value_where_none_is_wanted(agentica_check, last):
-    found = agentica_check(tail_if_task("Task[Void]", "compute()", last))
+@pytest.mark.parametrize(("program", "hint"), [
+    (tail_if_task("Task[Void]", "compute()", "compute()"), "end its block with _ = value"),
+    (tail_if_task("Task[Void]", "compute()", '"s"'), "_ = value"),
+    ("def compute(n: Int) -> Int = n\n\ndef run(f: Fn[Int, Void]) -> Void\n  f.call(1)\nend\n\n"
+     "def main() -> Void\n  run(&compute)\nend\n", "use a block that ends with _ = value"),
+], ids=["a task", "a task of two types", "a function by its name"])
+def test_the_help_of_a_value_where_none_is_wanted(agentica_check, program, hint):
+    found = agentica_check(program)
     assert found["code"] == "CHECK-TYPE-MISMATCH"
-    assert "_ = value" in found["help"]
+    assert hint in found["help"]
 
 
 @pytest.mark.parametrize("branches", [
@@ -545,15 +550,26 @@ def test_a_value_with_no_type_of_its_own_beside_another_type_is_a_mismatch(agent
     ("[[1]]", ["xs.map do |x|", "  t = Task.spawn do", "    if x == 1", "      [1]", "    elsif x == 2",
                '      ["a"].map do |s| s.upcase end', "    else", "      puts(1)", "    end", "  end", "  Task.await(t)",
                "  if x > 2", "    []", "  else", "    [x]", "  end", "end"], "CHECK-EMPTY-LIST-TYPE", "[]"),
-], ids=["a name in reduce of []", "a name in reduce of {}", "a type", "a name in an if", "no second check"])
+    ("[1]", ["xs.reduce([]) do |acc, x|", "  t = Task.spawn do", "    if x == 1", "      [1]", "    else", "      [typo]",
+             "    end", "  end", "  Task.await(t)", "  acc.push(x)", "end"], "CHECK-UNKNOWN-NAME", "typo"),
+], ids=["a name in reduce of []", "a name in reduce of {}", "a type", "a name in an if", "no second check",
+        "a name with no second check"])
 def test_a_value_that_needs_the_type_of_a_branch_reports_the_real_problem(agentica_check, first, later, code, text):
     program = tail_branches([first], later)
     found = agentica_check(program)
     assert (found["code"], covered(program, found["range"])) == (code, text)
 
 
-def test_an_empty_list_in_a_block_that_is_void_already_needs_a_type(agentica_check):
-    assert agentica_check(tail_branches(["puts(1)"], ["1"], ["[]"]))["code"] == "CHECK-EMPTY-LIST-TYPE"
+@pytest.mark.parametrize(("first", "later", "code", "text"), [
+    ("1", ["[]"], "CHECK-EMPTY-LIST-TYPE", "[]"),
+    ("[1]", ["xs.reduce([]) do |acc, x|", "  acc.push(x.to_s)", "end"], "CHECK-EMPTY-LIST-TYPE", "[]"),
+    ("[1]", ["xs.reduce([]) do |acc, x|", "  acc.push(x + typo)", "end"], "CHECK-UNKNOWN-NAME", "typo"),
+    ("[[1]]", ["[[], typo]"], "CHECK-UNKNOWN-NAME", "typo"),
+], ids=["another type", "another type in a block", "a name in a block", "a name"])
+def test_a_value_that_needs_a_type_in_a_block_that_is_void_already(agentica_check, first, later, code, text):
+    program = tail_branches([first], ["puts(1)"], later)
+    found = agentica_check(program)
+    assert (found["code"], covered(program, found["range"])) == (code, text)
 
 
 def test_a_problem_that_the_type_of_a_branch_makes_in_a_block_is_not_reported(agentica_check):

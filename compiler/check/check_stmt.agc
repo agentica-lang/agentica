@@ -613,7 +613,7 @@ def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, branches: State.Bran
       return error(problem.with(kind: UNSURE)) if !retry
 
       alone = State.expr_hinted(cx, st, value, T.Type.Unknown)
-      return error(value_problem(value, branches, problem, alone.message)) if !alone.ok?
+      return error(value_problem(branches, problem, alone.message)) if !alone.ok?
 
       opened = compared(cx, alone.unwrap!, value, hint)
       return ok(opened) if opened.clash.none? or in_block?(value, problem.message)
@@ -630,11 +630,12 @@ def compared(cx: State.Cx, out: State.Out, value: Ast.Expr, hint: T.Type) -> Ope
 end
 
 # The problem of a value that fails with the hint and alone. When the one alone only says that the value needs a type,
-# which the hint gave, the other one is the real one, unless it may be false (UNSURE). Nor does the type of the value
-# matter when the block is Void already, but what is wrong inside a block of it does.
-def value_problem(value: Ast.Expr, branches: State.Branches, hinted: Error, alone: String) -> String
-  return alone if hinted.kind == UNSURE or !NEEDS_TYPE.include?(Failure.unpack(alone).code)
-  return alone if branches.void_at.some? and !in_block?(value, hinted.message)
+# which the hint gave, the other one is the real one. But a problem that depends on the hint, as an unknown name does
+# not, may be false (UNSURE), or not matter because the block is Void already.
+def value_problem(branches: State.Branches, hinted: Error, alone: String) -> String
+  return alone if !NEEDS_TYPE.include?(Failure.unpack(alone).code)
+  return hinted.message if Failure.unpack(hinted.message).code == "CHECK-UNKNOWN-NAME"
+  return alone if hinted.kind == UNSURE or branches.void_at.some?
 
   hinted.message
 end
