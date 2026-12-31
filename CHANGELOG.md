@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-31
+
 ### Added
 
 - `Analysis.lint(session, path)` in `std/analysis` gives the suggestions of `agentica lint` for a file, with the text of an unsaved buffer (#2161).
@@ -15,16 +17,16 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** a last `if` with an `else`, as a last `case`, gives the value of its block everywhere and at any depth, so a `Task[Void]` whose branches all end with a value stops compiling, and branches of two types are `CHECK-TYPE-MISMATCH` unless one gives nothing. End a branch with `_ = compute()` to give nothing (#2457).
-- A `case` that ends such a block gives nothing when one arm gives nothing, whatever the order and the types of the others (#2457).
-- After an edit, `agentica FILE.agc` and `agentica compile` compile only the files that the edit changes and take the others from `_build/bytecode/`: a project of 140 files is ready in less than half the time. The first compile, which writes those entries, takes about a quarter longer, and so can an edit that changes what every file sees; use `--no-cache` in a CI job that compiles once (#2409).
-- `agentica test` takes the files that an edit does not change from the same entries, and shares them with `agentica FILE.agc` and `agentica compile` (#2409).
-- Compiling a large program is about a fifth faster: the JIT now runs the compiler too, after its first half second of work. `--jit off` and `AGENTICA_JIT=off` turn it off there as well.
-- `agentica check` of a project answers much sooner when a module that many files import does not parse, has an unknown or unused name, or has an error in a function body: the error is no longer found again for each of those files. An error in the value of a constant or in the types of a signature still is (#2407).
-- A large table of constants whose type is large too, such as an enum of many cases, is checked faster: 600 rows of an enum of 200 cases take a third of the time (#2409).
+- **Breaking:** a block that needs a struct of a file that is not imported has to import that file and write the type of its parameter: `->(p: Pens.Pen) { ... }`. Until now it depended on the other files of the program.
+- A `case` that ends a block gives nothing when one arm gives nothing, whatever the order and the types of the others (#2457).
+- After an edit, `agentica FILE.agc`, `agentica compile` and `agentica test` compile only what the edit changes and take the rest from `_build/bytecode/`: a project of 140 files is ready in less than half the time. The first compile takes about a quarter longer; use `--no-cache` in a CI job that compiles once (#2409).
+- Compiling a large program is about a fifth faster: the JIT now runs the compiler too. `--jit off` and `AGENTICA_JIT=off` turn it off there as well.
+- `agentica check` of a project answers much sooner when a module that many files import has a syntax error, an unknown or unused name, or an error in a function body (#2407).
+- A large table of constants of an enum with many cases is checked up to three times faster (#2409).
 
 ### Fixed
 
-- The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import; in a template, the structs of the types it is given count too. A program that failed for a struct of an unrelated file now passes, and `agentica check` no longer answers by what it had checked before. A block that needs a struct of a file that is not imported has to import that file and write the type: `->(p: Pens.Pen) { ... }`.
+- The type of a block parameter that comes from a field it reads (`->(p) { p.width }`) no longer depends on structs of files that the file does not import, so an unrelated file no longer makes a program fail.
 - `std/analysis`: a question that spells the path of a file in another way than `Analysis.update` did (`./app.agc` for `app.agc`) is answered from the buffer, not from the file on disk (#2500).
 - On macOS, a program with a window (a `main def`) no longer loses a signal, such as Ctrl-C, that comes right after another one (#2506).
 
@@ -2276,7 +2278,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.51.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.52.0...HEAD
+[0.52.0]: https://github.com/agentica-lang/agentica/compare/0.51.0...0.52.0
 [0.51.0]: https://github.com/agentica-lang/agentica/compare/0.50.1...0.51.0
 [0.50.1]: https://github.com/agentica-lang/agentica/compare/0.50.0...0.50.1
 [0.50.0]: https://github.com/agentica-lang/agentica/compare/0.50.0-beta.2...0.50.0
