@@ -202,9 +202,10 @@ NEEDS = ["DLL Name: ", " DIR64", ".data"] if WINDOWS else ["_malloc", "__DATA"] 
 def test_the_needs_of_a_library_are_found(tmp_path):
     """The check of the next test sees each kind in a library that has them all."""
     (tmp_path / "needy.c").write_text(NEEDY, encoding="utf-8")
-    made = run([tool(CC), "-shared", *([] if WINDOWS else ["-fPIC"]), "-o", tmp_path / "needy", tmp_path / "needy.c"])
+    library = tmp_path / ("needy" + SUFFIX)
+    made = run([tool(CC), "-shared", *([] if WINDOWS else ["-fPIC"]), "-o", library, tmp_path / "needy.c"])
     assert made.code == 0, made.stderr
-    found = needs_of_a_loader(tmp_path / "needy")
+    found = needs_of_a_loader(library)
     assert [need for need in NEEDS if not any(need in one for one in found)] == [], found
 
 
