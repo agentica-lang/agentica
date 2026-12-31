@@ -70,7 +70,10 @@ def kernels(
     folder: "aot-build",
     header: "internal/native/agentica_aot.h",
     arguments: &kernel_arguments,
-    keyed: ["flags #{KERNEL_FLAGS.join(" ")}"],
+    keyed: ->(target) {
+      options = kernel_options(system, target)
+      ["flags #{options.flags.join(" ")}", "libs #{options.libs.join(" ")}"]
+    },
     built: built,
     unanswered: ->(reason) { ATS.put(memo, "", reason) },
     limit_ms: KERNEL_TIMEOUT_MS,
@@ -102,6 +105,8 @@ BUILD_FOLDER = "native-build"
 # What the C of kernels needs besides the flags of a module: the results of the bytecode, with no contracted
 # arithmetic.
 KERNEL_FLAGS = ["-ffp-contract=off"]
+# A library whose code runs at any address: it takes nothing of the C library (vm/agentica_aot.h).
+BARE_FLAGS = ["-ffreestanding", "-fno-stack-protector", "-nostdlib"]
 INCLUDE_FOLDER = "include"
 # The folder of the private build folder that holds the copy of a fetched package.
 COPY_FOLDER = "package"
@@ -123,18 +128,25 @@ MAX_SHOWN = 8000
 SEARCH_VARIABLES = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"]
 
 # How one kind of build differs: its folder in the package cache, the header of the binary that it compiles against,
-# the compiler's arguments and the lines that they add to the key, what hears of a new library and of a compiler that
-# could not answer, how long a build may take, and whether the entries are of C that this program wrote: then one that
-# is not trusted is built again, and an unused one removed. An entry of the files of a package is refused.
+# the compiler's arguments (of the request, the include folder, the output and the compiler's target) and the lines
+# that they add to the key, what hears of a new library and of a compiler that could not answer, how long a build may
+# take, and whether the entries are of C that this program wrote: then one that is not trusted is built again, and an
+# unused one removed. An entry of the files of a package is refused.
 struct Recipe
   folder: String
   header: String
-  arguments: Fn[Workspace.BuildRequest, String, String, List[String]]
-  keyed: List[String]
+  arguments: Fn[Workspace.BuildRequest, String, String, String, List[String]]
+  keyed: Fn[String, List[String]]
   built: Fn[String, Void]
   unanswered: Fn[String, Void]
   limit_ms: Int
   rebuilds: Bool
+end
+
+# What the compiler of a target gets for the C of kernels besides the arguments of a module.
+struct KernelOptions
+  flags: List[String]
+  libs: List[String]
 end
 
 # What one run of the compiler gave.
@@ -234,8 +246,8 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
   Recipe(
     folder: BUILD_FOLDER,
     header: HEADER,
-    arguments: &NativeBuild.arguments,
-    keyed: [],
+    arguments: ->(source, include, output, _target) { NativeBuild.arguments(source, include, output) },
+    keyed: ->(_target) { [] },
     built: ->(library) {
       if noted
         IO.warn("built native #{request.library}: #{library}")
@@ -247,8 +259,24 @@ def module_recipe(request: Workspace.BuildRequest, noted: Bool) -> Recipe
   )
 end
 
-def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String) -> List[String]
-  KERNEL_FLAGS.concat(NativeBuild.arguments(request, include, output))
+def kernel_options(system: String, target: String) -> KernelOptions
+  bare = KERNEL_FLAGS.concat(BARE_FLAGS)
+  if system == "windows"
+    # Only gcc is known to link a DLL on its own, with the check of large frames of libgcc.
+    return KernelOptions(flags: KERNEL_FLAGS, libs: []) if !target.end_with?("mingw32")
+
+    return KernelOptions(flags: bare, libs: ["gcc"])
+  elsif system == "macos"
+    # Apple's linker asks for its name, and nothing is used from it.
+    return KernelOptions(flags: bare, libs: ["System"])
+  end
+
+  KernelOptions(flags: bare, libs: [])
+end
+
+def kernel_arguments(request: Workspace.BuildRequest, include: String, output: String, target: String) -> List[String]
+  options = kernel_options(request.system, target)
+  options.flags.concat(NativeBuild.arguments(request.with(libs: options.libs), include, output))
 end
 
 def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result[String]
@@ -275,7 +303,7 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
     "header #{OpenSSL.Digest.sha256_hexdigest(header.bytes)}",
   ]
 
-  key = lines.concat(recipe.keyed).concat(search_lines()).join("\n")
+  key = lines.concat(recipe.keyed.call(target)).concat(search_lines()).join("\n")
 
   base = Paths.join(request.cache_root, recipe.folder)
   user = try private_base(request, base)
@@ -303,7 +331,7 @@ def make(recipe: Recipe, request: Workspace.BuildRequest, noted: Bool) -> Result
   end
 
   if !File.lstat(entry, FILE_TIMEOUT_MS).ok?
-    built = compile(recipe, request, compiler, header, base, entry, name, user, noted, digests)
+    built = compile(recipe, request, compiler, target, header, base, entry, name, user, noted, digests)
   end
 
   _ = File.close(lock, FILE_TIMEOUT_MS)
@@ -480,6 +508,7 @@ def compile(
   recipe: Recipe,
   request: Workspace.BuildRequest,
   compiler: List[String],
+  target: String,
   header: String,
   base: String,
   entry: String,
@@ -489,7 +518,7 @@ def compile(
   digests: List[String],
 ) -> Result[String]
   temporary = try make_temp(request, base)
-  made = compile_in(recipe, request, compiler, header, temporary, name, noted, digests)
+  made = compile_in(recipe, request, compiler, target, header, temporary, name, noted, digests)
   if !made.ok?
     _ = Path.remove(temporary, FILE_TIMEOUT_MS)
     return error(made.message)
@@ -510,6 +539,7 @@ def compile_in(
   recipe: Recipe,
   request: Workspace.BuildRequest,
   compiler: List[String],
+  target: String,
   header: String,
   folder: String,
   name: String,
@@ -525,7 +555,7 @@ def compile_in(
 
   output = Paths.join(folder, name)
   source = try source_of(request, folder)
-  ran = try run(source, compiler, recipe.arguments.call(source, include, output), recipe.limit_ms)
+  ran = try run(source, compiler, recipe.arguments.call(source, include, output, target), recipe.limit_ms)
   said = in_package(ran.stderr, source.root, request.root)
   if noted and said != ""
     IO.warn(without_line_end(said))

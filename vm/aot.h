@@ -12,13 +12,13 @@
 
 #define AGC_AOT_WHY 512
 
-/* The library of a run. `kernels` is by function index, NULL for a function without one; it points into the library,
-   which stays open until the process ends. `left_out` is what the JIT had decided for a function with a kernel.
-   The counters are those of the aot trace, and `longest` the function of the entry that held its scheduler for
-   `longest_ns`.
-   `debts` has a row of `stride` numbers for each scheduler, which alone uses it, by the place in `table`, the library's
-   kernels: the steps by which the entries of a kernel fell short of what an entry costs. `owed`, by function index, is
-   their sum over the schedulers, brought up to date by large amounts (settle in vm/aot.c). */
+/* The library of a run, which stays open until the process ends. `kernels` is by function index, NULL for a function
+   without one, and points into `table`, the kernels as the library gave them. `left_out` is what the JIT had decided
+   for a function with a kernel. The counters are those of the aot trace, and `longest` the function of the entry that
+   held its scheduler for `longest_ns`.
+   `debts` has a row of `stride` numbers for each scheduler, which alone uses it, by the place in `table`: the steps by
+   which the entries of a kernel fell short of what an entry costs. `owed`, by function index, is their sum over the
+   schedulers, brought up to date by large amounts (settle in vm/aot.c). */
 typedef struct agc_aot {
   _Atomic(const agc_aot_function *) *kernels;
   agc_jit_left_out *left_out;
@@ -36,12 +36,16 @@ typedef struct agc_aot {
   _Atomic uint32_t longest;
 } agc_aot;
 
-/* The library of PROGRAM when its table is that of the program with this FINGERPRINT (AGC_AOT_FINGERPRINT bytes), else
-   NULL with the reason in WHY (AGC_AOT_WHY bytes). */
-agc_aot *agc_aot_new(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint,
-                     const agc_trace *trace, char *why);
+/* Whether LIBRARY is one of this VM for the program with this FINGERPRINT (AGC_AOT_FINGERPRINT bytes), so its code may
+   run; false with the reason in WHY (AGC_AOT_WHY bytes). */
+bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, const uint8_t *fingerprint, char *why);
 
-/* agc_aot_new of the library in the file at PATH for the program that agc_load took from the N bytes at BYTECODE. */
+/* The library of PROGRAM from one that fits, when the COUNT kernels that FILL gives are of the program, else NULL with
+   the reason in WHY. */
+agc_aot *agc_aot_new(const agc_program *program, uint32_t count, agc_aot_fill *fill, const agc_trace *trace, char *why);
+
+/* agc_aot_fits and agc_aot_new of the library in the file at PATH, for the program that agc_load took from the N bytes at
+   BYTECODE. */
 agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_t n, const char *path,
                       const agc_trace *trace, char *why);
 

@@ -50,7 +50,7 @@ end
 private
 
 # The value of AGC_AOT_VERSION that this file writes C for.
-CONTRACT = 3
+CONTRACT = 4
 
 # The C operator of each opcode with a result and two operands, or one.
 BINARY = {
@@ -423,23 +423,24 @@ end
 def member(unit: Unit, index: Int) -> Kernel.Kernel = unit.members.select { |kernel| kernel.index == index }.first
 
 def table_text(units: Map[Int, Unit], entered: List[Int], bytecode: Bytes) -> String
-  lines = ["static const agc_aot_function functions[] = {"]
-  for index in entered
+  fingerprint = Fingerprint.of(bytecode).to_a.map do |byte| "#{byte}" end
+  lines = [
+    "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {",
+    "  AGC_AOT_VERSION, sizeof(agc_aot_value), #{entered.size},",
+    "  {#{fingerprint.join(", ")}},",
+    "};",
+    "",
+    "AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) {",
+  ]
+
+  for at in 0...entered.size
+    index = entered[at]
     kernel = member(units[index], index)
     function = kernel.function
     sizes = "#{index}, #{function.params}, #{function.slots}, #{kernel.code.size}"
-    lines = lines.push("  {#{sizes}, points#{index}, #{Kernel.points(kernel).size}, enter#{index}},")
+    points = "points#{index}, #{Kernel.points(kernel).size}"
+    lines = lines.push("  agc_aot_row(&to[#{at}], #{sizes}, #{points}, enter#{index});")
   end
 
-  lines = lines.concat(["};", "", "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {"])
-  fingerprint = Fingerprint.of(bytecode).to_a.map do |byte| "#{byte}" end
-  (
-    lines.concat([
-      "  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, #{entered.size},",
-      "  {#{fingerprint.join(", ")}},",
-      "};",
-      "",
-    ])
-      .join("\n")
-  )
+  lines.concat(["}", ""]).join("\n")
 end

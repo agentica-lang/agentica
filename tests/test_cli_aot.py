@@ -9,14 +9,16 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.agentica_test import TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, tool, vm_environment
-from tests.aot_support import SUFFIX
+from tests.agentica_test import (SKIP_HARNESS, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, skip, tool,
+                                 vm_environment)
+from tests.aot_support import GIVES_UP, SUFFIX, many_locals
 from tests.package_support import Workspace
 
 WRAPPER = """\
@@ -58,9 +60,13 @@ NATIVE = re.compile(r"@Native\(pure\)\n")
 CACHE_VARIABLE = "LOCALAPPDATA" if WINDOWS else "XDG_CACHE_HOME"
 
 
+CC = "gcc" if WINDOWS else "cc"
+
+
 class Project:
-    def __init__(self, base, source=HEAD + MAIN):
+    def __init__(self, base, source=HEAD + MAIN, compiler=CC):
         self.base = base
+        self.cc = compiler
         self.cache = base / "cache"
         self.log = base / "compiler.log"
         self.traces = 0
@@ -73,7 +79,9 @@ class Project:
     def compiler(self, mode="builds", *words):
         """The CC of the wrapper, with `words` after the compiler's own."""
         require(" " not in sys.executable + str(self.base), "CC is split at spaces, so no path may have one")
-        real = tool("gcc" if WINDOWS else "cc")
+        real = tool(self.cc)
+        if " " in real:
+            real = self.cc
         return " ".join([sys.executable, str(self.base / "cc.py"), real, str(self.log), mode, *words])
 
     def calls(self, kind):
@@ -120,8 +128,11 @@ def codes(result):
     return [found["code"] for found in notices(result)]
 
 
-def test_run_compile_and_run_of_the_file_give_the_same_with_kernels(tmp_path):
-    project = Project(tmp_path)
+@pytest.mark.parametrize("compiler", ["gcc", "clang"] if WINDOWS else [CC])
+def test_run_compile_and_run_of_the_file_give_the_same_with_kernels(tmp_path, compiler):
+    if compiler == "clang" and shutil.which(compiler) is None:
+        skip(SKIP_HARNESS, "this Windows has no clang")
+    project = Project(tmp_path, compiler=compiler)
     result, trace = project.ok("--aot=off", "main.agc")
     assert (result.stderr, "library" in trace, project.builds()) == ("", False, 0), trace
     result, _ = project.ok("compile", "main.agc", output="compiled main.agc\n")
@@ -137,6 +148,118 @@ def test_run_compile_and_run_of_the_file_give_the_same_with_kernels(tmp_path):
     _, trace = project.ok("run", "--aot=off", "--", "out.agcb")
     assert "library" not in trace, trace
     assert project.builds() == 1
+
+
+def shown(name, *words):
+    """What a tool of the system says, in English."""
+    result = run([tool(name), *words], env={**os.environ, "LC_ALL": "C"})
+    assert result.code == 0, result
+    return result.stdout
+
+
+def writable_sections(library):
+    """The names of the sections of a PE file that can be written and hold something."""
+    said = shown("objdump", "-h", library)
+    rows = re.findall(r"^ *\d+ (\S+) +([0-9a-f]+) .*\n +(.*)$", said, re.M)
+    assert ".text" in {name for name, _, _ in rows}, said
+    return {name for name, size, flags in rows if "ALLOC" in flags and "READONLY" not in flags and int(size, 16)}
+
+
+def needs_of_a_loader(library):
+    """What a library has that only a loader can give it: relocations, imports and writable data, as the tools say it."""
+    if WINDOWS:
+        said = shown("objdump", "-p", library)
+        found = re.findall(r"^\s*DLL Name: .*|^\s*reloc .*\](?! ABSOLUTE).*", said, re.M)
+        # GNU ld keeps the section of the imports with an empty table.
+        return found + sorted(writable_sections(library) - (set() if found else {".idata"}))
+    if TARGET_OS == "darwin":
+        # A relocation needs a segment that can be written.
+        segments = re.findall(r"segname (\S+)\n(?:.*\n){4} +maxprot \S+\n +initprot (\S+)", shown("otool", "-l", library))
+        assert "__TEXT" in dict(segments), segments
+        return ["%s %s" % one for one in segments if int(one[1], 16) & 2] + shown("nm", "-u", library).split()
+    said = shown("readelf", "-rSW", "--dyn-syms", library)
+    sections = re.findall(r"^ *\[ *\d+\] (\S+) +(\S+) +\S+ \S+ ([0-9a-f]+) \S+ +(\w*W\w*) ", said, re.M)
+    assert ".dynamic" in {name for name, *_ in sections}, said
+    relocations = re.findall(r"^[0-9a-f]{12,} .*", said, re.M)
+    # GNU ld for ARM reserves 32 bytes that nothing uses. lld fills a page up with .relro_padding.
+    reserved = sum(int(size, 16) for name, _, size, _ in sections if name in (".got", ".got.plt")) <= 32
+    empty = {".dynamic", ".relro_padding", *([".got", ".got.plt"] if reserved else [])}
+    return relocations + re.findall(r".* UND +\S+.*", said) + [name for name, _, size, _ in sections
+                                                              if name not in empty and int(size, 16)]
+
+
+NEEDY = """\
+#include <stdlib.h>
+int one = 1;
+int *table[] = {&one, &one};
+void *wanted(void) { return malloc((size_t)one); }
+"""
+# One item that the tools show for each need. On macOS the writable segment stands for the relocations too.
+NEEDS = ["DLL Name: ", " DIR64", ".data"] if WINDOWS else ["_malloc", "__DATA"] if TARGET_OS == "darwin" else [
+    " UND malloc", " R_", ".data"]
+
+
+def test_the_needs_of_a_library_are_found(tmp_path):
+    """The check of the next test sees each kind in a library that has them all."""
+    (tmp_path / "needy.c").write_text(NEEDY, encoding="utf-8")
+    library = tmp_path / ("needy" + SUFFIX)
+    made = run([tool(CC), "-shared", *([] if WINDOWS else ["-fPIC"]), "-o", library, tmp_path / "needy.c"])
+    assert made.code == 0, made.stderr
+    found = needs_of_a_loader(library)
+    assert [need for need in NEEDS if not any(need in one for one in found)] == [], found
+
+
+# What a C compiler could turn into data with addresses or a call of its library, beside the kernels of GIVES_UP: a jump
+# table, constants of Float, a search and a large frame.
+BARE = GIVES_UP.replace("def main()", """\
+def arms(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    case i %% 16
+%s      _ -> total = total %% 1000003
+    end
+  end
+
+  total
+end
+
+def floats(n: Int) -> Float
+  total = 0.1
+  for i in 0...n
+    total = total * 0.99999 + i.to_f / 3.3 - 1.0e-9
+  end
+
+  total
+end
+
+def lines(data: Bytes) -> Int
+  at = 0
+  while at < data.size
+    at = data.index(10, at).unwrap! + 1
+  end
+
+  at
+end
+
+%s
+def main()""" % ("".join("      %d -> total = total %s\n" % (at, ["* 3 + 1", "- 17", "+ i * %d" % at, "/ 2"][at % 4])
+                         for at in range(15)), many_locals())).replace("  puts(1)\n", """\
+  puts(arms(5000))
+  puts(floats(5000))
+  puts(lines("a\\n\\nbc\\n".bytes))
+  puts(locals(3, 500))
+""")
+
+
+@pytest.mark.parametrize("name", ["gcc"] if WINDOWS else ["gcc", "clang"])
+def test_the_library_needs_nothing_of_a_loader(tmp_path, name):
+    project = Project(tmp_path, BARE, name)
+    project.ok("compile", "main.agc", "-o", "out.agcb", output="")
+    assert needs_of_a_loader(tmp_path / ("out.agcb" + SUFFIX)) == []
+    bytecode, _ = project.run("run", "--aot=off", "--", "out.agcb")
+    assert (bytecode.code, bytecode.stdout.count("\n")) == (0, 4), bytecode
+    _, trace = project.ok("run", "--", "out.agcb", output=bytecode.stdout)
+    assert ran_kernels(trace) and "give_ups=0" in trace, trace
 
 
 # A repeated option is the mistake that it is for the other options, with their exit code.

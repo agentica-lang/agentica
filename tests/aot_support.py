@@ -9,8 +9,10 @@ from tests.agentica_test import ROOT, TARGET_OS, WINDOWS, compile_agc, run, run_
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 # What `compile -o FILE.agcb` adds to the name of the file for its library.
 SUFFIX = ".aot.dll" if WINDOWS else ".aot.dylib" if TARGET_OS == "darwin" else ".aot.so"
-FLAGS = ["-std=c11", "-ffp-contract=off", "-shared", "-Wall", "-Wextra", "-Werror",
-         *([] if WINDOWS else ["-fvisibility=hidden", "-fPIC"])]
+# Those of kernel_arguments in compiler/io/native_build.agc, with every warning.
+FLAGS = ["-std=c11", "-ffp-contract=off", "-ffreestanding", "-fno-stack-protector", "-nostdlib", "-shared", "-Wall",
+         "-Wextra", "-Werror", *([] if WINDOWS else ["-fvisibility=hidden", "-fPIC"])]
+LIBS = ["-lgcc"] if WINDOWS else ["-lSystem"] if TARGET_OS == "darwin" else []
 
 
 def compile_translator(folder):
@@ -37,7 +39,7 @@ class Library:
         self.bytecode = compile_agc(path, folder / "program.agcb")
         # Beside the .agcb, where `agentica run` looks for it.
         self.library = folder / ("program.agcb" + SUFFIX)
-        made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c"])
+        made = run([cc, *FLAGS, *flags, "-I", ROOT / "vm", "-o", self.library, folder / "program.c", *LIBS])
         assert made.code == 0, made.stderr
 
 

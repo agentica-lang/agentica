@@ -722,17 +722,25 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   (`compiler/app/kernels.agc`) and builds it as a native module is built
   (`compiler/io/native_build.agc`), so the key of the library has the C, the
   header (embedded in the binary), the compiler and its flags.
+- **Code without a loader.** The code of a library has no relocation, no import
+  and no writable data, so it runs at any address. The library has no table with
+  pointers: `agentica_aot_fill` writes the table into memory of the VM. The VM
+  gives `memchr` in the call record, and the header has its own `memset` and the
+  like, for `-ffreestanding -nostdlib`. On Windows only gcc gets those flags:
+  the library of another compiler, such as clang, is a usual DLL that links the
+  C library.
 - **Where the VM finds it.** The front end hands the path over with the program
   (`--aot-library`, which `agentica run` does not take); `run -- F.agcb` looks
   beside the file. It is a file of its own, not a section of the bytecode: a
   `.agcb` runs on any system, a library on one.
 - **Loading.** `vm/aot_library.c` opens the library and hashes the bytes that
-  the program was loaded from; `vm/aot.c` checks the table and keeps the kernels
-  by function index (`rt->aot`). Any failure leaves the program as bytecode,
-  with a reason in the `aot` trace. No library is taken by the front end, in a
-  session, by a process with more rights than its user, with `--aot=off`, any
-  `--deny-*` flag or `--sandbox`, or when one scheduler runs on a main thread
-  with less stack than `AGC_AOT_STACK` and a bit more.
+  the program was loaded from; `vm/aot.c` calls nothing of the library before its
+  version, value size and hash fit, then has the table filled, checks it and
+  keeps the kernels by function index (`rt->aot`). Any failure leaves the
+  program as bytecode, with a reason in the `aot` trace. No library is taken by
+  the front end, in a session, by a process with more rights than its user, with
+  `--aot=off`, any `--deny-*` flag or `--sandbox`, or when one scheduler runs on
+  a main thread with less stack than `AGC_AOT_STACK` and a bit more.
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
   turn after a `Task.pass`) is a reload of the turn loop, and `run_compiled`
   looks for the kernel there, before the JIT's code. A run with a library always

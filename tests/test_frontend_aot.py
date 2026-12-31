@@ -203,7 +203,7 @@ end
 """}, "--version=any", "--c")
     output = outputs["entered"]
     assert names(output, "entered") == ["calls", "far"] and names(output, "idle") == ["plain"]
-    assert "functions, 2,\n" in output
+    assert "sizeof(agc_aot_value), 2,\n" in output
 
 
 def test_a_program_with_no_mark_gives_nothing(stage):

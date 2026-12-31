@@ -8,7 +8,7 @@ idle fn5 "alone"
 #define AGC_AOT_GENERATED
 #include "agentica_aot.h"
 
-_Static_assert(AGC_AOT_VERSION == 3 && AGC_AOT_REGISTERS == 128, "another contract");
+_Static_assert(AGC_AOT_VERSION == 4 && AGC_AOT_REGISTERS == 128, "another contract");
 
 static agc_aot_status f0_grid(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0, agc_aot_value r1, agc_aot_value r2);
 static agc_aot_status f1_fib(agc_aot_call *call, uint32_t depth, agc_aot_value *frame, agc_aot_value *result, agc_aot_value r0);
@@ -496,17 +496,17 @@ static agc_aot_status enter7(agc_aot_call *call, agc_aot_value *frame) {
 
 static const uint32_t points7[] = {0};
 
-static const agc_aot_function functions[] = {
-  {0, 3, 12, 72, points0, 2, enter0},
-  {1, 1, 5, 19, points1, 1, enter1},
-  {3, 1, 3, 13, points3, 1, enter3},
-  {4, 1, 3, 13, points4, 1, enter4},
-  {6, 2, 13, 43, points6, 2, enter6},
-  {7, 1, 8, 29, points7, 1, enter7},
-};
-
 AGC_AOT_EXPORT const agc_aot_library agentica_aot = {
-  AGC_AOT_VERSION, sizeof(agc_aot_value), functions, 6,
+  AGC_AOT_VERSION, sizeof(agc_aot_value), 6,
   {FINGERPRINT},
 };
+
+AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) {
+  agc_aot_row(&to[0], 0, 3, 12, 72, points0, 2, enter0);
+  agc_aot_row(&to[1], 1, 1, 5, 19, points1, 1, enter1);
+  agc_aot_row(&to[2], 3, 1, 3, 13, points3, 1, enter3);
+  agc_aot_row(&to[3], 4, 1, 3, 13, points4, 1, enter4);
+  agc_aot_row(&to[4], 6, 2, 13, 43, points6, 2, enter6);
+  agc_aot_row(&to[5], 7, 1, 8, 29, points7, 1, enter7);
+}
 

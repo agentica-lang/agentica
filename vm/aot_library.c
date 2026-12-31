@@ -8,6 +8,7 @@
 #include "ffi_os.h"
 
 #include <stdio.h>
+#include <string.h>
 #ifdef __ELF__
 #include <link.h>
 #endif
@@ -64,5 +65,10 @@ agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_
   }
   /* A library that is then refused stays open: nothing closes one that agc_ffi_symbol opened. */
   const agc_aot_library *library = agc_ffi_symbol(path, "agentica_aot", why, AGC_AOT_WHY);
-  return library ? agc_aot_new(program, library, own, trace, why) : NULL;
+  if (!library || !agc_aot_fits(program, library, own, why)) return NULL;
+  void *found = agc_ffi_symbol(path, "agentica_aot_fill", why, AGC_AOT_WHY);
+  if (!found) return NULL;
+  agc_aot_fill *fill;
+  memcpy(&fill, &found, sizeof fill);
+  return agc_aot_new(program, library->count, fill, trace, why);
 }
