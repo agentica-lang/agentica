@@ -652,7 +652,11 @@ one exit path are as in §16.1 to §16.6. What differs:
   other program starts one, and the front end never runs this way.
   - The main thread blocks the stop signals and SIGWINCH before the VM thread
     exists, and the VM thread puts the old mask back, so none of those is
-    handled on the main thread; it does not block any other signal. It leaves
+    handled on the main thread; it does not block any other signal. macOS
+    leaves a signal that every thread blocks on the main thread, so there a
+    signal thread waits for those and sends them to the VM thread
+    (`agc_io_relay_stop`, `vm/loop.c`); Linux keeps one pending on the process,
+    and the VM thread gets it when it opens its mask. The main thread leaves
     the collector once the VM thread is registered and keeps the `agc_vm` alive,
     so a collection never stops it. N = 1 needs `agc_gc_allow_threads` here.
   - It then serves the **main pool**: a compute pool that starts no thread and

@@ -1121,6 +1121,10 @@ void agc_io_wake_main(agc_vm *vm);
 #if !defined(_WIN32)
 void agc_io_block_stop(sigset_t *saved);
 #endif
+#if defined(__APPLE__)
+/* The body of the signal thread of UI mode; TO points to the agc_sys_thread of the loop's thread. */
+_Noreturn void agc_io_relay_stop(void *to);
+#endif
 struct uv_work_s;
 /* uv_queue_work with the stop signals blocked while it may start the pool threads, so they inherit the mask and a
    stop signal reaches the loop's thread only (nothing to block on Windows). */
