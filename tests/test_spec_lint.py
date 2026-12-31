@@ -760,7 +760,8 @@ def test_a_nesting_that_comes_from_a_generic_or_a_local_is_quiet(tmp_path):
     assert suggested(tmp_path / "not_nested.agc", NOT_NESTED) == {}
 
 
-# `lint --aot`: a function of each kind. `count` is called by `outer`, which fits, and `shared` by `main` too.
+# `lint --aot`: a function of each kind. `count` is called by `outer`, which fits, and `shared` by `main` too; `even` and
+# `odd` are a circle that fits, `up` and `down` one with a single reason against it.
 AOT = """struct Point
   x: Int
 end
@@ -859,6 +860,60 @@ end
 
 def no_loop(n: Int) -> Int = n + 1
 
+def pausing(n: Int) -> Int
+  total = 0
+  while total < n
+    total += 1
+    if total % 1000 == 0
+      Task.pass()
+    end
+  end
+
+  total
+end
+
+def even(n: Int) -> Int
+  return 0 if n < 1
+
+  1 + odd(n - 1)
+end
+
+def odd(n: Int) -> Int
+  return 1 if n < 1
+
+  2 + even(n - 1)
+end
+
+def tallied(n: Int, counts: Map[Int, Int]) -> Int
+  total = 0
+  for i in 0...n
+    total += counts.get(i, 0) + counts[i]
+  end
+
+  total
+end
+
+def up(n: Int) -> Int
+  return n.abs if n < 1
+
+  1 + down(n - 1)
+end
+
+def down(n: Int) -> Int
+  return 1 if n < 1
+
+  2 + up(n - 1)
+end
+
+def builds_too(n: Int, point: Point) -> Int
+  total = 0
+  for i in 0...n
+    total += point.x + Point(x: i).x
+  end
+
+  total
+end
+
 def generic[T](xs: List[T]) -> Int
   total = 0
   for _ in xs
@@ -883,15 +938,17 @@ def aot_places(document):
 
 def test_aot_names_the_functions_worth_a_mark_and_those_with_one_reason_against_it(tmp_path):
     (tmp_path / "app.agc").write_text(AOT, encoding="utf-8")
-    fits = [("LINT-AOT-FITS", *where(AOT, "def %s(" % name)) for name in ["worth", "fib", "shared", "outer"]]
-    nearly = [("LINT-AOT-NEARLY", *where(AOT, reason)) for reason in ["point: Point", "i.pow(2)", "squared(i)"]]
+    fits = [("LINT-AOT-FITS", *where(AOT, "def %s(" % name)) for name in ["worth", "fib", "shared", "outer", "pausing", "even"]]
+    nearly = [("LINT-AOT-NEARLY", *where(AOT, reason)) for reason in
+              ["point: Point", "i.pow(2)", "squared(i)", "counts: Map", "n.abs", "up(n - 1)"]]
     document = report(lint_json("--aot", "app.agc", cwd=tmp_path), 0)
-    assert aot_places(document) == fits + nearly
+    found = aot_places(document)
+    assert found == sorted(fits + nearly, key=lambda place: place[1:])
     plain = lint("app.agc", "--aot", cwd=tmp_path)
     assert (plain.code, plain.stderr) == (0, "")
     lines = plain.stdout.splitlines()
-    assert [line.split(" ")[:2] for line in lines[:-1]] == [["app.agc:%d:%d" % found[1:], found[0]] for found in fits + nearly]
-    assert lines[-1] == "lint: 7 suggestions in 1 of 1 file"
+    assert [line.split(" ")[:2] for line in lines[:-1]] == [["app.agc:%d:%d" % found[1:], found[0]] for found in found]
+    assert lines[-1] == "lint: 12 suggestions in 1 of 1 file"
     assert lint("--aot", "--strict", "app.agc", cwd=tmp_path).code == 1
 
 
@@ -931,3 +988,28 @@ def test_aot_reads_a_project_and_shows_the_problem_of_a_file_that_does_not_check
     assert plain.stdout.splitlines()[-1].startswith("lint failed: 2 of 5 files could not be checked; 1 suggestion")
     clean = lint("--aot", "quiet.agc", cwd=tmp_path)
     assert (clean.code, clean.stdout, clean.stderr) == (0, "lint ok: 1 file\n", "")
+
+
+def test_aot_asks_a_file_alone_when_its_problem_in_a_group_may_come_from_another(tmp_path):
+    loop = "  total = 0\n  while total < n\n    total += 1\n  end\n\n"
+    counts = f"def %s(n: Int) -> Int\n{loop}  total\nend\n"
+    texts = {
+        "template.agc": "def shown[T](value: T) -> Int\n  total = 0\n  comptime for field in T.members\n"
+                        "    total += value[field]\n  end\n\n  total\nend\n",
+        "host_a.agc": "host module Db\n  def get(n: Int) -> Int\nend\n\n" + counts % "a",
+        "host_b.agc": "host module Db\n  def get(n: Int) -> Int\nend\n\n" + counts % "b",
+        "marked.agc": "@Native(pure, file)\n\n" + counts % "marked",
+        "a_test.agc": 'import B from "b_test"\n\ndef test_a() -> Result[Void]\n  return error("no") if B.one() != 1\n\n  ok()\nend\n',
+        "b_test.agc": f"def one() -> Int = 1\n\ndef test_b() -> Result[Void]\n  n = 9\n{loop}  ok()\nend\n",
+    }
+    for name, kind, value in [("good", "Int", "n"), ("bad", "List[Int]", "[n]")]:
+        texts[f"{name}.agc"] = (f'import Template from "template"\n\nstruct Of\n  x: {kind}\nend\n\n'
+                                f"def of(n: Int) -> Int = Template.shown(Of(x: {value}))\n\n" + counts % name)
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    document = report(lint_json("--aot", cwd=tmp_path), 1)
+    entries = {entry["file"]: entry for entry in document["files"]}
+    assert [name for name, entry in entries.items() if "diagnostic" in entry] == ["bad.agc"]
+    listed = {name: [found["code"] for found in entry["suggestions"]]
+              for name, entry in entries.items() if entry.get("suggestions")}
+    assert listed == {name: ["LINT-AOT-FITS"] for name in ["good.agc", "host_a.agc", "host_b.agc"]}

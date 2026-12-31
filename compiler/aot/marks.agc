@@ -20,11 +20,12 @@ struct Marks
   against: Map[String, List[Against]] = {}
 end
 
-## Why a parameter or the result of a function keeps it out of C, with its place and the tag of its type.
+## Why a parameter or the result of a function keeps it out of C, with its place. register is that of the parameter,
+## which is its number, and -1 for the result.
 struct Against
   reason: String
   span: Source.Span
-  tag: String
+  register: Int
 end
 
 ## The marks of a program as if each function of its roots that could take one had it. unmarked has those that do not:
@@ -160,19 +161,19 @@ end
 
 def reasons(checked: Checker.Checked, node: Ast.FunctionDecl) -> List[Against]
   found: List[Against] = []
-  for param in node.params
-    type = bound(checked, param.id)
-    next if taken?(type)
+  for register in 0...node.params.size
+    param = node.params[register]
+    next if taken?(bound(checked, param.id))
 
     reason = "has a parameter that is not #{TAKEN}: #{param.name}"
-    found = found.push(Against(reason: reason, span: param.span, tag: Types.tag(type)))
+    found = found.push(Against(reason: reason, span: param.span, register: register))
   end
 
   # The VM takes a number, a Bool or nothing back.
   result = Types.tag(bound(checked, node.result.id))
   return found if result != "List" and result != "Bytes"
 
-  found.push(Against(reason: "returns a #{result}", span: node.result.span, tag: result))
+  found.push(Against(reason: "returns a #{result}", span: node.result.span, register: -1))
 end
 
 def taken?(type: Types.Type) -> Bool

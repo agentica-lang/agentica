@@ -33,10 +33,14 @@ def suggestions(program: Ir.Program, asked: Marks.Asked) -> List[Problems.Proble
     told = told.push(suggestion(program, FITS, message, function.file, function.span))
   end
 
+  calls = calls_of(program)
+  group = Graph.groups(calls.keys, calls)
+  sizes = group.values.tally
   for refusal in found.refused
     function = program.functions[refusal.function]
-    next if !asked.unmarked.include?(function.name) or !repeats?(program, refusal.function)
-    next if !lone?(program, asked.marks, refusal.function)
+    next if !asked.unmarked.include?(function.name)
+    next if sizes[group[refusal.function]] == 1 and !repeats?(program, refusal.function)
+    next if !lone?(program, asked.marks, calls, refusal.function)
 
     # The default value of a field or a parameter may be in another file.
     span = function.span
@@ -73,9 +77,11 @@ def outermost(program: Ir.Program, planned: Emit.Plan) -> List[Int]
 
   first = planned.entered.select do |index| outside.include?(index) or !inner.include?(index) end
   # What is left is in a circle that nothing else calls.
+  covered = Graph.reached(planned.edges, first)
   for index in planned.entered
-    if !Graph.reached(planned.edges, first).include?(index)
+    if !covered.include?(index)
       first = first.push(index)
+      covered = covered.union(Graph.reached(planned.edges, [index]))
     end
   end
 
@@ -92,9 +98,23 @@ def repeats?(program: Ir.Program, index: Int) -> Bool
   !kernel.heads.empty? or kernel.calls.include?(index)
 end
 
-# Whether a function that does not fit has one reason, those of all that it calls included. With none, the reason is
-# its size, which counts only when there is no other.
-def lone?(program: Ir.Program, marks: Marks.Marks, index: Int) -> Bool
+# The functions that each function calls, those of the prelude aside: a call of one is a reason of the caller.
+def calls_of(program: Ir.Program) -> Map[Int, List[Int]]
+  found: Map[Int, List[Int]] = {}
+  for index in 0...program.functions.size
+    called = Fit.candidate_of(program, index).calls.map { |call| call.function }.uniq
+    found = found.put(
+      index,
+      called.select do |callee| !program.functions[callee].name.start_with?(prelude_name("")) end,
+    )
+  end
+
+  found
+end
+
+# Whether a function that does not fit has one reason, those of all that it calls included. None is the size of a
+# circle of tail calls.
+def lone?(program: Ir.Program, marks: Marks.Marks, calls: Map[Int, List[Int]], index: Int) -> Bool
   count = 0
   seen: Set[Int] = Set.new([])
   waiting = [index]
@@ -105,13 +125,15 @@ def lone?(program: Ir.Program, marks: Marks.Marks, index: Int) -> Bool
     next if seen.include?(current)
 
     seen = seen.add(current)
-    calls = Fit.candidate_of(program, current).calls.map { |call| call.function }.uniq
-    own = calls.select do |callee| !program.functions[callee].name.start_with?(prelude_name("")) end
     count += Fit.own_reasons(program, marks, current, 2).size
-    count += own.count do |callee| Fit.candidate_of(program, callee).passes end
+    count += calls[current].count do |callee| Fit.candidate_of(program, callee).passes end
+    if count < 2 and Fit.too_large?(program, current)
+      count += 1
+    end
+
     return false if count > 1
 
-    waiting = waiting.concat(own)
+    waiting = waiting.concat(calls[current])
   end
 
   true

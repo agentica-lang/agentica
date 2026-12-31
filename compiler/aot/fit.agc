@@ -76,27 +76,24 @@ def fit(program: Ir.Program, marks: Marks.Marks) -> Fit
   Fit(fits: fitting(found, marked), refused: refused)
 end
 
-## The first `limit` different reasons of a function itself, its calls of other functions aside. What the body does
-## with a parameter of a type that has no C is the reason of the parameter.
+## The first `limit` different reasons of a function itself, its calls of other functions aside. An instruction that
+## reads a parameter of a type that has no C is no other reason than the parameter.
 def own_reasons(program: Ir.Program, marks: Marks.Marks, index: Int, limit: Int) -> List[Reason]
   function = program.functions[index]
+  body = function.body
   found = signature_reasons(marks, function)
   known = Set.new(found.map do |reason| reason.text end)
-  for against in marks.against.get(function.name, [])
-    if TAG_OPS.has_key?(against.tag)
-      known = known.add(REASONS[TAG_OPS[against.tag]])
-    end
-  end
-
-  for at in 0...function.body.size
+  untaken = marks.against.get(function.name, []).map do |against| against.register end
+  results = body.select do |instr| instr.op == "call-builtin" and RESULTS.include?(instr.name) end
+  for at in 0...body.size
     return found.take(limit) if found.size >= limit
 
-    instr = function.body[at]
-    bad = instr_reason(program, function.body, at)
-    next if bad.none?
+    instr = body[at]
+    bad = instr_reason(program, body, at)
+    next if bad.none? or reads?(body, at, untaken)
 
     reason = Reason(text: bad.unwrap!, file: instr.file, span: instr.spans[0])
-    result = result_around(function.body, instr)
+    result = result_around(results, instr)
     if result.some?
       reason = reason.with(text: RESULT_REASON, span: result.unwrap!)
     end
@@ -109,6 +106,9 @@ def own_reasons(program: Ir.Program, marks: Marks.Marks, index: Int, limit: Int)
 
   found.take(limit)
 end
+
+## Whether the C function would be too long for a C compiler.
+def too_large?(program: Ir.Program, index: Int) -> Bool = size_reason([Kernel.of(program, index)]).some?
 
 ## The calls of a function, and whether it calls Task.pass.
 def candidate_of(program: Ir.Program, index: Int) -> Candidate
@@ -144,11 +144,14 @@ REASONS = {
   "div-u": "uses a UInt64", "mod-u": "uses a UInt64", "lt-u": "uses a UInt64", "le-u": "uses a UInt64",
 }
 
-# An operation of REASONS that a value of each type is for, by the tag of the type.
-TAG_OPS = {
-  "Struct": "struct", "Map": "map", "Enum": "enum", "Optional": "enum", "Result": "try", "Fn": "closure",
-  "Range": "range", "UInt64": "add-u",
+# The operand that an operation of REASONS reads, by its place in Instr.args. The operations of WINDOWS read their
+# first one from the first register of a window, where a move puts it.
+READS = {
+  "field": 1, "map-get": 1, "is-variant": 1, "payload": 1, "is-ok": 1, "result-value": 1, "range-bounds": 1,
+  "jump-variant": 0,
 }
+
+WINDOWS = Set.new(["call-builtin", "call-value", "call", "tail-call"])
 
 OTHER_REASON = "uses an operation that has no C"
 
@@ -350,12 +353,31 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
   Verdict.Refused(refusal(index, program.functions[index], reasons[0].file, reasons[0].span, reasons[0].text))
 end
 
+# Whether the instruction reads one of `registers` as its first operand.
+def reads?(body: List[Ir.Instr], at: Int, registers: List[Int]) -> Bool
+  instr = body[at]
+  return false if registers.empty?
+  return registers.include?(instr.args[READS[instr.op]]) if READS.has_key?(instr.op)
+  return false if !WINDOWS.include?(instr.op)
+
+  before = at - 1
+  while before >= 0 and body[before].op != "label"
+    if body[before].op == "move" and body[before].args[0] == instr.args[0]
+      return registers.include?(body[before].args[1])
+    end
+
+    before -= 1
+  end
+
+  false
+end
+
 # The place of the `ok(...)` or `error(...)` that the instruction is an argument of: the message of an error is
 # a String, but the Result is what cannot be.
-def result_around(body: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span]
+def result_around(results: List[Ir.Instr], instr: Ir.Instr) -> Optional[Source.Span]
   inner = instr.spans[0]
-  for other in body
-    next if other.op != "call-builtin" or !RESULTS.include?(other.name) or other.file != instr.file
+  for other in results
+    next if other.file != instr.file
 
     outer = other.spans[0]
     return some(outer) if in_order?(outer.start, inner.start) and in_order?(inner.stop, outer.stop)

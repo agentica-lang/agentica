@@ -16,6 +16,7 @@ import Linker from "../modules/linker"
 import Modules from "../modules/modules"
 import TestFiles from "../modules/test_files"
 import SymbolPaths from "../query/symbol_paths"
+import Ast from "../syntax/ast"
 import CliLint from "cli_lint"
 
 ## The entry of each file of `roots`, in that order.
@@ -34,7 +35,8 @@ def entries(settings: Env.Settings, roots: List[SymbolPaths.Root]) -> List[CliLi
 
   for places in CheckGroup.projects(settings.workspace, readable)
     for batch in CheckGroup.batches(settings.workspace, readable, places, ROOM)
-      found = together(settings, batch.map { |at| readable[at] }, typed, found)
+      paths = batch.map do |at| readable[at] end
+      found = settled(settings, paths, typed, Grouped(entries: found, parses: Modules.no_parses()))
     end
   end
 
@@ -47,90 +49,163 @@ private
 # before it. Each MiB takes about 200 MB of memory.
 ROOM = 4_194_304
 
-# What one program gave: the suggestions of all its files, or its problems.
-enum Outcome
-  Done(List[Problems.Problem])
-  Failed(List[Problems.Problem])
+# The entries so far, and the trees that the next program may take.
+struct Grouped
+  entries: Map[String, CliLint.Entry]
+  parses: Modules.Parses
 end
 
-# The entries of files that are one program. The files that reach a problem get it and are left out, and the others are
-# tried again. `typed` has the name of each file of the run by its canonical path, and `before` the entries so far.
-def together(
+# What one program gave: the suggestions of all its files, or its problems. The second list has those in the body of
+# a function as it is written, which each file that reaches it has. Any other may come from another file: an instance
+# of a template is a problem of who asks for it.
+enum Outcome
+  Done(List[Problems.Problem])
+  Failed(List[Problems.Problem], List[Problems.Problem])
+end
+
+# The entries of `before` and those of `paths`. The files that a group has no answer for are asked again in two halves,
+# down to one file alone, so one file that breaks a template costs few programs.
+def settled(
   given: Env.Settings,
   paths: List[String],
   typed: Map[String, String],
-  before: Map[String, CliLint.Entry],
+  before: Grouped,
 ) -> Map[String, CliLint.Entry]
-  settings = TestFiles.for_root(given, paths[0])
-  roots = Modules.load_roots(paths, settings, Modules.no_parses())
-  programs = Linker.link_roots(roots, settings)
-  entries = before
-  for left in programs.skipped
-    entries = entries.put(left.root, rejected(typed, left.root, Front.link_problem(left.failure)))
-  end
+  return before.entries.put(paths[0], alone(given, paths[0], typed, before.parses)) if paths.size == 1
 
-  linked = Together.of(programs, 1)
-  return entries if linked.none?
+  group = together(given, paths, typed, before)
+  rest = paths.select do |path| !group.entries.has_key?(path) end
+  return group.entries if rest.empty?
+  return settled(given, rest, typed, group) if rest.size == 1
+
+  half = rest.size / 2
+  first = settled(given, rest.take(half), typed, group)
+  settled(given, rest.drop(half), typed, group.with(entries: first))
+end
+
+# `before` with the entries of several files, without those of the files that a smaller program has to tell. `typed`
+# has the name of each file of the run by its canonical path.
+def together(given: Env.Settings, paths: List[String], typed: Map[String, String], before: Grouped) -> Grouped
+  settings = TestFiles.for_root(given, paths[0])
+  read = Modules.load_group(paths, settings, false, before.parses)
+  entries = before.entries
+  linked = Together.of(Linker.link_roots(read.roots, settings), 1)
+  return Grouped(entries: entries, parses: read.parses) if linked.none?
 
   group = linked.unwrap!
-  left = group.program.roots
+  alike = read.roots.entries.all? do |entry: Modules.Entry| entry.alike end
+  left = group.program.roots.select do |root|
+    !group.reached[root].any? do |key| read.roots.loaded.mixed.include?(key) end
+  end
+
   while !left.empty?
     case outcome(Together.slice(group, left), settings)
       Outcome.Done(suggestions) ->
         for root in left
-          own = suggestions.select do |problem| problem.file == group.modules[root].file end
-          entries = entries.put(typed[root], answered(typed[root], own))
+          entries = entries.put(typed[root], answered(typed[root], group.modules[root].file, suggestions))
         end
 
         left = []
-      Outcome.Failed(problems) ->
-        # The copies of the templates of all the files share one budget.
-        if left.size > 1 and problems[0].code == "CHECK-EXPANSION-LIMIT"
-          names = left.map do |root| typed[root] end
-          half = names.size / 2
-          entries = together(given, names.take(half), typed, entries)
-          return together(given, names.drop(half), typed, entries)
+      Outcome.Failed(problems, known) ->
+        passed = Together.without(group, left, files_of(problems))
+        sure: List[Problems.Problem] = []
+        for problem in problems
+          if alike and known.include?(problem)
+            sure = sure.push(problem)
+            next
+          end
+
+          # What the file of the problem has alone, all that reach it have.
+          own = left.find { |root| group.modules[root].file == problem.file }.unwrap_or("")
+          next if own == ""
+
+          if !entries.has_key?(typed[own])
+            entries = entries.put(typed[own], alone(given, typed[own], typed, read.parses))
+          end
+
+          if failed_with?(entries[typed[own]], problem)
+            sure = sure.push(problem)
+          end
         end
 
-        passed = Together.without(group, left, Set.new(problems.map do |problem| problem.file end))
-        if passed.size == left.size
-          passed = []
-        end
+        unsure = files_of(problems.select { |problem| !sure.include?(problem) })
+        for root in Together.without(group, left, unsure)
+          first = group.reached[root].find do |key| files_of(sure).include?(group.modules[key].file) end
+          next if !first.ok?
 
-        for root in left
-          next if passed.include?(root)
-
-          files = Set.new(group.reached[root].map do |key| group.modules[key].file end)
-          problem = problems.find { |problem| files.include?(problem.file) }.unwrap_or(problems[0])
+          problem = sure.find { |problem| problem.file == group.modules[first.unwrap!].file }.unwrap!
           entries = entries.put(typed[root], rejected(typed, typed[root], problem))
         end
+
+        # A problem in a file that no root reaches says nothing of any.
+        break if passed.size == left.size
 
         left = passed
     end
   end
 
-  entries
+  Grouped(entries: entries, parses: read.parses)
 end
+
+# The entry of one file as a program of its own.
+def alone(given: Env.Settings, path: String, typed: Map[String, String], parses: Modules.Parses) -> CliLint.Entry
+  settings = TestFiles.for_root(given, path)
+  programs = Linker.link_roots(Modules.load_roots([path], settings, parses), settings)
+  return rejected(typed, path, Front.link_problem(programs.skipped[0].failure)) if programs.linked.none?
+
+  linked = programs.linked.unwrap!
+  case outcome(linked, settings)
+    Outcome.Failed(problems, _) -> rejected(typed, path, problems[0])
+    Outcome.Done(suggestions) -> answered(path, linked.modules[0].file, suggestions)
+  end
+end
+
+def failed_with?(entry: CliLint.Entry, problem: Problems.Problem) -> Bool
+  case entry
+    CliLint.Entry.Unparsed(_, found) -> found.code == problem.code and found.span == problem.span
+    _ -> false
+  end
+end
+
+def files_of(problems: List[Problems.Problem]) -> Set[String] = Set.new(problems.map do |problem| problem.file end)
 
 def outcome(linked: Linker.Linked, settings: Env.Settings) -> Outcome
   case Checker.check_recovering(linked, settings)
-    Checker.Recovering.Failed(problem) -> Outcome.Failed([problem])
+    Checker.Recovering.Failed(problem) -> Outcome.Failed([problem], [])
     Checker.Recovering.Done(found) ->
-      return Outcome.Failed(found.problems) if !found.problems.empty?
+      return Outcome.Failed(found.problems, in_bodies(linked, found)) if !found.problems.empty?
 
       case Lowering.lower(linked, found.checked)
-        Lowering.Lowered.Failed(problem) -> Outcome.Failed([problem])
+        Lowering.Lowered.Failed(problem) -> Outcome.Failed([problem], [])
         Lowering.Lowered.Done(program) ->
           Outcome.Done(NativeFit.suggestions(program, Marks.asked(linked, found.checked)))
       end
   end
 end
 
+def in_bodies(linked: Linker.Linked, found: Checker.Recovered) -> List[Problems.Problem]
+  files: Map[String, String] = {}
+  for module in linked.modules
+    for decl in module.declarations
+      case decl
+        Ast.Decl.Function(node) -> files = files.put(node.name, module.file)
+        _ -> next
+      end
+    end
+  end
+
+  places = (0...found.problems.size).to_a.select do |at| files.get(found.failed[at], "") == found.problems[at].file end
+
+  places.map do |at| found.problems[at] end
+end
+
 def rejected(typed: Map[String, String], path: String, problem: Problems.Problem) -> CliLint.Entry
   CliLint.Entry.Unparsed(path, problem.with(file: typed.get(problem.file, problem.file)))
 end
 
-def answered(path: String, found: List[Problems.Problem]) -> CliLint.Entry
+# `file` is the name of the file at `path` in its program.
+def answered(path: String, file: String, suggestions: List[Problems.Problem]) -> CliLint.Entry
+  found = suggestions.select do |problem| problem.file == file end
   return CliLint.Entry.Clean(path) if found.empty?
 
   CliLint.Entry.Suggested(path, found.map { |problem| DiagnosticModel.of_problem(problem.with(file: path)) })
