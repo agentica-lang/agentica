@@ -53,14 +53,16 @@ def tail_if_task(kind, yes, no):
 
 
 GIVERS = ("struct Twin[T]\n  a: T\n  b: T\nend\n\ndef small() -> Int8 = 3\n\ndef show[T](x: T) -> T = x\n\n"
-          "def with_lock[T](f: Fn[T]) -> T = f.call()\n\n")
+          "def with_lock[T](f: Fn[T]) -> T = f.call()\n\n"
+          "def fold[T, U](xs: List[T], first: U, f: Fn[U, U]) -> U = f.call(first)\n\n"
+          "def apply[T](f: Fn[Result[T]]) -> Result[T] = f.call()\n\n")
 
 
-def tail_branches(*branches):
-    """A program that gives a Task[Void] whose block is one `if` with these branches, each a list of lines."""
+def tail_branches(*branches, kind="Task[Void]", call="Task.spawn do"):
+    """A program that gives a KIND whose block is one `if` with these branches, each a list of lines."""
     heads = ["if n == 0"] + ["elsif n == %d" % at for at in range(1, len(branches) - 1)] + ["else"]
     lines = [line for head, body in zip(heads, branches) for line in [head, *("  " + text for text in body)]]
-    return GIVERS + main_with("  start(1)\n", "def start(n: Int) -> Task[Void]\n  Task.spawn do\n"
+    return GIVERS + main_with("  start(1)\n", "def start(n: Int) -> " + kind + "\n  xs = [n]\n  _ = xs\n  " + call + "\n"
                              + "".join(f"    {line}\n" for line in [*lines, "end"]) + "  end\nend\n\n")
 
 
@@ -491,10 +493,50 @@ def test_the_help_of_a_block_that_gives_a_value_where_none_is_wanted(agentica_ch
     [["[small()]"], ["[1].map do |_|", "  300", "end"], ["puts(1)"]],
     [["[some(1)]"], ["[some(with_lock do", '  "a"', "end), none]"], ["puts(1)"]],
     [["show(5)"], ["with_lock do", '  puts("a")', "end"]],
-], ids=["the block of a method", "a number", "a number in a block", "a none after a value", "a Void block"])
+    [["[small()]"], ["with_lock do", "  3", "end"], ["puts(1)"]],
+    [["small()"], ["[3, with_lock do", "  1", "end]"], ["puts(1)"]],
+    [["[->(x: Int) { x }]"], ["[->(x) { x.upcase }]"], ["puts(1)"]],
+], ids=["the block of a method", "a number", "a number in a block", "a none after a value", "a Void block",
+        "a number of another type", "a list after a number", "a lambda"])
 def test_the_type_of_a_branch_does_not_reach_the_value_of_another(agentica_check, branches):
     for order in itertools.permutations(branches):
         assert agentica_check(tail_branches(*order)) is None, order
+
+
+@pytest.mark.parametrize(("kind", "first", "later"), [
+    ("Task[List[Int]]", "[1]", ["xs.reduce([]) do |acc, x|", "  acc.push(x)", "end"]),
+    ("Task[Map[String, Int]]", '{"a": 1}', ["xs.reduce({}) do |acc, x|", "  acc.put(x.to_s, x)", "end"]),
+    ("Task[Int8]", "small()", ["[small()].reduce(0) do |a, b|", "  a + b", "end"]),
+    ("Task[List[Int]]", "[1]", ["fold(xs, []) do |l|", "  l", "end"]),
+    ("Task[List[List[Int]]]", "[[1]]", ["apply(-> { ok(xs.map { |x| [x] }) }).unwrap_or([])"]),
+    ("Task[List[List[Int]]]", "[[1]]", ["xs.map do |x|", "  if x > 2", "    []", "  else", "    [x]", "  end", "end"]),
+    ("Task[List[List[Int]]]", "[[1]]", ["xs.map do |x|", "  return [] if x > 2", "", "  [x]", "end"]),
+    ("Task[List[String]]", '["a"]', ["return case n", "  0 -> []", "  _ ->", '    ["b"].map do |s|', "      s.upcase",
+                                     "    end", "end"]),
+    # The value needs no type, but a block in it holds an `if` with branches of two types and a Void one.
+    ("Task[List[Task[Void]]]", "[Task.spawn do puts(1) end]",
+     ["[Task.spawn do", "  if n > 5", "    [1]", "  elsif n > 4", '    ["a"]', "  else", "    puts(1)", "  end", "end]"]),
+], ids=["reduce of []", "reduce of {}", "reduce of a number", "a generic function", "unwrap_or", "an if in a block",
+        "an early return in a block", "a case after return", "an if in the block of the value"])
+def test_a_value_takes_its_type_from_the_branch_before_it(agentica_check, kind, first, later):
+    assert agentica_check(tail_branches([first], later, kind=kind)) is None
+
+
+def test_a_try_takes_its_type_from_the_branch_before_it(agentica_check):
+    program = tail_branches(["[1]"], ["try apply do", "  ok([])", "end"], kind="Lazy[List[Int]]",
+                            call="(1..3).lazy.map do |k|").replace("if n == 0", "if k == 0")
+    assert agentica_check(program) is None
+
+
+@pytest.mark.parametrize("value", ["[]", "{}", "none", 'error("x")', "->(x) { x }"])
+def test_a_value_with_no_type_of_its_own_beside_another_type_is_a_mismatch(agentica_check, value):
+    assert agentica_check(tail_branches(["1"], [value]))["code"] == "CHECK-TYPE-MISMATCH"
+
+
+def test_a_problem_that_the_type_of_a_branch_makes_in_a_block_is_not_reported(agentica_check):
+    program = tail_branches(["[1]"], ['["a"].map do |s|', "  s.upcase", "end"])
+    found = agentica_check(program)
+    assert (found["code"], covered(program, found["range"]).startswith('["a"].map')) == ("CHECK-TYPE-MISMATCH", True)
 
 
 def test_the_problem_of_a_value_is_its_own_and_not_the_one_of_a_type_it_need_not_have(agentica_check):
@@ -508,11 +550,11 @@ def test_the_problem_of_a_value_is_its_own_and_not_the_one_of_a_type_it_need_not
     lambda body, _level: ["if n == 0", "  [1]", "elsif n == 1", "  [Task.spawn do",
                           *("    " + line for line in body), "  end]", "else", "  puts(1)", "end"],
 ], ids=["before the last expression", "in the last expression"])
-def test_blocks_nested_in_the_branches_of_a_last_if_or_case_are_checked_once(agentica_check, nest):
+def test_the_checks_of_nested_blocks_do_not_double(agentica_check, nest):
     body = ["puts(1)"]
     for level in range(40):
         body = nest(body, level)
-    # Checked twice at each level, this is 2 ** 40 checks.
+    # Two checks of each level for each one of the level above are 2 ** 40 checks.
     assert agentica_check(main_with("  n = 1\n  t = Task.spawn do\n" + "".join(f"    {line}\n" for line in body)
                                     + "  end\n  Task.await(t)\n", "")) is None
 

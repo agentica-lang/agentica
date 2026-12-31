@@ -7,12 +7,12 @@ import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstCopy from "../syntax/ast_copy"
+import AstWalk from "../syntax/ast_walk"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import DefaultChecks from "check_defaults"
 import Comptime from "comptime"
 import Flow from "check_flow"
-import Hint from "check_hint"
 import Infer from "check_infer"
 import State from "check_state"
 import Types from "check_types"
@@ -182,6 +182,18 @@ def check_build(cx: State.Cx, st: State.St, node: Ast.MethodCall) -> Result[Stat
 end
 
 private
+
+# The codes that say that an expression has no type of its own.
+NEEDS_TYPE = Set.new([
+  "CHECK-BLOCK-TYPE",
+  "CHECK-EMPTY-LIST-TYPE",
+  "CHECK-EMPTY-MAP-TYPE",
+  "CHECK-EMPTY-SET-TYPE",
+  "CHECK-ENUM-TYPE-INFERENCE",
+  "CHECK-EXPECTED-TYPE",
+  "CHECK-OPTIONAL-TYPE",
+  "CHECK-RESULT-TYPE",
+])
 
 # A checked copy of a `T.build` block: the state after it and the field it gives.
 struct BuiltCopy
@@ -585,32 +597,61 @@ def first[T](a: Optional[T], b: Optional[T]) -> Optional[T]
   b
 end
 
-# The type of an earlier branch is a hint for a value with no type of its own, such as `none` or `[]`, and a value of
-# another type is no error yet (Slot.Open). So a value with no block that fails with the hint is checked again without
-# it. One with a block is checked once: with the hint only when it takes its type from there (Hint.takes_hint?).
+# The type of an earlier branch is a hint for a value with no type of its own, such as `none` or `[]`. It may make a
+# value of another type fail, which is no error yet (Slot.Open), so a value that fails is checked again without it.
 def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, hint: T.Type) -> Result[Opened]
-  given = hint
-  once = T.unknown?(hint) or Hint.holds_block?(value)
-  if once and !T.unknown?(hint) and !Hint.takes_hint?(cx, value, hint)
-    given = T.Type.Unknown
+  retry = !T.unknown?(hint) and !st.retried
+  checked = State.expr_hinted(cx, st.with(retried: st.retried or retry), value, hint)
+  case checked
+    ok(out) -> ok(compared(cx, State.Out(st: out.st.with(retried: st.retried), type: out.type), value, hint))
+    error(problem) ->
+      return error(problem) if !retry
+
+      alone = State.expr_hinted(cx, st, value, T.Type.Unknown)
+      return error(value_problem(value, problem.message, alone.message)) if !alone.ok?
+
+      opened = compared(cx, alone.unwrap!, value, hint)
+      return ok(opened) if opened.clash.none? or in_block?(value, problem.message)
+
+      ok(opened.with(clash: some(problem.message)))
   end
+end
 
-  checked = State.expr_hinted(cx, st, value, given)
-  if !checked.ok?
-    return error(checked.message) if once
-
-    alone = try State.expr_hinted(cx, st, value, T.Type.Unknown)
-    return ok(Opened(out: alone, clash: some(checked.message)))
-  end
-
-  out = checked.unwrap!
+def compared(cx: State.Cx, out: State.Out, value: Ast.Expr, hint: T.Type) -> Opened
   agrees = State.ensure(cx, out.st, out.type, hint, Ast.expr_span(value))
-  clash: Optional[String] = none
-  if !agrees.ok? and !T.is?(out.type, "Void")
-    clash = some(agrees.message)
+  return Opened(out: out, clash: none) if agrees.ok? or T.is?(out.type, "Void")
+
+  Opened(out: out, clash: some(agrees.message))
+end
+
+# The problem of a value that fails with the hint and alone: its own one, unless that only says that the value needs a
+# type, which the hint gave.
+def value_problem(value: Ast.Expr, hinted: String, alone: String) -> String
+  return alone if !NEEDS_TYPE.include?(Failure.unpack(alone).code) or in_block?(value, hinted)
+
+  hinted
+end
+
+# Whether the problem is inside a block of the value. With the hint such a problem may be false: a value in the block
+# was not checked again (State.St.retried), or the hint gave the block a type that it need not have.
+def in_block?(value: Ast.Expr, problem: String) -> Bool
+  span = Failure.unpack(problem).span
+  work = [AstWalk.Node.Expr(value)]
+  at = 0
+  while at < work.size
+    case work[at]
+      AstWalk.Node.Expr(Ast.Expr.BlockLit(block)) ->
+        return true if block.span.start.offset < span.start.offset and span.stop.offset <= block.span.stop.offset
+      _ ->
+        for child in AstWalk.children(work[at])
+          work = work.push(child)
+        end
+    end
+
+    at += 1
   end
 
-  ok(Opened(out: out, clash: clash))
+  false
 end
 
 # A return in a block whose result is not known yet gives it. An implicit one (final_branches) must have a value:
@@ -1810,7 +1851,7 @@ end
 def unused_branch(st: State.St, problem: String, statement: Ast.Stmt) -> String
   found = Failure.unpack(problem)
   return problem if found.code != "CHECK-UNUSED-VALUE" or void?(st)
-  return problem if !Flow.last_values([statement]).any? { |value: Ast.Expr| Ast.expr_span(value) == found.span }
+  return problem if !Flow.last_values([statement]).include?(found.span)
 
   help = "a last if with an else, or a last case, gives the value of the block when every branch ends with a value"
   Failure.pack(found.with(help: Diag.Help.Hint(help)))

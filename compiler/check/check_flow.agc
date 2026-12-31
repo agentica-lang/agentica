@@ -2,6 +2,7 @@
 ## the shape of the code.
 
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import State from "check_state"
 
 ## True when every path of the statements ends in a return. A terminator is always the last statement of its block
@@ -71,12 +72,12 @@ def block_return_help(body: List[Ast.Stmt], type_name: String) -> String
   end
 end
 
-## The expressions at the end of each path of the statements.
-def last_values(statements: List[Ast.Stmt]) -> List[Ast.Expr]
+## The spans of the expressions at the end of each path of the statements.
+def last_values(statements: List[Ast.Stmt]) -> List[Source.Span]
   return [] if statements.empty?
 
   case statements[statements.size - 1]
-    Ast.Stmt.Expression(node) -> [node.value]
+    Ast.Stmt.Expression(node) -> [Ast.expr_span(node.value)]
     Ast.Stmt.If(node) ->
       bodies = node.branches.map { |branch: Ast.IfBranch| branch.body }.push(node.else_body.unwrap_or([]))
       bodies.flat_map(&last_values)

@@ -237,10 +237,10 @@ section for the area you are changing.
   `value_required?`; a call that refuses a `Void` block passes `required`) is
   checked with `Slot.Open`, which collects what the branches give: only the
   last branch tells whether the block is `Void`. The type of an earlier branch
-  is a hint there and not a rule (`open_value`): it must not make a value fail,
-  nor reach a block that has a type of its own (`check_hint.agc`). Only a value
-  that holds no block may be checked again, without the hint. Lowering reaches a
-  value `case` through `Cx.case_value`.
+  is a hint there and not a rule: a value that fails with it is checked again
+  without it (`open_value`). While a value has that second check to come, the
+  values in its blocks get none (`State.St.retried`), so nested blocks do not
+  double the checks. Lowering reaches a value `case` through `Cx.case_value`.
 
 ## Enums and pattern matching
 

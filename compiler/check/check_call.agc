@@ -11,7 +11,6 @@ import T from "../syntax/types"
 import Args from "check_args"
 import Durations from "check_duration"
 import Help from "check_help"
-import Hint from "check_hint"
 import Tables from "check_tables"
 import Names from "check_names"
 import Named from "check_named"
@@ -433,7 +432,7 @@ def check_generic_call(
       blocks = blocks.push(index)
     elsif Args.literal_tree?(arg) and Types.open_variables?(template, found)
       literals = literals.push(index)
-    elsif Hint.needs_expected?(cx, arg)
+    elsif needs_expected?(cx, arg)
       waiting = waiting.push(index)
     else
       out = try State.expr(cx, current, arg, known_part(template, found))
@@ -511,6 +510,32 @@ end
 def block_literal?(node: Ast.Expr) -> Bool
   case node
     Ast.Expr.BlockLit(_) -> true
+    _ -> false
+  end
+end
+
+# An argument that has no type of its own, so it waits for the others: an empty list or map, error(...), none, Set.new
+# of an empty list, a variant of a generic enum with no payload, a list or map literal that holds one of those, the
+# reference of a generic function, and `Box.from_map(map)` or `Box.blank` on a generic struct written without type
+# arguments.
+def needs_expected?(cx: State.Cx, node: Ast.Expr) -> Bool
+  case node
+    Ast.Expr.ListLit(list) ->
+      list.elements.size == 0 or list.elements.any? do |item: Ast.Expr| needs_expected?(cx, item) end
+    Ast.Expr.MapLit(map) ->
+      map.entries.size == 0 or map.entries.any? do |entry: Ast.MapEntry| needs_expected?(cx, entry.value) end
+    Ast.Expr.Call(call) ->
+      set_of_empty = call.name == "Set.new" and call.args.size == 1 and needs_expected?(cx, call.args[0])
+      call.name == "error" or call.name == "none" or set_of_empty
+    Ast.Expr.EnumConstructor(variant) ->
+      definition = cx.enums.get(variant.enum_name)
+      variant.args.size == 0 and definition.some? and definition.unwrap!.parameters.size > 0
+    Ast.Expr.FunctionRef(ref) ->
+      signature = cx.functions.get(ref.name)
+      signature.some? and signature.unwrap!.type_parameters.size > 0
+    Ast.Expr.MethodCall(call) -> bare_type_call?(cx, call.target, call.name)
+    Ast.Expr.FieldAccess(access) -> bare_type_call?(cx, access.target, access.name)
+
     _ -> false
   end
 end
@@ -653,6 +678,17 @@ def unknown_function_help(cx: State.Cx, name: String) -> String
   return method_help.unwrap! if method_help.some?
 
   Help.near(name, cx.functions.keys, CALLABLE_NAMES)
+end
+
+# A derivation of the type on a generic struct written without type arguments (`Box.from_map(map)`, `Box.blank`),
+# which takes them from the expected type.
+def bare_type_call?(cx: State.Cx, target: Ast.Expr, member: String) -> Bool
+  case target
+    Ast.Expr.TypeName(name) ->
+      bare_generic = name.args.size == 0 and cx.struct_params.get(name.name, []).size > 0
+      bare_generic and Derivations.type_level?(cx, member)
+    _ -> false
+  end
 end
 
 # The help of Color.parse, Color.values or User.from_map written as another form than `Color.parse(text)`,

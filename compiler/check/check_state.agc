@@ -321,7 +321,8 @@ end
 ## instances asked for, in the order of the first call (comptime_templates.agc). known holds, by the prefix of a module
 ## or the name of an instance, the sorted names of the structs that a use of an untyped block parameter may mean
 ## (check_infer.agc, with_known). hinted is the id of the expression whose expected type is only a hint (expr_hinted),
-## -1 for none.
+## -1 for none. retried is true while a value is checked with such a hint and is checked again without it when it fails
+## (Stmt.open_value): a value inside it is then not checked again, so nested blocks do not double the checks.
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -359,6 +360,7 @@ struct St
   instances: List[Instance] = []
   known: Map[String, List[String]] = {}
   hinted: Int = -1
+  retried: Bool = false
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many
