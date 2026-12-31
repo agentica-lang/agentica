@@ -22,6 +22,21 @@ ROWS: List[Model.Builtin] = [
     alternatives: [],
   ),
   Model.Builtin(
+    name: "FrontEnd.kernel_image",
+    parameters: [Model.Named(name: "library", type: Types.Type.String)],
+    result: Types.Type.Result(Types.Type.Bytes),
+    rule: Model.Rule.Plain,
+    implementation: "FrontEnd.kernel_image",
+    effects: ["process"],
+    description: (
+      "Front end only: the code of the library of kernels at a path, as one block that runs at any address, after " +
+      "three 32-bit words of the machine: its size and the offsets in it of agentica_aot and agentica_aot_fill. " +
+      "A library that needs a loader or is of another contract is an error with the reason. Any other program " +
+      "fails with RUNTIME-FRONT-END-ONLY."
+    ),
+    alternatives: [],
+  ),
+  Model.Builtin(
     name: "FrontEnd.serve_session",
     parameters: [],
     result: Types.Type.Void,

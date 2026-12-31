@@ -1,14 +1,16 @@
 /*
  * The FrontEnd builtins (agc_front_end_builtins), which only the front end of the binary may call: hand_off gives the
  * compiled program to the driver and ends the run; std_source reads a std/ source the binary carries; stdin_bytes reads
- * standard input; spawn_session starts the child of a session of std/code. Any other runtime has no agc_front_end and
- * fails with RUNTIME-FRONT-END-ONLY; serve_session (vm/session.c) runs only in that child. Std.source
- * (agc_std_builtins) reads the same sources for every program. Service layer.
+ * standard input; spawn_session starts the child of a session of std/code; kernel_image takes the code out of a library
+ * of kernels (vm/aot_image.c). Any other runtime has no agc_front_end and fails with RUNTIME-FRONT-END-ONLY;
+ * serve_session (vm/session.c) runs only in that child. Std.source (agc_std_builtins) reads the same sources for every
+ * program. Service layer.
  * Design: docs/vm/08-loader-and-cli.md.
  */
 #include "services.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The driver sets rt->front_end only for the front end it loads itself, so this one test is the whole guard. */
@@ -121,12 +123,22 @@ static agc_value builtin_spawn_session(agc_vm *vm, agc_value *args, uint32_t spa
   return agc_process_spawn_session(vm, args);
 }
 
+static agc_value builtin_kernel_image(agc_vm *vm, agc_value *args, uint32_t span) {
+  guarded(vm, span);
+  char *path = agc_host_path(vm, agc_as_string(vm, args[0]));
+  char why[512];
+  const agc_bytes *image = agc_aot_image(path, why, sizeof why);
+  free(path);
+  return image ? agc_result_value(true, agc_bytes_value(image)) : agc_error(vm, AGC_KIND_ERROR, why);
+}
+
 const agc_builtin agc_front_end_builtins[] = {
   {"FrontEnd.std_source", 1, builtin_std_source, AGC_NATIVE_NONE, AGC_COST_SIZE, true, false, false, false},
   {"FrontEnd.hand_off.bytes", 3, builtin_hand_off, AGC_NATIVE_NONE, AGC_COST_SIZE, true, false, false, false},
   {"FrontEnd.stdin_bytes.bytes", 0, builtin_stdin_bytes, AGC_NATIVE_NONE, AGC_COST_SIZE, true, false, false, true},
   {"FrontEnd.spawn_session", 3, builtin_spawn_session, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
   {"FrontEnd.serve_session", 0, agc_session_serve, AGC_NATIVE_NONE, AGC_COST_NONE, true, false, false, true},
+  {"FrontEnd.kernel_image", 1, builtin_kernel_image, AGC_NATIVE_NONE, AGC_COST_SIZE, true, false, false, false},
 };
 
 const size_t agc_front_end_builtin_count = sizeof agc_front_end_builtins / sizeof agc_front_end_builtins[0];

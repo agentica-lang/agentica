@@ -741,6 +741,23 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   the front end, in a session, by a process with more rights than its user, with
   `--aot=off`, any `--deny-*` flag or `--sandbox`, or when one scheduler runs on
   a main thread with less stack than `AGC_AOT_STACK` and a bit more.
+- **The image.** `FrontEnd.kernel_image(path)` gives the front end the code of a
+  library as one block, for a program that will carry its kernels
+  (`vm/aot_image.c`, `agc_aot_image` in `vm/services.h`). The system's loader
+  maps the library, and `vm/aot_map_*.c` reads the parts from the system's own
+  headers in memory; no code reads the file format of a library. Before the
+  block are three 32-bit words: its size, and the offsets in it of
+  `agentica_aot` and `agentica_aot_fill`.
+  - The block starts where the library does and keeps its distances, so it must
+    be copied to the start of a page. Between the parts, and in place of headers
+    that hold an address or a path (PE, Mach-O), are zeros: one library always
+    gives the same bytes.
+  - Refused, with the reason in the `Result`: a relocation, an import, writable
+    data (zeroed and per-thread data too), another contract, a missing or
+    misplaced symbol, more than `AGC_AOT_IMAGE_MAX`. Allowed, as no code uses
+    them: the 32 bytes of `.got` and `.got.plt` that GNU ld for ARM reserves,
+    the padding of lld, and the empty import table of GNU ld on Windows.
+  - `tests/test_aot.py` runs a copy of the image against the library.
 - **Entry.** Every place where a kernel can be entered (a call, a tail call, the
   turn after a `Task.pass`) is a reload of the turn loop, and `run_compiled`
   looks for the kernel there, before the JIT's code. A run with a library always

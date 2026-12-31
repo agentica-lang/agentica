@@ -1,8 +1,9 @@
-/* The contract of vm/agentica_aot.h. With no argument it checks the header against vm/value.h. With a compiled program
-   and the library of its kernels (tests/test_aot.py builds both) it runs each case of stdin (read_case) in the
-   interpreter alone and in the kernel with a small VM around it, and prints a line for each: the outcome and the steps.
-   Where the kernel gives up, the real interpreter goes on from the frame that it left. */
+/* The contract of vm/agentica_aot.h: with no argument, the header against vm/value.h. With a program and the library of
+   its kernels (tests/test_aot.py) each case of stdin (read_case) runs in the interpreter and in the kernel, which the
+   interpreter goes on from after a give-up, and a line for each has the outcome and the steps. `image` takes the kernels
+   from the image of the library (vm/aot_image.c), copied to memory as the JIT writes its code. */
 #include "../aot.h"
+#include "../services.h"
 #include "test_support.h"
 
 #include <assert.h>
@@ -241,14 +242,33 @@ static uint8_t *read_file(const char *path, size_t *size) {
   return data;
 }
 
+static agc_aot *open_image(const agc_program *program, const char *path, char *why) {
+  const agc_bytes *taken = agc_aot_image(path, why, AGC_AOT_WHY);
+  if (!taken) return NULL;
+  agc_aot_image_head head;
+  memcpy(&head, taken->data, sizeof head);
+  assert(taken->len == sizeof head + head.size);
+  size_t page = agc_jit_mem_page(), size = (head.size + page - 1) / page * page;
+  uint8_t *pages = agc_jit_mem_reserve(size);
+  assert(pages && agc_jit_mem_open(pages, size));
+  memcpy(pages, taken->data + sizeof head, head.size);
+  assert(agc_jit_mem_seal(pages, size));
+  const agc_aot_library *library = (const void *)(pages + head.library);
+  const void *at = pages + head.fill;
+  agc_aot_fill *fill;
+  memcpy(&fill, &at, sizeof fill);
+  return agc_aot_new(program, library->count, fill, NULL, why);
+}
+
 int main(int argc, char **argv) {
   agc_init();
   if (argc == 1) {
     puts("aot tests passed");
     return 0;
   }
-  if (argc != 3) {
-    fputs("usage: aot-test [PROGRAM.agcb LIBRARY] < CASES\n", stderr);
+  bool image = argc == 4 && strcmp(argv[3], "image") == 0;
+  if (argc != 3 && !image) {
+    fputs("usage: aot-test [PROGRAM.agcb LIBRARY [image]] < CASES\n", stderr);
     return 2;
   }
   size_t size = 0;
@@ -261,7 +281,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: %s\n", argv[1], why);
     return 2;
   }
-  aot = agc_aot_open(program, data, size, argv[2], NULL, why);
+  aot = image ? open_image(program, argv[2], why) : agc_aot_open(program, data, size, argv[2], NULL, why);
   free(data);
   if (!aot) {
     fprintf(stderr, "%s\n", why);

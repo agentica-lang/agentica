@@ -62,6 +62,7 @@ SPAWN = (
 )
 STD_SOURCE = 'def main() -> Void\n  puts(FrontEnd.std_source("queue.agc").ok?)\nend\n'
 STDIN_BYTES = "def main() -> Void\n  puts(FrontEnd.stdin_bytes().ok?)\nend\n"
+KERNEL_IMAGE = "def main() -> Void\n  puts(FrontEnd.kernel_image(\"a\").ok?)\nend\n"
 HAND_OFF = "def main() -> Void\n  puts(FrontEnd.hand_off(\"a\".bytes, [], []).ok?)\nend\n"
 BROKEN_STD = '\ndef broken() -> Int\n  return "text"\nend\n'
 INTERLEAVED = (
@@ -248,9 +249,10 @@ def test_run_embedded_starts_a_program_the_binary_carries():
         assert (got.code, got.stdout, got.stderr) == (2, "", message)
 
 
-@pytest.mark.parametrize("name", ("std", "stdin", "hand_off"))
+@pytest.mark.parametrize("name", ("std", "stdin", "hand_off", "image"))
 def test_a_program_cannot_call_the_front_end_builtins(tmp_path, name):
-    directory = make_suite(tmp_path, {"std.agc": STD_SOURCE, "stdin.agc": STDIN_BYTES, "hand_off.agc": HAND_OFF})
+    directory = make_suite(tmp_path, {"std.agc": STD_SOURCE, "stdin.agc": STDIN_BYTES, "hand_off.agc": HAND_OFF,
+                                      "image.agc": KERNEL_IMAGE})
     got = agentica(name + ".agc", cwd=directory)
     assert (got.code, got.stdout) == (1, "")
     assert "RUNTIME-FRONT-END-ONLY" in got.stderr

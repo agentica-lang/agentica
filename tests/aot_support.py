@@ -190,3 +190,45 @@ def many_locals():
     lines = ["  v%d = n + %d" % (at, at) for at in range(120)] + ["  if d > 0", "    v0 = locals(n, d - 1)", "  end", ""]
     lines += ["  total = 0"] + ["  total += v%d" % at for at in range(120)] + ["  total % 1000"]
     return "def locals(n: Int, d: Int) -> Int\n%s\nend\n" % "\n".join(lines)
+
+
+# What a C compiler could turn into data with addresses or a call of its library, beside the kernels of GIVES_UP: a jump
+# table, constants of Float, a search and a large frame.
+BARE = GIVES_UP.replace("def main()", """\
+def arms(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    case i %% 16
+%s      _ -> total = total %% 1000003
+    end
+  end
+
+  total
+end
+
+def floats(n: Int) -> Float
+  total = 0.1
+  for i in 0...n
+    total = total * 0.99999 + i.to_f / 3.3 - 1.0e-9
+  end
+
+  total
+end
+
+def lines(data: Bytes) -> Int
+  at = 0
+  while at < data.size
+    at = data.index(10, at).unwrap! + 1
+  end
+
+  at
+end
+
+%s
+def main()""" % ("".join("      %d -> total = total %s\n" % (at, ["* 3 + 1", "- 17", "+ i * %d" % at, "/ 2"][at % 4])
+                         for at in range(15)), many_locals())).replace("  puts(1)\n", """\
+  puts(arms(5000))
+  puts(floats(5000))
+  puts(lines("a\\n\\nbc\\n".bytes))
+  puts(locals(3, 500))
+""")

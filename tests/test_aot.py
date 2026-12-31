@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.agentica_test import ROOT, SLOW, WINDOWS, compile_agc, require, run, tool
-from tests.aot_support import GIVES_UP, VERSION, Library, compile_translator, many_locals, program
+from tests.agentica_test import ROOT, SLOW, TARGET_OS, WINDOWS, compile_agc, require, run, tool
+from tests.aot_support import BARE, GIVES_UP, VERSION, Library, compile_translator, many_locals, program
 
 require(find_spec("hypothesis") is not None, "hypothesis is required (poetry install --only test --no-root)")
 
@@ -55,9 +55,9 @@ def build(tmp_path_factory):
 class Program(Library):
     """A library whose kernels run each case in the C driver."""
 
-    def lines(self, cases):
+    def lines(self, cases, *words):
         text = "".join(case_line(self.entered, *case) for case in cases)
-        result = run([DRIVER, self.bytecode, self.library], stdin=text.encode())
+        result = run([DRIVER, self.bytecode, self.library, *words], stdin=text.encode())
         assert result.code == 0, "%s\nafter %s" % (result.stderr, cases[len(result.stdout.splitlines()) // 2])
         return result.stdout.splitlines()
 
@@ -256,6 +256,22 @@ def test_a_library_of_another_program_is_not_taken(build, tmp_path):
     for change in [*changes, ("def sum", "def sum", old)]:
         other = ran(*change)
         assert other.code == 3 and "another program" in other.stderr, (change, other)
+
+
+LINKED = [(cc, []) for cc in COMPILERS]
+if TARGET_OS == "linux":
+    LINKED += [(cc, [flag]) for cc in COMPILERS for flag in ["-g", "-Wl,-z,separate-code", "-Wl,-z,noseparate-code"]]
+    LINKED += [("gcc", ["-flto"])]
+
+
+@pytest.mark.parametrize("cc, flags", LINKED, ids=[" ".join([cc, *flags]) for cc, flags in LINKED])
+def test_the_image_of_a_library_does_what_the_library_does(build, cc, flags):
+    built = build(BARE, cc, ["-O2", *flags])
+    cases = [case("arms", 5000), case("floats", 5000), case("lines", b"a\n\nbc\n"), case("locals", 3, 500),
+             case("callee", 9, 100), case("callee", 9, 5), case("passes", 7, 100, window=7), case("even?", 60, 0, stop=3),
+             case("deep", 600), case("fails_last", 5, 0)]
+    built.compare(cases)
+    assert built.lines(cases, "image") == built.lines(cases)
 
 
 CIRCLES = program("""\

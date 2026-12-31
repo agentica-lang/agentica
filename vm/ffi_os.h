@@ -94,6 +94,10 @@ void *agc_ffi_open(const char *library, char *error, size_t size);
 /* Gives back a hold of agc_ffi_open: the library unloads when no other hold of it is left. */
 void agc_ffi_release(void *hold);
 
+/* The address of SYMBOL in the library of a hold, which is good until its release. NULL with a message in ERROR (SIZE
+   bytes), where LIBRARY is its name. */
+void *agc_ffi_held_symbol(void *hold, const char *library, const char *symbol, char *error, size_t size);
+
 /* Whether LIBRARY opens and exports SYMBOL (Native.function?). Nothing stays open that was not open before; false for
    a library that does not open, a missing function or a build that cannot call native code. */
 bool agc_ffi_has_function(const char *library, const char *symbol);

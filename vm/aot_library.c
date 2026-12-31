@@ -4,14 +4,12 @@
  * hashes to vm/aot.c, which checks the table. Design: docs/vm/05-values-execution-builtins.md §6.5.
  */
 #include "aot.h"
+#include "aot_map.h"
 #include "digest.h"
 #include "ffi_os.h"
 
 #include <stdio.h>
 #include <string.h>
-#ifdef __ELF__
-#include <link.h>
-#endif
 
 static size_t u32_at(const uint8_t *data, size_t at) {
   return (size_t)data[at] | (size_t)data[at + 1] << 8 | (size_t)data[at + 2] << 16 | (size_t)data[at + 3] << 24;
@@ -30,31 +28,9 @@ static bool fingerprint(const uint8_t *data, size_t n, uint8_t out[AGC_AOT_FINGE
   return done;
 }
 
-/* Whether the file has every byte that its segments map: the system maps a file that was cut off without a word, and
-   the first use of a missing page ends the process (SIGBUS). The loaders of macOS and Windows check it themselves. */
-static bool whole(const char *path) {
-#ifdef __ELF__
-  ElfW(Ehdr) head;
-  ElfW(Phdr) part;
-  FILE *f = fopen(path, "rb");
-  if (!f) return true;
-  bool ok = fread(&head, sizeof head, 1, f) == 1 && head.e_phentsize == sizeof part && fseek(f, 0, SEEK_END) == 0;
-  long size = ok ? ftell(f) : -1;
-  ok = size >= 0 && head.e_phoff < (uint64_t)size && fseek(f, (long)head.e_phoff, SEEK_SET) == 0;
-  for (uint32_t k = 0; ok && k < head.e_phnum; k++)
-    ok = fread(&part, sizeof part, 1, f) == 1 && part.p_offset <= (uint64_t)size &&
-         part.p_filesz <= (uint64_t)size - part.p_offset;
-  fclose(f);
-  return ok;
-#else
-  (void)path;
-  return true;
-#endif
-}
-
 agc_aot *agc_aot_open(const agc_program *program, const uint8_t *bytecode, size_t n, const char *path,
                       const agc_trace *trace, char *why) {
-  if (!whole(path)) {
+  if (!agc_aot_whole(path)) {
     snprintf(why, AGC_AOT_WHY, "it is not a whole library");
     return NULL;
   }

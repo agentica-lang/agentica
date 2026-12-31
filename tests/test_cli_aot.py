@@ -10,15 +10,16 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.agentica_test import (SKIP_HARNESS, TARGET_OS, WINDOWS, cli, host_only, require, run, scaled, skip, tool,
-                                 vm_environment)
-from tests.aot_support import GIVES_UP, SUFFIX, many_locals
+from tests.agentica_test import (FIXTURES, ROOT, SKIP_HARNESS, TARGET_OS, WINDOWS, binary, cli, compile_agc, host_only,
+                                 require, run, scaled, skip, tool, vm_environment)
+from tests.aot_support import BARE, FLAGS, LIBS, SUFFIX
 from tests.package_support import Workspace
 
 WRAPPER = """\
@@ -209,48 +210,6 @@ def test_the_needs_of_a_library_are_found(tmp_path):
     assert [need for need in NEEDS if not any(need in one for one in found)] == [], found
 
 
-# What a C compiler could turn into data with addresses or a call of its library, beside the kernels of GIVES_UP: a jump
-# table, constants of Float, a search and a large frame.
-BARE = GIVES_UP.replace("def main()", """\
-def arms(n: Int) -> Int
-  total = 0
-  for i in 0...n
-    case i %% 16
-%s      _ -> total = total %% 1000003
-    end
-  end
-
-  total
-end
-
-def floats(n: Int) -> Float
-  total = 0.1
-  for i in 0...n
-    total = total * 0.99999 + i.to_f / 3.3 - 1.0e-9
-  end
-
-  total
-end
-
-def lines(data: Bytes) -> Int
-  at = 0
-  while at < data.size
-    at = data.index(10, at).unwrap! + 1
-  end
-
-  at
-end
-
-%s
-def main()""" % ("".join("      %d -> total = total %s\n" % (at, ["* 3 + 1", "- 17", "+ i * %d" % at, "/ 2"][at % 4])
-                         for at in range(15)), many_locals())).replace("  puts(1)\n", """\
-  puts(arms(5000))
-  puts(floats(5000))
-  puts(lines("a\\n\\nbc\\n".bytes))
-  puts(locals(3, 500))
-""")
-
-
 @pytest.mark.parametrize("name", ["gcc"] if WINDOWS else ["gcc", "clang"])
 def test_the_library_needs_nothing_of_a_loader(tmp_path, name):
     project = Project(tmp_path, BARE, name)
@@ -260,6 +219,72 @@ def test_the_library_needs_nothing_of_a_loader(tmp_path, name):
     assert (bytecode.code, bytecode.stdout.count("\n")) == (0, 4), bytecode
     _, trace = project.ok("run", "--", "out.agcb", output=bytecode.stdout)
     assert ran_kernels(trace) and "give_ups=0" in trace, trace
+
+
+KERNEL = """\
+#define AGC_AOT_GENERATED
+#include "agentica_aot.h"
+
+static agc_aot_status enter(agc_aot_call *call, agc_aot_value *registers) {
+  call->result = registers[0];
+  return AGC_AOT_RETURN;
+}
+static const uint32_t points[] = {0};
+AGC_AOT_EXPORT const agc_aot_library agentica_aot = {AGC_AOT_VERSION, sizeof(agc_aot_value), 1, {0}};
+AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to) { agc_aot_row(to, 0, 1, 1, 1, points, 1, enter); }
+"""
+LOADER = "relocation|import|writable"
+REFUSED = {
+    "table": ("AGC_AOT_EXPORT const uint32_t *const table[] = {points, points};\n", LOADER),
+    "variable": ("AGC_AOT_EXPORT int variable = 1;\n", "writable"),
+    "zero": ("AGC_AOT_EXPORT int zero;\n", "writable"),
+    "import": ("int puts(const char *text);\nAGC_AOT_EXPORT int import(void) { return puts(\"\"); }\n", LOADER),
+    "contract": (("{AGC_AOT_VERSION,", "{AGC_AOT_VERSION + 1,"), "another contract"),
+    "no_table": (("agentica_aot =", "other ="), "no function agentica_aot:"),
+    "no_fill": (("void agentica_aot_fill", "void other"), "no function agentica_aot_fill"),
+    "data_fill": (("void agentica_aot_fill",
+                   "const int agentica_aot_fill = 1;\nAGC_AOT_EXPORT void other"), "not code"),
+}
+
+
+@pytest.mark.parametrize("name", ["gcc"] if WINDOWS else ["gcc", "clang"])
+def test_the_front_end_gets_the_image_of_a_library_or_why_it_has_none(tmp_path, name):
+    front = compile_agc(FIXTURES / "single-binary" / "front.agc", tmp_path / "front.agcb")
+
+    def built(kind, text):
+        (tmp_path / (kind + ".c")).write_text(text, encoding="utf-8")
+        library = tmp_path / (kind + SUFFIX)
+        libs = [*LIBS, *(["-lmsvcrt"] if WINDOWS and kind == "import" else [])]
+        made = run([tool(name), *FLAGS, "-O2", "-I", ROOT / "vm", "-o", library, tmp_path / (kind + ".c"), *libs])
+        assert made.code == 0, made.stderr
+        return library
+
+    def images(*libraries):
+        got = run([binary(), "--front-end", front, "image", *libraries], env=vm_environment())
+        assert (got.code, got.stderr) == (0, ""), got
+        return got.stdout.splitlines()
+
+    good = built("good", KERNEL)
+    copy = shutil.copy(good, tmp_path / ("copy" + SUFFIX))
+    first, *others = [*images(good, copy, good), *images(good)]
+    # The same bytes from another file and another address, with nothing of this machine in them.
+    assert others == [first] * 3
+    image = bytes.fromhex(first)
+    size, library, fill = struct.unpack_from("=III", image)
+    assert (len(image), fill < size, tmp_path.name.encode() in image) == (12 + size, True, False)
+    header = (ROOT / "vm" / "agentica_aot.h").read_text(encoding="utf-8")
+    version = int(re.search(r"#define AGC_AOT_VERSION (\d+)", header)[1])
+    assert struct.unpack_from("=III", image, 12 + library) == (version, 16, 1)
+
+    text, folder, cut = (tmp_path / (kind + SUFFIX) for kind in ["text", "folder", "cut"])
+    text.write_text("no library\n")
+    folder.mkdir()
+    cut.write_bytes(good.read_bytes()[:-good.stat().st_size // 2])
+    refused = [(built(kind, KERNEL.replace(*change) if isinstance(change, tuple) else KERNEL + change), why)
+               for kind, (change, why) in REFUSED.items()]
+    refused += [(path, "") for path in [text, folder, cut, tmp_path / ("missing" + SUFFIX)]]
+    for (path, why), line in zip(refused, images(*(path for path, _ in refused)), strict=True):
+        assert re.match("error: .*(%s)" % why, line), (path, line)
 
 
 # A repeated option is the mistake that it is for the other options, with their exit code.

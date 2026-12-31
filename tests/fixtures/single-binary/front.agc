@@ -3,6 +3,7 @@
 #
 #   inputs               prints the arguments the binary gave it, joined with spaces
 #   std PATH             prints the std/ source at PATH of stdlib/, or the error
+#   image LIBRARY...     prints a line for each library of kernels: its image with its head, in hexadecimal, or the error
 #   stdin                prints the number of bytes of standard input and their sum, or the error, then does it
 #                        again: the second call reads on from the end
 #   hand-off FILE.agcb [OPTIONS... -- ARGUMENTS...]
@@ -26,6 +27,10 @@ def main() -> Void
     puts(System.args().join(" "))
   elsif words[0] == "std"
     shown(FrontEnd.std_source(words[1]))
+  elsif words[0] == "image"
+    for library in words.drop(1)
+      shown_image(FrontEnd.kernel_image(library))
+    end
   elsif words[0] == "stdin"
     shown_stdin(FrontEnd.stdin_bytes())
     shown_stdin(FrontEnd.stdin_bytes())
@@ -47,6 +52,14 @@ end
 def shown(result: Result[String]) -> Void
   if result.ok?
     IO.print(result.unwrap!)
+  else
+    puts("error: #{result.message}")
+  end
+end
+
+def shown_image(result: Result[Bytes]) -> Void
+  if result.ok?
+    puts(OpenSSL.Digest.hexencode(result.unwrap!))
   else
     puts("error: #{result.message}")
   end
