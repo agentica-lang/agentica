@@ -4,6 +4,7 @@ The writer here is an independent peer of the VM's reader: it finds the slot by 
 bytecode at the end of the copy. Only the last copy is kept, since each is as large as the binary.
 """
 import os
+import platform
 import re
 import struct
 import subprocess
@@ -88,6 +89,8 @@ class Carrier:
         """Remove the files written so far; Windows may hold one that just ran, which the next call removes."""
         for path in list(self.written):
             try:
+                # Windows removes no read-only file.
+                path.chmod(0o755)
                 path.unlink()
                 self.written.remove(path)
             except PermissionError:
@@ -163,7 +166,8 @@ def test_the_fixed_options_apply_and_win_over_their_variables(carrier, compiled)
 
 
 @pytest.mark.parametrize("options", [
-    ["--driver-pid", "1"], ["--embedded", "runner"], ["--session"], ["--program-name", "other"]])
+    ["--driver-pid", "1"], ["--embedded", "runner"], ["--session"], ["--program-name", "other"],
+    ["--aot-library", "kernels"]])
 def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options):
     got = run([carrier.write(compiled(ECHO), *options)], env=vm_environment())
     assert (got.code, got.stdout) == (2, "")
@@ -309,6 +313,21 @@ def test_two_runs_of_one_file_take_the_kernels(carrier, kernels, tmp_path):
     assert "image taken" in trace and "image taken" in other
 
 
+def with_word(image, index, value):
+    """`image` with another number at `index` of its agentica_aot: the version, the size of a value, the count."""
+    at = HEAD.size + HEAD.unpack_from(image)[1] + 4 * index
+    return image[:at] + struct.pack("<I", value) + image[at + 4:]
+
+
+def test_an_image_with_more_kernels_than_its_count_has_room_for_them(carrier, kernels, tmp_path):
+    bytecode, image = kernels(KERNELS)
+    [count] = struct.unpack_from("<I", image, HEAD.size + HEAD.unpack_from(image)[1] + 8)
+    want = run_vm(bytecode, "--aot=off", env=vm_environment())
+    for fewer in (0, count - 1):
+        got, trace = traced(carrier.write(bytecode, image=with_word(image, 2, fewer)), tmp_path)
+        assert got == want and got.code == 0 and "image taken" in trace, (fewer, got, trace)
+
+
 def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernels, tmp_path):
     bytecode, image = kernels(SMALL)
     size, library, fill = HEAD.unpack_from(image)
@@ -317,23 +336,23 @@ def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernel
     def head(**changes):
         return HEAD.pack(*{"size": size, "library": library, "fill": fill, **changes}.values()) + block
 
-    def field(index, value):
-        at = HEAD.size + library + 4 * index
-        return image[:at] + struct.pack("<I", value) + image[at + 4:]
-
     outside = "outside"
     refused = [(head(library=at), outside) for at in (size - 4, size, UINT32_MAX)]
     refused += [(head(fill=at), outside) for at in (size, UINT32_MAX)]
+    # On x86 code may start at any place.
+    refused += [(head(fill=fill + 2), outside)] if platform.machine().lower() in ("aarch64", "arm64") else []
     refused += [(HEAD.pack(1, 0, 0) + block[:1], outside), (head(library=library + 1), "of contract"),
-                (field(0, 3), "of contract 3 "), (field(1, 8), "values of 8 bytes"),
-                (field(2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "another program"),
+                (with_word(image, 0, 3), "of contract 3 "), (with_word(image, 1, 8), "values of 8 bytes"),
+                # Refused after its code ran: the second row is empty.
+                (with_word(image, 2, 2), "its kernel 1 is not of function 0"),
+                (with_word(image, 2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "another program"),
                 (kernels(SMALL, version="0.0.1")[1], "another program")]
     for wrong, why in refused:
         got, trace = traced(carrier.write(bytecode, image=wrong), tmp_path)
         assert got == (0, "500\n", ""), (why, got)
         assert re.search("aot image refused why=.*" + why, trace), (why, trace)
 
-    got, trace = traced(carrier.write(bytecode, image=field(2, 0)), tmp_path)
+    got, trace = traced(carrier.write(bytecode, image=with_word(image, 2, 0)), tmp_path)
     assert (got, "image taken" in trace, "run entries" in trace) == ((0, "500\n", ""), True, False), trace
 
 

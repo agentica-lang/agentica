@@ -84,7 +84,8 @@ _NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py", "tests/test_cli_
 # child at the end of the run that tests/test_vm_crypto.py uses to hold the run open); macOS lacks non-UTF-8 names, a
 # way to limit the CPUs of a process, an RLIMIT_NPROC that limits threads (tests/test_vm_native.py) and a ulimit -v
 # that limits the address space (tests/test_vm_multicore.py), and codesign cannot sign a file that was cut
-# (tests/test_vm_carried.py); the peak memory of tests/test_vm_list_float32.py is
+# (tests/test_vm_carried.py, whose case of a system that refuses executable memory uses PR_SET_MDWE, which only Linux
+# has); the peak memory of tests/test_vm_list_float32.py is
 # read from /proc, which only Linux has; neither loads an LD_PRELOAD library in front of glibc's
 # getaddrinfo (tests/test_vm_dns.py) or fdatasync (the File.sync case of tests/test_filesystem.py), and neither
 # connects a UDP socket to the any address or names its loopback interface lo (one case of tests/test_vm_udp.py,

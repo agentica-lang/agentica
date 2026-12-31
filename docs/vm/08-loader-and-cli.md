@@ -398,11 +398,12 @@ stages.
   CRC, and goes on as after a hand-off, with the fixed options and
   `--program-name` with the first word of the command line (the path of the file
   when there is none). A fixed option wins over its variable; a bad variable is
-  still an error. Damage is one line, `NAME: damaged program: REASON`, and exit
-  2: `strip` drops the program but not the slot, so a stripped file never turns
-  into the `agentica` command line. The CRC finds damage, not an attack. An
-  image that does not end inside the program is damage too; one that is whole
-  but not of this program is left out, and the program runs as bytecode.
+  still an error, and so is a fixed `--aot-library`. Damage is one line,
+  `NAME: damaged program: REASON`, and exit 2: `strip` drops the
+  program but not the slot, so a stripped file never turns into the `agentica`
+  command line. The CRC finds damage, not an attack. An image that does not end
+  inside the program is damage too; one that is whole but not of this program is
+  left out, and the program runs as bytecode.
 - **Shared by the two runs.** `vm/launch.c` holds the option parser, seeds, the
   trace file, the creation of a runtime, the `SIGPIPE` setting and the one exit
   path (`agc_launch_settle`, `agc_launch_exit`). `agc_io_init` runs once per
