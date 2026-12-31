@@ -353,17 +353,21 @@ def judge(program: Ir.Program, marks: Marks.Marks, index: Int) -> Verdict
   Verdict.Refused(refusal(index, program.functions[index], reasons[0].file, reasons[0].span, reasons[0].text))
 end
 
-# Whether the instruction reads one of `registers` as its first operand.
+# Whether the instruction reads one of `registers`, or a field of one, as its first operand.
 def reads?(body: List[Ir.Instr], at: Int, registers: List[Int]) -> Bool
   instr = body[at]
-  return false if registers.empty?
-  return registers.include?(instr.args[READS[instr.op]]) if READS.has_key?(instr.op)
-  return false if !WINDOWS.include?(instr.op)
+  return false if registers.empty? or (!READS.has_key?(instr.op) and !WINDOWS.include?(instr.op))
+
+  operand = instr.args[READS.get(instr.op, 0)]
+  return true if registers.include?(operand)
 
   before = at - 1
   while before >= 0 and body[before].op != "label"
-    if body[before].op == "move" and body[before].args[0] == instr.args[0]
-      return registers.include?(body[before].args[1])
+    step = body[before]
+    if step.op != "jump-variant" and !Kernel.NO_RESULT.include?(step.op) and step.args[0] == operand
+      return registers.include?(step.args[1]) if step.op == "move"
+
+      return instr.op == "field" and step.op == "field" and reads?(body, before, registers)
     end
 
     before -= 1

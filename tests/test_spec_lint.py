@@ -893,6 +893,25 @@ def tallied(n: Int, counts: Map[Int, Int]) -> Int
   total
 end
 
+def chained(n: Int, counts: Map[Int, Int]) -> Int
+  total = 0
+  for i in 0...n
+    total += counts.get(i, 0).pow(2)
+  end
+
+  total
+end
+
+def reads_then_raises(n: Int, counts: Map[Int, Int]) -> Int
+  a = 0
+  for i in 0...n
+    a = counts.get(i, 0)
+    a = 3.pow(n)
+  end
+
+  a
+end
+
 def up(n: Int) -> Int
   return n.abs if n < 1
 
@@ -1005,11 +1024,20 @@ def test_aot_asks_a_file_alone_when_its_problem_in_a_group_may_come_from_another
     for name, kind, value in [("good", "Int", "n"), ("bad", "List[Int]", "[n]")]:
         texts[f"{name}.agc"] = (f'import Template from "template"\n\nstruct Of\n  x: {kind}\nend\n\n'
                                 f"def of(n: Int) -> Int = Template.shown(Of(x: {value}))\n\n" + counts % name)
+    texts["lib.agc"] = "def one() -> Int = 1\n\ndef main() -> Int = 1\n"
+    texts["imports_lib.agc"] = 'import Lib from "lib"\n\n' + counts.replace("+= 1", "+= Lib.one()") % "f"
+    texts["large.agc"] = counts.replace("+= 1", "+= n.pow(2)" + "".join(
+        f"\n    total += (total * {i} + n) %% 7" for i in range(1000))) % "large"
+    texts["outside.agc"] = 'import Base from "../base"\n\ndef f(n: Int) -> Int = Base.base(n)\n'
+    (tmp_path / "base.agc").write_text("def base(n: Missing) -> Int = 1\n", encoding="utf-8")
+    folder = tmp_path / "src"
+    folder.mkdir()
     for name, text in texts.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    document = report(lint_json("--aot", cwd=tmp_path), 1)
+        (folder / name).write_text(text, encoding="utf-8")
+    document = report(lint_json("--aot", cwd=folder), 1)
     entries = {entry["file"]: entry for entry in document["files"]}
-    assert [name for name, entry in entries.items() if "diagnostic" in entry] == ["bad.agc"]
+    assert {name: entry["diagnostic"]["code"] for name, entry in entries.items() if "diagnostic" in entry} == {
+        "bad.agc": "CHECK-TYPE-MISMATCH", "lib.agc": "CHECK-MAIN", "outside.agc": "CHECK-UNKNOWN-TYPE"}
     listed = {name: [found["code"] for found in entry["suggestions"]]
               for name, entry in entries.items() if entry.get("suggestions")}
-    assert listed == {name: ["LINT-AOT-FITS"] for name in ["good.agc", "host_a.agc", "host_b.agc"]}
+    assert listed == {name: ["LINT-AOT-FITS"] for name in ["good.agc", "host_a.agc", "host_b.agc", "imports_lib.agc"]}

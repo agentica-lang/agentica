@@ -587,7 +587,16 @@ def lint(session: Session, words: List[String]) -> Int
       case SymbolPaths.expand(styled.settings.workspace, asked.words, "", CliLint.usage())
         SymbolPaths.Expanded.Refused(problem) -> answered(styled, Reply.Answer.Rejected(problem), "")
         SymbolPaths.Expanded.Files(roots) ->
-          return lint_report(styled, LintAot.entries(styled.settings, roots), strict) if aot
+          if aot
+            workspace = styled.settings.workspace.with(check_cache: LintAot.in_memory())
+            checking = styled.with(
+              options: styled.options.with(no_cache: true),
+              settings: styled.settings.with(workspace: workspace),
+            )
+
+            found = LintAot.entries(styled.settings, roots, ->(files) { check_batches(checking, files) })
+            return lint_report(styled, found, strict)
+          end
 
           entries = roots.map do |root: SymbolPaths.Root| CliLint.entry(styled.settings, root.typed) end
           lint_report(styled, entries, strict)
