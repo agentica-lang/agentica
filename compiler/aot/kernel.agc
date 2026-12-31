@@ -68,7 +68,7 @@ def of(program: Ir.Program, index: Int) -> Kernel
       next
     elsif op == "step"
       count = Coding.step_run_end(body, at) - at
-    elsif op.start_with?("jump")
+    elsif op.start_with?("jump") and op != "jump-variant"
       target = labels[instr.args[instr.args.size - 1]]
       targets = targets.add(target)
       if target <= pc

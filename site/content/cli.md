@@ -81,6 +81,20 @@ lint: 1 suggestion in 1 of 12 files
 
 It also marks a likely typo that `check` cannot call an error: `LINT-ERROR-KIND` is an `is_a?` or `kind_of?` text literal whose first part is a family of the builtins and `std/` (`io`, `net`, `http`, `archive`, ...) but that is neither that family nor one of its [kinds](/library/errors/error/), as `e.is_a?("io.notfound")`; the help names the nearest kind. A kind in a builtin family that the file does not create with `kind:` is marked, so a new kind such as `error("x", kind: "number.negative")` is known in its file. A family of your own (`db.constraint`) and a kind computed at run time are not marked.
 
+### Functions worth a mark {#lint-aot}
+
+`agentica lint --aot [PATH...]` prints, in place of the style suggestions, which functions with no mark could be [compiled functions](#compiled-functions):
+
+```text
+src/stats.agc:12:1 LINT-AOT-FITS checksum fits @Native(pure): mark it, measure, and keep the mark if it pays
+src/stats.agc:30:14 LINT-AOT-NEARLY spread nearly fits @Native(pure), but it calls int.pow, which has no C
+```
+
+- `LINT-AOT-FITS`: the function fits and has a loop or a recursion, its own or in what it calls. A function that only listed or marked ones call is not listed, because the C of its caller includes it.
+- `LINT-AOT-NEARLY`: the function has a loop or a recursion and one single reason against the mark, shown at its place. With two or more reasons it is not listed.
+
+A fit is not always faster: a function that does little work in each call gains nothing, so mark it, measure, and keep the mark if it pays. Generic functions, `main`, tests, `std/` and fetched packages are left out. Each file has to check, as for `agentica check`; one that does not is reported and the others go on. It starts no C compiler and changes no file. `--strict` and `--json` work as above, and both codes count as suggestions.
+
 ## Look up a builtin
 
 ```sh
@@ -208,7 +222,7 @@ After a memory peak, the collector returns unused heap pages to the system. It c
 |---|---|
 | `check [PATH...]` | checks every `.agc` file of the files and folders named, or of the current folder with no PATH; see [Check and errors](#check-and-errors) |
 | `check --stdin FILE` | checks the text on standard input as if `FILE` held it, for an editor buffer that is not saved. `FILE` need not exist, but its folder is where imports, `agentica.toml` and `agc_libs/` are found; other files come from the disk. With `--json`, the diagnostic names `FILE` |
-| `lint [PATH...]` | suggests style changes; see [Suggest style changes](#suggest-style-changes) |
+| `lint [PATH...]` | suggests style changes; see [Suggest style changes](#suggest-style-changes). With `--aot`, lists the [functions worth a `@Native(pure)` mark](#lint-aot) |
 | `fmt [PATH...]`, `fmt --check`, `fmt -`, `fmt --tree FILE` | formats files in place, lists the files it would change, formats standard input, or prints the parse tree; see [Format](#format) |
 | `outline --stdin FILE` | lists the declarations of the text on standard input as if `FILE` held it, as `check --stdin FILE` does |
 | `type-at --stdin FILE:LINE:COL`, `refs --stdin FILE:LINE:COL` | answer for the text on standard input, as if `FILE` held it |
@@ -230,7 +244,7 @@ After a memory peak, the collector returns unused heap pages to the system. It c
 - **Cache.** The library is kept in the package cache, under `aot-build/`, and built again when the C, the compiler's words, version or flags, or the system change. The C depends only on the marked functions and on what they call, so an edit elsewhere seldom builds anything. A compiler replaced at the same path is seen when the program is compiled again. An entry that no compile has built or used for 30 days is removed.
 - **`compile -o`.** `compile FILE.agc -o OUT.agcb` puts the library beside OUT, as `OUT.agcb.aot.so` (`.aot.dll` on Windows, `.aot.dylib` on macOS), and removes the one of an earlier compile. It prints how many marked functions it compiled. `run -- OUT.agcb` loads the library from there, when it is a regular file (not a link) of the user of `OUT.agcb`; Windows gives no owner, so only the kind is checked there. Copy the two together. The library runs on the system it was built on, with the same Agentica version; without it, or elsewhere, the program runs as bytecode. Keep them in a folder only you can write, as the library is native code.
 - **Notices.** They are warnings on stderr (with `--json`, one object a line), printed when the program is compiled, so not on a run that reads it from the [bytecode cache](#bytecode-cache), and they do not change the exit code. `AOT-UNSUPPORTED`: a marked function does not fit, with its place and the reason. `AOT-UNBUILT`: there is no C compiler, it failed or took more than 60 seconds, or the library cannot be written; `AGENTICA_VM_TRACE=aot` shows what it said. After a failed build each run tries again, until it works or `--aot=off` stops it; with no compiler at all, the next runs are silent until one is there. `AOT-DENIED`: any `--deny-*` flag or `--sandbox`, which build and load nothing. `BUILD-AOT`: see [Build an executable](#build-an-executable). `test` prints a warning about no place in a file once. `AOT-DENIED` is not printed when the only marked functions are in `std/` or fetched packages, nor is `AOT-UNBUILT` when there is no C compiler; `BUILD-AOT` follows both rules.
-- **What gains.** A long loop or a deep recursion over numbers, also those of a `List[Int]`, a `List[Float]` or a `Bytes` that it reads or parses. A tiny function that other code calls millions of times gains nothing from the mark. A long loop needs a `Task.pass` now and then, or other tasks wait for it.
+- **What gains.** A long loop or a deep recursion over numbers, also those of a `List[Int]`, a `List[Float]` or a `Bytes` that it reads or parses. A tiny function that other code calls millions of times gains nothing from the mark. [`agentica lint --aot`](#lint-aot) lists the functions that fit. A long loop needs a `Task.pass` now and then, or other tasks wait for it.
 - **Trace.** `AGENTICA_VM_TRACE=aot` writes what was built, whether the VM took the library and why not, and how many times it ran.
 
 ## Build an executable

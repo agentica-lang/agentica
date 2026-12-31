@@ -59,7 +59,9 @@ the list of commands and flags, and `agentica COMMAND --help` for one command.
   right there), never built or returned; no String, Map, struct, enum, Result,
   closure or other builtin (`xs.sum`, `xs.first`). One that does not fit warns
   `AOT-UNSUPPORTED` with the reason and runs as bytecode. A tiny function that
-  other code calls millions of times gains nothing.
+  other code calls millions of times gains nothing. `agentica lint --aot PATH`
+  lists the functions that fit and those with one reason against it: mark,
+  measure, keep it if it pays.
 - A long marked loop keeps its scheduler, and when every scheduler is in such a
   loop, timeouts, cancels and the end of `main` wait: count turns and pass,
   `Task.pass() if i % 10000 == 0`.

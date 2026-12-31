@@ -6,14 +6,33 @@ import Checker from "../check/checker"
 import NativeMarks from "../check/native_marks"
 import Linker from "../modules/linker"
 import Ast from "../syntax/ast"
+import Source from "../syntax/source"
 import Types from "../syntax/types"
 
 ## The linked names of the marked functions, and by linked name why the parameters or the result of each function with
 ## a body keep it out of C, `none` when they do not: the end of a sentence that starts with the name. unfit is empty
 ## when nothing is marked.
+##
+## against, only for a report, has all that is in the signature of each function, in place of the first.
 struct Marks
   marked: Set[String]
   unfit: Map[String, Optional[String]]
+  against: Map[String, List[Against]] = {}
+end
+
+## Why a parameter or the result of a function keeps it out of C, with its place. register is that of the parameter,
+## which is its number, and -1 for the result.
+struct Against
+  reason: String
+  span: Source.Span
+  register: Int
+end
+
+## The marks of a program as if each function of its roots that could take one had it. unmarked has those that do not:
+## no generic function is among them, as none fits.
+struct Asked
+  marks: Marks
+  unmarked: Set[String]
 end
 
 ## The linked names of the functions that the marks of `modules` mean.
@@ -70,6 +89,33 @@ def of(checked: Checker.Checked, kept: List[Entry.Signature] = []) -> Marks
   Marks(marked: marked, unfit: unfit)
 end
 
+## The marks that a report on the functions of the roots of `linked` asks about.
+def asked(linked: Linker.Linked, checked: Checker.Checked) -> Asked
+  marked = names(checked.program)
+  unmarked: Set[String] = Set.new([])
+  for module in linked.modules
+    next if !linked.roots.include?(Linker.home_key(module))
+
+    for node in with_body(module)
+      if node.type_parameters.empty? and !marked.include?(node.name) and NativeMarks.marked?(module, node, true)
+        unmarked = unmarked.add(node.name)
+      end
+    end
+  end
+
+  unfit: Map[String, Optional[String]] = {}
+  against: Map[String, List[Against]] = {}
+  for module in checked.program
+    for node in with_body(module)
+      found = reasons(checked, node)
+      unfit = unfit.put(node.name, first_of(found))
+      against = against.put(node.name, found)
+    end
+  end
+
+  Asked(marks: Marks(marked: marked.union(unmarked), unfit: unfit, against: against), unmarked: unmarked)
+end
+
 ## The functions of a module with a body, for its entry. stable has their names there.
 def signatures(
   checked: Checker.Checked,
@@ -105,17 +151,29 @@ def with_body(module: Linker.LinkedModule) -> List[Ast.FunctionDecl]
   found
 end
 
-def reason(checked: Checker.Checked, node: Ast.FunctionDecl) -> Optional[String]
-  for param in node.params
-    return some("has a parameter that is not #{TAKEN}: #{param.name}") if !taken?(bound(checked, param.id))
+def reason(checked: Checker.Checked, node: Ast.FunctionDecl) -> Optional[String] = first_of(reasons(checked, node))
+
+def first_of(found: List[Against]) -> Optional[String]
+  return none if found.empty?
+
+  some(found[0].reason)
+end
+
+def reasons(checked: Checker.Checked, node: Ast.FunctionDecl) -> List[Against]
+  found: List[Against] = []
+  for register in 0...node.params.size
+    param = node.params[register]
+    next if taken?(bound(checked, param.id))
+
+    reason = "has a parameter that is not #{TAKEN}: #{param.name}"
+    found = found.push(Against(reason: reason, span: param.span, register: register))
   end
 
   # The VM takes a number, a Bool or nothing back.
   result = Types.tag(bound(checked, node.result.id))
-  return some("returns a List") if result == "List"
-  return some("returns a Bytes") if result == "Bytes"
+  return found if result != "List" and result != "Bytes"
 
-  none
+  found.push(Against(reason: "returns a #{result}", span: node.result.span, register: -1))
 end
 
 def taken?(type: Types.Type) -> Bool

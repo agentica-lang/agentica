@@ -1,10 +1,10 @@
-## What `agentica lint [PATH...] [--strict]` says about several files: the usage line, the suggestions, the count line
-## and the JSON document. Core.lint (analysis/analysis.agc) reads and lints each file; printing is cli.agc's, which
-## owns the output.
+## What `agentica lint [PATH...] [--aot] [--strict]` says about several files: the usage line, the suggestions, the
+## count line and the JSON document. Core.lint (analysis/analysis.agc) reads and lints each file, and cli.agc
+## prints.
 ##
 ## A suggestion is not an error: the run exits 0 however many there are, and `--strict` makes any suggestion exit 1 for
 ## a CI job. A file that does not lex or parse prints its diagnostic and exits 1, and a file that cannot be read exits
-## 2, as for `check`.
+## 2, as for `check`. With `--aot` the entries are those of cli_lint_aot.agc, and a file must check too.
 
 import Core from "../analysis/analysis"
 import DiagnosticJson from "../diagnostics/diagnostic_json"
@@ -78,7 +78,7 @@ def summary_text(entries: List[Entry]) -> String
   end
 
   failed = unparsed + unreadable
-  line = "lint failed: #{failed} of #{CliCheck.files_text(entries.size)} could not be #{failure(unparsed, unreadable)}"
+  line = "lint failed: #{failed} of #{CliCheck.files_text(entries.size)} could not be #{failure(entries, unreadable)}"
   if total > 0
     line = "#{line}; #{suggestions_count(total)} in #{CliCheck.files_text(holding)}"
   end
@@ -104,7 +104,7 @@ end
 private
 
 # The usage line of `lint`, given as the help of QUERY-USAGE.
-USAGE = "usage: agentica lint [PATH...] [--json] [--strict]"
+USAGE = "usage: agentica lint [PATH...] [--aot] [--json] [--strict]"
 
 def json_entry(entry: Entry) -> Map[String, JSON.Value]
   case entry
@@ -161,15 +161,24 @@ end
 
 def suggestions_count(total: Int) -> String = "#{total} #{plural(total, "suggestion")}"
 
-# What went wrong with the files that failed: they did not parse, could not be read, or both.
-def failure(unparsed: Int, unreadable: Int) -> String
-  if unreadable == 0
-    return "parsed"
-  elsif unparsed == 0
-    return "read"
+# What went wrong with the files that failed: they did not parse (or, with `--aot`, check), could not be read, or both.
+def failure(entries: List[Entry], unreadable: Int) -> String
+  stages = entries.flat_map(&failed_stage).uniq
+  if unreadable > 0
+    stages = stages.push("read")
   end
 
-  "parsed or read"
+  stages.join(" or ")
+end
+
+def failed_stage(entry: Entry) -> List[String]
+  case entry
+    Entry.Unparsed(_, problem) ->
+      return ["parsed"] if problem.code.start_with?("LEX-") or problem.code.start_with?("PARSE-")
+
+      ["checked"]
+    _ -> []
+  end
 end
 
 def plural(count: Int, word: String) -> String

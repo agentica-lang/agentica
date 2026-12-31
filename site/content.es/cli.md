@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "d97fb3192376"
+source_hash: "a6b9bd119d95"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -81,6 +81,20 @@ lint: 1 suggestion in 1 of 12 files
 | `LINT-OPTIONAL-TO-A` | `value.to_a`, no un `case` con las ramas `some(x) -> [x]` y `none -> []` |
 
 También marca una posible errata que `check` no puede marcar como error: `LINT-ERROR-KIND` es un texto literal de `is_a?` o `kind_of?` cuya primera parte es una familia de los integrados y de `std/` (`io`, `net`, `http`, `archive`, ...) pero que no es esa familia ni una de sus [clases](/library/errors/error/), como `e.is_a?("io.notfound")`; la ayuda nombra la clase más cercana. Se marca una clase de una familia integrada que el archivo no crea con `kind:`, así que una clase nueva como `error("x", kind: "number.negative")` se conoce en su archivo. No se marcan una familia propia (`db.constraint`) ni una clase calculada en runtime.
+
+### Funciones que merecen una marca {#lint-aot}
+
+`agentica lint --aot [PATH...]` imprime, en lugar de las sugerencias de estilo, qué funciones sin marca podrían ser [funciones compiladas](#compiled-functions):
+
+```text
+src/stats.agc:12:1 LINT-AOT-FITS checksum fits @Native(pure): mark it, measure, and keep the mark if it pays
+src/stats.agc:30:14 LINT-AOT-NEARLY spread nearly fits @Native(pure), but it calls int.pow, which has no C
+```
+
+- `LINT-AOT-FITS`: la función sirve y tiene un bucle o una recursión, suyos o de lo que llama. Una función a la que solo llaman otras listadas o marcadas no se lista, porque el C de quien la llama la incluye.
+- `LINT-AOT-NEARLY`: la función tiene un bucle o una recursión y un solo motivo en contra de la marca, que se muestra en su lugar. Con dos o más motivos no se lista.
+
+Que una función sirva no siempre la hace más rápida: una que hace poco trabajo en cada llamada no gana nada, así que márcala, mide y conserva la marca si compensa. Quedan fuera las funciones genéricas, `main`, los tests, `std/` y los paquetes descargados. Cada archivo tiene que pasar la comprobación, como con `agentica check`; el que no la pasa se muestra y los demás siguen. No arranca ningún compilador de C ni cambia ningún archivo. `--strict` y `--json` funcionan como arriba, y los dos códigos cuentan como sugerencias.
 
 ## Consultar un integrado {#look-up-a-builtin}
 
@@ -209,7 +223,7 @@ Tras un pico de memoria, el recolector devuelve al sistema las páginas del heap
 |---|---|
 | `check [PATH...]` | comprueba cada archivo `.agc` de los archivos y carpetas indicados, o de la carpeta actual si no hay PATH; ver [Comprobar y errores](#check-and-errors) |
 | `check --stdin FILE` | comprueba el texto de la entrada estándar como si `FILE` lo contuviera, para un búfer de editor que no está guardado. `FILE` no tiene que existir, pero su carpeta es donde se encuentran las importaciones, `agentica.toml` y `agc_libs/`; los demás archivos vienen del disco. Con `--json`, el diagnóstico nombra `FILE` |
-| `lint [PATH...]` | sugiere cambios de estilo; ver [Sugerir cambios de estilo](#suggest-style-changes) |
+| `lint [PATH...]` | sugiere cambios de estilo; ver [Sugerir cambios de estilo](#suggest-style-changes). Con `--aot`, lista las [funciones que merecen una marca `@Native(pure)`](#lint-aot) |
 | `fmt [PATH...]`, `fmt --check`, `fmt -`, `fmt --tree FILE` | da formato a los archivos en su sitio, lista los archivos que cambiaría, da formato a la entrada estándar, o imprime el árbol de análisis; ver [Formato](#format) |
 | `outline --stdin FILE` | lista las declaraciones del texto de la entrada estándar como si `FILE` lo contuviera, igual que lo hace `check --stdin FILE` |
 | `type-at --stdin FILE:LINE:COL`, `refs --stdin FILE:LINE:COL` | responden por el texto de la entrada estándar, como si `FILE` lo contuviera |
@@ -231,7 +245,7 @@ Tras un pico de memoria, el recolector devuelve al sistema las páginas del heap
 - **Caché.** La biblioteca se guarda en la caché de paquetes, bajo `aot-build/`, y se compila de nuevo cuando cambian el C, las palabras, la versión o los flags del compilador, o el sistema. El C solo depende de las funciones marcadas y de lo que llaman, así que una edición en otro sitio rara vez compila algo en C. Un compilador reemplazado en la misma ruta se detecta cuando el programa se compila de nuevo. Un elemento que ninguna compilación ha creado ni usado durante 30 días se borra.
 - **`compile -o`.** `compile FILE.agc -o OUT.agcb` pone la biblioteca junto a OUT, como `OUT.agcb.aot.so` (`.aot.dll` en Windows, `.aot.dylib` en macOS), y borra la de una compilación anterior. Imprime cuántas funciones marcadas compiló. `run -- OUT.agcb` carga la biblioteca de ahí cuando es un archivo normal (no un enlace) del usuario de `OUT.agcb`; Windows no da propietario, así que ahí solo se comprueba el tipo. Copia las dos juntas. La biblioteca se ejecuta en el sistema donde se compiló, con la misma versión de Agentica; sin ella, o en otro sitio, el programa se ejecuta como bytecode. Guárdalas en una carpeta en la que solo tú puedas escribir, porque la biblioteca es código nativo.
 - **Avisos.** Son advertencias en stderr (con `--json`, un objeto por línea), se imprimen cuando se compila el programa, así que no en una ejecución que lo lee de la [caché de bytecode](#bytecode-cache), y no cambian el código de salida. `AOT-UNSUPPORTED`: una función marcada no sirve, con su lugar y el motivo. `AOT-UNBUILT`: no hay compilador de C, ha fallado o ha tardado más de 60 segundos, o la biblioteca no se puede escribir; `AGENTICA_VM_TRACE=aot` muestra lo que dijo. Tras una compilación fallida, cada ejecución lo intenta de nuevo, hasta que funcione o `--aot=off` lo detenga; sin ningún compilador, las siguientes ejecuciones no dicen nada hasta que haya uno. `AOT-DENIED`: cualquier flag `--deny-*` o `--sandbox`, que no compilan ni cargan nada. `BUILD-AOT`: consulta [Compilar un ejecutable](#build-an-executable). `test` imprime una sola vez una advertencia que no señala un lugar de un archivo. `AOT-DENIED` no se imprime cuando las únicas funciones marcadas están en `std/` o en paquetes descargados, ni `AOT-UNBUILT` cuando no hay compilador de C; `BUILD-AOT` sigue las dos reglas.
-- **Qué gana.** Un bucle largo o una recursión profunda sobre números, también los de una `List[Int]`, una `List[Float]` o un `Bytes` que lee o analiza. Una función diminuta que otro código llama millones de veces no gana nada con la marca. Un bucle largo necesita un `Task.pass` de vez en cuando, o las demás tareas esperan por él.
+- **Qué gana.** Un bucle largo o una recursión profunda sobre números, también los de una `List[Int]`, una `List[Float]` o un `Bytes` que lee o analiza. Una función diminuta que otro código llama millones de veces no gana nada con la marca. [`agentica lint --aot`](#lint-aot) lista las funciones que sirven. Un bucle largo necesita un `Task.pass` de vez en cuando, o las demás tareas esperan por él.
 - **Traza.** `AGENTICA_VM_TRACE=aot` escribe qué se compiló, si la VM tomó la biblioteca y por qué no, y cuántas veces se ejecutó.
 
 ## Compilar un ejecutable {#build-an-executable}
