@@ -766,6 +766,10 @@ AOT = """struct Point
   x: Int
 end
 
+struct Line
+  start: Point
+end
+
 def worth(n: Int) -> Int
   total = 0
   for i in 0...n
@@ -800,6 +804,15 @@ def shared(n: Int) -> Int
 end
 
 def outer(n: Int) -> Int = count(n) + shared(n)
+
+def nested(n: Int, line: Line) -> Int
+  total = 0
+  for _ in 0...n
+    total += line.start.x
+  end
+
+  total
+end
 
 def takes_point(n: Int, point: Point) -> Int
   total = 0
@@ -959,7 +972,7 @@ def test_aot_names_the_functions_worth_a_mark_and_those_with_one_reason_against_
     (tmp_path / "app.agc").write_text(AOT, encoding="utf-8")
     fits = [("LINT-AOT-FITS", *where(AOT, "def %s(" % name)) for name in ["worth", "fib", "shared", "outer", "pausing", "even"]]
     nearly = [("LINT-AOT-NEARLY", *where(AOT, reason)) for reason in
-              ["point: Point", "i.pow(2)", "squared(i)", "counts: Map", "n.abs", "up(n - 1)"]]
+              ["line: Line", "point: Point", "i.pow(2)", "squared(i)", "counts: Map", "n.abs", "up(n - 1)"]]
     document = report(lint_json("--aot", "app.agc", cwd=tmp_path), 0)
     found = aot_places(document)
     assert found == sorted(fits + nearly, key=lambda place: place[1:])
@@ -967,7 +980,7 @@ def test_aot_names_the_functions_worth_a_mark_and_those_with_one_reason_against_
     assert (plain.code, plain.stderr) == (0, "")
     lines = plain.stdout.splitlines()
     assert [line.split(" ")[:2] for line in lines[:-1]] == [["app.agc:%d:%d" % found[1:], found[0]] for found in found]
-    assert lines[-1] == "lint: 12 suggestions in 1 of 1 file"
+    assert lines[-1] == "lint: 13 suggestions in 1 of 1 file"
     assert lint("--aot", "--strict", "app.agc", cwd=tmp_path).code == 1
 
 
@@ -1005,6 +1018,8 @@ def test_aot_reads_a_project_and_shows_the_problem_of_a_file_that_does_not_check
     plain = lint("--aot", cwd=tmp_path)
     assert plain.code == 1 and plain.stderr.count("CHECK-UNKNOWN-NAME") == 1
     assert plain.stdout.splitlines()[-1].startswith("lint failed: 2 of 5 files could not be checked; 1 suggestion")
+    assert run(cli() + ["--ai", "lint", "--aot"], env=vm_environment(), cwd=tmp_path).stderr.count("CHECK-UNKNOWN-NAME") == 1
+    assert not (tmp_path / "_build").exists()
     clean = lint("--aot", "quiet.agc", cwd=tmp_path)
     assert (clean.code, clean.stdout, clean.stderr) == (0, "lint ok: 1 file\n", "")
 

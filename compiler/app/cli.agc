@@ -630,13 +630,14 @@ def show_lint_entry(session: Session, entry: CliLint.Entry, shown: Set[String]) 
     CliLint.Entry.Suggested(_, found) -> print(CliLint.suggestions_text(found))
     CliLint.Entry.Unparsed(file, problem) ->
       text = render(session, problem, file)
-      if session.options.style == "ai"
-        text = CliCheck.headed(file, text)
-      end
-
       return shown if shown.include?(text)
 
-      IO.warn(text)
+      if session.options.style == "ai"
+        IO.warn(CliCheck.headed(file, text))
+      else
+        IO.warn(text)
+      end
+
       return shown.add(text)
     CliLint.Entry.Unreadable(file) -> IO.warn("agentica: cannot read #{file}")
   end

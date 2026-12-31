@@ -45,17 +45,14 @@ def entries(
       passed: List[String] = []
       for entry in check.call(batch.map do |at| roots[at] end)
         case entry
-          CliCheck.Entry.Failed(file, problem) ->
-            named = problem.with(file: typed.get(problem.file, problem.file))
-            found = found.put(file, CliLint.Entry.Unparsed(file, named))
-
+          CliCheck.Entry.Failed(file, problem) -> found = found.put(file, unparsed(file, problem, typed))
           CliCheck.Entry.Unreadable(file) -> found = found.put(file, CliLint.Entry.Unreadable(file))
           CliCheck.Entry.Passed(file) -> passed = passed.push(file)
           CliCheck.Entry.Skipped(file, _) -> passed = passed.push(file)
         end
       end
 
-      found = halved(settings, passed, found)
+      found = halved(settings, passed, typed, found)
     end
   end
 
@@ -86,16 +83,21 @@ ROOM = 4_194_304
 def halved(
   settings: Env.Settings,
   paths: List[String],
+  typed: Map[String, String],
   found: Map[String, CliLint.Entry],
 ) -> Map[String, CliLint.Entry]
   return found if paths.empty?
 
   whole = together(settings, paths)
   return answered(found, paths, whole.unwrap!) if whole.ok?
-  return found.put(paths[0], CliLint.Entry.Unparsed(paths[0], Problems.unpack(whole.message))) if paths.size == 1
+  return found.put(paths[0], unparsed(paths[0], Problems.unpack(whole.message), typed)) if paths.size == 1
 
   half = paths.size / 2
-  halved(settings, paths.drop(half), halved(settings, paths.take(half), found))
+  halved(settings, paths.drop(half), typed, halved(settings, paths.take(half), typed, found))
+end
+
+def unparsed(path: String, problem: Problems.Problem, typed: Map[String, String]) -> CliLint.Entry
+  CliLint.Entry.Unparsed(path, problem.with(file: typed.get(problem.file, problem.file)))
 end
 
 # The suggestions of several files as one program, or the packed problem that stops it.
