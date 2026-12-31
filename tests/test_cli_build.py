@@ -517,7 +517,7 @@ def test_a_built_file_runs_its_marked_functions_as_machine_code(tmp_path):
 @pytest.mark.parametrize("flags, mode, words, why", [
     ([], "missing", [], "cannot start the C compiler"), ([], "fails", [], "failed with status 1 (AGENTICA_VM_TRACE=aot"),
     ([], "builds", ["-mavx2"], "-mavx2) asks for processor features"),
-    ([], "builds", ["-Wa,-msse2avx"], "-msse2avx) asks for processor features"), (["--deny-net"], "builds", [], "--deny-net"),
+    ([], "builds", ["-Wa,-msse2"], "-Wa,-msse2) asks for processor features"), (["--deny-net"], "builds", [], "--deny-net"),
     (["--sandbox"], "builds", [], "--sandbox"), (["--aot=off"], "builds", [], None)])
 def test_a_file_without_machine_code_says_why_and_runs_as_bytecode(tmp_path, flags, mode, words, why):
     if words and platform.machine().lower() not in ("x86_64", "amd64"):
@@ -527,7 +527,7 @@ def test_a_file_without_machine_code_says_why_and_runs_as_bytecode(tmp_path, fla
     result, _ = project.run(*flags, "--json", "build", "--exe", "main.agc", "-o", "app", cc=cc)
     assert (result.code, codes(result)) == (0, ["BUILD-AOT"] if why else []), result
     assert why is None or why in notices(result)[0]["message"], result
-    if flags or mode == "missing" or "-Wa,-msse2avx" in words:
+    if flags or mode == "missing" or "-Wa,-msse2" in words:
         assert project.calls("called") == 0
     else:
         assert project.builds() == 1

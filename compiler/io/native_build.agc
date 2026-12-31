@@ -70,10 +70,7 @@ def kernels(
   known = ATS.get(memo, "")
   return error(Failure.unpack_failure(known.unwrap!).diagnostic.message) if known.ok?
 
-  # The assembler then writes AVX, which no macro says and -march does not undo.
-  if oldest and CacheFiles.compiler_words(system).any? { |word: String| word.include?("msse2avx") }
-    return error("CC asks for #{ABOVE_OLDEST} has")
-  end
+  return error("CC asks for #{ABOVE_OLDEST} has") if oldest and assembles_avx?(CacheFiles.compiler_words(system))
 
   sources = NativeBuild.Build(sources: ["kernels.c"], defines: [], libs: [])
   asked = NativeBuild.request("kernels", sources, ".", system, "kernels.c", cache_root, "kernels", false)
@@ -296,12 +293,25 @@ def kernel_options(system: String, target: String, oldest: Bool) -> KernelOption
   end
 
   if oldest
-    # The debug data of -g has the paths of the build. The image has the id, a hash of that data, and the ELF header,
-    # with a number that follows from its size.
-    bare = bare.push("-Wl,--build-id=none,-s")
+    # The id is in the image and hashes the debug data of -g, which has the paths of the build.
+    bare = bare.push("-Wl,--build-id=none")
   end
 
   KernelOptions(flags: bare, libs: [])
+end
+
+# Whether a word of CC makes GNU as write SSE as AVX (-msse2avx), which no macro says and -march does not undo. The
+# assembler also takes the start of the option, down to -msse2, which for the compiler is only SSE2.
+def assembles_avx?(words: List[String]) -> Bool
+  for at in 0...words.size
+    word = words[at]
+    return true if word.include?("msse2avx")
+
+    assembler = word.start_with?("-Wa,") or (at > 0 and words[at - 1] == "-Xassembler")
+    return true if assembler and word.include?("-msse2")
+  end
+
+  false
 end
 
 # They come after the words of CC, so they undo its -march=native; the macro stops the build on what they do not undo,
